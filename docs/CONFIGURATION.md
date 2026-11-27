@@ -37,7 +37,7 @@ Sonara has two kinds of configuration:
 | `SONARA_DOWNLOADS_DIR` | `/downloads` | Acquisition staging. |
 | `SONARA_SECRET_KEY` | auto | ≥ 32 characters. If unset, generated once and stored in `$SONARA_CONFIG_DIR/secret.key`. Changing it invalidates stored third-party credentials. |
 | `SONARA_SETUP_TOKEN` | — | Required by the wizard to create the first admin, if set. |
-| `SONARA_PUBLIC_URL` | — | External URL (used in links). |
+| `SONARA_PUBLIC_URL` | — | External URL (used in links, and accepted as a browser origin for the Connect WebSocket when a proxy rewrites the `Host` header). |
 | `SONARA_LASTFM_API_KEY` | — | Your own Last.fm API key ([create one](https://www.last.fm/api/account/create)). With `lastfm` in the library enrichment providers, Last.fm tags fill in genres and suggest moods. Kept out of the settings API on purpose. |
 | `SONARA_MUSICBRAINZ_CONTACT` | project page | Contact (URL or e-mail) included in the User-Agent sent to MusicBrainz and the Cover Art Archive, as their usage policy asks. |
 | `SONARA_COOKIE_SECURE` | `auto` | `auto` (HTTPS detected via trusted proxy headers), `true`, `false`. |

@@ -8,6 +8,7 @@ from typing import Annotated
 
 from fastapi import Depends, Request
 from sqlalchemy.orm import Session
+from starlette.requests import HTTPConnection
 
 from sonara.core.errors import CsrfFailed, Forbidden, Unauthenticated
 from sonara.core.net import client_ip
@@ -63,7 +64,8 @@ class AuthContext:
     via_cookie: bool
 
 
-def _extract_token(request: Request) -> tuple[str | None, bool]:
+def extract_token(request: HTTPConnection) -> tuple[str | None, bool]:
+    """The session token from ``Authorization: Bearer`` or the session cookie, and whether it was the cookie."""
     header = request.headers.get("authorization", "")
     scheme, _, value = header.partition(" ")
     if scheme.lower() == "bearer" and value.strip():
@@ -73,7 +75,7 @@ def _extract_token(request: Request) -> tuple[str | None, bool]:
 
 
 def get_optional_auth(request: Request, db: DB) -> AuthContext | None:
-    token, via_cookie = _extract_token(request)
+    token, via_cookie = extract_token(request)
     if not token:
         return None
     session = auth_service.resolve_session(db, token, ip_address=client_ip(request))

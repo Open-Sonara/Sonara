@@ -9,6 +9,7 @@ from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 
 from sonara import __version__
+from sonara.api.connect_ws import router as connect_router
 from sonara.api.v1 import router as v1_router
 from sonara.core.config import get_settings
 from sonara.core.errors import install_error_handlers
@@ -62,4 +63,5 @@ def create_app() -> FastAPI:
         return response
 
     app.include_router(v1_router)
+    app.include_router(connect_router)  # /ws/connect
     return app

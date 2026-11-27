@@ -185,7 +185,10 @@ Permissions are string codes (e.g. `library.scan`, `users.manage`, `acquisition.
 Services publish events (job progress, import updates, notifications, playback state) to Redis pub/sub channels scoped per user (`sonara:user:<id>`) and per admin topic. The API exposes:
 
 - `GET /api/v1/events` — **Server-Sent Events** stream for job progress and notifications (simple, proxy-friendly, auto-reconnect).
-- `/ws/connect` — authenticated **WebSocket** for Sonara Connect remote playback control (Phase 8). A device may only join channels for its own user.
+- `/ws/connect` is an authenticated **WebSocket** for Sonara Connect remote playback control (Phase 8c).
+  - Each API process holds its own sockets. Events go to local sockets directly and to other processes over the per-user channel `connect:<user id>`.
+  - Presence, the active device and the last playback state are kept in Redis with expiry. The queue stays in the database.
+  - A device may only join as one of its own user's devices and can only control that user's devices. Browsers must connect from Sonara's own origin.
 
 ### 3.9 Storage layout
 

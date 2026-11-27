@@ -662,6 +662,57 @@ Labels shared across the library ("road trip", "needs a better copy"), usable in
 - `GET /me/favorites/{type}/ids?ids=…&ids=…` → `{ "items": [uuid] }` — which of the given ids are liked.
 - `PUT /me/ratings/track/{id}` body `{ rating: 1-5 }` · `DELETE /me/ratings/track/{id}` → `204`. `Track.rating` is the viewer's rating (or null).
 
+## Devices and Sonara Connect ✅ (`library.stream`)
+
+A device is one player: a browser, an app or a speaker. A browser keeps its device id in local storage, and only one tab per browser should hold the connection. A listener's devices see each other, hand playback over and control each other. The queue itself stays on the server (`/playback/queue`); Connect carries presence, playback state and commands. Presence and state live in Redis and expire. The device list is the only durable part.
+
+**Device**
+```json
+{ "id": "uuid", "name": "Living room", "device_type": "browser", "client_name": "Sonara Web", "client_version": "0.1.0",
+  "quality_override": null, "last_active_at": "…", "created_at": "…", "online": true, "active": false }
+```
+- `GET /devices` → `{ items: [Device] }`, most recently active first.
+- `POST /devices` body `{ name, device_type?, client_name?, client_version?, capabilities? }` → `201 Device`.
+  - `device_type` ∈ `browser` | `desktop` | `mobile` | `tablet` | `tv` | `speaker` | `other` (default `browser`).
+  - `capabilities` is at most 2 KB.
+  - A listener keeps at most 50 devices. Registering another forgets the device that has been away longest, never a connected one.
+- `PATCH /devices/{id}` body `{ name?, quality_override? }`. `quality_override` ∈ `original` | `high` | `standard` | `data_saver`, or `null` to clear it. Streams requested with this `device_id` use it unless the request names a quality.
+- `DELETE /devices/{id}` → `204`. Its open socket is closed with code 4404.
+- `GET /playback/connect` → `{ devices: [Device], active_device_id, state }`.
+- `POST /playback/transfer` body `{ device_id, play: true }` → the same shape.
+  - The device must be connected, otherwise `409`.
+  - Every device receives a `transfer` event. The named device loads the queue and continues from `state.position_ms`, playing if `play` is true. The others stop.
+
+**WebSocket** `GET /ws/connect?device_id=` (outside `/api/v1`, routed by the gateway)
+- **Authentication:** the session cookie or `Authorization: Bearer`.
+- **Origin:** browsers must connect from Sonara's own origin: the request's `Host`, `SONARA_PUBLIC_URL` or one of `SONARA_CORS_ORIGINS`. Other origins are refused at the handshake.
+- **Close codes:** authentication problems are reported by accepting the socket and then closing it with 4401 (signed out, or no `library.stream`), 4403 (forbidden) or 4404 (unknown or removed device).
+- **Session checks:** the session is re-checked every minute, so signing out closes open sockets.
+- **Limits:** messages are JSON text of at most 16 KB. More than 100 messages in 10 s closes the socket (1008).
+- **Presence:** ping every 25 s to stay listed as online. Presence expires after 75 s.
+
+Client → server:
+- `{ "type": "ping" }` → `{ "type": "pong" }`.
+- `{ "type": "state", "state": { track_id, position_ms, duration_ms, playing, volume, shuffle, repeat, queue_version } }` reports what this device is playing.
+  - `volume` is 0–1 and `repeat` is `off` | `all` | `one`. Unknown fields are dropped.
+  - A device that reports `playing: true` becomes the active device.
+  - A paused device that isn't active doesn't overwrite the active device's state.
+  - The other devices receive `state`.
+- `{ "type": "command", "target": device_id, "action": "play" | "pause" | "toggle" | "next" | "previous" | "seek" | "volume" | "shuffle" | "repeat", "value": … }`
+  - `seek` takes milliseconds, `volume` 0–1, `shuffle` a boolean and `repeat` `off` | `all` | `one`.
+  - The target must be one of your devices and connected. Only the target receives the command, as `{ type: "command", from, action, value }`.
+
+Server → client:
+- `hello` `{ device_id, devices, active_device_id, state }` on connect.
+- `devices`: the same snapshot, sent whenever a device joins, leaves, is renamed or is removed.
+- `active` `{ device_id }`.
+- `state` `{ state: { …, device_id, updated_at } }`.
+- `command`.
+- `transfer` `{ device_id, play, state }`.
+- `error` `{ code, message }`, where `code` is one of `bad_message`, `too_large`, `bad_state`, `bad_command`, `unknown_device`, `device_offline` or `unknown_type`.
+
+Several API replicas share Connect events through Redis pub/sub.
+
 ## Playback queue & history ✅ (`library.stream`)
 
 - `GET /playback/queue` → `{ tracks: [Track], current_index, position_ms, shuffle, repeat_mode, context: { type, id } | null, version, updated_at }`. Unavailable tracks are dropped automatically.
@@ -757,6 +808,5 @@ Endpoints (prefix `/integrations/spotify`):
 | Search filters | Structured filters and natural-language queries ("electronic from the 2010s", "unplayed", "flac") as genre, play and quality data become available | 3–6 |
 | Playlist covers & merge | `POST /playlists/{id}/artwork` (upload), `POST /playlists/{id}/merge` | 3 (UI phase) |
 | Real-time | `GET /events` (SSE) | 5 |
-| Connect | `POST /playback/transfer`, `/ws/connect` | 8 |
 | Statistics | `GET /statistics/overview`, `/artists`, `/tracks`, `/genres`, `/history`, `/wrapped` | 9 |
 | Subsonic | `/rest/*` OpenSubsonic compatibility | post-1.0 |

@@ -71,6 +71,11 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
   spelling-insensitive matching, aliases, an ignore list, review-flagged genres from unknown tags, and
   create/rename/re-parent/merge/delete; tracks and albums filterable by genre (including sub-genres), uncategorized
   and era (decades from release years, future decades automatic). Files scanned before the upgrade are re-read once.
+- Devices and Sonara Connect (Phase 8c backend): each browser or app registers as a device; an authenticated
+  WebSocket (`/ws/connect`) shows which devices are online and active, shares the playback state, carries
+  remote-control commands (play, pause, skip, seek, volume, shuffle, repeat) between a listener's own devices,
+  and `POST /playback/transfer` moves playback to another device, which continues the saved queue. Devices can
+  be renamed, removed and given their own streaming quality. Works with several API replicas through Redis.
 - Lyrics (Phase 8b backend): lyrics are read from file tags (ID3 SYLT converted to LRC, LRC text in plain
   lyrics fields recognized) and sidecar `.lrc` files during scans, and missing ones are downloaded from LRCLIB
   (free, no key) in the background or when opened. Everything is stored in the database for offline use. Best

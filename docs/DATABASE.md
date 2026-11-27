@@ -67,7 +67,7 @@ This document is the design for the whole schema. Tables are created in the phas
 
 Index: `(user_id) WHERE revoked_at IS NULL`.
 
-### `devices` — Phase 1 (populated from Phase 8)
+### `devices` — Phase 1 (used from Phase 8c: Sonara Connect)
 `id`, `user_id` FK (cascade), `name`, `device_type` (`browser`/`desktop`/`mobile`/`tablet`/`tv`/`speaker`/`other`), `client_name`, `client_version`, `last_active_at`, `capabilities jsonb` (volume control, codecs), `quality_override` null, `created_at`.
 
 ### `invites` — Phase 1
