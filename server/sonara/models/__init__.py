@@ -11,6 +11,7 @@ from sonara.models.accounts import (
     UserPreferences,
     UserRole,
 )
+from sonara.models.imports import ImportBatch, ImportEntry
 from sonara.models.library import (
     Album,
     Artist,
@@ -39,6 +40,8 @@ __all__ = [
     "AuthSession",
     "Device",
     "Favorite",
+    "ImportBatch",
+    "ImportEntry",
     "Invite",
     "LibraryRoot",
     "LibraryScan",

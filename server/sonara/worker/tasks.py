@@ -59,3 +59,10 @@ def library_scan_scheduled(entity_id: str | None = None) -> str:
         raise
     _record("library.scan_scheduled", entity_id, None if outcome != "failed" else "scan failed")
     return outcome
+
+
+@celery_app.task(name="imports.match", queue="interactive")
+def imports_match(batch_id: str, only_unmatched: bool = False) -> str:
+    from sonara.services.imports import service as import_service
+
+    return import_service.run_matching(uuid.UUID(batch_id), only_unmatched=only_unmatched)

@@ -26,4 +26,8 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
   concurrency, add/insert/move/remove, sorting and in-playlist search, duplicate and M3U8/JSON/CSV export;
   Liked Songs and favorites; remembered playback queue; listening events with documented play-counting
   rules, listening history and history deletion.
+- Playlist imports (Phase 4a backend): Spotify account-data export, CSV (Exportify), JSON, M3U/M3U8 and plain
+  text; version-aware matching engine with explainable scores and configurable thresholds; background
+  matching, review decisions, apply as an ordered playlist with unavailable slots, retry after adding music.
+- `GET /settings/limits` exposes deployment ceilings to the UI.
 - Planned LRCLIB lyrics provider (download and store lyrics for offline use) added to the architecture and integration registry.

@@ -247,7 +247,10 @@ Snapshots of remote playlists. Entries: `id`, `external_playlist_id`, `external_
 ### `acquisition_permissions` — Phase 4
 Authorized-source policy. `id`, `provider`, `scope_type` (`playlist`/`channel`/`domain`/`any_public`), `scope_value`, `granted_by` FK users, `notes`, `created_at`, `revoked_at`.
 
-### `import_batches` / `import_entries` — Phase 4
+### `import_batches` / `import_entries` — Phase 4 (implemented, migration 0004)
+Implemented shape: `import_batches` = `id`, `owner_id`, `source_type`, `source_ref`, `name`, `description`, `state` (`queued`/`matching`/`ready`/`applied`/`failed`/`cancelled`), `playlist_id`, `options`, counters (`total`, `matched`, `review`, `unmatched`, `skipped`, `duplicates_avoided`), `error`, `heartbeat_at`, timestamps. `import_entries` = `id`, `batch_id`, `position` (unique per batch), `title`, `artists[]`, `album`, `duration_ms`, `isrc`, `explicit`, `source_id`, `source_url`, `location`, `status`, `track_id`, `score`, `decision`, `factors`, `candidates` (top 5 with explainable factors), `playlist_entry_id` (the slot created on apply), `reviewed_by_id`. Candidate scores are stored inline instead of a separate `track_matches` table; `external_*` tables arrive with subscriptions (Phase 5).
+
+Original design:
 `import_batches`: `id`, `owner_id`, `source_type` (`spotify_api`/`spotify_export`/`csv`/`json`/`m3u`/`text`/`youtube`), `status`, `playlist_id` (target), `options jsonb`, counters (`total`, `matched`, `imported`, `missing`, `pending`, `processing`, `failed`, `review`, `duplicates_avoided`), `report jsonb`, timestamps. `import_entries`: `id`, `batch_id`, `position`, `external_entry_id`, `status`, `match_id`, `download_job_id`, `error`.
 
 ---

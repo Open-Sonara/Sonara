@@ -7,7 +7,7 @@ Sonara is delivered in phases. Each phase ends with working functionality, autom
 | 1 | Project foundation | **In progress** — backend complete and tested; web UI under construction; container builds pending first CI run |
 | 2 | Core music library | **In progress** — backend complete and tested; browsing UI next |
 | 3 | Playlists | **In progress** — backend complete and tested; UI next |
-| 4 | Import & acquisition engine | Planned |
+| 4 | Import & acquisition engine | **In progress** — imports and matching done (4a); acquisition next (4b) |
 | 5 | Automatic synchronization | Planned |
 | 6 | Automatic categorization | Planned |
 | 7 | Advanced discovery | Planned |

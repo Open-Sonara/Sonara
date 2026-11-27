@@ -1,0 +1,431 @@
+"""Playlist import workflow: parse → match (background) → review → apply as an ordered playlist."""
+
+from __future__ import annotations
+
+import os
+import uuid
+from collections.abc import Sequence
+from datetime import timedelta
+from pathlib import Path
+
+from sqlalchemy import func, select, update
+from sqlalchemy.orm import Session
+
+from sonara.core.errors import Conflict, NotFound, ValidationFailed
+from sonara.core.ordering import keys_after
+from sonara.core.pagination import decode_cursor, encode_cursor
+from sonara.core.paths import is_within
+from sonara.core.timeutil import utcnow
+from sonara.db.session import get_sessionmaker
+from sonara.models import (
+    AudioFile,
+    ImportBatch,
+    ImportEntry,
+    LibraryRoot,
+    Playlist,
+    PlaylistEntry,
+    Track,
+    User,
+)
+from sonara.services import matching
+from sonara.services import playlists as playlist_service
+from sonara.services.imports.parsers import ImportedPlaylist
+from sonara.services.settings import MatchingSettings, get_group
+from sonara.worker import dispatch
+
+STALE_AFTER = timedelta(minutes=10)
+MATCHED_STATUSES = ("matched",)
+
+
+def thresholds(db: Session) -> matching.Thresholds:
+    cfg = get_group(db, "matching", MatchingSettings)
+    return matching.Thresholds(auto=cfg.auto_threshold, review=cfg.review_threshold)
+
+
+# --- create -------------------------------------------------------------------------------------------------
+
+
+def create_batch(
+    db: Session, user: User, playlist: ImportedPlaylist, *, source_ref: str | None
+) -> ImportBatch:
+    batch = ImportBatch(
+        owner_id=user.id,
+        source_type=playlist.source_type,
+        source_ref=(source_ref or "")[:2000] or None,
+        name=playlist.name[:200],
+        description=playlist.description[:2000],
+        total=len(playlist.entries),
+        heartbeat_at=utcnow(),
+    )
+    db.add(batch)
+    db.flush()
+    db.add_all(
+        ImportEntry(
+            batch_id=batch.id,
+            position=i,
+            title=e.title[:500],
+            artists=[a[:500] for a in e.artists[:20]],
+            album=e.album[:500] if e.album else None,
+            duration_ms=e.duration_ms,
+            isrc=e.isrc,
+            explicit=e.explicit,
+            source_id=e.source_id,
+            source_url=e.source_url,
+            location=e.location,
+        )
+        for i, e in enumerate(playlist.entries)
+    )
+    db.flush()
+    dispatch.enqueue_after_commit(db, "imports.match", queue="interactive", batch_id=str(batch.id))
+    return batch
+
+
+def get_batch(db: Session, user: User, batch_id: uuid.UUID) -> ImportBatch:
+    batch = db.get(ImportBatch, batch_id)
+    if batch is None or batch.owner_id != user.id:
+        raise NotFound("Import not found.")
+    return batch
+
+
+def list_batches(db: Session, user: User, *, limit: int = 50) -> list[ImportBatch]:
+    return list(
+        db.scalars(
+            select(ImportBatch)
+            .where(ImportBatch.owner_id == user.id)
+            .order_by(ImportBatch.created_at.desc())
+            .limit(limit)
+        )
+    )
+
+
+# --- matching -----------------------------------------------------------------------------------------------------
+
+
+def _file_match(db: Session, location: str) -> uuid.UUID | None:
+    """An M3U path that points into a library root identifies the file directly."""
+    path = Path(location)
+    if not path.is_absolute():
+        return None
+    real = Path(os.path.realpath(path))
+    for root in db.scalars(select(LibraryRoot)):
+        root_real = Path(os.path.realpath(root.path))
+        if is_within(real, root_real):
+            relative = real.relative_to(root_real).as_posix()
+            return db.scalar(
+                select(AudioFile.track_id).where(
+                    AudioFile.library_root_id == root.id,
+                    AudioFile.relative_path == relative,
+                    AudioFile.status == "present",
+                )
+            )
+    return None
+
+
+def match_entry(db: Session, entry: ImportEntry, limits: matching.Thresholds) -> None:
+    if entry.status in ("rejected", "skipped") or entry.decision == "user":
+        return
+    if entry.location:
+        track_id = _file_match(db, entry.location)
+        if track_id is not None:
+            entry.track_id, entry.score, entry.decision, entry.status = track_id, 100, "file", "matched"
+            entry.factors, entry.candidates = {"identifier": "file_path"}, []
+            return
+    ref = matching.TrackRef(
+        title=entry.title,
+        artists=tuple(entry.artists or ()),
+        album=entry.album,
+        duration_ms=entry.duration_ms,
+        isrc=entry.isrc,
+        explicit=entry.explicit,
+    )
+    result = matching.match(db, ref, limits)
+    entry.candidates = [
+        {"track_id": str(track_id), "score": s.score, "factors": s.factors}
+        for track_id, s in result.candidates
+    ]
+    entry.decision = result.decision
+    if result.best is not None:
+        entry.score = result.best[1].score
+        entry.factors = result.best[1].factors
+    else:
+        entry.score, entry.factors = None, {}
+    if result.decision == "auto" and result.best is not None:
+        entry.track_id, entry.status = result.best[0], "matched"
+    elif result.decision == "review" and result.best is not None:
+        entry.track_id, entry.status = result.best[0], "review"  # suggested, not linked until approved
+    else:
+        entry.track_id, entry.status = None, "unmatched"
+
+
+def recount(db: Session, batch: ImportBatch) -> None:
+    rows = dict(
+        db.execute(
+            select(ImportEntry.status, func.count())
+            .where(ImportEntry.batch_id == batch.id)
+            .group_by(ImportEntry.status)
+        ).all()
+    )
+    batch.matched = int(rows.get("matched", 0))
+    batch.review = int(rows.get("review", 0))
+    batch.unmatched = int(rows.get("unmatched", 0)) + int(rows.get("pending", 0))
+    batch.skipped = int(rows.get("skipped", 0)) + int(rows.get("rejected", 0))
+    batch.duplicates_avoided = int(
+        db.scalar(
+            select(func.count())
+            .select_from(ImportEntry)
+            .where(ImportEntry.batch_id == batch.id, ImportEntry.status == "matched")
+        )
+        or 0
+    )
+
+
+def run_matching(batch_id: uuid.UUID, *, only_unmatched: bool = False) -> str:
+    """Background job: match every pending entry, committing progress in chunks."""
+    session_factory = get_sessionmaker()
+    with session_factory() as db:
+        claimed = db.execute(
+            update(ImportBatch)
+            .where(ImportBatch.id == batch_id, ImportBatch.state.in_(("queued",)))
+            .values(state="matching", heartbeat_at=utcnow(), error=None)
+            .returning(ImportBatch.id)
+        ).first()
+        db.commit()
+        if claimed is None:
+            return "skipped"
+        try:
+            limits = thresholds(db)
+            statuses = (
+                ("pending", "unmatched", "review")
+                if only_unmatched
+                else ("pending", "unmatched", "review", "matched")
+            )
+            ids = list(
+                db.scalars(
+                    select(ImportEntry.id)
+                    .where(ImportEntry.batch_id == batch_id, ImportEntry.status.in_(statuses))
+                    .order_by(ImportEntry.position)
+                )
+            )
+            for start in range(0, len(ids), 100):
+                for entry in db.scalars(
+                    select(ImportEntry).where(ImportEntry.id.in_(ids[start : start + 100]))
+                ):
+                    match_entry(db, entry, limits)
+                batch = db.get(ImportBatch, batch_id)
+                assert batch is not None
+                if batch.state == "cancelled":
+                    db.commit()
+                    return "cancelled"
+                batch.heartbeat_at = utcnow()
+                recount(db, batch)
+                db.commit()
+            batch = db.get(ImportBatch, batch_id)
+            assert batch is not None
+            recount(db, batch)
+            batch.state = "applied" if batch.playlist_id else "ready"
+            if batch.playlist_id:
+                _sync_playlist(db, batch)
+            batch.finished_at = utcnow()
+            db.commit()
+            return batch.state
+        except Exception as exc:
+            db.rollback()
+            db.execute(
+                update(ImportBatch)
+                .where(ImportBatch.id == batch_id)
+                .values(state="failed", error=f"{type(exc).__name__}: {exc}"[:2000], finished_at=utcnow())
+            )
+            db.commit()
+            raise
+
+
+def retry(db: Session, batch: ImportBatch) -> ImportBatch:
+    if batch.state in ("queued", "matching"):
+        raise Conflict("This import is already being processed.")
+    batch.state = "queued"
+    batch.heartbeat_at = utcnow()
+    db.flush()
+    dispatch.enqueue_after_commit(
+        db, "imports.match", queue="interactive", batch_id=str(batch.id), only_unmatched=True
+    )
+    return batch
+
+
+def cancel(db: Session, batch: ImportBatch) -> ImportBatch:
+    if batch.state in ("queued", "matching"):
+        batch.state = "cancelled"
+        batch.finished_at = utcnow()
+        db.flush()
+    return batch
+
+
+def reconcile(db: Session) -> int:
+    """Requeue matching jobs whose worker died (called by the scheduler)."""
+    now = utcnow()
+    stale = list(
+        db.scalars(
+            select(ImportBatch)
+            .where(
+                ImportBatch.state.in_(("queued", "matching")), ImportBatch.heartbeat_at < now - STALE_AFTER
+            )
+            .with_for_update(skip_locked=True)
+        )
+    )
+    for batch in stale:
+        batch.state, batch.heartbeat_at = "queued", now
+        dispatch.enqueue_after_commit(db, "imports.match", queue="interactive", batch_id=str(batch.id))
+    return len(stale)
+
+
+# --- review -------------------------------------------------------------------------------------------------------
+
+
+def list_entries(
+    db: Session, batch: ImportBatch, *, status: str | None, limit: int, cursor: str | None
+) -> tuple[list[ImportEntry], str | None]:
+    stmt = select(ImportEntry).where(ImportEntry.batch_id == batch.id).order_by(ImportEntry.position)
+    if status:
+        stmt = stmt.where(ImportEntry.status == status)
+    if cursor:
+        (last,) = decode_cursor(cursor, 1)
+        stmt = stmt.where(ImportEntry.position > int(last))
+    rows = list(db.scalars(stmt.limit(limit + 1)))
+    next_cursor = encode_cursor([rows[limit - 1].position]) if len(rows) > limit else None
+    return rows[:limit], next_cursor
+
+
+def decide_entry(
+    db: Session,
+    batch: ImportBatch,
+    entry_id: uuid.UUID,
+    user: User,
+    *,
+    action: str,
+    track_id: uuid.UUID | None,
+) -> ImportEntry:
+    entry = db.get(ImportEntry, entry_id)
+    if entry is None or entry.batch_id != batch.id:
+        raise NotFound("Import entry not found.")
+    if action == "accept":
+        if entry.track_id is None:
+            raise ValidationFailed({"action": ["there is no suggested match to accept"]})
+        entry.status = "matched"
+    elif action == "select":
+        if (
+            track_id is None
+            or db.scalar(select(Track.id).where(Track.id == track_id, Track.available.is_(True))) is None
+        ):
+            raise ValidationFailed({"track_id": ["choose an available track"]})
+        entry.track_id, entry.status, entry.score = track_id, "matched", entry.score
+    elif action == "reject":
+        entry.track_id, entry.status = None, "rejected"
+    elif action == "skip":
+        entry.track_id, entry.status = None, "skipped"
+    else:
+        raise ValidationFailed({"action": ["must be accept, select, reject or skip"]})
+    entry.decision = "user"
+    entry.reviewed_by_id = user.id
+    db.flush()
+    recount(db, batch)
+    if batch.playlist_id:
+        _sync_playlist(db, batch)
+    return entry
+
+
+def approve_all(db: Session, batch: ImportBatch, user: User, *, min_score: int | None) -> int:
+    floor = min_score if min_score is not None else thresholds(db).review
+    result = db.execute(
+        update(ImportEntry)
+        .where(
+            ImportEntry.batch_id == batch.id,
+            ImportEntry.status == "review",
+            ImportEntry.track_id.isnot(None),
+            ImportEntry.score >= floor,
+        )
+        .values(status="matched", decision="user", reviewed_by_id=user.id)
+        .execution_options(synchronize_session=False)
+    )
+    db.expire_all()
+    recount(db, batch)
+    if batch.playlist_id:
+        _sync_playlist(db, batch)
+    return int(getattr(result, "rowcount", 0) or 0)
+
+
+# --- apply ---------------------------------------------------------------------------------------------------------
+
+
+def apply(
+    db: Session, batch: ImportBatch, user: User, *, name: str | None, skipped_in_playlist: bool = False
+) -> Playlist:
+    """Create the playlist in the original order. Unmatched entries keep their slot (unavailable)."""
+    if batch.state in ("queued", "matching"):
+        raise Conflict("Matching is still running; wait for it to finish.")
+    if batch.playlist_id:
+        playlist = db.get(Playlist, batch.playlist_id)
+        if playlist is not None:
+            _sync_playlist(db, batch)
+            return playlist
+    playlist = playlist_service.create_playlist(
+        db, user, name=name or batch.name, description=batch.description
+    )
+    playlist.kind = "imported"
+    entries = list(
+        db.scalars(select(ImportEntry).where(ImportEntry.batch_id == batch.id).order_by(ImportEntry.position))
+    )
+    included = [e for e in entries if skipped_in_playlist or e.status not in ("skipped", "rejected")]
+    for entry, position in zip(included, keys_after(None, len(included)), strict=True):
+        linked = entry.track_id if entry.status == "matched" else None
+        pe = PlaylistEntry(
+            playlist_id=playlist.id,
+            track_id=linked,
+            position=position,
+            added_by_id=user.id,
+            title_snapshot=entry.title,
+            artist_snapshot=", ".join(entry.artists or [])[:500] or None,
+        )
+        db.add(pe)
+        db.flush()
+        entry.playlist_entry_id = pe.id
+    batch.playlist_id = playlist.id
+    batch.state = "applied"
+    playlist_service._touch(db, playlist)
+    return playlist
+
+
+def _sync_playlist(db: Session, batch: ImportBatch) -> None:
+    """Fill (or clear) playlist slots after review decisions or re-matching."""
+    playlist = db.get(Playlist, batch.playlist_id) if batch.playlist_id else None
+    if playlist is None:
+        return
+    for entry in db.scalars(
+        select(ImportEntry).where(ImportEntry.batch_id == batch.id, ImportEntry.playlist_entry_id.isnot(None))
+    ):
+        pe = db.get(PlaylistEntry, entry.playlist_entry_id)
+        if pe is None:
+            continue
+        desired = entry.track_id if entry.status == "matched" else None
+        if pe.track_id != desired:
+            pe.track_id = desired
+    db.flush()
+    playlist_service._touch(db, playlist)
+
+
+def entry_tracks(db: Session, entries: Sequence[ImportEntry]) -> dict[uuid.UUID, Track]:
+    ids = {e.track_id for e in entries if e.track_id}
+    for e in entries:
+        for c in e.candidates or []:
+            try:
+                ids.add(uuid.UUID(str(c.get("track_id"))))
+            except ValueError:
+                continue
+    if not ids:
+        return {}
+    from sqlalchemy.orm import selectinload
+
+    return {
+        t.id: t
+        for t in db.scalars(
+            select(Track).where(Track.id.in_(ids)).options(selectinload(Track.artist_links))
+        ).unique()
+    }

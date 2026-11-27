@@ -148,6 +148,19 @@ class AccountSettings(_Group):
     default_role: Literal["user", "restricted"] = "user"
 
 
+class MatchingSettings(_Group):
+    """Confidence thresholds for linking imported/synchronized entries to local tracks."""
+
+    auto_threshold: int = Field(default=95, ge=50, le=100)
+    review_threshold: int = Field(default=80, ge=40, le=99)
+
+    @model_validator(mode="after")
+    def _ordered(self) -> MatchingSettings:
+        if self.review_threshold >= self.auto_threshold:
+            raise ValueError("review_threshold must be lower than auto_threshold")
+        return self
+
+
 class SetupState(_Group):
     completed: bool = False
     completed_at: str | None = None
@@ -161,6 +174,7 @@ GROUPS: dict[str, type[_Group]] = {
     "library": LibrarySettings,
     "background": BackgroundSettings,
     "accounts": AccountSettings,
+    "matching": MatchingSettings,
 }
 _INTERNAL_GROUPS: dict[str, type[_Group]] = {"setup": SetupState}
 

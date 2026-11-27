@@ -447,6 +447,22 @@ Every `Track` returned to an authenticated user carries `liked: true|false`.
 - `GET /me/history?limit&cursor` → paginated `{ played_at, played_ms, completed, track }` (counted plays, newest first).
 - `DELETE /me/history` — delete your listening history and statistics.
 
+## Playlist imports ✅ (`imports.create`)
+
+Workflow: upload or paste → background matching against the local library → review → apply as an ordered playlist. Imports are private to their owner.
+
+- `POST /imports/file` (multipart: `file`, optional `name`) → `201 { "items": [Import] }`. Accepts a Spotify account-data export (`Playlist1.json` — one import per playlist — or `YourLibrary.json`), CSV (Exportify columns or generic `title`/`artist`/`album`/`duration`/`isrc`), Sonara's JSON export, M3U/M3U8, or plain text. Max 10 MB / 10 000 tracks.
+- `POST /imports/text` body `{ name, text }` — one track per line: `Artist - Title`, `Title by Artist`, or a Spotify track link.
+- `POST /imports/spotify` — importing by Spotify link is not available yet; returns `422` explaining the export alternatives.
+- `GET /imports` · `GET /imports/{id}` → `Import` = `{ id, name, description, source_type, source_ref, state, playlist_id, total, matched, review, unmatched, skipped, error, created_at, finished_at }`; `state` ∈ `queued` | `matching` | `ready` | `applied` | `failed` | `cancelled`.
+- `GET /imports/{id}/entries?status=&limit=100&cursor=` → paginated `{ id, position, title, artists, album, duration_ms, isrc, source_url, status, decision, score, factors, track: Track | null, candidates: [{ score, factors, track }] }`. `status` ∈ `matched` (linked) | `review` (suggested, not linked until accepted) | `unmatched` | `rejected` | `skipped` | `pending`. `decision` ∈ `auto` | `review` | `manual` | `user` | `file` (an M3U path pointing at a library file).
+- `POST /imports/{id}/entries/{entry_id}/decision` body `{ action: "accept" | "select" | "reject" | "skip", track_id? }` — `select` links a track you choose.
+- `POST /imports/{id}/approve` body `{ min_score? }` — accept every review suggestion at or above `min_score` (default: the review threshold).
+- `POST /imports/{id}/apply` body `{ name? }` → `{ import, playlist }`. Creates an `imported` playlist in the original order; entries that are not matched keep their slot as unavailable. Later decisions and retries update the slots.
+- `POST /imports/{id}/retry` — re-run matching for entries that are not matched yet (e.g. after adding music). `POST /imports/{id}/cancel`.
+
+**Matching.** Candidates come from ISRC/MusicBrainz identifiers and accent-insensitive trigram search. Scores combine title (version decorations removed), artists (featured and collaboration credits understood), duration and album, using only factors both sides provide. Version markers are compared explicitly: live, remix, acoustic, instrumental, karaoke, demo, sped up, slowed, cover and extended versions never auto-link to a different version; remaster/radio-edit labels and clean/explicit differences lower confidence to review. Only exact (normalized) titles or shared identifiers can auto-link. Thresholds live in the `matching` settings group: `{ "auto_threshold": 95, "review_threshold": 80 }`.
+
 ## Audit log ✅ (`audit.view`)
 
 `GET /admin/audit-logs?limit&cursor&action=` → paginated `{ id, actor: {id, username} | null, action, target_type, target_id, ip_address, details, created_at }`.
