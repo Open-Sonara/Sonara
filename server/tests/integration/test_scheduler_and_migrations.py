@@ -38,17 +38,17 @@ def test_ensure_system_schedules_is_idempotent(db: Session) -> None:
     scheduling.ensure_system_schedules(db)
     db.commit()
     rows = list(db.scalars(select(ScheduledTask).order_by(ScheduledTask.task_name)))
-    assert [r.task_name for r in rows] == [
+    by_name = {r.task_name: r for r in rows}
+    assert list(by_name) == [
+        "analysis.run",
         "library.scan_scheduled",
         "maintenance.purge_sessions",
         "metadata.enrich",
     ]
     assert all(r.next_run_at > utcnow() for r in rows)
-    assert rows[0].interval_seconds == 360 * 60  # default scan interval
-    assert (rows[2].interval_seconds, rows[2].enabled) == (
-        600,
-        True,
-    )  # MusicBrainz enrichment is on by default
+    assert by_name["library.scan_scheduled"].interval_seconds == 360 * 60  # default scan interval
+    assert (by_name["metadata.enrich"].interval_seconds, by_name["metadata.enrich"].enabled) == (600, True)
+    assert (by_name["analysis.run"].interval_seconds, by_name["analysis.run"].enabled) == (900, True)
 
 
 def test_claim_due_advances_and_skips_locked(db: Session) -> None:

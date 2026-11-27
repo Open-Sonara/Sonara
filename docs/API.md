@@ -270,7 +270,7 @@ PATCH body (all optional): `{ "display_name", "email", "is_active", "roles", "pa
 ## Settings (administration)
 
 ### `GET /settings` ✅ (`system.manage`)
-→ `{ "audio": AudioSettings, "library": LibrarySettings, "background": BackgroundSettings, "accounts": AccountSettings, "matching": MatchingSettings, "acquisition": AcquisitionSettings, "integrations": IntegrationSettings, "metadata": MetadataSettings }`
+→ `{ "audio": AudioSettings, "library": LibrarySettings, "background": BackgroundSettings, "accounts": AccountSettings, "matching": MatchingSettings, "acquisition": AcquisitionSettings, "integrations": IntegrationSettings, "metadata": MetadataSettings, "analysis": AnalysisSettings }`
 
 ### `GET /settings/limits` ✅ (`system.manage`)
 Read-only deployment ceilings from the environment: `{ "max_download_concurrency": 4, "worker_concurrency": 4 }`.
@@ -406,7 +406,7 @@ Adding a library root automatically queues an incremental scan of it. Scheduled 
 ```
 `artists` lists primary artists in tag order, then featured artists. `playability` ∈ `native` (all mainstream browsers) | `some_browsers` (e.g. ALAC: Safari only) | `requires_transcoding` (WMA, APE, WavPack…; transcoding arrives in Phase 8). Only tracks with a present audio file are listed.
 
-- `GET /tracks?sort=title|added&album_id=&artist_id=&genre_id=&uncategorized=&era=&limit=&cursor=` → paginated `Track`. `genre_id` includes sub-genres; `uncategorized=true` lists tracks without any genre; `era` is `before-1950`, a decade such as `1990s`, or `unknown`.
+- `GET /tracks?sort=title|added&album_id=&artist_id=&genre_id=&uncategorized=&era=&mood_id=&language=&limit=&cursor=` → paginated `Track`. `genre_id` includes sub-genres; `uncategorized=true` lists tracks without any genre; `era` is `before-1950`, a decade such as `1990s`, or `unknown`; `mood_id` takes a mood or activity; `language` a BCP 47 code (`zxx` instrumental).
 - `GET /tracks/{id}` → `Track`.
 - `GET /albums?sort=title|added|year|artist&artist_id=&genre_id=&era=&limit=&cursor=` → paginated `Album` = `{ id, title, artist: {id, name}, year, album_type, compilation, track_count, duration_ms, artwork_url, added_at }`. `sort=artist` is not cursor-paginated.
 - `GET /albums/{id}` → `Album` + `{ release_date, label, total_discs, artwork_colors: { primary, vivid, palette[] } | null, tracks: [Track] }` (tracks in disc/track order).
@@ -433,10 +433,10 @@ Genre sources and confidence: `user` 1.0, `embedded` 0.9, `musicbrainz` 0.8 (Las
 
 **Sources and precedence.** Every source's values for a track are stored (`embedded` tags, `filename`, `musicbrainz`). Effective values are chosen per field by the `metadata` settings group's `precedence` (default `authoritative` → `embedded` → `enrichment` → `inferred`), where `authoritative` is identifier-verified provider data, `enrichment` is provider data matched by search, and `inferred` covers guesses such as a title taken from the filename. Artists (with their MusicBrainz ids) and the album identity (album, album artists, compilation flag, release ids) are each taken from a single source. **Fields edited by a person are locked** and are never overwritten by scans, enrichment or precedence changes; unlocking re-resolves the field from the sources. Saving a different precedence re-resolves the whole library in the background.
 
-**Track fields:** `title`, `artists` (names, primary), `featured_artists`, `album` + `album_artist` (one lock: `album`), `track_number`, `disc_number`, `year`, `explicit`, `isrc`, `composer`, `genres`.
+**Track fields:** `title`, `artists` (names, primary), `featured_artists`, `album` + `album_artist` (one lock: `album`), `track_number`, `disc_number`, `year`, `explicit`, `isrc`, `composer`, `genres`, `moods`, `activities`, `languages`.
 
-- `GET /tracks/{id}/metadata` → `{ track: Track, fields: { name: { value, source, locked } }, sources: [{ source, category, verified, values }], genres: [{ id, name, source, confidence }], change_set_id }`. `fields.genres.value` is `[{ id, name }]`; `source` is where the value came from (`user`, `embedded`, `filename`, …).
-- `PATCH /tracks/{id}` body any of `{ title, artists, featured_artists, album, album_artist, track_number, disc_number, year, explicit, isrc, composer, genre_ids, lock: [field], unlock: [field] }` → the metadata object with `change_set_id`. Each edited field is locked. `lock` without a value freezes the current value (`genres`: the current genres become the user's choice). `album: null` removes the track from its album. A field can't be edited or locked and unlocked in the same request.
+- `GET /tracks/{id}/metadata` → `{ track: Track, fields: { name: { value, source, locked } }, sources: [{ source, category, verified, values }], genres: [{ id, name, source, confidence }], moods: [{ id, name, kind, source, confidence }], suggestions: [{ id, name, kind, source, confidence }], change_set_id }`. `fields.genres.value`, `fields.moods.value` and `fields.activities.value` are `[{ id, name }]`; `fields.languages.value` is `[{ code, status, source }]`; `source` is where the value came from (`user`, `embedded`, `filename`, …). `moods` lists every assignment (all sources, including decisions); `suggestions` are uncertain ones waiting for review.
+- `PATCH /tracks/{id}` body any of `{ title, artists, featured_artists, album, album_artist, track_number, disc_number, year, explicit, isrc, composer, genre_ids, mood_ids, activity_ids, languages, lock: [field], unlock: [field] }` → the metadata object with `change_set_id`. Each edited field is locked. `lock` without a value freezes the current value (`genres`: the current genres become the user's choice). `album: null` removes the track from its album. A field can't be edited or locked and unlocked in the same request.
 - `POST /tracks/bulk-edit` body `{ track_ids (≤ 1000), artists?, featured_artists?, album?, album_artist?, disc_number?, year?, explicit?, composer?, genre_ids? | add_genre_ids? + remove_genre_ids?, lock?, unlock? }` → `ChangeSet`. Title, track number and ISRC can't be bulk-set.
 - `GET /albums/{id}/metadata` · `PATCH /albums/{id}` body any of `{ title, album_artist, release_year, release_date (YYYY-MM-DD), original_year, label, album_type, compilation, lock, unlock }` → `{ id, fields: { name: { value, locked } }, change_set_id }`. `album_type` ∈ `album`, `single`, `ep`, `compilation`, `live`, `soundtrack`, `remix`, `other`. Renaming (or changing the album artist) keeps the old identity as an alias, so files tagged with the old title stay on this album. `409` (with `details.album_id`) when another album by the same artist already has the title: merge instead.
 - `GET /artists/{id}/metadata` · `PATCH /artists/{id}` body any of `{ name, sort_name, lock, unlock }`. Renaming keeps the old spelling as an alias; the sort name follows the name unless locked. `409` (with `details.artist_id`) when another artist already has the name: merge instead.
@@ -447,6 +447,40 @@ Genre sources and confidence: `user` 1.0, `embedded` 0.9, `musicbrainz` 0.8 (Las
 - `GET /metadata/changes?entity_type=&entity_id=&limit=&cursor=` → paginated `ChangeSet` = `{ id, actor: {id, username} | null, source, action (edit | bulk_edit | merge | undo), entity_type, entity_count, summary, undoable, undone_at, reverts_id, created_at }`.
 - `GET /metadata/changes/{id}` → `ChangeSet` + `entries: [{ entity_type, entity_id, field, old_value, new_value, old_locked, new_locked, created_at }]`.
 - `POST /metadata/changes/{id}/undo` → `{ change_set (the undo, itself undoable), conflicts: [{ entity_type, entity_id, field, reason }] }`. Fields changed again since are reported as conflicts and left alone; lock states are restored. `409` if already undone or not undoable.
+
+## Moods, activities and languages ✅
+
+Moods (Happy, Energetic, Relaxed, Melancholic, Romantic, Atmospheric, Aggressive, Dark, Nostalgic, Uplifting, Focused, Dreamy, Emotional, Peaceful) and listening activities (Gaming, Working, Studying, Driving, Exercising, Sleeping, Relaxing, Parties, Background listening, Late-night listening) are subjective, so every assignment keeps its **source** and **confidence**:
+
+| Source | Confidence | From |
+|--------|-----------|------|
+| `embedded` | 0.9 | the file's MOOD tag (aliases: "chill" → Relaxed, "workout" → Exercising…) |
+| `musicbrainz` | 0.7 | MusicBrainz tags naming a mood or activity |
+| `analysis` | 0.35–0.7 | local audio analysis (energy, tempo, mode, brightness…) |
+| `rules` | 0.45–0.85 | genres, moods and audio features (e.g. video game music → Gaming; high energy at 115–165 BPM → Exercising) |
+
+Automatic assignments at **0.5 or more** count; those between 0.35 and 0.5 are **suggestions** for review. Analysis- and rule-based inference is controlled by `background.auto_categorize`; tag-based moods always apply. A person can accept or dismiss a single suggestion (kept across re-classification), or set the whole list in the editor (`mood_ids` / `activity_ids` lock the list; automatic values stop applying until unlocked).
+
+Languages are BCP 47 codes (`zxx` = instrumental, `mul` = mixed). The file's LANGUAGE tag is `known` (ISO 639-2 codes and English names are normalized: `eng` → `en`); MusicBrainz release language, the title's writing system (Hangul → `ko`, kana → `ja`, Thai, Greek, Hebrew, Georgian, Armenian) and instrumental markers in the title or genre are `inferred`. An artist's nationality is never used. Effective languages: the user's choice, else known languages, else the most confident inference ≥ 0.6; none means unknown (`und` in counts).
+
+- `GET /moods` (`library.view`) → `{ moods: [Mood], activities: [Mood] }`; `Mood` = `{ id, name, slug, kind, description, track_count }`. `GET /moods/{id}` → `Mood`. Browse with `GET /tracks?mood_id=`.
+- `GET /languages` → `{ items: [{ code, track_count }] }` (`und` = tracks without a language).
+- `POST /tracks/{id}/moods/{mood_id}/accept` · `POST …/dismiss` · `DELETE …/decision` (`metadata.edit`) → `204`.
+- `GET /metadata/review` (`metadata.edit`) → `{ enrichment, genres, moods, unknown_language }` counts for the review dashboard.
+- `GET /metadata/review/moods?limit=50&offset=0` → `{ items: [{ track: Track, suggestions: [{ id, name, kind, source, confidence }] }], total }`.
+
+## Audio analysis ✅
+
+Optional, local, CPU-only (FFmpeg decodes, numpy analyzes; no external service). Each track's audio file is analyzed once and kept until the file changes or the analyzer version changes; files that can't be decoded are not retried until then. The `analysis.run` schedule works through the library every 15 minutes on the `analysis` queue, one file at a time, with FFmpeg at low CPU priority.
+
+Measured: integrated loudness (ITU-R BS.1770 / EBU R128, LUFS), loudness range (EBU Tech 3342, LU), sample peak (dBFS), tempo (BPM with a regularity score), musical key and mode (with Camelot code and a confidence), leading/trailing silence. **Estimates** (labelled as such): energy and danceability. Instrumentalness, vocal presence, acousticness, embeddings and GPU acceleration need machine-learning models that are not part of this build (listed in `not_included`).
+
+- `GET /tracks/{id}/analysis` (`library.view`) → `{ features: { status (ok | failed), error, analyzer_version, duration_ms, loudness_lufs, loudness_range_lu, peak_dbfs, bpm, bpm_confidence, key, mode, camelot, key_confidence, energy_estimate, danceability_estimate, leading_silence_ms, trailing_silence_ms, analyzed_at, stale, not_included } | null }`.
+- `POST /tracks/{id}/analysis` (`metadata.edit`) → analyze now (seconds); `503` when FFmpeg is not installed.
+- `GET /metadata/analysis` (`metadata.edit`) → `{ enabled, ffmpeg_available, problem, analyzer_version, max_minutes, counts: { analyzed, failed, pending }, not_included }`.
+- `POST /metadata/analysis/run` → `202` — start a run now.
+
+**Settings group `analysis`** (`metadata.edit`): `{ "enabled": true, "max_minutes": 15 }` — `max_minutes` (1–60) caps how much of each file is analyzed.
 
 ## MusicBrainz enrichment ✅ (`metadata.edit`)
 
@@ -605,7 +639,7 @@ Endpoints (prefix `/integrations/spotify`):
 | Transcoding | `GET /tracks/{id}/stream?quality=` on-demand transcoding with cache | 8 |
 | Playlist covers & merge | `POST /playlists/{id}/artwork` (upload), `POST /playlists/{id}/merge` | 3 (UI phase) |
 | Real-time | `GET /events` (SSE) | 5 |
-| Categories | `GET /moods`, activities, languages, classification review dashboard, `POST /library/analyze`, duplicates | 6 |
+| Duplicates | Fingerprints (Chromaprint), duplicate groups, keep both / keep best / merge / ignore | 6 |
 | Discovery | `GET /recommendations`, `GET /mixes`, `GET /radio/track/{id}`, `GET /radio/artist/{id}`, smart playlists | 7 |
 | Connect | `POST /playback/transfer`, `/ws/connect` | 8 |
 | Statistics | `GET /statistics/overview`, `/artists`, `/tracks`, `/genres`, `/history`, `/wrapped` | 9 |

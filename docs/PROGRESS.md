@@ -27,8 +27,8 @@ _Last updated: 2026-11-27_
 | Web | Persistent player store (queue logic, Media Session) | ✅ | Wired to real tracks with the Phase 2 UI |
 | Deploy | Server, web, gateway Dockerfiles; docker-compose.yml; .env.example | 🚧 | Caddyfile validated locally; images build in CI |
 | CI/CD | Lint/type/test workflows; multi-arch GHCR publishing | 🚧 | |
-| Tests | Backend unit + integration (275 tests through Phase 6b) | ✅ | Spotify and MusicBrainz tested against mock web services |
-| Tests | Playwright e2e (setup, auth, admin, library, playlists, imports, downloads, subscriptions, integrations, layout, mobile — 19 specs) | ✅ | Passed locally against API + worker + scheduler behind the real Caddy config; CI blocked by GitHub billing lock |
+| Tests | Backend unit + integration (288 tests through Phase 6c) | ✅ | Spotify and MusicBrainz against mock web services; audio analysis against synthesized signals |
+| Tests | Playwright e2e (setup, auth, admin, library, playlists, imports, downloads, subscriptions, integrations, metadata, layout, mobile — 21 tests) | ✅ | Passed locally against API + worker + scheduler behind the real Caddy config; CI blocked by GitHub billing lock |
 | Docs | README, INSTALLATION, CONFIGURATION, TROUBLESHOOTING, API, SECURITY, CONTRIBUTING, AGENTS, CHANGELOG | ✅ | Kept current with each change |
 
 ## Phase 2 — Core music library
@@ -93,9 +93,9 @@ _Last updated: 2026-11-27_
 | 6a: Editor API: single and bulk track edits, album/artist edits, locks, history, undo with conflicts | ✅ | |
 | 6a: Artist/album merges and renames that survive rescans; artwork replacement | ✅ | Merges are not undoable |
 | 6a: Genre/era/uncategorized browsing filters; eras endpoint | ✅ | |
-| 6a: Web UI (editor, bulk edit, genre management, genre/era browsing, change history) | ⬜ | |
+| 6a: Web UI (editor, bulk edit, genre management, genre/era browsing, change history) | ✅ | |
 | 6b: MusicBrainz + Cover Art Archive enrichment (identifier-verified and search matches, artwork, refresh schedule) | ✅ | Backend; tested against a mock web service. Web UI ⬜ |
-| 6c: Moods, activities, languages with confidence/provenance; optional local audio analysis; classification review dashboard | ⬜ | |
+| 6c: Moods, activities, languages with confidence/provenance; optional local audio analysis; classification review dashboard | ✅ | Backend. FFmpeg decoding is verified in CI/Docker (not on the Windows dev machine). ML features, embeddings and GPU are not in this build. Web UI ⬜ |
 | 6d: Chromaprint fingerprints and duplicate detection (keep both / keep best / merge / ignore) | ⬜ | Carried over from 4b |
 
 ## Phases 7–10

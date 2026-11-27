@@ -108,3 +108,10 @@ def metadata_enrich(entity_id: str | None = None) -> dict[str, int]:
     from sonara.services.metadata import enrichment
 
     return enrichment.run_pending()
+
+
+@celery_app.task(name="analysis.run", queue="analysis")
+def analysis_run(entity_id: str | None = None) -> dict[str, int]:
+    from sonara.services.analysis import service
+
+    return service.run_pending()

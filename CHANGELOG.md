@@ -67,6 +67,13 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
   spelling-insensitive matching, aliases, an ignore list, review-flagged genres from unknown tags, and
   create/rename/re-parent/merge/delete; tracks and albums filterable by genre (including sub-genres), uncategorized
   and era (decades from release years, future decades automatic). Files scanned before the upgrade are re-read once.
+- Moods, activities, languages and audio analysis (Phase 6c backend): seeded moods and listening activities with
+  tag aliases, classification from file tags, MusicBrainz tags, local audio analysis and rules with source and
+  confidence, review suggestions with accept/dismiss, editor locks; languages from tags, MusicBrainz, writing
+  system and instrumental markers (never nationality); optional CPU-only analysis with FFmpeg + numpy measuring
+  EBU R128 loudness and loudness range, peak, tempo, key (with Camelot) and silence, plus labelled energy and
+  danceability estimates; review dashboard counts; browsing by mood, activity and language. Mood and language
+  tags are now read from files.
 - MusicBrainz enrichment (Phase 6b backend): background lookups by recording id, ISRC or version-aware search,
   verified matches applied as authoritative data and search matches as enrichment (locks always respected),
   album-preserving release choice, genres mapped through the taxonomy, label/album type/original year/language,

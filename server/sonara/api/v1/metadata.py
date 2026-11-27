@@ -14,7 +14,18 @@ from sonara.api.deps import DB, ClientIP, require
 from sonara.api.v1._tracks import track_outs
 from sonara.core.errors import ValidationFailed
 from sonara.core.pagination import DEFAULT_LIMIT, MAX_LIMIT
-from sonara.models import Album, Artist, Genre, MetadataChangeSet, MetadataHistory, Track, TrackGenre, User
+from sonara.models import (
+    Album,
+    Artist,
+    Genre,
+    MetadataChangeSet,
+    MetadataHistory,
+    Mood,
+    Track,
+    TrackGenre,
+    TrackMood,
+    User,
+)
 from sonara.schemas.accounts import UserRef
 from sonara.schemas.common import Items, Page, Schema, UTCDateTime
 from sonara.schemas.library import TrackOut, artwork_url
@@ -213,11 +224,21 @@ class GenreAssignmentOut(Schema):
     confidence: float
 
 
+class MoodAssignmentOut(Schema):
+    id: uuid.UUID
+    name: str
+    kind: str
+    source: str
+    confidence: float
+
+
 class TrackMetadataOut(Schema):
     track: TrackOut
     fields: dict[str, FieldOut]
     sources: list[SourceOut]
     genres: list[GenreAssignmentOut]
+    moods: list[MoodAssignmentOut]
+    suggestions: list[MoodAssignmentOut]
     change_set_id: uuid.UUID | None = None
 
 
@@ -264,6 +285,32 @@ def _track_metadata(
         source="user" if "genres" in locks else (assigned[0][1] if assigned else None),
         locked="genres" in locks,
     )
+    from sonara.services.metadata import categories
+
+    mood_names = {m.id: m for m in db.scalars(select(Mood))}
+    effective_moods = categories.effective_moods(db, [track.id]).get(track.id, [])
+    for name, kind in (("moods", "mood"), ("activities", "activity")):
+        fields[name] = FieldOut(
+            value=[
+                {"id": str(m), "name": mood_names[m].name}
+                for m in effective_moods
+                if mood_names[m].kind == kind
+            ],
+            source="user" if name in locks else None,
+            locked=name in locks,
+        )
+    languages = categories.effective_languages(db, [track.id]).get(track.id, [])
+    fields["languages"] = FieldOut(
+        value=[{"code": code, "status": status, "source": source} for code, status, source in languages],
+        source="user" if "languages" in locks else (languages[0][2] if languages else None),
+        locked="languages" in locks,
+    )
+    mood_rows = db.execute(
+        select(TrackMood.mood_id, TrackMood.source, TrackMood.confidence)
+        .where(TrackMood.track_id == track.id)
+        .order_by(TrackMood.confidence.desc())
+    ).all()
+    pending = categories.suggestions(db, [track.id]).get(track.id, [])
     all_genres = db.execute(
         select(TrackGenre.genre_id, Genre.name, TrackGenre.source, TrackGenre.confidence)
         .join(Genre, Genre.id == TrackGenre.genre_id)
@@ -280,6 +327,16 @@ def _track_metadata(
             for s in sorted(load_sources(db, track.id), key=lambda s: s.source)
         ],
         genres=[GenreAssignmentOut(id=g, name=n, source=s, confidence=float(c)) for g, n, s, c in all_genres],
+        moods=[
+            MoodAssignmentOut(
+                id=m, name=mood_names[m].name, kind=mood_names[m].kind, source=s, confidence=float(c)
+            )
+            for m, s, c in mood_rows
+        ],
+        suggestions=[
+            MoodAssignmentOut(id=m, name=mood_names[m].name, kind=mood_names[m].kind, source=s, confidence=c)
+            for m, s, c in pending
+        ],
         change_set_id=change_set.id if change_set else None,
     )
 
@@ -319,6 +376,9 @@ class TrackEditIn(Schema):
     isrc: str | None = Field(default=None, max_length=20)
     composer: str | None = Field(default=None, max_length=500)
     genre_ids: list[uuid.UUID] | None = Field(default=None, max_length=10)
+    mood_ids: list[uuid.UUID] | None = Field(default=None, max_length=20)
+    activity_ids: list[uuid.UUID] | None = Field(default=None, max_length=20)
+    languages: list[str] | None = Field(default=None, max_length=10)
     lock: list[str] = Field(default_factory=list, max_length=20)
     unlock: list[str] = Field(default_factory=list, max_length=20)
 
@@ -328,6 +388,12 @@ class TrackEditIn(Schema):
             value = getattr(self, name)
             if name == "genre_ids":
                 out["genres"] = value or []
+            elif name == "mood_ids":
+                out["moods"] = value or []
+            elif name == "activity_ids":
+                out["activities"] = value or []
+            elif name == "languages":
+                out["languages"] = value or []
             elif name in ("title", "artists") and value is None:
                 raise ValidationFailed({name: ["cannot be empty"]})
             elif name == "featured_artists":

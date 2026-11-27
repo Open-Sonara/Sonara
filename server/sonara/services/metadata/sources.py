@@ -89,6 +89,8 @@ def embedded_values(meta: AudioMetadata) -> dict[str, Any]:
         "mb_release_group_id": meta.mb_release_group_id,
         "mb_artist_ids": list(meta.mb_artist_ids),
         "genres": list(meta.genres),
+        "moods": list(meta.moods),
+        "languages": list(meta.languages),
     }
     return {k: v for k, v in values.items() if _present(v)}
 

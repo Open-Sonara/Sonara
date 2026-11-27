@@ -62,6 +62,8 @@ class AudioMetadata:
     date: str | None = None  # ISO yyyy[-mm[-dd]]
     original_year: int | None = None
     genres: list[str] = field(default_factory=list)
+    moods: list[str] = field(default_factory=list)
+    languages: list[str] = field(default_factory=list)
     isrc: str | None = None
     composer: str | None = None
     label: str | None = None
@@ -200,6 +202,8 @@ def _from_vorbis(tags: Any, meta: AudioMetadata) -> None:
     meta.date, meta.year = _date(first("date", "year"))
     _, meta.original_year = _date(first("originaldate", "originalyear"))
     meta.genres = many("genre")
+    meta.moods = many("mood")
+    meta.languages = many("language")
     meta.isrc = first("isrc")
     meta.composer = first("composer")
     meta.label = first("label", "organization", "publisher")
@@ -236,6 +240,8 @@ def _from_id3(tags: Any, meta: AudioMetadata) -> None:
     _, meta.original_year = _date(_first(text("TDOR")))
     tcon = tags.get("TCON")
     meta.genres = _strings(getattr(tcon, "genres", None)) if tcon is not None else []
+    meta.moods = text("TMOO") or txxx("MOOD")
+    meta.languages = text("TLAN") or txxx("LANGUAGE")
     meta.isrc = _first(text("TSRC"))
     meta.composer = _first(text("TCOM"))
     meta.label = _first(text("TPUB"))
@@ -275,6 +281,8 @@ def _from_mp4(tags: Any, meta: AudioMetadata) -> None:
         meta.disc_number, meta.disc_total = _pair(disk[0])
     meta.date, meta.year = _date(_first(tags.get("\xa9day")))
     meta.genres = _strings(tags.get("\xa9gen"))
+    meta.moods = free("MOOD")
+    meta.languages = free("LANGUAGE")
     meta.isrc = _first(free("ISRC"))
     meta.composer = _first(tags.get("\xa9wrt"))
     meta.label = _first(free("LABEL"))

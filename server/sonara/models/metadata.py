@@ -6,7 +6,19 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import Boolean, Float, ForeignKey, Index, Integer, SmallInteger, String, Text, func, text
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    SmallInteger,
+    String,
+    Text,
+    func,
+    text,
+)
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -184,3 +196,89 @@ class TrackEnrichment(Base):
         Index("ix_track_enrichment_status", "provider", "status"),
         Index("ix_track_enrichment_next_attempt", "next_attempt_at"),
     )
+
+
+class Mood(UUIDPrimaryKey, Timestamps, Base):
+    """A mood (``kind='mood'``) or listening activity (``kind='activity'``) a track can belong to."""
+
+    __tablename__ = "moods"
+
+    name: Mapped[str] = mapped_column(String(60), nullable=False)
+    slug: Mapped[str] = mapped_column(String(80), unique=True, nullable=False)
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    description: Mapped[str | None] = mapped_column(Text)
+    is_system: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    position: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default="0")
+
+
+class MoodAlias(Base):
+    """A tag spelling ("chill", "workout") that means a mood or activity."""
+
+    __tablename__ = "mood_aliases"
+
+    alias: Mapped[str] = mapped_column(String(80), primary_key=True)
+    mood_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("moods.id", ondelete="CASCADE"), nullable=False)
+    source: Mapped[str] = mapped_column(String(16), nullable=False, server_default="system")
+
+
+class TrackMood(Base):
+    __tablename__ = "track_moods"
+
+    track_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tracks.id", ondelete="CASCADE"), primary_key=True)
+    mood_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("moods.id", ondelete="CASCADE"), primary_key=True)
+    source: Mapped[str] = mapped_column(String(24), primary_key=True)
+    confidence: Mapped[float] = mapped_column(Float, nullable=False, server_default=text("1"))
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now(), nullable=False)
+
+    __table_args__ = (Index("ix_track_moods_mood_id", "mood_id"),)
+
+
+class TrackLanguage(Base):
+    """A language sung or spoken on a track (BCP 47; ``zxx`` = instrumental, ``mul`` = mixed)."""
+
+    __tablename__ = "track_languages"
+
+    track_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tracks.id", ondelete="CASCADE"), primary_key=True)
+    language: Mapped[str] = mapped_column(String(16), primary_key=True)
+    source: Mapped[str] = mapped_column(String(24), primary_key=True)
+    status: Mapped[str] = mapped_column(String(16), nullable=False)  # known | inferred
+    confidence: Mapped[float] = mapped_column(Float, nullable=False, server_default=text("1"))
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now(), nullable=False)
+
+    __table_args__ = (Index("ix_track_languages_language", "language"),)
+
+
+class AudioFeatures(Base):
+    """Results of local audio analysis for one audio file (kept until the file changes)."""
+
+    __tablename__ = "audio_features"
+
+    audio_file_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("audio_files.id", ondelete="CASCADE"), primary_key=True
+    )
+    analyzer_version: Mapped[int] = mapped_column(SmallInteger, nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False)  # ok | failed
+    error: Mapped[str | None] = mapped_column(Text)
+    file_size: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    file_mtime: Mapped[datetime] = mapped_column(nullable=False)
+    duration_ms: Mapped[int | None] = mapped_column(Integer)
+    loudness_lufs: Mapped[float | None] = mapped_column(Float)
+    loudness_range_lu: Mapped[float | None] = mapped_column(Float)
+    peak_dbfs: Mapped[float | None] = mapped_column(Float)
+    bpm: Mapped[float | None] = mapped_column(Float)
+    bpm_confidence: Mapped[float | None] = mapped_column(Float)
+    musical_key: Mapped[str | None] = mapped_column(String(4))
+    mode: Mapped[str | None] = mapped_column(String(8))
+    camelot: Mapped[str | None] = mapped_column(String(4))
+    key_confidence: Mapped[float | None] = mapped_column(Float)
+    energy: Mapped[float | None] = mapped_column(Float)
+    danceability: Mapped[float | None] = mapped_column(Float)
+    onset_rate: Mapped[float | None] = mapped_column(Float)
+    brightness_hz: Mapped[float | None] = mapped_column(Float)
+    leading_silence_ms: Mapped[int | None] = mapped_column(Integer)
+    trailing_silence_ms: Mapped[int | None] = mapped_column(Integer)
+    # Need optional machine-learning models that this build does not include; always empty for now.
+    instrumentalness: Mapped[float | None] = mapped_column(Float)
+    vocal_presence: Mapped[float | None] = mapped_column(Float)
+    acousticness: Mapped[float | None] = mapped_column(Float)
+    analyzed_at: Mapped[datetime] = mapped_column(server_default=func.now(), nullable=False)

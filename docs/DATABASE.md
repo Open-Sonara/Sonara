@@ -170,17 +170,17 @@ Per-track provider state: (`track_id` FK cascade, `provider`) PK, `status` (`pen
 ### `artist_aliases` / `album_aliases` — Phase 6 (implemented, migration 0009)
 Old identities kept after renames and merges so rescans link files to the edited entity. `artist_aliases`: `name_normalized` PK, `artist_id` FK (cascade), `source`, `created_at`. `album_aliases`: (`album_artist_id` FK artists, `title_normalized`) PK, `album_id` FK (cascade), `created_at`.
 
-### `moods`, `track_moods` — Phase 6
-`moods`: `id`, `name`, `slug`, `kind` (`mood`/`activity`). `track_moods`: `track_id`, `mood_id`, `source`, `confidence`, `created_at`.
+### `moods`, `mood_aliases`, `track_moods` — Phase 6 (implemented, migration 0011)
+`moods`: `id`, `name`, `slug` unique, `kind` (`mood`/`activity`), `description`, `is_system`, `position`, timestamps; seeded with the specification's 14 moods and 10 activities. `mood_aliases`: `alias` (normalized tag spelling) PK, `mood_id` FK (cascade), `source`. `track_moods`: `track_id`, `mood_id`, `source` (`embedded`/`musicbrainz`/`analysis`/`rules` automatic; `accepted`/`dismissed` decisions; `user` when the list is locked), `confidence`, `created_at`; PK (track_id, mood_id, source).
 
 ### `tags`, `track_tags` — Phase 6
 User/custom tags. `tags`: `id`, `name`, `slug` unique, `created_by`. `track_tags`: `track_id`, `tag_id`, `source`, `created_at`.
 
-### `track_languages` — Phase 6
-`track_id`, `language` (BCP-47 or special values `zxx` = instrumental, `mul` = mixed, `und` = unknown), `status` (`known`/`inferred`), `source`, `confidence`.
+### `track_languages` — Phase 6 (implemented, migration 0011)
+`track_id`, `language` (BCP 47; `zxx` = instrumental, `mul` = mixed; unknown is the absence of rows), `source` (`embedded`/`musicbrainz`/`title`/`rules`/`user`), `status` (`known`/`inferred`), `confidence`, `created_at`. PK (track_id, language, source).
 
-### `audio_features` — Phase 6
-`audio_file_id` PK/FK (cascade), `analyzer_version`, `bpm`, `bpm_confidence`, `musical_key`, `key_confidence`, `loudness_lufs`, `peak_dbfs`, `dynamic_range_db`, `energy`, `danceability`, `acousticness`, `instrumentalness`, `vocal_presence`, `leading_silence_ms`, `trailing_silence_ms`, `embedding vector/real[] null`, `analyzed_at`. Subjective estimates are labeled as estimates in the API.
+### `audio_features` — Phase 6 (implemented, migration 0011)
+`audio_file_id` PK/FK (cascade), `analyzer_version`, `status` (`ok`/`failed`), `error`, `file_size` + `file_mtime` (the file version analyzed), `duration_ms`, `loudness_lufs`, `loudness_range_lu` (the design's dynamic range), `peak_dbfs`, `bpm`, `bpm_confidence`, `musical_key`, `mode`, `camelot`, `key_confidence`, `energy`, `danceability` (estimates), `onset_rate`, `brightness_hz`, `leading_silence_ms`, `trailing_silence_ms`, `instrumentalness`/`vocal_presence`/`acousticness` (reserved for optional ML models; empty in this build), `analyzed_at`. Embeddings are not stored yet.
 
 ### `audio_fingerprints` — Phase 4
 `audio_file_id` PK/FK (cascade), `algorithm` (`chromaprint`), `fingerprint` text (compressed), `duration_s`, `created_at`.

@@ -65,6 +65,7 @@ class CatalogCache:
     album_locks: dict[uuid.UUID, set[str]] = field(default_factory=dict)
     _precedence: tuple[str, ...] | None = None
     _genres: GenreIndex | None = None
+    _infer: bool | None = None
 
     def precedence(self, db: Session) -> tuple[str, ...]:
         if self._precedence is None:
@@ -73,6 +74,13 @@ class CatalogCache:
             group = get_group(db, "metadata", MetadataSettings)
             self._precedence = sources.normalize_precedence(group.precedence)
         return self._precedence
+
+    def infer(self, db: Session) -> bool:
+        if self._infer is None:
+            from sonara.services.settings import BackgroundSettings, get_group
+
+            self._infer = get_group(db, "background", BackgroundSettings).auto_categorize
+        return self._infer
 
     def genres(self, db: Session) -> GenreIndex:
         if self._genres is None:
@@ -266,6 +274,9 @@ def resolve_and_apply(
         locks = locked_fields(db, "track", track.id)
         _apply_resolved(db, track, resolved, locks, cache, artwork_id)
     classify_tracks(db, [track.id], cache.genres(db))
+    from sonara.services.metadata import categories
+
+    categories.classify_tracks(db, [track.id], infer=cache.infer(db))
     return resolved
 
 

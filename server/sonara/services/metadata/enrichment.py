@@ -285,6 +285,7 @@ def values_from(rec: mb.Recording, release: mb.ReleaseRef | None, info: mb.Relea
         if info is not None:
             values["label"] = info.labels[0] if info.labels else None
             values["language"] = info.language
+    values["tags"] = [name for name, count in rec.tags if count > 0][:15]  # folksonomy; may name moods
     genres = [name for name, count in rec.genres if count > 0]
     if info is not None:
         genres += [name for name, count in info.genres if count > 0 and name not in genres]

@@ -28,6 +28,7 @@ from sonara.models import (
     AudioFile,
     Genre,
     MetadataChangeSet,
+    Mood,
     Track,
     TrackArtist,
     User,
@@ -44,11 +45,12 @@ from sonara.services.library.catalog import (
     set_role_links,
 )
 from sonara.services.library.text import fold, sort_name
+from sonara.services.metadata import categories, history
 from sonara.services.metadata import genres as genre_service
-from sonara.services.metadata import history
 
 TRACK_FIELDS = ("title", "artists", "featured_artists", "album", "track_number", "disc_number", "year",
-                "explicit", "isrc", "composer", "genres")  # fmt: skip
+                "explicit", "isrc", "composer", "genres", "moods", "activities", "languages")  # fmt: skip
+_MOOD_KIND = {"moods": "mood", "activities": "activity"}
 BULK_FIELDS = frozenset(TRACK_FIELDS) - {"title", "track_number", "isrc"}
 ALBUM_FIELDS = ("title", "album_artist", "release_year", "release_date", "original_year", "label", "album_type",
                 "compilation", "artwork")  # fmt: skip
@@ -81,6 +83,9 @@ def track_snapshot(db: Session, track: Track) -> dict[str, Any]:
         "isrc": track.isrc,
         "composer": track.composer,
         "genres": [str(g) for g in genre_service.user_genre_ids(db, track.id)],
+        "moods": [str(m) for m in categories.user_moods(db, track.id, "mood")],
+        "activities": [str(m) for m in categories.user_moods(db, track.id, "activity")],
+        "languages": categories.user_languages(db, track.id),
     }
 
 
@@ -194,6 +199,11 @@ def _apply_track_change(db: Session, track: Track, name: str, value: Any, cache:
         track.composer = composer[:500] if composer else None
     elif name == "genres":
         genre_service.set_user_genres(db, track.id, genre_service.require_genres(db, value or []))
+    elif name in _MOOD_KIND:
+        ids = categories.require_moods(db, value or [], _MOOD_KIND[name], name)
+        categories.set_user_moods(db, track.id, _MOOD_KIND[name], ids)
+    elif name == "languages":
+        categories.set_user_languages(db, track.id, categories.require_languages(value or []))
     else:  # pragma: no cover - guarded by callers
         raise ValidationFailed({name: ["not editable"]})
 
@@ -215,6 +225,12 @@ def _restore_track_field(db: Session, track: Track, name: str, value: Any, cache
             track.album_id = uuid.UUID(value["id"])
         else:
             _set_album(db, track, value.get("title"), value.get("album_artist"), cache)
+    elif name in _MOOD_KIND:
+        wanted = [uuid.UUID(m) for m in value or []]
+        known = set(db.scalars(select(Mood.id).where(Mood.id.in_(wanted)))) if wanted else set()
+        categories.set_user_moods(db, track.id, _MOOD_KIND[name], [m for m in wanted if m in known])
+    elif name == "languages":
+        categories.set_user_languages(db, track.id, list(value or []))
     elif name == "genres":
         ids = [uuid.UUID(g) for g in value or []]
         known = set(db.scalars(select(Genre.id).where(Genre.id.in_(ids)))) if ids else set()
@@ -243,6 +259,7 @@ def _finish_track(
         resolve_and_apply(db, track, cache=cache)
     else:
         genre_service.classify_tracks(db, [track.id], cache.genres(db))
+        categories.classify_tracks(db, [track.id], infer=cache.infer(db))
         sources = dict(track.field_sources or {})
         for name in locks_now:
             sources[name] = "user"
@@ -301,12 +318,28 @@ def edit_track(
         # Locking genres without choosing keeps the current genres as the user's choice.
         current_genres = genre_service.track_genres(db, [track.id]).get(track.id, [])
         genre_service.set_user_genres(db, track.id, [g.id for g, _, _ in current_genres])
+    for name, kind in _MOOD_KIND.items():
+        if name in lock and name not in changes:
+            effective = categories.effective_moods(db, [track.id]).get(track.id, [])
+            kinds = (
+                dict(db.execute(select(Mood.id, Mood.kind).where(Mood.id.in_(effective))).all())
+                if effective
+                else {}
+            )
+            categories.set_user_moods(db, track.id, kind, [m for m in effective if kinds.get(m) == kind])
+    if "languages" in lock and "languages" not in changes:
+        current_languages = categories.effective_languages(db, [track.id]).get(track.id, [])
+        categories.set_user_languages(db, track.id, [code for code, _, _ in current_languages])
     for name in edited | lock:
         history.set_lock(db, "track", track.id, name, True, user.id if user else None)
     for name in unlock:
         history.set_lock(db, "track", track.id, name, False, None)
         if name == "genres":
             genre_service.set_user_genres(db, track.id, [])
+        elif name in _MOOD_KIND:
+            categories.set_user_moods(db, track.id, _MOOD_KIND[name], [])
+        elif name == "languages":
+            categories.set_user_languages(db, track.id, [])
     _finish_track(db, user, track, change_set, before, locks_before, cache, reresolve=bool(unlock),
                   old_album_id=old_album_id, old_artist_ids=old_artists)  # fmt: skip
 

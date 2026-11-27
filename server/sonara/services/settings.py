@@ -222,6 +222,14 @@ class MetadataSettings(_Group):
         return value
 
 
+class AnalysisSettings(_Group):
+    """Local audio analysis (FFmpeg + numpy, CPU only). Machine-learning analysis, embeddings and GPU
+    acceleration are not part of this build."""
+
+    enabled: bool = True
+    max_minutes: int = Field(default=15, ge=1, le=60)
+
+
 class SetupState(_Group):
     completed: bool = False
     completed_at: str | None = None
@@ -239,6 +247,7 @@ GROUPS: dict[str, type[_Group]] = {
     "acquisition": AcquisitionSettings,
     "integrations": IntegrationSettings,
     "metadata": MetadataSettings,
+    "analysis": AnalysisSettings,
 }
 _INTERNAL_GROUPS: dict[str, type[_Group]] = {"setup": SetupState}
 

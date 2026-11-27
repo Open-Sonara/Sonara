@@ -46,6 +46,8 @@ Start with `docker compose ps` and `docker compose logs -f api worker scheduler 
 - **MusicBrainz enrichment is slow or shows "MusicBrainz is busy".** MusicBrainz allows about one request per second, so a first pass over a large library takes hours; when it answers 503 the worker backs off and retries later. Progress: `GET /api/v1/metadata/enrichment`.
 - **A track got the wrong MusicBrainz match.** Pick the right recording in the editor's MusicBrainz tab, or reject the match (it won't be looked up automatically again). Edited fields are locked and never changed by enrichment.
 - **I don't want Sonara to contact MusicBrainz.** Remove `musicbrainz` and `coverartarchive` from the library enrichment providers (or turn enrichment off).
+- **Audio analysis says FFmpeg is missing.** The Docker image includes FFmpeg; a manual install needs `ffmpeg` on the worker's PATH. Status: `GET /api/v1/metadata/analysis`.
+- **A track was put in the wrong mood or activity.** Dismiss it (review dashboard or the editor), or set the list yourself in the editor, which locks it. Analysis-based moods are estimates; turn them off with `background.auto_categorize`.
 - **Two albums or artists should be one.** Use merge (album or artist page → Merge). Merges can't be undone, so check the selection first.
 
 ## Resetting
