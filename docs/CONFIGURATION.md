@@ -62,6 +62,8 @@ Edited in *Settings → Server* or via `PUT /api/v1/settings/{group}`. See [API.
 | `library` | Organization template for acquired files (default `{album_artist}/{album}/{disc_track} - {title}`), excluded patterns, metadata enrichment providers. Existing files are never reorganized without explicit action. |
 | `background` | Scan schedule, filesystem watching, default playlist sync frequency, download concurrency, metadata refresh interval, automatic categorization, maintenance window. |
 | `accounts` | Public registration (off by default) and the role given to self-registered users. |
+| `matching` | Confidence thresholds for linking imported tracks: `auto_threshold` (default 95) links automatically, `review_threshold` (default 80) proposes a match for review. |
+| `acquisition` | Enable/pause acquisition, require approval, destination managed library, file-size and duration limits, minimum free disk space. Only administrator-authorized sources can ever be acquired. |
 
 ### Organization template placeholders
 
