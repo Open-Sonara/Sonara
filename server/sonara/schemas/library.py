@@ -28,6 +28,12 @@ class AlbumRef(Schema):
     title: str
 
 
+class GenreRef(Schema):
+    id: uuid.UUID
+    name: str
+    slug: str
+
+
 class AudioFormat(Schema):
     codec: str
     container: str
@@ -57,9 +63,12 @@ class TrackOut(Schema):
     added_at: UTCDateTime
     format: AudioFormat | None
     liked: bool | None = None
+    genres: list[GenreRef] = Field(default_factory=list)
 
     @classmethod
-    def from_track(cls, track: Track, liked: bool | None = None) -> TrackOut:
+    def from_track(
+        cls, track: Track, liked: bool | None = None, genres: list[GenreRef] | None = None
+    ) -> TrackOut:
         audio = track.primary_audio_file
         album = track.album
         art = (audio.artwork_id if audio else None) or (album.artwork_id if album else None)
@@ -92,6 +101,7 @@ class TrackOut(Schema):
             if audio
             else None,
             liked=liked,
+            genres=genres or [],
         )
 
 

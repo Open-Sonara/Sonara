@@ -270,7 +270,7 @@ PATCH body (all optional): `{ "display_name", "email", "is_active", "roles", "pa
 ## Settings (administration)
 
 ### `GET /settings` ✅ (`system.manage`)
-→ `{ "audio": AudioSettings, "library": LibrarySettings, "background": BackgroundSettings, "accounts": AccountSettings, "matching": MatchingSettings, "acquisition": AcquisitionSettings, "integrations": IntegrationSettings }`
+→ `{ "audio": AudioSettings, "library": LibrarySettings, "background": BackgroundSettings, "accounts": AccountSettings, "matching": MatchingSettings, "acquisition": AcquisitionSettings, "integrations": IntegrationSettings, "metadata": MetadataSettings }`
 
 ### `GET /settings/limits` ✅ (`system.manage`)
 Read-only deployment ceilings from the environment: `{ "max_download_concurrency": 4, "worker_concurrency": 4 }`.
@@ -320,6 +320,12 @@ Template placeholders: `{artist}`, `{album_artist}`, `{album}`, `{year}`, `{disc
 { "public_registration": false, "default_role": "user" }
 ```
 `default_role` ∈ `user`, `restricted`.
+
+**MetadataSettings** (`metadata`; editable with `metadata.edit`)
+```json
+{ "precedence": ["authoritative", "embedded", "enrichment", "inferred"] }
+```
+Each category exactly once. Locked fields always win. Changing the order re-resolves every track in the background (`metadata.reresolve` task).
 
 **IntegrationSettings**
 ```json
@@ -394,18 +400,53 @@ Adding a library root automatically queues an incremental scan of it. Scheduled 
   "version_tags": [], "artwork_url": "/api/v1/artwork/uuid", "stream_url": "/api/v1/tracks/uuid/stream",
   "added_at": "…",
   "format": { "codec": "flac", "container": "flac", "bitrate_kbps": 1411, "sample_rate_hz": 44100,
-              "bit_depth": 16, "channels": 2, "lossless": true, "size_bytes": 41234567, "playability": "native" }
+              "bit_depth": 16, "channels": 2, "lossless": true, "size_bytes": 41234567, "playability": "native" },
+  "genres": [ { "id": "uuid", "name": "Disco", "slug": "disco" } ]
 }
 ```
 `artists` lists primary artists in tag order, then featured artists. `playability` ∈ `native` (all mainstream browsers) | `some_browsers` (e.g. ALAC: Safari only) | `requires_transcoding` (WMA, APE, WavPack…; transcoding arrives in Phase 8). Only tracks with a present audio file are listed.
 
-- `GET /tracks?sort=title|added&album_id=&artist_id=&limit=&cursor=` → paginated `Track`.
+- `GET /tracks?sort=title|added&album_id=&artist_id=&genre_id=&uncategorized=&era=&limit=&cursor=` → paginated `Track`. `genre_id` includes sub-genres; `uncategorized=true` lists tracks without any genre; `era` is `before-1950`, a decade such as `1990s`, or `unknown`.
 - `GET /tracks/{id}` → `Track`.
-- `GET /albums?sort=title|added|year|artist&artist_id=&limit=&cursor=` → paginated `Album` = `{ id, title, artist: {id, name}, year, album_type, compilation, track_count, duration_ms, artwork_url, added_at }`. `sort=artist` is not cursor-paginated.
+- `GET /albums?sort=title|added|year|artist&artist_id=&genre_id=&era=&limit=&cursor=` → paginated `Album` = `{ id, title, artist: {id, name}, year, album_type, compilation, track_count, duration_ms, artwork_url, added_at }`. `sort=artist` is not cursor-paginated.
 - `GET /albums/{id}` → `Album` + `{ release_date, label, total_discs, artwork_colors: { primary, vivid, palette[] } | null, tracks: [Track] }` (tracks in disc/track order).
 - `GET /artists?limit=&cursor=` → paginated `{ id, name, album_count, track_count, artwork_url }` sorted by sort name ("The Beatles" under B).
 - `GET /artists/{id}` → artist + `{ biography, albums: [Album], appears_on: [Album], tracks: [Track] }` (`tracks`: the 20 most recently added).
 - `GET /search?q=&limit=10` → `{ query, tracks: [Track], albums: [Album], artists: [Artist] }`. Prefix matching, accent- and case-insensitive, typo tolerant (trigram word similarity); matches titles, artists (including featured) and album names.
+
+## Genres and eras ✅
+
+A track can have several genres. Genre tags from every source are normalized (case, accents, punctuation and spacing are ignored, so "Hip-Hop", "hip hop" and "HipHop" are the same; "&", "+" and a lone "n" mean "and") and mapped through the taxonomy: genre names plus **aliases**. Multi-genre tags are split on `;`, `/`, `|`, `,` and `\`. Unknown genres found in a file's own tags become new genres with `auto_created: true, needs_review: true`, so nothing is lost; unknown genres from providers are not created. Aliases with no genre mark spellings to **ignore** (seeded: `unknown`, `genre`, `misc`, `none`, `n/a`, `default`, `various`…). The seed taxonomy is the spec's hierarchy (Pop, Rock, Metal, Electronic, Hip-hop with sub-genres; R&B, Soul, Jazz, Blues, Classical, Country, Folk, Soundtrack, Video game music, Anime music, Instrumental, Experimental, Other). "Uncategorized" is not a genre: it is the set of tracks without one.
+
+Genre sources and confidence: `user` 1.0, `embedded` 0.9 (MusicBrainz 0.8 and Last.fm 0.6 arrive with enrichment). A track's genres are the user's choice when its `genres` field is locked, otherwise every automatic source's genres.
+
+- `GET /genres` (`library.view`) → `{ items: [Genre], uncategorized_count, ignored: [spelling] }`; `Genre` = `{ id, name, slug, parent_id, is_system, auto_created, needs_review, description, track_count, aliases: [spelling] }` (flat list; build the tree from `parent_id`). Aliases are listed in normalized form (`hiphoprap`).
+- `GET /genres/{id}` → `Genre`.
+- `POST /genres` (`metadata.edit`) body `{ name, parent_id?, description? }` → `201 Genre`. Tracks already tagged with that spelling join it. `409` if the name is already a genre or alias (or ignored).
+- `PATCH /genres/{id}` (`metadata.edit`) body any of `{ name, parent_id, description, needs_review }`. Renaming keeps the old spelling as an alias. Parents can't form cycles; nesting is limited to 4 levels. Editing clears `needs_review` unless it is sent.
+- `DELETE /genres/{id}` (`metadata.edit`) → `{ ignored: [spelling] }`. Built-in genres can't be deleted (rename or merge them); genres with sub-genres can't be deleted. Spellings of the genre that files are tagged with are added to the ignored list, otherwise the next scan would recreate it.
+- `POST /genres/{id}/merge` (`metadata.edit`) body `{ source_ids }` — sources' tracks, sub-genres and aliases move to the target and their names become aliases of it; the sources are deleted (built-in genres can be merged).
+- `POST /genres/{id}/aliases` body `{ alias }` → `Genre` · `POST /genres/ignored` body `{ alias }` → `204` · `DELETE /genres/aliases/{alias}` → `204`. Tracks tagged with the spelling are re-classified immediately.
+- `GET /eras` (`library.view`) → `{ items: [{ id, label, start_year, end_year, track_count, album_count }] }`: `before-1950`, one entry per decade present in the library (future decades appear automatically), and `unknown`. A track's era year is its album's original release year, else its own year, else the album's release year.
+
+## Metadata editor ✅ (`metadata.edit`)
+
+**Sources and precedence.** Every source's values for a track are stored (`embedded` tags, `filename`, and later providers). Effective values are chosen per field by the `metadata` settings group's `precedence` (default `authoritative` → `embedded` → `enrichment` → `inferred`), where `authoritative` is identifier-verified provider data, `enrichment` is provider data matched by search, and `inferred` covers guesses such as a title taken from the filename. Artists (with their MusicBrainz ids) and the album identity (album, album artists, compilation flag, release ids) are each taken from a single source. **Fields edited by a person are locked** and are never overwritten by scans, enrichment or precedence changes; unlocking re-resolves the field from the sources. Saving a different precedence re-resolves the whole library in the background.
+
+**Track fields:** `title`, `artists` (names, primary), `featured_artists`, `album` + `album_artist` (one lock: `album`), `track_number`, `disc_number`, `year`, `explicit`, `isrc`, `composer`, `genres`.
+
+- `GET /tracks/{id}/metadata` → `{ track: Track, fields: { name: { value, source, locked } }, sources: [{ source, category, verified, values }], genres: [{ id, name, source, confidence }], change_set_id }`. `fields.genres.value` is `[{ id, name }]`; `source` is where the value came from (`user`, `embedded`, `filename`, …).
+- `PATCH /tracks/{id}` body any of `{ title, artists, featured_artists, album, album_artist, track_number, disc_number, year, explicit, isrc, composer, genre_ids, lock: [field], unlock: [field] }` → the metadata object with `change_set_id`. Each edited field is locked. `lock` without a value freezes the current value (`genres`: the current genres become the user's choice). `album: null` removes the track from its album. A field can't be edited or locked and unlocked in the same request.
+- `POST /tracks/bulk-edit` body `{ track_ids (≤ 1000), artists?, featured_artists?, album?, album_artist?, disc_number?, year?, explicit?, composer?, genre_ids? | add_genre_ids? + remove_genre_ids?, lock?, unlock? }` → `ChangeSet`. Title, track number and ISRC can't be bulk-set.
+- `GET /albums/{id}/metadata` · `PATCH /albums/{id}` body any of `{ title, album_artist, release_year, release_date (YYYY-MM-DD), original_year, label, album_type, compilation, lock, unlock }` → `{ id, fields: { name: { value, locked } }, change_set_id }`. `album_type` ∈ `album`, `single`, `ep`, `compilation`, `live`, `soundtrack`, `remix`, `other`. Renaming (or changing the album artist) keeps the old identity as an alias, so files tagged with the old title stay on this album. `409` (with `details.album_id`) when another album by the same artist already has the title: merge instead.
+- `GET /artists/{id}/metadata` · `PATCH /artists/{id}` body any of `{ name, sort_name, lock, unlock }`. Renaming keeps the old spelling as an alias; the sort name follows the name unless locked. `409` (with `details.artist_id`) when another artist already has the name: merge instead.
+- `PUT /albums/{id}/artwork` · `PUT /artists/{id}/artwork` (multipart `file`: JPEG, PNG, WebP or GIF up to 20 MB) → metadata object; the image is locked. `DELETE …/artwork` goes back to the artwork found in the files and unlocks it.
+- `POST /albums/{id}/merge` · `POST /artists/{id}/merge` body `{ source_ids }` → `ChangeSet`. Tracks, favorites and aliases move to the target, gaps in the target's fields are filled from the sources, and the sources' names become aliases (rescans stay merged). Merging artists also merges their same-titled albums. **Merges can't be undone.**
+
+**History and undo.** Every edit is a change set:
+- `GET /metadata/changes?entity_type=&entity_id=&limit=&cursor=` → paginated `ChangeSet` = `{ id, actor: {id, username} | null, source, action (edit | bulk_edit | merge | undo), entity_type, entity_count, summary, undoable, undone_at, reverts_id, created_at }`.
+- `GET /metadata/changes/{id}` → `ChangeSet` + `entries: [{ entity_type, entity_id, field, old_value, new_value, old_locked, new_locked, created_at }]`.
+- `POST /metadata/changes/{id}/undo` → `{ change_set (the undo, itself undoable), conflicts: [{ entity_type, entity_id, field, reason }] }`. Fields changed again since are reported as conflicts and left alone; lock states are restored. `409` if already undone or not undoable.
 
 ## Streaming & artwork ✅
 
@@ -539,11 +580,10 @@ Endpoints (prefix `/integrations/spotify`):
 | Area | Endpoints | Phase |
 |------|-----------|-------|
 | Search filters | Structured filters and natural-language queries ("electronic from the 2010s", "unplayed", "flac") as genre, play and quality data become available | 3–6 |
-| Track editing | `PATCH /tracks/{id}`, `GET /genres` | 6 |
 | Transcoding | `GET /tracks/{id}/stream?quality=` on-demand transcoding with cache | 8 |
 | Playlist covers & merge | `POST /playlists/{id}/artwork` (upload), `POST /playlists/{id}/merge` | 3 (UI phase) |
 | Real-time | `GET /events` (SSE) | 5 |
-| Metadata & categories | `GET /moods`, metadata editor, locks, history/undo, review queues, `POST /library/analyze` | 6 |
+| Enrichment & categories | MusicBrainz/Cover Art Archive lookup, `GET /moods`, activities, languages, review queues, `POST /library/analyze`, duplicates | 6 |
 | Discovery | `GET /recommendations`, `GET /mixes`, `GET /radio/track/{id}`, `GET /radio/artist/{id}`, smart playlists | 7 |
 | Connect | `POST /playback/transfer`, `/ws/connect` | 8 |
 | Statistics | `GET /statistics/overview`, `/artists`, `/tracks`, `/genres`, `/history`, `/wrapped` | 9 |

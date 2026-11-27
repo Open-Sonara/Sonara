@@ -6,15 +6,19 @@ import re
 import uuid
 from dataclasses import dataclass, field
 from datetime import date
+from typing import Any
 
 from sqlalchemy import exists, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from sonara.core.ids import uuid7
-from sonara.models import Album, Artist, AudioFile, Track, TrackArtist
+from sonara.models import Album, AlbumAlias, Artist, ArtistAlias, AudioFile, Track, TrackArtist
 from sonara.services.library.tags import AudioMetadata
 from sonara.services.library.text import featured_from_title, fold, search_key, sort_name, version_tags
+from sonara.services.metadata import sources
+from sonara.services.metadata.genres import GenreIndex, classify_tracks
+from sonara.services.metadata.history import locked_fields
 
 UNKNOWN_ARTIST = "Unknown Artist"
 VARIOUS_ARTISTS = "Various Artists"
@@ -54,10 +58,31 @@ def title_from_filename(name: str) -> str:
 
 @dataclass(slots=True)
 class CatalogCache:
-    """Per-scan caches so repeated artist/album lookups do not hit the database."""
+    """Per-scan caches so repeated artist/album/settings lookups do not hit the database."""
 
     artists: dict[tuple[str, uuid.UUID | None], uuid.UUID] = field(default_factory=dict)
     albums: dict[tuple[uuid.UUID, str, uuid.UUID | None], uuid.UUID] = field(default_factory=dict)
+    album_locks: dict[uuid.UUID, set[str]] = field(default_factory=dict)
+    _precedence: tuple[str, ...] | None = None
+    _genres: GenreIndex | None = None
+
+    def precedence(self, db: Session) -> tuple[str, ...]:
+        if self._precedence is None:
+            from sonara.services.settings import MetadataSettings, get_group
+
+            group = get_group(db, "metadata", MetadataSettings)
+            self._precedence = sources.normalize_precedence(group.precedence)
+        return self._precedence
+
+    def genres(self, db: Session) -> GenreIndex:
+        if self._genres is None:
+            self._genres = GenreIndex.load(db)
+        return self._genres
+
+    def locks_for_album(self, db: Session, album_id: uuid.UUID) -> set[str]:
+        if album_id not in self.album_locks:
+            self.album_locks[album_id] = locked_fields(db, "album", album_id)
+        return self.album_locks[album_id]
 
 
 def get_or_create_artist(db: Session, name: str, mbid: uuid.UUID | None, cache: CatalogCache) -> uuid.UUID:
@@ -70,6 +95,12 @@ def get_or_create_artist(db: Session, name: str, mbid: uuid.UUID | None, cache: 
     artist_id: uuid.UUID | None = None
     if mbid is not None:
         artist_id = db.scalar(select(Artist.id).where(Artist.musicbrainz_id == mbid))
+    if artist_id is None:
+        # Renamed or merged artists keep their old spellings as aliases.
+        artist_id = db.scalar(select(ArtistAlias.artist_id).where(ArtistAlias.name_normalized == key))
+    if artist_id is not None:
+        pass
+    elif mbid is not None:
         if artist_id is None:
             # Upgrade an existing identifier-less artist with the same name.
             artist_id = db.scalar(
@@ -129,6 +160,15 @@ def get_or_create_album(
     base = (Album.album_artist_id == album_artist_id) & (Album.title_normalized == key)
     if mbid is not None:
         album_id = db.scalar(select(Album.id).where(Album.musicbrainz_release_id == mbid))
+    if album_id is None:
+        album_id = db.scalar(
+            select(AlbumAlias.album_id).where(
+                AlbumAlias.album_artist_id == album_artist_id, AlbumAlias.title_normalized == key
+            )
+        )
+    if album_id is not None:
+        pass
+    elif mbid is not None:
         if album_id is None:
             album_id = db.scalar(
                 select(Album.id).where(base, Album.musicbrainz_release_id.is_(None)).limit(1)
@@ -176,92 +216,191 @@ def apply_metadata(
     artwork_id: uuid.UUID | None,
     cache: CatalogCache,
 ) -> Track:
-    """Create or update the track (and its artists/album) represented by ``audio_file``."""
-    artist_names = meta.artists or [UNKNOWN_ARTIST]
-    title = (meta.title or title_from_filename(filename))[:500]
-    featured = [n for n in featured_from_title(title) if fold(n) not in {fold(a) for a in artist_names}]
-    mb_artist = (
-        _uuid(meta.mb_artist_ids[0]) if len(meta.mb_artist_ids) == 1 and len(artist_names) == 1 else None
-    )
+    """Create or update the track represented by ``audio_file`` from its tags.
 
-    primary_ids = []
-    for index, name in enumerate(artist_names[:20]):
-        primary_ids.append(get_or_create_artist(db, name, mb_artist if index == 0 else None, cache))
-    featured_ids = [get_or_create_artist(db, name, None, cache) for name in featured[:20]]
-
-    album_id = None
-    album: Album | None = None
-    if meta.album:
-        if meta.album_artists:
-            album_artist_id = get_or_create_artist(db, meta.album_artists[0], None, cache)
-        elif meta.compilation:
-            album_artist_id = get_or_create_artist(db, VARIOUS_ARTISTS, None, cache)
-        else:
-            album_artist_id = primary_ids[0]
-        album_id = get_or_create_album(db, meta.album, album_artist_id, _uuid(meta.mb_release_id), cache)
-        album = db.get(Album, album_id)
-        if album is not None:
-            if album.release_year is None and meta.year:
-                album.release_year = meta.year
-                album.release_date = _release_date(meta.date)
-            album.original_year = album.original_year or meta.original_year
-            album.total_discs = meta.disc_total or album.total_discs
-            album.total_tracks = meta.track_total or album.total_tracks
-            album.label = album.label or (meta.label[:300] if meta.label else None)
-            if meta.compilation:
-                album.compilation = True
-                album.album_type = "compilation"
-            album.musicbrainz_release_group_id = album.musicbrainz_release_group_id or _uuid(
-                meta.mb_release_group_id
-            )
-            if album.artwork_id is None and artwork_id is not None:
-                album.artwork_id = artwork_id
-
+    The tags are stored as the track's ``embedded`` source; effective values are then resolved by
+    precedence, skipping locked fields (see :mod:`sonara.services.metadata.sources`).
+    """
     track = db.get(Track, audio_file.track_id) if audio_file.track_id else None
     if track is None:
-        track = Track(title=title, title_normalized=fold(title))
+        fallback = title_from_filename(filename)[:500]
+        track = Track(title=fallback, title_normalized=fold(fallback)[:500])
         db.add(track)
-    track.title = title
-    track.title_normalized = fold(title)[:500]
-    track.version_tags = version_tags(title)
-    track.album_id = album_id
-    track.disc_number = meta.disc_number
-    track.track_number = meta.track_number
+        db.flush()
+    sources.save_source(db, track.id, "embedded", sources.embedded_values(meta))
+    sources.save_source(db, track.id, "filename", {"title": title_from_filename(filename)[:500]})
     track.duration_ms = meta.duration_ms
-    track.release_year = meta.year
-    track.explicit = meta.explicit
-    track.isrc = _isrc(meta.isrc)
-    track.musicbrainz_recording_id = _uuid(meta.mb_recording_id)
-    track.composer = meta.composer[:500] if meta.composer else None
     track.available = True
     track.lyrics_status = "available" if meta.has_lyrics else track.lyrics_status
-    db.flush()
-
-    desired = [(aid, "primary", i) for i, aid in enumerate(dict.fromkeys(primary_ids))]
-    desired += [
-        (aid, "featured", i) for i, aid in enumerate(dict.fromkeys(featured_ids)) if aid not in primary_ids
-    ]
-    current = {(link.artist_id, link.role): link for link in track.artist_links}
-    wanted = {(aid, role) for aid, role, _ in desired}
-    for key, link in list(current.items()):
-        if key not in wanted:
-            track.artist_links.remove(link)
-    for aid, role, position in desired:
-        existing_link = current.get((aid, role))
-        if existing_link is None:
-            track.artist_links.append(TrackArtist(artist_id=aid, role=role, position=position))
-        else:
-            existing_link.position = position
-
-    names = artist_names + featured
-    album_title = meta.album or ""
-    track.search_text = " ".join(
-        filter(None, [search_key(title), search_key(" ".join(names)), search_key(album_title)])
-    )
     audio_file.track_id = track.id
     track.primary_audio_file_id = audio_file.id
-    db.flush()
+    resolve_and_apply(db, track, cache=cache, artwork_id=artwork_id)
     return track
+
+
+def resolve_and_apply(
+    db: Session, track: Track, *, cache: CatalogCache, artwork_id: uuid.UUID | None = None
+) -> sources.Resolved:
+    """Re-resolve a track's effective metadata from its sources and apply it (locked fields stay).
+
+    Tracks scanned before sources were recorded have none yet; their current values are kept until the
+    next scan re-reads the file.
+    """
+    loaded = sources.load_sources(db, track.id)
+    resolved = sources.resolve(loaded, cache.precedence(db))
+    if any(s.source == "embedded" for s in loaded):
+        locks = locked_fields(db, "track", track.id)
+        _apply_resolved(db, track, resolved, locks, cache, artwork_id)
+    classify_tracks(db, [track.id], cache.genres(db))
+    return resolved
+
+
+def set_role_links(track: Track, role: str, artist_ids: list[uuid.UUID]) -> None:
+    """Make ``track``'s links of one role exactly ``artist_ids`` (in order)."""
+    wanted = list(dict.fromkeys(artist_ids))
+    current = {link.artist_id: link for link in track.artist_links if link.role == role}
+    for artist_id, link in list(current.items()):
+        if artist_id not in wanted:
+            track.artist_links.remove(link)
+    for position, artist_id in enumerate(wanted):
+        existing = current.get(artist_id)
+        if existing is None:
+            track.artist_links.append(TrackArtist(artist_id=artist_id, role=role, position=position))
+        else:
+            existing.position = position
+
+
+def role_ids(track: Track, role: str) -> list[uuid.UUID]:
+    links = sorted((link for link in track.artist_links if link.role == role), key=lambda link: link.position)
+    return [link.artist_id for link in links]
+
+
+def album_artist_for(
+    db: Session, values: dict[str, Any], primary_ids: list[uuid.UUID], cache: CatalogCache
+) -> uuid.UUID:
+    album_artists = values.get("album_artists") or []
+    if album_artists:
+        return get_or_create_artist(db, str(album_artists[0]), None, cache)
+    if values.get("compilation"):
+        return get_or_create_artist(db, VARIOUS_ARTISTS, None, cache)
+    return primary_ids[0] if primary_ids else get_or_create_artist(db, UNKNOWN_ARTIST, None, cache)
+
+
+def _apply_resolved(
+    db: Session,
+    track: Track,
+    resolved: sources.Resolved,
+    locks: set[str],
+    cache: CatalogCache,
+    artwork_id: uuid.UUID | None,
+) -> None:
+    values = resolved.values
+    if "title" not in locks:
+        title = str(values.get("title") or track.title or "Untitled")[:500]
+        track.title = title
+        track.title_normalized = fold(title)[:500]
+        track.version_tags = version_tags(title)
+
+    if "artists" not in locks:
+        names = [str(n) for n in (values.get("artists") or [UNKNOWN_ARTIST])][:20]
+        mb_ids = values.get("mb_artist_ids") or []
+        mb_artist = _uuid(mb_ids[0]) if len(mb_ids) == 1 and len(names) == 1 else None
+        ids = [get_or_create_artist(db, n, mb_artist if i == 0 else None, cache) for i, n in enumerate(names)]
+        set_role_links(track, "primary", ids)
+        db.flush()
+    primary_ids = role_ids(track, "primary")
+
+    if "featured_artists" not in locks:
+        featured_names = [
+            str(n) for n in (values.get("featured_artists") or featured_from_title(track.title))
+        ]
+        primary_names = {
+            fold(n) for n in db.scalars(select(Artist.name).where(Artist.id.in_(primary_ids)))
+        } if primary_ids else set()  # fmt: skip
+        featured_ids = [
+            get_or_create_artist(db, n, None, cache)
+            for n in featured_names[:20]
+            if fold(n) not in primary_names
+        ]
+        set_role_links(track, "featured", [a for a in featured_ids if a not in primary_ids])
+
+    if "album" not in locks:
+        album_id = None
+        if values.get("album"):
+            album_artist_id = album_artist_for(db, values, primary_ids, cache)
+            album_id = get_or_create_album(
+                db, str(values["album"]), album_artist_id, _uuid(values.get("mb_release_id")), cache
+            )
+        track.album_id = album_id
+    album = db.get(Album, track.album_id) if track.album_id else None
+    if album is not None:
+        _update_album(db, album, resolved, cache.locks_for_album(db, album.id), artwork_id)
+
+    simple = {"track_number": "track_number", "disc_number": "disc_number", "year": "release_year",
+              "explicit": "explicit"}  # fmt: skip
+    for name, attr in simple.items():
+        if name not in locks:
+            setattr(track, attr, values.get(name))
+    if "composer" not in locks:
+        composer = values.get("composer")
+        track.composer = str(composer)[:500] if composer else None
+    if "isrc" not in locks:
+        track.isrc = _isrc(values.get("isrc"))
+    track.musicbrainz_recording_id = _uuid(values.get("mb_recording_id"))
+
+    provenance = dict(resolved.sources)
+    for name in locks:
+        provenance[name] = "user"
+    track.field_sources = provenance
+    db.flush()
+    refresh_search_text(db, track)
+
+
+def _update_album(
+    db: Session, album: Album, resolved: sources.Resolved, locks: set[str], artwork_id: uuid.UUID | None
+) -> None:
+    """Fill album fields from a track's resolved values. Authoritative values replace existing ones;
+    other sources only fill gaps. Locked album fields are never touched."""
+    values = resolved.values
+
+    def assign(name: str, attr: str, value: object) -> None:
+        if name in locks or value is None:
+            return
+        if getattr(album, attr) is None or resolved.from_authority(name):
+            setattr(album, attr, value)
+
+    assign("year", "release_year", values.get("year"))
+    if "release_date" not in locks and values.get("year") and album.release_year == values.get("year"):
+        album.release_date = album.release_date or _release_date(values.get("date"))
+    assign("original_year", "original_year", values.get("original_year"))
+    if values.get("track_total"):
+        album.total_tracks = values["track_total"]
+    if values.get("disc_total"):
+        album.total_discs = values["disc_total"]
+    label = values.get("label")
+    assign("label", "label", str(label)[:300] if label else None)
+    if values.get("compilation") and "album_type" not in locks:
+        album.compilation = True
+        album.album_type = "compilation"
+    if album.musicbrainz_release_group_id is None:
+        album.musicbrainz_release_group_id = _uuid(values.get("mb_release_group_id"))
+    if album.artwork_id is None and artwork_id is not None and "artwork" not in locks:
+        album.artwork_id = artwork_id
+
+
+def refresh_search_text(db: Session, track: Track) -> None:
+    names = list(
+        db.scalars(
+            select(Artist.name)
+            .join(TrackArtist, TrackArtist.artist_id == Artist.id)
+            .where(TrackArtist.track_id == track.id)
+            .order_by(TrackArtist.role.desc(), TrackArtist.position)
+        )
+    )
+    album_title = db.scalar(select(Album.title).where(Album.id == track.album_id)) if track.album_id else ""
+    track.search_text = " ".join(
+        filter(None, [search_key(track.title), search_key(" ".join(names)), search_key(album_title or "")])
+    )
 
 
 def refresh_availability(db: Session, track_ids: list[uuid.UUID]) -> None:
@@ -298,3 +437,24 @@ def prune_orphans(db: Session) -> None:
             " AND NOT EXISTS (SELECT 1 FROM albums al WHERE al.album_artist_id = ar.id)"
         )
     )
+
+
+def prune_entities(db: Session, *, album_ids: list[uuid.UUID], artist_ids: list[uuid.UUID]) -> None:
+    """Delete specific albums/artists that nothing references any more (after edits and merges)."""
+    if album_ids:
+        db.execute(
+            text(
+                "DELETE FROM albums a WHERE a.id = ANY(:ids)"
+                " AND NOT EXISTS (SELECT 1 FROM tracks t WHERE t.album_id = a.id)"
+            ),
+            {"ids": list(album_ids)},
+        )
+    if artist_ids:
+        db.execute(
+            text(
+                "DELETE FROM artists ar WHERE ar.id = ANY(:ids)"
+                " AND NOT EXISTS (SELECT 1 FROM track_artists ta WHERE ta.artist_id = ar.id)"
+                " AND NOT EXISTS (SELECT 1 FROM albums al WHERE al.album_artist_id = ar.id)"
+            ),
+            {"ids": list(artist_ids)},
+        )

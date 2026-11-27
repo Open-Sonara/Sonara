@@ -94,3 +94,10 @@ def imports_find_sources(batch_id: str) -> str:
     from sonara.services.imports import find
 
     return find.run_find(uuid.UUID(batch_id))
+
+
+@celery_app.task(name="metadata.reresolve", queue="default")
+def metadata_reresolve() -> int:
+    from sonara.services.metadata import maintenance
+
+    return maintenance.reresolve_all()

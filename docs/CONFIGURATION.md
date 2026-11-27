@@ -65,6 +65,7 @@ Edited in *Settings → Server* or via `PUT /api/v1/settings/{group}`. See [API.
 | `matching` | Confidence thresholds for linking imported tracks: `auto_threshold` (default 95) links automatically, `review_threshold` (default 80) proposes a match for review. |
 | `acquisition` | Enable/pause acquisition, require approval, destination managed library, file-size and duration limits, minimum free disk space. Only administrator-authorized sources can ever be acquired. |
 | `integrations` | `spotify_client_id` (your Spotify developer app's client ID) and optional `spotify_redirect_uri`. Edited in *Settings → Integrations*. |
+| `metadata` | `precedence`: which source wins for each metadata field after hand-edited (locked) fields — default `authoritative` (identifier-verified provider data), `embedded` (file tags), `enrichment` (provider data found by search), `inferred` (e.g. titles from filenames). Changing it re-resolves the library in the background. Editable with `metadata.edit`. |
 
 ### Connecting Spotify
 

@@ -51,6 +51,9 @@ redis.Redis.from_url = classmethod(_fake_from_url)  # type: ignore[method-assign
 from sonara.core.redis import get_redis  # noqa: E402
 
 PRESERVED_TABLES = {"alembic_version", "permissions", "roles", "role_permissions"}
+# Seeded by migrations but changed by tests: snapshotted after migrating and restored after each test.
+RESEEDED_TABLES = ("genres", "genre_aliases")
+_SEED_ROWS: dict[str, list[dict[str, Any]]] = {}
 
 
 def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
@@ -88,6 +91,16 @@ def migrated_db() -> str:
     from sonara.db.migrations import upgrade_to_head
 
     upgrade_to_head()
+    engine = create_engine(_TEST_DB)
+    with engine.connect() as conn:
+        for table in RESEEDED_TABLES:
+            # Parents before children so self-referencing genres insert cleanly.
+            order = " ORDER BY parent_id NULLS FIRST" if table == "genres" else ""
+            _SEED_ROWS[table] = [
+                dict(r._mapping)
+                for r in conn.execute(text(f"SELECT * FROM {table}{order}"))  # noqa: S608
+            ]
+    engine.dispose()
     return _TEST_DB
 
 
@@ -102,6 +115,10 @@ def db_clean(migrated_db: str) -> Iterator[None]:
     tables = [t.name for t in Base.metadata.sorted_tables if t.name not in PRESERVED_TABLES]
     with get_engine().begin() as conn:
         conn.execute(text(f"TRUNCATE {', '.join(tables)} RESTART IDENTITY CASCADE"))
+        for table in RESEEDED_TABLES:
+            rows = _SEED_ROWS.get(table) or []
+            if rows:
+                conn.execute(Base.metadata.tables[table].insert(), rows)
 
 
 @pytest.fixture

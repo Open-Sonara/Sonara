@@ -60,6 +60,13 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
   connect/reconnect/disconnect, paste-the-address fallback, your playlists with Import and Monitor), import by link
   in the import dialog, Spotify links in the subscription dialog, and "Choose a match" for subscription items without
   a confident YouTube match.
+- Metadata foundation (Phase 6a backend): per-source track metadata with configurable precedence (`metadata`
+  settings group) and provenance; field locks that scans never overwrite; single-track, bulk, album and artist
+  editing with change history and undo (conflicts reported); artist and album merges and renames that survive
+  rescans (aliases); album/artist artwork replacement; genre taxonomy seeded from the specification with
+  spelling-insensitive matching, aliases, an ignore list, review-flagged genres from unknown tags, and
+  create/rename/re-parent/merge/delete; tracks and albums filterable by genre (including sub-genres), uncategorized
+  and era (decades from release years, future decades automatic). Files scanned before the upgrade are re-read once.
 - Subscription entries expose album, ISRC and found YouTube candidates; `POST /subscriptions/{id}/entries/{entry_id}/acquire`
   downloads a hand-picked candidate.
 - Planned LRCLIB lyrics provider (download and store lyrics for offline use) added to the architecture and integration registry.

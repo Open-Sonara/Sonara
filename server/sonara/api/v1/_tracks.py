@@ -12,5 +12,17 @@ from sonara.services.playback import liked_ids
 
 
 def track_outs(db: Session, user: User, tracks: Sequence[Track]) -> list[TrackOut]:
-    liked = liked_ids(db, user, "track", [t.id for t in tracks])
-    return [TrackOut.from_track(t, liked=t.id in liked) for t in tracks]
+    from sonara.schemas.library import GenreRef
+    from sonara.services.metadata.genres import track_genres
+
+    ids = [t.id for t in tracks]
+    liked = liked_ids(db, user, "track", ids)
+    genres = track_genres(db, ids)
+    return [
+        TrackOut.from_track(
+            t,
+            liked=t.id in liked,
+            genres=[GenreRef(id=g.id, name=g.name, slug=g.slug) for g, _, _ in genres.get(t.id, [])],
+        )
+        for t in tracks
+    ]

@@ -12,12 +12,13 @@ from sonara.models import User
 from sonara.services import audit, scheduling
 from sonara.services import setup as setup_service
 from sonara.services.settings import GROUPS, all_public_groups, put_group
+from sonara.worker import dispatch
 
 router = APIRouter(prefix="/settings", tags=["settings"])
 SystemAdmin = Annotated[User, Depends(require("system.manage"))]
 SettingsUser = Annotated[User, Depends(get_current_user)]
 # Groups that a narrower permission may manage in addition to system.manage.
-_GROUP_PERMISSIONS = {"acquisition": "acquisition.manage"}
+_GROUP_PERMISSIONS = {"acquisition": "acquisition.manage", "metadata": "metadata.edit"}
 
 
 def _authorize_group(user: User, group: str) -> None:
@@ -74,7 +75,10 @@ def put_one(
         validated = schema.model_validate(body)
     except ValidationError as exc:
         raise _validation_failed(exc) from exc
+    previous = all_public_groups(db).get(group)
     put_group(db, group, validated, actor=admin)
+    if group == "metadata" and previous is not None and previous != validated:
+        dispatch.enqueue_after_commit(db, "metadata.reresolve", queue="default")
     if group == "background":
         scheduling.ensure_system_schedules(db)
     if group in _SETUP_STEP_FOR_GROUP:

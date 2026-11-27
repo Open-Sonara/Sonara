@@ -30,7 +30,7 @@ from sonara.core.ids import uuid7
 from sonara.core.paths import is_within
 from sonara.core.timeutil import utcnow
 from sonara.db.session import get_engine, get_sessionmaker
-from sonara.models import AudioFile, LibraryRoot, LibraryScan, User
+from sonara.models import AudioFile, LibraryRoot, LibraryScan, TrackSource, User
 from sonara.services.library import artwork as artwork_service
 from sonara.services.library.catalog import CatalogCache, apply_metadata, prune_orphans, refresh_availability
 from sonara.services.library.tags import SUPPORTED_EXTENSIONS, UnreadableAudio, read_metadata
@@ -316,6 +316,12 @@ class ScanRunner:
         settings = get_group(db, "library", LibrarySettings)
         exclusions = Exclusions.from_globs([*settings.excluded_patterns, *(root.excluded_patterns or [])])
 
+        # Files whose track has no recorded tags yet (scanned before Phase 6) are re-read once.
+        has_source = (
+            select(TrackSource.track_id)
+            .where(TrackSource.track_id == AudioFile.track_id, TrackSource.source == "embedded")
+            .exists()
+        )
         existing = {
             row.relative_path: row
             for row in db.execute(
@@ -325,6 +331,7 @@ class ScanRunner:
                     AudioFile.size_bytes,
                     AudioFile.mtime,
                     AudioFile.status,
+                    has_source.label("has_source"),
                 ).where(AudioFile.library_root_id == root_id)
             )
         }
@@ -340,6 +347,7 @@ class ScanRunner:
                 and prior.status == "present"
                 and prior.size_bytes == found.size
                 and prior.mtime == found.mtime
+                and prior.has_source
             ):
                 self.counters.unchanged += 1
             else:

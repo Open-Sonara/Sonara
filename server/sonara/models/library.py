@@ -163,6 +163,10 @@ class Track(UUIDPrimaryKey, Timestamps, Base):
     isrc: Mapped[str | None] = mapped_column(String(15))
     musicbrainz_recording_id: Mapped[uuid.UUID | None]
     composer: Mapped[str | None] = mapped_column(String(500))
+    # Where each effective value came from (field -> "user" | "embedded" | "musicbrainz" | "filename" …).
+    field_sources: Mapped[dict[str, str]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'{}'::jsonb")
+    )
     primary_audio_file_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("audio_files.id", ondelete="SET NULL", use_alter=True)
     )

@@ -233,7 +233,9 @@ A reusable component used by playlist imports, subscriptions and duplicate detec
 
 ### 3.12 Metadata precedence
 
-Every enrichable field carries provenance. Resolution order (configurable): (1) user-locked values, (2) verified identifier-backed authoritative sources, (3) embedded tags, (4) external enrichment, (5) inferred values. Locked fields are never overwritten by scans or enrichment. Every change is written to `metadata_history` so edits can be undone.
+Every enrichable field carries provenance. Each source's values are stored per track (`track_sources`: embedded tags, filename, providers) and the effective values are resolved by a configurable order: (1) user-locked values, (2) verified identifier-backed authoritative sources, (3) embedded tags, (4) external enrichment, (5) inferred values. Artists and the album identity each resolve from a single source so a release is never assembled from two. Locked fields are never overwritten by scans, enrichment or precedence changes; editing a field locks it and unlocking re-resolves it. Edits are grouped in change sets (`metadata_change_sets` + `metadata_history`) that can be undone, with conflicts reported for fields changed since. Renames and merges leave aliases (`artist_aliases`, `album_aliases`) so rescans keep files linked to the edited entities.
+
+Genres are derived, not copied: normalized genre keys from every source are mapped through the taxonomy (names + `genre_aliases`) into `track_genres` with source and confidence, so renaming, merging or aliasing a genre re-classifies tracks without rescanning. Unknown genres from a file's own tags become review-flagged genres; unknown provider genres are not created.
 
 ### 3.13 Streaming
 

@@ -9,7 +9,7 @@ from datetime import datetime
 from typing import Any, Literal
 
 from sqlalchemy import Select, String, and_, cast, func, or_, select, text
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session, aliased, selectinload
 
 from sonara.core.errors import BadRequest, NotFound
 from sonara.core.pagination import decode_cursor, encode_cursor
@@ -42,8 +42,22 @@ def list_tracks(
     cursor: str | None,
     album_id: uuid.UUID | None = None,
     artist_id: uuid.UUID | None = None,
+    genre_id: uuid.UUID | None = None,
+    uncategorized: bool = False,
+    era: str | None = None,
 ) -> tuple[list[Track], str | None]:
+    from sonara.services.metadata import eras, genres
+
     stmt = _track_query()
+    if genre_id is not None:
+        stmt = stmt.where(genres.effective_genre_filter(db, genre_id))
+    if uncategorized:
+        stmt = stmt.where(genres.uncategorized_filter())
+    if era is not None:
+        album = aliased(Album)
+        stmt = stmt.outerjoin(album, album.id == Track.album_id).where(
+            eras.era_condition(era, eras.era_year(album))
+        )
     if album_id is not None:
         stmt = stmt.where(Track.album_id == album_id)
     if artist_id is not None:
@@ -122,11 +136,25 @@ def list_albums(
     limit: int,
     cursor: str | None,
     artist_id: uuid.UUID | None = None,
+    genre_id: uuid.UUID | None = None,
+    era: str | None = None,
 ) -> tuple[list[AlbumSummary], str | None]:
+    from sonara.services.metadata import eras, genres
+
     stats = _album_stats().subquery()
     stmt = select(Album, stats.c.track_count, stats.c.duration_ms, stats.c.added_at).join(
         stats, stats.c.album_id == Album.id
     )
+    if genre_id is not None:
+        stmt = stmt.where(
+            Album.id.in_(
+                select(Track.album_id).where(
+                    Track.available.is_(True), genres.effective_genre_filter(db, genre_id)
+                )
+            )
+        )
+    if era is not None:
+        stmt = stmt.where(eras.era_condition(era, func.coalesce(Album.original_year, Album.release_year)))
     if artist_id is not None:
         stmt = stmt.where(
             or_(

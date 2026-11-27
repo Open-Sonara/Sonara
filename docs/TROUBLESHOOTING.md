@@ -38,6 +38,13 @@ Start with `docker compose ps` and `docker compose logs -f api worker scheduler 
 - **Worker/scheduler down:** check their containers; they publish a heartbeat to Redis every ~20 s.
 - **Redis down:** background jobs pause; browsing and streaming continue.
 
+## Library and metadata
+
+- **The first scan after upgrading takes longer.** Sonara now records each file's tags (and genres) separately so it can resolve metadata by precedence. Files scanned before that are re-read once, even by an incremental scan.
+- **A genre I deleted came back / a tag is ignored.** Deleting a genre that files are tagged with adds that spelling to the ignored list (shown in `GET /genres` as `ignored`). Remove it with `DELETE /api/v1/genres/aliases/{spelling}` or add it as an alias of another genre.
+- **An edit didn't stick after a rescan.** Edited fields are locked and kept; check the field's lock in the editor. Album and artist renames keep the old name as an alias, so files tagged with the old name stay on the renamed album/artist.
+- **Two albums or artists should be one.** Use merge (album or artist page → Merge). Merges can't be undone, so check the selection first.
+
 ## Resetting
 
 - Reset a password: `docker compose exec api sonara reset-password <username>`.

@@ -27,7 +27,7 @@ _Last updated: 2026-11-27_
 | Web | Persistent player store (queue logic, Media Session) | ✅ | Wired to real tracks with the Phase 2 UI |
 | Deploy | Server, web, gateway Dockerfiles; docker-compose.yml; .env.example | 🚧 | Caddyfile validated locally; images build in CI |
 | CI/CD | Lint/type/test workflows; multi-arch GHCR publishing | 🚧 | |
-| Tests | Backend unit + integration (253 tests through Phase 5, 88% coverage) | ✅ | Spotify tested against a mock Web API |
+| Tests | Backend unit + integration (270 tests through Phase 6a) | ✅ | Spotify tested against a mock Web API |
 | Tests | Playwright e2e (setup, auth, admin, library, playlists, imports, downloads, subscriptions, integrations, layout, mobile — 19 specs) | ✅ | Passed locally against API + worker + scheduler behind the real Caddy config; CI blocked by GitHub billing lock |
 | Docs | README, INSTALLATION, CONFIGURATION, TROUBLESHOOTING, API, SECURITY, CONTRIBUTING, AGENTS, CHANGELOG | ✅ | Kept current with each change |
 
@@ -70,7 +70,7 @@ _Last updated: 2026-11-27_
 | Spotify connection (PKCE), import by link, monitored Spotify playlists with YouTube matching | ✅ | 2026 API rules: own/collaborative playlists, Premium app owner. Settings → Integrations UI, import by link, Spotify subscriptions, choose a YouTube match |
 | YouTube playlist enumeration (yt-dlp provider) | ✅ | Strict URL allow-list, canonical URLs |
 | Authorized-source policy, durable download jobs, download manager API | ✅ | Retries, reconciler, disk/concurrency guards, approval, pause |
-| Chromaprint fingerprints, duplicate detection | ⬜ | 4b |
+| Chromaprint fingerprints, duplicate detection | ⬜ | Moved to Phase 6d |
 | Import / review / downloads / acquisition settings UI | ✅ | Factor explanations, live progress, authorized sources |
 
 ## Phase 5 — Automatic synchronization
@@ -84,7 +84,21 @@ _Last updated: 2026-11-27_
 | Sync history, failure recording, reconciler | ✅ | |
 | Subscriptions UI (list, subscribe with schedule and acquisition mode, detail with entries and history, edit, sync now, unsubscribe) | ✅ | |
 
-## Phases 6–10
+## Phase 6 — Automatic categorization
+| Item | Status | Notes |
+|------|--------|-------|
+| 6a: Schema (genres + seed, aliases, track genres, per-source metadata, locks, change history, artist/album aliases) | ✅ | Migration 0009 |
+| 6a: Precedence resolution with provenance; configurable order; locked fields never overwritten | ✅ | `metadata` settings group; background re-resolve |
+| 6a: Genre normalization, aliases, ignore list, review-flagged genres from tags, taxonomy admin (create/rename/re-parent/merge/delete) | ✅ | |
+| 6a: Editor API: single and bulk track edits, album/artist edits, locks, history, undo with conflicts | ✅ | |
+| 6a: Artist/album merges and renames that survive rescans; artwork replacement | ✅ | Merges are not undoable |
+| 6a: Genre/era/uncategorized browsing filters; eras endpoint | ✅ | |
+| 6a: Web UI (editor, bulk edit, genre management, genre/era browsing, change history) | ⬜ | |
+| 6b: MusicBrainz + Cover Art Archive enrichment (identifier-verified and search matches, artwork, refresh schedule) | ⬜ | |
+| 6c: Moods, activities, languages with confidence/provenance; optional local audio analysis; classification review dashboard | ⬜ | |
+| 6d: Chromaprint fingerprints and duplicate detection (keep both / keep best / merge / ignore) | ⬜ | Carried over from 4b |
+
+## Phases 7–10
 Not started. See [ROADMAP.md](../ROADMAP.md).
 
 ## Known gaps / decisions pending

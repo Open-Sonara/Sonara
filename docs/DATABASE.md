@@ -152,14 +152,20 @@ Unique `(library_root_id, relative_path)`. Index on `content_hash`.
 ### `artwork` — Phase 2
 `id`, `sha256` bytea unique, `mime_type`, `width`, `height`, `storage_path` (relative to artwork dir), `thumbnail_sizes int[]` (pre-rendered WebP sizes), `source` (`embedded`/`folder`/`cover_art_archive`/`user`/`generated`), `dominant_colors jsonb` (palette for UI), `created_at`.
 
-### `genres` — Phase 2 (populated Phase 6)
-`id`, `name`, `slug` unique, `parent_id` FK → genres null (restrict), `is_system`, `description`, `created_at`. The seed migration inserts the hierarchy from the specification.
+### `genres` — Phase 6 (implemented, migration 0009)
+`id`, `name`, `slug` unique, `parent_id` FK → genres null (restrict), `is_system`, `auto_created` (made from a file's genre tag), `needs_review`, `description`, timestamps. Migration 0009 seeds the specification's hierarchy (45 genres, deterministic UUIDv5 ids). "Uncategorized" is not stored: it is the set of tracks without genres.
 
-### `genre_aliases` — Phase 6
-`alias_normalized` text PK, `genre_id` FK (cascade), `source` (`system`/`user`).
+### `genre_aliases` — Phase 6 (implemented, migration 0009)
+`alias` (normalized key, e.g. `hiphoprap`) PK, `genre_id` FK null (cascade; **null = ignore this spelling**), `source` (`system`/`user`/`rename`/`merge`), `created_at`. Genre names are matched by their own normalized key and need no alias row. Seeded with common alternative spellings and ignored junk values.
 
-### `track_genres` — Phase 2
-`track_id` FK (cascade), `genre_id` FK (cascade), `source` (`embedded`/`musicbrainz`/`lastfm`/`analysis`/`user`/`subscription_default`), `confidence` real (0–1), `created_at`. PK (track_id, genre_id, source).
+### `track_genres` — Phase 6 (implemented, migration 0009)
+`track_id` FK (cascade), `genre_id` FK (cascade), `source` (`user`/`embedded`, later `musicbrainz`/`lastfm`/`analysis`), `confidence` real (0–1), `created_at`. PK (track_id, genre_id, source). Automatic rows are derived from `track_sources.genre_keys` and rebuilt whenever the taxonomy changes; `user` rows exist when the track's `genres` field is locked.
+
+### `track_sources` — Phase 6 (implemented, migration 0009)
+`track_id` FK (cascade), `source` (`embedded`/`filename`, later `musicbrainz`/`lastfm`), `verified` (identifier-backed provider match), `values` jsonb (title, artists, album, album_artists, numbers, year/date, ids, genres…), `genre_keys text[]` (normalized genre keys, GIN-indexed), `updated_at`. PK (track_id, source). Effective track values are resolved from these rows by precedence; `tracks.field_sources` (jsonb, migration 0009) records which source each effective value came from.
+
+### `artist_aliases` / `album_aliases` — Phase 6 (implemented, migration 0009)
+Old identities kept after renames and merges so rescans link files to the edited entity. `artist_aliases`: `name_normalized` PK, `artist_id` FK (cascade), `source`, `created_at`. `album_aliases`: (`album_artist_id` FK artists, `title_normalized`) PK, `album_id` FK (cascade), `created_at`.
 
 ### `moods`, `track_moods` — Phase 6
 `moods`: `id`, `name`, `slug`, `kind` (`mood`/`activity`). `track_moods`: `track_id`, `mood_id`, `source`, `confidence`, `created_at`.
@@ -179,11 +185,11 @@ User/custom tags. `tags`: `id`, `name`, `slug` unique, `created_by`. `track_tags
 ### `track_lyrics` — Phase 8
 `track_id` PK/FK (cascade), `synced_lrc` text null (LRC with timestamps), `plain_text` text null, `instrumental` bool, `source` (`user`/`embedded`/`sidecar`/`lrclib`), `provider_id` text null (LRCLIB id), `language` null, `offset_ms` int default 0, `locked` bool (user edits are never overwritten), `fetched_at`, `next_retry_at` null (negative-result back-off), `updated_at`. A copy is exported to `/data/lyrics/<track id>.lrc` for offline use and portability.
 
-### `metadata_locks` — Phase 6
-`entity_type` (`track`/`album`/`artist`), `entity_id` uuid, `field` text, `locked_by` FK users, `locked_at`. PK (entity_type, entity_id, field).
+### `metadata_locks` — Phase 6 (implemented, migration 0009)
+`entity_type` (`track`/`album`/`artist`), `entity_id` uuid, `field` text, `locked_by_id` FK users null, `locked_at`. PK (entity_type, entity_id, field).
 
-### `metadata_history` — Phase 6
-`id`, `entity_type`, `entity_id`, `field`, `old_value jsonb`, `new_value jsonb`, `source` (`user`/`scan`/`provider:<id>`), `changed_by` FK users null, `change_set_id` uuid (groups bulk edits for undo), `created_at`.
+### `metadata_change_sets` / `metadata_history` — Phase 6 (implemented, migration 0009)
+`metadata_change_sets`: `id`, `actor_id` FK users null, `source`, `action` (`edit`/`bulk_edit`/`merge`/`undo`), `entity_type`, `entity_count`, `summary`, `undoable`, `reverts_id` FK self null, `undone_at`, `created_at`. `metadata_history`: `id`, `change_set_id` FK (cascade), `entity_type`, `entity_id`, `field`, `old_value`/`new_value` jsonb (artists and albums stored with ids and names), `old_locked`/`new_locked`, `created_at`; indexed by change set and by (entity_type, entity_id, created_at). The original design's `source`/`changed_by` live on the change set.
 
 ---
 

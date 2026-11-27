@@ -40,12 +40,16 @@ def list_tracks(
     sort: Literal["title", "added"] = "title",
     album_id: uuid.UUID | None = None,
     artist_id: uuid.UUID | None = None,
+    genre_id: uuid.UUID | None = None,
+    uncategorized: bool = False,
+    era: Annotated[str | None, Query(max_length=16)] = None,
     limit: Limit = DEFAULT_LIMIT,
     cursor: Cursor = None,
 ) -> Page[TrackOut]:
     tracks, next_cursor = browse.list_tracks(
-        db, sort=sort, limit=limit, cursor=cursor, album_id=album_id, artist_id=artist_id
-    )
+        db, sort=sort, limit=limit, cursor=cursor, album_id=album_id, artist_id=artist_id,
+        genre_id=genre_id, uncategorized=uncategorized, era=era,
+    )  # fmt: skip
     return Page(items=track_outs(db, user, tracks), next_cursor=next_cursor)
 
 
@@ -76,10 +80,14 @@ def list_albums(
     _: Viewer,
     sort: Literal["title", "added", "year", "artist"] = "title",
     artist_id: uuid.UUID | None = None,
+    genre_id: uuid.UUID | None = None,
+    era: Annotated[str | None, Query(max_length=16)] = None,
     limit: Limit = DEFAULT_LIMIT,
     cursor: Cursor = None,
 ) -> Page[AlbumOut]:
-    items, next_cursor = browse.list_albums(db, sort=sort, limit=limit, cursor=cursor, artist_id=artist_id)
+    items, next_cursor = browse.list_albums(
+        db, sort=sort, limit=limit, cursor=cursor, artist_id=artist_id, genre_id=genre_id, era=era
+    )
     return Page(items=[AlbumOut.from_summary(s) for s in items], next_cursor=next_cursor)
 
 

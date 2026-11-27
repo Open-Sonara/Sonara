@@ -207,6 +207,21 @@ class IntegrationSettings(_Group):
         return value
 
 
+class MetadataSettings(_Group):
+    """How effective track metadata is chosen. Locked (hand-edited) fields always win."""
+
+    precedence: list[Literal["authoritative", "embedded", "enrichment", "inferred"]] = Field(
+        default=["authoritative", "embedded", "enrichment", "inferred"], min_length=4, max_length=4
+    )
+
+    @field_validator("precedence")
+    @classmethod
+    def _permutation(cls, value: list[str]) -> list[str]:
+        if sorted(value) != sorted(["authoritative", "embedded", "enrichment", "inferred"]):
+            raise ValueError("list each of authoritative, embedded, enrichment and inferred exactly once")
+        return value
+
+
 class SetupState(_Group):
     completed: bool = False
     completed_at: str | None = None
@@ -223,6 +238,7 @@ GROUPS: dict[str, type[_Group]] = {
     "matching": MatchingSettings,
     "acquisition": AcquisitionSettings,
     "integrations": IntegrationSettings,
+    "metadata": MetadataSettings,
 }
 _INTERNAL_GROUPS: dict[str, type[_Group]] = {"setup": SetupState}
 
