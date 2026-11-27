@@ -26,7 +26,7 @@ LABEL org.opencontainers.image.title="sonara-server" \
       org.opencontainers.image.authors="Zoey Hart" \
       org.opencontainers.image.vendor="Zoey Hart" \
       org.opencontainers.image.licenses="AGPL-3.0-or-later" \
-      org.opencontainers.image.source="https://github.com/ScaredDonut/Sonara" \
+      org.opencontainers.image.source="https://github.com/Open-Sonara/Sonara" \
       org.opencontainers.image.version="${VERSION}"
 
 RUN apt-get update \

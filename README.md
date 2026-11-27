@@ -23,8 +23,8 @@ No subscriptions, no ads, no mandatory cloud services.
 ## Quick start
 
 ```bash
-curl -fsSLO https://raw.githubusercontent.com/ScaredDonut/Sonara/main/docker-compose.yml
-curl -fsSL  https://raw.githubusercontent.com/ScaredDonut/Sonara/main/.env.example -o .env
+curl -fsSLO https://raw.githubusercontent.com/Open-Sonara/Sonara/main/docker-compose.yml
+curl -fsSL  https://raw.githubusercontent.com/Open-Sonara/Sonara/main/.env.example -o .env
 # set SONARA_DB_PASSWORD and SONARA_MUSIC_PATH in .env
 docker compose up -d
 ```

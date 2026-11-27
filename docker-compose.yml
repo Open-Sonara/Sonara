@@ -9,7 +9,7 @@
 name: sonara
 
 x-server: &server
-  image: ghcr.io/scareddonut/sonara-server:${SONARA_VERSION:-latest}
+  image: ghcr.io/open-sonara/sonara-server:${SONARA_VERSION:-latest}
   restart: unless-stopped
   environment: &server-env
     TZ: ${TZ:-Etc/UTC}
@@ -44,7 +44,7 @@ x-server: &server
 
 services:
   gateway:
-    image: ghcr.io/scareddonut/sonara-gateway:${SONARA_VERSION:-latest}
+    image: ghcr.io/open-sonara/sonara-gateway:${SONARA_VERSION:-latest}
     restart: unless-stopped
     ports:
       - "${SONARA_PORT:-8080}:8080"
@@ -58,7 +58,7 @@ services:
         condition: service_healthy
 
   web:
-    image: ghcr.io/scareddonut/sonara-web:${SONARA_VERSION:-latest}
+    image: ghcr.io/open-sonara/sonara-web:${SONARA_VERSION:-latest}
     restart: unless-stopped
     environment:
       TZ: ${TZ:-Etc/UTC}

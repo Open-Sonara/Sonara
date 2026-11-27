@@ -93,9 +93,9 @@ jobs:
       - uses: docker/setup-buildx-action@v3
       - name: Build images
         run: |
-          docker buildx build --load -t ghcr.io/scareddonut/sonara-server:ci server
-          docker buildx build --load -t ghcr.io/scareddonut/sonara-web:ci web
-          docker buildx build --load -t ghcr.io/scareddonut/sonara-gateway:ci deploy/gateway
+          docker buildx build --load -t ghcr.io/open-sonara/sonara-server:ci server
+          docker buildx build --load -t ghcr.io/open-sonara/sonara-web:ci web
+          docker buildx build --load -t ghcr.io/open-sonara/sonara-gateway:ci deploy/gateway
       - name: Start stack
         env:
           SONARA_VERSION: ci

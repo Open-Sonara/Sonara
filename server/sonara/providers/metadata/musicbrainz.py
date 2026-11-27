@@ -22,7 +22,7 @@ logger = logging.getLogger(__name__)
 
 API = "https://musicbrainz.org/ws/2"
 CAA = "https://coverartarchive.org"
-PROJECT_URL = "https://github.com/ScaredDonut/Sonara"
+PROJECT_URL = "https://github.com/Open-Sonara/Sonara"
 MIN_INTERVAL_MS = 1100  # a little over MusicBrainz's 1 request/second
 CACHE_TTL_S = 86400
 MAX_IMAGE_BYTES = 20 * 1024 * 1024

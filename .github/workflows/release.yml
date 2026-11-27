@@ -50,7 +50,7 @@ jobs:
         if: steps.present.outputs.ok == 'true'
         uses: docker/metadata-action@v5
         with:
-          images: ghcr.io/scareddonut/${{ matrix.image }}
+          images: ghcr.io/open-sonara/${{ matrix.image }}
           tags: |
             type=edge,branch=main
             type=semver,pattern={{version}}

@@ -4,6 +4,10 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Changed
+- The project moved to the Open-Sonara organization: github.com/Open-Sonara/Sonara; container images are
+  published as `ghcr.io/open-sonara/sonara-server`, `-web` and `-gateway`.
+
 ### Added
 - Architecture, database design, phased roadmap, progress tracker, coding standards and dependency/license review.
 - Server foundation (FastAPI, SQLAlchemy 2, Alembic, PostgreSQL, Valkey/Redis, Celery):

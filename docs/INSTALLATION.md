@@ -8,8 +8,8 @@ Sonara runs as a set of Docker containers. You need Docker Engine 24+ with the C
 
 ```bash
 mkdir sonara && cd sonara
-curl -fsSLO https://raw.githubusercontent.com/ScaredDonut/Sonara/main/docker-compose.yml
-curl -fsSL  https://raw.githubusercontent.com/ScaredDonut/Sonara/main/.env.example -o .env
+curl -fsSLO https://raw.githubusercontent.com/Open-Sonara/Sonara/main/docker-compose.yml
+curl -fsSL  https://raw.githubusercontent.com/Open-Sonara/Sonara/main/.env.example -o .env
 # Edit .env: set SONARA_DB_PASSWORD and the paths to your music
 docker compose up -d
 ```
@@ -95,8 +95,8 @@ Database migrations run automatically when the `api` container starts. Back up `
 ## 7. Building images locally (development / before the first release)
 
 ```bash
-docker build -t ghcr.io/scareddonut/sonara-server:latest server
-docker build -t ghcr.io/scareddonut/sonara-web:latest web
-docker build -t ghcr.io/scareddonut/sonara-gateway:latest deploy/gateway
+docker build -t ghcr.io/open-sonara/sonara-server:latest server
+docker build -t ghcr.io/open-sonara/sonara-web:latest web
+docker build -t ghcr.io/open-sonara/sonara-gateway:latest deploy/gateway
 docker compose up -d
 ```
