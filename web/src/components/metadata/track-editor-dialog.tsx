@@ -2,6 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState, type FormEvent } from "react";
+import { toast } from "sonner";
 import { FormAlert } from "@/components/auth/form-alert";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -13,7 +14,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { tracksApi } from "@/lib/api/endpoints";
 import { errorMessage, isApiError } from "@/lib/api/errors";
 import { queryKeys } from "@/lib/api/query-keys";
-import type { PrecedenceCategory, TrackMetadata } from "@/lib/api/types";
+import type { MoodAssignment, MoodKind, PrecedenceCategory, TrackLanguageValue, TrackMetadata } from "@/lib/api/types";
 import {
   hasChanges,
   locksFromFields,
@@ -25,9 +26,15 @@ import {
   type LockState,
   type TrackFormState,
 } from "@/lib/metadata/edit";
+import { languageLabel, languageOrigin } from "@/lib/metadata/languages";
 import { PRECEDENCE_INFO } from "@/lib/metadata/precedence";
+import { confidenceLabel } from "@/lib/metadata/review";
 import { fieldLabel, formatChangeValue, sourceName } from "@/lib/metadata/sources";
+import { AnalysisPanel } from "./analysis-panel";
 import { ArtistListInput } from "./artist-list-input";
+import { EnrichmentPanel } from "./enrichment-panel";
+import { LanguageInput } from "./language-input";
+import { MoodPicker } from "./mood-picker";
 import { ChangeHistory } from "./change-history";
 import { MetaField } from "./field-chrome";
 import { GenrePicker } from "./genre-picker";
@@ -188,6 +195,29 @@ function DetailsForm({ meta, onDone }: { meta: TrackMetadata; onDone: () => void
           />
         )}
       </MetaField>
+      <div className="grid min-w-0 gap-4 sm:grid-cols-2">
+        <MetaField {...chrome("mood_ids", "moods")} hint={assignmentHint(meta, "mood")}>
+          {(control) => (
+            <MoodPicker kind="mood" id={control.id} value={form.mood_ids} onChange={(v) => set("mood_ids", v)} invalid={control["aria-invalid"]} describedBy={control["aria-describedby"]} />
+          )}
+        </MetaField>
+        <MetaField {...chrome("activity_ids", "activities")} hint={assignmentHint(meta, "activity")}>
+          {(control) => (
+            <MoodPicker
+              kind="activity"
+              id={control.id}
+              value={form.activity_ids}
+              onChange={(v) => set("activity_ids", v)}
+              invalid={control["aria-invalid"]}
+              describedBy={control["aria-describedby"]}
+            />
+          )}
+        </MetaField>
+      </div>
+      {(meta.suggestions?.length ?? 0) > 0 && <MoodSuggestions trackId={meta.track.id} suggestions={meta.suggestions ?? []} disabled={dirty} />}
+      <MetaField {...chrome("languages")} hint={languageHint(meta)}>
+        {(control) => <LanguageInput id={control.id} value={form.languages} onChange={(v) => set("languages", v)} invalid={control["aria-invalid"]} describedBy={control["aria-describedby"]} />}
+      </MetaField>
       <DialogFooter className="sticky -bottom-4 z-10 bg-popover">
         <Button type="button" variant="outline" onClick={onDone}>
           Cancel
@@ -197,6 +227,64 @@ function DetailsForm({ meta, onDone }: { meta: TrackMetadata; onDone: () => void
         </Button>
       </DialogFooter>
     </form>
+  );
+}
+
+function languageHint(meta: TrackMetadata): string {
+  const value = meta.fields.languages?.value;
+  const items = Array.isArray(value) ? (value as TrackLanguageValue[]) : [];
+  if (items.length === 0) return "No language known. Instrumental tracks use “zxx”.";
+  return "Currently: " + items.map((l) => languageLabel(l.code) + " (" + languageOrigin(l).toLowerCase() + ")").join(", ") + ".";
+}
+
+/** "Found: Happy (file tags, high confidence)" under the moods/activities fields. */
+function assignmentHint(meta: TrackMetadata, kind: MoodKind): string {
+  const items = (meta.moods ?? []).filter((m) => m.kind === kind && m.source !== "user");
+  const noun = kind === "mood" ? "moods" : "activities";
+  if (items.length === 0) return "No automatic " + noun + ". Setting them locks the list.";
+  return "Found: " + items.map((m) => m.name + " (" + sourceName(m.source).toLowerCase() + ", " + confidenceLabel(m.confidence) + ")").join(", ") + ". Setting them locks the list.";
+}
+
+/** Uncertain moods/activities waiting for a decision (applied immediately, kept across re-classification). */
+function MoodSuggestions({ trackId, suggestions, disabled }: { trackId: string; suggestions: MoodAssignment[]; disabled: boolean }) {
+  const queryClient = useQueryClient();
+  const refresh = useRefreshCatalog();
+  const decide = useMutation({
+    mutationFn: ({ id, accept }: { id: string; accept: boolean }) => (accept ? tracksApi.acceptMood(trackId, id) : tracksApi.dismissMood(trackId, id)),
+    onSuccess: (_, { accept }) => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.trackMetadata(trackId) });
+      void refresh();
+      toast.success(accept ? "Suggestion accepted" : "Suggestion dismissed");
+    },
+    onError: (error) => toast.error(errorMessage(error, "Couldn’t save that decision.")),
+  });
+  return (
+    <section className="grid min-w-0 gap-2 rounded-xl border border-dashed bg-background/40 p-3" aria-labelledby="mood-suggestions-title" data-testid="mood-suggestions">
+      <h3 id="mood-suggestions-title" className="text-sm font-medium">
+        Suggestions to check
+      </h3>
+      <p className="text-xs text-muted-foreground">
+        {disabled ? "Save or cancel your other changes first; decisions apply straight away." : "Not certain enough to apply on their own. Decisions apply straight away and stick."}
+      </p>
+      <ul className="grid gap-1.5">
+        {suggestions.map((s) => (
+          <li key={s.id} className="flex min-w-0 flex-wrap items-center gap-2 text-sm">
+            <span className="min-w-0 flex-1 truncate">
+              <span className="font-medium">{s.name}</span>{" "}
+              <span className="text-xs text-muted-foreground">
+                {s.kind === "mood" ? "mood" : "activity"} · {sourceName(s.source).toLowerCase()} · {confidenceLabel(s.confidence)}
+              </span>
+            </span>
+            <Button type="button" size="xs" variant="outline" disabled={disabled || decide.isPending} onClick={() => decide.mutate({ id: s.id, accept: true })} aria-label={"Accept " + s.name}>
+              Accept
+            </Button>
+            <Button type="button" size="xs" variant="ghost" disabled={disabled || decide.isPending} onClick={() => decide.mutate({ id: s.id, accept: false })} aria-label={"Dismiss " + s.name}>
+              Dismiss
+            </Button>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
@@ -246,6 +334,12 @@ export function TrackEditorDialog({ trackId, title, open, onOpenChange }: { trac
             <TabsTrigger value="details" className="flex-none">
               Details
             </TabsTrigger>
+            <TabsTrigger value="musicbrainz" className="flex-none">
+              MusicBrainz
+            </TabsTrigger>
+            <TabsTrigger value="analysis" className="flex-none">
+              Analysis
+            </TabsTrigger>
             <TabsTrigger value="tags" className="flex-none">
               File tags
             </TabsTrigger>
@@ -265,6 +359,12 @@ export function TrackEditorDialog({ trackId, title, open, onOpenChange }: { trac
             <>
               <TabsContent value="details" className="min-w-0">
                 <DetailsForm key={meta.dataUpdatedAt} meta={meta.data} onDone={() => onOpenChange(false)} />
+              </TabsContent>
+              <TabsContent value="musicbrainz" className="min-w-0">
+                <EnrichmentPanel trackId={trackId} title={meta.data.track.title} artist={meta.data.track.artists[0]?.name ?? ""} durationMs={meta.data.track.duration_ms} />
+              </TabsContent>
+              <TabsContent value="analysis" className="min-w-0">
+                <AnalysisPanel trackId={trackId} />
               </TabsContent>
               <TabsContent value="tags" className="min-w-0">
                 <FileTags meta={meta.data} />

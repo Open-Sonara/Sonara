@@ -2,7 +2,11 @@
 
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense } from "react";
-import { ListMusic } from "lucide-react";
+import { ClipboardCheck, Copy, ListMusic } from "lucide-react";
+import Link from "next/link";
+import { Button } from "@/components/ui/button";
+import { useAuth } from "@/lib/auth/auth-provider";
+import { hasPermission } from "@/lib/auth/permissions";
 import { AlbumsBrowser, ArtistsBrowser } from "@/components/library/browsers";
 import { PagedTrackList } from "@/components/library/paged-track-list";
 import { EmptyState } from "@/components/ui/states";
@@ -47,10 +51,35 @@ function LibraryTabs() {
   );
 }
 
+function LibraryLinks() {
+  const { user } = useAuth();
+  const canManage = hasPermission(user, "library.manage");
+  const canEdit = hasPermission(user, "metadata.edit");
+  if (!canManage && !canEdit) return null;
+  return (
+    <>
+      {canEdit && (
+        <Button asChild variant="outline" size="sm">
+          <Link href="/review">
+            <ClipboardCheck aria-hidden /> Review
+          </Link>
+        </Button>
+      )}
+      {canManage && (
+        <Button asChild variant="outline" size="sm">
+          <Link href="/library/duplicates">
+            <Copy aria-hidden /> Duplicates
+          </Link>
+        </Button>
+      )}
+    </>
+  );
+}
+
 export default function LibraryPage() {
   return (
     <div className="grid min-w-0 gap-2 pt-4">
-      <PageHeader title="Your Library" />
+      <PageHeader title="Your Library" actions={<LibraryLinks />} />
       <Suspense fallback={null}>
         <LibraryTabs />
       </Suspense>

@@ -18,6 +18,7 @@ export const SETTINGS_GROUP_LABELS: Record<AnySettingsGroup, string> = {
   matching: "Matching thresholds",
   integrations: "Integration settings",
   metadata: "Metadata precedence",
+  analysis: "Analysis settings",
 };
 
 /**

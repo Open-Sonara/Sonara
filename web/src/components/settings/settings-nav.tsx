@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   Activity,
+  AudioWaveform,
   FolderOpen,
   KeyRound,
   Layers,
@@ -48,6 +49,7 @@ export const ADMIN_SECTIONS: SettingsSection[] = [
   { href: "/settings/library", label: "Library folders", icon: FolderOpen, permission: "library.manage" },
   { href: "/settings/genres", label: "Genres", icon: Tags, permission: "metadata.edit" },
   { href: "/settings/metadata", label: "Metadata", icon: Layers, permission: "metadata.edit" },
+  { href: "/settings/analysis", label: "Audio analysis", icon: AudioWaveform, permission: "metadata.edit" },
   { href: "/settings/acquisition", label: "Acquisition", icon: ShieldCheck, permission: "acquisition.manage" },
   { href: "/settings/server", label: "Server settings", icon: Server, permission: "system.manage" },
   { href: "/settings/system", label: "System status", icon: Activity, permission: "system.view" },

@@ -1,5 +1,6 @@
 import {
   Album,
+  ClipboardCheck,
   Clock3,
   Compass,
   Download,
@@ -31,6 +32,7 @@ export type FeatureKey =
   | "smart-playlists"
   | "imports"
   | "downloads"
+  | "review"
   | "settings";
 
 export interface Feature {
@@ -146,6 +148,15 @@ export const FEATURES: Record<FeatureKey, Feature> = {
     permission: "acquisition.request",
     description: "Acquisition jobs from sources an administrator has authorized, with progress and retries.",
   },
+  review: {
+    key: "review",
+    label: "Review",
+    href: "/review",
+    icon: ClipboardCheck,
+    phase: null,
+    permission: "metadata.edit",
+    description: "MusicBrainz matches, new genres, mood suggestions and duplicates that need a person to decide.",
+  },
   settings: {
     key: "settings",
     label: "Settings",
@@ -167,7 +178,7 @@ export const SIDEBAR_LIBRARY: FeatureKey[] = [
   "playlists",
   "smart-playlists",
 ];
-export const SIDEBAR_MANAGE: FeatureKey[] = ["imports", "downloads", "settings"];
+export const SIDEBAR_MANAGE: FeatureKey[] = ["imports", "downloads", "review", "settings"];
 
 export function isAvailable(feature: Feature): boolean {
   return feature.phase === null;

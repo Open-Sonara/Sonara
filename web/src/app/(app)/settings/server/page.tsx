@@ -1,6 +1,7 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Suspense, type ReactNode } from "react";
 import { AccountSettingsFields } from "@/components/settings/account-settings-fields";
 import { AudioSettingsFields } from "@/components/settings/audio-settings-fields";
 import { BackgroundSettingsFields, useSettingsLimits } from "@/components/settings/background-settings-fields";
@@ -83,13 +84,19 @@ function GroupForm<G extends AnySettingsGroup>({
   );
 }
 
+const TABS = ["audio", "library", "background", "accounts", "matching"] as const;
+
 function ServerSettings() {
   const limits = useSettingsLimits();
   const max = limits.data?.max_download_concurrency;
+  const params = useSearchParams();
+  const router = useRouter();
+  const requested = params.get("tab");
+  const tab = (TABS as readonly string[]).includes(requested ?? "") ? (requested as string) : "audio";
   return (
     <div className="grid gap-5">
       <PageIntro title="Server settings" description="Preferences that apply to everyone on this server. Each group saves separately." />
-      <Tabs defaultValue="audio" className="min-w-0 gap-5">
+      <Tabs value={tab} onValueChange={(v) => router.replace(v === "audio" ? "/settings/server" : `/settings/server?tab=${v}`, { scroll: false })} className="min-w-0 gap-5">
         <TabsList className="scrollbar-thin h-9 w-full justify-start overflow-x-auto overflow-y-hidden sm:w-fit">
           <TabsTrigger value="audio" className="flex-none">Audio</TabsTrigger>
           <TabsTrigger value="library" className="flex-none">Library</TabsTrigger>
@@ -144,7 +151,9 @@ function ServerSettings() {
 export default function ServerSettingsPage() {
   return (
     <RequirePermission permission="system.manage">
-      <ServerSettings />
+      <Suspense fallback={null}>
+        <ServerSettings />
+      </Suspense>
     </RequirePermission>
   );
 }

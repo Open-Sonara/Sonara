@@ -1,6 +1,21 @@
 import { api, apiRequest } from "./client";
 import { clearCsrfToken } from "./csrf";
 import type {
+  DuplicateGroup,
+  ResolveDuplicateBody,
+  ResolveDuplicateResult,
+  AnalysisOverview,
+  Enrichment,
+  EnrichmentOverview,
+  LanguageCount,
+  MbCandidate,
+  Mood,
+  MoodsResponse,
+  ReviewCounts,
+  ReviewEnrichmentItem,
+  ReviewMoodItem,
+  ReviewPage,
+  TrackAnalysis,
   AlbumEditBody,
   ArtistEditBody,
   BulkEditBody,
@@ -216,6 +231,10 @@ export interface CatalogFilter {
   genre_id?: string;
   uncategorized?: boolean;
   era?: string;
+  /** Phase 6c: a mood or activity id (tracks only). */
+  mood_id?: string;
+  /** Phase 6c: a BCP 47 code (tracks only). */
+  language?: string;
 }
 
 function artworkForm(file: File): FormData {
@@ -231,10 +250,22 @@ export const tracksApi = {
   metadata: (id: string) => api.get<TrackMetadata>(`/tracks/${enc(id)}/metadata`),
   update: (id: string, body: TrackEditBody) => api.patch<TrackMetadata>(`/tracks/${enc(id)}`, body),
   bulkEdit: (body: BulkEditBody) => api.post<ChangeSet>("/tracks/bulk-edit", body),
+  enrichment: (id: string) => api.get<Enrichment>(`/tracks/${enc(id)}/enrichment`),
+  refreshEnrichment: (id: string) => api.post<Enrichment>(`/tracks/${enc(id)}/enrichment/refresh`),
+  searchEnrichment: (id: string, q: { title?: string; artist?: string }, signal?: AbortSignal) =>
+    api.get<ItemList<MbCandidate>>(`/tracks/${enc(id)}/enrichment/search`, { query: { ...q }, signal }),
+  applyEnrichment: (id: string, body: { recording_id: string; release_id?: string | null }) =>
+    api.post<Enrichment>(`/tracks/${enc(id)}/enrichment`, body),
+  rejectEnrichment: (id: string) => api.delete<Enrichment>(`/tracks/${enc(id)}/enrichment`),
+  analysis: (id: string) => api.get<TrackAnalysis>(`/tracks/${enc(id)}/analysis`),
+  analyze: (id: string) => api.post<TrackAnalysis>(`/tracks/${enc(id)}/analysis`),
+  acceptMood: (id: string, moodId: string) => api.post<void>(`/tracks/${enc(id)}/moods/${enc(moodId)}/accept`),
+  dismissMood: (id: string, moodId: string) => api.post<void>(`/tracks/${enc(id)}/moods/${enc(moodId)}/dismiss`),
+  clearMoodDecision: (id: string, moodId: string) => api.delete<void>(`/tracks/${enc(id)}/moods/${enc(moodId)}/decision`),
 };
 
 export const albumsApi = {
-  list: (q: PageQuery & Omit<CatalogFilter, "uncategorized"> & { sort?: AlbumSort; artist_id?: string } = {}) =>
+  list: (q: PageQuery & Omit<CatalogFilter, "uncategorized" | "mood_id" | "language"> & { sort?: AlbumSort; artist_id?: string } = {}) =>
     api.get<Paginated<Album>>("/albums", { query: { ...q } }),
   get: (id: string) => api.get<AlbumDetail>(`/albums/${enc(id)}`),
   metadata: (id: string) => api.get<EntityMetadata>(`/albums/${enc(id)}/metadata`),
@@ -269,6 +300,23 @@ export const genresApi = {
   removeAlias: (alias: string) => api.delete<void>(`/genres/aliases/${enc(alias)}`),
 };
 
+export const duplicatesApi = {
+  list: (q: { status: "open" | "resolved"; limit?: number; offset?: number }) =>
+    api.get<ReviewPage<DuplicateGroup>>("/library/duplicates", { query: { ...q } }),
+  get: (id: string) => api.get<DuplicateGroup>(`/library/duplicates/${enc(id)}`),
+  scan: () => api.post<void>("/library/duplicates/scan"),
+  resolve: (id: string, body: ResolveDuplicateBody) => api.post<ResolveDuplicateResult>(`/library/duplicates/${enc(id)}/resolve`, body),
+};
+
+export const moodsApi = {
+  list: () => api.get<MoodsResponse>("/moods"),
+  get: (id: string) => api.get<Mood>(`/moods/${enc(id)}`),
+};
+
+export const languagesApi = {
+  list: () => api.get<ItemList<LanguageCount>>("/languages"),
+};
+
 export const erasApi = {
   list: () => api.get<ItemList<Era>>("/eras"),
 };
@@ -278,6 +326,15 @@ export const metadataApi = {
     api.get<Paginated<ChangeSet>>("/metadata/changes", { query: { ...q } }),
   change: (id: string) => api.get<ChangeSetDetail>(`/metadata/changes/${enc(id)}`),
   undo: (id: string) => api.post<UndoResult>(`/metadata/changes/${enc(id)}/undo`),
+  review: () => api.get<ReviewCounts>("/metadata/review"),
+  reviewEnrichment: (q: { limit?: number; offset?: number } = {}) =>
+    api.get<ReviewPage<ReviewEnrichmentItem>>("/metadata/review/enrichment", { query: { ...q } }),
+  reviewMoods: (q: { limit?: number; offset?: number } = {}) => api.get<ReviewPage<ReviewMoodItem>>("/metadata/review/moods", { query: { ...q } }),
+  enrichmentOverview: () => api.get<EnrichmentOverview>("/metadata/enrichment"),
+  runEnrichment: () => api.post<void>("/metadata/enrichment/run"),
+  queueEnrichment: (trackIds: string[]) => api.post<{ queued: number }>("/metadata/enrichment/refresh", { track_ids: trackIds }),
+  analysisOverview: () => api.get<AnalysisOverview>("/metadata/analysis"),
+  runAnalysis: () => api.post<void>("/metadata/analysis/run"),
 };
 
 export const searchApi = {

@@ -922,6 +922,7 @@ export interface SettingsGroups extends AllSettings {
   matching: MatchingSettings;
   integrations: IntegrationSettings;
   metadata: MetadataSettings;
+  analysis: AnalysisSettings;
 }
 
 export type AnySettingsGroup = keyof SettingsGroups;
@@ -1131,6 +1132,10 @@ export interface TrackMetadata {
   fields: Record<string, MetadataField>;
   sources: MetadataSourceValues[];
   genres: GenreAssignment[];
+  /** Phase 6c: every mood/activity assignment (all sources, including decisions). */
+  moods?: MoodAssignment[];
+  /** Phase 6c: uncertain assignments waiting for review. */
+  suggestions?: MoodAssignment[];
   change_set_id: UUID | null;
 }
 
@@ -1147,11 +1152,14 @@ export interface TrackEditBody {
   isrc?: string | null;
   composer?: string | null;
   genre_ids?: UUID[];
+  mood_ids?: UUID[];
+  activity_ids?: UUID[];
+  languages?: string[];
   lock?: string[];
   unlock?: string[];
 }
 
-export interface BulkEditBody extends Omit<TrackEditBody, "title" | "track_number" | "isrc"> {
+export interface BulkEditBody extends Omit<TrackEditBody, "title" | "track_number" | "isrc" | "mood_ids" | "activity_ids" | "languages"> {
   track_ids: UUID[];
   add_genre_ids?: UUID[];
   remove_genre_ids?: UUID[];
@@ -1227,4 +1235,194 @@ export interface UndoConflict {
 export interface UndoResult {
   change_set: ChangeSet;
   conflicts: UndoConflict[];
+}
+
+// ---------------------------------------------------------------------------
+// Phase 6b/6c: MusicBrainz enrichment, moods/activities/languages, audio analysis, review
+
+export type MoodKind = "mood" | "activity";
+
+export interface Mood {
+  id: UUID;
+  name: string;
+  slug: string;
+  kind: MoodKind;
+  description: string | null;
+  track_count: number;
+}
+
+export interface MoodsResponse {
+  moods: Mood[];
+  activities: Mood[];
+}
+
+export interface MoodAssignment {
+  id: UUID;
+  name: string;
+  kind: MoodKind;
+  /** embedded | musicbrainz | analysis | rules | user | … */
+  source: string;
+  confidence: number;
+}
+
+export interface LanguageCount {
+  code: string;
+  track_count: number;
+}
+
+export interface TrackLanguageValue {
+  code: string;
+  /** known | inferred | … */
+  status: string;
+  source: string;
+}
+
+export type EnrichmentStatus = "pending" | "matched" | "review" | "no_match" | "rejected" | "error";
+export type EnrichmentMethod = "recording_id" | "isrc" | "search" | "manual";
+
+export interface MbCandidate {
+  recording_id: string;
+  title: string;
+  artist: string;
+  length_ms: number | null;
+  isrcs: string[];
+  release_id: string | null;
+  album: string | null;
+  date: string | null;
+  country: string | null;
+  track_number: number | null;
+  disc_number: number | null;
+  release_type: string | null;
+  score: number;
+  factors: MatchFactors;
+}
+
+export interface Enrichment {
+  provider: string;
+  status: EnrichmentStatus;
+  method: EnrichmentMethod | null;
+  score: number | null;
+  recording_id: string | null;
+  release_id: string | null;
+  candidates: MbCandidate[];
+  last_error: string | null;
+  attempted_at: ISODateTime | null;
+  next_attempt_at: ISODateTime | null;
+}
+
+export interface EnrichmentOverview {
+  musicbrainz_enabled: boolean;
+  cover_art_enabled: boolean;
+  counts: Partial<Record<EnrichmentStatus, number>>;
+  user_agent: string;
+  /** Optional Last.fm tags (key only from SONARA_LASTFM_API_KEY). */
+  lastfm_enabled?: boolean;
+  lastfm_key_configured?: boolean;
+  lastfm_counts?: Partial<Record<EnrichmentStatus, number>>;
+}
+
+export interface AnalysisFeatures {
+  status: "ok" | "failed";
+  error: string | null;
+  analyzer_version: number;
+  duration_ms: number | null;
+  loudness_lufs: number | null;
+  loudness_range_lu: number | null;
+  peak_dbfs: number | null;
+  bpm: number | null;
+  bpm_confidence: number | null;
+  key: string | null;
+  mode: string | null;
+  camelot: string | null;
+  key_confidence: number | null;
+  energy_estimate: number | null;
+  danceability_estimate: number | null;
+  leading_silence_ms: number | null;
+  trailing_silence_ms: number | null;
+  analyzed_at: ISODateTime | null;
+  stale: boolean;
+  not_included: string[];
+}
+
+export interface TrackAnalysis {
+  features: AnalysisFeatures | null;
+}
+
+export interface AnalysisOverview {
+  enabled: boolean;
+  ffmpeg_available: boolean;
+  /** Phase 6d: Chromaprint's fpcalc, for duplicate detection by sound. */
+  fpcalc_available?: boolean;
+  fingerprints?: { fingerprinted: number; failed: number; pending: number };
+  problem: string | null;
+  analyzer_version: number;
+  max_minutes: number;
+  counts: { analyzed: number; failed: number; pending: number };
+  not_included: string[];
+}
+
+export interface AnalysisSettings {
+  enabled: boolean;
+  max_minutes: number;
+}
+
+export interface ReviewCounts {
+  enrichment: number;
+  genres: number;
+  moods: number;
+  unknown_language: number;
+}
+
+export interface ReviewEnrichmentItem {
+  track: ApiTrack;
+  enrichment: Enrichment;
+}
+
+export interface ReviewMoodItem {
+  track: ApiTrack;
+  suggestions: MoodAssignment[];
+}
+
+export interface ReviewPage<T> {
+  items: T[];
+  total: number;
+}
+
+// ---------------------------------------------------------------------------
+// Phase 6d: duplicates
+
+export type DuplicateKind = "identical" | "same_recording" | "possible";
+export type DuplicateReason = "isrc" | "musicbrainz" | "fingerprint" | "metadata";
+
+export interface DuplicateMember {
+  track: ApiTrack;
+  reasons: string[];
+  similarity: number | null;
+  file_count: number;
+}
+
+export interface DuplicateGroup {
+  id: UUID;
+  kind: DuplicateKind | (string & {});
+  status: "open" | "resolved";
+  resolution: "merged" | "kept_both" | null;
+  confidence: number;
+  suggested_keep_track_id: UUID;
+  members: DuplicateMember[];
+  created_at: ISODateTime;
+  resolved_at: ISODateTime | null;
+}
+
+export interface ResolveDuplicateBody {
+  action: "keep_both" | "merge";
+  keep_track_id?: UUID;
+  remove_files?: boolean;
+}
+
+export interface ResolveDuplicateResult {
+  group: DuplicateGroup;
+  kept_track_id: UUID | null;
+  merged: number;
+  files_moved_to_trash: number;
+  files_left_in_place: number;
 }

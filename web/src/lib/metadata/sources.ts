@@ -8,8 +8,11 @@ const SOURCE_NAMES: Record<string, { badge: string; name: string; tone: SourceTo
   filename: { badge: "From filename", name: "File name", tone: "inferred" },
   inferred: { badge: "Guessed", name: "Guesses", tone: "inferred" },
   musicbrainz: { badge: "From MusicBrainz", name: "MusicBrainz", tone: "provider" },
-  lastfm: { badge: "From Last.fm", name: "Last.fm", tone: "provider" },
+  lastfm: { badge: "From Last.fm tags", name: "Last.fm tags", tone: "provider" },
   coverartarchive: { badge: "From Cover Art Archive", name: "Cover Art Archive", tone: "provider" },
+  analysis: { badge: "From analysis", name: "Audio analysis", tone: "inferred" },
+  rules: { badge: "Inferred", name: "Rules", tone: "inferred" },
+  title: { badge: "From the title", name: "The title", tone: "inferred" },
 };
 
 /** The small badge next to a field: where its current value came from. Null when the field has no value or source. */
@@ -52,6 +55,9 @@ export const FIELD_LABELS: Record<string, string> = {
   artwork: "Artwork",
   name: "Name",
   sort_name: "Sort name",
+  moods: "Moods",
+  activities: "Activities",
+  languages: "Languages",
 };
 
 export function fieldLabel(field: string): string {
@@ -65,6 +71,7 @@ export const CHANGE_ACTION_LABELS: Record<string, string> = {
   bulk_edit: "Bulk edit",
   merge: "Merge",
   undo: "Undo",
+  enrich: "MusicBrainz",
 };
 
 export function changeActionLabel(action: string): string {
@@ -75,6 +82,7 @@ export function changeActionLabel(action: string): string {
 export function undoBlockedReason(cs: Pick<ChangeSet, "action" | "undoable" | "undone_at">): string | null {
   if (cs.undone_at) return "Already undone";
   if (cs.action === "merge") return "Merges can’t be undone";
+  if (cs.action === "enrich") return "Lock or edit fields, or reject the match";
   if (!cs.undoable) return "Can’t be undone";
   return null;
 }

@@ -71,6 +71,10 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
   spelling-insensitive matching, aliases, an ignore list, review-flagged genres from unknown tags, and
   create/rename/re-parent/merge/delete; tracks and albums filterable by genre (including sub-genres), uncategorized
   and era (decades from release years, future decades automatic). Files scanned before the upgrade are re-read once.
+- Web UI for Phase 6b–6d: MusicBrainz tab in the track editor (status, look up now, search and choose, reject),
+  moods/activities/languages in the editor with suggestions to accept or dismiss, audio analysis details, browsing
+  by mood, activity and language, the review dashboard (/review), the duplicates page with keep both / merge,
+  Settings → Audio analysis, and MusicBrainz and Last.fm status cards.
 - Optional Last.fm tags (your own API key in `SONARA_LASTFM_API_KEY`): track or artist top tags fill in genres for
   tracks without any and suggest moods and activities weighted by tag strength.
 - Duplicate detection (Phase 6d backend): Chromaprint fingerprints computed by the analysis runner, duplicate groups

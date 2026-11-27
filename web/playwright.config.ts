@@ -34,7 +34,7 @@ export default defineConfig({
     },
     {
       name: "desktop",
-      testMatch: /(auth|admin|library|playlists|imports|downloads|subscriptions|integrations|metadata)\.spec\.ts/,
+      testMatch: /(auth|admin|library|playlists|imports|downloads|subscriptions|integrations|metadata|review)\.spec\.ts/,
       dependencies: ["setup"],
       use: { ...devices["Desktop Chrome"] },
     },

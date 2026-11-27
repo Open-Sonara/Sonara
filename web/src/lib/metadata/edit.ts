@@ -10,6 +10,7 @@ import type {
 } from "@/lib/api/types";
 import { ALBUM_TYPES } from "@/lib/api/types";
 import { MAX_TRACK_GENRES } from "./genre-tree";
+import { isLanguageCode, normalizeLanguageCode } from "./languages";
 
 export const MAX_BULK_TRACKS = 1000;
 
@@ -99,6 +100,10 @@ export interface TrackFormState {
   isrc: string;
   composer: string;
   genre_ids: string[];
+  mood_ids: string[];
+  activity_ids: string[];
+  /** BCP 47 codes. */
+  languages: string[];
 }
 
 export const TRACK_FIELDS: FieldSpec<TrackFormState>[] = [
@@ -114,6 +119,9 @@ export const TRACK_FIELDS: FieldSpec<TrackFormState>[] = [
   { form: "isrc", body: "isrc", lock: "isrc", value: (s) => (textOrNull(s.isrc) ? normalizeIsrc(s.isrc) : null) },
   { form: "composer", body: "composer", lock: "composer", value: (s) => textOrNull(s.composer) },
   { form: "genre_ids", body: "genre_ids", lock: "genres", value: (s) => [...s.genre_ids].sort() },
+  { form: "mood_ids", body: "mood_ids", lock: "moods", value: (s) => [...s.mood_ids].sort() },
+  { form: "activity_ids", body: "activity_ids", lock: "activities", value: (s) => [...s.activity_ids].sort() },
+  { form: "languages", body: "languages", lock: "languages", value: (s) => s.languages.map((c) => normalizeLanguageCode(c) ?? c.trim()) },
 ];
 
 /** The lock name for a track form field. */
@@ -125,6 +133,8 @@ export function trackFormFromMetadata(meta: Pick<TrackMetadata, "fields">): Trac
   const f = meta.fields;
   const value = (name: string) => f[name]?.value;
   const genres = value("genres");
+  const ids = (v: unknown) => (Array.isArray(v) ? v.map((x) => String((x as { id: unknown }).id)) : []);
+  const languages = value("languages");
   return {
     title: str(value("title")),
     artists: strList(value("artists")),
@@ -137,7 +147,10 @@ export function trackFormFromMetadata(meta: Pick<TrackMetadata, "fields">): Trac
     explicit: triFrom(value("explicit")),
     isrc: str(value("isrc")),
     composer: str(value("composer")),
-    genre_ids: Array.isArray(genres) ? genres.map((g) => String((g as { id: unknown }).id)) : [],
+    genre_ids: ids(genres),
+    mood_ids: ids(value("moods")),
+    activity_ids: ids(value("activities")),
+    languages: Array.isArray(languages) ? languages.map((l) => String(typeof l === "string" ? l : (l as { code: unknown }).code)) : [],
   };
 }
 
@@ -185,6 +198,11 @@ export function validateTrackForm(state: TrackFormState): Record<string, string>
   const isrc = state.isrc.trim();
   if (isrc && !/^[A-Z]{2}[A-Z0-9]{3}\d{7}$/.test(normalizeIsrc(isrc))) errors.isrc = "An ISRC is 12 characters, e.g. USRC17607839.";
   if (state.genre_ids.length > MAX_TRACK_GENRES) errors.genre_ids = `Up to ${MAX_TRACK_GENRES} genres per track.`;
+  if (state.mood_ids.length > 20) errors.mood_ids = "Up to 20 moods per track.";
+  if (state.activity_ids.length > 20) errors.activity_ids = "Up to 20 activities per track.";
+  const badLanguage = state.languages.find((c) => !isLanguageCode(c));
+  if (badLanguage) errors.languages = `“${badLanguage}” isn’t a language code (e.g. en, ja, pt-BR, zxx).`;
+  else if (state.languages.length > 10) errors.languages = "Up to 10 languages per track.";
   return errors;
 }
 

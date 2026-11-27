@@ -3,7 +3,9 @@
 import { ArrowDown, ArrowUp, Lock } from "lucide-react";
 import { useCallback } from "react";
 import { toast } from "sonner";
+import Link from "next/link";
 import { ChangeHistory } from "@/components/metadata/change-history";
+import { EnrichmentStatusCard } from "./enrichment-status";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ErrorState } from "@/components/ui/states";
@@ -124,9 +126,15 @@ export function MetadataSettingsPage() {
     <div className="grid min-w-0 gap-6">
       <PageIntro
         title="Metadata"
-        description="Sonara keeps every source’s values for each track (your files’ tags, the file name, and online providers once enrichment arrives) and picks one per field."
+        description="Sonara keeps every source’s values for each track (your files’ tags, the file name and MusicBrainz) and picks one per field."
+        actions={
+          <Button asChild variant="outline" size="sm">
+            <Link href="/review">Open the review page</Link>
+          </Button>
+        }
       />
       <PrecedenceCard />
+      <EnrichmentStatusCard />
       <SettingsSection
         title="Change history"
         description="Every edit, bulk edit, merge and undo. Undo restores the previous values and locks; fields that changed again since are left alone and listed. Merges can’t be undone."

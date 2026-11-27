@@ -28,7 +28,7 @@ _Last updated: 2026-11-27_
 | Deploy | Server, web, gateway Dockerfiles; docker-compose.yml; .env.example | 🚧 | Caddyfile validated locally; images build in CI |
 | CI/CD | Lint/type/test workflows; multi-arch GHCR publishing | 🚧 | |
 | Tests | Backend unit + integration (295 tests through Phase 6d) | ✅ | Spotify and MusicBrainz against mock web services; audio analysis against synthesized signals |
-| Tests | Playwright e2e (setup, auth, admin, library, playlists, imports, downloads, subscriptions, integrations, metadata, layout, mobile — 21 tests) | ✅ | Passed locally against API + worker + scheduler behind the real Caddy config; CI blocked by GitHub billing lock |
+| Tests | Playwright e2e (setup, auth, admin, library, playlists, imports, downloads, subscriptions, integrations, metadata, review, layout, mobile — 23 tests) | ✅ | Passed locally against API + worker + scheduler behind the real Caddy config; CI blocked by GitHub billing lock |
 | Docs | README, INSTALLATION, CONFIGURATION, TROUBLESHOOTING, API, SECURITY, CONTRIBUTING, AGENTS, CHANGELOG | ✅ | Kept current with each change |
 
 ## Phase 2 — Core music library
@@ -94,10 +94,11 @@ _Last updated: 2026-11-27_
 | 6a: Artist/album merges and renames that survive rescans; artwork replacement | ✅ | Merges are not undoable |
 | 6a: Genre/era/uncategorized browsing filters; eras endpoint | ✅ | |
 | 6a: Web UI (editor, bulk edit, genre management, genre/era browsing, change history) | ✅ | |
-| 6b: MusicBrainz + Cover Art Archive enrichment (identifier-verified and search matches, artwork, refresh schedule) | ✅ | Backend; tested against a mock web service. Web UI ⬜ |
-| 6c: Moods, activities, languages with confidence/provenance; optional local audio analysis; classification review dashboard | ✅ | Backend. FFmpeg decoding is verified in CI/Docker (not on the Windows dev machine). ML features, embeddings and GPU are not in this build. Web UI ⬜ |
+| 6b: MusicBrainz + Cover Art Archive enrichment (identifier-verified and search matches, artwork, refresh schedule) | ✅ | Tested against a mock web service and live on the dev stack |
+| 6c: Moods, activities, languages with confidence/provenance; optional local audio analysis; classification review dashboard | ✅ | Backend. FFmpeg decoding is verified in CI/Docker (not on the Windows dev machine). ML features, embeddings and GPU are not in this build. |
 | 6b: Last.fm tags (optional, operator's API key) for genre gaps and mood suggestions | ✅ | Tested against a mock API |
-| 6d: Chromaprint fingerprints and duplicate detection (keep both / keep best / merge / ignore) | ✅ | Backend; `fpcalc` verified in CI/Docker, not on the Windows dev machine. Web UI ⬜ |
+| 6b–6d: Web UI (MusicBrainz tab, moods/activities/languages, audio analysis, review dashboard, duplicates, analysis settings) | ✅ | |
+| 6d: Chromaprint fingerprints and duplicate detection (keep both / keep best / merge / ignore) | ✅ | `fpcalc` verified in CI/Docker, not on the Windows dev machine |
 
 ## Phases 7–10
 Not started. See [ROADMAP.md](../ROADMAP.md).

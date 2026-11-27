@@ -3,7 +3,7 @@ import { PRECEDENCE_CATEGORIES, type PrecedenceCategory } from "@/lib/api/types"
 export const PRECEDENCE_INFO: Record<PrecedenceCategory, { label: string; description: string }> = {
   authoritative: {
     label: "Verified provider data",
-    description: "Details from an online database matched by an exact identifier such as a MusicBrainz ID or ISRC (arrives with MusicBrainz enrichment in Phase 6b).",
+    description: "MusicBrainz details matched by an exact identifier: the recording ID in your tags, or an ISRC that agrees with the title and artist.",
   },
   embedded: {
     label: "Your files’ tags",
@@ -11,7 +11,7 @@ export const PRECEDENCE_INFO: Record<PrecedenceCategory, { label: string; descri
   },
   enrichment: {
     label: "Provider data matched by search",
-    description: "Details from an online database found by searching for the title and artist, so less certain (arrives with MusicBrainz enrichment in Phase 6b).",
+    description: "MusicBrainz details found by searching for the title and artist, so less certain.",
   },
   inferred: {
     label: "Guesses",

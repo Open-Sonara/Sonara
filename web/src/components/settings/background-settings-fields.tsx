@@ -121,7 +121,7 @@ export function BackgroundSettingsFields({ value, onChange, errors }: Props) {
         </FormField>
         <SwitchRow
           title="Automatic categorisation"
-          description="Assign genres and moods from tags and analysis as they become available."
+          description="Infer moods and activities from audio analysis and rules (e.g. video game music → Gaming). Moods from your files’ tags always apply."
           control={(p) => <Switch {...p} checked={value.auto_categorize} onCheckedChange={(v) => set("auto_categorize", v)} />}
         />
         <SwitchRow

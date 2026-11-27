@@ -2,7 +2,8 @@ import { create } from "zustand";
 
 type MetadataDialog =
   | { kind: "edit-track"; trackId: string; title: string }
-  | { kind: "bulk-edit"; trackIds: string[]; onDone?: () => void };
+  | { kind: "bulk-edit"; trackIds: string[]; onDone?: () => void }
+  | { kind: "analysis"; trackId: string; title: string };
 
 interface MetadataDialogState {
   dialog: MetadataDialog | null;

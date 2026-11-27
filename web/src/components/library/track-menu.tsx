@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { Disc3, Heart, ListEnd, ListMusic, ListStart, Mic2, PencilLine, Plus, Tags } from "lucide-react";
+import { AudioWaveform, Disc3, Heart, ListEnd, ListMusic, ListStart, Mic2, PencilLine, Plus, Tags } from "lucide-react";
 import type { ReactNode } from "react";
 import type { ApiTrack } from "@/lib/api/types";
 import { addTracksToQueue, playNextTracks } from "@/lib/library/play";
@@ -133,13 +133,14 @@ export function TrackMenuItems({ kit, track, extra }: { kit: MenuKit; track: Api
       <kit.Item onSelect={() => void toggleLike(track.id, !liked)}>
         <Heart aria-hidden fill={liked ? "currentColor" : "none"} /> {liked ? "Remove from Liked Songs" : "Add to Liked Songs"}
       </kit.Item>
+      <kit.Separator />
+      <kit.Item onSelect={() => openMetadata({ kind: "analysis", trackId: track.id, title: track.title })}>
+        <AudioWaveform aria-hidden /> Audio analysis
+      </kit.Item>
       {canEdit && (
-        <>
-          <kit.Separator />
-          <kit.Item onSelect={() => openMetadata({ kind: "edit-track", trackId: track.id, title: track.title })}>
-            <PencilLine aria-hidden /> Edit details…
-          </kit.Item>
-        </>
+        <kit.Item onSelect={() => openMetadata({ kind: "edit-track", trackId: track.id, title: track.title })}>
+          <PencilLine aria-hidden /> Edit details…
+        </kit.Item>
       )}
       {extra}
     </>

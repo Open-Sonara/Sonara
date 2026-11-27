@@ -1,6 +1,10 @@
 "use client";
 
+import { useQuery } from "@tanstack/react-query";
 import { useRef } from "react";
+import { metadataApi } from "@/lib/api/endpoints";
+import { queryKeys } from "@/lib/api/query-keys";
+import { LASTFM_KEY_MISSING } from "@/lib/metadata/enrichment";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ListTextarea } from "@/components/ui/fields";
 import { FormField, SwitchRow } from "@/components/ui/form-field";
@@ -17,9 +21,22 @@ import {
 import type { FieldErrors } from "@/lib/utils/validation";
 
 const ENRICHMENT_PROVIDERS = [
-  { id: "embedded", label: "Embedded tags", description: "Metadata already inside your files" },
-  { id: "musicbrainz", label: "MusicBrainz", description: "Open music encyclopedia (no account needed)" },
-  { id: "coverartarchive", label: "Cover Art Archive", description: "Album artwork linked to MusicBrainz releases" },
+  { id: "embedded", label: "Embedded tags", description: "Metadata already inside your files. Nothing leaves the server." },
+  {
+    id: "musicbrainz",
+    label: "MusicBrainz",
+    description: "Contacts musicbrainz.org with each track’s title, artist names and ISRC (never the files) to fill in details, genres and languages. About one request per second.",
+  },
+  {
+    id: "coverartarchive",
+    label: "Cover Art Archive",
+    description: "Contacts coverartarchive.org to download front covers for matched MusicBrainz releases.",
+  },
+  {
+    id: "lastfm",
+    label: "Last.fm tags",
+    description: "Optional. Contacts last.fm with title and artist names to read popular tags for moods (and genres for tracks without any).",
+  },
 ];
 
 interface Props {
@@ -29,6 +46,7 @@ interface Props {
 }
 
 export function LibrarySettingsFields({ value, onChange, errors }: Props) {
+  const overview = useQuery({ queryKey: queryKeys.enrichmentOverview, queryFn: metadataApi.enrichmentOverview, retry: false, staleTime: 60_000 });
   const templateRef = useRef<HTMLInputElement>(null);
   const preview = renderTemplatePreview(value.organization_template);
   const liveError = validateOrganizationTemplate(value.organization_template);
@@ -119,7 +137,7 @@ export function LibrarySettingsFields({ value, onChange, errors }: Props) {
         <SwitchRow
           className="py-0"
           title="Metadata enrichment"
-          description="Fill in missing tags and artwork from the sources below. Values you lock are never overwritten. Saved now; used once library scanning arrives in Phase 2."
+          description="Fill in missing tags and artwork from the sources below. Fields you edit or lock are never overwritten. To keep Sonara from contacting anything, untick MusicBrainz and Cover Art Archive or turn this off."
           control={(p) => <Switch {...p} checked={value.enrichment.enabled} onCheckedChange={(enabled) => setEnrichment({ enabled })} />}
         />
         <fieldset className="grid gap-2" disabled={!value.enrichment.enabled}>
@@ -127,12 +145,14 @@ export function LibrarySettingsFields({ value, onChange, errors }: Props) {
           {ENRICHMENT_PROVIDERS.map((provider) => {
             const id = `provider-${provider.id}`;
             const checked = value.enrichment.providers.includes(provider.id);
+            // Last.fm needs SONARA_LASTFM_API_KEY; it can always be unticked, but only ticked once the key exists.
+            const keyMissing = provider.id === "lastfm" && overview.data?.lastfm_key_configured === false;
             return (
               <div key={provider.id} className="flex items-start gap-3">
                 <Checkbox
                   id={id}
                   checked={checked}
-                  disabled={!value.enrichment.enabled}
+                  disabled={!value.enrichment.enabled || (keyMissing && !checked)}
                   onCheckedChange={(on) =>
                     setEnrichment({
                       providers: on
@@ -148,6 +168,7 @@ export function LibrarySettingsFields({ value, onChange, errors }: Props) {
                   </Label>
                   <span id={`${id}-desc`} className="text-xs text-muted-foreground">
                     {provider.description}
+                    {keyMissing && <span className="block text-warning">{LASTFM_KEY_MISSING}</span>}
                   </span>
                 </div>
               </div>
