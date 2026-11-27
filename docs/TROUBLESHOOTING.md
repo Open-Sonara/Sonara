@@ -48,6 +48,8 @@ Start with `docker compose ps` and `docker compose logs -f api worker scheduler 
 - **I don't want Sonara to contact MusicBrainz.** Remove `musicbrainz` and `coverartarchive` from the library enrichment providers (or turn enrichment off).
 - **Audio analysis says FFmpeg is missing.** The Docker image includes FFmpeg; a manual install needs `ffmpeg` on the worker's PATH. Status: `GET /api/v1/metadata/analysis`.
 - **A track was put in the wrong mood or activity.** Dismiss it (review dashboard or the editor), or set the list yourself in the editor, which locks it. Analysis-based moods are estimates; turn them off with `background.auto_categorize`.
+- **Duplicates found by sound don't appear.** Fingerprints need `fpcalc` (Chromaprint; included in the Docker image) and audio analysis turned on; identifier-based duplicates (ISRC, MusicBrainz) are found without it. Status: `GET /api/v1/metadata/analysis`.
+- **I merged duplicates and want a removed file back.** Files moved on request are in `{SONARA_DATA_DIR}/trash/<date>/<library>/` with their library path; move it back into the library and rescan.
 - **Two albums or artists should be one.** Use merge (album or artist page → Merge). Merges can't be undone, so check the selection first.
 
 ## Resetting

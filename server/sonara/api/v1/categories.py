@@ -14,7 +14,7 @@ from sonara.core.errors import ServiceUnavailable
 from sonara.models import AudioFeatures, Mood, Track, User
 from sonara.schemas.common import Items, Schema, UTCDateTime
 from sonara.schemas.library import TrackOut
-from sonara.services.analysis import decode
+from sonara.services.analysis import decode, fingerprint
 from sonara.services.analysis import service as analysis
 from sonara.services.analysis.features import ANALYZER_VERSION
 from sonara.services.metadata import categories, editor
@@ -91,6 +91,8 @@ class TrackAnalysisOut(Schema):
 class AnalysisStatusOut(Schema):
     enabled: bool
     ffmpeg_available: bool
+    fpcalc_available: bool
+    fingerprints: dict[str, int]
     problem: str | None
     analyzer_version: int
     max_minutes: int
@@ -194,6 +196,8 @@ def analysis_status(db: DB, _: Editor) -> AnalysisStatusOut:
     return AnalysisStatusOut(
         enabled=cfg.enabled,
         ffmpeg_available=decode.ffmpeg_binary() is not None,
+        fpcalc_available=fingerprint.fpcalc_binary() is not None,
+        fingerprints=analysis.fingerprint_counts(db),
         problem=analysis.last_problem(),
         analyzer_version=ANALYZER_VERSION,
         max_minutes=cfg.max_minutes,

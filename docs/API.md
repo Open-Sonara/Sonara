@@ -477,10 +477,19 @@ Measured: integrated loudness (ITU-R BS.1770 / EBU R128, LUFS), loudness range (
 
 - `GET /tracks/{id}/analysis` (`library.view`) → `{ features: { status (ok | failed), error, analyzer_version, duration_ms, loudness_lufs, loudness_range_lu, peak_dbfs, bpm, bpm_confidence, key, mode, camelot, key_confidence, energy_estimate, danceability_estimate, leading_silence_ms, trailing_silence_ms, analyzed_at, stale, not_included } | null }`.
 - `POST /tracks/{id}/analysis` (`metadata.edit`) → analyze now (seconds); `503` when FFmpeg is not installed.
-- `GET /metadata/analysis` (`metadata.edit`) → `{ enabled, ffmpeg_available, problem, analyzer_version, max_minutes, counts: { analyzed, failed, pending }, not_included }`.
+- `GET /metadata/analysis` (`metadata.edit`) → `{ enabled, ffmpeg_available, fpcalc_available, problem, analyzer_version, max_minutes, counts: { analyzed, failed, pending }, fingerprints: { fingerprinted, failed, pending }, not_included }`. The same runs also compute Chromaprint fingerprints (first two minutes, with `fpcalc`) for duplicate detection.
 - `POST /metadata/analysis/run` → `202` — start a run now.
 
 **Settings group `analysis`** (`metadata.edit`): `{ "enabled": true, "max_minutes": 15 }` — `max_minutes` (1–60) caps how much of each file is analyzed.
+
+## Duplicates ✅ (`library.manage`)
+
+Tracks are duplicates when they are the same **recording**: the same ISRC or MusicBrainz recording id (same version tags, durations within 3 s), or Chromaprint fingerprints that match (similarity ≥ 0.85 at the best alignment, so leading silence and different encodings don't matter). `kind` is `identical` (fingerprints match ≥ 0.98 and the files are the same size), `same_recording`, or `possible` (same title, primary artist, version and duration within 2 s, but no fingerprint to confirm). Different recordings of the same song — live, remix… versions, or fingerprints that don't match — are never flagged. Detection runs after scans that change files and after fingerprinting; "keep both" decisions are remembered.
+
+- `GET /library/duplicates?status=open|resolved&limit=50&offset=0` → `{ items: [Group], total }`; `Group` = `{ id, kind, status, resolution (merged | kept_both), confidence, suggested_keep_track_id, members: [{ track: Track, reasons: [isrc | musicbrainz | fingerprint | metadata], similarity, file_count }], created_at, resolved_at }`. The suggested track is the best quality (lossless, bit depth, sample rate, bitrate, size).
+- `POST /library/duplicates/scan` → `202` — run detection now.
+- `GET /library/duplicates/{id}` → `Group`.
+- `POST /library/duplicates/{id}/resolve` body `{ action: "keep_both" | "merge", keep_track_id?, remove_files? }` → `{ group, kept_track_id, merged, files_moved_to_trash, files_left_in_place }`. **Merge** keeps one track (default: the suggested one); the other tracks' files become additional files of it, and playlist entries, favorites, ratings, play statistics, listening history, queue entries and import/subscription/download links move to it. **Files are not deleted**: with `remove_files: true`, the other files in writable libraries are moved to `{SONARA_DATA_DIR}/trash/<date>/<library>/…`; files in read-only libraries are left in place. `409` if the group was already resolved.
 
 ## MusicBrainz enrichment ✅ (`metadata.edit`)
 
@@ -639,7 +648,6 @@ Endpoints (prefix `/integrations/spotify`):
 | Transcoding | `GET /tracks/{id}/stream?quality=` on-demand transcoding with cache | 8 |
 | Playlist covers & merge | `POST /playlists/{id}/artwork` (upload), `POST /playlists/{id}/merge` | 3 (UI phase) |
 | Real-time | `GET /events` (SSE) | 5 |
-| Duplicates | Fingerprints (Chromaprint), duplicate groups, keep both / keep best / merge / ignore | 6 |
 | Discovery | `GET /recommendations`, `GET /mixes`, `GET /radio/track/{id}`, `GET /radio/artist/{id}`, smart playlists | 7 |
 | Connect | `POST /playback/transfer`, `/ws/connect` | 8 |
 | Statistics | `GET /statistics/overview`, `/artists`, `/tracks`, `/genres`, `/history`, `/wrapped` | 9 |

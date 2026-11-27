@@ -182,8 +182,11 @@ User/custom tags. `tags`: `id`, `name`, `slug` unique, `created_by`. `track_tags
 ### `audio_features` — Phase 6 (implemented, migration 0011)
 `audio_file_id` PK/FK (cascade), `analyzer_version`, `status` (`ok`/`failed`), `error`, `file_size` + `file_mtime` (the file version analyzed), `duration_ms`, `loudness_lufs`, `loudness_range_lu` (the design's dynamic range), `peak_dbfs`, `bpm`, `bpm_confidence`, `musical_key`, `mode`, `camelot`, `key_confidence`, `energy`, `danceability` (estimates), `onset_rate`, `brightness_hz`, `leading_silence_ms`, `trailing_silence_ms`, `instrumentalness`/`vocal_presence`/`acousticness` (reserved for optional ML models; empty in this build), `analyzed_at`. Embeddings are not stored yet.
 
-### `audio_fingerprints` — Phase 4
-`audio_file_id` PK/FK (cascade), `algorithm` (`chromaprint`), `fingerprint` text (compressed), `duration_s`, `created_at`.
+### `audio_fingerprints` — Phase 6 (implemented, migration 0012)
+`audio_file_id` PK/FK (cascade), `algorithm` (`chromaprint`), `status` (`ok`/`failed`), `error`, `duration_s`, `fingerprint` bytea (raw 32-bit values, little-endian, first 120 s), `file_size` + `file_mtime` (the file version fingerprinted), `created_at`.
+
+### `duplicate_groups` / `duplicate_members` / `duplicate_ignores` — Phase 6 (implemented, migration 0012)
+`duplicate_groups`: `id`, `kind` (`identical`/`same_recording`/`possible`), `status` (`open`/`resolved`), `resolution` (`merged`/`kept_both`), `confidence`, `signature` (hash of the member set), `resolved_at`, `resolved_by_id`, timestamps; open groups are rebuilt by each detection run. `duplicate_members`: (`group_id`, `track_id`) PK, `reasons text[]`, `similarity`. `duplicate_ignores`: (`track_a`, `track_b`) PK (ordered pair), `created_by_id`, `created_at` — pairs a person kept, never flagged again.
 
 ### `track_lyrics` — Phase 8
 `track_id` PK/FK (cascade), `synced_lrc` text null (LRC with timestamps), `plain_text` text null, `instrumental` bool, `source` (`user`/`embedded`/`sidecar`/`lrclib`), `provider_id` text null (LRCLIB id), `language` null, `offset_ms` int default 0, `locked` bool (user edits are never overwritten), `fetched_at`, `next_retry_at` null (negative-result back-off), `updated_at`. A copy is exported to `/data/lyrics/<track id>.lrc` for offline use and portability.

@@ -115,3 +115,14 @@ def analysis_run(entity_id: str | None = None) -> dict[str, int]:
     from sonara.services.analysis import service
 
     return service.run_pending()
+
+
+@celery_app.task(name="library.duplicates", queue="default")
+def library_duplicates(entity_id: str | None = None) -> dict[str, int]:
+    from sonara.db.session import get_sessionmaker
+    from sonara.services.library import duplicates
+
+    with get_sessionmaker()() as db:
+        counts = duplicates.detect(db)
+        db.commit()
+    return counts

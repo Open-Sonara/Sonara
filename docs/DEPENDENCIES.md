@@ -22,7 +22,7 @@ Sonara is licensed **AGPL-3.0-or-later**. All dependencies must be compatible. T
 | Pillow | Artwork validation, thumbnails, color palettes | MIT-CMU (HPND) | 2 |
 | yt-dlp (+ yt-dlp-ejs) | Authorized media acquisition provider (run as a subprocess) | Unlicense | 4 |
 | deno (PyPI wheel, via `yt-dlp[deno]`) | JavaScript runtime yt-dlp needs for YouTube | MIT | 4 |
-| pyacoustid / Chromaprint (`fpcalc`) | Audio fingerprinting | MIT / LGPL-2.1 | 4 |
+| Chromaprint `fpcalc` (Debian `libchromaprint-tools`, run as a subprocess) | Audio fingerprints for duplicate detection | LGPL-2.1 | 6 |
 | croniter | Custom cron schedules for subscriptions | MIT | 5 |
 | NumPy | Audio analysis (loudness, tempo, key) | BSD-3-Clause | 6 |
 | HTTPX | Spotify Web API and OAuth, MusicBrainz and Cover Art Archive clients | BSD-3-Clause | 4 |

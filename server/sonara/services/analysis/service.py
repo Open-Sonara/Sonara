@@ -22,9 +22,11 @@ from sonara.core.paths import safe_join
 from sonara.core.redis import get_redis
 from sonara.core.timeutil import utcnow
 from sonara.db.session import get_sessionmaker
-from sonara.models import AudioFeatures, AudioFile, Track
+from sonara.models import AudioFeatures, AudioFile, AudioFingerprint, Track
 from sonara.services.analysis import decode
+from sonara.services.analysis import fingerprint as fp
 from sonara.services.analysis.features import ANALYZER_VERSION
+from sonara.services.library import duplicates
 from sonara.services.metadata import categories
 
 if TYPE_CHECKING:
@@ -145,6 +147,71 @@ def analyze_track_now(db: Session, track: Track) -> AudioFeatures:
     return analyze(db, audio, max_minutes=settings(db).max_minutes)
 
 
+def _fp_due_condition() -> ColumnElement[bool]:
+    return or_(
+        AudioFingerprint.audio_file_id.is_(None),
+        AudioFingerprint.file_size != AudioFile.size_bytes,
+        AudioFingerprint.file_mtime != AudioFile.mtime,
+    )
+
+
+def due_fingerprints(db: Session, limit: int) -> list[uuid.UUID]:
+    return list(
+        db.scalars(
+            select(AudioFile.id)
+            .join(Track, Track.primary_audio_file_id == AudioFile.id)
+            .outerjoin(AudioFingerprint, AudioFingerprint.audio_file_id == AudioFile.id)
+            .where(Track.available.is_(True), AudioFile.status == "present", _fp_due_condition())
+            .order_by(AudioFile.scanned_at.desc())
+            .limit(limit)
+        )
+    )
+
+
+def fingerprint(db: Session, audio: AudioFile) -> AudioFingerprint:
+    values: dict[str, object] = {"algorithm": "chromaprint", "file_size": audio.size_bytes,
+                                 "file_mtime": audio.mtime, "created_at": utcnow()}  # fmt: skip
+    try:
+        duration, raw = fp.fingerprint_file(_path(audio))
+    except (fp.FingerprintError, decode.DecodeError) as exc:
+        values.update(status="failed", error=str(exc)[:500], duration_s=None, fingerprint=None)
+    else:
+        values.update(status="ok", error=None, duration_s=duration, fingerprint=fp.pack(raw))
+    db.execute(
+        insert(AudioFingerprint)
+        .values(audio_file_id=audio.id, **values)
+        .on_conflict_do_update(index_elements=[AudioFingerprint.audio_file_id], set_=values)
+    )
+    db.flush()
+    row = db.get(AudioFingerprint, audio.id, populate_existing=True)
+    assert row is not None
+    return row
+
+
+def fingerprint_counts(db: Session) -> dict[str, int]:
+    done = dict(
+        db.execute(
+            select(AudioFingerprint.status, func.count())
+            .join(AudioFile, AudioFile.id == AudioFingerprint.audio_file_id)
+            .join(Track, Track.primary_audio_file_id == AudioFile.id)
+            .where(Track.available.is_(True), ~_fp_due_condition())
+            .group_by(AudioFingerprint.status)
+        ).all()
+    )
+    pending = db.scalar(
+        select(func.count())
+        .select_from(AudioFile)
+        .join(Track, Track.primary_audio_file_id == AudioFile.id)
+        .outerjoin(AudioFingerprint, AudioFingerprint.audio_file_id == AudioFile.id)
+        .where(Track.available.is_(True), AudioFile.status == "present", _fp_due_condition())
+    )
+    return {
+        "fingerprinted": int(done.get("ok", 0)),
+        "failed": int(done.get("failed", 0)),
+        "pending": int(pending or 0),
+    }
+
+
 def run_pending(*, max_files: int = 500, budget_s: float = 540.0) -> dict[str, int]:
     redis = get_redis()
     if not redis.set(_LOCK, "1", nx=True, ex=int(budget_s) + 120):
@@ -157,12 +224,23 @@ def run_pending(*, max_files: int = 500, budget_s: float = 540.0) -> dict[str, i
             cfg = settings(db)
             if not cfg.enabled:
                 return {"disabled": 1}
-            if decode.ffmpeg_binary() is None:
-                redis.set(_STATUS_KEY, "FFmpeg is not installed, so audio can't be analyzed.")
+            have_ffmpeg, have_fpcalc = decode.ffmpeg_binary() is not None, fp.fpcalc_binary() is not None
+            problems = []
+            if not have_ffmpeg:
+                problems.append("FFmpeg is not installed, so audio can't be analyzed.")
+            if not have_fpcalc:
+                problems.append(
+                    "fpcalc (Chromaprint) is not installed, so duplicates can't be found by sound."
+                )
+            if problems:
+                redis.set(_STATUS_KEY, " ".join(problems))
+            else:
+                redis.delete(_STATUS_KEY)
+            if not have_ffmpeg and not have_fpcalc:
                 return {"unavailable": 1}
-            redis.delete(_STATUS_KEY)
-            ids = due_files(db, max_files)
-        for audio_id in ids:
+            analysis_ids = due_files(db, max_files) if have_ffmpeg else []
+            fingerprint_ids = due_fingerprints(db, max_files) if have_fpcalc else []
+        for audio_id in analysis_ids:
             if time.monotonic() - started > budget_s:
                 break
             with session_factory() as db:
@@ -177,6 +255,26 @@ def run_pending(*, max_files: int = 500, budget_s: float = 540.0) -> dict[str, i
                     logger.exception("audio analysis failed", extra={"audio_file_id": str(audio_id)})
                     db.rollback()
                     result["error"] = result.get("error", 0) + 1
+        for audio_id in fingerprint_ids:
+            if time.monotonic() - started > budget_s:
+                break
+            with session_factory() as db:
+                audio = db.get(AudioFile, audio_id)
+                if audio is None:
+                    continue
+                try:
+                    row = fingerprint(db, audio)
+                    db.commit()
+                    key = "fingerprinted" if row.status == "ok" else "fingerprint_failed"
+                    result[key] = result.get(key, 0) + 1
+                except Exception:
+                    logger.exception("fingerprinting failed", extra={"audio_file_id": str(audio_id)})
+                    db.rollback()
+                    result["error"] = result.get("error", 0) + 1
+        if result.get("fingerprinted"):
+            with session_factory() as db:
+                duplicates.detect(db)
+                db.commit()
     finally:
         redis.delete(_LOCK)
     if result:

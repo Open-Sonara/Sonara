@@ -230,6 +230,12 @@ def apply_metadata(
     precedence, skipping locked fields (see :mod:`sonara.services.metadata.sources`).
     """
     track = db.get(Track, audio_file.track_id) if audio_file.track_id else None
+    if track is not None and track.primary_audio_file_id not in (None, audio_file.id):
+        primary = db.get(AudioFile, track.primary_audio_file_id)
+        if primary is not None and primary.status == "present":
+            # An additional file of a merged track: the primary file's tags describe the track.
+            track.available = True
+            return track
     if track is None:
         fallback = title_from_filename(filename)[:500]
         track = Track(title=fallback, title_normalized=fold(fallback)[:500])

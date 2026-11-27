@@ -1,0 +1,385 @@
+"""Duplicate detection and resolution.
+
+Two tracks are duplicates when they are the same *recording*: the same ISRC or MusicBrainz recording id, or
+Chromaprint fingerprints that match (``same_recording``; ``identical`` when the files are also the same
+size). Tracks with the same title, primary artist, version and duration but no fingerprint to confirm are
+``possible`` duplicates. Different recordings of the same song (live, remix… or fingerprints that differ)
+are never flagged.
+
+Resolving a group either keeps both (the pairs are remembered and not flagged again) or merges the tracks:
+the best-quality track stays, the others' files become additional files of it, and playlists, favorites,
+ratings, play statistics and history move to it. Files are never deleted automatically; on request, the
+other files in writable libraries are moved to Sonara's trash folder, read-only libraries are left alone.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import itertools
+import logging
+import shutil
+import uuid
+from collections import defaultdict
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+
+import numpy as np
+from sqlalchemy import delete, select, text, update
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.orm import Session
+
+from sonara.core.config import get_settings
+from sonara.core.errors import Conflict, NotFound, ValidationFailed
+from sonara.core.paths import safe_join
+from sonara.core.timeutil import utcnow
+from sonara.models import (
+    Artist,
+    AudioFile,
+    AudioFingerprint,
+    DuplicateGroup,
+    DuplicateIgnore,
+    DuplicateMember,
+    LibraryRoot,
+    MetadataLock,
+    Track,
+    TrackArtist,
+    User,
+)
+from sonara.services.analysis import fingerprint as fp
+from sonara.services.library.catalog import refresh_availability
+from sonara.services.library.text import fold
+from sonara.services.matching import core_title
+
+logger = logging.getLogger(__name__)
+SAME_RECORDING = 0.85
+IDENTICAL = 0.98
+DURATION_WINDOW_S = 3.0
+
+
+@dataclass(slots=True)
+class _Info:
+    id: uuid.UUID
+    isrc: str | None
+    mbid: str | None
+    title_key: str
+    artist_key: str
+    versions: tuple[str, ...]
+    duration_s: float | None
+    size: int | None
+    lossless: bool
+    bitrate: int
+    sample_rate: int
+    bit_depth: int
+    fingerprint: np.ndarray | None = None
+
+
+@dataclass(slots=True)
+class _Pair:
+    reasons: set[str] = field(default_factory=set)
+    similarity: float | None = None
+    identical: bool = False
+
+
+def _quality(info: _Info) -> tuple[int, int, int, int, int]:
+    return (int(info.lossless), info.bit_depth, info.sample_rate, info.bitrate, info.size or 0)
+
+
+def _load(db: Session) -> list[_Info]:
+    primary_artist = (
+        select(Artist.name_normalized)
+        .join(TrackArtist, TrackArtist.artist_id == Artist.id)
+        .where(TrackArtist.track_id == Track.id, TrackArtist.role == "primary")
+        .order_by(TrackArtist.position)
+        .limit(1)
+        .scalar_subquery()
+    )
+    rows = db.execute(
+        select(Track.id, Track.isrc, Track.musicbrainz_recording_id, Track.title, primary_artist, Track.version_tags,
+               Track.duration_ms, AudioFile.size_bytes, AudioFile.lossless, AudioFile.bitrate_kbps,
+               AudioFile.sample_rate_hz, AudioFile.bit_depth, AudioFingerprint.fingerprint, AudioFingerprint.status)
+        .join(AudioFile, AudioFile.id == Track.primary_audio_file_id)
+        .outerjoin(AudioFingerprint, AudioFingerprint.audio_file_id == AudioFile.id)
+        .where(Track.available.is_(True))
+    ).all()  # fmt: skip
+    out = []
+    for (track_id, isrc, mbid, title, artist, versions, duration_ms, size, lossless, bitrate, rate, depth,
+         raw, fp_status) in rows:  # fmt: skip
+        out.append(
+            _Info(
+                id=track_id, isrc=isrc, mbid=str(mbid) if mbid else None, title_key=fold(core_title(title)),
+                artist_key=artist or "", versions=tuple(sorted(versions or [])),
+                duration_s=duration_ms / 1000 if duration_ms else None, size=size, lossless=bool(lossless),
+                bitrate=bitrate or 0, sample_rate=rate or 0, bit_depth=depth or 0,
+                fingerprint=fp.unpack(raw) if raw and fp_status == "ok" else None,
+            )
+        )  # fmt: skip
+    return out
+
+
+def _key(a: uuid.UUID, b: uuid.UUID) -> tuple[uuid.UUID, uuid.UUID]:
+    return (a, b) if str(a) < str(b) else (b, a)
+
+
+def find_pairs(
+    infos: list[_Info], ignored: set[tuple[uuid.UUID, uuid.UUID]]
+) -> dict[tuple[uuid.UUID, uuid.UUID], _Pair]:
+    pairs: dict[tuple[uuid.UUID, uuid.UUID], _Pair] = defaultdict(_Pair)
+    by_id = {i.id: i for i in infos}
+
+    def close_in_time(a: _Info, b: _Info) -> bool:
+        return (
+            a.duration_s is None
+            or b.duration_s is None
+            or abs(a.duration_s - b.duration_s) <= DURATION_WINDOW_S
+        )
+
+    for attr, reason in (("isrc", "isrc"), ("mbid", "musicbrainz")):
+        groups: dict[str, list[uuid.UUID]] = defaultdict(list)
+        for info in infos:
+            value = getattr(info, attr)
+            if value:
+                groups[value.upper()].append(info.id)
+        for ids in groups.values():
+            for first_id, second_id in itertools.combinations(ids, 2):
+                first, second = by_id[first_id], by_id[second_id]
+                if first.versions == second.versions and close_in_time(first, second):
+                    pairs[_key(first_id, second_id)].reasons.add(reason)
+
+    with_fp = sorted(
+        (i for i in infos if i.fingerprint is not None and i.duration_s), key=lambda i: i.duration_s or 0
+    )
+    for index, a in enumerate(with_fp):
+        for b in with_fp[index + 1 :]:
+            if (b.duration_s or 0) - (a.duration_s or 0) > DURATION_WINDOW_S:
+                break
+            assert a.fingerprint is not None
+            assert b.fingerprint is not None
+            if fp.quick_similarity(a.fingerprint, b.fingerprint) < SAME_RECORDING - 0.1:
+                continue
+            score, _ = fp.similarity(a.fingerprint, b.fingerprint)
+            key = _key(a.id, b.id)
+            if score >= SAME_RECORDING:
+                pair = pairs[key]
+                pair.reasons.add("fingerprint")
+                pair.similarity = score
+                pair.identical = score >= IDENTICAL and a.size == b.size
+            elif key in pairs and pairs[key].reasons:
+                pairs[
+                    key
+                ].similarity = score  # identifiers agree but the audio differs: keep, with the evidence
+
+    by_song: dict[tuple[str, str, tuple[str, ...]], list[_Info]] = defaultdict(list)
+    for info in infos:
+        if info.title_key and info.artist_key:
+            by_song[(info.title_key, info.artist_key, info.versions)].append(info)
+    for members in by_song.values():
+        for x, y in itertools.combinations(members, 2):
+            key = _key(x.id, y.id)
+            if key in pairs or x.duration_s is None or y.duration_s is None:
+                continue
+            if abs(x.duration_s - y.duration_s) > 2.0:
+                continue
+            if x.fingerprint is not None and y.fingerprint is not None:
+                continue  # both fingerprinted and they don't match: different recordings
+            pairs[key].reasons.add("metadata")
+    return {k: v for k, v in pairs.items() if v.reasons and k not in ignored}
+
+
+def _components(pairs: dict[tuple[uuid.UUID, uuid.UUID], _Pair]) -> list[set[uuid.UUID]]:
+    parent: dict[uuid.UUID, uuid.UUID] = {}
+
+    def find(x: uuid.UUID) -> uuid.UUID:
+        parent.setdefault(x, x)
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    for a, b in pairs:
+        parent[find(a)] = find(b)
+    groups: dict[uuid.UUID, set[uuid.UUID]] = defaultdict(set)
+    for node in parent:
+        groups[find(node)].add(node)
+    return [g for g in groups.values() if len(g) > 1]
+
+
+def detect(db: Session) -> dict[str, int]:
+    """Rebuild the open duplicate groups (resolved groups and remembered "keep both" pairs stay)."""
+    infos = _load(db)
+    ignored = {(a, b) for a, b in db.execute(select(DuplicateIgnore.track_a, DuplicateIgnore.track_b)).all()}
+    pairs = find_pairs(infos, ignored)
+    db.execute(delete(DuplicateGroup).where(DuplicateGroup.status == "open"))
+    counts: dict[str, int] = defaultdict(int)
+    for members in _components(pairs):
+        member_pairs = {k: v for k, v in pairs.items() if k[0] in members and k[1] in members}
+        reasons = set().union(*(p.reasons for p in member_pairs.values()))
+        if all(p.identical for p in member_pairs.values()):
+            kind = "identical"
+        elif reasons & {"isrc", "musicbrainz", "fingerprint"}:
+            kind = "same_recording"
+        else:
+            kind = "possible"
+        sims = [p.similarity for p in member_pairs.values() if p.similarity is not None]
+        confidence = max(sims) if sims else (1.0 if kind != "possible" else 0.6)
+        signature = hashlib.sha1(",".join(sorted(str(m) for m in members)).encode()).hexdigest()  # noqa: S324
+        group = DuplicateGroup(kind=kind, confidence=round(confidence, 3), signature=signature)
+        db.add(group)
+        db.flush()
+        for member in members:
+            mine = [p for k, p in member_pairs.items() if member in k]
+            db.add(DuplicateMember(
+                group_id=group.id, track_id=member,
+                reasons=sorted(set().union(*(p.reasons for p in mine))),
+                similarity=max((p.similarity for p in mine if p.similarity is not None), default=None),
+            ))  # fmt: skip
+        counts[kind] += 1
+    db.flush()
+    return dict(counts)
+
+
+# --- reading --------------------------------------------------------------------------------------------------
+
+
+def get_group(db: Session, group_id: uuid.UUID) -> DuplicateGroup:
+    group = db.get(DuplicateGroup, group_id)
+    if group is None:
+        raise NotFound("Duplicate group not found.")
+    return group
+
+
+def members(db: Session, group: DuplicateGroup) -> list[tuple[DuplicateMember, Track]]:
+    return [
+        (m, t)
+        for m, t in db.execute(
+            select(DuplicateMember, Track)
+            .join(Track, Track.id == DuplicateMember.track_id)
+            .where(DuplicateMember.group_id == group.id)
+        ).all()
+    ]
+
+
+def best_track(db: Session, track_ids: list[uuid.UUID]) -> uuid.UUID:
+    infos = {i.id: i for i in _load(db) if i.id in set(track_ids)}
+    if not infos:
+        return track_ids[0]
+    return max(infos.values(), key=_quality).id
+
+
+def list_groups(db: Session, *, status: str, limit: int, offset: int) -> tuple[list[DuplicateGroup], int]:
+    base = select(DuplicateGroup).where(DuplicateGroup.status == status)
+    total = len(list(db.scalars(base)))
+    order = (DuplicateGroup.confidence.desc(), DuplicateGroup.created_at)
+    return list(db.scalars(base.order_by(*order).limit(limit).offset(offset))), total
+
+
+# --- resolving ------------------------------------------------------------------------------------------------
+
+
+def keep_both(db: Session, user: User, group: DuplicateGroup) -> DuplicateGroup:
+    if group.status != "open":
+        raise Conflict("This duplicate group was already resolved.")
+    ids = [m.track_id for m, _ in members(db, group)]
+    for a, b in itertools.combinations(ids, 2):
+        first, second = _key(a, b)
+        db.execute(insert(DuplicateIgnore).values(track_a=first, track_b=second, created_by_id=user.id)
+                   .on_conflict_do_nothing())  # fmt: skip
+    group.status, group.resolution = "resolved", "kept_both"
+    group.resolved_at, group.resolved_by_id = utcnow(), user.id
+    db.flush()
+    return group
+
+
+def merge_track_into(db: Session, source_id: uuid.UUID, target_id: uuid.UUID) -> None:
+    """Fold ``source`` into ``target``: files, playlists, favorites, ratings, statistics and history move."""
+    params = {"s": source_id, "t": target_id}
+    statements = [
+        "UPDATE audio_files SET track_id = :t WHERE track_id = :s",
+        "UPDATE playlist_entries SET track_id = :t WHERE track_id = :s",
+        "UPDATE playback_queue_entries SET track_id = :t WHERE track_id = :s",
+        "UPDATE listening_events SET track_id = :t WHERE track_id = :s",
+        "UPDATE download_jobs SET result_track_id = :t WHERE result_track_id = :s",
+        "UPDATE import_entries SET track_id = :t WHERE track_id = :s",
+        "UPDATE subscription_entries SET track_id = :t WHERE track_id = :s",
+        "DELETE FROM favorites s USING favorites d WHERE s.entity_type = 'track' AND s.entity_id = :s"
+        " AND d.entity_type = 'track' AND d.entity_id = :t AND s.user_id = d.user_id",
+        "UPDATE favorites SET entity_id = :t WHERE entity_type = 'track' AND entity_id = :s",
+        "INSERT INTO user_ratings (user_id, track_id, rating, updated_at)"
+        " SELECT user_id, :t, rating, updated_at FROM user_ratings WHERE track_id = :s ON CONFLICT DO NOTHING",
+        "INSERT INTO user_track_statistics (user_id, track_id, play_count, complete_count, partial_count,"
+        " skip_count, total_listened_ms, last_played_at)"
+        " SELECT user_id, :t, play_count, complete_count, partial_count, skip_count, total_listened_ms,"
+        " last_played_at FROM user_track_statistics WHERE track_id = :s"
+        " ON CONFLICT (user_id, track_id) DO UPDATE SET"
+        " play_count = user_track_statistics.play_count + EXCLUDED.play_count,"
+        " complete_count = user_track_statistics.complete_count + EXCLUDED.complete_count,"
+        " partial_count = user_track_statistics.partial_count + EXCLUDED.partial_count,"
+        " skip_count = user_track_statistics.skip_count + EXCLUDED.skip_count,"
+        " total_listened_ms = user_track_statistics.total_listened_ms + EXCLUDED.total_listened_ms,"
+        " last_played_at = GREATEST(user_track_statistics.last_played_at, EXCLUDED.last_played_at)",
+    ]
+    for statement in statements:
+        db.execute(text(statement), params)
+    db.execute(
+        delete(MetadataLock).where(MetadataLock.entity_type == "track", MetadataLock.entity_id == source_id)
+    )
+    db.execute(update(Track).where(Track.id == source_id).values(primary_audio_file_id=None))
+    db.execute(delete(Track).where(Track.id == source_id))
+    refresh_availability(db, [target_id])
+
+
+def _trash(audio: AudioFile, root: LibraryRoot) -> Path:
+    path = safe_join(Path(root.path), audio.relative_path)
+    stamp = datetime.now().strftime("%Y%m%d")
+    destination = (
+        get_settings().data_dir / "trash" / stamp / (root.name or str(root.id)) / audio.relative_path
+    )
+    destination = destination.with_name(f"{destination.stem}.{audio.id.hex[:8]}{destination.suffix}")
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    shutil.move(str(path), str(destination))
+    return destination
+
+
+def merge(db: Session, user: User, group: DuplicateGroup, *, keep_track_id: uuid.UUID | None,
+          remove_files: bool) -> dict[str, object]:  # fmt: skip
+    if group.status != "open":
+        raise Conflict("This duplicate group was already resolved.")
+    ids = [m.track_id for m, _ in members(db, group)]
+    if len(ids) < 2:
+        raise Conflict("This group has fewer than two tracks left.")
+    keep = keep_track_id or best_track(db, ids)
+    if keep not in ids:
+        raise ValidationFailed({"keep_track_id": ["choose one of the group's tracks"]})
+    for track_id in ids:
+        if track_id != keep:
+            merge_track_into(db, track_id, keep)
+    db.flush()
+    removed, skipped = 0, 0
+    if remove_files:
+        kept = db.get(Track, keep)
+        assert kept is not None
+        for audio in list(db.scalars(select(AudioFile).where(AudioFile.track_id == keep))):
+            if audio.id == kept.primary_audio_file_id or audio.status != "present":
+                continue
+            root = db.get(LibraryRoot, audio.library_root_id)
+            if root is None or root.read_only:
+                skipped += 1
+                continue
+            try:
+                destination = _trash(audio, root)
+            except OSError as exc:
+                logger.warning("could not move duplicate to trash", extra={"audio_file_id": str(audio.id),
+                                                                           "reason": str(exc)})  # fmt: skip
+                skipped += 1
+                continue
+            logger.info(
+                "duplicate moved to trash", extra={"audio_file_id": str(audio.id), "to": str(destination)}
+            )
+            db.delete(audio)
+            removed += 1
+        db.flush()
+    group.status, group.resolution = "resolved", "merged"
+    group.resolved_at, group.resolved_by_id = utcnow(), user.id
+    db.flush()
+    return {"kept_track_id": keep, "merged": len(ids) - 1, "files_moved_to_trash": removed,
+            "files_left_in_place": skipped}  # fmt: skip

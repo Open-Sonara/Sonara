@@ -13,6 +13,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    LargeBinary,
     SmallInteger,
     String,
     Text,
@@ -282,3 +283,64 @@ class AudioFeatures(Base):
     vocal_presence: Mapped[float | None] = mapped_column(Float)
     acousticness: Mapped[float | None] = mapped_column(Float)
     analyzed_at: Mapped[datetime] = mapped_column(server_default=func.now(), nullable=False)
+
+
+class AudioFingerprint(Base):
+    """Chromaprint fingerprint of an audio file (raw 32-bit values, first two minutes)."""
+
+    __tablename__ = "audio_fingerprints"
+
+    audio_file_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("audio_files.id", ondelete="CASCADE"), primary_key=True
+    )
+    algorithm: Mapped[str] = mapped_column(String(16), nullable=False, server_default="chromaprint")
+    status: Mapped[str] = mapped_column(String(16), nullable=False)  # ok | failed
+    error: Mapped[str | None] = mapped_column(Text)
+    duration_s: Mapped[float | None] = mapped_column(Float)
+    fingerprint: Mapped[bytes | None] = mapped_column(LargeBinary)
+    file_size: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    file_mtime: Mapped[datetime] = mapped_column(nullable=False)
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now(), nullable=False)
+
+
+class DuplicateGroup(UUIDPrimaryKey, Timestamps, Base):
+    """Tracks that are the same recording (or identical files), found by identifiers or fingerprints."""
+
+    __tablename__ = "duplicate_groups"
+
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)  # identical | same_recording | possible
+    status: Mapped[str] = mapped_column(String(16), nullable=False, server_default="open")  # open | resolved
+    resolution: Mapped[str | None] = mapped_column(String(16))  # merged | kept_both
+    confidence: Mapped[float] = mapped_column(Float, nullable=False)
+    signature: Mapped[str] = mapped_column(String(64), nullable=False)  # stable hash of the member set
+    resolved_at: Mapped[datetime | None]
+    resolved_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+
+    __table_args__ = (
+        Index("ix_duplicate_groups_status", "status"),
+        Index("ix_duplicate_groups_signature", "signature"),
+    )
+
+
+class DuplicateMember(Base):
+    __tablename__ = "duplicate_members"
+
+    group_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("duplicate_groups.id", ondelete="CASCADE"), primary_key=True
+    )
+    track_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tracks.id", ondelete="CASCADE"), primary_key=True)
+    reasons: Mapped[list[str]] = mapped_column(ARRAY(String(32)), nullable=False, server_default=text("'{}'"))
+    similarity: Mapped[float | None] = mapped_column(Float)
+
+    __table_args__ = (Index("ix_duplicate_members_track_id", "track_id"),)
+
+
+class DuplicateIgnore(Base):
+    """A pair of tracks a person said are not duplicates (or should both be kept). ``track_a < track_b``."""
+
+    __tablename__ = "duplicate_ignores"
+
+    track_a: Mapped[uuid.UUID] = mapped_column(ForeignKey("tracks.id", ondelete="CASCADE"), primary_key=True)
+    track_b: Mapped[uuid.UUID] = mapped_column(ForeignKey("tracks.id", ondelete="CASCADE"), primary_key=True)
+    created_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now(), nullable=False)

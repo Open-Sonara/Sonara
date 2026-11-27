@@ -27,7 +27,7 @@ _Last updated: 2026-11-27_
 | Web | Persistent player store (queue logic, Media Session) | ✅ | Wired to real tracks with the Phase 2 UI |
 | Deploy | Server, web, gateway Dockerfiles; docker-compose.yml; .env.example | 🚧 | Caddyfile validated locally; images build in CI |
 | CI/CD | Lint/type/test workflows; multi-arch GHCR publishing | 🚧 | |
-| Tests | Backend unit + integration (288 tests through Phase 6c) | ✅ | Spotify and MusicBrainz against mock web services; audio analysis against synthesized signals |
+| Tests | Backend unit + integration (294 tests through Phase 6d) | ✅ | Spotify and MusicBrainz against mock web services; audio analysis against synthesized signals |
 | Tests | Playwright e2e (setup, auth, admin, library, playlists, imports, downloads, subscriptions, integrations, metadata, layout, mobile — 21 tests) | ✅ | Passed locally against API + worker + scheduler behind the real Caddy config; CI blocked by GitHub billing lock |
 | Docs | README, INSTALLATION, CONFIGURATION, TROUBLESHOOTING, API, SECURITY, CONTRIBUTING, AGENTS, CHANGELOG | ✅ | Kept current with each change |
 
@@ -70,7 +70,7 @@ _Last updated: 2026-11-27_
 | Spotify connection (PKCE), import by link, monitored Spotify playlists with YouTube matching | ✅ | 2026 API rules: own/collaborative playlists, Premium app owner. Settings → Integrations UI, import by link, Spotify subscriptions, choose a YouTube match |
 | YouTube playlist enumeration (yt-dlp provider) | ✅ | Strict URL allow-list, canonical URLs |
 | Authorized-source policy, durable download jobs, download manager API | ✅ | Retries, reconciler, disk/concurrency guards, approval, pause |
-| Chromaprint fingerprints, duplicate detection | ⬜ | Moved to Phase 6d |
+| Chromaprint fingerprints, duplicate detection | ✅ | Delivered in Phase 6d |
 | Import / review / downloads / acquisition settings UI | ✅ | Factor explanations, live progress, authorized sources |
 
 ## Phase 5 — Automatic synchronization
@@ -96,7 +96,7 @@ _Last updated: 2026-11-27_
 | 6a: Web UI (editor, bulk edit, genre management, genre/era browsing, change history) | ✅ | |
 | 6b: MusicBrainz + Cover Art Archive enrichment (identifier-verified and search matches, artwork, refresh schedule) | ✅ | Backend; tested against a mock web service. Web UI ⬜ |
 | 6c: Moods, activities, languages with confidence/provenance; optional local audio analysis; classification review dashboard | ✅ | Backend. FFmpeg decoding is verified in CI/Docker (not on the Windows dev machine). ML features, embeddings and GPU are not in this build. Web UI ⬜ |
-| 6d: Chromaprint fingerprints and duplicate detection (keep both / keep best / merge / ignore) | ⬜ | Carried over from 4b |
+| 6d: Chromaprint fingerprints and duplicate detection (keep both / keep best / merge / ignore) | ✅ | Backend; `fpcalc` verified in CI/Docker, not on the Windows dev machine. Web UI ⬜ |
 
 ## Phases 7–10
 Not started. See [ROADMAP.md](../ROADMAP.md).

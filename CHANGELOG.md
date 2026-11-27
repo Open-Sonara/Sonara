@@ -67,6 +67,11 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
   spelling-insensitive matching, aliases, an ignore list, review-flagged genres from unknown tags, and
   create/rename/re-parent/merge/delete; tracks and albums filterable by genre (including sub-genres), uncategorized
   and era (decades from release years, future decades automatic). Files scanned before the upgrade are re-read once.
+- Duplicate detection (Phase 6d backend): Chromaprint fingerprints computed by the analysis runner, duplicate groups
+  by ISRC, MusicBrainz recording id or matching fingerprints (identical / same recording) and by metadata when no
+  fingerprint can confirm (possible); different versions are never flagged. Resolve by keeping both (remembered) or
+  merging into the best-quality track — playlists, favorites, ratings, statistics and history follow, extra files
+  are kept, or moved to Sonara's trash on request (never from read-only libraries).
 - Web UI for metadata (Phase 6a): genre and era browsing (genre pages include sub-genres; Uncategorized), the track
   editor with lock toggles, source badges, file tags and history with undo, bulk editing with selection in track
   lists, album and artist editing with covers, pictures and merges, Settings → Genres (taxonomy, aliases, ignored

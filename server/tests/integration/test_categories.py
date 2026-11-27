@@ -12,7 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from sonara.models import AudioFeatures, LibraryScan
-from sonara.services.analysis import decode
+from sonara.services.analysis import decode, fingerprint
 from sonara.services.analysis import service as analysis
 from sonara.services.analysis.features import Features
 from sonara.services.library import scanner
@@ -51,6 +51,7 @@ def decoder(monkeypatch: pytest.MonkeyPatch) -> FakeDecoder:
     fake = FakeDecoder()
     monkeypatch.setattr(decode, "analyze_file", fake.analyze_file)
     monkeypatch.setattr(decode, "ffmpeg_binary", lambda: "ffmpeg")
+    monkeypatch.setattr(fingerprint, "fpcalc_binary", lambda: None)  # fingerprints are covered in test_duplicates
     return fake
 
 
