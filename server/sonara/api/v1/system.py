@@ -84,8 +84,8 @@ def system_status(
 
 
 @router.get("/integrations", response_model=Items[IntegrationOut])
-def integrations(_: CurrentUser) -> Items[IntegrationOut]:
-    return Items(items=[IntegrationOut.from_info(i) for i in list_integrations()])
+def integrations(db: DB, _: CurrentUser) -> Items[IntegrationOut]:
+    return Items(items=[IntegrationOut.from_info(i) for i in list_integrations(db)])
 
 
 @router.get("/admin/audit-logs", response_model=Page[AuditLogOut])

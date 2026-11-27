@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Query, Response, status
 from pydantic import Field
@@ -123,6 +123,16 @@ class SyncRunOut(Schema):
         )  # fmt: skip
 
 
+class FoundCandidateOut(Schema):
+    url: str
+    title: str
+    artist: str | None = None
+    channel: str | None = None
+    duration_s: int | None = None
+    score: int
+    factors: dict[str, Any] = Field(default_factory=dict)
+
+
 class SubscriptionEntryOut(Schema):
     id: uuid.UUID
     item_id: str
@@ -130,12 +140,17 @@ class SubscriptionEntryOut(Schema):
     position: int
     title: str
     artists: list[str]
+    album: str | None
     duration_ms: int | None
+    isrc: str | None
     status: EntryStatus
     track_id: uuid.UUID | None
     score: int | None
     download_job_id: uuid.UUID | None
     message: str | None
+    found_url: str | None
+    found_score: int | None
+    found_candidates: list[FoundCandidateOut]
     first_seen_at: UTCDateTime
     removed_at: UTCDateTime | None
 
@@ -143,10 +158,16 @@ class SubscriptionEntryOut(Schema):
     def from_entry(cls, e: SubscriptionEntry) -> SubscriptionEntryOut:
         return cls(
             id=e.id, item_id=e.item_id, source_url=e.source_url, position=e.position, title=e.title,
-            artists=list(e.artists or []), duration_ms=e.duration_ms, status=e.status,
-            track_id=e.track_id, score=e.score, download_job_id=e.download_job_id, message=e.message,
+            artists=list(e.artists or []), album=e.album, duration_ms=e.duration_ms, isrc=e.isrc,
+            status=e.status, track_id=e.track_id, score=e.score, download_job_id=e.download_job_id,
+            message=e.message, found_url=e.found_url, found_score=e.found_score,
+            found_candidates=[FoundCandidateOut.model_validate(c) for c in (e.found_candidates or [])],
             first_seen_at=e.first_seen_at, removed_at=e.removed_at,
         )  # fmt: skip
+
+
+class AcquireEntryIn(Schema):
+    url: str = Field(min_length=1, max_length=2048)
 
 
 @router.get("", response_model=Items[SubscriptionOut])
@@ -211,3 +232,20 @@ def list_entries(
     return Items(
         items=[SubscriptionEntryOut.from_entry(e) for e in svc.entries(db, sub, status=status_filter)]
     )
+
+
+@router.post(
+    "/{sub_id}/entries/{entry_id}/acquire",
+    status_code=status.HTTP_201_CREATED,
+    response_model=SubscriptionEntryOut,
+)
+def acquire_entry(
+    sub_id: uuid.UUID,
+    entry_id: uuid.UUID,
+    body: AcquireEntryIn,
+    db: DB,
+    user: Annotated[User, Depends(require("acquisition.request"))],
+) -> SubscriptionEntryOut:
+    """Download a chosen candidate for an item the sync could not acquire automatically."""
+    sub = svc.get(db, user, sub_id)
+    return SubscriptionEntryOut.from_entry(svc.acquire_entry(db, user, sub, entry_id, body.url))

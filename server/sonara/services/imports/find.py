@@ -46,15 +46,21 @@ def _candidate(media: MediaInfo) -> matching.Candidate:
     )
 
 
-def search_entry(entry: ImportEntry, provider_id: str = "youtube") -> list[dict[str, object]]:
-    """Search and score candidates for one entry (no database writes)."""
+def search_candidates(
+    *,
+    title: str,
+    artists: list[str],
+    album: str | None,
+    duration_ms: int | None,
+    explicit: bool | None = None,
+    provider_id: str = "youtube",
+) -> list[dict[str, object]]:
+    """Search ``provider_id`` for a track and return scored candidates, best first (no database writes)."""
     provider = registry.get(provider_id)
-    artist = (entry.artists or [""])[0]
-    query = f"{artist} {entry.title}".strip()
+    query = f"{artists[0] if artists else ''} {title}".strip()
     ref = matching.TrackRef(
-        title=entry.title, artists=tuple(entry.artists or ()), album=entry.album,
-        duration_ms=entry.duration_ms, explicit=entry.explicit,
-    )  # fmt: skip
+        title=title, artists=tuple(artists), album=album, duration_ms=duration_ms, explicit=explicit
+    )
     scored: list[dict[str, object]] = []
     for media in provider.search(query, limit=SEARCH_LIMIT):
         if media.is_live or media.availability in (
@@ -79,6 +85,13 @@ def search_entry(entry: ImportEntry, provider_id: str = "youtube") -> list[dict[
         )
     scored.sort(key=lambda c: int(str(c["score"])), reverse=True)
     return scored[:5]
+
+
+def search_entry(entry: ImportEntry, provider_id: str = "youtube") -> list[dict[str, object]]:
+    return search_candidates(
+        title=entry.title, artists=list(entry.artists or []), album=entry.album, duration_ms=entry.duration_ms,
+        explicit=entry.explicit, provider_id=provider_id,
+    )  # fmt: skip
 
 
 def request_find(

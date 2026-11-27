@@ -226,8 +226,10 @@ User/custom tags. `tags`: `id`, `name`, `slug` unique, `created_by`. `track_tags
 
 ## External integrations
 
-### `provider_accounts` — Phase 4
-`id`, `provider` (`spotify`/`youtube`/`lastfm`/`musicbrainz`/…), `user_id` FK null (null = system-wide), `display_name`, `credentials_encrypted` bytea, `scopes text[]`, `status`, `last_checked_at`, timestamps.
+### `provider_accounts` — Phase 4 (implemented, migration 0008)
+Implemented shape: `id`, `provider` (`spotify` today), `user_id` FK users (cascade), `external_user_id`, `display_name`, `credentials_encrypted` bytea (Fernet-encrypted JSON with access token, refresh token and expiry), `scopes text[]`, `status` (`connected`/`error`), `last_error`, timestamps. Unique `(provider, user_id)`: one connection per provider per user. Migration 0008 also adds `isrc`, `explicit`, `found_url`, `found_score` and `found_candidates` to `subscription_entries` so Spotify-sourced items keep their identifiers and YouTube search results.
+
+Original design: `id`, `provider` (`spotify`/`youtube`/`lastfm`/`musicbrainz`/…), `user_id` FK null (null = system-wide), `display_name`, `credentials_encrypted` bytea, `scopes text[]`, `status`, `last_checked_at`, timestamps.
 
 ### `external_sources` — Phase 4
 Canonical identity of a remote item. `id`, `provider`, `kind` (`track`/`video`/`playlist`/`channel`/`album`), `provider_item_id`, `url`, `title`, `metadata jsonb`, `availability` (`available`/`unavailable`/`removed`/`region_blocked`/`private`/`unknown`), `last_checked_at`. Unique `(provider, kind, provider_item_id)`.

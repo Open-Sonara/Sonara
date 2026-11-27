@@ -184,7 +184,13 @@ def test_import_permissions_and_isolation(app: Any, library: ApiClient, db: Sess
 
 
 def test_spotify_url_import_explains_alternative(library: ApiClient) -> None:
-    r = library.post("/api/v1/imports/spotify", json={"url": "https://open.spotify.com/playlist/x"})
+    bad = library.post("/api/v1/imports/spotify", json={"url": "https://open.spotify.com/playlist/x"})
+    assert bad.status_code == 422
+    assert "invalid Spotify playlist" in bad.json()["error"]["message"]
+    # a valid link without a Spotify connection points at the connection and the export alternative
+    r = library.post(
+        "/api/v1/imports/spotify", json={"url": "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M"}
+    )
     assert r.status_code == 422
     assert "Playlist1.json" in r.json()["error"]["message"]
 

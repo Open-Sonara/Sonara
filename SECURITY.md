@@ -21,6 +21,7 @@ Sonara is a self-hosted service typically reachable on a home network and someti
 | Server-side requests (Phase 4+) | SSRF via playlist/media URLs | Provider-specific URL allow-lists, scheme allow-list, DNS resolution checks rejecting loopback/private/link-local/multicast ranges, redirect re-validation, timeouts and size limits. |
 | Media processing (Phase 2+) | Command injection, resource exhaustion | No shell execution; fixed argument lists for FFmpeg/yt-dlp; no user-supplied tool arguments; per-job temp directories; timeouts and resource limits; workers run unprivileged. |
 | Third-party credentials | Disclosure | Encrypted at rest with Fernet using a key derived (HKDF) from the server secret; never returned by the API; redacted from logs and audit entries. |
+| Spotify connection | Login CSRF, code interception, account mix-ups | OAuth authorization code with PKCE (no client secret stored); single-use `state` kept 10 minutes in Redis and bound to the user who started the flow; read-only playlist scopes only; disconnect deletes the stored tokens. |
 | Logs and notifications | Secret leakage | Logging filter redacts tokens, passwords, keys, cookies and URL credentials; notification payloads exclude credentials and server paths. |
 | Web UI | XSS, clickjacking | React escaping; strict Content-Security-Policy, `frame-ancestors 'none'`, `nosniff`, referrer policy and permissions policy from the gateway. |
 

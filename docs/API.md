@@ -110,11 +110,13 @@ Readiness: database and Redis reachable, migrations applied. → `200 {"status":
 Registry of optional integrations and whether they are usable in this build.
 ```json
 { "items": [
-  { "id": "spotify", "name": "Spotify", "description": "Import playlist metadata (never audio).",
-    "available": false, "available_in": "Phase 4", "configured": false, "status": "unavailable" }
+  { "id": "spotify", "name": "Spotify", "description": "Import and monitor your Spotify playlists (metadata only)…",
+    "available": true, "available_in": null, "configured": false, "status": "not_configured" },
+  { "id": "musicbrainz", "name": "MusicBrainz", "description": "Identify recordings and enrich metadata…",
+    "available": false, "available_in": "Phase 6", "configured": false, "status": "unavailable" }
 ] }
 ```
-`status` ∈ `unavailable` (not in this build) | `not_configured` | `configured` | `error`.
+`status` ∈ `unavailable` (not in this build; `available_in` names the phase) | `not_configured` | `configured` | `error`. Spotify is `configured` once an administrator has saved a client ID in the `integrations` settings group.
 
 ---
 
@@ -268,7 +270,7 @@ PATCH body (all optional): `{ "display_name", "email", "is_active", "roles", "pa
 ## Settings (administration)
 
 ### `GET /settings` ✅ (`system.manage`)
-→ `{ "audio": AudioSettings, "library": LibrarySettings, "background": BackgroundSettings, "accounts": AccountSettings }`
+→ `{ "audio": AudioSettings, "library": LibrarySettings, "background": BackgroundSettings, "accounts": AccountSettings, "matching": MatchingSettings, "acquisition": AcquisitionSettings, "integrations": IntegrationSettings }`
 
 ### `GET /settings/limits` ✅ (`system.manage`)
 Read-only deployment ceilings from the environment: `{ "max_download_concurrency": 4, "worker_concurrency": 4 }`.
@@ -318,6 +320,12 @@ Template placeholders: `{artist}`, `{album_artist}`, `{album}`, `{year}`, `{disc
 { "public_registration": false, "default_role": "user" }
 ```
 `default_role` ∈ `user`, `restricted`.
+
+**IntegrationSettings**
+```json
+{ "spotify_client_id": null, "spotify_redirect_uri": null }
+```
+`spotify_client_id` is the 32-hex-character client ID of a Spotify developer app the operator created (stored lower-case; no client secret is needed because Sonara uses PKCE). `spotify_redirect_uri` overrides the default callback address and must be `https://…` or a `http://127.0.0.1…` / `http://[::1]…` loopback address (Spotify rejects other `http://` addresses). See [Spotify integration](#spotify-integration-).
 
 ---
 
@@ -453,7 +461,7 @@ Workflow: upload or paste → background matching against the local library → 
 
 - `POST /imports/file` (multipart: `file`, optional `name`) → `201 { "items": [Import] }`. Accepts a Spotify account-data export (`Playlist1.json` — one import per playlist — or `YourLibrary.json`), CSV (Exportify columns or generic `title`/`artist`/`album`/`duration`/`isrc`), Sonara's JSON export, M3U/M3U8, or plain text. Max 10 MB / 10 000 tracks.
 - `POST /imports/text` body `{ name, text }` — one track per line: `Artist - Title`, `Title by Artist`, or a Spotify track link.
-- `POST /imports/spotify` — importing by Spotify link is not available yet; returns `422` explaining the export alternatives.
+- `POST /imports/spotify` body `{ url, name? }` → `201 Import` — imports a Spotify playlist by link through your [Spotify connection](#spotify-integration-) (`source_type: "spotify_api"`, ISRCs included). Only playlists you own or collaborate on can be read (Spotify API rules since 2026); others return `422` with that explanation. Without a connection, `422` points to Settings → Integrations or a data export.
 - `GET /imports` · `GET /imports/{id}` → `Import` = `{ id, name, description, source_type, source_ref, state, playlist_id, total, matched, review, unmatched, skipped, error, created_at, finished_at }`; `state` ∈ `queued` | `matching` | `ready` | `applied` | `failed` | `cancelled`.
 - `GET /imports/{id}/entries?status=&limit=100&cursor=` → paginated `{ id, position, title, artists, album, duration_ms, isrc, source_url, status, decision, score, factors, track: Track | null, candidates: [{ score, factors, track }] }`. `status` ∈ `matched` (linked) | `review` (suggested, not linked until accepted) | `unmatched` | `rejected` | `skipped` | `pending`. `decision` ∈ `auto` | `review` | `manual` | `user` | `file` (an M3U path pointing at a library file).
 - `POST /imports/{id}/entries/{entry_id}/decision` body `{ action: "accept" | "select" | "reject" | "skip", track_id? }` — `select` links a track you choose.
@@ -491,14 +499,34 @@ Acquisition only works for sources an administrator has authorized, and only int
 
 ## Subscriptions (synchronized sources) ✅ (`imports.create`; automatic downloads also need `acquisition.request`)
 
-A subscription monitors a YouTube playlist or channel and mirrors it into a **source-managed playlist** (read-only for users; it follows the source order). Each sync detects added, removed and reordered items, matches new items against the library, and — depending on `acquisition_mode` — leaves missing items as unavailable slots (`none`), queues them for approval (`manual_approval`), or acquires them automatically from authorized sources (`automatic`). Items with a probable local copy (match score in the review band) are never downloaded automatically. Removing an item from the source never deletes audio. Subscriptions are private to their owner.
+A subscription monitors a YouTube playlist or channel, or a Spotify playlist you own or collaborate on, and mirrors it into a **source-managed playlist** (read-only for users; it follows the source order). Each sync detects added, removed and reordered items, matches new items against the library, and — depending on `acquisition_mode` — leaves missing items as unavailable slots (`none`), queues them for approval (`manual_approval`), or acquires them automatically from authorized sources (`automatic`). Items with a probable local copy (match score in the review band) are never downloaded automatically. Removing an item from the source never deletes audio. Subscriptions are private to their owner.
 
 - `GET /subscriptions` · `GET /subscriptions/{id}` → `Subscription` = `{ id, name, provider, source_kind, source_id, source_url, mode, acquisition_mode, schedule, cron, enabled, playlist_id, min_duration_s, max_duration_s, max_entries, removal_policy, last_sync_at, last_success_at, last_error, next_sync_at, counts: { status: n }, created_at }`.
 - `POST /subscriptions` body `{ url, name?, mode: "sync" | "snapshot" | "metadata_only", acquisition_mode: "none" | "manual_approval" | "automatic", schedule: "hourly" | "every_6_hours" | "every_12_hours" | "daily" | "weekly" | "manual" | "custom", cron?, removal_policy: "unlink" | "keep", min_duration_s?, max_duration_s?, max_entries?, authorize_source? }` → `201` and an initial sync is queued. `authorize_source: true` (requires `acquisition.manage`) also authorizes the playlist/channel for downloads in the same step. `snapshot` syncs once and then switches to `manual`; `metadata_only` never downloads. `409` if you already subscribe to the source.
 - `PATCH /subscriptions/{id}` (any of the fields above plus `enabled`) · `DELETE /subscriptions/{id}?keep_playlist=true` (the playlist becomes an ordinary playlist, or is deleted with `keep_playlist=false`).
 - `POST /subscriptions/{id}/sync` → `202 SyncRun` (an active run is reused).
 - `GET /subscriptions/{id}/history` → `{ items: [{ id, trigger, state, added, removed, reordered, matched, queued, unavailable, error, created_at, started_at, finished_at }] }`.
-- `GET /subscriptions/{id}/entries?status=` → `{ items: [{ id, item_id, source_url, position, title, artists, duration_ms, status, track_id, score, download_job_id, message, first_seen_at, removed_at }] }`; `status` ∈ `pending` | `matched` | `unmatched` | `acquiring` | `awaiting_approval` | `unavailable` | `filtered` | `failed` | `removed`.
+- `GET /subscriptions/{id}/entries?status=` → `{ items: [{ id, item_id, source_url, position, title, artists, album, duration_ms, isrc, status, track_id, score, download_job_id, message, found_url, found_score, found_candidates, first_seen_at, removed_at }] }`; `status` ∈ `pending` | `matched` | `unmatched` | `acquiring` | `awaiting_approval` | `unavailable` | `filtered` | `failed` | `removed`. `found_*` are filled for Spotify sources (same candidate shape as import entries).
+- `POST /subscriptions/{id}/entries/{entry_id}/acquire` (`acquisition.request`) body `{ url }` → `201 SubscriptionEntry` — download a chosen candidate (for example one of `found_candidates`) for an item that was not acquired automatically. Still subject to the authorized-source policy (`403 not_authorized`). `409` if the item is already matched or downloading.
+
+**Spotify sources.** `url` may be a Spotify playlist link once you have [connected Spotify](#spotify-integration-). Spotify never provides audio: each sync reads the playlist's metadata (with ISRCs), matches it against your library, and for missing songs searches YouTube with the import matching engine. `automatic` downloads only candidates at or above the auto threshold; `manual_approval` queues candidates at or above the review threshold for approval. Weaker candidates stay `unmatched` with `message: "No confident YouTube match (best score N); pick one manually."` and can be picked with the acquire endpoint above. Downloads still need an authorized source that covers the YouTube result — usually a channel grant or the provider-wide grant. `authorize_source` is rejected for Spotify links (there is nothing on Spotify to authorize). If the connection breaks (revoked access, expired refresh token), syncs fail with `last_error` and the account shows `status: "error"` until you reconnect.
+
+## Spotify integration ✅
+
+Metadata only: Sonara reads playlist names and track metadata and never streams, downloads or decrypts Spotify audio. Each user connects their own Spotify account with the OAuth authorization-code flow with PKCE; access and refresh tokens are encrypted with the server secret (`provider_accounts`). Spotify's 2026 developer rules apply:
+
+- The operator creates an app at developer.spotify.com, adds the redirect URI that Sonara shows, and saves its client ID in the `integrations` settings group. For development-mode apps created since February 2026, the app owner needs Spotify Premium, each developer gets one client ID, and only a small number of allowed users (5) can sign in; add each Sonara user's Spotify account in the app's dashboard.
+- Scopes: `playlist-read-private playlist-read-collaborative`.
+- Playlist items can only be read for playlists the user **owns or collaborates on**. Followed or Spotify-curated playlists cannot be imported this way (use a data export or CSV instead).
+- Redirect URIs must be `https://…` or a loopback `http://127.0.0.1:PORT/…`. The default is `{SONARA_PUBLIC_URL}/api/v1/integrations/spotify/callback` when the public URL is https, otherwise `http://127.0.0.1:8080/api/v1/integrations/spotify/callback`. When the browser can't reach the redirect address (e.g. a loopback URI while using Sonara from another device), the page fails to load; copy its full address from the address bar into `POST /complete`.
+
+Endpoints (prefix `/integrations/spotify`):
+- `GET` (authenticated) → `{ configured, redirect_uri, connected, account: { display_name, external_user_id, status, last_error } | null, scopes }`. `account.status` ∈ `connected` | `error`.
+- `POST /authorize` (`imports.create`) → `{ authorize_url }` — open it in the browser. The state and PKCE verifier are kept for 10 minutes and bound to the requesting user. `422` if no client ID is configured.
+- `GET /callback?code&state&error` — where Spotify sends the browser back. Completes the connection and redirects (`303`) to `/settings/integrations?spotify=connected`, or `/settings/integrations?spotify=error&message=…`. Not signed in → `/login?next=/settings/integrations`.
+- `POST /complete` (`imports.create`) body `{ url }` (the full redirect address) → the status object above; `422` for an unknown, expired or foreign state.
+- `DELETE` → `204` — disconnect and forget the stored tokens (Spotify subscriptions stop syncing until you reconnect).
+- `GET /playlists` (`imports.create`) → `{ items: [{ id, name, owner_name, is_owner, collaborative, track_count, image_url, url, can_monitor }] }` — your playlists (owned and followed). `can_monitor` is true for owned and collaborative playlists; only those can be imported or subscribed to.
 
 ## Audit log ✅ (`audit.view`)
 
@@ -514,9 +542,7 @@ A subscription monitors a YouTube playlist or channel and mirrors it into a **so
 | Track editing | `PATCH /tracks/{id}`, `GET /genres` | 6 |
 | Transcoding | `GET /tracks/{id}/stream?quality=` on-demand transcoding with cache | 8 |
 | Playlist covers & merge | `POST /playlists/{id}/artwork` (upload), `POST /playlists/{id}/merge` | 3 (UI phase) |
-| Imports | `POST /imports/spotify`, `POST /imports/youtube`, `POST /imports/file`, `GET /imports`, `GET /imports/{id}`, `POST /imports/{id}/approve`, `POST /imports/{id}/retry`, `POST /imports/{id}/cancel` | 4 |
-| Acquisition | `GET /downloads`, `GET /downloads/{id}`, `POST /downloads/{id}/cancel`, `POST /downloads/{id}/retry`, `PATCH /downloads/{id}/priority`, `POST /downloads/pause`, `POST /downloads/resume` | 4 |
-| Real-time | `GET /events` (SSE) | 4 |
+| Real-time | `GET /events` (SSE) | 5 |
 | Metadata & categories | `GET /moods`, metadata editor, locks, history/undo, review queues, `POST /library/analyze` | 6 |
 | Discovery | `GET /recommendations`, `GET /mixes`, `GET /radio/track/{id}`, `GET /radio/artist/{id}`, smart playlists | 7 |
 | Connect | `POST /playback/transfer`, `/ws/connect` | 8 |

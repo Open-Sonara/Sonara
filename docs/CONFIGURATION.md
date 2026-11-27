@@ -64,6 +64,18 @@ Edited in *Settings → Server* or via `PUT /api/v1/settings/{group}`. See [API.
 | `accounts` | Public registration (off by default) and the role given to self-registered users. |
 | `matching` | Confidence thresholds for linking imported tracks: `auto_threshold` (default 95) links automatically, `review_threshold` (default 80) proposes a match for review. |
 | `acquisition` | Enable/pause acquisition, require approval, destination managed library, file-size and duration limits, minimum free disk space. Only administrator-authorized sources can ever be acquired. |
+| `integrations` | `spotify_client_id` (your Spotify developer app's client ID) and optional `spotify_redirect_uri`. Edited in *Settings → Integrations*. |
+
+### Connecting Spotify
+
+Spotify access is metadata only (playlist names and tracks); audio for missing songs comes from YouTube under the authorized-source policy.
+
+1. Sign in at developer.spotify.com and create an app (Web API). Under Spotify's 2026 rules a development-mode app needs its owner to have Premium, and only a few allowed users (5) can connect: add each person's Spotify account under *User Management*.
+2. Add the redirect URI Sonara shows in *Settings → Integrations*. It is `{SONARA_PUBLIC_URL}/api/v1/integrations/spotify/callback` when `SONARA_PUBLIC_URL` is `https://…`, otherwise `http://127.0.0.1:8080/api/v1/integrations/spotify/callback` (Spotify only accepts https or loopback addresses). Set `spotify_redirect_uri` if your address differs, e.g. another port.
+3. Paste the app's client ID into Sonara. No client secret is needed (PKCE).
+4. Each user clicks *Connect Spotify*. If the browser can't open the redirect address (a loopback URI while using Sonara from another device), copy the address of the page that failed to load and paste it into Sonara.
+
+Only playlists you own or collaborate on can be imported or monitored. Tokens are encrypted with `SONARA_SECRET_KEY`; changing the key means users must reconnect.
 
 ### Organization template placeholders
 

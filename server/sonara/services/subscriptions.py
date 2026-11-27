@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import uuid
+from dataclasses import dataclass
 from datetime import timedelta
 
 from sqlalchemy import delete, func, select, update
@@ -31,11 +32,14 @@ from sonara.models import (
     SubscriptionEntry,
     User,
 )
+from sonara.providers import spotify
 from sonara.providers.acquisition import registry
-from sonara.providers.acquisition.base import AcquisitionError, InvalidSource, MediaInfo
+from sonara.providers.acquisition.base import AcquisitionError, InvalidSource, MediaInfo, SourceRef
 from sonara.providers.acquisition.youtube import guess_artist_title, parse_source
 from sonara.services import acquisition, matching
 from sonara.services import playlists as playlist_service
+from sonara.services import spotify as spotify_service
+from sonara.services.imports import find
 from sonara.services.imports.service import thresholds
 from sonara.worker import dispatch
 
@@ -140,12 +144,12 @@ def create(
     authorize_source: bool = False,
     ip_address: str | None = None,
 ) -> SourceSubscription:
-    try:
-        ref = parse_source(url, prefer="playlist")
-    except InvalidSource as exc:
-        raise ValidationFailed({"url": [str(exc)]}) from exc
-    if ref.kind not in ("playlist", "channel"):
-        raise ValidationFailed({"url": ["subscribe to a playlist or channel, not a single video"]})
+    ref = _parse_source(db, user, url)
+    if authorize_source and ref.provider == "spotify":
+        raise ValidationFailed(
+            {"authorize_source": ["Spotify tracks are downloaded from matches found on YouTube; authorize YouTube "
+                                  "channels (or all of YouTube) under Settings → Acquisition instead"]}
+        )  # fmt: skip
     if mode == "metadata_only":
         acquisition_mode = "none"
     _check_acquisition_permission(user, acquisition_mode)
@@ -166,9 +170,10 @@ def create(
         raise Conflict(
             "You are already subscribed to this source.", details={"subscription_id": str(existing)}
         )
-    display = (name or "").strip()[:200] or f"YouTube {ref.kind} {ref.id}"
+    label = "Spotify" if ref.provider == "spotify" else "YouTube"
+    display = (name or "").strip()[:200] or f"{label} {ref.kind} {ref.id}"
     playlist = playlist_service.create_playlist(
-        db, user, name=display, description="Synchronized from a YouTube source."
+        db, user, name=display, description=f"Synchronized from {label}."
     )
     playlist.kind = "source_managed"
     sub = SourceSubscription(
@@ -188,6 +193,97 @@ def create(
     schedule_task(db, sub)
     request_sync(db, sub, trigger="created")
     return sub
+
+
+def _parse_source(db: Session, user: User, url: str) -> SourceRef:
+    """YouTube playlist/channel, or a Spotify playlist (needs the user's Spotify connection)."""
+    try:
+        ref = parse_source(url, prefer="playlist")
+    except InvalidSource as youtube_error:
+        try:
+            playlist_id = spotify.parse_playlist_id(url)
+        except ValueError:
+            raise ValidationFailed(
+                {"url": [str(youtube_error) + " (or a Spotify playlist link)"]}
+            ) from youtube_error
+        if spotify_service.account(db, user) is None:
+            raise ValidationFailed(
+                {
+                    "url": [
+                        "connect your Spotify account under Settings → Integrations to subscribe to Spotify playlists"
+                    ]
+                }
+            ) from youtube_error
+        return SourceRef(
+            "spotify", "playlist", playlist_id, f"https://open.spotify.com/playlist/{playlist_id}"
+        )
+    if ref.kind not in ("playlist", "channel"):
+        raise ValidationFailed({"url": ["subscribe to a playlist or channel, not a single video"]})
+    return ref
+
+
+@dataclass(slots=True)
+class _Item:
+    item_id: str
+    url: str
+    title: str
+    artists: list[str]
+    album: str | None
+    duration_ms: int | None
+    isrc: str | None = None
+    explicit: bool | None = None
+    unavailable: bool = False
+
+
+def _enumerate(db: Session, sub: SourceSubscription) -> tuple[str, list[_Item]]:
+    if sub.provider == "spotify":
+        client = spotify_service.client_for(db, sub.owner_id)
+        playlist = client.playlist(sub.source_id, max_tracks=sub.max_entries)
+        return playlist.name, [
+            _Item(t.id, t.url, t.title, t.artists, t.album, t.duration_ms, t.isrc, t.explicit)
+            for t in playlist.tracks
+        ]
+    provider = registry.get(sub.provider)
+    collection = provider.enumerate(parse_source(sub.source_url, prefer="playlist"), limit=sub.max_entries)
+    items = []
+    for media in collection.entries:
+        title, artists = _metadata(media)
+        items.append(
+            _Item(media.ref.id, media.ref.canonical_url, title, artists, media.album,
+                  media.duration_s * 1000 if media.duration_s else None, unavailable=_is_unavailable(media))
+        )  # fmt: skip
+    return collection.title, items
+
+
+def _acquisition_url(
+    sub: SourceSubscription, entry: SubscriptionEntry, limits: matching.Thresholds
+) -> str | None:
+    """The URL to acquire for an entry, or None (with ``entry.message`` explaining why)."""
+    if sub.provider != "spotify":
+        return entry.source_url
+    if not entry.found_candidates:
+        try:
+            candidates = find.search_candidates(
+                title=entry.title, artists=list(entry.artists or []), album=entry.album,
+                duration_ms=entry.duration_ms, explicit=entry.explicit,
+            )  # fmt: skip
+        except AcquisitionError:
+            candidates = []
+        entry.found_candidates = candidates
+        best = int(str(candidates[0]["score"])) if candidates else None
+        entry.found_score = best
+        entry.found_url = (
+            str(candidates[0]["url"]) if candidates and best is not None and best >= limits.review else None
+        )
+    needed = limits.review if sub.acquisition_mode == "manual_approval" else limits.auto
+    if not entry.found_url or entry.found_score is None or entry.found_score < needed:
+        entry.message = (
+            f"No confident YouTube match (best score {entry.found_score}); pick one manually."
+            if entry.found_candidates
+            else "No match found on YouTube."
+        )
+        return None
+    return entry.found_url
 
 
 def update_subscription(
@@ -360,6 +456,13 @@ def run_sync(run_id: uuid.UUID) -> str:
         except AcquisitionError as exc:
             db.rollback()
             message = str(exc)
+        except spotify.SpotifyAuthError as exc:
+            db.rollback()
+            message = str(exc)
+            spotify_service.mark_broken(sub.owner_id, message)
+        except spotify.SpotifyError as exc:
+            db.rollback()
+            message = str(exc)
         except Exception as exc:
             logger.exception("subscription sync failed", extra={"run_id": str(run_id)})
             db.rollback()
@@ -379,9 +482,7 @@ def run_sync(run_id: uuid.UUID) -> str:
 
 
 def _sync(db: Session, sub: SourceSubscription, run: SourceSyncRun) -> None:
-    provider = registry.get(sub.provider)
-    ref = parse_source(sub.source_url, prefer="playlist")
-    collection = provider.enumerate(ref, limit=sub.max_entries)
+    source_title, items = _enumerate(db, sub)
     owner = db.get(User, sub.owner_id)
     assert owner is not None
     now = utcnow()
@@ -395,18 +496,16 @@ def _sync(db: Session, sub: SourceSubscription, run: SourceSyncRun) -> None:
         e.item_id for e in sorted(existing.values(), key=lambda e: e.position) if e.removed_at is None
     ]
     seen: list[str] = []
-    for index, media in enumerate(collection.entries):
-        item_id = media.ref.id
-        if item_id in seen:
-            continue  # a playlist may list the same video twice; keep the first occurrence
-        seen.append(item_id)
-        title, artists = _metadata(media)
-        entry = existing.get(item_id)
+    for index, item in enumerate(items):
+        if item.item_id in seen:
+            continue  # a playlist may list the same item twice; keep the first occurrence
+        seen.append(item.item_id)
+        entry = existing.get(item.item_id)
         if entry is None:
-            entry = SubscriptionEntry(subscription_id=sub.id, item_id=item_id, source_url=media.ref.canonical_url,
-                                      position=index, title=title[:500], artists=artists, status="pending")  # fmt: skip
+            entry = SubscriptionEntry(subscription_id=sub.id, item_id=item.item_id, source_url=item.url,
+                                      position=index, title=item.title[:500], artists=item.artists, status="pending")  # fmt: skip
             db.add(entry)
-            existing[item_id] = entry
+            existing[item.item_id] = entry
             run.added += 1
         elif entry.removed_at is not None:
             entry.removed_at = None
@@ -414,14 +513,17 @@ def _sync(db: Session, sub: SourceSubscription, run: SourceSyncRun) -> None:
             run.added += 1
         entry.position = index
         entry.last_seen_at = now
-        entry.album = media.album
-        entry.duration_ms = media.duration_s * 1000 if media.duration_s else entry.duration_ms
-        if _is_unavailable(media):
+        entry.album = item.album
+        entry.duration_ms = item.duration_ms or entry.duration_ms
+        entry.isrc = item.isrc or entry.isrc
+        entry.explicit = item.explicit if item.explicit is not None else entry.explicit
+        seconds = item.duration_ms // 1000 if item.duration_ms else None
+        if item.unavailable:
             entry.status, entry.message = "unavailable", "The source marks this item as unavailable."
             run.unavailable += 1
-        elif media.duration_s is not None and (
-            (sub.min_duration_s and media.duration_s < sub.min_duration_s)
-            or (sub.max_duration_s and media.duration_s > sub.max_duration_s)
+        elif seconds is not None and (
+            (sub.min_duration_s and seconds < sub.min_duration_s)
+            or (sub.max_duration_s and seconds > sub.max_duration_s)
         ):
             entry.status, entry.message = "filtered", "Outside the subscription's duration limits."
         elif entry.status in ("unavailable", "filtered"):
@@ -439,19 +541,18 @@ def _sync(db: Session, sub: SourceSubscription, run: SourceSyncRun) -> None:
     )
 
     refresh_acquisitions(db, sub)
+    via = sub.source_id if sub.provider == "youtube" and sub.source_kind == "playlist" else None
     for entry in existing.values():
         if entry.removed_at is not None or entry.status not in ("pending", "unmatched"):
             continue
         result = matching.match(
             db,
             matching.TrackRef(
-                title=entry.title,
-                artists=tuple(entry.artists or ()),
-                album=entry.album,
-                duration_ms=entry.duration_ms,
+                title=entry.title, artists=tuple(entry.artists or ()), album=entry.album,
+                duration_ms=entry.duration_ms, isrc=entry.isrc, explicit=entry.explicit,
             ),
             limits,
-        )
+        )  # fmt: skip
         entry.score = result.best[1].score if result.best else None
         if result.decision == "auto" and result.best is not None:
             entry.track_id, entry.status, entry.message = result.best[0], "matched", None
@@ -464,27 +565,62 @@ def _sync(db: Session, sub: SourceSubscription, run: SourceSyncRun) -> None:
             continue
         if sub.acquisition_mode == "none" or sub.mode == "metadata_only":
             continue
+        url = _acquisition_url(sub, entry, limits)
+        if url is None:
+            continue
         try:
             request = acquisition.request(
-                db, owner, entry.source_url, via_playlist_id=sub.source_id if sub.source_kind == "playlist" else None,
+                db, owner, url, via_playlist_id=via,
                 title_hint=entry.title, artist_hint=entry.artists[0] if entry.artists else None,
                 force_approval=sub.acquisition_mode == "manual_approval", subscription_entry_id=entry.id,
             )  # fmt: skip
         except (Forbidden, ValidationFailed) as exc:
             entry.message = getattr(exc, "message", str(exc))[:500]
             continue
-        entry.download_job_id = request.job.id
-        if request.job.state == "skipped" and request.job.result_track_id:
-            entry.status, entry.track_id = "matched", request.job.result_track_id
-        elif request.job.state == "awaiting_approval":
-            entry.status = "awaiting_approval"
-        else:
-            entry.status = "acquiring"
+        if _link_job(entry, request.job) == "acquiring":
             run.queued += 1
     db.flush()
     rebuild_playlist(db, sub)
-    run.report = {"source_title": collection.title, "entries": len(seen)}
+    run.report = {"source_title": source_title, "entries": len(seen)}
     run.heartbeat_at = utcnow()
+
+
+def _link_job(entry: SubscriptionEntry, job: DownloadJob) -> str:
+    """Point an entry at its download job and reflect the job's current state. Returns the new status."""
+    entry.download_job_id = job.id
+    if job.state == "skipped" and job.result_track_id:
+        entry.status, entry.track_id, entry.message = "matched", job.result_track_id, None
+    elif job.state == "awaiting_approval":
+        entry.status, entry.message = "awaiting_approval", None
+    else:
+        entry.status, entry.message = "acquiring", None
+    return entry.status
+
+
+def acquire_entry(
+    db: Session, user: User, sub: SourceSubscription, entry_id: uuid.UUID, url: str
+) -> SubscriptionEntry:
+    """Download a specific candidate for an entry, e.g. one of the YouTube results found for a Spotify track."""
+    entry = db.get(SubscriptionEntry, entry_id)
+    if entry is None or entry.subscription_id != sub.id:
+        raise NotFound("Subscription entry not found.")
+    if entry.removed_at is not None:
+        raise ValidationFailed({"entry": ["this item is no longer in the source"]})
+    if entry.status in ("matched", "acquiring", "awaiting_approval"):
+        raise Conflict("This item is already in your library or being downloaded.")
+    via = sub.source_id if sub.provider == "youtube" and sub.source_kind == "playlist" else None
+    request = acquisition.request(
+        db, user, url, via_playlist_id=via,
+        title_hint=entry.title, artist_hint=entry.artists[0] if entry.artists else None,
+        subscription_entry_id=entry.id,
+    )  # fmt: skip
+    if sub.provider != "youtube":
+        entry.found_url = url
+    _link_job(entry, request.job)
+    db.flush()
+    if entry.status == "matched":
+        rebuild_playlist(db, sub)
+    return entry
 
 
 def rebuild_playlist(db: Session, sub: SourceSubscription) -> None:

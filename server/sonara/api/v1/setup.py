@@ -55,7 +55,7 @@ def build_summary(db: DB) -> SetupSummary:
     return SetupSummary(
         library_roots=[LibraryRootOut.from_root(r) for r in library_roots.list_roots(db)],
         settings={name: group.model_dump(mode="json") for name, group in all_public_groups(db).items()},
-        integrations=[IntegrationOut.from_info(i) for i in list_integrations()],
+        integrations=[IntegrationOut.from_info(i) for i in list_integrations(db)],
         services=collect_services(db, get_redis()),
     )
 

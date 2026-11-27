@@ -54,10 +54,13 @@ def test_full_setup_flow(client: TestClient, music_dir: Any) -> None:
     library = api.get("/api/v1/settings/library").json()
     assert api.put("/api/v1/settings/library", json=library).status_code == 200
 
-    # Step 4: integrations are listed honestly as unavailable
-    integrations = api.get("/api/v1/integrations").json()["items"]
-    assert {i["id"] for i in integrations} >= {"spotify", "youtube", "musicbrainz"}
-    assert all(i["status"] == "unavailable" and i["available_in"] for i in integrations)
+    # Step 4: integrations are listed honestly: unshipped ones say which phase delivers them
+    integrations = {i["id"]: i for i in api.get("/api/v1/integrations").json()["items"]}
+    assert set(integrations) >= {"spotify", "youtube", "musicbrainz"}
+    assert integrations["spotify"]["status"] == "not_configured"
+    assert integrations["youtube"]["status"] == "configured"
+    unshipped = [i for i in integrations.values() if not i["available"]]
+    assert unshipped and all(i["status"] == "unavailable" and i["available_in"] for i in unshipped)
     assert api.post("/api/v1/setup/integrations/ack").status_code == 204
 
     # Step 5: background

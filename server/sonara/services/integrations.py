@@ -6,7 +6,9 @@ ships, so the UI can show it honestly as unavailable instead of offering a fake 
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+
+from sqlalchemy.orm import Session
 
 
 @dataclass(frozen=True, slots=True)
@@ -29,16 +31,18 @@ _REGISTRY: tuple[IntegrationInfo, ...] = (
     IntegrationInfo(
         "spotify",
         "Spotify",
-        "Import playlist metadata from Spotify (API or data export). Sonara never downloads Spotify audio.",
-        available=False,
-        available_in="Phase 4",
+        "Import and monitor your Spotify playlists (metadata only); missing songs are found on YouTube. "
+        "Sonara never downloads Spotify audio.",
+        available=True,
+        available_in=None,
     ),
     IntegrationInfo(
         "youtube",
         "YouTube",
-        "Import playlist references and acquire audio from sources you have authorized.",
-        available=False,
-        available_in="Phase 4",
+        "Import and monitor playlists and acquire audio from sources you have authorized.",
+        available=True,
+        available_in=None,
+        configured=True,
     ),
     IntegrationInfo(
         "musicbrainz",
@@ -71,5 +75,11 @@ _REGISTRY: tuple[IntegrationInfo, ...] = (
 )
 
 
-def list_integrations() -> list[IntegrationInfo]:
-    return list(_REGISTRY)
+def list_integrations(db: Session | None = None) -> list[IntegrationInfo]:
+    items = list(_REGISTRY)
+    if db is not None:
+        from sonara.services.settings import IntegrationSettings, get_group
+
+        spotify_ready = bool(get_group(db, "integrations", IntegrationSettings).spotify_client_id)
+        items = [replace(i, configured=spotify_ready) if i.id == "spotify" else i for i in items]
+    return items

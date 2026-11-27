@@ -88,6 +88,14 @@ class SubscriptionEntry(UUIDPrimaryKey, Base):
         ForeignKey("playlist_entries.id", ondelete="SET NULL")
     )
     message: Mapped[str | None] = mapped_column(Text)
+    isrc: Mapped[str | None] = mapped_column(String(15))
+    explicit: Mapped[bool | None]
+    # For sources that cannot be acquired directly (Spotify): the best match found on YouTube.
+    found_url: Mapped[str | None] = mapped_column(Text)
+    found_score: Mapped[int | None] = mapped_column(Integer)
+    found_candidates: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'[]'::jsonb")
+    )
     first_seen_at: Mapped[datetime] = mapped_column(server_default=func.now(), nullable=False)
     last_seen_at: Mapped[datetime] = mapped_column(server_default=func.now(), nullable=False)
     removed_at: Mapped[datetime | None]

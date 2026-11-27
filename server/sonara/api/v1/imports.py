@@ -155,17 +155,55 @@ def import_text(body: TextImportIn, db: DB, user: Importer) -> ImportOut:
     return ImportOut.from_batch(svc.create_batch(db, user, playlist, source_ref=None))
 
 
-@router.post("/spotify", status_code=status.HTTP_501_NOT_IMPLEMENTED, include_in_schema=True)
-def import_spotify_url(_: Importer) -> None:
-    """Importing by Spotify URL needs Spotify API credentials (planned). Use a Spotify data export today."""
-    raise ValidationFailed(
-        {
-            "url": [
-                "Importing by Spotify link is not available yet. Request your data at "
-                "spotify.com/account/privacy and upload Playlist1.json, or use a CSV export (e.g. Exportify)."
-            ]
-        }
+class SpotifyImportIn(Schema):
+    url: str = Field(min_length=1, max_length=2048)
+    name: str | None = Field(default=None, max_length=200)
+
+
+@router.post("/spotify", response_model=ImportOut, status_code=status.HTTP_201_CREATED)
+def import_spotify_url(body: SpotifyImportIn, db: DB, user: Importer) -> ImportOut:
+    """Import a Spotify playlist by link through the user's Spotify connection (metadata only)."""
+    from sonara.providers import spotify
+    from sonara.services import spotify as spotify_service
+
+    try:
+        playlist_id = spotify.parse_playlist_id(body.url)
+    except ValueError as exc:
+        raise ValidationFailed({"url": [str(exc)]}) from exc
+    if spotify_service.account(db, user) is None:
+        raise ValidationFailed(
+            {"url": ["connect your Spotify account under Settings → Integrations, or upload a Spotify data export "
+                     "(Playlist1.json) instead"]}
+        )  # fmt: skip
+    client = spotify_service.client_for(db, user.id)
+    try:
+        remote = client.playlist(playlist_id, max_tracks=parsers.MAX_ENTRIES)
+    except spotify.SpotifyAuthError as exc:
+        spotify_service.mark_broken(user.id, str(exc))
+        raise ValidationFailed({"url": [str(exc)]}) from exc
+    except spotify.SpotifyError as exc:
+        raise ValidationFailed({"url": [str(exc)]}) from exc
+    if not remote.tracks:
+        raise ValidationFailed({"url": ["this playlist has no tracks Sonara can import"]})
+    imported = parsers.ImportedPlaylist(
+        name=(body.name or remote.name)[:200],
+        description="",
+        source_type="spotify_api",
+        entries=[
+            parsers.ImportedEntry(
+                title=t.title,
+                artists=t.artists,
+                album=t.album,
+                duration_ms=t.duration_ms,
+                isrc=t.isrc,
+                explicit=t.explicit,
+                source_id=f"spotify:track:{t.id}",
+                source_url=t.url,
+            )
+            for t in remote.tracks
+        ],
     )
+    return ImportOut.from_batch(svc.create_batch(db, user, imported, source_ref=remote.url))
 
 
 @router.get("", response_model=Items[ImportOut])

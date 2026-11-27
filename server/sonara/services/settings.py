@@ -180,6 +180,33 @@ class AcquisitionSettings(_Group):
         return self
 
 
+class IntegrationSettings(_Group):
+    """Credentials for optional integrations. Values here are not secret (PKCE needs no client secret)."""
+
+    spotify_client_id: str | None = Field(default=None, max_length=64)
+    spotify_redirect_uri: str | None = Field(default=None, max_length=500)
+
+    @field_validator("spotify_client_id")
+    @classmethod
+    def _client_id(cls, value: str | None) -> str | None:
+        if value is None or not value.strip():
+            return None
+        value = value.strip()
+        if not re.fullmatch(r"[0-9a-fA-F]{32}", value):
+            raise ValueError("a Spotify client ID is 32 hexadecimal characters")
+        return value.lower()
+
+    @field_validator("spotify_redirect_uri")
+    @classmethod
+    def _redirect(cls, value: str | None) -> str | None:
+        if value is None or not value.strip():
+            return None
+        value = value.strip()
+        if not (value.startswith("https://") or value.startswith(("http://127.0.0.1", "http://[::1]"))):
+            raise ValueError("Spotify requires an https:// address or a http://127.0.0.1 loopback address")
+        return value
+
+
 class SetupState(_Group):
     completed: bool = False
     completed_at: str | None = None
@@ -195,6 +222,7 @@ GROUPS: dict[str, type[_Group]] = {
     "accounts": AccountSettings,
     "matching": MatchingSettings,
     "acquisition": AcquisitionSettings,
+    "integrations": IntegrationSettings,
 }
 _INTERNAL_GROUPS: dict[str, type[_Group]] = {"setup": SetupState}
 

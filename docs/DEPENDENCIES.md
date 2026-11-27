@@ -24,9 +24,10 @@ Sonara is licensed **AGPL-3.0-or-later**. All dependencies must be compatible. T
 | deno (PyPI wheel, via `yt-dlp[deno]`) | JavaScript runtime yt-dlp needs for YouTube | MIT | 4 |
 | pyacoustid / Chromaprint (`fpcalc`) | Audio fingerprinting | MIT / LGPL-2.1 | 4 |
 | croniter | Custom cron schedules for subscriptions | MIT | 5 |
+| HTTPX | Spotify Web API and OAuth client | BSD-3-Clause | 4 |
 | musicbrainzngs (or direct HTTP) | MusicBrainz API | BSD-2-Clause | 6 |
 
-Development only: pytest (MIT), pytest-cov (MIT), httpx (BSD-3-Clause), fakeredis (BSD-3-Clause), ruff (MIT), mypy (MIT).
+Development only: pytest (MIT), pytest-cov (MIT), fakeredis (BSD-3-Clause), ruff (MIT), mypy (MIT).
 
 ## Web (TypeScript)
 

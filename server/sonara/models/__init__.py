@@ -13,6 +13,7 @@ from sonara.models.accounts import (
 )
 from sonara.models.acquisition import AcquisitionSource, DownloadJob
 from sonara.models.imports import ImportBatch, ImportEntry
+from sonara.models.integrations import ProviderAccount
 from sonara.models.library import (
     Album,
     Artist,
@@ -57,6 +58,7 @@ __all__ = [
     "Playlist",
     "PlaylistEntry",
     "PlaylistFolder",
+    "ProviderAccount",
     "Role",
     "RolePermission",
     "ScheduledTask",

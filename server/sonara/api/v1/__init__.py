@@ -5,6 +5,7 @@ from sonara.api.v1 import (
     auth,
     catalog,
     imports,
+    integrations,
     library,
     me,
     playlists,
@@ -29,5 +30,6 @@ for module in (
     imports,
     acquisition,
     subscriptions,
+    integrations,
 ):
     router.include_router(module.router)

@@ -24,6 +24,7 @@ dependencies = [
     "pillow>=13.0",
     "yt-dlp[default,deno]>=2026.11.23",
     "croniter>=6.0",
+    "httpx>=0.29",
 ]
 
 [project.scripts]
