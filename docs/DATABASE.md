@@ -205,7 +205,7 @@ User/custom tags. `tags`: `id`, `name`, `slug` unique, `created_by`. `track_tags
 | created_at / updated_at | timestamptz | |
 
 ### `playlist_entries` — Phase 3
-`id` (entries are first-class so the same track can appear twice), `playlist_id` FK (cascade), `track_id` FK → tracks null (set null — keeps the slot if a track is removed), `external_entry_id` FK → external_playlist_entries null (unmatched imported slots), `position` numeric/fractional key text for cheap reorders, `added_by` FK users null, `added_at`. Index `(playlist_id, position)`.
+`id` (entries are first-class so the same track can appear twice), `playlist_id` FK (cascade), `track_id` FK → tracks null (set null — keeps the slot if a track is removed), `position` fractional order key (`varchar(64) COLLATE "C"`, unique per playlist), `added_by_id` FK users null, `added_at`, `title_snapshot` / `artist_snapshot` (shown when the track is gone; also used for unmatched imported entries in Phase 4, which will add `external_entry_id`). Playlists also store `position` (sidebar order), denormalized `entry_count` / `duration_ms`, and `version` for optimistic concurrency.
 
 ### `playlist_folders` — Phase 3
 `id`, `owner_id` FK (cascade), `parent_id` FK → playlist_folders null (cascade), `name`, `position`, `depth` (check ≤ configured maximum), timestamps.

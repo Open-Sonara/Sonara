@@ -1,0 +1,330 @@
+"""Playlists, folders, Liked Songs, the playback queue and listening history."""
+
+from __future__ import annotations
+
+import uuid
+from typing import Annotated, Literal
+
+from fastapi import APIRouter, Depends, Query, Response, status
+
+from sonara.api.deps import DB, CurrentUser, require
+from sonara.api.v1._tracks import track_outs
+from sonara.core.pagination import DEFAULT_LIMIT, MAX_LIMIT
+from sonara.models import Playlist, User
+from sonara.schemas.common import Items, Page
+from sonara.schemas.playlists import (
+    AddTracksIn,
+    AddTracksOut,
+    DuplicateIn,
+    FolderCreateIn,
+    FolderOut,
+    FolderUpdateIn,
+    HistoryItem,
+    LibrarySidebar,
+    LikedTrackOut,
+    ListeningEventIn,
+    ListeningEventOut,
+    MoveEntriesIn,
+    PlaylistCreateIn,
+    PlaylistEntryOut,
+    PlaylistOut,
+    PlaylistUpdateIn,
+    QueueContext,
+    QueueOut,
+    QueueReplaceIn,
+    QueueUpdateIn,
+    RemoveEntriesIn,
+)
+from sonara.services import playback
+from sonara.services import playlists as svc
+
+router = APIRouter(tags=["playlists"])
+Creator = Annotated[User, Depends(require("playlists.create"))]
+Listener = Annotated[User, Depends(require("library.stream"))]
+Limit = Annotated[int, Query(ge=1, le=MAX_LIMIT)]
+Cursor = Annotated[str | None, Query(max_length=512)]
+
+
+def _out(db: DB, playlist: Playlist, user: User) -> PlaylistOut:
+    covers = svc.cover_artwork_ids(db, [playlist.id]).get(playlist.id, [])
+    return PlaylistOut.from_playlist(playlist, user.id, covers)
+
+
+# --- playlists ------------------------------------------------------------------------------------------------
+
+
+@router.get("/playlists", response_model=LibrarySidebar)
+def list_playlists(db: DB, user: CurrentUser) -> LibrarySidebar:
+    playlists = svc.list_playlists(db, user)
+    covers = svc.cover_artwork_ids(db, [p.id for p in playlists])
+    return LibrarySidebar(
+        folders=[FolderOut.from_folder(f) for f in svc.list_folders(db, user)],
+        playlists=[PlaylistOut.from_playlist(p, user.id, covers.get(p.id)) for p in playlists],
+        liked_count=playback.liked_count(db, user),
+    )
+
+
+@router.post("/playlists", response_model=PlaylistOut, status_code=status.HTTP_201_CREATED)
+def create_playlist(body: PlaylistCreateIn, db: DB, user: Creator) -> PlaylistOut:
+    playlist = svc.create_playlist(
+        db,
+        user,
+        name=body.name,
+        description=body.description,
+        folder_id=body.folder_id,
+        visibility=body.visibility,
+    )
+    if body.track_ids:
+        svc.add_tracks(db, playlist, user, track_ids=body.track_ids)
+    return _out(db, playlist, user)
+
+
+@router.get("/playlists/{playlist_id}", response_model=PlaylistOut)
+def get_playlist(playlist_id: uuid.UUID, db: DB, user: CurrentUser) -> PlaylistOut:
+    return _out(db, svc.get_visible(db, playlist_id, user), user)
+
+
+@router.patch("/playlists/{playlist_id}", response_model=PlaylistOut)
+def update_playlist(playlist_id: uuid.UUID, body: PlaylistUpdateIn, db: DB, user: CurrentUser) -> PlaylistOut:
+    playlist = svc.get_editable(db, playlist_id, user, body.expected_version)
+    fields = {k: getattr(body, k) for k in body.model_fields_set if k != "expected_version"}
+    return _out(db, svc.update_playlist(db, playlist, user, fields=fields), user)
+
+
+@router.delete("/playlists/{playlist_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_playlist(playlist_id: uuid.UUID, db: DB, user: CurrentUser) -> Response:
+    svc.delete_playlist(db, svc.get_editable(db, playlist_id, user))
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/playlists/{playlist_id}/entries", response_model=Page[PlaylistEntryOut])
+def list_entries(
+    playlist_id: uuid.UUID,
+    db: DB,
+    user: CurrentUser,
+    sort: Literal["position", "title", "artist", "album", "duration", "added"] = "position",
+    direction: Literal["asc", "desc"] = "asc",
+    q: Annotated[str | None, Query(max_length=200)] = None,
+    limit: Annotated[int, Query(ge=1, le=500)] = 200,
+    cursor: Cursor = None,
+) -> Page[PlaylistEntryOut]:
+    playlist = svc.get_visible(db, playlist_id, user)
+    entries, next_cursor = svc.list_entries(
+        db, playlist, limit=limit, cursor=cursor, sort=sort, descending=direction == "desc", q=q
+    )
+    tracks = [e.track for e in entries if e.track is not None and e.track.available]
+    outs = {t.id: t for t in track_outs(db, user, tracks)}
+    return Page(
+        items=[PlaylistEntryOut.from_entry(e, outs.get(e.track_id) if e.track_id else None) for e in entries],
+        next_cursor=next_cursor,
+    )
+
+
+@router.post("/playlists/{playlist_id}/tracks", response_model=AddTracksOut)
+def add_tracks(playlist_id: uuid.UUID, body: AddTracksIn, db: DB, user: CurrentUser) -> AddTracksOut:
+    playlist = svc.get_editable(db, playlist_id, user, body.expected_version)
+    result = svc.add_tracks(
+        db,
+        playlist,
+        user,
+        track_ids=body.track_ids,
+        album_id=body.album_id,
+        artist_id=body.artist_id,
+        from_playlist_id=body.playlist_id,
+        before_entry_id=body.before_entry_id,
+        after_entry_id=body.after_entry_id,
+        skip_duplicates=body.skip_duplicates,
+    )
+    return AddTracksOut(
+        added=result.added,
+        skipped_duplicates=result.skipped_duplicates,
+        entry_ids=result.entry_ids,
+        playlist=_out(db, playlist, user),
+    )
+
+
+@router.delete("/playlists/{playlist_id}/entries/{entry_id}", response_model=PlaylistOut)
+def remove_entry(playlist_id: uuid.UUID, entry_id: uuid.UUID, db: DB, user: CurrentUser) -> PlaylistOut:
+    playlist = svc.get_editable(db, playlist_id, user)
+    if svc.remove_entries(db, playlist, [entry_id]) == 0:
+        from sonara.core.errors import NotFound
+
+        raise NotFound("Entry not found.")
+    return _out(db, playlist, user)
+
+
+@router.post("/playlists/{playlist_id}/entries/remove", response_model=PlaylistOut)
+def remove_entries(playlist_id: uuid.UUID, body: RemoveEntriesIn, db: DB, user: CurrentUser) -> PlaylistOut:
+    playlist = svc.get_editable(db, playlist_id, user, body.expected_version)
+    svc.remove_entries(db, playlist, body.entry_ids)
+    return _out(db, playlist, user)
+
+
+@router.patch("/playlists/{playlist_id}/order", response_model=PlaylistOut)
+def move_entries(playlist_id: uuid.UUID, body: MoveEntriesIn, db: DB, user: CurrentUser) -> PlaylistOut:
+    playlist = svc.get_editable(db, playlist_id, user, body.expected_version)
+    svc.move_entries(
+        db, playlist, body.entry_ids, before_entry_id=body.before_entry_id, after_entry_id=body.after_entry_id
+    )
+    return _out(db, playlist, user)
+
+
+@router.post(
+    "/playlists/{playlist_id}/duplicate", response_model=PlaylistOut, status_code=status.HTTP_201_CREATED
+)
+def duplicate(playlist_id: uuid.UUID, body: DuplicateIn, db: DB, user: Creator) -> PlaylistOut:
+    source = svc.get_visible(db, playlist_id, user)
+    return _out(db, svc.duplicate_playlist(db, source, user, name=body.name), user)
+
+
+@router.get("/playlists/{playlist_id}/export")
+def export(
+    playlist_id: uuid.UUID,
+    db: DB,
+    user: CurrentUser,
+    format: Literal["m3u8", "json", "csv"] = "m3u8",
+    paths: Literal["absolute", "relative", "url"] = "absolute",
+) -> Response:
+    exported = svc.export_playlist(db, svc.get_visible(db, playlist_id, user), format, paths=paths)
+    return Response(
+        exported.content,
+        media_type=f"{exported.media_type}; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{exported.filename}"'},
+    )
+
+
+# --- folders --------------------------------------------------------------------------------------------------
+
+
+@router.post("/playlist-folders", response_model=FolderOut, status_code=status.HTTP_201_CREATED)
+def create_folder(body: FolderCreateIn, db: DB, user: Creator) -> FolderOut:
+    return FolderOut.from_folder(svc.create_folder(db, user, name=body.name, parent_id=body.parent_id))
+
+
+@router.patch("/playlist-folders/{folder_id}", response_model=FolderOut)
+def rename_folder(folder_id: uuid.UUID, body: FolderUpdateIn, db: DB, user: CurrentUser) -> FolderOut:
+    return FolderOut.from_folder(svc.rename_folder(db, user, folder_id, body.name))
+
+
+@router.delete("/playlist-folders/{folder_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_folder(folder_id: uuid.UUID, db: DB, user: CurrentUser) -> Response:
+    svc.delete_folder(db, user, folder_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+# --- favorites ------------------------------------------------------------------------------------------------
+
+
+@router.put("/me/favorites/{entity_type}/{entity_id}", status_code=status.HTTP_204_NO_CONTENT)
+def like(entity_type: str, entity_id: uuid.UUID, db: DB, user: Listener) -> Response:
+    playback.set_favorite(db, user, entity_type, entity_id, True)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.delete("/me/favorites/{entity_type}/{entity_id}", status_code=status.HTTP_204_NO_CONTENT)
+def unlike(entity_type: str, entity_id: uuid.UUID, db: DB, user: Listener) -> Response:
+    playback.set_favorite(db, user, entity_type, entity_id, False)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/me/favorites/tracks", response_model=Page[LikedTrackOut])
+def liked_tracks(
+    db: DB, user: Listener, limit: Limit = DEFAULT_LIMIT, cursor: Cursor = None
+) -> Page[LikedTrackOut]:
+    rows, next_cursor = playback.liked_tracks(db, user, limit=limit, cursor=cursor)
+    outs = track_outs(db, user, [t for t, _ in rows])
+    return Page(items=[LikedTrackOut(liked_at=when, track=o) for (_, when), o in zip(rows, outs, strict=True)],
+                next_cursor=next_cursor)  # fmt: skip
+
+
+@router.get("/me/favorites/{entity_type}/ids", response_model=Items[uuid.UUID])
+def liked_lookup(
+    entity_type: Literal["track", "album", "artist", "playlist"],
+    db: DB,
+    user: Listener,
+    ids: Annotated[list[uuid.UUID], Query(max_length=500)],
+) -> Items[uuid.UUID]:
+    return Items(items=sorted(playback.liked_ids(db, user, entity_type, ids)))
+
+
+# --- queue & history ------------------------------------------------------------------------------------------
+
+
+def _queue_out(db: DB, user: User, state: playback.QueueState) -> QueueOut:
+    q = state.queue
+    return QueueOut(
+        tracks=track_outs(db, user, state.tracks),
+        current_index=q.current_index,
+        position_ms=q.position_ms,
+        shuffle=q.shuffle,
+        repeat_mode=q.repeat_mode,
+        context=QueueContext(type=q.context_type, id=q.context_id) if q.context_type else None,
+        version=q.version,
+        updated_at=q.updated_at,
+    )
+
+
+@router.get("/playback/queue", response_model=QueueOut)
+def get_queue(db: DB, user: Listener) -> QueueOut:
+    return _queue_out(db, user, playback.get_queue(db, user))
+
+
+@router.put("/playback/queue", response_model=QueueOut)
+def replace_queue(body: QueueReplaceIn, db: DB, user: Listener) -> QueueOut:
+    state = playback.replace_queue(
+        db,
+        user,
+        track_ids=body.track_ids,
+        current_index=body.current_index,
+        position_ms=body.position_ms,
+        shuffle=body.shuffle,
+        repeat_mode=body.repeat_mode,
+        context_type=body.context.type if body.context else None,
+        context_id=body.context.id if body.context else None,
+        expected_version=body.expected_version,
+    )
+    return _queue_out(db, user, state)
+
+
+@router.patch("/playback/queue", response_model=QueueOut)
+def update_queue(body: QueueUpdateIn, db: DB, user: Listener) -> QueueOut:
+    fields = {k: getattr(body, k) for k in body.model_fields_set if k != "expected_version"}
+    state = playback.update_queue_state(db, user, fields=fields, expected_version=body.expected_version)
+    return _queue_out(db, user, state)
+
+
+@router.post("/playback/events", response_model=ListeningEventOut)
+def listening_event(body: ListeningEventIn, db: DB, user: Listener) -> ListeningEventOut:
+    outcome = playback.record_event(
+        db,
+        user,
+        client_event_id=body.client_event_id,
+        track_id=body.track_id,
+        started_at=body.started_at,
+        played_ms=body.played_ms,
+        final=body.final,
+        context_type=body.context.type if body.context else None,
+        context_id=body.context.id if body.context else None,
+    )
+    return ListeningEventOut(
+        recorded=outcome.recorded,
+        counted=outcome.counted,
+        completed=outcome.completed,
+        skipped=outcome.skipped,
+    )
+
+
+@router.get("/me/history", response_model=Page[HistoryItem])
+def listening_history(
+    db: DB, user: Listener, limit: Limit = DEFAULT_LIMIT, cursor: Cursor = None
+) -> Page[HistoryItem]:
+    rows, next_cursor = playback.history(db, user, limit=limit, cursor=cursor)
+    outs = track_outs(db, user, [t for _, t in rows])
+    return Page(items=[HistoryItem.from_event(e, o) for (e, _), o in zip(rows, outs, strict=True)],
+                next_cursor=next_cursor)  # fmt: skip
+
+
+@router.delete("/me/history", status_code=status.HTTP_204_NO_CONTENT)
+def clear_history(db: DB, user: CurrentUser) -> Response:
+    playback.clear_history(db, user)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

@@ -21,6 +21,13 @@ from sonara.models.library import (
     Track,
     TrackArtist,
 )
+from sonara.models.playback import (
+    ListeningEvent,
+    PlaybackQueue,
+    PlaybackQueueEntry,
+    UserTrackStatistics,
+)
+from sonara.models.playlists import Favorite, Playlist, PlaylistEntry, PlaylistFolder, UserRating
 from sonara.models.system import AuditLog, Notification, ScheduledTask, SystemSetting
 
 __all__ = [
@@ -31,11 +38,18 @@ __all__ = [
     "AuditLog",
     "AuthSession",
     "Device",
+    "Favorite",
     "Invite",
     "LibraryRoot",
     "LibraryScan",
+    "ListeningEvent",
     "Notification",
     "Permission",
+    "PlaybackQueue",
+    "PlaybackQueueEntry",
+    "Playlist",
+    "PlaylistEntry",
+    "PlaylistFolder",
     "Role",
     "RolePermission",
     "ScheduledTask",
@@ -44,5 +58,7 @@ __all__ = [
     "TrackArtist",
     "User",
     "UserPreferences",
+    "UserRating",
     "UserRole",
+    "UserTrackStatistics",
 ]

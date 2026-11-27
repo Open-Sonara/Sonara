@@ -22,4 +22,8 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
   albums, tracks and audio files; embedded and folder artwork with WebP thumbnails and color palettes;
   browse API with cursor pagination; accent-insensitive, typo-tolerant search; authenticated HTTP range
   streaming.
+- Playlists (Phase 3 backend): playlists with fractional-key ordering, folders, visibility, optimistic
+  concurrency, add/insert/move/remove, sorting and in-playlist search, duplicate and M3U8/JSON/CSV export;
+  Liked Songs and favorites; remembered playback queue; listening events with documented play-counting
+  rules, listening history and history deletion.
 - Planned LRCLIB lyrics provider (download and store lyrics for offline use) added to the architecture and integration registry.

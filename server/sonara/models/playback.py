@@ -1,0 +1,87 @@
+from __future__ import annotations
+
+import uuid
+from datetime import datetime
+
+from sqlalchemy import Boolean, CheckConstraint, ForeignKey, Index, Integer, String, func, text
+from sqlalchemy.orm import Mapped, mapped_column
+
+from sonara.db.base import Base, UUIDPrimaryKey
+
+
+class PlaybackQueue(Base):
+    """The remembered queue of a user (restored after refresh and across devices)."""
+
+    __tablename__ = "playback_queues"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    current_index: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    position_ms: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    shuffle: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    repeat_mode: Mapped[str] = mapped_column(String(8), nullable=False, server_default="off")
+    context_type: Mapped[str | None] = mapped_column(String(16))
+    context_id: Mapped[uuid.UUID | None]
+    version: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
+    updated_at: Mapped[datetime] = mapped_column(
+        server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+    __table_args__ = (
+        CheckConstraint("repeat_mode IN ('off', 'all', 'one')", name="repeat_mode"),
+        CheckConstraint("current_index >= 0 AND position_ms >= 0", name="non_negative"),
+    )
+
+
+class PlaybackQueueEntry(UUIDPrimaryKey, Base):
+    __tablename__ = "playback_queue_entries"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("playback_queues.user_id", ondelete="CASCADE"), nullable=False
+    )
+    track_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tracks.id", ondelete="CASCADE"), nullable=False)
+    position: Mapped[int] = mapped_column(Integer, nullable=False)
+    source: Mapped[str] = mapped_column(String(16), nullable=False, server_default="context")
+
+    __table_args__ = (
+        Index("uq_playback_queue_entries_position", "user_id", "position", unique=True),
+        CheckConstraint("source IN ('context', 'user', 'autoplay')", name="source"),
+    )
+
+
+class ListeningEvent(UUIDPrimaryKey, Base):
+    __tablename__ = "listening_events"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    track_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("tracks.id", ondelete="SET NULL"))
+    client_event_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    started_at: Mapped[datetime] = mapped_column(nullable=False)
+    ended_at: Mapped[datetime | None]
+    played_ms: Mapped[int] = mapped_column(Integer, nullable=False)
+    duration_ms: Mapped[int | None] = mapped_column(Integer)
+    counted: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    completed: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    skipped: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    context_type: Mapped[str | None] = mapped_column(String(16))
+    context_id: Mapped[uuid.UUID | None]
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now(), nullable=False)
+
+    __table_args__ = (
+        Index("uq_listening_events_client", "user_id", "client_event_id", unique=True),
+        Index("ix_listening_events_user_started", "user_id", "started_at"),
+        Index("ix_listening_events_track", "track_id"),
+    )
+
+
+class UserTrackStatistics(Base):
+    __tablename__ = "user_track_statistics"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    track_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tracks.id", ondelete="CASCADE"), primary_key=True)
+    play_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    complete_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    partial_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    skip_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    total_listened_ms: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    last_played_at: Mapped[datetime | None]
+
+    __table_args__ = (Index("ix_user_track_statistics_last_played", "user_id", "last_played_at"),)

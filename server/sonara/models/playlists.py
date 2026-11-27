@@ -1,0 +1,119 @@
+from __future__ import annotations
+
+import uuid
+from datetime import datetime
+
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    ForeignKey,
+    Index,
+    Integer,
+    SmallInteger,
+    String,
+    Text,
+    func,
+    text,
+)
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from sonara.db.base import Base, Timestamps, UUIDPrimaryKey
+from sonara.models.accounts import User
+from sonara.models.library import Track
+
+# Fractional order keys compare byte-wise; the column must not use a locale collation.
+OrderKey = String(64, collation="C")
+
+
+class PlaylistFolder(UUIDPrimaryKey, Timestamps, Base):
+    __tablename__ = "playlist_folders"
+
+    owner_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    parent_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("playlist_folders.id", ondelete="CASCADE"))
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    position: Mapped[str] = mapped_column(OrderKey, nullable=False)
+    depth: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default="0")
+
+    __table_args__ = (
+        Index("ix_playlist_folders_owner", "owner_id", "parent_id", "position"),
+        CheckConstraint("depth >= 0 AND depth < 8", name="depth"),
+    )
+
+
+class Playlist(UUIDPrimaryKey, Timestamps, Base):
+    __tablename__ = "playlists"
+
+    owner_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    kind: Mapped[str] = mapped_column(String(16), nullable=False, server_default="custom")
+    folder_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("playlist_folders.id", ondelete="SET NULL")
+    )
+    position: Mapped[str] = mapped_column(OrderKey, nullable=False)
+    visibility: Mapped[str] = mapped_column(String(16), nullable=False, server_default="private")
+    collaborative: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    artwork_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("artwork.id", ondelete="SET NULL"))
+    version: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
+    entry_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    duration_ms: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+
+    owner: Mapped[User] = relationship(lazy="joined")
+
+    __table_args__ = (
+        Index("ix_playlists_owner", "owner_id", "folder_id", "position"),
+        Index("ix_playlists_visibility", "visibility"),
+        CheckConstraint("kind IN ('custom', 'smart', 'imported', 'source_managed')", name="kind"),
+        CheckConstraint("visibility IN ('private', 'shared', 'authenticated')", name="visibility"),
+    )
+
+
+class PlaylistEntry(UUIDPrimaryKey, Base):
+    """One slot in a playlist. The same track may appear several times intentionally."""
+
+    __tablename__ = "playlist_entries"
+
+    playlist_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("playlists.id", ondelete="CASCADE"), nullable=False
+    )
+    track_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("tracks.id", ondelete="SET NULL"))
+    position: Mapped[str] = mapped_column(OrderKey, nullable=False)
+    added_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    added_at: Mapped[datetime] = mapped_column(server_default=func.now(), nullable=False)
+    # Snapshot used when the track disappears (or for unmatched imported entries in Phase 4).
+    title_snapshot: Mapped[str | None] = mapped_column(String(500))
+    artist_snapshot: Mapped[str | None] = mapped_column(String(500))
+
+    track: Mapped[Track | None] = relationship(lazy="joined")
+
+    __table_args__ = (
+        Index("uq_playlist_entries_position", "playlist_id", "position", unique=True),
+        Index("ix_playlist_entries_track", "track_id"),
+    )
+
+
+class Favorite(Base):
+    __tablename__ = "favorites"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    entity_type: Mapped[str] = mapped_column(String(16), primary_key=True)
+    entity_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now(), nullable=False)
+
+    __table_args__ = (
+        Index("ix_favorites_user_type_created", "user_id", "entity_type", "created_at"),
+        CheckConstraint("entity_type IN ('track', 'album', 'artist', 'playlist')", name="entity_type"),
+    )
+
+
+class UserRating(Base):
+    __tablename__ = "user_ratings"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    track_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tracks.id", ondelete="CASCADE"), primary_key=True)
+    rating: Mapped[int] = mapped_column(SmallInteger, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+    __table_args__ = (CheckConstraint("rating BETWEEN 1 AND 5", name="rating"),)

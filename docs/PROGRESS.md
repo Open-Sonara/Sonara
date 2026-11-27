@@ -27,7 +27,7 @@ _Last updated: 2026-11-27_
 | Web | Persistent player store (queue logic, Media Session) | 🚧 | Wired to real tracks in Phase 2 |
 | Deploy | Server, web, gateway Dockerfiles; docker-compose.yml; .env.example | 🚧 | Caddyfile validated locally; images build in CI |
 | CI/CD | Lint/type/test workflows; multi-arch GHCR publishing | 🚧 | |
-| Tests | Backend unit + integration (115 tests incl. Phase 2, 87% coverage) | ✅ | |
+| Tests | Backend unit + integration (137 tests through Phase 3, 88% coverage) | ✅ | |
 | Tests | Playwright e2e against composed stack | 🚧 | |
 | Docs | README, INSTALLATION, CONFIGURATION, TROUBLESHOOTING, API, SECURITY, CONTRIBUTING, AGENTS, CHANGELOG | ✅ | Kept current with each change |
 
@@ -45,7 +45,22 @@ _Last updated: 2026-11-27_
 | Range streaming of original files with auth | ✅ | Transcoding in Phase 8 |
 | Library browsing UI (albums, artists, tracks, search) + player wiring | ⬜ | Next |
 
-## Phases 3–10
+## Phase 3 — Playlists
+| Item | Status | Notes |
+|------|--------|-------|
+| Schema: playlists, entries (fractional keys, `COLLATE "C"`), folders, favorites, ratings, queue, listening events, per-user track stats | ✅ | Migration 0003 |
+| Playlist CRUD, visibility (private / all users), optimistic concurrency | ✅ | Selected-user sharing in Phase 9 |
+| Add tracks/albums/artists/playlists, insert at position, duplicates policy, multi-remove, drag-reorder | ✅ | |
+| Entry sorting, in-playlist search, pagination, unavailable-track snapshots | ✅ | |
+| Duplicate playlist; export M3U8 / JSON / CSV | ✅ | |
+| Folders (nested ≤ 4), delete keeps playlists | ✅ | |
+| Liked Songs and favorites for albums/artists/playlists; `liked` flag on tracks | ✅ | |
+| Remembered queue (replace / patch, versioned) | ✅ | |
+| Listening events with play-counting rules; history; clear history | ✅ | |
+| Custom cover upload, merge | ⬜ | With the playlist UI |
+| Playlist / Liked / Recently played UI, drag-and-drop, player event reporting | ⬜ | |
+
+## Phases 4–10
 Not started. See [ROADMAP.md](../ROADMAP.md).
 
 ## Known gaps / decisions pending

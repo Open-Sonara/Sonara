@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import FileResponse
 
 from sonara.api.deps import DB, require
+from sonara.api.v1._tracks import track_outs
 from sonara.core.errors import NotFound
 from sonara.core.pagination import DEFAULT_LIMIT, MAX_LIMIT
 from sonara.models import Artwork, User
@@ -35,7 +36,7 @@ Cursor = Annotated[str | None, Query(max_length=1024)]
 @router.get("/tracks", response_model=Page[TrackOut])
 def list_tracks(
     db: DB,
-    _: Viewer,
+    user: Viewer,
     sort: Literal["title", "added"] = "title",
     album_id: uuid.UUID | None = None,
     artist_id: uuid.UUID | None = None,
@@ -45,12 +46,12 @@ def list_tracks(
     tracks, next_cursor = browse.list_tracks(
         db, sort=sort, limit=limit, cursor=cursor, album_id=album_id, artist_id=artist_id
     )
-    return Page(items=[TrackOut.from_track(t) for t in tracks], next_cursor=next_cursor)
+    return Page(items=track_outs(db, user, tracks), next_cursor=next_cursor)
 
 
 @router.get("/tracks/{track_id}", response_model=TrackOut)
-def get_track(track_id: uuid.UUID, db: DB, _: Viewer) -> TrackOut:
-    return TrackOut.from_track(browse.get_track(db, track_id))
+def get_track(track_id: uuid.UUID, db: DB, user: Viewer) -> TrackOut:
+    return track_outs(db, user, [browse.get_track(db, track_id)])[0]
 
 
 @router.get(
@@ -83,7 +84,7 @@ def list_albums(
 
 
 @router.get("/albums/{album_id}", response_model=AlbumDetail)
-def get_album(album_id: uuid.UUID, db: DB, _: Viewer) -> AlbumDetail:
+def get_album(album_id: uuid.UUID, db: DB, user: Viewer) -> AlbumDetail:
     summary, tracks = browse.get_album(db, album_id)
     album = summary.album
     base = AlbumOut.from_summary(summary)
@@ -94,7 +95,7 @@ def get_album(album_id: uuid.UUID, db: DB, _: Viewer) -> AlbumDetail:
         label=album.label,
         total_discs=album.total_discs or max((t.disc_number or 1 for t in tracks), default=1),
         artwork_colors=ArtworkColors.from_artwork(artwork),
-        tracks=[TrackOut.from_track(t) for t in tracks],
+        tracks=track_outs(db, user, tracks),
     )
 
 
@@ -105,7 +106,7 @@ def list_artists(db: DB, _: Viewer, limit: Limit = DEFAULT_LIMIT, cursor: Cursor
 
 
 @router.get("/artists/{artist_id}", response_model=ArtistDetail)
-def get_artist(artist_id: uuid.UUID, db: DB, _: Viewer) -> ArtistDetail:
+def get_artist(artist_id: uuid.UUID, db: DB, user: Viewer) -> ArtistDetail:
     summary = browse.get_artist(db, artist_id)
     albums, _more = browse.list_albums(db, sort="year", limit=MAX_LIMIT, cursor=None, artist_id=artist_id)
     own = [a for a in albums if a.album.album_artist_id == artist_id]
@@ -116,21 +117,21 @@ def get_artist(artist_id: uuid.UUID, db: DB, _: Viewer) -> ArtistDetail:
         biography=summary.artist.biography,
         albums=[AlbumOut.from_summary(a) for a in own],
         appears_on=[AlbumOut.from_summary(a) for a in appears],
-        tracks=[TrackOut.from_track(t) for t in tracks],
+        tracks=track_outs(db, user, tracks),
     )
 
 
 @router.get("/search", response_model=SearchOut)
 def search(
     db: DB,
-    _: Viewer,
+    user: Viewer,
     q: Annotated[str, Query(min_length=1, max_length=200)],
     limit: Annotated[int, Query(ge=1, le=50)] = 10,
 ) -> SearchOut:
     results = browse.search(db, q, limit=limit)
     return SearchOut(
         query=q,
-        tracks=[TrackOut.from_track(t) for t in results.tracks],
+        tracks=track_outs(db, user, results.tracks),
         albums=[AlbumOut.from_summary(a) for a in results.albums],
         artists=[ArtistOut.from_summary(a) for a in results.artists],
     )

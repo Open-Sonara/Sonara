@@ -401,6 +401,49 @@ Adding a library root automatically queues an incremental scan of it. Scheduled 
 - `GET /tracks/{id}/stream` (`library.stream`) — the original file with `Accept-Ranges: bytes`; `Range` requests return `206` with `Content-Range`, unsatisfiable ranges return `416`. Browsers authenticate with the session cookie, so the URL can be used directly as an `<audio>` source.
 - `GET /artwork/{id}?size=64|128|256|512` (`library.view`) — WebP thumbnail of the nearest size ≥ the request (or the largest available); without `size` the original image. Responses are immutable (`Cache-Control: private, max-age=31536000, immutable`).
 
+## Playlists ✅
+
+Every `Track` returned to an authenticated user carries `liked: true|false`.
+
+**Playlist**
+```json
+{
+  "id": "uuid", "name": "Late Night", "description": "", "kind": "custom", "folder_id": null,
+  "visibility": "private", "collaborative": false,
+  "owner": { "id": "uuid", "username": "zoey", "display_name": "Zoey" }, "is_owner": true,
+  "entry_count": 42, "duration_ms": 9876543, "version": 7,
+  "artwork_url": null, "cover_urls": ["/api/v1/artwork/…"], "created_at": "…", "updated_at": "…"
+}
+```
+`cover_urls` holds up to four album artworks for a generated mosaic when `artwork_url` is null. `visibility` ∈ `private` | `authenticated` (all signed-in users can view and duplicate); `shared` (selected users) arrives in Phase 9 and is rejected with `422` until then. Only the owner can modify a playlist. Mutations accept an optional `expected_version`; a mismatch returns `409 conflict` with `details.current_version`.
+
+- `GET /playlists` → `{ "folders": [Folder], "playlists": [Playlist], "liked_count": 12 }` — own playlists in sidebar order, then others' `authenticated` playlists.
+- `POST /playlists` (`playlists.create`) body `{ name, description?, folder_id?, visibility?, track_ids? }` → `201 Playlist`.
+- `GET /playlists/{id}` · `PATCH /playlists/{id}` body any of `{ name, description, folder_id, visibility, expected_version }` · `DELETE /playlists/{id}`.
+- `GET /playlists/{id}/entries?sort=position|title|artist|album|duration|added&direction=asc|desc&q=&limit=200&cursor=` → paginated `{ id, position, added_at, added_by, track: Track | null, unavailable_title, unavailable_artist }`. Only `position` order is cursor-paginated; other orders return the whole playlist (≤ 10 000 entries). Entries whose track is no longer available keep their slot with `track: null` and the snapshot title/artist.
+- `POST /playlists/{id}/tracks` body `{ track_ids?, album_id?, artist_id?, playlist_id?, before_entry_id?, after_entry_id?, skip_duplicates?, expected_version? }` → `{ added, skipped_duplicates, entry_ids, playlist }`. Inserts at the end unless a reference entry is given. Duplicates are kept unless `skip_duplicates`.
+- `DELETE /playlists/{id}/entries/{entry_id}` · `POST /playlists/{id}/entries/remove` body `{ entry_ids, expected_version? }` → `Playlist`.
+- `PATCH /playlists/{id}/order` body `{ entry_ids, before_entry_id?, after_entry_id?, expected_version? }` — moves the listed entries (in the given order) before/after the reference entry, or to the end. Ordering uses fractional keys, so a move rewrites only the moved rows.
+- `POST /playlists/{id}/duplicate` body `{ name? }` → `201 Playlist` (works on any playlist you can view).
+- `GET /playlists/{id}/export?format=m3u8|json|csv&paths=absolute|relative|url` → file download. M3U8 lists container paths by default; CSV values starting with `= + - @` are prefixed to prevent formula injection.
+
+**Folders** (`playlists.create` to create): `POST /playlist-folders` `{ name, parent_id? }` (nesting depth ≤ 4) · `PATCH /playlist-folders/{id}` `{ name }` · `DELETE /playlist-folders/{id}` (sub-folders are removed; their playlists move to the top level).
+
+## Favorites (Liked Songs) ✅ (`library.stream`)
+
+- `PUT /me/favorites/{type}/{id}` · `DELETE /me/favorites/{type}/{id}` — `type` ∈ `track`, `album`, `artist`, `playlist`; idempotent; `204`.
+- `GET /me/favorites/tracks?limit&cursor` → paginated `{ liked_at, track: Track }`, newest first (Liked Songs).
+- `GET /me/favorites/{type}/ids?ids=…&ids=…` → `{ "items": [uuid] }` — which of the given ids are liked.
+
+## Playback queue & history ✅ (`library.stream`)
+
+- `GET /playback/queue` → `{ tracks: [Track], current_index, position_ms, shuffle, repeat_mode, context: { type, id } | null, version, updated_at }`. Unavailable tracks are dropped automatically.
+- `PUT /playback/queue` body `{ track_ids (≤ 2000), current_index, position_ms, shuffle, repeat_mode, context?, expected_version? }` — replace the remembered queue.
+- `PATCH /playback/queue` body any of `{ current_index, position_ms, shuffle, repeat_mode, expected_version }`.
+- `POST /playback/events` body `{ client_event_id, track_id, started_at, played_ms, final, context? }` → `{ recorded, counted, completed, skipped }`. Send progress during playback and once more with `final: true`. Rules: a play counts once `played_ms ≥ min(30 s, 50 % of duration)`; complete ≥ 90 %; a final report under 30 s that never counted is a skip; reports are idempotent per `client_event_id`; reported time is capped by the wall-clock time since `started_at`; overlapping plays of the same track are counted once. Nothing is stored when the user disabled history (`recorded: false`).
+- `GET /me/history?limit&cursor` → paginated `{ played_at, played_ms, completed, track }` (counted plays, newest first).
+- `DELETE /me/history` — delete your listening history and statistics.
+
 ## Audit log ✅ (`audit.view`)
 
 `GET /admin/audit-logs?limit&cursor&action=` → paginated `{ id, actor: {id, username} | null, action, target_type, target_id, ip_address, details, created_at }`.
@@ -414,8 +457,7 @@ Adding a library root automatically queues an incremental scan of it. Scheduled 
 | Search filters | Structured filters and natural-language queries ("electronic from the 2010s", "unplayed", "flac") as genre, play and quality data become available | 3–6 |
 | Track editing | `PATCH /tracks/{id}`, `GET /genres` | 6 |
 | Transcoding | `GET /tracks/{id}/stream?quality=` on-demand transcoding with cache | 8 |
-| Playlists | `GET/POST /playlists`, `GET/PATCH/DELETE /playlists/{id}`, `POST /playlists/{id}/tracks`, `DELETE /playlists/{id}/entries/{entry_id}`, `PATCH /playlists/{id}/order`, `POST /playlists/{id}/duplicate`, `GET /playlists/{id}/export`, folders, favorites | 3 |
-| Playback | `GET/POST/PATCH /playback/queue`, `POST /playback/events` | 3 |
+| Playlist covers & merge | `POST /playlists/{id}/artwork` (upload), `POST /playlists/{id}/merge` | 3 (UI phase) |
 | Imports | `POST /imports/spotify`, `POST /imports/youtube`, `POST /imports/file`, `GET /imports`, `GET /imports/{id}`, `POST /imports/{id}/approve`, `POST /imports/{id}/retry`, `POST /imports/{id}/cancel` | 4 |
 | Acquisition | `GET /downloads`, `GET /downloads/{id}`, `POST /downloads/{id}/cancel`, `POST /downloads/{id}/retry`, `PATCH /downloads/{id}/priority`, `POST /downloads/pause`, `POST /downloads/resume` | 4 |
 | Real-time | `GET /events` (SSE) | 4 |
