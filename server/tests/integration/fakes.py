@@ -37,6 +37,8 @@ class FakeProvider:
         self.collection: CollectionInfo | None = None
         self.on_acquire: Any = None
         self.acquired: list[str] = []
+        self.search_results: dict[str, list[str]] = {}
+        self.searches: list[str] = []
 
     def add(self, video_id: str, title: str, uploader: str = "Fake Channel", **kw: Any) -> None:
         self.media[video_id] = MediaInfo(ref=youtube.video(video_id), title=title, uploader=uploader,
@@ -53,6 +55,10 @@ class FakeProvider:
     def enumerate(self, ref: SourceRef, *, limit: int) -> CollectionInfo:
         assert self.collection is not None
         return self.collection
+
+    def search(self, query: str, *, limit: int) -> list[MediaInfo]:
+        self.searches.append(query)
+        return [self.media[i] for i in self.search_results.get(query.lower(), [])][:limit]
 
     def acquire(self, ref: SourceRef, workdir: Path, progress: ProgressSink, *, max_bytes: int) -> Path:
         self.acquired.append(ref.id)

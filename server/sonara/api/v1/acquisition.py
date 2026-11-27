@@ -305,6 +305,32 @@ def import_youtube(body: YouTubeImportIn, db: DB, user: Importer) -> dict[str, o
     return ImportOut.from_batch(batch).model_dump(mode="json")
 
 
+class AcquireEntryIn(Schema):
+    url: str = Field(min_length=1, max_length=2048)
+
+
+@router.post(
+    "/imports/{batch_id}/entries/{entry_id}/acquire",
+    response_model=DownloadOut,
+    status_code=status.HTTP_201_CREATED,
+)
+def acquire_entry(
+    batch_id: uuid.UUID, entry_id: uuid.UUID, body: AcquireEntryIn, db: DB, user: Requester
+) -> DownloadOut:
+    """Download a specific candidate (e.g. one of the YouTube matches found for this entry)."""
+    from sonara.core.errors import NotFound
+    from sonara.models import ImportEntry
+
+    batch = import_service.get_batch(db, user, batch_id)
+    entry = db.get(ImportEntry, entry_id)
+    if entry is None or entry.batch_id != batch.id:
+        raise NotFound("Import entry not found.")
+    entry.found_url = body.url
+    result = svc.request(db, user, body.url, import_entry_id=entry.id, title_hint=entry.title,
+                         artist_hint=entry.artists[0] if entry.artists else None)  # fmt: skip
+    return DownloadOut.from_job(result.job)
+
+
 @router.post("/imports/{batch_id}/acquire", response_model=AcquireEntriesOut)
 def acquire_entries(
     batch_id: uuid.UUID, body: AcquireEntriesIn, db: DB, user: Requester
@@ -315,7 +341,10 @@ def acquire_entries(
     from sonara.models import ImportEntry
 
     batch = import_service.get_batch(db, user, batch_id)
-    stmt = select(ImportEntry).where(ImportEntry.batch_id == batch.id, ImportEntry.source_url.isnot(None))
+    stmt = select(ImportEntry).where(
+        ImportEntry.batch_id == batch.id,
+        (ImportEntry.found_url.isnot(None)) | (ImportEntry.source_url.ilike("%youtu%")),
+    )
     if body.all_unmatched:
         stmt = stmt.where(ImportEntry.status.in_(("unmatched", "review")))
     elif body.entry_ids:
@@ -327,7 +356,8 @@ def acquire_entries(
     jobs = []
     for entry in db.scalars(stmt.order_by(ImportEntry.position)):
         try:
-            result = svc.request(db, user, entry.source_url or "", import_entry_id=entry.id, via_playlist_id=via,
+            url = entry.found_url or entry.source_url or ""
+            result = svc.request(db, user, url, import_entry_id=entry.id, via_playlist_id=via,
                                  title_hint=entry.title, artist_hint=entry.artists[0] if entry.artists else None)  # fmt: skip
         except Forbidden:
             refused += 1

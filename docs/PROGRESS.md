@@ -66,7 +66,8 @@ _Last updated: 2026-11-27_
 | Import parsers: Spotify export (playlists, liked), CSV (Exportify/generic), JSON, M3U/M3U8, text | ✅ | Metadata only |
 | Matching engine with version awareness, explainable factors, configurable thresholds | ✅ | 28-case calibration set |
 | Import batches: background matching, review (accept/select/reject/skip/approve all), apply as ordered playlist, retry, cancel, reconciler | ✅ | |
-| Spotify import by URL (Web API credentials) | ⬜ | Export alternatives work today |
+| Find on YouTube for imported tracks (version-aware scoring, optional auto-download) | ✅ | Works with Spotify exports and CSVs |
+| Spotify playlist monitoring via the user's Spotify login | ⬜ | 2026 API rules: own/collaborative playlists, Premium app owner |
 | YouTube playlist enumeration (yt-dlp provider) | ✅ | Strict URL allow-list, canonical URLs |
 | Authorized-source policy, durable download jobs, download manager API | ✅ | Retries, reconciler, disk/concurrency guards, approval, pause |
 | Chromaprint fingerprints, duplicate detection | ⬜ | 4b |

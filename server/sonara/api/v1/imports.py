@@ -38,6 +38,7 @@ class ImportOut(Schema):
     error: str | None
     created_at: UTCDateTime
     finished_at: UTCDateTime | None
+    find: dict[str, Any] | None = None
 
     @classmethod
     def from_batch(cls, b: ImportBatch) -> ImportOut:
@@ -57,6 +58,7 @@ class ImportOut(Schema):
             error=b.error,
             created_at=b.created_at,
             finished_at=b.finished_at,
+            find={k: v for k, v in (b.options or {}).get("find", {}).items() if k != "entry_ids"} or None,
         )
 
 
@@ -81,6 +83,32 @@ class ImportEntryOut(Schema):
     factors: dict[str, Any]
     track: TrackOut | None
     candidates: list[CandidateOut]
+    found_url: str | None = None
+    found_score: int | None = None
+    found_candidates: list[FoundCandidateOut] = Field(default_factory=list)
+
+
+class FoundCandidateOut(Schema):
+    url: str
+    title: str
+    artist: str | None
+    channel: str | None
+    duration_s: int | None
+    score: int
+    factors: dict[str, Any]
+
+
+class FindIn(Schema):
+    entry_ids: list[uuid.UUID] = Field(default_factory=list, max_length=5000)
+    all_unmatched: bool = False
+    download: bool = False
+
+
+class FindOut(Schema):
+    searching: int
+    import_: ImportOut = Field(alias="import")
+
+    model_config = {"populate_by_name": True}
 
 
 class TextImportIn(Schema):
@@ -195,6 +223,9 @@ def _entry_out(entry: ImportEntry, outs: dict[uuid.UUID, TrackOut]) -> ImportEnt
         factors=dict(entry.factors or {}),
         track=outs.get(entry.track_id) if entry.track_id else None,
         candidates=candidates,
+        found_url=entry.found_url,
+        found_score=entry.found_score,
+        found_candidates=[FoundCandidateOut.model_validate(c) for c in entry.found_candidates or []],
     )
 
 
@@ -226,6 +257,17 @@ def apply(batch_id: uuid.UUID, body: ApplyIn, db: DB, user: Importer) -> ApplyOu
     return ApplyOut(
         import_=ImportOut.from_batch(batch), playlist=PlaylistOut.from_playlist(playlist, user.id, covers)
     )
+
+
+@router.post("/{batch_id}/find", response_model=FindOut, status_code=status.HTTP_202_ACCEPTED)
+def find_sources(batch_id: uuid.UUID, body: FindIn, db: DB, user: Importer) -> FindOut:
+    """Search YouTube for entries not in the library; optionally download confident matches."""
+    from sonara.services.imports import find
+
+    batch = svc.get_batch(db, user, batch_id)
+    count = find.request_find(db, batch, user, entry_ids=body.entry_ids, all_unmatched=body.all_unmatched,
+                              download=body.download)  # fmt: skip
+    return FindOut(searching=count, import_=ImportOut.from_batch(batch))
 
 
 @router.post("/{batch_id}/retry", response_model=ImportOut)

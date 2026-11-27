@@ -20,6 +20,7 @@ import sys
 import time
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote_plus
 
 from sonara.providers.acquisition import youtube
 from sonara.providers.acquisition.base import (
@@ -163,6 +164,38 @@ class YtDlpProvider:
         entries = [m for m in (self._media(e) for e in data.get("entries") or [] if isinstance(e, dict)) if m]
         return CollectionInfo(ref=ref, title=str(data.get("title") or ref.id)[:200], uploader=data.get("uploader"),
                               entries=entries)  # fmt: skip
+
+    def search(self, query: str, *, limit: int) -> list[MediaInfo]:
+        """Search YouTube Music songs (official "Artist - Topic" audio first), then regular YouTube.
+
+        The query is URL-encoded into a URL Sonara builds itself and passed after ``--``, so it can never be
+        interpreted as an option.
+        """
+        text = " ".join(query.split())[:200]
+        if not text:
+            return []
+        workdir = Path(os.environ.get("TMPDIR", "/tmp")) / "sonara-describe"  # noqa: S108 - scratch only
+        results: list[MediaInfo] = []
+        sources = [
+            f"https://music.youtube.com/search?q={quote_plus(text)}#songs",
+            f"ytsearch{max(1, min(limit, 10))}:{text}",
+        ]
+        for source in sources:
+            try:
+                data = self._run_json(
+                    ["--flat-playlist", "--dump-single-json", "--playlist-end", str(limit), "--", source],
+                    workdir,
+                )
+            except AcquisitionError:
+                continue
+            for entry in data.get("entries") or []:
+                if isinstance(entry, dict):
+                    media = self._media(entry)
+                    if media is not None and all(m.ref.id != media.ref.id for m in results):
+                        results.append(media)
+            if len(results) >= limit:
+                break
+        return results[:limit]
 
     def acquire(self, ref: SourceRef, workdir: Path, progress: ProgressSink, *, max_bytes: int) -> Path:
         if ref.kind != "video":

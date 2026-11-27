@@ -80,6 +80,13 @@ class ImportEntry(UUIDPrimaryKey, Base):
         ForeignKey("playlist_entries.id", ondelete="SET NULL")
     )
     reviewed_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    # Acquisition candidates found by searching a provider (e.g. YouTube) for entries not in the library.
+    found_url: Mapped[str | None] = mapped_column(Text)
+    found_score: Mapped[int | None] = mapped_column(SmallInteger)
+    found_candidates: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'[]'::jsonb")
+    )
+    found_at: Mapped[datetime | None]
 
     __table_args__ = (
         Index("uq_import_entries_position", "batch_id", "position", unique=True),

@@ -45,4 +45,7 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
   the download manager, and acquisition settings with authorized sources; matching thresholds in server settings.
 - `DELETE /imports/{id}`; match `factors` only report compared fields; acquisition settings are editable with
   `acquisition.manage`; storage labels no longer embed paths.
+- Find on YouTube for imported tracks (e.g. a Spotify export): YouTube Music search, version-aware scoring with exact
+  durations, candidates with explanations, optional automatic download of confident matches.
+- Subscriptions can authorize their source for downloads in the same step.
 - Planned LRCLIB lyrics provider (download and store lyrics for offline use) added to the architecture and integration registry.

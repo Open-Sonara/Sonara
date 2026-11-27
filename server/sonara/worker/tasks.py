@@ -87,3 +87,10 @@ def subscriptions_sync(run_id: str | None = None, entity_id: str | None = None) 
         _record("subscriptions.sync", entity_id, "sync failed" if outcome == "failed" else None)
         return outcome
     return "skipped"
+
+
+@celery_app.task(name="imports.find_sources", queue="default")
+def imports_find_sources(batch_id: str) -> str:
+    from sonara.services.imports import find
+
+    return find.run_find(uuid.UUID(batch_id))
