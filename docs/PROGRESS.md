@@ -28,7 +28,7 @@ _Last updated: 2026-11-27_
 | Deploy | Server, web, gateway Dockerfiles; docker-compose.yml; .env.example | 🚧 | Caddyfile validated locally; images build in CI |
 | CI/CD | Lint/type/test workflows; multi-arch GHCR publishing | 🚧 | |
 | Tests | Backend unit + integration (237 tests through Phase 5, 88% coverage) | ✅ | |
-| Tests | Playwright e2e (setup, auth, admin, library, playlists, layout, mobile — 12 specs) | ✅ | Passed locally against API + worker + scheduler behind the real Caddy config; CI blocked by GitHub billing lock |
+| Tests | Playwright e2e (setup, auth, admin, library, playlists, imports, downloads, layout, mobile — 17 specs) | ✅ | Passed locally against API + worker + scheduler behind the real Caddy config; CI blocked by GitHub billing lock |
 | Docs | README, INSTALLATION, CONFIGURATION, TROUBLESHOOTING, API, SECURITY, CONTRIBUTING, AGENTS, CHANGELOG | ✅ | Kept current with each change |
 
 ## Phase 2 — Core music library
@@ -70,7 +70,7 @@ _Last updated: 2026-11-27_
 | YouTube playlist enumeration (yt-dlp provider) | ✅ | Strict URL allow-list, canonical URLs |
 | Authorized-source policy, durable download jobs, download manager API | ✅ | Retries, reconciler, disk/concurrency guards, approval, pause |
 | Chromaprint fingerprints, duplicate detection | ⬜ | 4b |
-| Import / review / downloads UI | ⬜ | |
+| Import / review / downloads / acquisition settings UI | ✅ | Factor explanations, live progress, authorized sources |
 
 ## Phase 5 — Automatic synchronization
 | Item | Status | Notes |

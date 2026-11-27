@@ -13,7 +13,7 @@ function SystemStatusView() {
   const status = useSystemStatus({ refresh: true });
   const updatedAt = status.dataUpdatedAt ? new Date(status.dataUpdatedAt).toISOString() : null;
   return (
-    <div className="grid gap-5">
+    <div className="grid min-w-0 grid-cols-1 gap-5">
       <PageIntro
         title="System status"
         description="Health of the services behind Sonara. Refreshes every 15 seconds while this page is open."

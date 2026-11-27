@@ -6,14 +6,16 @@ import { toast } from "sonner";
 import { settingsApi } from "@/lib/api/endpoints";
 import { errorMessage, isApiError } from "@/lib/api/errors";
 import { queryKeys } from "@/lib/api/query-keys";
-import type { AllSettings, SettingsGroup } from "@/lib/api/types";
+import type { AnySettingsGroup, SettingsGroups } from "@/lib/api/types";
 import { hasErrors, type FieldErrors } from "@/lib/utils/validation";
 
-export const SETTINGS_GROUP_LABELS: Record<SettingsGroup, string> = {
+export const SETTINGS_GROUP_LABELS: Record<AnySettingsGroup, string> = {
   audio: "Audio settings",
   library: "Library settings",
   background: "Background processing",
   accounts: "Account settings",
+  acquisition: "Acquisition settings",
+  matching: "Matching thresholds",
 };
 
 /**
@@ -21,25 +23,25 @@ export const SETTINGS_GROUP_LABELS: Record<SettingsGroup, string> = {
  * saves with PUT (full object) and maps `details.fields` onto the draft's
  * field keys.
  */
-export function useSettingsGroup<G extends SettingsGroup>(
+export function useSettingsGroup<G extends AnySettingsGroup>(
   group: G,
-  validate: (value: AllSettings[G]) => FieldErrors = () => ({}),
+  validate: (value: SettingsGroups[G]) => FieldErrors = () => ({}),
 ) {
   const queryClient = useQueryClient();
   const query = useQuery({
     queryKey: queryKeys.settingsGroup(group),
     queryFn: () => settingsApi.get(group),
   });
-  const [draft, setDraftState] = useState<AllSettings[G] | null>(null);
+  const [draft, setDraftState] = useState<SettingsGroups[G] | null>(null);
   const [errors, setErrors] = useState<FieldErrors>({});
 
   const value = draft ?? query.data ?? null;
   const dirty = draft !== null && JSON.stringify(draft) !== JSON.stringify(query.data);
 
   const setDraft = useCallback(
-    (updater: (current: AllSettings[G]) => AllSettings[G]) => {
+    (updater: (current: SettingsGroups[G]) => SettingsGroups[G]) => {
       setDraftState((current) => {
-        const base = current ?? (queryClient.getQueryData(queryKeys.settingsGroup(group)) as AllSettings[G] | undefined);
+        const base = current ?? (queryClient.getQueryData(queryKeys.settingsGroup(group)) as SettingsGroups[G] | undefined);
         return base ? updater(base) : current;
       });
     },
@@ -47,7 +49,7 @@ export function useSettingsGroup<G extends SettingsGroup>(
   );
 
   const mutation = useMutation({
-    mutationFn: (body: AllSettings[G]) => settingsApi.put(group, body),
+    mutationFn: (body: SettingsGroups[G]) => settingsApi.put(group, body),
     onSuccess: (saved) => {
       queryClient.setQueryData(queryKeys.settingsGroup(group), saved);
       void queryClient.invalidateQueries({ queryKey: queryKeys.settings, exact: true });

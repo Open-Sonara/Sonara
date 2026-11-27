@@ -5,9 +5,9 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Body, Depends
 from pydantic import ValidationError
 
-from sonara.api.deps import DB, ClientIP, require
+from sonara.api.deps import DB, ClientIP, get_current_user, require
 from sonara.core.config import get_settings
-from sonara.core.errors import NotFound, ValidationFailed
+from sonara.core.errors import Forbidden, NotFound, ValidationFailed
 from sonara.models import User
 from sonara.services import audit, scheduling
 from sonara.services import setup as setup_service
@@ -15,6 +15,18 @@ from sonara.services.settings import GROUPS, all_public_groups, put_group
 
 router = APIRouter(prefix="/settings", tags=["settings"])
 SystemAdmin = Annotated[User, Depends(require("system.manage"))]
+SettingsUser = Annotated[User, Depends(get_current_user)]
+# Groups that a narrower permission may manage in addition to system.manage.
+_GROUP_PERMISSIONS = {"acquisition": "acquisition.manage"}
+
+
+def _authorize_group(user: User, group: str) -> None:
+    if user.has_permission("system.manage"):
+        return
+    needed = _GROUP_PERMISSIONS.get(group)
+    if needed is None or not user.has_permission(needed):
+        raise Forbidden("You do not have permission to do that.", details={"missing": ["system.manage"]})
+
 
 _SETUP_STEP_FOR_GROUP = {"audio": "audio", "library": "audio", "background": "background"}
 
@@ -43,7 +55,8 @@ def limits(_: SystemAdmin) -> dict[str, int]:
 
 
 @router.get("/{group}")
-def get_one(group: str, db: DB, _: SystemAdmin) -> dict[str, Any]:
+def get_one(group: str, db: DB, user: SettingsUser) -> dict[str, Any]:
+    _authorize_group(user, group)
     if group not in GROUPS:
         raise NotFound(f"Unknown settings group '{group}'.")
     return all_public_groups(db)[group].model_dump(mode="json")
@@ -51,8 +64,9 @@ def get_one(group: str, db: DB, _: SystemAdmin) -> dict[str, Any]:
 
 @router.put("/{group}")
 def put_one(
-    group: str, db: DB, admin: SystemAdmin, ip: ClientIP, body: Annotated[dict[str, Any], Body()]
+    group: str, db: DB, admin: SettingsUser, ip: ClientIP, body: Annotated[dict[str, Any], Body()]
 ) -> dict[str, Any]:
+    _authorize_group(admin, group)
     schema = GROUPS.get(group)
     if schema is None:
         raise NotFound(f"Unknown settings group '{group}'.")

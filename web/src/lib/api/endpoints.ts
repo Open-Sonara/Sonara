@@ -1,6 +1,19 @@
-import { api } from "./client";
+import { api, apiRequest } from "./client";
 import { clearCsrfToken } from "./csrf";
 import type {
+  AcquireResult,
+  AcquisitionStatus,
+  AnySettingsGroup,
+  AuthorizedSource,
+  CreateSourceRequest,
+  Download,
+  DownloadState,
+  DownloadsResponse,
+  ImportDecisionAction,
+  ImportEntry,
+  ImportEntryStatus,
+  PlaylistImport,
+  SettingsGroups,
   AddTracksRequest,
   AddTracksResponse,
   Album,
@@ -49,7 +62,6 @@ import type {
   ScanKind,
   SearchResults,
   SessionResponse,
-  SettingsGroup,
   SettingsLimits,
   SetupAdminRequest,
   SetupStatus,
@@ -133,9 +145,9 @@ export const invitesApi = {
 
 export const settingsApi = {
   all: () => api.get<AllSettings>("/settings"),
-  get: <G extends SettingsGroup>(group: G) => api.get<AllSettings[G]>(`/settings/${group}`),
-  put: <G extends SettingsGroup>(group: G, body: AllSettings[G]) =>
-    api.put<AllSettings[G]>(`/settings/${group}`, body),
+  get: <G extends AnySettingsGroup>(group: G) => api.get<SettingsGroups[G]>(`/settings/${group}`),
+  put: <G extends AnySettingsGroup>(group: G, body: SettingsGroups[G]) =>
+    api.put<SettingsGroups[G]>(`/settings/${group}`, body),
 };
 
 export const libraryApi = {
@@ -254,4 +266,53 @@ export const playbackApi = {
 export const historyApi = {
   list: (q: PageQuery = {}) => api.get<Paginated<HistoryItem>>("/me/history", { query: { ...q } }),
   clear: () => api.delete<void>("/me/history"),
+};
+
+// ---------------------------------------------------------------------------
+// Phase 4: imports and acquisition
+
+export const importsApi = {
+  list: () => api.get<ItemList<PlaylistImport>>("/imports"),
+  get: (id: string) => api.get<PlaylistImport>(`/imports/${enc(id)}`),
+  entries: (id: string, q: PageQuery & { status?: ImportEntryStatus | null } = {}) =>
+    api.get<Paginated<ImportEntry>>(`/imports/${enc(id)}/entries`, { query: { ...q } }),
+  uploadFile: (file: File, name?: string) => {
+    const form = new FormData();
+    form.append("file", file, file.name);
+    if (name) form.append("name", name);
+    return apiRequest<ItemList<PlaylistImport>>("/imports/file", { method: "POST", formData: form });
+  },
+  text: (body: { name: string; text: string }) => api.post<PlaylistImport>("/imports/text", body),
+  youtube: (body: { url: string; name?: string; limit?: number }) => api.post<PlaylistImport>("/imports/youtube", body),
+  decide: (id: string, entryId: string, body: { action: ImportDecisionAction; track_id?: string }) =>
+    api.post<ImportEntry>(`/imports/${enc(id)}/entries/${enc(entryId)}/decision`, body),
+  approve: (id: string, minScore?: number) =>
+    api.post<PlaylistImport>(`/imports/${enc(id)}/approve`, minScore === undefined ? {} : { min_score: minScore }),
+  apply: (id: string, name?: string) =>
+    api.post<{ import: PlaylistImport; playlist: Playlist }>(`/imports/${enc(id)}/apply`, name ? { name } : {}),
+  retry: (id: string) => api.post<PlaylistImport>(`/imports/${enc(id)}/retry`),
+  cancel: (id: string) => api.post<PlaylistImport>(`/imports/${enc(id)}/cancel`),
+  acquire: (id: string, body: { entry_ids?: string[]; all_unmatched?: boolean }) =>
+    api.post<AcquireResult>(`/imports/${enc(id)}/acquire`, body),
+};
+
+export const acquisitionApi = {
+  status: () => api.get<AcquisitionStatus>("/acquisition/status"),
+  sources: () => api.get<ItemList<AuthorizedSource>>("/acquisition/sources"),
+  createSource: (body: CreateSourceRequest) => api.post<AuthorizedSource>("/acquisition/sources", body),
+  revokeSource: (id: string) => api.delete<void>(`/acquisition/sources/${enc(id)}`),
+};
+
+export const downloadsApi = {
+  list: (state?: DownloadState) => api.get<DownloadsResponse>("/downloads", { query: { state, limit: 200 } }),
+  get: (id: string) => api.get<Download>(`/downloads/${enc(id)}`),
+  create: (body: { url: string; playlist_id?: string | null; priority?: number }) => api.post<Download>("/downloads", body),
+  approve: (id: string) => api.post<Download>(`/downloads/${enc(id)}/approve`),
+  cancel: (id: string) => api.post<Download>(`/downloads/${enc(id)}/cancel`),
+  retry: (id: string) => api.post<Download>(`/downloads/${enc(id)}/retry`),
+  priority: (id: string, priority: number) => api.patch<Download>(`/downloads/${enc(id)}/priority`, { priority }),
+  retryFailed: () => api.post<unknown>("/downloads/retry-failed"),
+  clear: () => api.post<unknown>("/downloads/clear"),
+  pause: () => api.post<unknown>("/downloads/pause"),
+  resume: () => api.post<unknown>("/downloads/resume"),
 };

@@ -15,6 +15,8 @@ export interface RequestOptions {
   skipAuthRedirect?: boolean;
   /** Let the request outlive the page (pagehide reports). */
   keepalive?: boolean;
+  /** Multipart body (file uploads); the browser sets the Content-Type boundary. */
+  formData?: FormData;
 }
 
 const UNSAFE_METHODS = new Set<HttpMethod>(["POST", "PUT", "PATCH", "DELETE"]);
@@ -80,7 +82,7 @@ function rememberCsrf(data: unknown): void {
 async function send(path: string, options: RequestOptions): Promise<Response> {
   const method = options.method ?? "GET";
   const headers: Record<string, string> = { Accept: "application/json" };
-  if (options.body !== undefined) headers["Content-Type"] = "application/json";
+  if (options.body !== undefined && !options.formData) headers["Content-Type"] = "application/json";
   if (UNSAFE_METHODS.has(method)) {
     const token = getCsrfToken();
     if (token) headers[CSRF_HEADER] = token;
@@ -91,7 +93,7 @@ async function send(path: string, options: RequestOptions): Promise<Response> {
       headers,
       credentials: "same-origin",
       cache: "no-store",
-      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+      body: options.formData ?? (options.body === undefined ? undefined : JSON.stringify(options.body)),
       signal: options.signal,
       keepalive: options.keepalive,
     });

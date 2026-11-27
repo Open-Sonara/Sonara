@@ -251,6 +251,14 @@ def retry(db: Session, batch: ImportBatch) -> ImportBatch:
     return batch
 
 
+def delete_batch(db: Session, batch: ImportBatch) -> None:
+    """Delete an import and its entries. A playlist created from it is kept."""
+    if batch.state == "matching":
+        raise Conflict("Cancel the import before deleting it.")
+    db.delete(batch)
+    db.flush()
+
+
 def cancel(db: Session, batch: ImportBatch) -> ImportBatch:
     if batch.state in ("queued", "matching"):
         batch.state = "cancelled"

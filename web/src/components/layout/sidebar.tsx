@@ -3,6 +3,8 @@
 import Link from "next/link";
 import type { KeyboardEvent } from "react";
 import { FEATURES, SIDEBAR_LIBRARY, SIDEBAR_MANAGE, SIDEBAR_PRIMARY, type FeatureKey } from "@/lib/features";
+import { useAuth } from "@/lib/auth/auth-provider";
+import { hasPermission } from "@/lib/auth/permissions";
 import { cn } from "@/lib/utils";
 import { SonaraLogo } from "./logo";
 import { NavItem } from "./nav-item";
@@ -24,6 +26,12 @@ function onNavKeyDown(event: KeyboardEvent<HTMLElement>) {
 }
 
 function NavGroup({ label, items }: { label?: string; items: FeatureKey[] }) {
+  const { user } = useAuth();
+  const visible = items.filter((key) => {
+    const permission = FEATURES[key].permission;
+    return !permission || hasPermission(user, permission);
+  });
+  if (visible.length === 0) return null;
   return (
     <div className="grid gap-0.5">
       {label && (
@@ -32,7 +40,7 @@ function NavGroup({ label, items }: { label?: string; items: FeatureKey[] }) {
         </p>
       )}
       <ul className="grid gap-0.5">
-        {items.map((key) => (
+        {visible.map((key) => (
           <li key={key}>
             <NavItem feature={FEATURES[key]} />
           </li>

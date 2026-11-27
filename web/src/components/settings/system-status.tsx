@@ -7,6 +7,7 @@ import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ErrorState } from "@/components/ui/states";
 import { HealthBadge } from "@/components/ui/health-badge";
+import { PathText } from "@/components/ui/path-text";
 import { systemApi } from "@/lib/api/endpoints";
 import { queryKeys } from "@/lib/api/query-keys";
 import type { ServiceHealth, ServicesHealth, StorageUsage } from "@/lib/api/types";
@@ -69,17 +70,20 @@ export function ServiceList({ services, compact = false }: { services: ServicesH
 export function StorageList({ storage }: { storage: StorageUsage[] }) {
   if (storage.length === 0) return <p className="text-sm text-muted-foreground">No storage locations reported.</p>;
   return (
-    <ul className="grid gap-3">
+    <ul className="grid min-w-0 gap-3">
       {storage.map((item) => {
         const pct = item.total_bytes > 0 ? Math.round((item.used_bytes / item.total_bytes) * 100) : 0;
         return (
-          <li key={`${item.label}-${item.path}`} className="grid gap-1.5">
-            <div className="flex flex-wrap items-baseline justify-between gap-x-3 text-sm">
-              <span className="flex items-center gap-2 font-medium">
-                <HardDrive className="size-4 text-muted-foreground" aria-hidden />
-                {item.label} <span className="font-mono text-xs font-normal text-muted-foreground">{item.path}</span>
+          <li key={`${item.label}-${item.path}`} className="grid min-w-0 gap-1.5">
+            <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 text-sm">
+              <span className="flex min-w-0 max-w-full items-center gap-2 font-medium">
+                <HardDrive className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+                <span className="min-w-0 truncate" title={item.label}>
+                  {item.label}
+                </span>
+                <PathText path={item.path} className="font-normal" />
               </span>
-              <span className="text-xs text-muted-foreground">
+              <span className="shrink-0 text-xs text-muted-foreground">
                 {formatBytes(item.free_bytes)} free of {formatBytes(item.total_bytes)}
               </span>
             </div>

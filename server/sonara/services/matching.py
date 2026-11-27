@@ -176,16 +176,16 @@ def score(ref: TrackRef, cand: Candidate) -> MatchScore:
             if ref.album and cand.album
             else 0.6
         )
-        factors.update(
-            title=round(title, 3), artist=round(artists, 3), album=round(album, 3), duration=duration
-        )
+        factors.update(title=round(title, 3), artist=round(artists, 3))
         # Weigh only the factors both sides actually provide: an unknown album or duration (e.g. a
         # typed "Artist - Title" list) must not count as a partial mismatch.
         parts = [("title", title), ("artist", artists)]
         if ref.duration_ms and cand.duration_ms:
             parts.append(("duration", duration))
+            factors["duration"] = duration
         if ref.album and cand.album:
             parts.append(("album", album))
+            factors["album"] = round(album, 3)
         value = 100 * sum(WEIGHTS[k] * v for k, v in parts) / sum(WEIGHTS[k] for k, _ in parts)
         if title < 0.6 or artists == 0.0:
             value = min(value, 60.0)

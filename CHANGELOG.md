@@ -41,4 +41,8 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 - Source subscriptions (Phase 5 backend): monitored YouTube playlists/channels with schedules (including cron),
   change detection, source-managed playlists that mirror the source order, approval or automatic acquisition
   from authorized sources, duplicate protection, sync history.
+- Web UI for imports (upload, paste, YouTube; review with plain-language match explanations; create playlist),
+  the download manager, and acquisition settings with authorized sources; matching thresholds in server settings.
+- `DELETE /imports/{id}`; match `factors` only report compared fields; acquisition settings are editable with
+  `acquisition.manage`; storage labels no longer embed paths.
 - Planned LRCLIB lyrics provider (download and store lyrics for offline use) added to the architecture and integration registry.

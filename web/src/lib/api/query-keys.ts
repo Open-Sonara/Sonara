@@ -1,4 +1,4 @@
-import type { SettingsGroup } from "./types";
+import type { AnySettingsGroup } from "./types";
 
 export const queryKeys = {
   me: ["auth", "me"] as const,
@@ -14,7 +14,7 @@ export const queryKeys = {
   roles: ["roles"] as const,
   invites: ["invites"] as const,
   settings: ["settings"] as const,
-  settingsGroup: (group: SettingsGroup) => ["settings", group] as const,
+  settingsGroup: (group: AnySettingsGroup) => ["settings", group] as const,
   libraryRoots: ["library", "roots"] as const,
   libraryBrowse: (path: string | null) => ["library", "browse", path ?? ""] as const,
   audit: (action: string) => ["audit", action] as const,
@@ -36,4 +36,11 @@ export const queryKeys = {
   favoriteIds: (type: string, ids: string) => ["favorites", "ids", type, ids] as const,
   history: ["history"] as const,
   playbackQueue: ["playback", "queue"] as const,
+  imports: ["imports", "list"] as const,
+  importDetail: (id: string) => ["imports", "detail", id] as const,
+  importEntries: (id: string, status: string) => ["imports", "entries", id, status] as const,
+  importEntriesAll: (id: string) => ["imports", "entries", id] as const,
+  downloads: ["downloads"] as const,
+  acquisitionStatus: ["acquisition", "status"] as const,
+  acquisitionSources: ["acquisition", "sources"] as const,
 };

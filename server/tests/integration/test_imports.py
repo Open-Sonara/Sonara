@@ -194,3 +194,28 @@ def test_matching_thresholds_setting(library: ApiClient) -> None:
     assert cfg == {"auto_threshold": 95, "review_threshold": 80}
     bad = library.put("/api/v1/settings/matching", json={"auto_threshold": 80, "review_threshold": 90})
     assert bad.status_code == 422
+
+
+def test_delete_import_keeps_its_playlist(library: ApiClient, db: Session) -> None:
+    batch = library.post(
+        "/api/v1/imports/text", json={"name": "Temp", "text": "Queen - Bohemian Rhapsody"}
+    ).json()
+    run_queued_imports(db)
+    playlist = library.post(f"/api/v1/imports/{batch['id']}/apply", json={}).json()["playlist"]
+    assert library.delete(f"/api/v1/imports/{batch['id']}").status_code == 204
+    assert library.get(f"/api/v1/imports/{batch['id']}").status_code == 404
+    assert library.get(f"/api/v1/playlists/{playlist['id']}").status_code == 200
+
+
+def test_acquisition_settings_permissions(app: Any, library: ApiClient) -> None:
+    from tests.helpers import login
+
+    assert library.get("/api/v1/settings/acquisition").status_code == 200
+    library.post(
+        "/api/v1/users",
+        json={"username": "curator", "password": "curator-pass", "roles": ["library_manager"]},
+    )
+    with TestClient(app, base_url="http://testserver") as c:
+        curator = login(c, "curator", "curator-pass")
+        assert curator.get("/api/v1/settings/acquisition").status_code == 403  # lacks acquisition.manage
+        assert curator.get("/api/v1/settings/audio").status_code == 403

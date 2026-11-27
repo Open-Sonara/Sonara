@@ -12,21 +12,23 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ErrorState } from "@/components/ui/states";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import type { AllSettings, SettingsGroup } from "@/lib/api/types";
+import type { AnySettingsGroup, SettingsGroups } from "@/lib/api/types";
 import {
   validateAudioSettings,
   validateBackgroundSettings,
   validateLibrarySettings,
+  validateMatchingSettings,
 } from "@/lib/utils/settings-validation";
+import { MatchingSettingsFields } from "@/components/settings/acquisition-fields";
 import type { FieldErrors } from "@/lib/utils/validation";
 
-type FieldsProps<G extends SettingsGroup> = {
-  value: AllSettings[G];
-  onChange: (updater: (current: AllSettings[G]) => AllSettings[G]) => void;
+type FieldsProps<G extends AnySettingsGroup> = {
+  value: SettingsGroups[G];
+  onChange: (updater: (current: SettingsGroups[G]) => SettingsGroups[G]) => void;
   errors: FieldErrors;
 };
 
-function GroupForm<G extends SettingsGroup>({
+function GroupForm<G extends AnySettingsGroup>({
   group,
   title,
   description,
@@ -36,7 +38,7 @@ function GroupForm<G extends SettingsGroup>({
   group: G;
   title: string;
   description: ReactNode;
-  validate?: (value: AllSettings[G]) => FieldErrors;
+  validate?: (value: SettingsGroups[G]) => FieldErrors;
   Fields: (props: FieldsProps<G>) => ReactNode;
 }) {
   const settings = useSettingsGroup(group, validate);
@@ -87,12 +89,13 @@ function ServerSettings() {
   return (
     <div className="grid gap-5">
       <PageIntro title="Server settings" description="Preferences that apply to everyone on this server. Each group saves separately." />
-      <Tabs defaultValue="audio" className="gap-5">
-        <TabsList className="h-auto! w-full flex-wrap justify-start sm:w-fit">
-          <TabsTrigger value="audio">Audio</TabsTrigger>
-          <TabsTrigger value="library">Library</TabsTrigger>
-          <TabsTrigger value="background">Background</TabsTrigger>
-          <TabsTrigger value="accounts">Accounts</TabsTrigger>
+      <Tabs defaultValue="audio" className="min-w-0 gap-5">
+        <TabsList className="scrollbar-thin h-9 w-full justify-start overflow-x-auto overflow-y-hidden sm:w-fit">
+          <TabsTrigger value="audio" className="flex-none">Audio</TabsTrigger>
+          <TabsTrigger value="library" className="flex-none">Library</TabsTrigger>
+          <TabsTrigger value="background" className="flex-none">Background</TabsTrigger>
+          <TabsTrigger value="accounts" className="flex-none">Accounts</TabsTrigger>
+          <TabsTrigger value="matching" className="flex-none">Matching</TabsTrigger>
         </TabsList>
         <TabsContent value="audio">
           <GroupForm
@@ -119,6 +122,15 @@ function ServerSettings() {
             description="Schedules for scans, metadata refresh and maintenance."
             validate={(value) => validateBackgroundSettings(value, max)}
             Fields={BackgroundSettingsFields}
+          />
+        </TabsContent>
+        <TabsContent value="matching">
+          <GroupForm
+            group="matching"
+            title="Import matching"
+            description="How confident Sonara must be before linking an imported track to one in your library."
+            validate={validateMatchingSettings}
+            Fields={MatchingSettingsFields}
           />
         </TabsContent>
         <TabsContent value="accounts">

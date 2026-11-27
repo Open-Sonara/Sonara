@@ -19,7 +19,7 @@ export function SettingsSection({
 }) {
   const headingId = id ? `${id}-title` : undefined;
   return (
-    <section id={id} aria-labelledby={headingId} className={cn("grid gap-5 rounded-2xl border bg-card p-5 md:p-6", className)}>
+    <section id={id} aria-labelledby={headingId} className={cn("grid min-w-0 grid-cols-1 gap-5 rounded-2xl border bg-card p-5 md:p-6", className)}>
       <header className="grid gap-1">
         <h2 id={headingId} className="text-base font-semibold tracking-tight">
           {title}

@@ -95,3 +95,17 @@ def test_thresholds_are_configurable() -> None:
     strict = Thresholds(auto=99, review=90)
     assert decide(96, strict) == "review"
     assert decide(85, strict) == "manual"
+
+
+def test_factors_report_only_compared_fields() -> None:
+    bare = score(TrackRef("Low Tide", ("Kestrel",)), cand("Low Tide", ["Kestrel"], "Field Notes", 180_000))
+    assert "album" not in bare.factors
+    assert "duration" not in bare.factors
+    full = score(
+        TrackRef("Low Tide", ("Kestrel",), "Field Notes", 180_000),
+        cand("Low Tide", ["Kestrel"], "Field Notes", 180_500),
+    )
+    assert full.factors["album"] == 1.0
+    assert full.factors["duration"] == 1.0
+    isrc = score(TrackRef("A", ("B",), isrc="USABC1234567"), cand("A", ["B"], isrc="USABC1234567"))
+    assert isrc.factors["identifier"] == "isrc"

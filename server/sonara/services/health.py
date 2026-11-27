@@ -105,7 +105,10 @@ def storage_usage() -> list[StorageUsage]:
     locations: list[tuple[str, Path]] = [
         ("Data", settings.data_dir),
         ("Downloads", settings.downloads_dir),
-        *((f"Library base {b}", b) for b in settings.library_bases),
+        *(
+            ("Music" if len(settings.library_bases) == 1 else f"Music {i}", b)
+            for i, b in enumerate(settings.library_bases, 1)
+        ),
     ]
     seen: set[str] = set()
     result = []

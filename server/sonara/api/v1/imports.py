@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, File, Form, Query, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, Query, Response, UploadFile, status
 from pydantic import Field
 
 from sonara.api.deps import DB, require
@@ -231,6 +231,12 @@ def apply(batch_id: uuid.UUID, body: ApplyIn, db: DB, user: Importer) -> ApplyOu
 @router.post("/{batch_id}/retry", response_model=ImportOut)
 def retry(batch_id: uuid.UUID, db: DB, user: Importer) -> ImportOut:
     return ImportOut.from_batch(svc.retry(db, svc.get_batch(db, user, batch_id)))
+
+
+@router.delete("/{batch_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_import(batch_id: uuid.UUID, db: DB, user: Importer) -> Response:
+    svc.delete_batch(db, svc.get_batch(db, user, batch_id))
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post("/{batch_id}/cancel", response_model=ImportOut)

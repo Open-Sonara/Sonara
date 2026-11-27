@@ -1,4 +1,4 @@
-import type { AudioSettings, BackgroundSettings, LibrarySettings } from "@/lib/api/types";
+import type { AcquisitionSettings, AudioSettings, BackgroundSettings, LibrarySettings, MatchingSettings } from "@/lib/api/types";
 import { AUDIO_FORMATS } from "@/lib/api/types";
 import { validateOrganizationTemplate } from "./template";
 import {
@@ -71,4 +71,33 @@ export function linesToList(text: string): string[] {
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter(Boolean);
+}
+
+export function validateMatchingSettings(value: MatchingSettings): FieldErrors {
+  const errors: FieldErrors = {};
+  const auto = validateIntegerRange(value.auto_threshold, 0, 100, "score");
+  if (auto) errors.auto_threshold = auto;
+  const review = validateIntegerRange(value.review_threshold, 0, 100, "score");
+  if (review) errors.review_threshold = review;
+  if (!auto && !review && value.review_threshold > value.auto_threshold) {
+    errors.review_threshold = "The review threshold can’t be higher than the automatic one.";
+  }
+  return errors;
+}
+
+export function validateAcquisitionSettings(value: AcquisitionSettings): FieldErrors {
+  const errors: FieldErrors = {};
+  const size = validateIntegerRange(value.max_file_size_mb, 1, 100_000, "size in MB");
+  if (size) errors.max_file_size_mb = size;
+  const min = validateIntegerRange(value.min_duration_s, 0, 86_400, "number of seconds");
+  if (min) errors.min_duration_s = min;
+  const max = validateIntegerRange(value.max_duration_s, 1, 86_400, "number of seconds");
+  if (max) errors.max_duration_s = max;
+  if (!min && !max && value.max_duration_s < value.min_duration_s) {
+    errors.max_duration_s = "The maximum must be at least the minimum duration.";
+  }
+  if (!Number.isFinite(value.min_free_space_gb) || value.min_free_space_gb < 0) {
+    errors.min_free_space_gb = "Enter zero or a positive number of gigabytes.";
+  }
+  return errors;
 }

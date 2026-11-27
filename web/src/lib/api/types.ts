@@ -699,3 +699,189 @@ export interface HistoryItem {
   completed: boolean;
   track: ApiTrack;
 }
+
+// ---------------------------------------------------------------------------
+// Phase 4: playlist imports
+
+export type ImportState = "queued" | "matching" | "ready" | "applied" | "failed" | "cancelled";
+export type ImportSourceType = "spotify" | "csv" | "json" | "m3u" | "text" | "youtube" | string;
+
+export interface PlaylistImport {
+  id: UUID;
+  name: string;
+  description: string;
+  source_type: ImportSourceType;
+  source_ref: string | null;
+  state: ImportState;
+  playlist_id: UUID | null;
+  total: number;
+  matched: number;
+  review: number;
+  unmatched: number;
+  skipped: number;
+  error: string | null;
+  created_at: ISODateTime;
+  finished_at: ISODateTime | null;
+}
+
+export type ImportEntryStatus = "matched" | "review" | "unmatched" | "rejected" | "skipped" | "pending";
+export type ImportDecision = "auto" | "review" | "manual" | "user" | "file" | "acquired" | string;
+
+/** Per-factor match evidence: similarities are 0–1; flags explain penalties. */
+export interface MatchFactors {
+  title?: number;
+  artist?: number;
+  album?: number;
+  duration?: number;
+  duration_delta_s?: number | null;
+  version_mismatch?: string[];
+  edition_mismatch?: string[] | boolean;
+  explicit_mismatch?: boolean;
+  fuzzy_title?: boolean;
+  [key: string]: unknown;
+}
+
+export interface ImportCandidate {
+  score: number;
+  factors: MatchFactors;
+  track: ApiTrack;
+}
+
+export interface ImportEntry {
+  id: UUID;
+  position: number;
+  title: string;
+  artists: string[];
+  album: string | null;
+  duration_ms: number | null;
+  isrc: string | null;
+  source_url: string | null;
+  status: ImportEntryStatus;
+  decision: ImportDecision | null;
+  score: number | null;
+  factors: MatchFactors;
+  track: ApiTrack | null;
+  candidates: ImportCandidate[];
+}
+
+export type ImportDecisionAction = "accept" | "select" | "reject" | "skip";
+
+export interface AcquireResult {
+  queued: number;
+  already_present: number;
+  not_authorized: number;
+  jobs: Download[];
+}
+
+// ---------------------------------------------------------------------------
+// Phase 4: acquisition
+
+export type SourceScope = "video" | "playlist" | "channel" | "provider";
+
+export interface AuthorizedSource {
+  id: UUID;
+  provider: string;
+  scope_type: SourceScope;
+  scope_value: string | null;
+  label: string;
+  notes: string;
+  created_at: ISODateTime;
+}
+
+export interface CreateSourceRequest {
+  scope_type: SourceScope;
+  url?: string;
+  label?: string;
+  notes?: string;
+  confirm_all?: boolean;
+}
+
+export interface AcquisitionProviderStatus {
+  provider: string;
+  status: "ok" | "degraded" | "down" | string;
+  yt_dlp_version: string | null;
+  js_runtime: string | null;
+}
+
+export interface AcquisitionStatus {
+  enabled: boolean;
+  paused: boolean;
+  require_approval: boolean;
+  destination: { id: UUID; name: string; path?: string } | null;
+  destination_error: string | null;
+  providers: AcquisitionProviderStatus[];
+  counts: Record<string, number>;
+}
+
+export type DownloadState =
+  | "queued"
+  | "awaiting_approval"
+  | "resolving"
+  | "downloading"
+  | "verifying"
+  | "importing"
+  | "completed"
+  | "failed"
+  | "cancelled"
+  | "skipped";
+
+export type FailureKind = "unavailable" | "policy" | "invalid" | "transient" | "disk_full" | "internal" | "cancelled";
+
+export interface Download {
+  id: UUID;
+  state: DownloadState;
+  failure_kind: FailureKind | null;
+  provider: string;
+  source_id: string | null;
+  source_url: string;
+  title: string | null;
+  artist: string | null;
+  uploader: string | null;
+  duration_s: number | null;
+  priority: number;
+  progress: number | null;
+  bytes_done: number | null;
+  bytes_total: number | null;
+  speed_bps: number | null;
+  eta_s: number | null;
+  attempts: number;
+  max_attempts: number;
+  next_attempt_at: ISODateTime | null;
+  message: string | null;
+  result_track_id: UUID | null;
+  import_entry_id: UUID | null;
+  target_playlist_id: UUID | null;
+  created_at: ISODateTime;
+  started_at: ISODateTime | null;
+  finished_at: ISODateTime | null;
+}
+
+export interface DownloadsResponse {
+  items: Download[];
+  counts: Partial<Record<DownloadState, number>>;
+  paused: boolean;
+}
+
+export interface AcquisitionSettings {
+  enabled: boolean;
+  paused: boolean;
+  require_approval: boolean;
+  destination_root_id: UUID | null;
+  max_file_size_mb: number;
+  min_duration_s: number;
+  max_duration_s: number;
+  min_free_space_gb: number;
+}
+
+export interface MatchingSettings {
+  auto_threshold: number;
+  review_threshold: number;
+}
+
+/** Every editable settings group (GET/PUT /settings/{group}). */
+export interface SettingsGroups extends AllSettings {
+  acquisition: AcquisitionSettings;
+  matching: MatchingSettings;
+}
+
+export type AnySettingsGroup = keyof SettingsGroups;

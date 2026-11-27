@@ -15,6 +15,7 @@ import {
   Sparkles,
   Tags,
 } from "lucide-react";
+import type { Permission } from "@/lib/api/types";
 
 export type FeatureKey =
   | "home"
@@ -41,6 +42,8 @@ export interface Feature {
   phase: number | null;
   /** One-line description used on the "not available yet" page. */
   description: string;
+  /** Hidden from users without this permission. */
+  permission?: Permission;
 }
 
 export const FEATURES: Record<FeatureKey, Feature> = {
@@ -130,15 +133,17 @@ export const FEATURES: Record<FeatureKey, Feature> = {
     label: "Imports",
     href: "/imports",
     icon: Import,
-    phase: 4,
-    description: "Import playlists from Spotify exports, CSV, JSON and M3U files and match them to your library.",
+    phase: null,
+    permission: "imports.create",
+    description: "Import playlists from Spotify exports, CSV, M3U, pasted lists or YouTube and match them to your library.",
   },
   downloads: {
     key: "downloads",
     label: "Downloads",
     href: "/downloads",
     icon: Download,
-    phase: 4,
+    phase: null,
+    permission: "acquisition.request",
     description: "Acquisition jobs from sources an administrator has authorized, with progress and retries.",
   },
   settings: {

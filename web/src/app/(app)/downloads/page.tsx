@@ -1,8 +1,168 @@
-import type { Metadata } from "next";
-import { UnavailableFeature } from "@/components/layout/unavailable-feature";
+"use client";
 
-export const metadata: Metadata = { title: "Downloads" };
+import Link from "next/link";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Download, Eraser, Pause, Play, Plus, RotateCw } from "lucide-react";
+import { useState } from "react";
+import { toast } from "sonner";
+import { AddDownloadDialog } from "@/components/downloads/add-download-dialog";
+import { DownloadRow } from "@/components/downloads/download-row";
+import { PageHeader } from "@/components/layout/page-header";
+import { RequirePermission } from "@/components/settings/settings-nav";
+import { Button } from "@/components/ui/button";
+import { EmptyState, ErrorState, ListSkeleton } from "@/components/ui/states";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { downloadsApi } from "@/lib/api/endpoints";
+import { errorMessage } from "@/lib/api/errors";
+import { queryKeys } from "@/lib/api/query-keys";
+import type { Download as DownloadJob, DownloadState } from "@/lib/api/types";
+import { useCurrentUser } from "@/lib/auth/auth-provider";
+import { hasPermission } from "@/lib/auth/permissions";
+import { ACTIVE_DOWNLOAD_STATES, FINISHED_DOWNLOAD_STATES, downloadsPollInterval } from "@/lib/downloads/format";
 
-export default function Page() {
-  return <UnavailableFeature feature="downloads" />;
+type Filter = "all" | "active" | "approval" | "failed" | "finished";
+
+const FILTERS: { value: Filter; label: string; match: (s: DownloadState) => boolean }[] = [
+  { value: "all", label: "All", match: () => true },
+  { value: "active", label: "In progress", match: (s) => ACTIVE_DOWNLOAD_STATES.has(s) },
+  { value: "approval", label: "Needs approval", match: (s) => s === "awaiting_approval" },
+  { value: "failed", label: "Failed", match: (s) => s === "failed" },
+  { value: "finished", label: "Finished", match: (s) => FINISHED_DOWNLOAD_STATES.has(s) },
+];
+
+function DownloadManager() {
+  const user = useCurrentUser();
+  const queryClient = useQueryClient();
+  const canApprove = hasPermission(user, "acquisition.approve");
+  const canManage = hasPermission(user, "acquisition.manage");
+  const [adding, setAdding] = useState(false);
+  const [filter, setFilter] = useState<Filter>("all");
+  const [busy, setBusy] = useState<string | null>(null);
+
+  const downloads = useQuery({
+    queryKey: queryKeys.downloads,
+    queryFn: () => downloadsApi.list(),
+    refetchInterval: (q) => downloadsPollInterval(q.state.data?.items ?? []),
+  });
+
+  const bulk = async (key: string, label: string, action: () => Promise<unknown>, success: string) => {
+    setBusy(key);
+    try {
+      await action();
+      await queryClient.invalidateQueries({ queryKey: queryKeys.downloads });
+      toast.success(success);
+    } catch (error) {
+      toast.error(errorMessage(error, `Couldn’t ${label}.`));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const items: DownloadJob[] = downloads.data?.items ?? [];
+  const current = FILTERS.find((f) => f.value === filter)!;
+  const shown = items.filter((d) => current.match(d.state));
+  const count = (f: (typeof FILTERS)[number]) => items.filter((d) => f.match(d.state)).length;
+  const failed = items.filter((d) => d.state === "failed").length;
+  const finished = items.filter((d) => FINISHED_DOWNLOAD_STATES.has(d.state)).length;
+  const paused = downloads.data?.paused ?? false;
+
+  return (
+    <div className="grid min-w-0 gap-4 pt-4">
+      <PageHeader
+        title="Downloads"
+        description="Music acquired from sources an administrator has authorized, added to your managed library."
+        actions={
+          <Button onClick={() => setAdding(true)}>
+            <Plus aria-hidden /> Add download
+          </Button>
+        }
+      />
+
+      {paused && (
+        <div role="status" className="flex flex-wrap items-center gap-3 rounded-xl border border-warning/40 bg-warning/10 p-3 text-sm" data-testid="downloads-paused">
+          <Pause className="size-4 text-warning" aria-hidden />
+          <p className="flex-1">The download queue is paused. Queued jobs wait until it’s resumed.</p>
+          {canManage && (
+            <Button size="sm" variant="outline" disabled={busy === "resume"} onClick={() => void bulk("resume", "resume the queue", downloadsApi.resume, "Queue resumed")}>
+              <Play aria-hidden /> Resume
+            </Button>
+          )}
+        </div>
+      )}
+
+      {items.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2">
+          <Tabs value={filter} onValueChange={(v) => setFilter(v as Filter)} className="min-w-0">
+            <TabsList className="scrollbar-thin h-9 w-full justify-start overflow-x-auto overflow-y-hidden sm:w-fit">
+              {FILTERS.map((f) => (
+                <TabsTrigger key={f.value} value={f.value} className="flex-none">
+                  {f.label} <span className="ml-1 tabular-nums text-muted-foreground">{count(f)}</span>
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          </Tabs>
+          <div className="ml-auto flex flex-wrap gap-2">
+            {failed > 0 && (
+              <Button size="sm" variant="outline" disabled={busy === "retry"} onClick={() => void bulk("retry", "retry failed downloads", downloadsApi.retryFailed, "Retrying failed downloads")}>
+                <RotateCw aria-hidden /> Retry failed
+              </Button>
+            )}
+            {finished > 0 && (
+              <Button size="sm" variant="outline" disabled={busy === "clear"} onClick={() => void bulk("clear", "clear finished downloads", downloadsApi.clear, "Cleared finished downloads")}>
+                <Eraser aria-hidden /> Clear finished
+              </Button>
+            )}
+            {canManage && !paused && (
+              <Button size="sm" variant="outline" disabled={busy === "pause"} onClick={() => void bulk("pause", "pause the queue", downloadsApi.pause, "Queue paused")}>
+                <Pause aria-hidden /> Pause queue
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {downloads.isPending ? (
+        <ListSkeleton rows={3} />
+      ) : downloads.isError ? (
+        <ErrorState error={downloads.error} title="Couldn’t load downloads" onRetry={() => void downloads.refetch()} />
+      ) : items.length === 0 ? (
+        <EmptyState
+          icon={Download}
+          title="No downloads yet"
+          description={
+            <>
+              Downloads fetch audio from YouTube into your managed library, but only from videos, playlists or channels an administrator has
+              authorized. Add a single video here, or use{" "}
+              <Link href="/imports" className="font-medium text-foreground underline-offset-4 hover:underline">
+                Imports
+              </Link>{" "}
+              to bring in a playlist and download only what you’re missing.
+            </>
+          }
+          action={
+            <Button onClick={() => setAdding(true)}>
+              <Plus aria-hidden /> Add download
+            </Button>
+          }
+        />
+      ) : shown.length === 0 ? (
+        <EmptyState icon={Download} title={`No ${current.label.toLowerCase()} downloads`} />
+      ) : (
+        <ul className="divide-y rounded-2xl border bg-card" aria-label="Downloads">
+          {shown.map((job) => (
+            <DownloadRow key={job.id} job={job} canApprove={canApprove} />
+          ))}
+        </ul>
+      )}
+      <AddDownloadDialog open={adding} onOpenChange={setAdding} />
+    </div>
+  );
+}
+
+export default function DownloadsPage() {
+  return (
+    <RequirePermission permission="acquisition.request">
+      <DownloadManager />
+    </RequirePermission>
+  );
 }
