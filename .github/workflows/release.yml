@@ -1,10 +1,12 @@
 name: Publish images
 
 # main → :edge, tags vX.Y.Z → :X.Y.Z, :X.Y and :latest. Multi-arch (amd64 + arm64).
+# Automatic triggers are paused during initial development; run manually from the Actions tab.
+# To re-enable, restore:
+#   push:
+#     branches: [main]
+#     tags: ["v*.*.*"]
 on:
-  push:
-    branches: [main]
-    tags: ["v*.*.*"]
   workflow_dispatch:
 
 concurrency:

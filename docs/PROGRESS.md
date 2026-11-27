@@ -76,5 +76,5 @@ _Last updated: 2026-11-27_
 Not started. See [ROADMAP.md](../ROADMAP.md).
 
 ## Known gaps / decisions pending
-- Docker is not available on the primary development machine; container builds and the composed e2e run are verified in GitHub Actions.
+- GitHub Actions workflows are manual-only (`workflow_dispatch`) during initial development; automatic CI and image publishing are re-enabled before the first release. Docker is not available on the primary development machine, so container builds are verified once CI runs again.
 - Symlink-escape unit test is skipped on Windows (symlinks need elevated rights); it runs in CI on Linux.
