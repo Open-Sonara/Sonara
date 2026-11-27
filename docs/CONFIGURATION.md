@@ -38,6 +38,7 @@ Sonara has two kinds of configuration:
 | `SONARA_SECRET_KEY` | auto | ≥ 32 characters. If unset, generated once and stored in `$SONARA_CONFIG_DIR/secret.key`. Changing it invalidates stored third-party credentials. |
 | `SONARA_SETUP_TOKEN` | — | Required by the wizard to create the first admin, if set. |
 | `SONARA_PUBLIC_URL` | — | External URL (used in links). |
+| `SONARA_MUSICBRAINZ_CONTACT` | project page | Contact (URL or e-mail) included in the User-Agent sent to MusicBrainz and the Cover Art Archive, as their usage policy asks. |
 | `SONARA_COOKIE_SECURE` | `auto` | `auto` (HTTPS detected via trusted proxy headers), `true`, `false`. |
 | `SONARA_TRUSTED_PROXIES` | private ranges | CIDRs whose `X-Forwarded-For`/`-Proto` headers the API trusts. |
 | `SONARA_CORS_ORIGINS` | — | Extra allowed origins (only needed for third-party web clients). |
@@ -59,7 +60,7 @@ Edited in *Settings → Server* or via `PUT /api/v1/settings/{group}`. See [API.
 | Group | Highlights |
 |-------|-----------|
 | `audio` | Preferred formats (ordered), default streaming quality, transcoding codec and bitrates, storage limit for managed acquisitions. |
-| `library` | Organization template for acquired files (default `{album_artist}/{album}/{disc_track} - {title}`), excluded patterns, metadata enrichment providers. Existing files are never reorganized without explicit action. |
+| `library` | Organization template for acquired files (default `{album_artist}/{album}/{disc_track} - {title}`), excluded patterns, and metadata enrichment: `enabled`, `providers` (`musicbrainz` and `coverartarchive` are on by default), `fetch_artwork`, `prefer_embedded_artwork`. Existing files are never reorganized without explicit action. |
 | `background` | Scan schedule, filesystem watching, default playlist sync frequency, download concurrency, metadata refresh interval, automatic categorization, maintenance window. |
 | `accounts` | Public registration (off by default) and the role given to self-registered users. |
 | `matching` | Confidence thresholds for linking imported tracks: `auto_threshold` (default 95) links automatically, `review_threshold` (default 80) proposes a match for review. |

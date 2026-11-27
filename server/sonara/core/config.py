@@ -47,6 +47,8 @@ class Settings(BaseSettings):
     api_host: str = "0.0.0.0"  # noqa: S104 - container-internal bind
     api_port: int = 8000
     public_url: str | None = None
+    # Contact shown to MusicBrainz in the User-Agent (a URL or e-mail); defaults to the project page.
+    musicbrainz_contact: str | None = Field(default=None, max_length=200)
     cookie_secure: Literal["auto", "true", "false"] = "auto"
     trusted_proxies: Annotated[list[str], NoDecode] = Field(
         default_factory=lambda: _split_csv(_PRIVATE_NETWORKS)  # type: ignore[arg-type]

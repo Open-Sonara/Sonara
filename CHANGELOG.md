@@ -67,6 +67,12 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
   spelling-insensitive matching, aliases, an ignore list, review-flagged genres from unknown tags, and
   create/rename/re-parent/merge/delete; tracks and albums filterable by genre (including sub-genres), uncategorized
   and era (decades from release years, future decades automatic). Files scanned before the upgrade are re-read once.
+- MusicBrainz enrichment (Phase 6b backend): background lookups by recording id, ISRC or version-aware search,
+  verified matches applied as authoritative data and search matches as enrichment (locks always respected),
+  album-preserving release choice, genres mapped through the taxonomy, label/album type/original year/language,
+  a review queue for uncertain matches, manual search and choice, rejection, refresh after the metadata refresh
+  interval or when identifying tags change; Cover Art Archive front covers; a shared one-request-per-second
+  limit with back-off, a descriptive User-Agent (`SONARA_MUSICBRAINZ_CONTACT`) and response caching.
 - Subscription entries expose album, ISRC and found YouTube candidates; `POST /subscriptions/{id}/entries/{entry_id}/acquire`
   downloads a hand-picked candidate.
 - Planned LRCLIB lyrics provider (download and store lyrics for offline use) added to the architecture and integration registry.

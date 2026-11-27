@@ -6,7 +6,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import Boolean, Float, ForeignKey, Index, Integer, String, Text, func, text
+from sqlalchemy import Boolean, Float, ForeignKey, Index, Integer, SmallInteger, String, Text, func, text
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -155,3 +155,32 @@ class AlbumAlias(Base):
     created_at: Mapped[datetime] = mapped_column(server_default=func.now(), nullable=False)
 
     __table_args__ = (Index("ix_album_aliases_album_id", "album_id"),)
+
+
+class TrackEnrichment(Base):
+    """Where a track stands with a metadata provider (MusicBrainz): matched, waiting for review, not found…"""
+
+    __tablename__ = "track_enrichment"
+
+    track_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tracks.id", ondelete="CASCADE"), primary_key=True)
+    provider: Mapped[str] = mapped_column(String(32), primary_key=True)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, server_default="pending")
+    method: Mapped[str | None] = mapped_column(String(16))
+    score: Mapped[int | None] = mapped_column(SmallInteger)
+    recording_id: Mapped[uuid.UUID | None]
+    release_id: Mapped[uuid.UUID | None]
+    candidates: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'[]'::jsonb")
+    )
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    last_error: Mapped[str | None] = mapped_column(Text)
+    attempted_at: Mapped[datetime | None]
+    next_attempt_at: Mapped[datetime | None]
+    updated_at: Mapped[datetime] = mapped_column(
+        server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+    __table_args__ = (
+        Index("ix_track_enrichment_status", "provider", "status"),
+        Index("ix_track_enrichment_next_attempt", "next_attempt_at"),
+    )

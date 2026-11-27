@@ -1,0 +1,355 @@
+"""MusicBrainz Web Service v2 (JSON) and Cover Art Archive client.
+
+MusicBrainz asks clients to identify themselves with a descriptive User-Agent and to send at most one
+request per second; it answers 503 otherwise. Requests are throttled across all workers through Redis,
+retried on 503/429/5xx honoring ``Retry-After``, and successful lookups are cached in Redis for a day.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import time
+from dataclasses import dataclass, field
+from typing import Any
+
+import httpx
+
+from sonara import __version__
+from sonara.core.redis import get_redis
+
+logger = logging.getLogger(__name__)
+
+API = "https://musicbrainz.org/ws/2"
+CAA = "https://coverartarchive.org"
+PROJECT_URL = "https://github.com/ScaredDonut/Sonara"
+MIN_INTERVAL_MS = 1100  # a little over MusicBrainz's 1 request/second
+CACHE_TTL_S = 86400
+MAX_IMAGE_BYTES = 20 * 1024 * 1024
+_THROTTLE_KEY = "mb:throttle"
+_LUCENE_SPECIAL = set('+-&|!(){}[]^"~*?:\\/')
+
+# Tests replace this with httpx.MockTransport.
+transport: httpx.BaseTransport | None = None
+
+
+class MusicBrainzError(Exception):
+    """A request failed for a reason worth recording (bad response, unreachable service…)."""
+
+
+class Unavailable(MusicBrainzError):
+    """MusicBrainz or the Cover Art Archive is busy or unreachable; try again later."""
+
+
+def user_agent(contact: str | None = None) -> str:
+    return f"Sonara/{__version__} ( {contact or PROJECT_URL} )"
+
+
+def _throttle() -> None:
+    if MIN_INTERVAL_MS <= 0:
+        return
+    client = get_redis()
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline:
+        try:
+            if client.set(_THROTTLE_KEY, "1", nx=True, px=MIN_INTERVAL_MS):
+                return
+        except Exception:  # Redis down: fall back to a local pause
+            time.sleep(MIN_INTERVAL_MS / 1000)
+            return
+        time.sleep(0.1)
+    raise Unavailable("timed out waiting for a MusicBrainz request slot")
+
+
+def _client(contact: str | None) -> httpx.Client:
+    return httpx.Client(
+        transport=transport,
+        timeout=httpx.Timeout(20.0, connect=10.0),
+        headers={"User-Agent": user_agent(contact), "Accept": "application/json"},
+        follow_redirects=True,
+    )
+
+
+def _cache_get(key: str) -> Any | None:
+    try:
+        raw = get_redis().get(key)
+    except Exception:
+        return None
+    return json.loads(raw) if raw else None
+
+
+def _cache_put(key: str, value: Any) -> None:
+    try:
+        get_redis().set(key, json.dumps(value), ex=CACHE_TTL_S)
+    except Exception:
+        logger.debug("musicbrainz cache write failed", exc_info=True)
+
+
+def get_json(
+    path: str, params: dict[str, str], *, contact: str | None = None, cache: bool = True
+) -> Any | None:
+    """GET a ws/2 resource as JSON. Returns None for 404 (unknown id)."""
+    query = {**params, "fmt": "json"}
+    key = "mb:cache:" + path + "?" + "&".join(f"{k}={query[k]}" for k in sorted(query))
+    if cache and (hit := _cache_get(key)) is not None:
+        return hit
+    delay = 1.0
+    with _client(contact) as http:
+        for attempt in range(4):
+            _throttle()
+            try:
+                response = http.get(f"{API}/{path}", params=query)
+            except httpx.HTTPError as exc:
+                if attempt == 3:
+                    raise Unavailable(f"MusicBrainz is unreachable ({type(exc).__name__})") from exc
+                time.sleep(delay)
+                delay *= 2
+                continue
+            if response.status_code == 404:
+                return None
+            if response.status_code in (429, 500, 502, 503, 504):
+                if attempt == 3:
+                    raise Unavailable(f"MusicBrainz is busy (HTTP {response.status_code}); will retry later")
+                retry_after = response.headers.get("Retry-After", "")
+                time.sleep(min(float(retry_after), 30.0) if retry_after.isdigit() else delay)
+                delay *= 2
+                continue
+            if response.status_code >= 400:
+                raise MusicBrainzError(f"MusicBrainz rejected the request (HTTP {response.status_code})")
+            try:
+                data = response.json()
+            except ValueError as exc:
+                raise MusicBrainzError("MusicBrainz returned an unreadable response") from exc
+            if cache:
+                _cache_put(key, data)
+            return data
+    return None  # pragma: no cover
+
+
+# --- parsed shapes --------------------------------------------------------------------------------------------
+
+
+@dataclass(slots=True)
+class Credit:
+    name: str
+    artist_id: str | None
+    joinphrase: str = ""
+
+
+@dataclass(slots=True)
+class ReleaseRef:
+    id: str
+    title: str
+    status: str | None
+    date: str | None
+    country: str | None
+    release_group_id: str | None
+    primary_type: str | None
+    secondary_types: list[str]
+    credits: list[Credit]
+    track_count: int | None
+    disc_number: int | None
+    disc_count: int | None
+    track_number: int | None
+
+
+@dataclass(slots=True)
+class Recording:
+    id: str
+    title: str
+    length_ms: int | None
+    credits: list[Credit]
+    isrcs: list[str]
+    genres: list[tuple[str, int]]
+    tags: list[tuple[str, int]]
+    first_release_date: str | None
+    releases: list[ReleaseRef] = field(default_factory=list)
+    score: int | None = None
+
+    @property
+    def artists(self) -> list[str]:
+        return [c.name for c in self.credits]
+
+
+@dataclass(slots=True)
+class ReleaseInfo:
+    id: str
+    title: str
+    date: str | None
+    status: str | None
+    labels: list[str]
+    release_group_id: str | None
+    primary_type: str | None
+    secondary_types: list[str]
+    first_release_date: str | None
+    language: str | None
+    script: str | None
+    has_front_cover: bool | None
+    credits: list[Credit]
+    genres: list[tuple[str, int]]
+
+
+def _credits(items: Any) -> list[Credit]:
+    out = []
+    for item in items or []:
+        if not isinstance(item, dict):
+            continue
+        artist = item.get("artist") or {}
+        name = item.get("name") or artist.get("name")
+        if name:
+            out.append(Credit(str(name), artist.get("id"), str(item.get("joinphrase") or "")))
+    return out
+
+
+def _counted(items: Any) -> list[tuple[str, int]]:
+    out = []
+    for item in items or []:
+        if isinstance(item, dict) and item.get("name"):
+            out.append((str(item["name"]), int(item.get("count") or 0)))
+    return sorted(out, key=lambda x: -x[1])
+
+
+def _int(value: Any) -> int | None:
+    try:
+        return int(value) if value is not None and str(value).strip() != "" else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _release_ref(obj: dict[str, Any], recording_id: str | None) -> ReleaseRef:
+    group = obj.get("release-group") or {}
+    media = obj.get("media") or []
+    disc_number = track_number = None
+    for medium in media:
+        tracks = medium.get("tracks", medium.get("track")) or []
+        for track in tracks:
+            recording = track.get("recording") or {}
+            if recording_id is None or recording.get("id") in (None, recording_id):
+                disc_number = _int(medium.get("position"))
+                track_number = _int(track.get("position")) or _int(track.get("number"))
+                break
+        if track_number is not None:
+            break
+    return ReleaseRef(
+        id=str(obj.get("id")),
+        title=str(obj.get("title") or ""),
+        status=obj.get("status"),
+        date=obj.get("date") or None,
+        country=obj.get("country"),
+        release_group_id=group.get("id"),
+        primary_type=group.get("primary-type"),
+        secondary_types=list(group.get("secondary-types") or []),
+        credits=_credits(obj.get("artist-credit")),
+        track_count=_int(obj.get("track-count")),
+        disc_number=disc_number,
+        disc_count=len(media) or None,
+        track_number=track_number,
+    )
+
+
+def parse_recording(obj: dict[str, Any]) -> Recording:
+    recording_id = str(obj.get("id"))
+    return Recording(
+        id=recording_id,
+        title=str(obj.get("title") or ""),
+        length_ms=_int(obj.get("length")),
+        credits=_credits(obj.get("artist-credit")),
+        isrcs=[str(i) for i in obj.get("isrcs") or []],
+        genres=_counted(obj.get("genres")),
+        tags=_counted(obj.get("tags")),
+        first_release_date=obj.get("first-release-date") or None,
+        releases=[_release_ref(r, recording_id) for r in obj.get("releases") or [] if isinstance(r, dict)],
+        score=_int(obj.get("score")),
+    )
+
+
+def parse_release(obj: dict[str, Any]) -> ReleaseInfo:
+    group = obj.get("release-group") or {}
+    text = obj.get("text-representation") or {}
+    cover = obj.get("cover-art-archive") or {}
+    labels = []
+    for info in obj.get("label-info") or []:
+        label = (info or {}).get("label") or {}
+        if label.get("name") and label["name"] not in labels:
+            labels.append(str(label["name"]))
+    return ReleaseInfo(
+        id=str(obj.get("id")),
+        title=str(obj.get("title") or ""),
+        date=obj.get("date") or None,
+        status=obj.get("status"),
+        labels=labels,
+        release_group_id=group.get("id"),
+        primary_type=group.get("primary-type"),
+        secondary_types=list(group.get("secondary-types") or []),
+        first_release_date=group.get("first-release-date") or None,
+        language=text.get("language"),
+        script=text.get("script"),
+        has_front_cover=cover.get("front") if isinstance(cover.get("front"), bool) else None,
+        credits=_credits(obj.get("artist-credit")),
+        genres=_counted(obj.get("genres")) or _counted(group.get("genres")),
+    )
+
+
+# --- requests -------------------------------------------------------------------------------------------------
+
+RECORDING_INC = "artists+releases+release-groups+media+isrcs+genres+tags"
+
+
+def _lucene(value: str) -> str:
+    escaped = "".join(f"\\{ch}" if ch in _LUCENE_SPECIAL else ch for ch in value)
+    return f'"{escaped}"'
+
+
+def search_recordings(
+    title: str, artist: str | None, *, limit: int = 10, contact: str | None = None
+) -> list[Recording]:
+    query = f"recording:{_lucene(title)}"
+    if artist:
+        query += f" AND artist:{_lucene(artist)}"
+    data = get_json("recording", {"query": query, "limit": str(limit)}, contact=contact)
+    return [parse_recording(r) for r in (data or {}).get("recordings") or [] if isinstance(r, dict)]
+
+
+def lookup_recording(recording_id: str, *, contact: str | None = None) -> Recording | None:
+    data = get_json(f"recording/{recording_id}", {"inc": RECORDING_INC}, contact=contact)
+    return parse_recording(data) if isinstance(data, dict) else None
+
+
+def lookup_isrc(isrc: str, *, contact: str | None = None) -> list[Recording]:
+    data = get_json(f"isrc/{isrc}", {"inc": "artists+releases+release-groups+media"}, contact=contact)
+    return [parse_recording(r) for r in (data or {}).get("recordings") or [] if isinstance(r, dict)]
+
+
+def lookup_release(release_id: str, *, contact: str | None = None) -> ReleaseInfo | None:
+    data = get_json(
+        f"release/{release_id}", {"inc": "labels+release-groups+artist-credits+genres"}, contact=contact
+    )
+    return parse_release(data) if isinstance(data, dict) else None
+
+
+def front_cover(
+    release_id: str, release_group_id: str | None = None, *, contact: str | None = None
+) -> bytes | None:
+    """The front cover (500 px) of a release, falling back to its release group. None when there is none."""
+    candidates = [f"{CAA}/release/{release_id}/front-500"]
+    if release_group_id:
+        candidates.append(f"{CAA}/release-group/{release_group_id}/front-500")
+    with _client(contact) as http:
+        for url in candidates:
+            try:
+                with http.stream("GET", url) as response:
+                    if response.status_code == 404:
+                        continue
+                    if response.status_code in (429, 500, 502, 503, 504):
+                        raise Unavailable(f"the Cover Art Archive is busy (HTTP {response.status_code})")
+                    if response.status_code >= 400:
+                        continue
+                    data = bytearray()
+                    for chunk in response.iter_bytes():
+                        data.extend(chunk)
+                        if len(data) > MAX_IMAGE_BYTES:
+                            raise MusicBrainzError("cover image is too large")
+                    return bytes(data)
+            except httpx.HTTPError as exc:
+                raise Unavailable(f"the Cover Art Archive is unreachable ({type(exc).__name__})") from exc
+    return None

@@ -68,7 +68,8 @@ def _palette(image: Image.Image) -> dict[str, object]:
     small = image.convert("RGB").resize((48, 48))
     quantized = small.quantize(colors=6, method=Image.Quantize.MEDIANCUT)
     palette = quantized.getpalette() or []
-    counts = Counter(quantized.getdata())
+    flat = getattr(quantized, "get_flattened_data", None)  # Pillow >= 12.1; getdata() is deprecated
+    counts = Counter(flat() if flat else quantized.getdata())
     colors: list[tuple[int, int, int]] = []
     for index, _count in counts.most_common():
         r, g, b = palette[index * 3 : index * 3 + 3]

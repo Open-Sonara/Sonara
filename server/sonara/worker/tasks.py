@@ -101,3 +101,10 @@ def metadata_reresolve() -> int:
     from sonara.services.metadata import maintenance
 
     return maintenance.reresolve_all()
+
+
+@celery_app.task(name="metadata.enrich", queue="default")
+def metadata_enrich(entity_id: str | None = None) -> dict[str, int]:
+    from sonara.services.metadata import enrichment
+
+    return enrichment.run_pending()

@@ -32,6 +32,7 @@ from sonara.models.metadata import (
     MetadataChangeSet,
     MetadataHistory,
     MetadataLock,
+    TrackEnrichment,
     TrackGenre,
     TrackSource,
 )
@@ -86,6 +87,7 @@ __all__ = [
     "SystemSetting",
     "Track",
     "TrackArtist",
+    "TrackEnrichment",
     "TrackGenre",
     "TrackSource",
     "User",

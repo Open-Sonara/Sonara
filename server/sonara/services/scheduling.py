@@ -27,11 +27,15 @@ class SystemSchedule:
 
 def system_schedules(db: Session) -> list[SystemSchedule]:
     """Schedules every installation has. Intervals may depend on operator settings."""
-    from sonara.services.settings import BackgroundSettings, get_group
+    from sonara.services.settings import BackgroundSettings, LibrarySettings, get_group
 
     background = get_group(db, "background", BackgroundSettings)
+    enrichment = get_group(db, "library", LibrarySettings).enrichment
     return [
         SystemSchedule("maintenance.purge_sessions", 3600),
+        SystemSchedule(
+            "metadata.enrich", 600, enabled=enrichment.enabled and "musicbrainz" in enrichment.providers
+        ),
         SystemSchedule(
             "library.scan_scheduled", background.scan_interval_minutes * 60, enabled=background.scan_enabled
         ),

@@ -49,6 +49,8 @@ SINGLE_FIELDS = (
     "label",
     "explicit",
     "mb_recording_id",
+    "album_type",
+    "language",
 )
 
 

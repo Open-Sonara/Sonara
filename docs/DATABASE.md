@@ -164,6 +164,9 @@ Unique `(library_root_id, relative_path)`. Index on `content_hash`.
 ### `track_sources` — Phase 6 (implemented, migration 0009)
 `track_id` FK (cascade), `source` (`embedded`/`filename`, later `musicbrainz`/`lastfm`), `verified` (identifier-backed provider match), `values` jsonb (title, artists, album, album_artists, numbers, year/date, ids, genres…), `genre_keys text[]` (normalized genre keys, GIN-indexed), `updated_at`. PK (track_id, source). Effective track values are resolved from these rows by precedence; `tracks.field_sources` (jsonb, migration 0009) records which source each effective value came from.
 
+### `track_enrichment` — Phase 6 (implemented, migration 0010)
+Per-track provider state: (`track_id` FK cascade, `provider`) PK, `status` (`pending`/`matched`/`review`/`no_match`/`rejected`/`error`), `method` (`recording_id`/`isrc`/`search`/`manual`), `score`, `recording_id`, `release_id`, `candidates` jsonb (scored provider results kept for review), `attempts`, `last_error`, `attempted_at`, `next_attempt_at` (indexed; due tracks are those without a row or past this time, except `rejected`), `updated_at`. The matched values themselves live in `track_sources` (`source = 'musicbrainz'`).
+
 ### `artist_aliases` / `album_aliases` — Phase 6 (implemented, migration 0009)
 Old identities kept after renames and merges so rescans link files to the edited entity. `artist_aliases`: `name_normalized` PK, `artist_id` FK (cascade), `source`, `created_at`. `album_aliases`: (`album_artist_id` FK artists, `title_normalized`) PK, `album_id` FK (cascade), `created_at`.
 

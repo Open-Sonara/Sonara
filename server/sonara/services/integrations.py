@@ -47,16 +47,17 @@ _REGISTRY: tuple[IntegrationInfo, ...] = (
     IntegrationInfo(
         "musicbrainz",
         "MusicBrainz",
-        "Identify recordings and enrich metadata from the open MusicBrainz database.",
-        available=False,
-        available_in="Phase 6",
+        "Identify recordings and fill in missing or better metadata from the open MusicBrainz database. "
+        "No account needed.",
+        available=True,
+        available_in=None,
     ),
     IntegrationInfo(
         "coverartarchive",
         "Cover Art Archive",
-        "Fetch album artwork linked to MusicBrainz releases.",
-        available=False,
-        available_in="Phase 6",
+        "Fetch album artwork for releases identified on MusicBrainz.",
+        available=True,
+        available_in=None,
     ),
     IntegrationInfo(
         "lrclib",
@@ -78,8 +79,16 @@ _REGISTRY: tuple[IntegrationInfo, ...] = (
 def list_integrations(db: Session | None = None) -> list[IntegrationInfo]:
     items = list(_REGISTRY)
     if db is not None:
-        from sonara.services.settings import IntegrationSettings, get_group
+        from sonara.services.settings import IntegrationSettings, LibrarySettings, get_group
 
         spotify_ready = bool(get_group(db, "integrations", IntegrationSettings).spotify_client_id)
-        items = [replace(i, configured=spotify_ready) if i.id == "spotify" else i for i in items]
+        enrichment = get_group(db, "library", LibrarySettings).enrichment
+        ready = {
+            "spotify": spotify_ready,
+            "musicbrainz": enrichment.enabled and "musicbrainz" in enrichment.providers,
+            "coverartarchive": enrichment.enabled
+            and enrichment.fetch_artwork
+            and "coverartarchive" in enrichment.providers,
+        }
+        items = [replace(i, configured=ready[i.id]) if i.id in ready else i for i in items]
     return items

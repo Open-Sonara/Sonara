@@ -13,7 +13,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from sonara.core.ids import uuid7
-from sonara.models import Album, AlbumAlias, Artist, ArtistAlias, AudioFile, Track, TrackArtist
+from sonara.models import Album, AlbumAlias, Artist, ArtistAlias, AudioFile, Track, TrackArtist, TrackSource
 from sonara.services.library.tags import AudioMetadata
 from sonara.services.library.text import featured_from_title, fold, search_key, sort_name, version_tags
 from sonara.services.metadata import sources
@@ -227,7 +227,13 @@ def apply_metadata(
         track = Track(title=fallback, title_normalized=fold(fallback)[:500])
         db.add(track)
         db.flush()
-    sources.save_source(db, track.id, "embedded", sources.embedded_values(meta))
+    embedded = sources.embedded_values(meta)
+    previous = db.get(TrackSource, (track.id, "embedded"))
+    if previous is not None and _identity(previous.values or {}) != _identity(embedded):
+        from sonara.services.metadata.enrichment import mark_stale
+
+        mark_stale(db, track.id)
+    sources.save_source(db, track.id, "embedded", embedded)
     sources.save_source(db, track.id, "filename", {"title": title_from_filename(filename)[:500]})
     track.duration_ms = meta.duration_ms
     track.available = True
@@ -236,6 +242,14 @@ def apply_metadata(
     track.primary_audio_file_id = audio_file.id
     resolve_and_apply(db, track, cache=cache, artwork_id=artwork_id)
     return track
+
+
+def _identity(values: dict[str, Any]) -> tuple[object, ...]:
+    """The tag values that decide which recording a file is."""
+    return tuple(
+        values.get(k) if not isinstance(values.get(k), list) else tuple(values[k])
+        for k in ("title", "artists", "album", "isrc", "mb_recording_id", "mb_release_id")
+    )
 
 
 def resolve_and_apply(
@@ -303,9 +317,19 @@ def _apply_resolved(
 
     if "artists" not in locks:
         names = [str(n) for n in (values.get("artists") or [UNKNOWN_ARTIST])][:20]
-        mb_ids = values.get("mb_artist_ids") or []
-        mb_artist = _uuid(mb_ids[0]) if len(mb_ids) == 1 and len(names) == 1 else None
-        ids = [get_or_create_artist(db, n, mb_artist if i == 0 else None, cache) for i, n in enumerate(names)]
+        mb_ids = [_uuid(m) for m in values.get("mb_artist_ids") or []]
+        # Provider credits list one id per artist; tag ids are only trusted for a single artist.
+        aligned = len(mb_ids) == len(names) and resolved.sources.get("artists") not in (
+            None,
+            "embedded",
+            "filename",
+        )
+        if not aligned:
+            mb_ids = [mb_ids[0]] if len(mb_ids) == 1 and len(names) == 1 else []
+        ids = [
+            get_or_create_artist(db, n, mb_ids[i] if i < len(mb_ids) else None, cache)
+            for i, n in enumerate(names)
+        ]
         set_role_links(track, "primary", ids)
         db.flush()
     primary_ids = role_ids(track, "primary")
@@ -382,6 +406,8 @@ def _update_album(
     if values.get("compilation") and "album_type" not in locks:
         album.compilation = True
         album.album_type = "compilation"
+    elif values.get("album_type") and "album_type" not in locks and resolved.from_authority("album_type"):
+        album.album_type = str(values["album_type"])
     if album.musicbrainz_release_group_id is None:
         album.musicbrainz_release_group_id = _uuid(values.get("mb_release_group_id"))
     if album.artwork_id is None and artwork_id is not None and "artwork" not in locks:

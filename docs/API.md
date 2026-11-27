@@ -418,7 +418,7 @@ Adding a library root automatically queues an incremental scan of it. Scheduled 
 
 A track can have several genres. Genre tags from every source are normalized (case, accents, punctuation and spacing are ignored, so "Hip-Hop", "hip hop" and "HipHop" are the same; "&", "+" and a lone "n" mean "and") and mapped through the taxonomy: genre names plus **aliases**. Multi-genre tags are split on `;`, `/`, `|`, `,` and `\`. Unknown genres found in a file's own tags become new genres with `auto_created: true, needs_review: true`, so nothing is lost; unknown genres from providers are not created. Aliases with no genre mark spellings to **ignore** (seeded: `unknown`, `genre`, `misc`, `none`, `n/a`, `default`, `various`…). The seed taxonomy is the spec's hierarchy (Pop, Rock, Metal, Electronic, Hip-hop with sub-genres; R&B, Soul, Jazz, Blues, Classical, Country, Folk, Soundtrack, Video game music, Anime music, Instrumental, Experimental, Other). "Uncategorized" is not a genre: it is the set of tracks without one.
 
-Genre sources and confidence: `user` 1.0, `embedded` 0.9 (MusicBrainz 0.8 and Last.fm 0.6 arrive with enrichment). A track's genres are the user's choice when its `genres` field is locked, otherwise every automatic source's genres.
+Genre sources and confidence: `user` 1.0, `embedded` 0.9, `musicbrainz` 0.8 (Last.fm 0.6 when it arrives). A track's genres are the user's choice when its `genres` field is locked, otherwise every automatic source's genres.
 
 - `GET /genres` (`library.view`) → `{ items: [Genre], uncategorized_count, ignored: [spelling] }`; `Genre` = `{ id, name, slug, parent_id, is_system, auto_created, needs_review, description, track_count, aliases: [spelling] }` (flat list; build the tree from `parent_id`). Aliases are listed in normalized form (`hiphoprap`).
 - `GET /genres/{id}` → `Genre`.
@@ -431,7 +431,7 @@ Genre sources and confidence: `user` 1.0, `embedded` 0.9 (MusicBrainz 0.8 and La
 
 ## Metadata editor ✅ (`metadata.edit`)
 
-**Sources and precedence.** Every source's values for a track are stored (`embedded` tags, `filename`, and later providers). Effective values are chosen per field by the `metadata` settings group's `precedence` (default `authoritative` → `embedded` → `enrichment` → `inferred`), where `authoritative` is identifier-verified provider data, `enrichment` is provider data matched by search, and `inferred` covers guesses such as a title taken from the filename. Artists (with their MusicBrainz ids) and the album identity (album, album artists, compilation flag, release ids) are each taken from a single source. **Fields edited by a person are locked** and are never overwritten by scans, enrichment or precedence changes; unlocking re-resolves the field from the sources. Saving a different precedence re-resolves the whole library in the background.
+**Sources and precedence.** Every source's values for a track are stored (`embedded` tags, `filename`, `musicbrainz`). Effective values are chosen per field by the `metadata` settings group's `precedence` (default `authoritative` → `embedded` → `enrichment` → `inferred`), where `authoritative` is identifier-verified provider data, `enrichment` is provider data matched by search, and `inferred` covers guesses such as a title taken from the filename. Artists (with their MusicBrainz ids) and the album identity (album, album artists, compilation flag, release ids) are each taken from a single source. **Fields edited by a person are locked** and are never overwritten by scans, enrichment or precedence changes; unlocking re-resolves the field from the sources. Saving a different precedence re-resolves the whole library in the background.
 
 **Track fields:** `title`, `artists` (names, primary), `featured_artists`, `album` + `album_artist` (one lock: `album`), `track_number`, `disc_number`, `year`, `explicit`, `isrc`, `composer`, `genres`.
 
@@ -447,6 +447,28 @@ Genre sources and confidence: `user` 1.0, `embedded` 0.9 (MusicBrainz 0.8 and La
 - `GET /metadata/changes?entity_type=&entity_id=&limit=&cursor=` → paginated `ChangeSet` = `{ id, actor: {id, username} | null, source, action (edit | bulk_edit | merge | undo), entity_type, entity_count, summary, undoable, undone_at, reverts_id, created_at }`.
 - `GET /metadata/changes/{id}` → `ChangeSet` + `entries: [{ entity_type, entity_id, field, old_value, new_value, old_locked, new_locked, created_at }]`.
 - `POST /metadata/changes/{id}/undo` → `{ change_set (the undo, itself undoable), conflicts: [{ entity_type, entity_id, field, reason }] }`. Fields changed again since are reported as conflicts and left alone; lock states are restored. `409` if already undone or not undoable.
+
+## MusicBrainz enrichment ✅ (`metadata.edit`)
+
+When `library.enrichment.enabled` is on and `musicbrainz` is among its `providers` (the default), the worker looks every track up on MusicBrainz in the background (the `metadata.enrich` schedule runs every 10 minutes; MusicBrainz allows about one request per second, so a large library takes hours the first time). For each track:
+
+1. **Recording id** from the file's tags → `method: "recording_id"`, verified.
+2. **ISRC** → `method: "isrc"`, verified when the best recording for that ISRC also reaches the review threshold on title/artist/duration.
+3. **Search** by title and first artist → `method: "search"`. Candidates are scored with the import matching engine (version-aware: a live or remixed recording never matches a studio title). At or above the automatic threshold the match is applied; in the review band it is kept for a person (`status: "review"`); below, the track is `no_match`.
+
+The match becomes the track's `musicbrainz` source: verified matches rank as `authoritative` and search matches as `enrichment` in the precedence order, and locked fields never change. Values include title, primary and featured artists (with MusicBrainz artist ids), album and album artists, release and release-group ids, track/disc numbers and totals, release date and year, original year, ISRC, label, album type, the release's language, and genres (MusicBrainz genre names map through the genre taxonomy; unknown ones are not created). The release is chosen to keep albums together: the album's existing release first, then one with the same title and track count, official, without secondary types, earliest. With `coverartarchive` among the providers and `fetch_artwork` on, the release's front cover is downloaded from the Cover Art Archive when the album has no artwork (or, with `prefer_embedded_artwork: false`, replaces file artwork; chosen covers are never replaced). Matched and not-found tracks are looked up again after `background.metadata_refresh_days`; changed identifying tags (title, artists, album, ISRC, MusicBrainz ids) queue a new lookup. Enrichment that changes a track is recorded in the change history as `action: "enrich"`, `source: "provider:musicbrainz"` (not undoable: lock or edit the fields, or reject the match).
+
+**Enrichment** = `{ provider, status, method, score, recording_id, release_id, candidates, last_error, attempted_at, next_attempt_at }`; `status` ∈ `pending` | `matched` | `review` | `no_match` | `rejected` | `error`; `method` ∈ `recording_id` | `isrc` | `search` | `manual`. `candidates` (review and search) = `[{ recording_id, title, artist, length_ms, isrcs, release_id, album, date, country, track_number, disc_number, release_type, score, factors }]`.
+
+- `GET /tracks/{id}/enrichment` → `Enrichment`.
+- `POST /tracks/{id}/enrichment/refresh` → look the track up now (a few seconds) → `Enrichment`. `503` when MusicBrainz is busy or unreachable.
+- `GET /tracks/{id}/enrichment/search?title=&artist=` → `{ items: [candidate] }` (live search; defaults to the track's title and first artist).
+- `POST /tracks/{id}/enrichment` body `{ recording_id, release_id? }` → apply a chosen recording (and release) as verified (`method: "manual"`). `422` if the release doesn't contain the recording; `404` for an unknown recording.
+- `DELETE /tracks/{id}/enrichment` → remove the MusicBrainz values and stop automatic lookups (`status: "rejected"`).
+- `POST /metadata/enrichment/refresh` body `{ track_ids }` → `202 { queued }` — queue tracks for the next run (also un-rejects them) and start a run.
+- `POST /metadata/enrichment/run` → `202` — start a run now.
+- `GET /metadata/enrichment` → `{ musicbrainz_enabled, cover_art_enabled, counts: { status: n }, user_agent }` (`pending` includes tracks never looked up).
+- `GET /metadata/review/enrichment?limit=50&offset=0` → `{ items: [{ track: Track, enrichment: Enrichment }], total }` — matches waiting for a person; accept one with `POST /tracks/{id}/enrichment`, dismiss with `DELETE`.
 
 ## Streaming & artwork ✅
 
@@ -583,7 +605,7 @@ Endpoints (prefix `/integrations/spotify`):
 | Transcoding | `GET /tracks/{id}/stream?quality=` on-demand transcoding with cache | 8 |
 | Playlist covers & merge | `POST /playlists/{id}/artwork` (upload), `POST /playlists/{id}/merge` | 3 (UI phase) |
 | Real-time | `GET /events` (SSE) | 5 |
-| Enrichment & categories | MusicBrainz/Cover Art Archive lookup, `GET /moods`, activities, languages, review queues, `POST /library/analyze`, duplicates | 6 |
+| Categories | `GET /moods`, activities, languages, classification review dashboard, `POST /library/analyze`, duplicates | 6 |
 | Discovery | `GET /recommendations`, `GET /mixes`, `GET /radio/track/{id}`, `GET /radio/artist/{id}`, smart playlists | 7 |
 | Connect | `POST /playback/transfer`, `/ws/connect` | 8 |
 | Statistics | `GET /statistics/overview`, `/artists`, `/tracks`, `/genres`, `/history`, `/wrapped` | 9 |
