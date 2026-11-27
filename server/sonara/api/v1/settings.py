@@ -6,6 +6,7 @@ from fastapi import APIRouter, Body, Depends
 from pydantic import ValidationError
 
 from sonara.api.deps import DB, ClientIP, require
+from sonara.core.config import get_settings
 from sonara.core.errors import NotFound, ValidationFailed
 from sonara.models import User
 from sonara.services import audit, scheduling
@@ -29,6 +30,16 @@ def _validation_failed(exc: ValidationError) -> ValidationFailed:
 @router.get("")
 def get_all(db: DB, _: SystemAdmin) -> dict[str, dict[str, Any]]:
     return {name: group.model_dump(mode="json") for name, group in all_public_groups(db).items()}
+
+
+@router.get("/limits")
+def limits(_: SystemAdmin) -> dict[str, int]:
+    """Deployment ceilings set by environment variables (read-only in the UI)."""
+    settings = get_settings()
+    return {
+        "max_download_concurrency": settings.max_download_concurrency,
+        "worker_concurrency": settings.worker_concurrency,
+    }
 
 
 @router.get("/{group}")

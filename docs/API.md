@@ -270,6 +270,9 @@ PATCH body (all optional): `{ "display_name", "email", "is_active", "roles", "pa
 ### `GET /settings` ✅ (`system.manage`)
 → `{ "audio": AudioSettings, "library": LibrarySettings, "background": BackgroundSettings, "accounts": AccountSettings }`
 
+### `GET /settings/limits` ✅ (`system.manage`)
+Read-only deployment ceilings from the environment: `{ "max_download_concurrency": 4, "worker_concurrency": 4 }`.
+
 ### `GET /settings/{group}` ✅ · `PUT /settings/{group}` ✅ (`system.manage`)
 PUT takes the full group object; unknown keys are rejected; the stored, normalized object is returned.
 

@@ -335,3 +335,10 @@ def test_api_client_helper_keeps_csrf(client: TestClient) -> None:
     api = ApiClient(client)
     assert api.csrf is None
     create_admin(client)
+
+
+def test_settings_limits(client: TestClient) -> None:
+    api = create_admin(client)
+    limits = api.get("/api/v1/settings/limits").json()
+    assert limits["max_download_concurrency"] >= 1
+    assert client.get("/api/v1/settings/limits", headers={"Authorization": "Bearer nope"}).status_code == 401
