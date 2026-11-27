@@ -173,6 +173,9 @@ Old identities kept after renames and merges so rescans link files to the edited
 ### `moods`, `mood_aliases`, `track_moods` — Phase 6 (implemented, migration 0011)
 `moods`: `id`, `name`, `slug` unique, `kind` (`mood`/`activity`), `description`, `is_system`, `position`, timestamps; seeded with the specification's 14 moods and 10 activities. `mood_aliases`: `alias` (normalized tag spelling) PK, `mood_id` FK (cascade), `source`. `track_moods`: `track_id`, `mood_id`, `source` (`embedded`/`musicbrainz`/`analysis`/`rules` automatic; `accepted`/`dismissed` decisions; `user` when the list is locked), `confidence`, `created_at`; PK (track_id, mood_id, source).
 
+### `recommendation_hides` — Phase 7 (implemented, migration 0014)
+(`user_id` FK cascade, `entity_type` (`track`/`artist`), `entity_id`) PK, `created_at`. Recommendations themselves are computed from listening data and cached in Redis per listener and day; they are not stored.
+
 ### `tags`, `track_tags` — Phase 7 (implemented, migration 0013)
 Custom tags shared across the library. `tags`: `id`, `name`, `slug` unique, `created_by_id`, `created_at`. `track_tags`: (`track_id`, `tag_id`) PK, `created_by_id`, `created_at`.
 

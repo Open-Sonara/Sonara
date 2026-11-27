@@ -414,6 +414,9 @@ Adding a library root automatically queues an incremental scan of it. Scheduled 
 - `GET /artists?limit=&cursor=` → paginated `{ id, name, album_count, track_count, artwork_url }` sorted by sort name ("The Beatles" under B).
 - `GET /artists/{id}` → artist + `{ biography, albums: [Album], appears_on: [Album], tracks: [Track] }` (`tracks`: the 20 most recently added).
 - `GET /search?q=&limit=10` → `{ query, tracks: [Track], albums: [Album], artists: [Artist] }`. Prefix matching, accent- and case-insensitive, typo tolerant (trigram word similarity); matches titles, artists (including featured) and album names.
+- `GET /search/extras?q=&limit=50` → `{ query, interpretation: { chips: [{ label, words, condition }], text, matched, tracks: [Track] } | null, playlists: [{ id, name, kind, track_count }], genres: [{ id, name }], moods: [{ id, name, kind }], tags: [{ id, name }] }`. **Phrase understanding**: words such as genre, mood/activity and language names (and their aliases), decades ("2010s", "'90s", "nineties"), "from 1999", "under/over N minutes", "unplayed"/"never played", "favorite"/"liked", "recently added", "recently played", formats ("flac", "mp3"…, "lossless", "hi-res"), "fast"/"slow" and "by <artist>" become smart-playlist conditions (each reported as a chip, in typed order; `condition` uses the smart playlist rule format, so a client can turn a search into a smart playlist). Remaining words still match titles, artists and albums. `interpretation` is null when nothing was recognized. Playlists are yours and those shared with everyone.
+- `GET /search/suggest?q=&limit=8` → `{ items: [{ type: artist | album | track | genre | mood, id, label }] }` — names starting with what was typed.
+- `GET /search/recent` · `POST /search/recent` body `{ query }` · `DELETE /search/recent` — the last 20 searches, kept with the user's preferences (synced across devices).
 
 ## Genres and eras ✅
 
@@ -580,6 +583,23 @@ A smart playlist is a playlist with `kind: "smart"` whose entries come from rule
 - `POST /smart-playlists` body `{ name, description?, folder_id?, visibility?, rules, sort?, sort_direction?, limit_tracks?, limit_minutes? }` → `201 SmartPlaylist` = `{ playlist: Playlist, rules, sort, sort_direction, limit_tracks, limit_minutes, matched, refreshed_at, error, uses_listening_data }`.
 - `GET /smart-playlists/{id}` (anyone who can see the playlist) · `PUT /smart-playlists/{id}` (owner; same body as preview) · `POST /smart-playlists/{id}/refresh` · `POST /smart-playlists/{id}/reshuffle` (new random order). Rename, describe, move and share with `PATCH /playlists/{id}`.
 
+## Recommendations and radio ✅ (`library.stream`)
+
+Everything is built from tracks that are in the library and personal to the listener: their plays (recent plays count more, half-life 45 days), completions, skips, likes and ratings become affinities for tracks, artists, genres and moods. Tracks skipped in the last 14 days (and not played through since) and hidden tracks/artists are left out, the number of tracks per artist is limited (the `discovery.diversity` preference; relaxed for genres with few artists), and lists are ordered with a daily seed so they stay put for the day. Listeners with almost no history get a **cold start**: "Start here" (a varied first look led by what other people on this server play and rate), New in Your Library and mood mixes. Track similarity combines genres (with parent genres), moods, shared artists, sound (tempo with half/double time, energy, danceability, Camelot key) and era — a hand-built sound profile, not a machine-learned embedding.
+
+**Collections** (rebuilt once a day per listener and time-zone offset, cached in Redis): `daily-1`…`daily-6` (one per favourite genre family, alternating familiar favourites and unplayed tracks that fit), `discover` (unplayed tracks that fit your taste), `daypart-<morning|afternoon|evening|night>` (what you usually play at this time of day; needs some history), `on-repeat` (most played in the last 30 days, or the `discovery.on_repeat_days` preference), `repeat-rewind` (played often 3–24 months ago, not in the last 60 days), `new` (added in the last 30 days, best fits first) and `mood-<slug>` (mood and activity mixes).
+
+- `GET /recommendations/home?tz_offset=&refresh=` → `{ cold_start, sections: [{ id, title, subtitle, mixes: [{ id, kind, title, subtitle, track_count, artwork_urls }], tracks: [Track] }] }`. Sections: `made-for-you`, `on-repeat` and `new` (with their first tracks), `repeat-rewind`, `moods`. `tz_offset` is minutes east of UTC; `refresh=true` rebuilds today's set.
+- `GET /mixes/{id}?tz_offset=` → `{ id, kind, title, subtitle, tracks: [Track] }`; `404` for a mix not in today's set.
+- `POST /mixes/{id}/save` body `{ name? }` (`playlists.create`) → `201 Playlist` — an ordinary copy of the mix.
+- `POST /mixes/refresh` → `204` — forget today's set (it is rebuilt on the next request).
+- `GET /radio/track/{id}?limit=50&exclude=…` → `{ tracks }` — the seed first, then the most similar tracks; pass the ids already queued as `exclude` to continue the station without repeats.
+- `GET /radio/artist/{id}?limit=50&exclude=…` → `{ tracks }` — the artist, related artists and similar tracks.
+- `GET /artists/{id}/related?limit=12` (`library.view`) → `{ items: [{ id, name, artwork_url, score, reasons }] }` — by genre and mood profile, credits on the same tracks and listeners in common.
+- `GET /recommendations/hidden` · `POST /recommendations/hidden` body `{ entity_type: "track" | "artist", entity_id }` · `DELETE /recommendations/hidden/{type}/{id}` — hidden items never appear in recommendations or radio (they stay in the library).
+
+**Preferences** (`PUT /me/preferences`, `preferences.discovery`): `{ "diversity": "low" | "balanced" | "high", "on_repeat_days": 1-365 }` — 4, 2 or 1 tracks per artist in mixes of about 40.
+
 ## Custom tags ✅
 
 Labels shared across the library ("road trip", "needs a better copy"), usable in smart playlists and browsing (`/tracks?tag_id=`).
@@ -691,7 +711,6 @@ Endpoints (prefix `/integrations/spotify`):
 | Transcoding | `GET /tracks/{id}/stream?quality=` on-demand transcoding with cache | 8 |
 | Playlist covers & merge | `POST /playlists/{id}/artwork` (upload), `POST /playlists/{id}/merge` | 3 (UI phase) |
 | Real-time | `GET /events` (SSE) | 5 |
-| Discovery | `GET /recommendations`, `GET /mixes`, `GET /radio/track/{id}`, `GET /radio/artist/{id}`, natural-language search filters | 7 |
 | Connect | `POST /playback/transfer`, `/ws/connect` | 8 |
 | Statistics | `GET /statistics/overview`, `/artists`, `/tracks`, `/genres`, `/history`, `/wrapped` | 9 |
 | Subsonic | `/rest/*` OpenSubsonic compatibility | post-1.0 |

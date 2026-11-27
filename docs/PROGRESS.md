@@ -27,7 +27,7 @@ _Last updated: 2026-11-27_
 | Web | Persistent player store (queue logic, Media Session) | ✅ | Wired to real tracks with the Phase 2 UI |
 | Deploy | Server, web, gateway Dockerfiles; docker-compose.yml; .env.example | 🚧 | Caddyfile validated locally; images build in CI |
 | CI/CD | Lint/type/test workflows; multi-arch GHCR publishing | 🚧 | |
-| Tests | Backend unit + integration (301 tests through Phase 7a) | ✅ | Spotify and MusicBrainz against mock web services; audio analysis against synthesized signals |
+| Tests | Backend unit + integration (314 tests through Phase 7c) | ✅ | Spotify and MusicBrainz against mock web services; audio analysis against synthesized signals |
 | Tests | Playwright e2e (setup, auth, admin, library, playlists, imports, downloads, subscriptions, integrations, metadata, review, layout, mobile — 23 tests) | ✅ | Passed locally against API + worker + scheduler behind the real Caddy config; CI blocked by GitHub billing lock |
 | Docs | README, INSTALLATION, CONFIGURATION, TROUBLESHOOTING, API, SECURITY, CONTRIBUTING, AGENTS, CHANGELOG | ✅ | Kept current with each change |
 
@@ -107,8 +107,8 @@ _Last updated: 2026-11-27_
 | 7a: Refresh on imports, metadata/genre/mood/tag changes, analysis/enrichment, owner's listening/likes/ratings; scheduled refresh | ✅ | |
 | 7a: Custom tags; track ratings | ✅ | |
 | 7a: Web UI (rule builder, templates, tags, ratings) | ⬜ | |
-| 7b: Recommendations (daily mixes, discover, on repeat, repeat rewind, new in library, mood mixes), artist/track radio, related artists, hide/feedback, cold start | ⬜ | |
-| 7c: Natural-language search filters, search suggestions | ⬜ | |
+| 7b: Recommendations (daily mixes, discover, on repeat, repeat rewind, new in library, time of day, mood mixes), artist/track radio, related artists, hiding, diversity, cold start | ✅ | Backend; migration 0014. Web UI ⬜ |
+| 7c: Phrase search ("electronic from the 2010s", "unplayed rock"), playlists/genres/moods/tags in results, suggestions, recent searches | ✅ | Backend. Web UI ⬜ |
 
 ## Phases 8–10
 Not started. See [ROADMAP.md](../ROADMAP.md).

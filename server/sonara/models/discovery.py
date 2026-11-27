@@ -55,3 +55,14 @@ class TrackTag(Base):
     created_at: Mapped[datetime] = mapped_column(server_default=func.now(), nullable=False)
 
     __table_args__ = (Index("ix_track_tags_tag_id", "tag_id"),)
+
+
+class RecommendationHide(Base):
+    """A track or artist someone asked not to be recommended (it stays in the library)."""
+
+    __tablename__ = "recommendation_hides"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    entity_type: Mapped[str] = mapped_column(String(16), primary_key=True)  # track | artist
+    entity_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now(), nullable=False)

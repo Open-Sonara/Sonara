@@ -177,7 +177,7 @@ def analysis_moods(f: AudioFeatures) -> dict[str, float]:
         out["melancholic"] = 0.42
     if minor and bright < 1500 and 0.3 <= e <= 0.8:
         out["dark"] = 0.38
-    if (f.onset_rate or 99) < 1.0 and e <= 0.5:
+    if f.onset_rate is not None and f.onset_rate < 1.0 and e <= 0.5:
         out["atmospheric"] = 0.4
     if major and e >= 0.6 and bpm is not None and 115 <= bpm <= 140:
         out["uplifting"] = 0.38
@@ -194,6 +194,7 @@ def activity_rules(f: AudioFeatures | None, genres: set[str], moods: set[str]) -
     d = (f.danceability if f else None) or 0.0
     bpm = f.bpm if f else None
     loud = (f.loudness_lufs if f else None) or -99.0
+    onset = f.onset_rate if f else None
     if "video-game-music" in genres:
         add("gaming", 0.85)
     if e is not None:
@@ -209,7 +210,7 @@ def activity_rules(f: AudioFeatures | None, genres: set[str], moods: set[str]) -
             add("driving", 0.5 + (0.05 if {"rock", "pop", "synthwave"} & genres else 0.0))
         if e <= 0.4 and {"ambient", "classical", "instrumental", "soundtrack"} & genres:
             add("studying", 0.6)
-        if e <= 0.3 and (f.onset_rate if f else 99) < 2:  # type: ignore[operator]
+        if e <= 0.3 and onset is not None and onset < 2:
             add("studying", 0.45)
         if 0.3 <= e <= 0.6 and d < 0.7:
             add("working", 0.45)
@@ -221,7 +222,7 @@ def activity_rules(f: AudioFeatures | None, genres: set[str], moods: set[str]) -
             add("sleeping", 0.55)
         if e <= 0.4:
             add("relaxing", 0.45)
-        if 0.25 <= e <= 0.55 and (f.onset_rate if f else 99) < 3:  # type: ignore[operator]
+        if 0.25 <= e <= 0.55 and onset is not None and onset < 3:
             add("background-listening", 0.45)
     if "focused" in moods:
         add("studying", 0.7)

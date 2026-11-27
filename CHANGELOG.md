@@ -71,6 +71,14 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
   spelling-insensitive matching, aliases, an ignore list, review-flagged genres from unknown tags, and
   create/rename/re-parent/merge/delete; tracks and albums filterable by genre (including sub-genres), uncategorized
   and era (decades from release years, future decades automatic). Files scanned before the upgrade are re-read once.
+- Phrase search (Phase 7c backend): searches like "chill songs under four minutes", "unplayed rock" or "favorite
+  songs by …" are understood as filters (shown as removable chips, reusable as smart playlist rules) while other
+  words still match names; playlists, genres, moods and tags in results; suggestions; recent searches synced
+  across devices.
+- Recommendations and radio (Phase 7b backend): per-listener taste from plays, completions, skips, likes and
+  ratings; Daily Mixes, Discover, On Repeat, Repeat Rewind, New in Your Library, a time-of-day mix and mood mixes,
+  stable for the day; track and artist radio that continues without repeats; related artists; hiding tracks and
+  artists; a diversity preference; a cold start for new listeners. Only tracks in the library are recommended.
 - Smart playlists (Phase 7a backend): nested all/any rules over 29 fields (genre with sub-genres, mood, language,
   tag, BPM, key, energy, year, dates, plays, skips, likes, ratings, format and quality…), preview, ordering including
   a stable shuffle, track and duration limits; entries refresh automatically when the library, metadata or the

@@ -237,6 +237,8 @@ Every enrichable field carries provenance. Each source's values are stored per t
 
 Moods, activities and languages are classified with a source and confidence per assignment (tags, MusicBrainz, local audio analysis, rules over genres/moods/features). Automatic assignments ≥ 0.5 count and 0.35–0.5 become review suggestions; people accept or dismiss single suggestions or lock the list. Local audio analysis decodes with FFmpeg (low priority, fixed arguments) and measures loudness (BS.1770), loudness range, peak, tempo, key and silence with numpy; energy/danceability are labelled estimates, and ML-only features are left empty rather than guessed.
 
+Discovery (Phase 7) is computed on demand from the database: smart playlists compile their rule trees to SQL and materialize entries when marked dirty; recommendations build a per-listener taste profile from listening events, likes and ratings over an in-memory library index (cached per process) and cache each day's mixes in Redis. Track similarity is a weighted, explainable combination of genres, moods, artists, sound features and era; no external service is involved.
+
 Genres are derived, not copied: normalized genre keys from every source are mapped through the taxonomy (names + `genre_aliases`) into `track_genres` with source and confidence, so renaming, merging or aliasing a genre re-classifies tracks without rescanning. Unknown genres from a file's own tags become review-flagged genres; unknown provider genres are not created.
 
 ### 3.13 Streaming
