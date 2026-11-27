@@ -12,30 +12,49 @@ import { errorMessage, isApiError } from "@/lib/api/errors";
 import { queryKeys } from "@/lib/api/query-keys";
 import { useAuth } from "@/lib/auth/auth-provider";
 import { hasPermission } from "@/lib/auth/permissions";
+import { isSpotifyPlaylistLink } from "@/lib/integrations/spotify";
 import { validateSubscriptionForm } from "@/lib/subscriptions/format";
 import { SubscriptionFields, initialFormState, settingsBody, type SubscriptionFormState } from "./subscription-fields";
 
-export function NewSubscriptionDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+export function NewSubscriptionDialog({
+  open,
+  onOpenChange,
+  initialUrl,
+  initialName,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  /** Prefills the link (e.g. "Monitor" on a Spotify playlist). */
+  initialUrl?: string;
+  initialName?: string;
+}) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[92dvh] overflow-y-auto sm:max-w-2xl">{open && <NewSubscriptionForm onDone={() => onOpenChange(false)} />}</DialogContent>
+      <DialogContent className="max-h-[92dvh] overflow-y-auto sm:max-w-2xl">
+        {open && <NewSubscriptionForm onDone={() => onOpenChange(false)} initialUrl={initialUrl} initialName={initialName} />}
+      </DialogContent>
     </Dialog>
   );
 }
 
-function NewSubscriptionForm({ onDone }: { onDone: () => void }) {
+function NewSubscriptionForm({ onDone, initialUrl, initialName }: { onDone: () => void; initialUrl?: string; initialName?: string }) {
   const queryClient = useQueryClient();
   const { user } = useAuth();
   const canAcquire = hasPermission(user, "acquisition.request");
   const canAuthorize = hasPermission(user, "acquisition.manage");
-  const [state, setState] = useState<SubscriptionFormState>(() => initialFormState(canAcquire));
+  const [state, setState] = useState<SubscriptionFormState>(() => ({
+    ...initialFormState(canAcquire),
+    url: initialUrl ?? "",
+    name: initialName ?? "",
+  }));
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [existingId, setExistingId] = useState<string | null>(null);
 
   const create = useMutation({
     mutationFn: () => {
       const body = settingsBody(state, canAcquire);
-      const authorize = canAuthorize && body.acquisition_mode !== "none" && state.authorize_source;
+      // Spotify links have nothing to authorize; the backend rejects authorize_source for them.
+      const authorize = canAuthorize && body.acquisition_mode !== "none" && state.authorize_source && !isSpotifyPlaylistLink(state.url);
       return subscriptionsApi.create({ url: state.url.trim(), ...body, ...(authorize ? { authorize_source: true } : {}) });
     },
     onSuccess: (sub) => {
@@ -53,7 +72,9 @@ function NewSubscriptionForm({ onDone }: { onDone: () => void }) {
         return;
       }
       setExistingId(null);
-      if (isApiError(error) && Object.keys(error.fields).length) setErrors(error.fieldErrors);
+      // Field messages arrive in sentence-fragment form ("connect your Spotify account …").
+      if (isApiError(error) && Object.keys(error.fields).length)
+        setErrors(Object.fromEntries(Object.entries(error.fieldErrors).map(([field, message]) => [field, message.charAt(0).toUpperCase() + message.slice(1)])));
       else setErrors({ form: errorMessage(error, "Couldn’t create the subscription.") });
     },
   });
@@ -71,7 +92,7 @@ function NewSubscriptionForm({ onDone }: { onDone: () => void }) {
       <DialogHeader>
         <DialogTitle>New subscription</DialogTitle>
         <DialogDescription>
-          Follow a YouTube playlist or channel. Sonara checks it on your schedule and keeps a playlist that mirrors it, matching against your
+          Follow a YouTube playlist or channel, or one of your Spotify playlists. Sonara checks it on your schedule and keeps a playlist that mirrors it, matching against your
           library first.
         </DialogDescription>
       </DialogHeader>

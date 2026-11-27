@@ -28,7 +28,7 @@ _Last updated: 2026-11-27_
 | Deploy | Server, web, gateway Dockerfiles; docker-compose.yml; .env.example | 🚧 | Caddyfile validated locally; images build in CI |
 | CI/CD | Lint/type/test workflows; multi-arch GHCR publishing | 🚧 | |
 | Tests | Backend unit + integration (253 tests through Phase 5, 88% coverage) | ✅ | Spotify tested against a mock Web API |
-| Tests | Playwright e2e (setup, auth, admin, library, playlists, imports, downloads, subscriptions, layout, mobile — 18 specs) | ✅ | Passed locally against API + worker + scheduler behind the real Caddy config; CI blocked by GitHub billing lock |
+| Tests | Playwright e2e (setup, auth, admin, library, playlists, imports, downloads, subscriptions, integrations, layout, mobile — 19 specs) | ✅ | Passed locally against API + worker + scheduler behind the real Caddy config; CI blocked by GitHub billing lock |
 | Docs | README, INSTALLATION, CONFIGURATION, TROUBLESHOOTING, API, SECURITY, CONTRIBUTING, AGENTS, CHANGELOG | ✅ | Kept current with each change |
 
 ## Phase 2 — Core music library
@@ -67,7 +67,7 @@ _Last updated: 2026-11-27_
 | Matching engine with version awareness, explainable factors, configurable thresholds | ✅ | 28-case calibration set |
 | Import batches: background matching, review (accept/select/reject/skip/approve all), apply as ordered playlist, retry, cancel, reconciler | ✅ | |
 | Find on YouTube for imported tracks (version-aware scoring, optional auto-download) | ✅ | Works with Spotify exports and CSVs |
-| Spotify connection (PKCE), import by link, monitored Spotify playlists with YouTube matching | ✅ | Backend; 2026 API rules: own/collaborative playlists, Premium app owner. Settings → Integrations UI 🚧 |
+| Spotify connection (PKCE), import by link, monitored Spotify playlists with YouTube matching | ✅ | 2026 API rules: own/collaborative playlists, Premium app owner. Settings → Integrations UI, import by link, Spotify subscriptions, choose a YouTube match |
 | YouTube playlist enumeration (yt-dlp provider) | ✅ | Strict URL allow-list, canonical URLs |
 | Authorized-source policy, durable download jobs, download manager API | ✅ | Retries, reconciler, disk/concurrency guards, approval, pause |
 | Chromaprint fingerprints, duplicate detection | ⬜ | 4b |

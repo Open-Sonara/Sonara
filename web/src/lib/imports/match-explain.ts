@@ -184,6 +184,7 @@ export const IMPORT_STATE_LABELS: Record<ImportState, string> = {
 
 const SOURCE_LABELS: Record<string, string> = {
   spotify: "Spotify export",
+  spotify_api: "Spotify",
   csv: "CSV",
   json: "JSON",
   m3u: "M3U playlist",

@@ -16,6 +16,7 @@ export const SETTINGS_GROUP_LABELS: Record<AnySettingsGroup, string> = {
   accounts: "Account settings",
   acquisition: "Acquisition settings",
   matching: "Matching thresholds",
+  integrations: "Integration settings",
 };
 
 /**

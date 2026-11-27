@@ -17,7 +17,7 @@ import { formatRelativeTime } from "@/lib/utils/format";
 import { NewSubscriptionDialog } from "./new-subscription-dialog";
 
 export function sourceDescription(sub: Pick<Subscription, "provider" | "source_kind">): string {
-  const provider = sub.provider === "youtube" ? "YouTube" : sub.provider;
+  const provider = sub.provider === "youtube" ? "YouTube" : sub.provider === "spotify" ? "Spotify" : sub.provider;
   return `${provider} ${sub.source_kind === "channel" ? "channel" : "playlist"}`;
 }
 

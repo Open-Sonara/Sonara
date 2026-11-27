@@ -3,12 +3,14 @@
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, ArrowLeft, ExternalLink, History, ListMusic, Loader2, Play, RefreshCw, Rss, Trash2 } from "lucide-react";
+import { AlertTriangle, ArrowLeft, ExternalLink, History, ListChecks, ListMusic, Loader2, Play, RefreshCw, Rss, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { FormAlert } from "@/components/auth/form-alert";
 import { SettingsSection } from "@/components/settings/settings-section";
 import { RequirePermission } from "@/components/settings/settings-nav";
+import { useMatchThresholds } from "@/components/imports/use-match-thresholds";
+import { ChooseMatchDialog } from "@/components/subscriptions/choose-match-dialog";
 import { SubscriptionFields, formStateFrom, settingsBody, type SubscriptionFormState } from "@/components/subscriptions/subscription-fields";
 import { sourceDescription, useSubscriptionActions } from "@/components/subscriptions/subscriptions-panel";
 import { Button } from "@/components/ui/button";
@@ -73,7 +75,7 @@ function RunRow({ run }: { run: SyncRun }) {
   );
 }
 
-function EntryRow({ entry }: { entry: SubscriptionEntry }) {
+function EntryRow({ entry, onChooseMatch }: { entry: SubscriptionEntry; onChooseMatch?: () => void }) {
   const play = async () => {
     if (!entry.track_id) return;
     try {
@@ -105,6 +107,11 @@ function EntryRow({ entry }: { entry: SubscriptionEntry }) {
         {entry.status === "matched" && entry.track_id && (
           <Button size="sm" variant="outline" onClick={() => void play()} aria-label={`Play ${entry.title}`}>
             <Play aria-hidden /> Play
+          </Button>
+        )}
+        {onChooseMatch && (
+          <Button size="sm" variant="outline" onClick={onChooseMatch} aria-label={`Choose a match for ${entry.title}`}>
+            <ListChecks aria-hidden /> Choose a match
           </Button>
         )}
         {(entry.status === "acquiring" || entry.status === "awaiting_approval" || (entry.status === "failed" && entry.download_job_id)) && (
@@ -237,6 +244,10 @@ function SubscriptionDetail() {
   const [filter, setFilter] = useState<"all" | SubscriptionEntryStatus>("all");
   const [deleting, setDeleting] = useState(false);
   const [syncing, setSyncing] = useState(false);
+  const [choosing, setChoosing] = useState<SubscriptionEntry | null>(null);
+  const user = useCurrentUser();
+  const canAcquire = hasPermission(user, "acquisition.request");
+  const thresholds = useMatchThresholds();
 
   const detail = useQuery({ queryKey: queryKeys.subscription(id), queryFn: () => subscriptionsApi.get(id) });
   const history = useQuery({
@@ -413,7 +424,11 @@ function SubscriptionDetail() {
         ) : (
           <ul className="divide-y rounded-2xl border bg-card" aria-label="Source items">
             {entries.data.items.map((entry) => (
-              <EntryRow key={entry.id} entry={entry} />
+              <EntryRow
+                key={entry.id}
+                entry={entry}
+                onChooseMatch={canAcquire && entry.status === "unmatched" && entry.found_candidates?.length ? () => setChoosing(entry) : undefined}
+              />
             ))}
           </ul>
         )}
@@ -421,6 +436,17 @@ function SubscriptionDetail() {
 
       <SettingsEditor key={JSON.stringify([sub.schedule, sub.cron, sub.mode, sub.acquisition_mode, sub.removal_policy, sub.name, sub.min_duration_s, sub.max_duration_s, sub.max_entries])} sub={sub} />
       <DeleteDialog sub={sub} open={deleting} onOpenChange={setDeleting} />
+      {choosing && (
+        <ChooseMatchDialog
+          key={choosing.id}
+          subscriptionId={sub.id}
+          entry={choosing}
+          sourceLabel={sub.provider === "spotify" ? "Spotify" : "source"}
+          thresholds={thresholds}
+          open
+          onOpenChange={(open) => !open && setChoosing(null)}
+        />
+      )}
     </div>
   );
 }

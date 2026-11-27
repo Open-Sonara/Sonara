@@ -48,4 +48,6 @@ export const queryKeys = {
   subscriptionHistory: (id: string) => ["subscriptions", "history", id] as const,
   subscriptionEntries: (id: string, status: string) => ["subscriptions", "entries", id, status] as const,
   subscriptionEntriesAll: (id: string) => ["subscriptions", "entries", id] as const,
+  spotifyStatus: ["integrations", "spotify", "status"] as const,
+  spotifyPlaylists: ["integrations", "spotify", "playlists"] as const,
 };

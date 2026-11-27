@@ -6,6 +6,7 @@ import type {
   SubscriptionSchedule,
   SyncRun,
 } from "@/lib/api/types";
+import { isSpotifyPlaylistLink } from "@/lib/integrations/spotify";
 
 export const SCHEDULE_OPTIONS: { value: SubscriptionSchedule; label: string }[] = [
   { value: "hourly", label: "Every hour" },
@@ -262,7 +263,8 @@ export function validateSubscriptionForm(values: SubscriptionFormValues, { requi
   const errors: Record<string, string> = {};
   if (requireUrl) {
     const url = (values.url ?? "").trim();
-    if (!/^https?:\/\/(www\.|m\.|music\.)?(youtube\.com|youtu\.be)\//i.test(url)) errors.url = "Paste a YouTube or YouTube Music playlist or channel link.";
+    const youtube = /^https?:\/\/(www\.|m\.|music\.)?(youtube\.com|youtu\.be)\//i.test(url);
+    if (!youtube && !isSpotifyPlaylistLink(url)) errors.url = "Paste a YouTube playlist or channel link, or a Spotify playlist link.";
   }
   if (values.schedule === "custom") {
     const cron = validateCron(values.cron);

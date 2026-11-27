@@ -56,6 +56,10 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 - Web UI for subscriptions (subscribe with schedule, acquisition mode and one-step source authorization; entries,
   sync history, edit, sync now, unsubscribe) and Find on YouTube for imported tracks (candidates with match
   explanations, download a chosen result).
+- Web UI for Spotify: Settings → Integrations (Spotify app setup for administrators with the exact redirect URI,
+  connect/reconnect/disconnect, paste-the-address fallback, your playlists with Import and Monitor), import by link
+  in the import dialog, Spotify links in the subscription dialog, and "Choose a match" for subscription items without
+  a confident YouTube match.
 - Subscription entries expose album, ISRC and found YouTube candidates; `POST /subscriptions/{id}/entries/{entry_id}/acquire`
   downloads a hand-picked candidate.
 - Planned LRCLIB lyrics provider (download and store lyrics for offline use) added to the architecture and integration registry.

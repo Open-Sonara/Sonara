@@ -9,6 +9,7 @@ import {
   Mail,
   MonitorSmartphone,
   Palette,
+  Plug,
   ScrollText,
   Server,
   ShieldCheck,
@@ -36,6 +37,7 @@ export const ACCOUNT_SECTIONS: SettingsSection[] = [
   { href: "/settings/appearance", label: "Appearance", icon: Palette },
   { href: "/settings/playback", label: "Playback", icon: SlidersHorizontal },
   { href: "/settings/sessions", label: "Sessions", icon: MonitorSmartphone },
+  { href: "/settings/integrations", label: "Integrations", icon: Plug },
 ];
 
 export const ADMIN_SECTIONS: SettingsSection[] = [

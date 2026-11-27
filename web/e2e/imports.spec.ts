@@ -115,12 +115,17 @@ test.describe("playlist imports", () => {
     await expect(page).toHaveURL(/\/library\?tab=playlists$/);
   });
 
-  test("explains how to import from Spotify without calling the API", async ({ page }) => {
+  test("offers Spotify connection or a data export when not connected", async ({ page }) => {
     await login(page);
     await page.goto("/imports");
     await page.getByRole("button", { name: "New import" }).first().click();
     const dialog = page.getByRole("dialog", { name: "New import" });
     await dialog.getByRole("tab", { name: "Spotify" }).click();
+    // The e2e stack has no connected Spotify account: no link field, a pointer to Settings → Integrations instead.
+    const notConnected = dialog.getByTestId("spotify-not-connected");
+    await expect(notConnected).toBeVisible();
+    await expect(notConnected.getByRole("link")).toHaveAttribute("href", "/settings/integrations");
+    await expect(dialog.getByLabel("Spotify playlist link")).toHaveCount(0);
     await expect(dialog.getByText("spotify.com/account/privacy")).toBeVisible();
     await expect(dialog.getByText("Playlist1.json")).toBeVisible();
   });

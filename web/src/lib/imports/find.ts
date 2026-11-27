@@ -1,6 +1,6 @@
-import type { ImportEntry, ImportFindProgress, PlaylistImport } from "@/lib/api/types";
+import type { ImportEntry, ImportFindProgress, MatchFactors, PlaylistImport } from "@/lib/api/types";
 import { formatDuration } from "@/lib/utils/format";
-import { DEFAULT_THRESHOLDS, type MatchThresholds } from "./match-explain";
+import { DEFAULT_THRESHOLDS, explainFactors, type MatchThresholds } from "./match-explain";
 
 /** A find run is in progress (the import is busy and the run hasn't finished). */
 export function isFindRunning(item: Pick<PlaylistImport, "state" | "find">): boolean {
@@ -38,12 +38,43 @@ export const VERDICT_LABELS: Record<CandidateVerdict, string> = {
   none: "No confident match — review candidates",
 };
 
-/** "3:41 (imported 3:40)", "3:41", or null when nothing is known. */
-export function durationComparison(candidateSeconds: number | null | undefined, importedMs: number | null | undefined): string | null {
+/** "3:41 (imported 3:40)", "3:41", or null when nothing is known. `sourceLabel` names where the reference length came from. */
+export function durationComparison(
+  candidateSeconds: number | null | undefined,
+  importedMs: number | null | undefined,
+  sourceLabel = "imported",
+): string | null {
   const candidate = candidateSeconds ? formatDuration(candidateSeconds) : null;
   const imported = importedMs ? formatDuration(importedMs / 1000) : null;
-  if (candidate && imported) return `${candidate} (imported ${imported})`;
-  return candidate ?? (imported ? `imported ${imported}` : null);
+  if (candidate && imported) return `${candidate} (${sourceLabel} ${imported})`;
+  return candidate ?? (imported ? `${sourceLabel} ${imported}` : null);
+}
+
+/** "Channel · 3:41 (imported 3:40)" for a YouTube candidate. */
+export function candidateMeta(
+  candidate: { channel: string | null; artist: string | null; duration_s: number | null },
+  importedMs: number | null | undefined,
+  sourceLabel = "imported",
+): string {
+  return [candidate.channel ?? candidate.artist, durationComparison(candidate.duration_s, importedMs, sourceLabel)].filter(Boolean).join(" · ") || "No details";
+}
+
+/** Short per-candidate verdicts (the list-level wording is VERDICT_LABELS). */
+export const CANDIDATE_VERDICT_LABELS: Record<CandidateVerdict, string> = {
+  confident: "Strong match",
+  possible: "Possible match",
+  none: "Weak match",
+};
+
+const COMPARED = new Set(["title", "artist", "album", "duration"]);
+
+/** One plain-language line, e.g. "Title exact match · Artist 82% similar · Duration 4 s longer". */
+export function candidateExplanation(factors: MatchFactors | null | undefined, context: { hasAlbum: boolean; hasDuration: boolean }): string {
+  return explainFactors(factors ?? {}, context)
+    .filter((e) => e.tone !== "neutral")
+    .slice(0, 4)
+    .map((e) => (COMPARED.has(e.id) ? `${e.label} ${e.detail.toLowerCase()}` : e.label))
+    .join(" · ");
 }
 
 /** Entries a find run can target: not linked to a library track yet. */

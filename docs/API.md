@@ -524,7 +524,7 @@ Endpoints (prefix `/integrations/spotify`):
 - `GET` (authenticated) → `{ configured, redirect_uri, connected, account: { display_name, external_user_id, status, last_error } | null, scopes }`. `account.status` ∈ `connected` | `error`.
 - `POST /authorize` (`imports.create`) → `{ authorize_url }` — open it in the browser. The state and PKCE verifier are kept for 10 minutes and bound to the requesting user. `422` if no client ID is configured.
 - `GET /callback?code&state&error` — where Spotify sends the browser back. Completes the connection and redirects (`303`) to `/settings/integrations?spotify=connected`, or `/settings/integrations?spotify=error&message=…`. Not signed in → `/login?next=/settings/integrations`.
-- `POST /complete` (`imports.create`) body `{ url }` (the full redirect address) → the status object above; `422` for an unknown, expired or foreign state.
+- `POST /complete` (`imports.create`) body `{ url }` (the full redirect address) → the status object above. `400` when the address has no code, the sign-in was cancelled, or the state is unknown or expired (states are single-use); `403` when a different user started the sign-in; `422` when Spotify rejects the code.
 - `DELETE` → `204` — disconnect and forget the stored tokens (Spotify subscriptions stop syncing until you reconnect).
 - `GET /playlists` (`imports.create`) → `{ items: [{ id, name, owner_name, is_owner, collaborative, track_count, image_url, url, can_monitor }] }` — your playlists (owned and followed). `can_monitor` is true for owned and collaborative playlists; only those can be imported or subscribed to.
 

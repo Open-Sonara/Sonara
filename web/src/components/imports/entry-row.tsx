@@ -15,7 +15,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import type { ApiTrack, FoundCandidate, ImportDecisionAction, ImportEntry } from "@/lib/api/types";
-import { VERDICT_LABELS, candidateVerdict, durationComparison, isFindable, youtubeState } from "@/lib/imports/find";
+import { VERDICT_LABELS, candidateMeta, candidateVerdict, isFindable, youtubeState } from "@/lib/imports/find";
 import { decisionLabel, type MatchThresholds } from "@/lib/imports/match-explain";
 import { formatDuration } from "@/lib/utils/format";
 import { cn } from "@/lib/utils";
@@ -71,7 +71,6 @@ function CandidateLine({
   onDownload?: (url: string) => void;
   best?: boolean;
 }) {
-  const duration = durationComparison(candidate.duration_s, entry.duration_ms);
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
       <div className="min-w-0 flex-1 basis-48">
@@ -85,7 +84,7 @@ function CandidateLine({
           <ExternalLink className="size-3 shrink-0 text-muted-foreground" aria-hidden />
         </a>
         <p className="truncate text-xs text-muted-foreground">
-          {[candidate.channel ?? candidate.artist, duration].filter(Boolean).join(" · ") || "No details"}
+          {candidateMeta(candidate, entry.duration_ms)}
         </p>
       </div>
       <ScoreBadge score={candidate.score} factors={candidate.factors} entry={entry} thresholds={thresholds} label={`${candidate.title} on YouTube`} />

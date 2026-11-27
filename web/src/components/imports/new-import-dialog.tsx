@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ExternalLink, FileUp, Upload } from "lucide-react";
 import { useRef, useState, type DragEvent, type FormEvent } from "react";
 import { FormAlert } from "@/components/auth/form-alert";
@@ -11,12 +11,14 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { NumberInput } from "@/components/ui/fields";
 import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
-import { importsApi } from "@/lib/api/endpoints";
+import { importsApi, spotifyApi } from "@/lib/api/endpoints";
 import { errorMessage, isApiError } from "@/lib/api/errors";
 import { queryKeys } from "@/lib/api/query-keys";
 import type { PlaylistImport } from "@/lib/api/types";
+import { isSpotifyPlaylistLink, spotifyAccountState, spotifyErrorMessage, type SpotifyAccountState } from "@/lib/integrations/spotify";
 import { formatBytes } from "@/lib/utils/format";
 import { cn } from "@/lib/utils";
 
@@ -231,12 +233,16 @@ function YoutubeImport({ onCreated }: { onCreated: (items: PlaylistImport[]) => 
   );
 }
 
-function SpotifyHelp({ onUpload }: { onUpload: () => void }) {
+function SpotifyExportSteps({ onUpload, connected }: { onUpload: () => void; connected: boolean }) {
   return (
-    <div className="grid gap-4 text-sm">
-      <p>
-        Spotify doesn’t let self-hosted apps read your playlists by link, so Sonara imports them from your Spotify data export instead. It
-        contains metadata only, never audio.
+    <section className="grid gap-3" aria-labelledby="spotify-export-title">
+      <h3 id="spotify-export-title" className="text-sm font-medium">
+        {connected ? "Playlists you follow: upload a data export" : "Upload your Spotify data export"}
+      </h3>
+      <p className="text-muted-foreground">
+        {connected
+          ? "Spotify doesn’t let apps read playlists you only follow. Your account data export contains all of them (metadata only, never audio)."
+          : "Without a Spotify connection, Sonara imports playlists from your account data export. It contains metadata only, never audio, and includes playlists you follow."}
       </p>
       <ol className="grid list-decimal gap-2 pl-5 text-muted-foreground">
         <li>
@@ -258,11 +264,100 @@ function SpotifyHelp({ onUpload }: { onUpload: () => void }) {
         </a>{" "}
         works too.
       </p>
-      <DialogFooter>
-        <Button type="button" onClick={onUpload}>
+      <div className="flex justify-end">
+        <Button type="button" variant={connected ? "outline" : "default"} onClick={onUpload}>
           <Upload aria-hidden /> Upload an export
         </Button>
+      </div>
+    </section>
+  );
+}
+
+function SpotifyLinkImport({ onCreated }: { onCreated: (items: PlaylistImport[]) => void }) {
+  const [url, setUrl] = useState("");
+  const [name, setName] = useState("");
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const create = useMutation({
+    mutationFn: () => importsApi.spotify({ url: url.trim(), name: name.trim() || undefined }),
+    onSuccess: (created) => onCreated([created]),
+    onError: (err) => {
+      const fields = isApiError(err) ? err.fieldErrors : {};
+      if (fields.url) setErrors({ url: spotifyErrorMessage(err, "") });
+      else setErrors({ form: spotifyErrorMessage(err, "Couldn’t read that Spotify playlist.") });
+    },
+  });
+  return (
+    <form
+      noValidate
+      className="grid gap-4"
+      onSubmit={(e) => {
+        e.preventDefault();
+        const next: Record<string, string> = {};
+        if (!isSpotifyPlaylistLink(url)) next.url = "Paste a Spotify playlist link, e.g. https://open.spotify.com/playlist/….";
+        setErrors(next);
+        if (Object.keys(next).length === 0) create.mutate();
+      }}
+    >
+      <FormAlert>{errors.form}</FormAlert>
+      <FormField
+        label="Spotify playlist link"
+        error={errors.url}
+        hint="Works for playlists you own or collaborate on (Spotify’s API rules since 2026)."
+      >
+        {(control) => (
+          <Input {...control} value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://open.spotify.com/playlist/…" inputMode="url" />
+        )}
+      </FormField>
+      <FormField label="Name" optional hint="Defaults to the playlist’s name on Spotify.">
+        {(control) => <Input {...control} value={name} onChange={(e) => setName(e.target.value)} />}
+      </FormField>
+      <DialogFooter>
+        <Button type="submit" disabled={create.isPending}>
+          {create.isPending ? "Reading playlist…" : "Import from Spotify"}
+        </Button>
       </DialogFooter>
+    </form>
+  );
+}
+
+const CONNECT_NOTES: Record<Exclude<SpotifyAccountState, "connected">, { text: string; action: string }> = {
+  not_configured: {
+    text: "Importing by link needs a Spotify app, which an administrator sets up in Settings → Integrations.",
+    action: "Open Settings → Integrations",
+  },
+  disconnected: {
+    text: "Connect your Spotify account to import playlists you own or collaborate on straight from a link.",
+    action: "Connect Spotify",
+  },
+  error: {
+    text: "Your Spotify connection stopped working. Reconnect it to import by link again.",
+    action: "Reconnect Spotify",
+  },
+};
+
+function SpotifyImport({ onCreated, onUpload, onNavigate }: { onCreated: (items: PlaylistImport[]) => void; onUpload: () => void; onNavigate: () => void }) {
+  const status = useQuery({ queryKey: queryKeys.spotifyStatus, queryFn: spotifyApi.status });
+  const state: SpotifyAccountState | null = status.data ? spotifyAccountState(status.data) : null;
+  const connected = state === "connected";
+  return (
+    <div className="grid gap-5 text-sm" data-testid="spotify-import">
+      {status.isPending ? (
+        <Skeleton className="h-24" />
+      ) : connected ? (
+        <SpotifyLinkImport onCreated={onCreated} />
+      ) : (
+        <div className="flex flex-wrap items-center gap-3 rounded-xl border bg-background/40 p-3" data-testid="spotify-not-connected">
+          <p className="min-w-0 flex-1 basis-56">
+            {state ? CONNECT_NOTES[state].text : "Couldn’t check your Spotify connection. You can manage it in Settings → Integrations."}
+          </p>
+          <Button asChild size="sm" variant="outline">
+            <Link href="/settings/integrations" onClick={onNavigate}>
+              {state ? CONNECT_NOTES[state].action : "Open Settings → Integrations"}
+            </Link>
+          </Button>
+        </div>
+      )}
+      {!status.isPending && <SpotifyExportSteps onUpload={onUpload} connected={connected} />}
     </div>
   );
 }
@@ -338,7 +433,7 @@ function NewImportBody({ onDone }: { onDone: () => void }) {
           <YoutubeImport onCreated={onCreated} />
         </TabsContent>
         <TabsContent value="spotify">
-          <SpotifyHelp onUpload={() => setTab("file")} />
+          <SpotifyImport onCreated={onCreated} onUpload={() => setTab("file")} onNavigate={onDone} />
         </TabsContent>
       </Tabs>
     </>

@@ -1,6 +1,8 @@
 import { api, apiRequest } from "./client";
 import { clearCsrfToken } from "./csrf";
 import type {
+  SpotifyPlaylist,
+  SpotifyStatus,
   CreateSubscriptionRequest,
   Subscription,
   SubscriptionEntry,
@@ -290,6 +292,8 @@ export const importsApi = {
   },
   text: (body: { name: string; text: string }) => api.post<PlaylistImport>("/imports/text", body),
   youtube: (body: { url: string; name?: string; limit?: number }) => api.post<PlaylistImport>("/imports/youtube", body),
+  /** Import a Spotify playlist by link through the user’s Spotify connection. */
+  spotify: (body: { url: string; name?: string }) => api.post<PlaylistImport>("/imports/spotify", body),
   decide: (id: string, entryId: string, body: { action: ImportDecisionAction; track_id?: string }) =>
     api.post<ImportEntry>(`/imports/${enc(id)}/entries/${enc(entryId)}/decision`, body),
   approve: (id: string, minScore?: number) =>
@@ -344,4 +348,19 @@ export const subscriptionsApi = {
   history: (id: string) => api.get<ItemList<SyncRun>>(`/subscriptions/${enc(id)}/history`),
   entries: (id: string, status?: SubscriptionEntryStatus | null) =>
     api.get<ItemList<SubscriptionEntry>>(`/subscriptions/${enc(id)}/entries`, { query: { status } }),
+  /** Download a chosen candidate (e.g. one of found_candidates) for an item. */
+  acquireEntry: (id: string, entryId: string, url: string) =>
+    api.post<SubscriptionEntry>(`/subscriptions/${enc(id)}/entries/${enc(entryId)}/acquire`, { url }),
+};
+
+// ---------------------------------------------------------------------------
+// Spotify integration
+
+export const spotifyApi = {
+  status: () => api.get<SpotifyStatus>("/integrations/spotify"),
+  authorize: () => api.post<{ authorize_url: string }>("/integrations/spotify/authorize"),
+  /** Paste fallback: the full redirect address from the browser. */
+  complete: (url: string) => api.post<SpotifyStatus>("/integrations/spotify/complete", { url }),
+  disconnect: () => api.delete<void>("/integrations/spotify"),
+  playlists: () => api.get<ItemList<SpotifyPlaylist>>("/integrations/spotify/playlists"),
 };

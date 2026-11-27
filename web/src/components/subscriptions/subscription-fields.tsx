@@ -16,6 +16,7 @@ import type {
   SubscriptionSchedule,
   SubscriptionSettingsBody,
 } from "@/lib/api/types";
+import { isSpotifyPlaylistLink } from "@/lib/integrations/spotify";
 import { ACQUISITION_INFO, MODE_INFO, REMOVAL_INFO, SCHEDULE_OPTIONS, describeCron, validateCron } from "@/lib/subscriptions/format";
 import { cn } from "@/lib/utils";
 
@@ -134,6 +135,7 @@ export function SubscriptionFields({
 }) {
   const cronError = state.schedule === "custom" ? validateCron(state.cron) : null;
   const downloadsApply = canAcquire && state.mode !== "metadata_only";
+  const spotify = isSpotifyPlaylistLink(state.url);
   const section = (title: string, children: ReactNode) => (
     <section className="grid gap-3" aria-label={title}>
       {children}
@@ -146,7 +148,15 @@ export function SubscriptionFields({
         section(
           "Source",
           <>
-            <FormField label="Playlist or channel link" error={errors.url}>
+            <FormField
+              label="Playlist or channel link"
+              error={errors.url}
+              hint={
+                spotify
+                  ? "Read through your Spotify connection (Settings → Integrations). Only playlists you own or collaborate on can be monitored."
+                  : "A YouTube playlist or channel, or a Spotify playlist you own or collaborate on."
+              }
+            >
               {(control) => (
                 <Input
                   {...control}
@@ -229,7 +239,13 @@ export function SubscriptionFields({
                 Only authorized sources are ever downloaded, and tracks that probably already exist in your library are skipped instead of
                 downloaded again.
               </p>
-              {mode === "create" &&
+              {spotify ? (
+                <p className="text-xs text-muted-foreground" data-testid="spotify-download-note">
+                  Spotify only provides the track list. Missing songs are searched on YouTube and downloaded only when the result comes from an
+                  authorized source, such as an authorized channel or the provider-wide YouTube grant in Settings → Acquisition.
+                </p>
+              ) : (
+                mode === "create" &&
                 (canAuthorize ? (
                   <div className="flex items-start gap-2">
                     <Checkbox
@@ -247,7 +263,8 @@ export function SubscriptionFields({
                     An administrator must authorize this playlist or channel before anything is downloaded. Until then, missing tracks stay as
                     unavailable slots.
                   </p>
-                ))}
+                ))
+              )}
             </div>
           )}
         </div>

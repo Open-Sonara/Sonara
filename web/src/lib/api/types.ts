@@ -912,6 +912,7 @@ export interface MatchingSettings {
 export interface SettingsGroups extends AllSettings {
   acquisition: AcquisitionSettings;
   matching: MatchingSettings;
+  integrations: IntegrationSettings;
 }
 
 export type AnySettingsGroup = keyof SettingsGroups;
@@ -1010,6 +1011,47 @@ export interface SubscriptionEntry {
   score: number | null;
   download_job_id: UUID | null;
   message: string | null;
+  /** Spotify sources: album and ISRC from the playlist, and scored YouTube candidates. */
+  album?: string | null;
+  isrc?: string | null;
+  found_url?: string | null;
+  found_score?: number | null;
+  found_candidates?: FoundCandidate[];
   first_seen_at: ISODateTime;
   removed_at: ISODateTime | null;
+}
+
+// ---------------------------------------------------------------------------
+// Spotify integration (metadata only)
+
+export interface SpotifyAccount {
+  display_name: string | null;
+  external_user_id: string | null;
+  status: "connected" | "error";
+  last_error: string | null;
+}
+
+export interface SpotifyStatus {
+  configured: boolean;
+  redirect_uri: string | null;
+  connected: boolean;
+  account: SpotifyAccount | null;
+  scopes: string[];
+}
+
+export interface SpotifyPlaylist {
+  id: string;
+  name: string;
+  owner_name: string | null;
+  is_owner: boolean;
+  collaborative: boolean;
+  track_count: number | null;
+  image_url: string | null;
+  url: string;
+  can_monitor: boolean;
+}
+
+export interface IntegrationSettings {
+  spotify_client_id: string | null;
+  spotify_redirect_uri: string | null;
 }

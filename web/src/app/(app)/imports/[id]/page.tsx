@@ -12,6 +12,7 @@ import { FindOnYoutubeDialog } from "@/components/imports/find-dialog";
 import { findProgressLabel, findSummary, isFindRunning } from "@/lib/imports/find";
 import { ImportStateBadge, MatchBar } from "@/components/imports/import-badges";
 import { TrackSearchDialog } from "@/components/imports/track-search-dialog";
+import { useMatchThresholds } from "@/components/imports/use-match-thresholds";
 import { LoadMore } from "@/components/library/cards";
 import { RequirePermission } from "@/components/settings/settings-nav";
 import { Button } from "@/components/ui/button";
@@ -23,13 +24,13 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { EmptyState, ErrorState, ListSkeleton } from "@/components/ui/states";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { importsApi, settingsApi } from "@/lib/api/endpoints";
+import { importsApi } from "@/lib/api/endpoints";
 import { errorMessage, isApiError } from "@/lib/api/errors";
 import { queryKeys } from "@/lib/api/query-keys";
 import type { AcquireResult, ImportDecisionAction, ImportEntry, ImportEntryStatus, Paginated, PlaylistImport } from "@/lib/api/types";
 import { useCurrentUser } from "@/lib/auth/auth-provider";
 import { hasPermission } from "@/lib/auth/permissions";
-import { DEFAULT_THRESHOLDS, importPollInterval, isImportActive, sourceLabel, type MatchThresholds } from "@/lib/imports/match-explain";
+import { importPollInterval, isImportActive, sourceLabel, type MatchThresholds } from "@/lib/imports/match-explain";
 import { invalidatePlaylist } from "@/lib/library/use-playlists";
 import { formatDateTime } from "@/lib/utils/format";
 
@@ -171,15 +172,7 @@ function ImportDetail() {
     queryFn: () => importsApi.get(id),
     refetchInterval: (q) => importPollInterval(q.state.data?.state),
   });
-  const matching = useQuery({
-    queryKey: queryKeys.settingsGroup("matching"),
-    queryFn: () => settingsApi.get("matching"),
-    enabled: hasPermission(user, "system.manage"),
-    staleTime: 5 * 60_000,
-  });
-  const thresholds: MatchThresholds = matching.data
-    ? { auto: matching.data.auto_threshold, review: matching.data.review_threshold }
-    : DEFAULT_THRESHOLDS;
+  const thresholds = useMatchThresholds();
 
   const entriesKey = queryKeys.importEntries(id, filter);
   const entries = useInfiniteQuery({
