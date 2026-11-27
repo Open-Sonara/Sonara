@@ -53,6 +53,20 @@ export const queryKeys = {
   // Phase 6d
   duplicates: (status: string) => ["duplicates", status] as const,
   duplicatesAll: ["duplicates"] as const,
+  // Phase 7a
+  smartFields: ["smart", "fields"] as const,
+  smartTemplates: ["smart", "templates"] as const,
+  smartPlaylist: (id: string) => ["playlists", "smart", id] as const,
+  smartPreview: (config: string) => ["smart", "preview", config] as const,
+  tags: ["tags"] as const,
+  // Phase 7b/7c
+  home: (tz: number) => ["recommendations", "home", tz] as const,
+  mix: (id: string, tz: number) => ["recommendations", "mix", id, tz] as const,
+  hidden: ["recommendations", "hidden"] as const,
+  related: (id: string) => ["artists", "related", id] as const,
+  searchExtras: (q: string) => ["search", "extras", q] as const,
+  searchSuggest: (q: string) => ["search", "suggest", q] as const,
+  searchRecent: ["search", "recent"] as const,
   search: (q: string) => ["search", q] as const,
   playlists: ["playlists", "index"] as const,
   playlist: (id: string) => ["playlists", "detail", id] as const,

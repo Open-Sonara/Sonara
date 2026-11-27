@@ -1,6 +1,7 @@
 "use client";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { ListMusic, Plus } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { toast } from "sonner";
@@ -15,7 +16,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { foldersApi, playlistsApi } from "@/lib/api/endpoints";
 import { errorMessage, isApiError } from "@/lib/api/errors";
 import type { Playlist, PlaylistVisibility } from "@/lib/api/types";
-import { invalidatePlaylist } from "@/lib/library/use-playlists";
+import { invalidatePlaylist, useAddToPlaylist, useCanCreatePlaylists, usePlaylistsIndex, type AddPayload } from "@/lib/library/use-playlists";
 import { useDialogStore, type PlaylistSeed } from "@/stores/dialog-store";
 
 const NAME_MAX = 120;
@@ -233,6 +234,59 @@ function EditPlaylistForm({ playlist, onDone }: { playlist: Playlist; onDone: ()
   );
 }
 
+/** "Add to playlist" as a dialog for narrow screens. */
+function AddToPlaylistDialog({ payload, label, onDone }: { payload: AddPayload; label?: string; onDone: () => void }) {
+  const playlists = usePlaylistsIndex();
+  const add = useAddToPlaylist();
+  const canCreate = useCanCreatePlaylists();
+  const open = useDialogStore((s) => s.open);
+  const own = (playlists.data?.playlists ?? []).filter((p) => p.is_owner && p.kind !== "source_managed" && p.kind !== "smart" && p.id !== payload.playlist_id);
+  return (
+    <Dialog open onOpenChange={(o) => !o && onDone()}>
+      <DialogContent className="max-h-[85dvh] overflow-y-auto sm:max-w-sm" data-testid="add-to-playlist-dialog">
+        <DialogHeader>
+          <DialogTitle>Add to playlist</DialogTitle>
+          {label && <DialogDescription className="truncate">{label}</DialogDescription>}
+        </DialogHeader>
+        <ul className="grid gap-1" aria-label="Your playlists">
+          {canCreate && (
+            <li>
+              <button
+                type="button"
+                onClick={() => open({ kind: "create-playlist", folderId: null, seed: { trackIds: payload.track_ids, albumId: payload.album_id, artistId: payload.artist_id, label } })}
+                className="flex w-full items-center gap-2 rounded-lg px-3 py-2.5 text-left text-sm font-medium outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <Plus className="size-4" aria-hidden /> New playlist…
+              </button>
+            </li>
+          )}
+          {playlists.isPending ? (
+            <li className="px-3 py-2 text-sm text-muted-foreground">Loading playlists…</li>
+          ) : own.length === 0 ? (
+            <li className="px-3 py-2 text-sm text-muted-foreground">No playlists yet</li>
+          ) : (
+            own.map((playlist) => (
+              <li key={playlist.id}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void add(playlist, payload);
+                    onDone();
+                  }}
+                  className="flex w-full min-w-0 items-center gap-2 rounded-lg px-3 py-2.5 text-left text-sm outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <ListMusic className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+                  <span className="truncate">{playlist.name}</span>
+                </button>
+              </li>
+            ))
+          )}
+        </ul>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 /** Hosts the playlist/folder dialogs opened from menus anywhere in the app. */
 export function PlaylistDialogs() {
   const router = useRouter();
@@ -243,6 +297,7 @@ export function PlaylistDialogs() {
 
   return (
     <>
+      {dialog?.kind === "add-to-playlist" && <AddToPlaylistDialog payload={dialog.payload} label={dialog.label} onDone={close} />}
       {dialog?.kind === "edit-playlist" && (
         <EditPlaylistDialog playlist={dialog.playlist} open onOpenChange={(open) => !open && close()} />
       )}

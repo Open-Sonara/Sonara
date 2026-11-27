@@ -4,7 +4,7 @@ import { CSRF_HEADER, getCsrfToken, setCsrfToken } from "./csrf";
 export const API_BASE = "/api/v1";
 
 export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
-export type QueryValue = string | number | boolean | null | undefined;
+export type QueryValue = string | number | boolean | null | undefined | readonly (string | number)[];
 
 export interface RequestOptions {
   method?: HttpMethod;
@@ -49,7 +49,9 @@ export function buildUrl(path: string, query?: Record<string, QueryValue>): stri
     const params = new URLSearchParams();
     for (const [key, value] of Object.entries(query)) {
       if (value === undefined || value === null || value === "") continue;
-      params.append(key, String(value));
+      // Arrays become repeated parameters (?ids=a&ids=b).
+      if (Array.isArray(value)) for (const item of value) params.append(key, String(item));
+      else params.append(key, String(value));
     }
     const qs = params.toString();
     if (qs) url += `?${qs}`;

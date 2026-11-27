@@ -5,7 +5,9 @@ import { usePathname } from "next/navigation";
 import {
   Activity,
   AudioWaveform,
+  Compass,
   FolderOpen,
+  Hash,
   KeyRound,
   Layers,
   Mail,
@@ -39,6 +41,7 @@ export const ACCOUNT_SECTIONS: SettingsSection[] = [
   { href: "/settings/profile", label: "Profile", icon: UserRound },
   { href: "/settings/appearance", label: "Appearance", icon: Palette },
   { href: "/settings/playback", label: "Playback", icon: SlidersHorizontal },
+  { href: "/settings/recommendations", label: "Recommendations", icon: Compass },
   { href: "/settings/sessions", label: "Sessions", icon: MonitorSmartphone },
   { href: "/settings/integrations", label: "Integrations", icon: Plug },
 ];
@@ -48,6 +51,7 @@ export const ADMIN_SECTIONS: SettingsSection[] = [
   { href: "/settings/invites", label: "Invites", icon: Mail, permission: "users.manage" },
   { href: "/settings/library", label: "Library folders", icon: FolderOpen, permission: "library.manage" },
   { href: "/settings/genres", label: "Genres", icon: Tags, permission: "metadata.edit" },
+  { href: "/settings/tags", label: "Tags", icon: Hash, permission: "metadata.edit" },
   { href: "/settings/metadata", label: "Metadata", icon: Layers, permission: "metadata.edit" },
   { href: "/settings/analysis", label: "Audio analysis", icon: AudioWaveform, permission: "metadata.edit" },
   { href: "/settings/acquisition", label: "Acquisition", icon: ShieldCheck, permission: "acquisition.manage" },

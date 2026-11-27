@@ -9,7 +9,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { SelectField } from "@/components/ui/fields";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { tracksApi } from "@/lib/api/endpoints";
+import { tagsApi, tracksApi } from "@/lib/api/endpoints";
 import { errorMessage, isApiError } from "@/lib/api/errors";
 import {
   BULK_FIELDS,
@@ -25,6 +25,7 @@ import {
 import { fieldLabel } from "@/lib/metadata/sources";
 import { ArtistListInput } from "./artist-list-input";
 import { GenrePicker } from "./genre-picker";
+import { TagPicker } from "./tag-picker";
 import { TriStateField } from "./tri-state";
 import { useEditToast, useRefreshCatalog } from "./use-metadata-actions";
 
@@ -65,11 +66,20 @@ function BulkForm({ trackIds, onDone, onCancel }: { trackIds: string[]; onDone: 
   const patch = (p: Partial<BulkFormState>) => setState((s) => ({ ...s, ...p }));
   const apply = (field: BulkField, on: boolean) => setState((s) => ({ ...s, apply: { ...s.apply, [field]: on } }));
 
+  const [addTags, setAddTags] = useState<string[]>([]);
+  const [removeTags, setRemoveTags] = useState<string[]>([]);
+  const tagChanges = addTags.length > 0 || removeTags.length > 0;
+  const anyChanges = bulkHasChanges(body) || tagChanges;
   const save = useMutation({
-    mutationFn: () => tracksApi.bulkEdit(body),
+    mutationFn: async () => {
+      const changeSet = bulkHasChanges(body) ? await tracksApi.bulkEdit(body) : null;
+      // Tags are set separately (they aren't part of the edit history).
+      if (tagChanges) await tagsApi.bulk({ track_ids: trackIds, add_tag_ids: addTags, remove_tag_ids: removeTags });
+      return changeSet;
+    },
     onSuccess: (changeSet) => {
       void refresh();
-      editToast(`Edited ${count.toLocaleString()} track${count === 1 ? "" : "s"}`, changeSet.undoable ? changeSet.id : null);
+      editToast(`Edited ${count.toLocaleString()} track${count === 1 ? "" : "s"}`, changeSet?.undoable ? changeSet.id : null);
       onDone();
     },
     onError: (error) => {
@@ -88,7 +98,7 @@ function BulkForm({ trackIds, onDone, onCancel }: { trackIds: string[]; onDone: 
     event.preventDefault();
     const next = validateBulkForm(state, count);
     setErrors(next);
-    if (Object.keys(next).length === 0 && bulkHasChanges(body)) save.mutate();
+    if (Object.keys(next).length === 0 && anyChanges) save.mutate();
   };
 
   return (
@@ -165,6 +175,20 @@ function BulkForm({ trackIds, onDone, onCancel }: { trackIds: string[]; onDone: 
           </div>
         )}
       </ApplyRow>
+      <fieldset className="grid min-w-0 gap-2 rounded-xl border bg-background/40 p-3" data-testid="bulk-tags">
+        <legend className="px-1 text-sm font-medium">Tags</legend>
+        <p className="text-xs text-muted-foreground">Add or remove custom tags on every selected track. Other tags stay as they are.</p>
+        <div className="grid min-w-0 gap-3 sm:grid-cols-2">
+          <div className="grid min-w-0 gap-1">
+            <span className="text-xs font-medium text-muted-foreground">Add</span>
+            <TagPicker value={addTags} onChange={setAddTags} label="tags to add" exclude={removeTags} />
+          </div>
+          <div className="grid min-w-0 gap-1">
+            <span className="text-xs font-medium text-muted-foreground">Remove</span>
+            <TagPicker value={removeTags} onChange={setRemoveTags} label="tags to remove" exclude={addTags} canCreate={false} />
+          </div>
+        </div>
+      </fieldset>
       <fieldset className="grid min-w-0 gap-2 rounded-xl border bg-background/40 p-3">
         <legend className="px-1 text-sm font-medium">Locks</legend>
         <p className="text-xs text-muted-foreground">Lock fields to keep their current values through rescans, or unlock them to follow the files again.</p>
@@ -193,7 +217,7 @@ function BulkForm({ trackIds, onDone, onCancel }: { trackIds: string[]; onDone: 
         <Button type="button" variant="outline" onClick={onCancel}>
           Cancel
         </Button>
-        <Button type="submit" disabled={!bulkHasChanges(body) || save.isPending || count > MAX_BULK_TRACKS}>
+        <Button type="submit" disabled={!anyChanges || save.isPending || count > MAX_BULK_TRACKS}>
           {save.isPending ? "Saving…" : `Edit ${count.toLocaleString()} track${count === 1 ? "" : "s"}`}
         </Button>
       </DialogFooter>

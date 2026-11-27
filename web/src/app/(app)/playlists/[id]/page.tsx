@@ -35,6 +35,7 @@ import { invalidatePlaylist } from "@/lib/library/use-playlists";
 import { useDebouncedValue } from "@/lib/utils/use-debounced-value";
 import { useDialogStore } from "@/stores/dialog-store";
 import { usePlayerStore } from "@/stores/player-store";
+import { SmartPlaylistPanel } from "@/components/smart/smart-playlist-panel";
 
 const PAGE_SIZE = 200;
 
@@ -120,7 +121,10 @@ export default function PlaylistPage() {
   const positional = sort === "position" && direction === "asc" && !q;
   // Source-managed playlists mirror a subscription; the API refuses edits.
   const managed = playlist?.kind === "source_managed";
-  const canEdit = Boolean(playlist?.is_owner) && !managed;
+  // Smart playlists take their entries from rules; the API refuses manual adds, removals and reordering.
+  const smart = playlist?.kind === "smart";
+  const canManage = Boolean(playlist?.is_owner) && !managed;
+  const canEdit = canManage && !smart;
   const subscriptions = useQuery({
     queryKey: queryKeys.subscriptions,
     queryFn: subscriptionsApi.list,
@@ -257,7 +261,7 @@ export default function PlaylistPage() {
           <div className="grid min-w-0 gap-2">
             <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-[0.1em] text-muted-foreground">
               <VisibilityIcon className="size-3.5" aria-hidden />
-              {playlist.visibility === "private" ? "Private playlist" : "Playlist · visible to all users"}
+              {smart ? "Smart playlist" : "Playlist"}{playlist.visibility === "private" ? " · private" : " · visible to all users"}
             </p>
             <h1 className="break-words text-3xl font-semibold tracking-[-0.03em] text-balance md:text-5xl" data-testid="playlist-title">
               {playlist.name}
@@ -281,7 +285,7 @@ export default function PlaylistPage() {
             void loadAllTracks().then((all) => playTracks(all, 0, { context: { type: "playlist", id }, shuffle }));
           }}
           extraButtons={
-            !canEdit ? (
+            !canManage ? (
               <Button variant="outline" size="lg" className="h-11 rounded-full" onClick={() => void duplicate()}>
                 <Copy aria-hidden /> Duplicate
               </Button>
@@ -289,7 +293,7 @@ export default function PlaylistPage() {
           }
           extraMenu={
             <>
-              {canEdit && (
+              {canManage && (
                 <DropdownMenuItem onSelect={() => setEditing(true)}>
                   <Pencil aria-hidden /> Edit details
                 </DropdownMenuItem>
@@ -297,7 +301,7 @@ export default function PlaylistPage() {
               <DropdownMenuItem onSelect={() => void duplicate()}>
                 <Copy aria-hidden /> Duplicate
               </DropdownMenuItem>
-              {canEdit && (
+              {canManage && (
                 <DropdownMenuItem variant="destructive" onSelect={() => openDialog({ kind: "delete-playlist", id, name: playlist.name, navigateAway: true })}>
                   <Trash2 aria-hidden /> Delete
                 </DropdownMenuItem>
@@ -307,6 +311,7 @@ export default function PlaylistPage() {
         />
       </header>
 
+      {smart && <SmartPlaylistPanel id={id} isOwner={playlist.is_owner} />}
       {managed && (
         <div className="flex flex-wrap items-center gap-3 rounded-xl border bg-card p-3 text-sm" data-testid="source-managed-banner">
           <Rss className="size-4 shrink-0 text-brand-text" aria-hidden />
@@ -379,7 +384,9 @@ export default function PlaylistPage() {
             description={
               managed
                 ? "Tracks appear here after the subscription’s next successful sync."
-                : canEdit
+                : smart
+                  ? "No tracks match the rules right now. Edit the rules, or wait for music that matches."
+                  : canEdit
                   ? "Use “Add to playlist” on any track, album or artist."
                   : "The owner hasn’t added anything yet."
             }
@@ -406,7 +413,7 @@ export default function PlaylistPage() {
         />
       )}
 
-      {canEdit && <EditPlaylistDialog playlist={playlist} open={editing} onOpenChange={setEditing} />}
+      {canManage && <EditPlaylistDialog playlist={playlist} open={editing} onOpenChange={setEditing} />}
     </div>
   );
 }

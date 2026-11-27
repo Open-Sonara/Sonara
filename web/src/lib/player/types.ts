@@ -43,3 +43,13 @@ export type PlaybackStatus = "idle" | "loading" | "ready" | "buffering" | "error
 export function artistNames(track: Pick<Track, "artists">): string {
   return track.artists.map((a) => a.name).join(", ");
 }
+
+/** Context types the server stores with the queue and plays; anything else (genre, radio, mix…) stays client-side. */
+const SERVER_CONTEXT_TYPES = new Set(["album", "artist", "playlist", "liked", "search", "queue"]);
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** The context as the API accepts it, or null for client-only contexts. */
+export function serverContext(context: PlaybackContext | null | undefined): PlaybackContext | null {
+  if (!context || !SERVER_CONTEXT_TYPES.has(context.type)) return null;
+  return { type: context.type, id: context.id && UUID.test(context.id) ? context.id : null };
+}

@@ -63,7 +63,7 @@ export const FEATURES: Record<FeatureKey, Feature> = {
     label: "Discover",
     href: "/discover",
     icon: Compass,
-    phase: 7,
+    phase: null,
     description: "Recommendations, mixes and radio generated from your own library and listening.",
   },
   library: {
@@ -127,7 +127,7 @@ export const FEATURES: Record<FeatureKey, Feature> = {
     label: "Smart Playlists",
     href: "/smart-playlists",
     icon: Sparkles,
-    phase: 7,
+    phase: null,
     description: "Playlists that update themselves from rules you define.",
   },
   imports: {

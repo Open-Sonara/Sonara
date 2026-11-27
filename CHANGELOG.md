@@ -71,6 +71,15 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
   spelling-insensitive matching, aliases, an ignore list, review-flagged genres from unknown tags, and
   create/rename/re-parent/merge/delete; tracks and albums filterable by genre (including sub-genres), uncategorized
   and era (decades from release years, future decades automatic). Files scanned before the upgrade are re-read once.
+- Web UI for Phase 7: a smart playlist rule builder (nested any/all groups, live preview, templates, errors
+  shown on the rule that caused them) and smart playlist pages with refresh and reshuffle; custom tags in the
+  editor, bulk edit, tag pages and Settings → Tags; 1-5 star ratings. Home now shows recommendation shelves
+  (Start here for new listeners), Discover lists the day's mixes, mixes open as pages that can be saved as
+  playlists, Start radio keeps the queue filled, artist pages show Fans also like, and Don't recommend plus
+  Settings → Recommendations (unhide, diversity, On Repeat period). Search shows removable interpretation
+  chips, Save as smart playlist, playlists/genres/moods/tags, suggestions and recent searches. Add to playlist
+  opens as a dialog on narrow screens. Plays started from mixes, radio, genre/mood/tag pages and Recently
+  Played are recorded again (the player sent context types the server rejected).
 - Phrase search (Phase 7c backend): searches like "chill songs under four minutes", "unplayed rock" or "favorite
   songs by …" are understood as filters (shown as removable chips, reusable as smart playlist rules) while other
   words still match names; playlists, genres, moods and tags in results; suggestions; recent searches synced

@@ -4,16 +4,15 @@ import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { useSyncExternalStore } from "react";
 import { AlertTriangle, ArrowRight, Disc3, FolderOpen, FolderPlus } from "lucide-react";
-import { AlbumCard, CARD_GRID, CardGridSkeleton } from "@/components/library/cards";
 import { ACTIVE_SCAN_STATES, ScanAllButtons, useScans } from "@/components/library/scan-controls";
-import { TrackList } from "@/components/library/track-list";
+import { HomeShelves } from "@/components/discovery/recommendations";
 import { RootHealthSummary, rootHealthProblem } from "@/components/settings/root-health";
 import { SystemHealthCard } from "@/components/settings/system-status";
 import { Button } from "@/components/ui/button";
 import { PathText } from "@/components/ui/path-text";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ErrorState } from "@/components/ui/states";
-import { albumsApi, historyApi, libraryApi, scansApi } from "@/lib/api/endpoints";
+import { libraryApi, scansApi } from "@/lib/api/endpoints";
 import { queryKeys } from "@/lib/api/query-keys";
 import type { LibraryStats } from "@/lib/api/types";
 import { useCurrentUser } from "@/lib/auth/auth-provider";
@@ -28,19 +27,6 @@ function subscribeMinute(onChange: () => void) {
 
 function useHour(): number | null {
   return useSyncExternalStore(subscribeMinute, () => new Date().getHours(), () => null);
-}
-
-function SectionTitle({ title, href, linkLabel }: { title: string; href?: string; linkLabel?: string }) {
-  return (
-    <div className="flex items-end justify-between gap-3">
-      <h2 className="text-lg font-semibold tracking-tight">{title}</h2>
-      {href && (
-        <Link href={href} className="inline-flex items-center gap-1 rounded text-sm font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
-          {linkLabel ?? "See all"} <ArrowRight className="size-3.5" aria-hidden />
-        </Link>
-      )}
-    </div>
-  );
 }
 
 function StatsStrip({ stats }: { stats: LibraryStats }) {
@@ -157,16 +143,6 @@ export default function HomePage() {
 
   const stats = useQuery({ queryKey: queryKeys.libraryStats, queryFn: scansApi.stats, enabled: canView });
   const hasMusic = (stats.data?.tracks ?? 0) > 0;
-  const recentAlbums = useQuery({
-    queryKey: ["albums", "home-recent"],
-    queryFn: () => albumsApi.list({ sort: "added", limit: 10 }),
-    enabled: canView && hasMusic,
-  });
-  const history = useQuery({
-    queryKey: [...queryKeys.history, "home"],
-    queryFn: () => historyApi.list({ limit: 6 }),
-    enabled: canStream && hasMusic,
-  });
 
   return (
     <div className="grid min-w-0 grid-cols-1 gap-8 animate-fade-in">
@@ -186,6 +162,11 @@ export default function HomePage() {
         <EmptyLibraryPanel canManage={canManage} />
       ) : (
         <>
+          {canStream ? (
+            <HomeShelves />
+          ) : (
+            <p className="text-sm text-muted-foreground">Recommendations need permission to play music.</p>
+          )}
           <StatsStrip stats={stats.data} />
           {(stats.data.missing_files > 0 || stats.data.unreadable_files > 0) && (
             <div className="flex items-start gap-2.5 rounded-xl border border-warning/40 bg-warning/10 p-3 text-sm">
@@ -200,35 +181,6 @@ export default function HomePage() {
                 )}
               </p>
             </div>
-          )}
-          <section aria-label="Recently added" className="grid min-w-0 gap-4">
-            <SectionTitle title="Recently added" href="/albums" linkLabel="All albums" />
-            {recentAlbums.isPending ? (
-              <CardGridSkeleton count={5} />
-            ) : recentAlbums.isError ? (
-              <ErrorState error={recentAlbums.error} title="Couldn’t load recent albums" onRetry={() => void recentAlbums.refetch()} />
-            ) : (
-              <div className={CARD_GRID} role="list">
-                {recentAlbums.data.items.map((album, i) => (
-                  <div role="listitem" key={album.id} className="min-w-0">
-                    <AlbumCard album={album} priority={i < 5} />
-                  </div>
-                ))}
-              </div>
-            )}
-          </section>
-          {history.data && history.data.items.length > 0 && (
-            <section aria-label="Recently played" className="grid min-w-0 gap-3">
-              <SectionTitle title="Recently played" href="/recent" />
-              <TrackList
-                tracks={history.data.items.map((i) => i.track)}
-                context={{ type: "history", id: null }}
-                label="Recently played"
-                showArtwork
-                showAlbum
-                numbering="index"
-              />
-            </section>
           )}
         </>
       )}

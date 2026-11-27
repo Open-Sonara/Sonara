@@ -28,7 +28,7 @@ _Last updated: 2026-11-27_
 | Deploy | Server, web, gateway Dockerfiles; docker-compose.yml; .env.example | 🚧 | Caddyfile validated locally; images build in CI |
 | CI/CD | Lint/type/test workflows; multi-arch GHCR publishing | 🚧 | |
 | Tests | Backend unit + integration (314 tests through Phase 7c) | ✅ | Spotify and MusicBrainz against mock web services; audio analysis against synthesized signals |
-| Tests | Playwright e2e (setup, auth, admin, library, playlists, imports, downloads, subscriptions, integrations, metadata, review, layout, mobile — 23 tests) | ✅ | Passed locally against API + worker + scheduler behind the real Caddy config; CI blocked by GitHub billing lock |
+| Tests | Playwright e2e (setup, auth, admin, library, playlists, imports, downloads, subscriptions, integrations, metadata, review, smart playlists, discovery, layout, mobile — 31 tests) | ✅ | Passed locally against API + worker + scheduler behind the real Caddy config; CI blocked by GitHub billing lock |
 | Docs | README, INSTALLATION, CONFIGURATION, TROUBLESHOOTING, API, SECURITY, CONTRIBUTING, AGENTS, CHANGELOG | ✅ | Kept current with each change |
 
 ## Phase 2 — Core music library
@@ -106,9 +106,10 @@ _Last updated: 2026-11-27_
 | 7a: Smart playlists: rule engine (29 fields, nested all/any groups), preview, ordering incl. stable random, limits, materialized entries | ✅ | Migration 0013 |
 | 7a: Refresh on imports, metadata/genre/mood/tag changes, analysis/enrichment, owner's listening/likes/ratings; scheduled refresh | ✅ | |
 | 7a: Custom tags; track ratings | ✅ | |
-| 7a: Web UI (rule builder, templates, tags, ratings) | ⬜ | |
-| 7b: Recommendations (daily mixes, discover, on repeat, repeat rewind, new in library, time of day, mood mixes), artist/track radio, related artists, hiding, diversity, cold start | ✅ | Backend; migration 0014. Web UI ⬜ |
-| 7c: Phrase search ("electronic from the 2010s", "unplayed rock"), playlists/genres/moods/tags in results, suggestions, recent searches | ✅ | Backend. Web UI ⬜ |
+| 7a: Web UI (rule builder, templates, tags, ratings) | ✅ | |
+| 7b: Recommendations (daily mixes, discover, on repeat, repeat rewind, new in library, time of day, mood mixes), artist/track radio, related artists, hiding, diversity, cold start | ✅ | Migration 0014 |
+| 7c: Phrase search ("electronic from the 2010s", "unplayed rock"), playlists/genres/moods/tags in results, suggestions, recent searches | ✅ | |
+| 7b–7c: Web UI (home shelves, Discover, mix pages, radio, Fans also like, Don't recommend, recommendation settings, search chips, suggestions, recent searches) | ✅ | |
 
 ## Phases 8–10
 Not started. See [ROADMAP.md](../ROADMAP.md).

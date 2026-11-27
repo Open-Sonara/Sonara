@@ -44,7 +44,7 @@ test.describe("library browsing and playback", () => {
     const album = await findAlbum(page.request, 1);
     const word = album!.title.split(/\s+/)[0];
     await page.goto("/search");
-    await page.getByRole("searchbox", { name: "Search your library" }).fill(word);
+    await page.getByRole("combobox", { name: "Search your library" }).fill(word);
     await expect(page.getByRole("region", { name: "Albums" })).toContainText(album!.title);
     await expect(page).toHaveURL(new RegExp(`/search\\?q=${encodeURIComponent(word)}`));
   });

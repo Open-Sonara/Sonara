@@ -2,7 +2,9 @@
 
 import { useParams } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
-import { ImageOff, ImageUp, Merge, Mic2, PencilLine } from "lucide-react";
+import { ImageOff, ImageUp, Merge, Mic2, PencilLine, Radio } from "lucide-react";
+import { startRadio } from "@/components/discovery/radio";
+import { RelatedArtists } from "@/components/discovery/related-artists";
 import { useState } from "react";
 import { AlbumCard, CARD_GRID } from "@/components/library/cards";
 import { CollectionActions } from "@/components/library/collection-actions";
@@ -100,11 +102,16 @@ function ArtistBody({ artist }: { artist: ArtistDetail }) {
           favorite={{ type: "artist", id: artist.id }}
           addPayload={{ artist_id: artist.id }}
           extraButtons={
-            canEdit ? (
-              <Button variant="outline" className="h-11 rounded-full px-4" onClick={() => setEditing(true)}>
-                <PencilLine aria-hidden /> Edit artist
+            <>
+              <Button variant="outline" className="h-11 rounded-full px-4" onClick={() => void startRadio("artist", artist.id, artist.name)} disabled={artist.track_count === 0}>
+                <Radio aria-hidden /> Start radio
               </Button>
-            ) : undefined
+              {canEdit && (
+                <Button variant="outline" className="h-11 rounded-full px-4" onClick={() => setEditing(true)}>
+                  <PencilLine aria-hidden /> Edit artist
+                </Button>
+              )}
+            </>
           }
           extraMenu={
             canEdit ? (
@@ -146,6 +153,7 @@ function ArtistBody({ artist }: { artist: ArtistDetail }) {
         <EmptyState icon={Mic2} title="No tracks for this artist" />
       )}
       <AlbumSection title="Albums" albums={artist.albums} />
+      <RelatedArtists artistId={artist.id} />
       <AlbumSection title="Appears on" albums={artist.appears_on} />
       {canEdit && <ArtistEditorDialog artist={artist} open={editing} onOpenChange={setEditing} />}
       {canEdit && merging && <MergeDialog kind="artist" current={{ id: artist.id, name: artist.name }} open onOpenChange={setMerging} />}

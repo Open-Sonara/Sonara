@@ -18,6 +18,7 @@ import { eraCounts, eraRange, eraTitle, sortEras } from "@/lib/metadata/eras";
 import { buildGenreTree, needsReview, withTracks, type GenreNode } from "@/lib/metadata/genre-tree";
 import { cn } from "@/lib/utils";
 import { LanguageSection, MoodSections } from "./moods-and-languages";
+import { TagSection } from "./tags-browse";
 
 const TILE_GRID = "grid min-w-0 grid-cols-1 items-start gap-3 sm:grid-cols-2 xl:grid-cols-3";
 const tileClass =
@@ -110,7 +111,7 @@ export function GenresOverview() {
       <div className="grid gap-2">
         <PageHeader
           title="Genres"
-          description="Browse by genre, mood, activity, era and language. Genres come from your files’ tags (spellings like “Hip-Hop” and “hip hop” are merged), MusicBrainz and your own edits; a track can have several."
+          description="Browse by genre, mood, activity, era, language and tag. Genres come from your files’ tags (spellings like “Hip-Hop” and “hip hop” are merged), MusicBrainz and your own edits; a track can have several."
           className="pb-0"
           actions={
             canEdit ? (
@@ -182,6 +183,7 @@ export function GenresOverview() {
       <MoodSections />
       <ErasSection />
       <LanguageSection />
+      <TagSection />
     </div>
   );
 }

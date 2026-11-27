@@ -1,5 +1,5 @@
 import type { PatchQueueRequest, PutQueueRequest, RepeatModeApi } from "@/lib/api/types";
-import type { PlaybackContext, QueueEntry, RepeatMode } from "./types";
+import { serverContext, type PlaybackContext, type QueueEntry, type RepeatMode } from "./types";
 
 /** The parts of the local queue the server remembers. */
 export interface QueueSnapshot {
@@ -64,7 +64,7 @@ export function putBodyFor(
     position_ms: Math.max(0, Math.round(positionMs)),
     shuffle: snapshot.shuffle,
     repeat_mode: snapshot.repeat as RepeatModeApi,
-    context: options.context ?? null,
+    context: serverContext(options.context),
     ...(options.expectedVersion !== undefined ? { expected_version: options.expectedVersion } : {}),
   };
 }

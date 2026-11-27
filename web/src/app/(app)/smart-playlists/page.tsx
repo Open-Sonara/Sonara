@@ -1,8 +1,7 @@
-import type { Metadata } from "next";
-import { UnavailableFeature } from "@/components/layout/unavailable-feature";
+"use client";
 
-export const metadata: Metadata = { title: "Smart Playlists" };
+import { SmartPlaylistsOverview } from "@/components/smart/smart-playlists-overview";
 
-export default function Page() {
-  return <UnavailableFeature feature="smart-playlists" />;
+export default function SmartPlaylistsPage() {
+  return <SmartPlaylistsOverview />;
 }

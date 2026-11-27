@@ -1,17 +1,21 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { AudioWaveform, Disc3, Heart, ListEnd, ListMusic, ListStart, Mic2, PencilLine, Plus, Tags } from "lucide-react";
+import { AudioWaveform, Check, Disc3, EyeOff, Radio, Heart, ListEnd, ListMusic, ListStart, Mic2, PencilLine, Plus, Star, Tags } from "lucide-react";
 import type { ReactNode } from "react";
 import type { ApiTrack } from "@/lib/api/types";
 import { addTracksToQueue, playNextTracks } from "@/lib/library/play";
+import { RATING_VALUES, ratingLabel } from "@/lib/library/ratings";
 import { isPlayable } from "@/lib/library/track-mapping";
+import { startRadio, useHideFromRecommendations } from "@/components/discovery/radio";
+import { useRateTrack } from "./star-rating";
 import { useToggleTrackLike } from "@/lib/library/use-likes";
 import { useAddToPlaylist, useCanCreatePlaylists, usePlaylistsIndex, type AddPayload } from "@/lib/library/use-playlists";
 import { useAuth } from "@/lib/auth/auth-provider";
 import { hasPermission } from "@/lib/auth/permissions";
 import { useDialogStore } from "@/stores/dialog-store";
 import { useMetadataDialogStore } from "@/stores/metadata-dialog-store";
+import { useMediaQuery } from "@/lib/utils/use-media-query";
 import { useTrackLiked } from "@/stores/likes-store";
 import type { MenuKit } from "./menu-kit";
 
@@ -22,7 +26,7 @@ export function AddToPlaylistItems({ kit, payload, label }: { kit: MenuKit; payl
   const canCreate = useCanCreatePlaylists();
   const open = useDialogStore((s) => s.open);
   // Source-managed playlists mirror a subscription and can’t take manual additions.
-  const own = (playlists.data?.playlists ?? []).filter((p) => p.is_owner && p.kind !== "source_managed" && p.id !== payload.playlist_id);
+  const own = (playlists.data?.playlists ?? []).filter((p) => p.is_owner && p.kind !== "source_managed" && p.kind !== "smart" && p.id !== payload.playlist_id);
   return (
     <>
         {canCreate && (
@@ -54,8 +58,17 @@ export function AddToPlaylistItems({ kit, payload, label }: { kit: MenuKit; payl
   );
 }
 
-/** "Add to playlist ▸" submenu. */
+/** "Add to playlist ▸" submenu; on narrow screens a menu item that opens a dialog (a submenu would run off the screen). */
 export function AddToPlaylistSub({ kit, payload, label, disabled }: { kit: MenuKit; payload: AddPayload; label?: string; disabled?: boolean }) {
+  const narrow = useMediaQuery("(max-width: 639px)");
+  const openDialog = useDialogStore((s) => s.open);
+  if (narrow) {
+    return (
+      <kit.Item disabled={disabled} onSelect={() => openDialog({ kind: "add-to-playlist", payload, label })}>
+        <ListMusic aria-hidden /> Add to playlist…
+      </kit.Item>
+    );
+  }
   return (
     <kit.Sub>
       <kit.SubTrigger disabled={disabled}>
@@ -77,6 +90,8 @@ export function TrackMenuItems({ kit, track, extra }: { kit: MenuKit; track: Api
   const { user } = useAuth();
   const canEdit = hasPermission(user, "metadata.edit");
   const openMetadata = useMetadataDialogStore((s) => s.open);
+  const rate = useRateTrack();
+  const hide = useHideFromRecommendations();
   const genres = track.genres ?? [];
   return (
     <>
@@ -87,6 +102,9 @@ export function TrackMenuItems({ kit, track, extra }: { kit: MenuKit; track: Api
         <ListEnd aria-hidden /> Add to queue
       </kit.Item>
       <AddToPlaylistSub kit={kit} payload={{ track_ids: [track.id] }} label={track.title} />
+      <kit.Item disabled={!playable} onSelect={() => void startRadio("track", track.id, track.title)}>
+        <Radio aria-hidden /> Start radio
+      </kit.Item>
       <kit.Separator />
       {track.album && (
         <kit.Item onSelect={() => router.push(`/albums/${track.album!.id}`)}>
@@ -133,6 +151,43 @@ export function TrackMenuItems({ kit, track, extra }: { kit: MenuKit; track: Api
       <kit.Item onSelect={() => void toggleLike(track.id, !liked)}>
         <Heart aria-hidden fill={liked ? "currentColor" : "none"} /> {liked ? "Remove from Liked Songs" : "Add to Liked Songs"}
       </kit.Item>
+      <kit.Sub>
+        <kit.SubTrigger>
+          <Star aria-hidden /> {track.rating ? `Rated ${ratingLabel(track.rating).toLowerCase()}` : "Rate"}
+        </kit.SubTrigger>
+        <kit.SubContent className="w-auto min-w-0">
+          {RATING_VALUES.map((value) => (
+            <kit.Item key={value} onSelect={() => rate(track.id, value)}>
+              <span className="flex items-center gap-0.5" aria-hidden>
+                {RATING_VALUES.map((v) => (
+                  <Star key={v} className={v <= value ? "size-3.5 fill-current text-brand" : "size-3.5 text-muted-foreground"} />
+                ))}
+              </span>
+              <span className="sr-only">{ratingLabel(value)}</span>
+              {track.rating === value && <Check className="ml-auto" aria-label="Current rating" />}
+            </kit.Item>
+          ))}
+          {track.rating ? (
+            <>
+              <kit.Separator />
+              <kit.Item onSelect={() => rate(track.id, null)}>Clear rating</kit.Item>
+            </>
+          ) : null}
+        </kit.SubContent>
+      </kit.Sub>
+      <kit.Sub>
+        <kit.SubTrigger>
+          <EyeOff aria-hidden /> Don’t recommend
+        </kit.SubTrigger>
+        <kit.SubContent className="w-auto min-w-0 max-w-64">
+          <kit.Item onSelect={() => void hide("track", track.id, `“${track.title}”`)}>This track</kit.Item>
+          {track.artists.map((artist) => (
+            <kit.Item key={artist.id} onSelect={() => void hide("artist", artist.id, artist.name)}>
+              <span className="truncate">{artist.name}</span>
+            </kit.Item>
+          ))}
+        </kit.SubContent>
+      </kit.Sub>
       <kit.Separator />
       <kit.Item onSelect={() => openMetadata({ kind: "analysis", trackId: track.id, title: track.title })}>
         <AudioWaveform aria-hidden /> Audio analysis

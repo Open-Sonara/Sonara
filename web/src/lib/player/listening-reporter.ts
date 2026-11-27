@@ -1,5 +1,5 @@
 import type { PlaybackEventRequest, PlaybackEventResponse } from "@/lib/api/types";
-import type { PlaybackContext } from "./types";
+import { serverContext, type PlaybackContext } from "./types";
 
 export const REPORT_INTERVAL_MS = 15_000;
 /** Larger jumps between two time updates are seeks, not listening. */
@@ -113,7 +113,7 @@ export class ListeningReporter {
       started_at: new Date(s.startedAt).toISOString(),
       played_ms: Math.round(s.playedMs),
       final,
-      context: s.context,
+      context: serverContext(s.context),
     };
     this.send(body, { keepalive })
       .then((result) => {

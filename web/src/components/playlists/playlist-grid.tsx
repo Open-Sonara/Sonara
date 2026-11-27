@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { Heart, ListMusic, Plus } from "lucide-react";
+import { Heart, ListMusic, Plus, Sparkles } from "lucide-react";
 import { CARD_GRID, CardGridSkeleton } from "@/components/library/cards";
 import { Mosaic, Artwork } from "@/components/player/artwork";
 import { Button } from "@/components/ui/button";
@@ -21,7 +21,7 @@ export function PlaylistCover({ playlist, className, size = 256 }: { playlist: P
   );
 }
 
-function PlaylistCard({ playlist }: { playlist: Playlist }) {
+export function PlaylistCard({ playlist }: { playlist: Playlist }) {
   return (
     <article className="group relative grid min-w-0 content-start gap-2" data-testid="playlist-card">
       <PlaylistCover playlist={playlist} className="aspect-square w-full" />
@@ -53,9 +53,16 @@ export function PlaylistGrid() {
   return (
     <div className="grid min-w-0 gap-5">
       {canCreate && (
-        <Button variant="outline" className="justify-self-start" onClick={() => open({ kind: "create-playlist", folderId: null, seed: null })}>
-          <Plus aria-hidden /> New playlist
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" onClick={() => open({ kind: "create-playlist", folderId: null, seed: null })}>
+            <Plus aria-hidden /> New playlist
+          </Button>
+          <Button asChild variant="outline">
+            <Link href="/smart-playlists/new">
+              <Sparkles aria-hidden /> New smart playlist
+            </Link>
+          </Button>
+        </div>
       )}
       <div className={CARD_GRID} role="list" aria-label="Playlists">
         <div role="listitem" className="min-w-0">

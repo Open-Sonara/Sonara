@@ -1,8 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
-import { ChevronRight, Folder, FolderPlus, Heart, ListMusic, ListPlus, Pencil, Plus, Rss, Trash2 } from "lucide-react";
+import { usePathname, useRouter } from "next/navigation";
+import { ChevronRight, Folder, FolderPlus, Heart, ListMusic, ListPlus, Pencil, Plus, Rss, Sparkles, Trash2 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import {
@@ -52,6 +52,8 @@ function PlaylistLink({ playlist, depth }: { playlist: Playlist; depth: number }
     >
       {playlist.kind === "source_managed" ? (
         <Rss className="size-4 shrink-0 text-muted-foreground" aria-label="Synchronized" />
+      ) : playlist.kind === "smart" ? (
+        <Sparkles className="size-4 shrink-0 text-muted-foreground" aria-label="Smart playlist" />
       ) : (
         <ListMusic className="size-4 shrink-0 text-muted-foreground" aria-hidden />
       )}
@@ -162,6 +164,7 @@ function SectionHeading({ children, actions }: { children: ReactNode; actions?: 
 /** Sidebar "Playlists" section: Liked Songs, folders and playlists from GET /playlists. */
 export function SidebarPlaylists() {
   const pathname = usePathname();
+  const router = useRouter();
   const index = usePlaylistsIndex();
   const canCreate = useCanCreatePlaylists();
   const openDialog = useDialogStore((s) => s.open);
@@ -195,6 +198,9 @@ export function SidebarPlaylists() {
               <DropdownMenuContent align="end" className="w-44">
                 <DropdownMenuItem onSelect={() => openDialog({ kind: "create-playlist", folderId: null, seed: null })}>
                   <ListPlus aria-hidden /> New playlist
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => router.push("/smart-playlists/new")}>
+                  <Sparkles aria-hidden /> New smart playlist
                 </DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => openDialog({ kind: "create-folder", parentId: null })}>
                   <FolderPlus aria-hidden /> New folder

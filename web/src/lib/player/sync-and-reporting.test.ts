@@ -56,14 +56,14 @@ describe("queue sync planning", () => {
       shuffle: true,
       repeat: "all" as const,
     };
-    const body = putBodyFor(snapshotOf(state as never), 12_345.6, { context: { type: "album", id: "al1" }, expectedVersion: 4 });
+    const body = putBodyFor(snapshotOf(state as never), 12_345.6, { context: { type: "album", id: "01a21e5e-df1f-7087-ac95-71a8107ad078" }, expectedVersion: 4 });
     expect(body).toEqual({
       track_ids: ["a", "b"],
       current_index: 1,
       position_ms: 12346,
       shuffle: true,
       repeat_mode: "all",
-      context: { type: "album", id: "al1" },
+      context: { type: "album", id: "01a21e5e-df1f-7087-ac95-71a8107ad078" },
       expected_version: 4,
     });
     expect(snapshotOf({ queue: [], index: -1, shuffle: false, repeat: "off" }).index).toBe(0);
@@ -95,12 +95,12 @@ describe("listening reporter", () => {
 
   it("reports progress about every 15 s and a final report at the end", () => {
     const { reporter, sent, play } = setup();
-    reporter.start("t1", 0, { type: "album", id: "al1" });
+    reporter.start("t1", 0, { type: "album", id: "01a21e5e-df1f-7087-ac95-71a8107ad078" });
     play(0, 14);
     expect(sent).toHaveLength(0);
     play(14, 2);
     expect(sent).toHaveLength(1);
-    expect(sent[0].body).toMatchObject({ client_event_id: "evt-1", track_id: "t1", final: false, played_ms: 15000, context: { type: "album", id: "al1" } });
+    expect(sent[0].body).toMatchObject({ client_event_id: "evt-1", track_id: "t1", final: false, played_ms: 15000, context: { type: "album", id: "01a21e5e-df1f-7087-ac95-71a8107ad078" } });
     expect(sent[0].body.started_at).toBe("2026-11-27T20:00:00.000Z");
     play(16, 15);
     expect(sent).toHaveLength(2);
@@ -174,5 +174,18 @@ describe("listening reporter", () => {
     expect(() => reporter.finish()).not.toThrow();
     await Promise.resolve();
     expect(send).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("server contexts", () => {
+  it("keeps the types the API stores and drops client-only ones", async () => {
+    const { serverContext } = await import("./types");
+    const id = "01a21e5e-df1f-7087-ac95-71a8107ad078";
+    expect(serverContext({ type: "album", id })).toEqual({ type: "album", id });
+    expect(serverContext({ type: "liked", id: null })).toEqual({ type: "liked", id: null });
+    expect(serverContext({ type: "genre", id })).toBeNull();
+    expect(serverContext({ type: "radio", id: `track:${id}` })).toBeNull();
+    expect(serverContext({ type: "playlist", id: "not-a-uuid" })).toEqual({ type: "playlist", id: null });
+    expect(serverContext(null)).toBeNull();
   });
 });

@@ -1,6 +1,20 @@
 import { api, apiRequest } from "./client";
 import { clearCsrfToken } from "./csrf";
 import type {
+  HiddenEntityType,
+  HiddenItem,
+  HomeRecommendations,
+  Mix,
+  RelatedArtist,
+  SearchExtras,
+  SearchSuggestion,
+  CreateSmartPlaylistBody,
+  SmartConfig,
+  SmartFieldCatalog,
+  SmartPlaylist,
+  SmartPreview,
+  SmartTemplate,
+  Tag,
   DuplicateGroup,
   ResolveDuplicateBody,
   ResolveDuplicateResult,
@@ -235,6 +249,8 @@ export interface CatalogFilter {
   mood_id?: string;
   /** Phase 6c: a BCP 47 code (tracks only). */
   language?: string;
+  /** Phase 7a: a custom tag (tracks only). */
+  tag_id?: string;
 }
 
 function artworkForm(file: File): FormData {
@@ -265,7 +281,7 @@ export const tracksApi = {
 };
 
 export const albumsApi = {
-  list: (q: PageQuery & Omit<CatalogFilter, "uncategorized" | "mood_id" | "language"> & { sort?: AlbumSort; artist_id?: string } = {}) =>
+  list: (q: PageQuery & Omit<CatalogFilter, "uncategorized" | "mood_id" | "language" | "tag_id"> & { sort?: AlbumSort; artist_id?: string } = {}) =>
     api.get<Paginated<Album>>("/albums", { query: { ...q } }),
   get: (id: string) => api.get<AlbumDetail>(`/albums/${enc(id)}`),
   metadata: (id: string) => api.get<EntityMetadata>(`/albums/${enc(id)}/metadata`),
@@ -279,6 +295,7 @@ export const albumsApi = {
 export const artistsApi = {
   list: (q: PageQuery = {}) => api.get<Paginated<Artist>>("/artists", { query: { ...q } }),
   get: (id: string) => api.get<ArtistDetail>(`/artists/${enc(id)}`),
+  related: (id: string, limit = 12) => api.get<ItemList<RelatedArtist>>(`/artists/${enc(id)}/related`, { query: { limit } }),
   metadata: (id: string) => api.get<EntityMetadata>(`/artists/${enc(id)}/metadata`),
   update: (id: string, body: ArtistEditBody) => api.patch<EntityMetadata>(`/artists/${enc(id)}`, body),
   setArtwork: (id: string, file: File) =>
@@ -306,6 +323,31 @@ export const duplicatesApi = {
   get: (id: string) => api.get<DuplicateGroup>(`/library/duplicates/${enc(id)}`),
   scan: () => api.post<void>("/library/duplicates/scan"),
   resolve: (id: string, body: ResolveDuplicateBody) => api.post<ResolveDuplicateResult>(`/library/duplicates/${enc(id)}/resolve`, body),
+};
+
+export const smartPlaylistsApi = {
+  fields: () => api.get<SmartFieldCatalog>("/smart-playlists/fields"),
+  templates: () => api.get<ItemList<SmartTemplate>>("/smart-playlists/templates"),
+  preview: (body: SmartConfig, signal?: AbortSignal) => api.post<SmartPreview>("/smart-playlists/preview", body, { signal }),
+  create: (body: CreateSmartPlaylistBody) => api.post<SmartPlaylist>("/smart-playlists", body),
+  get: (id: string) => api.get<SmartPlaylist>(`/smart-playlists/${enc(id)}`),
+  update: (id: string, body: SmartConfig) => api.put<SmartPlaylist>(`/smart-playlists/${enc(id)}`, body),
+  refresh: (id: string) => api.post<SmartPlaylist>(`/smart-playlists/${enc(id)}/refresh`),
+  reshuffle: (id: string) => api.post<SmartPlaylist>(`/smart-playlists/${enc(id)}/reshuffle`),
+};
+
+export const tagsApi = {
+  list: () => api.get<ItemList<Tag>>("/tags"),
+  create: (name: string) => api.post<Tag>("/tags", { name }),
+  rename: (id: string, name: string) => api.patch<Tag>(`/tags/${enc(id)}`, { name }),
+  remove: (id: string) => api.delete<void>(`/tags/${enc(id)}`),
+  setTrackTags: (trackId: string, tagIds: string[]) => api.put<ItemList<Tag>>(`/tracks/${enc(trackId)}/tags`, { tag_ids: tagIds }),
+  bulk: (body: { track_ids: string[]; add_tag_ids: string[]; remove_tag_ids: string[] }) => api.post<{ updated: number }>("/tracks/bulk-tags", body),
+};
+
+export const ratingsApi = {
+  set: (trackId: string, rating: number) => api.put<void>(`/me/ratings/track/${enc(trackId)}`, { rating }),
+  clear: (trackId: string) => api.delete<void>(`/me/ratings/track/${enc(trackId)}`),
 };
 
 export const moodsApi = {
@@ -340,6 +382,26 @@ export const metadataApi = {
 export const searchApi = {
   search: (q: string, limit = 10, signal?: AbortSignal) =>
     api.get<SearchResults>("/search", { query: { q, limit }, signal }),
+  extras: (q: string, limit = 50, signal?: AbortSignal) => api.get<SearchExtras>("/search/extras", { query: { q, limit }, signal }),
+  suggest: (q: string, limit = 8, signal?: AbortSignal) => api.get<ItemList<SearchSuggestion>>("/search/suggest", { query: { q, limit }, signal }),
+  recent: () => api.get<ItemList<string>>("/search/recent"),
+  addRecent: (query: string) => api.post<ItemList<string>>("/search/recent", { query }),
+  clearRecent: () => api.delete<void>("/search/recent"),
+};
+
+export const recommendationsApi = {
+  home: (tzOffset: number, refresh = false) => api.get<HomeRecommendations>("/recommendations/home", { query: { tz_offset: tzOffset, refresh: refresh || undefined } }),
+  mix: (id: string, tzOffset: number) => api.get<Mix>(`/mixes/${enc(id)}`, { query: { tz_offset: tzOffset } }),
+  saveMix: (id: string, name?: string) => api.post<Playlist>(`/mixes/${enc(id)}/save`, name ? { name } : {}),
+  refreshMixes: () => api.post<void>("/mixes/refresh"),
+  hidden: () => api.get<ItemList<HiddenItem>>("/recommendations/hidden"),
+  hide: (entityType: HiddenEntityType, entityId: string) => api.post<void>("/recommendations/hidden", { entity_type: entityType, entity_id: entityId }),
+  unhide: (entityType: HiddenEntityType, entityId: string) => api.delete<void>(`/recommendations/hidden/${entityType}/${enc(entityId)}`),
+};
+
+export const radioApi = {
+  track: (id: string, exclude: string[] = [], limit = 50) => api.get<{ tracks: ApiTrack[] }>(`/radio/track/${enc(id)}`, { query: { limit, exclude } }),
+  artist: (id: string, exclude: string[] = [], limit = 50) => api.get<{ tracks: ApiTrack[] }>(`/radio/artist/${enc(id)}`, { query: { limit, exclude } }),
 };
 
 // ---------------------------------------------------------------------------

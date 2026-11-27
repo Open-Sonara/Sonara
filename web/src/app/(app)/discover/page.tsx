@@ -1,8 +1,13 @@
-import type { Metadata } from "next";
-import { UnavailableFeature } from "@/components/layout/unavailable-feature";
+"use client";
 
-export const metadata: Metadata = { title: "Discover" };
+import { DiscoverGrid } from "@/components/discovery/recommendations";
+import { PageHeader } from "@/components/layout/page-header";
 
-export default function Page() {
-  return <UnavailableFeature feature="discover" />;
+export default function DiscoverPage() {
+  return (
+    <div className="grid min-w-0 gap-2 pt-4">
+      <PageHeader title="Discover" className="pb-0" />
+      <DiscoverGrid />
+    </div>
+  );
 }

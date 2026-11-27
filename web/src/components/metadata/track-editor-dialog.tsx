@@ -11,7 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ErrorState } from "@/components/ui/states";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { tracksApi } from "@/lib/api/endpoints";
+import { tagsApi, tracksApi } from "@/lib/api/endpoints";
 import { errorMessage, isApiError } from "@/lib/api/errors";
 import { queryKeys } from "@/lib/api/query-keys";
 import type { MoodAssignment, MoodKind, PrecedenceCategory, TrackLanguageValue, TrackMetadata } from "@/lib/api/types";
@@ -31,7 +31,9 @@ import { PRECEDENCE_INFO } from "@/lib/metadata/precedence";
 import { confidenceLabel } from "@/lib/metadata/review";
 import { fieldLabel, formatChangeValue, sourceName } from "@/lib/metadata/sources";
 import { AnalysisPanel } from "./analysis-panel";
+import { StarRating } from "@/components/library/star-rating";
 import { ArtistListInput } from "./artist-list-input";
+import { TagPicker } from "./tag-picker";
 import { EnrichmentPanel } from "./enrichment-panel";
 import { LanguageInput } from "./language-input";
 import { MoodPicker } from "./mood-picker";
@@ -61,14 +63,23 @@ function DetailsForm({ meta, onDone }: { meta: TrackMetadata; onDone: () => void
   const [locks, setLocks] = useState<LockState>(initialLocks);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const diff = trackDiff(initial, form, initialLocks, locks);
-  const dirty = hasChanges(diff);
+  const initialTags = useMemo(() => tagIds(meta), [meta]);
+  const [tags, setTags] = useState<string[]>(initialTags);
+  const tagsChanged = [...tags].sort().join() !== [...initialTags].sort().join();
+  const fieldsDirty = hasChanges(diff);
+  const dirty = fieldsDirty || tagsChanged;
 
   const save = useMutation({
-    mutationFn: () => tracksApi.update(meta.track.id, trackEditBody(initial, form, initialLocks, locks)),
+    mutationFn: async () => {
+      const result = fieldsDirty ? await tracksApi.update(meta.track.id, trackEditBody(initial, form, initialLocks, locks)) : null;
+      // Tags aren't part of the edit history; they're set on their own.
+      if (tagsChanged) await tagsApi.setTrackTags(meta.track.id, tags);
+      return result;
+    },
     onSuccess: (result) => {
-      queryClient.setQueryData(queryKeys.trackMetadata(meta.track.id), result);
+      if (result) queryClient.setQueryData(queryKeys.trackMetadata(meta.track.id), result);
       void refresh();
-      editToast(`Saved “${result.track.title}”`, result.change_set_id);
+      editToast(`Saved “${result?.track.title ?? meta.track.title}”`, result?.change_set_id ?? null);
       onDone();
     },
     onError: (error) => {
@@ -215,6 +226,9 @@ function DetailsForm({ meta, onDone }: { meta: TrackMetadata; onDone: () => void
         </MetaField>
       </div>
       {(meta.suggestions?.length ?? 0) > 0 && <MoodSuggestions trackId={meta.track.id} suggestions={meta.suggestions ?? []} disabled={dirty} />}
+      <MetaField label="Tags" error={errors.tags} hint="Shared labels for browsing and smart playlists, e.g. “road trip”. Not written to your files.">
+        {(control) => <TagPicker id={control.id} value={tags} onChange={setTags} invalid={control["aria-invalid"]} describedBy={control["aria-describedby"]} />}
+      </MetaField>
       <MetaField {...chrome("languages")} hint={languageHint(meta)}>
         {(control) => <LanguageInput id={control.id} value={form.languages} onChange={(v) => set("languages", v)} invalid={control["aria-invalid"]} describedBy={control["aria-describedby"]} />}
       </MetaField>
@@ -228,6 +242,11 @@ function DetailsForm({ meta, onDone }: { meta: TrackMetadata; onDone: () => void
       </DialogFooter>
     </form>
   );
+}
+
+function tagIds(meta: TrackMetadata): string[] {
+  const value = meta.fields.tags?.value;
+  return Array.isArray(value) ? value.map((t) => String((t as { id: unknown }).id)) : [];
 }
 
 function languageHint(meta: TrackMetadata): string {
@@ -322,12 +341,20 @@ function FileTags({ meta }: { meta: TrackMetadata }) {
 export function TrackEditorDialog({ trackId, title, open, onOpenChange }: { trackId: string; title: string; open: boolean; onOpenChange: (open: boolean) => void }) {
   const meta = useQuery({ queryKey: queryKeys.trackMetadata(trackId), queryFn: () => tracksApi.metadata(trackId), enabled: open, staleTime: 0, refetchOnWindowFocus: false });
   const [tab, setTab] = useState("details");
+  // Kept here so rating doesn't touch the metadata query (which would reset the form).
+  const [rating, setRating] = useState<number | null | undefined>(undefined);
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[92dvh] overflow-y-auto sm:max-w-3xl" data-testid="track-editor">
         <DialogHeader>
           <DialogTitle>Edit details</DialogTitle>
           <DialogDescription className="truncate">{title}</DialogDescription>
+          {meta.data && (
+            <div className="flex flex-wrap items-center gap-2 pt-1 text-xs text-muted-foreground">
+              Your rating
+              <StarRating trackId={trackId} title={title} rating={rating === undefined ? meta.data.track.rating : rating} onChange={setRating} size="sm" />
+            </div>
+          )}
         </DialogHeader>
         <Tabs value={tab} onValueChange={setTab} className="min-w-0 gap-4">
           <TabsList className="scrollbar-thin h-9 w-full justify-start overflow-x-auto overflow-y-hidden sm:w-fit">

@@ -486,6 +486,8 @@ export interface ApiTrack {
   liked?: boolean;
   /** Phase 6a: the track's genres (user's choice when locked, else every automatic source). */
   genres?: GenreRef[];
+  /** Phase 7a: the viewer's 1–5 rating, or null. */
+  rating?: number | null;
 }
 
 export interface GenreRef {
@@ -1425,4 +1427,181 @@ export interface ResolveDuplicateResult {
   merged: number;
   files_moved_to_trash: number;
   files_left_in_place: number;
+}
+
+// ---------------------------------------------------------------------------
+// Phase 7a: smart playlists, custom tags, ratings
+
+export type RuleMatch = "all" | "any";
+
+export interface RuleCondition {
+  field: string;
+  op: string;
+  value?: unknown;
+  value2?: unknown;
+}
+
+export interface RuleGroup {
+  match: RuleMatch;
+  rules: (RuleCondition | RuleGroup)[];
+}
+
+export type SmartFieldKind = "text" | "artist" | "album" | "genre" | "mood" | "language" | "tag" | "number" | "key" | "date" | "bool" | "format" | (string & {});
+
+export interface SmartField {
+  name: string;
+  label: string;
+  kind: SmartFieldKind;
+  ops: string[];
+  personal: boolean;
+  unit: string | null;
+  minimum: number | null;
+  maximum: number | null;
+}
+
+export interface SmartFieldCatalog {
+  fields: SmartField[];
+  sorts: string[];
+  formats: string[];
+  keys: string[];
+  max_tracks: number;
+  max_conditions: number;
+  max_depth: number;
+}
+
+export type SmartSortDirection = "asc" | "desc";
+
+export interface SmartConfig {
+  rules: RuleGroup;
+  sort?: string;
+  sort_direction?: SmartSortDirection;
+  limit_tracks?: number | null;
+  limit_minutes?: number | null;
+}
+
+export interface SmartTemplate {
+  name: string;
+  description: string;
+  rules: RuleGroup;
+  sort: string;
+  sort_direction: SmartSortDirection;
+}
+
+export interface SmartPreview {
+  matched: number;
+  track_count: number;
+  duration_ms: number;
+  tracks: ApiTrack[];
+}
+
+export interface SmartPlaylist {
+  playlist: Playlist;
+  rules: RuleGroup;
+  sort: string;
+  sort_direction: SmartSortDirection;
+  limit_tracks: number | null;
+  limit_minutes: number | null;
+  matched: number;
+  refreshed_at: ISODateTime | null;
+  error: string | null;
+  uses_listening_data: boolean;
+}
+
+export interface CreateSmartPlaylistBody extends SmartConfig {
+  name: string;
+  description?: string;
+  folder_id?: UUID | null;
+  visibility?: PlaylistVisibility;
+}
+
+export interface Tag {
+  id: UUID;
+  name: string;
+  slug: string;
+  track_count: number;
+}
+
+// ---------------------------------------------------------------------------
+// Phase 7b/7c: recommendations, mixes, radio, phrase search
+
+export interface MixSummary {
+  id: string;
+  kind: string;
+  title: string;
+  subtitle: string | null;
+  track_count: number;
+  artwork_urls: string[];
+}
+
+export interface HomeSection {
+  id: string;
+  title: string;
+  subtitle: string | null;
+  mixes: MixSummary[];
+  tracks: ApiTrack[];
+}
+
+export interface HomeRecommendations {
+  cold_start: boolean;
+  sections: HomeSection[];
+}
+
+export interface Mix {
+  id: string;
+  kind: string;
+  title: string;
+  subtitle: string | null;
+  tracks: ApiTrack[];
+}
+
+export interface RelatedArtist {
+  id: UUID;
+  name: string;
+  artwork_url: string | null;
+  score: number;
+  reasons: string[];
+}
+
+export type HiddenEntityType = "track" | "artist";
+
+export interface HiddenItem {
+  entity_type: HiddenEntityType;
+  entity_id: UUID;
+  name: string;
+}
+
+export interface SearchChip {
+  label: string;
+  /** The words of the query this chip came from. */
+  words: string;
+  condition: RuleCondition;
+}
+
+export interface SearchInterpretation {
+  chips: SearchChip[];
+  text: string;
+  matched: number;
+  tracks: ApiTrack[];
+}
+
+export interface SearchExtras {
+  query: string;
+  interpretation: SearchInterpretation | null;
+  playlists: { id: UUID; name: string; kind: string; track_count: number }[];
+  genres: { id: UUID; name: string }[];
+  moods: { id: UUID; name: string; kind: MoodKind }[];
+  tags: { id: UUID; name: string }[];
+}
+
+export interface SearchSuggestion {
+  type: "artist" | "album" | "track" | "genre" | "mood" | (string & {});
+  id: UUID;
+  label: string;
+}
+
+export type DiscoveryDiversity = "low" | "balanced" | "high";
+
+export interface DiscoveryPreferences {
+  diversity?: DiscoveryDiversity;
+  on_repeat_days?: number;
 }
