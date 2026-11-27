@@ -30,6 +30,7 @@ from sonara.models.playback import (
     UserTrackStatistics,
 )
 from sonara.models.playlists import Favorite, Playlist, PlaylistEntry, PlaylistFolder, UserRating
+from sonara.models.subscriptions import SourceSubscription, SourceSyncRun, SubscriptionEntry
 from sonara.models.system import AuditLog, Notification, ScheduledTask, SystemSetting
 
 __all__ = [
@@ -59,6 +60,9 @@ __all__ = [
     "Role",
     "RolePermission",
     "ScheduledTask",
+    "SourceSubscription",
+    "SourceSyncRun",
+    "SubscriptionEntry",
     "SystemSetting",
     "Track",
     "TrackArtist",

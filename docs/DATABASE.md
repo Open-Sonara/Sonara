@@ -235,7 +235,10 @@ Canonical identity of a remote item. `id`, `provider`, `kind` (`track`/`video`/`
 ### `external_playlists` / `external_playlist_entries` — Phase 4
 Snapshots of remote playlists. Entries: `id`, `external_playlist_id`, `external_source_id` null, `position`, `title`, `artists text[]`, `album`, `duration_ms`, `isrc`, `explicit`, `provider_track_id`, `provider_url`, `raw jsonb`, `first_seen_at`, `last_seen_at`, `removed_at`.
 
-### `source_subscriptions` — Phase 5
+### `source_subscriptions` / `subscription_entries` / `source_sync_runs` — Phase 5 (implemented, migration 0006)
+Implemented: `source_subscriptions` references the provider source directly (`provider`, `source_kind`, `source_id`, `source_url`) instead of `external_playlists`, with `schedule` (named interval, `manual` or `custom` + `cron`) mirrored into a `scheduled_tasks` row. `subscription_entries` tracks each remote item across syncs (`item_id`, `position`, metadata, `status`, `track_id`, `score`, `download_job_id`, `playlist_entry_id`, `first_seen_at`, `last_seen_at`, `removed_at`). `source_sync_runs` records every run with counters and allows one active run per subscription. `download_jobs.subscription_entry_id` links acquisitions back to their entry.
+
+Original design:
 `id`, `owner_id`, `name`, `external_playlist_id`, `mode` (`snapshot`/`sync`/`metadata_only`), `acquisition_mode` (`none`/`manual_approval`/`automatic`), `schedule` (interval seconds or cron), `enabled`, `destination_root_id`, `destination_playlist_id`, `default_genre_ids uuid[]`, `extra_tags text[]`, `preferred_format`, `min_duration_s`, `max_duration_s`, `max_entries`, `storage_quota_bytes`, `duplicate_policy`, `removal_policy` (`keep`/`unlink`), `last_success_at`, `next_run_at`, timestamps.
 
 ### `source_sync_runs` — Phase 5

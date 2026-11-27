@@ -66,7 +66,12 @@ def ensure_system_schedules(db: Session) -> None:
 def next_run(task: ScheduledTask, after: datetime) -> datetime:
     if task.interval_seconds:
         return after + timedelta(seconds=task.interval_seconds)
-    raise NotImplementedError("cron schedules arrive with source subscriptions (Phase 5)")
+    if task.cron:
+        from croniter import croniter
+
+        result: datetime = croniter(task.cron, after).get_next(datetime)
+        return result
+    raise ValueError(f"scheduled task {task.task_name} has no schedule")
 
 
 @dataclass(frozen=True, slots=True)

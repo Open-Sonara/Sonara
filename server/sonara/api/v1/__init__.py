@@ -10,10 +10,24 @@ from sonara.api.v1 import (
     playlists,
     settings,
     setup,
+    subscriptions,
     system,
     users,
 )
 
 router = APIRouter(prefix="/api/v1")
-for module in (system, setup, auth, me, users, settings, library, catalog, playlists, imports, acquisition):
+for module in (
+    system,
+    setup,
+    auth,
+    me,
+    users,
+    settings,
+    library,
+    catalog,
+    playlists,
+    imports,
+    acquisition,
+    subscriptions,
+):
     router.include_router(module.router)

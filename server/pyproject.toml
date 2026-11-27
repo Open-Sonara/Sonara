@@ -23,6 +23,7 @@ dependencies = [
     "mutagen>=1.48",
     "pillow>=13.0",
     "yt-dlp[default,deno]>=2026.11.23",
+    "croniter>=6.0",
 ]
 
 [project.scripts]
@@ -71,7 +72,7 @@ plugins = ["pydantic.mypy"]
 exclude = ["migrations/"]
 
 [[tool.mypy.overrides]]
-module = ["celery.*", "kombu.*", "fakeredis.*", "yt_dlp.*", "deno.*"]
+module = ["celery.*", "kombu.*", "fakeredis.*", "yt_dlp.*", "deno.*", "croniter.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

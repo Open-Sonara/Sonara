@@ -38,4 +38,7 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
   track context menus, scan controls; sidebar playlists and folders, playlist pages with virtualized lists and
   drag/keyboard reordering, add-to-playlist everywhere, Liked Songs, Recently Played; server-synced queue and
   listening reports from the player.
+- Source subscriptions (Phase 5 backend): monitored YouTube playlists/channels with schedules (including cron),
+  change detection, source-managed playlists that mirror the source order, approval or automatic acquisition
+  from authorized sources, duplicate protection, sync history.
 - Planned LRCLIB lyrics provider (download and store lyrics for offline use) added to the architecture and integration registry.

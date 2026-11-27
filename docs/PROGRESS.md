@@ -27,7 +27,7 @@ _Last updated: 2026-11-27_
 | Web | Persistent player store (queue logic, Media Session) | ✅ | Wired to real tracks with the Phase 2 UI |
 | Deploy | Server, web, gateway Dockerfiles; docker-compose.yml; .env.example | 🚧 | Caddyfile validated locally; images build in CI |
 | CI/CD | Lint/type/test workflows; multi-arch GHCR publishing | 🚧 | |
-| Tests | Backend unit + integration (229 tests through Phase 4b, 87% coverage) | ✅ | |
+| Tests | Backend unit + integration (237 tests through Phase 5, 88% coverage) | ✅ | |
 | Tests | Playwright e2e (setup, auth, admin, library, playlists, layout, mobile — 12 specs) | ✅ | Passed locally against API + worker + scheduler behind the real Caddy config; CI blocked by GitHub billing lock |
 | Docs | README, INSTALLATION, CONFIGURATION, TROUBLESHOOTING, API, SECURITY, CONTRIBUTING, AGENTS, CHANGELOG | ✅ | Kept current with each change |
 
@@ -72,7 +72,18 @@ _Last updated: 2026-11-27_
 | Chromaprint fingerprints, duplicate detection | ⬜ | 4b |
 | Import / review / downloads UI | ⬜ | |
 
-## Phases 5–10
+## Phase 5 — Automatic synchronization
+| Item | Status | Notes |
+|------|--------|-------|
+| Subscriptions for YouTube playlists/channels with sync, snapshot and metadata-only modes | ✅ | |
+| Schedules: hourly → weekly, manual, custom cron; durable via `scheduled_tasks` | ✅ | croniter |
+| Change detection: added, removed, reordered, re-added; unavailable and filtered items | ✅ | |
+| Source-managed playlist mirroring source order; removal policy keep/unlink | ✅ | Audio never deleted |
+| Acquisition modes none / manual approval / automatic; never re-downloads; probable duplicates skipped | ✅ | |
+| Sync history, failure recording, reconciler | ✅ | |
+| Subscriptions UI | ⬜ | |
+
+## Phases 6–10
 Not started. See [ROADMAP.md](../ROADMAP.md).
 
 ## Known gaps / decisions pending

@@ -11,7 +11,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from sonara.core.redis import get_redis
 from sonara.db.session import session_scope
-from sonara.services import acquisition, scheduling
+from sonara.services import acquisition, scheduling, subscriptions
 from sonara.services.health import SCHEDULER_HEARTBEAT_KEY, write_heartbeat
 from sonara.services.imports import service as import_service
 from sonara.services.library import scanner
@@ -49,6 +49,7 @@ class Scheduler:
             scanner.reconcile_scans(db)
             import_service.reconcile(db)
             acquisition.reconcile(db)
+            subscriptions.reconcile(db)
         # Enqueue after commit: if enqueueing fails the task simply runs at its next interval.
         for task in due:
             try:

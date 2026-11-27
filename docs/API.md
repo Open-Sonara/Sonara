@@ -486,6 +486,17 @@ Acquisition only works for sources an administrator has authorized, and only int
 
 **Settings group `acquisition`**: `{ enabled, paused, require_approval, destination_root_id, max_file_size_mb, min_duration_s, max_duration_s, min_free_space_gb }`. Requests from users without `acquisition.approve` (and future automatic subscription acquisitions) wait in `awaiting_approval` while `require_approval` is on.
 
+## Subscriptions (synchronized sources) ✅ (`imports.create`; automatic downloads also need `acquisition.request`)
+
+A subscription monitors a YouTube playlist or channel and mirrors it into a **source-managed playlist** (read-only for users; it follows the source order). Each sync detects added, removed and reordered items, matches new items against the library, and — depending on `acquisition_mode` — leaves missing items as unavailable slots (`none`), queues them for approval (`manual_approval`), or acquires them automatically from authorized sources (`automatic`). Items with a probable local copy (match score in the review band) are never downloaded automatically. Removing an item from the source never deletes audio. Subscriptions are private to their owner.
+
+- `GET /subscriptions` · `GET /subscriptions/{id}` → `Subscription` = `{ id, name, provider, source_kind, source_id, source_url, mode, acquisition_mode, schedule, cron, enabled, playlist_id, min_duration_s, max_duration_s, max_entries, removal_policy, last_sync_at, last_success_at, last_error, next_sync_at, counts: { status: n }, created_at }`.
+- `POST /subscriptions` body `{ url, name?, mode: "sync" | "snapshot" | "metadata_only", acquisition_mode: "none" | "manual_approval" | "automatic", schedule: "hourly" | "every_6_hours" | "every_12_hours" | "daily" | "weekly" | "manual" | "custom", cron?, removal_policy: "unlink" | "keep", min_duration_s?, max_duration_s?, max_entries? }` → `201` and an initial sync is queued. `snapshot` syncs once and then switches to `manual`; `metadata_only` never downloads. `409` if you already subscribe to the source.
+- `PATCH /subscriptions/{id}` (any of the fields above plus `enabled`) · `DELETE /subscriptions/{id}?keep_playlist=true` (the playlist becomes an ordinary playlist, or is deleted with `keep_playlist=false`).
+- `POST /subscriptions/{id}/sync` → `202 SyncRun` (an active run is reused).
+- `GET /subscriptions/{id}/history` → `{ items: [{ id, trigger, state, added, removed, reordered, matched, queued, unavailable, error, created_at, started_at, finished_at }] }`.
+- `GET /subscriptions/{id}/entries?status=` → `{ items: [{ id, item_id, source_url, position, title, artists, duration_ms, status, track_id, score, download_job_id, message, first_seen_at, removed_at }] }`; `status` ∈ `pending` | `matched` | `unmatched` | `acquiring` | `awaiting_approval` | `unavailable` | `filtered` | `failed` | `removed`.
+
 ## Audit log ✅ (`audit.view`)
 
 `GET /admin/audit-logs?limit&cursor&action=` → paginated `{ id, actor: {id, username} | null, action, target_type, target_id, ip_address, details, created_at }`.
@@ -503,7 +514,6 @@ Acquisition only works for sources an administrator has authorized, and only int
 | Imports | `POST /imports/spotify`, `POST /imports/youtube`, `POST /imports/file`, `GET /imports`, `GET /imports/{id}`, `POST /imports/{id}/approve`, `POST /imports/{id}/retry`, `POST /imports/{id}/cancel` | 4 |
 | Acquisition | `GET /downloads`, `GET /downloads/{id}`, `POST /downloads/{id}/cancel`, `POST /downloads/{id}/retry`, `PATCH /downloads/{id}/priority`, `POST /downloads/pause`, `POST /downloads/resume` | 4 |
 | Real-time | `GET /events` (SSE) | 4 |
-| Subscriptions | `GET/POST /subscriptions`, `PATCH/DELETE /subscriptions/{id}`, `POST /subscriptions/{id}/sync`, `GET /subscriptions/{id}/history` | 5 |
 | Metadata & categories | `GET /moods`, metadata editor, locks, history/undo, review queues, `POST /library/analyze` | 6 |
 | Discovery | `GET /recommendations`, `GET /mixes`, `GET /radio/track/{id}`, `GET /radio/artist/{id}`, smart playlists | 7 |
 | Connect | `POST /playback/transfer`, `/ws/connect` | 8 |

@@ -205,6 +205,8 @@ def request(
     priority: int = 0,
     title_hint: str | None = None,
     artist_hint: str | None = None,
+    force_approval: bool = False,
+    subscription_entry_id: uuid.UUID | None = None,
 ) -> RequestResult:
     cfg = settings(db)
     if not cfg.enabled:
@@ -230,7 +232,8 @@ def request(
         return RequestResult(existing, False)
 
     can_approve = user is not None and user.has_permission("acquisition.approve")
-    state = "awaiting_approval" if cfg.require_approval and not can_approve else "queued"
+    needs_approval = force_approval or (cfg.require_approval and not can_approve)
+    state = "awaiting_approval" if needs_approval else "queued"
     have = existing_audio(db, f"{ref.provider}:{ref.kind}:{ref.id}")
     if have is not None:
         state = "skipped"
@@ -251,6 +254,7 @@ def request(
             requested_by_id=user.id if user else None,
             import_entry_id=import_entry_id,
             target_playlist_id=target_playlist_id,
+            subscription_entry_id=subscription_entry_id,
             priority=max(-10, min(10, priority)),
             heartbeat_at=utcnow(),
             message="Already in your library." if have is not None else None,
@@ -676,7 +680,11 @@ def _ingest(
 
 
 def _link_result(db: Session, job: DownloadJob, track_id: uuid.UUID) -> None:
-    """Attach the acquired (or already present) track to the import entry and target playlist."""
+    """Attach the acquired (or already present) track to its import entry, subscription and playlist."""
+    if job.subscription_entry_id:
+        from sonara.services import subscriptions
+
+        subscriptions.link_acquired(db, job.subscription_entry_id, track_id)
     if job.import_entry_id:
         entry = db.get(ImportEntry, job.import_entry_id)
         if entry is not None:

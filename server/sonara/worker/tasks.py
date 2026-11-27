@@ -73,3 +73,17 @@ def acquisition_run(job_id: str) -> str:
     from sonara.services import acquisition
 
     return acquisition.run(uuid.UUID(job_id), worker_id=acquisition_run.request.hostname)
+
+
+@celery_app.task(name="subscriptions.sync", queue="default")
+def subscriptions_sync(run_id: str | None = None, entity_id: str | None = None) -> str:
+    """Run a queued sync (``run_id``) or a scheduled one for subscription ``entity_id``."""
+    from sonara.services import subscriptions
+
+    if run_id:
+        return subscriptions.run_sync(uuid.UUID(run_id))
+    if entity_id:
+        outcome = subscriptions.run_scheduled(uuid.UUID(entity_id))
+        _record("subscriptions.sync", entity_id, "sync failed" if outcome == "failed" else None)
+        return outcome
+    return "skipped"

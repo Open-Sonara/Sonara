@@ -77,6 +77,9 @@ class DownloadJob(UUIDPrimaryKey, Base):
     target_playlist_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("playlists.id", ondelete="SET NULL")
     )
+    subscription_entry_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("subscription_entries.id", ondelete="SET NULL", use_alter=True)
+    )
     priority: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default="0")
     progress: Mapped[float | None] = mapped_column(Float)
     bytes_done: Mapped[int | None] = mapped_column(BigInteger)
