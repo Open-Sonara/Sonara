@@ -1,6 +1,18 @@
 import { api, apiRequest } from "./client";
 import { clearCsrfToken } from "./csrf";
 import type {
+  AlbumEditBody,
+  ArtistEditBody,
+  BulkEditBody,
+  ChangeSet,
+  ChangeSetDetail,
+  EntityMetadata,
+  Era,
+  Genre,
+  GenresResponse,
+  TrackEditBody,
+  TrackMetadata,
+  UndoResult,
   SpotifyPlaylist,
   SpotifyStatus,
   CreateSubscriptionRequest,
@@ -199,21 +211,73 @@ export interface PageQuery {
   cursor?: string | null;
 }
 
+/** Browsing filters shared by /tracks and /albums (Phase 6a). */
+export interface CatalogFilter {
+  genre_id?: string;
+  uncategorized?: boolean;
+  era?: string;
+}
+
+function artworkForm(file: File): FormData {
+  const form = new FormData();
+  form.append("file", file, file.name);
+  return form;
+}
+
 export const tracksApi = {
-  list: (q: PageQuery & { sort?: TrackSort; album_id?: string; artist_id?: string } = {}) =>
+  list: (q: PageQuery & CatalogFilter & { sort?: TrackSort; album_id?: string; artist_id?: string } = {}) =>
     api.get<Paginated<ApiTrack>>("/tracks", { query: { ...q } }),
   get: (id: string) => api.get<ApiTrack>(`/tracks/${enc(id)}`),
+  metadata: (id: string) => api.get<TrackMetadata>(`/tracks/${enc(id)}/metadata`),
+  update: (id: string, body: TrackEditBody) => api.patch<TrackMetadata>(`/tracks/${enc(id)}`, body),
+  bulkEdit: (body: BulkEditBody) => api.post<ChangeSet>("/tracks/bulk-edit", body),
 };
 
 export const albumsApi = {
-  list: (q: PageQuery & { sort?: AlbumSort; artist_id?: string } = {}) =>
+  list: (q: PageQuery & Omit<CatalogFilter, "uncategorized"> & { sort?: AlbumSort; artist_id?: string } = {}) =>
     api.get<Paginated<Album>>("/albums", { query: { ...q } }),
   get: (id: string) => api.get<AlbumDetail>(`/albums/${enc(id)}`),
+  metadata: (id: string) => api.get<EntityMetadata>(`/albums/${enc(id)}/metadata`),
+  update: (id: string, body: AlbumEditBody) => api.patch<EntityMetadata>(`/albums/${enc(id)}`, body),
+  setArtwork: (id: string, file: File) =>
+    apiRequest<EntityMetadata>(`/albums/${enc(id)}/artwork`, { method: "PUT", formData: artworkForm(file) }),
+  resetArtwork: (id: string) => api.delete<EntityMetadata>(`/albums/${enc(id)}/artwork`),
+  merge: (targetId: string, sourceIds: string[]) => api.post<ChangeSet>(`/albums/${enc(targetId)}/merge`, { source_ids: sourceIds }),
 };
 
 export const artistsApi = {
   list: (q: PageQuery = {}) => api.get<Paginated<Artist>>("/artists", { query: { ...q } }),
   get: (id: string) => api.get<ArtistDetail>(`/artists/${enc(id)}`),
+  metadata: (id: string) => api.get<EntityMetadata>(`/artists/${enc(id)}/metadata`),
+  update: (id: string, body: ArtistEditBody) => api.patch<EntityMetadata>(`/artists/${enc(id)}`, body),
+  setArtwork: (id: string, file: File) =>
+    apiRequest<EntityMetadata>(`/artists/${enc(id)}/artwork`, { method: "PUT", formData: artworkForm(file) }),
+  resetArtwork: (id: string) => api.delete<EntityMetadata>(`/artists/${enc(id)}/artwork`),
+  merge: (targetId: string, sourceIds: string[]) => api.post<ChangeSet>(`/artists/${enc(targetId)}/merge`, { source_ids: sourceIds }),
+};
+
+export const genresApi = {
+  list: () => api.get<GenresResponse>("/genres"),
+  get: (id: string) => api.get<Genre>(`/genres/${enc(id)}`),
+  create: (body: { name: string; parent_id?: string | null; description?: string | null }) => api.post<Genre>("/genres", body),
+  update: (id: string, body: { name?: string; parent_id?: string | null; description?: string | null; needs_review?: boolean }) =>
+    api.patch<Genre>(`/genres/${enc(id)}`, body),
+  remove: (id: string) => api.delete<{ ignored: string[] }>(`/genres/${enc(id)}`),
+  merge: (targetId: string, sourceIds: string[]) => api.post<Genre>(`/genres/${enc(targetId)}/merge`, { source_ids: sourceIds }),
+  addAlias: (id: string, alias: string) => api.post<Genre>(`/genres/${enc(id)}/aliases`, { alias }),
+  ignore: (alias: string) => api.post<void>("/genres/ignored", { alias }),
+  removeAlias: (alias: string) => api.delete<void>(`/genres/aliases/${enc(alias)}`),
+};
+
+export const erasApi = {
+  list: () => api.get<ItemList<Era>>("/eras"),
+};
+
+export const metadataApi = {
+  changes: (q: PageQuery & { entity_type?: "track" | "album" | "artist"; entity_id?: string } = {}) =>
+    api.get<Paginated<ChangeSet>>("/metadata/changes", { query: { ...q } }),
+  change: (id: string) => api.get<ChangeSetDetail>(`/metadata/changes/${enc(id)}`),
+  undo: (id: string) => api.post<UndoResult>(`/metadata/changes/${enc(id)}/undo`),
 };
 
 export const searchApi = {

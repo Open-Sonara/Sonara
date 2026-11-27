@@ -109,8 +109,8 @@ export const FEATURES: Record<FeatureKey, Feature> = {
     label: "Genres",
     href: "/genres",
     icon: Tags,
-    phase: 6,
-    description: "Genre and mood categories built from tags, metadata and audio analysis.",
+    phase: null,
+    description: "Browse by genre and era. Genres come from your files’ tags and your own edits.",
   },
   playlists: {
     key: "playlists",

@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { AudioLines, MoreHorizontal, Play } from "lucide-react";
-import { Fragment, type KeyboardEvent, type ReactNode } from "react";
+import { Fragment, useMemo, type KeyboardEvent, type ReactNode } from "react";
+import { useCanEditMetadata } from "@/components/metadata/use-metadata-actions";
 import { Artwork } from "@/components/player/artwork";
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -17,6 +18,7 @@ import { selectCurrentEntry, usePlayerStore } from "@/stores/player-store";
 import { LikeButton } from "./like-button";
 import { contextKit, dropdownKit, type MenuKit } from "./menu-kit";
 import { TrackMenuItems } from "./track-menu";
+import { SelectCheckbox, SelectionToolbar, useTrackSelection } from "./track-selection";
 
 export function ArtistLinks({ artists, className }: { artists: { id: string; name: string }[]; className?: string }) {
   return (
@@ -153,7 +155,7 @@ export function TrackRow({
             )}
           </div>
           <div className="flex min-w-0 items-center gap-3">
-            {showArtwork && <Artwork src={track.artwork_url} size={64} className="size-10" sizes="40px" />}
+            {showArtwork && <Artwork src={track.artwork_url} size={64} className={cn("size-10", leading && "max-sm:hidden")} sizes="40px" />}
             <div className="min-w-0">
               <div className="flex min-w-0 items-center gap-2">
                 <span className={cn("truncate text-sm font-medium", isCurrent && "text-brand-text", !playable && "opacity-70")}>{track.title}</span>
@@ -214,7 +216,10 @@ export function TrackRow({
   );
 }
 
-/** A simple (non-virtualised) list of track rows that plays within `context`. */
+/**
+ * A simple (non-virtualised) list of track rows that plays within `context`.
+ * Metadata editors can select rows for bulk actions.
+ */
 export function TrackList({
   tracks,
   context,
@@ -223,6 +228,7 @@ export function TrackList({
   showArtwork = false,
   numbering = "track",
   className,
+  selectable = true,
 }: {
   tracks: ApiTrack[];
   context: PlaybackContext;
@@ -231,19 +237,29 @@ export function TrackList({
   showArtwork?: boolean;
   numbering?: "track" | "index";
   className?: string;
+  selectable?: boolean;
 }) {
+  const canEdit = useCanEditMetadata();
+  const order = useMemo(() => tracks.map((t) => t.id), [tracks]);
+  const selection = useTrackSelection(order);
+  const enabled = selectable && canEdit;
   return (
-    <div role="list" aria-label={label} className={cn("grid min-w-0 gap-0.5", className)}>
-      {tracks.map((track, index) => (
-        <TrackRow
-          key={`${track.id}-${index}`}
-          track={track}
-          number={numbering === "track" ? (track.track_number ?? index + 1) : index + 1}
-          onPlay={() => playTracks(tracks, index, { context })}
-          showAlbum={showAlbum}
-          showArtwork={showArtwork}
-        />
-      ))}
+    <div className="grid min-w-0 gap-2">
+      {enabled && <SelectionToolbar selection={selection} tracks={tracks} total={tracks.length} />}
+      <div role="list" aria-label={label} className={cn("grid min-w-0 gap-0.5", className)}>
+        {tracks.map((track, index) => (
+          <TrackRow
+            key={`${track.id}-${index}`}
+            track={track}
+            number={numbering === "track" ? (track.track_number ?? index + 1) : index + 1}
+            onPlay={() => playTracks(tracks, index, { context })}
+            showAlbum={showAlbum}
+            showArtwork={showArtwork}
+            selected={enabled && selection.isSelected(track.id)}
+            leading={enabled ? <SelectCheckbox selection={selection} id={track.id} label={track.title} /> : undefined}
+          />
+        ))}
+      </div>
     </div>
   );
 }

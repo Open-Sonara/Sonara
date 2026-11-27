@@ -2,18 +2,23 @@
 
 import { useParams } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
-import { Mic2 } from "lucide-react";
+import { ImageOff, ImageUp, Merge, Mic2, PencilLine } from "lucide-react";
 import { useState } from "react";
 import { AlbumCard, CARD_GRID } from "@/components/library/cards";
 import { CollectionActions } from "@/components/library/collection-actions";
 import { TrackList } from "@/components/library/track-list";
+import { ArtistEditorDialog, useArtworkActions } from "@/components/metadata/entity-editors";
+import { MergeDialog } from "@/components/metadata/merge-dialog";
+import { useCanEditMetadata } from "@/components/metadata/use-metadata-actions";
 import { Artwork } from "@/components/player/artwork";
+import { Button } from "@/components/ui/button";
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
 import { EmptyState, ErrorState } from "@/components/ui/states";
 import { artistsApi } from "@/lib/api/endpoints";
 import { isApiError } from "@/lib/api/errors";
 import { queryKeys } from "@/lib/api/query-keys";
-import type { Album } from "@/lib/api/types";
+import type { Album, ArtistDetail } from "@/lib/api/types";
 
 function AlbumSection({ title, albums }: { title: string; albums: Album[] }) {
   if (albums.length === 0) return null;
@@ -34,7 +39,6 @@ function AlbumSection({ title, albums }: { title: string; albums: Album[] }) {
 export default function ArtistPage() {
   const { id } = useParams<{ id: string }>();
   const query = useQuery({ queryKey: queryKeys.artist(id), queryFn: () => artistsApi.get(id) });
-  const [bioOpen, setBioOpen] = useState(false);
 
   if (query.isPending) {
     return (
@@ -59,7 +63,15 @@ export default function ArtistPage() {
     );
   }
 
-  const artist = query.data;
+  return <ArtistBody artist={query.data} />;
+}
+
+function ArtistBody({ artist }: { artist: ArtistDetail }) {
+  const [bioOpen, setBioOpen] = useState(false);
+  const canEdit = useCanEditMetadata();
+  const [editing, setEditing] = useState(false);
+  const [merging, setMerging] = useState(false);
+  const artwork = useArtworkActions("artist", artist.id, canEdit);
   const context = { type: "artist", id: artist.id };
 
   return (
@@ -87,7 +99,32 @@ export default function ArtistPage() {
           label={artist.name}
           favorite={{ type: "artist", id: artist.id }}
           addPayload={{ artist_id: artist.id }}
+          extraButtons={
+            canEdit ? (
+              <Button variant="outline" className="h-11 rounded-full px-4" onClick={() => setEditing(true)}>
+                <PencilLine aria-hidden /> Edit artist
+              </Button>
+            ) : undefined
+          }
+          extraMenu={
+            canEdit ? (
+              <>
+                <DropdownMenuItem disabled={artwork.busy} onSelect={() => artwork.choose()}>
+                  <ImageUp aria-hidden /> Change picture…
+                </DropdownMenuItem>
+                {artwork.custom && (
+                  <DropdownMenuItem disabled={artwork.busy} onSelect={() => artwork.reset()}>
+                    <ImageOff aria-hidden /> Use picture from files
+                  </DropdownMenuItem>
+                )}
+                <DropdownMenuItem onSelect={() => setMerging(true)}>
+                  <Merge aria-hidden /> Merge artists…
+                </DropdownMenuItem>
+              </>
+            ) : undefined
+          }
         />
+        {canEdit && artwork.input}
         {artist.biography && (
           <div className="grid max-w-3xl gap-1">
             <p className={bioOpen ? "whitespace-pre-line text-sm text-muted-foreground" : "line-clamp-3 whitespace-pre-line text-sm text-muted-foreground"}>
@@ -110,6 +147,8 @@ export default function ArtistPage() {
       )}
       <AlbumSection title="Albums" albums={artist.albums} />
       <AlbumSection title="Appears on" albums={artist.appears_on} />
+      {canEdit && <ArtistEditorDialog artist={artist} open={editing} onOpenChange={setEditing} />}
+      {canEdit && merging && <MergeDialog kind="artist" current={{ id: artist.id, name: artist.name }} open onOpenChange={setMerging} />}
     </div>
   );
 }

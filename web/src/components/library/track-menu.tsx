@@ -1,14 +1,17 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { Disc3, Heart, ListEnd, ListMusic, ListStart, Mic2, Plus } from "lucide-react";
+import { Disc3, Heart, ListEnd, ListMusic, ListStart, Mic2, PencilLine, Plus, Tags } from "lucide-react";
 import type { ReactNode } from "react";
 import type { ApiTrack } from "@/lib/api/types";
 import { addTracksToQueue, playNextTracks } from "@/lib/library/play";
 import { isPlayable } from "@/lib/library/track-mapping";
 import { useToggleTrackLike } from "@/lib/library/use-likes";
 import { useAddToPlaylist, useCanCreatePlaylists, usePlaylistsIndex, type AddPayload } from "@/lib/library/use-playlists";
+import { useAuth } from "@/lib/auth/auth-provider";
+import { hasPermission } from "@/lib/auth/permissions";
 import { useDialogStore } from "@/stores/dialog-store";
+import { useMetadataDialogStore } from "@/stores/metadata-dialog-store";
 import { useTrackLiked } from "@/stores/likes-store";
 import type { MenuKit } from "./menu-kit";
 
@@ -71,6 +74,10 @@ export function TrackMenuItems({ kit, track, extra }: { kit: MenuKit; track: Api
   const liked = useTrackLiked(track.id, track.liked ?? false);
   const toggleLike = useToggleTrackLike();
   const playable = isPlayable(track);
+  const { user } = useAuth();
+  const canEdit = hasPermission(user, "metadata.edit");
+  const openMetadata = useMetadataDialogStore((s) => s.open);
+  const genres = track.genres ?? [];
   return (
     <>
       <kit.Item disabled={!playable} onSelect={() => playNextTracks([track])}>
@@ -104,10 +111,36 @@ export function TrackMenuItems({ kit, track, extra }: { kit: MenuKit; track: Api
           </kit.SubContent>
         </kit.Sub>
       ) : null}
+      {genres.length === 1 ? (
+        <kit.Item onSelect={() => router.push(`/genres/${genres[0].id}`)}>
+          <Tags aria-hidden /> Go to {genres[0].name}
+        </kit.Item>
+      ) : genres.length > 1 ? (
+        <kit.Sub>
+          <kit.SubTrigger>
+            <Tags aria-hidden /> Go to genre
+          </kit.SubTrigger>
+          <kit.SubContent>
+            {genres.map((genre) => (
+              <kit.Item key={genre.id} onSelect={() => router.push(`/genres/${genre.id}`)}>
+                {genre.name}
+              </kit.Item>
+            ))}
+          </kit.SubContent>
+        </kit.Sub>
+      ) : null}
       <kit.Separator />
       <kit.Item onSelect={() => void toggleLike(track.id, !liked)}>
         <Heart aria-hidden fill={liked ? "currentColor" : "none"} /> {liked ? "Remove from Liked Songs" : "Add to Liked Songs"}
       </kit.Item>
+      {canEdit && (
+        <>
+          <kit.Separator />
+          <kit.Item onSelect={() => openMetadata({ kind: "edit-track", trackId: track.id, title: track.title })}>
+            <PencilLine aria-hidden /> Edit details…
+          </kit.Item>
+        </>
+      )}
       {extra}
     </>
   );

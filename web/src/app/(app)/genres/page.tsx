@@ -1,8 +1,7 @@
-import type { Metadata } from "next";
-import { UnavailableFeature } from "@/components/layout/unavailable-feature";
+"use client";
 
-export const metadata: Metadata = { title: "Genres" };
+import { GenresOverview } from "@/components/genres/genres-overview";
 
-export default function Page() {
-  return <UnavailableFeature feature="genres" />;
+export default function GenresPage() {
+  return <GenresOverview />;
 }

@@ -67,6 +67,10 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
   spelling-insensitive matching, aliases, an ignore list, review-flagged genres from unknown tags, and
   create/rename/re-parent/merge/delete; tracks and albums filterable by genre (including sub-genres), uncategorized
   and era (decades from release years, future decades automatic). Files scanned before the upgrade are re-read once.
+- Web UI for metadata (Phase 6a): genre and era browsing (genre pages include sub-genres; Uncategorized), the track
+  editor with lock toggles, source badges, file tags and history with undo, bulk editing with selection in track
+  lists, album and artist editing with covers, pictures and merges, Settings → Genres (taxonomy, aliases, ignored
+  spellings, review of genres found in tags) and Settings → Metadata (precedence order and the change history).
 - Moods, activities, languages and audio analysis (Phase 6c backend): seeded moods and listening activities with
   tag aliases, classification from file tags, MusicBrainz tags, local audio analysis and rules with source and
   confidence, review suggestions with accept/dismiss, editor locks; languages from tags, MusicBrainz, writing

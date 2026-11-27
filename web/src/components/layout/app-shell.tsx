@@ -8,6 +8,7 @@ import { MiniPlayer } from "@/components/player/mini-player";
 import { PlayerBar } from "@/components/player/player-bar";
 import { QueueSync } from "@/components/player/queue-sync";
 import { usePlayerShortcuts } from "@/components/player/use-player-shortcuts";
+import { MetadataDialogs } from "@/components/metadata/metadata-dialogs";
 import { PlaylistDialogs } from "@/components/playlists/playlist-dialogs";
 import { SonaraLogo } from "./logo";
 import { MobileTabBar } from "./mobile-tab-bar";
@@ -84,6 +85,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       <MobileTabBar className="md:hidden" />
       <FullScreenPlayer />
       <PlaylistDialogs />
+      <MetadataDialogs />
       <QueueSync />
     </div>
   );

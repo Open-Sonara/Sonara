@@ -484,6 +484,14 @@ export interface ApiTrack {
   added_at: ISODateTime;
   format: TrackFormat;
   liked?: boolean;
+  /** Phase 6a: the track's genres (user's choice when locked, else every automatic source). */
+  genres?: GenreRef[];
+}
+
+export interface GenreRef {
+  id: UUID;
+  name: string;
+  slug: string;
 }
 
 export interface Album {
@@ -913,6 +921,7 @@ export interface SettingsGroups extends AllSettings {
   acquisition: AcquisitionSettings;
   matching: MatchingSettings;
   integrations: IntegrationSettings;
+  metadata: MetadataSettings;
 }
 
 export type AnySettingsGroup = keyof SettingsGroups;
@@ -1054,4 +1063,168 @@ export interface SpotifyPlaylist {
 export interface IntegrationSettings {
   spotify_client_id: string | null;
   spotify_redirect_uri: string | null;
+}
+
+// ---------------------------------------------------------------------------
+// Phase 6a: genres, eras, metadata editor and history
+
+export interface Genre {
+  id: UUID;
+  name: string;
+  slug: string;
+  parent_id: UUID | null;
+  is_system: boolean;
+  auto_created: boolean;
+  needs_review: boolean;
+  description: string | null;
+  /** Tracks assigned directly to this genre (sub-genres not included). */
+  track_count: number;
+  /** Normalized spellings, e.g. "hiphoprap". */
+  aliases: string[];
+}
+
+export interface GenresResponse {
+  items: Genre[];
+  uncategorized_count: number;
+  ignored: string[];
+}
+
+export interface Era {
+  id: string;
+  label: string;
+  start_year: number | null;
+  end_year: number | null;
+  track_count: number;
+  album_count: number;
+}
+
+export const PRECEDENCE_CATEGORIES = ["authoritative", "embedded", "enrichment", "inferred"] as const;
+export type PrecedenceCategory = (typeof PRECEDENCE_CATEGORIES)[number];
+
+export interface MetadataSettings {
+  precedence: PrecedenceCategory[];
+}
+
+export interface MetadataField<V = unknown> {
+  value: V;
+  /** user | embedded | filename | … (absent for album/artist fields). */
+  source?: string | null;
+  locked: boolean;
+}
+
+export interface MetadataSourceValues {
+  source: string;
+  category: string;
+  verified: boolean;
+  values: Record<string, unknown>;
+}
+
+export interface GenreAssignment {
+  id: UUID;
+  name: string;
+  source: string;
+  confidence: number;
+}
+
+export interface TrackMetadata {
+  track: ApiTrack;
+  fields: Record<string, MetadataField>;
+  sources: MetadataSourceValues[];
+  genres: GenreAssignment[];
+  change_set_id: UUID | null;
+}
+
+export interface TrackEditBody {
+  title?: string;
+  artists?: string[];
+  featured_artists?: string[];
+  album?: string | null;
+  album_artist?: string | null;
+  track_number?: number | null;
+  disc_number?: number | null;
+  year?: number | null;
+  explicit?: boolean | null;
+  isrc?: string | null;
+  composer?: string | null;
+  genre_ids?: UUID[];
+  lock?: string[];
+  unlock?: string[];
+}
+
+export interface BulkEditBody extends Omit<TrackEditBody, "title" | "track_number" | "isrc"> {
+  track_ids: UUID[];
+  add_genre_ids?: UUID[];
+  remove_genre_ids?: UUID[];
+}
+
+export interface EntityMetadata {
+  id: UUID;
+  fields: Record<string, MetadataField>;
+  change_set_id: UUID | null;
+}
+
+export const ALBUM_TYPES = ["album", "single", "ep", "compilation", "live", "soundtrack", "remix", "other"] as const;
+export type AlbumType = (typeof ALBUM_TYPES)[number];
+
+export interface AlbumEditBody {
+  title?: string;
+  album_artist?: string;
+  release_year?: number | null;
+  release_date?: string | null;
+  original_year?: number | null;
+  label?: string | null;
+  album_type?: AlbumType;
+  compilation?: boolean;
+  lock?: string[];
+  unlock?: string[];
+}
+
+export interface ArtistEditBody {
+  name?: string;
+  sort_name?: string;
+  lock?: string[];
+  unlock?: string[];
+}
+
+export type ChangeAction = "edit" | "bulk_edit" | "merge" | "undo" | (string & {});
+
+export interface ChangeSet {
+  id: UUID;
+  actor: { id: UUID; username: string } | null;
+  source: string;
+  action: ChangeAction;
+  entity_type: string;
+  entity_count: number;
+  summary: string;
+  undoable: boolean;
+  undone_at: ISODateTime | null;
+  reverts_id: UUID | null;
+  created_at: ISODateTime;
+}
+
+export interface ChangeEntry {
+  entity_type: string;
+  entity_id: UUID;
+  field: string;
+  old_value: unknown;
+  new_value: unknown;
+  old_locked: boolean | null;
+  new_locked: boolean | null;
+  created_at: ISODateTime;
+}
+
+export interface ChangeSetDetail extends ChangeSet {
+  entries: ChangeEntry[];
+}
+
+export interface UndoConflict {
+  entity_type: string;
+  entity_id: UUID;
+  field: string;
+  reason: string;
+}
+
+export interface UndoResult {
+  change_set: ChangeSet;
+  conflicts: UndoConflict[];
 }

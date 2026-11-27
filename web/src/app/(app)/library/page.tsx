@@ -2,12 +2,15 @@
 
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense } from "react";
+import { ListMusic } from "lucide-react";
 import { AlbumsBrowser, ArtistsBrowser } from "@/components/library/browsers";
+import { PagedTrackList } from "@/components/library/paged-track-list";
+import { EmptyState } from "@/components/ui/states";
 import { PageHeader } from "@/components/layout/page-header";
 import { PlaylistGrid } from "@/components/playlists/playlist-grid";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
-const TABS = ["albums", "artists", "playlists"] as const;
+const TABS = ["albums", "artists", "tracks", "playlists"] as const;
 type Tab = (typeof TABS)[number];
 
 function LibraryTabs() {
@@ -17,16 +20,25 @@ function LibraryTabs() {
   const tab: Tab = TABS.includes(requested as Tab) ? (requested as Tab) : "albums";
   return (
     <Tabs value={tab} onValueChange={(value) => router.replace(`/library?tab=${value}`, { scroll: false })} className="min-w-0 gap-5">
-      <TabsList>
-        <TabsTrigger value="albums">Albums</TabsTrigger>
-        <TabsTrigger value="artists">Artists</TabsTrigger>
-        <TabsTrigger value="playlists">Playlists</TabsTrigger>
+      <TabsList className="scrollbar-thin h-9 w-full justify-start overflow-x-auto overflow-y-hidden sm:w-fit">
+        <TabsTrigger value="albums" className="flex-none">Albums</TabsTrigger>
+        <TabsTrigger value="artists" className="flex-none">Artists</TabsTrigger>
+        <TabsTrigger value="tracks" className="flex-none">Tracks</TabsTrigger>
+        <TabsTrigger value="playlists" className="flex-none">Playlists</TabsTrigger>
       </TabsList>
       <TabsContent value="albums" className="min-w-0">
         <AlbumsBrowser storageKey="sonara.library.albums.sort" />
       </TabsContent>
       <TabsContent value="artists" className="min-w-0">
         <ArtistsBrowser />
+      </TabsContent>
+      <TabsContent value="tracks" className="min-w-0">
+        <PagedTrackList
+          filter={{ sort: "title" }}
+          label="All tracks"
+          context={{ type: "library", id: null }}
+          empty={<EmptyState icon={ListMusic} title="No tracks yet" description="Tracks appear once a library folder has been scanned." />}
+        />
       </TabsContent>
       <TabsContent value="playlists" className="min-w-0">
         <PlaylistGrid />
