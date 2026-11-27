@@ -1,0 +1,124 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  server:
+    name: Server (lint, types, tests)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: sonara
+          POSTGRES_PASSWORD: sonara
+          POSTGRES_DB: sonara_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U sonara -d sonara_test"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.11.2"
+          enable-cache: true
+      - run: uv sync --frozen
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run mypy sonara
+      - name: Tests
+        env:
+          SONARA_TEST_DATABASE_URL: postgresql+psycopg://sonara:sonara@localhost:5432/sonara_test
+        run: uv run pytest --cov=sonara --cov-report=term --cov-report=xml
+
+  web:
+    name: Web (lint, types, unit tests, build)
+    runs-on: ubuntu-latest
+    if: hashFiles('web/package.json') != ''
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: web/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm build
+
+  e2e:
+    name: End-to-end (composed stack)
+    runs-on: ubuntu-latest
+    needs: [server, web]
+    if: hashFiles('web/package.json') != ''
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build images
+        run: |
+          docker buildx build --load -t ghcr.io/scareddonut/sonara-server:ci server
+          docker buildx build --load -t ghcr.io/scareddonut/sonara-web:ci web
+          docker buildx build --load -t ghcr.io/scareddonut/sonara-gateway:ci deploy/gateway
+      - name: Start stack
+        env:
+          SONARA_VERSION: ci
+          SONARA_DB_PASSWORD: ci-password-${{ github.run_id }}
+        run: |
+          mkdir -p music data downloads
+          docker compose up -d
+          for i in $(seq 1 60); do
+            if curl -fsS http://localhost:8080/api/v1/health/ready > /dev/null; then echo "ready"; break; fi
+            sleep 3
+          done
+          docker compose ps
+          curl -fsS http://localhost:8080/api/v1/health/ready
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: web/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - name: Playwright
+        working-directory: web
+        env:
+          E2E_BASE_URL: http://localhost:8080
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install --with-deps chromium
+          pnpm e2e
+      - name: Stack logs
+        if: failure()
+        env:
+          SONARA_VERSION: ci
+          SONARA_DB_PASSWORD: ci-password-${{ github.run_id }}
+        run: docker compose logs --no-color
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-report
+          path: web/playwright-report
+          retention-days: 7

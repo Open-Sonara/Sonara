@@ -1,0 +1,7 @@
+from fastapi import APIRouter
+
+from sonara.api.v1 import auth, library, me, settings, setup, system, users
+
+router = APIRouter(prefix="/api/v1")
+for module in (system, setup, auth, me, users, settings, library):
+    router.include_router(module.router)

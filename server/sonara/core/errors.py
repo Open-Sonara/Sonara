@@ -1,0 +1,194 @@
+"""Typed application errors and the HTTP error envelope.
+
+Every error response has the shape::
+
+    {"error": {"code": "...", "message": "...", "details": {...}, "request_id": "..."}}
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from sqlalchemy.exc import OperationalError
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
+logger = logging.getLogger("sonara.errors")
+
+
+class SonaraError(Exception):
+    """Base class for errors that map to a client-facing API error."""
+
+    status_code = 400
+    code = "bad_request"
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        details: dict[str, Any] | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.message = message
+        self.details = details
+        self.headers = headers
+
+
+class BadRequest(SonaraError):
+    status_code, code = 400, "bad_request"
+
+
+class PathNotAllowed(SonaraError):
+    status_code, code = 400, "path_not_allowed"
+
+
+class Unauthenticated(SonaraError):
+    status_code, code = 401, "unauthenticated"
+
+
+class InvalidCredentials(SonaraError):
+    status_code, code = 401, "invalid_credentials"
+
+
+class Forbidden(SonaraError):
+    status_code, code = 403, "forbidden"
+
+
+class CsrfFailed(SonaraError):
+    status_code, code = 403, "csrf_failed"
+
+
+class AccountDisabled(SonaraError):
+    status_code, code = 403, "account_disabled"
+
+
+class RegistrationClosed(SonaraError):
+    status_code, code = 403, "registration_closed"
+
+
+class NotFound(SonaraError):
+    status_code, code = 404, "not_found"
+
+
+class Conflict(SonaraError):
+    status_code, code = 409, "conflict"
+
+
+class SetupAlreadyCompleted(SonaraError):
+    status_code, code = 409, "setup_already_completed"
+
+
+class SetupAdminExists(SonaraError):
+    status_code, code = 409, "setup_admin_exists"
+
+
+class ValidationFailed(SonaraError):
+    status_code, code = 422, "validation_error"
+
+    def __init__(self, fields: dict[str, list[str]], message: str | None = None) -> None:
+        summary = message or "; ".join(f"{name}: {msgs[0]}" for name, msgs in fields.items() if msgs)
+        super().__init__(summary or "Validation failed", details={"fields": fields})
+
+
+class RateLimited(SonaraError):
+    status_code, code = 429, "rate_limited"
+
+    def __init__(self, retry_after_s: int) -> None:
+        super().__init__(
+            f"Too many attempts. Try again in {retry_after_s} seconds.",
+            details={"retry_after_s": retry_after_s},
+            headers={"Retry-After": str(retry_after_s)},
+        )
+
+
+class ServiceUnavailable(SonaraError):
+    status_code, code = 503, "service_unavailable"
+
+
+def _request_id(request: Request) -> str | None:
+    return getattr(request.state, "request_id", None)
+
+
+def error_body(
+    code: str, message: str, request: Request, details: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    return {
+        "error": {
+            "code": code,
+            "message": message,
+            "details": details,
+            "request_id": _request_id(request),
+        }
+    }
+
+
+_HTTP_CODES = {
+    400: "bad_request",
+    401: "unauthenticated",
+    403: "forbidden",
+    404: "not_found",
+    405: "method_not_allowed",
+    409: "conflict",
+    413: "payload_too_large",
+    415: "unsupported_media_type",
+    416: "range_not_satisfiable",
+    429: "rate_limited",
+}
+
+
+def _field_name(loc: tuple[Any, ...]) -> str:
+    parts = [str(p) for p in loc if p not in ("body", "query", "path", "header", "cookie")]
+    return ".".join(parts) or "request"
+
+
+def install_error_handlers(app: FastAPI) -> None:
+    @app.exception_handler(SonaraError)
+    async def _sonara_error(request: Request, exc: SonaraError) -> JSONResponse:
+        return JSONResponse(
+            error_body(exc.code, exc.message, request, exc.details),
+            status_code=exc.status_code,
+            headers=exc.headers,
+        )
+
+    @app.exception_handler(RequestValidationError)
+    async def _validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
+        fields: dict[str, list[str]] = {}
+        for err in exc.errors():
+            msg = str(err.get("msg", "invalid value"))
+            msg = msg.removeprefix("Value error, ")
+            fields.setdefault(_field_name(tuple(err.get("loc", ()))), []).append(msg)
+        summary = "; ".join(f"{k}: {v[0]}" for k, v in fields.items())
+        return JSONResponse(
+            error_body("validation_error", summary or "Validation failed", request, {"fields": fields}),
+            status_code=422,
+        )
+
+    @app.exception_handler(StarletteHTTPException)
+    async def _http_error(request: Request, exc: StarletteHTTPException) -> JSONResponse:
+        code = _HTTP_CODES.get(exc.status_code, "error")
+        message = exc.detail if isinstance(exc.detail, str) else code.replace("_", " ").capitalize()
+        return JSONResponse(
+            error_body(code, message, request),
+            status_code=exc.status_code,
+            headers=getattr(exc, "headers", None),
+        )
+
+    @app.exception_handler(OperationalError)
+    async def _db_unavailable(request: Request, exc: OperationalError) -> JSONResponse:
+        logger.error("database unavailable", exc_info=exc)
+        return JSONResponse(
+            error_body("service_unavailable", "The database is unavailable.", request),
+            status_code=503,
+        )
+
+    @app.exception_handler(Exception)
+    async def _unhandled(request: Request, exc: Exception) -> JSONResponse:
+        logger.exception("unhandled error", extra={"path": request.url.path})
+        return JSONResponse(
+            error_body("internal_error", "An unexpected error occurred.", request),
+            status_code=500,
+        )

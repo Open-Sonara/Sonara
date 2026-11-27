@@ -1,0 +1,57 @@
+"""Canonical catalogue of permissions and system roles.
+
+Migrations seed these rows; this module is what the code checks against. When adding a permission,
+add it here *and* in a new migration (never edit an old one).
+"""
+
+from __future__ import annotations
+
+from typing import Final
+
+PERMISSIONS: Final[dict[str, str]] = {
+    "library.view": "Browse the music library.",
+    "library.stream": "Stream audio.",
+    "library.manage": "Manage library roots, tracks, albums and artists.",
+    "library.scan": "Start library scans and analysis.",
+    "metadata.edit": "Edit metadata, categories and artwork.",
+    "playlists.create": "Create and manage personal playlists.",
+    "imports.create": "Import playlists from external sources and files.",
+    "acquisition.request": "Request acquisition of missing tracks from authorized sources.",
+    "acquisition.approve": "Approve or reject queued acquisitions.",
+    "acquisition.manage": "Configure acquisition providers, authorized sources and limits.",
+    "users.manage": "Manage users, roles and invitations.",
+    "system.view": "View system health and background jobs.",
+    "system.manage": "Change server settings, integrations and maintenance.",
+    "audit.view": "View the audit log.",
+}
+
+_ALL = tuple(PERMISSIONS)
+_LIBRARY_MANAGER = (
+    "library.view",
+    "library.stream",
+    "library.manage",
+    "library.scan",
+    "metadata.edit",
+    "playlists.create",
+    "imports.create",
+    "acquisition.request",
+    "acquisition.approve",
+    "system.view",
+)
+_USER = ("library.view", "library.stream", "playlists.create", "imports.create")
+_RESTRICTED = ("library.view", "library.stream")
+
+# code -> (name, description, permissions)
+SYSTEM_ROLES: Final[dict[str, tuple[str, str, tuple[str, ...]]]] = {
+    "admin": ("Administrator", "Full access to every part of Sonara.", _ALL),
+    "library_manager": (
+        "Library manager",
+        "Manages music, metadata, categories and permitted acquisitions.",
+        _LIBRARY_MANAGER,
+    ),
+    "user": ("Standard user", "Streams music and manages personal playlists and settings.", _USER),
+    "restricted": ("Restricted user", "Streams approved library content only.", _RESTRICTED),
+}
+
+ADMIN_ROLE: Final = "admin"
+SELF_REGISTRATION_ROLES: Final = ("user", "restricted")

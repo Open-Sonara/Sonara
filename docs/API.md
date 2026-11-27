@@ -1,0 +1,375 @@
+# Sonara API
+
+Base path: **`/api/v1`**. Interactive OpenAPI documentation is generated automatically and served at **`/api/docs`** (Swagger UI) and **`/api/openapi.json`**. This document describes conventions and the contract the web client relies on; the OpenAPI schema is authoritative for field-level detail.
+
+Status legend: ✅ implemented · 🗓️ planned (phase noted).
+
+---
+
+## Conventions
+
+### Authentication
+
+| Client | Mechanism |
+|--------|-----------|
+| Browser | `sonara_session` cookie (`HttpOnly`, `SameSite=Lax`, `Secure` on HTTPS) set by login/registration/setup. |
+| API clients | `Authorization: Bearer <session token>` (token returned once in `token` when `"issue_token": true` is sent at login). |
+
+**CSRF.** Cookie-authenticated requests using `POST`, `PUT`, `PATCH` or `DELETE` must include `X-CSRF-Token` with the session's CSRF token. The token is returned as `csrf_token` by login, registration, setup-admin, refresh and `GET /auth/me`, and is also set in the readable `sonara_csrf` cookie. Bearer-authenticated requests are exempt. Failure → `403 csrf_failed`.
+
+### Requests and responses
+
+- JSON bodies (`Content-Type: application/json`), UTF-8.
+- Timestamps: ISO-8601 UTC, e.g. `2026-11-27T18:04:05.123Z`.
+- IDs: UUID strings.
+- Every response carries `X-Request-ID`.
+
+### Pagination
+
+Cursor-based. Request: `?limit=50&cursor=<opaque>` (`limit` 1–200, default 50). Response:
+
+```json
+{ "items": [ ... ], "next_cursor": "eyJr..." }
+```
+
+`next_cursor` is `null` on the last page.
+
+### Errors
+
+```json
+{
+  "error": {
+    "code": "validation_error",
+    "message": "username: must be 3-32 characters",
+    "details": { "fields": { "username": ["must be 3-32 characters"] } },
+    "request_id": "01JD..."
+  }
+}
+```
+
+| HTTP | `code` | Meaning |
+|------|--------|---------|
+| 400 | `bad_request` | Malformed request. |
+| 400 | `path_not_allowed` | Path outside the allowed library bases or otherwise unsafe. |
+| 401 | `unauthenticated` | No valid session. |
+| 401 | `invalid_credentials` | Wrong username or password. |
+| 403 | `forbidden` | Authenticated but lacking permission. |
+| 403 | `csrf_failed` | Missing/incorrect `X-CSRF-Token`. |
+| 403 | `account_disabled` | Account is disabled. |
+| 403 | `registration_closed` | Public registration disabled and no valid invite. |
+| 404 | `not_found` | Resource does not exist or is not visible to the caller. |
+| 409 | `conflict` | Uniqueness or state conflict (e.g. username taken). |
+| 409 | `setup_already_completed` | Setup endpoint called after setup. |
+| 409 | `setup_admin_exists` | First administrator already created. |
+| 422 | `validation_error` | Body/query failed validation; `details.fields` maps field → messages. |
+| 429 | `rate_limited` | Too many attempts; `Retry-After` header set. |
+| 500 | `internal_error` | Unexpected error (logged with request id). |
+| 503 | `service_unavailable` | A dependency (database, Redis) is unavailable. |
+
+---
+
+## Health and system
+
+### `GET /health` ✅
+Liveness. No authentication, no dependency checks. → `200 {"status": "ok"}`
+
+### `GET /health/ready` ✅
+Readiness: database and Redis reachable, migrations applied. → `200 {"status":"ok","checks":{"database":"ok","redis":"ok","migrations":"ok"}}` or `503` with failing checks.
+
+### `GET /system/info` ✅ (public)
+```json
+{
+  "name": "Sonara",
+  "version": "0.1.0",
+  "api_version": "v1",
+  "setup_completed": true,
+  "registration_open": false,
+  "server_time": "2026-11-27T18:04:05Z"
+}
+```
+
+### `GET /system/status` ✅ (permission `system.view`)
+```json
+{
+  "version": "0.1.0",
+  "started_at": "2026-11-27T17:00:00Z",
+  "services": {
+    "database":  { "status": "ok", "latency_ms": 1.2, "detail": "PostgreSQL 17.6" },
+    "redis":     { "status": "ok", "latency_ms": 0.4, "detail": null },
+    "worker":    { "status": "ok", "last_heartbeat_at": "2026-11-27T18:04:00Z", "detail": null },
+    "scheduler": { "status": "down", "last_heartbeat_at": null, "detail": "No heartbeat received" }
+  },
+  "storage": [
+    { "label": "Data", "path": "/data", "total_bytes": 1000, "free_bytes": 500, "used_bytes": 500 }
+  ]
+}
+```
+`status` ∈ `ok` | `degraded` | `down`.
+
+### `GET /integrations` ✅ (authenticated)
+Registry of optional integrations and whether they are usable in this build.
+```json
+{ "items": [
+  { "id": "spotify", "name": "Spotify", "description": "Import playlist metadata (never audio).",
+    "available": false, "available_in": "Phase 4", "configured": false, "status": "unavailable" }
+] }
+```
+`status` ∈ `unavailable` (not in this build) | `not_configured` | `configured` | `error`.
+
+---
+
+## Setup (first run)
+
+### `GET /setup/status` ✅ (public)
+```json
+{
+  "completed": false,
+  "admin_exists": false,
+  "requires_setup_token": false,
+  "steps": { "admin": false, "library": false, "audio": false, "integrations": false, "background": false }
+}
+```
+`steps.*` become `true` once the corresponding step has been saved at least once (`library` = at least one library root exists).
+
+### `POST /setup/admin` ✅ (public, only while no administrator exists)
+Body: `{ "username": "zoey", "password": "…", "display_name": "Zoey", "email": null, "setup_token": null }`
+→ `201` [Session response](#session-response) + cookies. Errors: `409 setup_admin_exists`, `403 forbidden` (bad setup token), `422`.
+
+Password policy: 10–256 characters; must not equal the username.
+
+### `GET /setup/summary` ✅ (permission `system.manage`)
+```json
+{
+  "library_roots": [ LibraryRoot ],
+  "settings": { "audio": {…}, "library": {…}, "background": {…}, "accounts": {…} },
+  "integrations": [ Integration ],
+  "services": { "database": {…}, "redis": {…}, "worker": {…}, "scheduler": {…} }
+}
+```
+
+### `POST /setup/integrations/ack` ✅ (permission `system.manage`)
+Marks the integrations step as reviewed. → `204`.
+
+### `POST /setup/complete` ✅ (permission `system.manage`)
+Marks setup complete. Requires an administrator (always true when called). Library roots are optional (a server can start empty). → `200` setup summary. `409 setup_already_completed` if already done.
+
+---
+
+## Authentication
+
+### Session response
+Returned by login, register, refresh and setup-admin:
+```json
+{
+  "user": User,
+  "preferences": Preferences,
+  "csrf_token": "b64…",
+  "session": { "id": "uuid", "expires_at": "2027-02-25T…Z" },
+  "token": null
+}
+```
+`token` is only populated when the request body included `"issue_token": true` (API clients).
+
+### `User`
+```json
+{
+  "id": "uuid",
+  "username": "zoey",
+  "display_name": "Zoey",
+  "email": null,
+  "is_active": true,
+  "roles": ["admin"],
+  "permissions": ["library.view", "library.scan", "…"],
+  "history_enabled": true,
+  "created_at": "…",
+  "last_login_at": "…"
+}
+```
+
+### `Preferences`
+```json
+{
+  "theme": "dark",
+  "accent_color": null,
+  "streaming_quality": "original",
+  "custom_bitrate_kbps": null,
+  "preferences": {}
+}
+```
+`theme` ∈ `dark` | `light` | `system`. `accent_color` is `#rrggbb` or `null` (use the theme default). `streaming_quality` ∈ `original` | `high` | `standard` | `data_saver` | `custom` (`custom_bitrate_kbps` 32–512 required when custom). `preferences` is a free-form object (≤ 16 KB) for UI state.
+
+### `POST /auth/login` ✅
+Body: `{ "username": "zoey", "password": "…", "remember": true, "issue_token": false }`. `username` also accepts the email address. `remember: false` makes the cookie a browser-session cookie (server-side expiry still applies).
+→ `200` session response + cookies. Errors: `401 invalid_credentials`, `403 account_disabled`, `429 rate_limited`.
+
+### `POST /auth/logout` ✅
+Revokes the current session, clears cookies. → `204`.
+
+### `POST /auth/refresh` ✅
+Rotates the session token (old token invalid immediately). → `200` session response.
+
+### `GET /auth/me` ✅
+→ `200 { "user": User, "preferences": Preferences, "csrf_token": "…", "session": {…} }` or `401 unauthenticated`.
+
+### `GET /auth/sessions` ✅
+→ `{ "items": [ { "id", "user_agent", "ip_address", "created_at", "last_seen_at", "expires_at", "current": true } ] }`
+
+### `DELETE /auth/sessions/{id}` ✅
+Revoke one of your own sessions. → `204`.
+
+### `POST /auth/password` ✅
+Body `{ "current_password": "…", "new_password": "…" }` → `204`. Revokes all other sessions.
+
+### `GET /auth/invites/{token}` ✅ (public)
+→ `{ "valid": true, "role": "user", "email": null, "expires_at": "…" }` (`valid: false` with other fields null for unknown/expired/used tokens).
+
+### `POST /auth/register` ✅ (public)
+Body `{ "username", "password", "display_name": null, "email": null, "invite_token": null }`. Allowed when public registration is enabled (`accounts.public_registration`) or a valid invite is supplied. → `201` session response. Errors: `403 registration_closed`, `409 conflict`, `422`, `429`.
+
+---
+
+## Current user
+
+### `PATCH /me` ✅
+Body (all optional): `{ "display_name", "email", "history_enabled" }` → `200 User`.
+
+### `GET /me/preferences` ✅ · `PUT /me/preferences` ✅
+Full `Preferences` object in and out.
+
+---
+
+## Users and roles (administration)
+
+### `GET /roles` ✅ (`users.manage`)
+→ `{ "items": [ { "code": "admin", "name": "Administrator", "description": "…", "permissions": ["…"] } ] }`
+
+### `GET /users` ✅ (`users.manage`)
+Query: `q` (matches username/display name/email), `limit`, `cursor`. → paginated `User`.
+
+### `POST /users` ✅ (`users.manage`)
+Body `{ "username", "password", "display_name": null, "email": null, "roles": ["user"] }` → `201 User`.
+
+### `GET /users/{id}` ✅ · `PATCH /users/{id}` ✅ (`users.manage`)
+PATCH body (all optional): `{ "display_name", "email", "is_active", "roles", "password" }`. Disabling a user or changing their password revokes their sessions. You cannot remove the last active administrator or disable yourself.
+
+### `DELETE /users/{id}` ✅ (`users.manage`)
+→ `204`. Cannot delete yourself or the last administrator.
+
+### `POST /users/{id}/revoke-sessions` ✅ (`users.manage`)
+→ `204`.
+
+### Invites ✅ (`users.manage`)
+- `GET /invites` → `{ "items": [ Invite ] }` where `Invite = { id, role, email, created_by: {id, username} | null, created_at, expires_at, used_at, used_by: {id, username} | null, revoked_at, status }`, `status` ∈ `pending` | `used` | `expired` | `revoked`.
+- `POST /invites` body `{ "role": "user", "email": null, "expires_in_hours": 72 }` (1–720) → `201 { "invite": Invite, "token": "…", "path": "/register?invite=…" }`. The token is shown once.
+- `DELETE /invites/{id}` → `204` (revokes).
+
+---
+
+## Settings (administration)
+
+### `GET /settings` ✅ (`system.manage`)
+→ `{ "audio": AudioSettings, "library": LibrarySettings, "background": BackgroundSettings, "accounts": AccountSettings }`
+
+### `GET /settings/{group}` ✅ · `PUT /settings/{group}` ✅ (`system.manage`)
+PUT takes the full group object; unknown keys are rejected; the stored, normalized object is returned.
+
+**AudioSettings**
+```json
+{
+  "preferred_formats": ["flac", "opus", "m4a", "mp3"],
+  "default_streaming_quality": "original",
+  "transcoding": { "enabled": true, "codec": "opus", "high_kbps": 256, "standard_kbps": 160, "data_saver_kbps": 64 },
+  "storage_limit_gb": null
+}
+```
+Formats ⊆ `flac, alac, wav, opus, ogg, m4a, aac, mp3`. Codec ∈ `opus`, `aac`, `mp3`. Bitrates 32–512 with `data_saver ≤ standard ≤ high`. `storage_limit_gb` null = unlimited (applies to managed acquisitions).
+
+**LibrarySettings**
+```json
+{
+  "organization_template": "{album_artist}/{album}/{disc_track} - {title}",
+  "excluded_patterns": ["**/.*", "**/@eaDir/**", "**/#recycle/**"],
+  "enrichment": { "enabled": true, "providers": ["embedded", "musicbrainz", "coverartarchive"], "fetch_artwork": true, "prefer_embedded_artwork": true }
+}
+```
+Template placeholders: `{artist}`, `{album_artist}`, `{album}`, `{year}`, `{disc}`, `{track}`, `{disc_track}`, `{genre}`, `{title}`, `{recording_id}`. The template must contain `{title}` and must not contain `..` or absolute paths. Templates apply only to files Sonara acquires; existing files are never reorganized without explicit action.
+
+**BackgroundSettings**
+```json
+{
+  "scan_enabled": true,
+  "scan_interval_minutes": 360,
+  "watch_filesystem": false,
+  "playlist_sync_default": "daily",
+  "download_concurrency": 2,
+  "metadata_refresh_days": 30,
+  "auto_categorize": true,
+  "maintenance_enabled": true,
+  "maintenance_hour": 4
+}
+```
+`playlist_sync_default` ∈ `hourly`, `every_6_hours`, `every_12_hours`, `daily`, `weekly`, `manual`. `download_concurrency` 1–`SONARA_MAX_DOWNLOAD_CONCURRENCY`. `scan_interval_minutes` 15–10080. `maintenance_hour` 0–23 (server time zone).
+
+**AccountSettings**
+```json
+{ "public_registration": false, "default_role": "user" }
+```
+`default_role` ∈ `user`, `restricted`.
+
+---
+
+## Library roots ✅ (`library.manage`, read with `library.view`)
+
+**LibraryRoot**
+```json
+{
+  "id": "uuid", "name": "Main library", "path": "/music",
+  "read_only": true, "managed": false, "enabled": true,
+  "excluded_patterns": [],
+  "created_at": "…", "updated_at": "…",
+  "last_scan_started_at": null, "last_scan_completed_at": null,
+  "health": { "exists": true, "readable": true, "writable": false, "free_bytes": 123, "total_bytes": 456 }
+}
+```
+
+- `GET /library/roots` → `{ "items": [LibraryRoot] }`
+- `POST /library/roots` body `{ "name", "path", "read_only": false, "managed": false, "enabled": true, "excluded_patterns": [], "create": false }`. `create: true` creates the directory (inside an allowed base) — used for "create an empty managed library". Rules: path must be inside an allowed library base; must not overlap (be inside or contain) another root; `managed` requires `read_only: false` and a writable directory. → `201 LibraryRoot`. Errors: `400 path_not_allowed`, `409 conflict`, `422`.
+- `PATCH /library/roots/{id}` body: any of `name`, `read_only`, `managed`, `enabled`, `excluded_patterns` (path is immutable) → `200 LibraryRoot`.
+- `DELETE /library/roots/{id}` → `204`. Removes the root from Sonara only; never deletes files.
+- `GET /library/browse?path=/music/sub` → directory browser restricted to allowed bases:
+```json
+{
+  "path": "/music",
+  "parent": null,
+  "bases": ["/music"],
+  "entries": [ { "name": "Rock", "path": "/music/Rock", "readable": true, "writable": false } ]
+}
+```
+With no `path`, `path` is `null` and `entries` lists the bases. Hidden directories are omitted; symlinks escaping the base are omitted.
+
+---
+
+## Audit log ✅ (`audit.view`)
+
+`GET /admin/audit-logs?limit&cursor&action=` → paginated `{ id, actor: {id, username} | null, action, target_type, target_id, ip_address, details, created_at }`.
+
+---
+
+## Planned endpoints
+
+| Area | Endpoints | Phase |
+|------|-----------|-------|
+| Library browse | `GET /tracks`, `GET /tracks/{id}`, `PATCH /tracks/{id}`, `GET /artists`, `GET /artists/{id}`, `GET /albums`, `GET /albums/{id}`, `GET /genres`, `POST /library/scan`, `GET /library/scans` | 2 |
+| Streaming | `GET /tracks/{id}/stream` (range requests, transcoding), `GET /artwork/{id}` | 2 |
+| Search | `GET /search` | 2 |
+| Playlists | `GET/POST /playlists`, `GET/PATCH/DELETE /playlists/{id}`, `POST /playlists/{id}/tracks`, `DELETE /playlists/{id}/entries/{entry_id}`, `PATCH /playlists/{id}/order`, `POST /playlists/{id}/duplicate`, `GET /playlists/{id}/export`, folders, favorites | 3 |
+| Playback | `GET/POST/PATCH /playback/queue`, `POST /playback/events` | 3 |
+| Imports | `POST /imports/spotify`, `POST /imports/youtube`, `POST /imports/file`, `GET /imports`, `GET /imports/{id}`, `POST /imports/{id}/approve`, `POST /imports/{id}/retry`, `POST /imports/{id}/cancel` | 4 |
+| Acquisition | `GET /downloads`, `GET /downloads/{id}`, `POST /downloads/{id}/cancel`, `POST /downloads/{id}/retry`, `PATCH /downloads/{id}/priority`, `POST /downloads/pause`, `POST /downloads/resume` | 4 |
+| Real-time | `GET /events` (SSE) | 4 |
+| Subscriptions | `GET/POST /subscriptions`, `PATCH/DELETE /subscriptions/{id}`, `POST /subscriptions/{id}/sync`, `GET /subscriptions/{id}/history` | 5 |
+| Metadata & categories | `GET /moods`, metadata editor, locks, history/undo, review queues, `POST /library/analyze` | 6 |
+| Discovery | `GET /recommendations`, `GET /mixes`, `GET /radio/track/{id}`, `GET /radio/artist/{id}`, smart playlists | 7 |
+| Connect | `POST /playback/transfer`, `/ws/connect` | 8 |
+| Statistics | `GET /statistics/overview`, `/artists`, `/tracks`, `/genres`, `/history`, `/wrapped` | 9 |
+| Subsonic | `/rest/*` OpenSubsonic compatibility | post-1.0 |

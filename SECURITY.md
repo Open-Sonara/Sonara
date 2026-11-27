@@ -1,0 +1,39 @@
+# Security Policy
+
+## Reporting a vulnerability
+
+Please **do not open a public issue** for security problems. Use GitHub's private vulnerability reporting on this repository ("Security" → "Report a vulnerability"). Include the affected version, a description, reproduction steps and the impact you expect. You will receive an acknowledgement within a few days; fixes are released as soon as practical and credited in the changelog unless you prefer otherwise.
+
+## Supported versions
+
+Until 1.0, only the latest release receives security fixes.
+
+## Threat model (summary)
+
+Sonara is a self-hosted service typically reachable on a home network and sometimes from the internet through a reverse proxy. It processes untrusted input from authenticated users (playlist files, URLs, metadata), from external services (playlist and metadata APIs, media sources) and from the filesystem (tags, artwork).
+
+| Asset | Threats | Controls |
+|-------|---------|----------|
+| Accounts | Credential stuffing, session theft, CSRF | Argon2id; per-user and per-IP login rate limits; opaque 256-bit session tokens stored only as SHA-256 hashes; `HttpOnly`/`SameSite=Lax`/`Secure` cookies; per-session CSRF token required on unsafe cookie-authenticated requests; session revocation; password change revokes other sessions. |
+| First-run setup | Hijacking an unconfigured server | First admin can be created exactly once (advisory lock); optional `SONARA_SETUP_TOKEN`; documentation advises not exposing the server before setup. |
+| Authorization | Privilege escalation | Permissions enforced server-side via dependencies on every endpoint; tests exercise admin endpoints as a standard user; last active administrator cannot be removed or disabled. |
+| Filesystem | Path traversal, symlink escape, writes to user libraries | All paths resolved with `realpath` and confined to configured library bases; directory browser cannot leave the bases; read-only roots are never written; Sonara never chowns music directories; deleting a library root never deletes files. |
+| Server-side requests (Phase 4+) | SSRF via playlist/media URLs | Provider-specific URL allow-lists, scheme allow-list, DNS resolution checks rejecting loopback/private/link-local/multicast ranges, redirect re-validation, timeouts and size limits. |
+| Media processing (Phase 2+) | Command injection, resource exhaustion | No shell execution; fixed argument lists for FFmpeg/yt-dlp; no user-supplied tool arguments; per-job temp directories; timeouts and resource limits; workers run unprivileged. |
+| Third-party credentials | Disclosure | Encrypted at rest with Fernet using a key derived (HKDF) from the server secret; never returned by the API; redacted from logs and audit entries. |
+| Logs and notifications | Secret leakage | Logging filter redacts tokens, passwords, keys, cookies and URL credentials; notification payloads exclude credentials and server paths. |
+| Web UI | XSS, clickjacking | React escaping; strict Content-Security-Policy, `frame-ancestors 'none'`, `nosniff`, referrer policy and permissions policy from the gateway. |
+
+## Hardening recommendations for operators
+
+- Put Sonara behind a TLS-terminating reverse proxy before exposing it to the internet, and keep `SONARA_COOKIE_SECURE=auto` (or `true`).
+- Set `SONARA_SETUP_TOKEN` if the server is reachable before the setup wizard is finished.
+- Keep public registration disabled unless you need it; prefer invitations.
+- Mount existing music collections read-only (`:ro`) unless Sonara should manage them.
+- Back up `/data/config/secret.key` together with your database backups.
+- Keep images up to date (`docker compose pull && docker compose up -d`).
+
+## Known limitations
+
+- The Next.js UI requires `'unsafe-inline'` for scripts in the CSP (no third-party script origins are allowed). Moving to nonce-based CSP is tracked for Phase 10.
+- If Redis is unavailable, login rate limiting fails open (logged) so an outage does not lock everyone out.

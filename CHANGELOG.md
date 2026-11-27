@@ -1,0 +1,20 @@
+# Changelog
+
+All notable changes to Sonara are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+### Added
+- Architecture, database design, phased roadmap, progress tracker, coding standards and dependency/license review.
+- Server foundation (FastAPI, SQLAlchemy 2, Alembic, PostgreSQL, Valkey/Redis, Celery):
+  - Error envelope with stable codes, request IDs, structured JSON logging with secret redaction.
+  - Authentication: Argon2id passwords, hashed opaque session tokens (cookie or bearer), CSRF protection, refresh rotation, session listing and revocation, password change, login rate limiting.
+  - Roles (`admin`, `library_manager`, `user`, `restricted`) with fine-grained permissions enforced server-side.
+  - User administration, invitations and optional public registration.
+  - First-run setup wizard API with optional setup token.
+  - Library roots with allowed-base enforcement, traversal/symlink protection, overlap detection and a restricted directory browser.
+  - Validated server settings (audio, library organization, background processing, accounts).
+  - Durable PostgreSQL-backed scheduler and Celery worker with health heartbeats.
+  - Health, readiness and system status endpoints; audit log.
+- Docker images for server and gateway (Caddy), Docker Compose deployment with a single exposed port.
+- Planned LRCLIB lyrics provider (download and store lyrics for offline use) added to the architecture and integration registry.

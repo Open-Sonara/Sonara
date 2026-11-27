@@ -1,0 +1,59 @@
+# Dependencies and Licenses
+
+Sonara is licensed **AGPL-3.0-or-later**. All dependencies must be compatible. This list covers direct dependencies; transitive dependencies are tracked by the lockfiles (`server/uv.lock`, `web/pnpm-lock.yaml`).
+
+## Server (Python)
+
+| Package | Purpose | License | Phase |
+|---------|---------|---------|-------|
+| FastAPI | HTTP API framework | MIT | 1 |
+| Uvicorn | ASGI server | BSD-3-Clause | 1 |
+| SQLAlchemy | ORM / SQL toolkit | MIT | 1 |
+| psycopg 3 | PostgreSQL driver | LGPL-3.0 | 1 |
+| Alembic | Database migrations | MIT | 1 |
+| Pydantic / pydantic-settings | Validation, configuration | MIT | 1 |
+| email-validator | Email address validation | Unlicense | 1 |
+| argon2-cffi | Argon2id password hashing | MIT | 1 |
+| redis-py | Redis/Valkey client | MIT | 1 |
+| Celery (+ kombu) | Background task transport | BSD-3-Clause | 1 |
+| cryptography | Credential encryption (Fernet, HKDF) | Apache-2.0 / BSD-3-Clause | 1 |
+| python-multipart | Form/file uploads | Apache-2.0 | 1 |
+| Mutagen | Audio tag reading/writing | GPL-2.0-or-later | 2 |
+| yt-dlp | Authorized media acquisition provider | Unlicense | 4 |
+| pyacoustid / Chromaprint (`fpcalc`) | Audio fingerprinting | MIT / LGPL-2.1 | 4 |
+| musicbrainzngs (or direct HTTP) | MusicBrainz API | BSD-2-Clause | 6 |
+
+Development only: pytest (MIT), pytest-cov (MIT), httpx (BSD-3-Clause), fakeredis (BSD-3-Clause), ruff (MIT), mypy (MIT).
+
+## Web (TypeScript)
+
+| Package | Purpose | License |
+|---------|---------|---------|
+| Next.js, React | UI framework | MIT |
+| Tailwind CSS | Styling | MIT |
+| Radix UI / shadcn/ui | Accessible primitives / component recipes | MIT |
+| TanStack Query | Server-state management | MIT |
+| Zustand | Client state (playback) | MIT |
+| lucide-react | Icons | ISC |
+| Geist | Font | SIL OFL 1.1 |
+| Vitest, Testing Library, Playwright | Testing | MIT / Apache-2.0 |
+
+## Runtime services and binaries
+
+| Component | Purpose | License |
+|-----------|---------|---------|
+| PostgreSQL | Database | PostgreSQL License |
+| Valkey | Broker, cache, pub/sub (Redis-compatible) | BSD-3-Clause |
+| Caddy | Gateway reverse proxy | Apache-2.0 |
+| FFmpeg / FFprobe (Debian build) | Transcoding, analysis, technical metadata (Phase 2+) | LGPL-2.1+ / GPL-2.0+ (build-dependent) |
+| tini | Container init | MIT |
+
+## External services (all optional)
+
+| Service | Use | Terms |
+|---------|-----|-------|
+| Spotify Web API | Playlist metadata import (never audio) | Spotify Developer Terms; operator supplies their own app credentials |
+| YouTube (via yt-dlp) | Playlist enumeration and acquisition from sources the operator authorizes | Platform terms apply; operator responsibility |
+| MusicBrainz / Cover Art Archive | Metadata and artwork | CC0 (core data) / per-image licenses; rate limit 1 req/s with descriptive User-Agent |
+| LRCLIB | Synced/plain lyrics, cached locally | Free public API, no key; descriptive User-Agent requested; lyrics rights remain with their owners |
+| Last.fm | Tags, artist info | Last.fm API terms; operator supplies API key |

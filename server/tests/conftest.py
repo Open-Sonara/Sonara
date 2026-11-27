@@ -1,0 +1,139 @@
+"""Shared test fixtures.
+
+Integration tests need a PostgreSQL database supplied via ``SONARA_TEST_DATABASE_URL``; the schema
+is rebuilt from migrations once per session and tables are truncated after each test. Redis is
+replaced by ``fakeredis``.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import tempfile
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+_TMP = Path(tempfile.mkdtemp(prefix="sonara-tests-"))
+_TEST_DB = os.environ.get("SONARA_TEST_DATABASE_URL")
+
+os.environ.update(
+    {
+        "SONARA_ENVIRONMENT": "test",
+        "SONARA_LOG_FORMAT": "console",
+        "SONARA_LOG_LEVEL": "WARNING",
+        "SONARA_DATA_DIR": str(_TMP / "data"),
+        "SONARA_DOWNLOADS_DIR": str(_TMP / "downloads"),
+        "SONARA_LIBRARY_BASES": str(_TMP / "music"),
+        "SONARA_SECRET_KEY": "test-secret-key-that-is-long-enough-1234567890",
+        "SONARA_REDIS_URL": "redis://fake:6379/0",
+        "SONARA_DATABASE_URL": _TEST_DB or "postgresql+psycopg://invalid@localhost:1/none",
+        "SONARA_TRUSTED_PROXIES": "127.0.0.0/8,10.0.0.0/8",
+    }
+)
+(_TMP / "music").mkdir(parents=True, exist_ok=True)
+
+import fakeredis  # noqa: E402
+import redis  # noqa: E402
+
+_FAKE_SERVER = fakeredis.FakeServer()
+
+
+def _fake_from_url(cls: type, url: str, **kwargs: Any) -> fakeredis.FakeRedis:
+    del cls, url
+    return fakeredis.FakeRedis(server=_FAKE_SERVER, decode_responses=kwargs.get("decode_responses", True))
+
+
+redis.Redis.from_url = classmethod(_fake_from_url)  # type: ignore[method-assign,assignment]
+
+from sonara.core.redis import get_redis  # noqa: E402
+
+PRESERVED_TABLES = {"alembic_version", "permissions", "roles", "role_permissions"}
+
+
+def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
+    del session, exitstatus
+    shutil.rmtree(_TMP, ignore_errors=True)
+
+
+@pytest.fixture(scope="session")
+def tmp_root() -> Path:
+    return _TMP
+
+
+@pytest.fixture(scope="session")
+def music_base() -> Path:
+    return _TMP / "music"
+
+
+@pytest.fixture(autouse=True)
+def _reset_redis() -> None:
+    get_redis().flushall()
+
+
+@pytest.fixture(scope="session")
+def migrated_db() -> str:
+    if not _TEST_DB:
+        pytest.skip("SONARA_TEST_DATABASE_URL is not set")
+    from sqlalchemy import create_engine, text
+
+    engine = create_engine(_TEST_DB)
+    with engine.begin() as conn:
+        conn.execute(text("DROP SCHEMA public CASCADE"))
+        conn.execute(text("CREATE SCHEMA public"))
+    engine.dispose()
+
+    from sonara.db.migrations import upgrade_to_head
+
+    upgrade_to_head()
+    return _TEST_DB
+
+
+@pytest.fixture
+def db_clean(migrated_db: str) -> Iterator[None]:
+    yield
+    from sqlalchemy import text
+
+    from sonara.db.base import Base
+    from sonara.db.session import get_engine
+
+    tables = [t.name for t in Base.metadata.sorted_tables if t.name not in PRESERVED_TABLES]
+    with get_engine().begin() as conn:
+        conn.execute(text(f"TRUNCATE {', '.join(tables)} RESTART IDENTITY CASCADE"))
+
+
+@pytest.fixture
+def db(db_clean: None) -> Iterator[Any]:
+    from sonara.db.session import get_sessionmaker
+
+    session = get_sessionmaker()()
+    try:
+        yield session
+        session.commit()
+    finally:
+        session.close()
+
+
+@pytest.fixture
+def app(db_clean: None) -> Any:
+    from sonara.main import create_app
+
+    return create_app()
+
+
+@pytest.fixture
+def client(app: Any) -> Iterator[Any]:
+    from fastapi.testclient import TestClient
+
+    with TestClient(app, base_url="http://testserver") as c:
+        yield c
+
+
+@pytest.fixture
+def music_dir(music_base: Path) -> Iterator[Path]:
+    """A fresh, empty directory inside the allowed library base."""
+    path = Path(tempfile.mkdtemp(dir=music_base))
+    yield path
+    shutil.rmtree(path, ignore_errors=True)

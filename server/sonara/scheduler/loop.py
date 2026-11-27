@@ -1,0 +1,68 @@
+"""The scheduler process: enqueues due ``scheduled_tasks`` and (from Phase 4) reconciles stale jobs."""
+
+from __future__ import annotations
+
+import logging
+import signal
+import threading
+from types import FrameType
+
+from sqlalchemy.exc import SQLAlchemyError
+
+from sonara.core.redis import get_redis
+from sonara.db.session import session_scope
+from sonara.services import scheduling
+from sonara.services.health import SCHEDULER_HEARTBEAT_KEY, write_heartbeat
+
+logger = logging.getLogger("sonara.scheduler")
+
+TICK_SECONDS = 15
+
+
+class Scheduler:
+    def __init__(self, tick_seconds: float = TICK_SECONDS) -> None:
+        self.tick_seconds = tick_seconds
+        self._stop = threading.Event()
+
+    def stop(self, *_: object) -> None:
+        logger.info("scheduler stopping")
+        self._stop.set()
+
+    def install_signal_handlers(self) -> None:
+        def handler(signum: int, frame: FrameType | None) -> None:
+            del signum, frame
+            self.stop()
+
+        signal.signal(signal.SIGTERM, handler)
+        signal.signal(signal.SIGINT, handler)
+
+    def tick(self) -> int:
+        """Run one scheduling pass. Returns the number of tasks enqueued."""
+        from sonara.worker.app import celery_app
+
+        with session_scope() as db:
+            due = scheduling.claim_due(db)
+        # Enqueue after commit: if enqueueing fails the task simply runs at its next interval.
+        for task in due:
+            try:
+                celery_app.send_task(
+                    task.task_name, kwargs={"entity_id": str(task.entity_id) if task.entity_id else None}
+                )
+            except Exception:
+                logger.exception("failed to enqueue scheduled task", extra={"task": task.task_name})
+        return len(due)
+
+    def run(self) -> None:
+        with session_scope() as db:
+            scheduling.ensure_system_schedules(db)
+        redis_client = get_redis()
+        logger.info("scheduler started", extra={"tick_s": self.tick_seconds})
+        while not self._stop.is_set():
+            write_heartbeat(redis_client, SCHEDULER_HEARTBEAT_KEY)
+            try:
+                count = self.tick()
+                if count:
+                    logger.info("enqueued scheduled tasks", extra={"count": count})
+            except SQLAlchemyError:
+                logger.exception("scheduler tick failed; will retry")
+            self._stop.wait(self.tick_seconds)

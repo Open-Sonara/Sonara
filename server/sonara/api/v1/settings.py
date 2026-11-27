@@ -1,0 +1,64 @@
+from __future__ import annotations
+
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Body, Depends
+from pydantic import ValidationError
+
+from sonara.api.deps import DB, ClientIP, require
+from sonara.core.errors import NotFound, ValidationFailed
+from sonara.models import User
+from sonara.services import audit
+from sonara.services import setup as setup_service
+from sonara.services.settings import GROUPS, all_public_groups, put_group
+
+router = APIRouter(prefix="/settings", tags=["settings"])
+SystemAdmin = Annotated[User, Depends(require("system.manage"))]
+
+_SETUP_STEP_FOR_GROUP = {"audio": "audio", "library": "audio", "background": "background"}
+
+
+def _validation_failed(exc: ValidationError) -> ValidationFailed:
+    fields: dict[str, list[str]] = {}
+    for err in exc.errors():
+        name = ".".join(str(p) for p in err.get("loc", ())) or "value"
+        fields.setdefault(name, []).append(str(err.get("msg", "invalid value")).removeprefix("Value error, "))
+    return ValidationFailed(fields)
+
+
+@router.get("")
+def get_all(db: DB, _: SystemAdmin) -> dict[str, dict[str, Any]]:
+    return {name: group.model_dump(mode="json") for name, group in all_public_groups(db).items()}
+
+
+@router.get("/{group}")
+def get_one(group: str, db: DB, _: SystemAdmin) -> dict[str, Any]:
+    if group not in GROUPS:
+        raise NotFound(f"Unknown settings group '{group}'.")
+    return all_public_groups(db)[group].model_dump(mode="json")
+
+
+@router.put("/{group}")
+def put_one(
+    group: str, db: DB, admin: SystemAdmin, ip: ClientIP, body: Annotated[dict[str, Any], Body()]
+) -> dict[str, Any]:
+    schema = GROUPS.get(group)
+    if schema is None:
+        raise NotFound(f"Unknown settings group '{group}'.")
+    try:
+        validated = schema.model_validate(body)
+    except ValidationError as exc:
+        raise _validation_failed(exc) from exc
+    put_group(db, group, validated, actor=admin)
+    if group in _SETUP_STEP_FOR_GROUP:
+        setup_service.mark_step(db, _SETUP_STEP_FOR_GROUP[group])
+    audit.record(
+        db,
+        "settings.update",
+        actor=admin,
+        target_type="settings",
+        target_id=group,
+        ip_address=ip,
+        details=validated.model_dump(mode="json"),
+    )
+    return validated.model_dump(mode="json")

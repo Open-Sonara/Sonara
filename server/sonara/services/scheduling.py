@@ -1,0 +1,107 @@
+"""Durable recurring schedules (``scheduled_tasks``).
+
+The scheduler process claims due rows with ``FOR UPDATE SKIP LOCKED`` so several scheduler replicas
+(or a restarted one) never double-enqueue, and missed runs are caught up after downtime.
+"""
+
+from __future__ import annotations
+
+import random
+import uuid
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from sonara.core.timeutil import utcnow
+from sonara.models import ScheduledTask
+
+
+@dataclass(frozen=True, slots=True)
+class SystemSchedule:
+    task_name: str
+    interval_seconds: int
+    enabled: bool = True
+
+
+def system_schedules(db: Session) -> list[SystemSchedule]:
+    """Schedules every installation has. Intervals may depend on operator settings."""
+    del db  # settings-dependent schedules (library scans, metadata refresh) are added in later phases
+    return [
+        SystemSchedule("maintenance.purge_sessions", 3600),
+    ]
+
+
+def ensure_system_schedules(db: Session) -> None:
+    now = utcnow()
+    for spec in system_schedules(db):
+        row = db.scalar(
+            select(ScheduledTask).where(
+                ScheduledTask.task_name == spec.task_name, ScheduledTask.entity_id.is_(None)
+            )
+        )
+        if row is None:
+            db.add(
+                ScheduledTask(
+                    task_name=spec.task_name,
+                    interval_seconds=spec.interval_seconds,
+                    enabled=spec.enabled,
+                    # Spread first runs so a fresh install does not fire everything at once.
+                    next_run_at=now + timedelta(seconds=random.randint(30, 300)),  # noqa: S311
+                )
+            )
+        elif row.interval_seconds != spec.interval_seconds or row.enabled != spec.enabled:
+            row.interval_seconds = spec.interval_seconds
+            row.enabled = spec.enabled
+            row.next_run_at = min(row.next_run_at, now + timedelta(seconds=spec.interval_seconds))
+    db.flush()
+
+
+def next_run(task: ScheduledTask, after: datetime) -> datetime:
+    if task.interval_seconds:
+        return after + timedelta(seconds=task.interval_seconds)
+    raise NotImplementedError("cron schedules arrive with source subscriptions (Phase 5)")
+
+
+@dataclass(frozen=True, slots=True)
+class DueTask:
+    id: uuid.UUID
+    task_name: str
+    entity_id: uuid.UUID | None
+
+
+def claim_due(db: Session, *, limit: int = 50, now: datetime | None = None) -> list[DueTask]:
+    """Lock and advance due tasks; the caller enqueues them after commit."""
+    now = now or utcnow()
+    rows = list(
+        db.scalars(
+            select(ScheduledTask)
+            .where(ScheduledTask.enabled.is_(True), ScheduledTask.next_run_at <= now)
+            .order_by(ScheduledTask.next_run_at)
+            .limit(limit)
+            .with_for_update(skip_locked=True)
+        )
+    )
+    due = []
+    for row in rows:
+        row.last_run_at = now
+        row.last_status = "enqueued"
+        # Skip missed intervals rather than replaying each of them after downtime.
+        row.next_run_at = next_run(row, now)
+        due.append(DueTask(row.id, row.task_name, row.entity_id))
+    db.flush()
+    return due
+
+
+def record_result(db: Session, task_name: str, entity_id: uuid.UUID | None, *, error: str | None) -> None:
+    row = db.scalar(
+        select(ScheduledTask).where(
+            ScheduledTask.task_name == task_name,
+            ScheduledTask.entity_id.is_(None) if entity_id is None else ScheduledTask.entity_id == entity_id,
+        )
+    )
+    if row is not None:
+        row.last_status = "failed" if error else "succeeded"
+        row.last_error = error[:2000] if error else None
+        db.flush()

@@ -1,0 +1,134 @@
+# Sonara — Docker Compose deployment.
+#
+#   1. cp .env.example .env   and set SONARA_DB_PASSWORD (and paths)
+#   2. docker compose up -d
+#   3. open http://<host>:8080 and follow the setup wizard
+#
+# Only the gateway publishes a port. See docs/INSTALLATION.md and docs/CONFIGURATION.md.
+
+name: sonara
+
+x-server: &server
+  image: ghcr.io/scareddonut/sonara-server:${SONARA_VERSION:-latest}
+  restart: unless-stopped
+  environment: &server-env
+    TZ: ${TZ:-Etc/UTC}
+    PUID: ${PUID:-1000}
+    PGID: ${PGID:-1000}
+    SONARA_DB_HOST: postgres
+    SONARA_DB_USER: sonara
+    SONARA_DB_NAME: sonara
+    SONARA_DB_PASSWORD: ${SONARA_DB_PASSWORD:?Set SONARA_DB_PASSWORD in .env}
+    SONARA_REDIS_URL: redis://redis:6379/0
+    SONARA_LIBRARY_BASES: ${SONARA_LIBRARY_BASES:-/music}
+    SONARA_PUBLIC_URL: ${SONARA_PUBLIC_URL:-}
+    SONARA_SECRET_KEY: ${SONARA_SECRET_KEY:-}
+    SONARA_SETUP_TOKEN: ${SONARA_SETUP_TOKEN:-}
+    SONARA_COOKIE_SECURE: ${SONARA_COOKIE_SECURE:-auto}
+    SONARA_TRUSTED_PROXIES: ${SONARA_TRUSTED_PROXIES:-127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7}
+    SONARA_MAX_DOWNLOAD_CONCURRENCY: ${SONARA_MAX_DOWNLOAD_CONCURRENCY:-4}
+    SONARA_WORKER_CONCURRENCY: ${SONARA_WORKER_CONCURRENCY:-4}
+    SONARA_LOG_LEVEL: ${SONARA_LOG_LEVEL:-INFO}
+  volumes:
+    # Your music. Append :ro to mount an existing collection read-only (Sonara also enforces
+    # per-library read-only mode in the app).
+    - ${SONARA_MUSIC_PATH:-./music}:/music
+    - ${SONARA_DATA_PATH:-./data}:/data
+    - ${SONARA_DOWNLOADS_PATH:-./downloads}:/downloads
+  depends_on:
+    postgres:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+  stop_grace_period: 30s
+
+services:
+  gateway:
+    image: ghcr.io/scareddonut/sonara-gateway:${SONARA_VERSION:-latest}
+    restart: unless-stopped
+    ports:
+      - "${SONARA_PORT:-8080}:8080"
+    environment:
+      SONARA_TRUSTED_PROXIES: ${SONARA_GATEWAY_TRUSTED_PROXIES:-private_ranges}
+      SONARA_MAX_UPLOAD_SIZE: ${SONARA_MAX_UPLOAD_SIZE:-200MB}
+    depends_on:
+      api:
+        condition: service_healthy
+      web:
+        condition: service_healthy
+
+  web:
+    image: ghcr.io/scareddonut/sonara-web:${SONARA_VERSION:-latest}
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ:-Etc/UTC}
+
+  api:
+    <<: *server
+    command: ["api"]
+    healthcheck:
+      test: ["CMD", "sonara", "healthcheck", "api"]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+      retries: 3
+
+  worker:
+    <<: *server
+    command: ["worker"]
+    healthcheck:
+      test: ["CMD", "sonara", "healthcheck", "worker"]
+      interval: 60s
+      timeout: 10s
+      start_period: 90s
+      retries: 3
+    depends_on:
+      api:
+        condition: service_healthy  # the api applies migrations first
+
+  scheduler:
+    <<: *server
+    command: ["scheduler"]
+    healthcheck:
+      test: ["CMD", "sonara", "healthcheck", "scheduler"]
+      interval: 60s
+      timeout: 10s
+      start_period: 90s
+      retries: 3
+    depends_on:
+      api:
+        condition: service_healthy
+
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ:-Etc/UTC}
+      POSTGRES_USER: sonara
+      POSTGRES_DB: sonara
+      POSTGRES_PASSWORD: ${SONARA_DB_PASSWORD:?Set SONARA_DB_PASSWORD in .env}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sonara -d sonara"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    shm_size: 256mb
+    stop_grace_period: 60s
+
+  redis:
+    image: valkey/valkey:8-alpine
+    restart: unless-stopped
+    command: ["valkey-server", "--appendonly", "yes", "--save", "300", "10"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  postgres-data:
+  redis-data:

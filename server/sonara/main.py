@@ -1,0 +1,65 @@
+"""ASGI application factory."""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Awaitable, Callable
+
+from fastapi import FastAPI, Request, Response
+from fastapi.middleware.cors import CORSMiddleware
+
+from sonara import __version__
+from sonara.api.v1 import router as v1_router
+from sonara.core.config import get_settings
+from sonara.core.errors import install_error_handlers
+from sonara.core.ids import uuid7
+from sonara.core.logging import configure_logging, request_id_var
+from sonara.core.timeutil import utcnow
+
+logger = logging.getLogger("sonara.api")
+
+
+def create_app() -> FastAPI:
+    settings = get_settings()
+    configure_logging(settings.log_level, settings.log_format)
+
+    app = FastAPI(
+        title="Sonara API",
+        version=__version__,
+        description="Self-hosted music streaming and library management. Your music. Your server. Your rules.",
+        docs_url="/api/docs",
+        redoc_url=None,
+        openapi_url="/api/openapi.json",
+    )
+    app.state.started_at = utcnow()
+    install_error_handlers(app)
+
+    if settings.cors_origins:
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=settings.cors_origins,
+            allow_credentials=True,
+            allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+            allow_headers=["Content-Type", "X-CSRF-Token", "Authorization", "Range"],
+        )
+
+    @app.middleware("http")
+    async def request_context(
+        request: Request, call_next: Callable[[Request], Awaitable[Response]]
+    ) -> Response:
+        incoming = request.headers.get("x-request-id", "")
+        rid = incoming if 8 <= len(incoming) <= 64 and incoming.isascii() else str(uuid7())
+        request.state.request_id = rid
+        token = request_id_var.set(rid)
+        try:
+            response = await call_next(request)
+        finally:
+            request_id_var.reset(token)
+        response.headers["X-Request-ID"] = rid
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        if request.url.path.startswith("/api/v1/") and "cache-control" not in response.headers:
+            response.headers["Cache-Control"] = "no-store"
+        return response
+
+    app.include_router(v1_router)
+    return app

@@ -1,0 +1,80 @@
+[project]
+name = "sonara"
+version = "0.1.0"
+description = "Sonara — a self-hosted music streaming and library management server."
+readme = "README.md"
+license = "AGPL-3.0-or-later"
+requires-python = ">=3.12"
+authors = [{ name = "Zoey Hart" }]
+dependencies = [
+    "fastapi>=0.165,<1",
+    "uvicorn[standard]>=0.54,<1",
+    "sqlalchemy>=2.1,<2.2",
+    "psycopg[binary]>=3.3,<4",
+    "alembic>=1.20,<2",
+    "pydantic>=2.14,<3",
+    "pydantic-settings>=2.16,<3",
+    "email-validator>=2.2,<3",
+    "argon2-cffi>=25.1",
+    "redis>=8.2,<9",
+    "celery[redis]>=5.7,<6",
+    "cryptography>=50",
+    "python-multipart>=0.0.20",
+]
+
+[project.scripts]
+sonara = "sonara.cli:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2",
+    "pytest-cov>=6",
+    "httpx>=0.29",
+    "fakeredis>=2.41",
+    "ruff>=0.17",
+    "mypy>=2.4",
+    "celery-types>=0.23",
+]
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["sonara"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+extend-exclude = ["migrations/versions"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S", "SIM", "RUF", "N", "C4", "PT", "RET", "TID"]
+ignore = [
+    "S101",   # assert is fine in tests
+    "B008",   # FastAPI Depends() in defaults is idiomatic
+    "RUF012", # SQLAlchemy/Pydantic class attributes
+    "N818",   # error classes are named after the condition (NotFound, Forbidden), like HTTP statuses
+    "E501",   # line length is enforced by `ruff format`; long strings/comments are allowed
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S105", "S106", "S108", "S311", "PT018"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+plugins = ["pydantic.mypy"]
+exclude = ["migrations/"]
+
+[[tool.mypy.overrides]]
+module = ["celery.*", "kombu.*", "fakeredis.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+markers = [
+    "integration: requires PostgreSQL (SONARA_TEST_DATABASE_URL)",
+]
+filterwarnings = ["error::sqlalchemy.exc.SAWarning"]

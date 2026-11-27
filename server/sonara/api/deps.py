@@ -1,0 +1,121 @@
+"""FastAPI dependencies: database session, authentication, CSRF and permission checks."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
+from typing import Annotated
+
+from fastapi import Depends, Request
+from sqlalchemy.orm import Session
+
+from sonara.core.errors import CsrfFailed, Forbidden, Unauthenticated
+from sonara.core.net import client_ip
+from sonara.core.ratelimit import RateLimiter
+from sonara.core.redis import get_redis
+from sonara.core.security import constant_time_equals
+from sonara.db.session import get_sessionmaker
+from sonara.models import AuthSession, User
+from sonara.services import auth as auth_service
+
+SESSION_COOKIE = "sonara_session"
+CSRF_COOKIE = "sonara_csrf"
+CSRF_HEADER = "x-csrf-token"
+_SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+
+
+def get_db() -> Iterator[Session]:
+    """Request-scoped unit of work: commit after the endpoint succeeds, roll back on error."""
+    session = get_sessionmaker()()
+    try:
+        yield session
+        session.commit()
+    except BaseException:
+        session.rollback()
+        raise
+    finally:
+        session.close()
+
+
+# scope="function": commit/rollback runs before the response is sent, so a failed commit can never be
+# reported to the client as success.
+DB = Annotated[Session, Depends(get_db, scope="function")]
+
+
+def get_rate_limiter() -> RateLimiter:
+    return RateLimiter(get_redis())
+
+
+Limiter = Annotated[RateLimiter, Depends(get_rate_limiter)]
+
+
+def get_client_ip(request: Request) -> str | None:
+    return client_ip(request)
+
+
+ClientIP = Annotated[str | None, Depends(get_client_ip)]
+
+
+@dataclass(slots=True)
+class AuthContext:
+    user: User
+    session: AuthSession
+    via_cookie: bool
+
+
+def _extract_token(request: Request) -> tuple[str | None, bool]:
+    header = request.headers.get("authorization", "")
+    scheme, _, value = header.partition(" ")
+    if scheme.lower() == "bearer" and value.strip():
+        return value.strip(), False
+    cookie = request.cookies.get(SESSION_COOKIE)
+    return (cookie, True) if cookie else (None, False)
+
+
+def get_optional_auth(request: Request, db: DB) -> AuthContext | None:
+    token, via_cookie = _extract_token(request)
+    if not token:
+        return None
+    session = auth_service.resolve_session(db, token, ip_address=client_ip(request))
+    if session is None:
+        return None
+    ctx = AuthContext(user=session.user, session=session, via_cookie=via_cookie)
+    request.state.auth = ctx
+    return ctx
+
+
+OptionalAuth = Annotated[AuthContext | None, Depends(get_optional_auth)]
+
+
+def get_auth(request: Request, ctx: OptionalAuth) -> AuthContext:
+    if ctx is None:
+        raise Unauthenticated("Sign in to continue.")
+    if ctx.via_cookie and request.method not in _SAFE_METHODS:
+        supplied = request.headers.get(CSRF_HEADER, "")
+        if not supplied or not constant_time_equals(supplied, ctx.session.csrf_token):
+            raise CsrfFailed("Missing or invalid CSRF token. Reload the page and try again.")
+    return ctx
+
+
+Auth = Annotated[AuthContext, Depends(get_auth)]
+
+
+def get_current_user(ctx: Auth) -> User:
+    return ctx.user
+
+
+CurrentUser = Annotated[User, Depends(get_current_user)]
+
+
+def require(*permissions: str) -> Callable[[AuthContext], User]:
+    """Dependency factory: the current user must hold every listed permission."""
+
+    def checker(ctx: Auth) -> User:
+        granted = ctx.user.permission_codes
+        missing = [p for p in permissions if p not in granted]
+        if missing:
+            raise Forbidden("You do not have permission to do that.", details={"missing": missing})
+        return ctx.user
+
+    checker.__name__ = f"require_{'_'.join(p.replace('.', '_') for p in permissions)}"
+    return checker

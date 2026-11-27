@@ -1,0 +1,60 @@
+"""Client address resolution behind trusted reverse proxies."""
+
+from __future__ import annotations
+
+import ipaddress
+
+from starlette.requests import HTTPConnection
+
+from sonara.core.config import get_settings
+
+IPNetwork = ipaddress.IPv4Network | ipaddress.IPv6Network
+
+
+def _parse_ip(value: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    value = value.strip().strip('"')
+    if value.startswith("[") and "]" in value:  # [v6]:port
+        value = value[1 : value.index("]")]
+    elif value.count(":") == 1:  # v4:port
+        value = value.split(":", 1)[0]
+    try:
+        return ipaddress.ip_address(value)
+    except ValueError:
+        return None
+
+
+def _trusted(ip: ipaddress.IPv4Address | ipaddress.IPv6Address, networks: list[IPNetwork]) -> bool:
+    return any(ip in net for net in networks)
+
+
+def client_ip(conn: HTTPConnection) -> str | None:
+    """Return the originating client IP.
+
+    ``X-Forwarded-For`` is honored only when the direct peer is a trusted proxy, and the chain is
+    walked right-to-left, skipping trusted hops, so a client cannot spoof its address by sending its
+    own header.
+    """
+    networks = get_settings().trusted_networks
+    peer = _parse_ip(conn.client.host) if conn.client else None
+    if peer is None:
+        return None
+    if not _trusted(peer, networks):
+        return str(peer)
+    forwarded = conn.headers.get("x-forwarded-for")
+    if not forwarded:
+        return str(peer)
+    hops = [ip for ip in (_parse_ip(part) for part in forwarded.split(",")) if ip is not None]
+    for hop in reversed(hops):
+        if not _trusted(hop, networks):
+            return str(hop)
+    return str(hops[0]) if hops else str(peer)
+
+
+def request_is_https(conn: HTTPConnection) -> bool:
+    if conn.url.scheme == "https":
+        return True
+    peer = _parse_ip(conn.client.host) if conn.client else None
+    if peer is not None and _trusted(peer, get_settings().trusted_networks):
+        proto = conn.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
+        return proto == "https"
+    return False

@@ -1,0 +1,89 @@
+# Contributing to Sonara
+
+Thanks for helping. This document covers the development setup, workflow and coding standards.
+
+## Repository layout
+
+```
+server/     Python: FastAPI API, Celery worker, scheduler, Alembic migrations, tests
+web/        Next.js (TypeScript) user interface
+deploy/     Gateway (Caddy) image and deployment templates
+docs/       API, installation, configuration, database, troubleshooting, progress
+```
+
+## Development setup
+
+Requirements: Python 3.12+, [uv](https://docs.astral.sh/uv/), Node.js 22+ with pnpm, PostgreSQL 15+ and Redis/Valkey (or Docker to run them).
+
+```bash
+# Services (Docker)
+docker run -d --name sonara-pg -e POSTGRES_USER=sonara -e POSTGRES_PASSWORD=sonara -e POSTGRES_DB=sonara -p 5432:5432 postgres:17-alpine
+docker run -d --name sonara-redis -p 6379:6379 valkey/valkey:8-alpine
+
+# API
+cd server
+uv sync
+export SONARA_ENVIRONMENT=development SONARA_LOG_FORMAT=console \
+       SONARA_DATABASE_URL=postgresql+psycopg://sonara:sonara@localhost:5432/sonara \
+       SONARA_REDIS_URL=redis://localhost:6379/0 \
+       SONARA_DATA_DIR=./.dev/data SONARA_DOWNLOADS_DIR=./.dev/downloads \
+       SONARA_LIBRARY_BASES=$HOME/Music
+uv run sonara api --reload          # http://localhost:8000/api/docs
+uv run sonara worker                # optional
+uv run sonara scheduler             # optional
+
+# Web
+cd web
+pnpm install
+pnpm dev                            # http://localhost:3000 (proxies /api to :8000)
+```
+
+## Checks (run before every push)
+
+```bash
+cd server
+uv run ruff check . && uv run ruff format --check . && uv run mypy sonara
+SONARA_TEST_DATABASE_URL=postgresql+psycopg://sonara:sonara@localhost:5432/sonara_test uv run pytest
+
+cd web
+pnpm lint && pnpm typecheck && pnpm test && pnpm build
+```
+
+The test database is **dropped and recreated** by the test suite — never point `SONARA_TEST_DATABASE_URL` at real data.
+
+## Workflow
+
+- Branch from `main`; keep changes focused; one logical change per commit.
+- Commit messages: imperative mood, short summary line (≤ 72 chars), optional body explaining *why*.
+- Every change that alters behavior updates the relevant docs (`docs/API.md`, `docs/CONFIGURATION.md`, `ARCHITECTURE.md`, `CHANGELOG.md`, `docs/PROGRESS.md`).
+- Database changes require a new Alembic migration (`uv run alembic revision --autogenerate -m "…"`), reviewed by hand. Never edit a released migration. Seed data in migrations uses frozen literals, not imports from application code.
+- Features are complete or explicitly marked unavailable in the UI — no placeholder buttons or fake data.
+
+## Coding standards
+
+### General
+- Correctness, security and clarity over cleverness. Small functions, explicit names, no dead code.
+- Never trust input: validate at the boundary (Pydantic / Zod-style types), enforce authorization in the backend.
+- No shell execution. External programs are invoked with argument lists, timeouts and fixed options.
+- All filesystem access to user-controlled paths goes through `sonara.core.paths`.
+- Time is always timezone-aware UTC (`sonara.core.timeutil.utcnow()`).
+- Secrets never appear in logs, errors, audit details or API responses.
+
+### Python (`server/`)
+- Python 3.12, type hints everywhere; `mypy --strict` must pass; `ruff` lint and format (line length 110).
+- Layering: `api` (HTTP only) → `services` (business logic, transactions) → `models`. Workers and the scheduler call services; they never contain business logic.
+- Services raise typed errors from `sonara.core.errors`; routers never build error responses by hand.
+- SQLAlchemy 2.0 style (`select()`), no raw SQL string interpolation. Keyset (cursor) pagination for collections.
+- External integrations implement a provider protocol and are registered, not imported directly by services.
+- Tests: unit tests for pure logic; integration tests against real PostgreSQL for anything touching the database or HTTP. Mock only external network services. Every bug fix gets a regression test.
+
+### TypeScript (`web/`)
+- Strict TypeScript; no `any` without a comment explaining why.
+- Server state through TanStack Query; global client state (playback, UI) through Zustand stores.
+- All API calls go through the typed client in `src/lib/api`.
+- Accessible components: labels, roles, keyboard support, visible focus, `prefers-reduced-motion`.
+- No hardcoded demo data; empty and error states are designed, not afterthoughts.
+
+## Licensing
+
+Sonara is licensed under AGPL-3.0-or-later. By contributing you agree that your contributions are licensed under the same terms. New dependencies must be license-compatible (see [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md)) and recorded there.

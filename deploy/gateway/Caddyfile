@@ -1,0 +1,70 @@
+# Sonara gateway: the single HTTP entry point. Routes API traffic to the api service and everything
+# else to the web UI. TLS is expected to be terminated by your own reverse proxy (or enable it here).
+{
+	admin off
+	auto_https off
+	servers {
+		# Proxies allowed to set X-Forwarded-For / -Proto (e.g. Nginx Proxy Manager, Traefik).
+		trusted_proxies static {$SONARA_TRUSTED_PROXIES:private_ranges}
+		client_ip_headers X-Forwarded-For
+	}
+	log {
+		output stdout
+		format json
+		level {$SONARA_GATEWAY_LOG_LEVEL:WARN}
+	}
+}
+
+:{$SONARA_GATEWAY_PORT:8080} {
+	# Compress text responses only; audio is already compressed and event streams must not be buffered.
+	encode {
+		zstd
+		gzip
+		match {
+			header Content-Type text/html*
+			header Content-Type text/css*
+			header Content-Type text/plain*
+			header Content-Type application/json*
+			header Content-Type application/javascript*
+			header Content-Type text/javascript*
+			header Content-Type application/manifest+json*
+			header Content-Type image/svg+xml*
+		}
+	}
+
+	header {
+		-Server
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+		Cross-Origin-Opener-Policy "same-origin"
+		# Next.js inlines bootstrap scripts, hence 'unsafe-inline' for scripts (no third-party origins).
+		?Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; font-src 'self' data:; worker-src 'self' blob:; manifest-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
+	}
+
+	handle /_gateway/health {
+		respond "ok" 200
+	}
+
+	# Swagger UI loads its assets from jsDelivr.
+	@docs path /api/docs /api/docs/*
+	handle @docs {
+		header Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; img-src 'self' data: https://fastapi.tiangolo.com; connect-src 'self'; frame-ancestors 'none'; object-src 'none'"
+		reverse_proxy {$SONARA_API_UPSTREAM:api:8000}
+	}
+
+	@backend path /api/* /ws/* /rest/*
+	handle @backend {
+		request_body {
+			max_size {$SONARA_MAX_UPLOAD_SIZE:200MB}
+		}
+		reverse_proxy {$SONARA_API_UPSTREAM:api:8000} {
+			# Stream responses immediately (audio, server-sent events).
+			flush_interval -1
+		}
+	}
+
+	handle {
+		reverse_proxy {$SONARA_WEB_UPSTREAM:web:3000}
+	}
+}

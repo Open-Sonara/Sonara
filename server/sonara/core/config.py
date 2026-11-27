@@ -1,0 +1,147 @@
+"""Deployment configuration read from the environment (``SONARA_*``).
+
+Operator preferences that are edited in the UI live in the ``system_settings`` table instead
+(see :mod:`sonara.services.settings`).
+"""
+
+from __future__ import annotations
+
+import ipaddress
+from functools import lru_cache
+from pathlib import Path
+from typing import Annotated, Literal
+
+from pydantic import Field, SecretStr, field_validator
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+
+_PRIVATE_NETWORKS = "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7"
+
+
+def _split_csv(value: object) -> object:
+    if isinstance(value, str):
+        return [item.strip() for item in value.split(",") if item.strip()]
+    return value
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="SONARA_", env_file=".env", extra="ignore")
+
+    # --- Runtime -------------------------------------------------------------------------
+    environment: Literal["production", "development", "test"] = "production"
+    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
+    log_format: Literal["json", "console"] = "json"
+
+    # --- Services ------------------------------------------------------------------------
+    # Either a full URL, or the individual parts below (safer for passwords with special characters).
+    database_url: str | None = None
+    db_host: str = "postgres"
+    db_port: int = 5432
+    db_user: str = "sonara"
+    db_password: SecretStr | None = None
+    db_name: str = "sonara"
+    database_pool_size: int = Field(default=10, ge=1, le=100)
+    redis_url: str = "redis://redis:6379/0"
+    auto_migrate: bool = True
+
+    # --- HTTP ----------------------------------------------------------------------------
+    api_host: str = "0.0.0.0"  # noqa: S104 - container-internal bind
+    api_port: int = 8000
+    public_url: str | None = None
+    cookie_secure: Literal["auto", "true", "false"] = "auto"
+    trusted_proxies: Annotated[list[str], NoDecode] = Field(
+        default_factory=lambda: _split_csv(_PRIVATE_NETWORKS)  # type: ignore[arg-type]
+    )
+    cors_origins: Annotated[list[str], NoDecode] = Field(default_factory=list)
+
+    # --- Security ------------------------------------------------------------------------
+    secret_key: SecretStr | None = None
+    setup_token: SecretStr | None = None
+    session_idle_days: int = Field(default=30, ge=1, le=365)
+    session_absolute_days: int = Field(default=90, ge=1, le=730)
+    login_rate_limit_per_ip: int = Field(default=20, ge=1)
+    login_rate_limit_per_user: int = Field(default=10, ge=1)
+    login_rate_limit_window_s: int = Field(default=900, ge=60)
+
+    # --- Storage -------------------------------------------------------------------------
+    data_dir: Path = Path("/data")
+    config_dir: Path | None = None
+    artwork_dir: Path | None = None
+    cache_dir: Path | None = None
+    backup_dir: Path | None = None
+    downloads_dir: Path = Path("/downloads")
+    library_bases: Annotated[list[Path], NoDecode] = Field(default_factory=lambda: [Path("/music")])
+
+    # --- Background processing -----------------------------------------------------------
+    max_download_concurrency: int = Field(default=4, ge=1, le=32)
+    worker_concurrency: int = Field(default=4, ge=1, le=64)
+
+    @field_validator("trusted_proxies", "cors_origins", mode="before")
+    @classmethod
+    def _csv(cls, value: object) -> object:
+        return _split_csv(value)
+
+    @field_validator("library_bases", mode="before")
+    @classmethod
+    def _bases(cls, value: object) -> object:
+        return _split_csv(value)
+
+    @field_validator("trusted_proxies")
+    @classmethod
+    def _validate_networks(cls, value: list[str]) -> list[str]:
+        for item in value:
+            ipaddress.ip_network(item, strict=False)
+        return value
+
+    @field_validator("library_bases")
+    @classmethod
+    def _absolute_bases(cls, value: list[Path]) -> list[Path]:
+        for base in value:
+            # A rooted POSIX path is accepted on Windows too, so defaults load on developer machines.
+            if not (base.is_absolute() or base.as_posix().startswith("/")):
+                raise ValueError(f"library base must be an absolute path: {base}")
+        return value
+
+    @property
+    def resolved_database_url(self) -> str:
+        if self.database_url:
+            return self.database_url
+        from sqlalchemy.engine import URL
+
+        return URL.create(
+            "postgresql+psycopg",
+            username=self.db_user,
+            password=self.db_password.get_secret_value() if self.db_password else None,
+            host=self.db_host,
+            port=self.db_port,
+            database=self.db_name,
+        ).render_as_string(hide_password=False)
+
+    # Derived directories --------------------------------------------------------------------
+    @property
+    def resolved_config_dir(self) -> Path:
+        return self.config_dir or self.data_dir / "config"
+
+    @property
+    def resolved_artwork_dir(self) -> Path:
+        return self.artwork_dir or self.data_dir / "artwork"
+
+    @property
+    def resolved_cache_dir(self) -> Path:
+        return self.cache_dir or self.data_dir / "cache"
+
+    @property
+    def resolved_backup_dir(self) -> Path:
+        return self.backup_dir or self.data_dir / "backups"
+
+    @property
+    def trusted_networks(self) -> list[ipaddress.IPv4Network | ipaddress.IPv6Network]:
+        return [ipaddress.ip_network(item, strict=False) for item in self.trusted_proxies]
+
+    @property
+    def is_production(self) -> bool:
+        return self.environment == "production"
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

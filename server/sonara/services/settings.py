@@ -1,0 +1,214 @@
+"""Operator settings stored in ``system_settings``, one validated JSON document per group."""
+
+from __future__ import annotations
+
+import re
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.orm import Session
+
+from sonara.core.config import get_settings
+from sonara.core.errors import NotFound
+from sonara.models import SystemSetting, User
+
+AudioFormat = Literal["flac", "alac", "wav", "opus", "ogg", "m4a", "aac", "mp3"]
+StreamingQuality = Literal["original", "high", "standard", "data_saver"]
+SyncFrequency = Literal["hourly", "every_6_hours", "every_12_hours", "daily", "weekly", "manual"]
+
+TEMPLATE_PLACEHOLDERS = frozenset(
+    {
+        "artist",
+        "album_artist",
+        "album",
+        "year",
+        "disc",
+        "track",
+        "disc_track",
+        "genre",
+        "title",
+        "recording_id",
+    }
+)
+_PLACEHOLDER_RE = re.compile(r"\{([a-z_]+)\}")
+
+
+_DEFAULT_FORMATS: tuple[AudioFormat, ...] = ("flac", "opus", "m4a", "mp3")
+EnrichmentProvider = Literal["embedded", "musicbrainz", "coverartarchive", "lastfm"]
+_DEFAULT_PROVIDERS: tuple[EnrichmentProvider, ...] = ("embedded", "musicbrainz", "coverartarchive")
+
+
+class _Group(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class TranscodingSettings(_Group):
+    enabled: bool = True
+    codec: Literal["opus", "aac", "mp3"] = "opus"
+    high_kbps: int = Field(default=256, ge=32, le=512)
+    standard_kbps: int = Field(default=160, ge=32, le=512)
+    data_saver_kbps: int = Field(default=64, ge=32, le=512)
+
+    @model_validator(mode="after")
+    def _ordered(self) -> TranscodingSettings:
+        if not (self.data_saver_kbps <= self.standard_kbps <= self.high_kbps):
+            raise ValueError("bitrates must satisfy data_saver_kbps <= standard_kbps <= high_kbps")
+        return self
+
+
+class AudioSettings(_Group):
+    preferred_formats: list[AudioFormat] = Field(default_factory=lambda: list(_DEFAULT_FORMATS))
+    default_streaming_quality: StreamingQuality = "original"
+    transcoding: TranscodingSettings = Field(default_factory=TranscodingSettings)
+    storage_limit_gb: int | None = Field(default=None, ge=1, le=1_000_000)
+
+    @field_validator("preferred_formats")
+    @classmethod
+    def _unique_formats(cls, value: list[str]) -> list[str]:
+        if not value:
+            raise ValueError("at least one preferred format is required")
+        if len(set(value)) != len(value):
+            raise ValueError("formats must not repeat")
+        return value
+
+
+class EnrichmentSettings(_Group):
+    enabled: bool = True
+    providers: list[EnrichmentProvider] = Field(default_factory=lambda: list(_DEFAULT_PROVIDERS))
+    fetch_artwork: bool = True
+    prefer_embedded_artwork: bool = True
+
+
+class LibrarySettings(_Group):
+    organization_template: str = "{album_artist}/{album}/{disc_track} - {title}"
+    excluded_patterns: list[str] = Field(
+        default_factory=lambda: ["**/.*", "**/@eaDir/**", "**/#recycle/**", "**/#snapshot/**"],
+        max_length=100,
+    )
+    enrichment: EnrichmentSettings = Field(default_factory=EnrichmentSettings)
+
+    @field_validator("organization_template")
+    @classmethod
+    def _template(cls, value: str) -> str:
+        value = value.strip()
+        if not value or len(value) > 300:
+            raise ValueError("template must be 1-300 characters")
+        if value.startswith(("/", "\\")) or re.match(r"^[A-Za-z]:", value):
+            raise ValueError("template must be a relative path")
+        segments = re.split(r"[/\\]", value)
+        if any(seg.strip() in {"", ".", ".."} for seg in segments):
+            raise ValueError("template segments must not be empty, '.' or '..'")
+        names = set(_PLACEHOLDER_RE.findall(value))
+        unknown = names - TEMPLATE_PLACEHOLDERS
+        if unknown:
+            raise ValueError(f"unknown placeholder(s): {', '.join(sorted(unknown))}")
+        if "title" not in names:
+            raise ValueError("template must include {title}")
+        stray = _PLACEHOLDER_RE.sub("", value)
+        if "{" in stray or "}" in stray:
+            raise ValueError("unbalanced braces in template")
+        return value
+
+    @field_validator("excluded_patterns")
+    @classmethod
+    def _patterns(cls, value: list[str]) -> list[str]:
+        cleaned = []
+        for pattern in value:
+            pattern = pattern.strip()
+            if not pattern or len(pattern) > 200 or "\x00" in pattern:
+                raise ValueError("patterns must be 1-200 characters")
+            cleaned.append(pattern)
+        return cleaned
+
+
+class BackgroundSettings(_Group):
+    scan_enabled: bool = True
+    scan_interval_minutes: int = Field(default=360, ge=15, le=10080)
+    watch_filesystem: bool = False
+    playlist_sync_default: SyncFrequency = "daily"
+    download_concurrency: int = Field(default=2, ge=1)
+    metadata_refresh_days: int = Field(default=30, ge=1, le=365)
+    auto_categorize: bool = True
+    maintenance_enabled: bool = True
+    maintenance_hour: int = Field(default=4, ge=0, le=23)
+
+    @field_validator("download_concurrency")
+    @classmethod
+    def _concurrency(cls, value: int) -> int:
+        ceiling = get_settings().max_download_concurrency
+        if value > ceiling:
+            raise ValueError(f"must be at most {ceiling} (SONARA_MAX_DOWNLOAD_CONCURRENCY)")
+        return value
+
+
+class AccountSettings(_Group):
+    public_registration: bool = False
+    default_role: Literal["user", "restricted"] = "user"
+
+
+class SetupState(_Group):
+    completed: bool = False
+    completed_at: str | None = None
+    audio_saved: bool = False
+    integrations_reviewed: bool = False
+    background_saved: bool = False
+
+
+GROUPS: dict[str, type[_Group]] = {
+    "audio": AudioSettings,
+    "library": LibrarySettings,
+    "background": BackgroundSettings,
+    "accounts": AccountSettings,
+}
+_INTERNAL_GROUPS: dict[str, type[_Group]] = {"setup": SetupState}
+
+
+def _schema(group: str) -> type[_Group]:
+    schema = GROUPS.get(group) or _INTERNAL_GROUPS.get(group)
+    if schema is None:
+        raise NotFound(f"Unknown settings group '{group}'.")
+    return schema
+
+
+def _from_row[T: _Group](model: type[T], row: SystemSetting | None) -> T:
+    if row is None:
+        return model()
+    # Stored documents are re-validated on read; fields added in newer versions receive their defaults
+    # and fields removed in newer versions are dropped.
+    return model.model_validate({k: v for k, v in row.value.items() if k in model.model_fields})
+
+
+def get_group[T: _Group](db: Session, group: str, schema: type[T]) -> T:
+    if _schema(group) is not schema:
+        raise ValueError(f"schema mismatch for settings group {group!r}")
+    return _from_row(schema, db.get(SystemSetting, group))
+
+
+def put_group(
+    db: Session, group: str, value: _Group | dict[str, Any], *, actor: User | None = None
+) -> _Group:
+    model = _schema(group)
+    validated = value if isinstance(value, model) else model.model_validate(value)
+    stmt = insert(SystemSetting).values(
+        key=group, value=validated.model_dump(mode="json"), updated_by_id=actor.id if actor else None
+    )
+    stmt = stmt.on_conflict_do_update(
+        index_elements=[SystemSetting.key],
+        set_={
+            "value": stmt.excluded.value,
+            "updated_by_id": stmt.excluded.updated_by_id,
+            "updated_at": stmt.excluded.updated_at,
+        },
+    )
+    db.execute(stmt)
+    for obj in list(db.identity_map.values()):
+        if isinstance(obj, SystemSetting) and obj.key == group:
+            db.expire(obj)
+    return validated
+
+
+def all_public_groups(db: Session) -> dict[str, _Group]:
+    rows = {row.key: row for row in db.scalars(select(SystemSetting).where(SystemSetting.key.in_(GROUPS)))}
+    return {name: _from_row(model, rows.get(name)) for name, model in GROUPS.items()}

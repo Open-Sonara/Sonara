@@ -1,0 +1,100 @@
+from __future__ import annotations
+
+from datetime import timedelta
+from typing import Any
+from unittest.mock import patch
+
+import pytest
+from sqlalchemy import select, text
+from sqlalchemy.orm import Session
+
+from sonara.core.timeutil import utcnow
+from sonara.models import ScheduledTask
+
+pytestmark = pytest.mark.integration
+
+
+def test_schema_matches_models(migrated_db: str) -> None:
+    from alembic.autogenerate import compare_metadata
+    from alembic.runtime.migration import MigrationContext
+
+    from sonara.db.base import Base
+    from sonara.db.session import get_engine
+
+    with get_engine().connect() as conn:
+        diff = compare_metadata(MigrationContext.configure(conn), Base.metadata)
+    assert diff == [], f"models and migrations disagree: {diff}"
+
+
+def test_roles_seeded(db: Session) -> None:
+    codes = set(db.scalars(text("SELECT code FROM roles")))
+    assert codes == {"admin", "library_manager", "user", "restricted"}
+
+
+def test_ensure_system_schedules_is_idempotent(db: Session) -> None:
+    from sonara.services import scheduling
+
+    scheduling.ensure_system_schedules(db)
+    scheduling.ensure_system_schedules(db)
+    db.commit()
+    rows = list(db.scalars(select(ScheduledTask)))
+    assert [r.task_name for r in rows] == ["maintenance.purge_sessions"]
+    assert rows[0].next_run_at > utcnow()
+
+
+def test_claim_due_advances_and_skips_locked(db: Session) -> None:
+    from sonara.db.session import get_sessionmaker
+    from sonara.services import scheduling
+
+    now = utcnow()
+    db.add_all(
+        [
+            ScheduledTask(task_name="t.due", interval_seconds=600, next_run_at=now - timedelta(hours=3)),
+            ScheduledTask(task_name="t.later", interval_seconds=600, next_run_at=now + timedelta(hours=1)),
+            ScheduledTask(
+                task_name="t.off", interval_seconds=600, enabled=False, next_run_at=now - timedelta(hours=1)
+            ),
+        ]
+    )
+    db.commit()
+
+    other = get_sessionmaker()()
+    try:
+        first = scheduling.claim_due(db, now=now)
+        # A concurrent scheduler sees the row as locked and claims nothing.
+        assert scheduling.claim_due(other, now=now) == []
+        other.rollback()
+        db.commit()
+    finally:
+        other.close()
+
+    assert [t.task_name for t in first] == ["t.due"]
+    row = db.scalar(select(ScheduledTask).where(ScheduledTask.task_name == "t.due"))
+    assert row is not None
+    # Missed runs are not replayed: the next run is one interval after now.
+    assert row.next_run_at == now + timedelta(seconds=600)
+    assert scheduling.claim_due(db, now=now) == []
+
+
+def test_scheduler_tick_enqueues_after_commit(db: Session) -> None:
+    from sonara.scheduler.loop import Scheduler
+
+    db.add(ScheduledTask(task_name="maintenance.purge_sessions", interval_seconds=3600, next_run_at=utcnow()))
+    db.commit()
+    with patch("sonara.worker.app.celery_app.send_task") as send:
+        assert Scheduler().tick() == 1
+    send.assert_called_once_with("maintenance.purge_sessions", kwargs={"entity_id": None})
+
+
+def test_purge_sessions_task(db: Session, client: Any) -> None:
+    from sonara.models import AuthSession
+    from sonara.worker.tasks import purge_sessions
+    from tests.helpers import create_admin
+
+    create_admin(client)
+    session = db.scalar(select(AuthSession))
+    assert session is not None
+    session.expires_at = utcnow() - timedelta(days=30)
+    db.commit()
+    assert purge_sessions.run() == 1
+    assert db.scalar(select(AuthSession)) is None

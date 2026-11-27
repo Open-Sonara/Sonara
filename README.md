@@ -1,0 +1,60 @@
+# Sonara
+
+**Your music. Your server. Your rules.**
+
+Sonara is an open-source, self-hosted music streaming and library management platform. It aims to combine a modern streaming-app experience with self-hosted library management: scan and stream your own collection, migrate playlists from other services, keep imported playlists in sync, acquire tracks from sources you have authorized, and let the library organize, enrich and categorize itself.
+
+No subscriptions, no ads, no mandatory cloud services.
+
+> **Project status: early development (Phase 1 of 10).** The server foundation (accounts, security, setup wizard API, library roots, scheduler) is implemented and tested; the web interface and container publishing are being completed. Music scanning and playback arrive in Phase 2. See [ROADMAP.md](ROADMAP.md) and [docs/PROGRESS.md](docs/PROGRESS.md).
+
+## Highlights (planned and in progress)
+
+- Spotify-style interface with a persistent player, dark and light themes and artwork-driven colors.
+- Library scanning for MP3, FLAC, AAC/M4A, ALAC, Opus, Ogg Vorbis, WAV and more, with read-only library support.
+- Playlist migration from Spotify (metadata only), CSV/JSON, M3U and plain text, with a version-aware matching engine (live vs. studio, remixes, sped-up, clean/explicit…).
+- YouTube playlist import and continuous synchronization, with acquisition only from sources the administrator authorizes.
+- Metadata enrichment (MusicBrainz, Cover Art Archive), automatic genre/mood/era/language categorization with confidence scores, and an editor with locks and undo.
+- Smart playlists, personalized mixes, artist/track radio — computed locally.
+- Lyrics: embedded, `.lrc`, and LRCLIB downloads stored for offline use.
+- Multi-user with roles, invitations, listening statistics and yearly "Wrapped" summaries.
+- One `docker compose up`, a single exposed port, AMD64 and ARM64 images.
+
+## Quick start
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/ScaredDonut/Sonara/main/docker-compose.yml
+curl -fsSL  https://raw.githubusercontent.com/ScaredDonut/Sonara/main/.env.example -o .env
+# set SONARA_DB_PASSWORD and SONARA_MUSIC_PATH in .env
+docker compose up -d
+```
+
+Then open `http://<server>:8080`. Full instructions: [docs/INSTALLATION.md](docs/INSTALLATION.md).
+
+## Documentation
+
+| Document | Contents |
+|----------|----------|
+| [docs/INSTALLATION.md](docs/INSTALLATION.md) | Docker, NAS platforms, reverse proxies, updates |
+| [docs/CONFIGURATION.md](docs/CONFIGURATION.md) | Environment variables and server settings |
+| [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | Common problems and fixes |
+| [docs/API.md](docs/API.md) | REST API (OpenAPI served at `/api/docs`) |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | System design and decisions |
+| [docs/DATABASE.md](docs/DATABASE.md) | Database schema |
+| [ROADMAP.md](ROADMAP.md) | Phased plan |
+| [SECURITY.md](SECURITY.md) | Threat model and vulnerability reporting |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Development setup and coding standards |
+
+## Tech stack
+
+Next.js · React · TypeScript · Tailwind CSS · TanStack Query · Zustand — FastAPI · SQLAlchemy · Alembic · PostgreSQL · Valkey/Redis · Celery — FFmpeg · Mutagen · Chromaprint · yt-dlp — Docker · Caddy · GitHub Actions.
+
+## Legal
+
+Sonara manages music you have the right to use. It does not download or decrypt audio from Spotify or other DRM-protected services, does not circumvent access controls, and only acquires media from sources an administrator explicitly authorizes.
+
+## License
+
+Copyright © 2026 Zoey Hart.
+
+Sonara is free software: you can redistribute it and/or modify it under the terms of the **GNU Affero General Public License v3.0 or later**. See [LICENSE](LICENSE).
