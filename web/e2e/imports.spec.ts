@@ -50,11 +50,27 @@ test.describe("playlist imports", () => {
     await dialog.getByRole("button", { name: "Import file" }).click();
 
     await expect(page).toHaveURL(/\/imports\/[0-9a-f-]+$/);
+    const importUrl = page.url();
     await expect(page.getByTestId("import-title")).toHaveText(name);
     await expect(page.getByTestId("import-state")).toHaveText("Ready for review", { timeout: 60_000 });
     await expect(page.getByTestId("stat-total")).toHaveText("3");
     await expect(page.getByTestId("stat-matched")).toHaveText("2");
     await expect(page.getByTestId("stat-unmatched")).toHaveText("1");
+
+    // Find the unmatched row on YouTube. Without network no candidates are recorded; either way the
+    // nonsense title has no confident match.
+    await page.getByTestId("find-on-youtube").click();
+    const finder = page.getByRole("dialog", { name: "Find on YouTube" });
+    const autoDownload = finder.getByRole("checkbox", { name: "Download confident matches automatically" });
+    if (await autoDownload.count()) await autoDownload.uncheck();
+    const started = page.waitForResponse((r) => r.url().endsWith("/find") && r.request().method() === "POST");
+    await finder.getByRole("button", { name: "Search YouTube" }).click();
+    expect((await started).status()).toBe(202);
+    await expect(page.getByTestId("find-progress").or(page.getByTestId("find-summary"))).toBeVisible();
+    await expect(page.getByTestId("find-summary")).toContainText("of 1 track", { timeout: 90_000 });
+    await expect(page.getByTestId("import-state")).toHaveText("Ready for review");
+    const nonsenseRow = page.getByRole("listitem", { name: new RegExp(NONSENSE.title) });
+    await expect(nonsenseRow.getByTestId("youtube-section")).toHaveAttribute("data-verdict", "none");
 
     // Resolve the unmatched row by searching the library.
     await page.getByRole("tab", { name: /Not found/ }).click();
@@ -77,6 +93,7 @@ test.describe("playlist imports", () => {
     await page.getByRole("dialog", { name: "Create playlist" }).getByRole("button", { name: "Create playlist" }).click();
     await page.getByTestId("open-playlist").click();
     await expect(page).toHaveURL(/\/playlists\/[0-9a-f-]+$/);
+    const playlistUrl = page.url();
     await expect(page.getByTestId("playlist-entries").getByTestId("track-row")).toHaveCount(3);
     const titles = await page
       .getByTestId("playlist-entries")
@@ -84,7 +101,14 @@ test.describe("playlist imports", () => {
       .evaluateAll((els) => els.map((el) => (el.getAttribute("aria-label") ?? "").split(" by ")[0]));
     expect(titles).toEqual([a.title, b.title, c.title]);
 
-    // Clean up the playlist (imports themselves are kept as history).
+    // Clean up: delete the import (its playlist is kept), then the playlist.
+    await page.goto(importUrl);
+    await page.getByRole("button", { name: "Delete import" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Delete import" }).click();
+    await expect(page).toHaveURL(/\/imports$/);
+    await expect(page.getByTestId("import-row").filter({ hasText: name })).toHaveCount(0);
+    await page.goto(playlistUrl);
+    await expect(page.getByTestId("playlist-entries").getByTestId("track-row")).toHaveCount(3);
     await page.getByRole("button", { name: new RegExp(`^More actions for ${name}`) }).click();
     await page.getByRole("menuitem", { name: "Delete" }).click();
     await page.getByRole("alertdialog").getByRole("button", { name: "Delete playlist" }).click();

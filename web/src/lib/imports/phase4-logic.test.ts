@@ -62,6 +62,8 @@ describe("match factor explanations", () => {
   it("recognises identifier matches", () => {
     expect(explainFactors({ isrc: true }, ctx)[0]).toEqual({ id: "identifier", label: "Identifier match", detail: "Both share the same ISRC.", tone: "good" });
     expect(explainFactors({ identifier: "isrc" }, ctx)[0].detail).toBe("Both share the same ISRC.");
+    expect(explainFactors({ identifier: "musicbrainz" }, ctx)[0].detail).toBe("Both share the same MusicBrainz recording ID.");
+    expect(explainFactors({ identifier: "file_path" }, ctx)[0].label).toBe("Linked by file path");
     expect(explainFactors({}, ctx)).toEqual([]);
   });
 

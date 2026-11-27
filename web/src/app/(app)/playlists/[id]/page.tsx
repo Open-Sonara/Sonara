@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useInfiniteQuery, useQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
-import { ArrowDownWideNarrow, ArrowUpNarrowWide, Copy, Download, Globe, ListMusic, Lock, Pencil, Search, Trash2 } from "lucide-react";
+import { ArrowDownWideNarrow, ArrowUpNarrowWide, Copy, Download, Globe, ListMusic, Lock, Pencil, Rss, Search, Trash2 } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { CollectionActions } from "@/components/library/collection-actions";
@@ -22,7 +22,9 @@ import { SelectField } from "@/components/ui/fields";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { EmptyState, ErrorState } from "@/components/ui/states";
-import { playlistsApi } from "@/lib/api/endpoints";
+import { playlistsApi, subscriptionsApi } from "@/lib/api/endpoints";
+import { useAuth } from "@/lib/auth/auth-provider";
+import { hasPermission } from "@/lib/auth/permissions";
 import { errorMessage, isApiError } from "@/lib/api/errors";
 import { queryKeys } from "@/lib/api/query-keys";
 import type { ApiTrack, ExportFormat, Paginated, Playlist, PlaylistEntry, PlaylistEntrySort } from "@/lib/api/types";
@@ -96,6 +98,7 @@ export default function PlaylistPage() {
   const router = useRouter();
   const queryClient = useQueryClient();
   const openDialog = useDialogStore((s) => s.open);
+  const { user } = useAuth();
   const [editing, setEditing] = useState(false);
   const [sort, setSort] = useState<PlaylistEntrySort>("position");
   const [direction, setDirection] = useState<"asc" | "desc">("asc");
@@ -115,7 +118,15 @@ export default function PlaylistPage() {
   const playlist = playlistQuery.data;
   const entries = useMemo(() => entriesQuery.data?.pages.flatMap((p) => p.items) ?? [], [entriesQuery.data]);
   const positional = sort === "position" && direction === "asc" && !q;
-  const canEdit = Boolean(playlist?.is_owner);
+  // Source-managed playlists mirror a subscription; the API refuses edits.
+  const managed = playlist?.kind === "source_managed";
+  const canEdit = Boolean(playlist?.is_owner) && !managed;
+  const subscriptions = useQuery({
+    queryKey: queryKeys.subscriptions,
+    queryFn: subscriptionsApi.list,
+    enabled: managed && Boolean(playlist?.is_owner) && hasPermission(user, "imports.create"),
+  });
+  const subscription = subscriptions.data?.items.find((s) => s.playlist_id === id);
   const reorderable = canEdit && positional;
   const count = entriesQuery.hasNextPage
     ? positional && playlist
@@ -296,6 +307,20 @@ export default function PlaylistPage() {
         />
       </header>
 
+      {managed && (
+        <div className="flex flex-wrap items-center gap-3 rounded-xl border bg-card p-3 text-sm" data-testid="source-managed-banner">
+          <Rss className="size-4 shrink-0 text-brand-text" aria-hidden />
+          <p className="min-w-0 flex-1 text-muted-foreground">
+            <span className="font-medium text-foreground">Synchronized from a subscription.</span> This playlist mirrors its source and
+            can’t be edited directly. Duplicate it for an editable copy.
+          </p>
+          {subscription && (
+            <Button asChild size="sm" variant="outline">
+              <Link href={`/subscriptions/${subscription.id}`}>Manage subscription</Link>
+            </Button>
+          )}
+        </div>
+      )}
       <div className="flex flex-wrap items-center gap-2">
         <div className="relative min-w-0 flex-1 basis-56 sm:max-w-xs">
           <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
@@ -351,7 +376,13 @@ export default function PlaylistPage() {
           <EmptyState
             icon={ListMusic}
             title="This playlist is empty"
-            description={canEdit ? "Use “Add to playlist” on any track, album or artist." : "The owner hasn’t added anything yet."}
+            description={
+              managed
+                ? "Tracks appear here after the subscription’s next successful sync."
+                : canEdit
+                  ? "Use “Add to playlist” on any track, album or artist."
+                  : "The owner hasn’t added anything yet."
+            }
             action={
               canEdit ? (
                 <Button asChild variant="outline">

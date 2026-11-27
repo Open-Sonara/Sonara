@@ -53,6 +53,9 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
   collaborative Spotify playlists as subscriptions that find missing songs on YouTube and download confident
   matches from authorized sources; administrators set the Spotify app's client ID in the new `integrations`
   settings group. The integrations registry now reports Spotify and YouTube as available.
+- Web UI for subscriptions (subscribe with schedule, acquisition mode and one-step source authorization; entries,
+  sync history, edit, sync now, unsubscribe) and Find on YouTube for imported tracks (candidates with match
+  explanations, download a chosen result).
 - Subscription entries expose album, ISRC and found YouTube candidates; `POST /subscriptions/{id}/entries/{entry_id}/acquire`
   downloads a hand-picked candidate.
 - Planned LRCLIB lyrics provider (download and store lyrics for offline use) added to the architecture and integration registry.

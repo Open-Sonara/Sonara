@@ -722,6 +722,29 @@ export interface PlaylistImport {
   error: string | null;
   created_at: ISODateTime;
   finished_at: ISODateTime | null;
+  /** Progress of the last "Find on YouTube" run, if any. */
+  find?: ImportFindProgress | null;
+}
+
+export interface ImportFindProgress {
+  total: number;
+  done: number;
+  found: number;
+  queued: number;
+  not_authorized: number;
+  download: boolean;
+  finished?: boolean;
+  requested_by?: UUID;
+}
+
+export interface FoundCandidate {
+  url: string;
+  title: string;
+  artist: string | null;
+  channel: string | null;
+  duration_s: number | null;
+  score: number;
+  factors: MatchFactors;
 }
 
 export type ImportEntryStatus = "matched" | "review" | "unmatched" | "rejected" | "skipped" | "pending";
@@ -729,6 +752,8 @@ export type ImportDecision = "auto" | "review" | "manual" | "user" | "file" | "a
 
 /** Per-factor match evidence: similarities are 0–1; flags explain penalties. */
 export interface MatchFactors {
+  /** Present for identifier matches. */
+  identifier?: "isrc" | "musicbrainz" | "file_path" | string;
   title?: number;
   artist?: number;
   album?: number;
@@ -762,6 +787,11 @@ export interface ImportEntry {
   factors: MatchFactors;
   track: ApiTrack | null;
   candidates: ImportCandidate[];
+  /** Best YouTube result when its score reaches the review threshold. */
+  found_url?: string | null;
+  found_score?: number | null;
+  /** YouTube results scored against this entry, best first. */
+  found_candidates?: FoundCandidate[];
 }
 
 export type ImportDecisionAction = "accept" | "select" | "reject" | "skip";
@@ -885,3 +915,101 @@ export interface SettingsGroups extends AllSettings {
 }
 
 export type AnySettingsGroup = keyof SettingsGroups;
+
+// ---------------------------------------------------------------------------
+// Phase 5: subscriptions (synchronized sources)
+
+export type SubscriptionMode = "sync" | "snapshot" | "metadata_only";
+export type SubscriptionAcquisitionMode = "none" | "manual_approval" | "automatic";
+export type SubscriptionSchedule = "hourly" | "every_6_hours" | "every_12_hours" | "daily" | "weekly" | "manual" | "custom";
+export type RemovalPolicy = "unlink" | "keep";
+export type SubscriptionEntryStatus =
+  | "pending"
+  | "matched"
+  | "unmatched"
+  | "acquiring"
+  | "awaiting_approval"
+  | "unavailable"
+  | "filtered"
+  | "failed"
+  | "removed";
+
+export interface Subscription {
+  id: UUID;
+  name: string;
+  provider: string;
+  source_kind: "playlist" | "channel" | string;
+  source_id: string;
+  source_url: string;
+  mode: SubscriptionMode;
+  acquisition_mode: SubscriptionAcquisitionMode;
+  schedule: SubscriptionSchedule;
+  cron: string | null;
+  enabled: boolean;
+  playlist_id: UUID | null;
+  min_duration_s: number | null;
+  max_duration_s: number | null;
+  max_entries: number | null;
+  removal_policy: RemovalPolicy;
+  last_sync_at: ISODateTime | null;
+  last_success_at: ISODateTime | null;
+  last_error: string | null;
+  next_sync_at: ISODateTime | null;
+  counts: Partial<Record<SubscriptionEntryStatus, number>>;
+  created_at: ISODateTime;
+}
+
+export interface SubscriptionSettingsBody {
+  name?: string;
+  mode: SubscriptionMode;
+  acquisition_mode: SubscriptionAcquisitionMode;
+  schedule: SubscriptionSchedule;
+  cron?: string | null;
+  removal_policy: RemovalPolicy;
+  min_duration_s?: number | null;
+  max_duration_s?: number | null;
+  max_entries?: number | null;
+}
+
+export interface CreateSubscriptionRequest extends SubscriptionSettingsBody {
+  url: string;
+  /** Authorize the playlist/channel for downloads in the same step (`acquisition.manage`). */
+  authorize_source?: boolean;
+}
+
+export type UpdateSubscriptionRequest = Partial<SubscriptionSettingsBody> & { enabled?: boolean };
+
+export type SyncRunState = "queued" | "running" | "completed" | "failed" | "cancelled" | string;
+
+export interface SyncRun {
+  id: UUID;
+  trigger: string;
+  state: SyncRunState;
+  added: number;
+  removed: number;
+  reordered: number;
+  matched: number;
+  queued: number;
+  unavailable: number;
+  error: string | null;
+  created_at: ISODateTime;
+  started_at: ISODateTime | null;
+  finished_at: ISODateTime | null;
+}
+
+export interface SubscriptionEntry {
+  id: UUID;
+  item_id: string;
+  source_url: string | null;
+  position: number;
+  title: string;
+  artists: string[];
+  duration_ms: number | null;
+  status: SubscriptionEntryStatus;
+  track_id: UUID | null;
+  score: number | null;
+  download_job_id: UUID | null;
+  message: string | null;
+  first_seen_at: ISODateTime;
+  removed_at: ISODateTime | null;
+}

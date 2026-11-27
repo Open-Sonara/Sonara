@@ -28,7 +28,7 @@ _Last updated: 2026-11-27_
 | Deploy | Server, web, gateway Dockerfiles; docker-compose.yml; .env.example | 🚧 | Caddyfile validated locally; images build in CI |
 | CI/CD | Lint/type/test workflows; multi-arch GHCR publishing | 🚧 | |
 | Tests | Backend unit + integration (253 tests through Phase 5, 88% coverage) | ✅ | Spotify tested against a mock Web API |
-| Tests | Playwright e2e (setup, auth, admin, library, playlists, imports, downloads, layout, mobile — 17 specs) | ✅ | Passed locally against API + worker + scheduler behind the real Caddy config; CI blocked by GitHub billing lock |
+| Tests | Playwright e2e (setup, auth, admin, library, playlists, imports, downloads, subscriptions, layout, mobile — 18 specs) | ✅ | Passed locally against API + worker + scheduler behind the real Caddy config; CI blocked by GitHub billing lock |
 | Docs | README, INSTALLATION, CONFIGURATION, TROUBLESHOOTING, API, SECURITY, CONTRIBUTING, AGENTS, CHANGELOG | ✅ | Kept current with each change |
 
 ## Phase 2 — Core music library
@@ -82,7 +82,7 @@ _Last updated: 2026-11-27_
 | Source-managed playlist mirroring source order; removal policy keep/unlink | ✅ | Audio never deleted |
 | Acquisition modes none / manual approval / automatic; never re-downloads; probable duplicates skipped | ✅ | |
 | Sync history, failure recording, reconciler | ✅ | |
-| Subscriptions UI | ⬜ | |
+| Subscriptions UI (list, subscribe with schedule and acquisition mode, detail with entries and history, edit, sync now, unsubscribe) | ✅ | |
 
 ## Phases 6–10
 Not started. See [ROADMAP.md](../ROADMAP.md).

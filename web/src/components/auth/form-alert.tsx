@@ -1,10 +1,11 @@
 import { AlertCircle } from "lucide-react";
-import type { ReactNode } from "react";
+import { Children, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
 
 /** Form-level error message, announced to assistive technology. */
 export function FormAlert({ children, className }: { children: ReactNode; className?: string }) {
-  if (!children) return null;
+  // Hide when every child is empty (null, false, ""), e.g. {error}{extra && …}.
+  if (Children.toArray(children).length === 0) return null;
   return (
     <div
       role="alert"

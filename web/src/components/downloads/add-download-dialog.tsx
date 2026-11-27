@@ -32,7 +32,7 @@ function AddDownloadForm({ onDone }: { onDone: () => void }) {
   const queryClient = useQueryClient();
   const { user } = useAuth();
   const playlists = usePlaylistsIndex();
-  const own = (playlists.data?.playlists ?? []).filter((p) => p.is_owner);
+  const own = (playlists.data?.playlists ?? []).filter((p) => p.is_owner && p.kind !== "source_managed");
   const [url, setUrl] = useState("");
   const [playlistId, setPlaylistId] = useState(NO_PLAYLIST);
   const [errors, setErrors] = useState<Record<string, string>>({});

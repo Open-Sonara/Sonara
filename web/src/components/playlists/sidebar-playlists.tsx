@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { ChevronRight, Folder, FolderPlus, Heart, ListMusic, ListPlus, Pencil, Plus, Trash2 } from "lucide-react";
+import { ChevronRight, Folder, FolderPlus, Heart, ListMusic, ListPlus, Pencil, Plus, Rss, Trash2 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import {
@@ -50,11 +50,15 @@ function PlaylistLink({ playlist, depth }: { playlist: Playlist; depth: number }
       className={cn(itemClass, active ? "bg-sidebar-accent text-sidebar-foreground" : "text-sidebar-foreground/80")}
       style={{ paddingLeft: `${0.5 + depth * 0.85}rem` }}
     >
-      <ListMusic className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+      {playlist.kind === "source_managed" ? (
+        <Rss className="size-4 shrink-0 text-muted-foreground" aria-label="Synchronized" />
+      ) : (
+        <ListMusic className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+      )}
       <span className="truncate">{playlist.name}</span>
     </Link>
   );
-  if (!playlist.is_owner) return link;
+  if (!playlist.is_owner || playlist.kind === "source_managed") return link;
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild>{link}</ContextMenuTrigger>

@@ -1,8 +1,9 @@
 "use client";
 
-import { ArrowRight, Check, Download, ExternalLink, MoreHorizontal, Search, SkipForward, X } from "lucide-react";
+import { ArrowRight, Check, Download, ExternalLink, MoreHorizontal, Search, SkipForward, Video, X } from "lucide-react";
 import { Artwork } from "@/components/player/artwork";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -13,7 +14,8 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import type { ApiTrack, ImportDecisionAction, ImportEntry } from "@/lib/api/types";
+import type { ApiTrack, FoundCandidate, ImportDecisionAction, ImportEntry } from "@/lib/api/types";
+import { VERDICT_LABELS, candidateVerdict, durationComparison, isFindable, youtubeState } from "@/lib/imports/find";
 import { decisionLabel, type MatchThresholds } from "@/lib/imports/match-explain";
 import { formatDuration } from "@/lib/utils/format";
 import { cn } from "@/lib/utils";
@@ -45,10 +47,100 @@ export interface EntryRowProps {
   onDecide: (entry: ImportEntry, action: ImportDecisionAction, trackId?: string) => void;
   onSearch: (entry: ImportEntry) => void;
   onAcquire: (entry: ImportEntry) => void;
+  /** A "Find on YouTube" run has happened for this import. */
+  searched?: boolean;
+  selected?: boolean;
+  onToggleSelect?: (entry: ImportEntry) => void;
+  onDownloadCandidate?: (entry: ImportEntry, url: string) => void;
+}
+
+function CandidateLine({
+  candidate,
+  entry,
+  thresholds,
+  canAcquire,
+  busy,
+  onDownload,
+  best,
+}: {
+  candidate: FoundCandidate;
+  entry: ImportEntry;
+  thresholds?: MatchThresholds;
+  canAcquire: boolean;
+  busy: boolean;
+  onDownload?: (url: string) => void;
+  best?: boolean;
+}) {
+  const duration = durationComparison(candidate.duration_s, entry.duration_ms);
+  return (
+    <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
+      <div className="min-w-0 flex-1 basis-48">
+        <a
+          href={candidate.url}
+          target="_blank"
+          rel="noopener noreferrer"
+          className={cn("inline-flex max-w-full items-center gap-1 rounded-sm outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring", best ? "text-sm font-medium" : "text-xs")}
+        >
+          <span className="truncate">{candidate.title}</span>
+          <ExternalLink className="size-3 shrink-0 text-muted-foreground" aria-hidden />
+        </a>
+        <p className="truncate text-xs text-muted-foreground">
+          {[candidate.channel ?? candidate.artist, duration].filter(Boolean).join(" · ") || "No details"}
+        </p>
+      </div>
+      <ScoreBadge score={candidate.score} factors={candidate.factors} entry={entry} thresholds={thresholds} label={`${candidate.title} on YouTube`} />
+      {canAcquire && onDownload && (
+        <Button size="xs" variant="outline" disabled={busy} onClick={() => onDownload(candidate.url)} aria-label={`Download “${candidate.title}” for ${entry.title}`}>
+          <Download aria-hidden /> Download
+        </Button>
+      )}
+    </div>
+  );
+}
+
+function YouTubeSection({ entry, thresholds, canAcquire, busy, searched, onDownload }: {
+  entry: ImportEntry;
+  thresholds?: MatchThresholds;
+  canAcquire: boolean;
+  busy: boolean;
+  searched: boolean;
+  onDownload?: (entry: ImportEntry, url: string) => void;
+}) {
+  const state = youtubeState(entry, searched);
+  if (state === "hidden") return null;
+  const candidates = entry.found_candidates ?? [];
+  const best = candidates[0];
+  const verdict = candidateVerdict(entry.found_score ?? best?.score, thresholds);
+  return (
+    <div className="grid min-w-0 gap-2 rounded-lg border border-dashed bg-background/40 p-2.5 lg:col-span-5 lg:ml-[2.25rem]" data-testid="youtube-section" data-verdict={state === "none" ? "none" : verdict}>
+      <p className="flex flex-wrap items-center gap-1.5 text-xs font-medium">
+        <Video className="size-3.5 text-muted-foreground" aria-hidden />
+        <span>YouTube</span>
+        <span className={cn("font-normal", verdict === "confident" ? "text-success" : verdict === "possible" ? "text-warning" : "text-muted-foreground")}>
+          {state === "none" ? "· No confident match found" : `· ${VERDICT_LABELS[verdict]}`}
+        </span>
+      </p>
+      {best && (
+        <CandidateLine candidate={best} entry={entry} thresholds={thresholds} canAcquire={canAcquire} busy={busy} onDownload={onDownload ? (url) => onDownload(entry, url) : undefined} best />
+      )}
+      {candidates.length > 1 && (
+        <details className="min-w-0">
+          <summary className="cursor-pointer rounded-sm text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
+            {candidates.length - 1} other candidate{candidates.length === 2 ? "" : "s"}
+          </summary>
+          <div className="mt-2 grid gap-2 border-l pl-3">
+            {candidates.slice(1).map((c) => (
+              <CandidateLine key={c.url} candidate={c} entry={entry} thresholds={thresholds} canAcquire={canAcquire} busy={busy} onDownload={onDownload ? (url) => onDownload(entry, url) : undefined} />
+            ))}
+          </div>
+        </details>
+      )}
+    </div>
+  );
 }
 
 /** One imported row: what the file said vs. the local track it links (or could link) to. */
-export function EntryRow({ entry, thresholds, canAcquire, busy, onDecide, onSearch, onAcquire }: EntryRowProps) {
+export function EntryRow({ entry, thresholds, canAcquire, busy, onDecide, onSearch, onAcquire, searched = false, selected = false, onToggleSelect, onDownloadCandidate }: EntryRowProps) {
   const label = `${entry.title}${entry.artists.length ? ` by ${entry.artists.join(", ")}` : ""}`;
   const decided = decisionLabel(entry.decision);
   const otherCandidates = entry.candidates.filter((c) => c.track.id !== entry.track?.id);
@@ -65,6 +157,9 @@ export function EntryRow({ entry, thresholds, canAcquire, busy, onDecide, onSear
       <span className="hidden text-right font-mono text-xs tabular-nums text-muted-foreground lg:block">{entry.position + 1}</span>
       <div className="min-w-0">
         <p className="flex min-w-0 items-center gap-1.5 text-sm font-medium">
+          {onToggleSelect && isFindable(entry) && (
+            <Checkbox checked={selected} onCheckedChange={() => onToggleSelect(entry)} aria-label={`Select ${entry.title}`} className="mr-1" />
+          )}
           <span className="font-mono text-xs font-normal text-muted-foreground lg:hidden">{entry.position + 1}.</span>
           <span className="truncate">{entry.title}</span>
           {entry.source_url && (
@@ -153,6 +248,7 @@ export function EntryRow({ entry, thresholds, canAcquire, busy, onDecide, onSear
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
+      <YouTubeSection entry={entry} thresholds={thresholds} canAcquire={canAcquire} busy={busy} searched={searched} onDownload={onDownloadCandidate} />
     </li>
   );
 }

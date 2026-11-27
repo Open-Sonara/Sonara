@@ -123,7 +123,7 @@ function AcquisitionSettingsPage() {
     <div className="grid min-w-0 gap-6">
       <PageIntro title="Acquisition" description="Downloading music from YouTube into a managed library, limited to sources you authorize." />
       <StatusCard />
-      {hasPermission(user, "system.manage") && <AcquisitionForm />}
+      {(hasPermission(user, "acquisition.manage") || hasPermission(user, "system.manage")) && <AcquisitionForm />}
       <AuthorizedSources />
     </div>
   );

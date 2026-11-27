@@ -65,12 +65,20 @@ function words(tags: unknown, wording: Record<string, string>): string[] {
 export function explainFactors(factors: MatchFactors, context: { hasAlbum: boolean; hasDuration: boolean }): FactorExplanation[] {
   const out: FactorExplanation[] = [];
 
-  for (const [key, name] of Object.entries(IDENTIFIER_KEYS)) {
-    const value = factors[key];
-    if (value === true || (typeof value === "string" && value) || (typeof value === "number" && value >= 1)) {
-      const which = typeof value === "string" && value !== "true" ? value.toUpperCase() : name;
-      out.push({ id: "identifier", label: "Identifier match", detail: `Both share the same ${which}.`, tone: "good" });
-      break;
+  // Documented form: identifier = "isrc" | "musicbrainz" | "file_path"; older boolean keys are accepted too.
+  const identifier = typeof factors.identifier === "string" ? factors.identifier.toLowerCase() : null;
+  if (identifier === "file_path") {
+    out.push({ id: "identifier", label: "Linked by file path", detail: "The playlist file points directly at this file in your library.", tone: "good" });
+  } else if (identifier) {
+    const which = identifier === "isrc" ? "ISRC" : identifier === "musicbrainz" ? "MusicBrainz recording ID" : identifier.toUpperCase();
+    out.push({ id: "identifier", label: "Identifier match", detail: `Both share the same ${which}.`, tone: "good" });
+  } else {
+    for (const [key, name] of Object.entries(IDENTIFIER_KEYS)) {
+      const value = factors[key];
+      if (key !== "identifier" && (value === true || (typeof value === "number" && value >= 1))) {
+        out.push({ id: "identifier", label: "Identifier match", detail: `Both share the same ${name}.`, tone: "good" });
+        break;
+      }
     }
   }
 

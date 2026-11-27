@@ -1,18 +1,21 @@
 "use client";
 
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
-import { ArrowLeft, CheckCheck, Download, ListMusic, Loader2, RotateCw, X } from "lucide-react";
+import { ArrowLeft, CheckCheck, Download, ListMusic, Loader2, RotateCw, Search, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { AcquireResultDialog } from "@/components/imports/acquire-result-dialog";
 import { EntryRow } from "@/components/imports/entry-row";
+import { FindOnYoutubeDialog } from "@/components/imports/find-dialog";
+import { findProgressLabel, findSummary, isFindRunning } from "@/lib/imports/find";
 import { ImportStateBadge, MatchBar } from "@/components/imports/import-badges";
 import { TrackSearchDialog } from "@/components/imports/track-search-dialog";
 import { LoadMore } from "@/components/library/cards";
 import { RequirePermission } from "@/components/settings/settings-nav";
 import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { NumberInput } from "@/components/ui/fields";
 import { FormField } from "@/components/ui/form-field";
@@ -157,6 +160,11 @@ function ImportDetail() {
   const [approving, setApproving] = useState(false);
   const [applying, setApplying] = useState(false);
   const [acquired, setAcquired] = useState<AcquireResult | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [finding, setFinding] = useState(false);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const router = useRouter();
+  const canManageAcquisition = hasPermission(user, "acquisition.manage");
 
   const detail = useQuery({
     queryKey: queryKeys.importDetail(id),
@@ -238,6 +246,36 @@ function ImportDetail() {
     },
   });
 
+  const toggleSelected = (entry: ImportEntry) =>
+    setSelected((current) => {
+      const next = new Set(current);
+      if (next.has(entry.id)) next.delete(entry.id);
+      else next.add(entry.id);
+      return next;
+    });
+
+  const downloadCandidate = async (entry: ImportEntry, url: string) => {
+    setBusyEntry(entry.id);
+    try {
+      const job = await importsApi.acquireEntry(id, entry.id, url);
+      void queryClient.invalidateQueries({ queryKey: queryKeys.downloads });
+      if (job.state === "skipped") toast.info(job.message ?? "Already in your library.");
+      else
+        toast.success(job.state === "awaiting_approval" ? `Requested “${entry.title}”. It starts once approved.` : `Downloading “${entry.title}”`, {
+          action: { label: "View downloads", onClick: () => router.push("/downloads") },
+        });
+    } catch (error) {
+      if (isApiError(error) && error.details?.reason === "not_authorized") {
+        toast.error("That video’s source isn’t authorized for downloads.", {
+          description: canManageAcquisition ? undefined : "Ask an administrator to authorize it.",
+          action: canManageAcquisition ? { label: "Authorize", onClick: () => router.push("/settings/acquisition") } : undefined,
+        });
+      } else toast.error(errorMessage(error, "Couldn’t start the download."));
+    } finally {
+      setBusyEntry(null);
+    }
+  };
+
   if (detail.isPending) {
     return (
       <div className="grid gap-4 pt-6" aria-hidden>
@@ -305,6 +343,11 @@ function ImportDetail() {
               <RotateCw aria-hidden /> Retry matching
             </Button>
           )}
+          {settled && item.unmatched + item.review > 0 && (
+            <Button variant="outline" onClick={() => setFinding(true)} data-testid="find-on-youtube">
+              <Search aria-hidden /> Find on YouTube
+            </Button>
+          )}
           {offerDownloads && (
             <Button variant="outline" onClick={() => acquire.mutate({ all_unmatched: true })} disabled={acquire.isPending}>
               <Download aria-hidden /> {acquire.isPending ? "Requesting…" : "Download unmatched"}
@@ -313,6 +356,11 @@ function ImportDetail() {
           {item.state === "ready" && (
             <Button onClick={() => setApplying(true)} data-testid="create-playlist">
               <ListMusic aria-hidden /> Create playlist
+            </Button>
+          )}
+          {!active && (
+            <Button variant="ghost" onClick={() => setDeleting(true)} aria-label="Delete import">
+              <Trash2 aria-hidden /> Delete
             </Button>
           )}
           {item.playlist_id && (
@@ -334,11 +382,40 @@ function ImportDetail() {
           <Stat label="Skipped" value={item.skipped} testId="stat-skipped" />
         </dl>
         <MatchBar item={item} />
-        {active && (
-          <p className="flex items-center gap-2 text-sm text-muted-foreground" role="status">
-            <Loader2 className="size-4 animate-spin" aria-hidden />
-            Matching against your library… {processed.toLocaleString()} of {item.total.toLocaleString()} checked.
-          </p>
+        {active &&
+          (item.find && isFindRunning(item) ? (
+            <div className="grid gap-1.5" role="status" data-testid="find-progress">
+              <p className="flex items-center gap-2 text-sm text-muted-foreground">
+                <Loader2 className="size-4 animate-spin" aria-hidden />
+                {findProgressLabel(item.find)}
+              </p>
+              <div className="h-1.5 overflow-hidden rounded-full bg-muted" aria-hidden>
+                <div className="h-full rounded-full bg-brand transition-[width] duration-500" style={{ width: `${item.find.total ? (item.find.done / item.find.total) * 100 : 0}%` }} />
+              </div>
+            </div>
+          ) : (
+            <p className="flex items-center gap-2 text-sm text-muted-foreground" role="status">
+              <Loader2 className="size-4 animate-spin" aria-hidden />
+              Matching against your library… {processed.toLocaleString()} of {item.total.toLocaleString()} checked.
+            </p>
+          ))}
+        {!active && item.find?.finished && (
+          <div className="grid gap-1 rounded-xl border bg-card p-3 text-sm" data-testid="find-summary">
+            <p>{findSummary(item.find)}</p>
+            {item.find.not_authorized > 0 && (
+              <p className="text-warning">
+                {item.find.not_authorized.toLocaleString()} confident match{item.find.not_authorized === 1 ? " wasn’t" : "es weren’t"} downloaded because
+                {item.find.not_authorized === 1 ? " its" : " their"} source isn’t authorized.{" "}
+                {canManageAcquisition ? (
+                  <Link href="/settings/acquisition" className="font-medium underline-offset-4 hover:underline">
+                    Authorize sources in Settings → Acquisition
+                  </Link>
+                ) : (
+                  "An administrator can authorize them."
+                )}
+              </p>
+            )}
+          </div>
         )}
         {item.state === "failed" && (
           <ErrorState error={new Error(item.error ?? "Matching failed for an unknown reason.")} title="This import failed" />
@@ -381,6 +458,10 @@ function ImportDetail() {
                     onDecide={(e, action, trackId) => void decide(e, action, trackId)}
                     onSearch={setSearching}
                     onAcquire={(e) => acquire.mutate({ entry_ids: [e.id] })}
+                    searched={Boolean(item.find)}
+                    selected={selected.has(entry.id)}
+                    onToggleSelect={toggleSelected}
+                    onDownloadCandidate={(e, url) => void downloadCandidate(e, url)}
                   />
                 ))}
               </ul>
@@ -400,7 +481,41 @@ function ImportDetail() {
       />
       {approving && <ApproveDialog item={item} thresholds={thresholds} open={approving} onOpenChange={setApproving} />}
       {applying && <ApplyDialog item={item} open={applying} onOpenChange={setApplying} />}
+      {finding && (
+        <FindOnYoutubeDialog
+          item={item}
+          selectedIds={[...selected]}
+          thresholds={thresholds}
+          open={finding}
+          onOpenChange={setFinding}
+          onStarted={() => setSelected(new Set())}
+        />
+      )}
       <AcquireResultDialog result={acquired} onOpenChange={(open) => !open && setAcquired(null)} />
+      <ConfirmDialog
+        open={deleting}
+        onOpenChange={setDeleting}
+        title={`Delete “${item.name}”?`}
+        description={
+          item.playlist_id
+            ? "The import and its match decisions are removed. The playlist created from it is kept, but stops filling in automatically."
+            : "The import and its match decisions are removed. Nothing in your library changes."
+        }
+        confirmLabel="Delete import"
+        destructive
+        onConfirm={async () => {
+          try {
+            await importsApi.remove(item.id);
+            queryClient.removeQueries({ queryKey: ["imports", "detail", item.id] });
+            void queryClient.invalidateQueries({ queryKey: queryKeys.imports });
+            toast.success("Import deleted");
+            router.push("/imports");
+          } catch (error) {
+            toast.error(errorMessage(error, "Couldn’t delete the import."));
+            throw error;
+          }
+        }}
+      />
     </div>
   );
 }

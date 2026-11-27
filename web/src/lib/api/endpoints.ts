@@ -1,6 +1,12 @@
 import { api, apiRequest } from "./client";
 import { clearCsrfToken } from "./csrf";
 import type {
+  CreateSubscriptionRequest,
+  Subscription,
+  SubscriptionEntry,
+  SubscriptionEntryStatus,
+  SyncRun,
+  UpdateSubscriptionRequest,
   AcquireResult,
   AcquisitionStatus,
   AnySettingsGroup,
@@ -292,8 +298,15 @@ export const importsApi = {
     api.post<{ import: PlaylistImport; playlist: Playlist }>(`/imports/${enc(id)}/apply`, name ? { name } : {}),
   retry: (id: string) => api.post<PlaylistImport>(`/imports/${enc(id)}/retry`),
   cancel: (id: string) => api.post<PlaylistImport>(`/imports/${enc(id)}/cancel`),
+  /** Deletes the import and its entries; a playlist created from it is kept. */
+  remove: (id: string) => api.delete<void>(`/imports/${enc(id)}`),
   acquire: (id: string, body: { entry_ids?: string[]; all_unmatched?: boolean }) =>
     api.post<AcquireResult>(`/imports/${enc(id)}/acquire`, body),
+  /** Search YouTube for entries not in the library (optionally downloading confident matches). */
+  find: (id: string, body: { entry_ids?: string[]; all_unmatched?: boolean; download?: boolean }) =>
+    api.post<{ searching: number; import: PlaylistImport }>(`/imports/${enc(id)}/find`, body),
+  acquireEntry: (id: string, entryId: string, url: string) =>
+    api.post<Download>(`/imports/${enc(id)}/entries/${enc(entryId)}/acquire`, { url }),
 };
 
 export const acquisitionApi = {
@@ -315,4 +328,20 @@ export const downloadsApi = {
   clear: () => api.post<unknown>("/downloads/clear"),
   pause: () => api.post<unknown>("/downloads/pause"),
   resume: () => api.post<unknown>("/downloads/resume"),
+};
+
+// ---------------------------------------------------------------------------
+// Phase 5: subscriptions
+
+export const subscriptionsApi = {
+  list: () => api.get<ItemList<Subscription>>("/subscriptions"),
+  get: (id: string) => api.get<Subscription>(`/subscriptions/${enc(id)}`),
+  create: (body: CreateSubscriptionRequest) => api.post<Subscription>("/subscriptions", body),
+  update: (id: string, body: UpdateSubscriptionRequest) => api.patch<Subscription>(`/subscriptions/${enc(id)}`, body),
+  remove: (id: string, keepPlaylist: boolean) =>
+    api.delete<void>(`/subscriptions/${enc(id)}`, { query: { keep_playlist: keepPlaylist } }),
+  sync: (id: string) => api.post<SyncRun>(`/subscriptions/${enc(id)}/sync`),
+  history: (id: string) => api.get<ItemList<SyncRun>>(`/subscriptions/${enc(id)}/history`),
+  entries: (id: string, status?: SubscriptionEntryStatus | null) =>
+    api.get<ItemList<SubscriptionEntry>>(`/subscriptions/${enc(id)}/entries`, { query: { status } }),
 };

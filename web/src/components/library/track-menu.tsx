@@ -18,7 +18,8 @@ export function AddToPlaylistItems({ kit, payload, label }: { kit: MenuKit; payl
   const add = useAddToPlaylist();
   const canCreate = useCanCreatePlaylists();
   const open = useDialogStore((s) => s.open);
-  const own = (playlists.data?.playlists ?? []).filter((p) => p.is_owner && p.id !== payload.playlist_id);
+  // Source-managed playlists mirror a subscription and can’t take manual additions.
+  const own = (playlists.data?.playlists ?? []).filter((p) => p.is_owner && p.kind !== "source_managed" && p.id !== payload.playlist_id);
   return (
     <>
         {canCreate && (

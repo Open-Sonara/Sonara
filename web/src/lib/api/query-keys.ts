@@ -43,4 +43,9 @@ export const queryKeys = {
   downloads: ["downloads"] as const,
   acquisitionStatus: ["acquisition", "status"] as const,
   acquisitionSources: ["acquisition", "sources"] as const,
+  subscriptions: ["subscriptions", "list"] as const,
+  subscription: (id: string) => ["subscriptions", "detail", id] as const,
+  subscriptionHistory: (id: string) => ["subscriptions", "history", id] as const,
+  subscriptionEntries: (id: string, status: string) => ["subscriptions", "entries", id, status] as const,
+  subscriptionEntriesAll: (id: string) => ["subscriptions", "entries", id] as const,
 };
