@@ -9,7 +9,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, Query, Response, status
 from pydantic import Field
 
-from sonara.api.deps import DB, require
+from sonara.api.deps import DB, ClientIP, require
 from sonara.models import SourceSubscription, SourceSyncRun, SubscriptionEntry, User
 from sonara.schemas.common import Items, Schema, UTCDateTime
 from sonara.services import subscriptions as svc
@@ -83,6 +83,7 @@ class SubscriptionIn(Schema):
     min_duration_s: int | None = Field(default=None, ge=0, le=6 * 3600)
     max_duration_s: int | None = Field(default=None, ge=1, le=6 * 3600)
     max_entries: int = Field(default=500, ge=1, le=5000)
+    authorize_source: bool = False
 
 
 class SubscriptionUpdateIn(Schema):
@@ -154,11 +155,12 @@ def list_subscriptions(db: DB, user: Subscriber) -> Items[SubscriptionOut]:
 
 
 @router.post("", response_model=SubscriptionOut, status_code=status.HTTP_201_CREATED)
-def create_subscription(body: SubscriptionIn, db: DB, user: Subscriber) -> SubscriptionOut:
+def create_subscription(body: SubscriptionIn, db: DB, user: Subscriber, ip: ClientIP) -> SubscriptionOut:
     sub = svc.create(
         db, user, url=body.url, name=body.name, mode=body.mode, acquisition_mode=body.acquisition_mode,
         schedule=body.schedule, cron=body.cron, removal_policy=body.removal_policy,
         min_duration_s=body.min_duration_s, max_duration_s=body.max_duration_s, max_entries=body.max_entries,
+        authorize_source=body.authorize_source, ip_address=ip,
     )  # fmt: skip
     return SubscriptionOut.build(db, sub)
 

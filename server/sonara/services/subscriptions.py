@@ -137,6 +137,8 @@ def create(
     min_duration_s: int | None,
     max_duration_s: int | None,
     max_entries: int,
+    authorize_source: bool = False,
+    ip_address: str | None = None,
 ) -> SourceSubscription:
     try:
         ref = parse_source(url, prefer="playlist")
@@ -147,6 +149,8 @@ def create(
     if mode == "metadata_only":
         acquisition_mode = "none"
     _check_acquisition_permission(user, acquisition_mode)
+    if authorize_source and not user.has_permission("acquisition.manage"):
+        raise Forbidden("Only administrators can authorize sources for downloads.")
     cron = _validate_schedule(schedule, cron)
     if min_duration_s and max_duration_s and min_duration_s >= max_duration_s:
         raise ValidationFailed({"max_duration_s": ["must be greater than the minimum duration"]})
@@ -175,6 +179,12 @@ def create(
     )  # fmt: skip
     db.add(sub)
     db.flush()
+    if authorize_source:
+        # One step for the common case: subscribe and allow downloads from this playlist/channel.
+        acquisition.grant_source(
+            db, user, url=ref.canonical_url, scope_type=ref.kind, label=display,
+            notes="Authorized when subscribing.", ip=ip_address,
+        )  # fmt: skip
     schedule_task(db, sub)
     request_sync(db, sub, trigger="created")
     return sub

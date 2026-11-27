@@ -243,3 +243,27 @@ def test_failed_sync_is_recorded(setup: dict[str, Any], catalog: FakeProvider, d
     info = admin.get(f"/api/v1/subscriptions/{sub['id']}").json()
     assert "private" in info["last_error"]
     assert admin.get(f"/api/v1/subscriptions/{sub['id']}/history").json()["items"][0]["state"] == "failed"
+
+
+def test_subscribe_and_authorize_in_one_step(
+    app: Any, setup: dict[str, Any], catalog: FakeProvider, db: Session
+) -> None:
+    admin: ApiClient = setup["admin"]
+    set_source(catalog, V2)
+    sub = subscribe(admin, acquisition_mode="automatic", authorize_source=True)
+    sources = admin.get("/api/v1/acquisition/sources").json()["items"]
+    assert [(s["scope_type"], s["scope_value"]) for s in sources] == [("playlist", PLAYLIST)]
+    run_syncs(db)
+    assert run_jobs(db) == ["completed"]
+    assert slots(admin, sub["playlist_id"]) == ["Afterglow"]
+    admin.post(
+        "/api/v1/users",
+        json={"username": "curator2", "password": "curator2-pass", "roles": ["library_manager"]},
+    )
+    with TestClient(app, base_url="http://testserver") as c:
+        curator = login(c, "curator2", "curator2-pass")
+        r = curator.post(
+            "/api/v1/subscriptions",
+            json={"url": "https://www.youtube.com/@Another", "authorize_source": True},
+        )
+        assert r.status_code == 403  # library managers cannot grant download authorization
