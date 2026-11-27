@@ -66,3 +66,27 @@ class RecommendationHide(Base):
     entity_type: Mapped[str] = mapped_column(String(16), primary_key=True)  # track | artist
     entity_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
     created_at: Mapped[datetime] = mapped_column(server_default=func.now(), nullable=False)
+
+
+class TrackLyrics(Base):
+    """The lyrics kept for a track (stored locally so they work offline), and where they came from."""
+
+    __tablename__ = "track_lyrics"
+
+    track_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tracks.id", ondelete="CASCADE"), primary_key=True)
+    status: Mapped[str] = mapped_column(String(16), nullable=False)  # found | none | instrumental | error
+    source: Mapped[str | None] = mapped_column(String(16))  # user | embedded | sidecar | lrclib
+    synced_lrc: Mapped[str | None] = mapped_column(Text)
+    plain_text: Mapped[str | None] = mapped_column(Text)
+    provider_id: Mapped[str | None] = mapped_column(String(64))
+    language: Mapped[str | None] = mapped_column(String(16))
+    offset_ms: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    locked: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    error: Mapped[str | None] = mapped_column(Text)
+    fetched_at: Mapped[datetime | None]
+    next_retry_at: Mapped[datetime | None]
+    updated_at: Mapped[datetime] = mapped_column(
+        server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+    __table_args__ = (Index("ix_track_lyrics_retry", "status", "next_retry_at"),)

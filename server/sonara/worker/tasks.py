@@ -117,6 +117,13 @@ def analysis_run(entity_id: str | None = None) -> dict[str, int]:
     return service.run_pending()
 
 
+@celery_app.task(name="lyrics.fetch", queue="default")
+def lyrics_fetch(entity_id: str | None = None) -> dict[str, int]:
+    from sonara.services.library import lyrics
+
+    return lyrics.run_pending()
+
+
 @celery_app.task(name="library.duplicates", queue="default")
 def library_duplicates(entity_id: str | None = None) -> dict[str, int]:
     from sonara.db.session import get_sessionmaker
@@ -133,3 +140,13 @@ def smart_playlists_refresh(entity_id: str | None = None) -> int:
     from sonara.services.discovery import smart
 
     return smart.refresh_due()
+
+
+@celery_app.task(name="maintenance.transcode_cache", queue="default")
+def transcode_cache(entity_id: str | None = None) -> int:
+    from sonara.services.library import transcode
+    from sonara.services.settings import AudioSettings, get_group
+
+    with session_scope() as db:
+        limit = get_group(db, "audio", AudioSettings).transcoding.cache_limit_gb
+    return transcode.trim(limit * 1024**3)

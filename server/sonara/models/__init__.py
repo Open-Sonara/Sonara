@@ -12,7 +12,7 @@ from sonara.models.accounts import (
     UserRole,
 )
 from sonara.models.acquisition import AcquisitionSource, DownloadJob
-from sonara.models.discovery import RecommendationHide, SmartPlaylist, Tag, TrackTag
+from sonara.models.discovery import RecommendationHide, SmartPlaylist, Tag, TrackLyrics, TrackTag
 from sonara.models.imports import ImportBatch, ImportEntry
 from sonara.models.integrations import ProviderAccount
 from sonara.models.library import (
@@ -110,6 +110,7 @@ __all__ = [
     "TrackEnrichment",
     "TrackGenre",
     "TrackLanguage",
+    "TrackLyrics",
     "TrackMood",
     "TrackSource",
     "TrackTag",

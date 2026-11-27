@@ -251,10 +251,12 @@ def apply_metadata(
     sources.save_source(db, track.id, "filename", {"title": title_from_filename(filename)[:500]})
     track.duration_ms = meta.duration_ms
     track.available = True
-    track.lyrics_status = "available" if meta.has_lyrics else track.lyrics_status
     audio_file.track_id = track.id
     track.primary_audio_file_id = audio_file.id
     resolve_and_apply(db, track, cache=cache, artwork_id=artwork_id)
+    from sonara.services.library import lyrics
+
+    lyrics.record_local(db, track, audio_file, meta)
     return track
 
 

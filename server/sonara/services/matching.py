@@ -79,10 +79,14 @@ class MatchResult:
     candidates: list[tuple[uuid.UUID, MatchScore]]
 
 
+def bare_title(title: str) -> str:
+    """'Get Lucky (feat. Pharrell) [Radio Edit]' -> 'Get Lucky' (original spelling kept)."""
+    return _DECORATION.sub("", title or "").strip() or (title or "")
+
+
 def core_title(title: str) -> str:
     """'Get Lucky (feat. Pharrell) [Radio Edit]' -> 'get lucky'."""
-    stripped = _DECORATION.sub("", title or "").strip() or (title or "")
-    return search_key(stripped)
+    return search_key(bare_title(title))
 
 
 def _similarity(a: str, b: str) -> float:

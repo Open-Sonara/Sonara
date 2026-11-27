@@ -24,11 +24,14 @@ test.describe("integrations", () => {
     await page.goto("/settings/integrations");
     await expect(page.getByRole("heading", { name: "Integrations", exact: true })).toBeVisible();
 
-    // Unconfigured: honest message, no Connect button; the other integrations show their phase.
+    // Unconfigured: honest message, no Connect button; the other integrations show their real status
+    // (LRCLIB is free and keyless, so it is on by default).
     const account = page.locator("#spotify-account");
     await expect(account.getByTestId("spotify-account-state")).toContainText("Spotify isn’t set up yet");
     await expect(account.getByRole("button", { name: /Connect Spotify/ })).toHaveCount(0);
-    await expect(page.getByText(/^Arrives in Phase \d+$/).first()).toBeVisible();
+    await expect(
+      page.getByRole("listitem").filter({ hasText: "LRCLIB" }).getByText("Configured", { exact: true }),
+    ).toBeVisible();
 
     // An invalid client ID is rejected.
     const app = page.locator("#spotify-app");

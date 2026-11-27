@@ -71,6 +71,20 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
   spelling-insensitive matching, aliases, an ignore list, review-flagged genres from unknown tags, and
   create/rename/re-parent/merge/delete; tracks and albums filterable by genre (including sub-genres), uncategorized
   and era (decades from release years, future decades automatic). Files scanned before the upgrade are re-read once.
+- Lyrics (Phase 8b backend): lyrics are read from file tags (ID3 SYLT converted to LRC, LRC text in plain
+  lyrics fields recognized) and sidecar `.lrc` files during scans, and missing ones are downloaded from LRCLIB
+  (free, no key) in the background or when opened. Everything is stored in the database for offline use. Best
+  source wins (hand edit, embedded synced, sidecar, LRCLIB synced, embedded plain, LRCLIB plain). LRCLIB
+  matches go through the matching engine, so live or remixed recordings never get studio lyrics; not-found
+  lookups are retried after 30 days. Editors can edit lyrics (locked), mark tracks instrumental, reset to the
+  file's lyrics and adjust timing. New `lyrics` settings group; optional `.lrc` copies in managed roots. LRCLIB
+  is now listed as an available integration, and tracks report their lyrics status.
+- Streaming quality and transcoding (Phase 8a backend): the stream endpoint sends the original file whenever the
+  client can play it, and otherwise transcodes with FFmpeg to Opus, AAC or MP3. Quality comes from the request
+  (original, high, standard, data saver, custom bitrate), a device override or the listener's preference.
+  Transcodes are cached and the cache is trimmed to `transcoding.cache_limit_gb`. Lossy files are never
+  upscaled, and a transcode is never called lossless. `stream-info` explains the choice. Tracks now carry
+  loudness data (ReplayGain, or a gain from analyzed loudness) for volume normalization.
 - Web UI for Phase 7: a smart playlist rule builder (nested any/all groups, live preview, templates, errors
   shown on the rule that caused them) and smart playlist pages with refresh and reshuffle; custom tags in the
   editor, bulk edit, tag pages and Settings → Tags; 1-5 star ratings. Home now shows recommendation shelves

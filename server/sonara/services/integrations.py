@@ -64,9 +64,10 @@ _REGISTRY: tuple[IntegrationInfo, ...] = (
     IntegrationInfo(
         "lrclib",
         "LRCLIB",
-        "Download synced and plain lyrics from the free LRCLIB database and keep them for offline use.",
-        available=False,
-        available_in="Phase 8",
+        "Download synced and plain lyrics from the free LRCLIB database and keep them for offline use. "
+        "No account needed.",
+        available=True,
+        available_in=None,
     ),
     IntegrationInfo(
         "lastfm",
@@ -82,7 +83,7 @@ _REGISTRY: tuple[IntegrationInfo, ...] = (
 def list_integrations(db: Session | None = None) -> list[IntegrationInfo]:
     items = list(_REGISTRY)
     if db is not None:
-        from sonara.services.settings import IntegrationSettings, LibrarySettings, get_group
+        from sonara.services.settings import IntegrationSettings, LibrarySettings, LyricsSettings, get_group
 
         spotify_ready = bool(get_group(db, "integrations", IntegrationSettings).spotify_client_id)
         enrichment = get_group(db, "library", LibrarySettings).enrichment
@@ -92,6 +93,7 @@ def list_integrations(db: Session | None = None) -> list[IntegrationInfo]:
             "coverartarchive": enrichment.enabled
             and enrichment.fetch_artwork
             and "coverartarchive" in enrichment.providers,
+            "lrclib": get_group(db, "lyrics", LyricsSettings).lrclib_enabled,
             "lastfm": bool(get_settings().lastfm_api_key)
             and enrichment.enabled
             and "lastfm" in enrichment.providers,

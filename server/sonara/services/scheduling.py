@@ -27,15 +27,24 @@ class SystemSchedule:
 
 def system_schedules(db: Session) -> list[SystemSchedule]:
     """Schedules every installation has. Intervals may depend on operator settings."""
-    from sonara.services.settings import AnalysisSettings, BackgroundSettings, LibrarySettings, get_group
+    from sonara.services.settings import (
+        AnalysisSettings,
+        BackgroundSettings,
+        LibrarySettings,
+        LyricsSettings,
+        get_group,
+    )
 
     background = get_group(db, "background", BackgroundSettings)
     enrichment = get_group(db, "library", LibrarySettings).enrichment
     analysis = get_group(db, "analysis", AnalysisSettings)
+    lyrics = get_group(db, "lyrics", LyricsSettings)
     return [
         SystemSchedule("analysis.run", 900, enabled=analysis.enabled),
+        SystemSchedule("lyrics.fetch", 900, enabled=lyrics.lrclib_enabled and lyrics.prefetch),
         SystemSchedule("maintenance.purge_sessions", 3600),
         SystemSchedule("smart_playlists.refresh", 300),
+        SystemSchedule("maintenance.transcode_cache", 3600),
         SystemSchedule(
             "metadata.enrich", 600, enabled=enrichment.enabled and "musicbrainz" in enrichment.providers
         ),

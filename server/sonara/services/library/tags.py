@@ -70,6 +70,8 @@ class AudioMetadata:
     compilation: bool = False
     explicit: bool | None = None
     has_lyrics: bool = False
+    lyrics: str | None = None  # plain text
+    synced_lyrics: str | None = None  # LRC
     mb_recording_id: str | None = None
     mb_release_id: str | None = None
     mb_release_group_id: str | None = None
@@ -171,6 +173,18 @@ def _first(values: object) -> str | None:
     return items[0] if items else None
 
 
+def _long(values: object) -> str | None:
+    """The first value as long text (lyrics), not cut to the usual tag length."""
+    items = values if isinstance(values, list | tuple) else [values]
+    for item in items:
+        if item is None:
+            continue
+        text = clean(item.decode("utf-8", "replace") if isinstance(item, bytes) else item, 100_000)
+        if text:
+            return text
+    return None
+
+
 # --- tag families --------------------------------------------------------------------------------------
 
 
@@ -209,7 +223,9 @@ def _from_vorbis(tags: Any, meta: AudioMetadata) -> None:
     meta.label = first("label", "organization", "publisher")
     meta.compilation = _bool(first("compilation") or "")
     meta.explicit = _advisory(first("itunesadvisory", "explicit") or "")
-    meta.has_lyrics = bool(first("lyrics", "unsyncedlyrics"))
+    meta.lyrics = _long(get.get("lyrics")) or _long(get.get("unsyncedlyrics"))
+    meta.synced_lyrics = _long(get.get("syncedlyrics"))
+    meta.has_lyrics = bool(meta.lyrics or meta.synced_lyrics)
     meta.mb_recording_id = first("musicbrainz_trackid")
     meta.mb_release_id = first("musicbrainz_albumid")
     meta.mb_release_group_id = first("musicbrainz_releasegroupid")
@@ -247,7 +263,17 @@ def _from_id3(tags: Any, meta: AudioMetadata) -> None:
     meta.label = _first(text("TPUB"))
     meta.compilation = _bool(_first(text("TCMP")) or "")
     meta.explicit = _advisory(_first(txxx("ITUNESADVISORY")) or "")
-    meta.has_lyrics = bool(tags.getall("USLT") or tags.getall("SYLT"))
+    uslt = tags.getall("USLT")
+    meta.lyrics = clean(str(uslt[0].text), 100_000) if uslt else None
+    sylt = tags.getall("SYLT")
+    if sylt and getattr(sylt[0], "format", 2) == 2:  # timestamps in milliseconds
+        lines = [
+            f"[{ms // 60000:02d}:{ms % 60000 / 1000:05.2f}]{' '.join(str(text).split())}"
+            for text, ms in sylt[0].text
+            if str(text).strip()
+        ]
+        meta.synced_lyrics = "\n".join(lines) or None
+    meta.has_lyrics = bool(meta.lyrics or meta.synced_lyrics)
     for ufid in tags.getall("UFID"):
         if getattr(ufid, "owner", "") == "http://musicbrainz.org":
             meta.mb_recording_id = clean(ufid.data.decode("ascii", "ignore"))
@@ -289,7 +315,8 @@ def _from_mp4(tags: Any, meta: AudioMetadata) -> None:
     meta.compilation = bool(tags.get("cpil"))
     rtng = tags.get("rtng")
     meta.explicit = _advisory(rtng[0]) if rtng else None
-    meta.has_lyrics = bool(tags.get("\xa9lyr"))
+    meta.lyrics = _long(tags.get("\xa9lyr"))
+    meta.has_lyrics = bool(meta.lyrics)
     meta.mb_recording_id = _first(free("MusicBrainz Track Id"))
     meta.mb_release_id = _first(free("MusicBrainz Album Id"))
     meta.mb_release_group_id = _first(free("MusicBrainz Release Group Id"))

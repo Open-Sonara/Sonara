@@ -27,7 +27,7 @@ _Last updated: 2026-11-27_
 | Web | Persistent player store (queue logic, Media Session) | ✅ | Wired to real tracks with the Phase 2 UI |
 | Deploy | Server, web, gateway Dockerfiles; docker-compose.yml; .env.example | 🚧 | Caddyfile validated locally; images build in CI |
 | CI/CD | Lint/type/test workflows; multi-arch GHCR publishing | 🚧 | |
-| Tests | Backend unit + integration (314 tests through Phase 7c) | ✅ | Spotify and MusicBrainz against mock web services; audio analysis against synthesized signals |
+| Tests | Backend unit + integration (328 tests through Phase 8b) | ✅ | Spotify and MusicBrainz against mock web services; audio analysis against synthesized signals |
 | Tests | Playwright e2e (setup, auth, admin, library, playlists, imports, downloads, subscriptions, integrations, metadata, review, smart playlists, discovery, layout, mobile — 31 tests) | ✅ | Passed locally against API + worker + scheduler behind the real Caddy config; CI blocked by GitHub billing lock |
 | Docs | README, INSTALLATION, CONFIGURATION, TROUBLESHOOTING, API, SECURITY, CONTRIBUTING, AGENTS, CHANGELOG | ✅ | Kept current with each change |
 
@@ -42,7 +42,7 @@ _Last updated: 2026-11-27_
 | Artwork: embedded + folder images, dedupe, WebP thumbnails, palettes | ✅ | Decompression-bomb guard |
 | Browse API: tracks, albums, artists (cursor pagination) | ✅ | |
 | Search: prefix FTS + trigram typo tolerance, accent-insensitive | ✅ | Structured filters later (need genres/plays) |
-| Range streaming of original files with auth | ✅ | Transcoding in Phase 8 |
+| Range streaming of original files with auth | ✅ | Transcoding added in Phase 8a |
 | Library browsing UI (albums, artists, library, search) + player wiring | ✅ | Artwork-tinted album pages, quality badges, scan controls |
 
 ## Phase 3 — Playlists
@@ -111,7 +111,15 @@ _Last updated: 2026-11-27_
 | 7c: Phrase search ("electronic from the 2010s", "unplayed rock"), playlists/genres/moods/tags in results, suggestions, recent searches | ✅ | |
 | 7b–7c: Web UI (home shelves, Discover, mix pages, radio, Fans also like, Don't recommend, recommendation settings, search chips, suggestions, recent searches) | ✅ | |
 
-## Phases 8–10
+## Phase 8 — Advanced playback
+| Item | Status | Notes |
+|------|--------|-------|
+| 8a: On-demand transcoding (Opus/AAC/MP3) with cache and size limit; quality from request, device or user; `stream-info`; loudness data for normalization | ✅ | Backend. FFmpeg transcodes are verified in CI/Docker; tests mock FFmpeg locally |
+| 8b: Lyrics from tags, sidecar `.lrc` and LRCLIB (background and on-demand, stored for offline use), edits, instrumental, reset, timing offset | ✅ | Backend; migration 0015 |
+| 8c: Device sessions and Sonara Connect over authenticated WebSockets, playback transfer | ⬜ | |
+| 8: Web player: gapless, crossfade, normalization, equalizer, speed, sleep timer, quality settings, lyrics panel, Connect device picker | ⬜ | |
+
+## Phases 9–10
 Not started. See [ROADMAP.md](../ROADMAP.md).
 
 ## Known gaps / decisions pending

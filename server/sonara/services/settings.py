@@ -50,6 +50,7 @@ class TranscodingSettings(_Group):
     high_kbps: int = Field(default=256, ge=32, le=512)
     standard_kbps: int = Field(default=160, ge=32, le=512)
     data_saver_kbps: int = Field(default=64, ge=32, le=512)
+    cache_limit_gb: int = Field(default=10, ge=1, le=10000)
 
     @model_validator(mode="after")
     def _ordered(self) -> TranscodingSettings:
@@ -230,6 +231,18 @@ class AnalysisSettings(_Group):
     max_minutes: int = Field(default=15, ge=1, le=60)
 
 
+class LyricsSettings(_Group):
+    """Lyrics come from tags and ``.lrc`` files first; LRCLIB fills the gaps. Everything is stored locally.
+
+    ``prefetch`` looks lyrics up in the background, not only when someone opens them. ``write_sidecar`` also
+    saves fetched synced lyrics as a ``.lrc`` next to the audio, in managed library roots only.
+    """
+
+    lrclib_enabled: bool = True
+    prefetch: bool = True
+    write_sidecar: bool = False
+
+
 class SetupState(_Group):
     completed: bool = False
     completed_at: str | None = None
@@ -248,6 +261,7 @@ GROUPS: dict[str, type[_Group]] = {
     "integrations": IntegrationSettings,
     "metadata": MetadataSettings,
     "analysis": AnalysisSettings,
+    "lyrics": LyricsSettings,
 }
 _INTERNAL_GROUPS: dict[str, type[_Group]] = {"setup": SetupState}
 

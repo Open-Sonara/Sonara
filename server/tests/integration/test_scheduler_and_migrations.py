@@ -42,7 +42,9 @@ def test_ensure_system_schedules_is_idempotent(db: Session) -> None:
     assert list(by_name) == [
         "analysis.run",
         "library.scan_scheduled",
+        "lyrics.fetch",
         "maintenance.purge_sessions",
+        "maintenance.transcode_cache",
         "metadata.enrich",
         "smart_playlists.refresh",
     ]

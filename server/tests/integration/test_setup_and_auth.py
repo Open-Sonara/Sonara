@@ -59,8 +59,9 @@ def test_full_setup_flow(client: TestClient, music_dir: Any) -> None:
     assert set(integrations) >= {"spotify", "youtube", "musicbrainz"}
     assert integrations["spotify"]["status"] == "not_configured"
     assert integrations["youtube"]["status"] == "configured"
+    assert integrations["lrclib"]["status"] == "configured"  # free and keyless: on by default
     unshipped = [i for i in integrations.values() if not i["available"]]
-    assert unshipped and all(i["status"] == "unavailable" and i["available_in"] for i in unshipped)
+    assert all(i["status"] == "unavailable" and i["available_in"] for i in unshipped)
     assert api.post("/api/v1/setup/integrations/ack").status_code == 204
 
     # Step 5: background

@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from sqlalchemy import select, text, update
+from sqlalchemy import or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -30,7 +30,7 @@ from sonara.core.ids import uuid7
 from sonara.core.paths import is_within
 from sonara.core.timeutil import utcnow
 from sonara.db.session import get_engine, get_sessionmaker
-from sonara.models import AudioFile, LibraryRoot, LibraryScan, TrackSource, User
+from sonara.models import AudioFile, LibraryRoot, LibraryScan, TrackLyrics, TrackSource, User
 from sonara.services.library import artwork as artwork_service
 from sonara.services.library.catalog import CatalogCache, apply_metadata, prune_orphans, refresh_availability
 from sonara.services.library.tags import SUPPORTED_EXTENSIONS, UnreadableAudio, read_metadata
@@ -91,6 +91,7 @@ class FoundFile:
     path: Path
     size: int
     mtime: datetime
+    sidecar: bool = False  # a "<name>.lrc" lyrics file sits next to it
 
 
 def walk_root(root: Path, exclusions: Exclusions) -> Iterator[FoundFile]:
@@ -102,6 +103,7 @@ def walk_root(root: Path, exclusions: Exclusions) -> Iterator[FoundFile]:
         dirnames[:] = sorted(
             d for d in dirnames if not exclusions.excludes(f"{rel_dir}/{d}".lstrip("/"), is_dir=True)
         )
+        lyric_stems = {os.path.splitext(n)[0] for n in filenames if os.path.splitext(n)[1].lower() == ".lrc"}
         for name in sorted(filenames):
             if os.path.splitext(name)[1].lower() not in SUPPORTED_EXTENSIONS:
                 continue
@@ -118,7 +120,11 @@ def walk_root(root: Path, exclusions: Exclusions) -> Iterator[FoundFile]:
             if not stat.S_ISREG(st.st_mode):
                 continue
             yield FoundFile(
-                rel, full, st.st_size, datetime.fromtimestamp(st.st_mtime, UTC).replace(microsecond=0)
+                rel,
+                full,
+                st.st_size,
+                datetime.fromtimestamp(st.st_mtime, UTC).replace(microsecond=0),
+                os.path.splitext(name)[0] in lyric_stems,
             )
 
 
@@ -328,6 +334,18 @@ class ScanRunner:
             .where(TrackSource.track_id == AudioFile.track_id, TrackSource.source == "embedded")
             .exists()
         )
+        # Lyrics from tags or a sidecar that aren't stored yet (files scanned before Phase 8, or a .lrc added
+        # later) also get the file re-read; once stored, unchanged files are skipped again.
+        lyrics_known = select(TrackLyrics.track_id).where(TrackLyrics.track_id == AudioFile.track_id).exists()
+        lyrics_settled = (
+            select(TrackLyrics.track_id)
+            .where(
+                TrackLyrics.track_id == AudioFile.track_id,
+                TrackLyrics.status == "found",
+                or_(TrackLyrics.source != "lrclib", TrackLyrics.synced_lrc.is_not(None)),
+            )
+            .exists()
+        )
         existing = {
             row.relative_path: row
             for row in db.execute(
@@ -338,6 +356,9 @@ class ScanRunner:
                     AudioFile.mtime,
                     AudioFile.status,
                     has_source.label("has_source"),
+                    AudioFile.has_embedded_lyrics,
+                    lyrics_known.label("lyrics_known"),
+                    lyrics_settled.label("lyrics_settled"),
                 ).where(AudioFile.library_root_id == root_id)
             )
         }
@@ -354,6 +375,8 @@ class ScanRunner:
                 and prior.size_bytes == found.size
                 and prior.mtime == found.mtime
                 and prior.has_source
+                and (prior.lyrics_known or not prior.has_embedded_lyrics)
+                and (prior.lyrics_settled or not found.sidecar)
             ):
                 self.counters.unchanged += 1
             else:

@@ -10,10 +10,10 @@ from fastapi.responses import FileResponse
 
 from sonara.api.deps import DB, require
 from sonara.api.v1._tracks import track_outs
-from sonara.core.errors import NotFound
+from sonara.core.errors import NotFound, ServiceUnavailable
 from sonara.core.pagination import DEFAULT_LIMIT, MAX_LIMIT
 from sonara.models import Artwork, User
-from sonara.schemas.common import Page
+from sonara.schemas.common import Page, Schema
 from sonara.schemas.library import (
     AlbumDetail,
     AlbumOut,
@@ -24,9 +24,11 @@ from sonara.schemas.library import (
     TrackOut,
 )
 from sonara.services.library import artwork as artwork_service
-from sonara.services.library import browse, streaming
+from sonara.services.library import browse, streaming, transcode
 
 router = APIRouter(tags=["library"])
+Quality = Annotated[Literal["original", "high", "standard", "data_saver", "custom"] | None, Query()]
+Formats = Annotated[str | None, Query(max_length=100, pattern=r"^[a-z0-9_,]+$")]
 Viewer = Annotated[User, Depends(require("library.view"))]
 Streamer = Annotated[User, Depends(require("library.stream"))]
 Limit = Annotated[int, Query(ge=1, le=MAX_LIMIT)]
@@ -69,15 +71,78 @@ def get_track(track_id: uuid.UUID, db: DB, user: Viewer) -> TrackOut:
     response_class=FileResponse,
     responses={200: {"content": {"audio/*": {}}}, 206: {"description": "Partial content"}},
 )
-def stream_track(track_id: uuid.UUID, db: DB, _: Streamer) -> FileResponse:
+def stream_track(
+    track_id: uuid.UUID,
+    db: DB,
+    user: Streamer,
+    quality: Quality = None,
+    bitrate: Annotated[int | None, Query(ge=32, le=512)] = None,
+    formats: Formats = None,
+    device_id: uuid.UUID | None = None,
+) -> FileResponse:
+    """The original file, or a cached transcode when the browser can't play it or a lower quality was asked for.
+
+    ``formats`` lists the codecs the client can play (``flac,opus,aac,mp3``); without it the common browser set
+    is assumed. ``X-Sonara-Transcoded`` names the codec and bitrate of a transcode.
+    """
     target = streaming.resolve(db, browse.get_track(db, track_id))
+    accept = {f.strip().lower() for f in formats.split(",") if f.strip()} if formats else None
+    choice = transcode.plan(db, user, target.audio_file, quality=quality, bitrate=bitrate, accept=accept,
+                            device_id=device_id)  # fmt: skip
+    headers = {"Cache-Control": "private, max-age=3600", "Accept-Ranges": "bytes"}
+    if choice.transcode:
+        try:
+            path = transcode.ensure(target.path, target.audio_file, choice)
+        except ServiceUnavailable:
+            if target.audio_file.codec not in (accept or streaming.BROWSER_PLAYABLE):
+                raise
+            headers["X-Sonara-Transcode-Unavailable"] = "true"  # fall back to the original
+        else:
+            headers["X-Sonara-Transcoded"] = f"{choice.codec}; {choice.bitrate_kbps} kbps"
+            return FileResponse(
+                path, media_type=choice.media_type, headers=headers, content_disposition_type="inline"
+            )
     # FileResponse implements single and multi-range requests (206) and If-Range/ETag handling.
     return FileResponse(
-        target.path,
-        media_type=target.media_type,
-        headers={"Cache-Control": "private, max-age=3600", "Accept-Ranges": "bytes"},
-        content_disposition_type="inline",
+        target.path, media_type=target.media_type, headers=headers, content_disposition_type="inline"
     )
+
+
+class StreamInfoOut(Schema):
+    url: str
+    transcoded: bool
+    quality: str
+    codec: str
+    bitrate_kbps: int | None
+    lossless: bool
+    sample_rate_hz: int | None
+    reason: str
+
+
+@router.get("/tracks/{track_id}/stream-info", response_model=StreamInfoOut)
+def stream_info(
+    track_id: uuid.UUID,
+    db: DB,
+    user: Streamer,
+    quality: Quality = None,
+    bitrate: Annotated[int | None, Query(ge=32, le=512)] = None,
+    formats: Formats = None,
+    device_id: uuid.UUID | None = None,
+) -> StreamInfoOut:
+    """What a stream request would send, without sending it (for quality badges in the player)."""
+    target = streaming.resolve(db, browse.get_track(db, track_id))
+    accept = {f.strip().lower() for f in formats.split(",") if f.strip()} if formats else None
+    choice = transcode.plan(db, user, target.audio_file, quality=quality, bitrate=bitrate, accept=accept,
+                            device_id=device_id)  # fmt: skip
+    params = {k: v for k, v in {"quality": quality, "bitrate": bitrate, "formats": formats,
+                                 "device_id": device_id}.items() if v is not None}  # fmt: skip
+    query = ("?" + "&".join(f"{k}={v}" for k, v in params.items())) if params else ""
+    return StreamInfoOut(
+        url=f"/api/v1/tracks/{track_id}/stream{query}", transcoded=choice.transcode, quality=choice.quality,
+        codec=choice.codec, bitrate_kbps=choice.bitrate_kbps, lossless=choice.lossless,
+        sample_rate_hz=48000 if choice.transcode and choice.codec == "opus" else target.audio_file.sample_rate_hz,
+        reason=choice.reason,
+    )  # fmt: skip
 
 
 @router.get("/albums", response_model=Page[AlbumOut])

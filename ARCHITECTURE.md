@@ -243,7 +243,8 @@ Genres are derived, not copied: normalized genre keys from every source are mapp
 
 ### 3.13 Streaming
 
-- `GET /api/v1/tracks/{id}/stream` serves the original file with HTTP range support when the client can play it and the user's quality preference allows; otherwise it transcodes on demand with FFmpeg to Opus/AAC/MP3 at the requested bitrate, caching results in `/data/cache/transcodes`.
+- `GET /api/v1/tracks/{id}/stream` serves the original file with HTTP range support when the client can play it and the user's quality preference allows; otherwise it transcodes on demand with FFmpeg to Opus/AAC/MP3 at the requested bitrate, caching results in `/data/cache/transcode` (trimmed to a configurable size, least recently used first). Quality comes from the request, then the device's override, then the user's preference. `stream-info` reports the decision for player badges.
+- Tracks carry loudness data for normalization: ReplayGain tags when present, otherwise a gain derived from the analyzed integrated loudness (−18 LUFS target).
 - Every stream request is authenticated and authorized. Browser `<audio>` elements authenticate via the session cookie (GET is CSRF-safe); external players use signed, short-lived stream URLs.
 - Transcoded output is never labeled lossless.
 
@@ -257,8 +258,8 @@ Lyrics are **downloaded once and stored locally** so they work offline.
 
 - **Sources, in precedence order:** user-edited (locked) → embedded tags (`USLT`/`SYLT`, Vorbis `LYRICS`) → sidecar `.lrc` next to the audio → **LRCLIB** (`lrclib.net`, free, open, no API key).
 - **LRCLIB matching:** first the exact-signature lookup (`/api/get` with title, primary artist, album, duration; LRCLIB itself enforces ±2 s), then `/api/search` candidates scored by the matching engine (§3.11), including version tags, so live, remix or sped-up tracks never get studio lyrics. Instrumental results are recorded as "no lyrics" rather than retried.
-- **Storage:** a `track_lyrics` table (`synced_lrc`, `plain_text`, `source`, `provider_id`, `fetched_at`, `offset_ms`, `locked`) plus an exported `.lrc` copy under `/data/lyrics/`. Sonara never writes into read-only library roots. Writing a sidecar `.lrc` beside the audio is an opt-in for managed roots only.
-- **Fetching:** prefetched in the background (low-priority queue) for newly imported tracks, and on demand when lyrics are opened. Negative results are cached with a retry back-off. Requests carry a descriptive `User-Agent` and respect rate limits.
+- **Storage:** a `track_lyrics` table (`synced_lrc`, `plain_text`, `source`, `provider_id`, `fetched_at`, `next_retry_at`, `offset_ms`, `locked`) is the offline store and is part of database backups. Sonara never writes into read-only library roots. Writing a sidecar `.lrc` beside the audio is an opt-in for managed roots only, and never overwrites a file.
+- **Fetching:** prefetched in the background (a scheduled runner, one request at a time) for tracks without synced lyrics, and on demand when lyrics are opened. "Not found" is retried after 30 days and errors after a day. Requests carry a descriptive `User-Agent`, are spaced out across workers and honor `Retry-After`.
 - **Control:** a single operator toggle (enabled by default because it is free and keyless), per-track refresh/remove, and manual editing with timing offsets.
 
 ---

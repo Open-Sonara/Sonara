@@ -283,11 +283,11 @@ PUT takes the full group object; unknown keys are rejected; the stored, normaliz
 {
   "preferred_formats": ["flac", "opus", "m4a", "mp3"],
   "default_streaming_quality": "original",
-  "transcoding": { "enabled": true, "codec": "opus", "high_kbps": 256, "standard_kbps": 160, "data_saver_kbps": 64 },
+  "transcoding": { "enabled": true, "codec": "opus", "high_kbps": 256, "standard_kbps": 160, "data_saver_kbps": 64, "cache_limit_gb": 10 },
   "storage_limit_gb": null
 }
 ```
-Formats ⊆ `flac, alac, wav, opus, ogg, m4a, aac, mp3`. Codec ∈ `opus`, `aac`, `mp3`. Bitrates 32–512 with `data_saver ≤ standard ≤ high`. `storage_limit_gb` null = unlimited (applies to managed acquisitions).
+Formats ⊆ `flac, alac, wav, opus, ogg, m4a, aac, mp3`. Codec ∈ `opus`, `aac`, `mp3`. Bitrates 32–512 with `data_saver ≤ standard ≤ high`. `storage_limit_gb` null = unlimited (applies to managed acquisitions). `transcoding.cache_limit_gb` (1–10000) caps the transcode cache, trimmed hourly. With `transcoding.enabled` false, originals are always sent.
 
 **LibrarySettings**
 ```json
@@ -326,6 +326,12 @@ Template placeholders: `{artist}`, `{album_artist}`, `{album}`, `{year}`, `{disc
 { "precedence": ["authoritative", "embedded", "enrichment", "inferred"] }
 ```
 Each category exactly once. Locked fields always win. Changing the order re-resolves every track in the background (`metadata.reresolve` task).
+
+**LyricsSettings** (`lyrics`; editable with `metadata.edit`)
+```json
+{ "lrclib_enabled": true, "prefetch": true, "write_sidecar": false }
+```
+`lrclib_enabled` allows LRCLIB lookups (free and keyless, so on by default). `prefetch` looks lyrics up in the background, not only when someone opens them. `write_sidecar` also saves fetched synced lyrics as `<audio name>.lrc` next to the file, in managed library roots only, never overwriting an existing file.
 
 **IntegrationSettings**
 ```json
@@ -402,10 +408,14 @@ Adding a library root automatically queues an incremental scan of it. Scheduled 
   "format": { "codec": "flac", "container": "flac", "bitrate_kbps": 1411, "sample_rate_hz": 44100,
               "bit_depth": 16, "channels": 2, "lossless": true, "size_bytes": 41234567, "playability": "native" },
   "genres": [ { "id": "uuid", "name": "Disco", "slug": "disco" } ],
-  "liked": false, "rating": 4
+  "liked": false, "rating": 4,
+  "loudness": { "track_gain_db": -6.5, "album_gain_db": -7.25, "peak": 0.98, "lufs": null, "source": "replaygain" },
+  "lyrics": "synced"
 }
 ```
-`artists` lists primary artists in tag order, then featured artists. `playability` ∈ `native` (all mainstream browsers) | `some_browsers` (e.g. ALAC: Safari only) | `requires_transcoding` (WMA, APE, WavPack…; transcoding arrives in Phase 8). Only tracks with a present audio file are listed.
+`artists` lists primary artists in tag order, then featured artists. `playability` ∈ `native` (all mainstream browsers) | `some_browsers` (e.g. ALAC: Safari only) | `requires_transcoding` (WMA, APE, WavPack…; streamed as a transcode). Only tracks with a present audio file are listed.
+
+`loudness` (null when unknown) is the gain for volume normalization. It comes from ReplayGain tags when the file has them (`source: "replaygain"`); otherwise it is `-18 − lufs` from local analysis (`source: "analysis"`, the ReplayGain 2.0 target). `lyrics` ∈ `unknown` | `available` (plain) | `synced` | `none` (instrumental or nothing found).
 
 - `GET /tracks?sort=title|added&album_id=&artist_id=&genre_id=&uncategorized=&era=&mood_id=&tag_id=&language=&limit=&cursor=` → paginated `Track`. `genre_id` includes sub-genres; `uncategorized=true` lists tracks without any genre; `era` is `before-1950`, a decade such as `1990s`, or `unknown`; `mood_id` takes a mood or activity; `language` a BCP 47 code (`zxx` instrumental).
 - `GET /tracks/{id}` → `Track`.
@@ -522,8 +532,45 @@ The match becomes the track's `musicbrainz` source: verified matches rank as `au
 
 ## Streaming & artwork ✅
 
-- `GET /tracks/{id}/stream` (`library.stream`) — the original file with `Accept-Ranges: bytes`; `Range` requests return `206` with `Content-Range`, unsatisfiable ranges return `416`. Browsers authenticate with the session cookie, so the URL can be used directly as an `<audio>` source.
+- `GET /tracks/{id}/stream?quality=&bitrate=&formats=&device_id=` (`library.stream`) — the audio with `Accept-Ranges: bytes`; `Range` requests return `206` with `Content-Range`, unsatisfiable ranges return `416`. Browsers authenticate with the session cookie, so the URL can be used directly as an `<audio>` source.
+  - **Direct or transcoded.** The original file is sent whenever possible. Sonara transcodes (FFmpeg, fixed arguments, low priority) only when the client can't play the codec or a lower quality was asked for. Lossy files are never "upgraded" to a higher bitrate, and a transcode is never reported as lossless.
+  - `quality` ∈ `original` | `high` | `standard` | `data_saver` | `custom` (with `bitrate` 32–512 kbps). Without it, the device's override (`device_id`) applies, then the user's `streaming_quality`, then the server default. Bitrates and the codec (`opus` → Ogg, `aac` → MP4, `mp3`) come from the `audio.transcoding` settings.
+  - `formats` lists the codecs the client can play (`flac,opus,aac,mp3`, …). Without it, the codecs every mainstream browser plays are assumed. When the configured codec isn't listed, the first listed one of `opus`, `aac`, `mp3` is used.
+  - Transcodes are cached under `<cache>/transcode` per file version, codec and bitrate. Concurrent requests share one FFmpeg run, and later requests (including range requests) are served from the cache. The cache is trimmed hourly to `transcoding.cache_limit_gb`, least recently used first.
+  - Headers: `X-Sonara-Transcoded: opus; 160 kbps` on a transcode. `X-Sonara-Transcode-Unavailable: true` when transcoding failed or FFmpeg is missing and the original was sent instead. If the client can't play the original either, the response is `503`.
+- `GET /tracks/{id}/stream-info` (same parameters, `library.stream`) → `{ url, transcoded, quality, codec, bitrate_kbps, lossless, sample_rate_hz, reason }`. It describes what the stream request would send, without sending it, for quality badges. `url` is the stream URL with the same parameters; `reason` is a short explanation such as `"original file"`, `"standard quality"` or `"FLAC can't be played here"`.
 - `GET /artwork/{id}?size=64|128|256|512` (`library.view`) — WebP thumbnail of the nearest size ≥ the request (or the largest available); without `size` the original image. Responses are immutable (`Cache-Control: private, max-age=31536000, immutable`).
+
+## Lyrics ✅
+
+Lyrics are stored in the database, so they keep working offline. Sources, best first: a hand edit (locked) → synced lyrics in the file's tags (ID3 `SYLT`, or LRC text in `USLT` / Vorbis `LYRICS` / MP4 `©lyr`) → a sidecar `.lrc` next to the audio → LRCLIB synced → plain lyrics from the tags → LRCLIB plain. Tags and sidecar files are read during scans. Incremental scans also re-read an unchanged file when its tags or a new `.lrc` hold lyrics that aren't stored yet.
+
+**LRCLIB** (`lrclib.net`, free, no key) is asked about tracks without synced lyrics:
+- It runs in the background every 15 minutes when `lyrics.prefetch` is on, and on demand when someone opens a track's lyrics.
+- The exact-signature lookup comes first (title, primary artist, album, duration). Then search results are scored by the matching engine: at least 80, duration within 5 s, and version tags must agree, so live or remixed recordings never get studio lyrics.
+- Only the title, artist, album and duration are sent, with a descriptive User-Agent. Requests go one at a time, spaced across workers (about 85 a minute), and honor `Retry-After`.
+- When nothing is found, the track is retried after 30 days. A failed lookup is retried after a day. An instrumental result isn't retried automatically.
+
+**Lyrics**
+```json
+{
+  "track_id": "uuid", "status": "found", "source": "lrclib", "synced": true,
+  "lines": [ { "time_ms": 500, "text": "Over the ridge" }, { "time_ms": 2000, "text": "The sky turns green" } ],
+  "plain": "Over the ridge\nThe sky turns green", "lrc": "[00:00.50]Over the ridge\n[00:02.00]The sky turns green",
+  "language": null, "offset_ms": 0, "locked": false,
+  "fetched_at": "…", "next_retry_at": null, "error": null, "lookup": "not_needed"
+}
+```
+- `status` ∈ `unknown` (nothing stored yet) | `found` | `none` | `instrumental` | `error`. `source` ∈ `user` | `embedded` | `sidecar` | `lrclib`.
+- `lines` are sorted, with the file's own `[offset:]` tag applied and word-level timings removed. A line with several timestamps appears once per timestamp. Clients add `offset_ms` (positive shows each line later).
+- `lookup` ∈ `available` (a lookup would run now) | `later` (waiting for the retry time) | `not_needed` (synced or hand-edited) | `disabled`.
+
+Endpoints:
+- `GET /tracks/{id}/lyrics` (`library.view`) → `Lyrics`. Never contacts LRCLIB.
+- `POST /tracks/{id}/lyrics/fetch?force=` (`library.view`) → `Lyrics`. Looks the track up now when `lookup` is `available`; otherwise it returns what is stored. `force=true` (`metadata.edit`) ignores the retry schedule but never replaces hand-edited lyrics. Returns `503` when LRCLIB is turned off.
+- `PUT /tracks/{id}/lyrics` (`metadata.edit`) body `{ lrc?, plain?, instrumental?, language? }` → `Lyrics`. Saves a hand edit and locks it. `lrc` must have an LRC timestamp on most lines; plain text is derived from it when `plain` is omitted. `instrumental: true` (with no text) marks the track as having no lyrics. Each field is limited to 100,000 characters. Audited as `lyrics.update`.
+- `DELETE /tracks/{id}/lyrics` (`metadata.edit`) → `Lyrics`. Forgets the stored lyrics, including a hand edit, then reads the file's tags and sidecar again; LRCLIB fills the gap later. Audited as `lyrics.reset`.
+- `PUT /tracks/{id}/lyrics/offset` (`metadata.edit`) body `{ offset_ms }` (−60000…60000) → `Lyrics`. Applies to synced lyrics only, for everyone. The offset resets when the timings change.
 
 ## Playlists ✅
 
@@ -708,7 +755,6 @@ Endpoints (prefix `/integrations/spotify`):
 | Area | Endpoints | Phase |
 |------|-----------|-------|
 | Search filters | Structured filters and natural-language queries ("electronic from the 2010s", "unplayed", "flac") as genre, play and quality data become available | 3–6 |
-| Transcoding | `GET /tracks/{id}/stream?quality=` on-demand transcoding with cache | 8 |
 | Playlist covers & merge | `POST /playlists/{id}/artwork` (upload), `POST /playlists/{id}/merge` | 3 (UI phase) |
 | Real-time | `GET /events` (SSE) | 5 |
 | Connect | `POST /playback/transfer`, `/ws/connect` | 8 |

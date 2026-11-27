@@ -60,7 +60,7 @@ Edited in *Settings → Server* or via `PUT /api/v1/settings/{group}`. See [API.
 
 | Group | Highlights |
 |-------|-----------|
-| `audio` | Preferred formats (ordered), default streaming quality, transcoding codec and bitrates, storage limit for managed acquisitions. |
+| `audio` | Preferred formats (ordered), default streaming quality, transcoding (on/off, codec, bitrates, `cache_limit_gb` for the transcode cache, default 10 GB), storage limit for managed acquisitions. Transcoding needs FFmpeg (included in the Docker image). |
 | `library` | Organization template for acquired files (default `{album_artist}/{album}/{disc_track} - {title}`), excluded patterns, and metadata enrichment: `enabled`, `providers` (`musicbrainz` and `coverartarchive` are on by default; `lastfm` needs `SONARA_LASTFM_API_KEY`), `fetch_artwork`, `prefer_embedded_artwork`. Existing files are never reorganized without explicit action. |
 | `background` | Scan schedule, filesystem watching, default playlist sync frequency, download concurrency, metadata refresh interval, automatic categorization, maintenance window. |
 | `accounts` | Public registration (off by default) and the role given to self-registered users. |
@@ -69,6 +69,7 @@ Edited in *Settings → Server* or via `PUT /api/v1/settings/{group}`. See [API.
 | `integrations` | `spotify_client_id` (your Spotify developer app's client ID) and optional `spotify_redirect_uri`. Edited in *Settings → Integrations*. |
 | `analysis` | Local audio analysis: `enabled` (default on; needs FFmpeg, included in the Docker image) and `max_minutes` analyzed per file. CPU only. Automatic mood/activity inference follows `background.auto_categorize`. |
 | `metadata` | `precedence`: which source wins for each metadata field after hand-edited (locked) fields — default `authoritative` (identifier-verified provider data), `embedded` (file tags), `enrichment` (provider data found by search), `inferred` (e.g. titles from filenames). Changing it re-resolves the library in the background. Editable with `metadata.edit`. |
+| `lyrics` | `lrclib_enabled` (default on: LRCLIB is free and needs no key), `prefetch` (background lookups, default on), `write_sidecar` (also save fetched synced lyrics as `.lrc` files in managed roots, default off). Editable with `metadata.edit`. |
 
 ### Connecting Spotify
 

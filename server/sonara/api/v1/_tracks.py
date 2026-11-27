@@ -3,12 +3,33 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from typing import Any
 
 from sqlalchemy.orm import Session
 
 from sonara.models import Track, User
 from sonara.schemas.library import TrackOut
 from sonara.services.playback import liked_ids, ratings
+
+
+def _lufs(db: Session, tracks: Sequence[Track]) -> dict[Any, float]:
+    from sqlalchemy import select
+
+    from sonara.models import AudioFeatures
+
+    files = [t.primary_audio_file_id for t in tracks if t.primary_audio_file_id]
+    if not files:
+        return {}
+    return {
+        f: float(v)
+        for f, v in db.execute(
+            select(AudioFeatures.audio_file_id, AudioFeatures.loudness_lufs).where(
+                AudioFeatures.audio_file_id.in_(files), AudioFeatures.status == "ok",
+                AudioFeatures.loudness_lufs.isnot(None),
+            )
+        ).all()
+        if v is not None
+    }  # fmt: skip
 
 
 def track_outs(db: Session, user: User, tracks: Sequence[Track]) -> list[TrackOut]:
@@ -19,11 +40,13 @@ def track_outs(db: Session, user: User, tracks: Sequence[Track]) -> list[TrackOu
     liked = liked_ids(db, user, "track", ids)
     rated = ratings(db, user, ids)
     genres = track_genres(db, ids)
+    lufs = _lufs(db, tracks)
     return [
         TrackOut.from_track(
             t,
             liked=t.id in liked,
             rating=rated.get(t.id),
+            lufs=lufs.get(t.primary_audio_file_id) if t.primary_audio_file_id else None,
             genres=[GenreRef(id=g.id, name=g.name, slug=g.slug) for g, _, _ in genres.get(t.id, [])],
         )
         for t in tracks

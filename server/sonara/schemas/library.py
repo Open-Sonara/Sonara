@@ -46,6 +46,28 @@ class AudioFormat(Schema):
     playability: Literal["native", "some_browsers", "requires_transcoding"]
 
 
+class Loudness(Schema):
+    """Gain the player applies for loudness normalization (ReplayGain 2.0 reference: -18 LUFS)."""
+
+    track_gain_db: float | None
+    album_gain_db: float | None
+    peak: float | None
+    lufs: float | None
+    source: Literal["replaygain", "analysis"] | None
+
+
+def loudness_for(audio: Any, lufs: float | None) -> Loudness | None:
+    if audio is None:
+        return None
+    if audio.replaygain_track_db is not None:
+        return Loudness(track_gain_db=audio.replaygain_track_db, album_gain_db=audio.replaygain_album_db,
+                        peak=audio.replaygain_track_peak, lufs=lufs, source="replaygain")  # fmt: skip
+    if lufs is not None:
+        return Loudness(track_gain_db=round(-18.0 - lufs, 2), album_gain_db=None, peak=None, lufs=lufs,
+                        source="analysis")  # fmt: skip
+    return None
+
+
 class TrackOut(Schema):
     id: uuid.UUID
     title: str
@@ -65,6 +87,8 @@ class TrackOut(Schema):
     liked: bool | None = None
     rating: int | None = None
     genres: list[GenreRef] = Field(default_factory=list)
+    loudness: Loudness | None = None
+    lyrics: str = "unknown"  # unknown | available | synced | none
 
     @classmethod
     def from_track(
@@ -73,6 +97,7 @@ class TrackOut(Schema):
         liked: bool | None = None,
         genres: list[GenreRef] | None = None,
         rating: int | None = None,
+        lufs: float | None = None,
     ) -> TrackOut:
         audio = track.primary_audio_file
         album = track.album
@@ -108,6 +133,8 @@ class TrackOut(Schema):
             liked=liked,
             rating=rating,
             genres=genres or [],
+            loudness=loudness_for(audio, lufs),
+            lyrics=track.lyrics_status,
         )
 
 
