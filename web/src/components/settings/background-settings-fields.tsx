@@ -1,6 +1,9 @@
 "use client";
 
+import { useQuery } from "@tanstack/react-query";
 import { NumberInput, SelectField, type Option } from "@/components/ui/fields";
+import { limitsApi } from "@/lib/api/endpoints";
+import { queryKeys } from "@/lib/api/query-keys";
 import { FormField, SwitchRow } from "@/components/ui/form-field";
 import { Switch } from "@/components/ui/switch";
 import type { BackgroundSettings, PlaylistSyncDefault } from "@/lib/api/types";
@@ -27,7 +30,14 @@ interface Props {
   errors: FieldErrors;
 }
 
+/** Deployment ceilings (GET /settings/limits); undefined while loading or unavailable. */
+export function useSettingsLimits() {
+  return useQuery({ queryKey: queryKeys.limits, queryFn: limitsApi.get, staleTime: 5 * 60_000 });
+}
+
 export function BackgroundSettingsFields({ value, onChange, errors }: Props) {
+  const limits = useSettingsLimits();
+  const maxConcurrency = limits.data?.max_download_concurrency;
   const set = <K extends keyof BackgroundSettings>(key: K, v: BackgroundSettings[K]) => onChange((c) => ({ ...c, [key]: v }));
   const interval = describeInterval(value.scan_interval_minutes);
 
@@ -82,7 +92,11 @@ export function BackgroundSettingsFields({ value, onChange, errors }: Props) {
               />
             )}
           </FormField>
-          <FormField label="Download concurrency" error={errors.download_concurrency} hint="Parallel acquisition jobs. The server caps this.">
+          <FormField
+            label="Download concurrency"
+            error={errors.download_concurrency}
+            hint={maxConcurrency ? `Parallel acquisition jobs, 1–${maxConcurrency} (this deployment’s limit).` : "Parallel acquisition jobs."}
+          >
             {(control) => (
               <NumberInput {...control} value={value.download_concurrency} onValueChange={(v) => set("download_concurrency", v)} />
             )}

@@ -1,8 +1,13 @@
-import type { Metadata } from "next";
-import { UnavailableFeature } from "@/components/layout/unavailable-feature";
+"use client";
 
-export const metadata: Metadata = { title: "Artists" };
+import { ArtistsBrowser } from "@/components/library/browsers";
+import { PageHeader } from "@/components/layout/page-header";
 
-export default function Page() {
-  return <UnavailableFeature feature="artists" />;
+export default function ArtistsPage() {
+  return (
+    <div className="grid min-w-0 gap-2 pt-4">
+      <PageHeader title="Artists" />
+      <ArtistsBrowser />
+    </div>
+  );
 }

@@ -14,6 +14,7 @@
   },
   "dependencies": {
     "@tanstack/react-query": "^5",
+    "@tanstack/react-virtual": "^3.14.28",
     "class-variance-authority": "^0.7.1",
     "cn": "^0.5.2",
     "geist": "^1.9.2",

@@ -31,3 +31,40 @@ export async function signOut(page: Page) {
   await page.getByRole("menuitem", { name: "Sign out" }).click();
   await expect(page).toHaveURL(/\/login/);
 }
+
+/**
+ * Waits until the library has at least `minTracks` tracks (the wizard's
+ * library folder is scanned in the background). Returns the count reached.
+ */
+export async function waitForLibrary(request: APIRequestContext, minTracks = 2, timeoutMs = 90_000): Promise<number> {
+  const deadline = Date.now() + timeoutMs;
+  let tracks = 0;
+  while (Date.now() < deadline) {
+    const response = await request.get("/api/v1/library/stats");
+    if (response.ok()) {
+      tracks = ((await response.json()) as { tracks: number }).tracks;
+      if (tracks >= minTracks) return tracks;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+  }
+  return tracks;
+}
+
+interface AlbumSummary {
+  id: string;
+  title: string;
+  track_count: number;
+}
+
+/** An album with at least `minTracks` tracks, found through the API. */
+export async function findAlbum(request: APIRequestContext, minTracks = 1): Promise<AlbumSummary | null> {
+  const response = await request.get("/api/v1/albums?sort=title&limit=100");
+  if (!response.ok()) return null;
+  const { items } = (await response.json()) as { items: AlbumSummary[] };
+  return items.find((a) => a.track_count >= minTracks) ?? null;
+}
+
+/** "Title by Artist" → "Title" from a track row's accessible name. */
+export function titleFromRowLabel(label: string | null): string {
+  return (label ?? "").split(" by ")[0];
+}

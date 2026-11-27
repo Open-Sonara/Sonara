@@ -34,4 +34,8 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
   reconciler, approval, pause, cancellation, disk-space and concurrency guards), atomic import into a managed
   library using the organization template, YouTube playlist import and acquisition of unmatched entries.
 - `GET /settings/limits` exposes deployment ceilings to the UI.
+- Web UI for the library and playlists: albums, artists, Your Library, search, artwork-tinted album pages,
+  track context menus, scan controls; sidebar playlists and folders, playlist pages with virtualized lists and
+  drag/keyboard reordering, add-to-playlist everywhere, Liked Songs, Recently Played; server-synced queue and
+  listening reports from the player.
 - Planned LRCLIB lyrics provider (download and store lyrics for offline use) added to the architecture and integration registry.

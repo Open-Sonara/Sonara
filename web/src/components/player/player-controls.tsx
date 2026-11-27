@@ -2,6 +2,7 @@
 
 import {
   Heart,
+  ListPlus,
   Pause,
   Play,
   Repeat,
@@ -14,6 +15,10 @@ import {
   VolumeX,
 } from "lucide-react";
 import { useId, useState, type ReactNode } from "react";
+import { LikeButton } from "@/components/library/like-button";
+import { dropdownKit } from "@/components/library/menu-kit";
+import { AddToPlaylistItems } from "@/components/library/track-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Slider } from "@/components/ui/slider";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { formatDuration } from "@/lib/utils/format";
@@ -243,11 +248,44 @@ export function VolumeControl({ className }: { className?: string }) {
   );
 }
 
-/** Favourites (Liked Songs) arrive with the Phase 3 API; the control is visible but honest. */
+/** Heart for the current track (shared optimistic state with every track row). */
 export function FavoriteButton({ size = "sm" }: { size?: "sm" | "md" }) {
+  const entry = usePlayerStore(selectCurrentEntry);
+  if (!entry) {
+    return (
+      <PlayerButton label="Add to Liked Songs" disabled size={size}>
+        <Heart className="size-4" aria-hidden />
+      </PlayerButton>
+    );
+  }
+  return <LikeButton trackId={entry.track.id} initial={entry.track.liked ?? false} title={entry.track.title} size={size} />;
+}
+
+/** "Add to playlist" for the current track. */
+export function AddCurrentToPlaylist({ size = "sm" }: { size?: "sm" | "md" }) {
+  const entry = usePlayerStore(selectCurrentEntry);
+  if (!entry) {
+    return (
+      <PlayerButton label="Add to playlist" disabled size={size}>
+        <ListPlus className="size-4" aria-hidden />
+      </PlayerButton>
+    );
+  }
   return (
-    <PlayerButton label="Add to Liked Songs" disabled disabledReason="Liked Songs arrive in Phase 3." size={size}>
-      <Heart className="size-4" aria-hidden />
-    </PlayerButton>
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        aria-label={`Add ${entry.track.title} to a playlist`}
+        className={cn(
+          "grid shrink-0 place-items-center rounded-full text-muted-foreground outline-none transition-colors duration-150 hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:bg-accent",
+          size === "sm" ? "size-8" : "size-9",
+        )}
+      >
+        <ListPlus className="size-4" aria-hidden />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" side="top" className="max-h-80 w-60 overflow-y-auto">
+        <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">Add to playlist</DropdownMenuLabel>
+        <AddToPlaylistItems kit={dropdownKit} payload={{ track_ids: [entry.track.id] }} label={entry.track.title} />
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }

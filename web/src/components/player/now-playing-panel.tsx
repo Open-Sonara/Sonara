@@ -20,7 +20,7 @@ export function NowPlayingPanel() {
   }
   return (
     <div className="grid gap-4">
-      <Artwork src={entry.track.artwork_url} className="aspect-square w-full" rounded="rounded-xl" sizes="320px" />
+      <Artwork src={entry.track.artwork_url} size={512} className="aspect-square w-full" rounded="rounded-xl" sizes="320px" />
       <div className="min-w-0">
         <p className="truncate text-lg font-semibold tracking-tight">{entry.track.title}</p>
         <p className="truncate text-sm text-muted-foreground">{artistNames(entry.track)}</p>

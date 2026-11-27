@@ -1,3 +1,4 @@
+import { artworkUrl } from "@/lib/library/track-mapping";
 import { artistNames, type Track } from "./types";
 
 /** Thin, feature-detected wrappers around the Media Session API. */
@@ -18,9 +19,11 @@ export function setMediaMetadata(track: Track | null): void {
     artist: artistNames(track),
     album: track.album?.title ?? "",
     artwork: track.artwork_url
-      ? [
-          { src: track.artwork_url, sizes: "512x512" },
-        ]
+      ? ([256, 512] as const).map((size) => ({
+          src: new URL(artworkUrl(track.artwork_url, size)!, window.location.origin).toString(),
+          sizes: `${size}x${size}`,
+          type: "image/webp",
+        }))
       : [],
   });
 }

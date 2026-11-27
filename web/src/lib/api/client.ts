@@ -13,6 +13,8 @@ export interface RequestOptions {
   signal?: AbortSignal;
   /** Do not trigger the global "signed out" handler on 401 for this call. */
   skipAuthRedirect?: boolean;
+  /** Let the request outlive the page (pagehide reports). */
+  keepalive?: boolean;
 }
 
 const UNSAFE_METHODS = new Set<HttpMethod>(["POST", "PUT", "PATCH", "DELETE"]);
@@ -91,6 +93,7 @@ async function send(path: string, options: RequestOptions): Promise<Response> {
       cache: "no-store",
       body: options.body === undefined ? undefined : JSON.stringify(options.body),
       signal: options.signal,
+      keepalive: options.keepalive,
     });
   } catch (error) {
     if (error instanceof DOMException && error.name === "AbortError") throw error;

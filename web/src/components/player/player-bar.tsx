@@ -5,7 +5,7 @@ import { cn } from "@/lib/utils";
 import { selectHasQueue, usePlayerStore } from "@/stores/player-store";
 import { useUiStore } from "@/stores/ui-store";
 import { NowPlayingInfo } from "./now-playing-info";
-import { FavoriteButton, PlayerButton, SeekBar, TransportControls, VolumeControl } from "./player-controls";
+import { AddCurrentToPlaylist, FavoriteButton, PlayerButton, SeekBar, TransportControls, VolumeControl } from "./player-controls";
 
 /** Persistent desktop player (≥ 768px). */
 export function PlayerBar({ className }: { className?: string }) {
@@ -27,6 +27,7 @@ export function PlayerBar({ className }: { className?: string }) {
       <div className="flex min-w-0 items-center gap-2">
         <NowPlayingInfo className="min-w-0" />
         <FavoriteButton />
+        <AddCurrentToPlaylist />
       </div>
 
       <div className="flex min-w-0 flex-col items-center gap-1">

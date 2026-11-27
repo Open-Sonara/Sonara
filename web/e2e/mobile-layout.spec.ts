@@ -10,8 +10,10 @@ test.describe("mobile layout (390px)", () => {
     for (const label of ["Home", "Search", "Library", "Playlists", "Profile"]) {
       await expect(tabBar.getByRole("link", { name: new RegExp(`^${label}`) })).toBeVisible();
     }
-    await expect(page.getByTestId("mini-player")).toBeVisible();
-    await expect(page.getByTestId("mini-player")).toContainText("Nothing playing");
+    // The mini-player shows the remembered queue's track, or the empty state.
+    const mini = page.getByTestId("mini-player");
+    await expect(mini).toBeVisible();
+    await expect(mini.getByRole("button", { name: /^(Play|Pause)$/ })).toBeVisible();
     await expect(page.getByTestId("player-bar")).toBeHidden();
     await expect(page.getByRole("complementary").filter({ has: page.getByRole("navigation", { name: "Main" }) })).toBeHidden();
 
@@ -19,10 +21,12 @@ test.describe("mobile layout (390px)", () => {
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     expect(overflow).toBeLessThanOrEqual(0);
 
-    // Unavailable tabs lead to an honest page, not a fake one.
     await tabBar.getByRole("link", { name: /^Search/ }).click();
-    await expect(page.getByRole("heading", { name: "Search isn’t available yet" })).toBeVisible();
-    await expect(page.getByText("Arrives in Phase 2", { exact: true })).toBeVisible();
+    await expect(page.getByRole("searchbox", { name: "Search your library" })).toBeVisible();
+
+    await tabBar.getByRole("link", { name: /^Library/ }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Your Library" })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
 
     await tabBar.getByRole("link", { name: /^Profile/ }).click();
     await expect(page).toHaveURL(/\/settings\/profile$/);

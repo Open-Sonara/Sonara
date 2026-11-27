@@ -1,12 +1,23 @@
 "use client";
 
+import Link from "next/link";
+import { ArtistLinks } from "@/components/library/track-list";
 import { artistNames } from "@/lib/player/types";
 import { cn } from "@/lib/utils";
 import { selectCurrentEntry, usePlayerStore } from "@/stores/player-store";
 import { Artwork } from "./artwork";
 
 /** Artwork + title + artists for the current entry, or the empty state. */
-export function NowPlayingInfo({ className, artworkClassName }: { className?: string; artworkClassName?: string }) {
+export function NowPlayingInfo({
+  className,
+  artworkClassName,
+  linked = true,
+}: {
+  className?: string;
+  artworkClassName?: string;
+  /** Render title/artists as links (off inside another interactive element). */
+  linked?: boolean;
+}) {
   const entry = usePlayerStore(selectCurrentEntry);
   const status = usePlayerStore((s) => s.status);
   const error = usePlayerStore((s) => s.error);
@@ -17,22 +28,39 @@ export function NowPlayingInfo({ className, artworkClassName }: { className?: st
         <Artwork src={null} className={cn("size-12", artworkClassName)} />
         <div className="min-w-0">
           <p className="truncate text-sm font-medium">Nothing playing</p>
-          <p className="truncate text-xs text-muted-foreground">Browsing and playing your library arrives in Phase 2.</p>
+          <p className="truncate text-xs text-muted-foreground">Pick an album, playlist or track to start listening.</p>
         </div>
       </div>
     );
   }
 
+  const { track } = entry;
   return (
-    <div className={cn("flex min-w-0 items-center gap-3", className)}>
-      <Artwork src={entry.track.artwork_url} className={cn("size-12", artworkClassName)} />
+    <div className={cn("flex min-w-0 items-center gap-3", className)} data-testid="now-playing">
+      <Artwork src={track.artwork_url} size={128} className={cn("size-12", artworkClassName)} sizes="48px" />
       <div className="min-w-0">
-        <p className="truncate text-sm font-medium" title={entry.track.title}>
-          {entry.track.title}
-        </p>
-        <p className="truncate text-xs text-muted-foreground">
-          {status === "error" && error ? <span className="text-destructive">{error}</span> : artistNames(entry.track)}
-        </p>
+        {linked && track.album ? (
+          <Link
+            href={`/albums/${track.album.id}`}
+            className="block truncate rounded-sm text-sm font-medium outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+            title={track.title}
+          >
+            {track.title}
+          </Link>
+        ) : (
+          <p className="truncate text-sm font-medium" title={track.title}>
+            {track.title}
+          </p>
+        )}
+        {status === "error" && error ? (
+          <p className="truncate text-xs text-destructive" title={error} role="status">
+            {error}
+          </p>
+        ) : linked ? (
+          <ArtistLinks artists={track.artists} className="block text-xs text-muted-foreground" />
+        ) : (
+          <p className="truncate text-xs text-muted-foreground">{artistNames(track)}</p>
+        )}
       </div>
     </div>
   );

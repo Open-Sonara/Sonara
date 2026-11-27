@@ -34,13 +34,13 @@ export default defineConfig({
     },
     {
       name: "desktop",
-      testMatch: /(auth|admin)\.spec\.ts/,
+      testMatch: /(auth|admin|library|playlists)\.spec\.ts/,
       dependencies: ["setup"],
       use: { ...devices["Desktop Chrome"] },
     },
     {
       name: "mobile",
-      testMatch: /mobile-layout\.spec\.ts/,
+      testMatch: /(mobile-layout|layout-regression)\.spec\.ts/,
       dependencies: ["setup"],
       use: {
         ...devices["Desktop Chrome"],

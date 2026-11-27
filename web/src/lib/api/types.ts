@@ -402,3 +402,300 @@ export interface BrowseResponse {
   bases: string[];
   entries: BrowseEntry[];
 }
+
+export interface SettingsLimits {
+  max_download_concurrency: number;
+  worker_concurrency: number;
+}
+
+// ---------------------------------------------------------------------------
+// Library scanning
+
+export type ScanKind = "incremental" | "full";
+export type ScanState = "queued" | "running" | "completed" | "failed" | "cancelled";
+export type ScanTrigger = "manual" | "scheduled" | "setup" | "root_added" | "watch";
+
+export interface Scan {
+  id: UUID;
+  root: { id: UUID; name: string } | null;
+  kind: ScanKind;
+  state: ScanState;
+  trigger: ScanTrigger | string;
+  files_seen: number;
+  files_added: number;
+  files_updated: number;
+  files_unchanged: number;
+  files_missing: number;
+  errors: number;
+  error_samples: { path: string; error: string }[];
+  message: string | null;
+  created_at: ISODateTime;
+  started_at: ISODateTime | null;
+  finished_at: ISODateTime | null;
+}
+
+export interface LibraryStats {
+  tracks: number;
+  albums: number;
+  artists: number;
+  duration_ms: number;
+  size_bytes: number;
+  missing_files: number;
+  unreadable_files: number;
+}
+
+// ---------------------------------------------------------------------------
+// Browsing
+
+export interface NamedRef {
+  id: UUID;
+  name: string;
+}
+
+export type Playability = "native" | "some_browsers" | "requires_transcoding";
+
+export interface TrackFormat {
+  codec: string;
+  container: string | null;
+  bitrate_kbps: number | null;
+  sample_rate_hz: number | null;
+  bit_depth: number | null;
+  channels: number | null;
+  lossless: boolean;
+  size_bytes: number | null;
+  playability: Playability;
+}
+
+/** A track as returned by the API (distinct from the player's Track). */
+export interface ApiTrack {
+  id: UUID;
+  title: string;
+  artists: NamedRef[];
+  album: { id: UUID; title: string } | null;
+  album_artist: NamedRef | null;
+  duration_ms: number;
+  track_number: number | null;
+  disc_number: number | null;
+  year: number | null;
+  explicit: boolean | null;
+  version_tags: string[];
+  artwork_url: string | null;
+  stream_url: string;
+  added_at: ISODateTime;
+  format: TrackFormat;
+  liked?: boolean;
+}
+
+export interface Album {
+  id: UUID;
+  title: string;
+  artist: NamedRef | null;
+  year: number | null;
+  album_type: string | null;
+  compilation: boolean;
+  track_count: number;
+  duration_ms: number;
+  artwork_url: string | null;
+  added_at: ISODateTime;
+}
+
+export interface ArtworkColors {
+  primary: string | null;
+  vivid: string | null;
+  palette: string[];
+}
+
+export interface AlbumDetail extends Album {
+  release_date: string | null;
+  label: string | null;
+  total_discs: number | null;
+  artwork_colors: ArtworkColors | null;
+  tracks: ApiTrack[];
+}
+
+export interface Artist {
+  id: UUID;
+  name: string;
+  album_count: number;
+  track_count: number;
+  artwork_url: string | null;
+}
+
+export interface ArtistDetail extends Artist {
+  biography: string | null;
+  albums: Album[];
+  appears_on: Album[];
+  tracks: ApiTrack[];
+}
+
+export interface SearchResults {
+  query: string;
+  tracks: ApiTrack[];
+  albums: Album[];
+  artists: Artist[];
+}
+
+export type AlbumSort = "title" | "added" | "year" | "artist";
+export type TrackSort = "title" | "added";
+
+// ---------------------------------------------------------------------------
+// Playlists
+
+export type PlaylistVisibility = "private" | "authenticated" | "shared";
+
+export interface Playlist {
+  id: UUID;
+  name: string;
+  description: string;
+  kind: string;
+  folder_id: UUID | null;
+  visibility: PlaylistVisibility;
+  collaborative: boolean;
+  owner: { id: UUID; username: string; display_name: string };
+  is_owner: boolean;
+  entry_count: number;
+  duration_ms: number;
+  version: number;
+  artwork_url: string | null;
+  cover_urls: string[];
+  created_at: ISODateTime;
+  updated_at: ISODateTime;
+}
+
+export interface PlaylistFolder {
+  id: UUID;
+  name: string;
+  parent_id: UUID | null;
+  depth: number;
+  position: string;
+}
+
+export interface PlaylistsResponse {
+  folders: PlaylistFolder[];
+  playlists: Playlist[];
+  liked_count: number;
+}
+
+export interface PlaylistEntry {
+  id: UUID;
+  position: string;
+  added_at: ISODateTime;
+  added_by: UUID | null;
+  track: ApiTrack | null;
+  unavailable_title: string | null;
+  unavailable_artist: string | null;
+}
+
+export type PlaylistEntrySort = "position" | "title" | "artist" | "album" | "duration" | "added";
+
+export interface CreatePlaylistRequest {
+  name: string;
+  description?: string;
+  folder_id?: UUID | null;
+  visibility?: PlaylistVisibility;
+  track_ids?: UUID[];
+}
+
+export interface UpdatePlaylistRequest {
+  name?: string;
+  description?: string;
+  folder_id?: UUID | null;
+  visibility?: PlaylistVisibility;
+  expected_version?: number;
+}
+
+export interface AddTracksRequest {
+  track_ids?: UUID[];
+  album_id?: UUID;
+  artist_id?: UUID;
+  playlist_id?: UUID;
+  before_entry_id?: UUID;
+  after_entry_id?: UUID;
+  skip_duplicates?: boolean;
+  expected_version?: number;
+}
+
+export interface AddTracksResponse {
+  added: number;
+  skipped_duplicates: number;
+  entry_ids: UUID[];
+  playlist: Playlist;
+}
+
+export interface ReorderRequest {
+  entry_ids: UUID[];
+  before_entry_id?: UUID | null;
+  after_entry_id?: UUID | null;
+  expected_version?: number;
+}
+
+export type ExportFormat = "m3u8" | "json" | "csv";
+
+// ---------------------------------------------------------------------------
+// Favorites, queue, history
+
+export type FavoriteType = "track" | "album" | "artist" | "playlist";
+
+export interface FavoriteTrackItem {
+  liked_at: ISODateTime;
+  track: ApiTrack;
+}
+
+export type RepeatModeApi = "off" | "all" | "one";
+
+export interface QueueContext {
+  type: string;
+  id: string | null;
+}
+
+export interface PlaybackQueue {
+  tracks: ApiTrack[];
+  current_index: number;
+  position_ms: number;
+  shuffle: boolean;
+  repeat_mode: RepeatModeApi;
+  context: QueueContext | null;
+  version: number;
+  updated_at: ISODateTime;
+}
+
+export interface PutQueueRequest {
+  track_ids: UUID[];
+  current_index: number;
+  position_ms: number;
+  shuffle: boolean;
+  repeat_mode: RepeatModeApi;
+  context?: QueueContext | null;
+  expected_version?: number;
+}
+
+export interface PatchQueueRequest {
+  current_index?: number;
+  position_ms?: number;
+  shuffle?: boolean;
+  repeat_mode?: RepeatModeApi;
+  expected_version?: number;
+}
+
+export interface PlaybackEventRequest {
+  client_event_id: string;
+  track_id: UUID;
+  started_at: ISODateTime;
+  played_ms: number;
+  final: boolean;
+  context?: QueueContext | null;
+}
+
+export interface PlaybackEventResponse {
+  recorded: boolean;
+  counted: boolean;
+  completed: boolean;
+  skipped: boolean;
+}
+
+export interface HistoryItem {
+  played_at: ISODateTime;
+  played_ms: number;
+  completed: boolean;
+  track: ApiTrack;
+}

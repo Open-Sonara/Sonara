@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils";
 import { selectCurrentEntry, usePlayerStore } from "@/stores/player-store";
 import { useUiStore } from "@/stores/ui-store";
 import { Artwork } from "./artwork";
-import { FavoriteButton, PlayerButton, SeekBar, TransportControls, VolumeControl } from "./player-controls";
+import { AddCurrentToPlaylist, FavoriteButton, PlayerButton, SeekBar, TransportControls, VolumeControl } from "./player-controls";
 import { QueueList } from "./queue-list";
 
 /** Expanded player: full screen on phones, a large overlay on desktop. */
@@ -55,6 +55,7 @@ export function FullScreenPlayer() {
               <div className={cn("flex flex-1 flex-col justify-center gap-6", showQueue && "max-lg:hidden")}>
                 <Artwork
                   src={entry.track.artwork_url}
+                  size={512}
                   className="mx-auto aspect-square w-full max-w-[min(26rem,70vh)]"
                   rounded="rounded-2xl"
                   sizes="420px"
@@ -65,7 +66,10 @@ export function FullScreenPlayer() {
                       <p className="truncate text-xl font-semibold tracking-tight">{entry.track.title}</p>
                       <p className="truncate text-sm text-muted-foreground">{artistNames(entry.track)}</p>
                     </div>
-                    <FavoriteButton size="md" />
+                    <div className="flex items-center gap-1">
+                      <AddCurrentToPlaylist size="md" />
+                      <FavoriteButton size="md" />
+                    </div>
                   </div>
                   <SeekBar />
                   <TransportControls />

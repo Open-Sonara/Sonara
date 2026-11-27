@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { FolderOpen, FolderPlus, MoreHorizontal, Pencil, Plus, Trash2 } from "lucide-react";
+import { FolderOpen, FolderPlus, MoreHorizontal, Pencil, Plus, RefreshCw, ScanSearch, Trash2 } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
@@ -24,6 +24,7 @@ import {
 import { ListTextarea } from "@/components/ui/fields";
 import { FormField, SwitchRow } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
+import { PathText } from "@/components/ui/path-text";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Label } from "@/components/ui/label";
 import { EmptyState, ErrorState, ListSkeleton } from "@/components/ui/states";
@@ -33,6 +34,9 @@ import { errorMessage, isApiError } from "@/lib/api/errors";
 import { queryKeys } from "@/lib/api/query-keys";
 import type { LibraryRoot } from "@/lib/api/types";
 import type { FieldErrors } from "@/lib/utils/validation";
+import { useStartScan } from "@/components/library/scan-controls";
+import { useAuth } from "@/lib/auth/auth-provider";
+import { hasPermission } from "@/lib/auth/permissions";
 import { DirectoryBrowserDialog } from "./directory-browser-dialog";
 import { RootHealthSummary, rootHealthProblem } from "./root-health";
 
@@ -336,6 +340,9 @@ export function LibraryRootsManager({ canManage = true }: { canManage?: boolean 
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<LibraryRoot | null>(null);
   const [removing, setRemoving] = useState<LibraryRoot | null>(null);
+  const { user } = useAuth();
+  const canScan = hasPermission(user, "library.scan");
+  const startScan = useStartScan();
 
   const remove = async (root: LibraryRoot) => {
     try {
@@ -375,7 +382,7 @@ export function LibraryRootsManager({ canManage = true }: { canManage?: boolean 
             {roots.data.items.map((root) => {
               const problem = rootHealthProblem(root.health);
               return (
-                <li key={root.id} className="grid gap-2 rounded-xl border bg-card p-4">
+                <li key={root.id} className="grid min-w-0 gap-2 rounded-xl border bg-card p-4">
                   <div className="flex items-start gap-3">
                     <FolderOpen className="mt-0.5 size-5 shrink-0 text-muted-foreground" aria-hidden />
                     <div className="grid min-w-0 flex-1 gap-1">
@@ -385,7 +392,7 @@ export function LibraryRootsManager({ canManage = true }: { canManage?: boolean 
                         {root.managed && <Badge variant="secondary">Managed</Badge>}
                         {!root.enabled && <Badge variant="outline">Disabled</Badge>}
                       </div>
-                      <span className="break-all font-mono text-xs text-muted-foreground">{root.path}</span>
+                      <PathText path={root.path} wrap />
                       <RootHealthSummary health={root.health} readOnly={root.read_only} />
                       {problem && <p className="text-xs text-destructive">{problem}</p>}
                     </div>
@@ -397,6 +404,16 @@ export function LibraryRootsManager({ canManage = true }: { canManage?: boolean 
                           </Button>
                         </DropdownMenuTrigger>
                         <DropdownMenuContent align="end">
+                          {canScan && (
+                            <>
+                              <DropdownMenuItem disabled={!root.enabled} onSelect={() => startScan.mutate({ rootId: root.id, kind: "incremental" })}>
+                                <ScanSearch aria-hidden /> Scan now
+                              </DropdownMenuItem>
+                              <DropdownMenuItem disabled={!root.enabled} onSelect={() => startScan.mutate({ rootId: root.id, kind: "full" })}>
+                                <RefreshCw aria-hidden /> Full rescan
+                              </DropdownMenuItem>
+                            </>
+                          )}
                           <DropdownMenuItem onSelect={() => setEditing(root)}>
                             <Pencil aria-hidden /> Edit
                           </DropdownMenuItem>

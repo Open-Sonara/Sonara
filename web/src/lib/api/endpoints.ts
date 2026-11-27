@@ -1,34 +1,65 @@
 import { api } from "./client";
 import { clearCsrfToken } from "./csrf";
 import type {
+  AddTracksRequest,
+  AddTracksResponse,
+  Album,
+  AlbumDetail,
+  AlbumSort,
   AllSettings,
+  ApiTrack,
+  Artist,
+  ArtistDetail,
   AuditLogEntry,
   BrowseResponse,
   ChangePasswordRequest,
   CreateInviteRequest,
   CreateInviteResponse,
   CreateLibraryRootRequest,
+  CreatePlaylistRequest,
   CreateUserRequest,
+  ExportFormat,
+  FavoriteTrackItem,
+  FavoriteType,
+  HistoryItem,
   Integration,
   Invite,
   InviteCheck,
   ItemList,
   LibraryRoot,
+  LibraryStats,
   LoginRequest,
   MeResponse,
   Paginated,
+  PatchQueueRequest,
+  PlaybackEventRequest,
+  PlaybackEventResponse,
+  PlaybackQueue,
+  Playlist,
+  PlaylistEntry,
+  PlaylistEntrySort,
+  PlaylistFolder,
+  PlaylistsResponse,
   Preferences,
+  PutQueueRequest,
   RegisterRequest,
+  ReorderRequest,
   Role,
+  Scan,
+  ScanKind,
+  SearchResults,
   SessionResponse,
   SettingsGroup,
+  SettingsLimits,
   SetupAdminRequest,
   SetupStatus,
   SetupSummary,
   SystemInfo,
   SystemStatus,
+  TrackSort,
   UpdateLibraryRootRequest,
   UpdateMeRequest,
+  UpdatePlaylistRequest,
   UpdateUserRequest,
   User,
   UserSession,
@@ -125,4 +156,102 @@ export interface AuditQuery {
 export const auditApi = {
   list: ({ limit, cursor, action }: AuditQuery = {}) =>
     api.get<Paginated<AuditLogEntry>>("/admin/audit-logs", { query: { limit, cursor, action } }),
+};
+
+// ---------------------------------------------------------------------------
+// Phase 2: scanning and browsing
+
+
+export const limitsApi = {
+  get: () => api.get<SettingsLimits>("/settings/limits"),
+};
+
+export const scansApi = {
+  start: (body: { root_id: string | null; kind: ScanKind }) => api.post<Scan>("/library/scan", body),
+  list: (limit = 20) => api.get<ItemList<Scan>>("/library/scans", { query: { limit } }),
+  get: (id: string) => api.get<Scan>(`/library/scans/${enc(id)}`),
+  cancel: (id: string) => api.post<Scan>(`/library/scans/${enc(id)}/cancel`),
+  stats: () => api.get<LibraryStats>("/library/stats"),
+};
+
+export interface PageQuery {
+  limit?: number;
+  cursor?: string | null;
+}
+
+export const tracksApi = {
+  list: (q: PageQuery & { sort?: TrackSort; album_id?: string; artist_id?: string } = {}) =>
+    api.get<Paginated<ApiTrack>>("/tracks", { query: { ...q } }),
+  get: (id: string) => api.get<ApiTrack>(`/tracks/${enc(id)}`),
+};
+
+export const albumsApi = {
+  list: (q: PageQuery & { sort?: AlbumSort; artist_id?: string } = {}) =>
+    api.get<Paginated<Album>>("/albums", { query: { ...q } }),
+  get: (id: string) => api.get<AlbumDetail>(`/albums/${enc(id)}`),
+};
+
+export const artistsApi = {
+  list: (q: PageQuery = {}) => api.get<Paginated<Artist>>("/artists", { query: { ...q } }),
+  get: (id: string) => api.get<ArtistDetail>(`/artists/${enc(id)}`),
+};
+
+export const searchApi = {
+  search: (q: string, limit = 10, signal?: AbortSignal) =>
+    api.get<SearchResults>("/search", { query: { q, limit }, signal }),
+};
+
+// ---------------------------------------------------------------------------
+// Phase 3: playlists, favorites, queue, history
+
+export const playlistsApi = {
+  list: () => api.get<PlaylistsResponse>("/playlists"),
+  create: (body: CreatePlaylistRequest) => api.post<Playlist>("/playlists", body),
+  get: (id: string) => api.get<Playlist>(`/playlists/${enc(id)}`),
+  update: (id: string, body: UpdatePlaylistRequest) => api.patch<Playlist>(`/playlists/${enc(id)}`, body),
+  remove: (id: string) => api.delete<void>(`/playlists/${enc(id)}`),
+  entries: (
+    id: string,
+    q: PageQuery & { sort?: PlaylistEntrySort; direction?: "asc" | "desc"; q?: string } = {},
+  ) => api.get<Paginated<PlaylistEntry>>(`/playlists/${enc(id)}/entries`, { query: { ...q } }),
+  addTracks: (id: string, body: AddTracksRequest) => api.post<AddTracksResponse>(`/playlists/${enc(id)}/tracks`, body),
+  removeEntries: (id: string, entry_ids: string[], expected_version?: number) =>
+    api.post<Playlist>(`/playlists/${enc(id)}/entries/remove`, { entry_ids, expected_version }),
+  reorder: (id: string, body: ReorderRequest) => api.patch<Playlist>(`/playlists/${enc(id)}/order`, body),
+  duplicate: (id: string, name?: string) => api.post<Playlist>(`/playlists/${enc(id)}/duplicate`, name ? { name } : {}),
+  exportUrl: (id: string, format: ExportFormat) =>
+    `/api/v1/playlists/${enc(id)}/export?format=${format}`,
+};
+
+export const foldersApi = {
+  create: (body: { name: string; parent_id?: string | null }) => api.post<PlaylistFolder>("/playlist-folders", body),
+  rename: (id: string, name: string) => api.patch<PlaylistFolder>(`/playlist-folders/${enc(id)}`, { name }),
+  remove: (id: string) => api.delete<void>(`/playlist-folders/${enc(id)}`),
+};
+
+export const favoritesApi = {
+  like: (type: FavoriteType, id: string) => api.put<void>(`/me/favorites/${type}/${enc(id)}`),
+  unlike: (type: FavoriteType, id: string) => api.delete<void>(`/me/favorites/${type}/${enc(id)}`),
+  tracks: (q: PageQuery = {}) => api.get<Paginated<FavoriteTrackItem>>("/me/favorites/tracks", { query: { ...q } }),
+  ids: (type: FavoriteType, ids: string[]) => {
+    const params = new URLSearchParams();
+    for (const id of ids) params.append("ids", id);
+    return api.get<ItemList<string>>(`/me/favorites/${type}/ids?${params.toString()}`);
+  },
+};
+
+export const playbackApi = {
+  queue: () => api.get<PlaybackQueue>("/playback/queue"),
+  putQueue: (body: PutQueueRequest, options?: { keepalive?: boolean }) =>
+    api.put<PlaybackQueue>("/playback/queue", body, { ...options, skipAuthRedirect: options?.keepalive }),
+  patchQueue: (body: PatchQueueRequest, options?: { keepalive?: boolean }) =>
+    api.patch<PlaybackQueue>("/playback/queue", body, { ...options, skipAuthRedirect: options?.keepalive }),
+  /** Listening reports are best-effort: a 401 here never redirects. */
+  event: (body: PlaybackEventRequest, options?: { keepalive?: boolean }) =>
+    api.post<PlaybackEventResponse>("/playback/events", body, { ...options, skipAuthRedirect: true }),
+};
+
+export const historyApi = {
+  list: (q: PageQuery = {}) => api.get<Paginated<HistoryItem>>("/me/history", { query: { ...q } }),
+  clear: () => api.delete<void>("/me/history"),
 };

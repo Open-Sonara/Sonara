@@ -50,7 +50,7 @@ export const FEATURES: Record<FeatureKey, Feature> = {
     label: "Search",
     href: "/search",
     icon: Search,
-    phase: 2,
+    phase: null,
     description: "Typo-tolerant search across tracks, albums and artists, with filters such as genre, decade and format.",
   },
   discover: {
@@ -66,7 +66,7 @@ export const FEATURES: Record<FeatureKey, Feature> = {
     label: "Your Library",
     href: "/library",
     icon: Library,
-    phase: 2,
+    phase: null,
     description: "Browse everything Sonara finds in your library folders once scanning is available.",
   },
   recent: {
@@ -74,7 +74,7 @@ export const FEATURES: Record<FeatureKey, Feature> = {
     label: "Recently Played",
     href: "/recent",
     icon: Clock3,
-    phase: 3,
+    phase: null,
     description: "A history of what you listened to, if you keep history collection on.",
   },
   liked: {
@@ -82,7 +82,7 @@ export const FEATURES: Record<FeatureKey, Feature> = {
     label: "Liked Songs",
     href: "/liked",
     icon: Heart,
-    phase: 3,
+    phase: null,
     description: "Every track you mark as a favourite, in one place.",
   },
   albums: {
@@ -90,7 +90,7 @@ export const FEATURES: Record<FeatureKey, Feature> = {
     label: "Albums",
     href: "/albums",
     icon: Album,
-    phase: 2,
+    phase: null,
     description: "Album grid with artwork, release details and track listings.",
   },
   artists: {
@@ -98,7 +98,7 @@ export const FEATURES: Record<FeatureKey, Feature> = {
     label: "Artists",
     href: "/artists",
     icon: Mic2,
-    phase: 2,
+    phase: null,
     description: "Artist pages with discographies drawn from your library.",
   },
   genres: {
@@ -114,7 +114,7 @@ export const FEATURES: Record<FeatureKey, Feature> = {
     label: "Playlists",
     href: "/playlists",
     icon: ListMusic,
-    phase: 3,
+    phase: null,
     description: "Create, order, share and export your own playlists.",
   },
   "smart-playlists": {

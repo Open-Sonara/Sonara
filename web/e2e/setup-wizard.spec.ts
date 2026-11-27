@@ -61,7 +61,10 @@ test.describe("first-run setup wizard", () => {
 
     await expect(page).toHaveURL(/\/$/);
     await expect(page.getByRole("heading", { level: 1, name: new RegExp(`, ${ADMIN.displayName}$`) })).toBeVisible();
-    await expect(page.getByText("Library scanning and browsing arrive in Phase 2")).toBeVisible();
+    // Home shows real library state: stats once scanned, otherwise the empty/scanning panel.
+    await expect(
+      page.getByTestId("library-stats").or(page.getByRole("heading", { level: 2, name: /^(Your library is empty|Scanning your library…)$/ })),
+    ).toBeVisible();
 
     const after = await setupStatus(request);
     expect(after.completed).toBe(true);

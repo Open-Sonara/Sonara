@@ -1,12 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { ListMusic } from "lucide-react";
 import type { KeyboardEvent } from "react";
 import { FEATURES, SIDEBAR_LIBRARY, SIDEBAR_MANAGE, SIDEBAR_PRIMARY, type FeatureKey } from "@/lib/features";
 import { cn } from "@/lib/utils";
 import { SonaraLogo } from "./logo";
 import { NavItem } from "./nav-item";
+import { SidebarPlaylists } from "@/components/playlists/sidebar-playlists";
 
 /** ArrowUp/ArrowDown/Home/End move focus between sidebar links. */
 function onNavKeyDown(event: KeyboardEvent<HTMLElement>) {
@@ -61,17 +61,7 @@ export function Sidebar({ className }: { className?: string }) {
           <NavGroup label="Manage" items={SIDEBAR_MANAGE} />
         </nav>
 
-        <section aria-labelledby="sidebar-playlists" className="mt-6 grid gap-2 px-1">
-          <h2 id="sidebar-playlists" className="px-2 text-[0.7rem] font-semibold uppercase tracking-[0.08em] text-muted-foreground">
-            Playlists
-          </h2>
-          <div className="flex items-start gap-3 rounded-lg border border-dashed border-sidebar-border px-3 py-3">
-            <ListMusic className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
-            <p className="text-[0.8rem] leading-snug text-muted-foreground">
-              No playlists yet. Creating and organising playlists arrives in Phase 3.
-            </p>
-          </div>
-        </section>
+        <SidebarPlaylists />
       </div>
     </aside>
   );

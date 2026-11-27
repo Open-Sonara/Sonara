@@ -37,7 +37,7 @@ function QueueRow({
         className="flex min-w-0 flex-1 items-center gap-3 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
         aria-label={`Play ${entry.track.title} by ${artistNames(entry.track)}`}
       >
-        <Artwork src={entry.track.artwork_url} className="size-10" sizes="40px" />
+        <Artwork src={entry.track.artwork_url} size={64} className="size-10" sizes="40px" />
         <span className="min-w-0 flex-1">
           <span className={cn("block truncate text-sm font-medium", current && "text-brand-text")}>{entry.track.title}</span>
           <span className="block truncate text-xs text-muted-foreground">{artistNames(entry.track)}</span>
@@ -91,7 +91,7 @@ export function QueueList({ className }: { className?: string }) {
         className={className}
         icon={ListMusic}
         title="Your queue is empty"
-        description="Tracks you play or add to the queue appear here. Playing music from your library arrives in Phase 2."
+        description="Tracks you play or add to the queue appear here."
       />
     );
   }

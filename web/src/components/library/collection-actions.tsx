@@ -1,0 +1,106 @@
+"use client";
+
+import { Heart, ListEnd, ListStart, MoreHorizontal, Play, Shuffle } from "lucide-react";
+import type { ReactNode } from "react";
+import { Button } from "@/components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuSeparator, DropdownMenuTrigger, DropdownMenuItem } from "@/components/ui/dropdown-menu";
+import type { ApiTrack, FavoriteType } from "@/lib/api/types";
+import { addTracksToQueue, playNextTracks, playTracks } from "@/lib/library/play";
+import { isPlayable } from "@/lib/library/track-mapping";
+import { useFavoriteIds, useToggleFavorite } from "@/lib/library/use-likes";
+import type { AddPayload } from "@/lib/library/use-playlists";
+import type { PlaybackContext } from "@/lib/player/types";
+import { cn } from "@/lib/utils";
+import { dropdownKit } from "./menu-kit";
+import { AddToPlaylistSub } from "./track-menu";
+
+/**
+ * Play / Shuffle / Like / More for an album, artist or playlist header.
+ */
+export function CollectionActions({
+  tracks,
+  context,
+  label,
+  favorite,
+  addPayload,
+  extraMenu,
+  extraButtons,
+  disabled,
+  onPlay,
+}: {
+  tracks: ApiTrack[];
+  context: PlaybackContext;
+  label: string;
+  favorite?: { type: Exclude<FavoriteType, "track">; id: string };
+  addPayload?: AddPayload;
+  extraMenu?: ReactNode;
+  extraButtons?: ReactNode;
+  disabled?: boolean;
+  /** Overrides Play/Shuffle (e.g. to load a long playlist first). */
+  onPlay?: (shuffle: boolean) => void;
+}) {
+  const playable = tracks.some(isPlayable);
+  const ids = favorite ? [favorite.id] : [];
+  const favorites = useFavoriteIds((favorite?.type ?? "album") as Exclude<FavoriteType, "track">, ids);
+  const toggleFavorite = useToggleFavorite((favorite?.type ?? "album") as Exclude<FavoriteType, "track">, ids);
+  const liked = favorite ? Boolean(favorites.data?.has(favorite.id)) : false;
+  const cannotPlay = disabled || !playable;
+
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <Button
+        size="lg"
+        className="h-11 gap-2 rounded-full px-5"
+        disabled={cannotPlay}
+        onClick={() => (onPlay ? onPlay(false) : playTracks(tracks, 0, { context, shuffle: false }))}
+        aria-label={`Play ${label}`}
+        data-testid="collection-play"
+      >
+        <Play className="size-4" fill="currentColor" aria-hidden /> Play
+      </Button>
+      <Button
+        variant="outline"
+        size="lg"
+        className="h-11 gap-2 rounded-full px-4"
+        disabled={cannotPlay}
+        onClick={() => (onPlay ? onPlay(true) : playTracks(tracks, 0, { context, shuffle: true }))}
+        aria-label={`Shuffle ${label}`}
+      >
+        <Shuffle className="size-4" aria-hidden /> Shuffle
+      </Button>
+      {favorite && (
+        <Button
+          variant="ghost"
+          size="icon-lg"
+          className={cn("size-11 rounded-full", liked && "text-brand")}
+          aria-pressed={liked}
+          aria-label={liked ? `Remove ${label} from your library` : `Save ${label} to your library`}
+          title={liked ? "Saved to your library" : "Save to your library"}
+          disabled={favorites.isPending && ids.length > 0}
+          onClick={() => toggleFavorite.mutate({ id: favorite.id, liked: !liked })}
+        >
+          <Heart className="size-5" fill={liked ? "currentColor" : "none"} aria-hidden />
+        </Button>
+      )}
+      {extraButtons}
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button variant="ghost" size="icon-lg" className="size-11 rounded-full" aria-label={`More actions for ${label}`}>
+            <MoreHorizontal className="size-5" aria-hidden />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="start" className="w-56">
+          <DropdownMenuItem disabled={cannotPlay} onSelect={() => playNextTracks(tracks)}>
+            <ListStart aria-hidden /> Play next
+          </DropdownMenuItem>
+          <DropdownMenuItem disabled={cannotPlay} onSelect={() => addTracksToQueue(tracks)}>
+            <ListEnd aria-hidden /> Add to queue
+          </DropdownMenuItem>
+          {addPayload && <AddToPlaylistSub kit={dropdownKit} payload={addPayload} label={label} disabled={tracks.length === 0} />}
+          {extraMenu && <DropdownMenuSeparator />}
+          {extraMenu}
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </div>
+  );
+}

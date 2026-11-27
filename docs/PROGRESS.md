@@ -28,7 +28,7 @@ _Last updated: 2026-11-27_
 | Deploy | Server, web, gateway Dockerfiles; docker-compose.yml; .env.example | 🚧 | Caddyfile validated locally; images build in CI |
 | CI/CD | Lint/type/test workflows; multi-arch GHCR publishing | 🚧 | |
 | Tests | Backend unit + integration (229 tests through Phase 4b, 87% coverage) | ✅ | |
-| Tests | Playwright e2e (setup, auth, admin, mobile) | ✅ | Passed locally against API + worker + scheduler behind the real Caddy config; CI blocked by GitHub billing lock |
+| Tests | Playwright e2e (setup, auth, admin, library, playlists, layout, mobile — 12 specs) | ✅ | Passed locally against API + worker + scheduler behind the real Caddy config; CI blocked by GitHub billing lock |
 | Docs | README, INSTALLATION, CONFIGURATION, TROUBLESHOOTING, API, SECURITY, CONTRIBUTING, AGENTS, CHANGELOG | ✅ | Kept current with each change |
 
 ## Phase 2 — Core music library
@@ -43,7 +43,7 @@ _Last updated: 2026-11-27_
 | Browse API: tracks, albums, artists (cursor pagination) | ✅ | |
 | Search: prefix FTS + trigram typo tolerance, accent-insensitive | ✅ | Structured filters later (need genres/plays) |
 | Range streaming of original files with auth | ✅ | Transcoding in Phase 8 |
-| Library browsing UI (albums, artists, tracks, search) + player wiring | ⬜ | Next |
+| Library browsing UI (albums, artists, library, search) + player wiring | ✅ | Artwork-tinted album pages, quality badges, scan controls |
 
 ## Phase 3 — Playlists
 | Item | Status | Notes |
@@ -57,8 +57,8 @@ _Last updated: 2026-11-27_
 | Liked Songs and favorites for albums/artists/playlists; `liked` flag on tracks | ✅ | |
 | Remembered queue (replace / patch, versioned) | ✅ | |
 | Listening events with play-counting rules; history; clear history | ✅ | |
-| Custom cover upload, merge | ⬜ | With the playlist UI |
-| Playlist / Liked / Recently played UI, drag-and-drop, player event reporting | ⬜ | |
+| Custom cover upload, merge | ⬜ | |
+| Playlist / Liked / Recently played UI, drag-and-drop, queue sync, listening reports | ✅ | Virtualized 10k-entry lists, keyboard reorder |
 
 ## Phase 4 — Import & acquisition engine
 | Item | Status | Notes |

@@ -32,7 +32,7 @@ export function MiniPlayer({ className }: { className?: string }) {
             className="min-w-0 flex-1 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
             aria-label={`Open full-screen player: ${entry.track.title}`}
           >
-            <NowPlayingInfo artworkClassName="size-10" />
+            <NowPlayingInfo artworkClassName="size-10" linked={false} />
           </button>
         ) : (
           <NowPlayingInfo className="flex-1" artworkClassName="size-10" />

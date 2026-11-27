@@ -1,20 +1,43 @@
 "use client";
 
 import Link from "next/link";
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
+import { cn } from "@/lib/utils";
 import { FullScreenPlayer } from "@/components/player/full-screen-player";
 import { MiniPlayer } from "@/components/player/mini-player";
 import { PlayerBar } from "@/components/player/player-bar";
+import { QueueSync } from "@/components/player/queue-sync";
 import { usePlayerShortcuts } from "@/components/player/use-player-shortcuts";
+import { PlaylistDialogs } from "@/components/playlists/playlist-dialogs";
 import { SonaraLogo } from "./logo";
 import { MobileTabBar } from "./mobile-tab-bar";
 import { RightPanel } from "./right-panel";
 import { Sidebar } from "./sidebar";
 import { UserMenu } from "./user-menu";
 
+/** Transparent over the page header; gains a backdrop once the page scrolls. */
+function useScrolled(): boolean {
+  const [scrolled, setScrolled] = useState(false);
+  useEffect(() => {
+    const main = document.getElementById("main");
+    if (!main) return;
+    const onScroll = () => setScrolled(main.scrollTop > 8);
+    onScroll();
+    main.addEventListener("scroll", onScroll, { passive: true });
+    return () => main.removeEventListener("scroll", onScroll);
+  }, []);
+  return scrolled;
+}
+
 function TopBar() {
+  const scrolled = useScrolled();
   return (
-    <header className="sticky top-0 z-20 flex h-14 items-center justify-between gap-3 border-b border-transparent bg-background/80 px-4 backdrop-blur-md supports-[backdrop-filter]:bg-background/70 md:h-16 md:px-8">
+    <header
+      className={cn(
+        "sticky top-0 z-20 flex h-14 items-center justify-between gap-3 border-b px-4 transition-[background-color,border-color] duration-200 md:h-16 md:px-8",
+        scrolled ? "border-border/60 bg-background/80 backdrop-blur-md supports-[backdrop-filter]:bg-background/70" : "border-transparent",
+      )}
+    >
       <Link
         href="/"
         aria-label="Sonara home"
@@ -46,7 +69,11 @@ export function AppShell({ children }: { children: ReactNode }) {
       </a>
       <div className="flex min-h-0 flex-1">
         <Sidebar className="hidden md:flex" />
-        <main id="main" tabIndex={-1} className="scrollbar-thin min-w-0 flex-1 overflow-y-auto overflow-x-hidden outline-none">
+        <main
+          id="main"
+          tabIndex={-1}
+          className="scrollbar-thin min-w-0 flex-1 overflow-y-auto overflow-x-hidden bg-[radial-gradient(ellipse_110%_460px_at_40%_0%,color-mix(in_oklab,var(--page-tint,transparent)_30%,transparent),transparent)] bg-no-repeat outline-none [background-attachment:local]"
+        >
           <TopBar />
           <div className="mx-auto w-full max-w-6xl px-4 pb-10 pt-2 md:px-8">{children}</div>
         </main>
@@ -56,6 +83,8 @@ export function AppShell({ children }: { children: ReactNode }) {
       <MiniPlayer className="md:hidden" />
       <MobileTabBar className="md:hidden" />
       <FullScreenPlayer />
+      <PlaylistDialogs />
+      <QueueSync />
     </div>
   );
 }

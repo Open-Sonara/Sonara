@@ -1,0 +1,70 @@
+import type { PatchQueueRequest, PutQueueRequest, RepeatModeApi } from "@/lib/api/types";
+import type { PlaybackContext, QueueEntry, RepeatMode } from "./types";
+
+/** The parts of the local queue the server remembers. */
+export interface QueueSnapshot {
+  trackIds: string[];
+  index: number;
+  shuffle: boolean;
+  repeat: RepeatMode;
+}
+
+export type QueueSyncPlan =
+  | { kind: "none" }
+  | { kind: "put" }
+  | { kind: "patch"; fields: Pick<PatchQueueRequest, "current_index" | "shuffle" | "repeat_mode"> };
+
+export const SERVER_QUEUE_LIMIT = 2000;
+
+export function snapshotOf(state: { queue: QueueEntry[]; index: number; shuffle: boolean; repeat: RepeatMode }): QueueSnapshot {
+  return {
+    trackIds: state.queue.map((e) => e.track.id),
+    index: state.index < 0 ? 0 : state.index,
+    shuffle: state.shuffle,
+    repeat: state.repeat,
+  };
+}
+
+function sameIds(a: string[], b: string[]): boolean {
+  return a.length === b.length && a.every((id, i) => id === b[i]);
+}
+
+/**
+ * Decides how to bring the server in line with the local queue: replace it
+ * (PUT) when the track list changed, patch the small fields otherwise.
+ * `previous` is the last state known to match the server.
+ */
+export function planQueueSync(previous: QueueSnapshot | null, next: QueueSnapshot): QueueSyncPlan {
+  if (!previous) return next.trackIds.length > 0 ? { kind: "put" } : { kind: "none" };
+  if (!sameIds(previous.trackIds, next.trackIds)) return { kind: "put" };
+  const fields: Pick<PatchQueueRequest, "current_index" | "shuffle" | "repeat_mode"> = {};
+  if (previous.index !== next.index) fields.current_index = next.index;
+  if (previous.shuffle !== next.shuffle) fields.shuffle = next.shuffle;
+  if (previous.repeat !== next.repeat) fields.repeat_mode = next.repeat as RepeatModeApi;
+  return Object.keys(fields).length > 0 ? { kind: "patch", fields } : { kind: "none" };
+}
+
+/** Keeps at most `limit` track ids around the current index (the server caps the queue). */
+export function windowForServer(trackIds: string[], index: number, limit = SERVER_QUEUE_LIMIT): { trackIds: string[]; index: number } {
+  if (trackIds.length <= limit) return { trackIds, index: Math.max(0, Math.min(index, Math.max(0, trackIds.length - 1))) };
+  const before = Math.min(index, Math.floor(limit / 4));
+  const start = Math.max(0, Math.min(index - before, trackIds.length - limit));
+  return { trackIds: trackIds.slice(start, start + limit), index: index - start };
+}
+
+export function putBodyFor(
+  snapshot: QueueSnapshot,
+  positionMs: number,
+  options: { context?: PlaybackContext | null; expectedVersion?: number } = {},
+): PutQueueRequest {
+  const windowed = windowForServer(snapshot.trackIds, snapshot.index);
+  return {
+    track_ids: windowed.trackIds,
+    current_index: windowed.index,
+    position_ms: Math.max(0, Math.round(positionMs)),
+    shuffle: snapshot.shuffle,
+    repeat_mode: snapshot.repeat as RepeatModeApi,
+    context: options.context ?? null,
+    ...(options.expectedVersion !== undefined ? { expected_version: options.expectedVersion } : {}),
+  };
+}

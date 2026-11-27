@@ -8,6 +8,8 @@ export interface TrackAlbum {
   title: string;
 }
 
+export type TrackPlayability = "native" | "some_browsers" | "requires_transcoding";
+
 export interface Track {
   id: string;
   title: string;
@@ -16,6 +18,16 @@ export interface Track {
   duration_ms: number;
   artwork_url: string | null;
   stream_url: string;
+  /** How browsers can play the original file (absent = native). */
+  playability?: TrackPlayability;
+  /** Liked state when the track was queued; the likes store has the live value. */
+  liked?: boolean;
+}
+
+/** What a queue was started from, reported with queue sync and listening events. */
+export interface PlaybackContext {
+  type: "album" | "artist" | "playlist" | "liked" | "search" | "history" | "library" | string;
+  id: string | null;
 }
 
 /** A queue slot. `uid` distinguishes repeated occurrences of the same track. */

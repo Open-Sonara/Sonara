@@ -1,0 +1,91 @@
+"use client";
+
+import Link from "next/link";
+import { Heart, ListMusic, Plus } from "lucide-react";
+import { CARD_GRID, CardGridSkeleton } from "@/components/library/cards";
+import { Mosaic, Artwork } from "@/components/player/artwork";
+import { Button } from "@/components/ui/button";
+import { EmptyState, ErrorState } from "@/components/ui/states";
+import type { Playlist } from "@/lib/api/types";
+import { formatLongDuration } from "@/lib/library/track-mapping";
+import { useCanCreatePlaylists, usePlaylistsIndex } from "@/lib/library/use-playlists";
+import { useDialogStore } from "@/stores/dialog-store";
+
+export function PlaylistCover({ playlist, className, size = 256 }: { playlist: Pick<Playlist, "artwork_url" | "cover_urls">; className?: string; size?: 256 | 512 }) {
+  if (playlist.artwork_url) return <Artwork src={playlist.artwork_url} size={size} className={className} rounded="rounded-lg" sizes="256px" />;
+  if (playlist.cover_urls.length > 0) return <Mosaic urls={playlist.cover_urls} className={className} rounded="rounded-lg" size={size} />;
+  return (
+    <div className={`grid place-items-center rounded-lg bg-muted text-muted-foreground ${className ?? ""}`} aria-hidden>
+      <ListMusic className="size-1/3" strokeWidth={1.5} />
+    </div>
+  );
+}
+
+function PlaylistCard({ playlist }: { playlist: Playlist }) {
+  return (
+    <article className="group relative grid min-w-0 content-start gap-2" data-testid="playlist-card">
+      <PlaylistCover playlist={playlist} className="aspect-square w-full" />
+      <div className="grid min-w-0 gap-0.5">
+        <Link
+          href={`/playlists/${playlist.id}`}
+          className="truncate rounded-sm text-sm font-medium outline-none after:absolute after:inset-0 after:content-[''] hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          {playlist.name}
+        </Link>
+        <span className="truncate text-xs text-muted-foreground">
+          {playlist.is_owner ? "" : `By ${playlist.owner.display_name || playlist.owner.username} · `}
+          {playlist.entry_count} track{playlist.entry_count === 1 ? "" : "s"}
+          {playlist.duration_ms > 0 ? ` · ${formatLongDuration(playlist.duration_ms)}` : ""}
+        </span>
+      </div>
+    </article>
+  );
+}
+
+/** Liked Songs + all playlists (own first, then shared with everyone). */
+export function PlaylistGrid() {
+  const index = usePlaylistsIndex();
+  const canCreate = useCanCreatePlaylists();
+  const open = useDialogStore((s) => s.open);
+  if (index.isPending) return <CardGridSkeleton count={6} />;
+  if (index.isError) return <ErrorState error={index.error} title="Couldn’t load playlists" onRetry={() => void index.refetch()} />;
+  const { playlists, liked_count } = index.data;
+  return (
+    <div className="grid min-w-0 gap-5">
+      {canCreate && (
+        <Button variant="outline" className="justify-self-start" onClick={() => open({ kind: "create-playlist", folderId: null, seed: null })}>
+          <Plus aria-hidden /> New playlist
+        </Button>
+      )}
+      <div className={CARD_GRID} role="list" aria-label="Playlists">
+        <div role="listitem" className="min-w-0">
+          <article className="group relative grid min-w-0 content-start gap-2">
+            <div className="grid aspect-square w-full place-items-center rounded-lg bg-[linear-gradient(135deg,color-mix(in_oklab,var(--brand)_70%,black),color-mix(in_oklab,var(--brand)_25%,transparent))] text-brand-foreground" aria-hidden>
+              <Heart className="size-1/3" fill="currentColor" />
+            </div>
+            <div className="grid gap-0.5">
+              <Link href="/liked" className="truncate rounded-sm text-sm font-medium outline-none after:absolute after:inset-0 after:content-[''] hover:underline focus-visible:ring-2 focus-visible:ring-ring">
+                Liked Songs
+              </Link>
+              <span className="text-xs text-muted-foreground">
+                {liked_count} track{liked_count === 1 ? "" : "s"}
+              </span>
+            </div>
+          </article>
+        </div>
+        {playlists.map((playlist) => (
+          <div role="listitem" key={playlist.id} className="min-w-0">
+            <PlaylistCard playlist={playlist} />
+          </div>
+        ))}
+      </div>
+      {playlists.length === 0 && (
+        <EmptyState
+          icon={ListMusic}
+          title="No playlists yet"
+          description={canCreate ? "Create one here, or use “Add to playlist” from any track, album or artist." : "Your role doesn’t include creating playlists."}
+        />
+      )}
+    </div>
+  );
+}

@@ -2,7 +2,7 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
-import { BackgroundSettingsFields } from "@/components/settings/background-settings-fields";
+import { BackgroundSettingsFields, useSettingsLimits } from "@/components/settings/background-settings-fields";
 import { useSettingsGroup } from "@/components/settings/use-settings-group";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ErrorState } from "@/components/ui/states";
@@ -12,7 +12,9 @@ import { StepFooter, StepHeader } from "./step-layout";
 
 export function BackgroundStep({ onNext, onBack }: { onNext: () => void; onBack: () => void }) {
   const queryClient = useQueryClient();
-  const background = useSettingsGroup("background", validateBackgroundSettings);
+  const limits = useSettingsLimits();
+  const max = limits.data?.max_download_concurrency;
+  const background = useSettingsGroup("background", (value) => validateBackgroundSettings(value, max));
   const [busy, setBusy] = useState(false);
 
   const submit = async (event: FormEvent) => {

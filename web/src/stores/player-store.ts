@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import { safeStorage } from "@/lib/utils/safe-storage";
 import { indexAfterMove, moveItem, shuffled, toEntries } from "@/lib/player/queue";
-import type { PlaybackStatus, QueueEntry, RepeatMode, Track } from "@/lib/player/types";
+import type { PlaybackContext, PlaybackStatus, QueueEntry, RepeatMode, Track } from "@/lib/player/types";
 
 /** Pressing "previous" later than this restarts the current track instead. */
 export const RESTART_THRESHOLD_SECONDS = 3;
@@ -27,10 +27,25 @@ export interface PlayerData {
   muted: boolean;
   shuffle: boolean;
   repeat: RepeatMode;
+  /** What the queue was started from (album, playlist…). */
+  context: PlaybackContext | null;
 }
 
 export interface PlayerActions {
-  setQueue: (tracks: Track[], startIndex?: number, options?: { autoplay?: boolean }) => void;
+  setQueue: (
+    tracks: Track[],
+    startIndex?: number,
+    options?: { autoplay?: boolean; context?: PlaybackContext | null },
+  ) => void;
+  /**
+   * Replaces the queue with a remembered one (server queue) without playing:
+   * the order is taken as-is (already shuffled if `shuffle`).
+   */
+  restoreQueue: (
+    tracks: Track[],
+    index: number,
+    options: { positionSeconds: number; shuffle: boolean; repeat: RepeatMode; context: PlaybackContext | null },
+  ) => void;
   playNext: (tracks: Track | Track[]) => void;
   addToQueue: (tracks: Track | Track[]) => void;
   removeFromQueue: (uid: string) => void;
@@ -74,6 +89,7 @@ export const initialPlayerData: PlayerData = {
   muted: false,
   shuffle: false,
   repeat: "off",
+  context: null,
 };
 
 let seekCounter = 0;
@@ -105,16 +121,37 @@ export const createPlayerStore = (random: () => number = Math.random) =>
             return;
           }
           const autoplay = options.autoplay ?? true;
+          const context = options.context ?? null;
           const entries = toEntries(tracks);
           const start = clamp(Math.trunc(startIndex), 0, entries.length - 1);
           const baseOrder = entries.map((e) => e.uid);
           if (get().shuffle) {
             const current = entries[start];
             const rest = shuffled(entries.filter((_, i) => i !== start), random);
-            set({ queue: [current, ...rest], baseOrder, ...moveTo(0, autoplay) });
+            set({ queue: [current, ...rest], baseOrder, context, ...moveTo(0, autoplay) });
           } else {
-            set({ queue: entries, baseOrder, ...moveTo(start, autoplay) });
+            set({ queue: entries, baseOrder, context, ...moveTo(start, autoplay) });
           }
+        },
+
+        restoreQueue: (tracks, index, { positionSeconds, shuffle, repeat, context }) => {
+          if (tracks.length === 0) {
+            set({ ...resetPlayback(), queue: [], baseOrder: [], shuffle, repeat, context: null });
+            return;
+          }
+          const entries = toEntries(tracks);
+          const start = clamp(Math.trunc(index), 0, entries.length - 1);
+          const time = Math.max(0, positionSeconds);
+          set({
+            queue: entries,
+            baseOrder: entries.map((e) => e.uid),
+            shuffle,
+            repeat,
+            context,
+            ...moveTo(start, false),
+            currentTime: time,
+            seekRequest: time > 0 ? seekTo(time) : null,
+          });
         },
 
         playNext: (tracks) => {
@@ -183,7 +220,7 @@ export const createPlayerStore = (random: () => number = Math.random) =>
           });
         },
 
-        clearQueue: () => set({ ...resetPlayback(), queue: [], baseOrder: [] }),
+        clearQueue: () => set({ ...resetPlayback(), queue: [], baseOrder: [], context: null }),
 
         jumpTo: (target) => {
           const { queue } = get();
@@ -299,7 +336,7 @@ export const createPlayerStore = (random: () => number = Math.random) =>
         setStatus: (status, error = null) => set({ status, error }),
         setPlaying: (playing) => set({ isPlaying: playing && get().queue.length > 0 }),
 
-        reset: () => set({ ...resetPlayback(), queue: [], baseOrder: [] }),
+        reset: () => set({ ...resetPlayback(), queue: [], baseOrder: [], context: null }),
       }),
       {
         name: "sonara.player",
@@ -316,6 +353,7 @@ export const createPlayerStore = (random: () => number = Math.random) =>
           muted: state.muted,
           shuffle: state.shuffle,
           repeat: state.repeat,
+          context: state.context,
         }),
         merge: (persisted, current) => {
           const p = (persisted ?? {}) as Partial<PlayerData>;
@@ -332,6 +370,7 @@ export const createPlayerStore = (random: () => number = Math.random) =>
             muted: typeof p.muted === "boolean" ? p.muted : current.muted,
             shuffle: typeof p.shuffle === "boolean" ? p.shuffle : current.shuffle,
             repeat: p.repeat === "all" || p.repeat === "one" || p.repeat === "off" ? p.repeat : current.repeat,
+            context: queue.length > 0 && p.context && typeof p.context === "object" ? p.context : null,
             isPlaying: false,
             status: queue.length > 0 ? "loading" : "idle",
           };

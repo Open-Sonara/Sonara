@@ -37,11 +37,12 @@ export function validateLibrarySettings(value: LibrarySettings): FieldErrors {
   return errors;
 }
 
-export function validateBackgroundSettings(value: BackgroundSettings): FieldErrors {
+/** `maxDownloadConcurrency` comes from GET /settings/limits (the deployment ceiling). */
+export function validateBackgroundSettings(value: BackgroundSettings, maxDownloadConcurrency = 64): FieldErrors {
   const errors: FieldErrors = {};
   const interval = validateIntegerRange(value.scan_interval_minutes, 15, 10080, "number of minutes");
   if (interval) errors.scan_interval_minutes = interval;
-  const concurrency = validateIntegerRange(value.download_concurrency, 1, 64, "number");
+  const concurrency = validateIntegerRange(value.download_concurrency, 1, Math.max(1, maxDownloadConcurrency), "number");
   if (concurrency) errors.download_concurrency = concurrency;
   const refresh = validateIntegerRange(value.metadata_refresh_days, 1, 3650, "number of days");
   if (refresh) errors.metadata_refresh_days = refresh;

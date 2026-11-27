@@ -95,3 +95,10 @@ describe("helpers", () => {
     expect(linesToList(" a \r\n\nb\n  ")).toEqual(["a", "b"]);
   });
 });
+
+describe("download concurrency limit", () => {
+  it("uses the deployment ceiling from /settings/limits", () => {
+    expect(validateBackgroundSettings(background({ download_concurrency: 4 }), 4)).toEqual({});
+    expect(validateBackgroundSettings(background({ download_concurrency: 5 }), 4)).toHaveProperty("download_concurrency", "Use a whole number between 1 and 4.");
+  });
+});

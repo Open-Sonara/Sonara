@@ -3,7 +3,7 @@
 import type { ReactNode } from "react";
 import { AccountSettingsFields } from "@/components/settings/account-settings-fields";
 import { AudioSettingsFields } from "@/components/settings/audio-settings-fields";
-import { BackgroundSettingsFields } from "@/components/settings/background-settings-fields";
+import { BackgroundSettingsFields, useSettingsLimits } from "@/components/settings/background-settings-fields";
 import { LibrarySettingsFields } from "@/components/settings/library-settings-fields";
 import { PageIntro, SettingsSection } from "@/components/settings/settings-section";
 import { RequirePermission } from "@/components/settings/settings-nav";
@@ -82,6 +82,8 @@ function GroupForm<G extends SettingsGroup>({
 }
 
 function ServerSettings() {
+  const limits = useSettingsLimits();
+  const max = limits.data?.max_download_concurrency;
   return (
     <div className="grid gap-5">
       <PageIntro title="Server settings" description="Preferences that apply to everyone on this server. Each group saves separately." />
@@ -115,7 +117,7 @@ function ServerSettings() {
             group="background"
             title="Background processing"
             description="Schedules for scans, metadata refresh and maintenance."
-            validate={validateBackgroundSettings}
+            validate={(value) => validateBackgroundSettings(value, max)}
             Fields={BackgroundSettingsFields}
           />
         </TabsContent>

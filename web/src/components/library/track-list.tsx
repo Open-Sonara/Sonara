@@ -1,0 +1,249 @@
+"use client";
+
+import Link from "next/link";
+import { AudioLines, MoreHorizontal, Play } from "lucide-react";
+import { Fragment, type KeyboardEvent, type ReactNode } from "react";
+import { Artwork } from "@/components/player/artwork";
+import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/ui/context-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import type { ApiTrack } from "@/lib/api/types";
+import { playTracks } from "@/lib/library/play";
+import { TRANSCODING_REQUIRED_MESSAGE, formatLabel, isPlayable } from "@/lib/library/track-mapping";
+import type { PlaybackContext } from "@/lib/player/types";
+import { formatDuration } from "@/lib/utils/format";
+import { cn } from "@/lib/utils";
+import { selectCurrentEntry, usePlayerStore } from "@/stores/player-store";
+import { LikeButton } from "./like-button";
+import { contextKit, dropdownKit, type MenuKit } from "./menu-kit";
+import { TrackMenuItems } from "./track-menu";
+
+export function ArtistLinks({ artists, className }: { artists: { id: string; name: string }[]; className?: string }) {
+  return (
+    <span className={cn("truncate", className)}>
+      {artists.map((artist, i) => (
+        <Fragment key={artist.id}>
+          {i > 0 && ", "}
+          <Link
+            href={`/artists/${artist.id}`}
+            className="rounded-sm outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+            onClick={(e) => e.stopPropagation()}
+            onDoubleClick={(e) => e.stopPropagation()}
+          >
+            {artist.name}
+          </Link>
+        </Fragment>
+      ))}
+    </span>
+  );
+}
+
+export function UnplayableBadge() {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span tabIndex={0} className="shrink-0 rounded-full border px-1.5 py-px text-[0.625rem] font-medium uppercase tracking-wide text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          Needs transcoding
+        </span>
+      </TooltipTrigger>
+      <TooltipContent>{TRANSCODING_REQUIRED_MESSAGE}</TooltipContent>
+    </Tooltip>
+  );
+}
+
+export interface TrackRowProps {
+  track: ApiTrack;
+  /** Number shown in the first column (track number or position). */
+  number: number | string;
+  onPlay: () => void;
+  showAlbum?: boolean;
+  showArtwork?: boolean;
+  /** Extra items appended to the row's menus. */
+  menuExtra?: (kit: MenuKit) => ReactNode;
+  /** Leading controls (selection checkbox, drag handle). */
+  leading?: ReactNode;
+  selected?: boolean;
+  className?: string;
+  /** Additional props for the row element (drag and drop). */
+  rowProps?: React.HTMLAttributes<HTMLDivElement> & { "data-index"?: number };
+  trailingMeta?: ReactNode;
+}
+
+/**
+ * One track row: double-click or Enter plays, right-click or the "More"
+ * button opens the same actions menu.
+ */
+export function TrackRow({
+  track,
+  number,
+  onPlay,
+  showAlbum = false,
+  showArtwork = false,
+  menuExtra,
+  leading,
+  selected = false,
+  className,
+  rowProps,
+  trailingMeta,
+}: TrackRowProps) {
+  const isCurrent = usePlayerStore((s) => selectCurrentEntry(s)?.track.id === track.id);
+  const isPlaying = usePlayerStore((s) => s.isPlaying);
+  const playable = isPlayable(track);
+
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.target !== event.currentTarget) return;
+    if (event.key === "Enter") {
+      event.preventDefault();
+      if (playable) onPlay();
+    }
+    rowProps?.onKeyDown?.(event);
+  };
+
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger asChild>
+        <div
+          {...rowProps}
+          role="listitem"
+          tabIndex={0}
+          aria-label={`${track.title} by ${track.artists.map((a) => a.name).join(", ")}${playable ? "" : ", needs transcoding"}`}
+          aria-current={isCurrent ? "true" : undefined}
+          data-selected={selected || undefined}
+          data-testid="track-row"
+          onDoubleClick={() => playable && onPlay()}
+          onKeyDown={onKeyDown}
+          className={cn(
+            "group grid min-w-0 items-center gap-3 rounded-lg px-2 py-1.5 outline-none transition-colors duration-150",
+            "grid-cols-[auto_2rem_minmax(0,1fr)_auto] md:grid-cols-[auto_2rem_minmax(0,1.5fr)_minmax(0,1fr)_auto]",
+            !showAlbum && "md:grid-cols-[auto_2rem_minmax(0,1fr)_auto]",
+            "hover:bg-accent/60 focus-visible:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring",
+            selected && "bg-brand/10 hover:bg-brand/15",
+            !playable && "text-muted-foreground",
+            className,
+            rowProps?.className,
+          )}
+        >
+          <div className="flex items-center">{leading}</div>
+          <div className="relative grid size-8 place-items-center">
+            <span
+              className={cn(
+                "font-mono text-xs tabular-nums text-muted-foreground",
+                playable && "group-hover:invisible group-focus-within:invisible",
+                isCurrent && "invisible",
+              )}
+            >
+              {number}
+            </span>
+            {isCurrent && (
+              <AudioLines className={cn("absolute size-4 text-brand", playable && "group-hover:invisible", !isPlaying && "opacity-60")} aria-hidden />
+            )}
+            {playable && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onPlay();
+                }}
+                aria-label={`Play ${track.title}`}
+                tabIndex={-1}
+                className="absolute inset-0 hidden place-items-center rounded-md text-foreground outline-none group-hover:grid group-focus-within:grid"
+              >
+                <Play className="size-4" fill="currentColor" aria-hidden />
+              </button>
+            )}
+          </div>
+          <div className="flex min-w-0 items-center gap-3">
+            {showArtwork && <Artwork src={track.artwork_url} size={64} className="size-10" sizes="40px" />}
+            <div className="min-w-0">
+              <div className="flex min-w-0 items-center gap-2">
+                <span className={cn("truncate text-sm font-medium", isCurrent && "text-brand-text", !playable && "opacity-70")}>{track.title}</span>
+                {track.explicit && (
+                  <span className="shrink-0 rounded-sm bg-muted px-1 text-[0.6rem] font-semibold text-muted-foreground" aria-label="Explicit">
+                    E
+                  </span>
+                )}
+                {!playable && <UnplayableBadge />}
+              </div>
+              <ArtistLinks artists={track.artists} className="block text-xs text-muted-foreground" />
+            </div>
+          </div>
+          {showAlbum && (
+            <div className="hidden min-w-0 md:block">
+              {track.album ? (
+                <Link
+                  href={`/albums/${track.album.id}`}
+                  className="block truncate rounded-sm text-sm text-muted-foreground outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+                  onDoubleClick={(e) => e.stopPropagation()}
+                >
+                  {track.album.title}
+                </Link>
+              ) : (
+                <span className="text-sm text-muted-foreground">—</span>
+              )}
+            </div>
+          )}
+          <div className="flex items-center gap-1">
+            {trailingMeta}
+            <span className="hidden w-24 truncate text-right font-mono text-[0.7rem] text-muted-foreground lg:inline-block" title={formatLabel(track.format)}>
+              {formatLabel(track.format)}
+            </span>
+            <LikeButton trackId={track.id} initial={track.liked ?? false} title={track.title} className="opacity-100 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 md:aria-pressed:opacity-100" />
+            <span className="w-11 text-right font-mono text-xs tabular-nums text-muted-foreground">{formatDuration(track.duration_ms / 1000)}</span>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  aria-label={`More actions for ${track.title}`}
+                  onDoubleClick={(e) => e.stopPropagation()}
+                  className="grid size-8 place-items-center rounded-full text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:bg-accent"
+                >
+                  <MoreHorizontal className="size-4" aria-hidden />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-56">
+                <TrackMenuItems kit={dropdownKit} track={track} extra={menuExtra?.(dropdownKit)} />
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+        </div>
+      </ContextMenuTrigger>
+      <ContextMenuContent className="w-56">
+        <TrackMenuItems kit={contextKit} track={track} extra={menuExtra?.(contextKit)} />
+      </ContextMenuContent>
+    </ContextMenu>
+  );
+}
+
+/** A simple (non-virtualised) list of track rows that plays within `context`. */
+export function TrackList({
+  tracks,
+  context,
+  label,
+  showAlbum = false,
+  showArtwork = false,
+  numbering = "track",
+  className,
+}: {
+  tracks: ApiTrack[];
+  context: PlaybackContext;
+  label: string;
+  showAlbum?: boolean;
+  showArtwork?: boolean;
+  numbering?: "track" | "index";
+  className?: string;
+}) {
+  return (
+    <div role="list" aria-label={label} className={cn("grid min-w-0 gap-0.5", className)}>
+      {tracks.map((track, index) => (
+        <TrackRow
+          key={`${track.id}-${index}`}
+          track={track}
+          number={numbering === "track" ? (track.track_number ?? index + 1) : index + 1}
+          onPlay={() => playTracks(tracks, index, { context })}
+          showAlbum={showAlbum}
+          showArtwork={showArtwork}
+        />
+      ))}
+    </div>
+  );
+}
