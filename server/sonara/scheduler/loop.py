@@ -13,6 +13,7 @@ from sonara.core.redis import get_redis
 from sonara.db.session import session_scope
 from sonara.services import scheduling
 from sonara.services.health import SCHEDULER_HEARTBEAT_KEY, write_heartbeat
+from sonara.services.library import scanner
 
 logger = logging.getLogger("sonara.scheduler")
 
@@ -42,6 +43,9 @@ class Scheduler:
 
         with session_scope() as db:
             due = scheduling.claim_due(db)
+        with session_scope() as db:
+            # Requeue durable jobs whose worker died or whose broker message was lost.
+            scanner.reconcile_scans(db)
         # Enqueue after commit: if enqueueing fails the task simply runs at its next interval.
         for task in due:
             try:

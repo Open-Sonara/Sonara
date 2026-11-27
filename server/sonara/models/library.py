@@ -1,12 +1,30 @@
 from __future__ import annotations
 
-from datetime import datetime
+import uuid
+from datetime import date, datetime
+from typing import Any
 
-from sqlalchemy import Boolean, CheckConstraint, String, Text, text
-from sqlalchemy.dialects.postgresql import ARRAY
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    CheckConstraint,
+    Computed,
+    Date,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    LargeBinary,
+    SmallInteger,
+    String,
+    Text,
+    func,
+    text,
+)
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, TSVECTOR
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from sonara.db.base import Base, Timestamps, UUIDPrimaryKey
+from sonara.db.base import Base, CreatedAt, Timestamps, UUIDPrimaryKey
 
 
 class LibraryRoot(UUIDPrimaryKey, Timestamps, Base):
@@ -27,3 +45,282 @@ class LibraryRoot(UUIDPrimaryKey, Timestamps, Base):
     last_scan_completed_at: Mapped[datetime | None]
 
     __table_args__ = (CheckConstraint("NOT (read_only AND managed)", name="managed_requires_writable"),)
+
+
+class Artwork(UUIDPrimaryKey, CreatedAt, Base):
+    """Content-addressed image stored under the artwork directory, with pre-rendered thumbnails."""
+
+    __tablename__ = "artwork"
+
+    sha256: Mapped[bytes] = mapped_column(LargeBinary(32), unique=True, nullable=False)
+    mime_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    width: Mapped[int] = mapped_column(Integer, nullable=False)
+    height: Mapped[int] = mapped_column(Integer, nullable=False)
+    storage_path: Mapped[str] = mapped_column(Text, nullable=False)
+    thumbnail_sizes: Mapped[list[int]] = mapped_column(
+        ARRAY(Integer), nullable=False, server_default=text("'{}'::integer[]")
+    )
+    source: Mapped[str] = mapped_column(String(24), nullable=False)
+    dominant_colors: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'{}'::jsonb")
+    )
+
+    __table_args__ = (
+        CheckConstraint(
+            "source IN ('embedded', 'folder', 'cover_art_archive', 'user', 'generated')", name="source"
+        ),
+    )
+
+
+class Artist(UUIDPrimaryKey, Timestamps, Base):
+    __tablename__ = "artists"
+
+    name: Mapped[str] = mapped_column(String(500), nullable=False)
+    sort_name: Mapped[str] = mapped_column(String(500), nullable=False)
+    name_normalized: Mapped[str] = mapped_column(String(500), nullable=False)
+    musicbrainz_id: Mapped[uuid.UUID | None] = mapped_column(unique=True)
+    biography: Mapped[str | None] = mapped_column(Text)
+    biography_source: Mapped[str | None] = mapped_column(String(64))
+    artwork_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("artwork.id", ondelete="SET NULL"))
+
+    __table_args__ = (
+        Index(
+            "uq_artists_name_without_mbid",
+            "name_normalized",
+            unique=True,
+            postgresql_where=text("musicbrainz_id IS NULL"),
+        ),
+        Index("ix_artists_sort_name", "sort_name"),
+        Index(
+            "ix_artists_name_trgm",
+            "name_normalized",
+            postgresql_using="gin",
+            postgresql_ops={"name_normalized": "gin_trgm_ops"},
+        ),
+    )
+
+
+class Album(UUIDPrimaryKey, Timestamps, Base):
+    __tablename__ = "albums"
+
+    title: Mapped[str] = mapped_column(String(500), nullable=False)
+    title_normalized: Mapped[str] = mapped_column(String(500), nullable=False)
+    album_artist_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("artists.id", ondelete="RESTRICT"), nullable=False
+    )
+    release_date: Mapped[date | None] = mapped_column(Date)
+    release_year: Mapped[int | None] = mapped_column(SmallInteger)
+    original_year: Mapped[int | None] = mapped_column(SmallInteger)
+    album_type: Mapped[str] = mapped_column(String(16), nullable=False, server_default="album")
+    total_discs: Mapped[int | None] = mapped_column(SmallInteger)
+    total_tracks: Mapped[int | None] = mapped_column(SmallInteger)
+    label: Mapped[str | None] = mapped_column(String(300))
+    compilation: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    musicbrainz_release_id: Mapped[uuid.UUID | None]
+    musicbrainz_release_group_id: Mapped[uuid.UUID | None]
+    artwork_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("artwork.id", ondelete="SET NULL"))
+
+    album_artist: Mapped[Artist] = relationship(lazy="joined")
+
+    __table_args__ = (
+        Index(
+            "uq_albums_artist_title_without_mbid",
+            "album_artist_id",
+            "title_normalized",
+            unique=True,
+            postgresql_where=text("musicbrainz_release_id IS NULL"),
+        ),
+        Index("uq_albums_mb_release", "musicbrainz_release_id", unique=True),
+        Index(
+            "ix_albums_title_trgm",
+            "title_normalized",
+            postgresql_using="gin",
+            postgresql_ops={"title_normalized": "gin_trgm_ops"},
+        ),
+        CheckConstraint(
+            "album_type IN ('album', 'single', 'ep', 'compilation', 'live', 'soundtrack', 'other')",
+            name="album_type",
+        ),
+    )
+
+
+class Track(UUIDPrimaryKey, Timestamps, Base):
+    """A recording as it appears in the library. One track may have several audio files."""
+
+    __tablename__ = "tracks"
+
+    title: Mapped[str] = mapped_column(String(500), nullable=False)
+    title_normalized: Mapped[str] = mapped_column(String(500), nullable=False)
+    version_tags: Mapped[list[str]] = mapped_column(
+        ARRAY(String(32)), nullable=False, server_default=text("'{}'::varchar[]")
+    )
+    album_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("albums.id", ondelete="SET NULL"))
+    disc_number: Mapped[int | None] = mapped_column(SmallInteger)
+    track_number: Mapped[int | None] = mapped_column(SmallInteger)
+    duration_ms: Mapped[int | None] = mapped_column(Integer)
+    release_year: Mapped[int | None] = mapped_column(SmallInteger)
+    explicit: Mapped[bool | None]
+    isrc: Mapped[str | None] = mapped_column(String(15))
+    musicbrainz_recording_id: Mapped[uuid.UUID | None]
+    composer: Mapped[str | None] = mapped_column(String(500))
+    primary_audio_file_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("audio_files.id", ondelete="SET NULL", use_alter=True)
+    )
+    available: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
+    lyrics_status: Mapped[str] = mapped_column(String(16), nullable=False, server_default="unknown")
+    search_text: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    search_vector: Mapped[str] = mapped_column(
+        TSVECTOR, Computed("to_tsvector('simple'::regconfig, search_text)", persisted=True)
+    )
+    added_at: Mapped[datetime] = mapped_column(server_default=func.now(), nullable=False)
+
+    album: Mapped[Album | None] = relationship(lazy="joined")
+    artist_links: Mapped[list[TrackArtist]] = relationship(
+        lazy="selectin",
+        order_by="(TrackArtist.role, TrackArtist.position)",
+        cascade="all, delete-orphan",
+        back_populates="track",
+    )
+    primary_audio_file: Mapped[AudioFile | None] = relationship(
+        foreign_keys=[primary_audio_file_id], lazy="joined", post_update=True
+    )
+
+    __table_args__ = (
+        Index("ix_tracks_album", "album_id", "disc_number", "track_number"),
+        Index("ix_tracks_added_at", "added_at"),
+        Index("ix_tracks_title", "title_normalized"),
+        Index("ix_tracks_isrc", "isrc"),
+        Index("ix_tracks_mb_recording", "musicbrainz_recording_id"),
+        Index("ix_tracks_search_vector", "search_vector", postgresql_using="gin"),
+        Index(
+            "ix_tracks_search_trgm",
+            "search_text",
+            postgresql_using="gin",
+            postgresql_ops={"search_text": "gin_trgm_ops"},
+        ),
+        CheckConstraint("lyrics_status IN ('unknown', 'available', 'synced', 'none')", name="lyrics_status"),
+    )
+
+    def _artists_with_role(self, role: str) -> list[Artist]:
+        links = sorted(
+            (link for link in self.artist_links if link.role == role), key=lambda link: link.position
+        )
+        return [link.artist for link in links]
+
+    @property
+    def primary_artists(self) -> list[Artist]:
+        return self._artists_with_role("primary")
+
+    @property
+    def display_artists(self) -> list[Artist]:
+        """Primary artists in tag order, then featured artists."""
+        return self._artists_with_role("primary") + self._artists_with_role("featured")
+
+
+class TrackArtist(Base):
+    __tablename__ = "track_artists"
+
+    track_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tracks.id", ondelete="CASCADE"), primary_key=True)
+    artist_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("artists.id", ondelete="RESTRICT"), primary_key=True
+    )
+    role: Mapped[str] = mapped_column(String(16), primary_key=True)
+    position: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default="0")
+
+    track: Mapped[Track] = relationship(back_populates="artist_links")
+    artist: Mapped[Artist] = relationship(lazy="joined")
+
+    __table_args__ = (
+        Index("ix_track_artists_artist", "artist_id", "role"),
+        CheckConstraint("role IN ('primary', 'featured', 'remixer', 'composer', 'producer')", name="role"),
+    )
+
+
+class AudioFile(UUIDPrimaryKey, Base):
+    __tablename__ = "audio_files"
+
+    track_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("tracks.id", ondelete="SET NULL"))
+    library_root_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("library_roots.id", ondelete="RESTRICT"), nullable=False
+    )
+    relative_path: Mapped[str] = mapped_column(Text, nullable=False)
+    size_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    mtime: Mapped[datetime] = mapped_column(nullable=False)
+    content_hash: Mapped[bytes | None] = mapped_column(LargeBinary(32))
+    codec: Mapped[str] = mapped_column(String(24), nullable=False)
+    container: Mapped[str] = mapped_column(String(24), nullable=False)
+    bitrate_kbps: Mapped[int | None] = mapped_column(Integer)
+    sample_rate_hz: Mapped[int | None] = mapped_column(Integer)
+    bit_depth: Mapped[int | None] = mapped_column(SmallInteger)
+    channels: Mapped[int | None] = mapped_column(SmallInteger)
+    duration_ms: Mapped[int | None] = mapped_column(Integer)
+    lossless: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    replaygain_track_db: Mapped[float | None] = mapped_column(Float)
+    replaygain_album_db: Mapped[float | None] = mapped_column(Float)
+    replaygain_track_peak: Mapped[float | None] = mapped_column(Float)
+    has_embedded_lyrics: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    status: Mapped[str] = mapped_column(String(16), nullable=False, server_default="present")
+    status_detail: Mapped[str | None] = mapped_column(Text)
+    missing_since: Mapped[datetime | None]
+    artwork_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("artwork.id", ondelete="SET NULL"))
+    tags_raw: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'{}'::jsonb")
+    )
+    acquired_at: Mapped[datetime | None]
+    scanned_at: Mapped[datetime] = mapped_column(server_default=func.now(), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now(), nullable=False)
+
+    library_root: Mapped[LibraryRoot] = relationship(lazy="joined")
+
+    __table_args__ = (
+        Index("uq_audio_files_root_path", "library_root_id", "relative_path", unique=True),
+        Index("ix_audio_files_track", "track_id"),
+        Index("ix_audio_files_content_hash", "content_hash"),
+        CheckConstraint("status IN ('present', 'missing', 'unreadable')", name="status"),
+    )
+
+
+class LibraryScan(UUIDPrimaryKey, Base):
+    """A durable scan job. The worker claims it; the scheduler requeues it if the worker dies."""
+
+    __tablename__ = "library_scans"
+
+    library_root_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("library_roots.id", ondelete="CASCADE")
+    )
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    state: Mapped[str] = mapped_column(String(16), nullable=False, server_default="queued")
+    trigger: Mapped[str] = mapped_column(String(16), nullable=False, server_default="manual")
+    requested_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    files_seen: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    files_added: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    files_updated: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    files_unchanged: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    files_missing: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    errors: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    error_samples: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'[]'::jsonb")
+    )
+    attempts: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default="0")
+    message: Mapped[str | None] = mapped_column(Text)
+    worker_id: Mapped[str | None] = mapped_column(String(128))
+    heartbeat_at: Mapped[datetime | None]
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now(), nullable=False)
+    started_at: Mapped[datetime | None]
+    finished_at: Mapped[datetime | None]
+
+    library_root: Mapped[LibraryRoot | None] = relationship(lazy="joined")
+
+    __table_args__ = (
+        CheckConstraint("kind IN ('full', 'incremental')", name="kind"),
+        CheckConstraint("state IN ('queued', 'running', 'completed', 'failed', 'cancelled')", name="state"),
+        CheckConstraint("trigger IN ('manual', 'scheduled', 'setup', 'root_added', 'watch')", name="trigger"),
+        # At most one active scan per root (NULL root = all roots).
+        Index(
+            "uq_library_scans_active",
+            text("coalesce(library_root_id, '00000000-0000-0000-0000-000000000000'::uuid)"),
+            unique=True,
+            postgresql_where=text("state IN ('queued', 'running')"),
+        ),
+        Index("ix_library_scans_created", "created_at"),
+    )

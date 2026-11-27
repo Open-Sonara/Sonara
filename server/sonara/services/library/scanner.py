@@ -1,0 +1,510 @@
+"""Library scanner: walks library roots and keeps the catalog in sync with the filesystem.
+
+* Incremental scans skip files whose size and modification time are unchanged.
+* Full scans re-read every file.
+* Files that disappear are marked ``missing`` (never deleted from the catalog automatically), unless
+  the whole root looks unmounted, in which case nothing is marked missing.
+* Directory symlinks are not followed; file symlinks resolving outside the root are ignored.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import re
+import socket
+import stat
+import uuid
+import zlib
+from collections.abc import Iterator
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+from sqlalchemy import select, text, update
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from sonara.core.ids import uuid7
+from sonara.core.paths import is_within
+from sonara.core.timeutil import utcnow
+from sonara.db.session import get_engine, get_sessionmaker
+from sonara.models import AudioFile, LibraryRoot, LibraryScan, User
+from sonara.services.library import artwork as artwork_service
+from sonara.services.library.catalog import CatalogCache, apply_metadata, prune_orphans, refresh_availability
+from sonara.services.library.tags import SUPPORTED_EXTENSIONS, UnreadableAudio, read_metadata
+from sonara.services.settings import LibrarySettings, get_group
+from sonara.worker import dispatch
+
+logger = logging.getLogger(__name__)
+
+COMMIT_EVERY = 100
+MAX_ERROR_SAMPLES = 20
+STALE_HEARTBEAT = timedelta(minutes=10)
+REENQUEUE_AFTER = timedelta(minutes=5)
+MAX_ATTEMPTS = 3
+ACTIVE_STATES = ("queued", "running")
+
+
+# --- exclusion patterns ----------------------------------------------------------------------------------
+
+
+def compile_glob(pattern: str) -> re.Pattern[str]:
+    """Translate a glob with ``**`` support into a regex matching POSIX relative paths."""
+    out, i = [], 0
+    while i < len(pattern):
+        if pattern.startswith("**/", i):
+            out.append("(?:.*/)?")
+            i += 3
+        elif pattern.startswith("**", i):
+            out.append(".*")
+            i += 2
+        elif pattern[i] == "*":
+            out.append("[^/]*")
+            i += 1
+        elif pattern[i] == "?":
+            out.append("[^/]")
+            i += 1
+        else:
+            out.append(re.escape(pattern[i]))
+            i += 1
+    return re.compile("^" + "".join(out) + "$")
+
+
+@dataclass(frozen=True, slots=True)
+class Exclusions:
+    patterns: tuple[re.Pattern[str], ...]
+
+    @classmethod
+    def from_globs(cls, globs: list[str]) -> Exclusions:
+        return cls(tuple(compile_glob(g) for g in globs))
+
+    def excludes(self, relative: str, *, is_dir: bool = False) -> bool:
+        candidates = [relative, relative + "/"] if is_dir else [relative]
+        return any(p.match(c) for p in self.patterns for c in candidates)
+
+
+@dataclass(frozen=True, slots=True)
+class FoundFile:
+    relative: str
+    path: Path
+    size: int
+    mtime: datetime
+
+
+def walk_root(root: Path, exclusions: Exclusions) -> Iterator[FoundFile]:
+    real_root = Path(os.path.realpath(root))
+    for dirpath, dirnames, filenames in os.walk(real_root, followlinks=False, onerror=lambda _e: None):
+        current = Path(dirpath)
+        rel_dir = current.relative_to(real_root).as_posix()
+        rel_dir = "" if rel_dir == "." else rel_dir
+        dirnames[:] = sorted(
+            d for d in dirnames if not exclusions.excludes(f"{rel_dir}/{d}".lstrip("/"), is_dir=True)
+        )
+        for name in sorted(filenames):
+            if os.path.splitext(name)[1].lower() not in SUPPORTED_EXTENSIONS:
+                continue
+            rel = f"{rel_dir}/{name}".lstrip("/")
+            if exclusions.excludes(rel):
+                continue
+            full = current / name
+            try:
+                st = full.stat()
+                if full.is_symlink() and not is_within(Path(os.path.realpath(full)), real_root):
+                    continue
+            except OSError:
+                continue
+            if not stat.S_ISREG(st.st_mode):
+                continue
+            yield FoundFile(
+                rel, full, st.st_size, datetime.fromtimestamp(st.st_mtime, UTC).replace(microsecond=0)
+            )
+
+
+# --- scan requests ---------------------------------------------------------------------------------------
+
+
+def active_scan(db: Session, root_id: uuid.UUID | None) -> LibraryScan | None:
+    condition = (
+        LibraryScan.library_root_id.is_(None) if root_id is None else LibraryScan.library_root_id == root_id
+    )
+    return db.scalar(select(LibraryScan).where(condition, LibraryScan.state.in_(ACTIVE_STATES)))
+
+
+def request_scan(
+    db: Session,
+    *,
+    root_id: uuid.UUID | None,
+    kind: str,
+    trigger: str,
+    requested_by: User | None = None,
+    enqueue: bool = True,
+) -> tuple[LibraryScan, bool]:
+    """Create a queued scan (or return the active one). Returns ``(scan, created)``."""
+    existing = active_scan(db, root_id)
+    if existing is not None:
+        return existing, False
+    stmt = (
+        insert(LibraryScan)
+        .values(
+            id=uuid7(),
+            library_root_id=root_id,
+            kind=kind,
+            trigger=trigger,
+            requested_by_id=requested_by.id if requested_by else None,
+            heartbeat_at=utcnow(),
+        )
+        .on_conflict_do_nothing()
+        .returning(LibraryScan.id)
+    )
+    new_id = db.execute(stmt).scalar()
+    if new_id is None:  # lost a race with another request
+        scan = active_scan(db, root_id)
+        assert scan is not None
+        return scan, False
+    scan = db.get(LibraryScan, new_id)
+    assert scan is not None
+    if enqueue:
+        dispatch.enqueue_after_commit(db, "library.scan", queue="default", scan_id=str(scan.id))
+    return scan, True
+
+
+def cancel_scan(db: Session, scan: LibraryScan) -> None:
+    if scan.state in ACTIVE_STATES:
+        scan.state = "cancelled"
+        scan.finished_at = utcnow()
+        scan.message = "Cancelled"
+        db.flush()
+
+
+# --- scan execution -----------------------------------------------------------------------------------------
+
+
+class _ScanCancelled(Exception):
+    pass
+
+
+@dataclass(slots=True)
+class _Counters:
+    seen: int = 0
+    added: int = 0
+    updated: int = 0
+    unchanged: int = 0
+    missing: int = 0
+    errors: int = 0
+
+
+class ScanRunner:
+    def __init__(self, scan_id: uuid.UUID, worker_id: str | None = None) -> None:
+        self.scan_id = scan_id
+        self.worker_id = worker_id or socket.gethostname()
+        self.counters = _Counters()
+        self.error_samples: list[dict[str, str]] = []
+        self.cache = CatalogCache()
+        self._folder_art: dict[Path, uuid.UUID | None] = {}
+
+    # Persistence helpers ---------------------------------------------------------------------------------
+    def _checkpoint(self, db: Session, message: str | None = None) -> None:
+        values: dict[str, object] = {
+            "files_seen": self.counters.seen,
+            "files_added": self.counters.added,
+            "files_updated": self.counters.updated,
+            "files_unchanged": self.counters.unchanged,
+            "files_missing": self.counters.missing,
+            "errors": self.counters.errors,
+            "error_samples": self.error_samples,
+            "heartbeat_at": utcnow(),
+        }
+        if message is not None:
+            values["message"] = message
+        db.execute(update(LibraryScan).where(LibraryScan.id == self.scan_id).values(**values))
+        db.commit()
+        state = db.scalar(select(LibraryScan.state).where(LibraryScan.id == self.scan_id))
+        if state == "cancelled":
+            raise _ScanCancelled
+
+    def _record_error(self, relative: str, error: str) -> None:
+        self.counters.errors += 1
+        if len(self.error_samples) < MAX_ERROR_SAMPLES:
+            self.error_samples.append({"path": relative, "error": error[:300]})
+
+    # Main entry --------------------------------------------------------------------------------------------
+    def run(self) -> str:
+        session_factory = get_sessionmaker()
+        with session_factory() as db:
+            claimed = db.execute(
+                update(LibraryScan)
+                .where(LibraryScan.id == self.scan_id, LibraryScan.state == "queued")
+                .values(
+                    state="running",
+                    started_at=utcnow(),
+                    heartbeat_at=utcnow(),
+                    worker_id=self.worker_id[:128],
+                    attempts=LibraryScan.attempts + 1,
+                )
+                .returning(LibraryScan.kind, LibraryScan.library_root_id)
+            ).first()
+            db.commit()
+            if claimed is None:
+                return "skipped"
+            kind, root_id = claimed
+            try:
+                roots = self._roots(db, root_id)
+                for root in roots:
+                    self._scan_root(db, root, full=kind == "full")
+                prune_orphans(db)
+                db.execute(
+                    update(LibraryScan)
+                    .where(LibraryScan.id == self.scan_id, LibraryScan.state == "running")
+                    .values(state="completed", finished_at=utcnow())
+                )
+                self._checkpoint(db, self._summary())
+                return "completed"
+            except _ScanCancelled:
+                db.rollback()
+                return "cancelled"
+            except Exception as exc:
+                logger.exception("library scan failed", extra={"scan_id": str(self.scan_id)})
+                db.rollback()
+                db.execute(
+                    update(LibraryScan)
+                    .where(LibraryScan.id == self.scan_id)
+                    .values(
+                        state="failed", finished_at=utcnow(), message=f"{type(exc).__name__}: {exc}"[:2000]
+                    )
+                )
+                db.commit()
+                return "failed"
+
+    def _summary(self) -> str:
+        c = self.counters
+        return (
+            f"{c.seen} files: {c.added} added, {c.updated} updated, {c.unchanged} unchanged, "
+            f"{c.missing} missing, {c.errors} errors"
+        )
+
+    def _roots(self, db: Session, root_id: uuid.UUID | None) -> list[LibraryRoot]:
+        stmt = select(LibraryRoot).where(LibraryRoot.enabled.is_(True)).order_by(LibraryRoot.name)
+        if root_id is not None:
+            stmt = select(LibraryRoot).where(LibraryRoot.id == root_id)
+        return list(db.scalars(stmt))
+
+    def _scan_root(self, db: Session, root: LibraryRoot, *, full: bool) -> None:
+        root_path = Path(root.path)
+        if not root_path.is_dir():
+            self._record_error(root.path, "library folder is not available (unmounted or removed)")
+            self._checkpoint(db)
+            return
+
+        # Serialize scans of the same root across workers with an advisory lock held on its own connection.
+        lock_key = zlib.crc32(root.id.bytes) & 0x7FFFFFFF
+        with get_engine().connect() as lock_conn:
+            if not lock_conn.execute(text("SELECT pg_try_advisory_lock(42, :k)"), {"k": lock_key}).scalar():
+                self._record_error(root.path, "another scan of this library is already running")
+                return
+            try:
+                self._scan_root_locked(db, root, root_path, full=full)
+            finally:
+                lock_conn.execute(text("SELECT pg_advisory_unlock(42, :k)"), {"k": lock_key})
+                lock_conn.commit()
+
+    def _scan_root_locked(self, db: Session, root: LibraryRoot, root_path: Path, *, full: bool) -> None:
+        root_id = root.id
+        db.execute(update(LibraryRoot).where(LibraryRoot.id == root_id).values(last_scan_started_at=utcnow()))
+        db.commit()
+        settings = get_group(db, "library", LibrarySettings)
+        exclusions = Exclusions.from_globs([*settings.excluded_patterns, *(root.excluded_patterns or [])])
+
+        existing = {
+            row.relative_path: row
+            for row in db.execute(
+                select(
+                    AudioFile.id,
+                    AudioFile.relative_path,
+                    AudioFile.size_bytes,
+                    AudioFile.mtime,
+                    AudioFile.status,
+                ).where(AudioFile.library_root_id == root_id)
+            )
+        }
+        seen: set[str] = set()
+        since_commit = 0
+        for found in walk_root(root_path, exclusions):
+            seen.add(found.relative)
+            self.counters.seen += 1
+            prior = existing.get(found.relative)
+            if (
+                prior is not None
+                and not full
+                and prior.status == "present"
+                and prior.size_bytes == found.size
+                and prior.mtime == found.mtime
+            ):
+                self.counters.unchanged += 1
+            else:
+                self._process(db, root_id, found, prior.id if prior is not None else None)
+            since_commit += 1
+            if since_commit >= COMMIT_EVERY:
+                self._checkpoint(db)
+                since_commit = 0
+
+        gone = [row for rel, row in existing.items() if rel not in seen and row.status != "missing"]
+        if not seen and gone:
+            # An empty root that used to hold files is almost always an unmounted drive.
+            self._record_error(
+                root.path, "library folder is empty; not marking files missing (is it mounted?)"
+            )
+        elif gone:
+            now = utcnow()
+            ids = [row.id for row in gone]
+            for start in range(0, len(ids), 500):
+                db.execute(
+                    update(AudioFile)
+                    .where(AudioFile.id.in_(ids[start : start + 500]))
+                    .values(status="missing", missing_since=now)
+                    .execution_options(synchronize_session=False)
+                )
+            track_ids = list(
+                db.scalars(
+                    select(AudioFile.track_id).where(AudioFile.id.in_(ids), AudioFile.track_id.isnot(None))
+                )
+            )
+            refresh_availability(db, [t for t in track_ids if t is not None])
+            self.counters.missing += len(ids)
+        db.execute(
+            update(LibraryRoot).where(LibraryRoot.id == root_id).values(last_scan_completed_at=utcnow())
+        )
+        self._checkpoint(db)
+
+    def _folder_artwork(self, db: Session, found: FoundFile) -> uuid.UUID | None:
+        directory = found.path.parent
+        if directory in self._folder_art:
+            return self._folder_art[directory]
+        art_id = None
+        image_path = artwork_service.find_folder_image(directory)
+        if image_path is not None:
+            try:
+                data = (
+                    image_path.read_bytes()
+                    if image_path.stat().st_size <= artwork_service.MAX_IMAGE_BYTES
+                    else b""
+                )
+                art_id = artwork_service.store_image(db, data, source="folder").id
+            except (artwork_service.InvalidImage, OSError) as exc:
+                logger.info("ignoring folder artwork", extra={"path": str(image_path), "reason": str(exc)})
+        self._folder_art[directory] = art_id
+        return art_id
+
+    def _process(
+        self, db: Session, root_id: uuid.UUID, found: FoundFile, audio_file_id: uuid.UUID | None
+    ) -> None:
+        try:
+            meta = read_metadata(found.path)
+        except UnreadableAudio as exc:
+            self._record_error(found.relative, str(exc))
+            self._upsert_unreadable(db, root_id, found, audio_file_id, str(exc))
+            return
+
+        art_id: uuid.UUID | None = None
+        if meta.picture is not None:
+            try:
+                art_id = artwork_service.store_image(db, meta.picture.data, source="embedded").id
+            except artwork_service.InvalidImage as exc:
+                logger.info("ignoring embedded artwork", extra={"path": found.relative, "reason": str(exc)})
+        if art_id is None:
+            art_id = self._folder_artwork(db, found)
+
+        try:
+            with db.begin_nested():
+                audio = db.get(AudioFile, audio_file_id) if audio_file_id else None
+                created = audio is None
+                if audio is None:
+                    audio = AudioFile(library_root_id=root_id, relative_path=found.relative)
+                    db.add(audio)
+                audio.size_bytes = found.size
+                audio.mtime = found.mtime
+                audio.codec = meta.codec[:24]
+                audio.container = meta.container[:24]
+                audio.bitrate_kbps = meta.bitrate_kbps
+                audio.sample_rate_hz = meta.sample_rate_hz
+                audio.bit_depth = meta.bit_depth
+                audio.channels = meta.channels
+                audio.duration_ms = meta.duration_ms
+                audio.lossless = meta.lossless
+                audio.replaygain_track_db = meta.replaygain_track_db
+                audio.replaygain_album_db = meta.replaygain_album_db
+                audio.replaygain_track_peak = meta.replaygain_track_peak
+                audio.has_embedded_lyrics = meta.has_lyrics
+                audio.status = "present"
+                audio.status_detail = None
+                audio.missing_since = None
+                audio.artwork_id = art_id
+                audio.tags_raw = meta.raw
+                audio.scanned_at = utcnow()
+                db.flush()
+                apply_metadata(db, audio, meta, filename=found.path.name, artwork_id=art_id, cache=self.cache)
+        except IntegrityError as exc:
+            self.cache = CatalogCache()  # cached ids may belong to rolled-back rows
+            self._record_error(found.relative, f"database conflict: {exc.orig}")
+            return
+        if created:
+            self.counters.added += 1
+        else:
+            self.counters.updated += 1
+
+    def _upsert_unreadable(
+        self, db: Session, root_id: uuid.UUID, found: FoundFile, audio_file_id: uuid.UUID | None, error: str
+    ) -> None:
+        audio = db.get(AudioFile, audio_file_id) if audio_file_id else None
+        if audio is None:
+            audio = AudioFile(
+                library_root_id=root_id, relative_path=found.relative, codec="unknown", container="unknown"
+            )
+            db.add(audio)
+        audio.size_bytes = found.size
+        audio.mtime = found.mtime
+        audio.status = "unreadable"
+        audio.status_detail = error[:500]
+        audio.scanned_at = utcnow()
+        db.flush()
+        if audio.track_id:
+            refresh_availability(db, [audio.track_id])
+
+
+def run_scan(scan_id: uuid.UUID, worker_id: str | None = None) -> str:
+    return ScanRunner(scan_id, worker_id).run()
+
+
+# --- reconciliation (called by the scheduler) ---------------------------------------------------------------
+
+
+def reconcile_scans(db: Session) -> int:
+    """Requeue scans whose worker died and re-send queued scans whose message may have been lost."""
+    now = utcnow()
+    actions = 0
+    stale = db.scalars(
+        select(LibraryScan)
+        .where(LibraryScan.state == "running", LibraryScan.heartbeat_at < now - STALE_HEARTBEAT)
+        .with_for_update(skip_locked=True, of=LibraryScan)
+    )
+    for scan in stale:
+        actions += 1
+        if scan.attempts >= MAX_ATTEMPTS:
+            scan.state, scan.finished_at = "failed", now
+            scan.message = "The worker stopped responding too many times."
+        else:
+            scan.state, scan.heartbeat_at = "queued", now
+            scan.message = "Requeued after the worker stopped responding."
+            dispatch.enqueue_after_commit(db, "library.scan", queue="default", scan_id=str(scan.id))
+    lost = db.scalars(
+        select(LibraryScan)
+        .where(LibraryScan.state == "queued", LibraryScan.heartbeat_at < now - REENQUEUE_AFTER)
+        .with_for_update(skip_locked=True, of=LibraryScan)
+    )
+    for scan in lost:
+        actions += 1
+        scan.heartbeat_at = now
+        dispatch.enqueue_after_commit(db, "library.scan", queue="default", scan_id=str(scan.id))
+    db.flush()
+    return actions

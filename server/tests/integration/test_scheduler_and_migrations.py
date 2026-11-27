@@ -37,9 +37,10 @@ def test_ensure_system_schedules_is_idempotent(db: Session) -> None:
     scheduling.ensure_system_schedules(db)
     scheduling.ensure_system_schedules(db)
     db.commit()
-    rows = list(db.scalars(select(ScheduledTask)))
-    assert [r.task_name for r in rows] == ["maintenance.purge_sessions"]
-    assert rows[0].next_run_at > utcnow()
+    rows = list(db.scalars(select(ScheduledTask).order_by(ScheduledTask.task_name)))
+    assert [r.task_name for r in rows] == ["library.scan_scheduled", "maintenance.purge_sessions"]
+    assert all(r.next_run_at > utcnow() for r in rows)
+    assert rows[0].interval_seconds == 360 * 60  # default scan interval
 
 
 def test_claim_due_advances_and_skips_locked(db: Session) -> None:

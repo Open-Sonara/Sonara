@@ -1,0 +1,449 @@
+"""Read embedded tags and technical properties from audio files with Mutagen.
+
+Normalizes the three major tag families (ID3, Vorbis comments, MP4 atoms) into one structure.
+FFprobe is used as a fallback for technical properties of formats Mutagen cannot parse.
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import logging
+import re
+import shutil
+import subprocess
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import mutagen
+from mutagen.flac import Picture
+from mutagen.id3 import ID3
+from mutagen.mp4 import MP4Tags
+
+from sonara.services.library.text import clean, split_artists
+
+logger = logging.getLogger(__name__)
+
+SUPPORTED_EXTENSIONS = frozenset(
+    {".mp3", ".flac", ".m4a", ".m4b", ".mp4", ".aac", ".alac", ".opus", ".ogg", ".oga",
+     ".wav", ".aif", ".aiff", ".wma", ".ape", ".wv", ".mpc", ".dsf"}
+)  # fmt: skip
+LOSSLESS_CODECS = frozenset({"flac", "alac", "pcm", "ape", "wavpack", "dsd", "wma_lossless"})
+_MAX_RAW_KEYS = 200
+_MAX_RAW_VALUE = 1000
+_MAX_PICTURE_BYTES = 20 * 1024 * 1024
+_YEAR = re.compile(r"(1[0-9]{3}|2[0-9]{3})")
+_DATE = re.compile(r"^(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?")
+
+
+class UnreadableAudio(Exception):
+    """The file is not a supported or readable audio file."""
+
+
+@dataclass(slots=True)
+class EmbeddedPicture:
+    data: bytes
+    mime: str
+
+
+@dataclass(slots=True)
+class AudioMetadata:
+    # Descriptive
+    title: str | None = None
+    artists: list[str] = field(default_factory=list)
+    album_artists: list[str] = field(default_factory=list)
+    album: str | None = None
+    track_number: int | None = None
+    track_total: int | None = None
+    disc_number: int | None = None
+    disc_total: int | None = None
+    year: int | None = None
+    date: str | None = None  # ISO yyyy[-mm[-dd]]
+    original_year: int | None = None
+    genres: list[str] = field(default_factory=list)
+    isrc: str | None = None
+    composer: str | None = None
+    label: str | None = None
+    compilation: bool = False
+    explicit: bool | None = None
+    has_lyrics: bool = False
+    mb_recording_id: str | None = None
+    mb_release_id: str | None = None
+    mb_release_group_id: str | None = None
+    mb_artist_ids: list[str] = field(default_factory=list)
+    replaygain_track_db: float | None = None
+    replaygain_album_db: float | None = None
+    replaygain_track_peak: float | None = None
+    # Technical
+    duration_ms: int | None = None
+    codec: str = "unknown"
+    container: str = "unknown"
+    bitrate_kbps: int | None = None
+    sample_rate_hz: int | None = None
+    bit_depth: int | None = None
+    channels: int | None = None
+    picture: EmbeddedPicture | None = None
+    raw: dict[str, list[str]] = field(default_factory=dict)
+
+    @property
+    def lossless(self) -> bool:
+        return self.codec in LOSSLESS_CODECS
+
+
+# --- small parsers ---------------------------------------------------------------------------------
+
+
+def _int(value: object, upper: int = 9999) -> int | None:
+    try:
+        number = int(str(value).strip().split("/")[0])
+    except (TypeError, ValueError):
+        return None
+    return number if 0 < number <= upper else None
+
+
+def _pair(value: object) -> tuple[int | None, int | None]:
+    """'3/12' -> (3, 12); (3, 12) -> (3, 12)."""
+    if isinstance(value, tuple | list) and len(value) == 2:
+        return _int(value[0]), _int(value[1])
+    text = str(value or "")
+    if "/" in text:
+        a, b = text.split("/", 1)
+        return _int(a), _int(b)
+    return _int(text), None
+
+
+def _date(value: object) -> tuple[str | None, int | None]:
+    text = str(value or "").strip()
+    match = _DATE.match(text)
+    if match:
+        year = int(match.group(1))
+        if not 1000 <= year <= 2999:
+            return None, None
+        iso = (
+            match.group(1)
+            + (f"-{match.group(2)}" if match.group(2) else "")
+            + (f"-{match.group(3)}" if match.group(3) else "")
+        )
+        return iso, year
+    found = _YEAR.search(text)
+    return (found.group(1), int(found.group(1))) if found else (None, None)
+
+
+def _gain(value: object) -> float | None:
+    try:
+        number = float(str(value).lower().replace("db", "").strip())
+    except (TypeError, ValueError):
+        return None
+    return number if -60.0 <= number <= 60.0 else None
+
+
+def _bool(value: object) -> bool:
+    return str(value).strip().lower() in {"1", "true", "yes"}
+
+
+def _advisory(value: object) -> bool | None:
+    """iTunes advisory / MP4 rtng: 1 or 4 = explicit, 2 = clean, 0 = none."""
+    text = str(value).strip()
+    if text in {"1", "4"}:
+        return True
+    if text == "2":
+        return False
+    return None
+
+
+def _strings(values: object) -> list[str]:
+    if values is None:
+        return []
+    items = values if isinstance(values, list | tuple) else [values]
+    result = []
+    for item in items:
+        text = clean(item.decode("utf-8", "replace") if isinstance(item, bytes) else item)
+        if text:
+            result.append(text)
+    return result
+
+
+def _first(values: object) -> str | None:
+    items = _strings(values)
+    return items[0] if items else None
+
+
+# --- tag families --------------------------------------------------------------------------------------
+
+
+def _from_vorbis(tags: Any, meta: AudioMetadata) -> None:
+    get = {k.lower(): v for k, v in tags.items()} if hasattr(tags, "items") else {}
+
+    def first(*keys: str) -> str | None:
+        for key in keys:
+            if key in get and _strings(get[key]):
+                return _first(get[key])
+        return None
+
+    def many(*keys: str) -> list[str]:
+        for key in keys:
+            if key in get and _strings(get[key]):
+                return _strings(get[key])
+        return []
+
+    meta.title = first("title")
+    meta.artists = many("artists") or [a for v in many("artist") for a in split_artists(v)]
+    meta.album_artists = many("albumartists") or [
+        a for v in many("albumartist", "album artist") for a in split_artists(v)
+    ]
+    meta.album = first("album")
+    meta.track_number, meta.track_total = _pair(first("tracknumber"))
+    meta.track_total = meta.track_total or _int(first("tracktotal", "totaltracks"))
+    meta.disc_number, meta.disc_total = _pair(first("discnumber"))
+    meta.disc_total = meta.disc_total or _int(first("disctotal", "totaldiscs"))
+    meta.date, meta.year = _date(first("date", "year"))
+    _, meta.original_year = _date(first("originaldate", "originalyear"))
+    meta.genres = many("genre")
+    meta.isrc = first("isrc")
+    meta.composer = first("composer")
+    meta.label = first("label", "organization", "publisher")
+    meta.compilation = _bool(first("compilation") or "")
+    meta.explicit = _advisory(first("itunesadvisory", "explicit") or "")
+    meta.has_lyrics = bool(first("lyrics", "unsyncedlyrics"))
+    meta.mb_recording_id = first("musicbrainz_trackid")
+    meta.mb_release_id = first("musicbrainz_albumid")
+    meta.mb_release_group_id = first("musicbrainz_releasegroupid")
+    meta.mb_artist_ids = many("musicbrainz_artistid")
+    meta.replaygain_track_db = _gain(first("replaygain_track_gain"))
+    meta.replaygain_album_db = _gain(first("replaygain_album_gain"))
+    meta.replaygain_track_peak = _gain(first("replaygain_track_peak"))
+
+
+def _from_id3(tags: Any, meta: AudioMetadata) -> None:
+    def text(frame_id: str) -> list[str]:
+        frame = tags.get(frame_id)
+        return _strings(getattr(frame, "text", None)) if frame is not None else []
+
+    def txxx(desc: str) -> list[str]:
+        for frame in tags.getall("TXXX"):
+            if str(frame.desc).lower() == desc.lower():
+                return _strings(frame.text)
+        return []
+
+    meta.title = _first(text("TIT2"))
+    meta.artists = txxx("ARTISTS") or [a for v in text("TPE1") for a in split_artists(v)]
+    meta.album_artists = [a for v in text("TPE2") for a in split_artists(v)]
+    meta.album = _first(text("TALB"))
+    meta.track_number, meta.track_total = _pair(_first(text("TRCK")))
+    meta.disc_number, meta.disc_total = _pair(_first(text("TPOS")))
+    meta.date, meta.year = _date(_first(text("TDRC")) or _first(text("TYER")))
+    _, meta.original_year = _date(_first(text("TDOR")))
+    tcon = tags.get("TCON")
+    meta.genres = _strings(getattr(tcon, "genres", None)) if tcon is not None else []
+    meta.isrc = _first(text("TSRC"))
+    meta.composer = _first(text("TCOM"))
+    meta.label = _first(text("TPUB"))
+    meta.compilation = _bool(_first(text("TCMP")) or "")
+    meta.explicit = _advisory(_first(txxx("ITUNESADVISORY")) or "")
+    meta.has_lyrics = bool(tags.getall("USLT") or tags.getall("SYLT"))
+    for ufid in tags.getall("UFID"):
+        if getattr(ufid, "owner", "") == "http://musicbrainz.org":
+            meta.mb_recording_id = clean(ufid.data.decode("ascii", "ignore"))
+    meta.mb_recording_id = meta.mb_recording_id or _first(txxx("MusicBrainz Release Track Id"))
+    meta.mb_release_id = _first(txxx("MusicBrainz Album Id"))
+    meta.mb_release_group_id = _first(txxx("MusicBrainz Release Group Id"))
+    meta.mb_artist_ids = txxx("MusicBrainz Artist Id")
+    meta.replaygain_track_db = _gain(_first(txxx("REPLAYGAIN_TRACK_GAIN")))
+    meta.replaygain_album_db = _gain(_first(txxx("REPLAYGAIN_ALBUM_GAIN")))
+    meta.replaygain_track_peak = _gain(_first(txxx("REPLAYGAIN_TRACK_PEAK")))
+    pictures = tags.getall("APIC")
+    if pictures:
+        front = next((p for p in pictures if getattr(p, "type", None) == 3), pictures[0])
+        if front.data and len(front.data) <= _MAX_PICTURE_BYTES:
+            meta.picture = EmbeddedPicture(bytes(front.data), str(front.mime or "image/jpeg"))
+
+
+def _from_mp4(tags: Any, meta: AudioMetadata) -> None:
+    def free(name: str) -> list[str]:
+        return _strings(tags.get(f"----:com.apple.iTunes:{name}"))
+
+    meta.title = _first(tags.get("\xa9nam"))
+    meta.artists = free("ARTISTS") or [a for v in _strings(tags.get("\xa9ART")) for a in split_artists(v)]
+    meta.album_artists = [a for v in _strings(tags.get("aART")) for a in split_artists(v)]
+    meta.album = _first(tags.get("\xa9alb"))
+    trkn = tags.get("trkn")
+    if trkn:
+        meta.track_number, meta.track_total = _pair(trkn[0])
+    disk = tags.get("disk")
+    if disk:
+        meta.disc_number, meta.disc_total = _pair(disk[0])
+    meta.date, meta.year = _date(_first(tags.get("\xa9day")))
+    meta.genres = _strings(tags.get("\xa9gen"))
+    meta.isrc = _first(free("ISRC"))
+    meta.composer = _first(tags.get("\xa9wrt"))
+    meta.label = _first(free("LABEL"))
+    meta.compilation = bool(tags.get("cpil"))
+    rtng = tags.get("rtng")
+    meta.explicit = _advisory(rtng[0]) if rtng else None
+    meta.has_lyrics = bool(tags.get("\xa9lyr"))
+    meta.mb_recording_id = _first(free("MusicBrainz Track Id"))
+    meta.mb_release_id = _first(free("MusicBrainz Album Id"))
+    meta.mb_release_group_id = _first(free("MusicBrainz Release Group Id"))
+    meta.mb_artist_ids = free("MusicBrainz Artist Id")
+    meta.replaygain_track_db = _gain(_first(free("replaygain_track_gain")))
+    meta.replaygain_album_db = _gain(_first(free("replaygain_album_gain")))
+    covers = tags.get("covr")
+    if covers:
+        cover = covers[0]
+        mime = "image/png" if getattr(cover, "imageformat", 13) == 14 else "image/jpeg"
+        if len(cover) <= _MAX_PICTURE_BYTES:
+            meta.picture = EmbeddedPicture(bytes(cover), mime)
+
+
+def _vorbis_pictures(audio: Any, meta: AudioMetadata) -> None:
+    pictures = list(getattr(audio, "pictures", []) or [])
+    if not pictures and audio.tags is not None:
+        for encoded in audio.tags.get("metadata_block_picture", []):
+            try:
+                pictures.append(Picture(base64.b64decode(encoded)))  # type: ignore[no-untyped-call]
+            except (ValueError, TypeError, mutagen.MutagenError):
+                continue
+    if pictures:
+        front = next((p for p in pictures if p.type == 3), pictures[0])
+        if front.data and len(front.data) <= _MAX_PICTURE_BYTES:
+            meta.picture = EmbeddedPicture(bytes(front.data), front.mime or "image/jpeg")
+
+
+def _raw_tags(tags: Any) -> dict[str, list[str]]:
+    raw: dict[str, list[str]] = {}
+    if tags is None or not hasattr(tags, "keys"):
+        return raw
+    for key in list(tags.keys())[:_MAX_RAW_KEYS]:
+        name = str(key)
+        if name.startswith(("APIC", "covr", "metadata_block_picture", "PRIV", "GEOB")):
+            continue
+        value = tags[key]
+        values = getattr(value, "text", value)
+        items = values if isinstance(values, list | tuple) else [values]
+        strings = []
+        for item in items:
+            if isinstance(item, bytes | bytearray):
+                continue
+            text = str(item)
+            if text:
+                strings.append(text[:_MAX_RAW_VALUE])
+        if strings:
+            raw[name[:100]] = strings[:20]
+    return raw
+
+
+# --- technical properties ---------------------------------------------------------------------------------
+
+
+def _codec(audio: Any) -> tuple[str, str]:
+    kind = type(audio).__name__
+    info = audio.info
+    match kind:
+        case "MP3" | "EasyMP3":
+            return "mp3", "mp3"
+        case "FLAC":
+            return "flac", "flac"
+        case "OggFLAC":
+            return "flac", "ogg"
+        case "OggOpus":
+            return "opus", "ogg"
+        case "OggVorbis":
+            return "vorbis", "ogg"
+        case "MP4" | "EasyMP4":
+            codec = str(getattr(info, "codec", "") or "").lower()
+            if codec.startswith("alac"):
+                return "alac", "mp4"
+            if codec.startswith("mp4a") or not codec:
+                return "aac", "mp4"
+            return codec, "mp4"
+        case "AAC":
+            return "aac", "adts"
+        case "WAVE":
+            return "pcm", "wav"
+        case "AIFF":
+            return "pcm", "aiff"
+        case "ASF":
+            name = str(getattr(info, "codec_name", "") or "").lower()
+            return ("wma_lossless" if "lossless" in name else "wma"), "asf"
+        case "MonkeysAudio":
+            return "ape", "ape"
+        case "WavPack":
+            return "wavpack", "wavpack"
+        case "Musepack":
+            return "mpc", "mpc"
+        case "DSF":
+            return "dsd", "dsf"
+    return kind.lower(), "unknown"
+
+
+def _ffprobe(path: Path, meta: AudioMetadata) -> bool:
+    """Fill technical properties via FFprobe. Returns False if unavailable or failed."""
+    binary = shutil.which("ffprobe")
+    if binary is None:
+        return False
+    try:
+        result = subprocess.run(  # noqa: S603 - fixed argument list, no shell
+            [binary, "-v", "error", "-print_format", "json", "-show_format", "-show_streams",
+             "-select_streams", "a:0", "--", str(path)],
+            capture_output=True, timeout=30, check=False,
+        )  # fmt: skip
+        data = json.loads(result.stdout or b"{}")
+    except (subprocess.TimeoutExpired, OSError, ValueError):
+        return False
+    streams = data.get("streams") or []
+    if not streams:
+        return False
+    stream, fmt = streams[0], data.get("format") or {}
+    meta.codec = str(stream.get("codec_name") or meta.codec)
+    meta.container = str(fmt.get("format_name") or meta.container).split(",")[0]
+    duration = stream.get("duration") or fmt.get("duration")
+    if duration:
+        meta.duration_ms = int(float(duration) * 1000)
+    bit_rate = stream.get("bit_rate") or fmt.get("bit_rate")
+    if bit_rate:
+        meta.bitrate_kbps = int(int(str(bit_rate)) / 1000)
+    meta.sample_rate_hz = _int(stream.get("sample_rate"), 10_000_000)
+    meta.channels = _int(stream.get("channels"), 64)
+    meta.bit_depth = _int(stream.get("bits_per_raw_sample") or stream.get("bits_per_sample"), 64)
+    return True
+
+
+def read_metadata(path: Path) -> AudioMetadata:
+    """Read tags and technical properties. Raises :class:`UnreadableAudio` on failure."""
+    try:
+        audio = mutagen.File(path)
+    except (mutagen.MutagenError, OSError, ValueError, EOFError) as exc:
+        raise UnreadableAudio(f"{type(exc).__name__}: {exc}") from exc
+    meta = AudioMetadata()
+    if audio is None:
+        if not _ffprobe(path, meta):
+            raise UnreadableAudio("unrecognized audio format")
+        return meta
+
+    meta.codec, meta.container = _codec(audio)
+    info = audio.info
+    length = getattr(info, "length", None)
+    meta.duration_ms = int(length * 1000) if length else None
+    bitrate = getattr(info, "bitrate", None)
+    meta.bitrate_kbps = int(bitrate / 1000) if bitrate else None
+    meta.sample_rate_hz = getattr(info, "sample_rate", None) or None
+    meta.bit_depth = getattr(info, "bits_per_sample", None) or None
+    meta.channels = getattr(info, "channels", None) or None
+
+    tags = audio.tags
+    try:
+        if isinstance(tags, ID3):  # includes the ID3 variants embedded in WAV/AIFF files
+            _from_id3(tags, meta)
+        elif isinstance(tags, MP4Tags):
+            _from_mp4(tags, meta)
+        elif tags is not None:
+            _from_vorbis(tags, meta)  # Vorbis comments, APEv2 and ASF behave like key -> values
+        if type(audio).__name__ in {"FLAC", "OggVorbis", "OggOpus", "OggFLAC"}:
+            _vorbis_pictures(audio, meta)
+    except Exception:  # a malformed tag must not make the whole file unreadable
+        logger.warning("could not parse tags", extra={"path": str(path)}, exc_info=True)
+    meta.raw = _raw_tags(tags)
+    if not meta.duration_ms:
+        _ffprobe(path, meta)
+    return meta

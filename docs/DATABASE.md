@@ -116,7 +116,9 @@ A **recording as it appears in the library**. One track may have several `audio_
 | musicbrainz_recording_id | uuid null | indexed |
 | composer | text null | |
 | primary_audio_file_id | uuid FK → audio_files null | the preferred file for playback |
-| search_vector | tsvector | generated from title/artists/album; GIN |
+| available | bool | true while at least one audio file is present; browse/search only show available tracks |
+| search_text | text | normalized (accent-folded) title + artists + album; trigram GIN index |
+| search_vector | tsvector | generated `to_tsvector('simple', search_text)`; GIN |
 | lyrics_status | text | `unknown`/`available`/`synced`/`none` |
 | added_at | timestamptz | when it entered the library |
 | created_at / updated_at | timestamptz | |
@@ -148,7 +150,7 @@ A **recording as it appears in the library**. One track may have several `audio_
 Unique `(library_root_id, relative_path)`. Index on `content_hash`.
 
 ### `artwork` — Phase 2
-`id`, `sha256` bytea unique, `mime_type`, `width`, `height`, `storage_path` (relative to artwork dir), `source` (`embedded`/`folder`/`cover_art_archive`/`user`/`generated`), `dominant_colors jsonb` (palette for UI), `created_at`.
+`id`, `sha256` bytea unique, `mime_type`, `width`, `height`, `storage_path` (relative to artwork dir), `thumbnail_sizes int[]` (pre-rendered WebP sizes), `source` (`embedded`/`folder`/`cover_art_archive`/`user`/`generated`), `dominant_colors jsonb` (palette for UI), `created_at`.
 
 ### `genres` — Phase 2 (populated Phase 6)
 `id`, `name`, `slug` unique, `parent_id` FK → genres null (restrict), `is_system`, `description`, `created_at`. The seed migration inserts the hierarchy from the specification.
@@ -297,7 +299,7 @@ Unique `(task_name, entity_id)` (nulls not distinct).
 Same durable-job pattern for audio analysis: `id`, `audio_file_id`, `job_key`, `state`, `analyzer`, `priority`, `attempts`, `heartbeat_at`, timestamps.
 
 ### `library_scans` — Phase 2
-`id`, `library_root_id` null (null = all roots), `kind` (`full`/`incremental`), `state`, `files_seen`, `files_added`, `files_updated`, `files_missing`, `errors`, `started_at`, `finished_at`, `triggered_by`.
+`id`, `library_root_id` null (null = all roots), `kind` (`full`/`incremental`), `state` (`queued`/`running`/`completed`/`failed`/`cancelled`), `trigger`, `requested_by_id`, counters (`files_seen`, `files_added`, `files_updated`, `files_unchanged`, `files_missing`, `errors`), `error_samples jsonb`, `attempts`, `worker_id`, `heartbeat_at`, `message`, `created_at`, `started_at`, `finished_at`. Partial unique index allows one active scan per root (or one all-roots scan).
 
 ---
 

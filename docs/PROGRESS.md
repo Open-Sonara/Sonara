@@ -27,20 +27,23 @@ _Last updated: 2026-11-27_
 | Web | Persistent player store (queue logic, Media Session) | 🚧 | Wired to real tracks in Phase 2 |
 | Deploy | Server, web, gateway Dockerfiles; docker-compose.yml; .env.example | 🚧 | Caddyfile validated locally; images build in CI |
 | CI/CD | Lint/type/test workflows; multi-arch GHCR publishing | 🚧 | |
-| Tests | Backend unit + integration (75 tests, 87% coverage) | ✅ | |
+| Tests | Backend unit + integration (115 tests incl. Phase 2, 87% coverage) | ✅ | |
 | Tests | Playwright e2e against composed stack | 🚧 | |
 | Docs | README, INSTALLATION, CONFIGURATION, TROUBLESHOOTING, API, SECURITY, CONTRIBUTING, AGENTS, CHANGELOG | ✅ | Kept current with each change |
 
 ## Phase 2 — Core music library
-| Item | Status |
-|------|--------|
-| Scanner (full/incremental/scheduled/manual, exclusions, missing files) | ⬜ |
-| Tag extraction (Mutagen) and technical metadata (FFprobe) | ⬜ |
-| Artists / albums / tracks / audio files schema + API | ⬜ |
-| Artwork extraction, thumbnails, palettes | ⬜ |
-| Search (FTS + trigram) | ⬜ |
-| Range streaming | ⬜ |
-| Library browsing UI + player wiring | ⬜ |
+| Item | Status | Notes |
+|------|--------|-------|
+| Schema: artists, albums, tracks, track_artists, audio_files, artwork, library_scans | ✅ | Migration 0002; pg_trgm |
+| Scanner: full / incremental / scheduled / manual, multiple roots, exclusions | ✅ | Unchanged files skipped by size+mtime |
+| Missing / reappearing / unreadable file handling; unmounted-root safety | ✅ | Never marks a whole root missing |
+| Durable scan jobs, one active scan per scope, cancel, reconciler | ✅ | |
+| Tag extraction (ID3, Vorbis, MP4, WAV/AIFF ID3) via Mutagen; FFprobe fallback | ✅ | Multi-value artists, featured artists from titles |
+| Artwork: embedded + folder images, dedupe, WebP thumbnails, palettes | ✅ | Decompression-bomb guard |
+| Browse API: tracks, albums, artists (cursor pagination) | ✅ | |
+| Search: prefix FTS + trigram typo tolerance, accent-insensitive | ✅ | Structured filters later (need genres/plays) |
+| Range streaming of original files with auth | ✅ | Transcoding in Phase 8 |
+| Library browsing UI (albums, artists, tracks, search) + player wiring | ⬜ | Next |
 
 ## Phases 3–10
 Not started. See [ROADMAP.md](../ROADMAP.md).

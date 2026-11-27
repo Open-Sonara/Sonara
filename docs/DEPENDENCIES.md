@@ -19,6 +19,7 @@ Sonara is licensed **AGPL-3.0-or-later**. All dependencies must be compatible. T
 | cryptography | Credential encryption (Fernet, HKDF) | Apache-2.0 / BSD-3-Clause | 1 |
 | python-multipart | Form/file uploads | Apache-2.0 | 1 |
 | Mutagen | Audio tag reading/writing | GPL-2.0-or-later | 2 |
+| Pillow | Artwork validation, thumbnails, color palettes | MIT-CMU (HPND) | 2 |
 | yt-dlp | Authorized media acquisition provider | Unlicense | 4 |
 | pyacoustid / Chromaprint (`fpcalc`) | Audio fingerprinting | MIT / LGPL-2.1 | 4 |
 | musicbrainzngs (or direct HTTP) | MusicBrainz API | BSD-2-Clause | 6 |

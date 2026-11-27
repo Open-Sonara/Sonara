@@ -137,3 +137,13 @@ def music_dir(music_base: Path) -> Iterator[Path]:
     path = Path(tempfile.mkdtemp(dir=music_base))
     yield path
     shutil.rmtree(path, ignore_errors=True)
+
+
+@pytest.fixture(autouse=True)
+def dispatched(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, dict[str, Any]]]:
+    """Capture tasks that would be sent to Celery instead of contacting a broker."""
+    from sonara.worker import dispatch
+
+    sent: list[tuple[str, dict[str, Any]]] = []
+    monkeypatch.setattr(dispatch, "sender", lambda name, kwargs, queue: sent.append((name, kwargs)))
+    return sent

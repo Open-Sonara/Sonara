@@ -30,7 +30,7 @@ LABEL org.opencontainers.image.title="sonara-server" \
       org.opencontainers.image.version="${VERSION}"
 
 RUN apt-get update \
- && apt-get install -y --no-install-recommends tini \
+ && apt-get install -y --no-install-recommends tini ffmpeg \
  && rm -rf /var/lib/apt/lists/* \
  && groupadd --gid 1000 sonara \
  && useradd --uid 1000 --gid sonara --home-dir /app --no-create-home --shell /usr/sbin/nologin sonara \

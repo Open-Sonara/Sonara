@@ -17,4 +17,9 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
   - Durable PostgreSQL-backed scheduler and Celery worker with health heartbeats.
   - Health, readiness and system status endpoints; audit log.
 - Docker images for server and gateway (Caddy), Docker Compose deployment with a single exposed port.
+- Music library (Phase 2 backend): scanner with incremental/full/scheduled scans, exclusions, missing-file
+  and unmounted-root safety; Mutagen tag extraction for MP3/FLAC/M4A/Opus/Ogg/WAV/AIFF and more; artists,
+  albums, tracks and audio files; embedded and folder artwork with WebP thumbnails and color palettes;
+  browse API with cursor pagination; accent-insensitive, typo-tolerant search; authenticated HTTP range
+  streaming.
 - Planned LRCLIB lyrics provider (download and store lyrics for offline use) added to the architecture and integration registry.

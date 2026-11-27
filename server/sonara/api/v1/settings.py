@@ -8,7 +8,7 @@ from pydantic import ValidationError
 from sonara.api.deps import DB, ClientIP, require
 from sonara.core.errors import NotFound, ValidationFailed
 from sonara.models import User
-from sonara.services import audit
+from sonara.services import audit, scheduling
 from sonara.services import setup as setup_service
 from sonara.services.settings import GROUPS, all_public_groups, put_group
 
@@ -50,6 +50,8 @@ def put_one(
     except ValidationError as exc:
         raise _validation_failed(exc) from exc
     put_group(db, group, validated, actor=admin)
+    if group == "background":
+        scheduling.ensure_system_schedules(db)
     if group in _SETUP_STEP_FOR_GROUP:
         setup_service.mark_step(db, _SETUP_STEP_FOR_GROUP[group])
     audit.record(

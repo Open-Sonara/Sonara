@@ -20,6 +20,8 @@ dependencies = [
     "celery[redis]>=5.7,<6",
     "cryptography>=50",
     "python-multipart>=0.0.20",
+    "mutagen>=1.48",
+    "pillow>=13.0",
 ]
 
 [project.scripts]

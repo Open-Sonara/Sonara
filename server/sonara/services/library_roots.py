@@ -186,8 +186,19 @@ def delete_root(db: Session, root: LibraryRoot, *, actor: User, ip_address: str 
         ip_address=ip_address,
         details={"path": root.path},
     )
+    from sqlalchemy import delete as sql_delete
+
+    from sonara.models import AudioFile
+    from sonara.services.library.catalog import prune_orphans, refresh_availability
+
+    track_ids = [
+        t for t in db.scalars(select(AudioFile.track_id).where(AudioFile.library_root_id == root.id)) if t
+    ]
+    db.execute(sql_delete(AudioFile).where(AudioFile.library_root_id == root.id))
     db.delete(root)
     db.flush()
+    refresh_availability(db, track_ids)
+    prune_orphans(db)
 
 
 @dataclass(frozen=True, slots=True)

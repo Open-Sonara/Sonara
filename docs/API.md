@@ -349,6 +349,58 @@ With no `path`, `path` is `null` and `entries` lists the bases. Hidden directori
 
 ---
 
+## Library scanning ✅
+
+- `POST /library/scan` (`library.scan`) body `{ "root_id": null, "kind": "incremental" }` (`kind` ∈ `incremental` | `full`; `root_id` null = all enabled roots) → `202 Scan`. If a scan for the same scope is already queued or running, that scan is returned instead of creating another.
+- `GET /library/scans?limit=20` (`library.scan`) → `{ "items": [Scan] }`, newest first.
+- `GET /library/scans/{id}` · `POST /library/scans/{id}/cancel` (`library.scan`).
+- `GET /library/stats` (`library.view`) → `{ "tracks", "albums", "artists", "duration_ms", "size_bytes", "missing_files", "unreadable_files" }`.
+
+Adding a library root automatically queues an incremental scan of it. Scheduled scans follow `background.scan_interval_minutes` / `scan_enabled`.
+
+**Scan**
+```json
+{
+  "id": "uuid", "root": { "id": "uuid", "name": "Main" } , "kind": "incremental",
+  "state": "running", "trigger": "manual",
+  "files_seen": 1200, "files_added": 40, "files_updated": 3, "files_unchanged": 1150, "files_missing": 7,
+  "errors": 1, "error_samples": [ { "path": "Artist/broken.mp3", "error": "unrecognized audio format" } ],
+  "message": null, "created_at": "…", "started_at": "…", "finished_at": null
+}
+```
+`state` ∈ `queued` | `running` | `completed` | `failed` | `cancelled`. `trigger` ∈ `manual` | `scheduled` | `setup` | `root_added` | `watch`.
+
+## Browsing ✅ (`library.view`)
+
+**Track**
+```json
+{
+  "id": "uuid", "title": "Get Lucky (feat. Pharrell Williams)",
+  "artists": [ { "id": "uuid", "name": "Daft Punk" }, { "id": "uuid", "name": "Pharrell Williams" } ],
+  "album": { "id": "uuid", "title": "Random Access Memories" },
+  "album_artist": { "id": "uuid", "name": "Daft Punk" },
+  "duration_ms": 369000, "track_number": 8, "disc_number": 1, "year": 2013, "explicit": false,
+  "version_tags": [], "artwork_url": "/api/v1/artwork/uuid", "stream_url": "/api/v1/tracks/uuid/stream",
+  "added_at": "…",
+  "format": { "codec": "flac", "container": "flac", "bitrate_kbps": 1411, "sample_rate_hz": 44100,
+              "bit_depth": 16, "channels": 2, "lossless": true, "size_bytes": 41234567, "playability": "native" }
+}
+```
+`artists` lists primary artists in tag order, then featured artists. `playability` ∈ `native` (all mainstream browsers) | `some_browsers` (e.g. ALAC: Safari only) | `requires_transcoding` (WMA, APE, WavPack…; transcoding arrives in Phase 8). Only tracks with a present audio file are listed.
+
+- `GET /tracks?sort=title|added&album_id=&artist_id=&limit=&cursor=` → paginated `Track`.
+- `GET /tracks/{id}` → `Track`.
+- `GET /albums?sort=title|added|year|artist&artist_id=&limit=&cursor=` → paginated `Album` = `{ id, title, artist: {id, name}, year, album_type, compilation, track_count, duration_ms, artwork_url, added_at }`. `sort=artist` is not cursor-paginated.
+- `GET /albums/{id}` → `Album` + `{ release_date, label, total_discs, artwork_colors: { primary, vivid, palette[] } | null, tracks: [Track] }` (tracks in disc/track order).
+- `GET /artists?limit=&cursor=` → paginated `{ id, name, album_count, track_count, artwork_url }` sorted by sort name ("The Beatles" under B).
+- `GET /artists/{id}` → artist + `{ biography, albums: [Album], appears_on: [Album], tracks: [Track] }` (`tracks`: the 20 most recently added).
+- `GET /search?q=&limit=10` → `{ query, tracks: [Track], albums: [Album], artists: [Artist] }`. Prefix matching, accent- and case-insensitive, typo tolerant (trigram word similarity); matches titles, artists (including featured) and album names.
+
+## Streaming & artwork ✅
+
+- `GET /tracks/{id}/stream` (`library.stream`) — the original file with `Accept-Ranges: bytes`; `Range` requests return `206` with `Content-Range`, unsatisfiable ranges return `416`. Browsers authenticate with the session cookie, so the URL can be used directly as an `<audio>` source.
+- `GET /artwork/{id}?size=64|128|256|512` (`library.view`) — WebP thumbnail of the nearest size ≥ the request (or the largest available); without `size` the original image. Responses are immutable (`Cache-Control: private, max-age=31536000, immutable`).
+
 ## Audit log ✅ (`audit.view`)
 
 `GET /admin/audit-logs?limit&cursor&action=` → paginated `{ id, actor: {id, username} | null, action, target_type, target_id, ip_address, details, created_at }`.
@@ -359,9 +411,9 @@ With no `path`, `path` is `null` and `entries` lists the bases. Hidden directori
 
 | Area | Endpoints | Phase |
 |------|-----------|-------|
-| Library browse | `GET /tracks`, `GET /tracks/{id}`, `PATCH /tracks/{id}`, `GET /artists`, `GET /artists/{id}`, `GET /albums`, `GET /albums/{id}`, `GET /genres`, `POST /library/scan`, `GET /library/scans` | 2 |
-| Streaming | `GET /tracks/{id}/stream` (range requests, transcoding), `GET /artwork/{id}` | 2 |
-| Search | `GET /search` | 2 |
+| Search filters | Structured filters and natural-language queries ("electronic from the 2010s", "unplayed", "flac") as genre, play and quality data become available | 3–6 |
+| Track editing | `PATCH /tracks/{id}`, `GET /genres` | 6 |
+| Transcoding | `GET /tracks/{id}/stream?quality=` on-demand transcoding with cache | 8 |
 | Playlists | `GET/POST /playlists`, `GET/PATCH/DELETE /playlists/{id}`, `POST /playlists/{id}/tracks`, `DELETE /playlists/{id}/entries/{entry_id}`, `PATCH /playlists/{id}/order`, `POST /playlists/{id}/duplicate`, `GET /playlists/{id}/export`, folders, favorites | 3 |
 | Playback | `GET/POST/PATCH /playback/queue`, `POST /playback/events` | 3 |
 | Imports | `POST /imports/spotify`, `POST /imports/youtube`, `POST /imports/file`, `GET /imports`, `GET /imports/{id}`, `POST /imports/{id}/approve`, `POST /imports/{id}/retry`, `POST /imports/{id}/cancel` | 4 |

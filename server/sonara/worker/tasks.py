@@ -29,3 +29,33 @@ def purge_sessions(entity_id: str | None = None) -> int:
     _record("maintenance.purge_sessions", entity_id, None)
     logger.info("purged expired sessions", extra={"removed": removed})
     return removed
+
+
+@celery_app.task(name="library.scan", queue="default")
+def library_scan(scan_id: str) -> str:
+    from sonara.services.library import scanner
+
+    return scanner.run_scan(uuid.UUID(scan_id), worker_id=library_scan.request.hostname)
+
+
+@celery_app.task(name="library.scan_scheduled", queue="default")
+def library_scan_scheduled(entity_id: str | None = None) -> str:
+    """Periodic incremental scan of every enabled library root."""
+    from sonara.services.library import scanner
+
+    try:
+        with session_scope() as db:
+            scan, created = scanner.request_scan(
+                db, root_id=None, kind="incremental", trigger="scheduled", enqueue=False
+            )
+            scan_id = scan.id
+        outcome = (
+            scanner.run_scan(scan_id, worker_id=library_scan_scheduled.request.hostname)
+            if created
+            else "skipped"
+        )
+    except Exception as exc:
+        _record("library.scan_scheduled", entity_id, f"{type(exc).__name__}: {exc}")
+        raise
+    _record("library.scan_scheduled", entity_id, None if outcome != "failed" else "scan failed")
+    return outcome

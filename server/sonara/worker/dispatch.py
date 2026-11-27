@@ -1,0 +1,54 @@
+"""Enqueue Celery tasks only after the surrounding database transaction commits.
+
+A worker must never receive a job id whose row is not yet visible. If sending fails (broker down),
+the durable job row stays ``queued`` and the scheduler's reconciler enqueues it again later.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Callable
+from typing import Any
+
+from sqlalchemy import event
+from sqlalchemy.orm import Session
+
+logger = logging.getLogger(__name__)
+
+_PENDING_KEY = "sonara_pending_tasks"
+
+
+def _celery_send(task_name: str, kwargs: dict[str, Any], queue: str | None) -> None:
+    from sonara.worker.app import celery_app
+
+    celery_app.send_task(task_name, kwargs=kwargs, queue=queue, retry=False)
+
+
+# Replaced in tests to capture dispatched tasks.
+sender: Callable[[str, dict[str, Any], str | None], None] = _celery_send
+
+
+def send_now(task_name: str, kwargs: dict[str, Any], queue: str | None = None) -> bool:
+    try:
+        sender(task_name, kwargs, queue)
+    except Exception:
+        logger.warning("could not enqueue task; it will be retried", extra={"task": task_name}, exc_info=True)
+        return False
+    return True
+
+
+def enqueue_after_commit(db: Session, task_name: str, *, queue: str | None = None, **kwargs: Any) -> None:
+    pending: list[tuple[str, dict[str, Any], str | None]] = db.info.setdefault(_PENDING_KEY, [])
+    pending.append((task_name, kwargs, queue))
+
+
+@event.listens_for(Session, "after_commit")
+def _flush_pending(session: Session) -> None:
+    pending = session.info.pop(_PENDING_KEY, None)
+    for task_name, kwargs, queue in pending or []:
+        send_now(task_name, kwargs, queue)
+
+
+@event.listens_for(Session, "after_rollback")
+def _drop_pending(session: Session) -> None:
+    session.info.pop(_PENDING_KEY, None)
