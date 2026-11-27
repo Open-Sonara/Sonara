@@ -29,5 +29,9 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 - Playlist imports (Phase 4a backend): Spotify account-data export, CSV (Exportify), JSON, M3U/M3U8 and plain
   text; version-aware matching engine with explainable scores and configurable thresholds; background
   matching, review decisions, apply as an ordered playlist with unavailable slots, retry after adding music.
+- Acquisition (Phase 4b backend): authorized-source policy (video, playlist, channel, provider), yt-dlp provider
+  run as an isolated subprocess with strict URL parsing, durable download jobs (dedupe, retries with backoff,
+  reconciler, approval, pause, cancellation, disk-space and concurrency guards), atomic import into a managed
+  library using the organization template, YouTube playlist import and acquisition of unmatched entries.
 - `GET /settings/limits` exposes deployment ceilings to the UI.
 - Planned LRCLIB lyrics provider (download and store lyrics for offline use) added to the architecture and integration registry.

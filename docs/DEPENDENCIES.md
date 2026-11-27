@@ -20,7 +20,8 @@ Sonara is licensed **AGPL-3.0-or-later**. All dependencies must be compatible. T
 | python-multipart | Form/file uploads | Apache-2.0 | 1 |
 | Mutagen | Audio tag reading/writing | GPL-2.0-or-later | 2 |
 | Pillow | Artwork validation, thumbnails, color palettes | MIT-CMU (HPND) | 2 |
-| yt-dlp | Authorized media acquisition provider | Unlicense | 4 |
+| yt-dlp (+ yt-dlp-ejs) | Authorized media acquisition provider (run as a subprocess) | Unlicense | 4 |
+| deno (PyPI wheel, via `yt-dlp[deno]`) | JavaScript runtime yt-dlp needs for YouTube | MIT | 4 |
 | pyacoustid / Chromaprint (`fpcalc`) | Audio fingerprinting | MIT / LGPL-2.1 | 4 |
 | musicbrainzngs (or direct HTTP) | MusicBrainz API | BSD-2-Clause | 6 |
 

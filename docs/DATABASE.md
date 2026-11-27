@@ -244,7 +244,10 @@ Snapshots of remote playlists. Entries: `id`, `external_playlist_id`, `external_
 ### `track_matches` — Phase 4
 `id`, `external_entry_id` FK, `track_id` FK null, `score` smallint (0–100), `factors jsonb` (explainable breakdown), `decision` (`auto`/`review`/`manual`/`rejected`/`accepted`), `decided_by` FK users null, `decided_at`, `created_at`. Unique `(external_entry_id, track_id)`.
 
-### `acquisition_permissions` — Phase 4
+### `acquisition_sources` (implemented authorization table, migration 0005) — Phase 4
+`id`, `provider`, `scope_type` (`video`/`playlist`/`channel`/`provider`), `scope_value`, `label`, `notes`, `granted_by_id`, `created_at`, `revoked_at`; unique while active. `download_jobs` is implemented as designed below, plus `source_kind`, `title`/`artist`/`uploader`, `via_playlist_id` (authorizing playlist), `target_playlist_id`, `result_track_id`/`result_path`. `audio_files.source_key` (`youtube:video:<id>`) prevents acquiring an item twice.
+
+### `acquisition_permissions` (original design name) — Phase 4
 Authorized-source policy. `id`, `provider`, `scope_type` (`playlist`/`channel`/`domain`/`any_public`), `scope_value`, `granted_by` FK users, `notes`, `created_at`, `revoked_at`.
 
 ### `import_batches` / `import_entries` — Phase 4 (implemented, migration 0004)

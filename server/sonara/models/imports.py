@@ -88,6 +88,7 @@ class ImportEntry(UUIDPrimaryKey, Base):
             "status IN ('pending', 'matched', 'review', 'unmatched', 'rejected', 'skipped')", name="status"
         ),
         CheckConstraint(
-            "decision IS NULL OR decision IN ('auto', 'review', 'manual', 'user', 'file')", name="decision"
+            "decision IS NULL OR decision IN ('auto', 'review', 'manual', 'user', 'file', 'acquired')",
+            name="decision",
         ),
     )

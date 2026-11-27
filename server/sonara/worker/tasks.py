@@ -66,3 +66,10 @@ def imports_match(batch_id: str, only_unmatched: bool = False) -> str:
     from sonara.services.imports import service as import_service
 
     return import_service.run_matching(uuid.UUID(batch_id), only_unmatched=only_unmatched)
+
+
+@celery_app.task(name="acquisition.run", queue="acquisition")
+def acquisition_run(job_id: str) -> str:
+    from sonara.services import acquisition
+
+    return acquisition.run(uuid.UUID(job_id), worker_id=acquisition_run.request.hostname)

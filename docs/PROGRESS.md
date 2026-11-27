@@ -27,7 +27,7 @@ _Last updated: 2026-11-27_
 | Web | Persistent player store (queue logic, Media Session) | ✅ | Wired to real tracks with the Phase 2 UI |
 | Deploy | Server, web, gateway Dockerfiles; docker-compose.yml; .env.example | 🚧 | Caddyfile validated locally; images build in CI |
 | CI/CD | Lint/type/test workflows; multi-arch GHCR publishing | 🚧 | |
-| Tests | Backend unit + integration (187 tests through Phase 4a, 88% coverage) | ✅ | |
+| Tests | Backend unit + integration (229 tests through Phase 4b, 87% coverage) | ✅ | |
 | Tests | Playwright e2e (setup, auth, admin, mobile) | ✅ | Passed locally against API + worker + scheduler behind the real Caddy config; CI blocked by GitHub billing lock |
 | Docs | README, INSTALLATION, CONFIGURATION, TROUBLESHOOTING, API, SECURITY, CONTRIBUTING, AGENTS, CHANGELOG | ✅ | Kept current with each change |
 
@@ -67,8 +67,8 @@ _Last updated: 2026-11-27_
 | Matching engine with version awareness, explainable factors, configurable thresholds | ✅ | 28-case calibration set |
 | Import batches: background matching, review (accept/select/reject/skip/approve all), apply as ordered playlist, retry, cancel, reconciler | ✅ | |
 | Spotify import by URL (Web API credentials) | ⬜ | Export alternatives work today |
-| YouTube playlist enumeration (yt-dlp provider) | ⬜ | 4b |
-| Authorized-source policy, durable download jobs, download manager | ⬜ | 4b |
+| YouTube playlist enumeration (yt-dlp provider) | ✅ | Strict URL allow-list, canonical URLs |
+| Authorized-source policy, durable download jobs, download manager API | ✅ | Retries, reconciler, disk/concurrency guards, approval, pause |
 | Chromaprint fingerprints, duplicate detection | ⬜ | 4b |
 | Import / review / downloads UI | ⬜ | |
 

@@ -267,6 +267,8 @@ class AudioFile(UUIDPrimaryKey, Base):
         JSONB, nullable=False, server_default=text("'{}'::jsonb")
     )
     acquired_at: Mapped[datetime | None]
+    # Provider identity of acquired files ("youtube:video:<id>"): prevents acquiring the same item twice.
+    source_key: Mapped[str | None] = mapped_column(String(200))
     scanned_at: Mapped[datetime] = mapped_column(server_default=func.now(), nullable=False)
     created_at: Mapped[datetime] = mapped_column(server_default=func.now(), nullable=False)
 
@@ -276,6 +278,7 @@ class AudioFile(UUIDPrimaryKey, Base):
         Index("uq_audio_files_root_path", "library_root_id", "relative_path", unique=True),
         Index("ix_audio_files_track", "track_id"),
         Index("ix_audio_files_content_hash", "content_hash"),
+        Index("ix_audio_files_source_key", "source_key", postgresql_where=text("source_key IS NOT NULL")),
         CheckConstraint("status IN ('present', 'missing', 'unreadable')", name="status"),
     )
 

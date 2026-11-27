@@ -1,0 +1,110 @@
+from __future__ import annotations
+
+import pytest
+
+from sonara.providers.acquisition.base import InvalidSource
+from sonara.providers.acquisition.youtube import guess_artist_title, parse_source
+from sonara.providers.acquisition.ytdlp import YtDlpProvider, _parse_progress
+from sonara.services.library.organize import render, template_values, unique_path
+
+VID = "dQw4w9WgXcQ"
+PL = "PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI"
+
+
+@pytest.mark.parametrize(
+    ("url", "kind", "ident"),
+    [
+        (f"https://www.youtube.com/watch?v={VID}", "video", VID),
+        (f"youtube.com/watch?v={VID}&t=42s", "video", VID),
+        (f"https://youtu.be/{VID}?si=abc", "video", VID),
+        (f"https://music.youtube.com/watch?v={VID}&feature=share", "video", VID),
+        (f"https://www.youtube.com/shorts/{VID}", "video", VID),
+        (f"https://www.youtube.com/playlist?list={PL}", "playlist", PL),
+        (f"https://m.youtube.com/watch?v={VID}&list={PL}", "video", VID),
+        ("https://www.youtube.com/channel/UC38IQsAvIsxxjztdMZQtwHA", "channel", "UC38IQsAvIsxxjztdMZQtwHA"),
+        ("https://www.youtube.com/@SomeArtist", "channel", "@SomeArtist"),
+    ],
+)
+def test_parse_valid_sources(url: str, kind: str, ident: str) -> None:
+    ref = parse_source(url)
+    assert (ref.kind, ref.id) == (kind, ident)
+    assert ref.canonical_url.startswith("https://www.youtube.com/")
+
+
+def test_watch_with_list_can_prefer_playlist() -> None:
+    assert (
+        parse_source(f"https://www.youtube.com/watch?v={VID}&list={PL}", prefer="playlist").kind == "playlist"
+    )
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://example.com/watch?v=dQw4w9WgXcQ",
+        "https://youtube.com.evil.example/watch?v=dQw4w9WgXcQ",
+        "https://user:pass@www.youtube.com/watch?v=dQw4w9WgXcQ",
+        "https://www.youtube.com:8443/watch?v=dQw4w9WgXcQ",
+        "file:///etc/passwd",
+        "javascript:alert(1)",
+        "ftp://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        "https://www.youtube.com/watch?v=--exec=rm",
+        "https://www.youtube.com/watch?v=short",
+        "https://www.youtube.com/watch?v=dQw4w9WgXcQ extra",
+        "https://169.254.169.254/latest/meta-data",
+        "https://www.youtube.com/channel/not-a-channel",
+        "",
+    ],
+)
+def test_parse_rejects_unsafe_or_foreign_urls(url: str) -> None:
+    with pytest.raises(InvalidSource):
+        parse_source(url)
+
+
+@pytest.mark.parametrize(
+    ("title", "uploader", "expected"),
+    [
+        ("Daft Punk - Get Lucky (Official Video)", "DaftPunkVEVO", ("Daft Punk", "Get Lucky")),
+        ("Get Lucky", "Daft Punk - Topic", ("Daft Punk", "Get Lucky")),
+        ("Midnight City [Official Audio]", "M83VEVO", ("M83", "Midnight City")),
+        ("Song | Lyrics", "Some Channel", ("Some Channel", "Song")),
+    ],
+)
+def test_guess_artist_title(title: str, uploader: str, expected: tuple[str, str]) -> None:
+    assert guess_artist_title(title, uploader) == expected
+
+
+def test_error_classification() -> None:
+    p = YtDlpProvider()
+    assert p._classify("ERROR: [youtube] abc: Video unavailable. This video is private").kind == "unavailable"
+    assert p._classify("ERROR: Sign in to confirm your age").kind == "unavailable"
+    assert p._classify("ERROR: Unable to download webpage: <urlopen error timed out>").kind == "transient"
+    assert p._classify("ERROR: HTTP Error 429: Too Many Requests").kind == "transient"
+    assert p._classify("ERROR: something odd").kind == "internal"
+
+
+def test_progress_parsing() -> None:
+    p = _parse_progress("SONARA-PROGRESS 1048576 4194304 NA 524288.5 6\n")
+    assert (p.downloaded_bytes, p.total_bytes, p.eta_s) == (1048576, 4194304, 6)
+    q = _parse_progress("SONARA-PROGRESS 100 NA 2000 NA NA")
+    assert (q.total_bytes, q.speed_bps, q.eta_s) == (2000, None, None)
+
+
+def test_render_template() -> None:
+    t = "{album_artist}/{album}/{disc_track} - {title}"
+    values = template_values(
+        artist="AC/DC", album_artist=None, album=None, title="Back in Black?", track=None
+    )
+    assert render(t, values, ".m4a") == "AC_DC/Singles/Back in Black_.m4a"
+    multi = template_values(
+        artist="A", album_artist="VA", album="Mix", title="T", disc=2, total_discs=2, track=3
+    )
+    assert render(t, multi, "mp3") == "VA/Mix/2-03 - T.mp3"
+    assert render("{artist}/{year} - {album}/{track} {title}", template_values(
+        artist="X", album_artist=None, album="Y", title="Z"), "flac") == "X/Y/Z.flac"  # fmt: skip
+
+
+def test_unique_path(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    (tmp_path / "A").mkdir()
+    (tmp_path / "A" / "song.mp3").write_bytes(b"")
+    assert unique_path(tmp_path, "A/song.mp3") == "A/song (2).mp3"
+    assert unique_path(tmp_path, "A/other.mp3") == "A/other.mp3"

@@ -463,6 +463,29 @@ Workflow: upload or paste → background matching against the local library → 
 
 **Matching.** Candidates come from ISRC/MusicBrainz identifiers and accent-insensitive trigram search. Scores combine title (version decorations removed), artists (featured and collaboration credits understood), duration and album, using only factors both sides provide. Version markers are compared explicitly: live, remix, acoustic, instrumental, karaoke, demo, sped up, slowed, cover and extended versions never auto-link to a different version; remaster/radio-edit labels and clean/explicit differences lower confidence to review. Only exact (normalized) titles or shared identifiers can auto-link. Thresholds live in the `matching` settings group: `{ "auto_threshold": 95, "review_threshold": 80 }`.
 
+## Acquisition ✅
+
+Acquisition only works for sources an administrator has authorized, and only into an enabled, writable **managed** library. Sonara never handles DRM-protected, private, members-only, age-gated or region-blocked media: such items fail with `failure_kind: "unavailable"`.
+
+**Authorized sources** (`acquisition.manage` to change, `acquisition.request` to view)
+- `GET /acquisition/sources` → `{ items: [{ id, provider, scope_type, scope_value, label, notes, created_at }] }`.
+- `POST /acquisition/sources` body `{ scope_type: "video" | "playlist" | "channel" | "provider", url?, label?, notes?, confirm_all? }` — `provider` (everything from YouTube) requires `confirm_all: true`. Channel grants are checked after resolving an item's channel.
+- `DELETE /acquisition/sources/{id}` (revoke).
+- `GET /acquisition/status` → `{ enabled, paused, require_approval, destination, destination_error, providers: [{ provider, status, yt_dlp_version, js_runtime }], counts }`.
+
+**Downloads** (`acquisition.request`; approve needs `acquisition.approve`; pause/resume needs `acquisition.manage`)
+- `POST /downloads` body `{ url, playlist_id?, priority? }` → `201 Download` (single videos; playlists go through `POST /imports/youtube`). An identical active request returns the existing job; an item already in the library returns a `skipped` job (`message: "Already in your library."`). `403` with `details.reason: "not_authorized"` when no grant could apply.
+- `GET /downloads?state=…&limit=200` → `{ items: [Download], counts: { state: n }, paused }`. `GET /downloads/{id}`.
+- `POST /downloads/{id}/approve` · `/cancel` · `/retry` · `PATCH /downloads/{id}/priority` `{ priority }` (−10…10) · `POST /downloads/retry-failed` · `POST /downloads/clear` (completed, skipped, cancelled) · `POST /downloads/pause` · `POST /downloads/resume`.
+
+**Download** = `{ id, state, failure_kind, provider, source_id, source_url, title, artist, uploader, duration_s, priority, progress (0–1), bytes_done, bytes_total, speed_bps, eta_s, attempts, max_attempts, next_attempt_at, message, result_track_id, import_entry_id, target_playlist_id, created_at, started_at, finished_at }`. `state` ∈ `queued` | `awaiting_approval` | `resolving` | `downloading` | `verifying` | `importing` | `completed` | `failed` | `cancelled` | `skipped`. `failure_kind` ∈ `unavailable` | `policy` | `invalid` | `transient` | `disk_full` | `internal` | `cancelled`. Transient failures retry with exponential backoff (up to 4 attempts); a low-disk condition waits and re-checks without consuming attempts.
+
+**YouTube playlists**
+- `POST /imports/youtube` (`imports.create`) body `{ url, name?, limit? }` → `201 Import` — enumerates a playlist or channel (metadata only) and matches it against the library like any other import.
+- `POST /imports/{id}/acquire` (`acquisition.request`) body `{ entry_ids?, all_unmatched? }` → `{ queued, already_present, not_authorized, jobs }`. A grant on the source playlist authorizes its entries. Completed acquisitions link the import entry (`decision: "acquired"`) and fill the applied playlist's slot in its original position.
+
+**Settings group `acquisition`**: `{ enabled, paused, require_approval, destination_root_id, max_file_size_mb, min_duration_s, max_duration_s, min_free_space_gb }`. Requests from users without `acquisition.approve` (and future automatic subscription acquisitions) wait in `awaiting_approval` while `require_approval` is on.
+
 ## Audit log ✅ (`audit.view`)
 
 `GET /admin/audit-logs?limit&cursor&action=` → paginated `{ id, actor: {id, username} | null, action, target_type, target_id, ip_address, details, created_at }`.

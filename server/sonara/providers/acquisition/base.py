@@ -1,0 +1,92 @@
+"""Acquisition provider interface.
+
+Providers are interchangeable: services depend on this protocol, never on yt-dlp directly. A provider
+must only ever be given *canonical* source references built by Sonara (see ``youtube.parse_source``),
+never raw user input.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Literal, Protocol
+
+SourceKind = Literal["video", "playlist", "channel"]
+FailureKind = Literal["transient", "unavailable", "policy", "invalid", "disk_full", "internal", "cancelled"]
+
+
+class InvalidSource(ValueError):
+    """The URL is not a supported, well-formed source for any provider."""
+
+
+class AcquisitionError(Exception):
+    def __init__(self, message: str, kind: FailureKind) -> None:
+        super().__init__(message)
+        self.kind = kind
+
+
+@dataclass(frozen=True, slots=True)
+class SourceRef:
+    provider: str
+    kind: SourceKind
+    id: str
+    canonical_url: str
+
+    @property
+    def key(self) -> str:
+        return f"{self.provider}:{self.kind}:{self.id}"
+
+
+@dataclass(slots=True)
+class MediaInfo:
+    """Metadata for a single item, as reported by the provider."""
+
+    ref: SourceRef
+    title: str
+    uploader: str | None = None
+    channel_id: str | None = None
+    duration_s: int | None = None
+    is_live: bool = False
+    availability: str | None = (
+        None  # public | unlisted | private | needs_auth | subscriber_only | premium_only
+    )
+    artist: str | None = None  # structured metadata (e.g. YouTube Music)
+    track: str | None = None
+    album: str | None = None
+    release_year: int | None = None
+
+
+@dataclass(slots=True)
+class CollectionInfo:
+    ref: SourceRef
+    title: str
+    uploader: str | None
+    entries: list[MediaInfo] = field(default_factory=list)
+
+
+@dataclass(slots=True)
+class Progress:
+    downloaded_bytes: int | None = None
+    total_bytes: int | None = None
+    speed_bps: float | None = None
+    eta_s: int | None = None
+
+
+ProgressSink = Callable[[Progress], bool]
+"""Called with progress updates; returning False requests cancellation."""
+
+
+class AcquisitionProvider(Protocol):
+    id: str
+    name: str
+
+    def parse(self, url: str) -> SourceRef: ...
+
+    def describe(self, ref: SourceRef) -> MediaInfo: ...
+
+    def enumerate(self, ref: SourceRef, *, limit: int) -> CollectionInfo: ...
+
+    def acquire(self, ref: SourceRef, workdir: Path, progress: ProgressSink, *, max_bytes: int) -> Path: ...
+
+    def health(self) -> dict[str, object]: ...

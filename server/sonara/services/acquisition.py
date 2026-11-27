@@ -1,0 +1,736 @@
+"""Acquisition manager: authorized sources, durable download jobs and the import pipeline.
+
+Pipeline: queued → resolving (metadata, authorization, limits, dedupe) → downloading (isolated work
+dir) → verifying (readable audio) → importing (tag, organize, atomic move, catalog) → completed.
+Transient failures retry with exponential backoff; unavailable media and policy violations fail
+immediately with a typed reason so "unavailable" is never confused with "processing failed".
+"""
+
+from __future__ import annotations
+
+import contextlib
+import logging
+import os
+import random
+import shutil
+import socket
+import time
+import uuid
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import mutagen
+from sqlalchemy import delete, func, select, text, update
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.orm import Session
+
+from sonara.core.config import get_settings
+from sonara.core.errors import Conflict, Forbidden, NotFound, ValidationFailed
+from sonara.core.ids import uuid7
+from sonara.core.paths import safe_join
+from sonara.core.timeutil import utcnow
+from sonara.db.session import get_sessionmaker
+from sonara.models import (
+    AcquisitionSource,
+    AudioFile,
+    DownloadJob,
+    ImportBatch,
+    ImportEntry,
+    LibraryRoot,
+    Playlist,
+    User,
+)
+from sonara.models.acquisition import ACTIVE_JOB_STATES
+from sonara.providers.acquisition import registry
+from sonara.providers.acquisition.base import AcquisitionError, InvalidSource, MediaInfo, Progress, SourceRef
+from sonara.providers.acquisition.youtube import guess_artist_title
+from sonara.services import audit
+from sonara.services.library import artwork as artwork_service
+from sonara.services.library import organize
+from sonara.services.library.catalog import CatalogCache, apply_metadata
+from sonara.services.library.tags import AudioMetadata, UnreadableAudio, read_metadata
+from sonara.services.settings import AcquisitionSettings, BackgroundSettings, LibrarySettings, get_group
+from sonara.worker import dispatch
+
+logger = logging.getLogger(__name__)
+
+RUNNING_STATES = ("resolving", "downloading", "verifying", "importing")
+STALE_AFTER = timedelta(minutes=10)
+REENQUEUE_AFTER = timedelta(minutes=2)
+_UNAVAILABLE_AVAILABILITY = {"private", "needs_auth", "subscriber_only", "premium_only"}
+_LOCK_KEY = 0x53_4F_4E_41_44_4C  # "SONADL"
+
+
+def settings(db: Session) -> AcquisitionSettings:
+    return get_group(db, "acquisition", AcquisitionSettings)
+
+
+def destination_root(db: Session, cfg: AcquisitionSettings) -> LibraryRoot:
+    root = None
+    if cfg.destination_root_id:
+        with contextlib.suppress(ValueError):
+            root = db.get(LibraryRoot, uuid.UUID(cfg.destination_root_id))
+    if root is None:
+        root = db.scalar(
+            select(LibraryRoot).where(LibraryRoot.managed.is_(True), LibraryRoot.enabled.is_(True)).limit(1)
+        )
+    if root is None or not root.managed or root.read_only or not root.enabled:
+        raise ValidationFailed(
+            {"destination_root_id": ["add an enabled, writable *managed* library to store acquired music"]}
+        )
+    return root
+
+
+# --- authorized sources -----------------------------------------------------------------------------------------
+
+
+def list_sources(db: Session) -> list[AcquisitionSource]:
+    return list(
+        db.scalars(
+            select(AcquisitionSource)
+            .where(AcquisitionSource.revoked_at.is_(None))
+            .order_by(AcquisitionSource.created_at.desc())
+        )
+    )
+
+
+def grant_source(
+    db: Session, actor: User, *, url: str | None, scope_type: str, label: str, notes: str, ip: str | None
+) -> AcquisitionSource:
+    if scope_type == "provider":
+        provider_id, value = "youtube", "*"
+    else:
+        if not url:
+            raise ValidationFailed({"url": ["a link to the video, playlist or channel is required"]})
+        try:
+            provider, ref = registry.parse(url)
+        except InvalidSource as exc:
+            raise ValidationFailed({"url": [str(exc)]}) from exc
+        if ref.kind != scope_type:
+            raise ValidationFailed({"url": [f"this link is a {ref.kind}, not a {scope_type}"]})
+        provider_id, value = provider.id, ref.id
+    db.execute(
+        insert(AcquisitionSource)
+        .values(
+            id=uuid7(),
+            provider=provider_id,
+            scope_type=scope_type,
+            scope_value=value,
+            label=label.strip()[:200] or value,
+            notes=notes.strip()[:2000],
+            granted_by_id=actor.id,
+        )
+        .on_conflict_do_nothing()
+    )
+    source = db.scalar(
+        select(AcquisitionSource).where(
+            AcquisitionSource.provider == provider_id,
+            AcquisitionSource.scope_type == scope_type,
+            AcquisitionSource.scope_value == value,
+            AcquisitionSource.revoked_at.is_(None),
+        )
+    )
+    assert source is not None
+    audit.record(db, "acquisition.source_grant", actor=actor, target_type="acquisition_source", target_id=source.id,
+                 ip_address=ip, details={"provider": provider_id, "scope": scope_type, "value": value})  # fmt: skip
+    return source
+
+
+def revoke_source(db: Session, actor: User, source_id: uuid.UUID, ip: str | None) -> None:
+    source = db.get(AcquisitionSource, source_id)
+    if source is None or source.revoked_at is not None:
+        raise NotFound("Authorized source not found.")
+    source.revoked_at = utcnow()
+    audit.record(db, "acquisition.source_revoke", actor=actor, target_type="acquisition_source",
+                 target_id=source.id, ip_address=ip)  # fmt: skip
+
+
+def _grants(db: Session, provider: str) -> list[AcquisitionSource]:
+    return list(
+        db.scalars(
+            select(AcquisitionSource).where(
+                AcquisitionSource.provider == provider, AcquisitionSource.revoked_at.is_(None)
+            )
+        )
+    )
+
+
+def authorization(
+    db: Session, ref: SourceRef, *, channel_id: str | None = None, via_playlist: str | None = None
+) -> str | None:
+    """Return the scope that authorizes ``ref`` ("video", "playlist", "channel", "provider") or None."""
+    for grant in _grants(db, ref.provider):
+        if grant.scope_type == "provider":
+            return "provider"
+        if grant.scope_type == "video" and grant.scope_value == ref.id:
+            return "video"
+        if grant.scope_type == "playlist" and via_playlist and grant.scope_value == via_playlist:
+            return "playlist"
+        if grant.scope_type == "channel" and channel_id and grant.scope_value == channel_id:
+            return "channel"
+    return None
+
+
+def _could_be_authorized(db: Session, ref: SourceRef, via_playlist: str | None) -> bool:
+    """Before the channel is known: authorized now, or a channel grant might apply after resolving."""
+    if authorization(db, ref, via_playlist=via_playlist):
+        return True
+    return any(g.scope_type == "channel" for g in _grants(db, ref.provider))
+
+
+# --- requests ------------------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class RequestResult:
+    job: DownloadJob
+    created: bool
+
+
+def existing_audio(db: Session, source_key: str) -> AudioFile | None:
+    return db.scalar(
+        select(AudioFile).where(AudioFile.source_key == source_key, AudioFile.status == "present").limit(1)
+    )
+
+
+def request(
+    db: Session,
+    user: User | None,
+    url: str,
+    *,
+    target_playlist_id: uuid.UUID | None = None,
+    import_entry_id: uuid.UUID | None = None,
+    via_playlist_id: str | None = None,
+    priority: int = 0,
+    title_hint: str | None = None,
+    artist_hint: str | None = None,
+) -> RequestResult:
+    cfg = settings(db)
+    if not cfg.enabled:
+        raise Forbidden("Acquisition is disabled in the server settings.")
+    try:
+        provider, ref = registry.parse(url)
+    except InvalidSource as exc:
+        raise ValidationFailed({"url": [str(exc)]}) from exc
+    if ref.kind != "video":
+        raise ValidationFailed({"url": ["link a single video; import playlists from the Imports page"]})
+    if not _could_be_authorized(db, ref, via_playlist_id):
+        raise Forbidden(
+            "This source is not authorized for acquisition. An administrator can authorize the video, its "
+            "playlist or channel under Settings → Acquisition.",
+            details={"reason": "not_authorized"},
+        )
+    destination_root(db, cfg)  # fail early with a helpful message if nothing can store the file
+    job_key = f"acquire:{ref.key}"
+    existing = db.scalar(
+        select(DownloadJob).where(DownloadJob.job_key == job_key, DownloadJob.state.in_(ACTIVE_JOB_STATES))
+    )
+    if existing is not None:
+        return RequestResult(existing, False)
+
+    can_approve = user is not None and user.has_permission("acquisition.approve")
+    state = "awaiting_approval" if cfg.require_approval and not can_approve else "queued"
+    have = existing_audio(db, f"{ref.provider}:{ref.kind}:{ref.id}")
+    if have is not None:
+        state = "skipped"
+    job_id = uuid7()
+    db.execute(
+        insert(DownloadJob)
+        .values(
+            id=job_id,
+            job_key=job_key,
+            state=state,
+            provider=provider.id,
+            source_kind=ref.kind,
+            source_id=ref.id,
+            source_url=ref.canonical_url,
+            title=(title_hint or "")[:500] or None,
+            artist=(artist_hint or "")[:500] or None,
+            via_playlist_id=via_playlist_id,
+            requested_by_id=user.id if user else None,
+            import_entry_id=import_entry_id,
+            target_playlist_id=target_playlist_id,
+            priority=max(-10, min(10, priority)),
+            heartbeat_at=utcnow(),
+            message="Already in your library." if have is not None else None,
+            result_track_id=have.track_id if have is not None else None,
+            finished_at=utcnow() if have is not None else None,
+        )
+        .on_conflict_do_nothing()
+    )
+    job = db.get(DownloadJob, job_id)
+    if job is None:  # lost a race with an identical request
+        job = db.scalar(
+            select(DownloadJob).where(
+                DownloadJob.job_key == job_key, DownloadJob.state.in_(ACTIVE_JOB_STATES)
+            )
+        )
+        assert job is not None
+        return RequestResult(job, False)
+    if have is not None and have.track_id:
+        _link_result(db, job, have.track_id)
+    if state == "queued":
+        dispatch.enqueue_after_commit(db, "acquisition.run", queue="acquisition", job_id=str(job.id))
+    return RequestResult(job, True)
+
+
+def get_job(db: Session, job_id: uuid.UUID) -> DownloadJob:
+    job = db.get(DownloadJob, job_id)
+    if job is None:
+        raise NotFound("Download not found.")
+    return job
+
+
+def approve(db: Session, job: DownloadJob) -> DownloadJob:
+    if job.state != "awaiting_approval":
+        raise Conflict("Only downloads awaiting approval can be approved.")
+    job.state, job.heartbeat_at = "queued", utcnow()
+    dispatch.enqueue_after_commit(db, "acquisition.run", queue="acquisition", job_id=str(job.id))
+    db.flush()
+    return job
+
+
+def cancel(db: Session, job: DownloadJob) -> DownloadJob:
+    if job.state in ACTIVE_JOB_STATES:
+        job.state, job.failure_kind, job.finished_at = "cancelled", "cancelled", utcnow()
+        job.message = "Cancelled."
+        db.flush()
+    return job
+
+
+def retry(db: Session, job: DownloadJob) -> DownloadJob:
+    if job.state not in ("failed", "cancelled"):
+        raise Conflict("Only failed or cancelled downloads can be retried.")
+    if db.scalar(
+        select(DownloadJob.id).where(
+            DownloadJob.job_key == job.job_key, DownloadJob.state.in_(ACTIVE_JOB_STATES)
+        )
+    ):
+        raise Conflict("This item is already queued.")
+    job.state, job.failure_kind, job.message = "queued", None, None
+    job.attempts, job.next_attempt_at, job.finished_at, job.heartbeat_at = 0, None, None, utcnow()
+    dispatch.enqueue_after_commit(db, "acquisition.run", queue="acquisition", job_id=str(job.id))
+    db.flush()
+    return job
+
+
+def retry_failed(db: Session) -> int:
+    count = 0
+    for job in db.scalars(
+        select(DownloadJob).where(DownloadJob.state == "failed", DownloadJob.failure_kind != "unavailable")
+    ):
+        with contextlib.suppress(Conflict):
+            retry(db, job)
+            count += 1
+    return count
+
+
+def clear_finished(db: Session) -> int:
+    result = db.execute(
+        delete(DownloadJob).where(DownloadJob.state.in_(("completed", "skipped", "cancelled")))
+    )
+    return int(getattr(result, "rowcount", 0) or 0)
+
+
+def set_paused(db: Session, actor: User, paused: bool) -> AcquisitionSettings:
+    from sonara.services.settings import put_group
+
+    cfg = settings(db).model_copy(update={"paused": paused})
+    put_group(db, "acquisition", cfg, actor=actor)
+    if not paused:
+        for job_id in db.scalars(select(DownloadJob.id).where(DownloadJob.state == "queued")):
+            dispatch.enqueue_after_commit(db, "acquisition.run", queue="acquisition", job_id=str(job_id))
+    return cfg
+
+
+def list_jobs(db: Session, *, states: list[str] | None, limit: int) -> list[DownloadJob]:
+    stmt = select(DownloadJob).order_by(
+        (DownloadJob.state.in_(RUNNING_STATES)).desc(),
+        DownloadJob.priority.desc(),
+        DownloadJob.created_at.desc(),
+    )
+    if states:
+        stmt = stmt.where(DownloadJob.state.in_(states))
+    return list(db.scalars(stmt.limit(limit)))
+
+
+def counts(db: Session) -> dict[str, int]:
+    return {
+        state: int(n)
+        for state, n in db.execute(select(DownloadJob.state, func.count()).group_by(DownloadJob.state))
+    }
+
+
+# --- execution ----------------------------------------------------------------------------------------------------
+
+
+class _Stop(Exception):
+    def __init__(self, state: str, kind: str | None, message: str) -> None:
+        super().__init__(message)
+        self.state, self.kind, self.message = state, kind, message
+
+
+def _update(job_id: uuid.UUID, **values: object) -> str | None:
+    """Short transaction for progress/state updates; returns the current state.
+
+    A job the user cancelled is never moved out of ``cancelled`` by a late progress report.
+    """
+    with get_sessionmaker()() as db:
+        state = db.execute(
+            update(DownloadJob)
+            .where(DownloadJob.id == job_id, DownloadJob.state != "cancelled")
+            .values(heartbeat_at=utcnow(), **values)
+            .returning(DownloadJob.state)
+        ).scalar()
+        db.commit()
+        return state if state is not None else "cancelled"
+
+
+def _backoff(attempt: int) -> timedelta:
+    return timedelta(seconds=min(3600, 60 * 2 ** max(0, attempt - 1)) + random.randint(0, 30))  # noqa: S311
+
+
+def run(job_id: uuid.UUID, worker_id: str | None = None) -> str:
+    worker = (worker_id or socket.gethostname())[:128]
+    session_factory = get_sessionmaker()
+    with session_factory() as db:
+        cfg = settings(db)
+        if cfg.paused:
+            return "paused"
+        db.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": _LOCK_KEY})
+        limit = get_group(db, "background", BackgroundSettings).download_concurrency
+        running = int(
+            db.scalar(
+                select(func.count()).select_from(DownloadJob).where(DownloadJob.state.in_(RUNNING_STATES))
+            )
+            or 0
+        )
+        if running >= limit:
+            return "deferred"
+        now = utcnow()
+        claimed = db.execute(
+            update(DownloadJob)
+            .where(
+                DownloadJob.id == job_id,
+                DownloadJob.state == "queued",
+                (DownloadJob.next_attempt_at.is_(None)) | (DownloadJob.next_attempt_at <= now),
+            )
+            .values(
+                state="resolving",
+                worker_id=worker,
+                heartbeat_at=now,
+                started_at=now,
+                attempts=DownloadJob.attempts + 1,
+                failure_kind=None,
+                message=None,
+            )
+            .returning(DownloadJob.id)
+        ).first()
+        db.commit()
+        if claimed is None:
+            return "skipped"
+
+    workdir = get_settings().downloads_dir / ".sonara-tmp" / str(job_id)
+    try:
+        outcome = _execute(job_id, workdir)
+    except _Stop as stop:
+        _finish(job_id, stop.state, stop.kind, stop.message)
+        outcome = stop.state
+    except AcquisitionError as exc:
+        outcome = _handle_provider_error(job_id, exc)
+    except Exception as exc:
+        logger.exception("acquisition failed", extra={"job_id": str(job_id)})
+        _finish(job_id, "failed", "internal", f"Unexpected error: {type(exc).__name__}")
+        outcome = "failed"
+    finally:
+        shutil.rmtree(workdir, ignore_errors=True)
+    return outcome
+
+
+def _finish(job_id: uuid.UUID, state: str, kind: str | None, message: str) -> None:
+    with get_sessionmaker()() as db:
+        db.execute(
+            update(DownloadJob)
+            .where(DownloadJob.id == job_id, DownloadJob.state != "cancelled")
+            .values(
+                state=state,
+                failure_kind=kind,
+                message=message[:2000],
+                finished_at=utcnow(),
+                heartbeat_at=utcnow(),
+                speed_bps=None,
+                eta_s=None,
+            )
+        )
+        db.commit()
+
+
+def _handle_provider_error(job_id: uuid.UUID, exc: AcquisitionError) -> str:
+    if exc.kind == "cancelled":
+        return "cancelled"
+    with get_sessionmaker()() as db:
+        job = db.get(DownloadJob, job_id)
+        assert job is not None
+        if job.state == "cancelled":
+            return "cancelled"
+        if exc.kind == "transient" and job.attempts < job.max_attempts:
+            job.state, job.failure_kind, job.message = "queued", "transient", f"{exc} Retrying."[:2000]
+            job.next_attempt_at = utcnow() + _backoff(job.attempts)
+            job.speed_bps = job.eta_s = None
+            db.commit()
+            return "retrying"
+        job.state, job.failure_kind, job.message, job.finished_at = (
+            "failed",
+            exc.kind,
+            str(exc)[:2000],
+            utcnow(),
+        )
+        db.commit()
+        return "failed"
+
+
+def _media_metadata(media: MediaInfo, job: DownloadJob) -> tuple[str, str, str | None]:
+    if media.track and media.artist:
+        return media.artist.split(",")[0].strip(), media.track, media.album
+    artist, title = guess_artist_title(media.title, media.uploader)
+    return job.artist or artist, job.title or title, media.album
+
+
+def _execute(job_id: uuid.UUID, workdir: Path) -> str:
+    session_factory = get_sessionmaker()
+    with session_factory() as db:
+        job = db.get(DownloadJob, job_id)
+        assert job is not None
+        cfg = settings(db)
+        provider = registry.get(job.provider)
+        ref = provider.parse(job.source_url)
+        root = destination_root(db, cfg)
+        root_path, root_id = Path(root.path), root.id
+        template = (
+            root.organization_template or get_group(db, "library", LibrarySettings).organization_template
+        )
+
+        media = provider.describe(ref)
+        if media.availability in _UNAVAILABLE_AVAILABILITY:
+            raise _Stop(
+                "failed", "unavailable", f"Unavailable: this item is {media.availability.replace('_', ' ')}."
+            )
+        if media.is_live:
+            raise _Stop("failed", "invalid", "Live streams cannot be acquired.")
+        if media.duration_s is not None and not cfg.min_duration_s <= media.duration_s <= cfg.max_duration_s:
+            raise _Stop("failed", "policy", f"Duration {media.duration_s}s is outside the configured limits.")
+        scope = authorization(db, ref, channel_id=media.channel_id, via_playlist=job.via_playlist_id)
+        if scope is None:
+            raise _Stop("failed", "policy", "This source is not authorized for acquisition.")
+        artist, title, album = _media_metadata(media, job)
+        job.title, job.artist, job.uploader, job.duration_s = (
+            title[:500],
+            artist[:500],
+            (media.uploader or "")[:500] or None,
+            media.duration_s,
+        )
+        source_key = f"{ref.provider}:{ref.kind}:{ref.id}"
+        have = existing_audio(db, source_key)
+        if have is not None and have.track_id:
+            _link_result(db, job, have.track_id)
+            job.state, job.message, job.finished_at, job.result_track_id = (
+                "skipped",
+                "Already in your library.",
+                utcnow(),
+                have.track_id,
+            )
+            db.commit()
+            return "skipped"
+        free = shutil.disk_usage(root_path).free
+        if free < cfg.min_free_space_gb * 1024**3:
+            job.state, job.failure_kind = "queued", "disk_full"
+            job.message = "Waiting: the managed library is low on disk space."
+            job.next_attempt_at = utcnow() + timedelta(minutes=15)
+            job.attempts = max(0, job.attempts - 1)
+            db.commit()
+            return "deferred"
+        job.state = "downloading"
+        db.commit()
+
+    last = 0.0
+
+    def on_progress(p: Progress) -> bool:
+        nonlocal last
+        now = time.monotonic()
+        if now - last < 2:
+            return True
+        last = now
+        fraction = (p.downloaded_bytes / p.total_bytes) if p.downloaded_bytes and p.total_bytes else None
+        state = _update(job_id, bytes_done=p.downloaded_bytes, bytes_total=p.total_bytes, speed_bps=p.speed_bps,
+                        eta_s=p.eta_s, progress=round(fraction, 4) if fraction is not None else None)  # fmt: skip
+        return state != "cancelled"
+
+    downloaded = provider.acquire(ref, workdir, on_progress, max_bytes=cfg.max_file_size_mb * 1024 * 1024)
+    if _update(job_id, state="verifying", progress=1.0, speed_bps=None, eta_s=None) == "cancelled":
+        return "cancelled"
+    try:
+        meta = read_metadata(downloaded)
+    except UnreadableAudio as exc:
+        raise _Stop("failed", "invalid", f"The downloaded file is not readable audio: {exc}") from exc
+    if not meta.duration_ms:
+        raise _Stop("failed", "invalid", "The downloaded file has no audio duration.")
+    _write_tags(downloaded, title=title, artist=artist, album=album, url=ref.canonical_url)
+    if _update(job_id, state="importing") == "cancelled":
+        return "cancelled"
+
+    with session_factory() as db:
+        job = db.get(DownloadJob, job_id)
+        assert job is not None
+        dest_root = db.get(LibraryRoot, root_id)
+        assert dest_root is not None
+        values = organize.template_values(artist=artist, album_artist=artist, album=album, title=title,
+                                          year=media.release_year)  # fmt: skip
+        relative = organize.unique_path(root_path, organize.render(template, values, downloaded.suffix))
+        target = safe_join(root_path, relative)
+        _atomic_move(downloaded, target)
+        audio = _ingest(db, dest_root, relative, target, overrides=(title, artist, album))
+        audio.source_key = source_key
+        audio.acquired_at = utcnow()
+        track_id = audio.track_id
+        assert track_id is not None
+        job.result_track_id, job.result_path = track_id, relative
+        _link_result(db, job, track_id)
+        job.state, job.finished_at, job.message = "completed", utcnow(), None
+        db.commit()
+    return "completed"
+
+
+def _write_tags(path: Path, *, title: str, artist: str, album: str | None, url: str) -> None:
+    try:
+        audio = mutagen.File(path, easy=True)
+        if audio is None:
+            return
+        if audio.tags is None:
+            audio.add_tags()
+        audio["title"] = title
+        audio["artist"] = artist
+        if album:
+            audio["album"] = album
+        with contextlib.suppress(KeyError, ValueError, mutagen.MutagenError):
+            audio["website"] = url
+        audio.save()
+    except (mutagen.MutagenError, OSError, ValueError, KeyError):
+        logger.info("could not write tags", extra={"path": path.name})
+
+
+def _atomic_move(source: Path, target: Path) -> None:
+    """Move into the library without ever exposing a partial file at the final path."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        os.replace(source, target)  # same filesystem: atomic
+        return
+    except OSError:
+        pass
+    temp = target.with_name(f".{target.name}.{uuid.uuid4().hex}.partial")
+    try:
+        shutil.copy2(source, temp)
+        with open(temp, "rb") as fh:
+            os.fsync(fh.fileno())
+        os.replace(temp, target)
+    finally:
+        with contextlib.suppress(FileNotFoundError):
+            temp.unlink()
+    source.unlink(missing_ok=True)
+
+
+def _ingest(
+    db: Session, root: LibraryRoot, relative: str, path: Path, *, overrides: tuple[str, str, str | None]
+) -> AudioFile:
+    """Catalog a freshly acquired file (the scanner would find it later too; this makes it immediate)."""
+    meta: AudioMetadata = read_metadata(path)
+    title, artist, album = overrides
+    meta.title = meta.title or title
+    meta.artists = meta.artists or [artist]
+    meta.album = meta.album or album
+    art_id = None
+    if meta.picture is not None:
+        with contextlib.suppress(artwork_service.InvalidImage):
+            art_id = artwork_service.store_image(db, meta.picture.data, source="embedded").id
+    st = path.stat()
+    audio = AudioFile(
+        library_root_id=root.id,
+        relative_path=relative,
+        size_bytes=st.st_size,
+        mtime=datetime.fromtimestamp(st.st_mtime, UTC).replace(microsecond=0),
+        codec=meta.codec[:24],
+        container=meta.container[:24],
+        bitrate_kbps=meta.bitrate_kbps,
+        sample_rate_hz=meta.sample_rate_hz,
+        bit_depth=meta.bit_depth,
+        channels=meta.channels,
+        duration_ms=meta.duration_ms,
+        lossless=meta.lossless,
+        artwork_id=art_id,
+        tags_raw=meta.raw,
+    )
+    db.add(audio)
+    db.flush()
+    apply_metadata(db, audio, meta, filename=path.name, artwork_id=art_id, cache=CatalogCache())
+    return audio
+
+
+def _link_result(db: Session, job: DownloadJob, track_id: uuid.UUID) -> None:
+    """Attach the acquired (or already present) track to the import entry and target playlist."""
+    if job.import_entry_id:
+        entry = db.get(ImportEntry, job.import_entry_id)
+        if entry is not None:
+            entry.track_id, entry.status, entry.decision, entry.score = track_id, "matched", "acquired", 100
+            batch = db.get(ImportBatch, entry.batch_id)
+            if batch is not None:
+                from sonara.services.imports import service as import_service
+
+                import_service.recount(db, batch)
+                import_service._sync_playlist(db, batch)
+    if job.target_playlist_id:
+        playlist = db.get(Playlist, job.target_playlist_id)
+        requester = db.get(User, job.requested_by_id) if job.requested_by_id else None
+        if playlist is not None and requester is not None and playlist.owner_id == requester.id:
+            from sonara.services import playlists as playlist_service
+
+            playlist_service.add_tracks(db, playlist, requester, track_ids=[track_id], skip_duplicates=True)
+    db.flush()
+
+
+# --- reconciliation ----------------------------------------------------------------------------------------------
+
+
+def reconcile(db: Session) -> int:
+    """Requeue jobs whose worker died; (re)send due queued jobs whose message may be lost or deferred."""
+    now = utcnow()
+    actions = 0
+    for job in db.scalars(
+        select(DownloadJob)
+        .where(DownloadJob.state.in_(RUNNING_STATES), DownloadJob.heartbeat_at < now - STALE_AFTER)
+        .with_for_update(skip_locked=True)
+    ):
+        actions += 1
+        if job.attempts >= job.max_attempts:
+            job.state, job.failure_kind, job.finished_at = "failed", "internal", now
+            job.message = "The worker stopped responding too many times."
+        else:
+            job.state, job.heartbeat_at = "queued", now
+            job.message = "Requeued after the worker stopped responding."
+            dispatch.enqueue_after_commit(db, "acquisition.run", queue="acquisition", job_id=str(job.id))
+    if not settings(db).paused:
+        for job in db.scalars(
+            select(DownloadJob)
+            .where(
+                DownloadJob.state == "queued",
+                DownloadJob.heartbeat_at < now - REENQUEUE_AFTER,
+                (DownloadJob.next_attempt_at.is_(None)) | (DownloadJob.next_attempt_at <= now),
+            )
+            .order_by(DownloadJob.priority.desc(), DownloadJob.created_at)
+            .limit(50)
+            .with_for_update(skip_locked=True)
+        ):
+            actions += 1
+            job.heartbeat_at = now
+            dispatch.enqueue_after_commit(db, "acquisition.run", queue="acquisition", job_id=str(job.id))
+    db.flush()
+    return actions

@@ -161,6 +161,25 @@ class MatchingSettings(_Group):
         return self
 
 
+class AcquisitionSettings(_Group):
+    """Policy for acquiring media from authorized sources."""
+
+    enabled: bool = True
+    paused: bool = False
+    require_approval: bool = True
+    destination_root_id: str | None = None
+    max_file_size_mb: int = Field(default=500, ge=10, le=4096)
+    min_duration_s: int = Field(default=30, ge=0, le=3600)
+    max_duration_s: int = Field(default=1800, ge=60, le=6 * 3600)
+    min_free_space_gb: int = Field(default=5, ge=0, le=10_000)
+
+    @model_validator(mode="after")
+    def _durations(self) -> AcquisitionSettings:
+        if self.min_duration_s >= self.max_duration_s:
+            raise ValueError("min_duration_s must be lower than max_duration_s")
+        return self
+
+
 class SetupState(_Group):
     completed: bool = False
     completed_at: str | None = None
@@ -175,6 +194,7 @@ GROUPS: dict[str, type[_Group]] = {
     "background": BackgroundSettings,
     "accounts": AccountSettings,
     "matching": MatchingSettings,
+    "acquisition": AcquisitionSettings,
 }
 _INTERNAL_GROUPS: dict[str, type[_Group]] = {"setup": SetupState}
 

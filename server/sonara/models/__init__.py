@@ -11,6 +11,7 @@ from sonara.models.accounts import (
     UserPreferences,
     UserRole,
 )
+from sonara.models.acquisition import AcquisitionSource, DownloadJob
 from sonara.models.imports import ImportBatch, ImportEntry
 from sonara.models.library import (
     Album,
@@ -32,6 +33,7 @@ from sonara.models.playlists import Favorite, Playlist, PlaylistEntry, PlaylistF
 from sonara.models.system import AuditLog, Notification, ScheduledTask, SystemSetting
 
 __all__ = [
+    "AcquisitionSource",
     "Album",
     "Artist",
     "Artwork",
@@ -39,6 +41,7 @@ __all__ = [
     "AuditLog",
     "AuthSession",
     "Device",
+    "DownloadJob",
     "Favorite",
     "ImportBatch",
     "ImportEntry",
