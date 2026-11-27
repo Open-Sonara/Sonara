@@ -38,6 +38,13 @@ def get_visible(db: Session, playlist_id: uuid.UUID, user: User) -> Playlist:
     return playlist
 
 
+def ensure_manual(playlist: Playlist) -> None:
+    if playlist.kind == "smart":
+        raise Forbidden(
+            "Smart playlists are filled by their rules. Change the rules, or duplicate the playlist."
+        )
+
+
 def get_editable(
     db: Session, playlist_id: uuid.UUID, user: User, expected_version: int | None = None
 ) -> Playlist:
@@ -280,6 +287,7 @@ def add_tracks(
     after_entry_id: uuid.UUID | None = None,
     skip_duplicates: bool = False,
 ) -> AddResult:
+    ensure_manual(playlist)
     ids = _resolve_track_ids(
         db, user, track_ids=track_ids, album_id=album_id, artist_id=artist_id, playlist_id=from_playlist_id
     )
@@ -329,6 +337,7 @@ def add_tracks(
 
 
 def remove_entries(db: Session, playlist: Playlist, entry_ids: Sequence[uuid.UUID]) -> int:
+    ensure_manual(playlist)
     if not entry_ids:
         raise ValidationFailed({"entry_ids": ["at least one entry is required"]})
     result = db.execute(
@@ -348,6 +357,7 @@ def move_entries(
     before_entry_id: uuid.UUID | None,
     after_entry_id: uuid.UUID | None,
 ) -> None:
+    ensure_manual(playlist)
     """Move ``entry_ids`` (in the given order) to sit before/after a reference entry, or to the end."""
     if not entry_ids or len(set(entry_ids)) != len(entry_ids):
         raise ValidationFailed({"entry_ids": ["provide distinct entries to move"]})

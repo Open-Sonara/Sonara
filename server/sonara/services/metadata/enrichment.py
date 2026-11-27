@@ -656,6 +656,12 @@ def run_pending(*, max_tracks: int = 300, budget_s: float = 540.0) -> dict[str, 
                     logger.warning("Last.fm lookups stopped", extra={"reason": str(exc)})
                     counts["lastfm_error"] = counts.get("lastfm_error", 0) + 1
                     break
+        if counts.get("matched") or counts.get("lastfm_matched"):
+            from sonara.services.discovery.smart import mark_dirty
+
+            with session_factory() as db:
+                mark_dirty(db)
+                db.commit()
     finally:
         redis.delete(_RUNNER_LOCK)
     if counts:

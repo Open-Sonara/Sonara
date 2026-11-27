@@ -44,6 +44,7 @@ def list_tracks(
     uncategorized: bool = False,
     era: Annotated[str | None, Query(max_length=16)] = None,
     mood_id: uuid.UUID | None = None,
+    tag_id: uuid.UUID | None = None,
     language: Annotated[
         str | None, Query(max_length=16, pattern=r"^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$")
     ] = None,
@@ -52,7 +53,7 @@ def list_tracks(
 ) -> Page[TrackOut]:
     tracks, next_cursor = browse.list_tracks(
         db, sort=sort, limit=limit, cursor=cursor, album_id=album_id, artist_id=artist_id,
-        genre_id=genre_id, uncategorized=uncategorized, era=era, mood_id=mood_id,
+        genre_id=genre_id, uncategorized=uncategorized, era=era, mood_id=mood_id, tag_id=tag_id,
         language=language.lower() if language else None,
     )  # fmt: skip
     return Page(items=track_outs(db, user, tracks), next_cursor=next_cursor)

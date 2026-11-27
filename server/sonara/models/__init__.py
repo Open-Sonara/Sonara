@@ -12,6 +12,7 @@ from sonara.models.accounts import (
     UserRole,
 )
 from sonara.models.acquisition import AcquisitionSource, DownloadJob
+from sonara.models.discovery import SmartPlaylist, Tag, TrackTag
 from sonara.models.imports import ImportBatch, ImportEntry
 from sonara.models.integrations import ProviderAccount
 from sonara.models.library import (
@@ -97,10 +98,12 @@ __all__ = [
     "Role",
     "RolePermission",
     "ScheduledTask",
+    "SmartPlaylist",
     "SourceSubscription",
     "SourceSyncRun",
     "SubscriptionEntry",
     "SystemSetting",
+    "Tag",
     "Track",
     "TrackArtist",
     "TrackEnrichment",
@@ -108,6 +111,7 @@ __all__ = [
     "TrackLanguage",
     "TrackMood",
     "TrackSource",
+    "TrackTag",
     "User",
     "UserPreferences",
     "UserRating",

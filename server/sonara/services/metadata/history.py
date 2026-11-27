@@ -124,6 +124,9 @@ def record(
 
 
 def finish(db: Session, change_set: MetadataChangeSet) -> MetadataChangeSet:
+    from sonara.services.discovery.smart import mark_dirty
+
+    mark_dirty(db)  # metadata changed: smart playlists re-evaluate
     db.flush()
     change_set.entity_count = len(
         set(

@@ -63,11 +63,16 @@ class TrackOut(Schema):
     added_at: UTCDateTime
     format: AudioFormat | None
     liked: bool | None = None
+    rating: int | None = None
     genres: list[GenreRef] = Field(default_factory=list)
 
     @classmethod
     def from_track(
-        cls, track: Track, liked: bool | None = None, genres: list[GenreRef] | None = None
+        cls,
+        track: Track,
+        liked: bool | None = None,
+        genres: list[GenreRef] | None = None,
+        rating: int | None = None,
     ) -> TrackOut:
         audio = track.primary_audio_file
         album = track.album
@@ -101,6 +106,7 @@ class TrackOut(Schema):
             if audio
             else None,
             liked=liked,
+            rating=rating,
             genres=genres or [],
         )
 

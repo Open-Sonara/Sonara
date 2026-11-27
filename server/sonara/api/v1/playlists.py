@@ -6,12 +6,13 @@ import uuid
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query, Response, status
+from pydantic import Field
 
 from sonara.api.deps import DB, CurrentUser, require
 from sonara.api.v1._tracks import track_outs
 from sonara.core.pagination import DEFAULT_LIMIT, MAX_LIMIT
 from sonara.models import Playlist, User
-from sonara.schemas.common import Items, Page
+from sonara.schemas.common import Items, Page, Schema
 from sonara.schemas.playlists import (
     AddTracksIn,
     AddTracksOut,
@@ -81,7 +82,11 @@ def create_playlist(body: PlaylistCreateIn, db: DB, user: Creator) -> PlaylistOu
 
 @router.get("/playlists/{playlist_id}", response_model=PlaylistOut)
 def get_playlist(playlist_id: uuid.UUID, db: DB, user: CurrentUser) -> PlaylistOut:
-    return _out(db, svc.get_visible(db, playlist_id, user), user)
+    from sonara.services.discovery.smart import ensure_fresh
+
+    playlist = svc.get_visible(db, playlist_id, user)
+    ensure_fresh(db, playlist)
+    return _out(db, playlist, user)
 
 
 @router.patch("/playlists/{playlist_id}", response_model=PlaylistOut)
@@ -109,6 +114,9 @@ def list_entries(
     cursor: Cursor = None,
 ) -> Page[PlaylistEntryOut]:
     playlist = svc.get_visible(db, playlist_id, user)
+    from sonara.services.discovery.smart import ensure_fresh
+
+    ensure_fresh(db, playlist)
     entries, next_cursor = svc.list_entries(
         db, playlist, limit=limit, cursor=cursor, sort=sort, descending=direction == "desc", q=q
     )
@@ -224,6 +232,22 @@ def like(entity_type: str, entity_id: uuid.UUID, db: DB, user: Listener) -> Resp
 @router.delete("/me/favorites/{entity_type}/{entity_id}", status_code=status.HTTP_204_NO_CONTENT)
 def unlike(entity_type: str, entity_id: uuid.UUID, db: DB, user: Listener) -> Response:
     playback.set_favorite(db, user, entity_type, entity_id, False)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+class RatingIn(Schema):
+    rating: int = Field(ge=1, le=5)
+
+
+@router.put("/me/ratings/track/{track_id}", status_code=status.HTTP_204_NO_CONTENT)
+def rate(track_id: uuid.UUID, body: RatingIn, db: DB, user: Listener) -> Response:
+    playback.set_rating(db, user, track_id, body.rating)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.delete("/me/ratings/track/{track_id}", status_code=status.HTTP_204_NO_CONTENT)
+def unrate(track_id: uuid.UUID, db: DB, user: Listener) -> Response:
+    playback.set_rating(db, user, track_id, None)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 

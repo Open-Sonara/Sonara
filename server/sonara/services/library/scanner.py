@@ -259,6 +259,10 @@ class ScanRunner:
                     .where(LibraryScan.id == self.scan_id, LibraryScan.state == "running")
                     .values(state="completed", finished_at=utcnow())
                 )
+                if self.counters.added or self.counters.updated or self.counters.missing:
+                    from sonara.services.discovery.smart import mark_dirty
+
+                    mark_dirty(db)
                 if self.counters.added or self.counters.updated:
                     dispatch.enqueue_after_commit(db, "library.duplicates", queue="default")
                 self._checkpoint(db, self._summary())

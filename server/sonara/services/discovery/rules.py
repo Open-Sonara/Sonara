@@ -1,0 +1,461 @@
+"""Smart playlist rules: validation and compilation to SQL.
+
+A rule tree is ``{"match": "all" | "any", "rules": [condition | group, ...]}``; a condition is
+``{"field": ..., "op": ..., "value": ..., "value2": ...}``. Groups nest up to four levels deep and a tree holds at
+most 50 conditions. Listening fields (plays, skips, last played, liked, rating) are evaluated for one user, the
+playlist's owner.
+
+"Does not equal" and "does not contain" also match tracks where the value is unknown.
+"""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta
+from typing import Any
+
+from sqlalchemy import ColumnElement, String, and_, cast, false, func, not_, or_, select, true
+from sqlalchemy.orm import Session
+
+from sonara.core.errors import ValidationFailed
+from sonara.core.timeutil import utcnow
+from sonara.models import (
+    Album,
+    Artist,
+    AudioFeatures,
+    AudioFile,
+    Favorite,
+    Genre,
+    Mood,
+    Tag,
+    Track,
+    TrackArtist,
+    TrackLanguage,
+    TrackMood,
+    TrackTag,
+    UserRating,
+    UserTrackStatistics,
+)
+from sonara.services.library.text import fold
+from sonara.services.metadata import categories, genres
+
+MAX_DEPTH = 4
+MAX_CONDITIONS = 50
+TEXT_OPS = ("eq", "ne", "contains", "not_contains")
+NUMBER_OPS = ("eq", "ne", "gt", "lt", "between", "empty", "not_empty")
+DATE_OPS = ("in_last", "not_in_last", "before", "after", "empty", "not_empty")
+REF_OPS = ("eq", "ne")
+SET_OPS = ("eq", "ne", "empty", "not_empty")
+
+
+@dataclass(frozen=True, slots=True)
+class FieldSpec:
+    name: str
+    label: str
+    kind: str  # text | number | date | bool | genre | mood | language | tag | artist | album | format | key
+    ops: tuple[str, ...]
+    personal: bool = False
+    unit: str | None = None
+    minimum: float | None = None
+    maximum: float | None = None
+
+
+FIELDS: dict[str, FieldSpec] = {f.name: f for f in (
+    FieldSpec("title", "Title", "text", TEXT_OPS),
+    FieldSpec("artist", "Artist", "text", TEXT_OPS),
+    FieldSpec("artist_id", "Artist (exact)", "artist", REF_OPS),
+    FieldSpec("album", "Album", "text", (*TEXT_OPS, "empty", "not_empty")),
+    FieldSpec("album_id", "Album (exact)", "album", REF_OPS),
+    FieldSpec("composer", "Composer", "text", (*TEXT_OPS, "empty", "not_empty")),
+    FieldSpec("genre", "Genre (includes sub-genres)", "genre", SET_OPS),
+    FieldSpec("mood", "Mood or activity", "mood", SET_OPS),
+    FieldSpec("language", "Language", "language", SET_OPS),
+    FieldSpec("tag", "Custom tag", "tag", SET_OPS),
+    FieldSpec("year", "Release year", "number", NUMBER_OPS, minimum=1000, maximum=2100),
+    FieldSpec("duration", "Duration", "number", NUMBER_OPS, unit="seconds", minimum=0, maximum=36000),
+    FieldSpec("bpm", "BPM", "number", NUMBER_OPS, minimum=0, maximum=400),
+    FieldSpec("key", "Musical key (Camelot)", "key", SET_OPS),
+    FieldSpec("energy", "Energy (estimate)", "number", NUMBER_OPS, unit="0-1", minimum=0, maximum=1),
+    FieldSpec("danceability", "Danceability (estimate)", "number", NUMBER_OPS, unit="0-1", minimum=0, maximum=1),
+    FieldSpec("loudness", "Loudness", "number", NUMBER_OPS, unit="LUFS", minimum=-100, maximum=10),
+    FieldSpec("added", "Date added", "date", DATE_OPS[:4]),
+    FieldSpec("last_played", "Last played", "date", DATE_OPS, personal=True),
+    FieldSpec("play_count", "Play count", "number", NUMBER_OPS[:5], personal=True, minimum=0, maximum=1_000_000),
+    FieldSpec("skip_count", "Skip count", "number", NUMBER_OPS[:5], personal=True, minimum=0, maximum=1_000_000),
+    FieldSpec("favorite", "Liked", "bool", ("eq",), personal=True),
+    FieldSpec("rating", "Rating", "number", NUMBER_OPS, personal=True, unit="1-5", minimum=1, maximum=5),
+    FieldSpec("format", "Audio format", "format", REF_OPS),
+    FieldSpec("lossless", "Lossless", "bool", ("eq",)),
+    FieldSpec("bitrate", "Bitrate", "number", NUMBER_OPS, unit="kbps", minimum=0, maximum=100000),
+    FieldSpec("sample_rate", "Sample rate", "number", NUMBER_OPS, unit="Hz", minimum=0, maximum=1_000_000),
+    FieldSpec("bit_depth", "Bit depth", "number", NUMBER_OPS, minimum=0, maximum=64),
+    FieldSpec("explicit", "Explicit", "bool", ("eq", "empty", "not_empty")),
+)}  # fmt: skip
+CODECS = ("flac", "alac", "wav", "aiff", "mp3", "aac", "opus", "vorbis", "wma", "ape", "wavpack")
+CAMELOT = tuple(f"{n}{m}" for n in range(1, 13) for m in ("A", "B"))
+SORTS = ("added", "title", "artist", "album", "year", "last_played", "play_count", "rating", "bpm", "energy",
+         "duration", "random")  # fmt: skip
+
+
+def _fail(path: str, message: str) -> ValidationFailed:
+    return ValidationFailed({f"rules{path}": [message]})
+
+
+def _number(value: Any, spec: FieldSpec, path: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        raise _fail(path, f"{spec.label}: enter a number")
+    if (spec.minimum is not None and value < spec.minimum) or (
+        spec.maximum is not None and value > spec.maximum
+    ):
+        raise _fail(path, f"{spec.label}: between {spec.minimum:g} and {spec.maximum:g}")
+    return float(value)
+
+
+def _condition(raw: dict[str, Any], path: str, db: Session) -> dict[str, Any]:
+    name, op = raw.get("field"), raw.get("op")
+    spec = FIELDS.get(str(name))
+    if spec is None:
+        raise _fail(path, f"unknown field {name!r}")
+    if op not in spec.ops:
+        raise _fail(path, f"{spec.label}: '{op}' is not available; use one of {', '.join(spec.ops)}")
+    out: dict[str, Any] = {"field": spec.name, "op": op}
+    if op in ("empty", "not_empty"):
+        return out
+    value = raw.get("value")
+    if spec.kind == "text":
+        if not isinstance(value, str) or not value.strip() or len(value) > 300:
+            raise _fail(path, f"{spec.label}: enter some text")
+        out["value"] = value.strip()
+    elif spec.kind == "number":
+        out["value"] = _number(value, spec, path)
+        if op == "between":
+            out["value2"] = _number(raw.get("value2"), spec, path)
+            if out["value2"] < out["value"]:
+                out["value"], out["value2"] = out["value2"], out["value"]
+    elif spec.kind == "date":
+        if op in ("in_last", "not_in_last"):
+            if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= 36500:
+                raise _fail(path, f"{spec.label}: a number of days (1-36500)")
+            out["value"] = value
+        else:
+            try:
+                out["value"] = date.fromisoformat(str(value)).isoformat()
+            except ValueError as exc:
+                raise _fail(path, f"{spec.label}: a date like 2024-05-31") from exc
+    elif spec.kind == "bool":
+        if not isinstance(value, bool):
+            raise _fail(path, f"{spec.label}: true or false")
+        out["value"] = value
+    elif spec.kind in ("genre", "mood", "tag", "artist", "album"):
+        model: Any = {"genre": Genre, "mood": Mood, "tag": Tag, "artist": Artist, "album": Album}[spec.kind]
+        try:
+            ident = uuid.UUID(str(value))
+        except ValueError as exc:
+            raise _fail(path, f"{spec.label}: choose one") from exc
+        if db.get(model, ident) is None:
+            raise _fail(path, f"{spec.label}: no longer exists")
+        out["value"] = str(ident)
+    elif spec.kind == "language":
+        code = categories.normalize_language(str(value or ""))
+        if code is None:
+            raise _fail(path, f"{spec.label}: a language code such as en, ja or zxx")
+        out["value"] = code
+    elif spec.kind == "format":
+        if str(value).lower() not in CODECS:
+            raise _fail(path, f"{spec.label}: one of {', '.join(CODECS)}")
+        out["value"] = str(value).lower()
+    elif spec.kind == "key":
+        if str(value).upper() not in CAMELOT:
+            raise _fail(path, f"{spec.label}: a Camelot code such as 8A or 11B")
+        out["value"] = str(value).upper()
+    return out
+
+
+def validate(rules: Any, db: Session) -> dict[str, Any]:
+    """Check a rule tree and return its normalized form."""
+    count = 0
+
+    def group(raw: Any, path: str, depth: int) -> dict[str, Any]:
+        nonlocal count
+        if not isinstance(raw, dict):
+            raise _fail(path, "a group needs 'match' and 'rules'")
+        match = raw.get("match", "all")
+        if match not in ("all", "any"):
+            raise _fail(path, "'match' is all or any")
+        items = raw.get("rules")
+        if not isinstance(items, list):
+            raise _fail(path, "'rules' must be a list")
+        if depth > MAX_DEPTH:
+            raise _fail(path, f"groups can be nested at most {MAX_DEPTH} levels deep")
+        out = []
+        for index, item in enumerate(items):
+            child_path = f"{path}.rules[{index}]"
+            if isinstance(item, dict) and "rules" in item:
+                out.append(group(item, child_path, depth + 1))
+            elif isinstance(item, dict):
+                count += 1
+                if count > MAX_CONDITIONS:
+                    raise _fail(path, f"at most {MAX_CONDITIONS} conditions")
+                out.append(_condition(item, child_path, db))
+            else:
+                raise _fail(child_path, "each rule is a condition or a group")
+        return {"match": match, "rules": out}
+
+    return group(rules, "", 1)
+
+
+def personal(rules: dict[str, Any]) -> bool:
+    """Whether a rule tree uses listening data (so it changes when the owner listens or likes)."""
+    for item in rules.get("rules", []):
+        if "rules" in item:
+            if personal(item):
+                return True
+        elif FIELDS[item["field"]].personal:
+            return True
+    return False
+
+
+# --- compilation --------------------------------------------------------------------------------------------------
+
+
+def _audio(column: Any) -> Any:
+    return select(column).where(AudioFile.id == Track.primary_audio_file_id).scalar_subquery()
+
+
+def _feature(column: Any) -> Any:
+    return (
+        select(column)
+        .where(AudioFeatures.audio_file_id == Track.primary_audio_file_id, AudioFeatures.status == "ok")
+        .scalar_subquery()
+    )
+
+
+def _stat(column: Any, user_id: uuid.UUID) -> Any:
+    return (
+        select(column)
+        .where(UserTrackStatistics.user_id == user_id, UserTrackStatistics.track_id == Track.id)
+        .scalar_subquery()
+    )
+
+
+def _album_value(column: Any) -> Any:
+    return select(column).where(Album.id == Track.album_id).scalar_subquery()
+
+
+def year_expr() -> Any:
+    """Original release year of the album, else the track's year, else the album's release year."""
+    return func.coalesce(
+        _album_value(Album.original_year), Track.release_year, _album_value(Album.release_year)
+    )
+
+
+def _number_expr(name: str, user_id: uuid.UUID) -> Any:
+    exprs: dict[str, Callable[[], Any]] = {
+        "year": year_expr,
+        "duration": lambda: Track.duration_ms / 1000.0,
+        "bpm": lambda: _feature(AudioFeatures.bpm),
+        "energy": lambda: _feature(AudioFeatures.energy),
+        "danceability": lambda: _feature(AudioFeatures.danceability),
+        "loudness": lambda: _feature(AudioFeatures.loudness_lufs),
+        "play_count": lambda: func.coalesce(_stat(UserTrackStatistics.play_count, user_id), 0),
+        "skip_count": lambda: func.coalesce(_stat(UserTrackStatistics.skip_count, user_id), 0),
+        "rating": lambda: (
+            select(UserRating.rating)
+            .where(UserRating.user_id == user_id, UserRating.track_id == Track.id)
+            .scalar_subquery()
+        ),
+        "bitrate": lambda: _audio(AudioFile.bitrate_kbps),
+        "sample_rate": lambda: _audio(AudioFile.sample_rate_hz),
+        "bit_depth": lambda: _audio(AudioFile.bit_depth),
+    }
+    return exprs[name]()
+
+
+def _number_sql(expr: Any, op: str, value: Any, value2: Any) -> ColumnElement[bool]:
+    """Comparison operators shared by numbers and exact values (codecs, Camelot keys)."""
+    if op == "eq":
+        return expr == value  # type: ignore[no-any-return]
+    if op == "ne":
+        return or_(expr != value, expr.is_(None))
+    if op == "gt":
+        return expr > value  # type: ignore[no-any-return]
+    if op == "lt":
+        return expr < value  # type: ignore[no-any-return]
+    if op == "between":
+        return expr.between(value, value2)  # type: ignore[no-any-return]
+    if op == "empty":
+        return expr.is_(None)  # type: ignore[no-any-return]
+    return expr.isnot(None)  # type: ignore[no-any-return]
+
+
+def _text(expr: Any, op: str, value: Any) -> ColumnElement[bool]:
+    key = fold(value or "")
+    if op == "eq":
+        return expr == key  # type: ignore[no-any-return]
+    if op == "ne":
+        return or_(expr != key, expr.is_(None))
+    if op == "contains":
+        return expr.contains(key, autoescape=True)  # type: ignore[no-any-return]
+    if op == "not_contains":
+        return or_(not_(expr.contains(key, autoescape=True)), expr.is_(None))
+    if op == "empty":
+        return or_(expr.is_(None), expr == "")
+    return and_(expr.isnot(None), expr != "")
+
+
+def _artist(op: str, value: Any) -> ColumnElement[bool]:
+    key = fold(str(value))
+    linked = (
+        select(TrackArtist.track_id)
+        .join(Artist, Artist.id == TrackArtist.artist_id)
+        .where(TrackArtist.track_id == Track.id)
+    )
+    if op == "eq":
+        return linked.where(Artist.name_normalized == key).exists()
+    if op == "ne":
+        return ~linked.where(Artist.name_normalized == key).exists()
+    if op == "contains":
+        return linked.where(Artist.name_normalized.contains(key, autoescape=True)).exists()
+    return ~linked.where(Artist.name_normalized.contains(key, autoescape=True)).exists()
+
+
+def _date(expr: Any, op: str, value: Any) -> ColumnElement[bool]:
+    now = utcnow()
+    if op == "in_last":
+        return expr >= now - timedelta(days=int(value))  # type: ignore[no-any-return]
+    if op == "not_in_last":
+        return or_(expr < now - timedelta(days=int(value)), expr.is_(None))
+    if op == "empty":
+        return expr.is_(None)  # type: ignore[no-any-return]
+    if op == "not_empty":
+        return expr.isnot(None)  # type: ignore[no-any-return]
+    day = datetime.fromisoformat(f"{value}T00:00:00+00:00")
+    if op == "before":
+        return expr < day  # type: ignore[no-any-return]
+    return expr >= day + timedelta(days=1)  # type: ignore[no-any-return]
+
+
+def _negate(op: str, positive: ColumnElement[bool]) -> ColumnElement[bool]:
+    return not_(positive) if op in ("ne", "empty") else positive
+
+
+def _condition_sql(db: Session, c: dict[str, Any], user_id: uuid.UUID) -> ColumnElement[bool]:
+    name, op, value = c["field"], c["op"], c.get("value")
+    spec = FIELDS[name]
+    if name == "title":
+        return _text(Track.title_normalized, op, value)
+    if name == "artist":
+        return _artist(op, value)
+    if name == "album":
+        return _text(
+            select(Album.title_normalized).where(Album.id == Track.album_id).scalar_subquery(), op, value
+        )
+    if name == "composer":
+        return _text(func.lower(Track.composer), op, value)
+    if name == "artist_id":
+        linked = select(TrackArtist.track_id).where(TrackArtist.track_id == Track.id,
+                                                    TrackArtist.artist_id == uuid.UUID(value)).exists()  # fmt: skip
+        return linked if op == "eq" else ~linked
+    if name == "album_id":
+        return Track.album_id == uuid.UUID(value) if op == "eq" else or_(Track.album_id != uuid.UUID(value),
+                                                                          Track.album_id.is_(None))  # fmt: skip
+    if name == "genre":
+        if op in ("empty", "not_empty"):
+            uncategorized = genres.uncategorized_filter()
+            return uncategorized if op == "empty" else ~uncategorized
+        return _negate(op, genres.effective_genre_filter(db, uuid.UUID(value)))
+    if name == "mood":
+        if op in ("empty", "not_empty"):
+            any_mood = select(TrackMood.track_id).where(TrackMood.track_id == Track.id,
+                                                        TrackMood.source.notin_(("dismissed",)),
+                                                        TrackMood.confidence >= categories.EFFECTIVE_MIN).exists()  # fmt: skip
+            return ~any_mood if op == "empty" else any_mood
+        return _negate(op, categories.mood_filter(db, uuid.UUID(value)))
+    if name == "language":
+        if op in ("empty", "not_empty"):
+            known = (
+                select(TrackLanguage.track_id)
+                .where(
+                    TrackLanguage.track_id == Track.id,
+                    or_(TrackLanguage.status == "known", TrackLanguage.confidence >= 0.6),
+                )
+                .exists()
+            )
+            return ~known if op == "empty" else known
+        return _negate(op, categories.language_filter(str(value)))
+    if name == "tag":
+        tagged = select(TrackTag.track_id).where(TrackTag.track_id == Track.id)
+        if op in ("empty", "not_empty"):
+            return ~tagged.exists() if op == "empty" else tagged.exists()
+        has = tagged.where(TrackTag.tag_id == uuid.UUID(value)).exists()
+        return has if op == "eq" else ~has
+    if name == "key":
+        camelot = _feature(AudioFeatures.camelot)
+        if op in ("empty", "not_empty"):
+            return _number_sql(camelot, op, None, None)
+        return _number_sql(camelot, op, value, None)
+    if name == "format":
+        return _number_sql(_audio(AudioFile.codec), op, value, None)
+    if name == "lossless":
+        lossless: ColumnElement[bool] = _audio(AudioFile.lossless).is_(true())
+        return lossless if value else not_(lossless)
+    if name == "explicit":
+        if op == "empty":
+            return Track.explicit.is_(None)
+        if op == "not_empty":
+            return Track.explicit.isnot(None)
+        return Track.explicit.is_(true()) if value else Track.explicit.is_(false())
+    if name == "favorite":
+        liked = select(Favorite.entity_id).where(Favorite.user_id == user_id, Favorite.entity_type == "track",
+                                                 Favorite.entity_id == Track.id).exists()  # fmt: skip
+        return liked if value else ~liked
+    if name == "added":
+        return _date(Track.added_at, op, value)
+    if name == "last_played":
+        return _date(_stat(UserTrackStatistics.last_played_at, user_id), op, value)
+    if spec.kind == "number":
+        return _number_sql(_number_expr(name, user_id), op, value, c.get("value2"))
+    raise ValidationFailed({"rules": [f"unsupported field {name}"]})  # pragma: no cover
+
+
+def compile_rules(db: Session, rules: dict[str, Any], user_id: uuid.UUID) -> ColumnElement[bool]:
+    parts: list[ColumnElement[bool]] = []
+    for item in rules.get("rules", []):
+        parts.append(
+            compile_rules(db, item, user_id) if "rules" in item else _condition_sql(db, item, user_id)
+        )
+    if not parts:
+        return true()
+    return and_(*parts) if rules.get("match", "all") == "all" else or_(*parts)
+
+
+def sort_columns(sort: str, direction: str, user_id: uuid.UUID, seed: int) -> list[Any]:
+    def ordered(expr: Any) -> Any:
+        return expr.asc().nulls_last() if direction == "asc" else expr.desc().nulls_last()
+
+    first_artist = (
+        select(Artist.sort_name)
+        .join(TrackArtist, TrackArtist.artist_id == Artist.id)
+        .where(TrackArtist.track_id == Track.id, TrackArtist.role == "primary")
+        .order_by(TrackArtist.position)
+        .limit(1)
+        .scalar_subquery()
+    )
+    exprs: dict[str, Callable[[], Any]] = {
+        "added": lambda: Track.added_at,
+        "title": lambda: Track.title_normalized,
+        "artist": lambda: first_artist,
+        "album": lambda: select(Album.title_normalized).where(Album.id == Track.album_id).scalar_subquery(),
+        "year": year_expr,
+        "last_played": lambda: _stat(UserTrackStatistics.last_played_at, user_id),
+        "play_count": lambda: func.coalesce(_stat(UserTrackStatistics.play_count, user_id), 0),
+        "rating": lambda: _number_expr("rating", user_id),
+        "bpm": lambda: _feature(AudioFeatures.bpm),
+        "energy": lambda: _feature(AudioFeatures.energy),
+        "duration": lambda: Track.duration_ms,
+    }
+    if sort == "random":
+        return [func.md5(cast(Track.id, String) + str(seed)), Track.id]
+    return [ordered(exprs[sort]()), Track.title_normalized, Track.id]

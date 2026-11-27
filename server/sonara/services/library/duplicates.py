@@ -380,6 +380,9 @@ def merge(db: Session, user: User, group: DuplicateGroup, *, keep_track_id: uuid
         db.flush()
     group.status, group.resolution = "resolved", "merged"
     group.resolved_at, group.resolved_by_id = utcnow(), user.id
+    from sonara.services.discovery.smart import mark_dirty
+
+    mark_dirty(db)
     db.flush()
     return {"kept_track_id": keep, "merged": len(ids) - 1, "files_moved_to_trash": removed,
             "files_left_in_place": skipped}  # fmt: skip

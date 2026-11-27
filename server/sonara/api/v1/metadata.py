@@ -30,6 +30,7 @@ from sonara.schemas.accounts import UserRef
 from sonara.schemas.common import Items, Page, Schema, UTCDateTime
 from sonara.schemas.library import TrackOut, artwork_url
 from sonara.services import audit
+from sonara.services.discovery import smart
 from sonara.services.library import artwork as artwork_service
 from sonara.services.metadata import editor, eras, history
 from sonara.services.metadata import genres as genre_service
@@ -113,6 +114,7 @@ def create_genre(body: GenreIn, db: DB, user: Editor, ip: ClientIP) -> GenreOut:
     )
     audit.record(db, "genre.create", actor=user, target_type="genre", target_id=genre.id, ip_address=ip,
                  details={"name": genre.name})  # fmt: skip
+    smart.mark_dirty(db)
     return GenreOut.from_summary(genre_service.summary(db, genre))
 
 
@@ -131,6 +133,7 @@ def update_genre(genre_id: uuid.UUID, body: GenreUpdateIn, db: DB, user: Editor,
     genre_service.update_genre(db, genre, fields)
     audit.record(db, "genre.update", actor=user, target_type="genre", target_id=genre.id, ip_address=ip,
                  details={"name": genre.name, "previous_name": old_name})  # fmt: skip
+    smart.mark_dirty(db)
     return GenreOut.from_summary(genre_service.summary(db, genre))
 
 
@@ -141,6 +144,7 @@ def delete_genre(genre_id: uuid.UUID, db: DB, user: Editor, ip: ClientIP) -> Del
     ignored = genre_service.delete_genre(db, genre)
     audit.record(db, "genre.delete", actor=user, target_type="genre", target_id=genre_id, ip_address=ip,
                  details={"name": name, "ignored": ignored})  # fmt: skip
+    smart.mark_dirty(db)
     return DeleteGenreOut(ignored=ignored)
 
 
@@ -150,6 +154,7 @@ def merge_genres(genre_id: uuid.UUID, body: MergeIn, db: DB, user: Editor, ip: C
     genre_service.merge_genres(db, target, body.source_ids)
     audit.record(db, "genre.merge", actor=user, target_type="genre", target_id=target.id, ip_address=ip,
                  details={"source_ids": [str(s) for s in body.source_ids]})  # fmt: skip
+    smart.mark_dirty(db)
     return GenreOut.from_summary(genre_service.summary(db, target))
 
 
@@ -157,18 +162,21 @@ def merge_genres(genre_id: uuid.UUID, body: MergeIn, db: DB, user: Editor, ip: C
 def add_alias(genre_id: uuid.UUID, body: AliasIn, db: DB, _: Editor) -> GenreOut:
     genre = genre_service.get_genre(db, genre_id)
     genre_service.add_alias(db, genre, body.alias)
+    smart.mark_dirty(db)
     return GenreOut.from_summary(genre_service.summary(db, genre))
 
 
 @router.post("/genres/ignored", status_code=status.HTTP_204_NO_CONTENT)
 def ignore_spelling(body: AliasIn, db: DB, _: Editor) -> Response:
     genre_service.ignore_spelling(db, body.alias)
+    smart.mark_dirty(db)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.delete("/genres/aliases/{alias}", status_code=status.HTTP_204_NO_CONTENT)
 def remove_alias(alias: Annotated[str, Path(max_length=120)], db: DB, _: Editor) -> Response:
     genre_service.remove_alias(db, alias)
+    smart.mark_dirty(db)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -299,6 +307,15 @@ def _track_metadata(
             source="user" if name in locks else None,
             locked=name in locks,
         )
+    from sonara.services.discovery import tags as tag_service
+
+    fields["tags"] = FieldOut(
+        value=[
+            {"id": str(g.id), "name": g.name} for g in tag_service.tags_for(db, [track.id]).get(track.id, [])
+        ],
+        source="user",
+        locked=False,
+    )
     languages = categories.effective_languages(db, [track.id]).get(track.id, [])
     fields["languages"] = FieldOut(
         value=[{"code": code, "status": status, "source": source} for code, status, source in languages],

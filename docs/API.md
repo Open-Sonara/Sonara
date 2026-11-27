@@ -401,12 +401,13 @@ Adding a library root automatically queues an incremental scan of it. Scheduled 
   "added_at": "…",
   "format": { "codec": "flac", "container": "flac", "bitrate_kbps": 1411, "sample_rate_hz": 44100,
               "bit_depth": 16, "channels": 2, "lossless": true, "size_bytes": 41234567, "playability": "native" },
-  "genres": [ { "id": "uuid", "name": "Disco", "slug": "disco" } ]
+  "genres": [ { "id": "uuid", "name": "Disco", "slug": "disco" } ],
+  "liked": false, "rating": 4
 }
 ```
 `artists` lists primary artists in tag order, then featured artists. `playability` ∈ `native` (all mainstream browsers) | `some_browsers` (e.g. ALAC: Safari only) | `requires_transcoding` (WMA, APE, WavPack…; transcoding arrives in Phase 8). Only tracks with a present audio file are listed.
 
-- `GET /tracks?sort=title|added&album_id=&artist_id=&genre_id=&uncategorized=&era=&mood_id=&language=&limit=&cursor=` → paginated `Track`. `genre_id` includes sub-genres; `uncategorized=true` lists tracks without any genre; `era` is `before-1950`, a decade such as `1990s`, or `unknown`; `mood_id` takes a mood or activity; `language` a BCP 47 code (`zxx` instrumental).
+- `GET /tracks?sort=title|added&album_id=&artist_id=&genre_id=&uncategorized=&era=&mood_id=&tag_id=&language=&limit=&cursor=` → paginated `Track`. `genre_id` includes sub-genres; `uncategorized=true` lists tracks without any genre; `era` is `before-1950`, a decade such as `1990s`, or `unknown`; `mood_id` takes a mood or activity; `language` a BCP 47 code (`zxx` instrumental).
 - `GET /tracks/{id}` → `Track`.
 - `GET /albums?sort=title|added|year|artist&artist_id=&genre_id=&era=&limit=&cursor=` → paginated `Album` = `{ id, title, artist: {id, name}, year, album_type, compilation, track_count, duration_ms, artwork_url, added_at }`. `sort=artist` is not cursor-paginated.
 - `GET /albums/{id}` → `Album` + `{ release_date, label, total_discs, artwork_colors: { primary, vivid, palette[] } | null, tracks: [Track] }` (tracks in disc/track order).
@@ -549,11 +550,50 @@ Every `Track` returned to an authenticated user carries `liked: true|false`.
 
 **Folders** (`playlists.create` to create): `POST /playlist-folders` `{ name, parent_id? }` (nesting depth ≤ 4) · `PATCH /playlist-folders/{id}` `{ name }` · `DELETE /playlist-folders/{id}` (sub-folders are removed; their playlists move to the top level).
 
+## Smart playlists ✅ (`playlists.create`)
+
+A smart playlist is a playlist with `kind: "smart"` whose entries come from rules. Matching tracks are written as ordinary entries, so playing, sharing, exporting and duplicating work as for any playlist (a duplicate is an ordinary, editable copy). Adding, removing or reordering entries by hand returns `403`.
+
+**Rules** are a tree: `{ "match": "all" | "any", "rules": [condition | group] }`, nested up to 4 levels, at most 50 conditions; a condition is `{ field, op, value?, value2? }`. `GET /smart-playlists/fields` lists every field with its operators, unit and range:
+
+| Field | Kind | Operators |
+|-------|------|-----------|
+| `title`, `artist`, `album`, `composer` | text (accent/case-insensitive) | `eq`, `ne`, `contains`, `not_contains` (+ `empty`, `not_empty` for album and composer) |
+| `artist_id`, `album_id` | exact entity | `eq`, `ne` |
+| `genre` (includes sub-genres), `mood` (mood or activity), `language` (BCP 47), `tag` | reference | `eq`, `ne`, `empty`, `not_empty` |
+| `year`, `duration` (s), `bpm`, `energy`, `danceability` (0-1, estimates), `loudness` (LUFS), `rating` (1-5), `bitrate` (kbps), `sample_rate` (Hz), `bit_depth` | number | `eq`, `ne`, `gt`, `lt`, `between`, `empty`, `not_empty` |
+| `play_count`, `skip_count` | number | `eq`, `ne`, `gt`, `lt`, `between` |
+| `key` | Camelot code (`8A`) | `eq`, `ne`, `empty`, `not_empty` |
+| `added`, `last_played` | date | `in_last` / `not_in_last` (days), `before` / `after` (YYYY-MM-DD), and for `last_played` `empty` (never) / `not_empty` |
+| `favorite`, `lossless`, `explicit` | boolean | `eq` (`explicit` also `empty`) |
+| `format` | codec (`flac`, `mp3`, `opus`…) | `eq`, `ne` |
+
+`ne` and `not_contains` also match tracks where the value is unknown. Listening fields (`last_played`, `play_count`, `skip_count`, `favorite`, `rating`) use the playlist owner's data. Rules referring to something deleted later keep the last entries and report `error`.
+
+**Order and size:** `sort` ∈ `added`, `title`, `artist`, `album`, `year`, `last_played`, `play_count`, `rating`, `bpm`, `energy`, `duration`, `random` (stable until reshuffled), `sort_direction` `asc`/`desc`; `limit_tracks` (≤ 5000) and/or `limit_minutes`.
+
+**Refresh:** a smart playlist is marked dirty when music is imported or goes missing, metadata, genres, moods or tags change, analysis or enrichment finishes, and when its owner listens, likes or rates something. Dirty playlists refresh within five minutes (`smart_playlists.refresh` schedule) and immediately when opened; every smart playlist also refreshes every six hours.
+
+- `GET /smart-playlists/fields` → `{ fields: [{ name, label, kind, ops, personal, unit, minimum, maximum }], sorts, formats, keys, max_tracks, max_conditions, max_depth }`.
+- `GET /smart-playlists/templates` → `{ items: [{ name, description, rules, sort, sort_direction }] }` — the specification's examples (Recently Added, Gaming Mix, Forgotten Favorites, Late Night, My 2000s Collection, Hidden Gems, Workout Mix) built from this library's genres and moods.
+- `POST /smart-playlists/preview` body `{ rules, sort?, sort_direction?, limit_tracks?, limit_minutes? }` → `{ matched, track_count, duration_ms, tracks: [Track] (first 50) }`.
+- `POST /smart-playlists` body `{ name, description?, folder_id?, visibility?, rules, sort?, sort_direction?, limit_tracks?, limit_minutes? }` → `201 SmartPlaylist` = `{ playlist: Playlist, rules, sort, sort_direction, limit_tracks, limit_minutes, matched, refreshed_at, error, uses_listening_data }`.
+- `GET /smart-playlists/{id}` (anyone who can see the playlist) · `PUT /smart-playlists/{id}` (owner; same body as preview) · `POST /smart-playlists/{id}/refresh` · `POST /smart-playlists/{id}/reshuffle` (new random order). Rename, describe, move and share with `PATCH /playlists/{id}`.
+
+## Custom tags ✅
+
+Labels shared across the library ("road trip", "needs a better copy"), usable in smart playlists and browsing (`/tracks?tag_id=`).
+
+- `GET /tags` (`library.view`) → `{ items: [{ id, name, slug, track_count }] }`.
+- `POST /tags` body `{ name }` → `201` (`409` if the name exists, ignoring case and accents) · `PATCH /tags/{id}` · `DELETE /tags/{id}` (`metadata.edit`).
+- `PUT /tracks/{id}/tags` body `{ tag_ids }` → the track's tags · `POST /tracks/bulk-tags` body `{ track_ids (≤ 1000), add_tag_ids, remove_tag_ids }` → `{ updated }` (`metadata.edit`). The track metadata payload includes `fields.tags`.
+
 ## Favorites (Liked Songs) ✅ (`library.stream`)
 
 - `PUT /me/favorites/{type}/{id}` · `DELETE /me/favorites/{type}/{id}` — `type` ∈ `track`, `album`, `artist`, `playlist`; idempotent; `204`.
 - `GET /me/favorites/tracks?limit&cursor` → paginated `{ liked_at, track: Track }`, newest first (Liked Songs).
 - `GET /me/favorites/{type}/ids?ids=…&ids=…` → `{ "items": [uuid] }` — which of the given ids are liked.
+- `PUT /me/ratings/track/{id}` body `{ rating: 1-5 }` · `DELETE /me/ratings/track/{id}` → `204`. `Track.rating` is the viewer's rating (or null).
 
 ## Playback queue & history ✅ (`library.stream`)
 
@@ -651,7 +691,7 @@ Endpoints (prefix `/integrations/spotify`):
 | Transcoding | `GET /tracks/{id}/stream?quality=` on-demand transcoding with cache | 8 |
 | Playlist covers & merge | `POST /playlists/{id}/artwork` (upload), `POST /playlists/{id}/merge` | 3 (UI phase) |
 | Real-time | `GET /events` (SSE) | 5 |
-| Discovery | `GET /recommendations`, `GET /mixes`, `GET /radio/track/{id}`, `GET /radio/artist/{id}`, smart playlists | 7 |
+| Discovery | `GET /recommendations`, `GET /mixes`, `GET /radio/track/{id}`, `GET /radio/artist/{id}`, natural-language search filters | 7 |
 | Connect | `POST /playback/transfer`, `/ws/connect` | 8 |
 | Statistics | `GET /statistics/overview`, `/artists`, `/tracks`, `/genres`, `/history`, `/wrapped` | 9 |
 | Subsonic | `/rest/*` OpenSubsonic compatibility | post-1.0 |

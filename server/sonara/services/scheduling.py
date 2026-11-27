@@ -35,6 +35,7 @@ def system_schedules(db: Session) -> list[SystemSchedule]:
     return [
         SystemSchedule("analysis.run", 900, enabled=analysis.enabled),
         SystemSchedule("maintenance.purge_sessions", 3600),
+        SystemSchedule("smart_playlists.refresh", 300),
         SystemSchedule(
             "metadata.enrich", 600, enabled=enrichment.enabled and "musicbrainz" in enrichment.providers
         ),

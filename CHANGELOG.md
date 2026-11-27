@@ -71,6 +71,11 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
   spelling-insensitive matching, aliases, an ignore list, review-flagged genres from unknown tags, and
   create/rename/re-parent/merge/delete; tracks and albums filterable by genre (including sub-genres), uncategorized
   and era (decades from release years, future decades automatic). Files scanned before the upgrade are re-read once.
+- Smart playlists (Phase 7a backend): nested all/any rules over 29 fields (genre with sub-genres, mood, language,
+  tag, BPM, key, energy, year, dates, plays, skips, likes, ratings, format and quality…), preview, ordering including
+  a stable shuffle, track and duration limits; entries refresh automatically when the library, metadata or the
+  owner's listening data change, plus on a schedule; templates for the specification's examples. Custom tags and
+  1-5 track ratings.
 - Web UI for Phase 6b–6d: MusicBrainz tab in the track editor (status, look up now, search and choose, reject),
   moods/activities/languages in the editor with suggestions to accept or dismiss, audio analysis details, browsing
   by mood, activity and language, the review dashboard (/review), the duplicates page with keep both / merge,

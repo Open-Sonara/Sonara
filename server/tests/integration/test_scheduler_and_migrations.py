@@ -44,11 +44,13 @@ def test_ensure_system_schedules_is_idempotent(db: Session) -> None:
         "library.scan_scheduled",
         "maintenance.purge_sessions",
         "metadata.enrich",
+        "smart_playlists.refresh",
     ]
     assert all(r.next_run_at > utcnow() for r in rows)
     assert by_name["library.scan_scheduled"].interval_seconds == 360 * 60  # default scan interval
     assert (by_name["metadata.enrich"].interval_seconds, by_name["metadata.enrich"].enabled) == (600, True)
     assert (by_name["analysis.run"].interval_seconds, by_name["analysis.run"].enabled) == (900, True)
+    assert by_name["smart_playlists.refresh"].interval_seconds == 300
 
 
 def test_claim_due_advances_and_skips_locked(db: Session) -> None:

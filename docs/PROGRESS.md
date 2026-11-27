@@ -27,7 +27,7 @@ _Last updated: 2026-11-27_
 | Web | Persistent player store (queue logic, Media Session) | ✅ | Wired to real tracks with the Phase 2 UI |
 | Deploy | Server, web, gateway Dockerfiles; docker-compose.yml; .env.example | 🚧 | Caddyfile validated locally; images build in CI |
 | CI/CD | Lint/type/test workflows; multi-arch GHCR publishing | 🚧 | |
-| Tests | Backend unit + integration (295 tests through Phase 6d) | ✅ | Spotify and MusicBrainz against mock web services; audio analysis against synthesized signals |
+| Tests | Backend unit + integration (301 tests through Phase 7a) | ✅ | Spotify and MusicBrainz against mock web services; audio analysis against synthesized signals |
 | Tests | Playwright e2e (setup, auth, admin, library, playlists, imports, downloads, subscriptions, integrations, metadata, review, layout, mobile — 23 tests) | ✅ | Passed locally against API + worker + scheduler behind the real Caddy config; CI blocked by GitHub billing lock |
 | Docs | README, INSTALLATION, CONFIGURATION, TROUBLESHOOTING, API, SECURITY, CONTRIBUTING, AGENTS, CHANGELOG | ✅ | Kept current with each change |
 
@@ -100,7 +100,17 @@ _Last updated: 2026-11-27_
 | 6b–6d: Web UI (MusicBrainz tab, moods/activities/languages, audio analysis, review dashboard, duplicates, analysis settings) | ✅ | |
 | 6d: Chromaprint fingerprints and duplicate detection (keep both / keep best / merge / ignore) | ✅ | `fpcalc` verified in CI/Docker, not on the Windows dev machine |
 
-## Phases 7–10
+## Phase 7 — Advanced discovery
+| Item | Status | Notes |
+|------|--------|-------|
+| 7a: Smart playlists: rule engine (29 fields, nested all/any groups), preview, ordering incl. stable random, limits, materialized entries | ✅ | Migration 0013 |
+| 7a: Refresh on imports, metadata/genre/mood/tag changes, analysis/enrichment, owner's listening/likes/ratings; scheduled refresh | ✅ | |
+| 7a: Custom tags; track ratings | ✅ | |
+| 7a: Web UI (rule builder, templates, tags, ratings) | ⬜ | |
+| 7b: Recommendations (daily mixes, discover, on repeat, repeat rewind, new in library, mood mixes), artist/track radio, related artists, hide/feedback, cold start | ⬜ | |
+| 7c: Natural-language search filters, search suggestions | ⬜ | |
+
+## Phases 8–10
 Not started. See [ROADMAP.md](../ROADMAP.md).
 
 ## Known gaps / decisions pending

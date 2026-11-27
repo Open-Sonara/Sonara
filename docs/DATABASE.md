@@ -173,8 +173,8 @@ Old identities kept after renames and merges so rescans link files to the edited
 ### `moods`, `mood_aliases`, `track_moods` — Phase 6 (implemented, migration 0011)
 `moods`: `id`, `name`, `slug` unique, `kind` (`mood`/`activity`), `description`, `is_system`, `position`, timestamps; seeded with the specification's 14 moods and 10 activities. `mood_aliases`: `alias` (normalized tag spelling) PK, `mood_id` FK (cascade), `source`. `track_moods`: `track_id`, `mood_id`, `source` (`embedded`/`musicbrainz`/`analysis`/`rules` automatic; `accepted`/`dismissed` decisions; `user` when the list is locked), `confidence`, `created_at`; PK (track_id, mood_id, source).
 
-### `tags`, `track_tags` — Phase 6
-User/custom tags. `tags`: `id`, `name`, `slug` unique, `created_by`. `track_tags`: `track_id`, `tag_id`, `source`, `created_at`.
+### `tags`, `track_tags` — Phase 7 (implemented, migration 0013)
+Custom tags shared across the library. `tags`: `id`, `name`, `slug` unique, `created_by_id`, `created_at`. `track_tags`: (`track_id`, `tag_id`) PK, `created_by_id`, `created_at`.
 
 ### `track_languages` — Phase 6 (implemented, migration 0011)
 `track_id`, `language` (BCP 47; `zxx` = instrumental, `mul` = mixed; unknown is the absence of rows), `source` (`embedded`/`musicbrainz`/`title`/`rules`/`user`), `status` (`known`/`inferred`), `confidence`, `created_at`. PK (track_id, language, source).
@@ -228,11 +228,8 @@ User/custom tags. `tags`: `id`, `name`, `slug` unique, `created_by`. `track_tags
 ### `playlist_collaborators` / activity — Phase 9
 `playlist_collaborators`: `playlist_id`, `user_id`, `can_add`, `can_remove`, `can_reorder`, `added_at`. Activity history uses `audit_logs` scoped to the playlist.
 
-### `smart_playlist_rules` — Phase 7
-`playlist_id` PK/FK (cascade), `rules jsonb` (validated tree of AND/OR groups and conditions), `order_by`, `limit_count`, `refresh_policy`, `last_refreshed_at`.
-
-### `smart_playlist_cache` — Phase 7
-`playlist_id`, `track_id`, `position`. Rebuilt on refresh triggers.
+### `smart_playlists` — Phase 7 (implemented, migration 0013)
+`playlist_id` PK/FK (cascade; the playlist has `kind = 'smart'`), `rules jsonb` (validated tree of all/any groups and conditions), `sort`, `sort_direction`, `limit_tracks`, `limit_minutes`, `random_seed`, `dirty` (indexed; set when the library, metadata or the owner's listening data changes), `matched`, `refreshed_at`, `error`. Matching tracks are materialized as ordinary `playlist_entries` instead of the design's separate cache table, so playback and sharing work unchanged.
 
 ---
 

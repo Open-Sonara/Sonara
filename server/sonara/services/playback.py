@@ -20,7 +20,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from sqlalchemy import and_, delete, or_, select
+from sqlalchemy import and_, delete, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session, selectinload
 
@@ -37,6 +37,7 @@ from sonara.models import (
     Playlist,
     Track,
     User,
+    UserRating,
     UserTrackStatistics,
 )
 
@@ -69,6 +70,45 @@ def set_favorite(db: Session, user: User, entity_type: str, entity_id: uuid.UUID
                 Favorite.entity_id == entity_id,
             )
         )
+    if entity_type == "track":
+        _listening_changed(db, user)
+
+
+def set_rating(db: Session, user: User, track_id: uuid.UUID, rating: int | None) -> None:
+    """Rate a track 1-5 (``None`` clears the rating)."""
+    if db.get(Track, track_id) is None:
+        raise NotFound("Track not found.")
+    if rating is None:
+        db.execute(delete(UserRating).where(UserRating.user_id == user.id, UserRating.track_id == track_id))
+    else:
+        db.execute(
+            insert(UserRating)
+            .values(user_id=user.id, track_id=track_id, rating=rating)
+            .on_conflict_do_update(
+                index_elements=[UserRating.user_id, UserRating.track_id],
+                set_={"rating": rating, "updated_at": func.now()},
+            )
+        )
+    _listening_changed(db, user)
+
+
+def ratings(db: Session, user: User, ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, int]:
+    if not ids:
+        return {}
+    return {
+        t: int(r)
+        for t, r in db.execute(
+            select(UserRating.track_id, UserRating.rating).where(
+                UserRating.user_id == user.id, UserRating.track_id.in_(ids)
+            )
+        ).all()
+    }
+
+
+def _listening_changed(db: Session, user: User) -> None:
+    from sonara.services.discovery.smart import mark_dirty
+
+    mark_dirty(db, owner_id=user.id)
 
 
 def liked_ids(db: Session, user: User, entity_type: str, ids: Sequence[uuid.UUID]) -> set[uuid.UUID]:
@@ -364,6 +404,7 @@ def record_event(
         )
     )
     db.flush()
+    _listening_changed(db, user)
     return EventOutcome(True, event.counted, event.completed, event.skipped)
 
 

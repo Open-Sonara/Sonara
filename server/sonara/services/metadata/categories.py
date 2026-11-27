@@ -522,6 +522,9 @@ def decide(db: Session, track_id: uuid.UUID, mood_id: uuid.UUID, decision: str |
     get_mood(db, mood_id)
     db.execute(delete(TrackMood).where(TrackMood.track_id == track_id, TrackMood.mood_id == mood_id,
                                        TrackMood.source.in_(("accepted", "dismissed"))))  # fmt: skip
+    from sonara.services.discovery.smart import mark_dirty
+
+    mark_dirty(db)
     if decision is not None:
         if decision not in ("accepted", "dismissed"):
             raise ValidationFailed({"decision": ["accepted or dismissed"]})

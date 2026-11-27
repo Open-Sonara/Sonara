@@ -271,9 +271,13 @@ def run_pending(*, max_files: int = 500, budget_s: float = 540.0) -> dict[str, i
                     logger.exception("fingerprinting failed", extra={"audio_file_id": str(audio_id)})
                     db.rollback()
                     result["error"] = result.get("error", 0) + 1
-        if result.get("fingerprinted"):
+        if result.get("fingerprinted") or result.get("ok"):
+            from sonara.services.discovery.smart import mark_dirty
+
             with session_factory() as db:
-                duplicates.detect(db)
+                if result.get("fingerprinted"):
+                    duplicates.detect(db)
+                mark_dirty(db)  # BPM, key, energy and moods may have changed
                 db.commit()
     finally:
         redis.delete(_LOCK)

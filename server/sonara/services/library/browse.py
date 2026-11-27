@@ -47,6 +47,7 @@ def list_tracks(
     era: str | None = None,
     mood_id: uuid.UUID | None = None,
     language: str | None = None,
+    tag_id: uuid.UUID | None = None,
 ) -> tuple[list[Track], str | None]:
     from sonara.services.metadata import categories, eras, genres
 
@@ -55,6 +56,11 @@ def list_tracks(
         stmt = stmt.where(categories.mood_filter(db, mood_id))
     if language is not None:
         stmt = stmt.where(categories.language_filter(language))
+    if tag_id is not None:
+        from sonara.models import TrackTag
+
+        stmt = stmt.where(select(TrackTag.track_id).where(TrackTag.track_id == Track.id,
+                                                          TrackTag.tag_id == tag_id).exists())  # fmt: skip
     if genre_id is not None:
         stmt = stmt.where(genres.effective_genre_filter(db, genre_id))
     if uncategorized:

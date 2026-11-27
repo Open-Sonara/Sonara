@@ -126,3 +126,10 @@ def library_duplicates(entity_id: str | None = None) -> dict[str, int]:
         counts = duplicates.detect(db)
         db.commit()
     return counts
+
+
+@celery_app.task(name="smart_playlists.refresh", queue="default")
+def smart_playlists_refresh(entity_id: str | None = None) -> int:
+    from sonara.services.discovery import smart
+
+    return smart.refresh_due()
