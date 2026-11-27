@@ -51,7 +51,9 @@ def decoder(monkeypatch: pytest.MonkeyPatch) -> FakeDecoder:
     fake = FakeDecoder()
     monkeypatch.setattr(decode, "analyze_file", fake.analyze_file)
     monkeypatch.setattr(decode, "ffmpeg_binary", lambda: "ffmpeg")
-    monkeypatch.setattr(fingerprint, "fpcalc_binary", lambda: None)  # fingerprints are covered in test_duplicates
+    monkeypatch.setattr(
+        fingerprint, "fpcalc_binary", lambda: None
+    )  # fingerprints are covered in test_duplicates
     return fake
 
 

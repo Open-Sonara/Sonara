@@ -49,6 +49,8 @@ class Settings(BaseSettings):
     public_url: str | None = None
     # Contact shown to MusicBrainz in the User-Agent (a URL or e-mail); defaults to the project page.
     musicbrainz_contact: str | None = Field(default=None, max_length=200)
+    # Your own Last.fm API key (https://www.last.fm/api/account/create); enables Last.fm tags.
+    lastfm_api_key: str | None = Field(default=None, max_length=64)
     cookie_secure: Literal["auto", "true", "false"] = "auto"
     trusted_proxies: Annotated[list[str], NoDecode] = Field(
         default_factory=lambda: _split_csv(_PRIVATE_NETWORKS)  # type: ignore[arg-type]

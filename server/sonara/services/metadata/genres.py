@@ -35,6 +35,8 @@ USER_SOURCE = "user"
 SOURCE_CONFIDENCE: dict[str, float] = {"user": 1.0, "embedded": 0.9, "musicbrainz": 0.8, "lastfm": 0.6}
 # Sources whose unknown genres may create new (review-flagged) genres.
 CREATING_SOURCES = frozenset({"embedded"})
+# Community tags only fill in genres for tracks that have none from their tags or MusicBrainz.
+FALLBACK_SOURCES = frozenset({"lastfm"})
 
 
 def _fold(value: str) -> str:
@@ -150,8 +152,11 @@ def classify_tracks(db: Session, track_ids: Sequence[uuid.UUID], index: GenreInd
         )
     ).all()
     desired: list[dict[str, object]] = []
-    for track_id, source, values, keys in rows:
+    covered: set[uuid.UUID] = set()  # tracks whose own tags or MusicBrainz already give genres
+    for track_id, source, values, keys in sorted(rows, key=lambda r: r[1] in FALLBACK_SOURCES):
         if track_id in locked or not keys:
+            continue
+        if source in FALLBACK_SOURCES and track_id in covered:
             continue
         names = {genre_key(v): v for v in split_values((values or {}).get("genres") or [])}
         confidence = SOURCE_CONFIDENCE.get(source, 0.5)
@@ -167,6 +172,8 @@ def classify_tracks(db: Session, track_ids: Sequence[uuid.UUID], index: GenreInd
                 chosen.add(genre_id)
                 desired.append({"track_id": track_id, "genre_id": genre_id, "source": source,
                                 "confidence": confidence})  # fmt: skip
+        if chosen and source not in FALLBACK_SOURCES:
+            covered.add(track_id)
     # Locked tracks keep only the user's genres; others get exactly the desired automatic rows.
     db.execute(delete(TrackGenre).where(TrackGenre.track_id.in_(track_ids), TrackGenre.source != USER_SOURCE))
     for start in range(0, len(desired), 1000):

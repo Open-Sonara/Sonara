@@ -160,7 +160,8 @@ def build(root: Path) -> None:
     make_flac(root / "kestrel" / "02.flac", tags={"title": "Glass Garden", "artist": "Kestrel", "album": "Field Notes",
                                                   "tracknumber": "2"})  # fmt: skip
     make_flac(
-        root / "harbor" / "01.flac", tags={"title": "Fog Over Water", "artist": "Harbor", "album": "Tides"}
+        root / "harbor" / "01.flac",
+        tags={"title": "Fog Over Water", "artist": "Harbor", "album": "Tides", "genre": "Jazz"},
     )
     make_flac(
         root / "nobody" / "01.flac", tags={"title": "Completely Unknown", "artist": "Nobody", "album": "Void"}
@@ -351,3 +352,78 @@ def test_parsers_handle_search_and_lookup_shapes() -> None:
     assert mb._lucene('AC/DC "Live"') == '"AC\\/DC \\"Live\\""'
     primary, featured = enrichment._split_credits(lookup.credits)
     assert ([c.name for c in primary], [c.name for c in featured]) == (["Daft Punk"], ["Pharrell Williams"])
+
+
+class FakeLastfm:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, str]] = []
+        self.key_valid = True
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        params = request.url.params
+        assert request.url.host == "ws.audioscrobbler.com"
+        assert params["format"] == "json" and params["api_key"] == "a" * 32
+        method, artist, track = params["method"], params.get("artist", ""), params.get("track", "")
+        self.calls.append((method, f"{artist}/{track}"))
+        if not self.key_valid:
+            return httpx.Response(403, json={"error": 10, "message": "Invalid API key"})
+        tags: dict[str, list[dict[str, Any]]] = {
+            "track.gettoptags:Kestrel/glass garden": [{"name": "chillout", "count": 100},
+                                                      {"name": "electronic", "count": 80},
+                                                      {"name": "seen live", "count": 50},
+                                                      {"name": "sad", "count": 20}],
+            "track.gettoptags:Harbor/fog over water": [{"name": "rock", "count": 100}],
+            "artist.gettoptags:Nobody/": [{"name": "rock", "count": 100}, {"name": "happy", "count": 60}],
+        }  # fmt: skip
+        found = tags.get(f"{method}:{artist}/{track.lower()}")
+        if found is None:
+            return httpx.Response(200, json={"error": 6, "message": "Track not found"})
+        return httpx.Response(200, json={"toptags": {"tag": found, "@attr": {"artist": artist}}})
+
+
+@pytest.fixture
+def fake_lastfm(monkeypatch: pytest.MonkeyPatch) -> FakeLastfm:
+    from sonara.core.config import get_settings
+    from sonara.providers.metadata import lastfm
+
+    fake = FakeLastfm()
+    monkeypatch.setattr(lastfm, "transport", httpx.MockTransport(fake.handler))
+    monkeypatch.setattr(lastfm, "MIN_INTERVAL_MS", 0)
+    monkeypatch.setattr(lastfm.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(get_settings(), "lastfm_api_key", "a" * 32)
+    return fake
+
+
+def test_lastfm_tags_fill_genres_and_suggest_moods(
+    lib: ApiClient, db: Session, fake_lastfm: FakeLastfm
+) -> None:
+    settings = lib.get("/api/v1/settings/library").json()
+    settings["enrichment"]["providers"] = ["embedded", "lastfm"]  # Last.fm only, to see its effect alone
+    assert lib.put("/api/v1/settings/library", json=settings).status_code == 200
+    integrations = {i["id"]: i for i in lib.get("/api/v1/integrations").json()["items"]}
+    assert integrations["lastfm"]["status"] == "configured"
+    result = enrichment.run_pending()
+    assert result["lastfm_matched"] == 3 and result.get("matched") is None
+    glass = find(lib, "Glass Garden")
+    assert {g["name"] for g in glass["genres"]} == {"Electronic"}  # filled in: the file has no genre tag
+    meta = lib.get(f"/api/v1/tracks/{glass['id']}/metadata").json()
+    assert [m["name"] for m in meta["fields"]["moods"]["value"]] == ["Relaxed"]  # "chillout" at full weight
+    assert "Melancholic" in {
+        s["name"] for s in meta["suggestions"]
+    }  # "sad" with a low weight is only suggested
+    lastfm_source = next(s for s in meta["sources"] if s["source"] == "lastfm")
+    assert lastfm_source["values"]["tag_scope"] == "track" and "seen live" in lastfm_source["values"]["tags"]
+    fog = find(lib, "Fog Over Water")
+    assert [g["name"] for g in fog["genres"]] == [
+        "Jazz"
+    ]  # the file's own genre wins; Last.fm only fills gaps
+    nobody = find(lib, "Completely Unknown")
+    assert [g["name"] for g in nobody["genres"]] == ["Rock"]  # from the artist's tags
+    assert ("artist.gettoptags", "Nobody/") in fake_lastfm.calls
+    status = lib.get("/api/v1/metadata/enrichment").json()
+    assert status["lastfm_enabled"] is True and status["lastfm_counts"]["matched"] == 3
+    # An invalid key stops the run without marking tracks as failed.
+    db.execute(TrackEnrichment.__table__.delete().where(TrackEnrichment.provider == "lastfm"))
+    db.commit()
+    fake_lastfm.key_valid = False
+    assert enrichment.run_pending() == {"lastfm_error": 1}

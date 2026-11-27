@@ -418,7 +418,7 @@ Adding a library root automatically queues an incremental scan of it. Scheduled 
 
 A track can have several genres. Genre tags from every source are normalized (case, accents, punctuation and spacing are ignored, so "Hip-Hop", "hip hop" and "HipHop" are the same; "&", "+" and a lone "n" mean "and") and mapped through the taxonomy: genre names plus **aliases**. Multi-genre tags are split on `;`, `/`, `|`, `,` and `\`. Unknown genres found in a file's own tags become new genres with `auto_created: true, needs_review: true`, so nothing is lost; unknown genres from providers are not created. Aliases with no genre mark spellings to **ignore** (seeded: `unknown`, `genre`, `misc`, `none`, `n/a`, `default`, `various`…). The seed taxonomy is the spec's hierarchy (Pop, Rock, Metal, Electronic, Hip-hop with sub-genres; R&B, Soul, Jazz, Blues, Classical, Country, Folk, Soundtrack, Video game music, Anime music, Instrumental, Experimental, Other). "Uncategorized" is not a genre: it is the set of tracks without one.
 
-Genre sources and confidence: `user` 1.0, `embedded` 0.9, `musicbrainz` 0.8 (Last.fm 0.6 when it arrives). A track's genres are the user's choice when its `genres` field is locked, otherwise every automatic source's genres.
+Genre sources and confidence: `user` 1.0, `embedded` 0.9, `musicbrainz` 0.8, `lastfm` 0.6. Last.fm genres only fill in tracks that have no genre from their own tags or MusicBrainz. A track's genres are the user's choice when its `genres` field is locked, otherwise every automatic source's genres.
 
 - `GET /genres` (`library.view`) → `{ items: [Genre], uncategorized_count, ignored: [spelling] }`; `Genre` = `{ id, name, slug, parent_id, is_system, auto_created, needs_review, description, track_count, aliases: [spelling] }` (flat list; build the tree from `parent_id`). Aliases are listed in normalized form (`hiphoprap`).
 - `GET /genres/{id}` → `Genre`.
@@ -456,6 +456,7 @@ Moods (Happy, Energetic, Relaxed, Melancholic, Romantic, Atmospheric, Aggressive
 |--------|-----------|------|
 | `embedded` | 0.9 | the file's MOOD tag (aliases: "chill" → Relaxed, "workout" → Exercising…) |
 | `musicbrainz` | 0.7 | MusicBrainz tags naming a mood or activity |
+| `lastfm` | 0.4–0.7 | Last.fm tags, by tag weight (artist-wide tags count for less) |
 | `analysis` | 0.35–0.7 | local audio analysis (energy, tempo, mode, brightness…) |
 | `rules` | 0.45–0.85 | genres, moods and audio features (e.g. video game music → Gaming; high energy at 115–165 BPM → Exercising) |
 
@@ -510,7 +511,9 @@ The match becomes the track's `musicbrainz` source: verified matches rank as `au
 - `DELETE /tracks/{id}/enrichment` → remove the MusicBrainz values and stop automatic lookups (`status: "rejected"`).
 - `POST /metadata/enrichment/refresh` body `{ track_ids }` → `202 { queued }` — queue tracks for the next run (also un-rejects them) and start a run.
 - `POST /metadata/enrichment/run` → `202` — start a run now.
-- `GET /metadata/enrichment` → `{ musicbrainz_enabled, cover_art_enabled, counts: { status: n }, user_agent }` (`pending` includes tracks never looked up).
+- `GET /metadata/enrichment` → `{ musicbrainz_enabled, cover_art_enabled, lastfm_enabled, lastfm_key_configured, counts: { status: n }, lastfm_counts: { status: n }, user_agent }` (`pending` includes tracks never looked up).
+
+**Last.fm (optional).** With `SONARA_LASTFM_API_KEY` set and `lastfm` among `library.enrichment.providers`, the same runner fetches each track's Last.fm top tags (falling back to the artist's tags) after MusicBrainz, about four requests per second. Tags weighted 10+ are kept as the track's `lastfm` source: genre-like tags (weight 25+) map onto existing genres only when the track has no genres from its tags or MusicBrainz, and mood/activity-like tags become moods with confidence by weight. Unknown tags are ignored; no genres or moods are created. State is tracked like MusicBrainz (`provider: "lastfm"`, `method: "track" | "artist"`) and refreshed after `metadata_refresh_days`. An invalid key stops the run until it is fixed.
 - `GET /metadata/review/enrichment?limit=50&offset=0` → `{ items: [{ track: Track, enrichment: Enrichment }], total }` — matches waiting for a person; accept one with `POST /tracks/{id}/enrichment`, dismiss with `DELETE`.
 
 ## Streaming & artwork ✅

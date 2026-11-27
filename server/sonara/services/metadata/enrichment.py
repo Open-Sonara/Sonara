@@ -32,6 +32,7 @@ from sonara.core.redis import get_redis
 from sonara.core.timeutil import utcnow
 from sonara.db.session import get_sessionmaker
 from sonara.models import Album, Artist, Artwork, Track, TrackEnrichment, TrackSource, User
+from sonara.providers.metadata import lastfm
 from sonara.providers.metadata import musicbrainz as mb
 from sonara.services import matching
 from sonara.services.library import artwork as artwork_service
@@ -42,6 +43,7 @@ from sonara.services.metadata import editor, history, sources
 logger = logging.getLogger(__name__)
 
 PROVIDER = "musicbrainz"
+LASTFM = "lastfm"
 VARIOUS_ARTISTS_ID = "89ad4ac3-39f7-470e-963a-56509c546377"
 _FEAT = ("feat", "ft.", "featuring", "with ")
 _RUNNER_LOCK = "mb:runner"
@@ -51,6 +53,8 @@ _NO_COVER = "caa:none:"
 @dataclass(slots=True)
 class Config:
     musicbrainz: bool
+    lastfm: bool
+    lastfm_key: str | None
     cover_art: bool
     prefer_embedded_artwork: bool
     refresh_days: int
@@ -64,8 +68,11 @@ def config(db: Session) -> Config:
 
     enrichment = get_group(db, "library", LibrarySettings).enrichment
     background = get_group(db, "background", BackgroundSettings)
+    key = get_settings().lastfm_api_key
     return Config(
         musicbrainz=enrichment.enabled and "musicbrainz" in enrichment.providers,
+        lastfm=bool(key) and enrichment.enabled and "lastfm" in enrichment.providers,
+        lastfm_key=key,
         cover_art=enrichment.enabled
         and enrichment.fetch_artwork
         and "coverartarchive" in enrichment.providers,
@@ -296,9 +303,9 @@ def values_from(rec: mb.Recording, release: mb.ReleaseRef | None, info: mb.Relea
 # --- applying ---------------------------------------------------------------------------------------------------
 
 
-def _state(db: Session, track_id: uuid.UUID) -> TrackEnrichment:
-    db.execute(insert(TrackEnrichment).values(track_id=track_id, provider=PROVIDER).on_conflict_do_nothing())
-    state = db.get(TrackEnrichment, (track_id, PROVIDER))
+def _state(db: Session, track_id: uuid.UUID, provider: str = PROVIDER) -> TrackEnrichment:
+    db.execute(insert(TrackEnrichment).values(track_id=track_id, provider=provider).on_conflict_do_nothing())
+    state = db.get(TrackEnrichment, (track_id, provider))
     assert state is not None
     return state
 
@@ -411,6 +418,44 @@ def enrich_track(db: Session, track: Track, cfg: Config, *, actor: User | None =
     return state
 
 
+def enrich_lastfm(db: Session, track: Track, cfg: Config) -> TrackEnrichment:
+    """Fetch Last.fm tags for one track and re-classify its genres and moods."""
+    from sonara.services.metadata import categories, genres
+
+    state = _state(db, track.id, LASTFM)
+    state.attempted_at = utcnow()
+    state.attempts += 1
+    artists = list(db.scalars(select(Artist.name).where(Artist.id.in_(role_ids(track, "primary")))))
+    if not artists or not cfg.lastfm_key:
+        state.status, state.next_attempt_at = "no_match", utcnow() + timedelta(days=cfg.refresh_days)
+        return state
+    try:
+        tags, scope = lastfm.top_tags(
+            artists[0], matching.core_title(track.title) or track.title, cfg.lastfm_key
+        )
+    except lastfm.Unavailable as exc:
+        state.status, state.last_error = "error", str(exc)
+        state.next_attempt_at = utcnow() + timedelta(hours=min(24, 2 ** min(state.attempts, 5)))
+        raise
+    strong = [t for t in tags if t.count >= 10][:30]
+    if strong:
+        sources.save_source(db, track.id, LASTFM, {
+            "tags": [t.name for t in strong],
+            "genres": [t.name for t in strong if t.count >= 25],
+            "tag_weights": {t.name: t.count for t in strong},
+            "tag_scope": scope,
+        })  # fmt: skip
+    else:
+        db.execute(delete(TrackSource).where(TrackSource.track_id == track.id, TrackSource.source == LASTFM))
+    genres.classify_tracks(db, [track.id])
+    categories.classify_tracks(db, [track.id])
+    state.status = "matched" if strong else "no_match"
+    state.method, state.score, state.last_error, state.attempts = scope if strong else None, None, None, 0
+    state.next_attempt_at = utcnow() + timedelta(days=cfg.refresh_days)
+    db.flush()
+    return state
+
+
 # --- manual actions ---------------------------------------------------------------------------------------------
 
 
@@ -499,16 +544,16 @@ def mark_stale(db: Session, track_id: uuid.UUID) -> None:
     )
 
 
-def status_counts(db: Session) -> dict[str, int]:
+def status_counts(db: Session, provider: str = PROVIDER) -> dict[str, int]:
     counts = {s: int(n) for s, n in db.execute(
-        select(TrackEnrichment.status, func.count()).where(TrackEnrichment.provider == PROVIDER)
+        select(TrackEnrichment.status, func.count()).where(TrackEnrichment.provider == provider)
         .group_by(TrackEnrichment.status)
     )}  # fmt: skip
     never = db.scalar(
         select(func.count())
         .select_from(Track)
         .outerjoin(
-            TrackEnrichment, and_(TrackEnrichment.track_id == Track.id, TrackEnrichment.provider == PROVIDER)
+            TrackEnrichment, and_(TrackEnrichment.track_id == Track.id, TrackEnrichment.provider == provider)
         )
         .where(Track.available.is_(True), TrackEnrichment.track_id.is_(None))
     )
@@ -532,8 +577,8 @@ def review_queue(db: Session, *, limit: int, offset: int) -> tuple[list[tuple[Tr
 # --- the background runner -------------------------------------------------------------------------------------
 
 
-def due_track_ids(db: Session, limit: int) -> list[uuid.UUID]:
-    joined = and_(TrackEnrichment.track_id == Track.id, TrackEnrichment.provider == PROVIDER)
+def due_track_ids(db: Session, limit: int, provider: str = PROVIDER) -> list[uuid.UUID]:
+    joined = and_(TrackEnrichment.track_id == Track.id, TrackEnrichment.provider == provider)
     return list(
         db.scalars(
             select(Track.id)
@@ -562,9 +607,10 @@ def run_pending(*, max_tracks: int = 300, budget_s: float = 540.0) -> dict[str, 
     try:
         with session_factory() as db:
             cfg = config(db)
-            if not cfg.musicbrainz:
+            if not cfg.musicbrainz and not cfg.lastfm:
                 return {"disabled": 1}
-            ids = due_track_ids(db, max_tracks)
+            ids = due_track_ids(db, max_tracks) if cfg.musicbrainz else []
+            lastfm_ids = due_track_ids(db, max_tracks, LASTFM) if cfg.lastfm else []
         for track_id in ids:
             if time.monotonic() - started > budget_s:
                 break
@@ -589,6 +635,27 @@ def run_pending(*, max_tracks: int = 300, budget_s: float = 540.0) -> dict[str, 
                         state.next_attempt_at = utcnow() + timedelta(days=1)
                         fresh.commit()
                     counts["error"] = counts.get("error", 0) + 1
+        for track_id in lastfm_ids:
+            if time.monotonic() - started > budget_s:
+                break
+            with session_factory() as db:
+                track = db.get(Track, track_id)
+                if track is None:
+                    continue
+                try:
+                    state = enrich_lastfm(db, track, cfg)
+                    db.commit()
+                    key = f"lastfm_{state.status}"
+                    counts[key] = counts.get(key, 0) + 1
+                except lastfm.Unavailable:
+                    db.commit()
+                    counts["lastfm_unavailable"] = counts.get("lastfm_unavailable", 0) + 1
+                    break
+                except lastfm.LastfmError as exc:
+                    db.rollback()
+                    logger.warning("Last.fm lookups stopped", extra={"reason": str(exc)})
+                    counts["lastfm_error"] = counts.get("lastfm_error", 0) + 1
+                    break
     finally:
         redis.delete(_RUNNER_LOCK)
     if counts:

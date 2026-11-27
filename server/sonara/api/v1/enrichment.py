@@ -68,7 +68,10 @@ class ReviewOut(Schema):
 class EnrichmentStatusOut(Schema):
     musicbrainz_enabled: bool
     cover_art_enabled: bool
+    lastfm_enabled: bool
+    lastfm_key_configured: bool
     counts: dict[str, int]
+    lastfm_counts: dict[str, int]
     user_agent: str
 
 
@@ -143,7 +146,10 @@ def enrichment_status(db: DB, _: Editor) -> EnrichmentStatusOut:
     return EnrichmentStatusOut(
         musicbrainz_enabled=cfg.musicbrainz,
         cover_art_enabled=cfg.cover_art,
+        lastfm_enabled=cfg.lastfm,
+        lastfm_key_configured=bool(cfg.lastfm_key),
         counts=enrichment.status_counts(db),
+        lastfm_counts=enrichment.status_counts(db, enrichment.LASTFM),
         user_agent=mb.user_agent(cfg.contact),
     )
 

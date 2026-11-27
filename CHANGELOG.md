@@ -71,6 +71,8 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
   spelling-insensitive matching, aliases, an ignore list, review-flagged genres from unknown tags, and
   create/rename/re-parent/merge/delete; tracks and albums filterable by genre (including sub-genres), uncategorized
   and era (decades from release years, future decades automatic). Files scanned before the upgrade are re-read once.
+- Optional Last.fm tags (your own API key in `SONARA_LASTFM_API_KEY`): track or artist top tags fill in genres for
+  tracks without any and suggest moods and activities weighted by tag strength.
 - Duplicate detection (Phase 6d backend): Chromaprint fingerprints computed by the analysis runner, duplicate groups
   by ISRC, MusicBrainz recording id or matching fingerprints (identical / same recording) and by metadata when no
   fingerprint can confirm (possible); different versions are never flagged. Resolve by keeping both (remembered) or

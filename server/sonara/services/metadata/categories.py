@@ -316,9 +316,16 @@ def classify_tracks(db: Session, track_ids: Sequence[uuid.UUID], *, infer: bool 
             confidence = TAG_CONFIDENCE.get(source)
             if confidence is None:
                 continue
+            weights = values.get("tag_weights") or {}
+            scale = 0.6 if values.get("tag_scope") == "artist" else 1.0  # artist-wide tags say less
             for tag in split_values([*(values.get("moods") or []), *(values.get("tags") or [])]):
                 tag_mood = moods.keys.get(mood_key(str(tag)))
-                if tag_mood is not None:
+                if tag_mood is None:
+                    continue
+                if source == "lastfm" and isinstance(weights, dict):
+                    weight = float(weights.get(tag, 0)) / 100.0 * scale
+                    put(tag_mood, source, 0.4 + 0.3 * min(1.0, weight))
+                else:
                     put(tag_mood, source, confidence)
         f = features.get(track_id)
         if infer and f is not None:
