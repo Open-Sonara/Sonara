@@ -1,0 +1,439 @@
+"use client";
+
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { FolderOpen, FolderPlus, MoreHorizontal, Pencil, Plus, Trash2 } from "lucide-react";
+import { useState, type FormEvent } from "react";
+import { toast } from "sonner";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { ListTextarea } from "@/components/ui/fields";
+import { FormField, SwitchRow } from "@/components/ui/form-field";
+import { Input } from "@/components/ui/input";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { Label } from "@/components/ui/label";
+import { EmptyState, ErrorState, ListSkeleton } from "@/components/ui/states";
+import { Switch } from "@/components/ui/switch";
+import { libraryApi } from "@/lib/api/endpoints";
+import { errorMessage, isApiError } from "@/lib/api/errors";
+import { queryKeys } from "@/lib/api/query-keys";
+import type { LibraryRoot } from "@/lib/api/types";
+import type { FieldErrors } from "@/lib/utils/validation";
+import { DirectoryBrowserDialog } from "./directory-browser-dialog";
+import { RootHealthSummary, rootHealthProblem } from "./root-health";
+
+function apiFieldErrors(error: unknown): FieldErrors {
+  if (!isApiError(error)) return {};
+  if (error.code === "path_not_allowed" || error.code === "conflict") {
+    return { path: error.message, ...error.fieldErrors };
+  }
+  return error.fieldErrors;
+}
+
+function joinPath(parent: string, name: string): string {
+  return `${parent.replace(/\/+$/, "")}/${name.replace(/^\/+/, "")}`;
+}
+
+// ---------------------------------------------------------------------------
+// Add dialog
+
+type AddMode = "existing" | "create";
+
+function AddRootDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-lg">{open && <AddRootForm onDone={() => onOpenChange(false)} />}</DialogContent>
+    </Dialog>
+  );
+}
+
+function AddRootForm({ onDone }: { onDone: () => void }) {
+  const queryClient = useQueryClient();
+  const [mode, setMode] = useState<AddMode>("existing");
+  const [name, setName] = useState("");
+  const [path, setPath] = useState("");
+  const [folderName, setFolderName] = useState("");
+  const [readOnly, setReadOnly] = useState(true);
+  const [managed, setManaged] = useState(false);
+  const [errors, setErrors] = useState<FieldErrors>({});
+  const [browserOpen, setBrowserOpen] = useState(false);
+
+  const create = useMutation({
+    mutationFn: libraryApi.createRoot,
+    onSuccess: (root) => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.libraryRoots });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.setupStatus });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.setupSummary });
+      toast.success(`Added “${root.name}”`);
+      onDone();
+    },
+    onError: (error) => {
+      const fields = apiFieldErrors(error);
+      if (mode === "create" && fields.path) fields.folder_name = fields.path;
+      setErrors(fields);
+      if (Object.keys(fields).length === 0) toast.error(errorMessage(error, "Couldn’t add the folder."));
+    },
+  });
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    const next: FieldErrors = {};
+    if (!name.trim()) next.name = "Give the library a name.";
+    if (!path.trim()) next.path = mode === "create" ? "Choose where to create the folder." : "Choose a folder.";
+    if (mode === "create") {
+      if (!folderName.trim()) next.folder_name = "Name the new folder.";
+      else if (/[\\/]|^\.\.?$/.test(folderName.trim())) next.folder_name = "Use a single folder name without slashes.";
+    }
+    setErrors(next);
+    if (Object.keys(next).length > 0) return;
+    const isCreate = mode === "create";
+    create.mutate({
+      name: name.trim(),
+      path: isCreate ? joinPath(path.trim(), folderName.trim()) : path.trim(),
+      read_only: isCreate ? false : readOnly,
+      managed: isCreate ? true : !readOnly && managed,
+      enabled: true,
+      excluded_patterns: [],
+      create: isCreate,
+    });
+  };
+
+  return (
+    <form onSubmit={submit} className="grid gap-4" noValidate>
+      <DialogHeader>
+        <DialogTitle>Add a library folder</DialogTitle>
+        <DialogDescription>Point Sonara at music you already have, or create an empty folder for music Sonara will acquire.</DialogDescription>
+      </DialogHeader>
+
+      <RadioGroup value={mode} onValueChange={(v) => { setMode(v as AddMode); setErrors({}); }} className="grid gap-2 sm:grid-cols-2" aria-label="Kind of library folder">
+        {([
+          ["existing", "Existing music", "Use a folder that already holds music."],
+          ["create", "New managed library", "Create an empty folder Sonara organises."],
+        ] as const).map(([value, title, desc]) => (
+          <Label
+            key={value}
+            htmlFor={`mode-${value}`}
+            className="flex cursor-pointer items-start gap-3 rounded-xl border p-3 has-[[data-state=checked]]:border-brand has-[[data-state=checked]]:bg-brand/5"
+          >
+            <RadioGroupItem id={`mode-${value}`} value={value} className="mt-0.5" />
+            <span className="grid gap-0.5">
+              <span className="text-sm font-medium">{title}</span>
+              <span className="text-xs font-normal text-muted-foreground">{desc}</span>
+            </span>
+          </Label>
+        ))}
+      </RadioGroup>
+
+      <FormField label="Name" error={errors.name}>
+        {(control) => (
+          <Input {...control} value={name} onChange={(e) => setName(e.target.value)} placeholder={mode === "create" ? "Acquired music" : "Main library"} autoComplete="off" />
+        )}
+      </FormField>
+
+      <FormField
+        label={mode === "create" ? "Create inside" : "Folder"}
+        error={errors.path}
+        hint={mode === "create" ? "Must be a writable folder inside an allowed location." : "Must be inside an allowed location and must not overlap another library folder."}
+      >
+        {(control) => (
+          <div className="flex gap-2">
+            <Input {...control} className="font-mono" value={path} onChange={(e) => setPath(e.target.value)} placeholder="/music" spellCheck={false} autoComplete="off" />
+            <Button type="button" variant="outline" onClick={() => setBrowserOpen(true)}>
+              <FolderOpen aria-hidden /> Browse
+            </Button>
+          </div>
+        )}
+      </FormField>
+
+      {mode === "create" ? (
+        <FormField
+          label="New folder name"
+          error={errors.folder_name}
+          hint={path && folderName ? <>Will create <span className="font-mono text-foreground">{joinPath(path, folderName)}</span></> : undefined}
+        >
+          {(control) => <Input {...control} value={folderName} onChange={(e) => setFolderName(e.target.value)} placeholder="Acquired" autoComplete="off" />}
+        </FormField>
+      ) : (
+        <div className="grid rounded-xl border px-4">
+          <SwitchRow
+            title="Read-only"
+            description="Sonara never writes to this folder: no tag edits, no moves, no downloads into it."
+            control={(p) => (
+              <Switch
+                {...p}
+                checked={readOnly}
+                onCheckedChange={(on) => {
+                  setReadOnly(on);
+                  if (on) setManaged(false);
+                }}
+              />
+            )}
+          />
+          <SwitchRow
+            className="border-t"
+            title="Managed"
+            description={readOnly ? "Turn off read-only to let Sonara manage this folder." : "Sonara may place acquired music here using your organization template."}
+            disabled={readOnly}
+            control={(p) => <Switch {...p} checked={managed} disabled={readOnly} onCheckedChange={setManaged} />}
+          />
+        </div>
+      )}
+
+      <DialogFooter>
+        <Button type="button" variant="outline" onClick={onDone}>
+          Cancel
+        </Button>
+        <Button type="submit" disabled={create.isPending}>
+          {create.isPending ? "Adding…" : mode === "create" ? "Create library" : "Add folder"}
+        </Button>
+      </DialogFooter>
+
+      <DirectoryBrowserDialog
+        open={browserOpen}
+        onOpenChange={setBrowserOpen}
+        requireWritable={mode === "create"}
+        title={mode === "create" ? "Where should the new folder go?" : "Choose your music folder"}
+        initialPath={path || null}
+        onSelect={(selected) => {
+          setPath(selected);
+          if (!name.trim() && mode === "existing") {
+            const last = selected.split("/").filter(Boolean).pop();
+            if (last) setName(last.charAt(0).toUpperCase() + last.slice(1));
+          }
+        }}
+      />
+    </form>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Edit dialog
+
+function EditRootDialog({ root, onOpenChange }: { root: LibraryRoot | null; onOpenChange: (open: boolean) => void }) {
+  return (
+    <Dialog open={Boolean(root)} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-lg">{root && <EditRootForm root={root} onDone={() => onOpenChange(false)} />}</DialogContent>
+    </Dialog>
+  );
+}
+
+function EditRootForm({ root, onDone }: { root: LibraryRoot; onDone: () => void }) {
+  const queryClient = useQueryClient();
+  const [name, setName] = useState(root.name);
+  const [readOnly, setReadOnly] = useState(root.read_only);
+  const [managed, setManaged] = useState(root.managed);
+  const [enabled, setEnabled] = useState(root.enabled);
+  const [patterns, setPatterns] = useState(root.excluded_patterns);
+  const [errors, setErrors] = useState<FieldErrors>({});
+
+  const update = useMutation({
+    mutationFn: () =>
+      libraryApi.updateRoot(root.id, {
+        name: name.trim(),
+        read_only: readOnly,
+        managed: !readOnly && managed,
+        enabled,
+        excluded_patterns: patterns,
+      }),
+    onSuccess: (saved) => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.libraryRoots });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.setupSummary });
+      toast.success(`Saved “${saved.name}”`);
+      onDone();
+    },
+    onError: (error) => {
+      const fields = apiFieldErrors(error);
+      setErrors(fields);
+      toast.error(errorMessage(error, "Couldn’t save the folder."));
+    },
+  });
+
+  return (
+    <form
+      className="grid gap-4"
+      noValidate
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!name.trim()) {
+          setErrors({ name: "Give the library a name." });
+          return;
+        }
+        update.mutate();
+      }}
+    >
+      <DialogHeader>
+        <DialogTitle>Edit library folder</DialogTitle>
+        <DialogDescription className="font-mono">{root.path}</DialogDescription>
+      </DialogHeader>
+      <FormField label="Name" error={errors.name}>
+        {(control) => <Input {...control} value={name} onChange={(e) => setName(e.target.value)} />}
+      </FormField>
+      <div className="grid rounded-xl border px-4">
+        <SwitchRow
+          title="Enabled"
+          description="Disabled folders are kept but skipped by scans."
+          control={(p) => <Switch {...p} checked={enabled} onCheckedChange={setEnabled} />}
+        />
+        <SwitchRow
+          className="border-t"
+          title="Read-only"
+          description="Sonara never writes to this folder."
+          control={(p) => (
+            <Switch
+              {...p}
+              checked={readOnly}
+              onCheckedChange={(on) => {
+                setReadOnly(on);
+                if (on) setManaged(false);
+              }}
+            />
+          )}
+        />
+        <SwitchRow
+          className="border-t"
+          title="Managed"
+          description={readOnly ? "Turn off read-only to allow management." : "Sonara may place acquired music here."}
+          disabled={readOnly}
+          control={(p) => <Switch {...p} checked={managed} disabled={readOnly} onCheckedChange={setManaged} />}
+        />
+      </div>
+      {errors.managed && <p role="alert" className="text-[0.8rem] text-destructive">{errors.managed}</p>}
+      <FormField label="Excluded patterns" optional error={errors.excluded_patterns} hint="One glob pattern per line, in addition to the server-wide exclusions.">
+        {(control) => <ListTextarea {...control} className="min-h-20 font-mono text-sm" value={patterns} onValueChange={setPatterns} spellCheck={false} />}
+      </FormField>
+      <DialogFooter>
+        <Button type="button" variant="outline" onClick={onDone}>
+          Cancel
+        </Button>
+        <Button type="submit" disabled={update.isPending}>
+          {update.isPending ? "Saving…" : "Save changes"}
+        </Button>
+      </DialogFooter>
+    </form>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Manager
+
+export function LibraryRootsManager({ canManage = true }: { canManage?: boolean }) {
+  const queryClient = useQueryClient();
+  const roots = useQuery({ queryKey: queryKeys.libraryRoots, queryFn: libraryApi.roots });
+  const [adding, setAdding] = useState(false);
+  const [editing, setEditing] = useState<LibraryRoot | null>(null);
+  const [removing, setRemoving] = useState<LibraryRoot | null>(null);
+
+  const remove = async (root: LibraryRoot) => {
+    try {
+      await libraryApi.deleteRoot(root.id);
+      void queryClient.invalidateQueries({ queryKey: queryKeys.libraryRoots });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.setupStatus });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.setupSummary });
+      toast.success(`Removed “${root.name}” from Sonara. No files were deleted.`);
+    } catch (error) {
+      toast.error(errorMessage(error, "Couldn’t remove the folder."));
+      throw error;
+    }
+  };
+
+  return (
+    <div className="grid gap-4">
+      {roots.isPending ? (
+        <ListSkeleton rows={2} />
+      ) : roots.isError ? (
+        <ErrorState error={roots.error} title="Couldn’t load library folders" onRetry={() => void roots.refetch()} />
+      ) : roots.data.items.length === 0 ? (
+        <EmptyState
+          icon={FolderPlus}
+          title="No library folders yet"
+          description="Add the folder where your music lives. Sonara can also create an empty folder for music it acquires."
+          action={
+            canManage && (
+              <Button onClick={() => setAdding(true)}>
+                <Plus aria-hidden /> Add a library folder
+              </Button>
+            )
+          }
+        />
+      ) : (
+        <>
+          <ul className="grid gap-2" aria-label="Library folders">
+            {roots.data.items.map((root) => {
+              const problem = rootHealthProblem(root.health);
+              return (
+                <li key={root.id} className="grid gap-2 rounded-xl border bg-card p-4">
+                  <div className="flex items-start gap-3">
+                    <FolderOpen className="mt-0.5 size-5 shrink-0 text-muted-foreground" aria-hidden />
+                    <div className="grid min-w-0 flex-1 gap-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-medium">{root.name}</span>
+                        {root.read_only && <Badge variant="secondary">Read-only</Badge>}
+                        {root.managed && <Badge variant="secondary">Managed</Badge>}
+                        {!root.enabled && <Badge variant="outline">Disabled</Badge>}
+                      </div>
+                      <span className="break-all font-mono text-xs text-muted-foreground">{root.path}</span>
+                      <RootHealthSummary health={root.health} readOnly={root.read_only} />
+                      {problem && <p className="text-xs text-destructive">{problem}</p>}
+                    </div>
+                    {canManage && (
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <Button variant="ghost" size="icon-sm" aria-label={`Actions for ${root.name}`}>
+                            <MoreHorizontal aria-hidden />
+                          </Button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end">
+                          <DropdownMenuItem onSelect={() => setEditing(root)}>
+                            <Pencil aria-hidden /> Edit
+                          </DropdownMenuItem>
+                          <DropdownMenuItem variant="destructive" onSelect={() => setRemoving(root)}>
+                            <Trash2 aria-hidden /> Remove from Sonara
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    )}
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+          {canManage && (
+            <Button variant="outline" className="justify-self-start" onClick={() => setAdding(true)}>
+              <Plus aria-hidden /> Add another folder
+            </Button>
+          )}
+        </>
+      )}
+
+      {canManage && (
+        <>
+          <AddRootDialog open={adding} onOpenChange={setAdding} />
+          <EditRootDialog root={editing} onOpenChange={(open) => !open && setEditing(null)} />
+          <ConfirmDialog
+            open={Boolean(removing)}
+            onOpenChange={(open) => !open && setRemoving(null)}
+            title={`Remove “${removing?.name ?? ""}”?`}
+            description="Sonara will forget this folder. Your files stay exactly where they are; nothing is deleted from disk."
+            confirmLabel="Remove folder"
+            destructive
+            onConfirm={() => (removing ? remove(removing) : undefined)}
+          />
+        </>
+      )}
+    </div>
+  );
+}

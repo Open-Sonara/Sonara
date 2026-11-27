@@ -1,0 +1,136 @@
+"use client";
+
+import type { ReactNode } from "react";
+import { AccountSettingsFields } from "@/components/settings/account-settings-fields";
+import { AudioSettingsFields } from "@/components/settings/audio-settings-fields";
+import { BackgroundSettingsFields } from "@/components/settings/background-settings-fields";
+import { LibrarySettingsFields } from "@/components/settings/library-settings-fields";
+import { PageIntro, SettingsSection } from "@/components/settings/settings-section";
+import { RequirePermission } from "@/components/settings/settings-nav";
+import { useSettingsGroup } from "@/components/settings/use-settings-group";
+import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
+import { ErrorState } from "@/components/ui/states";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import type { AllSettings, SettingsGroup } from "@/lib/api/types";
+import {
+  validateAudioSettings,
+  validateBackgroundSettings,
+  validateLibrarySettings,
+} from "@/lib/utils/settings-validation";
+import type { FieldErrors } from "@/lib/utils/validation";
+
+type FieldsProps<G extends SettingsGroup> = {
+  value: AllSettings[G];
+  onChange: (updater: (current: AllSettings[G]) => AllSettings[G]) => void;
+  errors: FieldErrors;
+};
+
+function GroupForm<G extends SettingsGroup>({
+  group,
+  title,
+  description,
+  validate,
+  Fields,
+}: {
+  group: G;
+  title: string;
+  description: ReactNode;
+  validate?: (value: AllSettings[G]) => FieldErrors;
+  Fields: (props: FieldsProps<G>) => ReactNode;
+}) {
+  const settings = useSettingsGroup(group, validate);
+  return (
+    <form
+      noValidate
+      onSubmit={(e) => {
+        e.preventDefault();
+        void settings.save();
+      }}
+    >
+      <SettingsSection
+        title={title}
+        description={description}
+        footer={
+          settings.value && (
+            <>
+              {settings.dirty && (
+                <Button type="button" variant="ghost" onClick={settings.reset}>
+                  Discard changes
+                </Button>
+              )}
+              <Button type="submit" disabled={!settings.dirty || settings.saving}>
+                {settings.saving ? "Saving…" : "Save changes"}
+              </Button>
+            </>
+          )
+        }
+      >
+        {settings.query.isPending ? (
+          <div className="grid gap-3" aria-hidden>
+            <Skeleton className="h-24" />
+            <Skeleton className="h-40" />
+          </div>
+        ) : settings.query.isError ? (
+          <ErrorState error={settings.query.error} title={`Couldn’t load ${title.toLowerCase()}`} onRetry={() => void settings.query.refetch()} />
+        ) : (
+          settings.value && <Fields value={settings.value} onChange={settings.setDraft} errors={settings.errors} />
+        )}
+      </SettingsSection>
+    </form>
+  );
+}
+
+function ServerSettings() {
+  return (
+    <div className="grid gap-5">
+      <PageIntro title="Server settings" description="Preferences that apply to everyone on this server. Each group saves separately." />
+      <Tabs defaultValue="audio" className="gap-5">
+        <TabsList className="h-auto! w-full flex-wrap justify-start sm:w-fit">
+          <TabsTrigger value="audio">Audio</TabsTrigger>
+          <TabsTrigger value="library">Library</TabsTrigger>
+          <TabsTrigger value="background">Background</TabsTrigger>
+          <TabsTrigger value="accounts">Accounts</TabsTrigger>
+        </TabsList>
+        <TabsContent value="audio">
+          <GroupForm
+            group="audio"
+            title="Audio"
+            description="Format preferences, default streaming quality and transcoding."
+            validate={validateAudioSettings}
+            Fields={AudioSettingsFields}
+          />
+        </TabsContent>
+        <TabsContent value="library">
+          <GroupForm
+            group="library"
+            title="Library"
+            description="How acquired music is organised, what scans skip, and where metadata comes from."
+            validate={validateLibrarySettings}
+            Fields={LibrarySettingsFields}
+          />
+        </TabsContent>
+        <TabsContent value="background">
+          <GroupForm
+            group="background"
+            title="Background processing"
+            description="Schedules for scans, metadata refresh and maintenance."
+            validate={validateBackgroundSettings}
+            Fields={BackgroundSettingsFields}
+          />
+        </TabsContent>
+        <TabsContent value="accounts">
+          <GroupForm group="accounts" title="Accounts" description="Who can create an account on this server." Fields={AccountSettingsFields} />
+        </TabsContent>
+      </Tabs>
+    </div>
+  );
+}
+
+export default function ServerSettingsPage() {
+  return (
+    <RequirePermission permission="system.manage">
+      <ServerSettings />
+    </RequirePermission>
+  );
+}

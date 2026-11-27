@@ -33,6 +33,8 @@ Development only: pytest (MIT), pytest-cov (MIT), httpx (BSD-3-Clause), fakeredi
 | Next.js, React | UI framework | MIT |
 | Tailwind CSS | Styling | MIT |
 | Radix UI / shadcn/ui | Accessible primitives / component recipes | MIT |
+| cn (shadcn) | Tailwind class-name merging | MIT |
+| sonner | Toast notifications | MIT |
 | TanStack Query | Server-state management | MIT |
 | Zustand | Client state (playback) | MIT |
 | lucide-react | Icons | ISC |

@@ -1,0 +1,26 @@
+# Keep the build context small and free of local artefacts and secrets.
+node_modules
+.next
+out
+coverage
+test-results
+playwright-report
+blob-report
+.eslintcache
+*.tsbuildinfo
+next-env.d.ts
+.env*
+!.env.example
+npm-debug.log*
+pnpm-debug.log*
+.git
+.gitignore
+.vscode
+.idea
+.DS_Store
+Dockerfile
+.dockerignore
+e2e
+playwright.config.ts
+README.md
+AGENTS.md

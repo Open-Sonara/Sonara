@@ -1,0 +1,253 @@
+"use client";
+
+import {
+  Heart,
+  Pause,
+  Play,
+  Repeat,
+  Repeat1,
+  Shuffle,
+  SkipBack,
+  SkipForward,
+  Volume1,
+  Volume2,
+  VolumeX,
+} from "lucide-react";
+import { useId, useState, type ReactNode } from "react";
+import { Slider } from "@/components/ui/slider";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { formatDuration } from "@/lib/utils/format";
+import { cn } from "@/lib/utils";
+import {
+  selectCanNext,
+  selectCurrentEntry,
+  selectHasQueue,
+  usePlayerStore,
+} from "@/stores/player-store";
+
+export const EMPTY_QUEUE_REASON = "Nothing is playing. Start a track to use playback controls.";
+
+interface PlayerButtonProps {
+  label: string;
+  onClick?: () => void;
+  disabled?: boolean;
+  /** Read to assistive technology (and shown as tooltip) when disabled. */
+  disabledReason?: string;
+  pressed?: boolean;
+  children: ReactNode;
+  className?: string;
+  variant?: "ghost" | "primary";
+  size?: "sm" | "md" | "lg";
+  tooltip?: string;
+  testId?: string;
+}
+
+/**
+ * Icon button for player controls. Disabled controls stay focusable with
+ * `aria-disabled` and an explanation, so keyboard and screen reader users
+ * learn why they do nothing.
+ */
+export function PlayerButton({
+  label,
+  onClick,
+  disabled,
+  disabledReason = EMPTY_QUEUE_REASON,
+  pressed,
+  children,
+  className,
+  variant = "ghost",
+  size = "md",
+  tooltip,
+  testId,
+}: PlayerButtonProps) {
+  const reasonId = useId();
+  const sizes = { sm: "size-8", md: "size-9", lg: "size-11" }[size];
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button
+          type="button"
+          aria-label={label}
+          aria-pressed={pressed}
+          aria-disabled={disabled || undefined}
+          aria-describedby={disabled ? reasonId : undefined}
+          data-testid={testId}
+          onClick={disabled ? undefined : onClick}
+          className={cn(
+            "relative grid shrink-0 place-items-center rounded-full outline-none transition-[color,background-color,transform] duration-150",
+            "focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
+            sizes,
+            variant === "primary"
+              ? "bg-foreground text-background hover:scale-[1.04] active:scale-95"
+              : "text-muted-foreground hover:bg-accent hover:text-foreground",
+            pressed && variant === "ghost" && "text-brand-text hover:text-brand-text",
+            disabled && "cursor-not-allowed opacity-45 hover:scale-100 hover:bg-transparent hover:text-muted-foreground active:scale-100",
+            className,
+          )}
+        >
+          {children}
+          {pressed && variant === "ghost" && (
+            <span aria-hidden className="absolute bottom-0.5 left-1/2 size-1 -translate-x-1/2 rounded-full bg-brand" />
+          )}
+          {disabled && (
+            <span id={reasonId} className="sr-only">
+              {disabledReason}
+            </span>
+          )}
+        </button>
+      </TooltipTrigger>
+      <TooltipContent side="top" sideOffset={6}>
+        {disabled ? disabledReason : (tooltip ?? label)}
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
+export function PlayPauseButton({ size = "lg", className }: { size?: "md" | "lg"; className?: string }) {
+  const hasQueue = usePlayerStore(selectHasQueue);
+  const isPlaying = usePlayerStore((s) => s.isPlaying);
+  const togglePlay = usePlayerStore((s) => s.togglePlay);
+  const Icon = isPlaying ? Pause : Play;
+  return (
+    <PlayerButton
+      label={isPlaying ? "Pause" : "Play"}
+      tooltip={isPlaying ? "Pause (Space)" : "Play (Space)"}
+      onClick={togglePlay}
+      disabled={!hasQueue}
+      variant="primary"
+      size={size}
+      className={className}
+      testId="player-play-pause"
+    >
+      <Icon className={cn(size === "lg" ? "size-5" : "size-4", !isPlaying && "translate-x-px")} fill="currentColor" aria-hidden />
+    </PlayerButton>
+  );
+}
+
+export function TransportControls({ className, compact = false }: { className?: string; compact?: boolean }) {
+  const hasQueue = usePlayerStore(selectHasQueue);
+  const canNext = usePlayerStore(selectCanNext);
+  const shuffle = usePlayerStore((s) => s.shuffle);
+  const repeat = usePlayerStore((s) => s.repeat);
+  const { toggleShuffle, cycleRepeat, previous, next } = usePlayerStore.getState();
+  const RepeatIcon = repeat === "one" ? Repeat1 : Repeat;
+  const repeatLabel = { off: "Repeat: off", all: "Repeat: all", one: "Repeat: one track" }[repeat];
+
+  return (
+    <div className={cn("flex items-center justify-center gap-1.5 sm:gap-2", className)}>
+      {!compact && (
+        <PlayerButton
+          label="Shuffle"
+          pressed={shuffle}
+          onClick={toggleShuffle}
+          disabled={!hasQueue}
+          size="sm"
+          tooltip={shuffle ? "Shuffle: on" : "Shuffle: off"}
+        >
+          <Shuffle className="size-4" aria-hidden />
+        </PlayerButton>
+      )}
+      <PlayerButton label="Previous" tooltip="Previous (Shift+←)" onClick={previous} disabled={!hasQueue}>
+        <SkipBack className="size-[1.1rem]" fill="currentColor" aria-hidden />
+      </PlayerButton>
+      <PlayPauseButton />
+      <PlayerButton
+        label="Next"
+        tooltip="Next (Shift+→)"
+        onClick={next}
+        disabled={!canNext}
+        disabledReason={hasQueue ? "This is the last track in the queue." : EMPTY_QUEUE_REASON}
+      >
+        <SkipForward className="size-[1.1rem]" fill="currentColor" aria-hidden />
+      </PlayerButton>
+      {!compact && (
+        <PlayerButton
+          label={repeatLabel}
+          pressed={repeat !== "off"}
+          onClick={cycleRepeat}
+          disabled={!hasQueue}
+          size="sm"
+        >
+          <RepeatIcon className="size-4" aria-hidden />
+        </PlayerButton>
+      )}
+    </div>
+  );
+}
+
+export function SeekBar({ className }: { className?: string }) {
+  const hasQueue = usePlayerStore(selectHasQueue);
+  const currentTime = usePlayerStore((s) => s.currentTime);
+  const storeDuration = usePlayerStore((s) => s.duration);
+  const trackDurationMs = usePlayerStore((s) => selectCurrentEntry(s)?.track.duration_ms ?? 0);
+  const seek = usePlayerStore((s) => s.seek);
+  const [dragValue, setDragValue] = useState<number | null>(null);
+  const duration = storeDuration > 0 ? storeDuration : trackDurationMs / 1000;
+  const value = Math.min(dragValue ?? currentTime, duration || 0);
+  const hintId = useId();
+
+  return (
+    <div className={cn("flex w-full items-center gap-2", className)}>
+      <span className="w-10 text-right font-mono text-[0.7rem] tabular-nums text-muted-foreground">
+        {formatDuration(value)}
+      </span>
+      <Slider
+        className="flex-1"
+        min={0}
+        max={duration > 0 ? duration : 1}
+        step={1}
+        value={[value]}
+        disabled={!hasQueue || duration <= 0}
+        onValueChange={([v]) => setDragValue(v)}
+        onValueCommit={([v]) => {
+          seek(v);
+          setDragValue(null);
+        }}
+        aria-describedby={!hasQueue ? hintId : undefined}
+        thumbProps={{
+          "aria-label": "Seek",
+          "aria-valuetext": `${formatDuration(value)} of ${formatDuration(duration)}`,
+        }}
+      />
+      <span className="w-10 font-mono text-[0.7rem] tabular-nums text-muted-foreground">{formatDuration(duration)}</span>
+      {!hasQueue && (
+        <span id={hintId} className="sr-only">
+          {EMPTY_QUEUE_REASON}
+        </span>
+      )}
+    </div>
+  );
+}
+
+export function VolumeControl({ className }: { className?: string }) {
+  const volume = usePlayerStore((s) => s.volume);
+  const muted = usePlayerStore((s) => s.muted);
+  const { setVolume, toggleMute } = usePlayerStore.getState();
+  const effective = muted ? 0 : volume;
+  const Icon = effective === 0 ? VolumeX : effective < 0.5 ? Volume1 : Volume2;
+  return (
+    <div className={cn("flex items-center gap-1", className)}>
+      <PlayerButton label={muted ? "Unmute" : "Mute"} tooltip={muted ? "Unmute (M)" : "Mute (M)"} onClick={toggleMute} size="sm">
+        <Icon className="size-4" aria-hidden />
+      </PlayerButton>
+      <Slider
+        className="w-24"
+        min={0}
+        max={100}
+        step={1}
+        value={[Math.round(effective * 100)]}
+        onValueChange={([v]) => setVolume(v / 100)}
+        thumbProps={{ "aria-label": "Volume", "aria-valuetext": `${Math.round(effective * 100)}%` }}
+      />
+    </div>
+  );
+}
+
+/** Favourites (Liked Songs) arrive with the Phase 3 API; the control is visible but honest. */
+export function FavoriteButton({ size = "sm" }: { size?: "sm" | "md" }) {
+  return (
+    <PlayerButton label="Add to Liked Songs" disabled disabledReason="Liked Songs arrive in Phase 3." size={size}>
+      <Heart className="size-4" aria-hidden />
+    </PlayerButton>
+  );
+}

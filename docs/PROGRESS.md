@@ -23,12 +23,12 @@ _Last updated: 2026-11-27_
 | Jobs | Celery worker skeleton with heartbeats; DB-backed scheduler (SKIP LOCKED) | ✅ | First scheduled task: session purge |
 | Health | `/health`, `/health/ready`, `/system/status`, `/system/info` | ✅ | |
 | Audit | Audit log for admin/auth actions, secrets redacted | ✅ | |
-| Web | Next.js app: setup wizard, login/register, shell, settings, admin | 🚧 | |
-| Web | Persistent player store (queue logic, Media Session) | 🚧 | Wired to real tracks in Phase 2 |
+| Web | Next.js app: setup wizard, login/register, shell, settings, admin | ✅ | 93 unit tests; e2e green against the real stack |
+| Web | Persistent player store (queue logic, Media Session) | ✅ | Wired to real tracks with the Phase 2 UI |
 | Deploy | Server, web, gateway Dockerfiles; docker-compose.yml; .env.example | 🚧 | Caddyfile validated locally; images build in CI |
 | CI/CD | Lint/type/test workflows; multi-arch GHCR publishing | 🚧 | |
 | Tests | Backend unit + integration (137 tests through Phase 3, 88% coverage) | ✅ | |
-| Tests | Playwright e2e against composed stack | 🚧 | |
+| Tests | Playwright e2e (setup, auth, admin, mobile) | ✅ | Passed locally against API + worker + scheduler behind the real Caddy config; CI blocked by GitHub billing lock |
 | Docs | README, INSTALLATION, CONFIGURATION, TROUBLESHOOTING, API, SECURITY, CONTRIBUTING, AGENTS, CHANGELOG | ✅ | Kept current with each change |
 
 ## Phase 2 — Core music library

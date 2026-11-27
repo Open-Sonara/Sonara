@@ -1,0 +1,168 @@
+"use client";
+
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useRouter } from "next/navigation";
+import { FolderOpen } from "lucide-react";
+import type { ReactNode } from "react";
+import { toast } from "sonner";
+import { Skeleton } from "@/components/ui/skeleton";
+import { ErrorState } from "@/components/ui/states";
+import { IntegrationList } from "@/components/settings/integration-list";
+import { RootHealthSummary, rootHealthProblem } from "@/components/settings/root-health";
+import { ServiceList } from "@/components/settings/system-status";
+import { setupApi } from "@/lib/api/endpoints";
+import { errorMessage, isApiError } from "@/lib/api/errors";
+import { queryKeys } from "@/lib/api/query-keys";
+import type { SetupSummary } from "@/lib/api/types";
+import { describeInterval } from "@/lib/utils/settings-validation";
+import { renderTemplatePreview } from "@/lib/utils/template";
+import { StepFooter, StepHeader } from "./step-layout";
+
+const QUALITY_LABEL: Record<string, string> = {
+  original: "Original",
+  high: "High",
+  standard: "Standard",
+  data_saver: "Data saver",
+  custom: "Custom",
+};
+
+function Section({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="grid gap-3" aria-label={title}>
+      <h2 className="text-sm font-semibold uppercase tracking-[0.08em] text-muted-foreground">{title}</h2>
+      {children}
+    </section>
+  );
+}
+
+function Row({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="grid gap-0.5 py-2 sm:grid-cols-[12rem_1fr] sm:gap-4">
+      <dt className="text-sm text-muted-foreground">{label}</dt>
+      <dd className="min-w-0 break-words text-sm">{children}</dd>
+    </div>
+  );
+}
+
+function SettingsSummary({ summary }: { summary: SetupSummary }) {
+  const { audio, library, background, accounts } = summary.settings;
+  return (
+    <dl className="divide-y rounded-xl border bg-card px-4">
+      <Row label="Preferred formats">{audio.preferred_formats.map((f) => f.toUpperCase()).join(" → ")}</Row>
+      <Row label="Default quality">{QUALITY_LABEL[audio.default_streaming_quality] ?? audio.default_streaming_quality}</Row>
+      <Row label="Transcoding">
+        {audio.transcoding.enabled
+          ? `${audio.transcoding.codec.toUpperCase()} at ${audio.transcoding.high_kbps} / ${audio.transcoding.standard_kbps} / ${audio.transcoding.data_saver_kbps} kbps`
+          : "Off"}
+      </Row>
+      <Row label="Storage limit">{audio.storage_limit_gb === null ? "Unlimited" : `${audio.storage_limit_gb} GB`}</Row>
+      <Row label="Organization">
+        <code className="font-mono text-xs">{renderTemplatePreview(library.organization_template)}</code>
+      </Row>
+      <Row label="Enrichment">{library.enrichment.enabled ? library.enrichment.providers.join(", ") || "On" : "Off"}</Row>
+      <Row label="Scheduled scans">{background.scan_enabled ? describeInterval(background.scan_interval_minutes) : "Off"}</Row>
+      <Row label="Maintenance">
+        {background.maintenance_enabled ? `Daily at ${String(background.maintenance_hour).padStart(2, "0")}:00` : "Off"}
+      </Row>
+      <Row label="Registration">{accounts.public_registration ? "Open to anyone" : "Invite only"}</Row>
+    </dl>
+  );
+}
+
+export function CompleteStep({ onBack }: { onBack: () => void }) {
+  const router = useRouter();
+  const queryClient = useQueryClient();
+  const summary = useQuery({ queryKey: queryKeys.setupSummary, queryFn: setupApi.summary });
+
+  const finish = useMutation({
+    mutationFn: setupApi.complete,
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: queryKeys.setupStatus });
+      await queryClient.invalidateQueries({ queryKey: queryKeys.systemInfo });
+      toast.success("Setup complete. Welcome to Sonara.");
+      router.replace("/");
+    },
+    onError: async (error) => {
+      if (isApiError(error) && error.code === "setup_already_completed") {
+        await queryClient.invalidateQueries({ queryKey: queryKeys.setupStatus });
+        router.replace("/");
+        return;
+      }
+      toast.error(errorMessage(error, "Couldn’t complete setup."));
+    },
+  });
+
+  return (
+    <div className="grid gap-6">
+      <StepHeader title="Review and finish" description="Here’s how Sonara is configured. Everything can be changed later in Settings." />
+      {summary.isPending ? (
+        <div className="grid gap-3" aria-hidden>
+          <Skeleton className="h-24" />
+          <Skeleton className="h-64" />
+          <Skeleton className="h-32" />
+        </div>
+      ) : summary.isError ? (
+        <ErrorState error={summary.error} title="Couldn’t load the setup summary" onRetry={() => void summary.refetch()} />
+      ) : (
+        <>
+          <Section title="Library folders">
+            {summary.data.library_roots.length === 0 ? (
+              <p className="rounded-xl border border-dashed p-4 text-sm text-muted-foreground">
+                No library folders. Sonara will start empty; add folders later under Settings → Library folders.
+              </p>
+            ) : (
+              <ul className="grid gap-2">
+                {summary.data.library_roots.map((root) => {
+                  const problem = rootHealthProblem(root.health);
+                  return (
+                    <li key={root.id} className="grid gap-1.5 rounded-xl border bg-card p-3">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <FolderOpen className="size-4 text-muted-foreground" aria-hidden />
+                        <span className="text-sm font-medium">{root.name}</span>
+                        <span className="break-all font-mono text-xs text-muted-foreground">{root.path}</span>
+                        <span className="text-xs text-muted-foreground">
+                          {root.read_only ? "· read-only" : ""}
+                          {root.managed ? "· managed" : ""}
+                        </span>
+                      </div>
+                      <RootHealthSummary health={root.health} readOnly={root.read_only} />
+                      {problem && <p className="text-xs text-destructive">{problem}</p>}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </Section>
+          <Section title="Settings">
+            <SettingsSummary summary={summary.data} />
+          </Section>
+          <Section title="Integrations">
+            {summary.data.integrations.length === 0 ? (
+              <p className="text-sm text-muted-foreground">No integrations in this build.</p>
+            ) : (
+              <IntegrationList integrations={summary.data.integrations} compact />
+            )}
+          </Section>
+          <Section title="Services">
+            <ServiceList services={summary.data.services} />
+            {Object.values(summary.data.services).some((s) => s.status !== "ok") && (
+              <p className="text-sm text-muted-foreground">
+                Some services aren’t healthy. You can still finish setup; background jobs will run once the worker and
+                scheduler are up. Check System status in Settings afterwards.
+              </p>
+            )}
+          </Section>
+        </>
+      )}
+      <StepFooter
+        onBack={onBack}
+        primaryType="button"
+        onPrimary={() => finish.mutate()}
+        primaryLabel="Finish setup"
+        busy={finish.isPending}
+        busyLabel="Finishing…"
+        primaryDisabled={summary.isPending}
+      />
+    </div>
+  );
+}

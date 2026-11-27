@@ -1,0 +1,198 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+
+@custom-variant dark (&:is(.dark *));
+
+/*
+ * Design tokens.
+ *
+ * `--brand` is the user's accent colour. It is set on <html> by the theme
+ * script / ThemeProvider and may be overridden on any subtree (for example an
+ * artwork-derived palette on a now-playing surface). Tailwind colour utilities
+ * reference it via `@theme inline`, so subtree overrides take effect at the
+ * point of use.
+ */
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, monospace;
+  --font-heading: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+
+  --color-brand: var(--brand);
+  --color-brand-foreground: var(--brand-foreground);
+  /* Accent-coloured text that keeps AA contrast on light surfaces. */
+  --color-brand-text: color-mix(in oklab, var(--brand) var(--brand-text-mix), black);
+  --color-primary: var(--brand);
+  --color-primary-foreground: var(--brand-foreground);
+  --color-ring: var(--brand);
+
+  --color-surface: var(--surface);
+  --color-surface-raised: var(--surface-raised);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+
+  --color-sidebar-ring: var(--brand);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-primary-foreground: var(--brand-foreground);
+  --color-sidebar-primary: var(--brand);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar: var(--sidebar);
+  --color-chart-5: var(--chart-5);
+  --color-chart-4: var(--chart-4);
+  --color-chart-3: var(--chart-3);
+  --color-chart-2: var(--chart-2);
+  --color-chart-1: var(--chart-1);
+  --color-input: var(--input);
+  --color-border: var(--border);
+  --color-destructive: var(--destructive);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-accent: var(--accent);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-muted: var(--muted);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-secondary: var(--secondary);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-popover: var(--popover);
+  --color-card-foreground: var(--card-foreground);
+  --color-card: var(--card);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-3xl: calc(var(--radius) * 2.2);
+  --radius-4xl: calc(var(--radius) * 2.6);
+
+  --animate-fade-in: fade-in 200ms ease-out;
+  @keyframes fade-in {
+    from {
+      opacity: 0;
+      transform: translateY(4px);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+}
+
+/* Light theme */
+:root {
+  --brand: #ff7a45;
+  --brand-foreground: #1a0b04;
+  --brand-text-mix: 55%;
+
+  --background: #f6f7f9;
+  --foreground: #0f1217;
+  --surface: #ffffff;
+  --surface-raised: #eceef2;
+  --card: #ffffff;
+  --card-foreground: #0f1217;
+  --popover: #ffffff;
+  --popover-foreground: #0f1217;
+  --secondary: #eceef2;
+  --secondary-foreground: #0f1217;
+  --muted: #eceef2;
+  --muted-foreground: #525d6c;
+  --accent: #e4e7ec;
+  --accent-foreground: #0f1217;
+  --destructive: #c42b31;
+  --success: #17804f;
+  --warning: #8f5b00;
+  --border: #dde1e7;
+  --input: #d3d8df;
+  --chart-1: #ff7a45;
+  --chart-2: #1aa5a0;
+  --chart-3: #3b8fe0;
+  --chart-4: #8a63e6;
+  --chart-5: #d94f86;
+  --radius: 0.625rem;
+  --sidebar: #eff1f4;
+  --sidebar-foreground: #0f1217;
+  --sidebar-accent: #e2e5ea;
+  --sidebar-accent-foreground: #0f1217;
+  --sidebar-border: #dde1e7;
+
+  color-scheme: light;
+}
+
+/* Dark theme (default) */
+.dark {
+  --brand-text-mix: 100%;
+
+  --background: #0b0d10;
+  --foreground: #e8ecf1;
+  --surface: #12151a;
+  --surface-raised: #181c22;
+  --card: #12151a;
+  --card-foreground: #e8ecf1;
+  --popover: #181c22;
+  --popover-foreground: #e8ecf1;
+  --secondary: #1d2128;
+  --secondary-foreground: #e8ecf1;
+  --muted: #181c22;
+  --muted-foreground: #959eab;
+  --accent: #20252c;
+  --accent-foreground: #f2f5f8;
+  --destructive: #f2666b;
+  --success: #43d195;
+  --warning: #f2b84b;
+  --border: #242a32;
+  --input: #2a3039;
+  --sidebar: #0e1014;
+  --sidebar-foreground: #e8ecf1;
+  --sidebar-accent: #1a1e24;
+  --sidebar-accent-foreground: #f2f5f8;
+  --sidebar-border: #1c2128;
+
+  color-scheme: dark;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  html {
+    @apply font-sans;
+    -webkit-text-size-adjust: 100%;
+  }
+  body {
+    @apply bg-background text-foreground;
+    font-feature-settings: "ss01", "cv11";
+  }
+  ::selection {
+    background: color-mix(in oklab, var(--brand) 35%, transparent);
+  }
+  :focus-visible {
+    outline: 2px solid var(--brand);
+    outline-offset: 2px;
+  }
+  /* Components that draw their own ring keep it; avoid doubled outlines. */
+  [data-slot]:focus-visible {
+    outline: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+@utility scrollbar-thin {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in oklab, var(--foreground) 18%, transparent) transparent;
+}
+
+@utility pb-safe {
+  padding-bottom: env(safe-area-inset-bottom);
+}

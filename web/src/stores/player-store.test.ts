@@ -1,0 +1,298 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import type { Track } from "@/lib/player/types";
+import { createPlayerStore, selectCanNext, selectCurrentEntry, selectUpNext } from "./player-store";
+
+const track = (id: string, durationMs = 180_000): Track => ({
+  id,
+  title: `Track ${id}`,
+  artists: [{ id: `a-${id}`, name: `Artist ${id}` }],
+  album: null,
+  duration_ms: durationMs,
+  artwork_url: null,
+  stream_url: `/api/v1/tracks/${id}/stream`,
+});
+
+const tracks = (...ids: string[]) => ids.map((id) => track(id));
+
+/** Deterministic "random" that reverses order in Fisher–Yates (always picks j = 0). */
+const pickFirst = () => 0;
+
+let store: ReturnType<typeof createPlayerStore>;
+const state = () => store.getState();
+const currentId = () => selectCurrentEntry(state())?.track.id;
+const order = () => state().queue.map((e) => e.track.id);
+
+beforeEach(() => {
+  localStorage.clear();
+  store = createPlayerStore(pickFirst);
+});
+
+describe("queue basics", () => {
+  it("starts empty and ignores transport actions", () => {
+    expect(state().index).toBe(-1);
+    state().togglePlay();
+    state().next();
+    state().previous();
+    state().seek(10);
+    expect(state().isPlaying).toBe(false);
+    expect(state().seekRequest).toBeNull();
+  });
+
+  it("setQueue starts at the given index and autoplays", () => {
+    state().setQueue(tracks("a", "b", "c"), 1);
+    expect(currentId()).toBe("b");
+    expect(state().isPlaying).toBe(true);
+    expect(state().status).toBe("loading");
+  });
+
+  it("setQueue clamps the start index and can skip autoplay", () => {
+    state().setQueue(tracks("a", "b"), 9, { autoplay: false });
+    expect(currentId()).toBe("b");
+    expect(state().isPlaying).toBe(false);
+  });
+
+  it("playNext inserts after the current entry", () => {
+    state().setQueue(tracks("a", "b", "c"), 0);
+    state().playNext(tracks("x", "y"));
+    expect(order()).toEqual(["a", "x", "y", "b", "c"]);
+    expect(currentId()).toBe("a");
+  });
+
+  it("addToQueue appends; adding to an empty queue selects without playing", () => {
+    state().addToQueue(track("a"));
+    expect(currentId()).toBe("a");
+    expect(state().isPlaying).toBe(false);
+    state().addToQueue(tracks("b", "c"));
+    expect(order()).toEqual(["a", "b", "c"]);
+  });
+
+  it("allows the same track twice with distinct uids", () => {
+    state().setQueue(tracks("a"), 0);
+    state().addToQueue(track("a"));
+    const [first, second] = state().queue;
+    expect(first.track.id).toBe(second.track.id);
+    expect(first.uid).not.toBe(second.uid);
+  });
+
+  it("removing before the current entry keeps the current entry", () => {
+    state().setQueue(tracks("a", "b", "c"), 2);
+    state().removeFromQueue(state().queue[0].uid);
+    expect(order()).toEqual(["b", "c"]);
+    expect(currentId()).toBe("c");
+  });
+
+  it("removing the current entry moves to the following one", () => {
+    state().setQueue(tracks("a", "b", "c"), 1);
+    state().removeFromQueue(state().queue[1].uid);
+    expect(currentId()).toBe("c");
+    expect(state().isPlaying).toBe(true);
+  });
+
+  it("removing the current last entry stops on the new last one", () => {
+    state().setQueue(tracks("a", "b"), 1);
+    state().removeFromQueue(state().queue[1].uid);
+    expect(currentId()).toBe("a");
+    expect(state().isPlaying).toBe(false);
+  });
+
+  it("removing the only entry empties the queue", () => {
+    state().setQueue(tracks("a"), 0);
+    state().removeFromQueue(state().queue[0].uid);
+    expect(state().queue).toEqual([]);
+    expect(state().index).toBe(-1);
+    expect(state().isPlaying).toBe(false);
+  });
+
+  it("moveInQueue reorders and tracks the current entry", () => {
+    state().setQueue(tracks("a", "b", "c", "d"), 1);
+    state().moveInQueue(3, 0);
+    expect(order()).toEqual(["d", "a", "b", "c"]);
+    expect(currentId()).toBe("b");
+    state().moveInQueue(2, 3); // move the current entry itself
+    expect(order()).toEqual(["d", "a", "c", "b"]);
+    expect(currentId()).toBe("b");
+    expect(state().baseOrder).toEqual(state().queue.map((e) => e.uid));
+  });
+
+  it("selectUpNext lists entries after the current one", () => {
+    state().setQueue(tracks("a", "b", "c"), 1);
+    expect(selectUpNext(state()).map((e) => e.track.id)).toEqual(["c"]);
+  });
+});
+
+describe("next / previous / ended with repeat modes", () => {
+  it("next advances and stops at the end when repeat is off", () => {
+    state().setQueue(tracks("a", "b"), 0);
+    state().next();
+    expect(currentId()).toBe("b");
+    expect(selectCanNext(state())).toBe(false);
+    state().next();
+    expect(currentId()).toBe("b");
+    expect(state().isPlaying).toBe(false);
+    expect(state().seekRequest?.time).toBe(0);
+  });
+
+  it("next wraps around with repeat all", () => {
+    state().setQueue(tracks("a", "b"), 1);
+    state().setRepeat("all");
+    expect(selectCanNext(state())).toBe(true);
+    state().next();
+    expect(currentId()).toBe("a");
+    expect(state().isPlaying).toBe(true);
+  });
+
+  it("previous restarts the track after 3 seconds, otherwise goes back", () => {
+    state().setQueue(tracks("a", "b"), 1);
+    state().setProgress(10, 180);
+    state().previous();
+    expect(currentId()).toBe("b");
+    expect(state().seekRequest?.time).toBe(0);
+    state().setProgress(1, 180);
+    state().previous();
+    expect(currentId()).toBe("a");
+  });
+
+  it("previous at the start wraps only with repeat all", () => {
+    state().setQueue(tracks("a", "b"), 0);
+    state().previous();
+    expect(currentId()).toBe("a");
+    state().setRepeat("all");
+    state().previous();
+    expect(currentId()).toBe("b");
+  });
+
+  it("ended with repeat one replays the same entry", () => {
+    state().setQueue(tracks("a", "b"), 0);
+    state().setRepeat("one");
+    const before = state().seekRequest?.id ?? 0;
+    state().handleEnded();
+    expect(currentId()).toBe("a");
+    expect(state().isPlaying).toBe(true);
+    expect(state().seekRequest?.time).toBe(0);
+    expect(state().seekRequest!.id).toBeGreaterThan(before);
+  });
+
+  it("ended advances, wraps with repeat all, and stops with repeat off", () => {
+    state().setQueue(tracks("a", "b"), 0);
+    state().pause();
+    state().handleEnded();
+    expect(currentId()).toBe("b");
+    expect(state().isPlaying).toBe(true);
+    state().handleEnded();
+    expect(currentId()).toBe("b");
+    expect(state().isPlaying).toBe(false);
+    state().setRepeat("all");
+    state().play();
+    state().handleEnded();
+    expect(currentId()).toBe("a");
+  });
+
+  it("cycleRepeat goes off → all → one → off", () => {
+    expect(state().repeat).toBe("off");
+    state().cycleRepeat();
+    expect(state().repeat).toBe("all");
+    state().cycleRepeat();
+    expect(state().repeat).toBe("one");
+    state().cycleRepeat();
+    expect(state().repeat).toBe("off");
+  });
+});
+
+describe("shuffle", () => {
+  it("keeps the current entry first and shuffles the rest", () => {
+    state().setQueue(tracks("a", "b", "c", "d"), 1);
+    state().toggleShuffle();
+    expect(state().shuffle).toBe(true);
+    expect(currentId()).toBe("b");
+    expect(state().index).toBe(0);
+    expect([...order()].sort()).toEqual(["a", "b", "c", "d"]);
+    // With j always 0 the remaining [a, c, d] become [c, d, a].
+    expect(order()).toEqual(["b", "c", "d", "a"]);
+  });
+
+  it("restores the original order, including entries added while shuffled", () => {
+    state().setQueue(tracks("a", "b", "c", "d"), 1);
+    state().toggleShuffle();
+    state().addToQueue(track("e"));
+    state().playNext(track("x"));
+    state().removeFromQueue(state().queue.find((e) => e.track.id === "c")!.uid);
+    state().next(); // now on "x"
+    state().toggleShuffle();
+    expect(state().shuffle).toBe(false);
+    expect(order()).toEqual(["a", "b", "x", "d", "e"]);
+    expect(currentId()).toBe("x");
+  });
+
+  it("setQueue with shuffle on starts with the chosen track", () => {
+    state().toggleShuffle();
+    state().setQueue(tracks("a", "b", "c"), 2);
+    expect(currentId()).toBe("c");
+    expect(state().index).toBe(0);
+    expect(state().baseOrder.length).toBe(3);
+    state().toggleShuffle();
+    expect(order()).toEqual(["a", "b", "c"]);
+    expect(currentId()).toBe("c");
+  });
+});
+
+describe("volume, seek and persistence", () => {
+  it("clamps volume and unmutes when raised", () => {
+    state().toggleMute();
+    expect(state().muted).toBe(true);
+    state().setVolume(1.5);
+    expect(state().volume).toBe(1);
+    expect(state().muted).toBe(false);
+    state().setVolume(-1);
+    expect(state().volume).toBe(0);
+  });
+
+  it("seek clamps to the known duration", () => {
+    state().setQueue(tracks("a"), 0);
+    state().setProgress(0, 100);
+    state().seek(500);
+    expect(state().currentTime).toBe(100);
+    state().seekBy(-200);
+    expect(state().currentTime).toBe(0);
+  });
+
+  it("persists volume and queue to localStorage and rehydrates safely", async () => {
+    state().setQueue(tracks("a", "b"), 1);
+    state().setVolume(0.3);
+    state().setRepeat("all");
+    const raw = localStorage.getItem("sonara.player");
+    expect(raw).toBeTruthy();
+    const persisted = JSON.parse(raw!);
+    expect(persisted.state.volume).toBe(0.3);
+    expect(persisted.state).not.toHaveProperty("isPlaying");
+
+    const next = createPlayerStore(pickFirst);
+    await next.persist.rehydrate();
+    expect(next.getState().queue.map((e) => e.track.id)).toEqual(["a", "b"]);
+    expect(next.getState().index).toBe(1);
+    expect(next.getState().volume).toBe(0.3);
+    expect(next.getState().repeat).toBe("all");
+    expect(next.getState().isPlaying).toBe(false);
+  });
+
+  it("ignores corrupt persisted data", async () => {
+    localStorage.setItem("sonara.player", JSON.stringify({ state: { queue: [{ nope: true }], volume: "loud", index: 7 }, version: 1 }));
+    const next = createPlayerStore(pickFirst);
+    await next.persist.rehydrate();
+    expect(next.getState().queue).toEqual([]);
+    expect(next.getState().index).toBe(-1);
+    expect(next.getState().volume).toBe(0.8);
+  });
+
+  it("survives a throwing localStorage", async () => {
+    const original = Storage.prototype.setItem;
+    Storage.prototype.setItem = () => {
+      throw new Error("QuotaExceededError");
+    };
+    try {
+      expect(() => state().setVolume(0.5)).not.toThrow();
+      expect(state().volume).toBe(0.5);
+    } finally {
+      Storage.prototype.setItem = original;
+    }
+  });
+});
