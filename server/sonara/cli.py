@@ -79,6 +79,10 @@ def cmd_worker(args: argparse.Namespace) -> int:
     argv = ["worker", "--loglevel", get_settings().log_level, "-Q", ",".join(args.queues or QUEUES)]
     if args.concurrency:
         argv += ["--concurrency", str(args.concurrency)]
+    # Celery's default prefork pool is unavailable on Windows (development machines only).
+    pool = args.pool or ("threads" if sys.platform == "win32" else None)
+    if pool:
+        argv += ["--pool", pool]
     celery_app.worker_main(argv)
     return 0
 
@@ -160,6 +164,7 @@ def main(argv: list[str] | None = None) -> int:
     worker = sub.add_parser("worker", help="run a background worker")
     worker.add_argument("--queues", nargs="*", help="queues to consume (default: all)")
     worker.add_argument("--concurrency", type=int, default=None)
+    worker.add_argument("--pool", choices=["prefork", "threads", "solo"], default=None)
     worker.set_defaults(func=cmd_worker)
 
     sub.add_parser("scheduler", help="run the scheduler").set_defaults(func=cmd_scheduler)
