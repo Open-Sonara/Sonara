@@ -28,8 +28,9 @@ Sonara is licensed **AGPL-3.0-or-later**. All dependencies must be compatible. T
 | HTTPX | Spotify Web API and OAuth, MusicBrainz and Cover Art Archive clients | BSD-3-Clause | 4 |
 | PyJWT (with `cryptography`) | Verifying OpenID Connect ID tokens | MIT | 9 |
 | segno | QR codes (SVG) for authenticator-app setup | BSD-3-Clause | 9 |
+| defusedxml | Parsing RSS/Atom/podcast feeds safely (no external entities or entity expansion) | PSF-2.0 | 23 |
 
-Development only: pytest (MIT), pytest-cov (MIT), fakeredis (BSD-3-Clause), ruff (MIT), mypy (MIT).
+Development only: pytest (MIT), pytest-cov (MIT), fakeredis (BSD-3-Clause), ruff (MIT), mypy (MIT), types-defusedxml (Apache-2.0).
 
 ## Web (TypeScript)
 

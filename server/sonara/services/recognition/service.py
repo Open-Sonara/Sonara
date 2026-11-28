@@ -3,7 +3,8 @@
 Workflow for each unidentified track (see :mod:`sonara.services.recognition.base` for what counts):
 
 1. use the file's Chromaprint fingerprint and checksum (computed now if the analysis runner hasn't yet),
-2. ask Sonara's own fingerprint database, then AcoustID when the local answer isn't conclusive,
+2. ask Sonara's own fingerprint database, then AcoustID when the local answer isn't conclusive, then the
+   optional paid services (AudD, ACRCloud; a short clip, within a daily limit) when that still isn't,
 3. merge the candidates by recording, score them, and decide: a confident match with a clear lead over any
    different song is applied automatically (when allowed), anything plausible waits for review, the rest is
    recorded as not found and tried again in a month,
@@ -46,6 +47,7 @@ from sonara.services.recognition.base import (
     unidentified_reason,
 )
 from sonara.services.recognition.providers import AcoustIDProvider, LocalProvider
+from sonara.services.recognition.remote import ACRCloudProvider, AudDProvider, listening, used_today
 
 if TYPE_CHECKING:
     from sonara.services.settings import RecognitionSettings
@@ -53,7 +55,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 SOURCE = "recognition"
-PROVIDERS: list[Provider] = [LocalProvider(), AcoustIDProvider()]
+PROVIDERS: list[Provider] = [LocalProvider(), AcoustIDProvider(), AudDProvider(), ACRCloudProvider()]
 REVIEW_FLOOR = 0.5  # below this a candidate isn't worth showing
 CLEAR_LEAD = 0.1  # how far ahead of a different song the best match must be to be applied automatically
 RETRY_NO_MATCH = timedelta(days=30)
@@ -393,8 +395,9 @@ def summary(db: Session) -> dict[str, Any]:
         select(func.count()).select_from(DuplicateGroup).where(DuplicateGroup.status == "open", DuplicateGroup.tier <= 3)
     ) or 0  # fmt: skip
     counts = {status: int(by_status.get(status, 0)) for status in STATUSES}
+    cfg = settings(db)
     return {
-        "enabled": settings(db).enabled,
+        "enabled": cfg.enabled,
         "unidentified": int(unidentified),
         "jobs": counts,
         "needs_review": counts["matched"] + counts["review"],
@@ -402,6 +405,13 @@ def summary(db: Session) -> dict[str, Any]:
         "fingerprints": store.counts(db),
         "fpcalc_available": fp.fpcalc_binary() is not None,
         "acoustid_configured": bool(get_settings().acoustid_api_key),
+        "services": [
+            {"id": p.id, "name": p.name, "configured": p.configured(), "enabled": p.enabled(cfg)}
+            for p in (AudDProvider(), ACRCloudProvider())
+        ],
+        "paid_used_today": used_today(),
+        "paid_daily_limit": cfg.paid_daily_limit,
+        "microphone": listening(db),
         "problem": last_problem(),
     }
 

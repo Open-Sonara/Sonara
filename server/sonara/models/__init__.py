@@ -110,7 +110,7 @@ from sonara.models.versions import (
     RecordingVersionType,
     UserVersionPreferences,
 )
-from sonara.models.videos import MusicVideo, TrackVideoLink, VideoFile, VideoPreferences
+from sonara.models.videos import MusicVideo, TrackVideoLink, VideoCaption, VideoFile, VideoPreferences
 from sonara.models.workspace import (
     UserPanelPreference,
     UserPinnedCollection,
@@ -230,6 +230,7 @@ __all__ = [
     "UserTrackStatistics",
     "UserVersionPreferences",
     "UserWorkspaceLayout",
+    "VideoCaption",
     "VideoFile",
     "VideoPreferences",
     "VirtualTrack",

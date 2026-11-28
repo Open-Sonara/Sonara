@@ -1,4 +1,5 @@
-"""Music videos: videos (embedded or local), their links to tracks with sync offsets, local files, preferences."""
+"""Music videos: videos (embedded or local), their links to tracks with sync offsets, local files, captions and
+preferences."""
 
 from __future__ import annotations
 
@@ -24,11 +25,13 @@ from sqlalchemy.orm import Mapped, mapped_column
 from sonara.db.base import Base, Timestamps, UUIDPrimaryKey
 
 VIDEO_KINDS = ("official", "lyric", "live", "acoustic", "visualizer", "user", "alternate")
-SOURCE_KINDS = ("youtube", "local", "upload")
+SOURCE_KINDS = ("youtube", "vimeo", "dailymotion", "local", "upload")
+CAPTION_SOURCES = ("sidecar", "embedded", "upload")
 
 
 class MusicVideo(UUIDPrimaryKey, Timestamps, Base):
-    """One video. ``source_kind`` says how it plays: an embedded YouTube player, or a local/uploaded file."""
+    """One video. ``source_kind`` says how it plays: an embedded YouTube, Vimeo or Dailymotion player, or a
+    local/uploaded file."""
 
     __tablename__ = "music_videos"
 
@@ -36,7 +39,9 @@ class MusicVideo(UUIDPrimaryKey, Timestamps, Base):
     artist: Mapped[str | None] = mapped_column(String(500))
     kind: Mapped[str] = mapped_column(String(16), nullable=False, server_default="official")
     source_kind: Mapped[str] = mapped_column(String(16), nullable=False)
-    source_ref: Mapped[str] = mapped_column(String(500), nullable=False)  # YouTube video id, or the file's id
+    source_ref: Mapped[str] = mapped_column(
+        String(500), nullable=False
+    )  # the service's video id, or the file's id
     channel: Mapped[str | None] = mapped_column(String(200))
     channel_id: Mapped[str | None] = mapped_column(String(64))
     official: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
@@ -102,6 +107,38 @@ class VideoFile(UUIDPrimaryKey, Base):
         Index("uq_video_files_path", "relative_path", unique=True),
         Index("ix_video_files_video", "video_id"),
         CheckConstraint("status IN ('present', 'missing', 'unreadable')", name="status"),
+    )
+
+
+class VideoCaption(UUIDPrimaryKey, Timestamps, Base):
+    """Captions of a local or uploaded video, stored as WebVTT.
+
+    ``source``: a ``sidecar`` file next to the video (``origin`` = its path in the videos folder), a text subtitle
+    stream ``embedded`` in the file (``origin`` = ``stream:<n>``), or an ``upload``."""
+
+    __tablename__ = "video_captions"
+
+    video_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("music_videos.id", ondelete="CASCADE"), nullable=False
+    )
+    language: Mapped[str | None] = mapped_column(String(16))
+    label: Mapped[str] = mapped_column(String(100), nullable=False)
+    source: Mapped[str] = mapped_column(String(16), nullable=False)
+    origin: Mapped[str | None] = mapped_column(Text)
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    created_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+
+    __table_args__ = (
+        Index("ix_video_captions_video", "video_id"),
+        Index(
+            "uq_video_captions_origin",
+            "video_id",
+            "source",
+            "origin",
+            unique=True,
+            postgresql_where=text("origin IS NOT NULL"),
+        ),
+        CheckConstraint("source IN " + str(CAPTION_SOURCES), name="source"),
     )
 
 

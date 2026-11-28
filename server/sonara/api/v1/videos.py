@@ -1,4 +1,5 @@
-"""Music videos: a track's videos, review of suggestions, local and uploaded files, streaming, preferences."""
+"""Music videos: a track's videos, review of suggestions, local and uploaded files, streaming, captions, hardware
+transcoding status, preferences."""
 
 from __future__ import annotations
 
@@ -6,7 +7,7 @@ import uuid
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, File, Form, Query, UploadFile, status
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import Field
 
 from sonara.api.deps import DB, ClientIP, require
@@ -15,6 +16,7 @@ from sonara.models import MusicVideo, Track, User
 from sonara.models.videos import VIDEO_KINDS
 from sonara.schemas.common import Schema
 from sonara.services import audit
+from sonara.services.videos import captions
 from sonara.services.videos import service as videos
 from sonara.worker import dispatch
 
@@ -78,8 +80,8 @@ def track_videos(track_id: uuid.UUID, db: DB, _: Viewer, include_rejected: bool 
 
 @router.post("/tracks/{track_id}/videos", status_code=status.HTTP_201_CREATED)
 def add_video(track_id: uuid.UUID, body: AddVideoIn, db: DB, user: Editor, ip: ClientIP) -> dict[str, Any]:
-    """Link a YouTube video to the track (it plays in YouTube's embedded player)."""
-    link = videos.add_youtube(db, user, _track(db, track_id), body.url, kind=body.kind, title=body.title)
+    """Link a YouTube, Vimeo or Dailymotion video to the track (it plays in that service's embedded player)."""
+    link = videos.add_link(db, user, _track(db, track_id), body.url, kind=body.kind, title=body.title)
     audit.record(db, "video.link", actor=user, target_type="track", target_id=track_id, ip_address=ip,
                  details={"video_id": str(link.video_id)})  # fmt: skip
     return {"items": videos.links_for(db, track_id)}
@@ -124,6 +126,12 @@ def review(db: DB, _: Editor, limit: Annotated[int, Query(ge=1, le=100)] = 50) -
     return {"items": items}
 
 
+@router.get("/videos/hardware")
+def hardware(db: DB, _: Manager) -> dict[str, Any]:
+    """Hardware encoders FFmpeg offers, the one chosen in the video settings, and the last hardware failure."""
+    return videos.hardware_status(db)
+
+
 @router.get("/videos/{video_id}")
 def get_video(video_id: uuid.UUID, db: DB, _: Viewer) -> dict[str, Any]:
     return videos.video_json(db, _video(db, video_id))
@@ -141,6 +149,38 @@ def stream(video_id: uuid.UUID, db: DB, _: Viewer,
         )
     path, media_type = found
     return FileResponse(path, media_type=media_type, headers={"Cache-Control": "private, max-age=3600"})
+
+
+@router.get("/videos/{video_id}/captions")
+def list_captions(video_id: uuid.UUID, db: DB, _: Viewer) -> dict[str, Any]:
+    _video(db, video_id)
+    return {"items": [captions.caption_json(c) for c in captions.for_video(db, video_id)]}
+
+
+@router.get("/videos/{video_id}/captions/{caption_id}.vtt", response_class=Response)
+def caption_file(video_id: uuid.UUID, caption_id: uuid.UUID, db: DB, _: Viewer) -> Response:
+    caption = captions.get(db, video_id, caption_id)
+    return Response(caption.content, media_type="text/vtt; charset=utf-8",
+                    headers={"Cache-Control": "private, max-age=300", "X-Content-Type-Options": "nosniff"})  # fmt: skip
+
+
+@router.post("/videos/{video_id}/captions", status_code=status.HTTP_201_CREATED)
+def upload_captions(video_id: uuid.UUID, db: DB, user: Editor, ip: ClientIP, file: Annotated[UploadFile, File()],
+                    language: Annotated[str | None, Form(max_length=16)] = None,
+                    label: Annotated[str | None, Form(max_length=100)] = None) -> dict[str, Any]:  # fmt: skip
+    """Add a WebVTT or SubRip caption file to a local or uploaded video."""
+    data = file.file.read(captions.MAX_BYTES + 1)
+    caption = captions.upload(db, user, _video(db, video_id), data, language=language or None, label=label)
+    audit.record(db, "video.captions.upload", actor=user, target_type="video", target_id=video_id, ip_address=ip,
+                 details={"caption_id": str(caption.id), "language": caption.language})  # fmt: skip
+    return captions.caption_json(caption)
+
+
+@router.delete("/videos/{video_id}/captions/{caption_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_captions(video_id: uuid.UUID, caption_id: uuid.UUID, db: DB, user: Editor, ip: ClientIP) -> None:
+    captions.delete(db, captions.get(db, video_id, caption_id))
+    audit.record(db, "video.captions.delete", actor=user, target_type="video", target_id=video_id, ip_address=ip,
+                 details={"caption_id": str(caption_id)})  # fmt: skip
 
 
 @router.post("/videos/{video_id}/download", status_code=status.HTTP_202_ACCEPTED)

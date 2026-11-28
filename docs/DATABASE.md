@@ -150,7 +150,7 @@ A **recording as it appears in the library**. One track may have several `audio_
 Unique `(library_root_id, relative_path)`. Index on `content_hash`.
 
 ### `artwork` — Phase 2
-`id`, `sha256` bytea unique, `mime_type`, `width`, `height`, `storage_path` (relative to artwork dir), `thumbnail_sizes int[]` (pre-rendered WebP sizes), `source` (`embedded`/`folder`/`cover_art_archive`/`user`/`generated`), `dominant_colors jsonb` (palette for UI), `created_at`.
+`id`, `sha256` bytea unique, `mime_type`, `width`, `height`, `storage_path` (relative to artwork dir), `thumbnail_sizes int[]` (pre-rendered WebP sizes), `source` (`embedded`/`folder`/`cover_art_archive`/`user`/`generated`/`video`; `video` for video thumbnails since migration 0034), `dominant_colors jsonb` (palette for UI), `created_at`.
 
 ### `genres` — Phase 6 (implemented, migration 0009)
 `id`, `name`, `slug` unique, `parent_id` FK → genres null (restrict), `is_system`, `auto_created` (made from a file's genre tag), `needs_review`, `description`, timestamps. Migration 0009 seeds the specification's hierarchy (45 genres, deterministic UUIDv5 ids). "Uncategorized" is not stored: it is the set of tracks without genres.
@@ -196,7 +196,7 @@ One recognition job per track: `id`, `track_id` (unique, FK cascade), `status` (
 
 ### `music_videos` / `track_video_links` / `video_files` / `video_preferences` — Phase 16 (implemented, migration 0027)
 `music_videos`:
-- `id`, `title`, `artist`, `kind` (`official`/`lyric`/`live`/`acoustic`/`visualizer`/`user`/`alternate`), `source_kind` (`youtube`/`local`/`upload`), `source_ref` (a YouTube video id or the file's id; unique with `source_kind`), `channel`, `channel_id`, `official`, `duration_ms`, `thumbnail_artwork_id`, `created_by_id`, timestamps.
+- `id`, `title`, `artist`, `kind` (`official`/`lyric`/`live`/`acoustic`/`visualizer`/`user`/`alternate`), `source_kind` (`youtube`/`vimeo`/`dailymotion`/`local`/`upload`; Vimeo and Dailymotion since migration 0034), `source_ref` (the service's video id or the file's id; unique with `source_kind`), `channel`, `channel_id`, `official`, `duration_ms`, `thumbnail_artwork_id`, `created_by_id`, timestamps.
 - The spec's `video_sources` are this source pair.
 
 `track_video_links`:
@@ -211,8 +211,11 @@ One recognition job per track: `id`, `track_id` (unique, FK cascade), `status` (
 
 `download_jobs` gains `media` (`audio`/`video`) and `result_video_id`.
 
+### `video_captions` — Phase 23 (implemented, migration 0034)
+Captions of local and uploaded videos, stored as WebVTT: `id`, `video_id` (FK cascade; index), `language` (e.g. `en`, `pt-BR`; null when unknown), `label`, `source` (`sidecar`/`embedded`/`upload`), `origin` (the sidecar's path in the videos folder, or `stream:<n>` for an embedded subtitle stream; null for uploads; unique with `video_id` and `source` when set), `content` text (WebVTT, at most 2 MB), `created_by_id` (FK set null), timestamps. Sidecar and embedded rows follow their files on each scan; uploads stay until deleted.
+
 ### `track_external_ids` — Phase 15 (implemented, migration 0026)
-One recording's identifier at a music service: (`provider`, `external_id`) PK, `track_id` (FK cascade; index), `url`, `source` (`import`, `url_import`, `acquisition`, `manual`), `created_at`. Several services' ids point at the same local track. Migration 0026 also allows `deezer`, `apple_music` and `musicbrainz` as `import_batches.source_type`.
+One recording's identifier at a music service: (`provider`, `external_id`) PK, `track_id` (FK cascade; index), `url`, `source` (`import`, `url_import`, `acquisition`, `manual`), `created_at`. Several services' ids point at the same local track. Migration 0026 also allows `deezer`, `apple_music` and `musicbrainz` as `import_batches.source_type`, and migration 0034 `jamendo`, `internet_archive` and `feed`.
 
 ### `api_keys` / `widget_tokens` / `public_profiles` — Phase 14 (implemented, migration 0025)
 `api_keys`: `id`, `user_id` (FK cascade), `name`, `prefix` (first characters, to recognize a key), `token_hash` (SHA-256, unique), `scopes varchar[]`, `created_at`, `last_used_at` (updated at most every five minutes), `expires_at`, `revoked_at`. `widget_tokens`: `id`, `user_id`, `name`, `token_hash` (unique), `token_encrypted` (Fernet; the owner's copy for embed codes, migration 0028), `prefix`, `options` jsonb, `allowed_domains varchar[]`, `created_at`, `last_used_at`, `revoked_at`. `public_profiles`: `user_id` PK/FK, `handle` (unique, case-insensitive), `now_playing`, `history`, `statistics` (all false by default), `hide_explicit` (true by default), `hidden_artist_ids uuid[]`, `hidden_playlist_ids uuid[]`, `private_until`, `updated_at`. Real-time events are not stored in the database (a short replay buffer lives in Redis).
@@ -297,7 +300,7 @@ Original design:
 `id`, `external_entry_id` FK, `track_id` FK null, `score` smallint (0–100), `factors jsonb` (explainable breakdown), `decision` (`auto`/`review`/`manual`/`rejected`/`accepted`), `decided_by` FK users null, `decided_at`, `created_at`. Unique `(external_entry_id, track_id)`.
 
 ### `acquisition_sources` (implemented authorization table, migration 0005) — Phase 4
-`id`, `provider`, `scope_type` (`video`/`playlist`/`channel`/`provider`), `scope_value`, `label`, `notes`, `granted_by_id`, `created_at`, `revoked_at`; unique while active. `download_jobs` is implemented as designed below, plus `source_kind`, `title`/`artist`/`uploader`, `via_playlist_id` (authorizing playlist), `target_playlist_id`, `result_track_id`/`result_path`. `audio_files.source_key` (`youtube:video:<id>`) prevents acquiring an item twice.
+`id`, `provider` (`youtube`/`jamendo`/`internet_archive`/`feeds`), `scope_type` (`video`/`track`/`playlist`/`channel`/`provider`; `track` since migration 0034 for single Jamendo, Internet Archive or feed items), `scope_value`, `label`, `notes`, `granted_by_id`, `created_at`, `revoked_at`; unique while active. `download_jobs` is implemented as designed below, plus `source_kind`, `title`/`artist`/`uploader`, `via_playlist_id` (authorizing playlist), `target_playlist_id`, `result_track_id`/`result_path`. `audio_files.source_key` (`youtube:video:<id>`, `jamendo:track:<id>`, `internet_archive:track:<item>/<file>`, `feeds:track:<feed>:<item>`) prevents acquiring an item twice.
 
 ### `acquisition_permissions` (original design name) — Phase 4
 Authorized-source policy. `id`, `provider`, `scope_type` (`playlist`/`channel`/`domain`/`any_public`), `scope_value`, `granted_by` FK users, `notes`, `created_at`, `revoked_at`.

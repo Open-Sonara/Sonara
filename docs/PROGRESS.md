@@ -143,12 +143,12 @@ _Last updated: 2026-11-28_
 ## Phases 11–16 (extended specification, 1.x)
 | Phase | Theme | Status |
 |-------|-------|--------|
-| 11 | Audio recognition and duplicate tiers (§39) | ✅ Backend (migration 0022) and web; microphone recognition and paid providers not included |
+| 11 | Audio recognition and duplicate tiers (§39) | ✅ Backend (migration 0022) and web; paid providers and microphone recognition added in Phase 23 |
 | 12 | Sonara Inbox (§41) | ✅ Backend (migration 0023) and web |
 | 13 | Sonara Rewind (§40) | ✅ Backend (migration 0024) and web; Wrapped links redirect |
 | 14 | Public Now Playing API, events, API keys and widgets (§36) | ✅ Backend (migrations 0025, 0028; Sonara-Docs DEVELOPERS.md) and web |
-| 15 | Multi-provider integrations (§38) | ✅ Backend (migration 0026) and web; services without public APIs listed as unavailable |
-| 16 | Music videos (§37) | ✅ Backend (migration 0027) and web; no captions for local files in this build |
+| 15 | Multi-provider integrations (§38) | ✅ Backend (migration 0026) and web; services without public APIs listed as unavailable; Jamendo, the Internet Archive and feeds added in Phase 23 |
+| 16 | Music videos (§37) | ✅ Backend (migration 0027) and web; captions, Vimeo/Dailymotion and hardware transcoding added in Phase 23 |
 
 ## Phases 17–22 (extended specification Part 2, §42–48)
 | Phase | Theme | Status |
@@ -159,6 +159,17 @@ _Last updated: 2026-11-28_
 | 20 | Compilation importer and virtual tracks (§44) | ✅ Backend (migration 0032): track and link sources; chapters from embedded and video chapters, CUE, JSON, descriptions, pasted tracklists, album lengths and silence detection (uncertain); chapter editing; virtual tracks with segment streaming; FFmpeg splitting with duplicate checks, recognition and enrichment; playlists and reports; original kept, archived or removed (downloads only). Web: imports list, chapter editor with a draggable and keyboard-operable timeline, tracklist pasting, boundary detection, processing dialog and report, virtual-track playback with gapless and crossfade, settings |
 | 21 | External discovery, wishlist, original recordings (§42, §48.14) | ✅ Backend (migration 0033): hybrid Discover from Deezer, Last.fm and modules; external recordings merged across providers; library matching; sections with real reasons and sources; local feedback; a wishlist that resolves itself and acquires through authorized sources; followed artists; administrator acquisition rules; original-recording discovery with per-type modes; reverse discovery; `original_missing` smart rule. Web: hybrid Discover with reasons and sources, wishlist, following, the original-recording card, other versions on services, discovery settings and acquisition rules |
 | 22 | SDKs, mock server, community module registry (§43) | ✅ Backend (Sonara-Docs SDK.md): Python and TypeScript SDKs in Open-Sonara/Sonara-SDK (API client, events, module toolkit, UI blocks, manifests, logging, harness, mock server; tested against the protocol contract `docs/module-protocol-v1.json`); `sonara-registry` signing tools; example module in Open-Sonara/Sonara-Modules with tests and Dockerfile; official and community module directories (each signed with its own key) with checksums, explicit installs and update flags. Web: module directories in Administration → Modules (per-directory status, Official/Community badges, release details, install confirmation) |
+
+## Phase 23 — Completing §36–39
+An audit of §36–39 against the code found parts that weren't built. This phase builds those that can be.
+
+| Item | Status | Notes |
+|------|--------|-------|
+| 23a: AudD and ACRCloud recognition (a 15-second clip after the free providers, daily limit `paid_daily_limit`), microphone recognition (`/recognition/listen`, nothing stored) | 🚧 | Backend done (tests with mocked services); web next. Gateway allows `microphone=(self)` |
+| 23b: Jamendo, Internet Archive and RSS/Atom/podcast feed providers: import, previews, feed subscriptions, authorized downloads (Jamendo only where allowed, the archive only with an open license, feed enclosures) | 🚧 | Backend done (migration 0034: `track` grants, import source types); `defusedxml` parses feeds; outbound fetches follow and check redirects; web next |
+| 23c: Video captions (sidecar, embedded, uploads), Vimeo and Dailymotion videos, hardware transcoding (NVENC, Quick Sync, VA-API, VideoToolbox) with software fallback, MusicBrainz-linked videos and the album in matching | 🚧 | Backend done (migration 0034: `video_captions`); fixes Phase 16 video thumbnails, which the artwork `source` constraint rejected; web next |
+| 23d: Python example in the developer portal | ⬜ | Web |
+| Not possible | — | ShazamKit (only inside Apple and Android apps); TIDAL, Qobuz, SoundCloud, Bandcamp (no usable public API) |
 
 ## Known gaps / decisions pending
 - GitHub Actions workflows are manual-only (`workflow_dispatch`). Automatic CI and image publishing on version tags are switched back on by the maintainer when 1.0.0 images should be published (run the workflow by hand until then). Docker is not available on the primary development machine, so container builds are verified once CI runs again.

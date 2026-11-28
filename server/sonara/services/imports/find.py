@@ -22,7 +22,7 @@ from sonara.core.timeutil import utcnow
 from sonara.db.session import get_sessionmaker
 from sonara.models import ImportBatch, ImportEntry, User
 from sonara.providers.acquisition import registry
-from sonara.providers.acquisition.base import AcquisitionError, MediaInfo
+from sonara.providers.acquisition.base import SINGLE_KINDS, AcquisitionError, InvalidSource, MediaInfo
 from sonara.providers.acquisition.youtube import guess_artist_title
 from sonara.services import acquisition, matching
 from sonara.services.imports.service import recount, thresholds
@@ -88,7 +88,25 @@ def search_candidates(
     return scored[:5]
 
 
+def own_source(entry: ImportEntry) -> dict[str, object] | None:
+    """The entry's own source when its service offers the file itself (Jamendo, the Internet Archive, feeds)."""
+    if not entry.source_url:
+        return None
+    try:
+        provider, ref = registry.parse(entry.source_url)
+    except InvalidSource:
+        return None
+    if provider.id == "youtube" or ref.kind not in SINGLE_KINDS:
+        return None
+    return {"url": ref.canonical_url, "title": entry.title, "artist": entry.artists[0] if entry.artists else None,
+            "channel": provider.name, "duration_s": entry.duration_ms // 1000 if entry.duration_ms else None,
+            "score": 100, "factors": {"own_source": True}}  # fmt: skip
+
+
 def search_entry(entry: ImportEntry, provider_id: str = "youtube") -> list[dict[str, object]]:
+    own = own_source(entry)
+    if own is not None:
+        return [own]
     return search_candidates(
         title=entry.title, artists=list(entry.artists or []), album=entry.album, duration_ms=entry.duration_ms,
         explicit=entry.explicit, provider_id=provider_id,

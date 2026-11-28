@@ -170,8 +170,10 @@ def create(
         raise Conflict(
             "You are already subscribed to this source.", details={"subscription_id": str(existing)}
         )
-    label = "Spotify" if ref.provider == "spotify" else "YouTube"
-    display = (name or "").strip()[:200] or f"{label} {ref.kind} {ref.id}"
+    label = {"spotify": "Spotify", "feeds": "the feed"}.get(ref.provider, "YouTube")
+    display = (name or "").strip()[:200] or (
+        _feed_title(ref) if ref.provider == "feeds" else f"{label} {ref.kind} {ref.id}"
+    )
     playlist = playlist_service.create_playlist(
         db, user, name=display, description=f"Synchronized from {label}."
     )
@@ -195,16 +197,31 @@ def create(
     return sub
 
 
+def _feed_title(ref: SourceRef) -> str:
+    from sonara.providers.catalog import feeds
+
+    try:
+        return feeds.fetch_feed(ref.canonical_url).title[:200]
+    except Exception:
+        return "Feed"
+
+
 def _parse_source(db: Session, user: User, url: str) -> SourceRef:
-    """YouTube playlist/channel, or a Spotify playlist (needs the user's Spotify connection)."""
+    """YouTube playlist/channel, a Spotify playlist (needs the user's Spotify connection), or an RSS/podcast feed."""
     try:
         ref = parse_source(url, prefer="playlist")
     except InvalidSource as youtube_error:
         try:
             playlist_id = spotify.parse_playlist_id(url)
         except ValueError:
+            from sonara.providers.acquisition.direct import FeedProvider
+
+            try:
+                return FeedProvider.channel(url)
+            except InvalidSource:
+                pass
             raise ValidationFailed(
-                {"url": [str(youtube_error) + " (or a Spotify playlist link)"]}
+                {"url": [str(youtube_error) + " (or a Spotify playlist or RSS/podcast feed link)"]}
             ) from youtube_error
         if spotify_service.account(db, user) is None:
             raise ValidationFailed(
@@ -244,7 +261,12 @@ def _enumerate(db: Session, sub: SourceSubscription) -> tuple[str, list[_Item]]:
             for t in playlist.tracks
         ]
     provider = registry.get(sub.provider)
-    collection = provider.enumerate(parse_source(sub.source_url, prefer="playlist"), limit=sub.max_entries)
+    ref = (
+        parse_source(sub.source_url, prefer="playlist")
+        if sub.provider == "youtube"
+        else provider.parse(sub.source_url)
+    )
+    collection = provider.enumerate(ref, limit=sub.max_entries)
     items = []
     for media in collection.entries:
         title, artists = _metadata(media)

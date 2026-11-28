@@ -6,8 +6,11 @@ import threading
 import time
 
 from sonara.providers.catalog.apple import AppleMusic
+from sonara.providers.catalog.archive import InternetArchive
 from sonara.providers.catalog.base import Provider, Ref
 from sonara.providers.catalog.deezer import Deezer
+from sonara.providers.catalog.feeds import Feeds
+from sonara.providers.catalog.jamendo import Jamendo
 from sonara.providers.catalog.others import ListenBrainz, Local, MusicBrainz, Spotify, YouTube
 
 PROVIDERS: tuple[Provider, ...] = (
@@ -18,6 +21,9 @@ PROVIDERS: tuple[Provider, ...] = (
     AppleMusic(),
     MusicBrainz(),
     ListenBrainz(),
+    Jamendo(),
+    InternetArchive(),
+    Feeds(),  # last: it recognizes feed-looking addresses from any host
 )
 
 # Services people ask about that this build can't integrate, and why. Shown as unavailable, never as a fake option.
@@ -34,9 +40,6 @@ NOT_AVAILABLE: tuple[tuple[str, str, str], ...] = (
         "Bandcamp",
         "Bandcamp has no public API. Buy music there and add the files to your library or inbox.",
     ),
-    ("jamendo", "Jamendo", "Not part of this build yet (needs its own client ID)."),
-    ("internet_archive", "Internet Archive", "Not part of this build yet."),
-    ("podcasts", "RSS and podcast feeds", "Not part of this build yet."),
 )
 _MODULE_CACHE_S = 30.0
 _modules: tuple[float, tuple[Provider, ...]] | None = None

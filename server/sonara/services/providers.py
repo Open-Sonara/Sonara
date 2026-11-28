@@ -29,7 +29,8 @@ from sonara.services import matching
 logger = logging.getLogger(__name__)
 
 SOURCE_TYPES = {"spotify": "spotify_api", "youtube": "youtube", "deezer": "deezer", "apple_music": "apple_music",
-                "musicbrainz": "musicbrainz"}  # fmt: skip
+                "musicbrainz": "musicbrainz", "jamendo": "jamendo", "internet_archive": "internet_archive",
+                "feeds": "feed"}  # fmt: skip
 PROVIDER_OF_SOURCE = {v: k for k, v in SOURCE_TYPES.items()}
 PREVIEW_LIMIT = 500
 HISTORY_MAX = 20000
@@ -113,8 +114,12 @@ def _collection(db: Session, user: User, url: str) -> tuple[Any, ExternalCollect
     if not url.lower().startswith(("http://", "https://")):
         raise ValidationFailed({"url": ["paste a link that starts with https://"]})
     ref = registry.detect(url)
+    if ref is None and "feeds" not in disabled(db):
+        from sonara.providers.catalog import feeds
+
+        ref = feeds.sniff(url)  # any other address may still be an RSS, Atom or podcast feed
     if ref is None:
-        raise ProviderProblem("unrecognized", "No integration recognizes this link.")
+        raise ProviderProblem("unrecognized", "No integration recognizes this link, and it isn't a feed.")
     provider = _provider_for(db, ref.provider, user)
     collection = _call(ref.provider, provider.fetch, ref)
     return ref, collection

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import time
 from dataclasses import dataclass, field
 from typing import Any
@@ -313,6 +314,36 @@ def search_recordings(
 def lookup_recording(recording_id: str, *, contact: str | None = None) -> Recording | None:
     data = get_json(f"recording/{recording_id}", {"inc": RECORDING_INC}, contact=contact)
     return parse_recording(data) if isinstance(data, dict) else None
+
+
+_YOUTUBE_ID = re.compile(
+    r"(?:youtube\.com/watch\?(?:.*&)?v=|youtu\.be/|youtube\.com/embed/)([A-Za-z0-9_-]{11})"
+)
+
+
+def youtube_videos(recording_id: str, *, contact: str | None = None, limit: int = 5) -> list[str]:
+    """YouTube videos MusicBrainz links to a recording: its own URL relationships, and those of the recordings
+    related to it as its ``music video``."""
+    data = get_json(f"recording/{recording_id}", {"inc": "url-rels+recording-rels"}, contact=contact)
+    if not isinstance(data, dict):
+        return []
+    found: list[str] = []
+
+    def collect(obj: dict[str, Any]) -> None:
+        for rel in obj.get("relations") or []:
+            resource = str((rel.get("url") or {}).get("resource") or "")
+            m = _YOUTUBE_ID.search(resource)
+            if m and m[1] not in found:
+                found.append(m[1])
+
+    collect(data)
+    for rel in data.get("relations") or []:
+        other = rel.get("recording") or {}
+        if rel.get("type") == "music video" and other.get("id") and len(found) < limit:
+            linked = get_json(f"recording/{other['id']}", {"inc": "url-rels"}, contact=contact)
+            if isinstance(linked, dict):
+                collect(linked)
+    return found[:limit]
 
 
 def lookup_isrc(isrc: str, *, contact: str | None = None) -> list[Recording]:

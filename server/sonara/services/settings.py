@@ -365,11 +365,19 @@ class RecognitionSettings(_Group):
     ``SONARA_ACOUSTID_API_KEY`` set and ``acoustid`` on, unresolved files are looked up on AcoustID (free for
     non-commercial use, three requests a second), and the recordings found are described from MusicBrainz.
     Matches scoring at least ``auto_apply_score`` (with a clear lead over the next candidate) are applied when
-    ``auto_apply`` is on; the rest wait for review."""
+    ``auto_apply`` is on; the rest wait for review.
+
+    The optional paid services AudD (``SONARA_AUDD_API_TOKEN``) and ACRCloud (``SONARA_ACRCLOUD_*``) receive a
+    short audio clip, only when the free providers weren't conclusive, and at most ``paid_daily_limit`` requests a
+    day in all. With ``microphone`` on, listeners can identify music playing nearby through one of them."""
 
     enabled: bool = True
     auto_queue: bool = True
     acoustid: bool = True
+    audd: bool = True
+    acrcloud: bool = True
+    paid_daily_limit: int = Field(default=100, ge=0, le=100000)
+    microphone: bool = True
     auto_apply: bool = True
     auto_apply_score: float = Field(default=0.9, ge=0.5, le=1.0)
 
@@ -438,8 +446,9 @@ class CompilationSettings(_Group):
 
 
 class VideoSettings(_Group):
-    """Music videos. YouTube videos play in YouTube's embedded player; local and uploaded files stream from
-    Sonara (converted with FFmpeg when browsers can't play them). Audio never depends on videos."""
+    """Music videos. YouTube, Vimeo and Dailymotion videos play in their embedded players; local and uploaded files
+    stream from Sonara (converted with FFmpeg when browsers can't play them, optionally on a hardware encoder), with
+    captions from sidecar files, embedded subtitles or uploads. Audio never depends on videos."""
 
     enabled: bool = True
     auto_match: bool = False  # search YouTube for official videos of tracks as they are added
@@ -447,6 +456,9 @@ class VideoSettings(_Group):
     max_upload_mb: int = Field(default=2048, ge=10, le=51200)
     quota_gb: int = Field(default=50, ge=1, le=100000)
     transcode: bool = True
+    # H.264 encoder for conversions: software, or hardware (NVIDIA NVENC, Intel Quick Sync, VA-API, Apple
+    # VideoToolbox). The device must be passed to the container; failures fall back to software.
+    hardware_acceleration: Literal["none", "nvenc", "qsv", "vaapi", "videotoolbox"] = "none"
 
 
 class InboxRule(BaseModel):

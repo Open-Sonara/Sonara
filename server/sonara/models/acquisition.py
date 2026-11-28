@@ -49,7 +49,9 @@ class AcquisitionSource(UUIDPrimaryKey, Base):
             unique=True,
             postgresql_where=text("revoked_at IS NULL"),
         ),
-        CheckConstraint("scope_type IN ('video', 'playlist', 'channel', 'provider')", name="scope_type"),
+        CheckConstraint(
+            "scope_type IN ('video', 'track', 'playlist', 'channel', 'provider')", name="scope_type"
+        ),
     )
 
 

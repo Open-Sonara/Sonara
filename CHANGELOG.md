@@ -5,6 +5,15 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 ## [Unreleased]
 
 ### Added
+- Phase 23, completing §36–39 (backend):
+  - Recognition can ask AudD (`SONARA_AUDD_API_TOKEN`) and ACRCloud (`SONARA_ACRCLOUD_*`) with a 15-second clip when Sonara's database and AcoustID weren't conclusive, within a daily limit (`paid_daily_limit`).
+  - Listeners can identify music playing nearby: `POST /recognition/listen` takes a few seconds recorded in the browser, sends them to AudD or ACRCloud and keeps nothing.
+  - Jamendo (`SONARA_JAMENDO_CLIENT_ID`), the Internet Archive and RSS/Atom/podcast feeds are music services: search, link import, previews, feed subscriptions, and downloads through the authorization policy (Jamendo only where the artist allows it, the archive only with a Creative Commons or public-domain license, feeds from their enclosures). Unrecognized links are tried as feeds.
+  - Authorizations can cover single tracks (`scope_type: "track"`) and whole services other than YouTube (`provider`).
+  - Captions for local and uploaded videos: sidecar `.vtt`/`.srt` files, embedded subtitle streams and uploads (`/videos/{id}/captions`).
+  - Vimeo and Dailymotion videos can be linked to tracks and play in their own players.
+  - Video matching starts with the YouTube videos MusicBrainz links to the recording (confirmed when official), and also weighs the album.
+  - Hardware-accelerated video transcoding (`hardware_acceleration`: NVENC, Quick Sync, VA-API with `SONARA_VIDEO_VAAPI_DEVICE`, VideoToolbox) with a software fallback; `GET /videos/hardware`.
 - Web (Phase 22): module directories in Administration → Modules.
   - A status for each directory, official and community.
   - Module cards with Official or Community and review badges, release details, and filters.
@@ -175,6 +184,7 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
   lossless, quarantine, ignore); files are never deleted.
 
 ### Fixed
+- Video thumbnails (Phase 16) were rejected by the artwork table's `source` constraint, which stopped cataloguing local videos when FFmpeg was installed; migration 0034 allows them.
 - External discovery: `acquire` and `always` on an original recording need `acquisition.request`. The gateway allows Last.fm artwork.
 - Outbound requests read with a size limit (module manifests, the module directory) no longer fail on compressed answers: the body was decoded twice, which broke reading from GitHub.
 - Compilations: removing an import's virtual tracks also removes the album and artists made for them once nothing else uses them. `segment` carries `source_title`. An album's lengths are recorded as `chapter_origin: album` rather than `durations`.

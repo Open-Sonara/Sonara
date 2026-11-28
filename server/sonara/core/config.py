@@ -53,6 +53,16 @@ class Settings(BaseSettings):
     lastfm_api_key: str | None = Field(default=None, max_length=64)
     # Your own AcoustID application key (https://acoustid.org/new-application) for recognizing unknown music.
     acoustid_api_key: str | None = Field(default=None, max_length=64)
+    # Your own Jamendo client ID (https://developer.jamendo.com, free for non-commercial use) for the Jamendo
+    # integration: Creative Commons music, with downloads where artists allow them.
+    jamendo_client_id: str | None = Field(default=None, max_length=64)
+    # Optional paid recognition services (your own accounts). They receive a short audio clip, only when the free
+    # providers weren't conclusive, within the daily limit in the recognition settings; they also power
+    # microphone recognition. AudD: https://dashboard.audd.io; ACRCloud: an "Audio & Video Recognition" project.
+    audd_api_token: SecretStr | None = None
+    acrcloud_host: str | None = Field(default=None, max_length=120)  # e.g. identify-eu-west-1.acrcloud.com
+    acrcloud_access_key: str | None = Field(default=None, max_length=100)
+    acrcloud_access_secret: SecretStr | None = None
     # Module directories: the official one and the community one. Each is the address of a registry.json (empty:
     # not used) and the Ed25519 public key its index must be signed with (base64 of the 32 raw bytes, or PEM).
     # Nothing is ever installed automatically; administrators choose releases in Administration > Modules.
@@ -89,6 +99,8 @@ class Settings(BaseSettings):
     inbox_dir: Path | None = None
     quarantine_dir: Path | None = None
     videos_dir: Path | None = None
+    # The VA-API render device used when the video settings choose VA-API hardware transcoding.
+    video_vaapi_device: str = Field(default="/dev/dri/renderD128", max_length=200)
     library_bases: Annotated[list[Path], NoDecode] = Field(default_factory=lambda: [Path("/data/music")])
 
     # --- Background processing -----------------------------------------------------------

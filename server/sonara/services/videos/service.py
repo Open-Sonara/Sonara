@@ -1,8 +1,9 @@
 """Music videos: adding, matching, linking, local files, uploads, playback information and acquisition.
 
-A track can have several videos (official, lyric, live, acoustic, visualizer, user, alternate). YouTube videos
-play in YouTube's own embedded player (privacy-enhanced domain); local and uploaded files stream from Sonara,
-converted with FFmpeg when a browser can't play them as they are. Suggested matches carry a confidence and wait
+A track can have several videos (official, lyric, live, acoustic, visualizer, user, alternate). YouTube, Vimeo and
+Dailymotion videos play in the service's own embedded player (YouTube's privacy-enhanced domain, Vimeo with
+``dnt``); local and uploaded files stream from Sonara, converted with FFmpeg when a browser can't play them as they
+are, with captions (see :mod:`sonara.services.videos.captions`). Suggested matches carry a confidence and wait
 for a person unless they are clearly the official video. Audio-only playback never depends on any of this.
 """
 
@@ -17,6 +18,7 @@ from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import IO, TYPE_CHECKING, Any
 
+import httpx
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -25,6 +27,7 @@ from sonara.core.errors import Conflict, Forbidden, NotFound, ValidationFailed
 from sonara.core.paths import safe_join, sanitize_component
 from sonara.core.timeutil import utcnow
 from sonara.models import (
+    Album,
     Artist,
     Favorite,
     MusicVideo,
@@ -39,7 +42,7 @@ from sonara.models import (
 from sonara.services import matching
 from sonara.services.library.catalog import role_ids
 from sonara.services.library.text import fold
-from sonara.services.videos import media
+from sonara.services.videos import captions, media
 
 if TYPE_CHECKING:
     from sonara.services.settings import VideoSettings
@@ -48,6 +51,14 @@ logger = logging.getLogger(__name__)
 AUTO_CONFIRM = 0.85
 SUGGEST = 0.5
 _KIND_WORDS = (("lyric", "lyric"), ("visuali", "visualizer"), ("acoustic", "acoustic"), ("live", "live"))
+_VIMEO = re.compile(
+    r"^https?://(?:www\.|player\.)?vimeo\.com/(?:video/|channels/[\w-]+/)?(\d{3,12})(?:[/?#]|$)", re.I
+)
+_DAILYMOTION = re.compile(
+    r"^https?://(?:(?:www\.)?dailymotion\.com/(?:embed/)?video/|dai\.ly/)([a-zA-Z0-9]{5,12})(?:[/?#_]|$)",
+    re.I,
+)
+_HW_PROBLEM = "videos:hardware:problem"
 _NOISE = re.compile(
     r"[\[(](official|music|video|audio|lyrics?|hd|4k|hq|visuali[sz]er|live|acoustic)[^\])]*[\])]", re.I
 )
@@ -91,6 +102,12 @@ def playback(video: MusicVideo, file: VideoFile | None = None) -> dict[str, Any]
     if video.source_kind == "youtube":
         return {"type": "youtube", "embed_url": f"https://www.youtube-nocookie.com/embed/{video.source_ref}",
                 "watch_url": f"https://www.youtube.com/watch?v={video.source_ref}"}  # fmt: skip
+    if video.source_kind == "vimeo":
+        return {"type": "vimeo", "embed_url": f"https://player.vimeo.com/video/{video.source_ref}?dnt=1",
+                "watch_url": f"https://vimeo.com/{video.source_ref}"}  # fmt: skip
+    if video.source_kind == "dailymotion":
+        return {"type": "dailymotion", "embed_url": f"https://www.dailymotion.com/embed/video/{video.source_ref}",
+                "watch_url": f"https://www.dailymotion.com/video/{video.source_ref}"}  # fmt: skip
     direct = file is not None and media.playable(file.container, file.video_codec, file.audio_codec)
     qualities = ["original"] + [
         q for q, h in media.QUALITIES.items() if file is not None and (file.height or 0) >= h
@@ -109,7 +126,9 @@ def video_json(db: Session, video: MusicVideo) -> dict[str, Any]:
             "thumbnail_artwork_id": str(video.thumbnail_artwork_id) if video.thumbnail_artwork_id else None,
             "thumbnail_url": (f"https://i.ytimg.com/vi/{video.source_ref}/hqdefault.jpg" if video.source_kind == "youtube"
                               else (f"/api/v1/artwork/{video.thumbnail_artwork_id}" if video.thumbnail_artwork_id else None)),
-            "local_copy": file is not None, "playback": playback(video, file)}  # fmt: skip
+            "local_copy": file is not None, "playback": playback(video, file),
+            "captions": [captions.caption_json(c) for c in captions.for_video(db, video.id)]
+            if video.source_kind in ("local", "upload") else []}  # fmt: skip
 
 
 def links_for(db: Session, track_id: uuid.UUID, *, include_rejected: bool = False) -> list[dict[str, Any]]:
@@ -196,6 +215,73 @@ def add_youtube(
     return link(db, track.id, video, status="confirmed", confidence=1.0, actor=user)
 
 
+def _embed_details(kind: str, ref: str) -> dict[str, Any]:
+    """Title, channel, duration and thumbnail of a Vimeo (oEmbed) or Dailymotion (public API) video."""
+    from sonara.providers.catalog import http
+
+    if kind == "vimeo":
+        data = http.get_json(
+            "vimeo", "https://vimeo.com/api/oembed.json", {"url": f"https://vimeo.com/{ref}"}
+        )
+        return {"title": data.get("title"), "channel": data.get("author_name"), "duration_s": data.get("duration"),
+                "thumbnail": data.get("thumbnail_url")}  # fmt: skip
+    data = http.get_json("dailymotion", f"https://api.dailymotion.com/video/{ref}",
+                         {"fields": "title,owner.screenname,duration,thumbnail_720_url,private"})  # fmt: skip
+    if data.get("private"):
+        raise ValidationFailed({"url": ["that Dailymotion video is private"]})
+    return {"title": data.get("title"), "channel": data.get("owner.screenname"), "duration_s": data.get("duration"),
+            "thumbnail": data.get("thumbnail_720_url")}  # fmt: skip
+
+
+def _store_thumbnail(db: Session, video: MusicVideo, url: Any) -> None:
+    from sonara.core import outbound
+    from sonara.services.library import artwork as artwork_service
+
+    if video.thumbnail_artwork_id is not None or not isinstance(url, str) or not url.startswith("https://"):
+        return
+    try:
+        _, response = outbound.fetch(url, max_bytes=4 * 1024 * 1024, allow_http=False)
+    except (outbound.UnsafeDestination, httpx.HTTPError):
+        return
+    if response.status_code == 200:
+        with contextlib.suppress(artwork_service.InvalidImage):
+            video.thumbnail_artwork_id = artwork_service.store_image(db, response.content, source="video").id
+
+
+def add_link(
+    db: Session, user: User, track: Track, url: str, *, kind: str | None, title: str | None
+) -> TrackVideoLink:
+    """A person links a YouTube, Vimeo or Dailymotion video to a track (it plays in that service's player)."""
+    from sonara.providers.catalog.base import ProviderError
+
+    text = url.strip()
+    found = [(name, m[1]) for name, pattern in (("vimeo", _VIMEO), ("dailymotion", _DAILYMOTION))
+             if (m := pattern.match(text))]  # fmt: skip
+    if not found:
+        return add_youtube(db, user, track, text, kind=kind, title=title)
+    _require_enabled(db)
+    from sonara.services import providers
+
+    source_kind, ref = found[0]
+    if source_kind in providers.disabled(db):
+        raise Forbidden("An administrator turned this integration off.")
+    try:
+        info = _embed_details(source_kind, ref)
+    except ProviderError as exc:
+        raise ValidationFailed({"url": [f"the video couldn't be found ({exc})"]}) from exc
+    artists = _artists(db, track)
+    video_title = title or str(info.get("title") or "") or track.title
+    channel = str(info.get("channel") or "")[:200] or None
+    official = _is_official(channel, artists)
+    duration = info.get("duration_s")
+    video = _video_for(db, source_kind=source_kind, source_ref=ref, title=video_title, artist=", ".join(artists) or None,
+                       kind=kind or kind_from_title(video_title, official=official), official=official, channel=channel,
+                       duration_ms=int(duration * 1000) if isinstance(duration, int | float) and duration > 0 else None,
+                       user=user)  # fmt: skip
+    _store_thumbnail(db, video, info.get("thumbnail"))
+    return link(db, track.id, video, status="confirmed", confidence=1.0, actor=user)
+
+
 def update_link(
     db: Session, user: User, track_id: uuid.UUID, video_id: uuid.UUID, values: dict[str, Any]
 ) -> TrackVideoLink:
@@ -240,9 +326,11 @@ def _is_official(uploader: str | None, artists: list[str]) -> bool:
 
 
 def score(
-    track: Track, artists: list[str], title: str, uploader: str | None, duration_s: int | None
-) -> tuple[float, str, bool]:
-    """(confidence, kind, official) for a video found for ``track``."""
+    track: Track, artists: list[str], title: str, uploader: str | None, duration_s: int | None,
+    album: str | None = None,
+) -> tuple[float, str, bool]:  # fmt: skip
+    """(confidence, kind, official) for a video found for ``track`` (title, artist, channel, version, duration and
+    album)."""
     t = fold(title)
     core = fold(matching.core_title(track.title) or track.title)
     if not core or (core not in fold(_NOISE.sub(" ", title)) and core not in t):
@@ -264,13 +352,61 @@ def score(
         diff = abs(duration_s * 1000 - track.duration_ms) / 1000
         duration = 1.0 if diff <= 5 else 0.5 if diff <= 45 else 0.0
     confidence = 0.4 + 0.25 * artist_ok + 0.2 * official + 0.15 * duration
+    if album and len(fold(album)) > 3 and fold(album) != core and fold(album) in t:
+        confidence += 0.05  # the release named in the title
     if kind in ("lyric", "visualizer"):
         confidence -= 0.1
     return round(min(1.0, confidence), 3), kind, official
 
 
+def musicbrainz_videos(db: Session, track: Track) -> list[str]:
+    """YouTube video ids MusicBrainz links to the track's recording (when MusicBrainz enrichment is on)."""
+    from sonara.providers.metadata import musicbrainz as mb
+    from sonara.services.metadata import enrichment
+
+    if track.musicbrainz_recording_id is None or not enrichment.config(db).musicbrainz:
+        return []
+    try:
+        return mb.youtube_videos(
+            str(track.musicbrainz_recording_id), contact=get_settings().musicbrainz_contact
+        )
+    except mb.MusicBrainzError as exc:
+        logger.info(
+            "MusicBrainz video links unavailable", extra={"track_id": str(track.id), "reason": str(exc)}
+        )
+        return []
+
+
+def _listed(db: Session, track: Track, artists: list[str]) -> list[TrackVideoLink]:
+    """Videos MusicBrainz lists for this recording: a curated identity, so the official one is confirmed."""
+    from sonara.providers.acquisition import registry, youtube
+    from sonara.providers.acquisition.base import AcquisitionError
+
+    out: list[TrackVideoLink] = []
+    for video_id in musicbrainz_videos(db, track)[:3]:
+        try:
+            info = registry.get("youtube").describe(youtube.video(video_id))
+        except (AcquisitionError, OSError):
+            continue
+        if info.is_live or info.availability in ("private", "needs_auth", "subscriber_only", "premium_only"):
+            continue
+        official = _is_official(info.uploader, artists) or "official" in fold(info.title)
+        kind = kind_from_title(info.title, official=True)
+        video = _video_for(db, source_kind="youtube", source_ref=video_id, title=info.title, artist=", ".join(artists) or None,
+                           kind=kind, official=official, channel=info.uploader, channel_id=info.channel_id,
+                           duration_ms=int(info.duration_s * 1000) if info.duration_s else None)  # fmt: skip
+        same = bool(
+            info.duration_s and track.duration_ms and abs(info.duration_s * 1000 - track.duration_ms) <= 2000
+        )
+        sure = kind == "official" and not any(row.status == "confirmed" for row in out)
+        out.append(link(db, track.id, video, status="confirmed" if sure else "suggested", confidence=0.95,
+                        same_recording=same))  # fmt: skip
+    return out
+
+
 def match_track(db: Session, track: Track) -> list[TrackVideoLink]:
-    """Search YouTube for the track's videos and suggest the best (the official one confirmed when it is clear)."""
+    """Suggest the track's videos: those MusicBrainz lists for the recording first, then a YouTube search (the
+    official one confirmed when it is clear)."""
     from sonara.providers.acquisition import registry
     from sonara.providers.acquisition.base import AcquisitionError
     from sonara.services import providers
@@ -278,6 +414,8 @@ def match_track(db: Session, track: Track) -> list[TrackVideoLink]:
     if "youtube" in providers.disabled(db):
         return []
     artists = _artists(db, track)
+    listed = _listed(db, track, artists)
+    album = db.get(Album, track.album_id) if track.album_id else None
     query = f"{artists[0] if artists else ''} {track.title} official video".strip()
     try:
         found = registry.get("youtube").search(query, limit=10)
@@ -285,17 +423,32 @@ def match_track(db: Session, track: Track) -> list[TrackVideoLink]:
         logger.info("video search failed", extra={"track_id": str(track.id), "reason": str(exc)})
         return []
     scored = []
+    known = {row.video_id for row in listed}
     for item in found:
-        confidence, kind, official = score(track, artists, item.title, item.uploader, item.duration_s)
+        confidence, kind, official = score(track, artists, item.title, item.uploader, item.duration_s,
+                                           album.title if album else None)  # fmt: skip
         if confidence >= SUGGEST:
             scored.append((confidence, kind, official, item))
     scored.sort(key=lambda s: (-s[0], not s[2]))
-    out: list[TrackVideoLink] = []
+    out: list[TrackVideoLink] = list(listed)
     for confidence, kind, official, item in scored[:3]:
+        existing = db.scalar(
+            select(MusicVideo).where(
+                MusicVideo.source_kind == "youtube", MusicVideo.source_ref == item.ref.id
+            )
+        )
+        if existing is not None and existing.id in known:
+            continue
         video = _video_for(db, source_kind="youtube", source_ref=item.ref.id, title=item.title, artist=", ".join(artists) or None,
                            kind=kind, official=official, channel=item.uploader, channel_id=item.channel_id,
                            duration_ms=int(item.duration_s * 1000) if item.duration_s else None)  # fmt: skip
-        sure = confidence >= AUTO_CONFIRM and official and kind == "official" and not out
+        sure = (
+            confidence >= AUTO_CONFIRM
+            and official
+            and kind == "official"
+            and len(out) == len(listed)
+            and not any(r.status == "confirmed" for r in listed)
+        )
         same = bool(
             item.duration_s and track.duration_ms and abs(item.duration_s * 1000 - track.duration_ms) <= 2000
         )
@@ -370,6 +523,8 @@ def process_file(db: Session, path: Path, *, uploaded_by: User | None = None, so
                             and abs(track.duration_ms - info.duration_ms) <= 1500)  # fmt: skip
                 link(db, result.best[0], video, status="confirmed" if result.decision == "auto" else "suggested",
                      confidence=result.best[1].score / 100, same_recording=same)  # fmt: skip
+    if row.video_id is not None:
+        captions.refresh_file_captions(db, row.video_id, path, root, info=info)
     db.flush()
     return row
 
@@ -382,18 +537,22 @@ def scan(db: Session) -> dict[str, int]:
         return counts
     known = {f.relative_path: f for f in db.scalars(select(VideoFile))}
     seen = set()
-    for path in sorted(root.rglob("*")):
-        if (
-            not path.is_file()
-            or path.suffix.lower() not in media.VIDEO_EXTENSIONS
-            or path.name.startswith(".")
-        ):
+    files = [p for p in sorted(root.rglob("*")) if p.is_file() and not p.name.startswith(".")]
+    caption_files: dict[Path, list[Path]] = {}
+    for path in files:
+        if path.suffix.lower() in captions.SUFFIXES:
+            caption_files.setdefault(path.parent, []).append(path)
+    for path in files:
+        if path.suffix.lower() not in media.VIDEO_EXTENSIONS:
             continue
         relative = path.relative_to(root).as_posix()
         seen.add(relative)
         row = known.get(relative)
         st = path.stat()
         if row is not None and row.size_bytes == st.st_size and row.status == "present":
+            if row.video_id is not None:  # sidecar captions may have been added, changed or removed
+                captions.refresh_file_captions(db, row.video_id, path, root,
+                                               candidates=caption_files.get(path.parent, []))  # fmt: skip
             continue
         process_file(db, path)
         counts["updated" if row is not None else "added"] += 1
@@ -503,10 +662,32 @@ def run_transcode(video_id: uuid.UUID, quality: str) -> str:
             if target.exists():
                 return "ready"
             remux = file.video_codec in media.BROWSER_VIDEO and file.audio_codec in media.BROWSER_AUDIO
-        media.transcode(path, target, quality=quality, remux=remux)
+            accel = settings(db).hardware_acceleration
+        problem = media.transcode(path, target, quality=quality, remux=remux, accel=accel)
+        if accel != "none":
+            if problem:
+                get_redis().set(_HW_PROBLEM, f"{utcnow().isoformat()}|{problem}", ex=30 * 86400)
+            else:
+                get_redis().delete(_HW_PROBLEM)
         return "ready"
     finally:
         get_redis().delete(lock)
+
+
+def hardware_status(db: Session) -> dict[str, Any]:
+    """FFmpeg's hardware encoders, the chosen one, and the last hardware failure (if any)."""
+    from sonara.core.redis import get_redis
+
+    cfg = settings(db)
+    device = media.vaapi_device()
+    raw = None
+    with contextlib.suppress(Exception):
+        raw = get_redis().get(_HW_PROBLEM)
+    text = raw.decode() if isinstance(raw, bytes) else (str(raw) if raw else None)
+    at, _, message = text.partition("|") if text else (None, "", None)
+    return {"ffmpeg": media.ffmpeg() is not None, "encoders": media.hardware_encoders(),
+            "selected": cfg.hardware_acceleration, "vaapi_device": device, "vaapi_device_present": Path(device).exists(),
+            "last_problem": {"at": at, "message": message} if message else None}  # fmt: skip
 
 
 # --- preferences and acquisition --------------------------------------------------------------------------------------

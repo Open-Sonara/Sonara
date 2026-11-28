@@ -1,4 +1,5 @@
-"""Outbound HTTP to user-supplied addresses (webhooks), with protection against server-side request forgery.
+"""Outbound HTTP to user-supplied addresses (webhooks, feeds, downloads), with protection against server-side request
+forgery.
 
 * The host name is resolved once and every address is checked: loopback, link-local (including cloud
   metadata at 169.254.169.254), multicast, unspecified and reserved addresses are always refused; private
@@ -6,16 +7,20 @@
 * The request is sent to the address that was checked (so DNS can't be switched between the check and the
   connection), with the original host in the ``Host`` header and as the TLS server name, so certificates
   are still verified against the real host.
-* Redirects are never followed.
+* Redirects are never followed by :func:`send`; :func:`fetch` and :func:`download` follow a few, checking every
+  hop's address the same way.
 """
 
 from __future__ import annotations
 
+import contextlib
 import ipaddress
+import os
 import socket
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import urljoin, urlsplit, urlunsplit
 
 import httpx
 
@@ -88,6 +93,104 @@ def validate_url(url: str, *, allow_private: bool, allow_http: bool = False) -> 
         check_address(literal, allow_private=allow_private)
 
 
+def _pinned(url: str, *, allow_private: bool, allow_http: bool) -> tuple[str, dict[str, str], dict[str, Any]]:
+    """The URL rewritten to the checked address, with the Host header and TLS server name of the real host."""
+    validate_url(url, allow_private=allow_private, allow_http=allow_http)
+    parts = urlsplit(url)
+    host = parts.hostname or ""
+    port = parts.port or (443 if parts.scheme == "https" else 80)
+    address = resolve(host, port, allow_private=allow_private)
+    netloc = f"[{address}]" if isinstance(address, ipaddress.IPv6Address) else str(address)
+    if parts.port:
+        netloc += f":{parts.port}"
+    target = urlunsplit((parts.scheme, netloc, parts.path or "/", parts.query, ""))
+    headers = {
+        "User-Agent": f"Sonara/{__version__}",
+        "Host": host if not parts.port else f"{host}:{parts.port}",
+    }
+    return target, headers, ({"sni_hostname": host} if parts.scheme == "https" else {})
+
+
+REDIRECTS = (301, 302, 303, 307, 308)
+
+
+def _next_hop(current: str, response: httpx.Response) -> str:
+    location = response.headers.get("location")
+    if not location:
+        raise UnsafeDestination("A redirect without a destination.")
+    return urljoin(current, str(location).strip())
+
+
+def fetch(
+    url: str,
+    *,
+    headers: dict[str, str] | None = None,
+    allow_private: bool = False,
+    allow_http: bool = True,
+    timeout: float = 20.0,
+    max_bytes: int = 10 * 1024 * 1024,
+    max_redirects: int = 5,
+) -> tuple[str, httpx.Response]:
+    """GET ``url`` following up to ``max_redirects`` redirects (each hop checked); returns (final URL, response)."""
+    current = url.split("#", 1)[0]
+    for _ in range(max_redirects + 1):
+        response = send("GET", current, headers=headers, allow_private=allow_private, allow_http=allow_http,
+                        timeout=timeout, max_bytes=max_bytes)  # fmt: skip
+        if response.status_code not in REDIRECTS:
+            return current, response
+        current = _next_hop(current, response)
+    raise UnsafeDestination("Too many redirects.")
+
+
+def download(
+    url: str,
+    target: Path,
+    *,
+    max_bytes: int,
+    progress: Callable[[int, int | None], bool] | None = None,
+    allow_private: bool = False,
+    allow_http: bool = True,
+    timeout: float = 60.0,
+    max_redirects: int = 8,
+) -> tuple[str, str | None]:
+    """Stream ``url`` into ``target`` (redirects followed and checked). Returns (final URL, content type).
+
+    ``progress(done, total)`` returning False stops the download (``InterruptedError``). HTTP errors raise
+    ``httpx.HTTPStatusError``; a body larger than ``max_bytes`` raises :class:`UnsafeDestination`.
+    """
+    current = url.split("#", 1)[0]
+    temp = target.with_name(f".{target.name}.partial")
+    for _ in range(max_redirects + 1):
+        pinned, request_headers, extensions = _pinned(
+            current, allow_private=allow_private, allow_http=allow_http
+        )
+        with httpx.Client(timeout=timeout, follow_redirects=False, transport=transport) as client,                 client.stream("GET", pinned, headers=request_headers, extensions=extensions) as stream:  # fmt: skip
+            if stream.status_code in REDIRECTS:
+                current = _next_hop(current, stream)
+                continue
+            stream.raise_for_status()
+            length = stream.headers.get("content-length")
+            total = int(length) if length and length.isdigit() else None
+            if total is not None and total > max_bytes:
+                raise UnsafeDestination(f"The file is larger than {max_bytes} bytes.")
+            done = 0
+            try:
+                with temp.open("wb") as out:
+                    for chunk in stream.iter_bytes():
+                        done += len(chunk)
+                        if done > max_bytes:
+                            raise UnsafeDestination(f"The file is larger than {max_bytes} bytes.")
+                        out.write(chunk)
+                        if progress is not None and not progress(done, total):
+                            raise InterruptedError("cancelled")
+                os.replace(temp, target)
+            finally:
+                with contextlib.suppress(FileNotFoundError):
+                    temp.unlink()
+            return current, stream.headers.get("content-type")
+    raise UnsafeDestination("Too many redirects.")
+
+
 def send(
     method: str,
     url: str,
@@ -103,22 +206,12 @@ def send(
 
     With ``max_bytes`` the response body is read up to that size; larger responses raise ``UnsafeDestination``.
     """
-    validate_url(url, allow_private=allow_private, allow_http=allow_http)
-    parts = urlsplit(url)
-    host = parts.hostname or ""
-    port = parts.port or (443 if parts.scheme == "https" else 80)
-    address = resolve(host, port, allow_private=allow_private)
-    netloc = f"[{address}]" if isinstance(address, ipaddress.IPv6Address) else str(address)
-    if parts.port:
-        netloc += f":{parts.port}"
-    target = urlunsplit((parts.scheme, netloc, parts.path or "/", parts.query, ""))
+    target, base_headers, extensions = _pinned(url, allow_private=allow_private, allow_http=allow_http)
     request_headers = {
-        "User-Agent": f"Sonara/{__version__}",
-        "Host": host if not parts.port else f"{host}:{parts.port}",
+        **base_headers,
         **({"Content-Type": "application/json"} if content is not None else {}),
         **(headers or {}),
     }
-    extensions = {"sni_hostname": host} if parts.scheme == "https" else {}
     with httpx.Client(timeout=timeout, follow_redirects=False, transport=transport) as client:
         if max_bytes is None:
             return client.request(

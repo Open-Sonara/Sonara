@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import socket
 import uuid
 from pathlib import Path
 from typing import Any
@@ -12,6 +13,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from sonara.core import outbound
 from sonara.models import LibraryScan, ListeningEvent, TrackExternalId, User, UserTrackStatistics
 from sonara.providers.catalog import http, registry
 from sonara.providers.catalog.base import Capability, Unsupported
@@ -83,6 +85,10 @@ def fake(monkeypatch: pytest.MonkeyPatch) -> FakeServices:
     services = FakeServices()
     monkeypatch.setattr(http, "transport", httpx.MockTransport(services.handler))
     monkeypatch.setattr(http.time, "sleep", lambda _s: None)
+    # Unrecognized links are tried as feeds: answer those fetches here instead of on the internet.
+    monkeypatch.setattr(outbound, "resolver", lambda host, port, **_: [(socket.AF_INET, socket.SOCK_STREAM, 6, "",
+                                                                        ("93.184.216.34", port))])  # fmt: skip
+    monkeypatch.setattr(outbound, "transport", httpx.MockTransport(lambda request: httpx.Response(404)))
     return services
 
 

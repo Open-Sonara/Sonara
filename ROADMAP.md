@@ -26,6 +26,7 @@ Sonara is delivered in phases. Each phase ends with working functionality, autom
 | 20 | Compilation importer and virtual tracks | **Done** (§44) |
 | 21 | External discovery, wishlist and original recordings | **Done** (§42, §48.14) |
 | 22 | Developer SDKs, mock server and community module registry | **Done** (§43) |
+| 23 | Completing §36–39: paid recognition services and the microphone, Jamendo, Internet Archive and feeds, video captions, Vimeo and Dailymotion, hardware transcoding | **In progress** — backend done, web next |
 
 ---
 
@@ -151,6 +152,15 @@ Also:
 - SDKs: Python and TypeScript, with API clients, authentication helpers, event subscriptions, provider interfaces, configuration schemas, structured logging and testing utilities.
 - Tooling: a mock Sonara server, example modules and module development documentation. The SDKs live in [Sonara-SDK](https://github.com/Open-Sonara/Sonara-SDK), and modules in [Sonara-Modules](https://github.com/Open-Sonara/Sonara-Modules).
 - Registry: an optional community module registry with release information, checksums and review status. Official and community modules are told apart, and nothing installs automatically.
+
+## Phase 23 — Completing §36–39
+An audit of §36–39 found parts that hadn't been built; this phase builds the ones that can be.
+- Recognition (§39): the optional AudD and ACRCloud services (a short clip, after the free providers, within a daily limit), and identifying music playing nearby with the microphone (explicit permission, nothing kept).
+- Music services (§38): Jamendo (Creative Commons music; downloads where artists allow them), the Internet Archive (downloads only with an open license) and RSS/Atom/podcast feeds (import, subscribe, enclosures), all through the acquisition authorization policy.
+- Videos (§37): captions for local videos (sidecar files, embedded subtitles, uploads), Vimeo and Dailymotion videos, and hardware-accelerated transcoding (NVENC, Quick Sync, VA-API, VideoToolbox) with a software fallback.
+- Developer portal (§36): a Python example next to the JavaScript one.
+
+Not possible: ShazamKit (Apple offers it only inside Apple and Android apps), and TIDAL, Qobuz, SoundCloud and Bandcamp (no usable public API).
 
 ## After 1.0
 OpenSubsonic API compatibility, ListenBrainz/Last.fm scrobbling, Discord Rich Presence, Home Assistant, Chromecast/AirPlay, native apps.

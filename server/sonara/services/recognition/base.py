@@ -1,9 +1,10 @@
 """Shared shapes for recognition: what counts as unidentified, samples, candidates and the provider interface.
 
 A provider receives a :class:`Sample` (the file's Chromaprint fingerprint, duration and checksum) and returns
-:class:`Candidate` recordings with a confidence between 0 and 1. Providers must not need the audio itself
-beyond what Sonara computes locally, and may not be mandatory paid services. New providers implement
-:class:`Provider` and are added to ``service.PROVIDERS``.
+:class:`Candidate` recordings with a confidence between 0 and 1. Free providers use only what Sonara computes
+locally; the optional paid services (:mod:`sonara.services.recognition.remote`) receive a short audio clip
+instead, and no provider is ever mandatory. New providers implement :class:`Provider` and are added to
+``service.PROVIDERS``.
 """
 
 from __future__ import annotations
@@ -106,6 +107,7 @@ class Sample:
     fingerprint: np.ndarray
     content_hash: bytes | None
     compressed: str | None = None  # Chromaprint's compressed form, computed when a provider needs it
+    clip: bytes | None = None  # a short MP3 clip, cut when a service that listens to audio needs it
 
 
 @dataclass(slots=True)
@@ -122,6 +124,7 @@ class Candidate:
     weight: int = 0  # tie-break between equal scores (e.g. how many releases carry the recording)
     values: dict[str, Any] = field(default_factory=dict)  # what applying writes as the "recognition" source
     providers: list[str] = field(default_factory=list)
+    link: str | None = None  # the service's page for the song, when it gives one
 
     @property
     def key(self) -> str:
@@ -140,7 +143,7 @@ class Candidate:
             "key": self.key, "provider": self.provider, "providers": self.providers or [self.provider],
             "score": round(self.score, 4), "method": self.method, "recording_id": self.recording_id,
             "track_id": self.track_id, "title": self.title, "artist": self.artist, "album": self.album,
-            "duration_s": self.duration_s, "values": self.values,
+            "duration_s": self.duration_s, "values": self.values, "link": self.link,
         }  # fmt: skip
 
 

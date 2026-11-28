@@ -1,26 +1,30 @@
-"""Recognition of unidentified music: the dashboard, jobs, review and the local fingerprint database."""
+"""Recognition of unidentified music: the dashboard, jobs, review, the local fingerprint database, and identifying
+what a microphone hears."""
 
 from __future__ import annotations
 
 import uuid
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, File, Query, UploadFile, status
 from pydantic import Field
 
-from sonara.api.deps import DB, ClientIP, require
+from sonara.api.deps import DB, ClientIP, Limiter, require
 from sonara.api.v1._tracks import track_outs
 from sonara.core.errors import ValidationFailed
+from sonara.core.ratelimit import Limit
 from sonara.models import Track, TrackRecognition, User
 from sonara.schemas.common import Schema, UTCDateTime
 from sonara.schemas.library import TrackOut
 from sonara.services import audit
-from sonara.services.recognition import service, store
+from sonara.services.recognition import remote, service, store
 from sonara.worker import dispatch
 
 router = APIRouter(prefix="/recognition", tags=["recognition"])
 Editor = Annotated[User, Depends(require("metadata.edit"))]
 Admin = Annotated[User, Depends(require("system.manage"))]
+Listener = Annotated[User, Depends(require("library.view"))]
+LISTENS_PER_HOUR = 30
 
 
 class CandidateOut(Schema):
@@ -35,6 +39,7 @@ class CandidateOut(Schema):
     artist: str | None
     album: str | None
     duration_s: float | None
+    link: str | None = None
 
 
 class JobOut(Schema):
@@ -58,6 +63,32 @@ class JobsOut(Schema):
     total: int
 
 
+class ServiceOut(Schema):
+    id: str
+    name: str
+    configured: bool
+    enabled: bool
+
+
+class ListeningOut(Schema):
+    available: bool
+    reason: str | None
+    services: list[str]
+
+
+class ListenMatch(CandidateOut):
+    isrc: str | None
+    release_year: int | None
+    library_track: TrackOut | None
+
+
+class ListenOut(Schema):
+    status: Literal["matched", "no_match"]
+    matches: list[ListenMatch]
+    providers: list[str]
+    error: str | None
+
+
 class SummaryOut(Schema):
     enabled: bool
     unidentified: int
@@ -67,6 +98,10 @@ class SummaryOut(Schema):
     fingerprints: dict[str, int]
     fpcalc_available: bool
     acoustid_configured: bool
+    services: list[ServiceOut]
+    paid_used_today: int
+    paid_daily_limit: int
+    microphone: ListeningOut
     problem: str | None
 
 
@@ -108,6 +143,40 @@ def _job_outs(db: DB, user: User, jobs: list[TrackRecognition]) -> list[JobOut]:
 @router.get("/summary", response_model=SummaryOut)
 def summary(db: DB, _: Editor) -> SummaryOut:
     return SummaryOut(**service.summary(db))
+
+
+@router.get("/listen", response_model=ListeningOut)
+def listening(db: DB, _: Listener) -> ListeningOut:
+    """Whether music playing nearby can be identified here (needs AudD or ACRCloud)."""
+    return ListeningOut(**remote.listening(db))
+
+
+@router.post("/listen", response_model=ListenOut)
+def listen(db: DB, user: Listener, limiter: Limiter, audio: Annotated[UploadFile, File()]) -> ListenOut:
+    """Identify a few seconds recorded with the microphone. The recording is converted, sent to the configured
+    service and deleted; nothing is stored."""
+    limiter.consume(Limit(f"recognition:listen:{user.id}", LISTENS_PER_HOUR, 3600))
+    data = audio.file.read(remote.LISTEN_MAX_BYTES + 1)
+    result = remote.listen(db, data, audio.filename or "recording.webm")
+    del data
+    candidates = result["candidates"]
+    found = {c.key: remote.library_track(db, c) for c in candidates}
+    tracks = (
+        {t.id: t for t in db.query(Track).filter(Track.id.in_([i for i in found.values() if i]))}
+        if any(found.values())
+        else {}
+    )
+    outs = {o.id: o for o in track_outs(db, user, list(tracks.values()))}
+    keep = set(CandidateOut.model_fields)
+    matches = []
+    for c in candidates:
+        item = {k: v for k, v in c.to_json().items() if k in keep}
+        track_id = found.get(c.key)
+        matches.append(ListenMatch(**item, isrc=c.values.get("isrc"), release_year=c.values.get("year"),
+                                   library_track=outs.get(track_id) if track_id else None))  # fmt: skip
+    return ListenOut(
+        status=result["status"], matches=matches, providers=result["providers"], error=result["error"]
+    )
 
 
 @router.get("", response_model=JobsOut)

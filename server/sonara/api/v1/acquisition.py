@@ -92,7 +92,7 @@ class PriorityIn(Schema):
 class SourceOut(Schema):
     id: uuid.UUID
     provider: str
-    scope_type: Literal["video", "playlist", "channel", "provider"]
+    scope_type: Literal["video", "track", "playlist", "channel", "provider"]
     scope_value: str
     label: str
     notes: str
@@ -105,8 +105,11 @@ class SourceOut(Schema):
 
 
 class SourceIn(Schema):
-    scope_type: Literal["video", "playlist", "channel", "provider"]
+    scope_type: Literal["video", "track", "playlist", "channel", "provider"]
     url: str | None = Field(default=None, max_length=2048)
+    provider: Literal["youtube", "jamendo", "internet_archive", "feeds"] = Field(
+        default="youtube", description="With scope_type provider: which provider to authorize entirely."
+    )
     label: str = Field(default="", max_length=200)
     notes: str = Field(default="", max_length=2000)
     confirm_all: bool = False
@@ -231,7 +234,7 @@ def acquisition_status(db: DB, _: Requester) -> StatusOut:
         require_approval=cfg.require_approval,
         destination=destination,
         destination_error=error,
-        providers=[registry.get("youtube").health()],
+        providers=[p.health() for p in registry.all_providers()],
         counts=svc.counts(db),
     )
 
@@ -249,7 +252,14 @@ def grant_source(body: SourceIn, db: DB, user: Manager, ip: ClientIP) -> SourceO
         )
     return SourceOut.from_source(
         svc.grant_source(
-            db, user, url=body.url, scope_type=body.scope_type, label=body.label, notes=body.notes, ip=ip
+            db,
+            user,
+            url=body.url,
+            scope_type=body.scope_type,
+            label=body.label,
+            notes=body.notes,
+            ip=ip,
+            provider=body.provider,
         )
     )
 

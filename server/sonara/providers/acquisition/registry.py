@@ -9,10 +9,17 @@ _providers: dict[str, AcquisitionProvider] = {}
 
 def _defaults() -> dict[str, AcquisitionProvider]:
     if not _providers:
+        from sonara.providers.acquisition.direct import ArchiveProvider, FeedProvider, JamendoProvider
         from sonara.providers.acquisition.ytdlp import YtDlpProvider
 
         _providers["youtube"] = YtDlpProvider()
+        for provider in (JamendoProvider(), ArchiveProvider(), FeedProvider()):
+            _providers[provider.id] = provider
     return _providers
+
+
+def all_providers() -> list[AcquisitionProvider]:
+    return list(_defaults().values())
 
 
 def get(provider_id: str) -> AcquisitionProvider:

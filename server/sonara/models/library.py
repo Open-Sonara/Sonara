@@ -67,7 +67,8 @@ class Artwork(UUIDPrimaryKey, CreatedAt, Base):
 
     __table_args__ = (
         CheckConstraint(
-            "source IN ('embedded', 'folder', 'cover_art_archive', 'user', 'generated')", name="source"
+            "source IN ('embedded', 'folder', 'cover_art_archive', 'user', 'generated', 'video')",
+            name="source",
         ),
     )
 

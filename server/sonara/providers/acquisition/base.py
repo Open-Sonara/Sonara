@@ -12,7 +12,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal, Protocol
 
-SourceKind = Literal["video", "playlist", "channel"]
+SourceKind = Literal["video", "track", "playlist", "channel"]
+SINGLE_KINDS = ("video", "track")  # one item that can be acquired
 FailureKind = Literal["transient", "unavailable", "policy", "invalid", "disk_full", "internal", "cancelled"]
 
 

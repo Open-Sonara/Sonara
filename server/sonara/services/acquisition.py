@@ -45,7 +45,14 @@ from sonara.models import (
 )
 from sonara.models.acquisition import ACTIVE_JOB_STATES
 from sonara.providers.acquisition import registry
-from sonara.providers.acquisition.base import AcquisitionError, InvalidSource, MediaInfo, Progress, SourceRef
+from sonara.providers.acquisition.base import (
+    SINGLE_KINDS,
+    AcquisitionError,
+    InvalidSource,
+    MediaInfo,
+    Progress,
+    SourceRef,
+)
 from sonara.providers.acquisition.youtube import guess_artist_title
 from sonara.services import audit
 from sonara.services.library import organize
@@ -96,20 +103,35 @@ def list_sources(db: Session) -> list[AcquisitionSource]:
 
 
 def grant_source(
-    db: Session, actor: User, *, url: str | None, scope_type: str, label: str, notes: str, ip: str | None
-) -> AcquisitionSource:
+    db: Session, actor: User, *, url: str | None, scope_type: str, label: str, notes: str, ip: str | None,
+    provider: str = "youtube",
+) -> AcquisitionSource:  # fmt: skip
     if scope_type == "provider":
-        provider_id, value = "youtube", "*"
+        try:
+            provider_id, value = registry.get(provider).id, "*"
+        except InvalidSource as exc:
+            raise ValidationFailed({"provider": [str(exc)]}) from exc
     else:
         if not url:
-            raise ValidationFailed({"url": ["a link to the video, playlist or channel is required"]})
+            raise ValidationFailed(
+                {"url": ["a link to the video, track, playlist, channel or feed is required"]}
+            )
         try:
-            provider, ref = registry.parse(url)
+            found, ref = registry.parse(url)
         except InvalidSource as exc:
-            raise ValidationFailed({"url": [str(exc)]}) from exc
+            if scope_type != "channel" or not url.strip().lower().startswith(("http://", "https://")):
+                raise ValidationFailed({"url": [str(exc)]}) from exc
+            from sonara.providers.acquisition.direct import FeedProvider
+
+            try:  # a pasted feed address: authorize the feed's enclosures
+                ref = FeedProvider.channel(url)
+            except InvalidSource:
+                raise ValidationFailed({"url": [str(exc)]}) from exc
+            found = registry.get("feeds")
+        provider = found.id
         if ref.kind != scope_type:
             raise ValidationFailed({"url": [f"this link is a {ref.kind}, not a {scope_type}"]})
-        provider_id, value = provider.id, ref.id
+        provider_id, value = provider, ref.id
     db.execute(
         insert(AcquisitionSource)
         .values(
@@ -163,8 +185,8 @@ def authorization(
     for grant in _grants(db, ref.provider):
         if grant.scope_type == "provider":
             return "provider"
-        if grant.scope_type == "video" and grant.scope_value == ref.id:
-            return "video"
+        if grant.scope_type in ("video", "track") and grant.scope_value == ref.id:
+            return grant.scope_type
         if grant.scope_type == "playlist" and via_playlist and grant.scope_value == via_playlist:
             return "playlist"
         if grant.scope_type == "channel" and channel_id and grant.scope_value == channel_id:
@@ -216,8 +238,10 @@ def request(
         provider, ref = registry.parse(url)
     except InvalidSource as exc:
         raise ValidationFailed({"url": [str(exc)]}) from exc
-    if ref.kind != "video":
-        raise ValidationFailed({"url": ["link a single video; import playlists from the Imports page"]})
+    if ref.kind not in SINGLE_KINDS:
+        raise ValidationFailed(
+            {"url": ["link a single video or track; import playlists from the Imports page"]}
+        )
     if not _could_be_authorized(db, ref, via_playlist_id):
         raise Forbidden(
             "This source is not authorized for acquisition. An administrator can authorize the video, its "
