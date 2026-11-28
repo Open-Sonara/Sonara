@@ -56,15 +56,12 @@ class WidgetOut(Schema):
     id: uuid.UUID
     name: str
     prefix: str
+    token: str | None = Field(default=None, description="For the owner's embed codes; null once revoked.")
     options: dict[str, Any]
     allowed_domains: list[str]
     created_at: UTCDateTime
     last_used_at: UTCDateTime | None
     revoked_at: UTCDateTime | None
-
-
-class WidgetCreated(WidgetOut):
-    token: str = Field(description="Shown only once; it is part of every embed URL.")
 
 
 class ProfileIn(Schema):
@@ -96,7 +93,7 @@ def _key(k: ApiKey) -> ApiKeyOut:
 
 
 def _widget(w: WidgetToken) -> WidgetOut:
-    return WidgetOut(id=w.id, name=w.name, prefix=w.prefix, options=widgets.options_of(w).model_dump(),
+    return WidgetOut(id=w.id, name=w.name, prefix=w.prefix, token=widgets.token_of(w), options=widgets.options_of(w).model_dump(),
                      allowed_domains=list(w.allowed_domains or []), created_at=w.created_at,
                      last_used_at=w.last_used_at, revoked_at=w.revoked_at)  # fmt: skip
 
@@ -178,13 +175,13 @@ def list_widgets(db: DB, user: Listener, ctx: Auth) -> dict[str, Any]:
             "defaults": widgets.WidgetOptions().model_dump(), "fonts": list(widgets.FONTS)}  # fmt: skip
 
 
-@router.post("/me/widgets", status_code=status.HTTP_201_CREATED, response_model=WidgetCreated)
-def create_widget(body: WidgetIn, db: DB, user: Listener, ctx: Auth) -> WidgetCreated:
+@router.post("/me/widgets", status_code=status.HTTP_201_CREATED, response_model=WidgetOut)
+def create_widget(body: WidgetIn, db: DB, user: Listener, ctx: Auth) -> WidgetOut:
     _no_keys(ctx)
-    widget, token = widgets.create(
+    widget, _token = widgets.create(
         db, user, name=body.name, options=body.options, allowed_domains=body.allowed_domains
     )
-    return WidgetCreated(**_widget(widget).model_dump(), token=token)
+    return _widget(widget)
 
 
 @router.patch("/me/widgets/{widget_id}", response_model=WidgetOut)

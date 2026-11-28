@@ -44,6 +44,9 @@ class WidgetToken(UUIDPrimaryKey, CreatedAt, Base):
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
     name: Mapped[str] = mapped_column(String(100), nullable=False)
     token_hash: Mapped[bytes] = mapped_column(LargeBinary(32), nullable=False)
+    # The token is public by design (it is part of every embed URL); an encrypted copy lets the owner see
+    # their embed codes again. API keys, by contrast, are never kept.
+    token_encrypted: Mapped[bytes | None] = mapped_column(LargeBinary)
     prefix: Mapped[str] = mapped_column(String(16), nullable=False)
     options: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
     allowed_domains: Mapped[list[str]] = mapped_column(

@@ -150,6 +150,7 @@ def test_widgets(setup: dict[str, Any]) -> None:
     )
     assert r.status_code == 201, r.text
     token, widget_id = r.json()["token"], r.json()["id"]
+    assert admin.get("/api/v1/me/widgets").json()["items"][0]["token"] == token  # the owner can see it again
     admin.put("/api/v1/me/public-profile", json={"handle": "listener1", "now_playing": True})
     play(setup["user_id"], setup["tracks"]["Midnight <Reverie>"]["id"])
 

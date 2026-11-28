@@ -104,11 +104,26 @@ def create(
     except ValidationError as exc:
         raise ValidationFailed({"options": [str(e["msg"]) for e in exc.errors()]}) from exc
     token = PREFIX + secrets.token_urlsafe(24)
+    from sonara.core.crypto import encrypt_secret
+
     widget = WidgetToken(user_id=user.id, name=name.strip()[:100] or "Now Playing", token_hash=_hash(token),
+                         token_encrypted=encrypt_secret(token),
                          prefix=token[:10], options=opts.model_dump(), allowed_domains=_domains(allowed_domains))  # fmt: skip
     db.add(widget)
     db.flush()
     return widget, token
+
+
+def token_of(widget: WidgetToken) -> str | None:
+    """The widget's token for its owner (None for revoked widgets)."""
+    from sonara.core.crypto import CredentialDecryptionError, decrypt_secret
+
+    if widget.token_encrypted is None or widget.revoked_at is not None:
+        return None
+    try:
+        return decrypt_secret(widget.token_encrypted)
+    except CredentialDecryptionError:
+        return None
 
 
 def own(db: Session, user: User, widget_id: uuid.UUID) -> WidgetToken:
