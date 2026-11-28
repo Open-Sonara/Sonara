@@ -71,6 +71,8 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
   spelling-insensitive matching, aliases, an ignore list, review-flagged genres from unknown tags, and
   create/rename/re-parent/merge/delete; tracks and albums filterable by genre (including sub-genres), uncategorized
   and era (decades from release years, future decades automatic). Files scanned before the upgrade are re-read once.
+- Playlist covers and merging: upload a custom cover (or go back to the generated mosaic), and merge other
+  playlists into one, optionally deleting your own sources afterwards.
 - Administration (Phase 9e backend): a dashboard overview (library size, people, who is listening, downloads,
   imports, the last scan, failing tasks and subscriptions) and a configuration export without secrets.
 - Content restrictions per user: administrators can hide explicit tracks and/or limit someone to chosen library

@@ -10,6 +10,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import PurePosixPath
+from typing import Any
 
 from sqlalchemy import ColumnElement, and_, delete, exists, func, or_, select, update
 from sqlalchemy.orm import Session, selectinload
@@ -682,6 +683,113 @@ def duplicate_playlist(db: Session, playlist: Playlist, user: User, *, name: str
     _touch(db, copy)
     record_activity(db, copy, user, "duplicated", {"from": playlist.name})
     return copy
+
+
+# --- covers and merging --------------------------------------------------------------------------------------
+
+
+def set_cover(db: Session, playlist: Playlist, user: User, data: bytes) -> Playlist:
+    """Use an uploaded image as the cover instead of the generated mosaic."""
+    from sonara.services.library import artwork as artwork_service
+
+    try:
+        art = artwork_service.store_image(db, data, source="user")
+    except artwork_service.InvalidImage as exc:
+        raise ValidationFailed({"file": [str(exc)]}) from exc
+    playlist.artwork_id = art.id
+    playlist.version += 1
+    db.flush()
+    record_activity(db, playlist, user, "cover_changed", {})
+    return playlist
+
+
+def reset_cover(db: Session, playlist: Playlist, user: User) -> Playlist:
+    if playlist.artwork_id is not None:
+        playlist.artwork_id = None
+        playlist.version += 1
+        db.flush()
+        record_activity(db, playlist, user, "cover_removed", {})
+    return playlist
+
+
+MAX_MERGE_SOURCES = 20
+
+
+@dataclass(frozen=True, slots=True)
+class MergeResult:
+    added: int
+    skipped_duplicates: int
+    deleted: list[uuid.UUID]
+
+
+def merge(
+    db: Session,
+    target: Playlist,
+    user: User,
+    source_ids: Sequence[uuid.UUID],
+    *,
+    skip_duplicates: bool = False,
+    delete_sources: bool = False,
+) -> MergeResult:
+    """Append the entries of other playlists (in order, unavailable slots included) to ``target``.
+
+    With ``delete_sources``, sources the user owns and may delete are removed afterwards; nothing else is.
+    """
+    ensure_manual(target)
+    if not source_ids or len(source_ids) > MAX_MERGE_SOURCES or len(set(source_ids)) != len(source_ids):
+        raise ValidationFailed({"playlist_ids": [f"give 1-{MAX_MERGE_SOURCES} different playlists"]})
+    if target.id in source_ids:
+        raise ValidationFailed({"playlist_ids": ["a playlist can't be merged into itself"]})
+    sources = [get_visible(db, source_id, user) for source_id in source_ids]
+    if delete_sources:
+        for source in sources:
+            if source.owner_id != user.id or source.kind == "source_managed":
+                raise ValidationFailed(
+                    {"delete_sources": [f"“{source.name}” isn't yours to delete; merge without deleting"]}
+                )
+    rows: list[Any] = []
+    for source in sources:
+        rows.extend(
+            db.execute(
+                select(PlaylistEntry.track_id, PlaylistEntry.title_snapshot, PlaylistEntry.artist_snapshot)
+                .where(PlaylistEntry.playlist_id == source.id)
+                .order_by(PlaylistEntry.position)
+            ).all()
+        )
+    skipped = 0
+    if skip_duplicates:
+        seen = {
+            t
+            for t in db.scalars(select(PlaylistEntry.track_id).where(PlaylistEntry.playlist_id == target.id))
+            if t
+        }
+        kept = []
+        for row in rows:
+            if row.track_id is not None and row.track_id in seen:
+                skipped += 1
+                continue
+            if row.track_id is not None:
+                seen.add(row.track_id)
+            kept.append(row)
+        rows = kept
+    if target.entry_count + len(rows) > MAX_ENTRIES:
+        raise ValidationFailed({"playlist_ids": [f"a playlist can hold at most {MAX_ENTRIES} tracks"]})
+    if rows:
+        low, _ = _neighbors(db, target, before=None, after=None)
+        for row, position in zip(rows, keys_after(low, len(rows)), strict=True):
+            db.add(PlaylistEntry(playlist_id=target.id, track_id=row.track_id, position=position, added_by_id=user.id,
+                                 title_snapshot=row.title_snapshot, artist_snapshot=row.artist_snapshot))  # fmt: skip
+        db.flush()
+        _touch(db, target)
+    record_activity(db, target, user, "merged", {"from": [s.name for s in sources], "count": len(rows)})
+    if rows:
+        _tell_owner(db, target, user, "added", len(rows))
+    deleted = []
+    if delete_sources:
+        for source in sources:
+            deleted.append(source.id)
+            delete_playlist(db, source)
+    return MergeResult(len(rows), skipped, deleted)
 
 
 # --- sharing ---------------------------------------------------------------------------------------------------

@@ -6,7 +6,7 @@ Sonara is delivered in phases. Each phase ends with working functionality, autom
 |-------|-------|--------|
 | 1 | Project foundation | **Done** — container builds and CI pending the first CI run |
 | 2 | Core music library | **Done** |
-| 3 | Playlists | **Done** — cover upload and merge remain |
+| 3 | Playlists | **Done** |
 | 4 | Import & acquisition engine | **Done** |
 | 5 | Automatic synchronization | **Done** |
 | 6 | Automatic categorization | **Done** |

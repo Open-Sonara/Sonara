@@ -651,6 +651,8 @@ Every `Track` returned to an authenticated user carries `liked: true|false`.
 - `DELETE /playlists/{id}/entries/{entry_id}` · `POST /playlists/{id}/entries/remove` body `{ entry_ids, expected_version? }` → `Playlist`.
 - `PATCH /playlists/{id}/order` body `{ entry_ids, before_entry_id?, after_entry_id?, expected_version? }` — moves the listed entries (in the given order) before/after the reference entry, or to the end. Ordering uses fractional keys, so a move rewrites only the moved rows.
 - `POST /playlists/{id}/duplicate` body `{ name? }` → `201 Playlist` (works on any playlist you can view).
+- `PUT /playlists/{id}/artwork` (multipart `file`; owner) → `Playlist` with `artwork_url` set: a custom cover instead of the generated mosaic. Images are validated like other artwork (JPEG, PNG, WebP, GIF; size and decompression-bomb limits); invalid files return `422`. `DELETE /playlists/{id}/artwork` goes back to the mosaic.
+- `POST /playlists/{id}/merge` (owner or collaborator) body `{ playlist_ids: [1–20], skip_duplicates?: false, delete_sources?: false, expected_version? }` → `{ added, skipped_duplicates, deleted, playlist }`. Appends the entries of the listed playlists (any you can open), in order and including unavailable slots. `delete_sources` deletes them afterwards, and is refused (`422`) unless you own every source and none is source-managed.
 - `GET /playlists/{id}/export?format=m3u8|json|csv&paths=absolute|relative|url` → file download. M3U8 lists container paths by default; CSV values starting with `= + - @` are prefixed to prevent formula injection.
 
 **Sharing and activity**
@@ -658,7 +660,7 @@ Every `Track` returned to an authenticated user carries `liked: true|false`.
 - `GET /playlists/{id}/members` → `{ owner, visibility, members: [{ user, role, can_remove, can_reorder, added_at }] }`. Only the owner and members can see it (`403` for others who can open the playlist).
 - `PUT /playlists/{id}/members/{user_id}` (owner) body `{ role: "viewer" | "collaborator", can_remove?, can_reorder? }` → the member list. Adds or updates a member; a `private` playlist becomes `shared`. `422` for yourself, unknown or disabled users, collaborators without `playlists.create`, and collaborators on smart or source-managed playlists. The member is notified when they are added or become a collaborator.
 - `DELETE /playlists/{id}/members/{user_id}` → `204`. The owner removes someone, or a member removes themselves to leave.
-- `GET /playlists/{id}/activity?limit=50&cursor=` (anyone who can open it) → paginated `{ id, action, actor: { id, username, display_name } | null, details, created_at, updated_at }`, newest first. Actions: `created`, `duplicated` (`{ from }`), `renamed` (`{ from, to }`), `description_changed`, `visibility_changed` (`{ from, to }`), `tracks_added` / `tracks_removed` (`{ count, tracks: [{ title, artist }] }`, at most five names), `reordered` (`{ count }`), `member_added` / `member_updated` / `member_removed` / `member_left` (`{ user: { id, name }, role, can_remove, can_reorder }`). Repeated additions, removals or moves by the same person within ten minutes are merged into one entry. Each playlist keeps its newest 1000 entries.
+- `GET /playlists/{id}/activity?limit=50&cursor=` (anyone who can open it) → paginated `{ id, action, actor: { id, username, display_name } | null, details, created_at, updated_at }`, newest first. Actions: `created`, `duplicated` (`{ from }`), `merged` (`{ from: [names], count }`), `cover_changed`, `cover_removed`, `renamed` (`{ from, to }`), `description_changed`, `visibility_changed` (`{ from, to }`), `tracks_added` / `tracks_removed` (`{ count, tracks: [{ title, artist }] }`, at most five names), `reordered` (`{ count }`), `member_added` / `member_updated` / `member_removed` / `member_left` (`{ user: { id, name }, role, can_remove, can_reorder }`). Repeated additions, removals or moves by the same person within ten minutes are merged into one entry. Each playlist keeps its newest 1000 entries.
 - When a collaborator adds or removes tracks, the owner gets a notification ("Sam added 3 tracks to “Road Trip”"), merged while unread.
 
 **Folders** (`playlists.create` to create): `POST /playlist-folders` `{ name, parent_id? }` (nesting depth ≤ 4) · `PATCH /playlist-folders/{id}` `{ name }` · `DELETE /playlist-folders/{id}` (sub-folders are removed; their playlists move to the top level).
@@ -947,6 +949,5 @@ Categories (users only receive the ones their permissions allow):
 | Area | Endpoints | Phase |
 |------|-----------|-------|
 | Search filters | Structured filters and natural-language queries ("electronic from the 2010s", "unplayed", "flac") as genre, play and quality data become available | 3–6 |
-| Playlist covers & merge | `POST /playlists/{id}/artwork` (upload), `POST /playlists/{id}/merge` | 3 (UI phase) |
 | Real-time | `GET /events` (SSE) | 5 |
 | Subsonic | `/rest/*` OpenSubsonic compatibility | post-1.0 |

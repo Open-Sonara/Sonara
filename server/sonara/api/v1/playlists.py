@@ -6,14 +6,14 @@ import uuid
 from collections.abc import Iterator
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Query, Response, status
+from fastapi import APIRouter, Depends, File, Query, Response, UploadFile, status
 from fastapi.responses import StreamingResponse
 from pydantic import Field
 
 from sonara.api.deps import DB, CurrentUser, require
 from sonara.api.v1._playlists import playlist_out, playlist_outs
 from sonara.api.v1._tracks import track_outs
-from sonara.core.errors import Forbidden, NotFound
+from sonara.core.errors import Forbidden, NotFound, ValidationFailed
 from sonara.core.pagination import DEFAULT_LIMIT, MAX_LIMIT
 from sonara.core.timeutil import utcnow
 from sonara.models import Playlist, User
@@ -219,6 +219,52 @@ def export(
         media_type=f"{exported.media_type}; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="{exported.filename}"'},
     )
+
+
+@router.put("/playlists/{playlist_id}/artwork", response_model=PlaylistOut)
+async def set_cover(
+    playlist_id: uuid.UUID, db: DB, user: CurrentUser, file: Annotated[UploadFile, File()]
+) -> PlaylistOut:
+    """Upload a cover image (JPEG, PNG, WebP or GIF, up to the artwork size limit)."""
+    from sonara.services.library import artwork as artwork_service
+
+    playlist = svc.get_editable(db, playlist_id, user)
+    data = await file.read(artwork_service.MAX_IMAGE_BYTES + 1)
+    if len(data) > artwork_service.MAX_IMAGE_BYTES:
+        raise ValidationFailed(
+            {"file": [f"images up to {artwork_service.MAX_IMAGE_BYTES // (1024 * 1024)} MB"]}
+        )
+    return _out(db, svc.set_cover(db, playlist, user, data), user)
+
+
+@router.delete("/playlists/{playlist_id}/artwork", response_model=PlaylistOut)
+def reset_cover(playlist_id: uuid.UUID, db: DB, user: CurrentUser) -> PlaylistOut:
+    """Go back to the cover generated from the playlist's albums."""
+    return _out(db, svc.reset_cover(db, svc.get_editable(db, playlist_id, user), user), user)
+
+
+class MergeIn(Schema):
+    playlist_ids: list[uuid.UUID] = Field(min_length=1, max_length=20)
+    skip_duplicates: bool = False
+    delete_sources: bool = False
+    expected_version: int | None = None
+
+
+class MergeOut(Schema):
+    added: int
+    skipped_duplicates: int
+    deleted: list[uuid.UUID]
+    playlist: PlaylistOut
+
+
+@router.post("/playlists/{playlist_id}/merge", response_model=MergeOut)
+def merge(playlist_id: uuid.UUID, body: MergeIn, db: DB, user: CurrentUser) -> MergeOut:
+    """Append other playlists to this one, optionally deleting them afterwards (only your own)."""
+    playlist, _ = svc.get_for_entries(db, playlist_id, user, "add", body.expected_version)
+    result = svc.merge(db, playlist, user, body.playlist_ids, skip_duplicates=body.skip_duplicates,
+                       delete_sources=body.delete_sources)  # fmt: skip
+    return MergeOut(added=result.added, skipped_duplicates=result.skipped_duplicates, deleted=result.deleted,
+                    playlist=_out(db, playlist, user))  # fmt: skip
 
 
 # --- sharing and activity -------------------------------------------------------------------------------------

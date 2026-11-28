@@ -334,3 +334,46 @@ def test_history_disabled_records_nothing(library: dict[str, Any]) -> None:
     outcome = _event(admin, library["tracks"]["Alpha"]["id"], "x1", 50_000, final=True)
     assert outcome["recorded"] is False
     assert admin.get("/api/v1/me/history").json()["items"] == []
+
+
+def test_cover_upload_and_reset(library: dict[str, Any]) -> None:
+    admin: ApiClient = library["admin"]
+    pl = admin.post(
+        "/api/v1/playlists", json={"name": "Covered", "track_ids": [library["tracks"]["Alpha"]["id"]]}
+    ).json()
+    assert pl["artwork_url"] is None and pl["cover_urls"]
+    bad = admin.put(f"/api/v1/playlists/{pl['id']}/artwork", files={"file": ("x.png", b"not an image")})
+    assert bad.status_code == 422
+    r = admin.put(
+        f"/api/v1/playlists/{pl['id']}/artwork", files={"file": ("cover.png", png_bytes((10, 200, 30)))}
+    )
+    assert r.status_code == 200, r.text
+    url = r.json()["artwork_url"]
+    assert url and r.json()["version"] == pl["version"] + 1
+    assert admin.get(url).status_code == 200
+    activity = admin.get(f"/api/v1/playlists/{pl['id']}/activity").json()["items"]
+    assert activity[0]["action"] == "cover_changed"
+    assert admin.delete(f"/api/v1/playlists/{pl['id']}/artwork").json()["artwork_url"] is None
+
+
+def test_merge_playlists(library: dict[str, Any]) -> None:
+    admin: ApiClient = library["admin"]
+    t = library["tracks"]
+    target = admin.post("/api/v1/playlists", json={"name": "All", "track_ids": [t["Alpha"]["id"]]}).json()
+    one = admin.post(
+        "/api/v1/playlists", json={"name": "One", "track_ids": [t["Bravo"]["id"], t["Alpha"]["id"]]}
+    ).json()
+    two = admin.post("/api/v1/playlists", json={"name": "Two", "track_ids": [t["Golf"]["id"]]}).json()
+    url = f"/api/v1/playlists/{target['id']}/merge"
+    assert admin.post(url, json={"playlist_ids": [target["id"]]}).status_code == 422
+    r = admin.post(url, json={"playlist_ids": [one["id"], two["id"]], "skip_duplicates": True})
+    assert r.status_code == 200, r.text
+    assert (r.json()["added"], r.json()["skipped_duplicates"], r.json()["deleted"]) == (2, 1, [])
+    assert titles(admin, target["id"]) == ["Alpha", "Bravo", "Golf"]
+    assert admin.get(f"/api/v1/playlists/{target['id']}/activity").json()["items"][0]["details"] == {
+        "from": ["One", "Two"], "count": 2}  # fmt: skip
+    # Merging and deleting the sources (keeping duplicates this time).
+    r = admin.post(url, json={"playlist_ids": [one["id"]], "delete_sources": True}).json()
+    assert r["added"] == 2 and r["deleted"] == [one["id"]]
+    assert admin.get(f"/api/v1/playlists/{one['id']}").status_code == 404
+    assert titles(admin, target["id"]) == ["Alpha", "Bravo", "Golf", "Bravo", "Alpha"]
