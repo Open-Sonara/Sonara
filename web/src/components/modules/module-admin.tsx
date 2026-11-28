@@ -3,7 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, BookOpen, CheckCircle2, Plus, Puzzle } from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
 import { PageIntro, SettingsSection } from "@/components/settings/settings-section";
@@ -15,7 +15,9 @@ import { modulesApi } from "@/lib/api/endpoints";
 import { errorMessage, isApiError } from "@/lib/api/errors";
 import type { ManifestReport, ManifestSource, ModuleSummary } from "@/lib/api/types";
 import { eventLabel, HEALTH_LABELS, healthTone, STATUS_LABELS, statusTone } from "@/lib/modules/modules";
-import { ToneBadge } from "./blocks";
+import { ToneBadge } from "@/components/ui/tone-badge";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { ModuleDirectoryView, useRegistry } from "./module-directory";
 import { EMPTY_MANIFEST, ManifestErrorList, manifestErrors, ManifestInput, manifestSource, type ManifestDraft } from "./manifest-input";
 
 export const MODULES_KEY = ["modules", "admin"] as const;
@@ -200,7 +202,7 @@ function AddModuleDialog({ onClose }: { onClose: () => void }) {
   );
 }
 
-function ModuleRow({ module }: { module: ModuleSummary }) {
+function ModuleRow({ module, inDirectory }: { module: ModuleSummary; inDirectory: boolean }) {
   return (
     <li className="grid min-w-0 gap-2 rounded-xl border bg-background/40 p-3" data-testid="module-row">
       <div className="flex min-w-0 flex-wrap items-baseline gap-2">
@@ -209,6 +211,11 @@ function ModuleRow({ module }: { module: ModuleSummary }) {
         </Link>
         <span className="text-sm text-muted-foreground">{module.version}</span>
         {module.update_available && <ToneBadge tone="warning">Update available: {module.update_available}</ToneBadge>}
+        {inDirectory && (
+          <Link href={`/settings/modules?tab=directory&module=${encodeURIComponent(module.id)}`} className="ml-auto text-xs text-brand-text underline-offset-4 hover:underline">
+            {module.update_available ? "Update from the directory" : "In the directory"}
+          </Link>
+        )}
       </div>
       <ModuleChips module={module} />
       <p className="text-xs text-muted-foreground">{[module.author && `By ${module.author}`, module.license && `License: ${module.license}`, module.id].filter(Boolean).join(" · ")}</p>
@@ -227,9 +234,14 @@ function ModuleRow({ module }: { module: ModuleSummary }) {
 
 /** Settings → Modules (system.manage). */
 export function ModulesPage() {
+  const params = useSearchParams();
+  const router = useRouter();
   const modules = useQuery({ queryKey: MODULES_KEY, queryFn: modulesApi.list });
+  const registry = useRegistry();
   const [adding, setAdding] = useState(false);
   const items = modules.data?.items ?? [];
+  const tab = params.get("tab") === "directory" ? "directory" : "installed";
+  const listed = new Set((registry.data?.modules ?? []).map((e) => e.id));
   return (
     <div className="grid min-w-0 gap-6" data-testid="modules-page">
       <PageIntro
@@ -248,38 +260,49 @@ export function ModulesPage() {
           </>
         }
       />
-      <SettingsSection title="Registered modules">
-        {modules.isPending ? (
-          <Skeleton className="h-32" />
-        ) : modules.isError ? (
-          <ErrorState error={modules.error} title="Couldn’t load the modules" onRetry={() => void modules.refetch()} />
-        ) : items.length === 0 ? (
-          <EmptyState
-            icon={Puzzle}
-            title="No modules yet"
-            description={
-              <>
-                Modules add scanners, notifications, metadata sources, music services, dashboard cards and themes without changing Sonara. You run a module yourself and register its manifest here.{" "}
-                <a href={MODULES_DOCS_URL} target="_blank" rel="noopener noreferrer" className="font-medium text-brand-text underline-offset-4 hover:underline">
-                  How modules work
-                </a>
-                . A community directory arrives in Phase 22.
-              </>
-            }
-            action={
-              <Button onClick={() => setAdding(true)}>
-                <Plus aria-hidden /> Add a module
-              </Button>
-            }
-          />
-        ) : (
-          <ul className="grid gap-2" data-testid="modules-list">
-            {items.map((m) => (
-              <ModuleRow key={m.id} module={m} />
-            ))}
-          </ul>
-        )}
-      </SettingsSection>
+      <Tabs value={tab} onValueChange={(v) => router.replace(v === "directory" ? "/settings/modules?tab=directory" : "/settings/modules", { scroll: false })} className="min-w-0 gap-4">
+        <TabsList>
+          <TabsTrigger value="installed">Installed</TabsTrigger>
+          <TabsTrigger value="directory">Directory</TabsTrigger>
+        </TabsList>
+        <TabsContent value="directory" className="min-w-0">
+          <ModuleDirectoryView key={params.get("module") ?? ""} focus={params.get("module")} />
+        </TabsContent>
+        <TabsContent value="installed" className="min-w-0">
+          <SettingsSection title="Registered modules">
+            {modules.isPending ? (
+              <Skeleton className="h-32" />
+            ) : modules.isError ? (
+              <ErrorState error={modules.error} title="Couldn’t load the modules" onRetry={() => void modules.refetch()} />
+            ) : items.length === 0 ? (
+              <EmptyState
+                icon={Puzzle}
+                title="No modules yet"
+                description={
+                  <>
+                    Modules add scanners, notifications, metadata sources, music services, dashboard cards and themes without changing Sonara. You run a module yourself and register its manifest here.{" "}
+                    <a href={MODULES_DOCS_URL} target="_blank" rel="noopener noreferrer" className="font-medium text-brand-text underline-offset-4 hover:underline">
+                      How modules work
+                    </a>
+                    . You can also install one from the Directory tab when the server has a module directory.
+                  </>
+                }
+                action={
+                  <Button onClick={() => setAdding(true)}>
+                    <Plus aria-hidden /> Add a module
+                  </Button>
+                }
+              />
+            ) : (
+              <ul className="grid gap-2" data-testid="modules-list">
+                {items.map((m) => (
+                  <ModuleRow key={m.id} module={m} inDirectory={listed.has(m.id)} />
+                ))}
+              </ul>
+            )}
+          </SettingsSection>
+        </TabsContent>
+      </Tabs>
       {adding && <AddModuleDialog onClose={() => setAdding(false)} />}
     </div>
   );

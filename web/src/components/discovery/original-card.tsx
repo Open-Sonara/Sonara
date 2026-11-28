@@ -1,6 +1,6 @@
 "use client";
 
-import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { BookmarkPlus, Download, ExternalLink, ListPlus, Pause, Play, Search, Sparkles, X } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
@@ -9,31 +9,21 @@ import { ToneBadge } from "@/components/ui/tone-badge";
 import { Artwork } from "@/components/player/artwork";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { discoveryApi, playlistsApi } from "@/lib/api/endpoints";
+import { discoveryApi, playlistsApi, tracksApi } from "@/lib/api/endpoints";
 import { errorMessage } from "@/lib/api/errors";
 import type { ApiTrack, OriginalInfo } from "@/lib/api/types";
 import { useCurrentUser } from "@/lib/auth/auth-provider";
 import { hasPermission } from "@/lib/auth/permissions";
 import { confidenceWords, originalModeText, WISHLIST_STATUS } from "@/lib/discovery/external";
-import { usePlaylistsIndex } from "@/lib/library/use-playlists";
 import { formatDuration } from "@/lib/utils/format";
 import { CandidateCard, useCandidateActions, usePreview } from "./external-items";
 
 const originalKey = (trackId: string) => ["tracks", trackId, "original"] as const;
 
-/** Your own playlists that hold this track (found by title, then checked by id). */
-function useOwnPlaylistsWith(track: Pick<ApiTrack, "id" | "title">, enabled: boolean) {
-  const index = usePlaylistsIndex();
-  const own = (index.data?.playlists ?? []).filter((p) => p.is_owner && p.kind !== "smart").slice(0, 30);
-  const results = useQueries({
-    queries: own.map((p) => ({
-      queryKey: ["playlists", p.id, "entries", "contains", track.id],
-      queryFn: () => playlistsApi.entries(p.id, { q: track.title, limit: 100 }),
-      enabled,
-      staleTime: 60_000,
-    })),
-  });
-  return own.filter((p, i) => results[i]?.data?.items.some((e) => e.track?.id === track.id));
+/** Playlists you can add to that hold this track (Phase 22: asked of the server directly). */
+function useEditablePlaylistsWith(trackId: string, enabled: boolean) {
+  const list = useQuery({ queryKey: ["tracks", trackId, "playlists", "editable"], queryFn: () => tracksApi.playlists(trackId, true), enabled, staleTime: 60_000 });
+  return list.data?.items ?? [];
 }
 
 /**
@@ -86,7 +76,7 @@ export function OriginalRecordingCard({ track, versionType, fallback = null }: {
     onError: (e) => toast.error(errorMessage(e, "Couldn’t look for sources.")),
   });
   const original = info.data?.original_track ?? info.data?.wishlist?.track ?? null;
-  const playlists = useOwnPlaylistsWith(track, Boolean(original));
+  const playlists = useEditablePlaylistsWith(track.id, Boolean(original));
   const addTo = useMutation({
     mutationFn: (playlistId: string) => playlistsApi.addTracks(playlistId, { track_ids: [original!.id] }),
     onSuccess: () => toast.success("Added the original to the playlist; the version stays."),
@@ -201,7 +191,7 @@ export function OriginalRecordingCard({ track, versionType, fallback = null }: {
 function AddOriginal({ playlists, onAdd, busy }: { playlists: { id: string; name: string }[]; onAdd: (id: string) => void; busy: boolean }) {
   return (
     <div className="flex flex-wrap items-center gap-2 text-xs" data-testid="add-original">
-      <span className="text-muted-foreground">This version is in your playlists; originals never replace it.</span>
+      <span className="text-muted-foreground">This version is in playlists you can add to; originals never replace it.</span>
       {playlists.map((p) => (
         <Button key={p.id} size="sm" variant="outline" disabled={busy} onClick={() => onAdd(p.id)}>
           <ListPlus aria-hidden /> Add the original to “{p.name}”

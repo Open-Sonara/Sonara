@@ -47,6 +47,10 @@ test.describe("music videos", () => {
   test.beforeEach(async ({ page }) => {
     await login(page);
   });
+  // Route handlers still in flight when a test ends (now-playing polls) must not fail the next test.
+  test.afterEach(async ({ page }) => {
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+  });
 
   test("a track's videos: suggestions to decide on, linking a YouTube video, and playing it in the privacy-enhanced player", async ({ page }) => {
     const album = await findAlbum(page.request, 1);

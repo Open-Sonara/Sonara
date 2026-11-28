@@ -233,6 +233,7 @@ import type {
   DiscoveryCandidate,
   AcquisitionRule,
   AcquisitionRuleKind,
+  ModuleRegistry,
 } from "./types";
 
 const enc = encodeURIComponent;
@@ -412,6 +413,8 @@ export const tracksApi = {
   get: (id: string) => api.get<ApiTrack>(`/tracks/${enc(id)}`),
   /** Exactly these tracks, in this order (up to 200; unknown or hidden ids are left out). */
   byIds: (ids: string[]) => api.get<Paginated<ApiTrack>>("/tracks", { query: { ids } }),
+  /** Phase 22: playlists that hold a track (with `editable`, only those you can add to). */
+  playlists: (id: string, editable = false) => api.get<ItemList<Playlist>>(`/tracks/${enc(id)}/playlists`, { query: { editable } }),
   metadata: (id: string) => api.get<TrackMetadata>(`/tracks/${enc(id)}/metadata`),
   update: (id: string, body: TrackEditBody) => api.patch<TrackMetadata>(`/tracks/${enc(id)}`, body),
   bulkEdit: (body: BulkEditBody) => api.post<ChangeSet>("/tracks/bulk-edit", body),
@@ -942,6 +945,11 @@ export const modulesApi = {
   fields: (entityType: "track" | "album" | "artist", id: string) => api.get<ItemList<ModuleFieldValue>>(`/modules/fields/${entityType}/${enc(id)}`),
   setField: (moduleId: string, field: string, entityType: "track" | "album" | "artist", id: string, value: string | null) =>
     api.put<void>(`/modules/${enc(moduleId)}/fields/${enc(field)}/${entityType}/${enc(id)}`, { value }),
+  /** Phase 22: the module directories (official and community). Nothing is ever installed by itself. */
+  registry: () => api.get<ModuleRegistry>("/modules/registry"),
+  refreshRegistry: () => api.post<ModuleRegistry>("/modules/registry/refresh"),
+  installFromRegistry: (id: string, body: { version?: string; directory?: "official" | "community" }) =>
+    api.post<{ action: "installed" | "updated"; module: ModuleDetail }>(`/modules/registry/${enc(id)}/install`, body),
   sharing: () => api.get<{ share_activity: boolean }>("/me/module-sharing"),
   setSharing: (share_activity: boolean) => api.put<{ share_activity: boolean }>("/me/module-sharing", { share_activity }),
 };

@@ -60,7 +60,8 @@ for (const theme of ["dark", "light"] as const) {
         await login(page);
         const headers = { "X-CSRF-Token": await csrf(page) };
         const prefs = await (await page.request.get("/api/v1/me/preferences")).json();
-        await page.request.put("/api/v1/me/preferences", { data: { ...prefs, theme }, headers });
+        // The default accent: the account may use a custom one, which isn’t what these checks are about. Restored below.
+        await page.request.put("/api/v1/me/preferences", { data: { ...prefs, theme, accent_color: null }, headers });
         const album = await findAlbum(page.request, 2);
         const artists = (await (await page.request.get("/api/v1/artists?limit=1")).json()) as { items: { id: string }[] };
         const tracks = (await (await page.request.get("/api/v1/tracks?limit=3&sort=title")).json()) as { items: { id: string }[] };
@@ -186,6 +187,28 @@ for (const theme of ["dark", "light"] as const) {
             await audit(page, "dialog: process compilation", findings);
             await page.keyboard.press("Escape");
           }
+          // Phase 22: the module directories, not configured on the stack, and a mocked pair of directories.
+          await visit("/settings/modules?tab=directory", "modules: directory (not configured)", async () => void (await expect(page.getByTestId("directory-not-configured")).toBeVisible()));
+          const registryRoute = "**/api/v1/modules/registry";
+          await page.route(registryRoute, (route) => route.fulfill({ json: {
+            configured: true,
+            directories: [
+              { kind: "official", configured: true, url: "https://example.org/official.json", name: "Sonara modules", verified: true, signature_required: true, fetched_at: "2026-11-28T09:00:00Z", error: null, module_count: 1, skipped: [] },
+              { kind: "community", configured: true, url: "https://example.org/community.json", name: "Community", verified: false, signature_required: false, fetched_at: "2026-11-27T09:00:00Z", error: "The address answered HTTP 503.", module_count: 1, skipped: [{ position: 2, id: "org.dup", problems: ["also listed in the official directory"] }] },
+            ],
+            modules: [
+              { id: "org.sonara.journal", name: "Listening Journal", description: "Keeps a journal.", author: "Sonara project", license: "AGPL-3.0", official: true, directory: "official", categories: ["ui_extension"], repository: "https://github.com/Open-Sonara/Sonara-Modules", documentation: null, homepage: null, security_review: { status: "reviewed", reviewed_at: "2026-11-01T00:00:00Z", reviewer: "Maintainers", notes: null, report_url: null }, releases: [{ version: "1.0.0", manifest_url: "https://example.org/m.json", manifest_sha256: "ab", manifest_signature: null, released_at: "2026-11-20T00:00:00Z", notes: "First.", changelog_url: null, sonara_api_version: "1", minimum_sonara_version: "0.1.0", maximum_sonara_version: null, image: "ghcr.io/x/journal", image_digest: "sha256:12", problems: [] }], latest: "1.0.0", latest_compatible: "1.0.0", compatible: true, installed_version: null, installed_status: null, update_available: null },
+              { id: "community.mock.flagged", name: "Flagged Thing", description: "Not great.", author: "Someone", license: "MIT", official: false, directory: "community", categories: ["theme"], repository: null, documentation: null, homepage: null, security_review: { status: "flagged", reviewed_at: null, reviewer: null, notes: "Phones home.", report_url: null }, releases: [{ version: "0.1.0", manifest_url: "https://example.org/f.json", manifest_sha256: "cd", manifest_signature: null, released_at: null, notes: null, changelog_url: null, sonara_api_version: "2", minimum_sonara_version: null, maximum_sonara_version: null, image: null, image_digest: null, problems: ["It needs Sonara API version 2; this server has 1."] }], latest: "0.1.0", latest_compatible: null, compatible: false, installed_version: null, installed_status: null, update_available: null },
+            ],
+          } }));
+          await visit("/settings/modules?tab=directory", "modules: directories", async () => void (await expect(page.getByTestId("directory-entry").first()).toBeVisible()));
+          await page.getByTestId("directory-entry").first().getByRole("button", { name: "Details" }).click();
+          await audit(page, "modules: directory details", findings);
+          await page.getByTestId("directory-install").first().click();
+          await expect(page.getByTestId("install-module")).toBeVisible();
+          await audit(page, "dialog: install a module", findings);
+          await page.keyboard.press("Escape");
+          await page.unroute(registryRoute);
           // Phase 21: Discover with service suggestions (mocked: the stack has no internet), and the wishlist.
           const externalRoute = "**/api/v1/discover/external";
           await page.route(externalRoute, (route) => route.fulfill({ json: {

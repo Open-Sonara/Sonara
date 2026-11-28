@@ -3395,3 +3395,70 @@ export interface DiscoverySettings {
   originals_enabled: boolean;
   originals_per_run: number;
 }
+
+// --- Phase 22: module directories --------------------------------------------------------------------------------------
+
+export interface ModuleDirectory {
+  kind: "official" | "community";
+  configured: boolean;
+  url: string | null;
+  name: string | null;
+  verified: boolean;
+  signature_required: boolean;
+  fetched_at: ISODateTime | null;
+  error: string | null;
+  module_count: number;
+  skipped: { position: number; id: string | null; problems: string[] }[];
+}
+
+export interface DirectoryRelease {
+  version: string;
+  manifest_url: string;
+  manifest_sha256: string;
+  manifest_signature: string | null;
+  released_at: ISODateTime | null;
+  notes: string | null;
+  changelog_url: string | null;
+  sonara_api_version: string;
+  minimum_sonara_version: string | null;
+  maximum_sonara_version: string | null;
+  image: string | null;
+  image_digest: string | null;
+  problems: string[];
+}
+
+export interface SecurityReview {
+  status: "reviewed" | "unreviewed" | "flagged" | string;
+  reviewed_at: ISODateTime | null;
+  reviewer: string | null;
+  notes: string | null;
+  report_url: string | null;
+}
+
+export interface DirectoryEntry {
+  id: string;
+  name: string;
+  description: string;
+  author: string;
+  license: string;
+  official: boolean;
+  directory: "official" | "community";
+  categories: string[];
+  repository: string | null;
+  documentation: string | null;
+  homepage: string | null;
+  security_review: SecurityReview | null;
+  releases: DirectoryRelease[];
+  latest: string | null;
+  latest_compatible: string | null;
+  compatible: boolean;
+  installed_version: string | null;
+  installed_status: string | null;
+  update_available: string | null;
+}
+
+export interface ModuleRegistry {
+  configured: boolean;
+  directories: ModuleDirectory[];
+  modules: DirectoryEntry[];
+}
