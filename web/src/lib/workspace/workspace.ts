@@ -189,6 +189,8 @@ export function entryHref(e: Pick<LibraryEntry, "kind" | "id" | "destination"> &
       return destinationRoute(e.destination?.id);
     case "module":
       return moduleKeyHref(e.key);
+    case "wishlist":
+      return "/wishlist";
     default:
       return null;
   }

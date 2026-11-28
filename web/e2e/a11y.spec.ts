@@ -122,7 +122,7 @@ for (const theme of ["dark", "light"] as const) {
           }
           await visit("/library/duplicates", "duplicates", async () => void (await expect(page.getByTestId("duplicate-tiers")).toBeVisible()));
           await visit("/library/duplicates?tier=4", "duplicates: related", async () => void (await expect(page.getByTestId("duplicate-tier-help")).toContainText("dismissed")));
-          for (const s of ["profile", "account", "playback", "notifications", "privacy", "devices", "overview", "users", "backups", "maintenance", "sso", "recognition", "duplicates", "inbox", "developer", "developer/docs", "videos", "integrations", "workspace", "versions", "modules", "compilations"]) {
+          for (const s of ["profile", "account", "playback", "notifications", "privacy", "devices", "overview", "users", "backups", "maintenance", "sso", "recognition", "duplicates", "inbox", "developer", "developer/docs", "videos", "integrations", "workspace", "versions", "modules", "compilations", "discovery"]) {
             await visit(`/settings/${s}`, `settings/${s}`, async () => void (await expect(page.getByRole("heading", { level: 2 }).first()).toBeVisible()));
           }
 
@@ -186,6 +186,39 @@ for (const theme of ["dark", "light"] as const) {
             await audit(page, "dialog: process compilation", findings);
             await page.keyboard.press("Escape");
           }
+          // Phase 21: Discover with service suggestions (mocked: the stack has no internet), and the wishlist.
+          const externalRoute = "**/api/v1/discover/external";
+          await page.route(externalRoute, (route) => route.fulfill({ json: {
+            generated_at: new Date().toISOString(),
+            enabled: true,
+            sources: [{ id: "deezer", name: "Deezer" }],
+            sections: [
+              {
+                id: "because",
+                section: "because",
+                seed: "Nova Lines",
+                title: "Because you play Nova Lines",
+                subtitle: "From artists like the ones you play.",
+                items: [1, 2, 3].map((n) => ({
+                  id: `a11y-${n}`,
+                  section: "because",
+                  seed: "Nova Lines",
+                  score: 0.9,
+                  confidence: null,
+                  reasons: [{ code: "similar_artist", text: "Similar to Nova Lines, whom you play often." }],
+                  providers: ["deezer"],
+                  status: "new",
+                  related_track_id: null,
+                  local_track: null,
+                  wishlisted: n === 2,
+                  recording: { id: `a11y-rec-${n}`, title: `A fairly long suggested title ${n}`, artists: ["Mock Band"], album: "Mock Album", duration_ms: 200000, release_year: 2026, explicit: false, artwork_url: null, preview_url: "https://cdns-preview-1.dzcdn.net/stream/a11y.mp3", genres: [], links: [{ provider: "deezer", name: "Deezer", url: "https://www.deezer.com/track/1" }], local_track_id: null },
+                })),
+              },
+            ],
+          } }));
+          await visit("/discover", "discover: services", async () => void (await expect(page.getByTestId("candidate-card").first()).toBeVisible()));
+          await page.unroute(externalRoute);
+          await visit("/wishlist", "wishlist", async () => void (await expect(page.getByTestId("wishlist-page")).toBeVisible()));
           // Phase 12: the inbox and its quarantine.
           await visit("/library/inbox", "inbox", async () => void (await expect(page.getByTestId("inbox-status")).toBeVisible()));
           await visit("/library/inbox?tab=quarantine", "inbox: quarantine", async () => void (await expect(page.getByTestId("quarantine")).toBeVisible()));

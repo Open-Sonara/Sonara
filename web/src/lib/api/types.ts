@@ -523,6 +523,8 @@ export interface ApiTrack {
   /** Phase 18: what kind of version this recording is (slugs), and the song it performs. */
   version_types?: string[];
   composition_id?: string | null;
+  /** Phase 16: a music video is linked. */
+  has_video?: boolean;
   /** Phase 20: a part of a compilation that plays this span of another track's file. */
   segment?: TrackSegment | null;
 }
@@ -1007,6 +1009,7 @@ export interface SettingsGroups extends AllSettings {
   videos: VideoSettings;
   versions: VersionsSettings;
   compilations: CompilationsSettings;
+  discovery: DiscoverySettings;
 }
 
 export type AnySettingsGroup = keyof SettingsGroups;
@@ -3155,6 +3158,8 @@ export interface TrackSegment {
   start_ms: number;
   end_ms: number;
   source_stream_url: string;
+  /** The original recording's title ("Part of …"). */
+  source_title?: string | null;
 }
 
 export type CompilationStatus = "draft" | "processing" | "completed" | "failed" | "cancelled";
@@ -3245,4 +3250,148 @@ export interface CompilationsSettings {
   min_segment_s: number;
   silence_noise_db: number;
   silence_min_ms: number;
+}
+
+// --- Phase 21: external discovery, the wishlist and original recordings ----------------------------------------------
+
+export interface ExternalLink {
+  provider: string;
+  name: string;
+  url: string;
+}
+
+export interface ExternalRecording {
+  id: UUID;
+  title: string;
+  artists: string[];
+  album: string | null;
+  duration_ms: number | null;
+  release_year: number | null;
+  explicit: boolean | null;
+  artwork_url: string | null;
+  preview_url: string | null;
+  genres: string[];
+  links: ExternalLink[];
+  local_track_id: UUID | null;
+}
+
+export interface DiscoveryCandidate {
+  id: UUID;
+  section: string;
+  seed: string | null;
+  score: number;
+  confidence: number | null;
+  reasons: { code: string; text: string }[];
+  providers: string[];
+  status: string;
+  recording: ExternalRecording;
+  related_track_id: UUID | null;
+  local_track: ApiTrack | null;
+  wishlisted: boolean;
+}
+
+export interface DiscoverySection {
+  id: string;
+  section: string;
+  seed: string | null;
+  title: string;
+  subtitle: string;
+  items: DiscoveryCandidate[];
+}
+
+export interface ExternalDiscover {
+  generated_at: string | null;
+  enabled: boolean;
+  sources: { id: string; name: string }[];
+  sections: DiscoverySection[];
+}
+
+export type DiscoveryFeedbackAction = "like" | "dislike" | "heard" | "own" | "not_interested" | "hide" | "more" | "less";
+
+export interface DiscoveryFeedback {
+  id: UUID;
+  subject: "recording" | "artist" | "genre" | string;
+  subject_key: string;
+  label: string | null;
+  action: DiscoveryFeedbackAction | string;
+  created_at: ISODateTime;
+}
+
+export type OriginalMode = "disabled" | "suggest" | "ask" | "wishlist" | "auto";
+
+export interface ExternalDiscoveryPreferences {
+  enabled: boolean;
+  interests: { genres?: string[]; artists?: string[]; languages?: string[]; periods?: string[] };
+  providers: string[];
+  exclude_owned: boolean;
+  auto_acquire: boolean;
+  original_mode: OriginalMode;
+  original_overrides: Record<string, OriginalMode>;
+  reverse_enabled: boolean;
+  reverse_types: string[];
+  reverse_max_per_composition: number;
+  auto_per_day: number;
+  min_confidence: number;
+}
+
+export type WishlistStatus = "interested" | "searching" | "source_available" | "awaiting_approval" | "queued" | "processing" | "added" | "unavailable" | "dismissed";
+
+export interface WishlistEntry {
+  id: UUID;
+  title: string;
+  artists: string[];
+  album: string | null;
+  duration_ms: number | null;
+  status: WishlistStatus | string;
+  origin: "discovery" | "original" | "manual" | "rule" | string;
+  source_url: string | null;
+  message: string | null;
+  note: string | null;
+  download_job_id: UUID | null;
+  recording: ExternalRecording | null;
+  track: ApiTrack | null;
+  related_track_id: UUID | null;
+  created_at: ISODateTime;
+  resolved_at: ISODateTime | null;
+}
+
+export interface FollowedArtist {
+  id: UUID;
+  name: string;
+  artist_id: UUID | null;
+  provider: string | null;
+  external_id: string | null;
+  artwork_url: string | null;
+  created_at: ISODateTime;
+}
+
+export interface OriginalInfo {
+  status: "in_library" | "missing" | "not_a_version";
+  title: string | null;
+  artist: string | null;
+  original_track: ApiTrack | null;
+  mode: OriginalMode | string;
+  candidates: DiscoveryCandidate[];
+  wishlist: WishlistEntry | null;
+}
+
+export type AcquisitionRuleKind = "recommendations" | "followed_releases" | "genres" | "originals";
+
+export interface AcquisitionRule {
+  id: UUID;
+  name: string;
+  kind: AcquisitionRuleKind | string;
+  config: { limit_per_week?: number; genres?: string[]; min_score?: number };
+  enabled: boolean;
+  last_run_at: ISODateTime | null;
+  last_result: Record<string, number>;
+}
+
+export interface DiscoverySettings {
+  enabled: boolean;
+  refresh_hours: number;
+  hidden_gem_fans: number;
+  new_release_days: number;
+  originals_enabled: boolean;
+  originals_per_run: number;
 }

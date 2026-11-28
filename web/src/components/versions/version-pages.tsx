@@ -33,18 +33,20 @@ import { useMetadataDialogStore } from "@/stores/metadata-dialog-store";
 import { TrackVersionsPanel, TypeBadge, useVersionTypes } from "./versions";
 import { ModuleFields } from "@/components/modules/extension-surfaces";
 import { useSplitTrack } from "@/components/compilations/use-split-track";
+import { ExternalVersions } from "@/components/discovery/original-card";
 import { formatTime } from "@/lib/compilations/compilations";
 
 // --- track page ---------------------------------------------------------------------------------------------------
 
 /** Phase 20: a part of a compilation names the recording it plays and its span. */
 function SegmentOf({ segment }: { segment: NonNullable<ApiTrack["segment"]> }) {
-  const source = useQuery({ queryKey: ["tracks", "detail", segment.source_track_id], queryFn: () => tracksApi.get(segment.source_track_id), retry: false });
+  // Older servers didn’t send the title; fetch the original only then.
+  const source = useQuery({ queryKey: ["tracks", "detail", segment.source_track_id], queryFn: () => tracksApi.get(segment.source_track_id), retry: false, enabled: !segment.source_title });
   return (
     <p className="mt-1 text-sm text-muted-foreground" data-testid="segment-of">
       Part of{" "}
       <Link href={`/tracks/${segment.source_track_id}`} className="font-medium text-foreground underline-offset-4 hover:underline">
-        “{source.data?.title ?? "the original recording"}”
+        “{segment.source_title ?? source.data?.title ?? "the original recording"}”
       </Link>
       , {formatTime(segment.start_ms)}–{formatTime(segment.end_ms)}
     </p>
@@ -105,6 +107,7 @@ export function TrackPage({ trackId }: { trackId: string }) {
         </div>
       </div>
       <TrackVersionsPanel trackId={t.id} title={t.title} track={t} />
+      <ExternalVersions trackId={t.id} />
       <ModuleFields entityType="track" entityId={t.id} />
     </div>
   );

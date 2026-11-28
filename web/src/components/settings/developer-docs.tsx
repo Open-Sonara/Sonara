@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { SCOPES } from "@/lib/developer/developer";
 import { PageIntro, SettingsSection } from "./settings-section";
 
-/** The developer guide (docs/DEVELOPERS.md), in the app. The OpenAPI reference is served at /api/docs. */
+/** The developer guide (Sonara-Docs DEVELOPERS.md), in the app. The OpenAPI reference is served at /api/docs. */
 
 function Table({ caption, head, rows }: { caption: string; head: string[]; rows: ReactNode[][] }) {
   return (

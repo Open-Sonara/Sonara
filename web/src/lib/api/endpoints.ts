@@ -223,6 +223,16 @@ import type {
   CompilationResult,
   CompilationChapterIn,
   CompilationProcessBody,
+  ExternalDiscover,
+  DiscoveryFeedback,
+  DiscoveryFeedbackAction,
+  ExternalDiscoveryPreferences,
+  WishlistEntry,
+  FollowedArtist,
+  OriginalInfo,
+  DiscoveryCandidate,
+  AcquisitionRule,
+  AcquisitionRuleKind,
 } from "./types";
 
 const enc = encodeURIComponent;
@@ -962,4 +972,35 @@ export const compilationsApi = {
   materialize: (id: string, root_id?: string | null) => api.post<CompilationImport>(`/compilations/${enc(id)}/materialize`, { root_id: root_id ?? null }),
   cancel: (id: string) => api.post<CompilationImport>(`/compilations/${enc(id)}/cancel`),
   remove: (id: string, removeVirtualTracks: boolean) => api.delete<void>(`/compilations/${enc(id)}`, { query: { remove_virtual_tracks: removeVirtualTracks } }),
+};
+
+/** Phase 21: external discovery, the wishlist, following, original recordings and acquisition rules. */
+export const discoveryApi = {
+  external: () => api.get<ExternalDiscover>("/discover/external"),
+  refresh: () => api.post<{ queued: boolean }>("/discover/external/refresh"),
+  feedback: (body: { subject: "recording" | "artist" | "genre"; key: string; action: DiscoveryFeedbackAction; label?: string | null }) => api.post<void>("/discover/external/feedback", body),
+  listFeedback: () => api.get<ItemList<DiscoveryFeedback>>("/discover/external/feedback"),
+  undoFeedback: (id: string) => api.delete<void>(`/discover/external/feedback/${enc(id)}`),
+  preferences: () => api.get<ExternalDiscoveryPreferences>("/me/discovery-preferences"),
+  savePreferences: (body: ExternalDiscoveryPreferences) => api.put<ExternalDiscoveryPreferences>("/me/discovery-preferences", body),
+  wishlist: (status?: string) => api.get<ItemList<WishlistEntry>>("/me/wishlist", { query: { status } }),
+  addWishlist: (body: { recording_id: string; note?: string | null } | { title: string; artists: string[]; album?: string | null; note?: string | null }) => api.post<WishlistEntry>("/me/wishlist", body),
+  updateWishlist: (id: string, body: { note?: string | null; status?: "interested" | "dismissed" }) => api.patch<WishlistEntry>(`/me/wishlist/${enc(id)}`, body),
+  removeWishlist: (id: string) => api.delete<void>(`/me/wishlist/${enc(id)}`),
+  findSource: (id: string) => api.post<WishlistEntry>(`/me/wishlist/${enc(id)}/find-source`),
+  acquire: (id: string, url?: string | null) => api.post<WishlistEntry>(`/me/wishlist/${enc(id)}/acquire`, { url: url ?? null }),
+  following: () => api.get<ItemList<FollowedArtist>>("/me/following"),
+  follow: (body: { artist_id: string } | { name: string; provider?: string | null; external_id?: string | null; artwork_url?: string | null }) => api.post<FollowedArtist>("/me/following", body),
+  unfollow: (id: string) => api.delete<void>(`/me/following/${enc(id)}`),
+  original: (trackId: string) => api.get<OriginalInfo>(`/tracks/${enc(trackId)}/original`),
+  searchOriginal: (trackId: string) => api.post<OriginalInfo>(`/tracks/${enc(trackId)}/original/search`),
+  originalAction: (trackId: string, action: "wishlist" | "acquire" | "dismiss" | "always", candidateId?: string) =>
+    api.post<OriginalInfo>(`/tracks/${enc(trackId)}/original/action`, { action, candidate_id: candidateId ?? null }),
+  externalVersions: (trackId: string) => api.get<ItemList<DiscoveryCandidate>>(`/tracks/${enc(trackId)}/versions/external`),
+  rules: () => api.get<ItemList<AcquisitionRule>>("/discover/acquisition-rules"),
+  createRule: (body: { name: string; kind: AcquisitionRuleKind; config: { limit_per_week: number; genres?: string[]; min_score?: number }; enabled: boolean }) =>
+    api.post<AcquisitionRule>("/discover/acquisition-rules", body),
+  updateRule: (id: string, body: { name?: string; config?: Record<string, unknown>; enabled?: boolean }) => api.patch<AcquisitionRule>(`/discover/acquisition-rules/${enc(id)}`, body),
+  deleteRule: (id: string) => api.delete<void>(`/discover/acquisition-rules/${enc(id)}`),
+  runRule: (id: string) => api.post<Record<string, number>>(`/discover/acquisition-rules/${enc(id)}/run`),
 };

@@ -193,6 +193,8 @@ test.describe("sharing, notifications, privacy and statistics at 360px", () => {
         ["/settings/developer#event-webhooks", "event-webhooks"],
         ["/compilations", "compilations-page"],
         ["/settings/compilations", "compilation-settings"],
+        ["/wishlist", "wishlist-page"],
+        ["/settings/discovery", "discovery-preferences"],
       ] as const) {
         await page.goto(path);
         await expect(page.getByTestId(testId)).toBeVisible();
@@ -216,6 +218,41 @@ test.describe("sharing, notifications, privacy and statistics at 360px", () => {
           await removeModule(page.request, mobileModule, { "X-CSRF-Token": token });
         }
       }
+      // Phase 21: Discover with service suggestions (mocked: the stack has no internet).
+      const externalRoute = "**/api/v1/discover/external";
+      await page.route(externalRoute, (route) => route.fulfill({ json: {
+            generated_at: new Date().toISOString(),
+            enabled: true,
+            sources: [{ id: "deezer", name: "Deezer" }],
+            sections: [
+              {
+                id: "because",
+                section: "because",
+                seed: "Nova Lines",
+                title: "Because you play Nova Lines",
+                subtitle: "From artists like the ones you play.",
+                items: [1, 2, 3].map((n) => ({
+                  id: `a11y-${n}`,
+                  section: "because",
+                  seed: "Nova Lines",
+                  score: 0.9,
+                  confidence: null,
+                  reasons: [{ code: "similar_artist", text: "Similar to Nova Lines, whom you play often." }],
+                  providers: ["deezer"],
+                  status: "new",
+                  related_track_id: null,
+                  local_track: null,
+                  wishlisted: n === 2,
+                  recording: { id: `a11y-rec-${n}`, title: `A fairly long suggested title ${n}`, artists: ["Mock Band"], album: "Mock Album", duration_ms: 200000, release_year: 2026, explicit: false, artwork_url: null, preview_url: "https://cdns-preview-1.dzcdn.net/stream/a11y.mp3", genres: [], links: [{ provider: "deezer", name: "Deezer", url: "https://www.deezer.com/track/1" }], local_track_id: null },
+                })),
+              },
+            ],
+          } }));
+      await page.goto("/discover");
+      await expect(page.getByTestId("candidate-card").first()).toBeVisible();
+      await noOverflow();
+      expect(await page.evaluate(() => window.innerWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
+      await page.unroute(externalRoute);
       // Phase 20: the compilation editor (removed again below).
       let compilationId: string | null = null;
       try {

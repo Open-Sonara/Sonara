@@ -43,7 +43,7 @@ import { streamUrlWith } from "@/lib/player/sound";
 import { cn } from "@/lib/utils";
 import { usePlaybackSettings } from "@/stores/playback-settings-store";
 import { usePlayerStore } from "@/stores/player-store";
-import { ToneBadge } from "@/components/modules/blocks";
+import { ToneBadge } from "@/components/ui/tone-badge";
 import { ProcessDialog, useWritableRoots } from "./process-dialog";
 import { Timeline } from "./timeline";
 

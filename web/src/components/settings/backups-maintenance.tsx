@@ -228,7 +228,13 @@ function RestoreHelp() {
         ))}
       </ol>
       <p className="text-xs text-muted-foreground">
-        Restores work from older Sonara versions (the database is migrated afterwards) but not from newer ones. The full guide is in docs/BACKUPS.md, including moving to a new server.
+        Restores work from older Sonara versions (the database is migrated afterwards) but not from newer ones. The{" "}
+        <a href="https://github.com/Open-Sonara/Sonara-Docs/blob/main/BACKUPS.md" target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-0.5 font-medium text-brand-text underline-offset-4 hover:underline">
+          backup guide
+          <ExternalLink className="size-3" aria-hidden />
+          <span className="sr-only">(opens in a new tab)</span>
+        </a>{" "}
+        covers everything, including moving to a new server.
       </p>
     </SettingsSection>
   );

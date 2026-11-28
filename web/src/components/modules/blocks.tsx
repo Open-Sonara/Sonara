@@ -11,21 +11,13 @@ import { modulesApi, tracksApi } from "@/lib/api/endpoints";
 import { isApiError } from "@/lib/api/errors";
 import type { ApiTrack, UiBlock } from "@/lib/api/types";
 import { playTracks } from "@/lib/library/play";
-import { blockTrackIds, knownBlocks, linkTarget, type Tone } from "@/lib/modules/modules";
+import { blockTrackIds, knownBlocks, linkTarget } from "@/lib/modules/modules";
+import { ToneBadge } from "@/components/ui/tone-badge";
 import { cn } from "@/lib/utils";
 import { requestModuleAction } from "./action-store";
 import { useModuleItems } from "./use-extensions";
 
-const TONES: Record<Tone, string> = {
-  good: "border-success/40 bg-success/10 text-success",
-  warning: "border-warning/40 bg-warning/10 text-warning",
-  bad: "border-destructive/40 bg-destructive/10 text-destructive",
-  neutral: "border-border bg-muted text-muted-foreground",
-};
-
-export function ToneBadge({ tone, children, className }: { tone: Tone; children: ReactNode; className?: string }) {
-  return <span className={cn("inline-flex items-center rounded-full border px-2 py-px text-xs font-medium", TONES[tone], className)}>{children}</span>;
-}
+export { ToneBadge } from "@/components/ui/tone-badge";
 
 /** A module link: https opens in a new tab, Sonara paths route inside the app, anything else is plain text. */
 export function ModuleLink({ href, children, className }: { href: string | null | undefined; children: ReactNode; className?: string }) {

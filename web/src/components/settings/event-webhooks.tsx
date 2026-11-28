@@ -5,7 +5,7 @@ import { Copy, List, Pencil, Plus, Send, Trash2, Webhook as WebhookIcon } from "
 import { useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import { FormAlert } from "@/components/auth/form-alert";
-import { ToneBadge } from "@/components/modules/blocks";
+import { ToneBadge } from "@/components/ui/tone-badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";

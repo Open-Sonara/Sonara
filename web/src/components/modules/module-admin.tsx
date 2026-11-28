@@ -19,7 +19,7 @@ import { ToneBadge } from "./blocks";
 import { EMPTY_MANIFEST, ManifestErrorList, manifestErrors, ManifestInput, manifestSource, type ManifestDraft } from "./manifest-input";
 
 export const MODULES_KEY = ["modules", "admin"] as const;
-export const MODULES_DOCS_URL = "https://github.com/Open-Sonara/Sonara/blob/main/docs/MODULES.md";
+export const MODULES_DOCS_URL = "https://github.com/Open-Sonara/Sonara-Docs/blob/main/MODULES.md";
 
 export function ModuleChips({ module }: { module: Pick<ModuleSummary, "status" | "health" | "official"> }) {
   return (

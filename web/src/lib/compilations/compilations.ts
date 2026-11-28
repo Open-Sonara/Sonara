@@ -258,5 +258,6 @@ export const ORIGIN_LABELS: Record<string, string> = {
   tracklist: "a pasted tracklist",
   json: "a JSON chapter file",
   silence: "detected silences",
-  durations: "track lengths",
+  album: "an album’s track lengths",
+  durations: "pasted lengths",
 };

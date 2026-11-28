@@ -26,6 +26,7 @@ import { cn } from "@/lib/utils";
 import { formatDuration } from "@/lib/utils/format";
 import { compareRows, confidenceText, CREDIT_ROLES, evidenceWords, orderedBadges, roleLabel, setSeparateVersions, typeName } from "@/lib/versions/versions";
 import { useDialogStore } from "@/stores/dialog-store";
+import { OriginalRecordingCard } from "@/components/discovery/original-card";
 import { usePlayerStore } from "@/stores/player-store";
 
 export const versionsKey = (trackId: string) => ["versions", "track", trackId] as const;
@@ -431,14 +432,8 @@ export function TrackVersionsPanel({ trackId, title, track }: { trackId: string;
           <div className="rounded-xl border bg-card p-3" data-testid="original-card">
             <TrackLine track={v.original.track} />
           </div>
-        ) : v.original.missing ? (
-          <div className="grid gap-1 rounded-xl border border-dashed p-3 text-sm" data-testid="original-missing">
-            <p>
-              <span className="font-medium">{v.original.title ?? "The original"}</span>
-              {v.original.artist ? ` by ${v.original.artist}` : ""} isn’t in your library.
-            </p>
-            <p className="text-xs text-muted-foreground">Finding and acquiring missing originals arrives in Phase 21.</p>
-          </div>
+        ) : track ? (
+          <OriginalRecordingCard track={track} versionType={badges.find((x) => x.status === "confirmed") ? typeName(badges.find((x) => x.status === "confirmed")!.slug, catalog) : null} fallback={<p className="text-sm text-muted-foreground">This is the original, or no original is known.</p>} />
         ) : (
           <p className="text-sm text-muted-foreground">This is the original, or no original is known.</p>
         )}

@@ -1,6 +1,6 @@
 import type { ApiKey, WidgetOptions } from "@/lib/api/types";
 
-/** API key scopes with one-line explanations (docs/DEVELOPERS.md, "Authentication"). */
+/** API key scopes with one-line explanations (Sonara-Docs DEVELOPERS.md, "Authentication"). */
 export const SCOPES: { value: string; label: string; description: string }[] = [
   { value: "playback:read", label: "Read playback", description: "Now Playing, recently played, devices, the queue and the event stream." },
   { value: "playback:write", label: "Control playback", description: "Control your devices and the queue." },

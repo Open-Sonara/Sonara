@@ -110,6 +110,7 @@ describe("destinations", () => {
     expect(entryHref({ kind: "module", id: null, destination: null, key: "module:community.example.scanner:scanner" })).toBe("/modules/community.example.scanner/scanner");
     expect(destinationRoute("admin-modules")).toBe("/settings/modules");
     expect(destinationRoute("compilations")).toBe("/compilations");
+    expect(entryHref({ kind: "wishlist", id: null, destination: null, key: "wishlist" })).toBe("/wishlist");
     expect(destinationRoute("settings-event-webhooks")).toBe("/settings/developer#event-webhooks");
   });
 });
