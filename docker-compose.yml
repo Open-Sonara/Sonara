@@ -4,7 +4,7 @@
 #   2. docker compose up -d
 #   3. open http://<host>:8080 and follow the setup wizard
 #
-# Only the gateway publishes a port. See docs/INSTALLATION.md and docs/CONFIGURATION.md.
+# Only the gateway publishes a port. See INSTALLATION.md and CONFIGURATION.md in https://github.com/Open-Sonara/Sonara-Docs.
 
 name: sonara
 

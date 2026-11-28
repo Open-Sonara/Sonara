@@ -1,6 +1,6 @@
 """Module manifests: validation, compatibility and the vocabularies modules may use.
 
-A manifest is JSON (see docs/MODULES.md). Validation is strict: unknown keys are refused, every list is
+A manifest is JSON (see MODULES.md in Open-Sonara/Sonara-Docs). Validation is strict: unknown keys are refused, every list is
 bounded, identifiers follow fixed patterns, and user-interface extensions are data, never code. Compatibility
 is checked against this server (``sonara_api_version`` must be ``1``; ``minimum_sonara_version`` must not be
 newer than the running version).

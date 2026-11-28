@@ -913,7 +913,7 @@ Every endpoint takes a period: `range` ∈ `7d` | `30d` (default) | `90d` | `365
 ## Developer access, Now Playing and widgets ✅
 
 The guide for integrations (authentication, scopes, events protocol, examples, widgets, limits) is
-[DEVELOPERS.md](DEVELOPERS.md). Endpoints:
+[DEVELOPERS.md](https://github.com/Open-Sonara/Sonara-Docs/blob/main/DEVELOPERS.md). Endpoints:
 
 **Now Playing** (`library.stream`; API keys: `playback:read`)
 - `GET /me/now-playing` → `{ playing, status (playing | paused | stopped), track: { id, title, artists: [{ id, name }], album: { id, name, release_year, artwork_url }, duration_ms, genres, explicit, url } | null, playback: { position_ms, started_at, updated_at, playback_rate, shuffle, repeat, volume } | null, music_video: { available }, device: { id, name, type } | null }`. A paused state older than 30 minutes counts as stopped. Clients compute the position from `position_ms` + time since `updated_at` while playing.
@@ -941,7 +941,7 @@ The guide for integrations (authentication, scopes, events protocol, examples, w
 - `GET /public/widgets/{token}.json` (`{ now_playing, last_played, options }`, CORS only for allowed domains), `.svg`, `.png`, `.html` (iframe/OBS; `frame-ancestors` limited to allowed domains), `.js` (inserts the iframe), `/events` (server-sent events with fresh JSON on playback changes). Revoked tokens get `404`.
 
 **Events**
-- `GET /api/v1/ws` (WebSocket) and `GET /api/v1/events?channels=&since=` (server-sent events): see [DEVELOPERS.md](DEVELOPERS.md#real-time-events). Event `{ id, type, version: 1, ts, seq, session_id, payload }`; the last 200 events per user are kept for a day for recovery.
+- `GET /api/v1/ws` (WebSocket) and `GET /api/v1/events?channels=&since=` (server-sent events): see [DEVELOPERS.md](https://github.com/Open-Sonara/Sonara-Docs/blob/main/DEVELOPERS.md#real-time-events). Event `{ id, type, version: 1, ts, seq, session_id, payload }`; the last 200 events per user are kept for a day for recovery.
 
 ## Sonara Rewind ✅ (`library.stream`)
 
@@ -1199,7 +1199,7 @@ Categories (users only receive the ones their permissions allow):
 
 ## Backups, maintenance and updates ✅ (`system.manage`)
 
-See [BACKUPS.md](BACKUPS.md) for what a backup contains and how to restore one (restores run from the command line with Sonara stopped).
+See [BACKUPS.md](https://github.com/Open-Sonara/Sonara-Docs/blob/main/BACKUPS.md) for what a backup contains and how to restore one (restores run from the command line with Sonara stopped).
 
 - `GET /admin/backups` → `{ items: [Backup] }`, newest first. Backup = `{ id, kind: "manual" | "scheduled", status: "queued" | "running" | "completed" | "failed", filename, size_bytes, details: { tables, rows, includes, alembic_revision }, error, created_at, started_at, finished_at, file_present }`.
 - `POST /admin/backups` → `202 Backup`: back up now, in the background. Administrators are notified when it finishes or fails.
@@ -1388,7 +1388,7 @@ Inbox routing rules can match `version_type`, for example to send nightcore edit
 
 ## Modules ✅
 
-Phase 19. Modules are third-party extensions that run as separate services. The protocol, manifest reference, signatures, hooks, interface blocks and provider operations are in [MODULES.md](MODULES.md).
+Phase 19. Modules are third-party extensions that run as separate services. The protocol, manifest reference, signatures, hooks, interface blocks and provider operations are in [MODULES.md](https://github.com/Open-Sonara/Sonara-Docs/blob/main/MODULES.md).
 
 **Administration** (`system.manage`; API keys never reach these):
 
@@ -1419,7 +1419,7 @@ A Module is `{ id, name, description, author, license, homepage, repository, ver
 - An Entry is `{ id, name, description, author, license, official, categories, repository, documentation, homepage, security_review: { status (reviewed | unreviewed | flagged), reviewed_at, reviewer, notes, report_url }, releases: [{ version, manifest_url, manifest_sha256, manifest_signature, released_at, notes, changelog_url, sonara_api_version, minimum_sonara_version, maximum_sonara_version, image, image_digest, problems }], latest, latest_compatible, compatible, installed_version, installed_status, update_available }`.
 - Releases come newest first. `problems` says why a release can't run on this server.
 - `official` is true only in a directory whose signature was verified.
-- When a download fails, the last good copy is returned with `error` set. Sonara never installs anything by itself. The index format is in [MODULES.md](MODULES.md#community-module-directory).
+- When a download fails, the last good copy is returned with `error` set. Sonara never installs anything by itself. The index format is in [MODULES.md](https://github.com/Open-Sonara/Sonara-Docs/blob/main/MODULES.md#community-module-directory).
 
 **For everyone:**
 - `GET /modules/extensions` → `{ items: [{ module: { id, name, version, health }, sidebar, settings_panels, dashboard_cards, context_actions, import_providers, discovery_sections, metadata_fields, rewind_cards, right_panels, themes }] }`.
@@ -1438,7 +1438,7 @@ A Module is `{ id, name, description, author, license, homepage, repository, ver
 
 ## Event webhooks ✅ (signed in)
 
-Your own webhooks for Sonara events. They are separate from notification webhooks (see Notifications). The event types and payloads are the hook events in [MODULES.md](MODULES.md#hooks).
+Your own webhooks for Sonara events. They are separate from notification webhooks (see Notifications). The event types and payloads are the hook events in [MODULES.md](https://github.com/Open-Sonara/Sonara-Docs/blob/main/MODULES.md#hooks).
 
 **Which events you can subscribe to:**
 - events about your own activity (playback, playlists, Rewind, discovery);

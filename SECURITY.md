@@ -47,7 +47,7 @@ Sonara is a self-hosted service typically reachable on a home network and someti
 - Set `SONARA_SETUP_TOKEN` if the server is reachable before the setup wizard is finished.
 - Keep public registration disabled unless you need it; prefer invitations.
 - Mount existing music collections read-only (`:ro`) unless Sonara should manage them.
-- Keep Sonara's backups (they include the secret key) somewhere other than the server, and treat them like passwords. See [docs/BACKUPS.md](docs/BACKUPS.md).
+- Keep Sonara's backups (they include the secret key) somewhere other than the server, and treat them like passwords. See [BACKUPS.md](https://github.com/Open-Sonara/Sonara-Docs/blob/main/BACKUPS.md).
 - If you put your own reverse proxy in front, set `SONARA_GATEWAY_TRUSTED_PROXIES` (and `SONARA_TRUSTED_PROXIES`) to its address rather than the default private ranges, so clients on your network can't claim another address in `X-Forwarded-For`.
 - Keep images up to date (`docker compose pull && docker compose up -d`).
 

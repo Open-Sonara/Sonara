@@ -137,7 +137,7 @@ If benchmarks ever show thread-pool saturation, hot read paths can move to async
 
 Configuration has two layers:
 
-1. **Environment** (`SONARA_*`, see [docs/CONFIGURATION.md](docs/CONFIGURATION.md)) — deployment facts: database URL, directories, allowed library bases, secret key, ports, concurrency ceilings. Read once at startup via `pydantic-settings`.
+1. **Environment** (`SONARA_*`, see [CONFIGURATION.md](https://github.com/Open-Sonara/Sonara-Docs/blob/main/CONFIGURATION.md)) — deployment facts: database URL, directories, allowed library bases, secret key, ports, concurrency ceilings. Read once at startup via `pydantic-settings`.
 2. **System settings** (`system_settings` table) — operator preferences edited in the UI: audio formats, schedules, enrichment, organization templates. Each settings group has a Pydantic schema with defaults; unknown keys are rejected.
 
 The **secret key** (`SONARA_SECRET_KEY`) derives keys for credential encryption and token signing. If unset, the first process to start generates a 256-bit key and writes it atomically to `/data/config/secret.key` (mode 0600); other processes read the same file. Losing it makes stored third-party credentials unreadable (they can be re-entered); sessions are invalidated.

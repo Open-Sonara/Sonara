@@ -57,7 +57,7 @@ The test database is **dropped and recreated** by the test suite — never point
 
 - Branch from `main`; keep changes focused; one logical change per commit.
 - Commit messages: imperative mood, short summary line (≤ 72 chars), optional body explaining *why*.
-- Every change that alters behavior updates the relevant docs (`docs/API.md`, `docs/CONFIGURATION.md`, `ARCHITECTURE.md`, `CHANGELOG.md`, `docs/PROGRESS.md`).
+- Every change that alters behavior updates the relevant docs in this repository (`docs/API.md`, `docs/DATABASE.md`, `ARCHITECTURE.md`, `CHANGELOG.md`, `docs/PROGRESS.md`, `.env.example`). Guides (installation, configuration, troubleshooting, backups, developers, modules, SDKs) live in [Open-Sonara/Sonara-Docs](https://github.com/Open-Sonara/Sonara-Docs); open a pull request there too, linking this change.
 - Database changes require a new Alembic migration (`uv run alembic revision --autogenerate -m "…"`), reviewed by hand. Never edit a released migration. Seed data in migrations uses frozen literals, not imports from application code.
 - Features are complete or explicitly marked unavailable in the UI — no placeholder buttons or fake data.
 

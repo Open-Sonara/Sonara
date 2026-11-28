@@ -31,19 +31,28 @@ curl -fsSL  https://raw.githubusercontent.com/Open-Sonara/Sonara/main/.env.examp
 docker compose up -d
 ```
 
-Then open `http://<server>:8080`. Full instructions: [docs/INSTALLATION.md](docs/INSTALLATION.md).
+Then open `http://<server>:8080`. Full instructions: [INSTALLATION.md](https://github.com/Open-Sonara/Sonara-Docs/blob/main/INSTALLATION.md).
 
 ## Documentation
 
+The guides live in [Open-Sonara/Sonara-Docs](https://github.com/Open-Sonara/Sonara-Docs):
+- [INSTALLATION.md](https://github.com/Open-Sonara/Sonara-Docs/blob/main/INSTALLATION.md): Docker, NAS platforms, reverse proxies, updates.
+- [CONFIGURATION.md](https://github.com/Open-Sonara/Sonara-Docs/blob/main/CONFIGURATION.md): environment variables and server settings.
+- [BACKUPS.md](https://github.com/Open-Sonara/Sonara-Docs/blob/main/BACKUPS.md) and [TROUBLESHOOTING.md](https://github.com/Open-Sonara/Sonara-Docs/blob/main/TROUBLESHOOTING.md).
+- [DEVELOPERS.md](https://github.com/Open-Sonara/Sonara-Docs/blob/main/DEVELOPERS.md): API keys, events, Now Playing widgets.
+- [MODULES.md](https://github.com/Open-Sonara/Sonara-Docs/blob/main/MODULES.md): writing modules, and the module directory.
+- [SDK.md](https://github.com/Open-Sonara/Sonara-Docs/blob/main/SDK.md): the Python and TypeScript SDKs.
+
+**Related repositories:**
+- [Sonara-SDK](https://github.com/Open-Sonara/Sonara-SDK): the SDKs.
+- [Sonara-Modules](https://github.com/Open-Sonara/Sonara-Modules): official modules.
+- [Sonara-Registry](https://github.com/Open-Sonara/Sonara-Registry): community modules.
+
+References and project documents in this repository:
+
 | Document | Contents |
 |----------|----------|
-| [docs/INSTALLATION.md](docs/INSTALLATION.md) | Docker, NAS platforms, reverse proxies, updates |
-| [docs/CONFIGURATION.md](docs/CONFIGURATION.md) | Environment variables and server settings |
-| [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | Common problems and fixes |
 | [docs/API.md](docs/API.md) | REST API (OpenAPI served at `/api/docs`) |
-| [docs/DEVELOPERS.md](docs/DEVELOPERS.md) | Building on Sonara: API keys, events, Now Playing widgets |
-| [docs/MODULES.md](docs/MODULES.md) | Writing modules: the protocol, manifests, hooks, interface blocks, the module directory |
-| [docs/SDK.md](docs/SDK.md) | The Python and TypeScript SDKs ([Sonara-SDK](https://github.com/Open-Sonara/Sonara-SDK)), modules ([Sonara-Modules](https://github.com/Open-Sonara/Sonara-Modules)) and the protocol contract |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | System design and decisions |
 | [docs/DATABASE.md](docs/DATABASE.md) | Database schema |
 | [ROADMAP.md](ROADMAP.md) | Phased plan |

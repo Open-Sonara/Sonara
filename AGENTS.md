@@ -33,7 +33,7 @@ The SDKs live in [Open-Sonara/Sonara-SDK](https://github.com/Open-Sonara/Sonara-
 - **Never** circumvent DRM or access controls, scrape private APIs, or pass user input to a shell. Spotify integration is metadata-only.
 - Enforce permissions in the backend (`Depends(require("perm"))`) — not only in the UI.
 - Route filesystem paths through `sonara.core.paths`; never write to read-only library roots; never delete audio by default.
-- Database changes = new migration + update `docs/DATABASE.md`. API changes = update `docs/API.md`. Config changes = update `docs/CONFIGURATION.md` and `.env.example`.
+- Database changes = new migration + update `docs/DATABASE.md`. API changes = update `docs/API.md`. Config changes = update `.env.example` here and `CONFIGURATION.md` in [Open-Sonara/Sonara-Docs](https://github.com/Open-Sonara/Sonara-Docs). Module protocol changes = regenerate `docs/module-protocol-v1.json` and update `MODULES.md` in Sonara-Docs. The guides live in Sonara-Docs; API.md, DATABASE.md and PROGRESS.md stay here.
 - Keep `CHANGELOG.md` and `docs/PROGRESS.md` current in the same change.
 - Run the checks above before committing; do not commit `.env`, `secret.key`, `.claude/` or other local tooling files.
 - Commits are authored as the project maintainer; do not add AI attribution trailers.

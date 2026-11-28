@@ -30,7 +30,7 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
     - administrator-chosen installs and updates, checked against the checksum and signature, that wait switched off for permission review;
     - update flags every six hours (`modules.registry`). Nothing is installed automatically.
   - Module pages can declare `page_actions` for their `button` blocks.
-  - New: `GET /modules/registry`, `POST /modules/registry/refresh`, `POST /modules/registry/{id}/install`, `SONARA_MODULE_REGISTRY_URL`, `SONARA_MODULE_REGISTRY_PUBLIC_KEY`, [docs/SDK.md](docs/SDK.md), and a versioning and deprecation policy for the protocol.
+  - New: `GET /modules/registry`, `POST /modules/registry/refresh`, `POST /modules/registry/{id}/install`, `SONARA_MODULE_REGISTRY_URL`, `SONARA_MODULE_REGISTRY_PUBLIC_KEY`, [Sonara-Docs SDK.md](https://github.com/Open-Sonara/Sonara-Docs/blob/main/SDK.md), and a versioning and deprecation policy for the protocol.
 - Versions: `DELETE /relationships/{id}?forget=true` deletes an automatic link instead of rejecting it; the
   detection pass removes automatic songs left with one recording; Rewind's song cards carry `composition_id` and the
   favorite remixer card carries `artist_id`.
@@ -66,7 +66,7 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
   - **What modules can add:** declarative interface extensions (sidebar destinations, cards, context actions, import providers, discovery sections, custom metadata fields, Rewind cards, panels, themes), music services that work in link import and search, and recognition providers.
   - **Isolation:** a failing module is paused and never affects playback. Disabling a module takes effect immediately.
   - **Event webhooks:** signed, retried webhooks for the same events, with delivery history.
-  - New: `/api/v1/modules`, `/api/v1/me/event-webhooks`, `/api/v1/me/module-sharing`, docs/MODULES.md, migration 0031.
+  - New: `/api/v1/modules`, `/api/v1/me/event-webhooks`, `/api/v1/me/module-sharing`, Sonara-Docs MODULES.md, migration 0031.
 - Web UI for Phase 17, the new workspace:
   - **Top bar:** home, back/forward, search, Discover, the playing device, notifications and a profile menu. Settings, Music management and Administration moved there, out of the sidebar.
   - **Your Library sidebar:**
@@ -141,7 +141,7 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
   artists and playlists, private listening sessions) with public endpoints and signed artwork; embeddable Now
   Playing widgets (HTML/OBS, script, SVG, PNG, JSON, server-sent events) with themes, layouts and allowed domains;
   a real-time WebSocket (`/api/v1/ws`) and server-sent events (`/api/v1/events`) for playback, library, playlist
-  and download events with heartbeats, ordering, replay of missed events and limits. docs/DEVELOPERS.md, migration 0025.
+  and download events with heartbeats, ordering, replay of missed events and limits. Sonara-Docs DEVELOPERS.md, migration 0025.
 - Sonara Rewind (Phase 13), replacing Wrapped: weekly, monthly, quarterly, yearly, all-time and custom-range stories
   from your own listening (top songs, artists, albums, genres and decades, streaks, busiest day and hour, first and
   last songs, most repeated song in a day, rising artist, new favorites, genre shifts), shown only when there is
@@ -172,6 +172,7 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 - Webhook address hints hide everything after the first path segment, where services often put tokens.
 
 ### Changed
+- The guides moved to their own repository, [Open-Sonara/Sonara-Docs](https://github.com/Open-Sonara/Sonara-Docs): installation, configuration, troubleshooting, backups, developers, modules and SDKs. API.md, DATABASE.md, PROGRESS.md, DEPENDENCIES.md, BENCHMARKS.md and the module protocol file stay in `docs/`, next to the code.
 - The SDKs moved to their own repository, [Open-Sonara/Sonara-SDK](https://github.com/Open-Sonara/Sonara-SDK). The example module, Listening Journal, moved to [Open-Sonara/Sonara-Modules](https://github.com/Open-Sonara/Sonara-Modules). The server keeps the protocol contract (`docs/module-protocol-v1.json`) that the SDKs test against. The SDKs are now MIT-licensed; Sonara stays AGPL-3.0-or-later.
 - Files removed when merging duplicates move to the quarantine folder (`/data/quarantine/duplicates`) instead of
   `/data/trash`.
@@ -184,7 +185,7 @@ other services, and authorized acquisition; categorization by genre, mood, langu
 radio, mixes, smart playlists); the advanced player with lyrics, gapless/crossfade and Sonara Connect; sharing,
 notifications, webhooks, statistics, two-factor sign-in and single sign-on; backups, maintenance mode, an
 installable web app with offline listening, measured performance at 300 000 tracks and an independent security
-review. Upgrading from development builds: see docs/INSTALLATION.md (the default layout moved under `/data`).
+review. Upgrading from development builds: see Sonara-Docs INSTALLATION.md (the default layout moved under `/data`).
 
 ### Changed
 - The project moved to the Open-Sonara organization: github.com/Open-Sonara/Sonara; container images are
@@ -256,7 +257,7 @@ review. Upgrading from development builds: see docs/INSTALLATION.md (the default
 - New storage layout: everything under `/data` (music at `/data/music`, downloads at `/data/downloads`, plus
   `/data/inbox` and `/data/quarantine`); one data volume plus the music volume in Compose; the entrypoint only
   takes ownership of Sonara's own folders. Existing development installs move with
-  `sonara library relocate --from /music --to /data/music` (see docs/INSTALLATION.md).
+  `sonara library relocate --from /music --to /data/music` (see Sonara-Docs INSTALLATION.md).
 - Performance at scale (Phase 10): measured with synthetic 10k/100k/300k-track libraries (`server/benchmarks`,
   docs/BENCHMARKS.md). Fixed a failure at 100k tracks (more than 65 535 query parameters) by sending long id lists
   as one array parameter; album, artist and search pages count only the rows they return, with new indexes
