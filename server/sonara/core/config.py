@@ -91,6 +91,13 @@ class Settings(BaseSettings):
         default_factory=lambda: _split_csv(_PRIVATE_NETWORKS)  # type: ignore[arg-type]
     )
     cors_origins: Annotated[list[str], NoDecode] = Field(default_factory=list)
+    # Demo mode: visitors press "Try the demo" and get a temporary guest account that is deleted, with everything
+    # it created, after demo_guest_hours. Guests can't bring content in, take audio files out, change what other
+    # people see, make Sonara contact addresses or make anything public. Public registration closes.
+    demo_mode: bool = False
+    demo_guest_hours: int = Field(default=3, ge=1, le=72)
+    demo_max_guests: int = Field(default=100, ge=1, le=10_000)
+    demo_guests_per_ip: int = Field(default=5, ge=1, le=1000)  # new guests per address per hour
 
     # --- Security ------------------------------------------------------------------------
     secret_key: SecretStr | None = None

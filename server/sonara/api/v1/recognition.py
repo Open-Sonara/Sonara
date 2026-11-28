@@ -16,7 +16,7 @@ from sonara.core.ratelimit import Limit
 from sonara.models import Track, TrackRecognition, User
 from sonara.schemas.common import Schema, UTCDateTime
 from sonara.schemas.library import TrackOut
-from sonara.services import audit
+from sonara.services import audit, demo
 from sonara.services.recognition import remote, service, store
 from sonara.worker import dispatch
 
@@ -157,8 +157,11 @@ def listen(db: DB, user: Listener, limiter: Limiter, audio: Annotated[UploadFile
     """Identify a few seconds recorded with the microphone. The recording is converted, sent to the configured
     service and deleted; nothing is stored."""
     limiter.consume(Limit(f"recognition:listen:{user.id}", LISTENS_PER_HOUR, 3600))
+    paid = not demo.is_guest(user)
+    if not paid and not remote.free_listeners(db):
+        demo.refuse(user, "paid_services")
     data = audio.file.read(remote.LISTEN_MAX_BYTES + 1)
-    result = remote.listen(db, data, audio.filename or "recording.webm")
+    result = remote.listen(db, data, audio.filename or "recording.webm", paid=paid)
     del data
     candidates = result["candidates"]
     found = {c.key: remote.library_track(db, c) for c in candidates}

@@ -34,6 +34,7 @@ class SystemInfo(Schema):
     api_version: str
     setup_completed: bool
     registration_open: bool
+    demo_mode: bool = False
     server_time: UTCDateTime
     maintenance: MaintenanceInfo
 

@@ -115,6 +115,10 @@ def db_clean(migrated_db: str) -> Iterator[None]:
     tables = [t.name for t in Base.metadata.sorted_tables if t.name not in PRESERVED_TABLES]
     with get_engine().begin() as conn:
         conn.execute(text(f"TRUNCATE {', '.join(tables)} RESTART IDENTITY CASCADE"))
+        # roles made by tests (modules' service-account roles, the demo guests' role); their users are gone
+        conn.execute(
+            text("DELETE FROM roles WHERE code NOT IN ('admin', 'library_manager', 'user', 'restricted')")
+        )
         for table in RESEEDED_TABLES:
             rows = _SEED_ROWS.get(table) or []
             if rows:

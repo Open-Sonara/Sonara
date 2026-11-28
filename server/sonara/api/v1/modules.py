@@ -8,7 +8,7 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, Depends, Query, Response, status
 from pydantic import Field, model_validator
 
-from sonara.api.deps import DB, ClientIP, CurrentUser, require
+from sonara.api.deps import DB, ClientIP, CurrentUser, no_demo, require
 from sonara.core.errors import ValidationFailed
 from sonara.models import Module, User, WebhookDelivery, WebhookSubscription
 from sonara.schemas.common import Items, Schema, UTCDateTime
@@ -408,7 +408,12 @@ def list_event_webhooks(db: DB, user: CurrentUser) -> Items[EventWebhookOut]:
     return Items(items=[EventWebhookOut.from_row(s) for s in hooks.list_subscriptions(db, user)])
 
 
-@router.post("/me/event-webhooks", response_model=EventWebhookOut, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/me/event-webhooks",
+    response_model=EventWebhookOut,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(no_demo("outbound"))],
+)
 def create_event_webhook(body: EventWebhookIn, db: DB, user: CurrentUser) -> EventWebhookOut:
     """Create an event webhook. The signing secret is shown once."""
     sub, secret = hooks.create_subscription(
@@ -417,7 +422,9 @@ def create_event_webhook(body: EventWebhookIn, db: DB, user: CurrentUser) -> Eve
     return EventWebhookOut.from_row(sub, secret)
 
 
-@router.patch("/me/event-webhooks/{sub_id}", response_model=EventWebhookOut)
+@router.patch(
+    "/me/event-webhooks/{sub_id}", response_model=EventWebhookOut, dependencies=[Depends(no_demo("outbound"))]
+)
 def update_event_webhook(
     sub_id: uuid.UUID, body: EventWebhookUpdate, db: DB, user: CurrentUser
 ) -> EventWebhookOut:
@@ -433,7 +440,7 @@ def delete_event_webhook(sub_id: uuid.UUID, db: DB, user: CurrentUser) -> Respon
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-@router.post("/me/event-webhooks/{sub_id}/test")
+@router.post("/me/event-webhooks/{sub_id}/test", dependencies=[Depends(no_demo("outbound"))])
 def test_event_webhook(sub_id: uuid.UUID, db: DB, user: CurrentUser) -> dict[str, Any]:
     ok, status_code, error = hooks.test_subscription(db, hooks.get_subscription(db, user, sub_id))
     return {"ok": ok, "status": status_code, "error": error}

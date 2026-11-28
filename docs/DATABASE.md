@@ -30,13 +30,14 @@ This document is the design for the whole schema. Tables are created in the phas
 | email | text null | unique when present (lower) |
 | password_hash | text | Argon2id |
 | is_active | bool | disabled users cannot log in; sessions revoked on disable |
+| kind | text | `person`; `module` (a module's service account, never signs in); `demo` (a temporary demo guest, `SONARA_DEMO_MODE`; deleted with its data after `SONARA_DEMO_GUEST_HOURS`, no migration needed) |
 | history_enabled | bool | default true; when false no listening events are recorded |
 | last_login_at | timestamptz null | |
 | password_changed_at | timestamptz | |
 | created_at / updated_at | timestamptz | |
 
 ### `roles` — Phase 1
-`id`, `code` (unique: `admin`, `library_manager`, `user`, `restricted`), `name`, `description`, `is_system` (system roles cannot be deleted).
+`id`, `code` (unique: `admin`, `library_manager`, `user`, `restricted`; `demo` is created for demo guests and removed when no guest is left after demo mode is turned off; `mod_…` roles belong to modules' service accounts), `name`, `description`, `is_system` (system roles cannot be deleted).
 
 ### `permissions` — Phase 1
 `code` text PK (e.g. `library.scan`), `description`.

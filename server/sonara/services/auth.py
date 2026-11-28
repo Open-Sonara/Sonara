@@ -358,6 +358,8 @@ def find_valid_invite(db: Session, token: str | None) -> Invite | None:
 
 
 def registration_open(db: Session) -> bool:
+    if get_settings().demo_mode:
+        return False  # demo guests are temporary; permanent accounts only by invitation
     setup = get_group(db, "setup", SetupState)
     return setup.completed and get_group(db, "accounts", AccountSettings).public_registration
 
@@ -387,7 +389,7 @@ def register(
         role_code = invite.role.code
     else:
         account_settings = get_group(db, "accounts", AccountSettings)
-        if not account_settings.public_registration:
+        if not account_settings.public_registration or get_settings().demo_mode:
             raise RegistrationClosed("Registration is by invitation only.")
         role_code = account_settings.default_role
         if role_code not in SELF_REGISTRATION_ROLES:

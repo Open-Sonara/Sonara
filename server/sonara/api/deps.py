@@ -18,7 +18,7 @@ from sonara.core.security import constant_time_equals
 from sonara.db.session import get_sessionmaker
 from sonara.models import ApiKey, AuthSession, User
 from sonara.services import auth as auth_service
-from sonara.services import maintenance, restrictions
+from sonara.services import demo, maintenance, restrictions
 
 SESSION_COOKIE = "sonara_session"
 CSRF_COOKIE = "sonara_csrf"
@@ -153,4 +153,17 @@ def require(*permissions: str) -> Callable[[AuthContext], User]:
         return ctx.user
 
     checker.__name__ = f"require_{'_'.join(p.replace('.', '_') for p in permissions)}"
+    return checker
+
+
+def no_demo(feature: str) -> Callable[[AuthContext], User]:
+    """Dependency factory: refuse demo guests (``SONARA_DEMO_MODE``) this feature (``demo.RESTRICTED``)."""
+    if feature not in demo.RESTRICTED:
+        raise ValueError(f"unknown demo feature {feature!r}")
+
+    def checker(ctx: Auth) -> User:
+        demo.refuse(ctx.user, feature)
+        return ctx.user
+
+    checker.__name__ = f"no_demo_{feature}"
     return checker

@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, Query, Request, Response, status
 from fastapi.responses import RedirectResponse
 from pydantic import Field
 
-from sonara.api.deps import DB, ClientIP, CurrentUser, OptionalAuth, require
+from sonara.api.deps import DB, ClientIP, CurrentUser, OptionalAuth, no_demo, require
 from sonara.core.errors import SonaraError, ValidationFailed
 from sonara.models import User
 from sonara.providers import spotify
@@ -79,7 +79,7 @@ def spotify_status(db: DB, user: CurrentUser) -> SpotifyStatusOut:
     return _status(db, user)
 
 
-@router.post("/authorize", response_model=AuthorizeOut)
+@router.post("/authorize", response_model=AuthorizeOut, dependencies=[Depends(no_demo("account"))])
 def authorize(db: DB, user: Importer) -> AuthorizeOut:
     return AuthorizeOut(authorize_url=svc.start_authorization(db, user))
 
@@ -109,7 +109,7 @@ def callback(
     return RedirectResponse("/settings/integrations?spotify=connected", status_code=status.HTTP_303_SEE_OTHER)
 
 
-@router.post("/complete", response_model=SpotifyStatusOut)
+@router.post("/complete", response_model=SpotifyStatusOut, dependencies=[Depends(no_demo("account"))])
 def complete(body: CompleteIn, db: DB, user: Importer, ip: ClientIP) -> SpotifyStatusOut:
     """Paste flow: the browser couldn't reach the redirect address, so the user pastes it here."""
     code, state, error = spotify.parse_redirect(body.url)

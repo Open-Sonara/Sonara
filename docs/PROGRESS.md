@@ -188,7 +188,14 @@ An audit of §36–39 against the code found parts that weren't built. This phas
 | 25c: Templates (layout, smart playlist, widget, folder naming, Inbox rules), previewed and applied with Sonara's own validation and permissions | ✅ | |
 | 25d: Repositories: Sonara-Registry (v2 index, build and check tools, official templates), Sonara-Themes (Midnight, Paper, Ultraviolet), Sonara-NAS (per-platform files), official module entries exported from Sonara-Modules | ✅ | Everything signed with the official key |
 | 25d2: The Nocturne theme and layout (from the maintainer's mock-up), waveform bars in audio analysis (`GET /tracks/{id}/waveform`, migration 0037) | ✅ | Analyzer version 2: existing analyses are redone in the background |
-| 25e: Web: themes in appearance settings and administration, the registry's themes and templates | ⬜ | Next: theme picker, admin themes, templates, theme background images, the waveform progress bar |
+| 25e: Web: themes in appearance settings and administration, the registry's themes and templates | 🚧 | Theme picker, admin themes, templates, theme background images, the waveform progress bar |
+
+## Demo mode
+| Item | Status | Notes |
+|------|--------|-------|
+| Demo mode (`SONARA_DEMO_MODE`): temporary guest accounts (`POST /auth/demo`), deleted with their data after `SONARA_DEMO_GUEST_HOURS` or on sign-out; guest limits per address and in total | ✅ | No migration: `users.kind = 'demo'`, role `demo` created on demand; `demo.purge` every 10 minutes |
+| Restricted features for guests (`403 demo_restricted` with `details.feature`): uploads, offline downloads and file paths, download sources, outbound addresses, sharing and public pages, account security, paid recognition, shared changes; guests and people invisible to each other; registration closed | ✅ | Inventory of every endpoint a guest could reach; the operator's accounts are unaffected |
+| Web: "Try the demo" on the sign-in page, a banner with the time left, labels on restricted controls | ⬜ | |
 
 ## Known gaps / decisions pending
 - GitHub Actions workflows are manual-only (`workflow_dispatch`). Automatic CI and image publishing on version tags are switched back on by the maintainer when 1.0.0 images should be published (run the workflow by hand until then). Docker is not available on the primary development machine, so container builds are verified once CI runs again.

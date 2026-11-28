@@ -10,7 +10,7 @@ from sonara.core.errors import BadRequest, Conflict
 from sonara.models import UserPreferences
 from sonara.schemas.accounts import MeUpdateIn, PreferencesIn, PreferencesOut, UserOut
 from sonara.schemas.common import Items, Schema, UTCDateTime
-from sonara.services import accounts
+from sonara.services import accounts, demo
 
 router = APIRouter(prefix="/me", tags=["me"])
 
@@ -23,6 +23,7 @@ def update_me(body: MeUpdateIn, db: DB, user: CurrentUser) -> UserOut:
     if "display_name" in fields and body.display_name is not None:
         user.display_name = body.display_name.strip() or user.display_name
     if "email" in fields:
+        demo.refuse(user, "account")
         email = accounts.normalize_email(str(body.email) if body.email else None)
         if email != user.email:
             user.email, user.email_verified = email, False  # self-asserted until an administrator sets it

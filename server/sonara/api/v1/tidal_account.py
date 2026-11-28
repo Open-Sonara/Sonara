@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, Query, Response, status
 from fastapi.responses import RedirectResponse
 from pydantic import Field
 
-from sonara.api.deps import DB, ClientIP, CurrentUser, OptionalAuth, require
+from sonara.api.deps import DB, ClientIP, CurrentUser, OptionalAuth, no_demo, require
 from sonara.core.errors import SonaraError, ValidationFailed
 from sonara.models import User
 from sonara.providers.catalog import tidal
@@ -69,7 +69,7 @@ def tidal_status(db: DB, user: CurrentUser) -> TidalStatusOut:
     return _status(db, user)
 
 
-@router.post("/authorize", response_model=AuthorizeOut)
+@router.post("/authorize", response_model=AuthorizeOut, dependencies=[Depends(no_demo("account"))])
 def authorize(db: DB, user: Importer) -> AuthorizeOut:
     return AuthorizeOut(authorize_url=svc.start_authorization(db, user))
 
@@ -103,7 +103,7 @@ def callback(
     return RedirectResponse("/settings/integrations?tidal=connected", status_code=status.HTTP_303_SEE_OTHER)
 
 
-@router.post("/complete", response_model=TidalStatusOut)
+@router.post("/complete", response_model=TidalStatusOut, dependencies=[Depends(no_demo("account"))])
 def complete(body: CompleteIn, db: DB, user: Importer, ip: ClientIP) -> TidalStatusOut:
     """Paste flow: the browser couldn't reach the redirect address, so the person pastes it here."""
     query = parse_qs(urlsplit(body.url.strip()).query)

@@ -386,8 +386,14 @@ def listening(db: Session) -> dict[str, Any]:
     return {"available": reason is None, "reason": reason, "services": [*modules, *paid]}
 
 
-def listen(db: Session, data: bytes, filename: str) -> dict[str, Any]:
-    """Identify a short microphone recording. The audio is converted, sent and forgotten; nothing is stored."""
+def free_listeners(db: Session) -> bool:
+    """Whether a recognition module (no cost to the operator) can identify microphone recordings."""
+    return bool(_listeners(db))
+
+
+def listen(db: Session, data: bytes, filename: str, *, paid: bool = True) -> dict[str, Any]:
+    """Identify a short microphone recording. The audio is converted, sent and forgotten; nothing is stored.
+    ``paid`` False skips the paid services (demo guests)."""
     from sonara.services.recognition.service import merge_candidates
 
     state = listening(db)
@@ -414,7 +420,7 @@ def listen(db: Session, data: bytes, filename: str) -> dict[str, Any]:
             continue
         if found:
             break
-    for provider in PROVIDERS if not found else ():
+    for provider in PROVIDERS if paid and not found else ():
         if not provider.enabled(cfg):
             continue
         try:

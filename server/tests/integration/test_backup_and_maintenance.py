@@ -219,7 +219,12 @@ def test_update_check_and_low_disk(
     assert "Low disk space: Data" in titles
 
     me = admin.get("/api/v1/auth/me").json()
-    assert me["features"] == {"offline_downloads": True, "webhooks": True, "single_sign_on": False}
+    assert me["features"] == {
+        "offline_downloads": True,
+        "webhooks": True,
+        "single_sign_on": False,
+        "demo": None,
+    }
 
 
 def test_relocate_library_folders(installed: dict[str, Any], music_dir: Path, db: Session) -> None:

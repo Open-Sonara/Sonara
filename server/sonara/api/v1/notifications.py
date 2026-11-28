@@ -5,10 +5,10 @@ from __future__ import annotations
 import uuid
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Query, Response, status
+from fastapi import APIRouter, Depends, Query, Response, status
 from pydantic import Field, model_validator
 
-from sonara.api.deps import DB, CurrentUser
+from sonara.api.deps import DB, CurrentUser, no_demo
 from sonara.models import Webhook
 from sonara.schemas.common import Items, Schema, UTCDateTime
 from sonara.services import notifications as svc
@@ -193,7 +193,12 @@ def list_webhooks(db: DB, user: CurrentUser) -> Items[WebhookOut]:
     return Items(items=[WebhookOut.from_hook(h) for h in webhooks.list_for(db, user)])
 
 
-@router.post("/me/webhooks", response_model=WebhookCreatedOut, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/me/webhooks",
+    response_model=WebhookCreatedOut,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(no_demo("outbound"))],
+)
 def create_webhook(body: WebhookIn, db: DB, user: CurrentUser) -> WebhookCreatedOut:
     """Add a webhook. A generic webhook's signing secret is shown only in this response."""
     hook, secret = webhooks.create(
@@ -202,7 +207,9 @@ def create_webhook(body: WebhookIn, db: DB, user: CurrentUser) -> WebhookCreated
     return WebhookCreatedOut(**WebhookOut.from_hook(hook).model_dump(), secret=secret)
 
 
-@router.patch("/me/webhooks/{webhook_id}", response_model=WebhookOut)
+@router.patch(
+    "/me/webhooks/{webhook_id}", response_model=WebhookOut, dependencies=[Depends(no_demo("outbound"))]
+)
 def update_webhook(webhook_id: uuid.UUID, body: WebhookUpdateIn, db: DB, user: CurrentUser) -> WebhookOut:
     hook = webhooks.get_own(db, user, webhook_id)
     return WebhookOut.from_hook(
@@ -216,7 +223,11 @@ def delete_webhook(webhook_id: uuid.UUID, db: DB, user: CurrentUser) -> Response
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-@router.post("/me/webhooks/{webhook_id}/test", response_model=WebhookTestOut)
+@router.post(
+    "/me/webhooks/{webhook_id}/test",
+    response_model=WebhookTestOut,
+    dependencies=[Depends(no_demo("outbound"))],
+)
 def test_webhook(webhook_id: uuid.UUID, db: DB, user: CurrentUser) -> WebhookTestOut:
     """Send a test message now and report what happened."""
     hook = webhooks.get_own(db, user, webhook_id)

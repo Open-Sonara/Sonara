@@ -4,14 +4,16 @@ import logging
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Query, Request, Response, status
+from fastapi import APIRouter, Depends, Query, Request, Response, status
 from fastapi.responses import RedirectResponse
 from pydantic import Field
 
 from sonara.api.cookies import clear_session_cookies, cookie_secure, set_session_cookies
-from sonara.api.deps import DB, Auth, ClientIP, Limiter, OptionalAuth
-from sonara.core.errors import ServiceUnavailable, TwoFactorRequired
+from sonara.api.deps import DB, Auth, ClientIP, Limiter, OptionalAuth, no_demo
+from sonara.core.config import get_settings
+from sonara.core.errors import NotFound, ServiceUnavailable, TwoFactorRequired
 from sonara.core.qr import qr_svg
+from sonara.core.ratelimit import Limit
 from sonara.core.timeutil import utcnow
 from sonara.models import User
 from sonara.schemas.accounts import (
@@ -28,7 +30,7 @@ from sonara.schemas.accounts import (
     UserOut,
 )
 from sonara.schemas.common import Items, Schema, UTCDateTime
-from sonara.services import audit, notifications, oidc, two_factor
+from sonara.services import audit, demo, notifications, oidc, two_factor
 from sonara.services import auth as auth_service
 from sonara.services.auth import IssuedSession, find_valid_invite
 
@@ -136,14 +138,14 @@ def two_factor_status(db: DB, ctx: Auth) -> TwoFactorStatus:
                            available=ctx.user.password_set)  # fmt: skip
 
 
-@router.post("/2fa/setup", response_model=TwoFactorSetupOut)
+@router.post("/2fa/setup", response_model=TwoFactorSetupOut, dependencies=[Depends(no_demo("account"))])
 def two_factor_setup(body: PasswordIn, db: DB, ctx: Auth) -> TwoFactorSetupOut:
     """Start setting up an authenticator app: scan the QR code (or type the secret), then confirm a code."""
     setup = two_factor.start_setup(db, ctx.user, body.password)
     return TwoFactorSetupOut(secret=setup.secret, otpauth_url=setup.uri, qr_svg=qr_svg(setup.uri))
 
 
-@router.post("/2fa/enable", response_model=RecoveryCodesOut)
+@router.post("/2fa/enable", response_model=RecoveryCodesOut, dependencies=[Depends(no_demo("account"))])
 def two_factor_enable(body: CodeIn, db: DB, ctx: Auth, ip: ClientIP) -> RecoveryCodesOut:
     """Turn two-factor sign-in on. Other sessions are signed out. The recovery codes are shown only now."""
     codes = two_factor.confirm_setup(
@@ -152,13 +154,17 @@ def two_factor_enable(body: CodeIn, db: DB, ctx: Auth, ip: ClientIP) -> Recovery
     return RecoveryCodesOut(recovery_codes=codes)
 
 
-@router.post("/2fa/disable", status_code=status.HTTP_204_NO_CONTENT)
+@router.post(
+    "/2fa/disable", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(no_demo("account"))]
+)
 def two_factor_disable(body: DisableIn, db: DB, ctx: Auth, ip: ClientIP) -> Response:
     two_factor.disable(db, ctx.user, password=body.password, code=body.code, ip_address=ip)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-@router.post("/2fa/recovery-codes", response_model=RecoveryCodesOut)
+@router.post(
+    "/2fa/recovery-codes", response_model=RecoveryCodesOut, dependencies=[Depends(no_demo("account"))]
+)
 def two_factor_recovery_codes(body: PasswordIn, db: DB, ctx: Auth) -> RecoveryCodesOut:
     """Replace the recovery codes; the old ones stop working."""
     return RecoveryCodesOut(recovery_codes=two_factor.new_recovery_codes(db, ctx.user, body.password))
@@ -215,7 +221,7 @@ def oidc_start(
     return response
 
 
-@router.post("/oidc/link", response_model=OidcLinkOut)
+@router.post("/oidc/link", response_model=OidcLinkOut, dependencies=[Depends(no_demo("account"))])
 def oidc_link(request: Request, response: Response, db: DB, ctx: Auth) -> OidcLinkOut:
     """Link your identity-provider account to this Sonara account: open the returned URL in this browser."""
     try:
@@ -256,6 +262,8 @@ def logout(request: Request, db: DB, ctx: OptionalAuth) -> Response:
     # Logout is allowed without CSRF: the worst a forged request can do is sign the user out.
     if ctx is not None:
         auth_service.revoke_session(db, ctx.require_session())
+        if demo.is_guest(ctx.user):
+            demo.remove(db, ctx.user)  # a guest that signs out is gone, with everything it made
     response = Response(status_code=status.HTTP_204_NO_CONTENT)
     clear_session_cookies(request, response)
     return response
@@ -279,9 +287,11 @@ def me(ctx: Auth, db: DB) -> MeResponse:
         csrf_token=ctx.require_session().csrf_token,
         session=SessionInfo(id=ctx.require_session().id, expires_at=ctx.require_session().expires_at),
         features=ServerFeatures(
-            offline_downloads=get_group(db, "audio", AudioSettings).offline_downloads,
+            offline_downloads=get_group(db, "audio", AudioSettings).offline_downloads
+            and not demo.is_guest(ctx.user),
             webhooks=get_group(db, "notifications", NotificationSettings).webhooks_enabled,
             single_sign_on=oidc.configured(oidc.config(db)),
+            demo=demo.info_for(ctx.user),
         ),
     )
 
@@ -299,7 +309,7 @@ def revoke_session(session_id: uuid.UUID, db: DB, ctx: Auth) -> Response:
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-@router.post("/password", status_code=status.HTTP_204_NO_CONTENT)
+@router.post("/password", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(no_demo("account"))])
 def change_password(body: PasswordChangeIn, db: DB, ctx: Auth, ip: ClientIP) -> Response:
     auth_service.change_password(
         db,
@@ -310,6 +320,40 @@ def change_password(body: PasswordChangeIn, db: DB, ctx: Auth, ip: ClientIP) -> 
         ip_address=ip,
     )
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+class DemoInfo(Schema):
+    enabled: bool
+    guest_hours: int | None
+    restricted: dict[str, str]
+
+
+@router.get("/demo", response_model=DemoInfo)
+def demo_info() -> DemoInfo:
+    """Whether this server is a public demo (``SONARA_DEMO_MODE``) and what guests can't do."""
+    return DemoInfo(**demo.public_info())
+
+
+@router.post("/demo", response_model=SessionResponse, status_code=status.HTTP_201_CREATED,
+             responses={404: {"description": "Demo mode is off"}, 503: {"description": "The demo is full"}})  # fmt: skip
+def start_demo(
+    request: Request, response: Response, db: DB, limiter: Limiter, ip: ClientIP
+) -> SessionResponse:
+    """Sign in as a new temporary guest. The guest and everything it creates are deleted after
+    ``SONARA_DEMO_GUEST_HOURS``; the session ends then too."""
+    if not demo.enabled():
+        raise NotFound("This server isn't a demo.")
+    if ip:
+        limiter.consume(Limit(f"demo:ip:{ip}", get_settings().demo_guests_per_ip, 3600))
+    guest = demo.create_guest(db)
+    issued = auth_service.create_session(db, guest.user, user_agent=request.headers.get("user-agent"),
+                                         ip_address=ip, persistent=True)  # fmt: skip
+    issued.session.expires_at = guest.expires_at
+    guest.user.last_login_at = utcnow()
+    db.flush()
+    audit.record(db, "auth.demo_guest", actor=guest.user, target_type="user", target_id=guest.user.id,
+                 ip_address=ip, details={"expires_at": guest.expires_at.isoformat()})  # fmt: skip
+    return session_response(request, response, guest.user, issued, include_token=False)
 
 
 @router.get("/invites/{token}", response_model=InviteValidation)

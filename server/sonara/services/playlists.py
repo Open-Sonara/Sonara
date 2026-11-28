@@ -253,9 +253,13 @@ def _validate_name(name: str) -> str:
     return value
 
 
-def _validate_visibility(visibility: str) -> str:
+def _validate_visibility(visibility: str, user: User | None = None) -> str:
     if visibility not in ("private", "shared", "authenticated"):
         raise ValidationFailed({"visibility": ["must be 'private', 'shared' or 'authenticated'"]})
+    if visibility != "private" and user is not None and user.kind == "demo":
+        from sonara.services import demo
+
+        demo.refuse(user, "public_sharing")
     return visibility
 
 
@@ -322,7 +326,7 @@ def create_playlist(
         name=_validate_name(name),
         description=description.strip()[:2000],
         folder_id=folder_id,
-        visibility=_validate_visibility(visibility),
+        visibility=_validate_visibility(visibility, user),
         position=key_between(_last_playlist_position(db, user, folder_id), None),
     )
     playlist.owner = user
@@ -355,7 +359,7 @@ def update_playlist(
             record_activity(db, playlist, user, "description_changed", {})
             playlist.description = description
     if "visibility" in fields:
-        visibility = _validate_visibility(str(fields["visibility"]))
+        visibility = _validate_visibility(str(fields["visibility"]), user)
         if visibility != playlist.visibility:
             record_activity(
                 db, playlist, user, "visibility_changed", {"from": playlist.visibility, "to": visibility}
@@ -867,7 +871,10 @@ def merge(
 
 
 def find_people(db: Session, user: User, q: str, *, limit: int = 20) -> list[User]:
-    """Active users other than user whose username or display name contains q."""
+    """Active users other than user whose username or display name contains q. Demo guests find nobody (and
+    are never found: only people are listed)."""
+    if user.kind == "demo":
+        return []
     stmt = select(User).where(User.id != user.id, User.is_active.is_(True), User.kind == "person")
     needle = q.strip().lower()
     if needle:
@@ -917,7 +924,9 @@ def set_member(
     if user_id == playlist.owner_id:
         raise ValidationFailed({"user_id": ["the owner already has full access"]})
     target = db.get(User, user_id)
-    if target is None or not target.is_active:
+    if (
+        target is None or not target.is_active or target.kind != "person"
+    ):  # never module accounts or demo guests
         raise ValidationFailed({"user_id": ["user not found"]})
     if role == "collaborator":
         if playlist.kind not in MANUAL_KINDS:

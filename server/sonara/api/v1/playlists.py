@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, File, Query, Response, UploadFile, statu
 from fastapi.responses import StreamingResponse
 from pydantic import Field
 
-from sonara.api.deps import DB, CurrentUser, require
+from sonara.api.deps import DB, CurrentUser, no_demo, require
 from sonara.api.v1._playlists import playlist_out, playlist_outs
 from sonara.api.v1._tracks import track_outs
 from sonara.core.errors import Forbidden, NotFound, ValidationFailed
@@ -229,6 +229,8 @@ def export(
     format: Literal["m3u8", "json", "csv"] = "m3u8",
     paths: Literal["absolute", "relative", "url"] = "absolute",
 ) -> Response:
+    if paths == "absolute" and user.kind == "demo":
+        paths = "url"  # demo guests don't see where the server keeps files
     exported = svc.export_playlist(db, svc.get_visible(db, playlist_id, user), format, paths=paths)
     return Response(
         exported.content,
@@ -237,7 +239,9 @@ def export(
     )
 
 
-@router.put("/playlists/{playlist_id}/artwork", response_model=PlaylistOut)
+@router.put(
+    "/playlists/{playlist_id}/artwork", response_model=PlaylistOut, dependencies=[Depends(no_demo("uploads"))]
+)
 def set_cover(
     playlist_id: uuid.UUID, db: DB, user: CurrentUser, file: Annotated[UploadFile, File()]
 ) -> PlaylistOut:
@@ -313,7 +317,11 @@ def list_members(playlist_id: uuid.UUID, db: DB, user: CurrentUser) -> MembersOu
     return _members_out(db, playlist)
 
 
-@router.put("/playlists/{playlist_id}/members/{member_id}", response_model=MembersOut)
+@router.put(
+    "/playlists/{playlist_id}/members/{member_id}",
+    response_model=MembersOut,
+    dependencies=[Depends(no_demo("public_sharing"))],
+)
 def set_member(
     playlist_id: uuid.UUID, member_id: uuid.UUID, body: MemberIn, db: DB, user: CurrentUser
 ) -> MembersOut:

@@ -8,7 +8,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, Query, Response, status
 from pydantic import Field
 
-from sonara.api.deps import DB, Auth, ClientIP, CurrentUser, require
+from sonara.api.deps import DB, Auth, ClientIP, CurrentUser, no_demo, require
 from sonara.core.errors import Forbidden
 from sonara.models import ApiKey, PublicProfile, User, WidgetToken
 from sonara.models.developer import API_SCOPES
@@ -150,7 +150,12 @@ def list_keys(db: DB, user: CurrentUser, ctx: Auth) -> dict[str, Any]:
     return {"items": [_key(k) for k in api_keys.list_for(db, user)], "scopes": list(API_SCOPES)}
 
 
-@router.post("/me/api-keys", status_code=status.HTTP_201_CREATED, response_model=ApiKeyCreated)
+@router.post(
+    "/me/api-keys",
+    status_code=status.HTTP_201_CREATED,
+    response_model=ApiKeyCreated,
+    dependencies=[Depends(no_demo("account"))],
+)
 def create_key(body: ApiKeyIn, db: DB, user: CurrentUser, ctx: Auth, ip: ClientIP) -> ApiKeyCreated:
     _no_keys(ctx)
     key, token = api_keys.create(
@@ -181,7 +186,12 @@ def list_widgets(db: DB, user: Listener, ctx: Auth) -> dict[str, Any]:
             "defaults": widgets.WidgetOptions().model_dump(), "fonts": list(widgets.FONTS)}  # fmt: skip
 
 
-@router.post("/me/widgets", status_code=status.HTTP_201_CREATED, response_model=WidgetOut)
+@router.post(
+    "/me/widgets",
+    status_code=status.HTTP_201_CREATED,
+    response_model=WidgetOut,
+    dependencies=[Depends(no_demo("public_sharing"))],
+)
 def create_widget(body: WidgetIn, db: DB, user: Listener, ctx: Auth) -> WidgetOut:
     _no_keys(ctx)
     widget, _token = widgets.create(
@@ -190,7 +200,9 @@ def create_widget(body: WidgetIn, db: DB, user: Listener, ctx: Auth) -> WidgetOu
     return _widget(widget)
 
 
-@router.patch("/me/widgets/{widget_id}", response_model=WidgetOut)
+@router.patch(
+    "/me/widgets/{widget_id}", response_model=WidgetOut, dependencies=[Depends(no_demo("public_sharing"))]
+)
 def update_widget(widget_id: uuid.UUID, body: WidgetPatch, db: DB, user: Listener, ctx: Auth) -> WidgetOut:
     _no_keys(ctx)
     widget = widgets.update_widget(db, widgets.own(db, user, widget_id), name=body.name, options=body.options,
@@ -231,7 +243,9 @@ def get_profile(db: DB, user: CurrentUser, ctx: Auth) -> ProfileOut:
     return _profile(now_playing.profile(db, user.id))
 
 
-@router.put("/me/public-profile", response_model=ProfileOut)
+@router.put(
+    "/me/public-profile", response_model=ProfileOut, dependencies=[Depends(no_demo("public_sharing"))]
+)
 def put_profile(body: ProfileIn, db: DB, user: CurrentUser, ctx: Auth, ip: ClientIP) -> ProfileOut:
     _no_keys(ctx)
     row = now_playing.update_profile(

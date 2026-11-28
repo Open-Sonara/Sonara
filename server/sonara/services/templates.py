@@ -104,7 +104,9 @@ def apply(db: Session, user: User, manifest: TemplateManifest, *, name: str | No
                                    folder_id=None, visibility="private", config=config)  # fmt: skip
         return {"kind": "smart_playlist", "playlist_id": str(playlist.id), "name": playlist.name}
     if manifest.kind == "widget":
-        from sonara.services import widgets
+        from sonara.services import demo, widgets
+
+        demo.refuse(user, "public_sharing")  # widgets are public pages
 
         widget, _ = widgets.create(db, user, name=title, options=dict(content.get("options") or {}),
                                    allowed_domains=list(content.get("allowed_domains") or []))  # fmt: skip

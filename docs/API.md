@@ -57,6 +57,7 @@ Cursor-based. Request: `?limit=50&cursor=<opaque>` (`limit` 1–200, default 50)
 | 403 | `csrf_failed` | Missing/incorrect `X-CSRF-Token`. |
 | 403 | `account_disabled` | Account is disabled. |
 | 403 | `registration_closed` | Public registration disabled and no valid invite. |
+| 403 | `demo_restricted` | Demo mode: guests can't use this feature; `details.feature` is one of the `restricted` keys of `GET /auth/demo`. |
 | 404 | `not_found` | Resource does not exist or is not visible to the caller. |
 | 409 | `conflict` | Uniqueness or state conflict (e.g. username taken). |
 | 409 | `setup_already_completed` | Setup endpoint called after setup. |
@@ -84,6 +85,7 @@ Readiness: database and Redis reachable, migrations applied. → `200 {"status":
   "api_version": "v1",
   "setup_completed": true,
   "registration_open": false,
+  "demo_mode": false,
   "server_time": "2026-11-27T18:04:05Z",
   "maintenance": { "enabled": false, "message": "" }
 }
@@ -237,13 +239,13 @@ Optional sign-in through an identity provider such as Authentik, Authelia, Keycl
 - `POST /auth/password` accepts a missing `current_password` for accounts without a password, so they can set one.
 
 ### `POST /auth/logout` ✅
-Revokes the current session, clears cookies. → `204`.
+Revokes the current session, clears cookies. → `204`. A demo guest that signs out is deleted right away, with everything it created.
 
 ### `POST /auth/refresh` ✅
 Rotates the session token (old token invalid immediately). → `200` session response.
 
 ### `GET /auth/me` ✅
-→ `200 { "user": User, "preferences": Preferences, "csrf_token": "…", "session": {…}, "features": { "offline_downloads", "webhooks", "single_sign_on" } }` or `401 unauthenticated`. `features` are the server-wide switches the client needs (`audio.offline_downloads`, `notifications.webhooks_enabled`, single sign-on configured).
+→ `200 { "user": User, "preferences": Preferences, "csrf_token": "…", "session": {…}, "features": { "offline_downloads", "webhooks", "single_sign_on", "demo" } }` or `401 unauthenticated`. `features` are the server-wide switches the client needs (`audio.offline_downloads`, `notifications.webhooks_enabled`, single sign-on configured). `demo` is `null` unless demo mode is on; then `{ "guest": true, "expires_at": "…", "guest_hours": 3, "restricted": { "<feature>": "<description>" } }` (`guest: false`, `expires_at: null` and an empty `restricted` for the operator's own accounts). `offline_downloads` is `false` for guests.
 
 ### `GET /auth/sessions` ✅
 → `{ "items": [ { "id", "user_agent", "ip_address", "created_at", "last_seen_at", "expires_at", "current": true } ] }`
@@ -258,7 +260,28 @@ Body `{ "current_password": "…", "new_password": "…" }` → `204`. Revokes a
 → `{ "valid": true, "role": "user", "email": null, "expires_at": "…" }` (`valid: false` with other fields null for unknown/expired/used tokens).
 
 ### `POST /auth/register` ✅ (public)
-Body `{ "username", "password", "display_name": null, "email": null, "invite_token": null }`. Allowed when public registration is enabled (`accounts.public_registration`) or a valid invite is supplied. → `201` session response. Errors: `403 registration_closed`, `409 conflict`, `422`, `429`.
+Body `{ "username", "password", "display_name": null, "email": null, "invite_token": null }`. Allowed when public registration is enabled (`accounts.public_registration`) or a valid invite is supplied; in demo mode only with an invite. → `201` session response. Errors: `403 registration_closed`, `409 conflict`, `422`, `429`.
+
+### Demo mode ✅ (`SONARA_DEMO_MODE`)
+A public demo server: visitors try Sonara without an account. Each visitor gets a temporary guest account (`users.kind = "demo"`, role `demo` with `library.view`, `library.stream`, `playlists.create`, `imports.create`); after `SONARA_DEMO_GUEST_HOURS` (default 3) the guest and everything it created are deleted (checked every ten minutes, and at once when it signs out). Guests are never listed to anyone, and nobody is listed to guests. The operator's own accounts are ordinary accounts. Public registration is closed while demo mode is on.
+
+- `GET /auth/demo` (public) → `{ "enabled": true, "guest_hours": 3, "restricted": { "<feature>": "<description>" } }` (`enabled: false`, `guest_hours: null`, `restricted: {}` when off).
+- `POST /auth/demo` (public) → `201` session response for a new guest (session and cookies end when the guest does). `404` when demo mode is off; `429` after `SONARA_DEMO_GUESTS_PER_IP` new guests from one address in an hour; `503 service_unavailable` when `SONARA_DEMO_MAX_GUESTS` guests exist.
+
+What guests can't do answers `403 demo_restricted` with `details.feature`:
+
+| Feature | Refused for guests |
+|---------|--------------------|
+| `uploads` | `PUT /playlists/{id}/artwork` |
+| `file_downloads` | Offline downloads (`features.offline_downloads` is false); playlist exports use stream addresses instead of file paths |
+| `acquisition` | `POST /imports/{id}/find`, `POST /me/wishlist/{id}/find-source` (download requests need `acquisition.request`, which guests don't have) |
+| `outbound` | `POST/PATCH /subscriptions`, `POST /subscriptions/{id}/sync`, `POST /imports/youtube`, feed links in `POST /integrations/resolve` and `/integrations/import`, `POST/PATCH /me/webhooks` and `…/test`, `POST/PATCH /me/event-webhooks` and `…/test` |
+| `public_sharing` | Playlists other than `private` (create, update, smart playlists), `PUT /playlists/{id}/members/{user}`, `POST/PATCH /me/widgets`, widget templates, `PUT /me/public-profile` |
+| `account` | `POST /auth/password`, two-step sign-in setup, `POST /auth/oidc/link`, email in `PATCH /me`, `POST /me/api-keys`, Spotify and TIDAL account linking (`…/authorize`, `…/complete`) |
+| `paid_services` | `POST /recognition/listen` uses recognition modules only (refused when there are none) |
+| `shared_changes` | `POST /tracks/{id}/lyrics/fetch`, `POST /tracks/{id}/original/search`, `POST /compilations/{id}/process` |
+
+Matches confirmed in a guest's imports aren't remembered as library-wide service links. Guests' Rewind challenges are deleted with them. Administration needs permissions guests don't have.
 
 ---
 

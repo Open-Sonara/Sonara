@@ -121,6 +121,10 @@ def _collection(db: Session, user: User, url: str) -> tuple[Any, ExternalCollect
     if not url.lower().startswith(("http://", "https://")):
         raise ValidationFailed({"url": ["paste a link that starts with https://"]})
     ref = registry.detect(url)
+    if (ref is None or ref.provider == "feeds") and user.kind == "demo":
+        from sonara.services import demo
+
+        demo.refuse(user, "outbound")  # feeds are fetched from any address
     if ref is None and "feeds" not in disabled(db):
         from sonara.providers.catalog import feeds
 
@@ -224,6 +228,9 @@ def link_import_matches(db: Session, batch: Any) -> int:
     provider = PROVIDER_OF_SOURCE.get(batch.source_type)
     if provider is None:
         return 0
+    owner = db.get(User, batch.owner_id)
+    if owner is not None and owner.kind == "demo":
+        return 0  # demo guests' matches aren't remembered library-wide
     count = 0
     for entry in db.scalars(select(ImportEntry).where(ImportEntry.batch_id == batch.id, ImportEntry.status == "matched",
                                                       ImportEntry.source_id.is_not(None), ImportEntry.track_id.is_not(None))):  # fmt: skip

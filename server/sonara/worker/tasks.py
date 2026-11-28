@@ -32,6 +32,22 @@ def purge_sessions(entity_id: str | None = None) -> int:
     return removed
 
 
+@celery_app.task(name="demo.purge", queue="default")
+def demo_purge(entity_id: str | None = None) -> int:
+    from sonara.services import demo
+
+    try:
+        with session_scope() as db:
+            removed = demo.purge(db)
+    except Exception as exc:
+        _record("demo.purge", entity_id, f"{type(exc).__name__}: {exc}")
+        raise
+    _record("demo.purge", entity_id, None)
+    if removed:
+        logger.info("removed expired demo guests", extra={"removed": removed})
+    return removed
+
+
 @celery_app.task(name="library.scan", queue="default")
 def library_scan(scan_id: str) -> str:
     from sonara.services.library import scanner

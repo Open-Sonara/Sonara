@@ -8,7 +8,7 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, Depends, File, Form, Query, Response, UploadFile, status
 from pydantic import Field
 
-from sonara.api.deps import DB, require
+from sonara.api.deps import DB, no_demo, require
 from sonara.api.v1._tracks import track_outs
 from sonara.core.errors import ValidationFailed
 from sonara.models import ImportBatch, ImportEntry, User
@@ -294,7 +294,12 @@ def apply(batch_id: uuid.UUID, body: ApplyIn, db: DB, user: Importer) -> ApplyOu
     return ApplyOut(import_=ImportOut.from_batch(batch), playlist=playlist_out(db, user, playlist))
 
 
-@router.post("/{batch_id}/find", response_model=FindOut, status_code=status.HTTP_202_ACCEPTED)
+@router.post(
+    "/{batch_id}/find",
+    response_model=FindOut,
+    status_code=status.HTTP_202_ACCEPTED,
+    dependencies=[Depends(no_demo("acquisition"))],
+)
 def find_sources(batch_id: uuid.UUID, body: FindIn, db: DB, user: Importer) -> FindOut:
     """Search YouTube for entries not in the library; optionally download confident matches."""
     from sonara.services.imports import find

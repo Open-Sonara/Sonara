@@ -8,7 +8,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, Query, Response, status
 from pydantic import Field
 
-from sonara.api.deps import DB, ClientIP, require
+from sonara.api.deps import DB, ClientIP, no_demo, require
 from sonara.core.errors import ValidationFailed
 from sonara.models import AcquisitionSource, DownloadJob, User
 from sonara.providers.acquisition import registry
@@ -273,7 +273,9 @@ def revoke_source(source_id: uuid.UUID, db: DB, user: Manager, ip: ClientIP) -> 
 # --- YouTube playlist import ----------------------------------------------------------------------------------
 
 
-@router.post("/imports/youtube", status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/imports/youtube", status_code=status.HTTP_201_CREATED, dependencies=[Depends(no_demo("outbound"))]
+)
 def import_youtube(body: YouTubeImportIn, db: DB, user: Importer) -> dict[str, object]:
     from sonara.api.v1.imports import ImportOut
     from sonara.providers.acquisition.youtube import parse_source

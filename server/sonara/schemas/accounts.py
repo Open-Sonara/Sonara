@@ -148,6 +148,9 @@ class ServerFeatures(Schema):
     offline_downloads: bool
     webhooks: bool
     single_sign_on: bool
+    # Demo mode (SONARA_DEMO_MODE): whether this account is a temporary guest, when it's removed, and what
+    # guests can't do (feature -> description). None when demo mode is off.
+    demo: dict[str, Any] | None = None
 
 
 class MeResponse(Schema):

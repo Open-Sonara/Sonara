@@ -9,7 +9,7 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, Depends, Query, Response, status
 from pydantic import Field
 
-from sonara.api.deps import DB, ClientIP, require
+from sonara.api.deps import DB, ClientIP, no_demo, require
 from sonara.models import SourceSubscription, SourceSyncRun, SubscriptionEntry, User
 from sonara.schemas.common import Items, Schema, UTCDateTime
 from sonara.services import subscriptions as svc
@@ -175,7 +175,12 @@ def list_subscriptions(db: DB, user: Subscriber) -> Items[SubscriptionOut]:
     return Items(items=[SubscriptionOut.build(db, s) for s in svc.list_subscriptions(db, user)])
 
 
-@router.post("", response_model=SubscriptionOut, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "",
+    response_model=SubscriptionOut,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(no_demo("outbound"))],
+)
 def create_subscription(body: SubscriptionIn, db: DB, user: Subscriber, ip: ClientIP) -> SubscriptionOut:
     sub = svc.create(
         db, user, url=body.url, name=body.name, mode=body.mode, acquisition_mode=body.acquisition_mode,
@@ -191,7 +196,7 @@ def get_subscription(sub_id: uuid.UUID, db: DB, user: Subscriber) -> Subscriptio
     return SubscriptionOut.build(db, svc.get(db, user, sub_id))
 
 
-@router.patch("/{sub_id}", response_model=SubscriptionOut)
+@router.patch("/{sub_id}", response_model=SubscriptionOut, dependencies=[Depends(no_demo("outbound"))])
 def update_subscription(
     sub_id: uuid.UUID, body: SubscriptionUpdateIn, db: DB, user: Subscriber
 ) -> SubscriptionOut:
@@ -208,7 +213,12 @@ def delete_subscription(
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-@router.post("/{sub_id}/sync", response_model=SyncRunOut, status_code=status.HTTP_202_ACCEPTED)
+@router.post(
+    "/{sub_id}/sync",
+    response_model=SyncRunOut,
+    status_code=status.HTTP_202_ACCEPTED,
+    dependencies=[Depends(no_demo("outbound"))],
+)
 def sync_now(sub_id: uuid.UUID, db: DB, user: Subscriber) -> SyncRunOut:
     run, _created = svc.request_sync(db, svc.get(db, user, sub_id), trigger="manual")
     db.flush()

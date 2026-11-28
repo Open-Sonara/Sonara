@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, Query, Response, status
 from pydantic import Field, model_validator
 from sqlalchemy import select
 
-from sonara.api.deps import DB, CurrentUser, require
+from sonara.api.deps import DB, CurrentUser, no_demo, require
 from sonara.api.v1._tracks import track_outs
 from sonara.core.errors import NotFound
 from sonara.models import DiscoveryCandidate, ExternalRecording, FollowedArtist, Track, User, WishlistItem
@@ -319,7 +319,11 @@ def delete_wishlist(item_id: uuid.UUID, db: DB, user: Listener) -> Response:
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-@router.post("/me/wishlist/{item_id}/find-source", response_model=WishlistOut)
+@router.post(
+    "/me/wishlist/{item_id}/find-source",
+    response_model=WishlistOut,
+    dependencies=[Depends(no_demo("acquisition"))],
+)
 def find_source(item_id: uuid.UUID, db: DB, user: Listener) -> WishlistOut:
     """Look for it among authorized sources (no download yet)."""
     return _wishlist(db, user, [wishlist.find_source(db, user, wishlist.get(db, user, item_id))])[0]
@@ -421,7 +425,11 @@ def get_original(track_id: uuid.UUID, db: DB, user: Listener) -> OriginalOut:
     return _original(db, user, _track(db, track_id))
 
 
-@router.post("/tracks/{track_id}/original/search", response_model=OriginalOut)
+@router.post(
+    "/tracks/{track_id}/original/search",
+    response_model=OriginalOut,
+    dependencies=[Depends(no_demo("shared_changes"))],
+)
 def search_original(track_id: uuid.UUID, db: DB, user: Listener) -> OriginalOut:
     track = _track(db, track_id)
     originals.search(db, track)

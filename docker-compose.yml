@@ -30,6 +30,11 @@ x-server: &server
     SONARA_WORKER_CONCURRENCY: ${SONARA_WORKER_CONCURRENCY:-4}
     SONARA_MAX_TRANSCODES: ${SONARA_MAX_TRANSCODES:-2}
     SONARA_LOG_LEVEL: ${SONARA_LOG_LEVEL:-INFO}
+    # A public demo with temporary guest accounts (see DEMO.md in Sonara-Docs).
+    SONARA_DEMO_MODE: ${SONARA_DEMO_MODE:-false}
+    SONARA_DEMO_GUEST_HOURS: ${SONARA_DEMO_GUEST_HOURS:-3}
+    SONARA_DEMO_MAX_GUESTS: ${SONARA_DEMO_MAX_GUESTS:-100}
+    SONARA_DEMO_GUESTS_PER_IP: ${SONARA_DEMO_GUESTS_PER_IP:-5}
   volumes:
     # Sonara's data: config and secret key, artwork, cache, backups, downloads, inbox, quarantine.
     - ${SONARA_DATA_PATH:-./data}:/data

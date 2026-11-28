@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from sonara import __version__
 from sonara.api.deps import DB, ClientIP, CurrentUser, require
+from sonara.core.config import get_settings
 from sonara.core.pagination import DEFAULT_LIMIT, MAX_LIMIT
 from sonara.core.redis import get_redis
 from sonara.core.timeutil import utcnow
@@ -75,6 +76,7 @@ def system_info(db: DB) -> SystemInfo:
         api_version="v1",
         setup_completed=setup_service.is_completed(db),
         registration_open=auth_service.registration_open(db),
+        demo_mode=get_settings().demo_mode,
         server_time=utcnow(),
         maintenance=MaintenanceInfo(enabled=state.maintenance_mode, message=state.message),
     )

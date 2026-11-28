@@ -8,7 +8,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query
 from pydantic import Field
 
-from sonara.api.deps import DB, ClientIP, require
+from sonara.api.deps import DB, ClientIP, no_demo, require
 from sonara.core.errors import Forbidden, ServiceUnavailable
 from sonara.models import Track, TrackLyrics, User
 from sonara.schemas.common import Schema, UTCDateTime
@@ -75,7 +75,11 @@ def get_lyrics(track_id: uuid.UUID, db: DB, _: Viewer) -> LyricsOut:
     return LyricsOut.build(db, track, db.get(TrackLyrics, track.id))
 
 
-@router.post("/tracks/{track_id}/lyrics/fetch", response_model=LyricsOut)
+@router.post(
+    "/tracks/{track_id}/lyrics/fetch",
+    response_model=LyricsOut,
+    dependencies=[Depends(no_demo("shared_changes"))],
+)
 def fetch_lyrics(
     track_id: uuid.UUID, db: DB, user: Viewer, force: Annotated[bool, Query()] = False
 ) -> LyricsOut:

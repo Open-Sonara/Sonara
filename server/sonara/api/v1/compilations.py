@@ -8,7 +8,7 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, Depends, Response, status
 from pydantic import ConfigDict, Field, model_validator
 
-from sonara.api.deps import DB, require
+from sonara.api.deps import DB, no_demo, require
 from sonara.models import CompilationChapter, CompilationImport, CompilationSource, User
 from sonara.schemas.common import Items, Schema, UTCDateTime
 from sonara.services.compilations import service as svc
@@ -218,7 +218,12 @@ class ProcessIn(Schema):
     skip_duplicates: bool = True
 
 
-@router.post("/{import_id}/process", response_model=ImportOut, status_code=status.HTTP_202_ACCEPTED)
+@router.post(
+    "/{import_id}/process",
+    response_model=ImportOut,
+    status_code=status.HTTP_202_ACCEPTED,
+    dependencies=[Depends(no_demo("shared_changes"))],
+)
 def process(import_id: uuid.UUID, body: ProcessIn, db: DB, user: Importer) -> ImportOut:
     """Make the tracks: ``virtual`` (parts that play the original; no copies) or ``split`` (files, needs FFmpeg and
     ``library.manage``)."""

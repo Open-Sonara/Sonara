@@ -5,6 +5,7 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 ## [Unreleased]
 
 ### Added
+- Demo mode (`SONARA_DEMO_MODE=true`): a public demo where visitors press "Try the demo" and get a temporary guest account (`POST /auth/demo`). Guests play the library and use everything personal; they can't upload, use download sources, make Sonara contact addresses, share or publish anything, change account security, use paid recognition or change what other people see (`403 demo_restricted`). A guest and its data are deleted after `SONARA_DEMO_GUEST_HOURS` (default 3) or when it signs out; `SONARA_DEMO_MAX_GUESTS` and `SONARA_DEMO_GUESTS_PER_IP` bound bursts. Public registration closes; the operator's accounts are unaffected.
 - Web (Phase 24): the simple sidebar style (logo, main pages, then a plain list of playlists) chosen in Settings → Sidebar and layout; the TIDAL account card with your TIDAL playlists to import; SoundCloud's limited mode without app credentials and its authorized sources; recognition modules shown by name with "Open on Shazam" links.
 - Recognition candidates carry `provider_name`; the gateway allows TIDAL and SoundCloud artwork.
 - Phase 25, one registry (backend):
