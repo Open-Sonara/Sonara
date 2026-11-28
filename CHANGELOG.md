@@ -11,6 +11,12 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
   then on AcoustID with your own key (`SONARA_ACOUSTID_API_KEY`). Confident matches are applied automatically,
   the rest wait for review with play-while-you-review, bulk approval and rejection; MusicBrainz then fills in the
   release, genres and artwork. `/api/v1/recognition`, the `recognition` settings group, migration 0022.
+- Music services (Phase 15): one provider interface with declared capabilities and structured errors for Spotify,
+  YouTube and YouTube Music, Deezer, Apple Music (public catalog), MusicBrainz, ListenBrainz and the local library;
+  paste any supported link to see what it contains and how it matches your library, then import it through the
+  normal import flow; service ids are remembered per recording (`/tracks/{id}/identifiers`); catalog search per
+  service; ListenBrainz listening-history import; integration status, health, checks and on/off switches.
+  Services without a usable public API are listed as unavailable with the reason. Migration 0026.
 - Developer access (Phase 14): `/me/now-playing`, `/me/recently-played` and `/me/playback`; personal API keys with
   scopes (playback, library, playlists, statistics, downloads), expiry and revocation; a public profile that shares
   nothing until switched on (handle, Now Playing, history, statistics, explicit tracks hidden by default, hidden

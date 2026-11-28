@@ -194,6 +194,9 @@ The permanent local fingerprint database, one row per distinct file content: `id
 ### `track_recognitions` — Phase 11 (implemented, migration 0022)
 One recognition job per track: `id`, `track_id` (unique, FK cascade), `status` (`queued`/`matched`/`review`/`no_match`/`failed`/`applied`/`rejected`), `reason` (`untagged`/`generic_title`/`unknown_artist`/`requested`), `candidates` jsonb (best first, up to 8, with the values applying would write), `best_score`, `applied_recording_id`, `providers varchar[]`, `error`, `attempts`, `next_attempt_at`, `decided_by_id` (FK set null), `decided_at`, timestamps. Index `(status, next_attempt_at)`.
 
+### `track_external_ids` — Phase 15 (implemented, migration 0026)
+One recording's identifier at a music service: (`provider`, `external_id`) PK, `track_id` (FK cascade; index), `url`, `source` (`import`, `url_import`, `acquisition`, `manual`), `created_at`. Several services' ids point at the same local track. Migration 0026 also allows `deezer`, `apple_music` and `musicbrainz` as `import_batches.source_type`.
+
 ### `api_keys` / `widget_tokens` / `public_profiles` — Phase 14 (implemented, migration 0025)
 `api_keys`: `id`, `user_id` (FK cascade), `name`, `prefix` (first characters, to recognize a key), `token_hash` (SHA-256, unique), `scopes varchar[]`, `created_at`, `last_used_at` (updated at most every five minutes), `expires_at`, `revoked_at`. `widget_tokens`: `id`, `user_id`, `name`, `token_hash` (unique), `prefix`, `options` jsonb, `allowed_domains varchar[]`, `created_at`, `last_used_at`, `revoked_at`. `public_profiles`: `user_id` PK/FK, `handle` (unique, case-insensitive), `now_playing`, `history`, `statistics` (all false by default), `hide_explicit` (true by default), `hidden_artist_ids uuid[]`, `hidden_playlist_ids uuid[]`, `private_until`, `updated_at`. Real-time events are not stored in the database (a short replay buffer lives in Redis).
 

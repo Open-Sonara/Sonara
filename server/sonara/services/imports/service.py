@@ -419,6 +419,9 @@ def apply(
     batch.playlist_id = playlist.id
     batch.state = "applied"
     playlist_service._touch(db, playlist)
+    from sonara.services import providers
+
+    providers.link_import_matches(db, batch)
     return playlist
 
 

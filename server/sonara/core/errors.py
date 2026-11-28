@@ -129,6 +129,16 @@ class MaintenanceMode(SonaraError):
     status_code, code = 503, "maintenance"
 
 
+class IntegrationError(SonaraError):
+    """A music-service integration couldn't do what was asked: unsupported, needs an account, down…"""
+
+    def __init__(
+        self, message: str, *, code: str, status_code: int, details: dict[str, Any] | None = None
+    ) -> None:
+        super().__init__(message, details=details)
+        self.code, self.status_code = code, status_code
+
+
 class ServiceUnavailable(SonaraError):
     status_code, code = 503, "service_unavailable"
 

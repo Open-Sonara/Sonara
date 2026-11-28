@@ -1049,6 +1049,37 @@ A subscription monitors a YouTube playlist or channel, or a Spotify playlist you
 
 **Spotify sources.** `url` may be a Spotify playlist link once you have [connected Spotify](#spotify-integration-). Spotify never provides audio: each sync reads the playlist's metadata (with ISRCs), matches it against your library, and for missing songs searches YouTube with the import matching engine. `automatic` downloads only candidates at or above the auto threshold; `manual_approval` queues candidates at or above the review threshold for approval. Weaker candidates stay `unmatched` with `message: "No confident YouTube match (best score N); pick one manually."` and can be picked with the acquire endpoint above. Downloads still need an authorized source that covers the YouTube result — usually a channel grant or the provider-wide grant. `authorize_source` is rejected for Spotify links (there is nothing on Spotify to authorize). If the connection breaks (revoked access, expired refresh token), syncs fail with `last_error` and the account shows `status: "error"` until you reconnect.
 
+## Music services ✅
+
+Sonara talks to other music services through one provider interface. Every provider declares what it supports
+(capabilities below) and does only what the service's documented API, your account and its terms allow; anything
+else answers with a structured error, never a crash. The local library stays the source of truth: Sonara keeps
+working when a service is down or turned off.
+
+| Provider | Capabilities | Needs |
+|----------|--------------|-------|
+| `local` (your library) | track search, catalog metadata, artwork, authorized streaming | — |
+| `spotify` | playlist import and sync, catalog metadata, OAuth | a Spotify client ID and each user's connected account |
+| `youtube` (also YouTube Music links) | playlist import and sync, track search, music videos, authorized acquisition | yt-dlp; acquisition only from authorized sources |
+| `deezer` | track/album/artist search, playlist import (public playlists, albums, artists' top tracks), catalog metadata, artwork, 30-second previews | — |
+| `apple_music` | track/album/artist search and lookup, catalog metadata, artwork, previews (public iTunes Search API) | — (playlists need MusicKit, not used) |
+| `musicbrainz` | track search, catalog metadata, release import | — |
+| `listenbrainz` | listening-history import (public listens) | the ListenBrainz user name |
+
+Capabilities: `track_search`, `album_search`, `artist_search`, `playlist_import`, `playlist_export`, `playlist_sync`, `catalog_metadata`, `artwork`, `music_videos`, `audio_previews`, `recommendations`, `authorized_streaming`, `authorized_acquisition`, `library_import`, `history_import`, `oauth`. Services without a usable public API (TIDAL, Qobuz, SoundCloud, Bandcamp, and not yet Jamendo, the Internet Archive, podcast feeds and third-party modules) are listed as unavailable with the reason.
+
+Integration errors use `error.code` `integration_<reason>` with `details: { provider, reason }`: `unrecognized`/`unsupported` (`422`), `auth_required`/`disabled` (`409`), `not_found` (`404`), `unavailable` (`503`), `provider_error` (`502`).
+
+- `GET /integrations/providers` (`library.view`) → `{ items: [{ id, name, description, available, enabled, capabilities, requires, terms, health: { last_success_at, last_error, last_error_at, requests }, reason }] }`.
+- `PUT /integrations/providers/{id}` body `{ enabled }` (`system.manage`) — a turned-off provider is never contacted (stored in the `integrations` settings group as `disabled_providers`).
+- `POST /integrations/providers/{id}/check` (`system.manage`) → `{ ok, error?, health }`.
+- `GET /integrations/providers/{id}/search?q=&kind=track|album|artist&limit=20` (`library.view`) → `{ items }` — catalog search at that service (tracks: `{ provider, id, title, artists, album, duration_ms, isrc, explicit, release_year, url, artwork_url, preview_url }`).
+- `POST /integrations/resolve` body `{ url }` (`imports.create`) → `{ provider, kind (track | album | artist | playlist), id, url, name, owner, artwork_url, total, shown, counts: { matched, review, unmatched }, items: [{ track, match: { status, track_id, score, identifier } }], importable }` — paste any supported link: the provider and kind are detected, the metadata fetched and each track matched to your library (by known service id first, then ISRC and the version-aware matcher). Nothing changes.
+- `POST /integrations/import` body `{ url, name? }` (`imports.create`) → `201 { batch_id, name, source_type, total }` — creates a normal [playlist import](#playlist-imports--importscreate) (matching, review, apply). When it is applied, the service ids of matched tracks are remembered.
+- `GET /tracks/{id}/identifiers` (`library.view`) → `{ track_id, isrc, musicbrainz_recording_id, fingerprinted, external_ids: [{ provider, id, url, source }] }` — one recording, its identifiers at every service (from imports and acquisitions). Different versions (live, remix…) stay separate tracks.
+- `POST /me/history/import` body `{ provider: "listenbrainz", username }` (`library.stream`) → `202` — imports public listens (newest first, up to 20 000) as counted plays of matching library tracks (by MusicBrainz id, ISRC, then title and artist), each only once, and updates your statistics. Needs listening history turned on. A notification reports the result.
+- `GET /me/history/import` → `{ status: { state (queued | running | completed | failed), provider, username, fetched, added, already_known, unmatched, error? } | null }`.
+
 ## Spotify integration ✅
 
 Metadata only: Sonara reads playlist names and track metadata and never streams, downloads or decrypts Spotify audio. Each user connects their own Spotify account with the OAuth authorization-code flow with PKCE; access and refresh tokens are encrypted with the server secret (`provider_accounts`). Spotify's 2026 developer rules apply:

@@ -244,34 +244,36 @@ def delete_history(db: Session, user: User, *, since: datetime | None = None) ->
         delete(ListeningEvent).where(ListeningEvent.user_id == user.id, ListeningEvent.started_at >= since)
     )
     if affected:
-        db.execute(
-            delete(UserTrackStatistics).where(
-                UserTrackStatistics.user_id == user.id, UserTrackStatistics.track_id.in_(affected)
-            )
-        )
-        counted = ListeningEvent.counted.is_(True)
-        rebuilt = (
-            select(
-                ListeningEvent.user_id,
-                ListeningEvent.track_id,
-                func.count().filter(counted),
-                func.count().filter(ListeningEvent.completed.is_(True)),
-                func.count().filter(
-                    counted, ListeningEvent.ended_at.isnot(None), ListeningEvent.completed.is_(False)
-                ),
-                func.count().filter(ListeningEvent.skipped.is_(True)),
-                func.coalesce(func.sum(ListeningEvent.played_ms), 0),
-                func.max(ListeningEvent.started_at).filter(counted),
-            )
-            .where(ListeningEvent.user_id == user.id, ListeningEvent.track_id.in_(affected))
-            .group_by(ListeningEvent.user_id, ListeningEvent.track_id)
-        )
-        db.execute(
-            insert(UserTrackStatistics).from_select(
-                ["user_id", "track_id", "play_count", "complete_count", "partial_count", "skip_count",
-                 "total_listened_ms", "last_played_at"],
-                rebuilt,
-            )
-        )  # fmt: skip
+        rebuild_track_statistics(db, user.id, [t for t in affected if t is not None])
     mark_dirty(db, owner_id=user.id)
     return int(getattr(result, "rowcount", 0) or 0)
+
+
+def rebuild_track_statistics(db: Session, user_id: uuid.UUID, track_ids: list[uuid.UUID]) -> None:
+    """Recompute per-track play statistics from the listening history (after deleting or importing plays)."""
+    db.execute(delete(UserTrackStatistics).where(UserTrackStatistics.user_id == user_id,
+                                                 UserTrackStatistics.track_id.in_(track_ids)))  # fmt: skip
+    counted = ListeningEvent.counted.is_(True)
+    rebuilt = (
+        select(
+            ListeningEvent.user_id,
+            ListeningEvent.track_id,
+            func.count().filter(counted),
+            func.count().filter(ListeningEvent.completed.is_(True)),
+            func.count().filter(
+                counted, ListeningEvent.ended_at.isnot(None), ListeningEvent.completed.is_(False)
+            ),
+            func.count().filter(ListeningEvent.skipped.is_(True)),
+            func.coalesce(func.sum(ListeningEvent.played_ms), 0),
+            func.max(ListeningEvent.started_at).filter(counted),
+        )
+        .where(ListeningEvent.user_id == user_id, ListeningEvent.track_id.in_(track_ids))
+        .group_by(ListeningEvent.user_id, ListeningEvent.track_id)
+    )
+    db.execute(
+        insert(UserTrackStatistics).from_select(
+            ["user_id", "track_id", "play_count", "complete_count", "partial_count", "skip_count",
+             "total_listened_ms", "last_played_at"],
+            rebuilt,
+        )
+    )  # fmt: skip

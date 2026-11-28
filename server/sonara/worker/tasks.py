@@ -118,6 +118,13 @@ def analysis_run(entity_id: str | None = None) -> dict[str, int]:
     return service.run_pending()
 
 
+@celery_app.task(name="history.import", queue="default")
+def history_import(user_id: str, provider: str, username: str) -> dict[str, Any]:
+    from sonara.services import providers
+
+    return providers.run_history_import(uuid.UUID(user_id), provider, username)
+
+
 @celery_app.task(name="rewind.finalize", queue="default")
 def rewind_finalize(entity_id: str | None = None) -> int:
     from sonara.db.session import session_scope

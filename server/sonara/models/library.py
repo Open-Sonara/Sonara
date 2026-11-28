@@ -333,3 +333,23 @@ class LibraryScan(UUIDPrimaryKey, Base):
         ),
         Index("ix_library_scans_created", "created_at"),
     )
+
+
+class TrackExternalId(Base):
+    """One recording's identifier at a music service (a Spotify track, a Deezer track, a YouTube video…).
+
+    All of them point at the same local track, so a recording found on several services stays one track.
+    """
+
+    __tablename__ = "track_external_ids"
+
+    provider: Mapped[str] = mapped_column(String(24), primary_key=True)
+    external_id: Mapped[str] = mapped_column(String(200), primary_key=True)
+    track_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tracks.id", ondelete="CASCADE"), nullable=False)
+    url: Mapped[str | None] = mapped_column(Text)
+    source: Mapped[str] = mapped_column(
+        String(24), nullable=False
+    )  # import | url_import | acquisition | manual
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now(), nullable=False)
+
+    __table_args__ = (Index("ix_track_external_ids_track", "track_id"),)

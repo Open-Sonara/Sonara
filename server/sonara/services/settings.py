@@ -205,6 +205,8 @@ class IntegrationSettings(_Group):
 
     spotify_client_id: str | None = Field(default=None, max_length=64)
     spotify_redirect_uri: str | None = Field(default=None, max_length=500)
+    # Music-service providers an administrator turned off (they are never contacted).
+    disabled_providers: list[str] = Field(default_factory=list, max_length=50)
 
     @field_validator("spotify_client_id")
     @classmethod

@@ -18,6 +18,7 @@ from sonara.api.v1 import (
     metadata,
     notifications,
     playlists,
+    providers,
     public,
     recognition,
     recommendations,
@@ -63,5 +64,6 @@ for module in (
     acquisition,
     subscriptions,
     integrations,
+    providers,
 ):
     router.include_router(module.router)

@@ -1,0 +1,124 @@
+"""Music-service integrations: status and capabilities, catalog search, universal link import, recording
+identifiers and listening-history import."""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from typing import Annotated, Any, Literal
+
+from fastapi import APIRouter, Depends, Query, status
+from pydantic import Field
+
+from sonara.api.deps import DB, ClientIP, require
+from sonara.core.errors import IntegrationError, NotFound
+from sonara.models import User
+from sonara.schemas.common import Schema
+from sonara.services import audit, providers
+
+router = APIRouter(tags=["integrations"])
+Admin = Annotated[User, Depends(require("system.manage"))]
+Viewer = Annotated[User, Depends(require("library.view"))]
+Importer = Annotated[User, Depends(require("imports.create"))]
+Listener = Annotated[User, Depends(require("library.stream"))]
+STATUS = {"unsupported": 422, "unrecognized": 422, "auth_required": 409, "disabled": 409, "unavailable": 503,
+          "not_found": 404, "unknown_provider": 404, "provider_error": 502}  # fmt: skip
+
+
+@contextmanager
+def _structured() -> Iterator[None]:
+    try:
+        yield
+    except providers.ProviderProblem as exc:
+        raise IntegrationError(exc.message, code=f"integration_{exc.code}", status_code=STATUS.get(exc.code, 502),
+                               details={"provider": exc.provider, "reason": exc.code}) from exc  # fmt: skip
+
+
+def _run[T](fn: Callable[..., T], *args: Any, **kwargs: Any) -> T:
+    with _structured():
+        return fn(*args, **kwargs)
+
+
+class ProviderPatch(Schema):
+    enabled: bool
+
+
+class LinkIn(Schema):
+    url: str = Field(min_length=8, max_length=2000)
+    name: str | None = Field(default=None, max_length=200)
+
+
+class HistoryImportIn(Schema):
+    provider: Literal["listenbrainz"] = "listenbrainz"
+    username: str = Field(min_length=1, max_length=64)
+
+
+@router.get("/integrations/providers")
+def list_providers(db: DB, _: Viewer) -> dict[str, Any]:
+    """Every music service Sonara can use, with capabilities, status and health, and the ones it can't."""
+    return {"items": providers.overview(db)}
+
+
+@router.put("/integrations/providers/{provider_id}")
+def set_enabled(provider_id: str, body: ProviderPatch, db: DB, user: Admin, ip: ClientIP) -> dict[str, Any]:
+    from sonara.providers.catalog import registry
+    from sonara.services.settings import IntegrationSettings, get_group, put_group
+
+    if registry.get(provider_id) is None:
+        raise NotFound("Unknown integration.")
+    cfg = get_group(db, "integrations", IntegrationSettings)
+    off = set(cfg.disabled_providers)
+    off = off - {provider_id} if body.enabled else off | {provider_id}
+    put_group(db, "integrations", cfg.model_copy(update={"disabled_providers": sorted(off)}), actor=user)
+    audit.record(db, "integration.enable" if body.enabled else "integration.disable", actor=user, ip_address=ip,
+                 details={"provider": provider_id})  # fmt: skip
+    return next(p for p in providers.overview(db) if p["id"] == provider_id)
+
+
+@router.post("/integrations/providers/{provider_id}/check")
+def check(provider_id: str, db: DB, _: Admin) -> dict[str, Any]:
+    return _run(providers.check, db, provider_id)
+
+
+@router.get("/integrations/providers/{provider_id}/search")
+def search(
+    provider_id: str,
+    db: DB,
+    user: Viewer,
+    q: Annotated[str, Query(min_length=1, max_length=200)],
+    kind: Annotated[Literal["track", "album", "artist"], Query()] = "track",
+    limit: Annotated[int, Query(ge=1, le=50)] = 20,
+) -> dict[str, Any]:
+    return {"items": _run(providers.search, db, user, provider_id, q, kind, limit)}
+
+
+@router.post("/integrations/resolve")
+def resolve(body: LinkIn, db: DB, user: Importer) -> dict[str, Any]:
+    """What a music link contains and how it matches your library (nothing is changed)."""
+    return _run(providers.preview, db, user, body.url)
+
+
+@router.post("/integrations/import", status_code=status.HTTP_201_CREATED)
+def import_link(body: LinkIn, db: DB, user: Importer, ip: ClientIP) -> dict[str, Any]:
+    """Import a link as a playlist import (matching, review and apply work as for any import)."""
+    batch = _run(providers.import_url, db, user, body.url, body.name)
+    audit.record(db, "imports.link", actor=user, target_type="import_batch", target_id=batch.id, ip_address=ip,
+                 details={"source": batch.source_type})  # fmt: skip
+    return {"batch_id": batch.id, "name": batch.name, "source_type": batch.source_type, "total": batch.total}
+
+
+@router.get("/tracks/{track_id}/identifiers")
+def identifiers(track_id: uuid.UUID, db: DB, _: Viewer) -> dict[str, Any]:
+    """The recording's identity across services: ISRC, MusicBrainz id, fingerprint and service ids."""
+    return providers.identifiers(db, track_id)
+
+
+@router.post("/me/history/import", status_code=status.HTTP_202_ACCEPTED)
+def import_history(body: HistoryImportIn, db: DB, user: Listener) -> dict[str, Any]:
+    return _run(providers.start_history_import, db, user, body.provider, body.username)
+
+
+@router.get("/me/history/import")
+def history_import_status(user: Listener) -> dict[str, Any]:
+    return {"status": providers.history_status(user.id)}
