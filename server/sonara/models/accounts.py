@@ -5,6 +5,7 @@ from datetime import datetime
 from typing import Any
 
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     CheckConstraint,
     ForeignKey,
@@ -33,11 +34,14 @@ class User(UUIDPrimaryKey, Timestamps, Base):
     history_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
     last_login_at: Mapped[datetime | None]
     password_changed_at: Mapped[datetime] = mapped_column(server_default=func.now(), nullable=False)
+    # False for accounts created through single sign-on until the user sets a password.
+    password_set: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
 
     roles: Mapped[list[Role]] = relationship(secondary="user_roles", lazy="selectin", order_by="Role.code")
     preferences: Mapped[UserPreferences | None] = relationship(
         back_populates="user", uselist=False, cascade="all, delete-orphan", lazy="joined"
     )
+    two_factor: Mapped[TwoFactor | None] = relationship(uselist=False, lazy="selectin", viewonly=True)
 
     __table_args__ = (
         Index("uq_users_username_lower", func.lower(username), unique=True),
@@ -54,6 +58,11 @@ class User(UUIDPrimaryKey, Timestamps, Base):
 
     def has_permission(self, code: str) -> bool:
         return code in self.permission_codes
+
+    @property
+    def two_factor_enabled(self) -> bool:
+        tf = self.two_factor
+        return tf is not None and tf.enabled_at is not None and tf.secret_encrypted is not None
 
 
 class Permission(Base):
@@ -169,6 +178,43 @@ class AuthSession(UUIDPrimaryKey, Base):
     __table_args__ = (
         Index("ix_sessions_user_active", "user_id", postgresql_where=text("revoked_at IS NULL")),
         Index("ix_sessions_expires_at", "expires_at"),
+    )
+
+
+class TwoFactor(Base):
+    """A user's authenticator-app (TOTP) second factor."""
+
+    __tablename__ = "user_two_factor"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    secret_encrypted: Mapped[bytes | None] = mapped_column(LargeBinary)
+    pending_secret_encrypted: Mapped[bytes | None] = mapped_column(LargeBinary)
+    enabled_at: Mapped[datetime | None]
+    last_step: Mapped[int | None] = mapped_column(BigInteger)  # the newest code used; older ones are refused
+    # SHA-256 hashes of the unused recovery codes.
+    recovery_codes: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'[]'::jsonb")
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+
+class UserIdentity(UUIDPrimaryKey, CreatedAt, Base):
+    """An account at an OpenID Connect provider linked to a Sonara user."""
+
+    __tablename__ = "user_identities"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    provider: Mapped[str] = mapped_column(String(16), nullable=False, server_default="oidc")
+    issuer: Mapped[str] = mapped_column(String(500), nullable=False)
+    subject: Mapped[str] = mapped_column(String(255), nullable=False)
+    email: Mapped[str | None] = mapped_column(String(254))
+    last_login_at: Mapped[datetime | None]
+
+    __table_args__ = (
+        Index("uq_user_identities_subject", "issuer", "subject", unique=True),
+        Index("ix_user_identities_user", "user_id"),
     )
 
 

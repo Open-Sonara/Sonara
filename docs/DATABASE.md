@@ -358,5 +358,11 @@ Play-counting rules: an event counts as a **play** when `played_ms ≥ min(30 s,
 ### `notifications` — Phase 9 (table Phase 1, implemented in migration 0016)
 `id`, `user_id` FK (cascade), `category`, `title`, `body`, `data jsonb`, `read_at`, `created_at`, plus `group_key` (unread notifications with the same key are merged), `count` and `updated_at` (last activity, used for ordering). Indexes (user_id, created_at) and a partial index (user_id, group_key) where `read_at IS NULL`. `user_preferences.muted_notifications varchar[]` lists the categories a user turned off.
 
+### `user_two_factor` / `user_identities` — Phase 9 (implemented, migration 0018)
+`user_two_factor`: `user_id` PK/FK (cascade), `secret_encrypted` and `pending_secret_encrypted` bytea (Fernet), `enabled_at`, `last_step` bigint (newest TOTP step used; older codes are refused), `recovery_codes jsonb` (SHA-256 hashes of unused codes), `updated_at`. `user_identities`: `id`, `user_id` FK (cascade), `provider` (`oidc`), `issuer`, `subject`, `email`, `created_at`, `last_login_at`; unique (issuer, subject). `users.password_set` is false for accounts created through single sign-on until a password is set.
+
+### `webhooks` — Phase 9 (implemented, migration 0017)
+`id`, `user_id` FK (cascade), `name`, `kind` (`discord`/`generic`), `url_encrypted` bytea and `secret_encrypted` bytea null (Fernet, like provider credentials), `url_hint` (masked address for display), `categories varchar[]` (empty = all), `enabled`, `last_status`, `last_error`, `last_sent_at`, `failures` (consecutive failed deliveries), timestamps. Index on `user_id`.
+
 ### `backup_records` — Phase 10
 `id`, `kind`, `path`, `size_bytes`, `status`, `started_at`, `finished_at`, `error`.

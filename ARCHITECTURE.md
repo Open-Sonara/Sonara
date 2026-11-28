@@ -150,7 +150,8 @@ The **secret key** (`SONARA_SECRET_KEY`) derives keys for credential encryption 
 - **CSRF**: every session has a CSRF secret. It is delivered in a readable `sonara_csrf` cookie and must be echoed in the `X-CSRF-Token` header on unsafe methods when authenticating by cookie. Bearer-token requests are exempt (no ambient credentials).
 - **Rate limiting**: login and registration attempts are limited per IP and per username using Redis counters; lockouts are temporary and audited.
 - Revocation: users can list and revoke their sessions; administrators can revoke any user's sessions; password changes revoke all other sessions.
-- Optional TOTP two-factor authentication and OpenID Connect are planned (Phase 9) and designed to slot into the same session model.
+- **Two-factor sign-in** (optional, per user): TOTP secrets are encrypted like provider credentials; a correct password then yields a short-lived, single-use challenge in Redis instead of a session, and `POST /auth/login/2fa` exchanges it plus a code (or a hashed single-use recovery code) for a normal session. Used codes can't be replayed.
+- **Single sign-on** (optional): OpenID Connect authorization code flow with PKCE and a nonce, state bound to the browser by a cookie, ID tokens verified against the provider's JWKS. A successful callback creates an ordinary Sonara session, so everything downstream (CSRF, revocation, Connect) is unchanged. Identities are stored in `user_identities` by issuer and subject.
 
 ### 3.6 Authorization
 

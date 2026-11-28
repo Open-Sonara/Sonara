@@ -4,8 +4,19 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import Boolean, CheckConstraint, ForeignKey, Index, Integer, String, Text, func, text
-from sqlalchemy.dialects.postgresql import INET, JSONB
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    ForeignKey,
+    Index,
+    Integer,
+    LargeBinary,
+    String,
+    Text,
+    func,
+    text,
+)
+from sqlalchemy.dialects.postgresql import ARRAY, INET, JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from sonara.db.base import Base, CreatedAt, Timestamps, UUIDPrimaryKey
@@ -59,6 +70,33 @@ class Notification(UUIDPrimaryKey, CreatedAt, Base):
     __table_args__ = (
         Index("ix_notifications_user_created", "user_id", "created_at"),
         Index("ix_notifications_unread", "user_id", "group_key", postgresql_where=text("read_at IS NULL")),
+    )
+
+
+class Webhook(UUIDPrimaryKey, Timestamps, Base):
+    """Where a user's notifications are also sent: a Discord channel webhook or a generic JSON endpoint."""
+
+    __tablename__ = "webhooks"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    url_encrypted: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    url_hint: Mapped[str] = mapped_column(String(200), nullable=False)
+    secret_encrypted: Mapped[bytes | None] = mapped_column(LargeBinary)
+    # Empty = every category the user receives.
+    categories: Mapped[list[str]] = mapped_column(
+        ARRAY(String(32)), nullable=False, server_default=text("'{}'::varchar[]")
+    )
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
+    last_status: Mapped[str | None] = mapped_column(String(16))
+    last_error: Mapped[str | None] = mapped_column(Text)
+    last_sent_at: Mapped[datetime | None]
+    failures: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+
+    __table_args__ = (
+        Index("ix_webhooks_user", "user_id"),
+        CheckConstraint("kind IN ('discord', 'generic')", name="kind"),
     )
 
 

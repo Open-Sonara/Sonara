@@ -7,7 +7,9 @@ from sonara.models.accounts import (
     Permission,
     Role,
     RolePermission,
+    TwoFactor,
     User,
+    UserIdentity,
     UserPreferences,
     UserRole,
 )
@@ -62,7 +64,7 @@ from sonara.models.playlists import (
     UserRating,
 )
 from sonara.models.subscriptions import SourceSubscription, SourceSyncRun, SubscriptionEntry
-from sonara.models.system import AuditLog, Notification, ScheduledTask, SystemSetting
+from sonara.models.system import AuditLog, Notification, ScheduledTask, SystemSetting, Webhook
 
 __all__ = [
     "AcquisitionSource",
@@ -124,9 +126,12 @@ __all__ = [
     "TrackMood",
     "TrackSource",
     "TrackTag",
+    "TwoFactor",
     "User",
+    "UserIdentity",
     "UserPreferences",
     "UserRating",
     "UserRole",
     "UserTrackStatistics",
+    "Webhook",
 ]

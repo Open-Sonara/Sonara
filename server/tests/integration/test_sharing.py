@@ -115,7 +115,7 @@ def test_share_view_and_collaborate(app: Any, world: dict[str, Any]) -> None:
         assert sam.delete(f"/api/v1/playlists/{pl['id']}").status_code == 403
 
         # The owner hears about it once per person and change, merged while unread.
-        owner_inbox = admin.get("/api/v1/notifications").json()["items"]
+        owner_inbox = admin.get("/api/v1/notifications", params={"category": "playlists"}).json()["items"]
         assert [n["title"] for n in owner_inbox] == [
             "Sam removed 1 track from “Road Trip”",
             "Sam added 2 tracks to “Road Trip”",
@@ -243,9 +243,9 @@ def test_notification_center(app: Any, world: dict[str, Any]) -> None:
     try:
         settings = {c["key"]: c for c in sam.get("/api/v1/me/notification-settings").json()["categories"]}
         # A standard user can't download, scan the library or see system health, so those aren't offered.
-        assert set(settings) == {"playlists", "imports", "subscriptions", "security"}
-        assert settings["security"]["mutable"] is False
-        assert sam.put("/api/v1/me/notification-settings", json={"muted": ["security"]}).status_code == 422
+        assert set(settings) == {"playlists", "imports", "subscriptions", "account"}
+        assert settings["account"]["mutable"] is False
+        assert sam.put("/api/v1/me/notification-settings", json={"muted": ["account"]}).status_code == 422
 
         admin.put(f"/api/v1/playlists/{first['id']}/members/{u['sam']}", json={"role": "viewer"})
         admin.put(f"/api/v1/playlists/{second['id']}/members/{u['sam']}", json={"role": "viewer"})

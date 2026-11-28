@@ -1,12 +1,15 @@
 from __future__ import annotations
 
-from fastapi import APIRouter
+import uuid
+
+from fastapi import APIRouter, Response, status
 from sqlalchemy.exc import IntegrityError
 
-from sonara.api.deps import DB, CurrentUser
+from sonara.api.deps import DB, ClientIP, CurrentUser
 from sonara.core.errors import BadRequest, Conflict
 from sonara.models import UserPreferences
 from sonara.schemas.accounts import MeUpdateIn, PreferencesIn, PreferencesOut, UserOut
+from sonara.schemas.common import Items, Schema, UTCDateTime
 from sonara.services import accounts
 
 router = APIRouter(prefix="/me", tags=["me"])
@@ -30,6 +33,33 @@ def update_me(body: MeUpdateIn, db: DB, user: CurrentUser) -> UserOut:
             "That email address is already in use.", details={"fields": {"email": ["already in use"]}}
         ) from exc
     return UserOut.from_user(user)
+
+
+class IdentityOut(Schema):
+    id: uuid.UUID
+    provider: str
+    issuer: str
+    email: str | None
+    created_at: UTCDateTime
+    last_login_at: UTCDateTime | None
+
+
+@router.get("/identities", response_model=Items[IdentityOut])
+def list_identities(db: DB, user: CurrentUser) -> Items[IdentityOut]:
+    """Identity-provider accounts linked for single sign-on."""
+    from sonara.services import oidc
+
+    return Items(items=[IdentityOut(id=i.id, provider=i.provider, issuer=i.issuer, email=i.email,
+                                    created_at=i.created_at, last_login_at=i.last_login_at)
+                        for i in oidc.identities(db, user)])  # fmt: skip
+
+
+@router.delete("/identities/{identity_id}", status_code=status.HTTP_204_NO_CONTENT)
+def unlink_identity(identity_id: uuid.UUID, db: DB, user: CurrentUser, ip: ClientIP) -> Response:
+    from sonara.services import oidc
+
+    oidc.unlink(db, user, identity_id, ip_address=ip)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.get("/preferences", response_model=PreferencesOut)

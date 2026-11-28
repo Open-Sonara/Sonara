@@ -26,6 +26,8 @@ Sonara is licensed **AGPL-3.0-or-later**. All dependencies must be compatible. T
 | croniter | Custom cron schedules for subscriptions | MIT | 5 |
 | NumPy | Audio analysis (loudness, tempo, key) | BSD-3-Clause | 6 |
 | HTTPX | Spotify Web API and OAuth, MusicBrainz and Cover Art Archive clients | BSD-3-Clause | 4 |
+| PyJWT (with `cryptography`) | Verifying OpenID Connect ID tokens | MIT | 9 |
+| segno | QR codes (SVG) for authenticator-app setup | BSD-3-Clause | 9 |
 
 Development only: pytest (MIT), pytest-cov (MIT), fakeredis (BSD-3-Clause), ruff (MIT), mypy (MIT).
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import uuid
+from typing import Any
 
 from sonara.db.session import session_scope
 from sonara.services import auth as auth_service
@@ -169,3 +170,14 @@ def notifications_maintenance(entity_id: str | None = None) -> dict[str, int]:
         raise
     _record("maintenance.notifications", entity_id, None)
     return counts
+
+
+@celery_app.task(name="notifications.webhook", queue="default", bind=True, max_retries=3)
+def notifications_webhook(self: Any, webhook_id: str, notification: dict[str, Any]) -> str:
+    """Deliver one notification to one webhook, retrying with backoff on temporary failures."""
+    from sonara.services import webhooks
+
+    outcome = webhooks.deliver(uuid.UUID(webhook_id), notification, attempt=self.request.retries)
+    if isinstance(outcome, int):
+        raise self.retry(countdown=outcome)
+    return outcome

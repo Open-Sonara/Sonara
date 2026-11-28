@@ -183,10 +183,13 @@ Returned by login, register, refresh and setup-admin:
   "roles": ["admin"],
   "permissions": ["library.view", "library.scan", "…"],
   "history_enabled": true,
+  "two_factor_enabled": false,
+  "password_set": true,
   "created_at": "…",
   "last_login_at": "…"
 }
 ```
+`password_set` is false for accounts created through single sign-on that never set a password.
 
 ### `Preferences`
 ```json
@@ -203,6 +206,32 @@ Returned by login, register, refresh and setup-admin:
 ### `POST /auth/login` ✅
 Body: `{ "username": "zoey", "password": "…", "remember": true, "issue_token": false }`. `username` also accepts the email address. `remember: false` makes the cookie a browser-session cookie (server-side expiry still applies).
 → `200` session response + cookies. Errors: `401 invalid_credentials`, `403 account_disabled`, `429 rate_limited`.
+
+When the account has two-factor sign-in on, a correct password returns `401 two_factor_required` with `details: { challenge, methods: ["totp", "recovery"], expires_in: 300 }` and no session yet.
+
+### `POST /auth/login/2fa` ✅
+Body `{ "challenge": "…", "code": "123456" }`: a code from the authenticator app, or one of the recovery codes (case and dashes don't matter). → `200` session response, with `remember` and `issue_token` taken from the login request. A code can't be used twice, and a recovery code works once (the user gets an `account` notification with the number left). The challenge is single-use, expires after 5 minutes and closes after 5 wrong codes (`401`); codes are also limited to 10 attempts per user per 15 minutes (`429`).
+
+### Two-factor sign-in ✅
+Optional, per user, with any authenticator app (TOTP: SHA-1, 6 digits, 30 s, one step of clock drift either way).
+- `GET /auth/2fa` → `{ enabled, enabled_at, recovery_codes_left, available }`. `available` is false for accounts without a password (single sign-on only): their identity provider handles a second factor.
+- `POST /auth/2fa/setup` body `{ password }` → `{ secret, otpauth_url, qr_svg }`. `qr_svg` is an SVG QR code of `otpauth_url` to scan; `secret` is for typing in by hand. Nothing changes until it's confirmed. `409` if it's already on.
+- `POST /auth/2fa/enable` body `{ code }` → `{ recovery_codes: [10] }`, shown only now. Turns it on, signs out your other sessions and sends an `account` notification.
+- `POST /auth/2fa/disable` body `{ password, code }` → `204` (the code may be a recovery code).
+- `POST /auth/2fa/recovery-codes` body `{ password }` → `{ recovery_codes }`: ten new codes; the old ones stop working.
+- `DELETE /users/{id}/2fa` (`users.manage`) → `204`: an administrator turns it off for someone who lost their phone and recovery codes; the user is notified.
+
+### Single sign-on (OpenID Connect) ✅
+Optional sign-in through an identity provider such as Authentik, Authelia, Keycloak, Zitadel or Google, configured in the `oidc` settings group. Register `<SONARA_PUBLIC_URL>/api/v1/auth/oidc/callback` as the redirect URI (without `SONARA_PUBLIC_URL` the address the browser used is assumed).
+- `GET /auth/oidc` (public) → `{ enabled, provider_name }` for the sign-in page's button.
+- `GET /auth/oidc/start?next=/path` (public, a browser navigation) → `303` to the provider. Authorization code flow with PKCE (`S256`) and a nonce; the single-use `state` lives 10 minutes and is bound to this browser by an `HttpOnly` `sonara_oidc` cookie.
+- `GET /auth/oidc/callback` (from the provider) → `303` to `next` (same-site paths only, `/` otherwise) with session cookies, or to `/login?error=<code>`. Codes: `disabled`, `expired` (unknown or reused state, or a different browser), `denied`, `provider_unreachable`, `provider_misconfigured`, `token_rejected`, `invalid_token`, `not_allowed` (not in `allowed_groups`), `no_account`, `already_linked`, `account_disabled`.
+  - The ID token must be signed with an asymmetric algorithm (RS*, PS*, ES*, EdDSA) by a key from the provider's JWKS (re-fetched once for an unknown key), and have the configured issuer, this client as audience (`azp` when there are several), a valid `exp`/`iat` (60 s leeway) and the nonce. Missing claims are filled from the userinfo endpoint when its `sub` matches.
+  - Accounts are found by the provider's issuer and subject. Otherwise, with `link_by_email`, a **verified** e-mail address links to the Sonara account with that address; with `auto_register`, a new account is created (username from `username_claim`, made unique; display name from `name`; role `default_role`; no password: `password_set: false`). Otherwise the sign-in is refused (`no_account`).
+  - Sonara's own two-factor step is skipped: the identity provider is responsible for it.
+- `POST /auth/oidc/link` (signed in) → `{ url }`: open it in the same browser to link your provider account to this Sonara account; the callback then returns to `/settings/account?linked=1`.
+- `GET /me/identities` → `{ items: [{ id, provider, issuer, email, created_at, last_login_at }] }` · `DELETE /me/identities/{id}` → `204`, or `409` when it's the only way into an account without a password.
+- `POST /auth/password` accepts a missing `current_password` for accounts without a password, so they can set one.
 
 ### `POST /auth/logout` ✅
 Revokes the current session, clears cookies. → `204`.
@@ -332,6 +361,20 @@ Each category exactly once. Locked fields always win. Changing the order re-reso
 { "lrclib_enabled": true, "prefetch": true, "write_sidecar": false }
 ```
 `lrclib_enabled` allows LRCLIB lookups (free and keyless, so on by default). `prefetch` looks lyrics up in the background, not only when someone opens them. `write_sidecar` also saves fetched synced lyrics as `<audio name>.lrc` next to the file, in managed library roots only, never overwriting an existing file.
+
+**NotificationSettings** (`notifications`)
+```json
+{ "webhooks_enabled": true, "allow_private_networks": false }
+```
+`webhooks_enabled` lets users add webhooks and send to them. `allow_private_networks` also allows webhooks to `http://` addresses and private networks (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, fc00::/7, …), for services on your own network such as Home Assistant or ntfy. This server's own addresses (loopback) and link-local addresses stay refused either way.
+
+**OidcSettings** (`oidc`)
+```json
+{ "enabled": false, "provider_name": "Single sign-on", "issuer": null, "client_id": null,
+  "scopes": "openid profile email", "username_claim": "preferred_username", "auto_register": false,
+  "default_role": "user", "link_by_email": false, "groups_claim": "groups", "allowed_groups": [] }
+```
+`issuer` must be `https://` (`http://` only for localhost) and match the provider's discovery document exactly (apart from a trailing slash). `scopes` must include `openid`. Turning it on needs `issuer` and `client_id`. The client secret, when the provider needs one, comes from `SONARA_OIDC_CLIENT_SECRET` and is sent with HTTP Basic (or in the form if the provider only supports that). `allowed_groups` limits sign-in to people with one of these values in `groups_claim`.
 
 **IntegrationSettings**
 ```json
@@ -848,7 +891,17 @@ Each user has a notification center. Services add notifications inside their own
   "data": { "playlist_id": "uuid", "actor_id": "uuid", "tracks": 3 }, "count": 2, "read": false,
   "created_at": "…", "updated_at": "…" }
 ```
-Categories: `playlists` (shared with you, collaborators' changes to your playlists), `imports` (`imports.create`), `subscriptions` (`imports.create`), `downloads` (`acquisition.request`), `library` (`library.scan`), `system` (`system.view`) and `security` (always on). Users only receive categories their permissions allow.
+Categories (users only receive the ones their permissions allow):
+
+| Category | Who | What |
+|----------|-----|------|
+| `playlists` | everyone | A playlist was shared with you or you became a collaborator; a collaborator added or removed tracks in your playlist (merged per person while unread). |
+| `imports` | `imports.create` | Your import is ready ("40 matched, 3 to review, 2 not found") or failed. |
+| `subscriptions` | `imports.create` | A synced source has new items; a sync failed (repeated failures merge). |
+| `downloads` | `acquisition.request` | Your download failed (further failures merge into "3 downloads failed"); for approvers, downloads waiting for approval (one notification with the current count). |
+| `library` | `library.scan` | A scan finished with added or missing files or errors, or failed. |
+| `system` | `system.view` | A scheduled background task failed twice or more in a row (merged while unread). |
+| `account` | everyone, can't be muted | A sign-in from a browser and address not seen on your account in 90 days, a password change, and webhooks turned off after failing. |
 
 - `GET /notifications?unread=false&category=&limit=30&cursor=` → `{ items: [Notification], next_cursor, unread_count }`, most recent activity first.
 - `GET /notifications/unread-count` → `{ unread_count }`.
@@ -856,6 +909,19 @@ Categories: `playlists` (shared with you, collaborators' changes to your playlis
 - `DELETE /notifications/{id}` → `204` · `DELETE /notifications?read_only=false` → `{ unread_count }`.
 - `GET /me/notification-settings` → `{ categories: [{ key, label, description, muted, mutable }] }` (only categories you can receive) · `PUT /me/notification-settings` body `{ muted: [key] }`. `security` can't be muted.
 - Retention: read notifications are deleted after 30 days, unread ones after 180, and each user keeps at most 500 (`maintenance.notifications`, daily).
+- Muting a category stops it everywhere: in the notification center and on webhooks.
+
+**Webhooks** send your new notifications on to a Discord channel or any service that accepts JSON. Merges into an unread notification don't send again. Deliveries run in the worker and are retried after 30 s, 2 min and 10 min on network errors, `429` (honoring `Retry-After` up to 10 min) and `5xx`; other `4xx` answers fail at once. Five failed deliveries in a row turn the webhook off and send an `account` notification.
+
+- `GET /me/webhooks` → `{ items: [Webhook] }` with Webhook = `{ id, name, kind: "discord" | "generic", url_hint, categories, enabled, signed, last_status: "ok" | "retrying" | "failed" | null, last_error, last_sent_at, failures, created_at }`. The address is stored encrypted and never returned; `url_hint` shows the host and path with Discord tokens and query strings hidden.
+- `POST /me/webhooks` body `{ name, kind, url, categories: [] }` → `201 Webhook` plus `secret` (generic webhooks only, shown once). Empty `categories` means every category you receive. At most 10 per user. `403` when webhooks are turned off on the server.
+  - `discord`: the URL Discord shows under *Integrations → Webhooks* (`https://discord.com/api/webhooks/<id>/<token>`; `discordapp.com`, `canary.` and `ptb.` hosts also work). Messages are an embed with the title, body, time and category, posted as "Sonara" with mentions disabled.
+  - `generic`: an `https://` address on the public internet (`http://` and private networks only when `notifications.allow_private_networks` is on). The body is `{ "type": "notification", "notification": Notification, "user": { id, username } }` with headers `X-Sonara-Event: notification`, `X-Sonara-Delivery` (unique id), `X-Sonara-Timestamp` (Unix seconds) and `X-Sonara-Signature: sha256=<hex HMAC-SHA256 of "<timestamp>.<body>" with the secret>`.
+- `PATCH /me/webhooks/{id}` body any of `{ name, url, categories, enabled }`. Turning a webhook back on resets its failure count.
+- `DELETE /me/webhooks/{id}` → `204`.
+- `POST /me/webhooks/{id}/test` → `{ ok, status_code, error, webhook }`. Sends a test message now; failed tests don't count toward turning the webhook off.
+- `POST /me/webhooks/{id}/secret` → `{ secret }`: a new signing secret for a generic webhook.
+- **Request safety:** the host is resolved once and every address is checked. Loopback, link-local (including cloud metadata addresses), multicast, unspecified and reserved addresses are always refused, private networks unless allowed. The request goes to the checked address with the real host in `Host` and as the TLS server name, so certificates are still verified. Redirects are never followed; timeout 10 s.
 
 ## Audit log ✅ (`audit.view`)
 

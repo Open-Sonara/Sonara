@@ -62,9 +62,9 @@ CATEGORIES: dict[str, Category] = {
         Category("library", "Library", "Library scans that finished with changes or failed.", "library.scan"),
         Category("system", "System", "Background tasks that keep failing.", "system.view"),
         Category(
-            "security",
-            "Security",
-            "Sign-ins and changes to your password or two-factor login.",
+            "account",
+            "Account and security",
+            "New sign-ins, password and two-factor changes, and webhooks that stopped working.",
             mutable=False,
         ),
     )
@@ -128,11 +128,16 @@ def notify(
         row.title, row.body, row.data = title, body, data or {}
         row.count += 1
         row.updated_at = now
+        db.flush()
     else:
         row = Notification(user_id=user_id, category=category, title=title, body=body, data=data or {},
                            group_key=group_key, updated_at=now)  # fmt: skip
         db.add(row)
-    db.flush()
+        db.flush()
+        # Webhooks hear about new notifications only, not every merge into an unread one.
+        from sonara.services import webhooks
+
+        webhooks.queue(db, user_id, row)
     payload = out(row)
     after_commit(db, lambda: _push(user_id, payload))
     return row

@@ -271,6 +271,8 @@ class ScanRunner:
                     mark_dirty(db)
                 if self.counters.added or self.counters.updated:
                     dispatch.enqueue_after_commit(db, "library.duplicates", queue="default")
+                if self.counters.added or self.counters.missing or self.counters.errors:
+                    self._notify("Library scan finished", self._summary())
                 self._checkpoint(db, self._summary())
                 return "completed"
             except _ScanCancelled:
@@ -286,8 +288,25 @@ class ScanRunner:
                         state="failed", finished_at=utcnow(), message=f"{type(exc).__name__}: {exc}"[:2000]
                     )
                 )
+                self._notify("Library scan failed", f"{type(exc).__name__}: {exc}"[:500], db=db)
                 db.commit()
                 return "failed"
+
+    def _notify(self, title: str, body: str, *, db: Session | None = None) -> None:
+        """Tell everyone who can scan (in its own transaction unless ``db`` is given)."""
+        from sonara.db.session import session_scope
+        from sonara.services import notifications
+
+        try:
+            if db is not None:
+                notifications.notify_permission(db, "library.scan", "library", title, body,
+                                                data={"scan_id": str(self.scan_id)})  # fmt: skip
+                return
+            with session_scope() as own:
+                notifications.notify_permission(own, "library.scan", "library", title, body,
+                                                data={"scan_id": str(self.scan_id)})  # fmt: skip
+        except Exception:
+            logger.warning("could not send the scan notification", exc_info=True)
 
     def _summary(self) -> str:
         c = self.counters

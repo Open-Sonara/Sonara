@@ -161,6 +161,42 @@ def purge_expired_sessions(db: Session, *, older_than_days: int = 7) -> int:
     return int(getattr(result, "rowcount", 0) or 0)
 
 
+def describe_agent(user_agent: str | None) -> str:
+    """A short, human description of a browser user agent, like "Firefox on Windows"."""
+    ua = user_agent or ""
+    browser = next((name for token, name in (("Edg/", "Edge"), ("OPR/", "Opera"), ("Firefox/", "Firefox"),
+                                              ("Chrome/", "Chrome"), ("Safari/", "Safari")) if token in ua), None)  # fmt: skip
+    system = next((name for token, name in (("Windows", "Windows"), ("Android", "Android"), ("iPhone", "iOS"),
+                                             ("iPad", "iPadOS"), ("Mac OS X", "macOS"), ("CrOS", "ChromeOS"),
+                                             ("Linux", "Linux")) if token in ua), None)  # fmt: skip
+    if browser and system:
+        return f"{browser} on {system}"
+    return browser or system or (ua[:60] if ua else "an unknown device")
+
+
+def note_sign_in(db: Session, user: User, session: AuthSession, *, method: str = "password") -> None:
+    """Tell the user about a sign-in from a browser and address not seen on their account in 90 days."""
+    from sonara.services import notifications
+
+    since = utcnow() - timedelta(days=90)
+    earlier = select(AuthSession.id).where(AuthSession.user_id == user.id, AuthSession.id != session.id,
+                                           AuthSession.created_at >= since)  # fmt: skip
+    if db.scalar(earlier.limit(1)) is None:
+        return  # first sign-in in a long time (or ever): nothing to compare with
+    seen = earlier.where(AuthSession.user_agent == session.user_agent)
+    if session.ip_address:
+        seen = seen.where(AuthSession.ip_address == session.ip_address)
+    if db.scalar(seen.limit(1)) is not None:
+        return
+    where = describe_agent(session.user_agent)
+    body = f"{where}" + (f" from {session.ip_address}" if session.ip_address else "")
+    if method != "password":
+        body += f" ({method})"
+    notifications.notify(db, user.id, "account", "New sign-in to your account",
+                         body + ". If this wasn't you, change your password and sign out other sessions.",
+                         data={"session_id": str(session.id)})  # fmt: skip
+
+
 # --- Login ----------------------------------------------------------------------------------
 
 
@@ -216,16 +252,21 @@ def change_password(
     keep_session_id: uuid.UUID | None,
     ip_address: str | None,
 ) -> None:
-    if not verify_password(user.password_hash, current_password):
+    if user.password_set and not verify_password(user.password_hash, current_password):
         raise ValidationFailed({"current_password": ["is incorrect"]})
     accounts.validate_password(new_password, user.username, field="new_password")
     user.password_hash = hash_password(new_password)
     user.password_changed_at = utcnow()
+    user.password_set = True
     db.flush()
     revoke_user_sessions(db, user.id, except_session_id=keep_session_id)
     audit.record(
         db, "auth.password_change", actor=user, target_type="user", target_id=user.id, ip_address=ip_address
     )
+    from sonara.services import notifications
+
+    notifications.notify(db, user.id, "account", "Your password was changed",
+                         "Your other sessions were signed out.")  # fmt: skip
 
 
 # --- Invites & registration ----------------------------------------------------------------

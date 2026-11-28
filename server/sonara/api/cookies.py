@@ -18,6 +18,11 @@ def _secure(request: Request) -> bool:
     return request_is_https(request)
 
 
+def cookie_secure(request: Request) -> bool:
+    """Whether cookies set on this request get the ``Secure`` flag."""
+    return _secure(request)
+
+
 def set_session_cookies(request: Request, response: Response, issued: IssuedSession) -> None:
     session: AuthSession = issued.session
     max_age = None

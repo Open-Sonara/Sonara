@@ -451,6 +451,17 @@ def run_sync(run_id: uuid.UUID) -> str:
             if sub.mode == "snapshot":
                 sub.schedule = "manual"  # one-time import: no further automatic syncs
                 schedule_task(db, sub)
+            if run.added:
+                from sonara.services import notifications
+
+                noun = "item" if run.added == 1 else "items"
+                details = [f"{run.matched} matched in your library"] if run.matched else []
+                if run.queued:
+                    details.append(f"{run.queued} queued for download")
+                notifications.notify(db, sub.owner_id, "subscriptions",
+                                     f"\u201c{sub.name}\u201d has {run.added} new {noun}",
+                                     ", ".join(details).capitalize() + ("." if details else ""),
+                                     data={"subscription_id": str(sub.id)})  # fmt: skip
             db.commit()
             return "completed"
         except AcquisitionError as exc:
@@ -477,6 +488,13 @@ def run_sync(run_id: uuid.UUID) -> str:
             .where(SourceSubscription.id == claimed[0])
             .values(last_sync_at=utcnow(), last_error=message[:2000])
         )
+        failed = db.get(SourceSubscription, claimed[0])
+        if failed is not None:
+            from sonara.services import notifications
+
+            notifications.notify(db, failed.owner_id, "subscriptions", f"Syncing \u201c{failed.name}\u201d failed",
+                                 message[:500], data={"subscription_id": str(failed.id)},
+                                 group_key=f"sync-failed:{failed.id}")  # fmt: skip
         db.commit()
         return "failed"
 

@@ -54,6 +54,12 @@ class InvalidCredentials(SonaraError):
     status_code, code = 401, "invalid_credentials"
 
 
+class TwoFactorRequired(SonaraError):
+    """The password was right; finish signing in with ``POST /auth/login/2fa`` and ``details.challenge``."""
+
+    status_code, code = 401, "two_factor_required"
+
+
 class Forbidden(SonaraError):
     status_code, code = 403, "forbidden"
 

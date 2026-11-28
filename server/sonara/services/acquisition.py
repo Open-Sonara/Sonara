@@ -38,6 +38,7 @@ from sonara.models import (
     ImportBatch,
     ImportEntry,
     LibraryRoot,
+    Notification,
     Playlist,
     User,
 )
@@ -276,6 +277,8 @@ def request(
         _link_result(db, job, have.track_id)
     if state == "queued":
         dispatch.enqueue_after_commit(db, "acquisition.run", queue="acquisition", job_id=str(job.id))
+    elif state == "awaiting_approval":
+        notify_awaiting_approval(db)
     return RequestResult(job, True)
 
 
@@ -454,7 +457,7 @@ def run(job_id: uuid.UUID, worker_id: str | None = None) -> str:
 
 def _finish(job_id: uuid.UUID, state: str, kind: str | None, message: str) -> None:
     with get_sessionmaker()() as db:
-        db.execute(
+        changed = db.execute(
             update(DownloadJob)
             .where(DownloadJob.id == job_id, DownloadJob.state != "cancelled")
             .values(
@@ -466,8 +469,45 @@ def _finish(job_id: uuid.UUID, state: str, kind: str | None, message: str) -> No
                 speed_bps=None,
                 eta_s=None,
             )
-        )
+            .returning(DownloadJob.id)
+        ).first()
+        if changed is not None and state == "failed":
+            job = db.get(DownloadJob, job_id)
+            if job is not None:
+                _notify_failed(db, job)
         db.commit()
+
+
+def _notify_failed(db: Session, job: DownloadJob) -> None:
+    """Tell the requester; failures merge into one notification until it is read."""
+    if job.requested_by_id is None:
+        return
+    from sonara.services import notifications
+
+    key = f"downloads-failed:{job.requested_by_id}"
+    previous = db.scalar(
+        select(Notification).where(Notification.user_id == job.requested_by_id, Notification.group_key == key,
+                                   Notification.read_at.is_(None))
+    )  # fmt: skip
+    count = (int(previous.data.get("failed", 1)) if previous is not None else 0) + 1
+    what = " \u2014 ".join(x for x in (job.artist, job.title) if x) or job.source_url
+    title = f"Download failed: {what}" if count == 1 else f"{count} downloads failed"
+    notifications.notify(db, job.requested_by_id, "downloads", title[:200], job.message or "",
+                         data={"job_id": str(job.id), "failed": count}, group_key=key)  # fmt: skip
+
+
+def notify_awaiting_approval(db: Session) -> None:
+    """Tell approvers how many downloads are waiting (one notification, kept up to date while unread)."""
+    from sonara.services import notifications
+
+    waiting = db.scalar(
+        select(func.count()).select_from(DownloadJob).where(DownloadJob.state == "awaiting_approval")
+    )
+    if not waiting:
+        return
+    noun = "download is" if waiting == 1 else "downloads are"
+    notifications.notify_permission(db, "acquisition.approve", "downloads", f"{waiting} {noun} waiting for approval",
+                                    data={"waiting": int(waiting)}, group_key="downloads-approval")  # fmt: skip
 
 
 def _handle_provider_error(job_id: uuid.UUID, exc: AcquisitionError) -> str:
@@ -490,6 +530,8 @@ def _handle_provider_error(job_id: uuid.UUID, exc: AcquisitionError) -> str:
             str(exc)[:2000],
             utcnow(),
         )
+        db.flush()
+        _notify_failed(db, job)
         db.commit()
         return "failed"
 

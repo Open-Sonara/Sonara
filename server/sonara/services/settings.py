@@ -243,6 +243,63 @@ class LyricsSettings(_Group):
     write_sidecar: bool = False
 
 
+class NotificationSettings(_Group):
+    """Webhooks send notifications to Discord or other services. They only reach public internet addresses
+    unless ``allow_private_networks`` is on (needed for services on your own network); this server's own
+    addresses and link-local networks are always refused."""
+
+    webhooks_enabled: bool = True
+    allow_private_networks: bool = False
+
+
+class OidcSettings(_Group):
+    """Single sign-on with an OpenID Connect provider. The client secret, if the provider needs one, is set
+    with ``SONARA_OIDC_CLIENT_SECRET`` and never stored in the database. Register the redirect URI
+    ``<public URL>/api/v1/auth/oidc/callback`` at the provider."""
+
+    enabled: bool = False
+    provider_name: str = Field(default="Single sign-on", min_length=1, max_length=40)
+    issuer: str | None = Field(default=None, max_length=500)
+    client_id: str | None = Field(default=None, max_length=255)
+    scopes: str = Field(default="openid profile email", max_length=300)
+    username_claim: str = Field(default="preferred_username", min_length=1, max_length=64)
+    auto_register: bool = False
+    default_role: Literal["user", "restricted"] = "user"
+    link_by_email: bool = False
+    groups_claim: str = Field(default="groups", min_length=1, max_length=64)
+    allowed_groups: list[str] = Field(default_factory=list, max_length=50)
+
+    @field_validator("issuer")
+    @classmethod
+    def _issuer(cls, value: str | None) -> str | None:
+        if value is None or not value.strip():
+            return None
+        value = value.strip()
+        loopback = value.startswith(("http://localhost", "http://127.0.0.1", "http://[::1]"))
+        if not (value.startswith("https://") or loopback):
+            raise ValueError("must be an https:// address (http:// only for localhost)")
+        return value
+
+    @field_validator("client_id")
+    @classmethod
+    def _client(cls, value: str | None) -> str | None:
+        return value.strip() or None if value is not None else None
+
+    @field_validator("scopes")
+    @classmethod
+    def _scopes(cls, value: str) -> str:
+        scopes = value.split()
+        if "openid" not in scopes:
+            raise ValueError("must include openid")
+        return " ".join(dict.fromkeys(scopes))
+
+    @model_validator(mode="after")
+    def _complete(self) -> OidcSettings:
+        if self.enabled and not (self.issuer and self.client_id):
+            raise ValueError("issuer and client_id are required to turn single sign-on on")
+        return self
+
+
 class SetupState(_Group):
     completed: bool = False
     completed_at: str | None = None
@@ -262,6 +319,8 @@ GROUPS: dict[str, type[_Group]] = {
     "metadata": MetadataSettings,
     "analysis": AnalysisSettings,
     "lyrics": LyricsSettings,
+    "notifications": NotificationSettings,
+    "oidc": OidcSettings,
 }
 _INTERNAL_GROUPS: dict[str, type[_Group]] = {"setup": SetupState}
 

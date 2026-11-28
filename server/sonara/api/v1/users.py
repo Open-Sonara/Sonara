@@ -116,6 +116,15 @@ def revoke_user_sessions(user_id: uuid.UUID, db: DB, admin: Admin, ip: ClientIP)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
+@router.delete("/users/{user_id}/2fa", status_code=status.HTTP_204_NO_CONTENT)
+def reset_two_factor(user_id: uuid.UUID, db: DB, admin: Admin, ip: ClientIP) -> Response:
+    """Turn a user's two-factor sign-in off, for a lost phone and lost recovery codes."""
+    from sonara.services import two_factor
+
+    two_factor.reset(db, accounts.get_user(db, user_id), actor=admin, ip_address=ip)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
 @router.get("/invites", response_model=Items[InviteOut])
 def list_invites(db: DB, _: Admin) -> Items[InviteOut]:
     return Items(

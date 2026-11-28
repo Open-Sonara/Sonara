@@ -39,6 +39,7 @@ Sonara has two kinds of configuration:
 | `SONARA_SETUP_TOKEN` | — | Required by the wizard to create the first admin, if set. |
 | `SONARA_PUBLIC_URL` | — | External URL (used in links, and accepted as a browser origin for the Connect WebSocket when a proxy rewrites the `Host` header). |
 | `SONARA_LASTFM_API_KEY` | — | Your own Last.fm API key ([create one](https://www.last.fm/api/account/create)). With `lastfm` in the library enrichment providers, Last.fm tags fill in genres and suggest moods. Kept out of the settings API on purpose. |
+| `SONARA_OIDC_CLIENT_SECRET` | — | Client secret for single sign-on, if your identity provider gives the client one (confidential client). Leave it unset for public clients, which use PKCE alone. Never stored in the database. |
 | `SONARA_MUSICBRAINZ_CONTACT` | project page | Contact (URL or e-mail) included in the User-Agent sent to MusicBrainz and the Cover Art Archive, as their usage policy asks. |
 | `SONARA_COOKIE_SECURE` | `auto` | `auto` (HTTPS detected via trusted proxy headers), `true`, `false`. |
 | `SONARA_TRUSTED_PROXIES` | private ranges | CIDRs whose `X-Forwarded-For`/`-Proto` headers the API trusts. |
@@ -69,6 +70,8 @@ Edited in *Settings → Server* or via `PUT /api/v1/settings/{group}`. See [API.
 | `integrations` | `spotify_client_id` (your Spotify developer app's client ID) and optional `spotify_redirect_uri`. Edited in *Settings → Integrations*. |
 | `analysis` | Local audio analysis: `enabled` (default on; needs FFmpeg, included in the Docker image) and `max_minutes` analyzed per file. CPU only. Automatic mood/activity inference follows `background.auto_categorize`. |
 | `metadata` | `precedence`: which source wins for each metadata field after hand-edited (locked) fields — default `authoritative` (identifier-verified provider data), `embedded` (file tags), `enrichment` (provider data found by search), `inferred` (e.g. titles from filenames). Changing it re-resolves the library in the background. Editable with `metadata.edit`. |
+| `oidc` | Single sign-on: `enabled`, `provider_name` (button label), `issuer`, `client_id`, `scopes`, `username_claim`, `auto_register` (create accounts on first sign-in, default off) with `default_role`, `link_by_email` (link to an account with the same **verified** address, default off), `groups_claim` and `allowed_groups`. Register `<SONARA_PUBLIC_URL>/api/v1/auth/oidc/callback` at your provider; the secret goes in `SONARA_OIDC_CLIENT_SECRET`. |
+| `notifications` | `webhooks_enabled` (default on) lets users send their notifications to Discord or other services; `allow_private_networks` (default off) also allows `http://` and private-network addresses for services on your own network. Loopback and link-local addresses are always refused. |
 | `lyrics` | `lrclib_enabled` (default on: LRCLIB is free and needs no key), `prefetch` (background lookups, default on), `write_sidecar` (also save fetched synced lyrics as `.lrc` files in managed roots, default off). Editable with `metadata.edit`. |
 
 ### Connecting Spotify

@@ -129,6 +129,14 @@ def record_result(db: Session, task_name: str, entity_id: uuid.UUID | None, *, e
         )
     )
     if row is not None:
+        failed_before = row.last_status == "failed"
         row.last_status = "failed" if error else "succeeded"
         row.last_error = error[:2000] if error else None
         db.flush()
+        if error and failed_before:
+            # Twice in a row is worth telling an administrator about; repeats merge while unread.
+            from sonara.services import notifications
+
+            notifications.notify_permission(db, "system.view", "system",
+                                            f"Background task \u201c{task_name}\u201d keeps failing", error[:500],
+                                            data={"task": task_name}, group_key=f"task-failing:{task_name}")  # fmt: skip

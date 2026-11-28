@@ -72,6 +72,9 @@ def test_csv_import_matches_reviews_and_applies(
     assert run_queued_imports(db) == ["ready"]
     info = library.get(f"/api/v1/imports/{batch['id']}").json()
     assert (info["matched"], info["review"], info["unmatched"]) == (2, 1, 1)
+    note = library.get("/api/v1/notifications").json()["items"][0]
+    assert note["category"] == "imports" and note["title"] == "Import “Road Trip” is ready"
+    assert note["body"] == "2 matched, 1 to review, 1 not found." and note["data"]["import_id"] == batch["id"]
 
     rows = entries(library, batch["id"])
     assert rows[0]["factors"]["identifier"] == "isrc"

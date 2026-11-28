@@ -226,6 +226,8 @@ def run_matching(batch_id: uuid.UUID, *, only_unmatched: bool = False) -> str:
             if batch.playlist_id:
                 _sync_playlist(db, batch)
             batch.finished_at = utcnow()
+            if batch.state == "ready":
+                _notify_ready(db, batch)
             db.commit()
             return batch.state
         except Exception as exc:
@@ -235,8 +237,26 @@ def run_matching(batch_id: uuid.UUID, *, only_unmatched: bool = False) -> str:
                 .where(ImportBatch.id == batch_id)
                 .values(state="failed", error=f"{type(exc).__name__}: {exc}"[:2000], finished_at=utcnow())
             )
+            failed = db.get(ImportBatch, batch_id)
+            if failed is not None:
+                from sonara.services import notifications
+
+                notifications.notify(db, failed.owner_id, "imports", f"Import \u201c{failed.name}\u201d failed",
+                                     failed.error or "", data={"import_id": str(failed.id)})  # fmt: skip
             db.commit()
             raise
+
+
+def _notify_ready(db: Session, batch: ImportBatch) -> None:
+    from sonara.services import notifications
+
+    parts = [f"{batch.matched} matched"]
+    if batch.review:
+        parts.append(f"{batch.review} to review")
+    if batch.unmatched:
+        parts.append(f"{batch.unmatched} not found")
+    notifications.notify(db, batch.owner_id, "imports", f"Import \u201c{batch.name}\u201d is ready",
+                         ", ".join(parts) + ".", data={"import_id": str(batch.id)})  # fmt: skip
 
 
 def retry(db: Session, batch: ImportBatch) -> ImportBatch:

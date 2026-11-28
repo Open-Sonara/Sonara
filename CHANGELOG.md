@@ -71,6 +71,19 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
   spelling-insensitive matching, aliases, an ignore list, review-flagged genres from unknown tags, and
   create/rename/re-parent/merge/delete; tracks and albums filterable by genre (including sub-genres), uncategorized
   and era (decades from release years, future decades automatic). Files scanned before the upgrade are re-read once.
+- Two-factor sign-in (Phase 9d backend): optional authenticator-app codes with QR setup, ten single-use
+  recovery codes, replay protection, a short-lived sign-in challenge with attempt limits, and an
+  administrator reset.
+- Single sign-on with OpenID Connect (Phase 9d backend): authorization code flow with PKCE, nonce and
+  browser-bound state, ID token verification against the provider's keys, optional automatic registration,
+  linking by verified e-mail, group restrictions, and linking or unlinking provider accounts from settings.
+  Accounts created this way can set a first password without a current one.
+- Webhooks (Phase 9c backend): send notifications to Discord or signed generic JSON endpoints, per-webhook
+  categories, retries with backoff, automatic turn-off after repeated failures, test messages, and request
+  safety checks against server-side request forgery (`notifications` settings group).
+- Notifications from background work: imports ready or failed, new items and failed syncs for subscriptions,
+  failed downloads and downloads waiting for approval, library scans with changes or failures, scheduled tasks
+  that keep failing, new sign-ins and password changes. The `security` category is now `account`.
 - Listening statistics and Sonara Wrapped (Phase 9b backend): overview (listening time, plays, daily average,
   active days, current and longest streaks, top hour, genre diversity, new artists), top tracks, artists,
   albums and genres, most skipped tracks, history by hour, weekday, day, month and year, recently discovered

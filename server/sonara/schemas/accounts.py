@@ -21,6 +21,8 @@ class UserOut(Schema):
     roles: list[str]
     permissions: list[str]
     history_enabled: bool
+    two_factor_enabled: bool
+    password_set: bool
     created_at: UTCDateTime
     last_login_at: UTCDateTime | None
 
@@ -35,6 +37,8 @@ class UserOut(Schema):
             roles=user.role_codes,
             permissions=sorted(user.permission_codes),
             history_enabled=user.history_enabled,
+            two_factor_enabled=user.two_factor_enabled,
+            password_set=user.password_set,
             created_at=user.created_at,
             last_login_at=user.last_login_at,
         )
@@ -138,7 +142,8 @@ class SetupAdminIn(Schema):
 
 
 class PasswordChangeIn(Schema):
-    current_password: str = Field(min_length=1, max_length=1024)
+    # Not needed by accounts created through single sign-on that have never had a password.
+    current_password: str = Field(default="", max_length=1024)
     new_password: str = Field(min_length=1, max_length=1024)
 
 
