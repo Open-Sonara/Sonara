@@ -42,6 +42,8 @@ Then open `http://<server>:8080`. Full instructions: [docs/INSTALLATION.md](docs
 | [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | Common problems and fixes |
 | [docs/API.md](docs/API.md) | REST API (OpenAPI served at `/api/docs`) |
 | [docs/DEVELOPERS.md](docs/DEVELOPERS.md) | Building on Sonara: API keys, events, Now Playing widgets |
+| [docs/MODULES.md](docs/MODULES.md) | Writing modules: the protocol, manifests, hooks, interface blocks, the module directory |
+| [docs/SDK.md](docs/SDK.md) | The Python and TypeScript SDKs, the mock server and the example module |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | System design and decisions |
 | [docs/DATABASE.md](docs/DATABASE.md) | Database schema |
 | [ROADMAP.md](ROADMAP.md) | Phased plan |

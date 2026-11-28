@@ -75,6 +75,7 @@ def system_schedules(db: Session) -> list[SystemSchedule]:
         SystemSchedule("discovery.rules", 86400),
         SystemSchedule("wishlist.reconcile", 600),
         SystemSchedule("modules.health", 300),
+        SystemSchedule("modules.registry", 21600),
         SystemSchedule("smart_playlists.refresh", 300),
         SystemSchedule("maintenance.transcode_cache", 3600),
         SystemSchedule(

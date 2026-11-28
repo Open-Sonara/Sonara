@@ -1,0 +1,366 @@
+"""The optional community module directory (spec §43).
+
+A directory is one JSON index (``registry.json``) listing modules and their releases: repository and
+documentation links, supported Sonara versions, the security review status, categories, and for every release
+the manifest address with its SHA-256 checksum. With ``SONARA_MODULE_REGISTRY_PUBLIC_KEY`` set, the index must
+carry a valid Ed25519 signature (``<index url>.sig``) and releases may carry their own manifest signatures.
+
+Sonara never installs or updates a module by itself. An administrator picks a release; Sonara downloads its
+manifest, checks the checksum (and signature), and registers it like any other module: switched off, with its
+permissions waiting for review. Modules are marked official only when a signed index says so.
+"""
+
+from __future__ import annotations
+
+import base64
+import binascii
+import hashlib
+import json
+import logging
+import re
+import time
+from datetime import UTC, datetime
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from sonara.core import outbound
+from sonara.core.config import get_settings
+from sonara.core.errors import Conflict, NotFound, ValidationFailed
+from sonara.core.redis import get_redis
+from sonara.models import Module, User
+from sonara.services import audit
+from sonara.services.modules import manifest as mf
+from sonara.services.modules import service as svc
+
+logger = logging.getLogger(__name__)
+
+INDEX_VERSION = 1
+CACHE_KEY = "modules:registry"
+CACHE_S = 6 * 3600
+MAX_INDEX_BYTES = 2_000_000
+SHA256 = re.compile(r"^[0-9a-f]{64}$")
+HTTPS = r"^https://\S{4,500}$"
+
+
+class _Open(BaseModel):
+    model_config = ConfigDict(extra="ignore", str_strip_whitespace=True)
+
+
+class Release(_Open):
+    version: str = Field(max_length=32)
+    manifest_url: str = Field(pattern=HTTPS)
+    manifest_sha256: str
+    manifest_signature: str | None = Field(default=None, max_length=200)
+    released_at: datetime | None = None
+    notes: str | None = Field(default=None, max_length=2000)
+    changelog_url: str | None = Field(default=None, pattern=HTTPS)
+    sonara_api_version: str = "1"
+    minimum_sonara_version: str = "0.1.0"
+    maximum_sonara_version: str | None = None
+    image: str | None = Field(default=None, max_length=300)
+    image_digest: str | None = Field(default=None, pattern=r"^sha256:[0-9a-f]{64}$")
+
+    @field_validator("version", "minimum_sonara_version", "maximum_sonara_version")
+    @classmethod
+    def _semver(cls, value: str | None) -> str | None:
+        if value is not None and not mf.SEMVER.fullmatch(value):
+            raise ValueError("a version like 1.2.3")
+        return value
+
+    @field_validator("manifest_sha256")
+    @classmethod
+    def _sha(cls, value: str) -> str:
+        value = value.lower().removeprefix("sha256:")
+        if not SHA256.fullmatch(value):
+            raise ValueError("a SHA-256 checksum (64 hexadecimal characters)")
+        return value
+
+
+class SecurityReview(_Open):
+    status: Literal["reviewed", "unreviewed", "flagged"] = "unreviewed"
+    reviewed_at: datetime | None = None
+    reviewer: str | None = Field(default=None, max_length=200)
+    notes: str | None = Field(default=None, max_length=1000)
+    report_url: str | None = Field(default=None, pattern=HTTPS)
+
+
+class Entry(_Open):
+    id: str = Field(max_length=64)
+    name: str = Field(min_length=1, max_length=100)
+    description: str = Field(default="", max_length=1000)
+    author: str = Field(default="", max_length=200)
+    license: str = Field(default="", max_length=64)
+    official: bool = False
+    categories: list[str] = Field(default_factory=list, max_length=20)
+    repository: str | None = Field(default=None, pattern=HTTPS)
+    documentation: str | None = Field(default=None, pattern=HTTPS)
+    homepage: str | None = Field(default=None, pattern=HTTPS)
+    security_review: SecurityReview = Field(default_factory=SecurityReview)
+    releases: list[Release] = Field(min_length=1, max_length=200)
+
+    @field_validator("id")
+    @classmethod
+    def _id(cls, value: str) -> str:
+        if not mf.ID.fullmatch(value):
+            raise ValueError("a reverse-DNS style id like community.example.scanner")
+        return value
+
+    @field_validator("categories")
+    @classmethod
+    def _categories(cls, value: list[str]) -> list[str]:
+        return [c for c in dict.fromkeys(value) if c in mf.CAPABILITIES]  # unknown categories are dropped
+
+
+# --- configuration and signatures -----------------------------------------------------------------------------
+
+
+def configured_url() -> str | None:
+    return get_settings().module_registry_url or None
+
+
+def public_key() -> Any | None:
+    """The configured Ed25519 public key (base64 of the 32 raw bytes, or a PEM block), or None."""
+    raw = get_settings().module_registry_public_key
+    if not raw:
+        return None
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+    from cryptography.hazmat.primitives.serialization import load_pem_public_key
+
+    text = raw.strip()
+    if text.startswith("-----BEGIN"):
+        key = load_pem_public_key(text.encode())
+        if not isinstance(key, Ed25519PublicKey):
+            raise ValueError("SONARA_MODULE_REGISTRY_PUBLIC_KEY is not an Ed25519 key")
+        return key
+    return Ed25519PublicKey.from_public_bytes(base64.b64decode(text.removeprefix("ed25519:"), validate=True))
+
+
+def verify_signature(key: Any, data: bytes, signature: str) -> bool:
+    from cryptography.exceptions import InvalidSignature
+
+    try:
+        key.verify(base64.b64decode(signature.strip(), validate=True), data)
+    except (InvalidSignature, binascii.Error, ValueError):
+        return False
+    return True
+
+
+def _download(url: str, *, max_bytes: int, allow_private: bool) -> bytes:
+    try:
+        response = outbound.send("GET", url, allow_private=allow_private, allow_http=allow_private, timeout=15.0,
+                                 max_bytes=max_bytes, headers={"Accept": "application/json, text/plain"})  # fmt: skip
+    except outbound.UnsafeDestination as exc:
+        raise ValidationFailed({"url": [f"{url}: {exc}"]}) from exc
+    except Exception as exc:
+        raise ValidationFailed({"url": [f"couldn't download {url}: {exc.__class__.__name__}"]}) from exc
+    if response.status_code != 200:
+        raise ValidationFailed({"url": [f"{url} answered HTTP {response.status_code}"]})
+    return response.content
+
+
+# --- the index ------------------------------------------------------------------------------------------------
+
+
+def parse(raw: bytes, *, verified: bool) -> dict[str, Any]:
+    """Parse an index. Broken entries are skipped (and reported) instead of hiding the whole directory."""
+    try:
+        data = json.loads(raw)
+    except ValueError as exc:
+        raise ValidationFailed({"registry": ["the index isn't JSON"]}) from exc
+    if not isinstance(data, dict) or not isinstance(data.get("modules"), list):
+        raise ValidationFailed({"registry": ["the index needs a modules list"]})
+    if int(data.get("registry_version") or 0) != INDEX_VERSION:
+        raise ValidationFailed({"registry": [f"this server reads registry_version {INDEX_VERSION}"]})
+    entries: list[dict[str, Any]] = []
+    skipped: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for position, item in enumerate(data["modules"][:1000]):
+        try:
+            entry = Entry.model_validate(item)
+        except ValidationError as exc:
+            problems = [".".join(str(p) for p in e["loc"]) + ": " + str(e["msg"]) for e in exc.errors()][:5]
+            skipped.append({"position": position, "id": item.get("id") if isinstance(item, dict) else None,
+                            "problems": problems})  # fmt: skip
+            continue
+        if entry.id in seen:
+            skipped.append({"position": position, "id": entry.id, "problems": ["listed twice"]})
+            continue
+        seen.add(entry.id)
+        dumped = entry.model_dump(mode="json")
+        dumped["official"] = bool(entry.official and verified)  # an unsigned index can't vouch for anything
+        entries.append(dumped)
+    return {"name": str(data.get("name") or "Module directory")[:100], "updated_at": data.get("updated_at"),
+            "modules": entries, "skipped": skipped}  # fmt: skip
+
+
+def _empty(url: str | None, *, error: str | None = None) -> dict[str, Any]:
+    return {"configured": url is not None, "url": url, "name": None, "verified": False, "signature_required": False,
+            "fetched_at": None, "error": error, "modules": [], "skipped": []}  # fmt: skip
+
+
+def fetch(*, force: bool = False) -> dict[str, Any]:
+    """The directory index, from a six-hour cache unless ``force``. Failures keep the last good copy."""
+    url = configured_url()
+    if url is None:
+        return _empty(None)
+    cache = get_redis()
+    cached_raw = cache.get(CACHE_KEY)
+    cached: dict[str, Any] | None = json.loads(cached_raw) if cached_raw else None
+    if cached and cached.get("url") == url and not force and time.time() - cached.get("_ts", 0) < CACHE_S:
+        return cached
+    try:
+        key = public_key()
+    except (ValueError, binascii.Error) as exc:
+        return _empty(url, error=f"The registry key is not valid: {exc}")
+    try:
+        raw = _download(
+            url, max_bytes=MAX_INDEX_BYTES, allow_private=True
+        )  # an address the administrator set
+        verified = False
+        if key is not None:
+            signature = _download(url + ".sig", max_bytes=1000, allow_private=True).decode("ascii", "replace")
+            if not verify_signature(key, raw, signature):
+                raise ValidationFailed({"registry": ["the index signature doesn't match the configured key"]})
+            verified = True
+        parsed = parse(raw, verified=verified)
+    except ValidationFailed as exc:
+        message = "; ".join(
+            m for msgs in (exc.details or {}).get("fields", {}).values() for m in msgs
+        ) or str(exc)
+        logger.warning("module registry unavailable", extra={"error": message})
+        if cached and cached.get("url") == url:
+            return {**cached, "error": message}
+        return _empty(url, error=message)
+    state = {"configured": True, "url": url, "verified": verified, "signature_required": key is not None,
+             "fetched_at": datetime.now(UTC).isoformat(), "error": None, **parsed, "_ts": time.time()}  # fmt: skip
+    cache.set(CACHE_KEY, json.dumps(state), ex=CACHE_S * 4)
+    return state
+
+
+def _compatible(release: dict[str, Any]) -> list[str]:
+    return mf.requirements(release["sonara_api_version"], release["minimum_sonara_version"],
+                           release.get("maximum_sonara_version"))  # fmt: skip
+
+
+def _sorted(releases: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return sorted(releases, key=lambda r: mf.parse_version(r["version"]), reverse=True)
+
+
+def latest_compatible(entry: dict[str, Any]) -> dict[str, Any] | None:
+    return next((r for r in _sorted(entry["releases"]) if not _compatible(r)), None)
+
+
+def listing(db: Session, state: dict[str, Any]) -> dict[str, Any]:
+    """The directory with what is installed here, what runs on this server and which updates exist."""
+    installed = {m.id: m for m in db.scalars(select(Module))}
+    modules = []
+    for entry in state["modules"]:
+        releases = _sorted(entry["releases"])
+        best = latest_compatible(entry)
+        module = installed.get(entry["id"])
+        current = module.version if module else None
+        update = (best["version"] if best and current
+                  and mf.parse_version(best["version"]) > mf.parse_version(current) else None)  # fmt: skip
+        modules.append({
+            **{k: v for k, v in entry.items() if k != "releases"},
+            "releases": [{**r, "problems": _compatible(r)} for r in releases],
+            "latest": releases[0]["version"],
+            "latest_compatible": best["version"] if best else None,
+            "compatible": best is not None,
+            "installed_version": current,
+            "installed_status": module.status if module else None,
+            "update_available": update,
+        })  # fmt: skip
+    public = {k: v for k, v in state.items() if not k.startswith("_")}
+    return {**public, "modules": modules}
+
+
+def flag_updates(db: Session, state: dict[str, Any]) -> int:
+    """Mark installed modules that have a newer compatible release in the directory (nothing is installed)."""
+    flagged = 0
+    by_id = {e["id"]: e for e in state["modules"]}
+    for module in db.scalars(select(Module).where(Module.id.in_(list(by_id)))):
+        best = latest_compatible(by_id[module.id])
+        newer = best is not None and mf.parse_version(best["version"]) > mf.parse_version(module.version)
+        if best is not None and newer and module.update_available != best["version"]:
+            module.update_available = best["version"]
+            flagged += 1
+    db.flush()
+    return flagged
+
+
+def install(db: Session, user: User, module_id: str, version: str | None = None) -> tuple[Module, str]:
+    """Install (or move to) one release, chosen by an administrator. Returns the module and installed|updated."""
+    state = fetch()
+    if not state["configured"]:
+        raise Conflict("No module directory is configured on this server.")
+    entry = next((e for e in state["modules"] if e["id"] == module_id), None)
+    if entry is None:
+        raise NotFound("That module isn't in the directory.")
+    if version:
+        release = next((r for r in entry["releases"] if r["version"] == version), None)
+        if release is None:
+            raise NotFound("That release isn't in the directory.")
+        problems = _compatible(release)
+        if problems:
+            raise Conflict("This release can't run on this server: " + " ".join(problems))
+    else:
+        release = latest_compatible(entry)
+        if release is None:
+            raise Conflict("No release of this module runs on this server.")
+    # Release manifests come from the directory, not from the administrator: public https addresses only.
+    raw = _download(release["manifest_url"], max_bytes=64_000, allow_private=False)
+    digest = hashlib.sha256(raw).hexdigest()
+    if digest != release["manifest_sha256"]:
+        raise Conflict(
+            f"The manifest's checksum doesn't match the directory (got {digest[:12]}…); nothing was installed."
+        )
+    key = public_key()
+    signature = release.get("manifest_signature")
+    if key is not None and signature and not verify_signature(key, raw, signature):
+        raise Conflict("The manifest's signature doesn't match the registry key; nothing was installed.")
+    try:
+        data = json.loads(raw)
+    except ValueError as exc:
+        raise ValidationFailed({"manifest": ["the release manifest isn't JSON"]}) from exc
+    manifest = mf.validate(data)
+    if manifest.id != entry["id"] or manifest.version != release["version"]:
+        raise ValidationFailed({"manifest": [f"the manifest is {manifest.id} {manifest.version}, not "
+                                             f"{entry['id']} {release['version']}"]})  # fmt: skip
+    problems = mf.compatibility(manifest)
+    if problems:
+        raise Conflict("This release can't run on this server: " + " ".join(problems))
+    module = db.get(Module, manifest.id)
+    if module is None:
+        module = svc.register(db, user, data, manifest_url=release["manifest_url"], source="registry")
+        action = "installed"
+    else:
+        if mf.parse_version(manifest.version) == mf.parse_version(module.version):
+            raise Conflict(f"Version {module.version} is already installed.")
+        module = svc.update(db, user, module, data, source="registry")
+        module.manifest_url = release["manifest_url"]
+        action = "updated"
+    module.official = bool(entry.get("official")) and bool(state.get("verified"))
+    module.update_available = None
+    db.flush()
+    audit.record(db, "module.registry_install", actor=user, target_type="module",
+                 details={"module": module.id, "version": manifest.version, "action": action,
+                          "registry": state["url"], "verified": state.get("verified", False),
+                          "sha256": digest})  # fmt: skip
+    return module, action
+
+
+def check() -> dict[str, int]:
+    """The scheduled directory refresh: flags updates of installed modules, installs nothing."""
+    from sonara.db.session import session_scope
+
+    if configured_url() is None:
+        return {"disabled": 1}
+    state = fetch(force=True)
+    if state["error"]:
+        return {"failed": 1}
+    with session_scope() as db:
+        return {"modules": len(state["modules"]), "updates": flag_updates(db, state)}

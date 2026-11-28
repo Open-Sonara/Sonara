@@ -1,0 +1,198 @@
+"""Phase 22: the community module directory (signed index, checksums, explicit installs and update flags)."""
+
+from __future__ import annotations
+
+import base64
+import copy
+import hashlib
+import json
+import socket
+from typing import Any
+
+import httpx
+import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from fastapi.testclient import TestClient
+from sqlalchemy.orm import Session
+
+from sonara.core import outbound
+from sonara.core.config import get_settings
+from sonara.core.redis import get_redis
+from sonara.models import Module, ModuleVersion
+from sonara.services.modules import registry
+from tests.helpers import ApiClient, complete_setup
+
+pytestmark = pytest.mark.integration
+
+INDEX_URL = "https://registry.example.org/registry.json"
+MODULE_ID = "community.example.hello"
+
+
+def manifest(version: str, **extra: Any) -> dict[str, Any]:
+    return {"id": MODULE_ID, "name": "Hello Sonara", "version": version, "sonara_api_version": "1",
+            "minimum_sonara_version": "0.1.0", "runtime": "container", "entrypoint": "http://hello:8080",
+            "capabilities": ["ui_extension"], "permissions": ["library:read"], **extra}  # fmt: skip
+
+
+class Directory:
+    """A registry host and a release host behind fake DNS."""
+
+    def __init__(self) -> None:
+        self.key = Ed25519PrivateKey.generate()
+        self.files: dict[str, bytes] = {}
+        self.requests: list[str] = []
+        self.publish({"1.0.0": manifest("1.0.0")})
+
+    @property
+    def public_key(self) -> str:
+        raw = self.key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+        return base64.b64encode(raw).decode()
+
+    def publish(self, manifests: dict[str, dict[str, Any]], *, official: bool = True, tamper: bool = False,
+                extra_releases: list[dict[str, Any]] | None = None) -> None:  # fmt: skip
+        releases = []
+        for version, data in manifests.items():
+            url = f"https://modules.example.org/hello/{version}/manifest.json"
+            raw = json.dumps(data).encode()
+            self.files[url] = raw
+            releases.append({"version": version, "manifest_url": url, "sonara_api_version": data["sonara_api_version"],
+                             "minimum_sonara_version": data["minimum_sonara_version"],
+                             "manifest_sha256": hashlib.sha256(raw).hexdigest(),
+                             "manifest_signature": base64.b64encode(self.key.sign(raw)).decode()})  # fmt: skip
+        index = {
+            "registry_version": 1, "name": "Test directory", "updated_at": "2026-11-28T00:00:00Z",
+            "modules": [
+                {"id": MODULE_ID, "name": "Hello Sonara", "description": "Says hello.", "author": "Zoey Hart",
+                 "license": "MIT", "official": official, "categories": ["ui_extension", "not_a_category"],
+                 "repository": "https://github.com/example/hello", "documentation": "https://example.org/docs",
+                 "security_review": {"status": "reviewed", "reviewer": "Sonara maintainers"},
+                 "releases": releases + (extra_releases or [])},
+                {"id": "Broken Entry", "name": "x", "releases": []},
+            ],
+        }  # fmt: skip
+        raw_index = json.dumps(index).encode()
+        self.files[INDEX_URL] = raw_index
+        signature = self.key.sign(raw_index if not tamper else raw_index + b" ")
+        self.files[INDEX_URL + ".sig"] = base64.b64encode(signature)
+
+    def resolve(self, host: str, port: int, **_: Any) -> list[Any]:
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", port))]
+
+    def handle(self, request: httpx.Request) -> httpx.Response:
+        url = f"https://{request.headers['host']}{request.url.path}"
+        self.requests.append(url)
+        if url in self.files:
+            return httpx.Response(200, content=self.files[url])
+        return httpx.Response(404)
+
+
+@pytest.fixture
+def directory(monkeypatch: pytest.MonkeyPatch) -> Directory:
+    fake = Directory()
+    monkeypatch.setattr(outbound, "resolver", fake.resolve)
+    monkeypatch.setattr(outbound, "transport", httpx.MockTransport(fake.handle))
+    monkeypatch.setattr(get_settings(), "module_registry_url", INDEX_URL)
+    monkeypatch.setattr(get_settings(), "module_registry_public_key", fake.public_key)
+    get_redis().delete(registry.CACHE_KEY)
+    return fake
+
+
+def test_signed_directory_install_and_updates(client: TestClient, db: Session, directory: Directory) -> None:
+    admin: ApiClient = complete_setup(client)
+    listing = admin.get("/api/v1/modules/registry").json()
+    assert listing["configured"] and listing["verified"] and listing["error"] is None
+    (entry,) = listing["modules"]
+    assert entry["official"] is True and entry["categories"] == ["ui_extension"]
+    assert entry["security_review"]["status"] == "reviewed" and entry["installed_version"] is None
+    assert entry["latest_compatible"] == "1.0.0" and listing["skipped"][0]["id"] == "Broken Entry"
+    # Nothing is installed until an administrator asks; the module then waits, switched off, for review.
+    assert db.get(Module, MODULE_ID) is None
+    installed = admin.post(f"/api/v1/modules/registry/{MODULE_ID}/install", json={})
+    assert installed.status_code == 200, installed.text
+    body = installed.json()
+    assert body["action"] == "installed" and body["module"]["status"] == "registered"
+    assert body["module"]["official"] is True
+    assert [p["status"] for p in body["module"]["permissions"]] == ["requested"]
+    db.expire_all()
+    (version,) = db.query(ModuleVersion).filter(ModuleVersion.module_id == MODULE_ID).all()
+    assert version.source == "registry"
+    assert (
+        admin.post(f"/api/v1/modules/registry/{MODULE_ID}/install", json={}).status_code == 409
+    )  # same version
+
+    # A newer release is flagged, never installed by the scheduled check.
+    directory.publish(
+        {"1.0.0": manifest("1.0.0"), "1.1.0": manifest("1.1.0", description="Now says goodbye.")}
+    )
+    assert registry.check() == {"modules": 1, "updates": 1}
+    db.expire_all()
+    module = db.get(Module, MODULE_ID)
+    assert module is not None and module.version == "1.0.0" and module.update_available == "1.1.0"
+    listing = admin.get("/api/v1/modules/registry").json()
+    assert listing["modules"][0]["update_available"] == "1.1.0"
+    updated = admin.post(f"/api/v1/modules/registry/{MODULE_ID}/install", json={"version": "1.1.0"}).json()
+    assert updated["action"] == "updated" and updated["module"]["version"] == "1.1.0"
+    assert updated["module"]["update_available"] is None
+
+    # Releases for newer servers are listed but not offered.
+    directory.publish({"1.1.0": manifest("1.1.0", description="Now says goodbye."),
+                       "9.0.0": manifest("9.0.0", minimum_sonara_version="99.0.0")})  # fmt: skip
+    listing = admin.post("/api/v1/modules/registry/refresh").json()
+    entry = listing["modules"][0]
+    assert (
+        entry["latest"] == "9.0.0"
+        and entry["latest_compatible"] == "1.1.0"
+        and entry["update_available"] is None
+    )
+    assert entry["releases"][0]["problems"]
+    refused = admin.post(f"/api/v1/modules/registry/{MODULE_ID}/install", json={"version": "9.0.0"})
+    assert refused.status_code == 409
+
+
+def test_checksums_signatures_and_unsigned_directories(client: TestClient, db: Session, directory: Directory,
+                                                        monkeypatch: pytest.MonkeyPatch) -> None:  # fmt: skip
+    admin: ApiClient = complete_setup(client)
+    # A manifest that doesn't match its checksum is refused.
+    directory.publish({"1.0.0": manifest("1.0.0")})
+    url = "https://modules.example.org/hello/1.0.0/manifest.json"
+    directory.files[url] = json.dumps(
+        manifest("1.0.0", permissions=["library:read", "library:write"])
+    ).encode()
+    response = admin.post(f"/api/v1/modules/registry/{MODULE_ID}/install", json={})
+    assert response.status_code == 409 and "checksum" in response.json()["error"]["message"]
+    assert db.get(Module, MODULE_ID) is None
+
+    # A tampered index signature hides the directory.
+    directory.publish({"1.0.0": manifest("1.0.0")}, tamper=True)
+    listing = admin.post("/api/v1/modules/registry/refresh").json()
+    assert "signature" in listing["error"]
+    get_redis().delete(registry.CACHE_KEY)
+    listing = admin.get("/api/v1/modules/registry").json()
+    assert listing["modules"] == [] and "signature" in listing["error"]
+
+    # Without a key the directory is shown unverified, and nothing in it counts as official.
+    monkeypatch.setattr(get_settings(), "module_registry_public_key", None)
+    listing = admin.post("/api/v1/modules/registry/refresh").json()
+    assert listing["verified"] is False and listing["error"] is None
+    assert listing["modules"][0]["official"] is False
+    installed = admin.post(f"/api/v1/modules/registry/{MODULE_ID}/install", json={}).json()
+    assert installed["module"]["official"] is False
+
+    # Release manifests must be public https addresses.
+    bad = copy.deepcopy(manifest("2.0.0"))
+    directory.publish({"1.0.0": manifest("1.0.0")}, extra_releases=[{
+        "version": "2.0.0", "manifest_url": "https://127.0.0.1/manifest.json",
+        "manifest_sha256": hashlib.sha256(json.dumps(bad).encode()).hexdigest()}])  # fmt: skip
+    admin.post("/api/v1/modules/registry/refresh")
+    response = admin.post(f"/api/v1/modules/registry/{MODULE_ID}/install", json={"version": "2.0.0"})
+    assert response.status_code == 422
+
+
+def test_no_directory_configured(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(get_settings(), "module_registry_url", None)
+    admin: ApiClient = complete_setup(client)
+    listing = admin.get("/api/v1/modules/registry").json()
+    assert listing["configured"] is False and listing["modules"] == []
+    assert admin.post(f"/api/v1/modules/registry/{MODULE_ID}/install", json={}).status_code == 409
+    assert registry.check() == {"disabled": 1}

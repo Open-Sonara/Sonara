@@ -16,7 +16,7 @@ A module is a small web service that you run next to Sonara, usually as its own 
 
 An administrator starts the module and registers it in Sonara. The module gets exactly the permissions the administrator grants. A module that fails never affects playback.
 
-This guide covers the protocol, version 1 (`sonara_api_version: "1"`). Software development kits and a mock server arrive in Phase 22. For the general REST API and real-time events, see [DEVELOPERS.md](DEVELOPERS.md).
+This guide covers the protocol, version 1 (`sonara_api_version: "1"`). The [Python and TypeScript SDKs](SDK.md) implement it, with a mock server and test harness, and [examples/sonara-example-module](../examples/sonara-example-module) is a complete module to start from. For the general REST API and real-time events, see [DEVELOPERS.md](DEVELOPERS.md).
 
 ## The pieces
 
@@ -319,3 +319,90 @@ All of these need `system.manage`:
 8. `DELETE …/{id}?remove_data=true` removes the module, its account, role and key, settings and log. With `remove_data`, the custom field values Sonara kept for it are removed too.
 
 See [API.md](API.md#modules-) for every endpoint.
+
+## Community module directory
+
+A module directory is an optional catalog of modules that administrators can browse and install from. Sonara reads one directory, set with `SONARA_MODULE_REGISTRY_URL`. Without it there is no directory, and modules are registered by their manifest address as above.
+
+**What Sonara never does with a directory:**
+- installs or updates a module by itself;
+- trusts an unsigned directory's claim that a module is official.
+
+An administrator picks a release. Sonara then:
+1. downloads its manifest (public `https://` addresses only);
+2. compares the manifest's SHA-256 checksum with the directory, and checks the manifest's signature when the directory signs it;
+3. registers the module like any other: switched off, with its permissions waiting for review.
+
+A scheduled check every six hours (`modules.registry`) marks installed modules that have a newer compatible release. That release is shown as an available update and installs only when an administrator chooses it.
+
+### The index
+
+```json
+{
+  "registry_version": 1,
+  "name": "Sonara community modules",
+  "updated_at": "2026-11-28T00:00:00Z",
+  "modules": [
+    {
+      "id": "community.example.journal",
+      "name": "Listening Journal",
+      "description": "A daily listening journal.",
+      "author": "Zoey Hart",
+      "license": "MIT",
+      "official": false,
+      "categories": ["ui_extension", "external_service"],
+      "repository": "https://github.com/Open-Sonara/Sonara",
+      "documentation": "https://github.com/Open-Sonara/Sonara/tree/main/examples/sonara-example-module",
+      "homepage": null,
+      "security_review": { "status": "reviewed", "reviewed_at": "2026-11-20T00:00:00Z", "reviewer": "…", "notes": "…", "report_url": "https://…" },
+      "releases": [
+        {
+          "version": "1.0.0",
+          "released_at": "2026-11-28T00:00:00Z",
+          "manifest_url": "https://example.org/journal/1.0.0/manifest.json",
+          "manifest_sha256": "<sha256 of the manifest file's bytes>",
+          "manifest_signature": "<base64 Ed25519 signature of the manifest bytes, optional>",
+          "sonara_api_version": "1",
+          "minimum_sonara_version": "1.0.0",
+          "maximum_sonara_version": null,
+          "notes": "First release.",
+          "changelog_url": "https://…",
+          "image": "ghcr.io/example/journal:1.0.0",
+          "image_digest": "sha256:<digest>"
+        }
+      ]
+    }
+  ]
+}
+```
+
+**Rules for entries:**
+- `categories` are capability names (see [Capabilities](#capabilities)). Unknown categories are dropped.
+- Links must be `https://`.
+- `security_review.status` is `reviewed`, `unreviewed` or `flagged`.
+- An entry that doesn't follow the format is skipped and reported (`skipped`), so one broken entry never hides the rest of the directory.
+- The release's supported versions decide whether it's offered. The downloaded manifest must match the release's id and version, and must be compatible too.
+- `image` and `image_digest` tell administrators what to run. Sonara never pulls or starts containers.
+
+### Signing
+
+Generate a key, then publish the index with its signature next to it (`registry.json.sig`, the base64 Ed25519 signature of the exact index bytes):
+
+```bash
+pip install "sonara-sdk[registry]"
+sonara-registry keygen registry-key.pem                 # prints the public key
+sonara-registry release manifest.json https://example.org/journal/1.0.0/manifest.json --key registry-key.pem
+sonara-registry sign registry.json --key registry-key.pem
+```
+
+Servers that set `SONARA_MODULE_REGISTRY_PUBLIC_KEY` to that public key refuse the directory when the signature is missing or wrong. They also refuse a release whose manifest signature doesn't match. Only a signed directory can mark modules as official. Without a key, the directory is shown as unverified and every module counts as a community module.
+
+### Endpoints
+
+All need `system.manage`:
+- `GET /api/v1/modules/registry` lists the directory (cached for six hours).
+- `POST /api/v1/modules/registry/refresh` downloads it again and flags updates.
+- `POST /api/v1/modules/registry/{id}/install { version? }` installs or updates the module. Without `version`, it uses the newest compatible release.
+
+See [API.md](API.md#modules-) for the answers.
+

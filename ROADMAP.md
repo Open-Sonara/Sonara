@@ -25,7 +25,7 @@ Sonara is delivered in phases. Each phase ends with working functionality, autom
 | 19 | Module system and event webhooks | **In progress** (§43, §46) |
 | 20 | Compilation importer and virtual tracks | **In progress** (§44) |
 | 21 | External discovery, wishlist and original recordings | **In progress** (§42, §48.14) |
-| 22 | Developer SDKs, mock server and community module registry | Planned (§43) |
+| 22 | Developer SDKs, mock server and community module registry | **In progress** (§43) |
 
 ---
 

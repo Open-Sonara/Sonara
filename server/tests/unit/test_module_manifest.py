@@ -79,3 +79,26 @@ def test_provider_answers_and_url_patterns() -> None:
     assert track is not None and track.artists == ["A"] and track.isrc == "USABC1234567"
     assert track.artwork_url is None and track.duration_ms is None
     assert parse_track(provider.id, {"title": "no id"}) is None
+
+
+def test_signature_matches_the_sdks() -> None:
+    from sonara.services.modules.client import signature
+
+    # The same vector is pinned in sdk/python and sdk/typescript tests.
+    assert signature("k", "1", "post", "/p", b"b") == (
+        "sha256=c72820576ec1464f7e3adfe2de0f8e1ad5111ce5f0ab80e2f0f75e9066604844"
+    )
+
+
+def test_the_example_module_manifest_is_valid_here() -> None:
+    import json
+    from pathlib import Path
+
+    example = Path(__file__).resolve().parents[3] / "examples" / "sonara-example-module"
+    if not example.is_dir():
+        pytest.skip("the examples folder isn't part of this checkout")
+    data = json.loads((example / "manifest.json").read_text(encoding="utf-8"))
+    data["frontend"] = json.loads((example / "frontend" / "extension.json").read_text(encoding="utf-8"))
+    manifest = mf.validate(data)
+    assert mf.compatibility(manifest) == [] and manifest.provider is not None
+    assert [a.action for a in manifest.frontend.context_actions] == ["pin", "unpin"]

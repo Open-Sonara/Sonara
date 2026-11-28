@@ -5,6 +5,20 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 ## [Unreleased]
 
 ### Added
+- SDKs, mock server, example module and community module directory (Phase 22):
+  - **Python SDK** (`sdk/python`):
+    - the API client (typed errors, retries, pagination) and resumable event streams;
+    - the module toolkit: signature checks, hooks, UI pages, actions, provider and recognition operations, `on_configure`, `NotFound` for 404 answers, `/manifest.json`, and an HTTP server that needs only the standard library;
+    - UI blocks, manifest checks, JSON logging, `SonaraHarness`, `MockSonara`;
+    - the `sonara-registry` tool for checksums, Ed25519 keys and signatures.
+  - **TypeScript SDK** (`sdk/typescript`): the same API client, events, module toolkit, UI blocks, manifest types, logging, harness and mock server for Node 20+. The client and events also work in browsers. No runtime dependencies.
+  - **Example module** (`examples/sonara-example-module`): Listening Journal, with a sidebar page, a dashboard card, track actions, hooks, a JSON-file music service, tests and a non-root Dockerfile.
+  - **Community module directory:**
+    - an optional `registry.json` with releases, checksums, supported versions, security review status and categories;
+    - Ed25519 signatures via `SONARA_MODULE_REGISTRY_PUBLIC_KEY`, and only a verified directory can mark modules official;
+    - administrator-chosen installs and updates, checked against the checksum and signature, that wait switched off for permission review;
+    - update flags every six hours (`modules.registry`). Nothing is installed automatically.
+  - New: `GET /modules/registry`, `POST /modules/registry/refresh`, `POST /modules/registry/{id}/install`, `SONARA_MODULE_REGISTRY_URL`, `SONARA_MODULE_REGISTRY_PUBLIC_KEY`, [docs/SDK.md](docs/SDK.md), and a versioning and deprecation policy for the protocol.
 - Versions: `DELETE /relationships/{id}?forget=true` deletes an automatic link instead of rejecting it; the
   detection pass removes automatic songs left with one recording; Rewind's song cards carry `composition_id` and the
   favorite remixer card carries `artist_id`.

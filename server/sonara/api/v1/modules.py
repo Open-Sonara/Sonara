@@ -13,7 +13,7 @@ from sonara.core.errors import ValidationFailed
 from sonara.models import Module, User, WebhookDelivery, WebhookSubscription
 from sonara.schemas.common import Items, Schema, UTCDateTime
 from sonara.services import audit, hooks
-from sonara.services.modules import extensions
+from sonara.services.modules import extensions, registry
 from sonara.services.modules import manifest as mf
 from sonara.services.modules import service as svc
 
@@ -138,6 +138,33 @@ def register_module(body: ManifestIn, db: DB, user: Admin) -> ModuleOut:
     return _module(
         db, svc.register(db, user, data, manifest_url=body.manifest_url, source=source), detail=True
     )
+
+
+class RegistryInstallIn(Schema):
+    version: str | None = Field(default=None, max_length=32)
+
+
+@router.get("/modules/registry")
+def module_registry(db: DB, _: Admin) -> dict[str, Any]:
+    """The community module directory (if one is configured), with what is installed and which updates exist."""
+    return registry.listing(db, registry.fetch())
+
+
+@router.post("/modules/registry/refresh")
+def refresh_module_registry(db: DB, _: Admin) -> dict[str, Any]:
+    """Download the directory again and flag updates of installed modules (nothing is installed)."""
+    state = registry.fetch(force=True)
+    if not state["error"]:
+        registry.flag_updates(db, state)
+    return registry.listing(db, state)
+
+
+@router.post("/modules/registry/{module_id}/install")
+def install_from_registry(module_id: str, body: RegistryInstallIn, db: DB, user: Admin) -> dict[str, Any]:
+    """Install a release from the directory, or move an installed module to it, after checking the manifest's
+    checksum (and signature). The module stays off until its permissions are reviewed and it's enabled."""
+    module, action = registry.install(db, user, module_id, body.version)
+    return {"action": action, "module": _module(db, module, detail=True).model_dump(mode="json")}
 
 
 @router.get("/modules/extensions")

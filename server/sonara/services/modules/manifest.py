@@ -340,21 +340,21 @@ def validate(data: Any) -> Manifest:
 
 def compatibility(manifest: Manifest, current: str = __version__) -> list[str]:
     """Reasons this server can't run the module (empty when compatible)."""
+    return requirements(manifest.sonara_api_version, manifest.minimum_sonara_version,
+                        manifest.maximum_sonara_version, current)  # fmt: skip
+
+
+def requirements(
+    api_version: str, minimum: str, maximum: str | None, current: str = __version__
+) -> list[str]:
+    """Reasons a module needing this API version and Sonara version range can't run here."""
     problems = []
-    if manifest.sonara_api_version != API_VERSION:
-        problems.append(
-            f"It needs Sonara API version {manifest.sonara_api_version}; this server has {API_VERSION}."
-        )
-    if parse_version(manifest.minimum_sonara_version) > parse_version(current):
-        problems.append(
-            f"It needs Sonara {manifest.minimum_sonara_version} or newer; this server runs {current}."
-        )
-    if manifest.maximum_sonara_version and parse_version(manifest.maximum_sonara_version) < parse_version(
-        current
-    ):
-        problems.append(
-            f"It supports Sonara up to {manifest.maximum_sonara_version}; this server runs {current}."
-        )
+    if api_version != API_VERSION:
+        problems.append(f"It needs Sonara API version {api_version}; this server has {API_VERSION}.")
+    if parse_version(minimum) > parse_version(current):
+        problems.append(f"It needs Sonara {minimum} or newer; this server runs {current}.")
+    if maximum and parse_version(maximum) < parse_version(current):
+        problems.append(f"It supports Sonara up to {maximum}; this server runs {current}.")
     return problems
 
 

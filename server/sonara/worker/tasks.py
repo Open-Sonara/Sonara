@@ -246,6 +246,13 @@ def modules_health(entity_id: str | None = None) -> dict[str, int]:
     return service.check_all()
 
 
+@celery_app.task(name="modules.registry", queue="default")
+def modules_registry(entity_id: str | None = None) -> dict[str, int]:
+    from sonara.services.modules import registry
+
+    return registry.check()
+
+
 @celery_app.task(name="versions.detect", queue="default")
 def versions_detect(entity_id: str | None = None) -> dict[str, int]:
     from sonara.services.versions import service

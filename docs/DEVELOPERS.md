@@ -5,6 +5,9 @@ covers how to authenticate, what each API key scope allows, the event protocol, 
 endpoint reference is [API.md](API.md); the interactive OpenAPI documentation is served by your server at
 `/api/docs` (machine-readable at `/api/openapi.json`).
 
+The [Python and TypeScript SDKs](SDK.md) wrap the API, the event stream and the module protocol, and include a mock
+server for tests. Modules (extensions that run as their own services) are covered in [MODULES.md](MODULES.md).
+
 ## Authentication
 
 | Method | Use it for | How |

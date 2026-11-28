@@ -53,6 +53,11 @@ class Settings(BaseSettings):
     lastfm_api_key: str | None = Field(default=None, max_length=64)
     # Your own AcoustID application key (https://acoustid.org/new-application) for recognizing unknown music.
     acoustid_api_key: str | None = Field(default=None, max_length=64)
+    # The community module directory: the address of its registry.json (empty: no directory), and the Ed25519
+    # public key its index must be signed with (base64 of the 32 raw bytes, or PEM). Nothing is ever installed
+    # automatically; administrators choose releases in Administration > Modules.
+    module_registry_url: str | None = Field(default=None, max_length=500)
+    module_registry_public_key: str | None = Field(default=None, max_length=500)
     # Client secret for single sign-on (OpenID Connect), if the provider requires one.
     oidc_client_secret: SecretStr | None = None
     cookie_secure: Literal["auto", "true", "false"] = "auto"

@@ -56,6 +56,7 @@ def test_ensure_system_schedules_is_idempotent(db: Session) -> None:
         "maintenance.update_check",
         "metadata.enrich",
         "modules.health",
+        "modules.registry",
         "recognition.run",
         "rewind.finalize",
         "smart_playlists.refresh",

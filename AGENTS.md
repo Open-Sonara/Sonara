@@ -26,6 +26,12 @@ A self-hosted music platform: FastAPI + Celery + PostgreSQL backend (`server/`),
 | Checks | `pnpm lint && pnpm typecheck && pnpm test && pnpm build` |
 | E2E | `E2E_BASE_URL=http://localhost:8080 pnpm e2e` |
 
+| Task | Command |
+|------|---------|
+| Python SDK (`sdk/python`) | `python -m pytest && ruff check . && mypy src` |
+| TypeScript SDK (`sdk/typescript`) | `npm install && npm test` |
+| Example module (`examples/sonara-example-module`) | `pip install ../../sdk/python pytest && python -m pytest` |
+
 ## Rules
 - **Never** add placeholder UI, fake data or features that look functional but are not. Unavailable features are labeled with the phase that delivers them.
 - **Never** circumvent DRM or access controls, scrape private APIs, or pass user input to a shell. Spotify integration is metadata-only.

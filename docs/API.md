@@ -1409,8 +1409,17 @@ Phase 19. Modules are third-party extensions that run as separate services. The 
 | `GET /modules/{id}/logs?limit` | The module's log: health, hooks, calls, actions, lifecycle |
 | `GET /modules/{id}/deliveries?limit` | Hook deliveries |
 | `DELETE /modules/{id}?remove_data=` | Remove the module |
+| `GET /modules/registry` | The community module directory (Phase 22), see below |
+| `POST /modules/registry/refresh` | Download the directory again and flag updates of installed modules |
+| `POST /modules/registry/{id}/install { version? }` | Install a release, or move an installed module to it → `{ action: installed \| updated, module }`. Without `version`, the newest compatible release. 409 when no release runs here, the version is already installed, or the manifest's checksum or signature doesn't match; 422 when the manifest can't be downloaded from a public `https://` address or doesn't match the release. |
 
 A Module is `{ id, name, description, author, license, homepage, repository, version, update_available, runtime, entrypoint, manifest_url, capabilities: [{ id, interface }], status (registered | enabled | disabled | incompatible), official, health (unknown | healthy | degraded | unhealthy), health_checked_at, health_detail, last_error, permissions: [{ id, description, status, decided_at }], events, warnings, problems, enabled_at, created_at, updated_at }`.
+
+**The module directory** (`GET /modules/registry`) → `{ configured, url, name, verified, signature_required, fetched_at, error, skipped: [{ position, id, problems }], modules: [Entry] }`.
+- An Entry is `{ id, name, description, author, license, official, categories, repository, documentation, homepage, security_review: { status (reviewed | unreviewed | flagged), reviewed_at, reviewer, notes, report_url }, releases: [{ version, manifest_url, manifest_sha256, manifest_signature, released_at, notes, changelog_url, sonara_api_version, minimum_sonara_version, maximum_sonara_version, image, image_digest, problems }], latest, latest_compatible, compatible, installed_version, installed_status, update_available }`.
+- Releases come newest first. `problems` says why a release can't run on this server.
+- `official` is true only in a directory whose signature was verified.
+- When a download fails, the last good copy is returned with `error` set. Sonara never installs anything by itself. The index format is in [MODULES.md](MODULES.md#community-module-directory).
 
 **For everyone:**
 - `GET /modules/extensions` → `{ items: [{ module: { id, name, version, health }, sidebar, settings_panels, dashboard_cards, context_actions, import_providers, discovery_sections, metadata_fields, rewind_cards, right_panels, themes }] }`.
