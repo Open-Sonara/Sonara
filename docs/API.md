@@ -903,6 +903,39 @@ Every endpoint takes a period: `range` ∈ `7d` | `30d` (default) | `90d` | `365
 - `GET /statistics/wrapped/periods?tz=` → `{ items: [{ year, plays, months: [{ month, plays }] }] }`, newest first: the years and months that have plays.
 - Share cards are drawn by the client from this data. They show only the listener's own figures and artwork, never the server's address or other users.
 
+## Developer access, Now Playing and widgets ✅
+
+The guide for integrations (authentication, scopes, events protocol, examples, widgets, limits) is
+[DEVELOPERS.md](DEVELOPERS.md). Endpoints:
+
+**Now Playing** (`library.stream`; API keys: `playback:read`)
+- `GET /me/now-playing` → `{ playing, status (playing | paused | stopped), track: { id, title, artists: [{ id, name }], album: { id, name, release_year, artwork_url }, duration_ms, genres, explicit, url } | null, playback: { position_ms, started_at, updated_at, playback_rate, shuffle, repeat, volume } | null, music_video: { available }, device: { id, name, type } | null }`. A paused state older than 30 minutes counts as stopped. Clients compute the position from `position_ms` + time since `updated_at` while playing.
+- `GET /me/recently-played?limit=20` → `{ items: [{ played_at, track }] }`.
+- `GET /me/playback` → Now Playing plus `devices` (the Connect device snapshot).
+
+**API keys** (signed-in sessions only; keys can't manage keys)
+- `GET /me/api-keys` → `{ items: [{ id, name, prefix, scopes, created_at, last_used_at, expires_at, revoked_at }], scopes }`.
+- `POST /me/api-keys` body `{ name, scopes, expires_in_days? }` → `201` with `token` (`snr_…`, shown once). Scopes: `playback:read`, `playback:write`, `library:read`, `library:write`, `playlists:read`, `playlists:write`, `statistics:read`, `downloads:read`, `downloads:write`. At most 25 active keys.
+- `DELETE /me/api-keys/{id}` → the revoked key.
+- With `Authorization: Bearer snr_…` a request acts as the owner within the key's scopes, matched by method and path; outside them `403` (`details.missing_scope`, or `details.api_key` for things keys can never do: accounts, sessions, administration, settings, keys, widgets, privacy). Revoked or expired keys get `401`.
+
+**Public profile** (signed-in sessions only)
+- `GET /me/public-profile` → `{ handle, now_playing, history, statistics, hide_explicit, hidden_artist_ids, hidden_playlist_ids, private_until, private_session }`. Everything is off by default; explicit tracks are hidden by default.
+- `PUT /me/public-profile` body (any subset) `{ handle (3–32 of a-z 0-9 - _), now_playing, history, statistics, hide_explicit, hidden_artist_ids, hidden_playlist_ids, private_minutes (start a private listening session; 0 ends it) }`. Handles are unique (case-insensitive) and never default to the login name.
+
+**Public endpoints** (no sign-in; 240 requests per minute per address; `404` unless shared)
+- `GET /public/users/{handle}/now-playing` → Now Playing without device, volume or links into the app; explicit tracks (unless allowed), hidden artists and private sessions show as not playing.
+- `GET /public/users/{handle}/recently-played?limit=` (needs `history`), `GET /public/users/{handle}/statistics` (needs `statistics`; 30-day totals, top five tracks and artists), `GET /public/users/{handle}/now-playing.svg`.
+- `GET /public/artwork/{id}?sig=&size=` — artwork from public responses; links are signed with the server's key.
+
+**Widgets**
+- `GET /me/widgets` → `{ items: [{ id, name, prefix, options, allowed_domains, created_at, last_used_at, revoked_at }], defaults, fonts }`; `POST /me/widgets` body `{ name, options, allowed_domains }` → `201` with `token` (`wgt_…`, shown once); `PATCH /me/widgets/{id}`; `DELETE /me/widgets/{id}` revokes; `POST /me/widgets/preview` body `{ options }` → `{ svg, data }` for a live preview.
+- Options: `{ theme (dark | light), background (#rrggbb | null), transparent, accent, radius (0–32), layout (compact | expanded), font (system | serif | mono | rounded), show_artwork, show_progress, show_artist, show_album, show_duration, when_idle (last_played | message | hide), idle_message, link_back }`. Allowed domains: host names, `*.example.com` for subdomains.
+- `GET /public/widgets/{token}.json` (`{ now_playing, last_played, options }`, CORS only for allowed domains), `.svg`, `.png`, `.html` (iframe/OBS; `frame-ancestors` limited to allowed domains), `.js` (inserts the iframe), `/events` (server-sent events with fresh JSON on playback changes). Revoked tokens get `404`.
+
+**Events**
+- `GET /api/v1/ws` (WebSocket) and `GET /api/v1/events?channels=&since=` (server-sent events): see [DEVELOPERS.md](DEVELOPERS.md#real-time-events). Event `{ id, type, version: 1, ts, seq, session_id, payload }`; the last 200 events per user are kept for a day for recovery.
+
 ## Sonara Rewind ✅ (`library.stream`)
 
 Your listening, told as a story: for a week, month, quarter, year, all time or any date range, from your own history on this server only. Cards appear only when there is enough data (a period needs at least 5 plays; most cards have their own minimum); nothing is estimated and nobody is compared with anyone. Rewind replaces Wrapped.

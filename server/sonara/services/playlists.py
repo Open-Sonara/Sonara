@@ -223,6 +223,15 @@ def _touch(db: Session, playlist: Playlist) -> None:
     playlist.duration_ms = int(duration or 0)
     playlist.version += 1
     db.flush()
+    from sonara.models import PlaylistMember
+    from sonara.services import events
+
+    members = list(
+        db.scalars(select(PlaylistMember.user_id).where(PlaylistMember.playlist_id == playlist.id))
+    )
+    events.after_commit(db, [playlist.owner_id, *members], "playlist.updated",
+                        {"playlist_id": str(playlist.id), "version": playlist.version,
+                         "entry_count": playlist.entry_count})  # fmt: skip
 
 
 # --- playlists -----------------------------------------------------------------------------------------------

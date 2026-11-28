@@ -112,10 +112,17 @@ def _announce(user_id: uuid.UUID) -> None:
 
 
 def _report_state(user_id: uuid.UUID, device_id: uuid.UUID, state: dict[str, Any]) -> None:
+    from sonara.services import events
+
     active = connect.active_device(user_id)
     if active is not None and active != device_id and not state.get("playing"):
         return  # a paused device doesn't overwrite what the active one reports
+    previous = connect.get_state(user_id)
     stored = connect.save_state(user_id, device_id, state)
+    payload = {k: stored.get(k) for k in ("track_id", "position_ms", "duration_ms", "playing", "shuffle", "repeat",
+                                          "updated_at", "device_id")}  # fmt: skip
+    for event_type in events.playback_changes(previous, stored):
+        events.publish(user_id, event_type, payload, session_id=str(device_id))
     if state.get("playing") and active != device_id:
         connect.set_active(user_id, device_id)  # starting playback on a device makes it the active one
         connect.hub.publish(user_id, {"type": "active", "device_id": str(device_id)})

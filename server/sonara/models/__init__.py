@@ -14,6 +14,7 @@ from sonara.models.accounts import (
     UserRole,
 )
 from sonara.models.acquisition import AcquisitionSource, DownloadJob
+from sonara.models.developer import ApiKey, PublicProfile, WidgetToken
 from sonara.models.discovery import RecommendationHide, SmartPlaylist, Tag, TrackLyrics, TrackTag
 from sonara.models.imports import ImportBatch, ImportEntry
 from sonara.models.inbox import InboxItem, InboxRun
@@ -74,6 +75,7 @@ __all__ = [
     "AcquisitionSource",
     "Album",
     "AlbumAlias",
+    "ApiKey",
     "Artist",
     "ArtistAlias",
     "Artwork",
@@ -114,6 +116,7 @@ __all__ = [
     "PlaylistFolder",
     "PlaylistMember",
     "ProviderAccount",
+    "PublicProfile",
     "RecommendationHide",
     "RecordingFingerprint",
     "RewindAchievement",
@@ -147,4 +150,5 @@ __all__ = [
     "UserRole",
     "UserTrackStatistics",
     "Webhook",
+    "WidgetToken",
 ]

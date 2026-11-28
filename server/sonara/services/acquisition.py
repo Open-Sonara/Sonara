@@ -469,10 +469,15 @@ def _finish(job_id: uuid.UUID, state: str, kind: str | None, message: str) -> No
             )
             .returning(DownloadJob.id)
         ).first()
-        if changed is not None and state == "failed":
-            job = db.get(DownloadJob, job_id)
-            if job is not None:
-                _notify_failed(db, job)
+        job = db.get(DownloadJob, job_id) if changed is not None else None
+        if job is not None and state == "failed":
+            _notify_failed(db, job)
+        if job is not None and job.requested_by_id is not None and state in ("completed", "failed"):
+            from sonara.services import events
+
+            events.after_commit(db, [job.requested_by_id], f"download.{state}",
+                                {"job_id": str(job.id), "message": job.message,
+                                 "track_id": str(job.result_track_id) if job.result_track_id else None})  # fmt: skip
         db.commit()
 
 
@@ -546,6 +551,7 @@ def _execute(job_id: uuid.UUID, workdir: Path) -> str:
     with session_factory() as db:
         job = db.get(DownloadJob, job_id)
         assert job is not None
+        requester = job.requested_by_id
         cfg = settings(db)
         provider = registry.get(job.provider)
         ref = provider.parse(job.source_url)
@@ -608,6 +614,13 @@ def _execute(job_id: uuid.UUID, workdir: Path) -> str:
         fraction = (p.downloaded_bytes / p.total_bytes) if p.downloaded_bytes and p.total_bytes else None
         state = _update(job_id, bytes_done=p.downloaded_bytes, bytes_total=p.total_bytes, speed_bps=p.speed_bps,
                         eta_s=p.eta_s, progress=round(fraction, 4) if fraction is not None else None)  # fmt: skip
+        if requester is not None:
+            from sonara.services import events
+
+            events.publish(requester, "download.progress", {
+                "job_id": str(job_id), "progress": round(fraction, 4) if fraction is not None else None,
+                "bytes_done": p.downloaded_bytes, "bytes_total": p.total_bytes, "speed_bps": p.speed_bps, "eta_s": p.eta_s,
+            })  # fmt: skip
         return state != "cancelled"
 
     downloaded = provider.acquire(ref, workdir, on_progress, max_bytes=cfg.max_file_size_mb * 1024 * 1024)
@@ -641,6 +654,13 @@ def _execute(job_id: uuid.UUID, workdir: Path) -> str:
         job.result_track_id, job.result_path = track_id, relative
         _link_result(db, job, track_id)
         job.state, job.finished_at, job.message = "completed", utcnow(), None
+        from sonara.services import events
+
+        if job.requested_by_id is not None:
+            events.after_commit(db, [job.requested_by_id], "download.completed",
+                                {"job_id": str(job.id), "track_id": str(track_id), "message": None})  # fmt: skip
+        events.after_commit(db, events.library_users(db), "library.track_added",
+                            {"count": 1, "track_id": str(track_id), "source": "acquisition"})  # fmt: skip
         db.commit()
     return "completed"
 

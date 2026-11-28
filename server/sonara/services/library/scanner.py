@@ -274,6 +274,16 @@ class ScanRunner:
                     dispatch.enqueue_after_commit(db, "library.duplicates", queue="default")
                 if self.counters.added or self.counters.missing or self.counters.errors:
                     self._notify("Library scan finished", self._summary())
+                if self.counters.added or self.counters.missing:
+                    from sonara.services import events
+
+                    users = events.library_users(db)
+                    if self.counters.added:
+                        events.after_commit(db, users, "library.track_added",
+                                            {"count": self.counters.added, "scan_id": str(self.scan_id)})  # fmt: skip
+                    if self.counters.missing:
+                        events.after_commit(db, users, "library.track_removed",
+                                            {"count": self.counters.missing, "scan_id": str(self.scan_id)})  # fmt: skip
                 self._checkpoint(db, self._summary())
                 return "completed"
             except _ScanCancelled:

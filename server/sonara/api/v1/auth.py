@@ -146,7 +146,9 @@ def two_factor_setup(body: PasswordIn, db: DB, ctx: Auth) -> TwoFactorSetupOut:
 @router.post("/2fa/enable", response_model=RecoveryCodesOut)
 def two_factor_enable(body: CodeIn, db: DB, ctx: Auth, ip: ClientIP) -> RecoveryCodesOut:
     """Turn two-factor sign-in on. Other sessions are signed out. The recovery codes are shown only now."""
-    codes = two_factor.confirm_setup(db, ctx.user, body.code, keep_session_id=ctx.session.id, ip_address=ip)
+    codes = two_factor.confirm_setup(
+        db, ctx.user, body.code, keep_session_id=ctx.require_session().id, ip_address=ip
+    )
     return RecoveryCodesOut(recovery_codes=codes)
 
 
@@ -253,7 +255,7 @@ def oidc_callback(request: Request, db: DB, ip: ClientIP, ctx: OptionalAuth) -> 
 def logout(request: Request, db: DB, ctx: OptionalAuth) -> Response:
     # Logout is allowed without CSRF: the worst a forged request can do is sign the user out.
     if ctx is not None:
-        auth_service.revoke_session(db, ctx.session)
+        auth_service.revoke_session(db, ctx.require_session())
     response = Response(status_code=status.HTTP_204_NO_CONTENT)
     clear_session_cookies(request, response)
     return response
@@ -262,7 +264,7 @@ def logout(request: Request, db: DB, ctx: OptionalAuth) -> Response:
 @router.post("/refresh", response_model=SessionResponse)
 def refresh(request: Request, response: Response, db: DB, ctx: Auth, ip: ClientIP) -> SessionResponse:
     issued = auth_service.rotate_session(
-        db, ctx.session, user_agent=request.headers.get("user-agent"), ip_address=ip
+        db, ctx.require_session(), user_agent=request.headers.get("user-agent"), ip_address=ip
     )
     return session_response(request, response, ctx.user, issued, include_token=not ctx.via_cookie)
 
@@ -274,8 +276,8 @@ def me(ctx: Auth, db: DB) -> MeResponse:
     return MeResponse(
         user=UserOut.from_user(ctx.user),
         preferences=PreferencesOut.from_model(ctx.user.preferences),
-        csrf_token=ctx.session.csrf_token,
-        session=SessionInfo(id=ctx.session.id, expires_at=ctx.session.expires_at),
+        csrf_token=ctx.require_session().csrf_token,
+        session=SessionInfo(id=ctx.require_session().id, expires_at=ctx.require_session().expires_at),
         features=ServerFeatures(
             offline_downloads=get_group(db, "audio", AudioSettings).offline_downloads,
             webhooks=get_group(db, "notifications", NotificationSettings).webhooks_enabled,
@@ -287,7 +289,7 @@ def me(ctx: Auth, db: DB) -> MeResponse:
 @router.get("/sessions", response_model=Items[SessionListItem])
 def list_sessions(db: DB, ctx: Auth) -> Items[SessionListItem]:
     sessions = auth_service.list_sessions(db, ctx.user.id)
-    return Items(items=[SessionListItem.from_session(s, ctx.session.id) for s in sessions])
+    return Items(items=[SessionListItem.from_session(s, ctx.require_session().id) for s in sessions])
 
 
 @router.delete("/sessions/{session_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -304,7 +306,7 @@ def change_password(body: PasswordChangeIn, db: DB, ctx: Auth, ip: ClientIP) -> 
         ctx.user,
         current_password=body.current_password,
         new_password=body.new_password,
-        keep_session_id=ctx.session.id,
+        keep_session_id=ctx.require_session().id,
         ip_address=ip,
     )
     return Response(status_code=status.HTTP_204_NO_CONTENT)

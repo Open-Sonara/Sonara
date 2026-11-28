@@ -16,7 +16,7 @@ from sonara.core.ratelimit import RateLimiter
 from sonara.core.redis import get_redis
 from sonara.core.security import constant_time_equals
 from sonara.db.session import get_sessionmaker
-from sonara.models import AuthSession, User
+from sonara.models import ApiKey, AuthSession, User
 from sonara.services import auth as auth_service
 from sonara.services import maintenance, restrictions
 
@@ -61,8 +61,14 @@ ClientIP = Annotated[str | None, Depends(get_client_ip)]
 @dataclass(slots=True)
 class AuthContext:
     user: User
-    session: AuthSession
+    session: AuthSession | None  # None when authenticated with an API key
     via_cookie: bool
+    api_key: ApiKey | None = None
+
+    def require_session(self) -> AuthSession:
+        if self.session is None:
+            raise Forbidden("API keys can't be used for this. Sign in instead.", details={"api_key": True})
+        return self.session
 
 
 def extract_token(request: HTTPConnection) -> tuple[str | None, bool]:
@@ -79,6 +85,19 @@ def get_optional_auth(request: Request, db: DB) -> AuthContext | None:
     token, via_cookie = extract_token(request)
     if not token:
         return None
+    if not via_cookie and token.startswith("snr_"):
+        from sonara.services import api_keys
+
+        key = api_keys.resolve(db, token)
+        if key is None:
+            return None
+        user = db.get(User, key.user_id)
+        if user is None:
+            return None
+        restrictions.apply(db, user)
+        ctx = AuthContext(user=user, session=None, via_cookie=False, api_key=key)
+        request.state.auth = ctx
+        return ctx
     session = auth_service.resolve_session(db, token, ip_address=client_ip(request))
     if session is None:
         return None
@@ -98,7 +117,11 @@ _MAINTENANCE_EXEMPT = ("/api/v1/auth/",)
 def get_auth(request: Request, ctx: OptionalAuth, db: DB) -> AuthContext:
     if ctx is None:
         raise Unauthenticated("Sign in to continue.")
-    if ctx.via_cookie and request.method not in _SAFE_METHODS:
+    if ctx.api_key is not None:
+        from sonara.services import api_keys
+
+        api_keys.check(ctx.api_key, request.method, request.url.path)
+    if ctx.via_cookie and ctx.session is not None and request.method not in _SAFE_METHODS:
         supplied = request.headers.get(CSRF_HEADER, "")
         if not supplied or not constant_time_equals(supplied, ctx.session.csrf_token):
             raise CsrfFailed("Missing or invalid CSRF token. Reload the page and try again.")

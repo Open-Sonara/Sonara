@@ -1,0 +1,118 @@
+"""Personal API keys: scoped bearer tokens for scripts, bots and integrations.
+
+Keys look like ``snr_<random>``; only their SHA-256 is stored, so a key is shown once. A request made with a key
+acts as its owner but only within the key's scopes, matched against the request's method and path (see
+``SCOPE_RULES``). Anything not covered by a scope — account, security, administration, other keys — is refused.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+import secrets
+import uuid
+from datetime import datetime, timedelta
+
+from sqlalchemy import select, update
+from sqlalchemy.orm import Session
+
+from sonara.core.errors import Forbidden, NotFound, ValidationFailed
+from sonara.core.timeutil import utcnow
+from sonara.models import ApiKey, User
+from sonara.models.developer import API_SCOPES
+
+PREFIX = "snr_"
+MAX_KEYS = 25
+_SAFE = ("GET", "HEAD", "OPTIONS")
+# (path pattern, read scope, write scope); first match wins. Paths are under /api/v1.
+SCOPE_RULES: tuple[tuple[re.Pattern[str], str, str | None], ...] = tuple(
+    (re.compile(pattern), read, write)
+    for pattern, read, write in (
+        (r"^/me/(now-playing|recently-played|playback)$", "playback:read", None),
+        (r"^/(devices|playback)(/|$)", "playback:read", "playback:write"),
+        (r"^/(ws|events)$", "playback:read", None),
+        (r"^/me/history$", "statistics:read", None),
+        (r"^/(statistics|rewind)(/|$)", "statistics:read", None),
+        (r"^/(playlists|playlist-folders|smart-playlists|people)(/|$)", "playlists:read", "playlists:write"),
+        (r"^/(acquisition|downloads)(/|$)", "downloads:read", "downloads:write"),
+        (r"^/(tracks|albums|artists|genres|moods|eras|languages|tags|search|artwork|library|lyrics|"
+         r"recommendations|mixes|radio|metadata|recognition|me/favorites|me/ratings)(/|$)", "library:read",
+         "library:write"),
+    )
+)  # fmt: skip
+
+
+def _hash(token: str) -> bytes:
+    return hashlib.sha256(token.encode("utf-8")).digest()
+
+
+def is_key(token: str) -> bool:
+    return token.startswith(PREFIX)
+
+
+def create(
+    db: Session, user: User, *, name: str, scopes: list[str], expires_in_days: int | None
+) -> tuple[ApiKey, str]:
+    unknown = [s for s in scopes if s not in API_SCOPES]
+    if unknown or not scopes:
+        raise ValidationFailed({"scopes": [f"choose from {', '.join(API_SCOPES)}"]})
+    active = db.scalars(select(ApiKey).where(ApiKey.user_id == user.id, ApiKey.revoked_at.is_(None))).all()
+    if len(active) >= MAX_KEYS:
+        raise ValidationFailed({"name": [f"you can have at most {MAX_KEYS} keys; revoke one first"]})
+    token = PREFIX + secrets.token_urlsafe(32)
+    key = ApiKey(user_id=user.id, name=name.strip()[:100] or "API key", prefix=token[:12], token_hash=_hash(token),
+                 scopes=sorted(set(scopes)),
+                 expires_at=utcnow() + timedelta(days=expires_in_days) if expires_in_days else None)  # fmt: skip
+    db.add(key)
+    db.flush()
+    return key, token
+
+
+def list_for(db: Session, user: User) -> list[ApiKey]:
+    return list(
+        db.scalars(select(ApiKey).where(ApiKey.user_id == user.id).order_by(ApiKey.created_at.desc()))
+    )
+
+
+def revoke(db: Session, user: User, key_id: uuid.UUID) -> ApiKey:
+    key = db.get(ApiKey, key_id)
+    if key is None or key.user_id != user.id:
+        raise NotFound("API key not found.")
+    if key.revoked_at is None:
+        key.revoked_at = utcnow()
+    db.flush()
+    return key
+
+
+def resolve(db: Session, token: str) -> ApiKey | None:
+    key = db.scalar(select(ApiKey).where(ApiKey.token_hash == _hash(token)))
+    now = utcnow()
+    if key is None or key.revoked_at is not None or (key.expires_at is not None and key.expires_at <= now):
+        return None
+    user = db.get(User, key.user_id)
+    if user is None or not user.is_active:
+        return None
+    if key.last_used_at is None or now - key.last_used_at > timedelta(minutes=5):
+        db.execute(update(ApiKey).where(ApiKey.id == key.id).values(last_used_at=now))
+    return key
+
+
+def needed_scope(method: str, path: str) -> str | None:
+    """The scope a request needs, or None when API keys can't make it at all."""
+    relative = path.removeprefix("/api/v1")
+    for pattern, read, write in SCOPE_RULES:
+        if pattern.search(relative):
+            return read if method.upper() in _SAFE else write
+    return None
+
+
+def check(key: ApiKey, method: str, path: str) -> None:
+    scope = needed_scope(method, path)
+    if scope is None:
+        raise Forbidden("API keys can't be used for this. Sign in instead.", details={"api_key": True})
+    if scope not in key.scopes:
+        raise Forbidden(f"This API key doesn't have the {scope} scope.", details={"missing_scope": scope})
+
+
+def expired(key: ApiKey, now: datetime | None = None) -> bool:
+    return key.expires_at is not None and key.expires_at <= (now or utcnow())

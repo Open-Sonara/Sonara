@@ -499,6 +499,10 @@ def _catalog(db: Session, item: InboxItem, root: LibraryRoot, target: Path, raw:
     else:
         audio.content_hash = item.sha256
     item.status, item.audio_file_id, item.track_id = "imported", audio.id, audio.track_id
+    from sonara.services import events
+
+    events.after_commit(db, events.library_users(db), "library.track_added",
+                        {"count": 1, "track_id": str(audio.track_id), "source": "inbox"})  # fmt: skip
     candidate = recognized.to_json() if recognized else None
     if candidate is None and (over.title or over.artist or over.album):
         values = {k: v for k, v in {"title": over.title, "artists": [over.artist] if over.artist else None,

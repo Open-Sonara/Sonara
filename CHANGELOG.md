@@ -11,6 +11,13 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
   then on AcoustID with your own key (`SONARA_ACOUSTID_API_KEY`). Confident matches are applied automatically,
   the rest wait for review with play-while-you-review, bulk approval and rejection; MusicBrainz then fills in the
   release, genres and artwork. `/api/v1/recognition`, the `recognition` settings group, migration 0022.
+- Developer access (Phase 14): `/me/now-playing`, `/me/recently-played` and `/me/playback`; personal API keys with
+  scopes (playback, library, playlists, statistics, downloads), expiry and revocation; a public profile that shares
+  nothing until switched on (handle, Now Playing, history, statistics, explicit tracks hidden by default, hidden
+  artists and playlists, private listening sessions) with public endpoints and signed artwork; embeddable Now
+  Playing widgets (HTML/OBS, script, SVG, PNG, JSON, server-sent events) with themes, layouts and allowed domains;
+  a real-time WebSocket (`/api/v1/ws`) and server-sent events (`/api/v1/events`) for playback, library, playlist
+  and download events with heartbeats, ordering, replay of missed events and limits. docs/DEVELOPERS.md, migration 0025.
 - Sonara Rewind (Phase 13), replacing Wrapped: weekly, monthly, quarterly, yearly, all-time and custom-range stories
   from your own listening (top songs, artists, albums, genres and decades, streaks, busiest day and hour, first and
   last songs, most repeated song in a day, rising artist, new favorites, genre shifts), shown only when there is
