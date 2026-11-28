@@ -998,6 +998,7 @@ export interface SettingsGroups extends AllSettings {
   recognition: RecognitionSettings;
   duplicates: DuplicateSettings;
   inbox: InboxSettings;
+  videos: VideoSettings;
 }
 
 export type AnySettingsGroup = keyof SettingsGroups;
@@ -2494,4 +2495,206 @@ export interface RewindChallenge {
   difficulty: QuizDifficulty;
   questions: number;
   expires_at: string | null;
+}
+
+// ---------------------------------------------------------------------------
+// Phase 14: developer access, public profile, widgets, Now Playing
+
+export interface NowPlaying {
+  playing: boolean;
+  status: "playing" | "paused" | "stopped";
+  track: {
+    id: string;
+    title: string;
+    artists: { id: string; name: string }[];
+    album: { id: string; name: string; release_year: number | null; artwork_url: string | null } | null;
+    duration_ms: number;
+    genres: string[];
+    explicit: boolean | null;
+    url: string | null;
+  } | null;
+  playback: { position_ms: number; started_at: string | null; updated_at: string | null; playback_rate: number; shuffle: boolean; repeat: string; volume?: number } | null;
+  music_video: { available: boolean };
+  device?: { id: string; name: string; type: string } | null;
+}
+
+export interface PublicProfile {
+  handle: string | null;
+  now_playing: boolean;
+  history: boolean;
+  statistics: boolean;
+  hide_explicit: boolean;
+  hidden_artist_ids: string[];
+  hidden_playlist_ids: string[];
+  private_until: string | null;
+  private_session: boolean;
+}
+
+export type PublicProfileUpdate = Partial<Omit<PublicProfile, "private_until" | "private_session">> & { private_minutes?: number };
+
+export type ApiScope = "playback:read" | "playback:write" | "library:read" | "library:write" | "playlists:read" | "playlists:write" | "statistics:read" | "downloads:read" | "downloads:write";
+
+export interface ApiKey {
+  id: string;
+  name: string;
+  prefix: string;
+  scopes: string[];
+  created_at: string;
+  last_used_at: string | null;
+  expires_at: string | null;
+  revoked_at: string | null;
+}
+
+export interface WidgetOptions {
+  theme: "dark" | "light";
+  background: string | null;
+  transparent: boolean;
+  accent: string;
+  radius: number;
+  layout: "compact" | "expanded";
+  font: string;
+  show_artwork: boolean;
+  show_progress: boolean;
+  show_artist: boolean;
+  show_album: boolean;
+  show_duration: boolean;
+  when_idle: "last_played" | "message" | "hide";
+  idle_message: string;
+  link_back: boolean;
+}
+
+export interface Widget {
+  id: string;
+  name: string;
+  prefix: string;
+  /** `wgt_…`, the public identifier in embed URLs; null once revoked. */
+  token: string | null;
+  options: WidgetOptions;
+  allowed_domains: string[];
+  created_at: string;
+  last_used_at: string | null;
+  revoked_at: string | null;
+}
+
+// ---------------------------------------------------------------------------
+// Phase 15: music services
+
+export interface MusicProvider {
+  id: string;
+  name: string;
+  description: string;
+  available: boolean;
+  enabled: boolean;
+  capabilities: string[];
+  requires: string | null;
+  terms: string;
+  health: { last_success_at?: string | null; last_error?: string | null; last_error_at?: string | null; requests?: number };
+  reason: string | null;
+}
+
+export interface ServiceTrack {
+  provider: string;
+  id: string;
+  title: string;
+  artists: string[];
+  album: string | null;
+  duration_ms: number | null;
+  isrc: string | null;
+  explicit: boolean | null;
+  release_year: number | null;
+  url: string | null;
+  artwork_url: string | null;
+  preview_url: string | null;
+}
+
+export interface LinkPreview {
+  provider: string;
+  kind: "track" | "album" | "artist" | "playlist";
+  id: string;
+  url: string;
+  name: string;
+  owner: string | null;
+  artwork_url: string | null;
+  total: number;
+  shown: number;
+  counts: { matched: number; review: number; unmatched: number };
+  items: { track: ServiceTrack; match: { status: "matched" | "review" | "unmatched"; track_id: string | null; score: number | null; identifier: string | null } }[];
+  importable: boolean;
+}
+
+export interface TrackIdentifiers {
+  track_id: string;
+  isrc: string | null;
+  musicbrainz_recording_id: string | null;
+  fingerprinted: boolean;
+  external_ids: { provider: string; id: string; url: string | null; source: string | null }[];
+}
+
+export interface HistoryImportStatus {
+  state: "queued" | "running" | "completed" | "failed";
+  provider: string;
+  username: string;
+  fetched: number;
+  added: number;
+  already_known: number;
+  unmatched: number;
+  error?: string | null;
+}
+
+// ---------------------------------------------------------------------------
+// Phase 16: music videos
+
+export type VideoKind = "official" | "lyric" | "live" | "acoustic" | "visualizer" | "user" | "alternate";
+
+export interface Video {
+  id: string;
+  title: string;
+  artist: string | null;
+  kind: VideoKind | (string & {});
+  source: "youtube" | "local" | "upload";
+  official: boolean;
+  channel: string | null;
+  duration_ms: number | null;
+  thumbnail_artwork_id: string | null;
+  thumbnail_url: string | null;
+  local_copy: boolean;
+  playback: { type: "youtube"; embed_url: string; watch_url: string } | { type: "file"; stream_url: string; direct: boolean; qualities: string[]; width: number | null; height: number | null };
+}
+
+export interface VideoLink {
+  video: Video;
+  status: "suggested" | "confirmed" | "rejected";
+  confidence: number | null;
+  same_recording: boolean;
+  sync_offset_ms: number;
+  is_default: boolean;
+  decided_at: string | null;
+}
+
+export interface VideosSummary {
+  enabled: boolean;
+  videos_dir: string;
+  ffmpeg_available: boolean;
+  used_bytes: number;
+  quota_bytes: number;
+  files: number;
+  linked_tracks: number;
+  suggestions: number;
+}
+
+export interface VideoPreferences {
+  prefer_video: boolean;
+  auto_acquire: "never" | "requested" | "liked" | "playlists" | "artists";
+  playlist_ids: string[];
+  artist_ids: string[];
+  quality: "auto" | "original" | "1080p" | "720p" | "480p";
+}
+
+export interface VideoSettings {
+  enabled: boolean;
+  auto_match: boolean;
+  allow_uploads: boolean;
+  max_upload_mb: number;
+  quota_gb: number;
+  transcode: boolean;
 }

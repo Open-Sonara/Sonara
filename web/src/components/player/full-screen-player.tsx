@@ -6,6 +6,7 @@ import { Dialog as DialogPrimitive } from "radix-ui";
 import { artistNames } from "@/lib/player/types";
 import { cn } from "@/lib/utils";
 import { DevicePicker, RemoteBanner } from "@/components/connect/device-picker";
+import { VideoToggle } from "@/components/videos/video-toggle";
 import { useDisplayedTrack } from "@/components/connect/use-remote";
 import { useUiStore } from "@/stores/ui-store";
 import { Artwork } from "./artwork";
@@ -50,6 +51,7 @@ export function FullScreenPlayer() {
               Now playing
             </DialogPrimitive.Title>
             <div className="flex items-center gap-1">
+              <VideoToggle className="size-9" />
               <DevicePicker size="md" />
               <SoundMenu size="md" />
               <PlayerButton label="Lyrics" pressed={side === "lyrics"} onClick={() => setSide((v) => (v === "lyrics" ? null : "lyrics"))} size="md" testId="fullscreen-lyrics-toggle">

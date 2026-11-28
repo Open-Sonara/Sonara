@@ -126,6 +126,7 @@ def test_youtube_videos_matching_and_review(lib: dict[str, Any], db: Session, fa
     )
     assert next(i for i in r.json()["items"] if i["video"]["id"] == official["id"])["sync_offset_ms"] == 4500
 
+    assert admin.get(f"/api/v1/tracks/{road_id}").json()["has_video"] is True
     # Now Playing says when a video is available.
     connect.save_state(lib["user_id"], uuid.uuid4(), {"track_id": road_id, "position_ms": 0, "playing": True})
     assert admin.get("/api/v1/me/now-playing").json()["music_video"] == {"available": True}

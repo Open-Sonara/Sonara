@@ -50,6 +50,21 @@ import type {
   DuplicatesPage,
   DuplicateTier,
   FingerprintCounts,
+  ApiKey,
+  HistoryImportStatus,
+  LinkPreview,
+  MusicProvider,
+  NowPlaying,
+  PublicProfile,
+  PublicProfileUpdate,
+  ServiceTrack,
+  TrackIdentifiers,
+  VideoLink,
+  VideoPreferences,
+  VideosSummary,
+  Video,
+  Widget,
+  WidgetOptions,
   InboxItem,
   QuizAnswerResult,
   QuizDifficulty,
@@ -352,6 +367,8 @@ export const tracksApi = {
   list: (q: PageQuery & CatalogFilter & { sort?: TrackSort; album_id?: string; artist_id?: string } = {}) =>
     api.get<Paginated<ApiTrack>>("/tracks", { query: { ...q } }),
   get: (id: string) => api.get<ApiTrack>(`/tracks/${enc(id)}`),
+  /** Exactly these tracks, in this order (up to 200; unknown or hidden ids are left out). */
+  byIds: (ids: string[]) => api.get<Paginated<ApiTrack>>("/tracks", { query: { ids } }),
   metadata: (id: string) => api.get<TrackMetadata>(`/tracks/${enc(id)}/metadata`),
   update: (id: string, body: TrackEditBody) => api.patch<TrackMetadata>(`/tracks/${enc(id)}`, body),
   bulkEdit: (body: BulkEditBody) => api.post<ChangeSet>("/tracks/bulk-edit", body),
@@ -449,6 +466,8 @@ export const inboxApi = {
   items: (q: { run_id?: string; status?: string; reason?: string; limit?: number; offset?: number }) =>
     api.get<ReviewPage<InboxItem>>("/inbox/items", { query: { ...q } }),
   rollback: (id: string) => api.post<{ rolled_back: number; kept: number }>(`/inbox/runs/${enc(id)}/rollback`),
+  /** Previews only (they also expire after 30 days). */
+  deleteRun: (id: string) => api.delete<void>(`/inbox/runs/${enc(id)}`),
   retry: (id: string, body: InboxRetryBody) => api.post<InboxItem>(`/inbox/items/${enc(id)}/retry`, body),
   restore: (id: string) => api.post<InboxItem>(`/inbox/items/${enc(id)}/restore`),
   deleteFile: (id: string) => api.delete<InboxItem>(`/inbox/items/${enc(id)}/file`),
@@ -475,6 +494,52 @@ export const rewindApi = {
   takeChallenge: (code: string) => api.post<RewindQuiz>(`/rewind/challenges/${enc(code)}/quiz`),
   leaderboard: (code: string) =>
     api.get<ItemList<{ rank: number; name: string; score: number; correct: number; questions: number }>>(`/rewind/challenges/${enc(code)}/leaderboard`),
+};
+
+/** Phase 14: Now Playing, public profile, API keys and widgets (signed-in sessions). */
+export const developerApi = {
+  nowPlaying: () => api.get<NowPlaying>("/me/now-playing"),
+  publicProfile: () => api.get<PublicProfile>("/me/public-profile"),
+  savePublicProfile: (body: PublicProfileUpdate) => api.put<PublicProfile>("/me/public-profile", body),
+  apiKeys: () => api.get<{ items: ApiKey[]; scopes: string[] }>("/me/api-keys"),
+  createKey: (body: { name: string; scopes: string[]; expires_in_days?: number }) => api.post<ApiKey & { token: string }>("/me/api-keys", body),
+  revokeKey: (id: string) => api.delete<ApiKey>(`/me/api-keys/${enc(id)}`),
+  widgets: () => api.get<{ items: Widget[]; defaults: WidgetOptions; fonts: string[] }>("/me/widgets"),
+  createWidget: (body: { name: string; options: WidgetOptions; allowed_domains: string[] }) => api.post<Widget>("/me/widgets", body),
+  updateWidget: (id: string, body: Partial<{ name: string; options: WidgetOptions; allowed_domains: string[] }>) => api.patch<Widget>(`/me/widgets/${enc(id)}`, body),
+  revokeWidget: (id: string) => api.delete<Widget>(`/me/widgets/${enc(id)}`),
+  previewWidget: (options: WidgetOptions, signal?: AbortSignal) => api.post<{ svg: string; data: unknown }>("/me/widgets/preview", { options }, { signal }),
+};
+
+/** Phase 15: music services through one provider interface. */
+export const servicesApi = {
+  providers: () => api.get<ItemList<MusicProvider>>("/integrations/providers"),
+  setEnabled: (id: string, enabled: boolean) => api.put<MusicProvider>(`/integrations/providers/${enc(id)}`, { enabled }),
+  check: (id: string) => api.post<{ ok: boolean; error?: string | null; health: MusicProvider["health"] }>(`/integrations/providers/${enc(id)}/check`),
+  search: (id: string, q: string, kind: "track" | "album" | "artist" = "track", signal?: AbortSignal) =>
+    api.get<ItemList<ServiceTrack & Record<string, unknown>>>(`/integrations/providers/${enc(id)}/search`, { query: { q, kind, limit: 20 }, signal }),
+  resolve: (url: string) => api.post<LinkPreview>("/integrations/resolve", { url }),
+  importLink: (url: string, name?: string) => api.post<{ batch_id: string; name: string; source_type: string; total: number }>("/integrations/import", name ? { url, name } : { url }),
+  identifiers: (trackId: string) => api.get<TrackIdentifiers>(`/tracks/${enc(trackId)}/identifiers`),
+  importHistory: (username: string) => api.post<void>("/me/history/import", { provider: "listenbrainz", username }),
+  historyStatus: () => api.get<{ status: HistoryImportStatus | null }>("/me/history/import"),
+};
+
+/** Phase 16: music videos. Uploads go through {@link uploadVideo} (with progress). */
+export const videosApi = {
+  forTrack: (trackId: string, includeRejected = false) => api.get<{ items: VideoLink[]; kinds: string[] }>(`/tracks/${enc(trackId)}/videos`, { query: { include_rejected: includeRejected || undefined } }),
+  addLink: (trackId: string, body: { url: string; kind?: string; title?: string }) => api.post<{ items: VideoLink[] }>(`/tracks/${enc(trackId)}/videos`, body),
+  match: (trackId: string) => api.post<void>(`/tracks/${enc(trackId)}/videos/match`),
+  update: (trackId: string, videoId: string, body: Partial<{ status: string; sync_offset_ms: number; same_recording: boolean; is_default: boolean; kind: string }>) =>
+    api.patch<{ items: VideoLink[] }>(`/tracks/${enc(trackId)}/videos/${enc(videoId)}`, body),
+  unlink: (trackId: string, videoId: string) => api.delete<void>(`/tracks/${enc(trackId)}/videos/${enc(videoId)}`),
+  review: () => api.get<{ items: { track_id: string; title: string; videos: VideoLink[] }[] }>("/videos/review"),
+  get: (id: string) => api.get<Video>(`/videos/${enc(id)}`),
+  download: (id: string) => api.post<{ job_id: string; state: string; created: boolean }>(`/videos/${enc(id)}/download`),
+  scan: () => api.post<void>("/videos/scan"),
+  summary: () => api.get<VideosSummary>("/videos"),
+  preferences: () => api.get<VideoPreferences>("/me/video-preferences"),
+  savePreferences: (body: Partial<VideoPreferences>) => api.put<VideoPreferences>("/me/video-preferences", body),
 };
 
 export const smartPlaylistsApi = {

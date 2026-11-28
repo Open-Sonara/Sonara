@@ -21,6 +21,8 @@ import { MaintenanceBanner, MaintenanceGate } from "./maintenance";
 import { OfflineBanner, OfflineManager } from "@/components/offline/offline";
 import { NowPlayingAnnouncer } from "@/components/player/now-playing-info";
 import { NotificationBell } from "@/components/notifications/notification-center";
+import { RealtimeBridge } from "./realtime-bridge";
+import { VideoStage } from "@/components/videos/video-stage";
 
 /** Transparent over the page header; gains a backdrop once the page scrolls. */
 function useScrolled(): boolean {
@@ -80,6 +82,8 @@ function Shell({ children }: { children: ReactNode }) {
       <MaintenanceBanner />
       <OfflineBanner />
       <OfflineManager />
+      <RealtimeBridge />
+      <VideoStage />
       <NowPlayingAnnouncer />
       <a
         href="#main"

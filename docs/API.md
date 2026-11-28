@@ -470,12 +470,13 @@ Adding a library root automatically queues an incremental scan of it. Scheduled 
   "genres": [ { "id": "uuid", "name": "Disco", "slug": "disco" } ],
   "liked": false, "rating": 4,
   "loudness": { "track_gain_db": -6.5, "album_gain_db": -7.25, "peak": 0.98, "lufs": null, "source": "replaygain" },
-  "lyrics": "synced"
+  "lyrics": "synced",
+  "has_video": false
 }
 ```
 `artists` lists primary artists in tag order, then featured artists. `playability` ∈ `native` (all mainstream browsers) | `some_browsers` (e.g. ALAC: Safari only) | `requires_transcoding` (WMA, APE, WavPack…; streamed as a transcode). Only tracks with a present audio file are listed.
 
-`loudness` (null when unknown) is the gain for volume normalization. It comes from ReplayGain tags when the file has them (`source: "replaygain"`); otherwise it is `-18 − lufs` from local analysis (`source: "analysis"`, the ReplayGain 2.0 target). `lyrics` ∈ `unknown` | `available` (plain) | `synced` | `none` (instrumental or nothing found).
+`loudness` (null when unknown) is the gain for volume normalization. It comes from ReplayGain tags when the file has them (`source: "replaygain"`); otherwise it is `-18 − lufs` from local analysis (`source: "analysis"`, the ReplayGain 2.0 target). `lyrics` ∈ `unknown` | `available` (plain) | `synced` | `none` (instrumental or nothing found). `has_video` is true when a confirmed music video is linked.
 
 - `GET /tracks?sort=title|added&album_id=&artist_id=&genre_id=&uncategorized=&era=&mood_id=&tag_id=&language=&limit=&cursor=` → paginated `Track`. With `ids=…` (repeatable, up to 200) it returns exactly those tracks in that order instead (unknown or hidden ids are left out). `genre_id` includes sub-genres; `uncategorized=true` lists tracks without any genre; `era` is `before-1950`, a decade such as `1990s`, or `unknown`; `mood_id` takes a mood or activity; `language` a BCP 47 code (`zxx` instrumental).
 - `GET /tracks/{id}` → `Track`.
@@ -916,12 +917,12 @@ The guide for integrations (authentication, scopes, events protocol, examples, w
 **API keys** (signed-in sessions only; keys can't manage keys)
 - `GET /me/api-keys` → `{ items: [{ id, name, prefix, scopes, created_at, last_used_at, expires_at, revoked_at }], scopes }`.
 - `POST /me/api-keys` body `{ name, scopes, expires_in_days? }` → `201` with `token` (`snr_…`, shown once). Scopes: `playback:read`, `playback:write`, `library:read`, `library:write`, `playlists:read`, `playlists:write`, `statistics:read`, `downloads:read`, `downloads:write`. At most 25 active keys.
-- `DELETE /me/api-keys/{id}` → the revoked key.
+- `DELETE /me/api-keys/{id}` → the revoked key; deleting a key that is already revoked removes it for good (`204`).
 - With `Authorization: Bearer snr_…` a request acts as the owner within the key's scopes, matched by method and path; outside them `403` (`details.missing_scope`, or `details.api_key` for things keys can never do: accounts, sessions, administration, settings, keys, widgets, privacy). Revoked or expired keys get `401`.
 
 **Public profile** (signed-in sessions only)
 - `GET /me/public-profile` → `{ handle, now_playing, history, statistics, hide_explicit, hidden_artist_ids, hidden_playlist_ids, private_until, private_session }`. Everything is off by default; explicit tracks are hidden by default.
-- `PUT /me/public-profile` body (any subset) `{ handle (3–32 of a-z 0-9 - _), now_playing, history, statistics, hide_explicit, hidden_artist_ids, hidden_playlist_ids, private_minutes (start a private listening session; 0 ends it) }`. Handles are unique (case-insensitive) and never default to the login name.
+- `PUT /me/public-profile` body (any subset; the read-only `private_until` and `private_session` are ignored, so a GET response can be sent back) `{ handle (3–32 of a-z 0-9 - _, starting with a letter or digit), now_playing, history, statistics, hide_explicit, hidden_artist_ids, hidden_playlist_ids, private_minutes (start a private listening session; 0 ends it) }`. Handles are unique (case-insensitive) and never default to the login name.
 
 **Public endpoints** (no sign-in; 240 requests per minute per address; `404` unless shared)
 - `GET /public/users/{handle}/now-playing` → Now Playing without device, volume or links into the app; explicit tracks (unless allowed), hidden artists and private sessions show as not playing.
@@ -929,7 +930,7 @@ The guide for integrations (authentication, scopes, events protocol, examples, w
 - `GET /public/artwork/{id}?sig=&size=` — artwork from public responses; links are signed with the server's key.
 
 **Widgets**
-- `GET /me/widgets` → `{ items: [{ id, name, prefix, token, options, allowed_domains, created_at, last_used_at, revoked_at }], defaults, fonts }` — `token` (`wgt_…`) is the public identifier in every embed URL (kept encrypted so its owner can copy the codes again; `null` once revoked); `POST /me/widgets` body `{ name, options, allowed_domains }` → `201` widget; `PATCH /me/widgets/{id}`; `DELETE /me/widgets/{id}` revokes; `POST /me/widgets/preview` body `{ options }` → `{ svg, data }` for a live preview.
+- `GET /me/widgets` → `{ items: [{ id, name, prefix, token, options, allowed_domains, created_at, last_used_at, revoked_at }], defaults, fonts }` — `token` (`wgt_…`) is the public identifier in every embed URL (kept encrypted so its owner can copy the codes again; `null` once revoked); `POST /me/widgets` body `{ name, options, allowed_domains }` → `201` widget; `PATCH /me/widgets/{id}`; `DELETE /me/widgets/{id}` revokes (and removes a widget that is already revoked, `204`); `POST /me/widgets/preview` body `{ options }` → `{ svg, data }` for a live preview.
 - Options: `{ theme (dark | light), background (#rrggbb | null), transparent, accent, radius (0–32), layout (compact | expanded), font (system | serif | mono | rounded), show_artwork, show_progress, show_artist, show_album, show_duration, when_idle (last_played | message | hide), idle_message, link_back }`. Allowed domains: host names, `*.example.com` for subdomains.
 - `GET /public/widgets/{token}.json` (`{ now_playing, last_played, options }`, CORS only for allowed domains), `.svg`, `.png`, `.html` (iframe/OBS; `frame-ancestors` limited to allowed domains), `.js` (inserts the iframe), `/events` (server-sent events with fresh JSON on playback changes). Revoked tokens get `404`.
 

@@ -14,6 +14,7 @@ import { errorMessage } from "@/lib/api/errors";
 import { queryKeys } from "@/lib/api/query-keys";
 import { useAuth, useCurrentUser } from "@/lib/auth/auth-provider";
 import { hasPermission } from "@/lib/auth/permissions";
+import { HistoryImportSection, PublicProfileSection } from "./public-profile";
 import { PageIntro, SettingsSection } from "./settings-section";
 
 type Scope = "all" | "1h" | "24h" | "7d" | "28d";
@@ -124,6 +125,8 @@ export function PrivacySettingsPage() {
       <PageIntro title="Privacy" description="What Sonara records about your listening, and how to remove it or take it with you." />
       {canStream && <HistoryCollection />}
       {canStream && <DeleteHistory />}
+      {canStream && <HistoryImportSection />}
+      <PublicProfileSection />
       <DownloadData />
     </div>
   );

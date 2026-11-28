@@ -172,6 +172,12 @@ test.describe("sharing, notifications, privacy and statistics at 360px", () => {
         ["/rewind/all", "rewind-period"],
         ["/rewind/quiz", "quiz-start"],
         ["/rewind/challenge", "challenge-create"],
+        ["/settings/developer", "api-keys"],
+        ["/settings/developer/docs", "developer-docs"],
+        ["/settings/videos", "video-preferences"],
+        ["/settings/integrations", "music-services"],
+        ["/settings/privacy", "public-profile"],
+        ["/imports", "link-import"],
       ] as const) {
         await page.goto(path);
         await expect(page.getByTestId(testId)).toBeVisible();

@@ -237,7 +237,7 @@ function ArchiveList({ items }: { items: RewindArchiveItem[] }) {
         <li key={i.period_key}>
           <Link
             href={`/rewind/${i.period_key}`}
-            className={cn("grid min-w-0 gap-0.5 rounded-xl border px-3 py-2 outline-none transition-colors hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring", !i.available && "opacity-80")}
+            className={cn("grid min-w-0 gap-0.5 rounded-xl border px-3 py-2 outline-none transition-colors hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring", !i.available && "border-dashed")}
           >
             <span className="text-sm font-medium">{periodTitle(i.period_key)}</span>
             <span className="text-xs text-muted-foreground">

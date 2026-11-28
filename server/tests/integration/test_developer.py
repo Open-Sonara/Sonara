@@ -80,6 +80,8 @@ def test_api_keys_are_scoped(setup: dict[str, Any], db: Session) -> None:
     assert db.get(ApiKey, uuid.UUID(key_id)).last_used_at is not None  # type: ignore[union-attr]
 
     assert admin.delete(f"/api/v1/me/api-keys/{key_id}").json()["revoked_at"] is not None
+    assert admin.delete(f"/api/v1/me/api-keys/{key_id}").status_code == 204  # revoked keys can be removed
+    assert all(k["id"] != key_id for k in admin.get("/api/v1/me/api-keys").json()["items"])
     assert fresh.get("/api/v1/tracks", headers=bearer(client, token)).status_code == 401
     expired = admin.post(
         "/api/v1/me/api-keys", json={"name": "old", "scopes": ["library:read"], "expires_in_days": 1}
@@ -111,6 +113,9 @@ def test_now_playing_private_and_public(setup: dict[str, Any], db: Session) -> N
     assert public.get("/api/v1/public/users/admin/now-playing").status_code == 404
     profile = admin.get("/api/v1/me/public-profile").json()
     assert profile["now_playing"] is False and profile["hide_explicit"] is True and profile["handle"] is None
+    assert (
+        admin.put("/api/v1/me/public-profile", json=profile).status_code == 200
+    )  # a GET response round-trips
     assert admin.put("/api/v1/me/public-profile", json={"handle": "No Spaces!"}).status_code == 422
     r = admin.put("/api/v1/me/public-profile", json={"handle": "dj-zoe", "now_playing": True})
     assert r.status_code == 200, r.text

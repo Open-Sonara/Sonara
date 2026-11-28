@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Sequence
 from typing import Any
 
@@ -42,7 +43,8 @@ def track_outs(db: Session, user: User, tracks: Sequence[Track]) -> list[TrackOu
     rated = ratings(db, user, ids)
     genres = track_genres(db, ids)
     lufs = _lufs(db, tracks)
-    return [
+    with_video = _with_video(db, ids)
+    outs = [
         TrackOut.from_track(
             t,
             liked=t.id in liked,
@@ -52,3 +54,18 @@ def track_outs(db: Session, user: User, tracks: Sequence[Track]) -> list[TrackOu
         )
         for t in tracks
     ]
+    for out in outs:
+        out.has_video = out.id in with_video
+    return outs
+
+
+def _with_video(db: Session, ids: list[uuid.UUID]) -> set[uuid.UUID]:
+    if not ids:
+        return set()
+    from sqlalchemy import select
+
+    from sonara.core.sql import in_values
+    from sonara.models import TrackVideoLink
+
+    return set(db.scalars(select(TrackVideoLink.track_id).where(in_values(TrackVideoLink.track_id, ids),
+                                                                TrackVideoLink.status == "confirmed").distinct()))  # fmt: skip

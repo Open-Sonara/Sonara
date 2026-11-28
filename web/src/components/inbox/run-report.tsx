@@ -1,8 +1,9 @@
 "use client";
 
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, FileSearch, Loader2, Undo2 } from "lucide-react";
+import { ArrowLeft, FileSearch, Loader2, Trash2, Undo2 } from "lucide-react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/layout/page-header";
@@ -16,7 +17,7 @@ import { queryKeys } from "@/lib/api/query-keys";
 import type { InboxItem, InboxRun, LibraryRoot } from "@/lib/api/types";
 import { canRollBack, groupItems, itemStatusLabel, REPORT_GROUPS, reportGroupLabel, runActive, runCountsText, RUN_STATUS_LABELS, RUN_TRIGGER_LABELS } from "@/lib/inbox/inbox";
 import { formatBytes, formatDateTime } from "@/lib/utils/format";
-import { ItemFacts, rootName, useLibraryRoots } from "./inbox-shared";
+import { ItemFacts, LibraryTrackLink, rootName, useLibraryRoots } from "./inbox-shared";
 
 const PAGE = 200;
 const POLL_MS = 2_000;
@@ -57,6 +58,12 @@ function ItemRow({ item, roots }: { item: InboxItem; roots: LibraryRoot[] | unde
     <li className="grid min-w-0 gap-2 rounded-xl border bg-card p-3" data-testid="inbox-item">
       <p className="text-xs font-medium text-muted-foreground">{itemStatusLabel(item.status)}</p>
       <ItemFacts item={item} roots={roots} />
+      {item.duplicate_of_track_id && (
+        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+          <span>The same music is already in your library.</span>
+          <LibraryTrackLink trackId={item.duplicate_of_track_id}>Show it</LibraryTrackLink>
+        </div>
+      )}
     </li>
   );
 }
@@ -64,7 +71,9 @@ function ItemRow({ item, roots }: { item: InboxItem; roots: LibraryRoot[] | unde
 export function RunReport({ runId }: { runId: string }) {
   const queryClient = useQueryClient();
   const roots = useLibraryRoots();
+  const router = useRouter();
   const [confirm, setConfirm] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const run = useQuery({
     queryKey: queryKeys.inboxRun(runId),
     queryFn: () => inboxApi.getRun(runId),
@@ -72,7 +81,8 @@ export function RunReport({ runId }: { runId: string }) {
   });
   const active = runActive(run.data);
   const items = useInfiniteQuery({
-    queryKey: queryKeys.inboxItems(`run:${runId}`),
+    // The status is part of the key, so the list is fetched again the moment a run finishes.
+    queryKey: queryKeys.inboxItems(`run:${runId}:${run.data?.status ?? ""}`),
     queryFn: ({ pageParam }) => inboxApi.items({ run_id: runId, limit: PAGE, offset: pageParam }),
     initialPageParam: 0,
     getNextPageParam: (last, pages) => {
@@ -93,6 +103,16 @@ export function RunReport({ runId }: { runId: string }) {
       );
     },
     onError: (error) => toast.error(errorMessage(error, "Couldn’t roll the run back.")),
+  });
+
+  const removePreview = useMutation({
+    mutationFn: () => inboxApi.deleteRun(runId),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.inboxAll });
+      toast.success("Preview deleted.");
+      router.push("/library/inbox");
+    },
+    onError: (error) => toast.error(errorMessage(error, "Couldn’t delete the preview.")),
   });
 
   if (run.isPending) return <Skeleton className="mt-6 h-64" />;
@@ -120,11 +140,15 @@ export function RunReport({ runId }: { runId: string }) {
         }
         className="pb-0"
         actions={
-          canRollBack(r) && (
+          canRollBack(r) ? (
             <Button variant="outline" onClick={() => setConfirm(true)} disabled={rollback.isPending}>
               <Undo2 aria-hidden /> Roll back…
             </Button>
-          )
+          ) : r.dry_run && !active ? (
+            <Button variant="outline" onClick={() => setConfirmDelete(true)} disabled={removePreview.isPending} data-testid="inbox-delete-preview">
+              <Trash2 aria-hidden /> Delete preview…
+            </Button>
+          ) : null
         }
       />
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm" aria-live="polite" data-testid="inbox-run-status">
@@ -167,6 +191,15 @@ export function RunReport({ runId }: { runId: string }) {
           {items.isFetchingNextPage ? "Loading…" : `Show more (${(total - list.length).toLocaleString()} left)`}
         </Button>
       )}
+      <ConfirmDialog
+        open={confirmDelete}
+        onOpenChange={setConfirmDelete}
+        title="Delete this preview?"
+        description="Only the report goes; previews never touched any files. Previews are also deleted on their own after 30 days."
+        confirmLabel="Delete preview"
+        destructive
+        onConfirm={() => removePreview.mutateAsync()}
+      />
       <ConfirmDialog
         open={confirm}
         onOpenChange={setConfirm}

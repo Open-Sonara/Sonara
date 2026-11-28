@@ -4,10 +4,11 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
+import { MusicServices } from "./music-services";
 import { IntegrationList } from "@/components/settings/integration-list";
 import { PageIntro, SettingsSection } from "@/components/settings/settings-section";
 import { ErrorState, ListSkeleton } from "@/components/ui/states";
-import { spotifyApi, systemApi } from "@/lib/api/endpoints";
+import { servicesApi, spotifyApi, systemApi } from "@/lib/api/endpoints";
 import { queryKeys } from "@/lib/api/query-keys";
 import { useCurrentUser } from "@/lib/auth/auth-provider";
 import { hasPermission } from "@/lib/auth/permissions";
@@ -40,16 +41,19 @@ function SpotifyCallbackHandler({ onError }: { onError: (message: string) => voi
   return null;
 }
 
+/** Metadata, lyrics and artwork sources and tools that aren’t music services (those are listed above). */
 function OtherIntegrations() {
   const integrations = useQuery({ queryKey: queryKeys.integrations, queryFn: systemApi.integrations });
+  const providers = useQuery({ queryKey: ["integrations", "providers"], queryFn: servicesApi.providers });
+  const listed = new Set((providers.data?.items ?? []).map((p) => p.id));
   return (
-    <SettingsSection title="Other integrations" description="Optional services Sonara can use. Ones that aren’t built yet show the phase that delivers them.">
+    <SettingsSection title="Other integrations" description="Metadata, lyrics and artwork sources and tools Sonara can use.">
       {integrations.isPending ? (
         <ListSkeleton rows={3} />
       ) : integrations.isError ? (
         <ErrorState error={integrations.error} title="Couldn’t load integrations" onRetry={() => void integrations.refetch()} />
       ) : (
-        <IntegrationList integrations={integrations.data.items.filter((i) => i.id !== "spotify")} />
+        <IntegrationList integrations={integrations.data.items.filter((i) => i.id !== "spotify" && !listed.has(i.id))} />
       )}
     </SettingsSection>
   );
@@ -68,6 +72,7 @@ export function IntegrationsSettings() {
       <PageIntro title="Integrations" description="Connect outside services. Your local files stay the source of truth; every integration is optional." />
       {isAdmin && <SpotifyAppCard status={status.data} />}
       <SpotifyAccountCard status={status} callbackError={callbackError} isAdmin={isAdmin} />
+      <MusicServices />
       <OtherIntegrations />
     </div>
   );

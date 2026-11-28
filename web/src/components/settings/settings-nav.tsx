@@ -8,6 +8,8 @@ import {
   AudioLines,
   AudioWaveform,
   Bell,
+  Clapperboard,
+  Code2,
   Compass,
   Copy,
   FolderInput,
@@ -58,6 +60,8 @@ export const ACCOUNT_SECTIONS: SettingsSection[] = [
   { href: "/settings/privacy", label: "Privacy", icon: Shield },
   { href: "/settings/sessions", label: "Sessions", icon: MonitorSmartphone },
   { href: "/settings/integrations", label: "Integrations", icon: Plug },
+  { href: "/settings/videos", label: "Videos", icon: Clapperboard, permission: "library.stream" },
+  { href: "/settings/developer", label: "Developer", icon: Code2 },
 ];
 
 export const ADMIN_SECTIONS: SettingsSection[] = [

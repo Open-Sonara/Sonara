@@ -156,9 +156,15 @@ def list_for(db: Session, user: User) -> list[WidgetToken]:
     )
 
 
-def revoke(db: Session, widget: WidgetToken) -> None:
-    widget.revoked_at = widget.revoked_at or utcnow()
+def revoke(db: Session, widget: WidgetToken) -> bool:
+    """Revoke an active widget; one that is already revoked is deleted (returns False)."""
+    if widget.revoked_at is not None:
+        db.delete(widget)
+        db.flush()
+        return False
+    widget.revoked_at = utcnow()
     db.flush()
+    return True
 
 
 def resolve(db: Session, token: str) -> WidgetToken:

@@ -89,6 +89,7 @@ class TrackOut(Schema):
     genres: list[GenreRef] = Field(default_factory=list)
     loudness: Loudness | None = None
     lyrics: str = "unknown"  # unknown | available | synced | none
+    has_video: bool = False  # a confirmed music video is linked
 
     @classmethod
     def from_track(

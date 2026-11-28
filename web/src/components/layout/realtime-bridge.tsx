@@ -1,0 +1,55 @@
+"use client";
+
+import { useQueryClient } from "@tanstack/react-query";
+import { useEffect } from "react";
+import { queryKeys } from "@/lib/api/query-keys";
+import type { NowPlaying } from "@/lib/api/types";
+import { useAuth } from "@/lib/auth/auth-provider";
+import { hasPermission } from "@/lib/auth/permissions";
+import { RealtimeClient, type RealtimeEvent } from "@/lib/realtime/client";
+
+export const NOW_PLAYING_KEY = ["me", "now-playing"] as const;
+
+/**
+ * Keeps cached data fresh from the event stream: Now Playing, download progress and playlists edited elsewhere.
+ * Purely an improvement; every page still loads and refreshes on its own without it.
+ */
+export function RealtimeBridge() {
+  const { user } = useAuth();
+  const queryClient = useQueryClient();
+  const userId = user?.id;
+  const canStream = hasPermission(user, "library.stream");
+  const canView = hasPermission(user, "library.view");
+  const canDownload = hasPermission(user, "acquisition.request");
+
+  useEffect(() => {
+    if (!userId) return;
+    const channels = [canStream && "playback", canView && "library", canView && "playlist", canDownload && "download"].filter((c): c is string => Boolean(c));
+    if (channels.length === 0) return;
+    const refreshAll = () => {
+      void queryClient.invalidateQueries({ queryKey: NOW_PLAYING_KEY });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.downloads });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.playlists });
+    };
+    const client = new RealtimeClient(channels, {
+      onSnapshot: (message) => {
+        if (message.now_playing) queryClient.setQueryData<NowPlaying>(NOW_PLAYING_KEY, message.now_playing as NowPlaying);
+      },
+      onResync: refreshAll,
+      onEvent: (event: RealtimeEvent) => {
+        const type = event.type;
+        if (type.startsWith("playback.")) void queryClient.invalidateQueries({ queryKey: NOW_PLAYING_KEY });
+        else if (type.startsWith("download.")) void queryClient.invalidateQueries({ queryKey: queryKeys.downloads });
+        else if (type === "playlist.updated") {
+          const id = event.payload?.playlist_id;
+          if (typeof id === "string") void queryClient.invalidateQueries({ queryKey: queryKeys.playlist(id) });
+          void queryClient.invalidateQueries({ queryKey: queryKeys.playlists, exact: true });
+        } else if (type.startsWith("library.")) void queryClient.invalidateQueries({ queryKey: queryKeys.libraryStats });
+      },
+    });
+    client.start();
+    return () => client.stop();
+  }, [userId, canStream, canView, canDownload, queryClient]);
+
+  return null;
+}

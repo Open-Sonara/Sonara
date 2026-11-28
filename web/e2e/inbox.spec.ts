@@ -98,9 +98,17 @@ test.describe("inbox", () => {
       }
       // Previews can't be rolled back (they never change anything).
       await expect(page.getByRole("button", { name: "Roll back…" })).toHaveCount(0);
+      const previewUrl = page.url();
 
       await page.getByRole("link", { name: "Inbox" }).click();
       await expect(page.getByTestId("inbox-runs").getByRole("link").first()).toContainText("Preview");
+
+      // The preview's report can be deleted (it never touched files), so nothing is left behind.
+      await page.goto(previewUrl);
+      await page.getByTestId("inbox-delete-preview").click();
+      await page.getByRole("button", { name: "Delete preview" }).click();
+      await expect(page).toHaveURL(/\/library\/inbox$/);
+      expect((await page.request.get(`/api/v1/inbox/runs/${previewUrl.split("/").pop()}`)).status()).toBe(404);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

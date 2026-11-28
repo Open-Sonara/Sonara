@@ -1,0 +1,85 @@
+import type { LinkPreview, MusicProvider } from "@/lib/api/types";
+import { isApiError } from "@/lib/api/errors";
+
+export const CAPABILITY_LABELS: Record<string, string> = {
+  track_search: "Track search",
+  album_search: "Album search",
+  artist_search: "Artist search",
+  playlist_import: "Playlist import",
+  playlist_export: "Playlist export",
+  playlist_sync: "Playlist sync",
+  catalog_metadata: "Catalog metadata",
+  artwork: "Artwork",
+  music_videos: "Music videos",
+  audio_previews: "Previews",
+  recommendations: "Recommendations",
+  authorized_streaming: "Streaming (your library)",
+  authorized_acquisition: "Authorized acquisition",
+  library_import: "Library import",
+  history_import: "History import",
+  oauth: "Account sign-in",
+};
+
+export function capabilityLabel(c: string): string {
+  return CAPABILITY_LABELS[c] ?? c.replace(/_/g, " ");
+}
+
+export const MATCH_LABELS: Record<string, string> = { matched: "In your library", review: "Needs review", unmatched: "Not in your library" };
+
+/** Services whose catalogs can be searched from the imports page (public APIs only). */
+export function searchableProviders(providers: MusicProvider[]): MusicProvider[] {
+  return providers.filter((p) => ["deezer", "apple_music", "musicbrainz"].includes(p.id) && p.available && p.enabled && p.capabilities.includes("track_search"));
+}
+
+/** A link preview, summarized: "12 in your library · 3 to review · 1 not found". */
+export function previewSummary(p: Pick<LinkPreview, "counts" | "total" | "shown">): string {
+  const parts = [
+    p.counts.matched ? `${p.counts.matched.toLocaleString("en-US")} in your library` : null,
+    p.counts.review ? `${p.counts.review.toLocaleString("en-US")} to review` : null,
+    p.counts.unmatched ? `${p.counts.unmatched.toLocaleString("en-US")} not found` : null,
+  ].filter(Boolean);
+  const head = parts.length > 0 ? parts.join(" · ") : "No tracks";
+  return p.shown < p.total ? `${head} (first ${p.shown.toLocaleString("en-US")} of ${p.total.toLocaleString("en-US")} shown)` : head;
+}
+
+export type LinkError = { message: string; settingsLink: boolean };
+
+/** What went wrong with a pasted link, by `error.code` (`integration_<reason>`). */
+export function linkError(error: unknown): LinkError {
+  const code = isApiError(error) ? error.code : "";
+  const provider = isApiError(error) && error.details && typeof error.details.provider === "string" ? providerName(error.details.provider) : "That service";
+  switch (code) {
+    case "integration_unrecognized":
+      return { message: "That doesn’t look like a link Sonara knows. Paste a link to a playlist, album, artist or track on a supported service.", settingsLink: false };
+    case "integration_unsupported":
+      return { message: `${provider} links of this kind can’t be imported.`, settingsLink: false };
+    case "integration_auth_required":
+      return { message: `${provider} needs your connected account first.`, settingsLink: true };
+    case "integration_disabled":
+      return { message: `${provider} is turned off on this server. An administrator can turn it on in Settings → Integrations.`, settingsLink: false };
+    case "integration_unavailable":
+      return { message: `${provider} isn’t reachable right now. Try again later.`, settingsLink: false };
+    case "integration_not_found":
+      return { message: "Nothing was found at that link. It may be private or deleted.", settingsLink: false };
+    case "integration_provider_error":
+      return { message: `${provider} answered with an error. Try again later.`, settingsLink: false };
+    default:
+      return { message: isApiError(error) && error.message ? error.message : "Couldn’t read that link.", settingsLink: false };
+  }
+}
+
+const NAMES: Record<string, string> = {
+  spotify: "Spotify",
+  youtube: "YouTube",
+  deezer: "Deezer",
+  apple_music: "Apple Music",
+  musicbrainz: "MusicBrainz",
+  listenbrainz: "ListenBrainz",
+  local: "Your library",
+};
+
+export function providerName(id: string): string {
+  return NAMES[id] ?? id.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
+}
+
+export const HISTORY_STATES: Record<string, string> = { queued: "Queued", running: "Importing…", completed: "Finished", failed: "Failed" };

@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Query, Response, status
 from pydantic import Field
 
 from sonara.api.deps import DB, Auth, ClientIP, CurrentUser, require
@@ -72,6 +72,10 @@ class ProfileIn(Schema):
     hide_explicit: bool | None = None
     hidden_artist_ids: list[uuid.UUID] | None = Field(default=None, max_length=500)
     hidden_playlist_ids: list[uuid.UUID] | None = Field(default=None, max_length=500)
+    private_until: Any = Field(
+        default=None, description="Read-only; ignored (so a GET response can be sent back)."
+    )
+    private_session: Any = Field(default=None, description="Read-only; ignored.")
     private_minutes: int | None = Field(default=None, ge=0, le=7 * 24 * 60,
                                         description="Start a private listening session for this long (0 ends it).")  # fmt: skip
 
@@ -157,12 +161,14 @@ def create_key(body: ApiKeyIn, db: DB, user: CurrentUser, ctx: Auth, ip: ClientI
     return ApiKeyCreated(**_key(key).model_dump(), token=token)
 
 
-@router.delete("/me/api-keys/{key_id}", response_model=ApiKeyOut)
-def revoke_key(key_id: uuid.UUID, db: DB, user: CurrentUser, ctx: Auth, ip: ClientIP) -> ApiKeyOut:
+@router.delete("/me/api-keys/{key_id}", response_model=None)
+def revoke_key(key_id: uuid.UUID, db: DB, user: CurrentUser, ctx: Auth, ip: ClientIP) -> ApiKeyOut | Response:
+    """Revoke a key (returns it); deleting an already revoked key removes it for good (204)."""
     _no_keys(ctx)
     key = api_keys.revoke(db, user, key_id)
-    audit.record(db, "api_key.revoke", actor=user, target_type="api_key", target_id=key.id, ip_address=ip)
-    return _key(key)
+    audit.record(db, "api_key.revoke" if key else "api_key.delete", actor=user, target_type="api_key",
+                 target_id=key_id, ip_address=ip)  # fmt: skip
+    return _key(key) if key else Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 # --- widgets ---------------------------------------------------------------------------------------------------------
@@ -192,11 +198,13 @@ def update_widget(widget_id: uuid.UUID, body: WidgetPatch, db: DB, user: Listene
     return _widget(widget)
 
 
-@router.delete("/me/widgets/{widget_id}", response_model=WidgetOut)
-def revoke_widget(widget_id: uuid.UUID, db: DB, user: Listener, ctx: Auth) -> WidgetOut:
+@router.delete("/me/widgets/{widget_id}", response_model=None)
+def revoke_widget(widget_id: uuid.UUID, db: DB, user: Listener, ctx: Auth) -> WidgetOut | Response:
+    """Revoke a widget (returns it); deleting an already revoked widget removes it for good (204)."""
     _no_keys(ctx)
     widget = widgets.own(db, user, widget_id)
-    widgets.revoke(db, widget)
+    if not widgets.revoke(db, widget):
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
     return _widget(widget)
 
 
@@ -226,7 +234,9 @@ def get_profile(db: DB, user: CurrentUser, ctx: Auth) -> ProfileOut:
 @router.put("/me/public-profile", response_model=ProfileOut)
 def put_profile(body: ProfileIn, db: DB, user: CurrentUser, ctx: Auth, ip: ClientIP) -> ProfileOut:
     _no_keys(ctx)
-    row = now_playing.update_profile(db, user, body.model_dump(exclude_unset=True))
+    row = now_playing.update_profile(
+        db, user, body.model_dump(exclude_unset=True, exclude={"private_until", "private_session"})
+    )
     audit.record(db, "public_profile.update", actor=user, ip_address=ip,
                  details={"now_playing": row.now_playing, "history": row.history, "statistics": row.statistics})  # fmt: skip
     return _profile(row)

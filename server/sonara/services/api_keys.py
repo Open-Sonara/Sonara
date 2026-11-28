@@ -74,12 +74,16 @@ def list_for(db: Session, user: User) -> list[ApiKey]:
     )
 
 
-def revoke(db: Session, user: User, key_id: uuid.UUID) -> ApiKey:
+def revoke(db: Session, user: User, key_id: uuid.UUID) -> ApiKey | None:
+    """Revoke an active key; a key that is already revoked is deleted (returns None)."""
     key = db.get(ApiKey, key_id)
     if key is None or key.user_id != user.id:
         raise NotFound("API key not found.")
-    if key.revoked_at is None:
-        key.revoked_at = utcnow()
+    if key.revoked_at is not None:
+        db.delete(key)
+        db.flush()
+        return None
+    key.revoked_at = utcnow()
     db.flush()
     return key
 

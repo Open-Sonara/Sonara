@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { AudioLines, AudioWaveform, Check, Disc3, EyeOff, Radio, Heart, ListEnd, ListMusic, ListStart, Mic2, PencilLine, Plus, Star, Tags } from "lucide-react";
+import { AudioLines, AudioWaveform, Check, Clapperboard, Fingerprint, Disc3, EyeOff, Radio, Heart, ListEnd, ListMusic, ListStart, Mic2, PencilLine, Plus, Star, Tags } from "lucide-react";
 import type { ReactNode } from "react";
 import { toast } from "sonner";
 import { recognitionApi } from "@/lib/api/endpoints";
@@ -209,6 +209,12 @@ export function TrackMenuItems({ kit, track, extra }: { kit: MenuKit; track: Api
       <kit.Separator />
       <kit.Item onSelect={() => openMetadata({ kind: "analysis", trackId: track.id, title: track.title })}>
         <AudioWaveform aria-hidden /> Audio analysis
+      </kit.Item>
+      <kit.Item onSelect={() => openMetadata({ kind: "videos", trackId: track.id, title: track.title })}>
+        <Clapperboard aria-hidden /> Videos…
+      </kit.Item>
+      <kit.Item onSelect={() => openMetadata({ kind: "identifiers", trackId: track.id, title: track.title })}>
+        <Fingerprint aria-hidden /> Identifiers…
       </kit.Item>
       {canEdit && (
         <kit.Item onSelect={() => openMetadata({ kind: "edit-track", trackId: track.id, title: track.title })}>

@@ -5,6 +5,7 @@ import { cn } from "@/lib/utils";
 import { selectHasQueue, usePlayerStore } from "@/stores/player-store";
 import { useUiStore } from "@/stores/ui-store";
 import { DevicePicker, RemoteBanner } from "@/components/connect/device-picker";
+import { VideoToggle } from "@/components/videos/video-toggle";
 import { useDisplayedTrack } from "@/components/connect/use-remote";
 import { NowPlayingInfo } from "./now-playing-info";
 import { SoundMenu, StreamQualityBadge } from "./sound-controls";
@@ -41,6 +42,7 @@ export function PlayerBar({ className }: { className?: string }) {
 
       <div className="flex min-w-0 items-center justify-end gap-1">
         <StreamQualityBadge className="mr-1 hidden xl:inline-flex" />
+        <VideoToggle />
         <DevicePicker />
         <PlayerButton
           label={lyricsLabel}

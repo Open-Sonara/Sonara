@@ -11,6 +11,11 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
   then on AcoustID with your own key (`SONARA_ACOUSTID_API_KEY`). Confident matches are applied automatically,
   the rest wait for review with play-while-you-review, bulk approval and rejection; MusicBrainz then fills in the
   release, genres and artwork. `/api/v1/recognition`, the `recognition` settings group, migration 0022.
+- Web UI for Phases 14 to 16:
+  - Public profile and privacy controls, ListenBrainz history import, API keys, a widget builder with live preview and embed codes, an in-app developer guide, and live updates over the event socket.
+  - Music services in Settings → Integrations, "Import from a link" with previews, catalog search, and track identifiers.
+  - Track videos (confirm, sync offsets, YouTube links, uploads, local copies), an Audio/Video switch in the player (the position is kept only for the same recording), a video stage with theater, full screen and picture-in-picture, video review, and video settings.
+- Tracks report `has_video`. Revoked API keys and widgets can be deleted. The public profile PUT ignores read-only fields.
 - Web UI for Phases 12 and 13:
   - The Inbox page with status, previews, run reports with metadata changes and disk usage, rollback, a quarantine with retry/restore/delete, and Inbox settings with a routing-rules editor and a visual folder-template editor with live preview.
   - Rewind, replacing Wrapped (old links redirect): a period picker and archive, interactive story cards (keyboard, swipe, reduced motion), the listening personality, Rewind playlists, share cards in story, square and wide formats, quizzes with audio clips, challenges with an opt-in leaderboard, and achievements.
