@@ -5,6 +5,19 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 ## [Unreleased]
 
 ### Added
+- Web UI for Phase 17, the new workspace:
+  - **Top bar:** home, back/forward, search, Discover, the playing device, notifications and a profile menu. Settings, Music management and Administration moved there, out of the sidebar.
+  - **Your Library sidebar:**
+    - filters, sort orders and search;
+    - drag-and-drop with keyboard and touch alternatives, pins and folders;
+    - context menus built from what each item allows;
+    - a create menu;
+    - collapsed, compact, standard and expanded sizes with list, detailed and grid views.
+  - **Right panel:** an optional, resizable panel with Now Playing, queue, lyrics, video, details, artist, related tracks and history.
+  - **Layouts:** layout presets and saved layouts.
+  - **New pages:** a music management center and an administration page.
+  - **Phones:** bottom navigation, a library page and bottom sheets.
+- Workspace: the live layout is kept apart from saved layouts (resizing no longer creates a saved layout), the right panel starts closed, and albums, artists, the library browser and playlists can be pinned as pages.
 - Recording relationships, covers and alternative versions (Phase 18 backend):
   - Compositions are kept apart from recordings, releases and files.
     - Recordings link to the compositions they perform (several for mashups) and to the recordings they were made from.

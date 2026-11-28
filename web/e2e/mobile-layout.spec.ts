@@ -7,7 +7,7 @@ test.describe("mobile layout (390px)", () => {
 
     const tabBar = page.getByTestId("mobile-tab-bar");
     await expect(tabBar).toBeVisible();
-    for (const label of ["Home", "Search", "Library", "Playlists", "Profile"]) {
+    for (const label of ["Home", "Search", "Discover", "Library"]) {
       await expect(tabBar.getByRole("link", { name: new RegExp(`^${label}`) })).toBeVisible();
     }
     // The mini-player shows the remembered queue's track, or the empty state.
@@ -15,7 +15,7 @@ test.describe("mobile layout (390px)", () => {
     await expect(mini).toBeVisible();
     await expect(mini.getByRole("button", { name: /^(Play|Pause)$/ })).toBeVisible();
     await expect(page.getByTestId("player-bar")).toBeHidden();
-    await expect(page.getByRole("complementary").filter({ has: page.getByRole("navigation", { name: "Main" }) })).toBeHidden();
+    await expect(page.getByRole("complementary", { name: "Your Library" })).toBeHidden();
 
     // No horizontal scrolling at 390px.
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
@@ -28,7 +28,9 @@ test.describe("mobile layout (390px)", () => {
     await expect(page.getByRole("heading", { level: 1, name: "Your Library" })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
 
-    await tabBar.getByRole("link", { name: /^Profile/ }).click();
+    // Profile and settings live in the profile menu (top bar), not in the tabs.
+    await page.getByTestId("user-menu-trigger").click();
+    await page.getByRole("menuitem", { name: "Profile" }).click();
     await expect(page).toHaveURL(/\/settings\/profile$/);
     const settingsOverflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     expect(settingsOverflow).toBeLessThanOrEqual(0);
@@ -178,6 +180,10 @@ test.describe("sharing, notifications, privacy and statistics at 360px", () => {
         ["/settings/integrations", "music-services"],
         ["/settings/privacy", "public-profile"],
         ["/imports", "link-import"],
+        ["/your-library", "library-sidebar"],
+        ["/manage", "management-center"],
+        ["/administration", "administration-center"],
+        ["/settings/workspace", "workspace-settings"],
       ] as const) {
         await page.goto(path);
         await expect(page.getByTestId(testId)).toBeVisible();

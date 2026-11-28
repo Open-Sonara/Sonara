@@ -102,11 +102,10 @@ def unpin_item(db: DB, user: CurrentUser, key: ItemKey) -> Response:
 # --- layouts and panels ---------------------------------------------------------------------------------------
 
 
-@router.get("/me/workspace", response_model=WorkspaceOut)
-def get_workspace(db: DB, user: CurrentUser) -> WorkspaceOut:
+def _workspace(db: DB, user: CurrentUser) -> WorkspaceOut:
     active = svc.active_layout(db, user)
     return WorkspaceOut(
-        layout=svc.layout_config(active),
+        layout=svc.live_config(db, user),
         active_layout_id=active.id if active else None,
         layouts=[_layout(lay) for lay in svc.layouts(db, user)],
         presets=[PresetOut.from_preset(p) for p in svc.presets()],
@@ -114,15 +113,24 @@ def get_workspace(db: DB, user: CurrentUser) -> WorkspaceOut:
     )
 
 
-@router.patch("/me/workspace/layout", response_model=LayoutOut)
-def update_active_layout(db: DB, user: CurrentUser, config: Annotated[dict[str, Any], Body()]) -> LayoutOut:
-    """Change the live layout with a partial config (e.g. ``{"left": {"width": 360}}``)."""
-    return _layout(svc.update_active(db, user, config))
+@router.get("/me/workspace", response_model=WorkspaceOut)
+def get_workspace(db: DB, user: CurrentUser) -> WorkspaceOut:
+    return _workspace(db, user)
 
 
-@router.post("/me/workspace/presets/{preset}/apply", response_model=LayoutOut)
-def apply_preset(preset: str, db: DB, user: CurrentUser) -> LayoutOut:
-    return _layout(svc.apply_preset(db, user, preset))
+@router.patch("/me/workspace/layout", response_model=WorkspaceOut)
+def update_active_layout(
+    db: DB, user: CurrentUser, config: Annotated[dict[str, Any], Body()]
+) -> WorkspaceOut:
+    """Change the live layout with a partial config (e.g. {"left": {"width": 360}}); saved layouts stay."""
+    svc.update_active(db, user, config)
+    return _workspace(db, user)
+
+
+@router.post("/me/workspace/presets/{preset}/apply", response_model=WorkspaceOut)
+def apply_preset(preset: str, db: DB, user: CurrentUser) -> WorkspaceOut:
+    svc.apply_preset(db, user, preset)
+    return _workspace(db, user)
 
 
 @router.post("/me/workspace/layouts", response_model=LayoutOut, status_code=status.HTTP_201_CREATED)

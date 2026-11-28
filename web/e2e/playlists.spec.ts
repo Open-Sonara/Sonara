@@ -29,8 +29,8 @@ test.describe("playlists", () => {
 
     // Create from the sidebar.
     const name = unique("E2E mix");
-    await page.getByRole("button", { name: "Create a playlist or folder" }).click();
-    await page.getByRole("menuitem", { name: "New playlist" }).click();
+    await page.getByTestId("library-sidebar").getByRole("button", { name: "Create or add to Your Library" }).click();
+    await page.getByRole("menuitem", { name: "Create playlist", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "New playlist" });
     await dialog.getByRole("textbox", { name: "Name" }).fill(name);
     await dialog.getByRole("button", { name: "Create playlist" }).click();

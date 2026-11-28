@@ -180,38 +180,47 @@ def test_layouts_presets_and_panels(lib: dict[str, Any]) -> None:
                                                        "discovery_focus", "management"}  # fmt: skip
     assert workspace["panels"]["library"] == {"filter": "all", "sort": "custom", "expanded_folders": []}
 
-    # Resizing sends a partial config; the first change creates the "Current" layout.
-    current = admin.patch("/api/v1/me/workspace/layout", json={"left": {"width": 360}}).json()
+    assert workspace["layout"]["right"]["open"] is False  # the right panel starts closed
+
+    # Resizing sends a partial config to the live layout; no saved layout appears.
+    live = admin.patch("/api/v1/me/workspace/layout", json={"left": {"width": 360}}).json()
     assert (
-        current["name"] == "Current"
-        and current["active"] is True
-        and current["config"]["left"]["width"] == 360
+        live["layout"]["left"]["width"] == 360 and live["layouts"] == [] and live["active_layout_id"] is None
     )
-    assert current["config"]["right"]["view"] == "now_playing"
     bad = admin.patch("/api/v1/me/workspace/layout", json={"left": {"width": 5000}})
     assert bad.status_code == 422 and "config.left.width" in bad.json()["error"]["details"]["fields"]
     assert admin.patch("/api/v1/me/workspace/layout", json={"left": {"bogus": 1}}).status_code == 422
 
-    # Presets replace the live layout; saved layouts can be switched, renamed and deleted.
+    # Presets replace the live layout; saved layouts are snapshots that can be switched, renamed and deleted.
     applied = admin.post("/api/v1/me/workspace/presets/fullscreen_player/apply").json()
-    assert applied["id"] == current["id"] and applied["config"]["player"] == "fullscreen"
+    assert applied["layout"]["player"] == "fullscreen" and applied["layouts"] == []
     assert admin.post("/api/v1/me/workspace/presets/nope/apply").status_code == 404
+    mine = admin.post("/api/v1/me/workspace/layouts", json={"name": "Big player", "activate": False}).json()
+    assert (
+        mine["active"] is False and mine["config"]["player"] == "fullscreen"
+    )  # a snapshot of the live layout
     focus = admin.post(
         "/api/v1/me/workspace/layouts", json={"name": "Reading", "preset": "library_focus"}
     ).json()
     assert focus["active"] is True and focus["config"]["left"]["view"] == "detailed"
     assert admin.post("/api/v1/me/workspace/layouts", json={"name": "reading"}).status_code == 422
     workspace = admin.get("/api/v1/me/workspace").json()
-    assert workspace["active_layout_id"] == focus["id"]
-    assert [lay["active"] for lay in workspace["layouts"] if lay["id"] == current["id"]] == [False]
-    assert admin.post(f"/api/v1/me/workspace/layouts/{current['id']}/activate").json()["active"] is True
+    assert workspace["active_layout_id"] == focus["id"] and workspace["layout"]["left"]["view"] == "detailed"
+    admin.patch("/api/v1/me/workspace/layout", json={"right": {"open": True}})
+    assert (
+        admin.get("/api/v1/me/workspace").json()["layouts"][1]["config"]["right"]["open"] is False
+    )  # saved stays
+    switched = admin.post(f"/api/v1/me/workspace/layouts/{mine['id']}/activate").json()
+    assert switched["active"] is True
+    assert admin.get("/api/v1/me/workspace").json()["layout"]["player"] == "fullscreen"
     renamed = admin.patch(f"/api/v1/me/workspace/layouts/{focus['id']}", json={"name": "Wide",
                                                                              "config": {"right": {"open": True}}})  # fmt: skip
     assert renamed.json()["name"] == "Wide" and renamed.json()["config"]["left"]["view"] == "detailed"
-    assert admin.delete(f"/api/v1/me/workspace/layouts/{current['id']}").status_code == 204
+    assert admin.delete(f"/api/v1/me/workspace/layouts/{mine['id']}").status_code == 204
+    after = admin.get("/api/v1/me/workspace").json()
     assert (
-        admin.get("/api/v1/me/workspace").json()["active_layout_id"] == focus["id"]
-    )  # another one takes over
+        after["active_layout_id"] is None and after["layout"]["player"] == "fullscreen"
+    )  # the live layout stays
 
     # Panels remember filter, sort, folders, mobile tabs and top bar options.
     panel = admin.put("/api/v1/me/workspace/panels/library", json={"sort": "recent_played"}).json()

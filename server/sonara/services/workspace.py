@@ -67,6 +67,10 @@ class Destination:
 DESTINATIONS: tuple[Destination, ...] = (
     # Library
     Destination("discover", "Discover", "library", "library.view", "Recommendations and new music."),
+    Destination("albums", "Albums", "library", "library.view"),
+    Destination("artists", "Artists", "library", "library.view"),
+    Destination("tracks", "Browse library", "library", "library.view", "Every track, with bulk editing."),
+    Destination("playlists", "Playlists", "library", "library.view"),
     Destination("history", "Listening history", "library", "library.stream"),
     Destination("statistics", "Statistics", "library", "library.stream"),
     Destination("rewind", "Rewind", "library", "library.stream"),
@@ -135,7 +139,7 @@ RIGHT_VIEWS = ("now_playing", "queue", "lyrics", "video", "details", "artist", "
 
 
 class RightPanel(_Strict):
-    open: bool = True
+    open: bool = False
     view: Literal[
         "now_playing", "queue", "lyrics", "video", "details", "artist", "related", "history", "module"
     ] = "now_playing"
@@ -164,7 +168,7 @@ PRESETS: tuple[Preset, ...] = (
         "classic",
         "Classic",
         "Library on the left, Now Playing on the right, player at the bottom.",
-        LayoutConfig(),
+        LayoutConfig(right=RightPanel(open=True)),
     ),
     Preset(
         "compact",
@@ -195,7 +199,9 @@ PRESETS: tuple[Preset, ...] = (
         "Discovery Focus",
         "Home leads with discovery; related music on the right.",
         LayoutConfig(
-            left=LeftPanel(mode="compact", width=240), right=RightPanel(view="related"), home="discovery"
+            left=LeftPanel(mode="compact", width=240),
+            right=RightPanel(open=True, view="related"),
+            home="discovery",
         ),
     ),
     Preset(
@@ -269,17 +275,40 @@ def layouts(db: Session, user: User) -> list[UserWorkspaceLayout]:
 
 
 def active_layout(db: Session, user: User) -> UserWorkspaceLayout | None:
+    """The saved layout that was applied last (the live layout may have changed since)."""
     return db.scalar(select(UserWorkspaceLayout).where(UserWorkspaceLayout.user_id == user.id,
                                                        UserWorkspaceLayout.active.is_(True)))  # fmt: skip
 
 
-def layout_config(layout: UserWorkspaceLayout | None) -> dict[str, Any]:
-    """The stored config completed with defaults (older rows keep working when fields are added)."""
-    raw = layout.config if layout else {}
+def _complete(raw: dict[str, Any] | None) -> dict[str, Any]:
+    """A config completed with defaults (older rows keep working when fields are added)."""
     try:
-        return LayoutConfig.model_validate(raw).model_dump()
+        return LayoutConfig.model_validate(raw or {}).model_dump()
     except ValidationError:
         return LayoutConfig().model_dump()
+
+
+def layout_config(layout: UserWorkspaceLayout | None) -> dict[str, Any]:
+    return _complete(layout.config if layout else None)
+
+
+LIVE = "_live_layout"  # the layout in use, kept apart from saved layouts
+
+
+def live_config(db: Session, user: User) -> dict[str, Any]:
+    row = db.get(UserPanelPreference, (user.id, LIVE))
+    return _complete(row.settings if row else None)
+
+
+def _set_live(db: Session, user: User, config: dict[str, Any]) -> dict[str, Any]:
+    value = _validate(LayoutConfig, config, "config").model_dump()
+    row = db.get(UserPanelPreference, (user.id, LIVE))
+    if row is None:
+        db.add(UserPanelPreference(user_id=user.id, panel=LIVE, settings=value))
+    else:
+        row.settings = value
+    db.flush()
+    return value
 
 
 def _own_layout(db: Session, user: User, layout_id: uuid.UUID) -> UserWorkspaceLayout:
@@ -302,17 +331,19 @@ def _name_free(db: Session, user: User, name: str, exclude: uuid.UUID | None = N
     return value
 
 
-def _activate(db: Session, user: User, layout: UserWorkspaceLayout) -> None:
+def _mark_active(db: Session, user: User, layout: UserWorkspaceLayout | None) -> None:
     for other in layouts(db, user):
-        if other.active and other.id != layout.id:
+        if other.active and (layout is None or other.id != layout.id):
             other.active = False
     db.flush()
-    layout.active = True
-    db.flush()
+    if layout is not None:
+        layout.active = True
+        db.flush()
 
 
 def create_layout(db: Session, user: User, *, name: str, preset: str | None, config: dict[str, Any] | None,
                   activate: bool) -> UserWorkspaceLayout:  # fmt: skip
+    """Save a layout: the given config, a preset, or (by default) a snapshot of the live layout."""
     if (db.scalar(select(func.count()).where(UserWorkspaceLayout.user_id == user.id)) or 0) >= MAX_LAYOUTS:
         raise Conflict(f"You can keep at most {MAX_LAYOUTS} layouts.")
     if preset is not None and preset not in _PRESETS:
@@ -322,25 +353,29 @@ def create_layout(db: Session, user: User, *, name: str, preset: str | None, con
     elif preset is not None:
         value = _PRESETS[preset].config.model_dump()
     else:
-        value = layout_config(active_layout(db, user))
+        value = live_config(db, user)
     layout = UserWorkspaceLayout(
         user_id=user.id, name=_name_free(db, user, name), preset=preset, config=value
     )
     db.add(layout)
     db.flush()
-    if activate or active_layout(db, user) is None:
-        _activate(db, user, layout)
+    if activate:
+        _mark_active(db, user, layout)
+        _set_live(db, user, value)
     _changed(db, user, "layout")
     return layout
 
 
 def update_layout(db: Session, user: User, layout_id: uuid.UUID, *, name: str | None,
                   config: dict[str, Any] | None) -> UserWorkspaceLayout:  # fmt: skip
+    """Rename a saved layout or change its config (applied right away when it is the active one)."""
     layout = _own_layout(db, user, layout_id)
     if name is not None:
         layout.name = _name_free(db, user, name, exclude=layout.id)
     if config is not None:
         layout.config = _validate(LayoutConfig, _merge(layout_config(layout), config), "config").model_dump()
+        if layout.active:
+            _set_live(db, user, layout.config)
     db.flush()
     _changed(db, user, "layout")
     return layout
@@ -357,53 +392,36 @@ def _merge(base: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-def update_active(db: Session, user: User, config: dict[str, Any]) -> UserWorkspaceLayout:
-    """Change the live layout (a partial config is merged). Creates the "Current" layout on first use."""
-    layout = active_layout(db, user)
-    if layout is None:
-        return create_layout(db, user, name=_unique_name(db, user, "Current"), preset=None,
-                             config=_merge(LayoutConfig().model_dump(), config), activate=True)  # fmt: skip
-    return update_layout(db, user, layout.id, name=None, config=config)
+def update_active(db: Session, user: User, config: dict[str, Any]) -> dict[str, Any]:
+    """Change the live layout with a partial config (merged). Saved layouts are not touched."""
+    value = _set_live(db, user, _merge(live_config(db, user), config))
+    _changed(db, user, "layout")
+    return value
 
 
-def _unique_name(db: Session, user: User, base: str) -> str:
-    taken = {lay.name.lower() for lay in layouts(db, user)}
-    name, n = base, 2
-    while name.lower() in taken:
-        name, n = f"{base} {n}", n + 1
-    return name
-
-
-def apply_preset(db: Session, user: User, preset: str) -> UserWorkspaceLayout:
+def apply_preset(db: Session, user: User, preset: str) -> dict[str, Any]:
+    """Use a preset as the live layout."""
     if preset not in _PRESETS:
         raise NotFound("Unknown preset.")
-    layout = active_layout(db, user)
-    if layout is None:
-        return create_layout(db, user, name=_unique_name(db, user, _PRESETS[preset].name), preset=preset,
-                             config=None, activate=True)  # fmt: skip
-    layout.config = _PRESETS[preset].config.model_dump()
-    layout.preset = preset
-    db.flush()
+    value = _set_live(db, user, _PRESETS[preset].config.model_dump())
+    _mark_active(db, user, None)
     _changed(db, user, "layout")
-    return layout
+    return value
 
 
 def activate_layout(db: Session, user: User, layout_id: uuid.UUID) -> UserWorkspaceLayout:
+    """Use a saved layout as the live layout."""
     layout = _own_layout(db, user, layout_id)
-    _activate(db, user, layout)
+    _mark_active(db, user, layout)
+    _set_live(db, user, layout_config(layout))
     _changed(db, user, "layout")
     return layout
 
 
 def delete_layout(db: Session, user: User, layout_id: uuid.UUID) -> None:
-    layout = _own_layout(db, user, layout_id)
-    was_active = layout.active
-    db.delete(layout)
+    """Delete a saved layout (the live layout stays as it is)."""
+    db.delete(_own_layout(db, user, layout_id))
     db.flush()
-    if was_active:
-        rest = layouts(db, user)
-        if rest:
-            _activate(db, user, rest[0])
     _changed(db, user, "layout")
 
 

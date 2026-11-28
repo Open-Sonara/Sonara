@@ -34,7 +34,15 @@ export function AlbumCard({ album, priority = false }: { album: Album; priority?
   const playAlbum = usePlayAlbum();
   const [busy, setBusy] = useState(false);
   return (
-    <article className="group relative grid min-w-0 content-start gap-2" data-testid="album-card">
+    <article
+      className="group relative grid min-w-0 content-start gap-2"
+      data-testid="album-card"
+      draggable
+      onDragStart={(e) => {
+        e.dataTransfer.setData("application/x-sonara-album", album.id);
+        e.dataTransfer.effectAllowed = "copy";
+      }}
+    >
       <div className="relative">
         <Artwork src={album.artwork_url} size={256} className="aspect-square w-full" rounded="rounded-lg" sizes="(min-width: 1280px) 20vw, (min-width: 640px) 30vw, 45vw" priority={priority} />
         <button

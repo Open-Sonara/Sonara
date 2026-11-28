@@ -20,7 +20,7 @@ Sonara is delivered in phases. Each phase ends with working functionality, autom
 | 14 | Public Now Playing API, events, API keys and widgets | **Done** (§36) |
 | 15 | Multi-provider integrations | **Done** (§38) |
 | 16 | Music videos | **Done** (§37) |
-| 17 | Workspace and sidebar redesign | **In progress** (extended spec Part 2, §45) |
+| 17 | Workspace and sidebar redesign | **Done** (extended spec Part 2, §45) |
 | 18 | Recording relationships, covers and alternative versions | **In progress** (§48.1–48.13) |
 | 19 | Module system and event webhooks | Planned (§43, §46) |
 | 20 | Compilation importer and virtual tracks | Planned (§44) |

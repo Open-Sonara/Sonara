@@ -1,0 +1,733 @@
+"use client";
+
+import { useQueryClient } from "@tanstack/react-query";
+import {
+  ArrowDown,
+  ArrowUp,
+  ChevronRight,
+  Columns2,
+  FolderInput,
+  FolderPlus,
+  Heart,
+  Import,
+  Library,
+  ListMusic,
+  MoreHorizontal,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Pin,
+  Plus,
+  Rss,
+  Search,
+  Sparkles,
+  Bookmark,
+} from "lucide-react";
+import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
+import { useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { toast } from "sonner";
+import { Artwork } from "@/components/player/artwork";
+import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { Input } from "@/components/ui/input";
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { Skeleton } from "@/components/ui/skeleton";
+import { ErrorState } from "@/components/ui/states";
+import { playlistsApi, workspaceApi } from "@/lib/api/endpoints";
+import { errorMessage } from "@/lib/api/errors";
+import { queryKeys } from "@/lib/api/query-keys";
+import type { LibraryEntry, LibraryFilter, LibrarySort } from "@/lib/api/types";
+import { useCanCreatePlaylists, usePlaylistsIndex } from "@/lib/library/use-playlists";
+import { cn } from "@/lib/utils";
+import { useMediaQuery } from "@/lib/utils/use-media-query";
+import { playEntry } from "@/lib/workspace/play";
+import { LIBRARY_KEY, useLayout, useLibraryEntries, usePanels, useSavePanel } from "@/lib/workspace/use-workspace";
+import { buildTree, entryHref, filterDownloads, FILTERS, folderChoices, modeForWidth, moveTarget, SORTS, visibleRows, LEFT_WIDTH, clamp } from "@/lib/workspace/workspace";
+import { useDialogStore } from "@/stores/dialog-store";
+import { useOfflineStore } from "@/stores/offline-store";
+import { AddShortcutDialog } from "./add-shortcut-dialog";
+
+const DRAG_ENTRY = "application/x-sonara-library";
+export const DRAG_TRACKS = "application/x-sonara-tracks";
+export const DRAG_ALBUM = "application/x-sonara-album";
+
+const KIND_ICON = { liked: Heart, folder: FolderInput, page: Bookmark, genre: Sparkles } as const;
+
+const REMOVE_TEXT: Record<string, string> = {
+  liked: "Liked Songs is hidden from Your Library. Your liked songs stay liked; add it back with + → Add library shortcut.",
+  playlist: "This playlist is removed from Your Library (hidden if it’s shared with you). The playlist itself isn’t deleted.",
+  smart_playlist: "This playlist is removed from Your Library. It isn’t deleted.",
+  album: "The album is unsaved. Its music stays in the library.",
+  artist: "You stop following this artist. Their music stays in the library.",
+  genre: "The genre shortcut is removed.",
+  page: "The shortcut is removed. The page stays where it was.",
+};
+
+function useInvalidateLibrary() {
+  const queryClient = useQueryClient();
+  return () => {
+    void queryClient.invalidateQueries({ queryKey: LIBRARY_KEY });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.playlists });
+  };
+}
+
+function EntryArt({ entry, size }: { entry: LibraryEntry; size: "sm" | "md" | "lg" }) {
+  const box = size === "lg" ? "aspect-square w-full" : size === "md" ? "size-12" : "size-9";
+  const Icon = (KIND_ICON as Record<string, typeof Heart>)[entry.kind];
+  if (Icon && !entry.artwork_url && entry.cover_urls.length === 0) {
+    return (
+      <span aria-hidden className={cn("grid shrink-0 place-items-center rounded-md", box, entry.kind === "liked" ? "bg-gradient-to-br from-brand to-brand/50 text-brand-foreground" : "bg-muted text-muted-foreground")}>
+        <Icon className="size-1/2" fill={entry.kind === "liked" ? "currentColor" : "none"} />
+      </span>
+    );
+  }
+  if (!entry.artwork_url && entry.cover_urls.length >= 4) {
+    return (
+      <span aria-hidden className={cn("grid shrink-0 grid-cols-2 overflow-hidden rounded-md", box)}>
+        {entry.cover_urls.slice(0, 4).map((u) => (
+          <Artwork key={u} src={u} size={64} className="aspect-square w-full" rounded="rounded-none" sizes="24px" />
+        ))}
+      </span>
+    );
+  }
+  return <Artwork src={entry.artwork_url ?? entry.cover_urls[0] ?? null} size={size === "lg" ? 256 : 64} className={box} rounded={entry.kind === "artist" ? "rounded-full" : "rounded-md"} sizes={size === "lg" ? "160px" : "48px"} />;
+}
+
+function subtitleOf(e: LibraryEntry): string {
+  const kinds: Record<string, string> = { liked: "Playlist", playlist: "Playlist", smart_playlist: "Smart playlist", folder: "Folder", album: "Album", artist: "Artist", genre: "Genre", page: "Shortcut" };
+  const kind = kinds[e.kind] ?? "";
+  return [kind, e.subtitle ?? e.creator].filter(Boolean).join(" · ");
+}
+
+interface MenuProps {
+  entry: LibraryEntry;
+  items: LibraryEntry[];
+  canReorder: boolean;
+  onMove: (body: { key: string; before?: string; after?: string; folder_id?: string | null }) => void;
+  onRemove: (entry: LibraryEntry) => void;
+  onMoveToFolder: (entry: LibraryEntry) => void;
+}
+
+/** The actions an entry allows (from the server's `actions`), as menu rows. */
+function useEntryActions({ entry, items, canReorder, onMove, onRemove, onMoveToFolder }: MenuProps) {
+  const router = useRouter();
+  const open = useDialogStore((s) => s.open);
+  const invalidate = useInvalidateLibrary();
+  const has = (a: string) => entry.actions.includes(a);
+  const run = async (fn: () => Promise<unknown>, done?: string) => {
+    try {
+      await fn();
+      if (done) toast.success(done);
+      invalidate();
+    } catch (error) {
+      toast.error(errorMessage(error, "Couldn’t do that."));
+    }
+  };
+  const withPlaylist = async (then: (p: Awaited<ReturnType<typeof playlistsApi.get>>) => void) => {
+    try {
+      then(await playlistsApi.get(entry.id!));
+    } catch (error) {
+      toast.error(errorMessage(error, "Couldn’t open the playlist."));
+    }
+  };
+  const href = entryHref(entry);
+  const up = canReorder ? moveTarget(items, entry.key, -1) : null;
+  const down = canReorder ? moveTarget(items, entry.key, 1) : null;
+  const rows: { id: string; label: string; onSelect: () => void; destructive?: boolean; separator?: boolean }[] = [];
+  if (has("play")) rows.push({ id: "play", label: "Play", onSelect: () => void playEntry(entry) });
+  if (has("shuffle")) rows.push({ id: "shuffle", label: "Shuffle", onSelect: () => void playEntry(entry, true) });
+  if (has("open") && href) rows.push({ id: "open", label: "Open", onSelect: () => router.push(href) });
+  if (has("pin")) rows.push({ id: "pin", label: "Pin to the top", separator: true, onSelect: () => void run(() => workspaceApi.pin(entry.key), `Pinned “${entry.title}”.`) });
+  if (has("unpin")) rows.push({ id: "unpin", label: "Unpin", separator: true, onSelect: () => void run(() => workspaceApi.unpin(entry.key)) });
+  if (canReorder && has("move")) {
+    if (up) rows.push({ id: "up", label: "Move up", onSelect: () => onMove(up) });
+    if (down) rows.push({ id: "down", label: "Move down", onSelect: () => onMove(down) });
+    if ((entry.kind === "playlist" || entry.kind === "smart_playlist" || entry.kind === "folder") && entry.is_owner) rows.push({ id: "folder", label: "Move to folder…", onSelect: () => onMoveToFolder(entry) });
+  }
+  if (has("rename")) {
+    rows.push({
+      id: "rename",
+      label: "Rename…",
+      separator: true,
+      onSelect: () => (entry.kind === "folder" ? open({ kind: "rename-folder", id: entry.id!, name: entry.title }) : void withPlaylist((p) => open({ kind: "edit-playlist", playlist: p }))),
+    });
+  }
+  if (has("edit") && entry.kind !== "folder") rows.push({ id: "edit", label: "Edit details…", onSelect: () => void withPlaylist((p) => open({ kind: "edit-playlist", playlist: p })) });
+  if (has("share")) rows.push({ id: "share", label: "Share…", onSelect: () => void withPlaylist((p) => open({ kind: "share-playlist", playlist: p })) });
+  if (has("duplicate")) rows.push({ id: "duplicate", label: "Duplicate", onSelect: () => void run(() => playlistsApi.duplicate(entry.id!), `Duplicated “${entry.title}”.`) });
+  if (has("remove")) rows.push({ id: "remove", label: "Remove from Your Library", separator: true, onSelect: () => onRemove(entry) });
+  if (has("delete")) {
+    rows.push({
+      id: "delete",
+      label: entry.kind === "folder" ? "Delete folder…" : "Delete playlist…",
+      destructive: true,
+      onSelect: () => open(entry.kind === "folder" ? { kind: "delete-folder", id: entry.id!, name: entry.title } : { kind: "delete-playlist", id: entry.id!, name: entry.title, navigateAway: false }),
+    });
+  }
+  return rows;
+}
+
+function EntryMenu(props: MenuProps & { open: boolean; onOpenChange: (o: boolean) => void; narrow: boolean }) {
+  const rows = useEntryActions(props);
+  const { entry, open, onOpenChange, narrow } = props;
+  if (narrow) {
+    return (
+      <>
+        <Button size="icon-sm" variant="ghost" aria-label={`Actions for ${entry.title}`} onClick={() => onOpenChange(true)} className="shrink-0">
+          <MoreHorizontal aria-hidden />
+        </Button>
+        <Sheet open={open} onOpenChange={onOpenChange}>
+          <SheetContent side="bottom" className="max-h-[80dvh] gap-1 overflow-y-auto rounded-t-2xl p-3 pb-safe" data-testid="library-sheet">
+            <SheetHeader className="p-2">
+              <SheetTitle className="truncate">{entry.title}</SheetTitle>
+              <SheetDescription>{subtitleOf(entry)}</SheetDescription>
+            </SheetHeader>
+            <ul className="grid">
+              {rows.map((r) => (
+                <li key={r.id}>
+                  <button
+                    type="button"
+                    className={cn("flex min-h-11 w-full items-center rounded-lg px-3 text-left text-sm outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring", r.destructive && "text-destructive")}
+                    onClick={() => {
+                      onOpenChange(false);
+                      r.onSelect();
+                    }}
+                  >
+                    {r.label}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </SheetContent>
+        </Sheet>
+      </>
+    );
+  }
+  return (
+    <DropdownMenu open={open} onOpenChange={onOpenChange}>
+      <DropdownMenuTrigger asChild>
+        <Button size="icon-xs" variant="ghost" aria-label={`Actions for ${entry.title}`} className="shrink-0 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 data-[state=open]:opacity-100">
+          <MoreHorizontal aria-hidden />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="w-56">
+        {rows.map((r, i) => (
+          <div key={r.id}>
+            {r.separator && i > 0 && <DropdownMenuSeparator />}
+            <DropdownMenuItem variant={r.destructive ? "destructive" : "default"} onSelect={r.onSelect}>
+              {r.label}
+            </DropdownMenuItem>
+          </div>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+function MoveToFolderDialog({ entry, items, onClose, onMove }: { entry: LibraryEntry; items: LibraryEntry[]; onClose: () => void; onMove: (folderId: string | null) => void }) {
+  const choices = folderChoices(items, entry.key);
+  return (
+    <Sheet open onOpenChange={(o) => !o && onClose()}>
+      <SheetContent side="right" className="gap-2 p-4 sm:max-w-sm" data-testid="move-to-folder">
+        <SheetHeader className="p-0">
+          <SheetTitle>Move “{entry.title}”</SheetTitle>
+          <SheetDescription>Choose a folder, or the top level.</SheetDescription>
+        </SheetHeader>
+        <ul className="grid gap-1">
+          {[{ key: "top", id: null as string | null, title: "Top level" }, ...choices.map((f) => ({ key: f.key, id: f.id, title: f.title }))].map((c) => (
+            <li key={c.key}>
+              <Button
+                variant={(entry.folder_id ?? null) === c.id ? "secondary" : "ghost"}
+                className="w-full justify-start"
+                disabled={(entry.folder_id ?? null) === c.id}
+                onClick={() => {
+                  onMove(c.id);
+                  onClose();
+                }}
+              >
+                <FolderInput aria-hidden /> {c.title}
+              </Button>
+            </li>
+          ))}
+        </ul>
+      </SheetContent>
+    </Sheet>
+  );
+}
+
+/** "Your Library": pinned first, folders that open, custom order by drag-and-drop or the keyboard. */
+export function LibrarySidebar({ variant = "sidebar", className }: { variant?: "sidebar" | "page"; className?: string }) {
+  const router = useRouter();
+  const pathname = usePathname();
+  const queryClient = useQueryClient();
+  const { layout, update } = useLayout();
+  const panels = usePanels();
+  const savePanel = useSavePanel();
+  const narrow = useMediaQuery("(max-width: 767px)");
+  const openDialog = useDialogStore((s) => s.open);
+  const canCreate = useCanCreatePlaylists();
+  const playlistsVersion = usePlaylistsIndex().dataUpdatedAt;
+  const offline = useOfflineStore((s) => s.collections);
+  const filter: LibraryFilter = panels.library?.filter ?? "all";
+  const sort: LibrarySort = panels.library?.sort ?? "custom";
+  const expanded = useMemo(() => new Set(panels.library?.expanded_folders ?? []), [panels.library?.expanded_folders]);
+  const [q, setQ] = useState("");
+  const [debounced, setDebounced] = useState("");
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [menuKey, setMenuKey] = useState<string | null>(null);
+  const [removing, setRemoving] = useState<LibraryEntry | null>(null);
+  const [moving, setMoving] = useState<LibraryEntry | null>(null);
+  const [shortcut, setShortcut] = useState(false);
+  const [editOrder, setEditOrder] = useState(false);
+  const [dropHint, setDropHint] = useState<{ key: string; where: "before" | "after" | "inside" } | null>(null);
+  const [width, setWidth] = useState<number | null>(null);
+  const resizing = useRef<{ startX: number; startW: number } | null>(null);
+  const invalidate = useInvalidateLibrary();
+  useEffect(() => {
+    const t = window.setTimeout(() => setDebounced(q.trim()), 250);
+    return () => window.clearTimeout(t);
+  }, [q]);
+  useEffect(() => {
+    void queryClient.invalidateQueries({ queryKey: LIBRARY_KEY });
+  }, [playlistsVersion, queryClient]);
+  const library = useLibraryEntries(filter, sort, debounced);
+  const offlineKeys = useMemo(() => new Set(offline.map((c) => (c.kind === "liked" ? "liked" : `${c.kind}:${c.id}`))), [offline]);
+  const all = useMemo(() => library.data?.items ?? [], [library.data]);
+  const items = filter === "downloads" ? filterDownloads(all, offlineKeys) : all;
+  const tree = useMemo(() => (sort === "custom" && !debounced ? buildTree(items) : items.map((entry) => ({ entry, depth: 0, children: [] }))), [items, sort, debounced]);
+  const rows = visibleRows(tree, expanded);
+  const canReorder = sort === "custom" && !debounced && filter === "all";
+  const page = variant === "page";
+  const mode = page ? "expanded" : layout.left.mode;
+  const view = page ? (layout.left.view === "grid" ? "grid" : "detailed") : layout.left.view;
+  const collapsed = mode === "collapsed";
+  const detailed = view === "detailed" || mode === "expanded";
+
+  const setPanel = (body: { filter?: LibraryFilter; sort?: LibrarySort; expanded_folders?: string[] }) => savePanel.mutate({ panel: "library", body });
+  const move = async (body: { key: string; before?: string; after?: string; folder_id?: string | null }) => {
+    try {
+      await workspaceApi.move(body);
+      invalidate();
+    } catch (error) {
+      toast.error(errorMessage(error, "Couldn’t move that."));
+      invalidate();
+    }
+  };
+  const toggleFolder = (key: string) => {
+    const next = new Set(expanded);
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
+    setPanel({ expanded_folders: [...next] });
+  };
+
+  // --- resizing ---
+  const onResizeStart = (e: ReactPointerEvent<HTMLDivElement>) => {
+    e.currentTarget.setPointerCapture(e.pointerId);
+    resizing.current = { startX: e.clientX, startW: layout.left.width };
+  };
+  const onResizeMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!resizing.current) return;
+    setWidth(clamp(resizing.current.startW + e.clientX - resizing.current.startX, LEFT_WIDTH.min, LEFT_WIDTH.max));
+  };
+  const onResizeEnd = () => {
+    if (resizing.current && width !== null) update({ left: { width, mode: modeForWidth(width) } }, { delay: 0 });
+    resizing.current = null;
+    setWidth(null);
+  };
+  const onResizeKey = (e: KeyboardEvent<HTMLDivElement>) => {
+    const delta = e.key === "ArrowLeft" ? -16 : e.key === "ArrowRight" ? 16 : 0;
+    if (!delta) return;
+    e.preventDefault();
+    const next = clamp(layout.left.width + delta, LEFT_WIDTH.min, LEFT_WIDTH.max);
+    update({ left: { width: next, mode: modeForWidth(next) } });
+  };
+
+  // --- drag and drop ---
+  const onDragStart = (e: DragEvent, entry: LibraryEntry) => {
+    e.dataTransfer.setData(DRAG_ENTRY, entry.key);
+    e.dataTransfer.effectAllowed = "move";
+  };
+  const dropWhere = (e: DragEvent, entry: LibraryEntry): "before" | "after" | "inside" => {
+    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const y = (e.clientY - rect.top) / rect.height;
+    if (entry.kind === "folder" && entry.is_owner && y > 0.25 && y < 0.75) return "inside";
+    return y < 0.5 ? "before" : "after";
+  };
+  const onDragOver = (e: DragEvent, entry: LibraryEntry) => {
+    const types = e.dataTransfer.types;
+    if (types.includes(DRAG_ENTRY) && canReorder) {
+      e.preventDefault();
+      setDropHint({ key: entry.key, where: dropWhere(e, entry) });
+    } else if ((types.includes(DRAG_TRACKS) || types.includes(DRAG_ALBUM)) && (entry.kind === "playlist" || entry.kind === "liked")) {
+      e.preventDefault();
+      setDropHint({ key: entry.key, where: "inside" });
+    }
+  };
+  const onDrop = async (e: DragEvent, entry: LibraryEntry) => {
+    e.preventDefault();
+    setDropHint(null);
+    const dragged = e.dataTransfer.getData(DRAG_ENTRY);
+    if (dragged && dragged !== entry.key) {
+      const where = dropWhere(e, entry);
+      const source = all.find((x) => x.key === dragged);
+      if (where === "inside" && entry.id) return void move({ key: dragged, folder_id: entry.id });
+      // Dropped next to an entry in another folder: move into that folder first (own playlists and folders only).
+      if (source && (source.folder_id ?? null) !== (entry.folder_id ?? null) && source.is_owner && ["playlist", "smart_playlist", "folder"].includes(source.kind)) {
+        await move({ key: dragged, folder_id: entry.folder_id ?? null });
+      }
+      return void move(where === "before" ? { key: dragged, before: entry.key } : { key: dragged, after: entry.key });
+    }
+    const tracks = e.dataTransfer.getData(DRAG_TRACKS);
+    const album = e.dataTransfer.getData(DRAG_ALBUM);
+    if ((tracks || album) && entry.kind === "playlist" && entry.id) {
+      try {
+        const result = await playlistsApi.addTracks(entry.id, tracks ? { track_ids: JSON.parse(tracks) as string[] } : { album_id: album });
+        toast.success(`Added ${result.added ?? ""} to “${entry.title}”.`.replace("Added  to", "Added to"));
+        void queryClient.invalidateQueries({ queryKey: queryKeys.playlist(entry.id) });
+      } catch (error) {
+        toast.error(errorMessage(error, `Couldn’t add to “${entry.title}”.`));
+      }
+    }
+  };
+
+  const keyOnRow = (e: KeyboardEvent, entry: LibraryEntry) => {
+    if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
+      e.preventDefault();
+      setMenuKey(entry.key);
+    } else if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown") && canReorder) {
+      e.preventDefault();
+      const target = moveTarget(all, entry.key, e.key === "ArrowUp" ? -1 : 1);
+      if (target) void move(target);
+    }
+  };
+
+  const plusMenu = (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button size="icon-sm" variant="ghost" className="rounded-full bg-accent/60 hover:bg-accent" aria-label="Create or add to Your Library" data-testid="library-plus">
+          <Plus aria-hidden />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align={collapsed ? "start" : "end"} className="w-64">
+        {canCreate && (
+          <>
+            <DropdownMenuItem onSelect={() => openDialog({ kind: "create-playlist", folderId: null, seed: null })}>
+              <ListMusic aria-hidden /> Create playlist
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => router.push("/smart-playlists/new")}>
+              <Sparkles aria-hidden /> Create smart playlist
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => openDialog({ kind: "create-folder", parentId: null })}>
+              <FolderPlus aria-hidden /> Create playlist folder
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+          </>
+        )}
+        <DropdownMenuItem onSelect={() => router.push("/imports")}>
+          <Import aria-hidden /> Import playlist
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => router.push("/imports?tab=subscriptions")}>
+          <Rss aria-hidden /> Subscribe to an external playlist
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => setShortcut(true)}>
+          <Bookmark aria-hidden /> Add library shortcut…
+        </DropdownMenuItem>
+        <DropdownMenuItem disabled>
+          <Library aria-hidden /> Import compilation <span className="ml-auto text-xs text-muted-foreground">Phase 20</span>
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+
+  const displayMenu = !page && (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button size="icon-sm" variant="ghost" aria-label="Library size and view" data-testid="library-display">
+          <Columns2 aria-hidden />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-52">
+        <DropdownMenuLabel>Size</DropdownMenuLabel>
+        <DropdownMenuRadioGroup value={layout.left.mode} onValueChange={(v) => update({ left: { mode: v as typeof layout.left.mode, width: { collapsed: 72, compact: 240, standard: 300, expanded: 440 }[v as "compact"] } }, { delay: 0 })}>
+          <DropdownMenuRadioItem value="collapsed">Icons only</DropdownMenuRadioItem>
+          <DropdownMenuRadioItem value="compact">Compact</DropdownMenuRadioItem>
+          <DropdownMenuRadioItem value="standard">Standard</DropdownMenuRadioItem>
+          <DropdownMenuRadioItem value="expanded">Expanded</DropdownMenuRadioItem>
+        </DropdownMenuRadioGroup>
+        <DropdownMenuSeparator />
+        <DropdownMenuLabel>View</DropdownMenuLabel>
+        <DropdownMenuRadioGroup value={layout.left.view} onValueChange={(v) => update({ left: { view: v as typeof layout.left.view } }, { delay: 0 })}>
+          <DropdownMenuRadioItem value="list">List</DropdownMenuRadioItem>
+          <DropdownMenuRadioItem value="detailed">Detailed</DropdownMenuRadioItem>
+          <DropdownMenuRadioItem value="grid">Grid</DropdownMenuRadioItem>
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+
+  const shownWidth = width ?? layout.left.width;
+  return (
+    <aside
+      aria-label="Your Library"
+      className={cn("relative flex min-h-0 shrink-0 flex-col bg-sidebar", !page && "border-r border-sidebar-border", className)}
+      style={page ? undefined : { width: collapsed ? 72 : shownWidth }}
+      data-testid="library-sidebar"
+      data-mode={mode}
+    >
+      <div className={cn("flex items-center gap-1 px-3 pt-3 pb-2", collapsed && "flex-col")}>
+        {!page && (
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            aria-label={collapsed ? "Expand Your Library" : "Collapse Your Library"}
+            onClick={() => update({ left: collapsed ? { mode: "standard", width: 300 } : { mode: "collapsed", width: 72 } }, { delay: 0 })}
+            data-testid="library-collapse"
+          >
+            {collapsed ? <PanelLeftOpen aria-hidden /> : <PanelLeftClose aria-hidden />}
+          </Button>
+        )}
+        {!collapsed &&
+          (page ? (
+            <h1 className="min-w-0 flex-1 text-2xl font-semibold tracking-tight">Your Library</h1>
+          ) : (
+            <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">
+              <Link href="/your-library" className="rounded-sm hover:underline">
+                Your Library
+              </Link>
+            </h2>
+          ))}
+        {plusMenu}
+        {!collapsed && displayMenu}
+        {page && narrow && canReorder && (
+          <Button size="sm" variant={editOrder ? "secondary" : "ghost"} onClick={() => setEditOrder((v) => !v)} aria-pressed={editOrder}>
+            {editOrder ? "Done" : "Edit order"}
+          </Button>
+        )}
+      </div>
+      {!collapsed && (
+        <>
+          <div className="scrollbar-none flex gap-1.5 overflow-x-auto px-3 pb-2" role="group" aria-label="Show">
+            {FILTERS.map((f) => (
+              <button
+                key={f.value}
+                type="button"
+                aria-pressed={filter === f.value}
+                onClick={() => setPanel({ filter: f.value })}
+                className={cn(
+                  "shrink-0 rounded-full border px-3 py-1 text-xs font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
+                  filter === f.value ? "border-foreground bg-foreground text-background" : "bg-accent/40 hover:bg-accent",
+                )}
+                data-testid={`library-filter-${f.value}`}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
+          <div className="flex items-center gap-1 px-3 pb-2">
+            {searchOpen || q ? (
+              <div className="relative min-w-0 flex-1">
+                <Search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden />
+                <Input autoFocus value={q} onChange={(e) => setQ(e.target.value)} onBlur={() => !q && setSearchOpen(false)} placeholder="Search in Your Library" aria-label="Search in Your Library" className="h-8 pl-7 text-sm" />
+              </div>
+            ) : (
+              <Button size="icon-sm" variant="ghost" aria-label="Search in Your Library" onClick={() => setSearchOpen(true)}>
+                <Search aria-hidden />
+              </Button>
+            )}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button size="sm" variant="ghost" className="ml-auto text-xs" aria-label={`Sort: ${SORTS.find((s) => s.value === sort)?.label}`} data-testid="library-sort">
+                  {SORTS.find((s) => s.value === sort)?.label}
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuLabel>Sort by</DropdownMenuLabel>
+                <DropdownMenuRadioGroup value={sort} onValueChange={(v) => setPanel({ sort: v as LibrarySort })}>
+                  {SORTS.map((s) => (
+                    <DropdownMenuRadioItem key={s.value} value={s.value}>
+                      {s.label}
+                    </DropdownMenuRadioItem>
+                  ))}
+                </DropdownMenuRadioGroup>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+        </>
+      )}
+      <nav aria-label="Your Library items" className="scrollbar-thin min-h-0 flex-1 overflow-y-auto px-2 pb-3" data-testid="sidebar-playlists">
+        {library.isPending ? (
+          <div className="grid gap-2 p-1">
+            {[0, 1, 2, 3].map((i) => (
+              <Skeleton key={i} className="h-11" />
+            ))}
+          </div>
+        ) : library.isError ? (
+          <ErrorState error={library.error} title="Couldn’t load Your Library" onRetry={() => void library.refetch()} />
+        ) : rows.length === 0 ? (
+          !collapsed && (
+            <p className="p-3 text-sm text-muted-foreground">
+              {debounced ? "Nothing matches." : filter === "downloads" ? "Nothing saved on this device yet." : "Nothing here yet. Use + to create a playlist or add a shortcut."}
+            </p>
+          )
+        ) : (
+          <ul className={cn(view === "grid" && !collapsed ? "grid grid-cols-[repeat(auto-fill,minmax(7.5rem,1fr))] gap-3 p-1" : "grid gap-px")} data-testid="library-items">
+            {rows.map(({ entry, depth }) => {
+              const href = entryHref(entry);
+              const active = href !== null && pathname === href;
+              const folder = entry.kind === "folder";
+              const isOpen = expanded.has(entry.key);
+              const hint = dropHint?.key === entry.key ? dropHint.where : null;
+              const draggable = canReorder && (entry.actions.includes("move") || entry.pinned) && !narrow;
+              const shared = (entry.kind === "playlist" || entry.kind === "smart_playlist") && !entry.is_owner;
+              const label = entry.title;
+              return (
+                <li
+                  key={entry.key}
+                  className={cn(
+                    "group relative flex min-w-0 items-center gap-1 rounded-lg",
+                    view === "grid" && !collapsed ? "flex-col items-stretch p-1.5 hover:bg-accent/60" : "pr-1 hover:bg-accent/60",
+                    active && "bg-accent",
+                    hint === "inside" && "ring-2 ring-brand",
+                  )}
+                  style={view !== "grid" && !collapsed ? { paddingLeft: depth * 14 } : undefined}
+                  draggable={draggable}
+                  onDragStart={(e) => onDragStart(e, entry)}
+                  onDragOver={(e) => onDragOver(e, entry)}
+                  onDragLeave={() => setDropHint(null)}
+                  onDrop={(e) => void onDrop(e, entry)}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    setMenuKey(entry.key);
+                  }}
+                  data-testid="library-item"
+                  data-key={entry.key}
+                  data-shared={shared || undefined}
+                >
+                  {hint === "before" && <span aria-hidden className="absolute inset-x-1 top-0 h-0.5 rounded bg-brand" />}
+                  {hint === "after" && <span aria-hidden className="absolute inset-x-1 bottom-0 h-0.5 rounded bg-brand" />}
+                  {folder && !collapsed && view !== "grid" && (
+                    <button
+                      type="button"
+                      className="grid size-6 shrink-0 place-items-center rounded text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                      aria-expanded={isOpen}
+                      aria-label={`${isOpen ? "Close" : "Open"} folder ${label}`}
+                      onClick={() => toggleFolder(entry.key)}
+                    >
+                      <ChevronRight className={cn("size-4 transition-transform motion-reduce:transition-none", isOpen && "rotate-90")} aria-hidden />
+                    </button>
+                  )}
+                  {(() => {
+                    const content = (
+                      <>
+                        <EntryArt entry={entry} size={view === "grid" && !collapsed ? "lg" : detailed ? "md" : "sm"} />
+                        {!collapsed && (
+                          <span className="grid min-w-0 flex-1">
+                            <span className="flex min-w-0 items-center gap-1 truncate text-sm font-medium">
+                              {entry.pinned && <Pin className="size-3 shrink-0 rotate-45 fill-current text-brand-text" aria-label="Pinned" />}
+                              <span className="truncate" data-testid={shared ? "sidebar-shared-playlist" : undefined}>
+                                {label}
+                              </span>
+                            </span>
+                            <span className="truncate text-xs text-muted-foreground">{subtitleOf(entry)}</span>
+                            {detailed && view !== "grid" && (
+                              <span className="truncate text-xs text-muted-foreground">
+                                {[entry.track_count !== null ? `${entry.track_count.toLocaleString("en-US")} track${entry.track_count === 1 ? "" : "s"}` : null, entry.description, entry.last_played_at ? `played ${new Date(entry.last_played_at).toLocaleDateString()}` : null]
+                                  .filter(Boolean)
+                                  .join(" · ")}
+                              </span>
+                            )}
+                          </span>
+                        )}
+                      </>
+                    );
+                    const cls = cn("flex min-w-0 flex-1 items-center gap-2.5 rounded-lg p-1.5 outline-none focus-visible:ring-2 focus-visible:ring-ring", view === "grid" && !collapsed && "flex-col items-stretch", collapsed && "justify-center");
+                    return href ? (
+                      <Link href={href} className={cls} aria-label={collapsed ? label : undefined} title={collapsed ? label : undefined} aria-current={active ? "page" : undefined} onKeyDown={(e) => keyOnRow(e, entry)}>
+                        {content}
+                      </Link>
+                    ) : (
+                      <button type="button" className={cn(cls, "text-left")} aria-label={collapsed ? label : undefined} aria-expanded={folder ? isOpen : undefined} onClick={() => folder && toggleFolder(entry.key)} onKeyDown={(e) => keyOnRow(e, entry)}>
+                        {content}
+                      </button>
+                    );
+                  })()}
+                  {editOrder && canReorder && (
+                    <span className="flex shrink-0 gap-0.5">
+                      <Button size="icon-sm" variant="ghost" aria-label={`Move ${label} up`} disabled={!moveTarget(all, entry.key, -1)} onClick={() => void move(moveTarget(all, entry.key, -1)!)}>
+                        <ArrowUp aria-hidden />
+                      </Button>
+                      <Button size="icon-sm" variant="ghost" aria-label={`Move ${label} down`} disabled={!moveTarget(all, entry.key, 1)} onClick={() => void move(moveTarget(all, entry.key, 1)!)}>
+                        <ArrowDown aria-hidden />
+                      </Button>
+                    </span>
+                  )}
+                  {!collapsed && entry.actions.length > 0 && (
+                    <EntryMenu
+                      entry={entry}
+                      items={all}
+                      canReorder={canReorder}
+                      onMove={(b) => void move(b)}
+                      onRemove={setRemoving}
+                      onMoveToFolder={setMoving}
+                      open={menuKey === entry.key}
+                      onOpenChange={(o) => setMenuKey(o ? entry.key : null)}
+                      narrow={narrow}
+                    />
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </nav>
+      {!page && !narrow && (
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize Your Library"
+          aria-valuemin={LEFT_WIDTH.min}
+          aria-valuemax={LEFT_WIDTH.max}
+          aria-valuenow={shownWidth}
+          tabIndex={0}
+          onPointerDown={onResizeStart}
+          onPointerMove={onResizeMove}
+          onPointerUp={onResizeEnd}
+          onPointerCancel={onResizeEnd}
+          onKeyDown={onResizeKey}
+          className="absolute inset-y-0 -right-1 z-10 w-2 cursor-col-resize outline-none hover:bg-brand/30 focus-visible:bg-brand/50"
+          data-testid="library-resize"
+        />
+      )}
+      <ConfirmDialog
+        open={Boolean(removing)}
+        onOpenChange={(o) => !o && setRemoving(null)}
+        title={`Remove “${removing?.title ?? ""}” from Your Library?`}
+        description={removing ? (REMOVE_TEXT[removing.kind] ?? "It’s removed from Your Library. Nothing is deleted.") : ""}
+        confirmLabel="Remove"
+        onConfirm={async () => {
+          if (!removing) return;
+          try {
+            await workspaceApi.removeItem(removing.key);
+            toast.success(`Removed “${removing.title}” from Your Library.`);
+            invalidate();
+          } catch (error) {
+            toast.error(errorMessage(error, "Couldn’t remove it."));
+            throw error;
+          }
+        }}
+      />
+      {moving && <MoveToFolderDialog entry={moving} items={all} onClose={() => setMoving(null)} onMove={(folderId) => void move({ key: moving.key, folder_id: folderId })} />}
+      {shortcut && <AddShortcutDialog onClose={() => setShortcut(false)} />}
+    </aside>
+  );
+}

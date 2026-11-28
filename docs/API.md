@@ -1244,13 +1244,23 @@ publish a `workspace.updated` event (`{ what: "library" | "layout" | "panels" }`
 - `DELETE /me/library/items?key=` removes an entry. Shortcuts are removed; saved albums, artists and playlists are unsaved; shared playlists and Liked Songs are hidden. Your own playlists and folders return 409: move or delete them instead. Nothing deletes music.
 - `GET /me/library/recent?limit=` → recently played collections (playlists, albums, artists, Liked Songs).
 - `GET /me/library/destinations` → `{ items: [{ id, key, title, group (library | management | settings | administration), description, added }] }`. Only the pages your permissions allow are listed. The web app maps `id` to its routes.
+- Page entries (`kind: page`) carry the same object as `destination`: `{ id, key, title, group, description, added }`.
 
 **Layouts.** A layout is `{ left: { mode (collapsed | compact | standard | expanded), view (list | detailed | grid), width 72–720 }, right: { open, view (now_playing | queue | lyrics | video | details | artist | related | history | module), module_panel, width 260–640 }, player (bar | fullscreen), density (comfortable | compact), home (default | discovery | library | management) }`.
-- `GET /me/workspace` → `{ layout (active config, defaults when none), active_layout_id, layouts: [{ id, name, preset, active, config, updated_at }], presets: [{ id, name, description, config }], panels }`.
+The **live layout** (what is on screen) is kept apart from **saved layouts** (named snapshots), so resizing a panel never creates or changes a saved layout. The right panel starts closed. The Classic and Discovery Focus presets open it.
+- `GET /me/workspace` → `{ layout, active_layout_id, layouts: [{ id, name, preset, active, config, updated_at }], presets: [{ id, name, description, config }], panels }`.
+  - `layout` is the live layout (defaults until changed).
+  - `active_layout_id` is the saved layout applied last, if any.
   - Presets: `classic`, `compact`, `library_focus`, `fullscreen_player`, `discovery_focus`, `management`.
-- `PATCH /me/workspace/layout` (partial config, deep-merged, e.g. `{ "left": { "width": 360 } }`) changes the live layout. The first change creates a layout named "Current".
-- `POST /me/workspace/presets/{preset}/apply` replaces the live layout's config with the preset.
-- `POST /me/workspace/layouts { name, preset?, config?, activate=true }` (at most 20; names are unique per user), `PATCH /me/workspace/layouts/{id} { name?, config? }`, `POST …/{id}/activate`, `DELETE …/{id}`. Deleting the active layout activates another.
+- `PATCH /me/workspace/layout` changes the live layout with a partial config (deep-merged, e.g. `{ "left": { "width": 360 } }`) and returns the Workspace.
+- `POST /me/workspace/presets/{preset}/apply` makes the preset the live layout and returns the Workspace.
+- `POST /me/workspace/layouts { name, preset?, config?, activate=true }` saves a layout (at most 20; names unique per user).
+  - It saves the given config, the preset, or by default a snapshot of the live layout.
+  - With `activate` it also becomes the live layout.
+  - Returns the saved layout.
+- `PATCH /me/workspace/layouts/{id} { name?, config? }` edits a saved layout. Edits apply to the live layout when it is the active one.
+- `POST …/{id}/activate` makes a saved layout the live layout.
+- `DELETE …/{id}` deletes a saved layout; the live layout stays.
 - Unknown keys and out-of-range values are refused with field errors (`config.left.width`).
 
 **Panels.** `PUT /me/workspace/panels/{panel}` merges and validates. Panels:

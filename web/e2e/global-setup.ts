@@ -5,9 +5,32 @@ import { ADMIN } from "./helpers";
  * Every browser context that signs in registers itself as a Sonara Connect device. The returned teardown
  * removes the offline devices the run created, so the test account's device list stays as it was.
  */
+interface WorkspaceSnapshot {
+  layout: unknown;
+  layouts: { id: string }[];
+  panels: Record<string, unknown>;
+}
+
+async function workspaceSnapshot(baseURL: string | undefined): Promise<WorkspaceSnapshot | null> {
+  if (!baseURL) return null;
+  const api = await request.newContext({ baseURL });
+  try {
+    const login = await api.post("/api/v1/auth/login", { data: { username: ADMIN.username, password: ADMIN.password } });
+    if (!login.ok()) return null;
+    const response = await api.get("/api/v1/me/workspace");
+    return response.ok() ? ((await response.json()) as WorkspaceSnapshot) : null;
+  } catch {
+    return null;
+  } finally {
+    await api.dispose();
+  }
+}
+
 export default async function globalSetup(config: FullConfig) {
   const baseURL = config.projects[0]?.use.baseURL;
   const startedAt = Date.now() - 5_000;
+  // Phase 17: layouts and panel preferences as they were, so the run leaves the workspace unchanged.
+  const before = await workspaceSnapshot(baseURL);
   return async () => {
     if (!baseURL) return;
     const api = await request.newContext({ baseURL });
@@ -15,6 +38,12 @@ export default async function globalSetup(config: FullConfig) {
       const login = await api.post("/api/v1/auth/login", { data: { username: ADMIN.username, password: ADMIN.password } });
       if (!login.ok()) return;
       const { csrf_token: token } = (await login.json()) as { csrf_token: string };
+      if (before) {
+        const now = (await (await api.get("/api/v1/me/workspace")).json()) as WorkspaceSnapshot;
+        for (const l of now.layouts) if (!before.layouts.some((b) => b.id === l.id)) await api.delete(`/api/v1/me/workspace/layouts/${l.id}`, { headers: { "X-CSRF-Token": token } });
+        if (before.layouts.length > 0) await api.patch("/api/v1/me/workspace/layout", { data: before.layout, headers: { "X-CSRF-Token": token } });
+        for (const [panel, value] of Object.entries(before.panels ?? {})) await api.put(`/api/v1/me/workspace/panels/${panel}`, { data: value, headers: { "X-CSRF-Token": token } });
+      }
       // Closed browsers drop off within a moment; give the last ones a few seconds.
       for (let attempt = 0; attempt < 4; attempt++) {
         const response = await api.get("/api/v1/devices");

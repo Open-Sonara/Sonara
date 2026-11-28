@@ -119,12 +119,16 @@ for (const theme of ["dark", "light"] as const) {
           }
           await visit("/library/duplicates", "duplicates", async () => void (await expect(page.getByTestId("duplicate-tiers")).toBeVisible()));
           await visit("/library/duplicates?tier=4", "duplicates: related", async () => void (await expect(page.getByTestId("duplicate-tier-help")).toContainText("dismissed")));
-          for (const s of ["profile", "account", "playback", "notifications", "privacy", "devices", "overview", "users", "backups", "maintenance", "sso", "recognition", "duplicates", "inbox", "developer", "developer/docs", "videos", "integrations"]) {
+          for (const s of ["profile", "account", "playback", "notifications", "privacy", "devices", "overview", "users", "backups", "maintenance", "sso", "recognition", "duplicates", "inbox", "developer", "developer/docs", "videos", "integrations", "workspace"]) {
             await visit(`/settings/${s}`, `settings/${s}`, async () => void (await expect(page.getByRole("heading", { level: 2 }).first()).toBeVisible()));
           }
 
           // Phases 14–16: imports with the link box, the videos review page.
           await visit("/imports", "imports: link", async () => void (await expect(page.getByTestId("link-import")).toBeVisible()));
+          // Phase 17: the workspace pages.
+          await visit("/your-library", "your library", async () => void (await expect(page.getByRole("heading", { level: 1, name: "Your Library" })).toBeVisible()));
+          await visit("/manage", "management center", async () => void (await expect(page.getByTestId("management-center")).toBeVisible()));
+          await visit("/administration", "administration", async () => void (await expect(page.getByTestId("administration-center")).toBeVisible()));
           await visit("/library/videos", "videos: review", async () => void (await expect(page.getByRole("heading", { level: 1, name: "Videos to review" })).toBeVisible()));
           // Phase 12: the inbox and its quarantine.
           await visit("/library/inbox", "inbox", async () => void (await expect(page.getByTestId("inbox-status")).toBeVisible()));

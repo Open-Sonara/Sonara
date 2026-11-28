@@ -70,7 +70,6 @@ test.describe("playlist sharing and notifications", () => {
       await login(b, username, password);
       const bellB = b.getByTestId("notification-bell");
       await expect(bellB).toHaveAttribute("data-unread", "1");
-      await expect(b.getByTestId("sidebar-playlists").getByTestId("sidebar-shared-heading")).toBeVisible();
       await expect(b.getByTestId("sidebar-playlists").getByTestId("sidebar-shared-playlist")).toContainText(name);
       await bellB.click();
       const invite = b.getByTestId("notification-panel").getByTestId("notification").filter({ hasText: name });

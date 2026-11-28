@@ -411,7 +411,7 @@ Play-counting rules: an event counts as a **play** when `played_ms ≥ min(30 s,
   - `created_at`.
 - `user_pinned_collections`: (`user_id`, `item_key`) PK, `position`, `pinned_at`.
 - `user_workspace_layouts`: `id`, `user_id` FK cascade, `name` (unique per user, case-insensitive), `preset`, `config jsonb` (validated by the API; missing fields fall back to defaults), `active` (at most one per user, partial unique index), timestamps.
-- `user_panel_preferences`: (`user_id`, `panel`) PK, `settings jsonb`, `updated_at`.
+- `user_panel_preferences`: (`user_id`, `panel`) PK, `settings jsonb`, `updated_at`. The live layout is the row with panel `_live_layout`, kept apart from saved layouts.
 
 Folder membership of a user's own playlists and folders stays in `playlists.folder_id` and `playlist_folders.parent_id`.
 

@@ -34,7 +34,8 @@ test.describe("rewind", () => {
   test("the home page lists real periods, and the story shows only the cards the server sent", async ({ page }) => {
     const periods = await get<{ years: { year: number; months: { month: number }[] }[] }>(page, "/rewind/periods");
     await page.goto("/");
-    await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Rewind" }).click();
+    await page.getByTestId("user-menu-trigger").click();
+    await page.getByRole("menuitem", { name: "Rewind" }).click();
     await expect(page).toHaveURL(/\/rewind$/);
     await expect(page.getByTestId("rewind-periods")).toBeVisible();
     await expect(page.getByTestId("rewind-archive")).toBeVisible();

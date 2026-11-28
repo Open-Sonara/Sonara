@@ -24,7 +24,7 @@ export function RealtimeBridge() {
 
   useEffect(() => {
     if (!userId) return;
-    const channels = [canStream && "playback", canView && "library", canView && "playlist", canDownload && "download"].filter((c): c is string => Boolean(c));
+    const channels = ["workspace", canStream && "playback", canView && "library", canView && "playlist", canDownload && "download"].filter((c): c is string => Boolean(c));
     if (channels.length === 0) return;
     const refreshAll = () => {
       void queryClient.invalidateQueries({ queryKey: NOW_PLAYING_KEY });
@@ -38,7 +38,11 @@ export function RealtimeBridge() {
       onResync: refreshAll,
       onEvent: (event: RealtimeEvent) => {
         const type = event.type;
-        if (type.startsWith("playback.")) void queryClient.invalidateQueries({ queryKey: NOW_PLAYING_KEY });
+        if (type === "workspace.updated") {
+          // Another session changed the library order, the layout or panel preferences.
+          const what = event.payload?.what;
+          void queryClient.invalidateQueries({ queryKey: what === "library" ? ["me", "library"] : ["workspace"] });
+        } else if (type.startsWith("playback.")) void queryClient.invalidateQueries({ queryKey: NOW_PLAYING_KEY });
         else if (type.startsWith("download.")) void queryClient.invalidateQueries({ queryKey: queryKeys.downloads });
         else if (type === "playlist.updated") {
           const id = event.payload?.playlist_id;

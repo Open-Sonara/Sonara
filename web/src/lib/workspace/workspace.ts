@@ -1,0 +1,241 @@
+import type { Destination, LibraryEntry, LibraryFilter, LibrarySort, WorkspaceLayout } from "@/lib/api/types";
+
+// --- the library tree ---------------------------------------------------------------------------------------------
+
+export interface TreeNode {
+  entry: LibraryEntry;
+  depth: number;
+  children: TreeNode[];
+}
+
+/** Builds the folder tree from the flat list (entries in folders carry `folder_id`); order is kept. */
+export function buildTree(items: LibraryEntry[]): TreeNode[] {
+  const folders = new Map<string, TreeNode>();
+  for (const e of items) if (e.kind === "folder" && e.id) folders.set(e.id, { entry: e, depth: 0, children: [] });
+  const roots: TreeNode[] = [];
+  for (const e of items) {
+    const node = e.kind === "folder" && e.id ? folders.get(e.id)! : { entry: e, depth: 0, children: [] };
+    const parent = e.folder_id ? folders.get(e.folder_id) : undefined;
+    // A parent that isn't in the list (filtered out, or a cycle) puts the entry at the top level.
+    if (parent && parent !== node && !contains(node, parent)) parent.children.push(node);
+    else roots.push(node);
+  }
+  const setDepth = (nodes: TreeNode[], depth: number) => nodes.forEach((n) => ((n.depth = depth), setDepth(n.children, depth + 1)));
+  setDepth(roots, 0);
+  return roots;
+}
+
+function contains(node: TreeNode, target: TreeNode): boolean {
+  return node.children.some((c) => c === target || contains(c, target));
+}
+
+/** The rows to show: folders open only when expanded. */
+export function visibleRows(tree: TreeNode[], expanded: Set<string>): TreeNode[] {
+  const out: TreeNode[] = [];
+  const walk = (nodes: TreeNode[]) => {
+    for (const n of nodes) {
+      out.push(n);
+      if (n.entry.kind === "folder" && expanded.has(n.entry.key)) walk(n.children);
+    }
+  };
+  walk(tree);
+  return out;
+}
+
+/** The siblings of an entry (same parent, same pinned group), in order. */
+export function siblingsOf(items: LibraryEntry[], key: string): LibraryEntry[] {
+  const entry = items.find((e) => e.key === key);
+  if (!entry) return [];
+  return items.filter((e) => e.pinned === entry.pinned && (entry.pinned || (e.folder_id ?? null) === (entry.folder_id ?? null)));
+}
+
+/** The move for "Move up" / "Move down": before the previous sibling or after the next one; null at an edge. */
+export function moveTarget(items: LibraryEntry[], key: string, direction: -1 | 1): { key: string; before?: string; after?: string } | null {
+  const siblings = siblingsOf(items, key);
+  const index = siblings.findIndex((e) => e.key === key);
+  const neighbour = siblings[index + direction];
+  if (index < 0 || !neighbour) return null;
+  return direction === -1 ? { key, before: neighbour.key } : { key, after: neighbour.key };
+}
+
+/** The move for "Move to folder…": into a folder (or the top level with null), at the end. */
+export function moveToFolder(key: string, folderId: string | null): { key: string; folder_id: string | null } {
+  return { key, folder_id: folderId };
+}
+
+/** Folders an entry may move into: not itself, not inside itself. */
+export function folderChoices(items: LibraryEntry[], key: string): LibraryEntry[] {
+  const entry = items.find((e) => e.key === key);
+  const descendants = new Set<string>();
+  if (entry?.kind === "folder" && entry.id) {
+    const stack = [entry.id];
+    while (stack.length) {
+      const id = stack.pop()!;
+      for (const e of items) {
+        if (e.kind === "folder" && e.id && e.folder_id === id && !descendants.has(e.id)) {
+          descendants.add(e.id);
+          stack.push(e.id);
+        }
+      }
+    }
+  }
+  return items.filter((e) => e.kind === "folder" && e.is_owner && e.key !== key && e.id && !descendants.has(e.id));
+}
+
+/** Downloads: what this device has saved, among what the server says can be kept offline. */
+export function filterDownloads(items: LibraryEntry[], offlineKeys: Set<string>): LibraryEntry[] {
+  return items.filter((e) => offlineKeys.has(e.key));
+}
+
+export const FILTERS: { value: LibraryFilter; label: string }[] = [
+  { value: "all", label: "All" },
+  { value: "playlists", label: "Playlists" },
+  { value: "albums", label: "Albums" },
+  { value: "artists", label: "Artists" },
+  { value: "genres", label: "Genres" },
+  { value: "folders", label: "Folders" },
+  { value: "downloads", label: "Downloads" },
+  { value: "smart", label: "Smart playlists" },
+];
+
+export const SORTS: { value: LibrarySort; label: string }[] = [
+  { value: "custom", label: "Custom order" },
+  { value: "recent_played", label: "Recently played" },
+  { value: "recent_added", label: "Recently added" },
+  { value: "alphabetical", label: "Alphabetical" },
+  { value: "creator", label: "Creator" },
+  { value: "most_played", label: "Most played" },
+];
+
+// --- destinations -------------------------------------------------------------------------------------------------
+
+/** Server destination ids → this app's routes. Ids not listed here aren't shown. */
+export const DESTINATION_ROUTES: Record<string, string> = {
+  discover: "/discover",
+  history: "/recent",
+  statistics: "/stats",
+  rewind: "/rewind",
+  genres: "/genres",
+  "smart-playlists": "/smart-playlists",
+  imports: "/imports",
+  downloads: "/downloads",
+  subscriptions: "/imports?tab=subscriptions",
+  inbox: "/library/inbox",
+  quarantine: "/library/inbox?tab=quarantine",
+  recognition: "/library/recognition",
+  duplicates: "/library/duplicates",
+  metadata: "/library?tab=tracks",
+  review: "/review",
+  "video-review": "/library/videos",
+  "settings-playback": "/settings/playback",
+  "settings-appearance": "/settings/appearance",
+  "settings-integrations": "/settings/integrations",
+  "settings-developer": "/settings/developer",
+  "settings-widgets": "/settings/developer#widgets",
+  "settings-privacy": "/settings/privacy",
+  "settings-devices": "/settings/devices",
+  "settings-notifications": "/settings/notifications",
+  "settings-workspace": "/settings/workspace",
+  "admin-users": "/settings/users",
+  "admin-storage": "/settings/system",
+  "admin-workers": "/settings/system",
+  "admin-library": "/settings/library",
+  "admin-scheduling": "/settings/server?tab=background",
+  "admin-logs": "/settings/audit",
+  "admin-backups": "/settings/backups",
+  "admin-security": "/settings/sso",
+};
+
+export function destinationRoute(id: string | null | undefined): string | null {
+  return id ? (DESTINATION_ROUTES[id] ?? null) : null;
+}
+
+/** Destinations this app can open, in the server's order (unknown ids dropped). */
+export function routableDestinations(items: Destination[], group?: string): (Destination & { href: string })[] {
+  return items.filter((d) => (!group || d.group === group) && DESTINATION_ROUTES[d.id]).map((d) => ({ ...d, href: DESTINATION_ROUTES[d.id] }));
+}
+
+/** Where a library entry opens. */
+export function entryHref(e: Pick<LibraryEntry, "kind" | "id" | "destination">): string | null {
+  switch (e.kind) {
+    case "liked":
+      return "/liked";
+    case "playlist":
+    case "smart_playlist":
+      return e.id ? `/playlists/${e.id}` : null;
+    case "album":
+      return e.id ? `/albums/${e.id}` : null;
+    case "artist":
+      return e.id ? `/artists/${e.id}` : null;
+    case "genre":
+      return e.id ? `/genres/${e.id}` : null;
+    case "page":
+      return destinationRoute(e.destination?.id);
+    default:
+      return null;
+  }
+}
+
+// --- layouts ------------------------------------------------------------------------------------------------------
+
+export const LEFT_WIDTH = { min: 72, max: 720 } as const;
+export const RIGHT_WIDTH = { min: 260, max: 640 } as const;
+
+/** Default widths per mode, used when switching modes. */
+export const MODE_WIDTHS: Record<WorkspaceLayout["left"]["mode"], number> = { collapsed: 72, compact: 240, standard: 300, expanded: 440 };
+
+export function clamp(n: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, Math.round(Number.isFinite(n) ? n : min)));
+}
+
+/** The mode a dragged width falls into (collapsing below 140 px). */
+export function modeForWidth(width: number): WorkspaceLayout["left"]["mode"] {
+  if (width < 140) return "collapsed";
+  if (width < 270) return "compact";
+  if (width < 400) return "standard";
+  return "expanded";
+}
+
+type DeepPartial<T> = { [K in keyof T]?: T[K] extends object ? DeepPartial<T[K]> : T[K] };
+
+/** Deep-merges a partial layout (like the server's PATCH) and keeps widths within range. */
+export function mergeLayout(base: WorkspaceLayout, patch: DeepPartial<WorkspaceLayout>): WorkspaceLayout {
+  const next: WorkspaceLayout = {
+    ...base,
+    ...patch,
+    left: { ...base.left, ...(patch.left ?? {}) } as WorkspaceLayout["left"],
+    right: { ...base.right, ...(patch.right ?? {}) } as WorkspaceLayout["right"],
+  };
+  next.left.width = clamp(next.left.width, LEFT_WIDTH.min, LEFT_WIDTH.max);
+  next.right.width = clamp(next.right.width, RIGHT_WIDTH.min, RIGHT_WIDTH.max);
+  return next;
+}
+
+export const DEFAULT_LAYOUT: WorkspaceLayout = {
+  left: { mode: "standard", view: "list", width: 300 },
+  right: { open: false, view: "now_playing", module_panel: null, width: 340 },
+  player: "bar",
+  density: "comfortable",
+  home: "default",
+};
+
+// --- mobile tabs --------------------------------------------------------------------------------------------------
+
+export const MOBILE_TABS: Record<string, { label: string; href: string | null }> = {
+  home: { label: "Home", href: "/" },
+  search: { label: "Search", href: "/search" },
+  discover: { label: "Discover", href: "/discover" },
+  library: { label: "Library", href: "/your-library" },
+  now_playing: { label: "Now Playing", href: null },
+  rewind: { label: "Rewind", href: "/rewind" },
+  statistics: { label: "Statistics", href: "/stats" },
+  history: { label: "History", href: "/recent" },
+  management: { label: "Manage", href: "/manage" },
+};
+
+export const DEFAULT_MOBILE_TABS = ["home", "search", "discover", "library"];
+
+export function mobileTabs(tabs: string[] | undefined): string[] {
+  const valid = (tabs ?? DEFAULT_MOBILE_TABS).filter((t) => t in MOBILE_TABS);
+  return valid.length >= 2 ? valid.slice(0, 5) : DEFAULT_MOBILE_TABS;
+}

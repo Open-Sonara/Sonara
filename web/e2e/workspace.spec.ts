@@ -1,0 +1,202 @@
+import { expect, test, type Page } from "@playwright/test";
+import { findAlbum, login, unique } from "./helpers";
+
+/**
+ * Phase 17: the workspace. Everything is created through the API or the UI and removed afterwards; layouts and
+ * panel preferences are put back the way they were.
+ */
+
+interface Entry {
+  key: string;
+  title: string;
+  folder_id: string | null;
+  pinned: boolean;
+}
+
+async function csrf(page: Page): Promise<string> {
+  return (await page.context().cookies()).find((c) => c.name === "sonara_csrf")?.value ?? "";
+}
+
+async function library(page: Page): Promise<Entry[]> {
+  return ((await (await page.request.get("/api/v1/me/library?sort=custom")).json()) as { items: Entry[] }).items;
+}
+
+async function workspace(page: Page) {
+  return (await (await page.request.get("/api/v1/me/workspace")).json()) as { layout: Record<string, unknown>; layouts: { id: string; name: string }[]; panels: Record<string, unknown> };
+}
+
+/** Restores the layouts and panels captured before a test (new saved layouts are deleted). */
+async function restore(page: Page, before: Awaited<ReturnType<typeof workspace>>) {
+  const headers = { "X-CSRF-Token": await csrf(page) };
+  const now = await workspace(page);
+  for (const l of now.layouts) if (!before.layouts.some((b) => b.id === l.id)) await page.request.delete(`/api/v1/me/workspace/layouts/${l.id}`, { headers });
+  if (before.layouts.length > 0) await page.request.patch("/api/v1/me/workspace/layout", { data: before.layout, headers });
+  for (const panel of ["library", "mobile_nav", "top_nav"]) {
+    const value = (before.panels as Record<string, unknown>)[panel];
+    if (value) await page.request.put(`/api/v1/me/workspace/panels/${panel}`, { data: value, headers });
+  }
+}
+
+test.describe("workspace", () => {
+  let before: Awaited<ReturnType<typeof workspace>>;
+  test.beforeEach(async ({ page }) => {
+    await login(page);
+    before = await workspace(page);
+  });
+  test.afterEach(async ({ page }) => {
+    await restore(page, before);
+  });
+
+  test("Your Library: drag and keyboard reordering, folders, pins and removing a saved album", async ({ page }) => {
+    test.setTimeout(90_000);
+    const headers = { "X-CSRF-Token": await csrf(page) };
+    const a = unique("E2E A");
+    const b = unique("E2E B");
+    const folderName = unique("E2E folder");
+    const pa = (await (await page.request.post("/api/v1/playlists", { data: { name: a }, headers })).json()) as { id: string };
+    const pb = (await (await page.request.post("/api/v1/playlists", { data: { name: b }, headers })).json()) as { id: string };
+    const folder = (await (await page.request.post("/api/v1/playlist-folders", { data: { name: folderName }, headers })).json()) as { id: string };
+    const album = await findAlbum(page.request, 1);
+    if (album) await page.request.put(`/api/v1/me/library/items?key=album:${album.id}`, { headers });
+    try {
+      await page.goto("/");
+      const sidebar = page.getByTestId("library-sidebar");
+      const item = (name: string) => sidebar.getByTestId("library-item").filter({ hasText: name });
+      await expect(item(a)).toBeVisible();
+      await expect(item(b)).toBeVisible();
+      const order = async () => (await library(page)).map((e) => e.key);
+
+      // Drag B above A.
+      await item(b).dragTo(item(a), { targetPosition: { x: 40, y: 3 } });
+      await expect.poll(async () => (await order()).indexOf(`playlist:${pb.id}`) < (await order()).indexOf(`playlist:${pa.id}`)).toBe(true);
+
+      // Keyboard: Alt+ArrowUp moves A back above B.
+      await item(a).getByRole("link").focus();
+      await page.keyboard.press("Alt+ArrowUp");
+      await expect.poll(async () => (await order()).indexOf(`playlist:${pa.id}`) < (await order()).indexOf(`playlist:${pb.id}`)).toBe(true);
+
+      // The menu offers the same moves, and "Move to folder…".
+      await item(a).hover();
+      await item(a).getByRole("button", { name: `Actions for ${a}` }).click();
+      await expect(page.getByRole("menuitem", { name: "Move down" })).toBeVisible();
+      await page.getByRole("menuitem", { name: "Move to folder…" }).click();
+      await page.getByTestId("move-to-folder").getByRole("button", { name: folderName }).click();
+      await expect.poll(async () => (await library(page)).find((e) => e.key === `playlist:${pa.id}`)?.folder_id).toBe(folder.id);
+      // Inside the closed folder it's hidden; opening the folder shows it.
+      await expect(item(a)).toHaveCount(0);
+      await item(folderName).getByRole("button", { name: `Open folder ${folderName}` }).click();
+      await expect(item(a)).toBeVisible();
+
+      // Pin B: it goes to the top with a pin.
+      await item(b).hover();
+      await item(b).getByRole("button", { name: `Actions for ${b}` }).click();
+      await page.getByRole("menuitem", { name: "Pin to the top" }).click();
+      await expect(item(b).getByLabel("Pinned")).toBeVisible();
+      await expect.poll(async () => (await library(page))[0]?.key).toBe(`playlist:${pb.id}`);
+      await item(b).getByRole("button", { name: `Actions for ${b}` }).click();
+      await page.getByRole("menuitem", { name: "Unpin" }).click();
+      await expect(item(b).getByLabel("Pinned")).toHaveCount(0);
+
+      // Remove the saved album: it's unsaved, nothing is deleted.
+      if (album) {
+        const row = item(album.title);
+        await row.hover();
+        await row.getByRole("button", { name: `Actions for ${album.title}` }).click();
+        await page.getByRole("menuitem", { name: "Remove from Your Library" }).click();
+        await expect(page.getByRole("alertdialog")).toContainText("unsaved");
+        await page.getByRole("button", { name: "Remove" }).click();
+        await expect(row).toHaveCount(0);
+      }
+    } finally {
+      await page.request.delete(`/api/v1/me/library/pins?key=playlist:${pb.id}`, { headers });
+      await page.request.delete(`/api/v1/playlists/${pa.id}`, { headers });
+      await page.request.delete(`/api/v1/playlists/${pb.id}`, { headers });
+      await page.request.delete(`/api/v1/playlist-folders/${folder.id}`, { headers });
+      if (album) await page.request.delete(`/api/v1/me/library/items?key=album:${album.id}`, { headers });
+    }
+  });
+
+  test("a page shortcut, from + → Add library shortcut, is listed and removed again", async ({ page }) => {
+    const headers = { "X-CSRF-Token": await csrf(page) };
+    try {
+      await page.goto("/");
+      const sidebar = page.getByTestId("library-sidebar");
+      await sidebar.getByRole("button", { name: "Create or add to Your Library" }).click();
+      // Phase 20 isn’t here yet: shown, labeled and disabled.
+      await expect(page.getByRole("menuitem", { name: /Import compilation.*Phase 20/ })).toHaveAttribute("aria-disabled", "true");
+      await page.getByRole("menuitem", { name: "Add library shortcut…" }).click();
+      const dialog = page.getByTestId("add-shortcut");
+      await dialog.getByRole("button", { name: "Add Rewind" }).click();
+      await expect(dialog).toContainText("Added");
+      await page.keyboard.press("Escape");
+      const shortcut = sidebar.getByTestId("library-item").filter({ hasText: "Rewind" });
+      await expect(shortcut).toBeVisible();
+      await shortcut.getByRole("link").click();
+      await expect(page).toHaveURL(/\/rewind$/);
+    } finally {
+      await page.request.delete("/api/v1/me/library/items?key=page:rewind", { headers });
+    }
+  });
+
+  test("resizing and switching modes is kept across reloads; presets and saved layouts apply right away", async ({ page }) => {
+    await page.goto("/");
+    const sidebar = page.getByTestId("library-sidebar");
+    const handle = page.getByTestId("library-resize");
+    const box = (await handle.boundingBox())!;
+    const startWidth = (await sidebar.boundingBox())!.width;
+    await page.mouse.move(box.x + box.width / 2, box.y + 200);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 120, box.y + 200, { steps: 5 });
+    await page.mouse.up();
+    await expect.poll(async () => ((await workspace(page)).layout.left as { width: number }).width).toBeGreaterThan(startWidth + 60);
+    await page.reload();
+    await expect.poll(async () => (await page.getByTestId("library-sidebar").boundingBox())?.width ?? 0).toBeGreaterThan(startWidth + 60);
+
+    await page.getByTestId("library-display").click();
+    await page.getByRole("menuitemradio", { name: "Icons only" }).click();
+    await expect(page.getByTestId("library-sidebar")).toHaveAttribute("data-mode", "collapsed");
+    await page.reload();
+    await expect(page.getByTestId("library-sidebar")).toHaveAttribute("data-mode", "collapsed");
+
+    await page.goto("/settings/workspace");
+    await page.getByTestId("workspace-presets").getByRole("button", { name: "Apply Library Focus" }).click();
+    await expect(page.getByTestId("library-sidebar")).toHaveAttribute("data-mode", "expanded");
+    const name = unique("E2E layout");
+    await page.getByLabel("Save the current layout as").fill(name);
+    await page.getByRole("button", { name: "Save layout" }).click();
+    const saved = page.getByTestId("workspace-layout").filter({ hasText: name });
+    await expect(saved).toContainText("In use");
+    await page.getByTestId("workspace-presets").getByRole("button", { name: "Apply Compact" }).click();
+    await expect(page.getByTestId("library-sidebar")).toHaveAttribute("data-mode", "compact");
+  });
+
+  test("the side panel switches views and the choice is remembered", async ({ page }) => {
+    await page.goto("/");
+    await page.getByTestId("player-bar").getByRole("button", { name: "Queue" }).click();
+    const panel = page.getByTestId("right-panel");
+    await expect(panel).toBeVisible();
+    await panel.getByTestId("panel-view").click();
+    await page.getByRole("option", { name: "Listening history" }).click();
+    await expect(panel.getByTestId("panel-history")).toBeVisible();
+    await expect.poll(async () => ((await workspace(page)).layout.right as { view: string; open: boolean }).view).toBe("history");
+    await page.reload();
+    await expect(page.getByTestId("right-panel").getByTestId("panel-history")).toBeVisible();
+    await page.getByTestId("right-panel").getByRole("button", { name: "Close panel" }).click();
+    await expect.poll(async () => ((await workspace(page)).layout.right as { open: boolean }).open).toBe(false);
+  });
+
+  test("phones: tabs from the layout, Your Library in its own view, and menus as bottom sheets", async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 780 });
+    await page.goto("/");
+    const tabs = page.getByTestId("mobile-tab-bar");
+    for (const label of ["Home", "Search", "Discover", "Library"]) await expect(tabs.getByRole("link", { name: label })).toBeVisible();
+    await tabs.getByRole("link", { name: "Library" }).click();
+    await expect(page).toHaveURL(/\/your-library$/);
+    const liked = page.getByTestId("library-item").filter({ hasText: "Liked Songs" }).first();
+    await liked.getByRole("button", { name: "Actions for Liked Songs" }).click();
+    await expect(page.getByTestId("library-sheet")).toBeVisible();
+    await expect(page.getByTestId("library-sheet").getByRole("button", { name: "Play" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+  });
+});

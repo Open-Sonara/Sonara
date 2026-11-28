@@ -2698,3 +2698,70 @@ export interface VideoSettings {
   quota_gb: number;
   transcode: boolean;
 }
+
+// ---------------------------------------------------------------------------
+// Phase 17: workspace and library sidebar
+
+export type LibraryKind = "liked" | "playlist" | "smart_playlist" | "folder" | "album" | "artist" | "genre" | "page";
+export type LibraryFilter = "all" | "playlists" | "albums" | "artists" | "genres" | "folders" | "smart" | "downloads";
+export type LibrarySort = "custom" | "recent_played" | "recent_added" | "alphabetical" | "creator" | "most_played";
+export type LibraryAction = "play" | "shuffle" | "pin" | "unpin" | "rename" | "edit" | "move" | "share" | "duplicate" | "remove" | "delete" | "open";
+
+export interface LibraryEntry {
+  key: string;
+  kind: LibraryKind | (string & {});
+  id: string | null;
+  title: string;
+  subtitle: string | null;
+  description: string | null;
+  artwork_url: string | null;
+  cover_urls: string[];
+  folder_id: string | null;
+  position: number | null;
+  pinned: boolean;
+  creator: string | null;
+  is_owner: boolean;
+  track_count: number | null;
+  duration_ms: number | null;
+  added_at: string | null;
+  last_played_at: string | null;
+  play_count: number;
+  hidden: boolean;
+  actions: (LibraryAction | (string & {}))[];
+  /** For page shortcuts: the destination it opens. */
+  destination: Destination | null;
+}
+
+export interface Destination {
+  id: string;
+  key: string;
+  title: string;
+  group: "library" | "management" | "settings" | "administration" | (string & {});
+  description: string;
+  added: boolean;
+}
+
+export type LeftMode = "collapsed" | "compact" | "standard" | "expanded";
+export type RightView = "now_playing" | "queue" | "lyrics" | "video" | "details" | "artist" | "related" | "history" | "module";
+
+export interface WorkspaceLayout {
+  left: { mode: LeftMode; view: "list" | "detailed" | "grid"; width: number };
+  right: { open: boolean; view: RightView; module_panel: string | null; width: number };
+  player: "bar" | "fullscreen";
+  density: "comfortable" | "compact";
+  home: "default" | "discovery" | "library" | "management";
+}
+
+export interface WorkspacePanels {
+  library?: { filter?: LibraryFilter; sort?: LibrarySort; expanded_folders?: string[] };
+  mobile_nav?: { tabs?: string[] };
+  top_nav?: { show_device_indicator?: boolean };
+}
+
+export interface Workspace {
+  layout: WorkspaceLayout;
+  active_layout_id: string | null;
+  layouts: { id: string; name: string; preset: string | null; active: boolean; config: WorkspaceLayout; updated_at: string }[];
+  presets: { id: string; name: string; description: string; config: WorkspaceLayout }[];
+  panels: WorkspacePanels;
+}

@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { LogOut, Settings, UserRound } from "lucide-react";
+import { BarChart3, Gift, History, Library, LogOut, Settings, ShieldCheck, SlidersHorizontal, Sparkles, Tags, UserRound, Wrench } from "lucide-react";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import {
   DropdownMenu,
@@ -14,7 +14,21 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { useAuth } from "@/lib/auth/auth-provider";
 import { InstallMenuItem } from "./pwa";
-import { roleLabel } from "@/lib/auth/permissions";
+import { hasPermission, roleLabel } from "@/lib/auth/permissions";
+import type { Permission } from "@/lib/api/types";
+
+/** Pages that left the sidebar: reachable here, and pinnable with + → Add library shortcut. */
+const LIBRARY_PAGES: { href: string; label: string; icon: typeof Library; permission?: Permission }[] = [
+  { href: "/library", label: "Browse the library", icon: Library, permission: "library.view" },
+  { href: "/recent", label: "Listening history", icon: History },
+  { href: "/stats", label: "Statistics", icon: BarChart3, permission: "library.stream" },
+  { href: "/rewind", label: "Rewind", icon: Gift, permission: "library.stream" },
+  { href: "/genres", label: "Genres", icon: Tags, permission: "library.view" },
+  { href: "/smart-playlists", label: "Smart playlists", icon: Sparkles, permission: "playlists.create" },
+];
+
+const MANAGEMENT: Permission[] = ["imports.create", "acquisition.request", "library.manage", "metadata.edit"];
+const ADMIN: Permission[] = ["users.manage", "system.view", "system.manage", "audit.view"];
 
 export function initials(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
@@ -60,6 +74,36 @@ export function UserMenu() {
               <Settings aria-hidden /> Settings
             </Link>
           </DropdownMenuItem>
+          <DropdownMenuItem asChild>
+            <Link href="/settings/workspace">
+              <SlidersHorizontal aria-hidden /> Sidebar and layout
+            </Link>
+          </DropdownMenuItem>
+          {MANAGEMENT.some((p) => hasPermission(user, p)) && (
+            <DropdownMenuItem asChild>
+              <Link href="/manage">
+                <Wrench aria-hidden /> Music management
+              </Link>
+            </DropdownMenuItem>
+          )}
+          {ADMIN.some((p) => hasPermission(user, p)) && (
+            <DropdownMenuItem asChild>
+              <Link href="/administration">
+                <ShieldCheck aria-hidden /> Administration
+              </Link>
+            </DropdownMenuItem>
+          )}
+        </DropdownMenuGroup>
+        <DropdownMenuSeparator />
+        <DropdownMenuGroup>
+          <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">Library pages</DropdownMenuLabel>
+          {LIBRARY_PAGES.filter((p) => !p.permission || hasPermission(user, p.permission)).map((p) => (
+            <DropdownMenuItem key={p.href} asChild>
+              <Link href={p.href}>
+                <p.icon aria-hidden /> {p.label}
+              </Link>
+            </DropdownMenuItem>
+          ))}
         </DropdownMenuGroup>
         <DropdownMenuSeparator />
         <InstallMenuItem />

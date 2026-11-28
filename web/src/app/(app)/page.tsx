@@ -6,6 +6,8 @@ import { useSyncExternalStore } from "react";
 import { AlertTriangle, ArrowRight, Disc3, FolderOpen, FolderPlus } from "lucide-react";
 import { ACTIVE_SCAN_STATES, ScanAllButtons, useScans } from "@/components/library/scan-controls";
 import { HomeShelves } from "@/components/discovery/recommendations";
+import { ManagementCards, RecentCollections } from "@/components/workspace/home-emphasis";
+import { useLayout } from "@/lib/workspace/use-workspace";
 import { RootHealthSummary, rootHealthProblem } from "@/components/settings/root-health";
 import { SystemHealthCard } from "@/components/settings/system-status";
 import { Button } from "@/components/ui/button";
@@ -142,6 +144,8 @@ export default function HomePage() {
   const canViewSystem = hasPermission(user, "system.view");
 
   const stats = useQuery({ queryKey: queryKeys.libraryStats, queryFn: scansApi.stats, enabled: canView });
+  // Settings → Sidebar and layout: what Home leads with.
+  const emphasis = useLayout().layout.home;
   const hasMusic = (stats.data?.tracks ?? 0) > 0;
 
   return (
@@ -162,11 +166,14 @@ export default function HomePage() {
         <EmptyLibraryPanel canManage={canManage} />
       ) : (
         <>
+          {emphasis === "management" && <ManagementCards />}
+          {canStream && (emphasis === "library" || emphasis === "management") && <RecentCollections />}
           {canStream ? (
             <HomeShelves />
           ) : (
             <p className="text-sm text-muted-foreground">Recommendations need permission to play music.</p>
           )}
+          {canStream && emphasis === "discovery" && <RecentCollections />}
           <StatsStrip stats={stats.data} />
           {(stats.data.missing_files > 0 || stats.data.unreadable_files > 0) && (
             <div className="flex items-start gap-2.5 rounded-xl border border-warning/40 bg-warning/10 p-3 text-sm">

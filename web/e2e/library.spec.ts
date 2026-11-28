@@ -36,7 +36,7 @@ test.describe("library browsing and playback", () => {
       expect((await saved).ok()).toBeTruthy();
     }
     await expect(like).toHaveAttribute("aria-pressed", "true");
-    await page.getByRole("navigation", { name: "Main" }).first().getByRole("link", { name: "Liked Songs" }).click();
+    await page.getByRole("navigation", { name: "Your Library items" }).first().getByRole("link", { name: /^Liked Songs/ }).click();
     await expect(page).toHaveURL(/\/liked$/);
     await expect(page.getByRole("list", { name: "Liked songs" })).toContainText(title);
   });

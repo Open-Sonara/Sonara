@@ -51,6 +51,13 @@ import type {
   DuplicateTier,
   FingerprintCounts,
   ApiKey,
+  Destination,
+  LibraryEntry,
+  LibraryFilter,
+  LibrarySort,
+  Workspace,
+  WorkspaceLayout,
+  WorkspacePanels,
   HistoryImportStatus,
   LinkPreview,
   MusicProvider,
@@ -499,6 +506,7 @@ export const rewindApi = {
 /** Phase 14: Now Playing, public profile, API keys and widgets (signed-in sessions). */
 export const developerApi = {
   nowPlaying: () => api.get<NowPlaying>("/me/now-playing"),
+  recentlyPlayed: (limit = 20) => api.get<{ items: { played_at: string; track: ApiTrack | null }[] }>("/me/recently-played", { query: { limit } }),
   publicProfile: () => api.get<PublicProfile>("/me/public-profile"),
   savePublicProfile: (body: PublicProfileUpdate) => api.put<PublicProfile>("/me/public-profile", body),
   apiKeys: () => api.get<{ items: ApiKey[]; scopes: string[] }>("/me/api-keys"),
@@ -540,6 +548,29 @@ export const videosApi = {
   summary: () => api.get<VideosSummary>("/videos"),
   preferences: () => api.get<VideoPreferences>("/me/video-preferences"),
   savePreferences: (body: Partial<VideoPreferences>) => api.put<VideoPreferences>("/me/video-preferences", body),
+};
+
+type DeepPartial<T> = { [K in keyof T]?: T[K] extends object ? DeepPartial<T[K]> : T[K] };
+
+/** Phase 17: Your Library and the workspace (layouts, panels). Keys go in the query string. */
+export const workspaceApi = {
+  library: (q: { filter?: LibraryFilter; sort?: LibrarySort; q?: string; include_hidden?: boolean } = {}) =>
+    api.get<{ filter: LibraryFilter; sort: LibrarySort; items: LibraryEntry[] }>("/me/library", { query: { ...q } }),
+  move: (body: { key: string; before?: string; after?: string; folder_id?: string | null }) => api.post<void>("/me/library/move", body),
+  pin: (key: string) => api.put<void>("/me/library/pins", undefined, { query: { key } }),
+  unpin: (key: string) => api.delete<void>("/me/library/pins", { query: { key } }),
+  addItem: (key: string) => api.put<void>("/me/library/items", undefined, { query: { key } }),
+  removeItem: (key: string) => api.delete<void>("/me/library/items", { query: { key } }),
+  recent: (limit = 12) => api.get<ItemList<LibraryEntry>>("/me/library/recent", { query: { limit } }),
+  destinations: () => api.get<ItemList<Destination>>("/me/library/destinations"),
+  workspace: () => api.get<Workspace>("/me/workspace"),
+  patchLayout: (patch: DeepPartial<WorkspaceLayout>) => api.patch<Workspace>("/me/workspace/layout", patch),
+  applyPreset: (id: string) => api.post<Workspace>(`/me/workspace/presets/${enc(id)}/apply`),
+  createLayout: (body: { name: string; preset?: string; config?: WorkspaceLayout; activate?: boolean }) => api.post<Workspace>("/me/workspace/layouts", body),
+  updateLayout: (id: string, body: { name?: string; config?: WorkspaceLayout }) => api.patch<Workspace>(`/me/workspace/layouts/${enc(id)}`, body),
+  activateLayout: (id: string) => api.post<Workspace>(`/me/workspace/layouts/${enc(id)}/activate`),
+  deleteLayout: (id: string) => api.delete<Workspace>(`/me/workspace/layouts/${enc(id)}`),
+  setPanel: <P extends keyof WorkspacePanels>(panel: P, body: WorkspacePanels[P]) => api.put<Workspace>(`/me/workspace/panels/${panel}`, body),
 };
 
 export const smartPlaylistsApi = {

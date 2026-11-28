@@ -107,6 +107,12 @@ export function TrackRow({
     <ContextMenu>
       <ContextMenuTrigger asChild>
         <div
+          // Drag onto a playlist in Your Library to add it (a playlist’s own reordering overrides this).
+          draggable
+          onDragStart={(e) => {
+            e.dataTransfer.setData("application/x-sonara-tracks", JSON.stringify([track.id]));
+            e.dataTransfer.effectAllowed = "copy";
+          }}
           {...rowProps}
           role="listitem"
           tabIndex={0}

@@ -200,3 +200,13 @@
 @utility pb-safe {
   padding-bottom: env(safe-area-inset-bottom);
 }
+
+/* Phase 17: compact density (Settings → Sidebar and layout). */
+[data-density="compact"] [data-testid="track-row"] {
+  min-height: 2.5rem;
+  padding-block: 0.125rem;
+}
+[data-density="compact"] [data-testid="library-item"] > a,
+[data-density="compact"] [data-testid="library-item"] > button {
+  padding-block: 0.125rem;
+}
