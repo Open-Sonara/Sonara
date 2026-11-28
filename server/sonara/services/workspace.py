@@ -114,6 +114,8 @@ DESTINATIONS: tuple[Destination, ...] = (
     Destination("admin-logs", "Logs", "administration", "audit.view"),
     Destination("admin-backups", "Backups", "administration", "system.manage"),
     Destination("admin-security", "Security", "administration", "system.manage"),
+    Destination("admin-modules", "Modules", "administration", "system.manage"),
+    Destination("settings-event-webhooks", "Event webhooks", "settings"),
 )
 _DESTINATIONS = {d.id: d for d in DESTINATIONS}
 
@@ -641,6 +643,17 @@ def _collect(db: Session, user: User) -> list[Item]:
                           description=dest.description or None, destination=dest, added_at=rows[key].created_at,
                           actions=["pin", "remove", "open"], _default=8000 + n))  # fmt: skip
 
+    from sonara.services.modules import extensions
+
+    for n, key in enumerate(sorted(k for k, r in rows.items() if k.startswith("module:") and r.added)):
+        found = extensions.destination(db, user, key)
+        if found is None:
+            continue  # the module is off or gone, or the destination is not allowed: kept but not shown
+        module, entry = found
+        items.append(Item(key=key, kind="module", title=entry["title"], subtitle=module.name,
+                          description=entry.get("description"), added_at=rows[key].created_at,
+                          actions=["pin", "remove", "open"], _default=9000 + n))  # fmt: skip
+
     for item in items:
         row = rows.get(item.key)
         if row is not None:
@@ -892,7 +905,14 @@ def add(db: Session, user: User, key: str) -> None:
         row.added, row.hidden = True, False
     elif kind in ("liked", "folder"):
         _unhide(db, user, key)
-    else:  # module destinations arrive with modules; the wishlist with discovery
+    elif kind == "module":
+        from sonara.services.modules import extensions
+
+        if extensions.destination(db, user, key) is None:
+            raise NotFound("This module destination is not available.")
+        row = _row(db, user, key)
+        row.added, row.hidden = True, False
+    else:  # the wishlist arrives with discovery
         raise NotFound("This kind of item cannot be added yet.")
     db.flush()
     _changed(db, user, "library")

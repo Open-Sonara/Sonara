@@ -69,6 +69,8 @@ def system_schedules(db: Session) -> list[SystemSchedule]:
         SystemSchedule("rewind.finalize", 6 * 3600),
         SystemSchedule("videos.scan", 6 * 3600, enabled=video.enabled),
         SystemSchedule("versions.detect", 900, enabled=versions.enabled),
+        SystemSchedule("hooks.retry", 60),
+        SystemSchedule("modules.health", 300),
         SystemSchedule("smart_playlists.refresh", 300),
         SystemSchedule("maintenance.transcode_cache", 3600),
         SystemSchedule(

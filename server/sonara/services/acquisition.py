@@ -287,6 +287,10 @@ def request(
         dispatch.enqueue_after_commit(db, "acquisition.run", queue="acquisition", job_id=str(job.id))
     elif state == "awaiting_approval":
         notify_awaiting_approval(db)
+    from sonara.services import hooks
+
+    hooks.emit(db, "download.requested", {"job_id": str(job.id), "provider": provider.id, "state": state,
+                                          "media": media, "title": job.title, "artist": job.artist})  # fmt: skip
     return RequestResult(job, True)
 
 
@@ -678,6 +682,12 @@ def _execute(job_id: uuid.UUID, workdir: Path) -> str:
                                 {"job_id": str(job.id), "track_id": str(track_id), "message": None})  # fmt: skip
         events.after_commit(db, events.library_users(db), "library.track_added",
                             {"count": 1, "track_id": str(track_id), "source": "acquisition"})  # fmt: skip
+        from sonara.services import hooks
+
+        hooks.emit(
+            db, "track.imported", {"track_id": str(track_id), "source": "download", "job_id": str(job.id)}
+        )
+        hooks.emit(db, "download.completed", {"job_id": str(job.id), "track_id": str(track_id)})
         db.commit()
     return "completed"
 

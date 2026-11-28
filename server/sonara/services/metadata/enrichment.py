@@ -346,6 +346,9 @@ def _apply(db: Session, track: Track, scored: Scored, *, verified: bool, cfg: Co
                    artist_ids=list(old_artists - current))  # fmt: skip
     if cfg.cover_art and info is not None:
         fetch_cover(db, track, info, cfg)
+    from sonara.services import hooks
+
+    hooks.emit(db, "track.metadata_updated", {"track_id": str(track.id), "source": "musicbrainz"})
 
 
 def fetch_cover(db: Session, track: Track, info: mb.ReleaseInfo, cfg: Config) -> bool:

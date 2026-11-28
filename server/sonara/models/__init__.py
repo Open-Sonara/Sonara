@@ -53,6 +53,17 @@ from sonara.models.metadata import (
     TrackRecognition,
     TrackSource,
 )
+from sonara.models.modules import (
+    Module,
+    ModuleConfiguration,
+    ModuleEventSubscription,
+    ModuleFieldValue,
+    ModuleHealthRecord,
+    ModulePermission,
+    ModuleVersion,
+    WebhookDelivery,
+    WebhookSubscription,
+)
 from sonara.models.playback import (
     ListeningEvent,
     PlaybackQueue,
@@ -127,6 +138,13 @@ __all__ = [
     "MetadataChangeSet",
     "MetadataHistory",
     "MetadataLock",
+    "Module",
+    "ModuleConfiguration",
+    "ModuleEventSubscription",
+    "ModuleFieldValue",
+    "ModuleHealthRecord",
+    "ModulePermission",
+    "ModuleVersion",
     "Mood",
     "MoodAlias",
     "MusicVideo",
@@ -189,5 +207,7 @@ __all__ = [
     "VideoFile",
     "VideoPreferences",
     "Webhook",
+    "WebhookDelivery",
+    "WebhookSubscription",
     "WidgetToken",
 ]

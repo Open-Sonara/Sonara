@@ -174,6 +174,10 @@ def request_scan(
     assert scan is not None
     if enqueue:
         dispatch.enqueue_after_commit(db, "library.scan", queue="default", scan_id=str(scan.id))
+    from sonara.services import hooks
+
+    hooks.emit(db, "library.scan_requested", {"scan_id": str(scan.id), "root_id": str(root_id) if root_id else None,
+                                               "kind": scan.kind})  # fmt: skip
     return scan, True
 
 
@@ -284,6 +288,10 @@ class ScanRunner:
                     if self.counters.missing:
                         events.after_commit(db, users, "library.track_removed",
                                             {"count": self.counters.missing, "scan_id": str(self.scan_id)})  # fmt: skip
+                from sonara.services import hooks
+
+                hooks.emit(db, "library.scan_completed", {"scan_id": str(self.scan_id), "added": self.counters.added,
+                                                           "missing": self.counters.missing})  # fmt: skip
                 self._checkpoint(db, self._summary())
                 return "completed"
             except _ScanCancelled:

@@ -127,6 +127,11 @@ def analyze(db: Session, audio: AudioFile, *, max_minutes: int) -> AudioFeatures
         .on_conflict_do_update(index_elements=[AudioFeatures.audio_file_id], set_=values)
     )
     db.flush()
+    if values.get("status") == "ok" and audio.track_id is not None:
+        from sonara.services import hooks
+
+        hooks.emit(db, "track.analysis_completed", {"track_id": str(audio.track_id), "bpm": values.get("bpm"),
+                                                    "key": values.get("musical_key")})  # fmt: skip
     features = db.get(AudioFeatures, audio.id, populate_existing=True)
     assert features is not None
     track_ids = list(db.scalars(select(Track.id).where(Track.primary_audio_file_id == audio.id)))

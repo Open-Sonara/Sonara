@@ -313,6 +313,12 @@ def _store_groups(db: Session, pairs: dict[tuple[uuid.UUID, uuid.UUID], _Pair], 
                 similarity=max((p.similarity for p in mine if p.similarity is not None), default=None),
             ))  # fmt: skip
         counts[kind] += 1
+        if not related:
+            from sonara.services import hooks
+
+            hooks.emit(db, "track.duplicate_detected", {"group_id": str(group.id), "kind": kind, "tier": TIERS[kind],
+                                                        "confidence": round(confidence, 3),
+                                                        "track_ids": sorted(str(m) for m in members)})  # fmt: skip
 
 
 def detect(db: Session) -> dict[str, int]:

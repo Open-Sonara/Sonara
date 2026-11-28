@@ -154,6 +154,9 @@ def create_user(
         ip_address=ip_address,
         details={"username": username, "roles": [r.code for r in roles]},
     )
+    from sonara.services import hooks
+
+    hooks.emit(db, "user.created", {"user_id": str(user.id), "username": user.username})
     return user
 
 
@@ -258,7 +261,7 @@ def delete_user(db: Session, user: User, *, actor: User, ip_address: str | None 
 def list_users(
     db: Session, *, q: str | None, limit: int, cursor: str | None
 ) -> tuple[list[User], str | None]:
-    stmt = select(User).order_by(func.lower(User.username), User.id)
+    stmt = select(User).where(User.kind == "person").order_by(func.lower(User.username), User.id)
     if q:
         pattern = f"%{q.strip().lower().replace('%', r'\%').replace('_', r'\_')}%"
         stmt = stmt.where(

@@ -232,6 +232,10 @@ def _touch(db: Session, playlist: Playlist) -> None:
     events.after_commit(db, [playlist.owner_id, *members], "playlist.updated",
                         {"playlist_id": str(playlist.id), "version": playlist.version,
                          "entry_count": playlist.entry_count})  # fmt: skip
+    from sonara.services import hooks
+
+    hooks.emit(db, "playlist.updated", {"playlist_id": str(playlist.id), "version": playlist.version,
+                                        "entry_count": playlist.entry_count}, user_id=playlist.owner_id)  # fmt: skip
 
 
 # --- playlists -----------------------------------------------------------------------------------------------
@@ -313,6 +317,11 @@ def create_playlist(
     db.add(playlist)
     db.flush()
     record_activity(db, playlist, user, "created", {"name": playlist.name})
+    from sonara.services import hooks
+
+    hooks.emit(
+        db, "playlist.created", {"playlist_id": str(playlist.id), "name": playlist.name}, user_id=user.id
+    )
     return playlist
 
 
@@ -847,7 +856,7 @@ def merge(
 
 def find_people(db: Session, user: User, q: str, *, limit: int = 20) -> list[User]:
     """Active users other than user whose username or display name contains q."""
-    stmt = select(User).where(User.id != user.id, User.is_active.is_(True))
+    stmt = select(User).where(User.id != user.id, User.is_active.is_(True), User.kind == "person")
     needle = q.strip().lower()
     if needle:
         escaped = needle.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")

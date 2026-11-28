@@ -88,17 +88,21 @@ def validate_url(url: str, *, allow_private: bool, allow_http: bool = False) -> 
         check_address(literal, allow_private=allow_private)
 
 
-def post_json(
+def send(
+    method: str,
     url: str,
-    payload: dict[str, Any],
     *,
-    headers: dict[str, str] | None = None,
     content: bytes | None = None,
+    headers: dict[str, str] | None = None,
     allow_private: bool = False,
     allow_http: bool = False,
     timeout: float = 10.0,
+    max_bytes: int | None = None,
 ) -> httpx.Response:
-    """POST JSON to ``url`` through the checked address. Raises :class:`UnsafeDestination` or ``httpx`` errors."""
+    """Send a request to ``url`` through the checked address (see the module docstring).
+
+    With ``max_bytes`` the response body is read up to that size; larger responses raise ``UnsafeDestination``.
+    """
     validate_url(url, allow_private=allow_private, allow_http=allow_http)
     parts = urlsplit(url)
     host = parts.hostname or ""
@@ -111,12 +115,40 @@ def post_json(
     request_headers = {
         "User-Agent": f"Sonara/{__version__}",
         "Host": host if not parts.port else f"{host}:{parts.port}",
-        "Content-Type": "application/json",
+        **({"Content-Type": "application/json"} if content is not None else {}),
         **(headers or {}),
     }
+    extensions = {"sni_hostname": host} if parts.scheme == "https" else {}
+    with httpx.Client(timeout=timeout, follow_redirects=False, transport=transport) as client:
+        if max_bytes is None:
+            return client.request(
+                method, target, content=content, headers=request_headers, extensions=extensions
+            )
+        with client.stream(
+            method, target, content=content, headers=request_headers, extensions=extensions
+        ) as stream:
+            body = bytearray()
+            for chunk in stream.iter_bytes():
+                body.extend(chunk)
+                if len(body) > max_bytes:
+                    raise UnsafeDestination(f"The response is larger than {max_bytes} bytes.")
+            return httpx.Response(stream.status_code, headers=stream.headers, content=bytes(body),
+                                  request=stream.request)  # fmt: skip
+
+
+def post_json(
+    url: str,
+    payload: dict[str, Any],
+    *,
+    headers: dict[str, str] | None = None,
+    content: bytes | None = None,
+    allow_private: bool = False,
+    allow_http: bool = False,
+    timeout: float = 10.0,
+) -> httpx.Response:
+    """POST JSON to ``url`` through the checked address. Raises :class:`UnsafeDestination` or ``httpx`` errors."""
     import json
 
     body = content if content is not None else json.dumps(payload, ensure_ascii=False).encode("utf-8")
-    with httpx.Client(timeout=timeout, follow_redirects=False, transport=transport) as client:
-        return client.post(target, content=body, headers=request_headers,
-                           extensions={"sni_hostname": host} if parts.scheme == "https" else {})  # fmt: skip
+    return send("POST", url, content=body, headers=headers, allow_private=allow_private, allow_http=allow_http,
+                timeout=timeout)  # fmt: skip

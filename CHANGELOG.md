@@ -5,6 +5,15 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 ## [Unreleased]
 
 ### Added
+- Modules and event webhooks (Phase 19 backend):
+  - **Modules** are third-party extensions that run as their own services and are described by a manifest. Sonara checks compatibility, and administrators review the permissions a module asks for before enabling it.
+  - **Service accounts:** each module gets a service account that can't sign in and an API key limited to its granted permissions.
+  - **Talking to modules:** Sonara signs every request to a module, pushes settings to it, checks its health and keeps a log.
+  - **Hooks:** modules receive asynchronous hooks for 19 event types, with retries. Events about personal activity reach modules only for people who opt in.
+  - **What modules can add:** declarative interface extensions (sidebar destinations, cards, context actions, import providers, discovery sections, custom metadata fields, Rewind cards, panels, themes), music services that work in link import and search, and recognition providers.
+  - **Isolation:** a failing module is paused and never affects playback. Disabling a module takes effect immediately.
+  - **Event webhooks:** signed, retried webhooks for the same events, with delivery history.
+  - New: `/api/v1/modules`, `/api/v1/me/event-webhooks`, `/api/v1/me/module-sharing`, docs/MODULES.md, migration 0031.
 - Web UI for Phase 17, the new workspace:
   - **Top bar:** home, back/forward, search, Discover, the playing device, notifications and a profile menu. Settings, Music management and Administration moved there, out of the sidebar.
   - **Your Library sidebar:**

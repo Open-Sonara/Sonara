@@ -359,6 +359,11 @@ def record_event(
         raise Conflict("client_event_id was already used for a different track.")
     if event.ended_at is not None:
         return EventOutcome(True, event.counted, event.completed, event.skipped)
+    from sonara.services import hooks
+
+    if event.played_ms == 0:
+        hooks.emit(db, "playback.started", {"track_id": str(track_id), "event_id": client_event_id,
+                                            "started_at": started_at.isoformat()}, user_id=user.id)  # fmt: skip
 
     delta = max(0, played_ms - event.played_ms)
     event.played_ms = max(event.played_ms, played_ms)
@@ -391,6 +396,9 @@ def record_event(
         elif event.played_ms < PLAY_THRESHOLD_MS:
             event.skipped = True
             stats_values["skip_count"] = 1
+        hooks.emit(db, "playback.completed", {"track_id": str(track_id), "event_id": client_event_id,
+                                              "played_ms": event.played_ms, "counted": event.counted,
+                                              "skipped": event.skipped}, user_id=user.id)  # fmt: skip
 
     stmt = insert(UserTrackStatistics).values(
         user_id=user.id,

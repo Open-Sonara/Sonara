@@ -242,6 +242,9 @@ def apply_metadata(
         track = Track(title=fallback, title_normalized=fold(fallback)[:500])
         db.add(track)
         db.flush()
+        from sonara.services import hooks
+
+        hooks.emit(db, "track.discovered", {"track_id": str(track.id), "file": filename[:300]})
     embedded = sources.embedded_values(meta)
     previous = db.get(TrackSource, (track.id, "embedded"))
     if previous is not None and _identity(previous.values or {}) != _identity(embedded):

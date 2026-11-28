@@ -228,7 +228,7 @@ def authenticate(
     limiter.consume(*limits)  # counted up front, atomically; refunded below when the password is right
     user = accounts.find_by_login(db, login)
     valid = verify_password(user.password_hash if user else None, password)
-    if not valid or user is None:
+    if not valid or user is None or user.kind != "person":
         audit.record(
             db,
             "auth.login_failed",

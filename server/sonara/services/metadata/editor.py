@@ -345,6 +345,11 @@ def edit_track(
             categories.set_user_languages(db, track.id, [])
     _finish_track(db, user, track, change_set, before, locks_before, cache, reresolve=bool(unlock),
                   old_album_id=old_album_id, old_artist_ids=old_artists)  # fmt: skip
+    from sonara.services import hooks
+
+    hooks.emit(
+        db, "track.metadata_updated", {"track_id": str(track.id), "fields": sorted(edited), "source": "user"}
+    )
 
 
 def get_track(db: Session, track_id: uuid.UUID) -> Track:

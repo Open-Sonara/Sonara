@@ -654,6 +654,9 @@ def finalize_due(db: Session, *, now: datetime | None = None) -> int:
             if not data.get("stored"):
                 continue
             made += 1
+            from sonara.services import hooks
+
+            hooks.emit(db, "rewind.generated", {"period": key}, user_id=user.id)
             if data.get("available") and (
                 len(key) == 4 or (len(key) == 7 and "-Q" not in key and "-W" not in key)
             ):

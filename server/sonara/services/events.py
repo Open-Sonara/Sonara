@@ -211,7 +211,7 @@ def library_users(db: Any) -> list[uuid.UUID]:
         .join(RolePermission, RolePermission.role_id == Role.id)
         .join(Permission, Permission.code == RolePermission.permission_code)
         .join(User, User.id == UserRole.user_id)
-        .where(Permission.code == "library.view", User.is_active.is_(True)).distinct()
+        .where(Permission.code == "library.view", User.is_active.is_(True), User.kind == "person").distinct()
     ))  # fmt: skip
 
 

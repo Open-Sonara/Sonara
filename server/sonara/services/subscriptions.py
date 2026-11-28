@@ -446,6 +446,11 @@ def run_sync(run_id: uuid.UUID) -> str:
         try:
             _sync(db, sub, run)
             run.state, run.finished_at = "completed", utcnow()
+            from sonara.services import hooks
+
+            hooks.emit(db, "playlist.sync_completed", {"subscription_id": str(sub.id), "added": run.added,
+                                                       "removed": run.removed, "matched": run.matched,
+                                                       "queued": run.queued}, user_id=sub.owner_id)  # fmt: skip
             sub.last_sync_at = sub.last_success_at = utcnow()
             sub.last_error = None
             if sub.mode == "snapshot":

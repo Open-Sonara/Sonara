@@ -35,6 +35,7 @@ SCOPE_RULES: tuple[tuple[re.Pattern[str], str, str | None], ...] = tuple(
         (r"^/(statistics|rewind)(/|$)", "statistics:read", None),
         (r"^/(playlists|playlist-folders|smart-playlists|people)(/|$)", "playlists:read", "playlists:write"),
         (r"^/(acquisition|downloads)(/|$)", "downloads:read", "downloads:write"),
+        (r"^/(imports|subscriptions|integrations/resolve|integrations/import)(/|$)", "imports:write", "imports:write"),
         (r"^/(tracks|albums|artists|genres|moods|eras|languages|tags|search|artwork|library|lyrics|"
          r"recommendations|mixes|radio|metadata|recognition|me/favorites|me/ratings)(/|$)", "library:read",
          "library:write"),

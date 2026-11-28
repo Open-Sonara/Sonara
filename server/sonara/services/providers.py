@@ -78,7 +78,7 @@ def _call(provider_id: str, fn: Any, *args: Any, **kwargs: Any) -> Any:
 def overview(db: Session) -> list[dict[str, Any]]:
     off = disabled(db)
     out = []
-    for p in registry.PROVIDERS:
+    for p in registry.all_providers():
         out.append({"id": p.id, "name": p.name, "description": p.description, "available": p.available(),
                     "enabled": p.id not in off, "capabilities": p.get_capabilities(), "requires": p.requires,
                     "terms": p.terms, "health": http.health(p.id), "reason": None})  # fmt: skip

@@ -378,6 +378,9 @@ def generate(db: Session, user: User, *, tz_offset_minutes: int = 0) -> tuple[bo
         mixes += [on_repeat(db, index, profile, user), repeat_rewind(db, index, profile, user)]
     mixes.append(new_in_library(index, profile))
     mixes += mood_mixes(db, index, profile, seed)
+    from sonara.services import hooks
+
+    hooks.emit(db, "discovery.requested", {"mixes": len(mixes)}, user_id=user.id)
     return profile.cold, [m for m in mixes if m.track_ids]
 
 

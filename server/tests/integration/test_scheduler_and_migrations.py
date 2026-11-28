@@ -41,6 +41,7 @@ def test_ensure_system_schedules_is_idempotent(db: Session) -> None:
     by_name = {r.task_name: r for r in rows}
     assert list(by_name) == [
         "analysis.run",
+        "hooks.retry",
         "inbox.run",
         "library.scan_scheduled",
         "lyrics.fetch",
@@ -51,6 +52,7 @@ def test_ensure_system_schedules_is_idempotent(db: Session) -> None:
         "maintenance.transcode_cache",
         "maintenance.update_check",
         "metadata.enrich",
+        "modules.health",
         "recognition.run",
         "rewind.finalize",
         "smart_playlists.refresh",

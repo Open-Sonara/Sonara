@@ -155,7 +155,7 @@ def notify_permission(db: Session, permission: str, category: str, title: str, b
             .join(RolePermission, RolePermission.role_id == Role.id)
             .join(Permission, Permission.code == RolePermission.permission_code)
             .join(User, User.id == UserRole.user_id)
-            .where(Permission.code == permission, User.is_active.is_(True))
+            .where(Permission.code == permission, User.is_active.is_(True), User.kind == "person")
             .distinct()
         )
     )

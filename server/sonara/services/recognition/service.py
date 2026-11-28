@@ -31,6 +31,7 @@ from sonara.core.sql import in_values
 from sonara.core.timeutil import utcnow
 from sonara.db.session import get_sessionmaker
 from sonara.models import AudioFile, AudioFingerprint, DuplicateGroup, Track, TrackRecognition, User
+from sonara.services import hooks
 from sonara.services.analysis import fingerprint as fp
 from sonara.services.library.catalog import CatalogCache, prune_entities, resolve_and_apply, role_ids
 from sonara.services.metadata import editor, history, sources
@@ -106,6 +107,7 @@ def queue_unidentified(db: Session, *, limit: int = 1000, retry: bool = False) -
             continue
         db.execute(insert(TrackRecognition).values(track_id=track_id, reason=reason).on_conflict_do_nothing())
         added += 1
+        hooks.emit(db, "track.identification_requested", {"track_id": str(track_id), "reason": reason})
     if retry:
         result = db.execute(
             update(TrackRecognition)
@@ -126,6 +128,7 @@ def queue_tracks(db: Session, track_ids: list[uuid.UUID]) -> int:
                   "updated_at": utcnow()}  # fmt: skip
         db.execute(insert(TrackRecognition).values(track_id=track.id, **values)
                    .on_conflict_do_update(index_elements=[TrackRecognition.track_id], set_=values))  # fmt: skip
+        hooks.emit(db, "track.identification_requested", {"track_id": str(track.id), "reason": reason})
     db.flush()
     return len(found)
 
@@ -215,7 +218,9 @@ def recognize(db: Session, job: TrackRecognition, cfg: RecognitionSettings) -> T
     found: list[Candidate] = []
     used: list[str] = []
     errors: list[str] = []
-    for provider in PROVIDERS:
+    from sonara.services.recognition.modules import recognizers
+
+    for provider in [*PROVIDERS, *recognizers(db)]:
         if not provider.enabled(cfg):
             continue
         if provider.remote and any(c.score >= cfg.auto_apply_score for c in found):

@@ -13,7 +13,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from sonara.db.base import Base, CreatedAt, UUIDPrimaryKey
 
 API_SCOPES = ("playback:read", "playback:write", "library:read", "library:write", "playlists:read",
-              "playlists:write", "statistics:read", "downloads:read", "downloads:write")  # fmt: skip
+              "playlists:write", "statistics:read", "downloads:read", "downloads:write", "imports:write")  # fmt: skip
 
 
 class ApiKey(UUIDPrimaryKey, CreatedAt, Base):

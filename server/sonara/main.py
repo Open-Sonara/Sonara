@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
@@ -21,11 +22,32 @@ from sonara.core.timeutil import utcnow
 logger = logging.getLogger("sonara.api")
 
 
+def _system_started() -> None:
+    """Tell modules and webhooks that Sonara started (once per minute across API processes; best effort)."""
+    try:
+        from sonara.core.redis import get_redis
+        from sonara.db.session import session_scope
+        from sonara.services import hooks
+
+        if not get_redis().set("hooks:system.started", "1", nx=True, ex=60):
+            return
+        with session_scope() as db:
+            hooks.emit(db, "system.started", {"version": __version__})
+    except Exception:
+        logger.debug("system.started was not announced", exc_info=True)
+
+
 def create_app() -> FastAPI:
     settings = get_settings()
     configure_logging(settings.log_level, settings.log_format)
 
+    @asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        _system_started()
+        yield
+
     app = FastAPI(
+        lifespan=lifespan,
         title="Sonara API",
         version=__version__,
         description="Self-hosted music streaming and library management. Your music. Your server. Your rules.",

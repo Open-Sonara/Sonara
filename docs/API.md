@@ -1382,6 +1382,74 @@ Inbox routing rules can match `version_type`, for example to send nightcore edit
 
 **Settings group `versions`** (`metadata.edit`): `{ "enabled": true, "use_musicbrainz": true, "tempo_detection": true, "type_auto_confirm": 0.8, "auto_confirm": 0.9, "review_floor": 0.5, "max_title_group": 30 }`. Version types written in titles count as confirmed from `type_auto_confirm`; source titles (0.75) and weaker evidence wait for review.
 
+## Modules ✅
+
+Phase 19. Modules are third-party extensions that run as separate services. The protocol, manifest reference, signatures, hooks, interface blocks and provider operations are in [MODULES.md](MODULES.md).
+
+**Administration** (`system.manage`; API keys never reach these):
+
+| Endpoint | What it does |
+|----------|--------------|
+| `GET /modules` | List modules (Module) |
+| `POST /modules/validate { manifest \| manifest_url }` | Check a manifest without registering: `{ manifest, compatible, problems, warnings, permissions: [{ id, description }], capabilities: [{ id, interface }], events }` |
+| `POST /modules { manifest \| manifest_url }` | Register a module (201). It stays `registered` until enabled, or `incompatible`. Errors: 409 for a duplicate id, 422 with field paths such as `manifest.frontend.sidebar.0.source`. |
+| `GET /modules/{id}` | One module, with `config_schema`, `config` (secret values masked), `frontend`, `provider` and `versions` |
+| `POST /modules/{id}/permissions { grant, deny }` | Review requested permissions |
+| `POST /modules/{id}/enable` | → `{ module, warning }`. 409 until every permission is decided, or when the module is incompatible. |
+| `POST /modules/{id}/disable` | Stop using the module at once: no restart, its key dies, hooks, providers and extensions stop |
+| `PUT /modules/{id}/config` | Save settings (a JSON object), validated against the manifest. Errors are reported as `config.<key>`. → `{ config, warning }` |
+| `POST /modules/{id}/reload` | → `{ health, warning, update_available }` |
+| `POST /modules/{id}/update { manifest \| manifest_url }` | Move to another version; new permissions wait for review |
+| `POST /modules/{id}/health` | Check health now |
+| `GET /modules/{id}/connection` | `{ module_id, api_url, api_key, secret, granted, scopes, signature }`. Audited. |
+| `GET /modules/{id}/logs?limit` | The module's log: health, hooks, calls, actions, lifecycle |
+| `GET /modules/{id}/deliveries?limit` | Hook deliveries |
+| `DELETE /modules/{id}?remove_data=` | Remove the module |
+
+A Module is `{ id, name, description, author, license, homepage, repository, version, update_available, runtime, entrypoint, manifest_url, capabilities: [{ id, interface }], status (registered | enabled | disabled | incompatible), official, health (unknown | healthy | degraded | unhealthy), health_checked_at, health_detail, last_error, permissions: [{ id, description, status, decided_at }], events, warnings, problems, enabled_at, created_at, updated_at }`.
+
+**For everyone:**
+- `GET /modules/extensions` → `{ items: [{ module: { id, name, version, health }, sidebar, settings_panels, dashboard_cards, context_actions, import_providers, discovery_sections, metadata_fields, rewind_cards, right_panels, themes }] }`.
+  - Only enabled modules are listed, and only the items your permissions allow.
+  - Sidebar items carry `key` (`module:<id>:<item>`), which you add to Your Library with `PUT /me/library/items?key=`.
+- `GET /modules/{id}/ui/{source}` → a page of declarative blocks fetched from the module. Returns 404 for an undeclared source, and 502 `module_unavailable` when the module fails or sends content outside the block schema.
+- `POST /modules/{id}/actions/{action} { target_type?, target_ids?, value? }` → `{ message, blocks }`. Runs a context action (targets must match the declaration) or an import provider.
+- `GET /modules/fields/{track|album|artist}/{id}` → `{ items: [{ module_id, module, id, label, type, description, value }] }`.
+- `PUT /modules/{module_id}/fields/{field}/{entity_type}/{id} { value }` (`metadata.edit`) sets a field value; null clears it. Values are checked by type: number, `https://` URL or ISO date.
+- `GET /me/module-sharing` and `PUT /me/module-sharing { share_activity }`: let modules receive events about your own activity (playback, playlists, Rewind, discovery). Off by default.
+
+**Integration points:**
+- **Music services:** modules with a `provider` section appear in `GET /integrations/providers` (ids `mod_…`), and their `url_patterns` work in `POST /integrations/resolve` and `/integrations/import`.
+- **Recognition:** `recognition_provider` modules take part in recognition after the local providers.
+- **Isolation:** every call to a module has a timeout and a 1 MB limit. After five failures in a row a module is paused for a minute.
+
+## Event webhooks ✅ (signed in)
+
+Your own webhooks for Sonara events. They are separate from notification webhooks (see Notifications). The event types and payloads are the hook events in [MODULES.md](MODULES.md#hooks).
+
+**Which events you can subscribe to:**
+- events about your own activity (playback, playlists, Rewind, discovery);
+- library events with `library.view`;
+- downloads with `acquisition.request`;
+- `user.created` with `users.manage`;
+- `system.started` with `system.manage`.
+
+**Endpoints:**
+- `GET /me/event-webhooks/events` → `{ items: [{ type, scope }] }`.
+- `GET /me/event-webhooks` → `{ items: [EventWebhook] }`.
+- `POST /me/event-webhooks { name, url, event_types }` (201). `secret` is shown once. At most 10. Addresses are checked like notification webhooks: https, and private networks only when an administrator allows them.
+- `PATCH /me/event-webhooks/{id} { name?, url?, event_types?, enabled? }`. Turning a webhook back on resets its failures.
+- `DELETE /me/event-webhooks/{id}`.
+- `POST /me/event-webhooks/{id}/test` → `{ ok, status, error }`. Sends a `ping` event.
+- `GET /me/event-webhooks/{id}/deliveries?limit` → `{ items: [{ id, event_id, event_type, status (pending | delivered | retrying | failed | skipped), attempts, response_status, error, duration_ms, next_attempt_at, created_at, delivered_at }] }`.
+
+**Delivery:**
+- The body is `{ id, type, version: 1, ts, user_id, payload }`.
+- Headers: `X-Sonara-Event`, `X-Sonara-Delivery`, `X-Sonara-Timestamp`, and `X-Sonara-Signature: sha256=HMAC(secret, "<timestamp>.<body>")`.
+- Deliveries are retried on network errors, 429 and 5xx after 30 s, 2 min, 10 min and 1 h.
+- Five failed deliveries in a row turn the webhook off and notify you.
+- Deliveries are kept for 14 days (failed ones for 30).
+
 ---
 
 ## Planned endpoints

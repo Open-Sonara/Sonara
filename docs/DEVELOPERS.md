@@ -154,3 +154,9 @@ embed that uses it.
 Public endpoints: 240 requests per minute per address and endpoint group. Authenticated endpoints follow the
 server's normal limits. When you go over a limit you get `429` with a `Retry-After` header. Please cache
 Now Playing for a few seconds and use the event stream instead of polling quickly.
+
+## Modules and event webhooks
+
+- **Modules.** To extend Sonara with your own service (hooks, interface extensions, music services, recognition), write a module. See [MODULES.md](MODULES.md).
+- **Event webhooks.** To receive Sonara events on your own server without writing a module, create an event webhook in Settings. See API.md, "Event webhooks".
+- **API key scope `imports:write`.** It allows starting imports and subscriptions, and resolving or importing links.

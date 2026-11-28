@@ -34,6 +34,8 @@ class User(UUIDPrimaryKey, Timestamps, Base):
     email_verified: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
     password_hash: Mapped[str] = mapped_column(Text, nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
+    # person, or module: the service account of a module (never signs in, never listed or shared with)
+    kind: Mapped[str] = mapped_column(String(16), nullable=False, server_default="person")
     history_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
     last_login_at: Mapped[datetime | None]
     password_changed_at: Mapped[datetime] = mapped_column(server_default=func.now(), nullable=False)

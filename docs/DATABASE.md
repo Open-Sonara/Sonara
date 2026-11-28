@@ -464,5 +464,39 @@ Folder membership of a user's own playlists and folders stays in `playlists.fold
 - `title_key`: the folded base title without version decorations (indexed);
 - `versions_checked_at`: null means detection is due (partial index).
 
+### Modules and event webhooks — Phase 19 (migration 0031)
+
+**`modules`**
+- `id` PK (reverse-DNS); `name`, `description`, `author`, `license`, `homepage`, `repository`, `version`.
+- `sonara_api_version`, `minimum_sonara_version`.
+- `runtime` (`container`, `remote`), `entrypoint`, `manifest_url`, `manifest jsonb` (validated), `capabilities varchar[]`.
+- `status` (`registered`, `enabled`, `disabled`, `incompatible`), `official`.
+- Health: `health`, `health_checked_at`, `health_detail`, `consecutive_failures`, `last_error`.
+- Credentials: `secret_encrypted` (signs requests to the module), `credentials_encrypted` (its API key).
+- `service_user_id` (FK users, set null), `update_available`, `registered_by_id`, `enabled_at`, timestamps.
+
+**`module_versions`**: `id`, `module_id` (cascade), `version`, `manifest`, `checksum` (SHA-256 of the canonical manifest), `source` (`manual`, `url`, `registry`), `installed_by_id`, `installed_at`.
+
+**`module_permissions`**: (`module_id`, `permission`) PK, `status` (`requested`, `granted`, `denied`), `decided_by_id`, `decided_at`.
+
+**`module_configurations`**: `module_id` PK, `values jsonb`, `secrets_encrypted` (secret settings), `updated_by_id`, `updated_at`.
+
+**`module_event_subscriptions`**: (`module_id`, `event_type`) PK, `created_at`.
+
+**`module_health_records`**: the module's log. Columns: `id`, `module_id` (cascade), `kind`, `status`, `detail`, `duration_ms`, `created_at`. The last 500 entries per module are kept.
+
+**`module_field_values`**: (`module_id`, `field_id`, `entity_type`, `entity_id`) PK, `value`, `updated_by_id`, `updated_at`. There is no foreign key: values survive unregistering unless the module's data is removed.
+
+**`webhook_subscriptions`**: `id`, `user_id` (cascade), `name`, `url_encrypted`, `url_hint`, `secret_encrypted`, `event_types varchar[]`, `enabled`, `failures`, `last_status`, `last_error`, `last_delivery_at`, timestamps.
+
+**`webhook_deliveries`**
+- `id`; exactly one of `subscription_id` or `module_id` (both cascade).
+- `event_id`, `event_type`, `payload jsonb`.
+- `status` (`pending`, `delivered`, `retrying`, `failed`, `skipped`), `attempts`, `next_attempt_at`.
+- `response_status`, `error`, `duration_ms`, `created_at`, `delivered_at`.
+- An index on (status, next_attempt_at) serves retries.
+
+**`users.kind`**: `person`, or `module` for module service accounts. Service accounts can't sign in, aren't listed, can't be shared with and get no notifications. Each has its own role, `mod_<hash>`, with exactly the granted permissions.
+
 ### `backup_records` — Phase 10 (implemented, migration 0020)
 `id`, `kind` (`manual`/`scheduled`), `status` (`queued`/`running`/`completed`/`failed`), `filename` (in `SONARA_BACKUP_DIR`; never a path), `size_bytes`, `details jsonb` (table and row counts, what was included, migration revision), `error`, `created_by_id` FK users null, `created_at`, `started_at`, `finished_at`. Runs interrupted by a worker restart are marked failed after six hours.

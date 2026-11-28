@@ -16,6 +16,7 @@ from sonara.api.v1 import (
     lyrics,
     me,
     metadata,
+    modules,
     notifications,
     playlists,
     providers,
@@ -71,5 +72,6 @@ for module in (
     versions,
     videos,
     workspace,
+    modules,
 ):
     router.include_router(module.router)

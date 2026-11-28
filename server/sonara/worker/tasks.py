@@ -175,6 +175,27 @@ def inbox_run(entity_id: str | None = None, run_id: str | None = None) -> dict[s
     return service.run_pending(uuid.UUID(run_id) if run_id else None)
 
 
+@celery_app.task(name="hooks.deliver", queue="default")
+def hooks_deliver(delivery_id: str) -> str:
+    from sonara.services import hooks
+
+    return hooks.deliver(uuid.UUID(delivery_id))
+
+
+@celery_app.task(name="hooks.retry", queue="default")
+def hooks_retry(entity_id: str | None = None) -> int:
+    from sonara.services import hooks
+
+    return hooks.retry_due()
+
+
+@celery_app.task(name="modules.health", queue="default")
+def modules_health(entity_id: str | None = None) -> dict[str, int]:
+    from sonara.services.modules import service
+
+    return service.check_all()
+
+
 @celery_app.task(name="versions.detect", queue="default")
 def versions_detect(entity_id: str | None = None) -> dict[str, int]:
     from sonara.services.versions import service
