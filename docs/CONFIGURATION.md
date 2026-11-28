@@ -13,9 +13,8 @@ Sonara has two kinds of configuration:
 |----------|---------|-------------|
 | `SONARA_DB_PASSWORD` | — (**required**) | Password for the bundled PostgreSQL. |
 | `SONARA_PORT` | `8080` | Host port of the gateway (UI + API). |
-| `SONARA_MUSIC_PATH` | `./music` | Host folder mounted at `/music`. |
-| `SONARA_DATA_PATH` | `./data` | Host folder mounted at `/data`. |
-| `SONARA_DOWNLOADS_PATH` | `./downloads` | Host folder mounted at `/downloads`. |
+| `SONARA_MUSIC_PATH` | `./music` | Host folder mounted at `/data/music`. |
+| `SONARA_DATA_PATH` | `./data` | Host folder mounted at `/data` (config, artwork, cache, backups, downloads, inbox, quarantine). |
 | `SONARA_VERSION` | `latest` | Image tag: `latest`, a version (`0.1.0`) or `edge`. |
 | `PUID` / `PGID` | `1000` / `1000` | User/group the server processes run as. `0` is refused. |
 | `TZ` | `Etc/UTC` | Time zone (used for schedules such as the maintenance hour). |
@@ -31,10 +30,10 @@ Sonara has two kinds of configuration:
 | `SONARA_DATABASE_POOL_SIZE` | `10` | Connections per process (plus equal overflow). |
 | `SONARA_REDIS_URL` | `redis://redis:6379/0` | Redis/Valkey URL. |
 | `SONARA_AUTO_MIGRATE` | `true` | The api applies migrations at startup. When `false`, run `sonara migrate` yourself. |
-| `SONARA_LIBRARY_BASES` | `/music` | Comma-separated container paths library roots may live under. The directory browser cannot leave them. |
+| `SONARA_LIBRARY_BASES` | `/data/music` | Comma-separated container paths library roots may live under. The directory browser cannot leave them. |
 | `SONARA_DATA_DIR` | `/data` | Base for config, artwork, cache and backups. |
 | `SONARA_CONFIG_DIR` / `SONARA_ARTWORK_DIR` / `SONARA_CACHE_DIR` / `SONARA_BACKUP_DIR` | under `SONARA_DATA_DIR` | Override individual locations (e.g. cache on fast disk). |
-| `SONARA_DOWNLOADS_DIR` | `/downloads` | Acquisition staging. |
+| `SONARA_DOWNLOADS_DIR` / `SONARA_INBOX_DIR` / `SONARA_QUARANTINE_DIR` / `SONARA_VIDEOS_DIR` | under `SONARA_DATA_DIR` | Acquisition staging, the Sonara Inbox, files waiting for review, and music videos. |
 | `SONARA_SECRET_KEY` | auto | ≥ 32 characters. If unset, generated once and stored in `$SONARA_CONFIG_DIR/secret.key`. Changing it invalidates stored third-party credentials. |
 | `SONARA_SETUP_TOKEN` | — | Required by the wizard to create the first admin, if set. |
 | `SONARA_PUBLIC_URL` | — | External URL (used in links, and accepted as a browser origin for the Connect WebSocket when a proxy rewrites the `Host` header). |

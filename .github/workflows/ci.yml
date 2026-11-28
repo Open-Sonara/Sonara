@@ -128,7 +128,7 @@ jobs:
         working-directory: web
         env:
           E2E_BASE_URL: http://localhost:8080
-          E2E_LIBRARY_PATH: /music/E2ELib
+          E2E_LIBRARY_PATH: /data/music/E2ELib
         run: |
           pnpm install --frozen-lockfile
           pnpm exec playwright install --with-deps chromium

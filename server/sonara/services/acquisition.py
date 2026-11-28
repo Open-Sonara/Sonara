@@ -438,7 +438,7 @@ def run(job_id: uuid.UUID, worker_id: str | None = None) -> str:
         if claimed is None:
             return "skipped"
 
-    workdir = get_settings().downloads_dir / ".sonara-tmp" / str(job_id)
+    workdir = get_settings().resolved_downloads_dir / ".sonara-tmp" / str(job_id)
     try:
         outcome = _execute(job_id, workdir)
     except _Stop as stop:

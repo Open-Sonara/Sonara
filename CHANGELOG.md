@@ -71,6 +71,10 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
   spelling-insensitive matching, aliases, an ignore list, review-flagged genres from unknown tags, and
   create/rename/re-parent/merge/delete; tracks and albums filterable by genre (including sub-genres), uncategorized
   and era (decades from release years, future decades automatic). Files scanned before the upgrade are re-read once.
+- New storage layout: everything under `/data` (music at `/data/music`, downloads at `/data/downloads`, plus
+  `/data/inbox` and `/data/quarantine`); one data volume plus the music volume in Compose; the entrypoint only
+  takes ownership of Sonara's own folders. Existing development installs move with
+  `sonara library relocate --from /music --to /data/music` (see docs/INSTALLATION.md).
 - Performance at scale (Phase 10): measured with synthetic 10k/100k/300k-track libraries (`server/benchmarks`,
   docs/BENCHMARKS.md). Fixed a failure at 100k tracks (more than 65 535 query parameters) by sending long id lists
   as one array parameter; album, artist and search pages count only the rows they return, with new indexes

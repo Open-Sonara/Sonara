@@ -21,13 +21,19 @@ if [ "$(id -u)" = "0" ]; then
     if [ "$(id -u sonara)" != "$PUID" ]; then
         usermod --non-unique --uid "$PUID" sonara
     fi
-    for dir in "${SONARA_DATA_DIR:-/data}" "${SONARA_DOWNLOADS_DIR:-/downloads}"; do
+    DATA="${SONARA_DATA_DIR:-/data}"
+    mkdir -p "$DATA"
+    chown "$PUID:$PGID" "$DATA"  # the top level only: /data/music and /data/inbox hold your files
+    # Sonara's own folders. Only fix ownership when it differs, to avoid slow recursive chowns on every start.
+    for dir in "$DATA/config" "$DATA/artwork" "$DATA/cache" "$DATA/backups" "$DATA/quarantine" \
+               "${SONARA_DOWNLOADS_DIR:-$DATA/downloads}"; do
         mkdir -p "$dir"
-        # Only fix ownership when it differs, to avoid slow recursive chowns on every start.
         if [ "$(stat -c %u:%g "$dir")" != "$PUID:$PGID" ]; then
             chown -R "$PUID:$PGID" "$dir"
         fi
     done
+    # The inbox is yours to drop files into; Sonara only needs to be able to read and move them.
+    mkdir -p "${SONARA_INBOX_DIR:-$DATA/inbox}"
     exec setpriv --reuid="$PUID" --regid="$PGID" --init-groups --inh-caps=-all sonara "$@"
 fi
 

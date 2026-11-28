@@ -74,8 +74,13 @@ class Settings(BaseSettings):
     artwork_dir: Path | None = None
     cache_dir: Path | None = None
     backup_dir: Path | None = None
-    downloads_dir: Path = Path("/downloads")
-    library_bases: Annotated[list[Path], NoDecode] = Field(default_factory=lambda: [Path("/music")])
+    # Everything lives under /data by default: data/music (your library), data/downloads, data/inbox,
+    # data/quarantine, data/videos, and Sonara's own config, artwork, cache and backups.
+    downloads_dir: Path | None = None
+    inbox_dir: Path | None = None
+    quarantine_dir: Path | None = None
+    videos_dir: Path | None = None
+    library_bases: Annotated[list[Path], NoDecode] = Field(default_factory=lambda: [Path("/data/music")])
 
     # --- Background processing -----------------------------------------------------------
     max_download_concurrency: int = Field(default=4, ge=1, le=32)
@@ -140,6 +145,22 @@ class Settings(BaseSettings):
     @property
     def resolved_backup_dir(self) -> Path:
         return self.backup_dir or self.data_dir / "backups"
+
+    @property
+    def resolved_downloads_dir(self) -> Path:
+        return self.downloads_dir or self.data_dir / "downloads"
+
+    @property
+    def resolved_inbox_dir(self) -> Path:
+        return self.inbox_dir or self.data_dir / "inbox"
+
+    @property
+    def resolved_quarantine_dir(self) -> Path:
+        return self.quarantine_dir or self.data_dir / "quarantine"
+
+    @property
+    def resolved_videos_dir(self) -> Path:
+        return self.videos_dir or self.data_dir / "videos"
 
     @property
     def trusted_networks(self) -> list[ipaddress.IPv4Network | ipaddress.IPv6Network]:

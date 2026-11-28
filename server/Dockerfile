@@ -34,15 +34,14 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/* \
  && groupadd --gid 1000 sonara \
  && useradd --uid 1000 --gid sonara --home-dir /app --no-create-home --shell /usr/sbin/nologin sonara \
- && mkdir -p /data /downloads /music \
- && chown sonara:sonara /data /downloads
+ && mkdir -p /data/music \
+ && chown sonara:sonara /data
 
 ENV PATH="/opt/venv/bin:${PATH}" \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     SONARA_DATA_DIR=/data \
-    SONARA_DOWNLOADS_DIR=/downloads \
-    SONARA_LIBRARY_BASES=/music \
+    SONARA_LIBRARY_BASES=/data/music \
     PUID=1000 \
     PGID=1000
 
@@ -53,7 +52,7 @@ RUN chmod 0755 /usr/local/bin/docker-entrypoint.sh
 WORKDIR /app
 
 EXPOSE 8000
-VOLUME ["/data", "/downloads"]
+VOLUME ["/data"]
 STOPSIGNAL SIGTERM
 ENTRYPOINT ["tini", "--", "docker-entrypoint.sh"]
 CMD ["api"]

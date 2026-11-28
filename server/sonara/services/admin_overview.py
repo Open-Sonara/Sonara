@@ -137,7 +137,7 @@ def export_configuration(db: Session) -> dict[str, Any]:
         "public_url": s.public_url,
         "library_bases": [str(p) for p in s.library_bases],
         "data_dir": str(s.data_dir),
-        "downloads_dir": str(s.downloads_dir),
+        "downloads_dir": str(s.resolved_downloads_dir),
         "cookie_secure": s.cookie_secure,
         "cors_origins": s.cors_origins,
         "trusted_proxies": [str(n) for n in s.trusted_networks],

@@ -406,7 +406,7 @@ Scheduled backups (`maintenance.backup`); `keep` (1–100) counts scheduled back
 **LibraryRoot**
 ```json
 {
-  "id": "uuid", "name": "Main library", "path": "/music",
+  "id": "uuid", "name": "Main library", "path": "/data/music",
   "read_only": true, "managed": false, "enabled": true,
   "excluded_patterns": [],
   "created_at": "…", "updated_at": "…",
@@ -419,13 +419,13 @@ Scheduled backups (`maintenance.backup`); `keep` (1–100) counts scheduled back
 - `POST /library/roots` body `{ "name", "path", "read_only": false, "managed": false, "enabled": true, "excluded_patterns": [], "create": false }`. `create: true` creates the directory (inside an allowed base) — used for "create an empty managed library". Rules: path must be inside an allowed library base; must not overlap (be inside or contain) another root; `managed` requires `read_only: false` and a writable directory. → `201 LibraryRoot`. Errors: `400 path_not_allowed`, `409 conflict`, `422`.
 - `PATCH /library/roots/{id}` body: any of `name`, `read_only`, `managed`, `enabled`, `excluded_patterns` (path is immutable) → `200 LibraryRoot`.
 - `DELETE /library/roots/{id}` → `204`. Removes the root from Sonara only; never deletes files.
-- `GET /library/browse?path=/music/sub` → directory browser restricted to allowed bases:
+- `GET /library/browse?path=/data/music/sub` → directory browser restricted to allowed bases:
 ```json
 {
-  "path": "/music",
+  "path": "/data/music",
   "parent": null,
-  "bases": ["/music"],
-  "entries": [ { "name": "Rock", "path": "/music/Rock", "readable": true, "writable": false } ]
+  "bases": ["/data/music"],
+  "entries": [ { "name": "Rock", "path": "/data/music/Rock", "readable": true, "writable": false } ]
 }
 ```
 With no `path`, `path` is `null` and `entries` lists the bases. Hidden directories are omitted; symlinks escaping the base are omitted.

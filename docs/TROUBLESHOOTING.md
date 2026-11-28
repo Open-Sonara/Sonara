@@ -18,7 +18,7 @@ Start with `docker compose ps` and `docker compose logs -f api worker scheduler 
 |---------|-----|
 | "An administrator has already been created" | Someone (possibly you, in another tab) finished step 1. Sign in with that account to continue. If you lost the password: `docker compose exec api sonara reset-password <username>`. |
 | "The setup token is incorrect" | Use the value of `SONARA_SETUP_TOKEN` from your `.env`. |
-| "Path is outside the allowed library locations" | Library folders must be inside `/music` (or another `SONARA_LIBRARY_BASES` entry). Mount your music there in `docker-compose.yml`. |
+| "Path is outside the allowed library locations" | Library folders must be inside `/data/music` (or another `SONARA_LIBRARY_BASES` entry). Mount your music there in `docker-compose.yml`. |
 | "directory is not readable by the Sonara process" | The `PUID`/`PGID` user cannot read the folder. Fix permissions on the host or adjust `PUID`/`PGID`. |
 | "a managed library must be writable" | Managed libraries need write access for `PUID`/`PGID`, and the mount must not be `:ro`. |
 

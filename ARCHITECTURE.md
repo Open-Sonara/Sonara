@@ -195,14 +195,16 @@ Services publish events (job progress, import updates, notifications, playback s
 
 | Path (container) | Purpose | Notes |
 |------------------|---------|-------|
-| `/music` (and any other allowed base) | Library roots | May be mounted read-only. Sonara never writes to a root marked read-only. |
-| `/downloads` | Acquisition staging | Each job works in `/downloads/.sonara-tmp/<job id>/`; finished files are validated and moved atomically into a managed root. |
+| `/data/music` (and any other allowed base) | Library roots | May be mounted read-only. Sonara never writes to a root marked read-only, and never changes ownership of music. |
+| `/data/downloads` | Acquisition staging | Each job works in `/data/downloads/.sonara-tmp/<job id>/`; finished files are validated and moved atomically into a managed root. |
+| `/data/inbox` | Sonara Inbox | Music dropped here to be identified and sorted into the library (Phase 12). |
+| `/data/quarantine` | Files waiting for review | |
 | `/data/config` | Secret key, generated config | |
 | `/data/artwork` | Content-addressed artwork and thumbnails | `ab/cd/<sha256>.<ext>`, thumbnails `…@<size>.webp`. |
 | `/data/cache` | Transcode cache and other disposable data | Safe to delete. |
 | `/data/backups` | Database and settings backups | |
 
-Library roots must live under one of the **allowed library bases** (`SONARA_LIBRARY_BASES`, default `/music`). The UI's directory browser cannot leave these bases. All path handling goes through `core.paths`, which resolves real paths, rejects traversal and symlink escapes, and refuses writes to read-only roots.
+Library roots must live under one of the **allowed library bases** (`SONARA_LIBRARY_BASES`, default `/data/music`). The UI's directory browser cannot leave these bases. All path handling goes through `core.paths`, which resolves real paths, rejects traversal and symlink escapes, and refuses writes to read-only roots.
 
 ### 3.10 Provider interfaces
 

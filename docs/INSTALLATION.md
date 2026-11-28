@@ -17,7 +17,7 @@ docker compose up -d
 Open `http://<your-server>:8080` and follow the setup wizard:
 
 1. **Administrator** — create the first account.
-2. **Music library** — pick folders inside `/music` (your `SONARA_MUSIC_PATH`). Mark existing collections read-only; create an empty *managed* library for music Sonara acquires.
+2. **Music library** — pick folders inside `/data/music` (your `SONARA_MUSIC_PATH`). Mark existing collections read-only; create an empty *managed* library for music Sonara acquires.
 3. **Audio preferences** — formats, streaming quality, transcoding, organization template.
 4. **Integrations** — optional providers and their availability.
 5. **Background processing** — scan schedule, sync frequency, concurrency.
@@ -27,14 +27,32 @@ Check status at any time with `docker compose ps` (all services should become `h
 
 ## 2. Storage
 
-| Host path (`.env`) | Container | Contents |
-|--------------------|-----------|----------|
-| `SONARA_MUSIC_PATH` | `/music` | Your music. Add `:ro` to the mount in `docker-compose.yml` for read-only. |
-| `SONARA_DATA_PATH` | `/data` | Config and secret key, artwork, cache, backups. **Back this up.** |
-| `SONARA_DOWNLOADS_PATH` | `/downloads` | Acquisition staging (temporary files). |
+Everything lives under `/data` inside the containers:
+
+| Container path | Host path (`.env`) | Contents |
+|----------------|--------------------|----------|
+| `/data/music` | `SONARA_MUSIC_PATH` | Your music. Add `:ro` to the mount in `docker-compose.yml` for read-only. |
+| `/data` | `SONARA_DATA_PATH` | Sonara's own folders below. **Back this up.** |
+| `/data/config` | (inside the data path) | Configuration and the secret key. |
+| `/data/artwork`, `/data/cache` | (inside the data path) | Artwork and thumbnails; the transcode cache. |
+| `/data/backups` | (inside the data path) | Sonara's backups ([BACKUPS.md](BACKUPS.md)). |
+| `/data/downloads` | (inside the data path) | Acquisitions in progress (temporary files). |
+| `/data/inbox` | (inside the data path, or its own mount) | Music to sort into the library (Sonara Inbox). |
+| `/data/quarantine` | (inside the data path) | Files that need review before they enter the library. |
+
+Any of them can live elsewhere: add a volume for that container path in `docker-compose.yml` (for example `- /mnt/fast/sonara-cache:/data/cache`). Sonara only changes ownership of its own folders (`config`, `artwork`, `cache`, `backups`, `downloads`, `quarantine`), never of `/data/music` or `/data/inbox`.
 | named volume `postgres-data` | — | Database. Sonara backs it up itself (daily, into `/data/backups`); see [BACKUPS.md](BACKUPS.md). |
 
-Multiple music locations: mount each under `/music` (e.g. `/mnt/disk1/music:/music/disk1` and `/mnt/disk2/flac:/music/flac:ro`) and add each folder in the wizard. To use bases other than `/music`, set `SONARA_LIBRARY_BASES` (comma-separated container paths).
+Multiple music locations: mount each under `/data/music` (e.g. `/mnt/disk1/music:/data/music/disk1` and `/mnt/disk2/flac:/data/music/flac:ro`) and add each folder in the wizard. To use other locations, set `SONARA_LIBRARY_BASES` (comma-separated container paths).
+
+**Coming from an earlier development build** that mounted music at `/music`: change the volume to `/data/music` (and drop the old `/downloads` volume; downloads now live in `/data/downloads`), start Sonara, then point the library folders at the new path:
+
+```bash
+docker compose run --rm api library relocate --from /music --to /data/music --dry-run   # check
+docker compose run --rm api library relocate --from /music --to /data/music
+```
+
+Files keep their relative paths, so nothing is rescanned from scratch. Alternatively keep the old mount and set `SONARA_LIBRARY_BASES=/music`.
 
 ## 3. Permissions (PUID / PGID)
 
@@ -97,26 +115,24 @@ There's no single-container Community Applications template, because Sonara need
    SONARA_DB_PASSWORD=<a long random password>
    SONARA_MUSIC_PATH=/mnt/user/media/music
    SONARA_DATA_PATH=/mnt/user/appdata/sonara/data
-   SONARA_DOWNLOADS_PATH=/mnt/user/appdata/sonara/downloads
    PUID=99
    PGID=100
    SONARA_PORT=8080
    ```
 3. *Compose up*. The WebUI is `http://<unraid-ip>:8080`.
-4. For read-only access to your collection, change the music volume in the compose file to `${SONARA_MUSIC_PATH}:/music:ro`, and add a separate writable share for a managed library (for example `/mnt/user/media/sonara:/music/managed`).
+4. For read-only access to your collection, change the music volume in the compose file to `${SONARA_MUSIC_PATH}:/data/music:ro`, and add a separate writable share for a managed library (for example `/mnt/user/media/sonara:/data/music/managed`).
 
 Keep `appdata` on the cache pool. The database lives in the `postgres-data` volume inside Docker's image (`docker.img` or the Docker directory); include it in your backups, or use Sonara's own backups (see [BACKUPS.md](BACKUPS.md)), which land in `/mnt/user/appdata/sonara/data/backups`.
 
 ### Synology DSM 7.2+ (Container Manager)
 
-1. Create `/volume1/docker/sonara` (with `data` and `downloads` inside) in File Station, and note your music share, for example `/volume1/music`.
+1. Create `/volume1/docker/sonara/data` in File Station, and note your music share, for example `/volume1/music`.
 2. Find your user's IDs over SSH with `id <user>`, or use the defaults below and give that user read access to the music share.
 3. *Container Manager → Project → Create*: path `/volume1/docker/sonara`, *Create docker-compose.yml*, and paste the file. Then add a `.env` next to it (File Station or SSH) with:
    ```
    SONARA_DB_PASSWORD=<a long random password>
    SONARA_MUSIC_PATH=/volume1/music
    SONARA_DATA_PATH=/volume1/docker/sonara/data
-   SONARA_DOWNLOADS_PATH=/volume1/docker/sonara/downloads
    PUID=1026
    PGID=100
    ```
@@ -126,10 +142,10 @@ ARM-based models (for example the *j* and *play* series) use the arm64 images au
 
 ### TrueNAS SCALE 24.10+ (Electric Eel)
 
-1. Create datasets, for example `tank/apps/sonara/data` and `tank/apps/sonara/downloads`. Give the `apps` user (568) write access, and read access to your music dataset.
+1. Create a dataset, for example `tank/apps/sonara/data`. Give the `apps` user (568) write access, and read access to your music dataset.
 2. *Apps → Discover Apps → ⋮ → Install via YAML*, name it `sonara`, and paste `docker-compose.yml` with the variables written out. TrueNAS doesn't read a `.env` file, so replace each `${VAR:-default}` with your value:
    - `SONARA_DB_PASSWORD` in both the `x-server` and `postgres` sections
-   - volumes such as `/mnt/tank/media/music:/music:ro`, `/mnt/tank/apps/sonara/data:/data` and `/mnt/tank/apps/sonara/downloads:/downloads`
+   - volumes such as `/mnt/tank/apps/sonara/data:/data` and `/mnt/tank/media/music:/data/music:ro`
    - `PUID: "568"` and `PGID: "568"`
 3. Save. The app shows in *Installed*; open `http://<truenas-ip>:8080`.
 

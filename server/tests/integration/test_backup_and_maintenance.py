@@ -220,3 +220,19 @@ def test_update_check_and_low_disk(
 
     me = admin.get("/api/v1/auth/me").json()
     assert me["features"] == {"offline_downloads": True, "webhooks": True, "single_sign_on": False}
+
+
+def test_relocate_library_folders(installed: dict[str, Any], music_dir: Path, db: Session) -> None:
+    from sonara.cli import main
+    from sonara.models import LibraryRoot
+
+    base = get_settings().library_bases[0]
+    target = base / "moved-library"
+    assert main(["library", "relocate", "--from", str(music_dir), "--to", str(target), "--dry-run"]) == 0
+    db.expire_all()
+    assert db.scalar(select(LibraryRoot.path)) == str(music_dir)
+    assert main(["library", "relocate", "--from", str(music_dir), "--to", str(target)]) == 0
+    db.expire_all()
+    assert Path(db.scalar(select(LibraryRoot.path))).as_posix() == target.as_posix()
+    # A destination outside the allowed locations is refused.
+    assert main(["library", "relocate", "--from", str(target), "--to", "/somewhere/else"]) == 1

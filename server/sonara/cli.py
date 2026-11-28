@@ -7,6 +7,7 @@ sonara migrate              apply database migrations
 sonara reset-password USER  set a new password for USER (prompted)
 sonara backup [--no-secret-key] [--no-artwork] [--output FILE]   write a backup now
 sonara restore FILE [--yes]  replace this installation's data with a backup (stop Sonara first)
+sonara library relocate --from /music --to /data/music   point library folders at a new mount path
 """
 
 from __future__ import annotations
@@ -31,6 +32,9 @@ def _prepare_storage() -> None:
         settings.resolved_artwork_dir,
         settings.resolved_cache_dir,
         settings.resolved_backup_dir,
+        settings.resolved_downloads_dir,
+        settings.resolved_inbox_dir,
+        settings.resolved_quarantine_dir,
     ):
         path.mkdir(parents=True, exist_ok=True)
     master_secret()  # creates the persistent secret key on first start
@@ -179,6 +183,44 @@ def cmd_restore(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_relocate(args: argparse.Namespace) -> int:
+    """Rewrite library folder paths after moving the music mount (files keep their relative paths)."""
+    from pathlib import PurePosixPath
+
+    from sqlalchemy import select
+
+    from sonara.db.session import session_scope
+    from sonara.models import LibraryRoot
+    from sonara.services import audit
+
+    old = PurePosixPath(args.from_path.replace("\\", "/").rstrip("/") or "/")
+    new = PurePosixPath(args.to_path.replace("\\", "/").rstrip("/") or "/")
+    bases = [PurePosixPath(str(b).replace("\\", "/")) for b in get_settings().library_bases]
+    if not any(new == b or b in new.parents for b in bases):
+        print(f"{new} isn't inside the allowed library locations ({', '.join(map(str, bases))}). "
+              "Set SONARA_LIBRARY_BASES first.", file=sys.stderr)  # fmt: skip
+        return 1
+    changed = []
+    with session_scope() as db:
+        for root in db.scalars(select(LibraryRoot).order_by(LibraryRoot.name)):
+            path = PurePosixPath(root.path.replace("\\", "/"))
+            if path == old or old in path.parents:
+                target = new / path.relative_to(old)
+                changed.append((root.name, str(path), str(target)))
+                if not args.dry_run:
+                    root.path = str(target)
+        if args.dry_run:
+            db.rollback()
+        elif changed:
+            audit.record(
+                db, "library_root.relocate", details={"from": str(old), "to": str(new), "roots": len(changed)}
+            )
+    for name, before, after in changed:
+        print(f"{name}: {before} -> {after}")
+    print(("Would change" if args.dry_run else "Changed") + f" {len(changed)} library folder(s).")
+    return 0
+
+
 def cmd_healthcheck(args: argparse.Namespace) -> int:
     import socket
     import urllib.request
@@ -237,6 +279,14 @@ def main(argv: list[str] | None = None) -> int:
     restore.add_argument("file")
     restore.add_argument("--yes", action="store_true", help="don't ask for confirmation")
     restore.set_defaults(func=cmd_restore)
+
+    library = sub.add_parser("library", help="library maintenance")
+    library_sub = library.add_subparsers(dest="library_command", required=True)
+    relocate = library_sub.add_parser("relocate", help="point library folders at a new mount path")
+    relocate.add_argument("--from", dest="from_path", required=True, help="old container path, e.g. /music")
+    relocate.add_argument("--to", dest="to_path", required=True, help="new container path, e.g. /data/music")
+    relocate.add_argument("--dry-run", action="store_true", help="show what would change")
+    relocate.set_defaults(func=cmd_relocate)
 
     health = sub.add_parser("healthcheck", help="container healthcheck")
     health.add_argument("role", choices=["api", "worker", "scheduler"])

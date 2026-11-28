@@ -307,7 +307,7 @@ Unique `(task_name, entity_id)` (nulls not distinct).
 | progress / bytes_total / bytes_done / speed_bps / eta_s | | |
 | attempts / max_attempts / next_attempt_at | | |
 | worker_id / heartbeat_at | | |
-| workdir | text null | inside `/downloads/.sonara-tmp` |
+| workdir | text null | inside `/data/downloads/.sonara-tmp` |
 | result_audio_file_id | uuid FK null | |
 | error_message | text null | redacted |
 | created_at / started_at / finished_at / updated_at | | |

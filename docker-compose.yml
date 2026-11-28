@@ -20,7 +20,7 @@ x-server: &server
     SONARA_DB_NAME: sonara
     SONARA_DB_PASSWORD: ${SONARA_DB_PASSWORD:?Set SONARA_DB_PASSWORD in .env}
     SONARA_REDIS_URL: redis://redis:6379/0
-    SONARA_LIBRARY_BASES: ${SONARA_LIBRARY_BASES:-/music}
+    SONARA_LIBRARY_BASES: ${SONARA_LIBRARY_BASES:-/data/music}
     SONARA_PUBLIC_URL: ${SONARA_PUBLIC_URL:-}
     SONARA_SECRET_KEY: ${SONARA_SECRET_KEY:-}
     SONARA_SETUP_TOKEN: ${SONARA_SETUP_TOKEN:-}
@@ -31,11 +31,11 @@ x-server: &server
     SONARA_MAX_TRANSCODES: ${SONARA_MAX_TRANSCODES:-2}
     SONARA_LOG_LEVEL: ${SONARA_LOG_LEVEL:-INFO}
   volumes:
-    # Your music. Append :ro to mount an existing collection read-only (Sonara also enforces
-    # per-library read-only mode in the app).
-    - ${SONARA_MUSIC_PATH:-./music}:/music
+    # Sonara's data: config and secret key, artwork, cache, backups, downloads, inbox, quarantine.
     - ${SONARA_DATA_PATH:-./data}:/data
-    - ${SONARA_DOWNLOADS_PATH:-./downloads}:/downloads
+    # Your music, at /data/music. Append :ro to mount an existing collection read-only (Sonara also
+    # enforces per-library read-only mode in the app).
+    - ${SONARA_MUSIC_PATH:-./music}:/data/music
   depends_on:
     postgres:
       condition: service_healthy
