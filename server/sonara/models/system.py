@@ -5,6 +5,7 @@ from datetime import datetime
 from typing import Any
 
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     CheckConstraint,
     ForeignKey,
@@ -97,6 +98,28 @@ class Webhook(UUIDPrimaryKey, Timestamps, Base):
     __table_args__ = (
         Index("ix_webhooks_user", "user_id"),
         CheckConstraint("kind IN ('discord', 'generic')", name="kind"),
+    )
+
+
+class BackupRecord(UUIDPrimaryKey, CreatedAt, Base):
+    """A backup run and the file it produced in the backup folder."""
+
+    __tablename__ = "backup_records"
+
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)  # manual | scheduled
+    status: Mapped[str] = mapped_column(String(16), nullable=False, server_default="queued")
+    filename: Mapped[str | None] = mapped_column(String(200))
+    size_bytes: Mapped[int | None] = mapped_column(BigInteger)
+    details: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
+    error: Mapped[str | None] = mapped_column(Text)
+    created_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    started_at: Mapped[datetime | None]
+    finished_at: Mapped[datetime | None]
+
+    __table_args__ = (
+        Index("ix_backup_records_created", "created_at"),
+        CheckConstraint("kind IN ('manual', 'scheduled')", name="kind"),
+        CheckConstraint("status IN ('queued', 'running', 'completed', 'failed')", name="status"),
     )
 
 

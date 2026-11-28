@@ -84,7 +84,8 @@ Readiness: database and Redis reachable, migrations applied. → `200 {"status":
   "api_version": "v1",
   "setup_completed": true,
   "registration_open": false,
-  "server_time": "2026-11-27T18:04:05Z"
+  "server_time": "2026-11-27T18:04:05Z",
+  "maintenance": { "enabled": false, "message": "" }
 }
 ```
 
@@ -241,7 +242,7 @@ Revokes the current session, clears cookies. → `204`.
 Rotates the session token (old token invalid immediately). → `200` session response.
 
 ### `GET /auth/me` ✅
-→ `200 { "user": User, "preferences": Preferences, "csrf_token": "…", "session": {…} }` or `401 unauthenticated`.
+→ `200 { "user": User, "preferences": Preferences, "csrf_token": "…", "session": {…}, "features": { "offline_downloads", "webhooks", "single_sign_on" } }` or `401 unauthenticated`. `features` are the server-wide switches the client needs (`audio.offline_downloads`, `notifications.webhooks_enabled`, single sign-on configured).
 
 ### `GET /auth/sessions` ✅
 → `{ "items": [ { "id", "user_agent", "ip_address", "created_at", "last_seen_at", "expires_at", "current": true } ] }`
@@ -316,10 +317,11 @@ PUT takes the full group object; unknown keys are rejected; the stored, normaliz
   "preferred_formats": ["flac", "opus", "m4a", "mp3"],
   "default_streaming_quality": "original",
   "transcoding": { "enabled": true, "codec": "opus", "high_kbps": 256, "standard_kbps": 160, "data_saver_kbps": 64, "cache_limit_gb": 10 },
-  "storage_limit_gb": null
+  "storage_limit_gb": null,
+  "offline_downloads": true
 }
 ```
-Formats ⊆ `flac, alac, wav, opus, ogg, m4a, aac, mp3`. Codec ∈ `opus`, `aac`, `mp3`. Bitrates 32–512 with `data_saver ≤ standard ≤ high`. `storage_limit_gb` null = unlimited (applies to managed acquisitions). `transcoding.cache_limit_gb` (1–10000) caps the transcode cache, trimmed hourly. With `transcoding.enabled` false, originals are always sent.
+Formats ⊆ `flac, alac, wav, opus, ogg, m4a, aac, mp3`. Codec ∈ `opus`, `aac`, `mp3`. Bitrates 32–512 with `data_saver ≤ standard ≤ high`. `storage_limit_gb` null = unlimited (applies to managed acquisitions). `transcoding.cache_limit_gb` (1–10000) caps the transcode cache, trimmed hourly. With `transcoding.enabled` false, originals are always sent. `offline_downloads` lets the web app keep tracks in the browser for offline listening.
 
 **LibrarySettings**
 ```json
@@ -370,6 +372,17 @@ Each category exactly once. Locked fields always win. Changing the order re-reso
 { "webhooks_enabled": true, "allow_private_networks": false }
 ```
 `webhooks_enabled` lets users add webhooks and send to them. `allow_private_networks` also allows webhooks to `http://` addresses and private networks (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, fc00::/7, …), for services on your own network such as Home Assistant or ntfy. This server's own addresses (loopback) and link-local addresses stay refused either way.
+
+**BackupSettings** (`backups`)
+```json
+{ "enabled": true, "interval": "daily", "keep": 7, "include_secret_key": true, "include_artwork": true }
+```
+Scheduled backups (`maintenance.backup`); `keep` (1–100) counts scheduled backups only.
+
+**MaintenanceSettings** (`maintenance`)
+```json
+{ "maintenance_mode": false, "message": "", "check_for_updates": false }
+```
 
 **OidcSettings** (`oidc`)
 ```json
@@ -927,6 +940,18 @@ Categories (users only receive the ones their permissions allow):
 - `POST /me/webhooks/{id}/test` → `{ ok, status_code, error, webhook }`. Sends a test message now; failed tests don't count toward turning the webhook off.
 - `POST /me/webhooks/{id}/secret` → `{ secret }`: a new signing secret for a generic webhook.
 - **Request safety:** the host is resolved once and every address is checked. Loopback, link-local (including cloud metadata addresses), multicast, unspecified and reserved addresses are always refused, private networks unless allowed. The request goes to the checked address with the real host in `Host` and as the TLS server name, so certificates are still verified. Redirects are never followed; timeout 10 s.
+
+## Backups, maintenance and updates ✅ (`system.manage`)
+
+See [BACKUPS.md](BACKUPS.md) for what a backup contains and how to restore one (restores run from the command line with Sonara stopped).
+
+- `GET /admin/backups` → `{ items: [Backup] }`, newest first. Backup = `{ id, kind: "manual" | "scheduled", status: "queued" | "running" | "completed" | "failed", filename, size_bytes, details: { tables, rows, includes, alembic_revision }, error, created_at, started_at, finished_at, file_present }`.
+- `POST /admin/backups` → `202 Backup`: back up now, in the background. Administrators are notified when it finishes or fails.
+- `GET /admin/backups/{id}/download` → the `.tar.gz` file (audited; it can contain the secret key).
+- `DELETE /admin/backups/{id}` → `204` (deletes the file too; `409` while running).
+- **Maintenance mode** (`maintenance` settings group): while on, every authenticated request from someone without `system.manage` answers `503 maintenance` with the configured message, except `/auth/*`. `GET /system/info` includes `maintenance: { enabled, message }` for the sign-in page. Background work continues.
+- `GET /admin/update` → `{ current, latest, url, available, checked_at, error, enabled }` · `POST /admin/update/check` (`409` unless `maintenance.check_for_updates` is on). The daily check asks the GitHub releases API for the latest Sonara release and notifies administrators once per new version. It's off by default and sends nothing about this server.
+- Administrators also get a notification when a storage location (data, downloads, music) drops below 5 % free, or below 5 GB on disks larger than 25 GB (`maintenance.disk_check`, hourly).
 
 ## Administration overview ✅
 

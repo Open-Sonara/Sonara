@@ -10,7 +10,7 @@ from fastapi import Depends, Request
 from sqlalchemy.orm import Session
 from starlette.requests import HTTPConnection
 
-from sonara.core.errors import CsrfFailed, Forbidden, Unauthenticated
+from sonara.core.errors import CsrfFailed, Forbidden, MaintenanceMode, Unauthenticated
 from sonara.core.net import client_ip
 from sonara.core.ratelimit import RateLimiter
 from sonara.core.redis import get_redis
@@ -18,7 +18,7 @@ from sonara.core.security import constant_time_equals
 from sonara.db.session import get_sessionmaker
 from sonara.models import AuthSession, User
 from sonara.services import auth as auth_service
-from sonara.services import restrictions
+from sonara.services import maintenance, restrictions
 
 SESSION_COOKIE = "sonara_session"
 CSRF_COOKIE = "sonara_csrf"
@@ -91,13 +91,21 @@ def get_optional_auth(request: Request, db: DB) -> AuthContext | None:
 OptionalAuth = Annotated[AuthContext | None, Depends(get_optional_auth)]
 
 
-def get_auth(request: Request, ctx: OptionalAuth) -> AuthContext:
+# Signing in and out and "who am I" keep working in maintenance mode, so the web app can explain it.
+_MAINTENANCE_EXEMPT = ("/api/v1/auth/",)
+
+
+def get_auth(request: Request, ctx: OptionalAuth, db: DB) -> AuthContext:
     if ctx is None:
         raise Unauthenticated("Sign in to continue.")
     if ctx.via_cookie and request.method not in _SAFE_METHODS:
         supplied = request.headers.get(CSRF_HEADER, "")
         if not supplied or not constant_time_equals(supplied, ctx.session.csrf_token):
             raise CsrfFailed("Missing or invalid CSRF token. Reload the page and try again.")
+    if not request.url.path.startswith(_MAINTENANCE_EXEMPT) and not ctx.user.has_permission("system.manage"):
+        state = maintenance.settings(db)
+        if state.maintenance_mode:
+            raise MaintenanceMode(state.message or "Sonara is down for maintenance. Please try again later.")
     return ctx
 
 

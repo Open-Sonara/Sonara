@@ -123,6 +123,12 @@ class RateLimited(SonaraError):
         )
 
 
+class MaintenanceMode(SonaraError):
+    """Sonara is in maintenance mode; only administrators can use it right now."""
+
+    status_code, code = 503, "maintenance"
+
+
 class ServiceUnavailable(SonaraError):
     status_code, code = 503, "service_unavailable"
 

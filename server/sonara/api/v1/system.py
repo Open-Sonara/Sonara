@@ -1,14 +1,15 @@
 from __future__ import annotations
 
-from typing import Annotated
+import uuid
+from typing import Annotated, Any
 
 import redis
 from fastapi import APIRouter, Depends, Query, Request, Response
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from sqlalchemy.orm import Session
 
 from sonara import __version__
-from sonara.api.deps import DB, CurrentUser, require
+from sonara.api.deps import DB, ClientIP, CurrentUser, require
 from sonara.core.pagination import DEFAULT_LIMIT, MAX_LIMIT
 from sonara.core.redis import get_redis
 from sonara.core.timeutil import utcnow
@@ -18,13 +19,16 @@ from sonara.schemas.common import Items, Page
 from sonara.schemas.system import (
     AdminOverview,
     AuditLogOut,
+    BackupOut,
     HealthOut,
     IntegrationOut,
+    MaintenanceInfo,
     ReadinessOut,
     ServiceHealthOut,
     StorageOut,
     SystemInfo,
     SystemStatus,
+    UpdateStatusOut,
 )
 from sonara.services import audit, health
 from sonara.services import auth as auth_service
@@ -62,6 +66,9 @@ def readiness(db: DB) -> JSONResponse:
 
 @router.get("/system/info", response_model=SystemInfo)
 def system_info(db: DB) -> SystemInfo:
+    from sonara.services import maintenance
+
+    state = maintenance.settings(db)
     return SystemInfo(
         name="Sonara",
         version=__version__,
@@ -69,6 +76,7 @@ def system_info(db: DB) -> SystemInfo:
         setup_completed=setup_service.is_completed(db),
         registration_open=auth_service.registration_open(db),
         server_time=utcnow(),
+        maintenance=MaintenanceInfo(enabled=state.maintenance_mode, message=state.message),
     )
 
 
@@ -122,3 +130,92 @@ def export_configuration(db: DB, _: Annotated[User, Depends(require("system.mana
     stamp = utcnow().strftime("%Y%m%d")
     return Response(body, media_type="application/json; charset=utf-8",
                     headers={"Content-Disposition": f'attachment; filename="sonara-configuration-{stamp}.json"'})  # fmt: skip
+
+
+# --- updates and backups ------------------------------------------------------------------------------------
+
+Manager = Annotated[User, Depends(require("system.manage"))]
+
+
+@router.get("/admin/update", response_model=UpdateStatusOut)
+def update_status(db: DB, _: Manager) -> UpdateStatusOut:
+    """The result of the last update check (only made when ``maintenance.check_for_updates`` is on)."""
+    from sonara.services import maintenance
+
+    s = maintenance.update_status(db)
+    enabled = maintenance.settings(db).check_for_updates
+    return UpdateStatusOut(current=s.current, latest=s.latest, url=s.url, available=s.available,
+                           checked_at=s.checked_at, error=s.error, enabled=enabled)  # fmt: skip
+
+
+@router.post("/admin/update/check", response_model=UpdateStatusOut)
+def check_update_now(db: DB, admin: Manager) -> UpdateStatusOut:
+    from sonara.core.errors import Conflict
+    from sonara.services import maintenance
+
+    if not maintenance.settings(db).check_for_updates:
+        raise Conflict("Turn on update checks in the maintenance settings first.")
+    s = maintenance.check_updates(db)
+    return UpdateStatusOut(current=s.current, latest=s.latest, url=s.url, available=s.available,
+                           checked_at=s.checked_at, error=s.error, enabled=True)  # fmt: skip
+
+
+def _backup_out(record: Any) -> BackupOut:
+    from sonara.services import backup
+
+    try:
+        present = backup.file_for(record).is_file()
+    except Exception:
+        present = False
+    return BackupOut(id=record.id, kind=record.kind, status=record.status, filename=record.filename,
+                     size_bytes=record.size_bytes, details=record.details, error=record.error,
+                     created_at=record.created_at, started_at=record.started_at, finished_at=record.finished_at,
+                     file_present=present)  # fmt: skip
+
+
+@router.get("/admin/backups", response_model=Items[BackupOut])
+def list_backups(db: DB, _: Manager) -> Items[BackupOut]:
+    from sqlalchemy import select
+
+    from sonara.models import BackupRecord
+
+    rows = db.scalars(select(BackupRecord).order_by(BackupRecord.created_at.desc()).limit(200))
+    return Items(items=[_backup_out(r) for r in rows])
+
+
+@router.post("/admin/backups", response_model=BackupOut, status_code=202)
+def create_backup(db: DB, admin: Manager, ip: ClientIP) -> BackupOut:
+    """Start a backup now (in the background)."""
+    from sonara.services import backup
+    from sonara.worker import dispatch
+
+    record = backup.queue(db, kind="manual", actor_id=admin.id)
+    audit.record(db, "backup.create", actor=admin, target_type="backup", target_id=record.id, ip_address=ip)
+    dispatch.enqueue_after_commit(db, "maintenance.backup", queue="default", record_id=str(record.id))
+    return _backup_out(record)
+
+
+@router.get("/admin/backups/{backup_id}/download")
+def download_backup(backup_id: uuid.UUID, db: DB, admin: Manager, ip: ClientIP) -> FileResponse:
+    """The backup file. It can contain the secret key that decrypts stored credentials: keep it safe."""
+    from sonara.services import backup
+
+    record = backup.get(db, backup_id)
+    path = backup.file_for(record)
+    audit.record(db, "backup.download", actor=admin, target_type="backup", target_id=record.id, ip_address=ip)
+    return FileResponse(path, media_type="application/gzip", filename=path.name,
+                        headers={"Cache-Control": "no-store"})  # fmt: skip
+
+
+@router.delete("/admin/backups/{backup_id}", status_code=204)
+def delete_backup(backup_id: uuid.UUID, db: DB, admin: Manager, ip: ClientIP) -> Response:
+    from sonara.services import backup
+
+    record = backup.get(db, backup_id)
+    if record.status in ("queued", "running"):
+        from sonara.core.errors import Conflict
+
+        raise Conflict("This backup is still running.")
+    backup.remove(db, record)
+    audit.record(db, "backup.delete", actor=admin, target_type="backup", target_id=backup_id, ip_address=ip)
+    return Response(status_code=204)

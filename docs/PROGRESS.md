@@ -27,7 +27,7 @@ _Last updated: 2026-11-28_
 | Web | Persistent player store (queue logic, Media Session) | ✅ | Wired to real tracks with the Phase 2 UI |
 | Deploy | Server, web, gateway Dockerfiles; docker-compose.yml; .env.example | 🚧 | Caddyfile validated locally; images build in CI |
 | CI/CD | Lint/type/test workflows; multi-arch GHCR publishing | 🚧 | |
-| Tests | Backend unit + integration (356 tests through Phase 9e) | ✅ | Spotify and MusicBrainz against mock web services; audio analysis against synthesized signals |
+| Tests | Backend unit + integration (361 tests through Phase 10a) | ✅ | Spotify and MusicBrainz against mock web services; audio analysis against synthesized signals |
 | Tests | Playwright e2e (setup, auth, admin, library, playlists, imports, downloads, subscriptions, integrations, metadata, review, smart playlists, discovery, lyrics, Connect, sharing, statistics, security, administration, layout, mobile — 43 tests) | ✅ | Passed locally against API + worker + scheduler behind the real Caddy config; CI blocked by GitHub billing lock |
 | Docs | README, INSTALLATION, CONFIGURATION, TROUBLESHOOTING, API, SECURITY, CONTRIBUTING, AGENTS, CHANGELOG | ✅ | Kept current with each change |
 
@@ -130,8 +130,14 @@ _Last updated: 2026-11-28_
 | 9e: Administration overview, configuration export, content restrictions per user (explicit tracks, library folders) | ✅ | Backend; migration 0019 |
 | 9: Web UI (share dialog, collaboration and activity, notification bell and settings, webhooks, statistics and Wrapped with share cards, privacy, two-factor and single sign-on, admin overview, content restrictions, playlist covers, merging and genre filter) | ✅ | |
 
-## Phase 10
-Not started. See [ROADMAP.md](../ROADMAP.md).
+## Phase 10 — Release preparation
+| Item | Status | Notes |
+|------|--------|-------|
+| 10a: Backups (scheduled, manual, CLI) and tested restores; maintenance mode; low-disk notifications; optional update check | ✅ | Backend; migration 0020; docs/BACKUPS.md |
+| 10b: Performance benchmarks (10k / 100k / 300k tracks) and fixes | ⬜ | |
+| 10c: Security review | ⬜ | |
+| 10d: Web: accessibility (WCAG 2.2 AA), PWA (manifest, service worker, offline tracks), backups and maintenance UI | ⬜ | |
+| 10e: Deployment guides (Unraid template, TrueNAS, Synology, Portainer), ARM64, release workflow, documentation pass | ⬜ | |
 
 ## Known gaps / decisions pending
 - GitHub Actions workflows are manual-only (`workflow_dispatch`) during initial development; automatic CI and image publishing are re-enabled before the first release. Docker is not available on the primary development machine, so container builds are verified once CI runs again.

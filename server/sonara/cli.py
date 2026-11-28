@@ -5,6 +5,8 @@ sonara worker               run a Celery worker
 sonara scheduler            run the scheduler
 sonara migrate              apply database migrations
 sonara reset-password USER  set a new password for USER (prompted)
+sonara backup [--no-secret-key] [--no-artwork] [--output FILE]   write a backup now
+sonara restore FILE [--yes]  replace this installation's data with a backup (stop Sonara first)
 """
 
 from __future__ import annotations
@@ -128,6 +130,55 @@ def cmd_reset_password(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_backup(args: argparse.Namespace) -> int:
+    from pathlib import Path
+
+    from sonara.db.migrations import wait_for_database
+    from sonara.services import backup
+
+    wait_for_database()
+    options = backup.Options(include_secret_key=not args.no_secret_key, include_artwork=not args.no_artwork)
+    path, manifest = backup.create(options, path=Path(args.output) if args.output else None)
+    rows = sum(t["rows"] for t in manifest["tables"].values())
+    print(f"Backup written to {path} ({path.stat().st_size / 1024 / 1024:.1f} MB, {rows} rows, "
+          f"includes: {', '.join(manifest['includes']) or 'database only'}).")  # fmt: skip
+    if "secret_key" in manifest["includes"]:
+        print("It contains the secret key that decrypts stored credentials. Keep it somewhere safe.")
+    return 0
+
+
+def cmd_restore(args: argparse.Namespace) -> int:
+    from pathlib import Path
+
+    from sonara.db.migrations import wait_for_database
+    from sonara.services import backup
+
+    path = Path(args.file)
+    try:
+        info = backup.inspect(path)
+    except (OSError, backup.BackupError) as exc:
+        print(f"Can't use {path}: {exc}", file=sys.stderr)
+        return 1
+    m = info.manifest
+    rows = sum(t["rows"] for t in m["tables"].values())
+    print(f"Backup from {m['created_at']} (Sonara {m['sonara_version']}, revision {m['alembic_revision']}, "
+          f"{rows} rows; includes: {', '.join(m['includes']) or 'database only'}).")  # fmt: skip
+    print(
+        "Restoring REPLACES everything in this installation's database. Stop the api, worker and scheduler first."
+    )
+    if not args.yes and input("Type RESTORE to continue: ").strip() != "RESTORE":
+        print("Cancelled.")
+        return 1
+    wait_for_database()
+    try:
+        backup.restore(path, log=print)
+    except backup.BackupError as exc:
+        print(f"Restore failed: {exc}", file=sys.stderr)
+        return 1
+    print("Restore complete. Start Sonara again.")
+    return 0
+
+
 def cmd_healthcheck(args: argparse.Namespace) -> int:
     import socket
     import urllib.request
@@ -173,6 +224,19 @@ def main(argv: list[str] | None = None) -> int:
     reset = sub.add_parser("reset-password", help="reset a user's password")
     reset.add_argument("username")
     reset.set_defaults(func=cmd_reset_password)
+
+    make_backup = sub.add_parser("backup", help="write a backup of the database, secret key and artwork")
+    make_backup.add_argument("--output", help="file to write (default: a new file in SONARA_BACKUP_DIR)")
+    make_backup.add_argument("--no-secret-key", action="store_true", help="leave the secret key out")
+    make_backup.add_argument("--no-artwork", action="store_true", help="leave artwork out")
+    make_backup.set_defaults(func=cmd_backup)
+
+    restore = sub.add_parser(
+        "restore", help="replace this installation's data with a backup (stop Sonara first)"
+    )
+    restore.add_argument("file")
+    restore.add_argument("--yes", action="store_true", help="don't ask for confirmation")
+    restore.set_defaults(func=cmd_restore)
 
     health = sub.add_parser("healthcheck", help="container healthcheck")
     health.add_argument("role", choices=["api", "worker", "scheduler"])

@@ -61,7 +61,7 @@ Edited in *Settings → Server* or via `PUT /api/v1/settings/{group}`. See [API.
 
 | Group | Highlights |
 |-------|-----------|
-| `audio` | Preferred formats (ordered), default streaming quality, transcoding (on/off, codec, bitrates, `cache_limit_gb` for the transcode cache, default 10 GB), storage limit for managed acquisitions. Transcoding needs FFmpeg (included in the Docker image). |
+| `audio` | Preferred formats (ordered), default streaming quality, transcoding (on/off, codec, bitrates, `cache_limit_gb` for the transcode cache, default 10 GB), storage limit for managed acquisitions, and `offline_downloads` (default on: listeners may keep tracks in their browser for offline listening). Transcoding needs FFmpeg (included in the Docker image). |
 | `library` | Organization template for acquired files (default `{album_artist}/{album}/{disc_track} - {title}`), excluded patterns, and metadata enrichment: `enabled`, `providers` (`musicbrainz` and `coverartarchive` are on by default; `lastfm` needs `SONARA_LASTFM_API_KEY`), `fetch_artwork`, `prefer_embedded_artwork`. Existing files are never reorganized without explicit action. |
 | `background` | Scan schedule, filesystem watching, default playlist sync frequency, download concurrency, metadata refresh interval, automatic categorization, maintenance window. |
 | `accounts` | Public registration (off by default) and the role given to self-registered users. |
@@ -71,6 +71,8 @@ Edited in *Settings → Server* or via `PUT /api/v1/settings/{group}`. See [API.
 | `analysis` | Local audio analysis: `enabled` (default on; needs FFmpeg, included in the Docker image) and `max_minutes` analyzed per file. CPU only. Automatic mood/activity inference follows `background.auto_categorize`. |
 | `metadata` | `precedence`: which source wins for each metadata field after hand-edited (locked) fields — default `authoritative` (identifier-verified provider data), `embedded` (file tags), `enrichment` (provider data found by search), `inferred` (e.g. titles from filenames). Changing it re-resolves the library in the background. Editable with `metadata.edit`. |
 | `oidc` | Single sign-on: `enabled`, `provider_name` (button label), `issuer`, `client_id`, `scopes`, `username_claim`, `auto_register` (create accounts on first sign-in, default off) with `default_role`, `link_by_email` (link to an account with the same **verified** address, default off), `groups_claim` and `allowed_groups`. Register `<SONARA_PUBLIC_URL>/api/v1/auth/oidc/callback` at your provider; the secret goes in `SONARA_OIDC_CLIENT_SECRET`. |
+| `backups` | Scheduled backups: `enabled` (default on), `interval` (`daily`/`weekly`), `keep` (default 7), `include_secret_key`, `include_artwork`. See [BACKUPS.md](BACKUPS.md). |
+| `maintenance` | `maintenance_mode` with a `message` (only administrators can use Sonara meanwhile), and `check_for_updates` (daily GitHub release check, default off). |
 | `notifications` | `webhooks_enabled` (default on) lets users send their notifications to Discord or other services; `allow_private_networks` (default off) also allows `http://` and private-network addresses for services on your own network. Loopback and link-local addresses are always refused. |
 | `lyrics` | `lrclib_enabled` (default on: LRCLIB is free and needs no key), `prefetch` (background lookups, default on), `write_sidecar` (also save fetched synced lyrics as `.lrc` files in managed roots, default off). Editable with `metadata.edit`. |
 

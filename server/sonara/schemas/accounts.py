@@ -121,11 +121,20 @@ class SessionResponse(Schema):
     token: str | None = None
 
 
+class ServerFeatures(Schema):
+    """Server-wide switches the client needs to know about."""
+
+    offline_downloads: bool
+    webhooks: bool
+    single_sign_on: bool
+
+
 class MeResponse(Schema):
     user: UserOut
     preferences: PreferencesOut
     csrf_token: str
     session: SessionInfo
+    features: ServerFeatures
 
 
 class LoginIn(Schema):

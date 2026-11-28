@@ -23,6 +23,11 @@ class ReadinessOut(Schema):
     checks: dict[str, str]
 
 
+class MaintenanceInfo(Schema):
+    enabled: bool
+    message: str
+
+
 class SystemInfo(Schema):
     name: str
     version: str
@@ -30,6 +35,31 @@ class SystemInfo(Schema):
     setup_completed: bool
     registration_open: bool
     server_time: UTCDateTime
+    maintenance: MaintenanceInfo
+
+
+class UpdateStatusOut(Schema):
+    current: str
+    latest: str | None
+    url: str | None
+    available: bool
+    checked_at: str | None
+    error: str | None
+    enabled: bool
+
+
+class BackupOut(Schema):
+    id: uuid.UUID
+    kind: str
+    status: str
+    filename: str | None
+    size_bytes: int | None
+    details: dict[str, Any]
+    error: str | None
+    created_at: UTCDateTime
+    started_at: UTCDateTime | None
+    finished_at: UTCDateTime | None
+    file_present: bool
 
 
 class ServiceHealthOut(Schema):

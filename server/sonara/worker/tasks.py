@@ -181,3 +181,55 @@ def notifications_webhook(self: Any, webhook_id: str, notification: dict[str, An
     if isinstance(outcome, int):
         raise self.retry(countdown=outcome)
     return outcome
+
+
+@celery_app.task(name="maintenance.backup", queue="default")
+def maintenance_backup(record_id: str | None = None, entity_id: str | None = None) -> str:
+    """A backup requested by an administrator (``record_id``) or the scheduled one."""
+    from sonara.services import backup
+    from sonara.services.settings import BackupSettings, get_group
+
+    with session_scope() as db:
+        cfg = get_group(db, "backups", BackupSettings)
+        options = backup.Options(
+            include_secret_key=cfg.include_secret_key, include_artwork=cfg.include_artwork
+        )
+        if record_id:
+            record = db.get(backup.BackupRecord, uuid.UUID(record_id))
+            if record is None or record.status != "queued":
+                return "skipped"
+        else:
+            backup.fail_stale(db)
+            record = backup.queue(db, kind="scheduled", actor_id=None)
+            db.commit()
+        try:
+            backup.run(db, record, options)
+        except Exception as exc:
+            if not record_id:
+                _record("maintenance.backup", entity_id, f"{type(exc).__name__}: {exc}")
+            raise
+        if not record_id:
+            backup.prune(db, cfg.keep)
+    if not record_id:
+        _record("maintenance.backup", entity_id, None)
+    return "completed"
+
+
+@celery_app.task(name="maintenance.disk_check", queue="default")
+def maintenance_disk_check(entity_id: str | None = None) -> list[str]:
+    from sonara.services import maintenance
+
+    with session_scope() as db:
+        low = maintenance.check_disk(db)
+    _record("maintenance.disk_check", entity_id, None)
+    return low
+
+
+@celery_app.task(name="maintenance.update_check", queue="default")
+def maintenance_update_check(entity_id: str | None = None) -> str | None:
+    from sonara.services import maintenance
+
+    with session_scope() as db:
+        status = maintenance.check_updates(db)
+    _record("maintenance.update_check", entity_id, status.error)
+    return status.latest

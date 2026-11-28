@@ -21,6 +21,7 @@ from sonara.schemas.accounts import (
     PasswordChangeIn,
     PreferencesOut,
     RegisterIn,
+    ServerFeatures,
     SessionInfo,
     SessionListItem,
     SessionResponse,
@@ -267,12 +268,19 @@ def refresh(request: Request, response: Response, db: DB, ctx: Auth, ip: ClientI
 
 
 @router.get("/me", response_model=MeResponse)
-def me(ctx: Auth) -> MeResponse:
+def me(ctx: Auth, db: DB) -> MeResponse:
+    from sonara.services.settings import AudioSettings, NotificationSettings, get_group
+
     return MeResponse(
         user=UserOut.from_user(ctx.user),
         preferences=PreferencesOut.from_model(ctx.user.preferences),
         csrf_token=ctx.session.csrf_token,
         session=SessionInfo(id=ctx.session.id, expires_at=ctx.session.expires_at),
+        features=ServerFeatures(
+            offline_downloads=get_group(db, "audio", AudioSettings).offline_downloads,
+            webhooks=get_group(db, "notifications", NotificationSettings).webhooks_enabled,
+            single_sign_on=oidc.configured(oidc.config(db)),
+        ),
     )
 
 

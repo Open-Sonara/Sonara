@@ -71,6 +71,13 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
   spelling-insensitive matching, aliases, an ignore list, review-flagged genres from unknown tags, and
   create/rename/re-parent/merge/delete; tracks and albums filterable by genre (including sub-genres), uncategorized
   and era (decades from release years, future decades automatic). Files scanned before the upgrade are re-read once.
+- Backups and restores (Phase 10): consistent online backups of the database (via `COPY` in one read-only
+  snapshot), the secret key and artwork into one `.tar.gz`; scheduled daily or weekly with retention, manual
+  from the API or `sonara backup`; `sonara restore` rebuilds the schema at the backup's revision, reloads every
+  table, re-checks foreign keys, restores the key and artwork and migrates. No `pg_dump` needed.
+- Maintenance mode (only administrators can use Sonara meanwhile, with a message), low-disk-space notifications,
+  and an optional daily update check against GitHub releases (off by default).
+- `/auth/me` reports server features (offline downloads, webhooks, single sign-on); `audio.offline_downloads`.
 - Web UI for Phase 9: a share dialog (who can open a playlist, viewers and collaborators with their rights),
   playlist badges, "added by", an activity tab and a people tab, "Shared with you" in the sidebar; a notification
   bell with live updates, a notifications page and per-category settings; webhooks (Discord and signed generic)

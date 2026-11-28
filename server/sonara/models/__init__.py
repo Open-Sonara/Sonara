@@ -64,7 +64,7 @@ from sonara.models.playlists import (
     UserRating,
 )
 from sonara.models.subscriptions import SourceSubscription, SourceSyncRun, SubscriptionEntry
-from sonara.models.system import AuditLog, Notification, ScheduledTask, SystemSetting, Webhook
+from sonara.models.system import AuditLog, BackupRecord, Notification, ScheduledTask, SystemSetting, Webhook
 
 __all__ = [
     "AcquisitionSource",
@@ -78,6 +78,7 @@ __all__ = [
     "AudioFingerprint",
     "AuditLog",
     "AuthSession",
+    "BackupRecord",
     "Device",
     "DownloadJob",
     "DuplicateGroup",

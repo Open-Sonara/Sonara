@@ -30,8 +30,10 @@ def system_schedules(db: Session) -> list[SystemSchedule]:
     from sonara.services.settings import (
         AnalysisSettings,
         BackgroundSettings,
+        BackupSettings,
         LibrarySettings,
         LyricsSettings,
+        MaintenanceSettings,
         get_group,
     )
 
@@ -39,7 +41,14 @@ def system_schedules(db: Session) -> list[SystemSchedule]:
     enrichment = get_group(db, "library", LibrarySettings).enrichment
     analysis = get_group(db, "analysis", AnalysisSettings)
     lyrics = get_group(db, "lyrics", LyricsSettings)
+    backups = get_group(db, "backups", BackupSettings)
+    maintenance = get_group(db, "maintenance", MaintenanceSettings)
     return [
+        SystemSchedule(
+            "maintenance.backup", 86400 if backups.interval == "daily" else 7 * 86400, enabled=backups.enabled
+        ),
+        SystemSchedule("maintenance.disk_check", 3600),
+        SystemSchedule("maintenance.update_check", 86400, enabled=maintenance.check_for_updates),
         SystemSchedule("analysis.run", 900, enabled=analysis.enabled),
         SystemSchedule("lyrics.fetch", 900, enabled=lyrics.lrclib_enabled and lyrics.prefetch),
         SystemSchedule("maintenance.purge_sessions", 3600),

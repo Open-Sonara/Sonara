@@ -366,5 +366,5 @@ Play-counting rules: an event counts as a **play** when `played_ms ≥ min(30 s,
 ### `webhooks` — Phase 9 (implemented, migration 0017)
 `id`, `user_id` FK (cascade), `name`, `kind` (`discord`/`generic`), `url_encrypted` bytea and `secret_encrypted` bytea null (Fernet, like provider credentials), `url_hint` (masked address for display), `categories varchar[]` (empty = all), `enabled`, `last_status`, `last_error`, `last_sent_at`, `failures` (consecutive failed deliveries), timestamps. Index on `user_id`.
 
-### `backup_records` — Phase 10
-`id`, `kind`, `path`, `size_bytes`, `status`, `started_at`, `finished_at`, `error`.
+### `backup_records` — Phase 10 (implemented, migration 0020)
+`id`, `kind` (`manual`/`scheduled`), `status` (`queued`/`running`/`completed`/`failed`), `filename` (in `SONARA_BACKUP_DIR`; never a path), `size_bytes`, `details jsonb` (table and row counts, what was included, migration revision), `error`, `created_by_id` FK users null, `created_at`, `started_at`, `finished_at`. Runs interrupted by a worker restart are marked failed after six hours.

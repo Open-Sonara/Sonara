@@ -84,8 +84,12 @@ def put_one(
     put_group(db, group, validated, actor=admin)
     if group == "metadata" and previous is not None and previous != validated:
         dispatch.enqueue_after_commit(db, "metadata.reresolve", queue="default")
-    if group in ("background", "library", "analysis", "lyrics"):
+    if group in ("background", "library", "analysis", "lyrics", "backups", "maintenance"):
         scheduling.ensure_system_schedules(db)
+    if group == "maintenance":
+        from sonara.services import maintenance
+
+        maintenance.invalidate()
     if group in _SETUP_STEP_FOR_GROUP:
         setup_service.mark_step(db, _SETUP_STEP_FOR_GROUP[group])
     audit.record(

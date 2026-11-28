@@ -64,6 +64,8 @@ class AudioSettings(_Group):
     default_streaming_quality: StreamingQuality = "original"
     transcoding: TranscodingSettings = Field(default_factory=TranscodingSettings)
     storage_limit_gb: int | None = Field(default=None, ge=1, le=1_000_000)
+    # Lets the web app keep chosen tracks in the browser for offline listening.
+    offline_downloads: bool = True
 
     @field_validator("preferred_formats")
     @classmethod
@@ -300,6 +302,36 @@ class OidcSettings(_Group):
         return self
 
 
+class BackupSettings(_Group):
+    """Scheduled backups of the database, secret key and artwork into ``SONARA_BACKUP_DIR``. Music isn't
+    included. Keep copies somewhere else too: a backup on the same disk doesn't survive that disk."""
+
+    enabled: bool = True
+    interval: Literal["daily", "weekly"] = "daily"
+    keep: int = Field(default=7, ge=1, le=100)
+    include_secret_key: bool = True
+    include_artwork: bool = True
+
+
+class MaintenanceSettings(_Group):
+    """``maintenance_mode`` keeps everyone but administrators (``system.manage``) out of the app, with
+    ``message`` shown to them; background work continues. ``check_for_updates`` asks GitHub once a day
+    whether a newer Sonara release exists (off by default; nothing about this server is sent)."""
+
+    maintenance_mode: bool = False
+    message: str = Field(default="", max_length=500)
+    check_for_updates: bool = False
+
+
+class UpdateState(_Group):
+    """Result of the last update check (internal)."""
+
+    latest: str | None = None
+    url: str | None = None
+    checked_at: str | None = None
+    error: str | None = None
+
+
 class SetupState(_Group):
     completed: bool = False
     completed_at: str | None = None
@@ -321,8 +353,10 @@ GROUPS: dict[str, type[_Group]] = {
     "lyrics": LyricsSettings,
     "notifications": NotificationSettings,
     "oidc": OidcSettings,
+    "backups": BackupSettings,
+    "maintenance": MaintenanceSettings,
 }
-_INTERNAL_GROUPS: dict[str, type[_Group]] = {"setup": SetupState}
+_INTERNAL_GROUPS: dict[str, type[_Group]] = {"setup": SetupState, "update_state": UpdateState}
 
 
 def _schema(group: str) -> type[_Group]:
