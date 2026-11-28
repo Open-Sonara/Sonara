@@ -13,7 +13,13 @@ Sonara is delivered in phases. Each phase ends with working functionality, autom
 | 7 | Advanced discovery | **Done** |
 | 8 | Advanced playback (incl. LRCLIB lyrics) | **Done** |
 | 9 | Multi-user & statistics | **Done** |
-| 10 | Release preparation | Planned |
+| 10 | Release preparation | **In progress** |
+| 11 | Audio recognition and duplicate tiers | Planned (extended spec §39) |
+| 12 | Sonara Inbox: watched folder and automatic sorting | Planned (§41) |
+| 13 | Sonara Rewind (replaces Wrapped) | Planned (§40) |
+| 14 | Public Now Playing API, events, API keys and widgets | Planned (§36) |
+| 15 | Multi-provider integrations | Planned (§38) |
+| 16 | Music videos | Planned (§37) |
 
 ---
 
@@ -64,6 +70,28 @@ Collaborative playlists with conflict-safe edits and activity history, playlist 
 
 ## Phase 10 — Release preparation
 Benchmarks (10k / 100k / 300k-track libraries), security review, accessibility audit (WCAG 2.2 AA), mobile/PWA hardening (service worker, offline caching), backup/restore testing, ARM64 verification, Unraid template, TrueNAS/Synology/Portainer guides, documentation completion, stable images.
+
+## Extended specification (1.x)
+
+Phases 11–16 come from the extended specification (Part 1, §36–41). They ship as 1.x releases after 1.0.
+
+## Phase 11 — Audio recognition and duplicate tiers
+A modular recognition interface (local Chromaprint, AcoustID with the operator's key and its rate limits, MusicBrainz resolution; optional providers as modules, none paid or required), a permanent local fingerprint store with algorithm and version, recognition jobs for untagged or misnamed files with confidence and review, duplicate tiers (exact file, identical recording, probable, related) with automatic linking only for the first two, configurable duplicate handling (keep both, best, original, smallest, lossless, ask, quarantine), and an unidentified-music dashboard with bulk recognition and approval.
+
+## Phase 12 — Sonara Inbox
+A watched inbox folder (continuous, interval, manual, stable-directory or completion-marker modes) that waits for complete files, identifies, de-duplicates, categorizes and organizes music into destination libraries by prioritized routing rules and conditional folder templates (copy, move, hardlink, reflink; copy-and-verify across filesystems), a quarantine with review, retry and restore, an organization preview and a durable operation journal with rollback.
+
+## Phase 13 — Sonara Rewind
+Rewind replaces Wrapped: weekly to lifetime and custom periods, story cards, an explained entertainment "listening personality", personalized quizzes with verified answers, difficulty and scoring (opt-in leaderboards), generated Rewind playlists, share cards, and a finalized historical archive.
+
+## Phase 14 — Public Now Playing API, events, API keys and widgets
+Now-playing and recently-played endpoints for yourself and (opt-in) public profiles, a versioned event WebSocket and server-sent events with snapshots, sequence numbers and missed-event recovery, scoped API keys, widget tokens and an embeddable widget builder (iframe, script, SVG, PNG, OBS, Markdown), privacy controls, and a developer portal.
+
+## Phase 15 — Multi-provider integrations
+A standard provider interface with declared capabilities and structured capability errors, a universal URL import with previews, a unified recording identity across provider identifiers, an integrations page with status and quotas, and providers added where documented APIs and terms allow.
+
+## Phase 16 — Music videos
+Music videos linked to recordings (official, lyric, live, visualizer, user-provided), embedded provider players and local video files with thumbnails, metadata, transcoding and quality selection, automatic matching with confidence and review, an audio/video switch that keeps the position with configurable offsets, a video player, and video acquisition rules under the existing authorization policy.
 
 ## After 1.0
 OpenSubsonic API compatibility, ListenBrainz/Last.fm scrobbling, Discord Rich Presence, Home Assistant, Chromecast/AirPlay, native apps.

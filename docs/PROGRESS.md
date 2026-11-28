@@ -139,6 +139,16 @@ _Last updated: 2026-11-28_
 | 10d: Web: accessibility (WCAG 2.2 AA), PWA (manifest, service worker, offline tracks), backups and maintenance UI | ⬜ | |
 | 10e: Deployment guides (Portainer, Unraid, Synology, TrueNAS, Raspberry Pi), ARM64 CI smoke test, CI e2e library, documentation pass | 🚧 | Guides and CI jobs done; no single-container Unraid template (multi-container app, documented); images publish when CI runs |
 
+## Phases 11–16 (extended specification, 1.x)
+| Phase | Theme | Status |
+|-------|-------|--------|
+| 11 | Audio recognition and duplicate tiers (§39) | ⬜ |
+| 12 | Sonara Inbox (§41) | ⬜ |
+| 13 | Sonara Rewind (§40) | ⬜ |
+| 14 | Public Now Playing API, events, API keys and widgets (§36) | ⬜ |
+| 15 | Multi-provider integrations (§38) | ⬜ |
+| 16 | Music videos (§37) | ⬜ |
+
 ## Known gaps / decisions pending
 - GitHub Actions workflows are manual-only (`workflow_dispatch`) during initial development; automatic CI and image publishing are re-enabled before the first release. Docker is not available on the primary development machine, so container builds are verified once CI runs again.
 - Symlink-escape unit test is skipped on Windows (symlinks need elevated rights); it runs in CI on Linux.
