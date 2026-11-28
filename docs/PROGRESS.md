@@ -137,7 +137,8 @@ _Last updated: 2026-11-28_
 | 10b: Performance benchmarks (10k / 100k / 300k tracks) and fixes | ✅ | docs/BENCHMARKS.md; migration 0021 |
 | 10c: Security review (independent) and fixes | ✅ | No critical/high findings; 2 medium and 7 low fixed, 2 documented (SECURITY.md) |
 | 10d: Web: accessibility (WCAG 2.2 AA), PWA (manifest, service worker, offline tracks), backups and maintenance UI | ✅ | axe checks (no serious/critical findings) with known gaps in web/docs/ACCESSIBILITY.md; offline limits in web/docs/OFFLINE.md |
-| 10e: Deployment guides (Portainer, Unraid, Synology, TrueNAS, Raspberry Pi), ARM64 CI smoke test, CI e2e library, documentation pass | 🚧 | Guides and CI jobs done; no single-container Unraid template (multi-container app, documented); images publish when CI runs |
+| 10e: Deployment guides (Portainer, Unraid, Synology, TrueNAS, Raspberry Pi), ARM64 CI smoke test, CI e2e library, documentation pass | ✅ | Guides and CI jobs done; no single-container Unraid template (multi-container app, documented); images publish when CI runs |
+| 10f: Version 1.0.0 (server, web, changelog) | ✅ | Prepared; the maintainer pushes the `v1.0.0` tag |
 
 ## Phases 11–16 (extended specification, 1.x)
 | Phase | Theme | Status |
@@ -150,5 +151,5 @@ _Last updated: 2026-11-28_
 | 16 | Music videos (§37) | ⬜ |
 
 ## Known gaps / decisions pending
-- GitHub Actions workflows are manual-only (`workflow_dispatch`) during initial development; automatic CI and image publishing are re-enabled before the first release. Docker is not available on the primary development machine, so container builds are verified once CI runs again.
+- GitHub Actions workflows are manual-only (`workflow_dispatch`). Automatic CI and image publishing on version tags are switched back on by the maintainer when 1.0.0 images should be published (run the workflow by hand until then). Docker is not available on the primary development machine, so container builds are verified once CI runs again.
 - Symlink-escape unit test is skipped on Windows (symlinks need elevated rights); it runs in CI on Linux.

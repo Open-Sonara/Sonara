@@ -4,6 +4,16 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-11-28
+
+The first release: everything below, from the server foundation (Phase 1) to release preparation (Phase 10).
+Highlights: library scanning, tagging and streaming with transcoding; playlists, imports from Spotify exports and
+other services, and authorized acquisition; categorization by genre, mood, language and era; discovery (home,
+radio, mixes, smart playlists); the advanced player with lyrics, gapless/crossfade and Sonara Connect; sharing,
+notifications, webhooks, statistics, two-factor sign-in and single sign-on; backups, maintenance mode, an
+installable web app with offline listening, measured performance at 300 000 tracks and an independent security
+review. Upgrading from development builds: see docs/INSTALLATION.md (the default layout moved under `/data`).
+
 ### Changed
 - The project moved to the Open-Sonara organization: github.com/Open-Sonara/Sonara; container images are
   published as `ghcr.io/open-sonara/sonara-server`, `-web` and `-gateway`.

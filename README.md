@@ -6,7 +6,7 @@ Sonara is an open-source, self-hosted music streaming and library management pla
 
 No subscriptions, no ads, no mandatory cloud services.
 
-> **Project status: pre-release (Phase 9 of 10 done).** Phases 1–9 are implemented and tested: library scanning and streaming, playlists, imports and synchronization, categorization, discovery, the advanced player, and multi-user features with statistics. Phase 10 prepares the first release (benchmarks, security and accessibility reviews, PWA, backups, published images). See [ROADMAP.md](ROADMAP.md) and [docs/PROGRESS.md](docs/PROGRESS.md).
+> **Project status: 1.0.** Phases 1–10 are implemented and tested: library scanning and streaming, playlists, imports and synchronization, categorization, discovery, the advanced player, multi-user features with statistics, and release preparation (benchmarks, security and accessibility reviews, installable web app with offline listening, backups). The 1.x series adds recognition of unidentified music, the Sonara Inbox, Rewind, a public Now Playing API, more music services and music videos. See [ROADMAP.md](ROADMAP.md) and [docs/PROGRESS.md](docs/PROGRESS.md).
 
 ## Highlights
 

@@ -15,7 +15,7 @@ Sonara has two kinds of configuration:
 | `SONARA_PORT` | `8080` | Host port of the gateway (UI + API). |
 | `SONARA_MUSIC_PATH` | `./music` | Host folder mounted at `/data/music`. |
 | `SONARA_DATA_PATH` | `./data` | Host folder mounted at `/data` (config, artwork, cache, backups, downloads, inbox, quarantine). |
-| `SONARA_VERSION` | `latest` | Image tag: `latest`, a version (`0.1.0`) or `edge`. |
+| `SONARA_VERSION` | `latest` | Image tag: `latest`, a version (`1.0.0`) or `edge`. |
 | `PUID` / `PGID` | `1000` / `1000` | User/group the server processes run as. `0` is refused. |
 | `TZ` | `Etc/UTC` | Time zone (used for schedules such as the maintenance hour). |
 | `SONARA_GATEWAY_TRUSTED_PROXIES` | `private_ranges` | Proxies the gateway trusts for `X-Forwarded-*` (Caddy syntax: CIDRs or `private_ranges`). |

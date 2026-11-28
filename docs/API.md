@@ -80,7 +80,7 @@ Readiness: database and Redis reachable, migrations applied. → `200 {"status":
 ```json
 {
   "name": "Sonara",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "api_version": "v1",
   "setup_completed": true,
   "registration_open": false,
@@ -92,7 +92,7 @@ Readiness: database and Redis reachable, migrations applied. → `200 {"status":
 ### `GET /system/status` ✅ (permission `system.view`)
 ```json
 {
-  "version": "0.1.0",
+  "version": "1.0.0",
   "started_at": "2026-11-27T17:00:00Z",
   "services": {
     "database":  { "status": "ok", "latency_ms": 1.2, "detail": "PostgreSQL 17.6" },
