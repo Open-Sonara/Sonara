@@ -96,6 +96,8 @@ export interface Preferences {
   accent_color: string | null;
   streaming_quality: StreamingQuality;
   custom_bitrate_kbps: number | null;
+  /** Phase 13: IANA zone for Rewind days (null = UTC). Kept when a PUT leaves it out. */
+  timezone?: string | null;
   preferences: Record<string, unknown>;
 }
 
@@ -995,6 +997,7 @@ export interface SettingsGroups extends AllSettings {
   lyrics: LyricsSettings;
   recognition: RecognitionSettings;
   duplicates: DuplicateSettings;
+  inbox: InboxSettings;
 }
 
 export type AnySettingsGroup = keyof SettingsGroups;
@@ -1565,6 +1568,8 @@ export interface FingerprintCounts {
 }
 
 export interface RecognitionSummary {
+  /** The `recognition` settings group switch. */
+  enabled: boolean;
   unidentified: number;
   jobs: Partial<Record<RecognitionStatus, number>>;
   needs_review: number;
@@ -1942,7 +1947,7 @@ export interface NotificationSettings {
 }
 
 // ---------------------------------------------------------------------------
-// Listening statistics and Sonara Wrapped (Phase 9b)
+// Listening statistics (Phase 9b)
 
 export type StatsRange = "7d" | "30d" | "90d" | "365d" | "all";
 
@@ -2058,40 +2063,6 @@ export interface Discovery {
   artist: StatsArtistCard;
   first_played_at: ISODateTime;
   plays: number;
-}
-
-export interface Wrapped {
-  period: StatsPeriod;
-  available: boolean;
-  listening_ms: number;
-  minutes: number;
-  plays: number;
-  completed: number;
-  skips: number;
-  tracks: number;
-  artists: number;
-  albums: number;
-  active_days: number;
-  new_artists: number;
-  top_tracks: TrackStat[];
-  top_artists: ArtistStat[];
-  top_albums: AlbumStat[];
-  top_genres: GenreStat[];
-  genre_count: number;
-  genre_diversity: number | null;
-  top_hour: number | null;
-  top_weekday: number | null;
-  busiest_day: BucketStat | null;
-  longest_streak: Streak;
-  first_play: { track: ApiTrack | null; played_at: ISODateTime } | null;
-  months: BucketStat[];
-  previous_listening_ms: number | null;
-}
-
-export interface WrappedYear {
-  year: number;
-  plays: number;
-  months: { month: number; plays: number }[];
 }
 
 // ---------------------------------------------------------------------------
@@ -2229,4 +2200,298 @@ export interface UpdateStatus {
   checked_at: ISODateTime | null;
   error: string | null;
   enabled: boolean;
+}
+
+// ---------------------------------------------------------------------------
+// Phase 12: Sonara Inbox (`library.manage`)
+
+export type InboxMode = "continuous" | "every_5_minutes" | "hourly" | "daily" | "manual";
+export type InboxOperation = "move" | "copy" | "hardlink" | "reflink";
+export type InboxReason = "unknown_recording" | "corrupt" | "unsupported" | "uncertain_metadata" | "duplicate" | "conflict" | "permissions" | "no_library";
+export type InboxItemStatus = "planned" | "importing" | "imported" | "quarantined" | "skipped" | "failed" | "restored" | "deleted" | "rolled_back";
+export type InboxRunStatus = "queued" | "running" | "completed" | "failed" | "rolled_back";
+
+export interface InboxStatus {
+  enabled: boolean;
+  mode: InboxMode;
+  path: string;
+  exists: boolean;
+  writable: boolean;
+  quarantine_path: string;
+  pending: { ready: number; waiting: number; other_files: number; bytes: number };
+  quarantined: number;
+  /** Runs refuse to start while any are listed. */
+  problems: string[];
+  last_run_id: UUID | null;
+  last_run_at: ISODateTime | null;
+}
+
+export interface InboxRun {
+  id: UUID;
+  trigger: "schedule" | "manual" | "preview" | (string & {});
+  dry_run: boolean;
+  status: InboxRunStatus | (string & {});
+  counts: Partial<Record<"imported" | "quarantined" | "skipped" | "failed" | "planned" | "waiting" | "other_files" | "deferred", number>>;
+  usage: { planned_bytes?: number; additional_bytes?: number; free_bytes?: Record<string, number | null> };
+  error: string | null;
+  started_at: ISODateTime | null;
+  finished_at: ISODateTime | null;
+  created_at: ISODateTime;
+}
+
+export interface InboxItemDetails {
+  tags?: Record<string, unknown>;
+  source?: "tags" | "recognition" | "person" | (string & {});
+  changes?: Record<string, [unknown, unknown]>;
+  candidates?: { title?: string | null; artist?: string | null; album?: string | null; score?: number; recording_id?: string | null; track_id?: string | null }[];
+  recognized?: unknown;
+  duplicate_tier?: number | null;
+  template?: string | null;
+  rule?: string | null;
+  codec?: string | null;
+  bitrate?: number | null;
+  lossless?: boolean | null;
+  [key: string]: unknown;
+}
+
+export interface InboxItem {
+  id: UUID;
+  run_id: UUID;
+  source_path: string;
+  batch: string;
+  size_bytes: number;
+  status: InboxItemStatus | (string & {});
+  reason: InboxReason | (string & {}) | null;
+  operation: InboxOperation | (string & {}) | null;
+  destination_root_id: UUID | null;
+  destination_path: string | null;
+  quarantine_path: string | null;
+  details: InboxItemDetails;
+  score: number | null;
+  duplicate_of_track_id: UUID | null;
+  track_id: UUID | null;
+  error: string | null;
+  created_at: ISODateTime;
+  updated_at: ISODateTime;
+}
+
+export type InboxRuleField = "codec" | "lossless" | "genre" | "language" | "album_type" | "artist" | "album_artist" | "compilation" | "soundtrack";
+
+export interface InboxRule {
+  name: string;
+  /** 0–1000, lowest first. */
+  priority: number;
+  field: InboxRuleField;
+  operator: "equals" | "contains" | "in";
+  value: string;
+  root_id: string;
+}
+
+export type InboxTemplateKind = "default" | "single" | "compilation" | "various_artists" | "soundtrack" | "multi_disc" | "unidentified";
+
+export interface InboxTemplates {
+  default: string;
+  single: string | null;
+  compilation: string | null;
+  various_artists: string | null;
+  soundtrack: string | null;
+  multi_disc: string | null;
+  unidentified: string | null;
+}
+
+/** Settings group `inbox` (`library.manage`); off by default. */
+export interface InboxSettings {
+  enabled: boolean;
+  mode: InboxMode;
+  readiness: "stable" | "marker";
+  stable_seconds: number;
+  marker_name: string;
+  operation: InboxOperation;
+  default_root_id: string | null;
+  rules: InboxRule[];
+  templates: InboxTemplates;
+  identify: boolean;
+  unidentified: "quarantine" | "import";
+  duplicates: "quarantine" | "skip" | "import";
+  quarantine_operation: "move" | "copy";
+  remove_empty_folders: boolean;
+}
+
+export interface InboxRetryBody {
+  title?: string;
+  artist?: string;
+  album?: string;
+  root_id?: string;
+  allow_duplicate?: boolean;
+  allow_unidentified?: boolean;
+}
+
+// ---------------------------------------------------------------------------
+// Phase 13: Sonara Rewind (`library.stream`); replaces Wrapped
+
+export type RewindKind = "week" | "month" | "quarter" | "year" | "lifetime" | "custom";
+
+export interface RewindTrackSnap {
+  id: string;
+  title: string;
+  artists: string[];
+  album: string | null;
+  album_id: string | null;
+  artwork_id: string | null;
+  year: number | null;
+}
+
+export interface RewindArtistSnap {
+  id: string;
+  name: string;
+  artwork_id: string | null;
+}
+
+export interface RewindAlbumSnap {
+  id: string;
+  title: string;
+  artist: string | null;
+  artwork_id: string | null;
+  year: number | null;
+}
+
+export type RewindCard =
+  | { type: "listening_time"; minutes: number; hours: number; previous_minutes: number | null }
+  | { type: "variety"; tracks: number; artists: number; albums: number }
+  | { type: "albums_discovered"; count: number }
+  | { type: "top_track"; track: RewindTrackSnap | null; plays: number; runners_up: { track: RewindTrackSnap | null; plays: number }[] }
+  | { type: "top_artist"; artist: RewindArtistSnap; plays: number; runners_up: { artist: RewindArtistSnap; plays: number }[] }
+  | { type: "top_album"; album: RewindAlbumSnap; plays: number; runners_up: { album: RewindAlbumSnap; plays: number }[] }
+  | { type: "top_genre"; genre: string; share: number; others: { genre: string; share: number }[] }
+  | { type: "top_decade"; decade: string; share: number }
+  | { type: "longest_streak"; days: number; start: string; end: string }
+  | { type: "busiest_day"; date: string; minutes: number; plays: number }
+  | { type: "top_hour"; hour: number }
+  | { type: "first_track" | "last_track"; track: RewindTrackSnap | null; played_at: string }
+  | { type: "repeat_day"; track: RewindTrackSnap | null; date: string; plays: number }
+  | { type: "rising_artist"; artist: RewindArtistSnap; plays: number; previous_plays: number }
+  | { type: "new_favorites"; artists: { artist: RewindArtistSnap; plays: number }[] }
+  | { type: "genre_shift"; gained?: { genre: string; from: number; to: number }; lost?: { genre: string; from: number; to: number } };
+
+export type RewindCardType = RewindCard["type"];
+
+export interface RewindPersonality {
+  code: string;
+  name: string;
+  summary: string;
+  reasons: string[];
+  runner_up: { code: string; name: string } | null;
+  note: string;
+}
+
+export interface RewindReport {
+  version: number;
+  kind: RewindKind;
+  period: { key: string; start: string | null; end: string | null; first_day: string; last_day: string; days: number; tz: string };
+  totals: { listening_ms: number; plays: number; completed: number; skips: number; tracks: number; artists: number; albums: number; active_days: number };
+  available: boolean;
+  cards: RewindCard[];
+  personality: RewindPersonality | null;
+  metrics?: Record<string, unknown>;
+  finalized: boolean;
+  stored: boolean;
+  generated_at: string;
+}
+
+export interface RewindPeriods {
+  tz: string;
+  years: { year: number; plays: number; quarters: { quarter: number; plays: number }[]; months: { month: number; plays: number }[] }[];
+}
+
+export interface RewindArchiveItem {
+  period_key: string;
+  kind: RewindKind;
+  first_day: string;
+  last_day: string;
+  available: boolean;
+  minutes: number;
+  plays: number;
+  artists: number;
+  top_track: RewindTrackSnap | null;
+  top_artist: RewindArtistSnap | null;
+  personality: string | null;
+  generated_at: string;
+}
+
+export interface RewindPlaylist {
+  key: string;
+  name: string;
+  description: string;
+  track_ids: string[];
+  track_count: number;
+}
+
+export type QuizDifficulty = "easy" | "normal" | "hard" | "expert";
+
+export interface QuizClip {
+  track_id: string;
+  start_s: number;
+  duration_s: number;
+}
+
+export interface QuizQuestion {
+  type: string;
+  prompt: string;
+  media: { clip?: QuizClip; artwork_id?: string };
+  choices: { label: string; track_id?: string; artist_id?: string; album_id?: string }[];
+}
+
+export interface QuizAnswerRecord {
+  question: number;
+  choice: number;
+  correct: boolean;
+  points: number;
+  elapsed_ms: number | null;
+}
+
+export interface RewindQuiz {
+  id: string;
+  period: string | null;
+  difficulty: QuizDifficulty;
+  challenge_id: string | null;
+  time_bonus: boolean;
+  questions: QuizQuestion[];
+  answers: QuizAnswerRecord[];
+  score: number;
+  correct: number;
+  streak: number;
+  finished_at: string | null;
+}
+
+export interface QuizAnswerResult {
+  correct: boolean;
+  correct_choice: number;
+  explanation: string | null;
+  points: number;
+  score: number;
+  streak: number;
+}
+
+export interface QuizFinishResult {
+  score: number;
+  correct: number;
+  questions: number;
+  accuracy: number;
+  best_streak: number;
+  high_score: number;
+  new_high_score: boolean;
+  achievements: { code: string; name: string }[];
+}
+
+export interface RewindAchievements {
+  items: { code: string; name: string; earned_at: string | null }[];
+  high_scores: Partial<Record<QuizDifficulty, number>>;
+}
+
+export interface RewindChallenge {
+  code: string;
+  name: string;
+  difficulty: QuizDifficulty;
+  questions: number;
+  expires_at: string | null;
 }

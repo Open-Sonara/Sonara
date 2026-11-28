@@ -22,6 +22,7 @@ export const SETTINGS_GROUP_LABELS: Record<AnySettingsGroup, string> = {
   lyrics: "Lyrics settings",
   recognition: "Recognition settings",
   duplicates: "Duplicate settings",
+  inbox: "Inbox settings",
   notifications: "Notification settings",
   backups: "Backup settings",
   maintenance: "Maintenance settings",

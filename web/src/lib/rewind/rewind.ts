@@ -1,0 +1,269 @@
+import type { QuizClip, QuizDifficulty, RewindCard, RewindCardType, RewindKind, RewindPersonality, RewindQuiz, RewindReport } from "@/lib/api/types";
+
+// --- periods ------------------------------------------------------------------------------------------------------
+
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+const SHORT_MONTHS = MONTHS.map((m) => m.slice(0, 3));
+
+const pad = (n: number) => String(n).padStart(2, "0");
+
+export const yearKey = (year: number) => String(year);
+export const quarterKey = (year: number, quarter: number) => `${year}-Q${quarter}`;
+export const monthKey = (year: number, month: number) => `${year}-${pad(month)}`;
+
+/** The ISO 8601 week a local date belongs to (weeks start on Monday; week 1 holds the first Thursday). */
+export function isoWeek(date: Date): { year: number; week: number } {
+  const d = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
+  const day = d.getUTCDay() || 7;
+  d.setUTCDate(d.getUTCDate() + 4 - day);
+  const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
+  const week = Math.ceil(((d.getTime() - yearStart.getTime()) / 86_400_000 + 1) / 7);
+  return { year: d.getUTCFullYear(), week };
+}
+
+export function weekKey(date: Date): string {
+  const { year, week } = isoWeek(date);
+  return `${year}-W${pad(week)}`;
+}
+
+export function customKey(from: string, to: string): string {
+  return `${from}..${to}`;
+}
+
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+function validDate(value: string): boolean {
+  if (!DATE.test(value)) return false;
+  const [y, m, d] = value.split("-").map(Number);
+  const date = new Date(Date.UTC(y, m - 1, d));
+  return date.getUTCFullYear() === y && date.getUTCMonth() === m - 1 && date.getUTCDate() === d;
+}
+
+export type ParsedPeriod =
+  | { kind: "year"; year: number }
+  | { kind: "quarter"; year: number; quarter: number }
+  | { kind: "month"; year: number; month: number }
+  | { kind: "week"; year: number; week: number }
+  | { kind: "lifetime" }
+  | { kind: "custom"; from: string; to: string };
+
+/** Reads a Rewind period key (2026 · 2026-Q4 · 2026-11 · 2026-W47 · all · 2026-01-15..2026-03-31), or null. */
+export function parsePeriodKey(key: string): ParsedPeriod | null {
+  if (key === "all") return { kind: "lifetime" };
+  let m: RegExpMatchArray | null;
+  if ((m = key.match(/^(\d{4})$/))) return { kind: "year", year: Number(m[1]) };
+  if ((m = key.match(/^(\d{4})-Q([1-4])$/))) return { kind: "quarter", year: Number(m[1]), quarter: Number(m[2]) };
+  if ((m = key.match(/^(\d{4})-(\d{2})$/)) && Number(m[2]) >= 1 && Number(m[2]) <= 12) return { kind: "month", year: Number(m[1]), month: Number(m[2]) };
+  if ((m = key.match(/^(\d{4})-W(\d{2})$/)) && Number(m[2]) >= 1 && Number(m[2]) <= 53) return { kind: "week", year: Number(m[1]), week: Number(m[2]) };
+  if ((m = key.match(/^(\d{4}-\d{2}-\d{2})\.\.(\d{4}-\d{2}-\d{2})$/)) && validDate(m[1]) && validDate(m[2]) && m[1] <= m[2]) return { kind: "custom", from: m[1], to: m[2] };
+  return null;
+}
+
+function shortDate(day: string, withYear: boolean): string {
+  const [y, m, d] = day.split("-").map(Number);
+  return `${SHORT_MONTHS[m - 1]} ${d}${withYear ? `, ${y}` : ""}`;
+}
+
+/** "2026", "Q4 2026", "November 2026", "Week 47, 2026", "All time", "Jan 15 – Mar 31, 2026". */
+export function periodTitle(key: string): string {
+  const p = parsePeriodKey(key);
+  if (!p) return key;
+  switch (p.kind) {
+    case "year":
+      return String(p.year);
+    case "quarter":
+      return `Q${p.quarter} ${p.year}`;
+    case "month":
+      return `${MONTHS[p.month - 1]} ${p.year}`;
+    case "week":
+      return `Week ${p.week}, ${p.year}`;
+    case "lifetime":
+      return "All time";
+    case "custom": {
+      const sameYear = p.from.slice(0, 4) === p.to.slice(0, 4);
+      return `${shortDate(p.from, !sameYear)} – ${shortDate(p.to, true)}`;
+    }
+  }
+}
+
+export const KIND_LABELS: Record<RewindKind, string> = {
+  week: "Week",
+  month: "Month",
+  quarter: "Quarter",
+  year: "Year",
+  lifetime: "All time",
+  custom: "Custom range",
+};
+
+/** "your year", "your month"… for sentences. */
+export function spanWords(kind: RewindKind): string {
+  switch (kind) {
+    case "year":
+      return "your year";
+    case "month":
+      return "your month";
+    case "quarter":
+      return "your quarter";
+    case "week":
+      return "your week";
+    case "lifetime":
+      return "all your listening";
+    default:
+      return "this stretch";
+  }
+}
+
+export function monthName(month: number): string {
+  return MONTHS[month - 1] ?? String(month);
+}
+
+/** The browser's IANA time zone, if it reports one. */
+export function browserTimeZone(): string | null {
+  try {
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    return zone && zone.length <= 64 ? zone : null;
+  } catch {
+    return null;
+  }
+}
+
+// --- the story ----------------------------------------------------------------------------------------------------
+
+/** Card types this client draws, in the order the server sends them. Unknown future types are skipped. */
+export const CARD_TYPES: RewindCardType[] = [
+  "listening_time",
+  "variety",
+  "albums_discovered",
+  "top_track",
+  "top_artist",
+  "top_album",
+  "top_genre",
+  "top_decade",
+  "longest_streak",
+  "busiest_day",
+  "top_hour",
+  "first_track",
+  "last_track",
+  "repeat_day",
+  "rising_artist",
+  "new_favorites",
+  "genre_shift",
+];
+
+export type StorySlide = { kind: "card"; card: RewindCard } | { kind: "personality"; personality: RewindPersonality };
+
+/** The slides to show: only cards the report contains (never padded), then the personality when there is one. */
+export function storySlides(report: Pick<RewindReport, "available" | "cards" | "personality">): StorySlide[] {
+  if (!report.available) return [];
+  const known = new Set<string>(CARD_TYPES);
+  const slides: StorySlide[] = report.cards.filter((c) => known.has(c.type) && cardHasContent(c)).map((card) => ({ kind: "card" as const, card }));
+  if (report.personality) slides.push({ kind: "personality", personality: report.personality });
+  return slides;
+}
+
+/** Cards whose subject is missing (a deleted track) are left out instead of drawn half-empty. */
+function cardHasContent(card: RewindCard): boolean {
+  switch (card.type) {
+    case "top_track":
+    case "first_track":
+    case "last_track":
+    case "repeat_day":
+      return Boolean(card.track);
+    case "new_favorites":
+      return card.artists.length > 0;
+    case "genre_shift":
+      return Boolean(card.gained || card.lost);
+    default:
+      return true;
+  }
+}
+
+export const SLIDE_TITLES: Record<RewindCardType | "personality", string> = {
+  listening_time: "Listening time",
+  variety: "Variety",
+  albums_discovered: "Albums discovered",
+  top_track: "Top track",
+  top_artist: "Top artist",
+  top_album: "Top album",
+  top_genre: "Top genre",
+  top_decade: "Top decade",
+  longest_streak: "Longest streak",
+  busiest_day: "Busiest day",
+  top_hour: "Peak hour",
+  first_track: "First track",
+  last_track: "Last track",
+  repeat_day: "On repeat",
+  rising_artist: "Rising artist",
+  new_favorites: "New favorites",
+  genre_shift: "Genre shift",
+  personality: "Listening personality",
+};
+
+export function slideTitle(slide: StorySlide): string {
+  return slide.kind === "personality" ? SLIDE_TITLES.personality : SLIDE_TITLES[slide.card.type];
+}
+
+/** 0.4567 → "46%". */
+export function sharePercent(share: number): string {
+  return `${Math.round(Math.max(0, Math.min(1, share)) * 100)}%`;
+}
+
+/** "+12% on the previous period" / "−5%…" / null when there's nothing to compare. */
+export function changeText(now: number, before: number | null | undefined): string | null {
+  if (before === null || before === undefined || before <= 0) return null;
+  const pct = Math.round(((now - before) / before) * 100);
+  if (pct === 0) return "The same as the period before";
+  return `${pct > 0 ? "+" : "−"}${Math.abs(pct)}% on the period before`;
+}
+
+export function plural(n: number, one: string, many = `${one}s`): string {
+  return `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
+}
+
+export function artworkSrc(id: string | null | undefined, size: 128 | 256 | 512 = 512): string | null {
+  return id ? `/api/v1/artwork/${encodeURIComponent(id)}?size=${size}` : null;
+}
+
+// --- quizzes ------------------------------------------------------------------------------------------------------
+
+export const DIFFICULTIES: { value: QuizDifficulty; label: string; description: string; multiplier: number }[] = [
+  { value: "easy", label: "Easy", description: "Your most played music, 15-second clips.", multiplier: 1 },
+  { value: "normal", label: "Normal", description: "Everything you played, 10-second clips.", multiplier: 1.5 },
+  { value: "hard", label: "Hard", description: "Less played music, 5-second clips and closer choices.", multiplier: 2 },
+  { value: "expert", label: "Expert", description: "Rarely played music and 3-second clips.", multiplier: 3 },
+];
+
+export function difficultyLabel(d: string): string {
+  return DIFFICULTIES.find((x) => x.value === d)?.label ?? d;
+}
+
+/** The first question not answered yet, or null when every one is. */
+export function nextQuestion(quiz: Pick<RewindQuiz, "questions" | "answers">): number | null {
+  const answered = new Set(quiz.answers.map((a) => a.question));
+  const index = quiz.questions.findIndex((_, i) => !answered.has(i));
+  return index === -1 ? null : index;
+}
+
+export function accuracyText(accuracy: number): string {
+  return `${Math.round(Math.max(0, Math.min(1, accuracy)) * 100)}%`;
+}
+
+/** "+150 points · streak 3" after an answer. */
+export function answerSummary(result: { correct: boolean; points: number; streak: number }): string {
+  if (!result.correct) return "No points this time; the streak starts over.";
+  return `+${result.points.toLocaleString("en-US")} points${result.streak > 1 ? ` · streak ${result.streak}` : ""}`;
+}
+
+/** Where a clip stops (seconds into the track). */
+export function clipEnd(clip: QuizClip): number {
+  return clip.start_s + clip.duration_s;
+}
+
+/** Questions whose answer would be given away by showing the media's metadata. */
+export function hidesTitle(type: string): boolean {
+  return type === "guess_song" || type === "genre_challenge";
+}
+
+export function challengeLink(origin: string, code: string): string {
+  return `${origin.replace(/\/+$/, "")}/rewind/challenge/${encodeURIComponent(code)}`;
+}

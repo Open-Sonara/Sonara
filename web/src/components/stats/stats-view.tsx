@@ -10,7 +10,7 @@ import { TrackRow } from "@/components/library/track-list";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { EmptyState, ErrorState } from "@/components/ui/states";
-import { statisticsApi } from "@/lib/api/endpoints";
+import { rewindApi, statisticsApi } from "@/lib/api/endpoints";
 import { queryKeys } from "@/lib/api/query-keys";
 import type { HistoryBucket, StatsOverview } from "@/lib/api/types";
 import { useCurrentUser } from "@/lib/auth/auth-provider";
@@ -47,8 +47,8 @@ function usePeriod() {
 }
 
 function PeriodPicker({ choice, onChange, tz }: { choice: PeriodChoice; onChange: (c: PeriodChoice) => void; tz: string }) {
-  const periods = useQuery({ queryKey: queryKeys.wrappedPeriods(tz), queryFn: () => statisticsApi.wrappedPeriods(tz), staleTime: 5 * 60_000 });
-  const years = periods.data?.items ?? [];
+  const periods = useQuery({ queryKey: [...queryKeys.rewindPeriods, tz], queryFn: () => rewindApi.periods(tz), staleTime: 5 * 60_000 });
+  const years = periods.data?.years ?? [];
   const value = periodKey(choice);
   const listed = (key: string) => RANGE_OPTIONS.some((o) => o.range === key) || years.some((y) => String(y.year) === key || y.months.some((m) => `${y.year}-${String(m.month).padStart(2, "0")}` === key));
   return (
@@ -263,8 +263,8 @@ export function StatsView() {
   const keyPart = `${periodKey(choice)}|${tz}`;
   const overview = useQuery({ queryKey: queryKeys.stats("overview", keyPart), queryFn: () => statisticsApi.overview(params) });
   const thisYear = new Date().getFullYear();
-  const periods = useQuery({ queryKey: queryKeys.wrappedPeriods(tz), queryFn: () => statisticsApi.wrappedPeriods(tz), staleTime: 5 * 60_000 });
-  const wrappedYear = periods.data?.items.find((y) => y.year === thisYear)?.year ?? periods.data?.items.find((y) => y.year === thisYear - 1)?.year ?? null;
+  const periods = useQuery({ queryKey: [...queryKeys.rewindPeriods, tz], queryFn: () => rewindApi.periods(tz), staleTime: 5 * 60_000 });
+  const rewindYear = periods.data?.years.find((y) => y.year === thisYear)?.year ?? periods.data?.years.find((y) => y.year === thisYear - 1)?.year ?? null;
   const historyOff = overview.data ? !overview.data.history_enabled : !user.history_enabled;
 
   return (
@@ -275,10 +275,10 @@ export function StatsView() {
         actions={
           <div className="flex flex-wrap items-end gap-2">
             <PeriodPicker choice={choice} onChange={setChoice} tz={tz} />
-            {wrappedYear && (
+            {rewindYear && (
               <Button asChild variant="outline" className="h-9">
-                <Link href={`/wrapped/${wrappedYear}`}>
-                  <Gift aria-hidden /> Your {wrappedYear} Wrapped
+                <Link href={`/rewind/${rewindYear}`}>
+                  <Gift aria-hidden /> Your {rewindYear} Rewind
                 </Link>
               </Button>
             )}

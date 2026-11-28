@@ -1,6 +1,4 @@
 import { describe, expect, it } from "vitest";
-import type { Wrapped } from "@/lib/api/types";
-import { cardFileName, cardStrings, composeCard } from "./share-card";
 import {
   axisScale,
   bucketLabel,
@@ -125,52 +123,3 @@ describe("chart helpers", () => {
   });
 });
 
-describe("share card", () => {
-  const wrapped = {
-    period: { key: "2026", start: null, end: "", first_day: "2026-01-01", last_day: "2026-11-28", days: 332, tz: "UTC" },
-    available: true,
-    listening_ms: 7_200_000,
-    minutes: 1234,
-    plays: 310,
-    completed: 250,
-    skips: 12,
-    tracks: 80,
-    artists: 25,
-    albums: 30,
-    active_days: 90,
-    new_artists: 7,
-    top_tracks: [
-      { track: { id: "t1", title: "Afterglow", artists: [{ id: "a1", name: "Nova Lines" }], artwork_url: "/api/v1/artwork/x" }, plays: 20, listening_ms: 1, skips: 0, last_played_at: null },
-    ],
-    top_artists: [{ artist: { id: "a1", name: "Nova Lines", artwork_url: "/api/v1/artwork/a" }, plays: 40, listening_ms: 1, tracks: 5 }],
-    top_albums: [],
-    top_genres: [],
-    genre_count: 3,
-    genre_diversity: 0.5,
-    top_hour: 21,
-    top_weekday: 5,
-    busiest_day: null,
-    longest_streak: { days: 9, start: "2026-03-01", end: "2026-03-09" },
-    first_play: null,
-    months: [],
-    previous_listening_ms: null,
-  } as unknown as Wrapped;
-
-  it("shows only the listener's figures and names, never the server address", () => {
-    const card = composeCard(wrapped, { periodTitle: "2026", isYear: true, displayName: null });
-    const text = cardStrings(card).join(" | ");
-    expect(text).toContain("1,234");
-    expect(text).toContain("Nova Lines");
-    expect(text).toContain("1. Afterglow — Nova Lines");
-    expect(text).toContain("My year in music");
-    expect(text).not.toContain(window.location.host);
-    expect(text).not.toMatch(/https?:\/\/|localhost|\/api\//);
-    expect(card.artworkUrl).toBe("/api/v1/artwork/a?size=512");
-  });
-
-  it("adds the display name only when asked", () => {
-    expect(composeCard(wrapped, { periodTitle: "March 2026", isYear: false, displayName: "Zoey" }).owner).toBe("Zoey’s month in music");
-    expect(composeCard(wrapped, { periodTitle: "2026", isYear: true, displayName: "  " }).owner).toBe("My year in music");
-    expect(cardFileName("2026-03")).toBe("sonara-wrapped-2026-03.png");
-  });
-});

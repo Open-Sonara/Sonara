@@ -48,7 +48,7 @@ function HistoryCollection() {
       <SwitchRow
         className="py-0"
         title="Collect listening history"
-        description="When on, Sonara records what you play for Recently Played, your statistics, Wrapped and recommendations. When off, nothing new is recorded; what’s already there stays until you delete it."
+        description="When on, Sonara records what you play for Recently Played, your statistics, Rewind and recommendations. When off, nothing new is recorded; what’s already there stays until you delete it."
         control={(p) => (
           <Switch {...p} checked={toggle.isPending ? toggle.variables : user.history_enabled} disabled={toggle.isPending} onCheckedChange={(v) => toggle.mutate(v)} />
         )}
@@ -78,7 +78,7 @@ function DeleteHistory() {
         title={scope === "all" ? "Delete all your listening history?" : `Delete plays ${chosen.phrase}?`}
         description={
           scope === "all"
-            ? "Every recorded play goes, and with it your statistics and Wrapped. It can’t be undone."
+            ? "Every recorded play goes, and with it your statistics and Rewind. It can’t be undone."
             : `Plays that started ${chosen.phrase.replace("from ", "in ")} are deleted, and your statistics are rebuilt without them. It can’t be undone.`
         }
         confirmLabel="Delete history"

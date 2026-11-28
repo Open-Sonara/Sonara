@@ -244,3 +244,10 @@ def test_listening_history_import(lib: dict[str, Any], fake: FakeServices, db: S
         admin.post("/api/v1/me/history/import", json={"provider": "lastfm", "username": "x"}).status_code
         == 422
     )
+
+
+def test_batch_track_lookup(lib: dict[str, Any]) -> None:
+    admin: ApiClient = lib["admin"]
+    wanted = [lib["tracks"]["Night Drive"], lib["tracks"]["Open Road"], str(uuid.uuid4())]
+    items = admin.get("/api/v1/tracks", params={"ids": wanted}).json()["items"]
+    assert [t["id"] for t in items] == wanted[:2]  # in the order asked, unknown ids left out

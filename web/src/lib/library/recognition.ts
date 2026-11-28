@@ -1,4 +1,4 @@
-import type { RecognitionCandidate, RecognitionFilter, RecognitionJob, RecognitionSettings, RecognitionSummary } from "@/lib/api/types";
+import type { RecognitionCandidate, RecognitionFilter, RecognitionJob, RecognitionSummary } from "@/lib/api/types";
 import { formatDuration, formatRelativeTime } from "@/lib/utils/format";
 
 /** Why a track counts as unidentified, in plain words. */
@@ -108,6 +108,15 @@ export function queueResultText(queued: number): string {
   return `Queued ${queued.toLocaleString()} track${queued === 1 ? "" : "s"}. Recognition runs in the background; results appear here.`;
 }
 
+/** Titles of skipped jobs that are on screen, for the approval message (“Track A, Track B and 3 more”). */
+export function skippedTitles(skippedIds: string[], jobs: Pick<RecognitionJob, "id" | "track">[], max = 3): string | null {
+  const titles = skippedIds.map((id) => jobs.find((j) => j.id === id)?.track?.title).filter((t): t is string => Boolean(t));
+  if (titles.length === 0) return null;
+  const shown = titles.slice(0, max).map((t) => `“${t}”`);
+  const more = titles.length - shown.length;
+  return more > 0 ? `${shown.join(", ")} and ${more} more` : shown.length > 1 ? `${shown.slice(0, -1).join(", ")} and ${shown[shown.length - 1]}` : shown[0];
+}
+
 export function approveResultText(result: { applied: number; skipped: number }): string {
   const applied = `Applied the best match to ${result.applied.toLocaleString()} track${result.applied === 1 ? "" : "s"}`;
   if (result.skipped === 0) return `${applied}.`;
@@ -122,9 +131,9 @@ export interface RecognitionNotice {
 }
 
 /** Honest notices about what recognition can and can't do on this server right now. */
-export function recognitionNotices(summary: RecognitionSummary, settings?: Pick<RecognitionSettings, "enabled" | "acoustid"> | null): RecognitionNotice[] {
+export function recognitionNotices(summary: RecognitionSummary): RecognitionNotice[] {
   const notices: RecognitionNotice[] = [];
-  if (settings && !settings.enabled) {
+  if (summary.enabled === false) {
     notices.push({
       id: "disabled",
       tone: "warning",
@@ -149,13 +158,6 @@ export function recognitionNotices(summary: RecognitionSummary, settings?: Pick<
       tone: "info",
       title: "Only your own fingerprint database is used",
       body: "Sonara compares unidentified tracks with the music it already knows. To also look them up on AcoustID, set SONARA_ACOUSTID_API_KEY to your own application key: it’s free for non-commercial use and never required. Only fingerprints are sent, never audio.",
-    });
-  } else if (settings && !settings.acoustid) {
-    notices.push({
-      id: "acoustid",
-      tone: "info",
-      title: "AcoustID lookups are turned off",
-      body: "An AcoustID key is configured, but lookups are off in Settings → Recognition, so only your own fingerprint database is used.",
     });
   }
   return notices;

@@ -2,7 +2,7 @@
 
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense } from "react";
-import { AudioLines, ChartColumn, ClipboardCheck, Copy, ListMusic } from "lucide-react";
+import { AudioLines, ChartColumn, ClipboardCheck, Copy, FolderInput, ListMusic } from "lucide-react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/lib/auth/auth-provider";
@@ -84,6 +84,13 @@ function LibraryLinks() {
         <Button asChild variant="outline" size="sm">
           <Link href="/library/duplicates">
             <Copy aria-hidden /> Duplicates
+          </Link>
+        </Button>
+      )}
+      {canManage && (
+        <Button asChild variant="outline" size="sm">
+          <Link href="/library/inbox">
+            <FolderInput aria-hidden /> Inbox
           </Link>
         </Button>
       )}

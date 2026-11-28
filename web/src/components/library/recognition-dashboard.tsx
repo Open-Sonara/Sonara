@@ -1,7 +1,7 @@
 "use client";
 
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, AudioLines, Check, ExternalLink, Info, Play, ScanSearch, Settings2, X, XCircle } from "lucide-react";
+import { AlertTriangle, AudioLines, Check, ExternalLink, Info, Play, ScanSearch, Settings2, Trash2, X, XCircle } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
@@ -14,7 +14,7 @@ import { EmptyState, ErrorState, ListSkeleton } from "@/components/ui/states";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { formatTileCount } from "@/lib/admin/admin";
-import { recognitionApi, settingsApi, tracksApi } from "@/lib/api/endpoints";
+import { recognitionApi, tracksApi } from "@/lib/api/endpoints";
 import { errorMessage, isApiError } from "@/lib/api/errors";
 import { queryKeys } from "@/lib/api/query-keys";
 import type { RecognitionCandidate, RecognitionFilter, RecognitionJob, RecognitionSummary } from "@/lib/api/types";
@@ -35,6 +35,7 @@ import {
   recognitionReasonLabel,
   recognitionStatusLabel,
   scorePercent,
+  skippedTitles,
   sortedCandidates,
   tabCount,
   type RecognitionNotice,
@@ -244,11 +245,14 @@ function JobRow({
   job,
   selectable,
   selected,
+  skipped,
   onSelect,
 }: {
   job: RecognitionJob;
   selectable: boolean;
   selected: boolean;
+  /** Left out of the last bulk approval. */
+  skipped: boolean;
   onSelect: (checked: boolean) => void;
 }) {
   const refresh = useRefreshRecognition();
@@ -267,12 +271,24 @@ function JobRow({
     onError: (error) => toast.error(decisionError(error, "Couldn’t save that.")),
     onSettled: refresh,
   });
-  const busy = apply.isPending || reject.isPending;
+  const remove = useMutation({
+    mutationFn: () => recognitionApi.remove(job.id),
+    onSuccess: () => toast.success(`Removed “${title}” from the list. It comes back only while the track is still unidentified, or when you queue it again.`),
+    onError: (error) => toast.error(errorMessage(error, "Couldn’t remove it from the list.")),
+    onSettled: refresh,
+  });
+  const busy = apply.isPending || reject.isPending || remove.isPending;
   const candidates = sortedCandidates(job.candidates);
   const attempts = attemptText(job);
   const playable = track ? isPlayable(track) : false;
   return (
-    <li className="grid min-w-0 gap-3 rounded-2xl border bg-card p-4" data-testid="recognition-job">
+    <li className={cn("grid min-w-0 gap-3 rounded-2xl border bg-card p-4", skipped && "border-warning/60")} data-testid="recognition-job">
+      {skipped && (
+        <p className="flex items-start gap-2 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-xs" data-testid="recognition-skipped">
+          <AlertTriangle className="mt-px size-3.5 shrink-0 text-warning" aria-hidden />
+          Not approved: it was already decided, or there was nothing to apply.
+        </p>
+      )}
       <div className="flex min-w-0 items-start gap-3">
         {selectable && (
           <Checkbox
@@ -330,13 +346,24 @@ function JobRow({
           ))}
         </ul>
       )}
-      {decidable && (
-        <div>
+      <div className="flex flex-wrap gap-1">
+        {decidable && (
           <Button size="sm" variant="ghost" className="text-muted-foreground" onClick={() => reject.mutate()} disabled={busy} aria-label={`None of these suggestions are right for ${title}`}>
             <X aria-hidden /> {reject.isPending ? "Saving…" : "None of these"}
           </Button>
-        </div>
-      )}
+        )}
+        <Button
+          size="sm"
+          variant="ghost"
+          className="text-muted-foreground"
+          onClick={() => remove.mutate()}
+          disabled={busy}
+          aria-label={`Remove ${title} from this list`}
+          title="Forget this lookup. It comes back only while the track is still unidentified, or when queued again."
+        >
+          <Trash2 aria-hidden /> {remove.isPending ? "Removing…" : "Remove"}
+        </Button>
+      </div>
     </li>
   );
 }
@@ -345,6 +372,7 @@ function JobList({ tab, polling }: { tab: RecognitionFilter; polling: boolean })
   const refresh = useRefreshRecognition();
   const [page, setPage] = useState(0);
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [skippedIds, setSkippedIds] = useState<Set<string>>(new Set());
   const list = useQuery({
     queryKey: [...queryKeys.recognitionJobs(tab), page],
     queryFn: () => recognitionApi.list({ status: tab, limit: PAGE, offset: page * PAGE }),
@@ -354,7 +382,10 @@ function JobList({ tab, polling }: { tab: RecognitionFilter; polling: boolean })
   const approve = useMutation({
     mutationFn: (ids: string[]) => recognitionApi.approve(ids.slice(0, 200)),
     onSuccess: (result) => {
-      toast.success(approveResultText(result), { duration: 8_000 });
+      const skipped = result.skipped_ids ?? [];
+      const names = skippedTitles(skipped, list.data?.items ?? []);
+      toast.success(approveResultText(result), { description: names ? `Not approved: ${names}.` : undefined, duration: 10_000 });
+      setSkippedIds(new Set(skipped));
       setSelected(new Set());
     },
     onError: (error) => toast.error(errorMessage(error, "Couldn’t approve those matches.")),
@@ -409,6 +440,7 @@ function JobList({ tab, polling }: { tab: RecognitionFilter; polling: boolean })
             job={job}
             selectable={selectable}
             selected={selected.has(job.id)}
+            skipped={skippedIds.has(job.id)}
             onSelect={(checked) =>
               setSelected((current) => {
                 const next = new Set(current);
@@ -456,7 +488,6 @@ export function RecognitionDashboard() {
     queryFn: recognitionApi.summary,
     refetchInterval: (q) => ((q.state.data?.jobs.queued ?? 0) > 0 ? POLL_MS : 30_000),
   });
-  const settings = useQuery({ queryKey: queryKeys.settingsGroup("recognition"), queryFn: () => settingsApi.get("recognition") });
   const queue = useMutation({
     mutationFn: () => recognitionApi.queue({ all_unidentified: true }),
     onSuccess: ({ queued }) => toast.success(queueResultText(queued), { duration: 8_000 }),
@@ -464,7 +495,7 @@ export function RecognitionDashboard() {
     onSettled: refresh,
   });
   const polling = (summary.data?.jobs.queued ?? 0) > 0;
-  const notices = summary.data ? recognitionNotices(summary.data, settings.data) : [];
+  const notices = summary.data ? recognitionNotices(summary.data) : [];
   return (
     <div className="grid min-w-0 gap-5 pt-4">
       <PageHeader

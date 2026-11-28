@@ -58,6 +58,23 @@ export const queryKeys = {
   recognitionSummary: ["recognition", "summary"] as const,
   recognitionJobs: (status: string) => ["recognition", "jobs", status] as const,
   fingerprints: ["recognition", "fingerprints"] as const,
+  // Phase 13
+  rewindAll: ["rewind"] as const,
+  rewindPeriods: ["rewind", "periods"] as const,
+  rewindArchive: ["rewind", "archive"] as const,
+  rewindReport: (period: string) => ["rewind", "report", period] as const,
+  rewindPlaylists: (period: string) => ["rewind", "playlists", period] as const,
+  rewindQuiz: (id: string) => ["rewind", "quiz", id] as const,
+  rewindAchievements: ["rewind", "achievements"] as const,
+  rewindChallenge: (code: string) => ["rewind", "challenge", code] as const,
+  rewindLeaderboard: (code: string) => ["rewind", "leaderboard", code] as const,
+  // Phase 12
+  inboxAll: ["inbox"] as const,
+  inboxStatus: ["inbox", "status"] as const,
+  inboxRuns: (page: number) => ["inbox", "runs", page] as const,
+  inboxRun: (id: string) => ["inbox", "run", id] as const,
+  inboxItems: (filter: string) => ["inbox", "items", filter] as const,
+  inboxTemplate: (template: string) => ["inbox", "template", template] as const,
   // Phase 7a
   smartFields: ["smart", "fields"] as const,
   smartTemplates: ["smart", "templates"] as const,
@@ -98,8 +115,6 @@ export const queryKeys = {
   // Phase 9b
   stats: (part: string, period: string, extra = "") => ["statistics", part, period, extra] as const,
   statsAll: ["statistics"] as const,
-  wrapped: (year: number, month: number | null, tz: string) => ["statistics", "wrapped", year, month, tz] as const,
-  wrappedPeriods: (tz: string) => ["statistics", "wrapped-periods", tz] as const,
   track: (id: string) => ["tracks", "detail", id] as const,
   search: (q: string) => ["search", q] as const,
   playlists: ["playlists", "index"] as const,

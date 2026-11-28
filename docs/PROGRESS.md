@@ -27,7 +27,7 @@ _Last updated: 2026-11-28_
 | Web | Persistent player store (queue logic, Media Session) | ✅ | Wired to real tracks with the Phase 2 UI |
 | Deploy | Server, web, gateway Dockerfiles; docker-compose.yml; .env.example | 🚧 | Caddyfile validated locally; images build in CI |
 | CI/CD | Lint/type/test workflows; multi-arch GHCR publishing | 🚧 | |
-| Tests | Backend unit + integration (404 tests through Phase 16) | ✅ | Spotify and MusicBrainz against mock web services; audio analysis against synthesized signals |
+| Tests | Backend unit + integration (406 tests through Phase 16) | ✅ | Spotify and MusicBrainz against mock web services; audio analysis against synthesized signals |
 | Tests | Playwright e2e (setup, auth, admin, library, playlists, imports, downloads, subscriptions, integrations, metadata, review, smart playlists, discovery, lyrics, Connect, sharing, statistics, security, administration, layout, mobile — 43 tests) | ✅ | Passed locally against API + worker + scheduler behind the real Caddy config; CI blocked by GitHub billing lock |
 | Docs | README, INSTALLATION, CONFIGURATION, TROUBLESHOOTING, API, SECURITY, CONTRIBUTING, AGENTS, CHANGELOG | ✅ | Kept current with each change |
 
@@ -144,8 +144,8 @@ _Last updated: 2026-11-28_
 | Phase | Theme | Status |
 |-------|-------|--------|
 | 11 | Audio recognition and duplicate tiers (§39) | ✅ Backend (migration 0022) and web; microphone recognition and paid providers not included |
-| 12 | Sonara Inbox (§41) | 🚧 Backend done (migration 0023, `/inbox`); web next |
-| 13 | Sonara Rewind (§40) | 🚧 Backend done (migration 0024, `/rewind`); web next |
+| 12 | Sonara Inbox (§41) | ✅ Backend (migration 0023) and web |
+| 13 | Sonara Rewind (§40) | ✅ Backend (migration 0024) and web; Wrapped links redirect |
 | 14 | Public Now Playing API, events, API keys and widgets (§36) | 🚧 Backend done (migration 0025, docs/DEVELOPERS.md); web next |
 | 15 | Multi-provider integrations (§38) | 🚧 Backend done (migration 0026, provider interface, link import, history import); web next |
 | 16 | Music videos (§37) | 🚧 Backend done (migration 0027, `/videos`, video downloads); web next |

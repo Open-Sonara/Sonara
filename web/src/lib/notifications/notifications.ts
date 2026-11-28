@@ -2,6 +2,8 @@ import type { InfiniteData } from "@tanstack/react-query";
 import type { AppNotification, NotificationsPage } from "@/lib/api/types";
 
 const UUID = /^[0-9a-f-]{36}$/i;
+/** A Rewind period key: 2026, 2026-Q4, 2026-11, 2026-W47, all, or a custom range. */
+const PERIOD = /^(all|\d{4}(-Q[1-4]|-\d{2}|-W\d{2})?|\d{4}-\d{2}-\d{2}\.\.\d{4}-\d{2}-\d{2})$/;
 
 /** Where clicking a notification goes, from its `data` (null when it has nowhere to go). */
 export function notificationTarget(n: Pick<AppNotification, "data">): string | null {
@@ -13,6 +15,12 @@ export function notificationTarget(n: Pick<AppNotification, "data">): string | n
   if (id("import_id")) return `/imports/${id("import_id")}`;
   if (id("subscription_id")) return `/subscriptions/${id("subscription_id")}`;
   if (id("download_id")) return "/downloads";
+  // Phase 12/13: an inbox run report, a Rewind that is ready.
+  if (n.data?.kind === "inbox") return id("run_id") ? `/library/inbox/runs/${id("run_id")}` : "/library/inbox";
+  if (n.data?.kind === "rewind") {
+    const period = n.data?.period;
+    return typeof period === "string" && PERIOD.test(period) ? `/rewind/${period}` : "/rewind";
+  }
   // Phase 11: recognition runs and automatic duplicate decisions.
   if (n.data?.kind === "recognition") return "/library/recognition";
   if (n.data?.kind === "duplicates") return "/library/duplicates";
@@ -36,6 +44,7 @@ export const CATEGORY_LABELS: Record<string, string> = {
   library: "Library",
   system: "System",
   account: "Account and security",
+  rewind: "Rewind",
 };
 
 type Pages = InfiniteData<NotificationsPage, string | null>;

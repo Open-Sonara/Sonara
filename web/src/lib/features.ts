@@ -12,6 +12,7 @@ import {
   ListMusic,
   type LucideIcon,
   Mic2,
+  Rewind,
   Search,
   Settings,
   Sparkles,
@@ -26,6 +27,7 @@ export type FeatureKey =
   | "library"
   | "recent"
   | "stats"
+  | "rewind"
   | "liked"
   | "albums"
   | "artists"
@@ -91,7 +93,16 @@ export const FEATURES: Record<FeatureKey, Feature> = {
     icon: ChartColumn,
     phase: null,
     permission: "library.stream",
-    description: "Your listening time, top tracks, artists and genres, and Sonara Wrapped.",
+    description: "Your listening time, top tracks, artists and genres.",
+  },
+  rewind: {
+    key: "rewind",
+    label: "Rewind",
+    href: "/rewind",
+    icon: Rewind,
+    phase: null,
+    permission: "library.stream",
+    description: "Your listening told as a story, with quizzes, challenges and share cards.",
   },
   liked: {
     key: "liked",
@@ -183,6 +194,7 @@ export const SIDEBAR_LIBRARY: FeatureKey[] = [
   "library",
   "recent",
   "stats",
+  "rewind",
   "liked",
   "albums",
   "artists",

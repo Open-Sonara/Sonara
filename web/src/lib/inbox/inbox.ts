@@ -1,0 +1,330 @@
+import type { InboxItem, InboxMode, InboxOperation, InboxRule, InboxRuleField, InboxRun, InboxTemplateKind, LibraryRoot } from "@/lib/api/types";
+
+/** Why a file went to quarantine (or would, in a preview), in plain words. */
+export const INBOX_REASONS: Record<string, { label: string; description: string }> = {
+  unknown_recording: { label: "Unknown recording", description: "The tags don’t say what it is, and recognition couldn’t tell either." },
+  corrupt: { label: "Unreadable file", description: "The file couldn’t be read; it may be damaged or incomplete." },
+  unsupported: { label: "Unsupported format", description: "Sonara can’t catalog this kind of file." },
+  uncertain_metadata: { label: "Uncertain details", description: "The details found weren’t certain enough to file it automatically." },
+  duplicate: { label: "Already in your library", description: "The same file or recording is already in a library." },
+  conflict: { label: "Destination taken", description: "Another file already has its destination, or another file in this run claimed it." },
+  permissions: { label: "No write access", description: "Sonara can’t write to the destination library." },
+  no_library: { label: "No library to import into", description: "No enabled, writable managed library is available as a destination." },
+};
+
+export function inboxReasonLabel(reason: string | null | undefined): string {
+  if (!reason) return "";
+  return INBOX_REASONS[reason]?.label ?? reason.replace(/_/g, " ");
+}
+
+export const ITEM_STATUS_LABELS: Record<string, string> = {
+  planned: "Planned",
+  importing: "Importing",
+  imported: "Imported",
+  quarantined: "Quarantined",
+  skipped: "Skipped",
+  failed: "Failed",
+  restored: "Back in the inbox",
+  deleted: "Deleted",
+  rolled_back: "Rolled back",
+};
+
+export function itemStatusLabel(status: string): string {
+  return ITEM_STATUS_LABELS[status] ?? status.replace(/_/g, " ");
+}
+
+export type ReportGroup = "imported" | "quarantined" | "skipped" | "failed" | "other";
+
+/** Where an item belongs in a report. In a preview, a planned item with a reason is one that would be quarantined. */
+export function reportGroup(item: Pick<InboxItem, "status" | "reason">): ReportGroup {
+  switch (item.status) {
+    case "imported":
+    case "importing":
+      return "imported";
+    case "planned":
+      return item.reason ? "quarantined" : "imported";
+    case "quarantined":
+      return "quarantined";
+    case "skipped":
+      return "skipped";
+    case "failed":
+      return "failed";
+    default:
+      return "other";
+  }
+}
+
+export const REPORT_GROUPS: ReportGroup[] = ["imported", "quarantined", "skipped", "failed", "other"];
+
+export function reportGroupLabel(group: ReportGroup, preview: boolean): string {
+  switch (group) {
+    case "imported":
+      return preview ? "Would be imported" : "Imported";
+    case "quarantined":
+      return preview ? "Would go to quarantine" : "Quarantined";
+    case "skipped":
+      return preview ? "Would be skipped" : "Skipped";
+    case "failed":
+      return "Failed";
+    default:
+      return "Undone or removed since";
+  }
+}
+
+export function groupItems<T extends Pick<InboxItem, "status" | "reason">>(items: T[]): Record<ReportGroup, T[]> {
+  const out: Record<ReportGroup, T[]> = { imported: [], quarantined: [], skipped: [], failed: [], other: [] };
+  for (const item of items) out[reportGroup(item)].push(item);
+  return out;
+}
+
+export const RUN_STATUS_LABELS: Record<string, string> = {
+  queued: "Queued",
+  running: "Running",
+  completed: "Completed",
+  failed: "Failed",
+  rolled_back: "Rolled back",
+};
+
+export function runActive(run: Pick<InboxRun, "status"> | null | undefined): boolean {
+  return run?.status === "queued" || run?.status === "running";
+}
+
+export const RUN_TRIGGER_LABELS: Record<string, string> = { schedule: "Automatic", manual: "Process now", preview: "Preview" };
+
+/** "3 imported · 1 quarantined" (or "would be" for previews); counts at zero are left out. */
+export function runCountsText(run: Pick<InboxRun, "counts" | "dry_run">): string {
+  const c = run.counts;
+  const parts: string[] = [];
+  const add = (n: number | undefined, text: string) => {
+    if (n) parts.push(`${n.toLocaleString()} ${text}`);
+  };
+  if (run.dry_run) add(c.planned, "planned");
+  else add(c.imported, "imported");
+  add(c.quarantined, run.dry_run ? "to quarantine" : "quarantined");
+  add(c.skipped, "skipped");
+  add(c.failed, "failed");
+  add(c.waiting, "still arriving");
+  return parts.length > 0 ? parts.join(" · ") : "Nothing to do";
+}
+
+/** Rolling back is offered for finished runs that changed something; previews never touch files. */
+export function canRollBack(run: Pick<InboxRun, "dry_run" | "status">): boolean {
+  return !run.dry_run && (run.status === "completed" || run.status === "failed");
+}
+
+export const MODES: { value: InboxMode; label: string; description: string }[] = [
+  { value: "continuous", label: "Continuously", description: "Checks the inbox every minute." },
+  { value: "every_5_minutes", label: "Every 5 minutes", description: "Checks the inbox every five minutes." },
+  { value: "hourly", label: "Hourly", description: "Checks the inbox once an hour." },
+  { value: "daily", label: "Daily", description: "Checks the inbox once a day." },
+  { value: "manual", label: "Only when I ask", description: "Nothing happens until someone presses “Process now”." },
+];
+
+export function modeLabel(mode: string): string {
+  return MODES.find((m) => m.value === mode)?.label ?? mode;
+}
+
+export const OPERATIONS: { value: InboxOperation; label: string; description: string }[] = [
+  {
+    value: "move",
+    label: "Move",
+    description: "The file leaves the inbox. On the same disk it’s an instant rename; across disks Sonara copies, verifies size and checksum, and only then removes the original.",
+  },
+  { value: "copy", label: "Copy", description: "The original stays in the inbox and a verified copy goes into the library. Uses twice the space." },
+  { value: "hardlink", label: "Hard link", description: "The library and the inbox share the same file on disk: no extra space. Same disk only; otherwise a verified copy is made." },
+  {
+    value: "reflink",
+    label: "Reflink (copy-on-write)",
+    description: "A copy that shares its data until either side changes (Btrfs, XFS, APFS…). Falls back to a verified copy where the filesystem can’t.",
+  },
+];
+
+export const SOURCE_LABELS: Record<string, string> = {
+  tags: "From the file’s tags",
+  recognition: "Recognized by sound",
+  person: "Entered by a person",
+};
+
+export function sourceLabel(source: string | null | undefined): string | null {
+  if (!source) return null;
+  return SOURCE_LABELS[source] ?? source;
+}
+
+/** A metadata value from `details.changes`, for display. */
+export function changeValue(value: unknown): string {
+  if (value === null || value === undefined || value === "") return "—";
+  if (Array.isArray(value)) return value.length > 0 ? value.map(changeValue).join(", ") : "—";
+  if (typeof value === "boolean") return value ? "Yes" : "No";
+  if (typeof value === "object") return JSON.stringify(value);
+  return String(value);
+}
+
+export const FIELD_LABELS: Record<string, string> = {
+  title: "Title",
+  artist: "Artist",
+  artists: "Artists",
+  album: "Album",
+  album_artist: "Album artist",
+  album_artists: "Album artists",
+  track: "Track",
+  track_number: "Track",
+  disc: "Disc",
+  disc_number: "Disc",
+  year: "Year",
+  genre: "Genre",
+  genres: "Genres",
+  recording_id: "MusicBrainz recording",
+  musicbrainz_recording_id: "MusicBrainz recording",
+};
+
+export function fieldLabel(field: string): string {
+  return FIELD_LABELS[field] ?? field.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
+}
+
+/** `details.changes` as rows. */
+export function changeRows(changes: Record<string, [unknown, unknown]> | undefined): { field: string; before: string; after: string }[] {
+  if (!changes) return [];
+  return Object.entries(changes).map(([field, pair]) => ({
+    field: fieldLabel(field),
+    before: changeValue(Array.isArray(pair) ? pair[0] : null),
+    after: changeValue(Array.isArray(pair) ? pair[1] : pair),
+  }));
+}
+
+/** Libraries the inbox may import into: enabled, writable and managed. */
+export function inboxDestinations(roots: LibraryRoot[]): LibraryRoot[] {
+  return roots.filter((r) => r.enabled && r.managed && !r.read_only);
+}
+
+// --- templates ----------------------------------------------------------------------------------------------------
+
+export interface Placeholder {
+  token: string;
+  label: string;
+  example: string;
+}
+
+/** The variables a folder template can use (docs/API.md, "Templates"). */
+export const PLACEHOLDERS: Placeholder[] = [
+  { token: "{album_artist}", label: "Album artist", example: "Nova Lines" },
+  { token: "{artist}", label: "Artist", example: "Nova Lines, Ava" },
+  { token: "{album}", label: "Album", example: "Night Signals" },
+  { token: "{title}", label: "Title", example: "Neon Rain" },
+  { token: "{track}", label: "Track", example: "03" },
+  { token: "{disc}", label: "Disc", example: "1" },
+  { token: "{disc_track}", label: "Disc-track", example: "2-05" },
+  { token: "{year}", label: "Year", example: "2021" },
+  { token: "{decade}", label: "Decade", example: "2020s" },
+  { token: "{genre}", label: "Genre", example: "Synthwave" },
+  { token: "{language}", label: "Language", example: "eng" },
+  { token: "{codec}", label: "Codec", example: "flac" },
+  { token: "{bitrate}", label: "Bitrate", example: "320 kbps" },
+  { token: "{source}", label: "Source", example: "inbox" },
+  { token: "{date_added}", label: "Date added", example: "2026-11-28" },
+  { token: "{recording_id}", label: "Recording id", example: "…" },
+  { token: ".{ext}", label: "Extension", example: ".flac" },
+];
+
+/** Every name the server understands, including the aliases. */
+const KNOWN = new Set([
+  "artist",
+  "album_artist",
+  "album",
+  "title",
+  "track",
+  "track_number",
+  "disc",
+  "disc_number",
+  "disc_track",
+  "year",
+  "decade",
+  "genre",
+  "primary_genre",
+  "language",
+  "codec",
+  "bitrate",
+  "source",
+  "date_added",
+  "recording_id",
+  "ext",
+]);
+
+/** Inserts `token` at the selection (replacing it) and says where the caret goes. */
+export function insertPlaceholder(value: string, start: number | null, end: number | null, token: string): { value: string; caret: number } {
+  const from = Math.max(0, Math.min(start ?? value.length, value.length));
+  const to = Math.max(from, Math.min(end ?? from, value.length));
+  // `.{ext}` only makes sense at the end, replacing any extension already there.
+  if (token === ".{ext}") {
+    const base = value.replace(/\.\{ext\}$/, "");
+    const next = `${base}.{ext}`;
+    return { value: next, caret: next.length };
+  }
+  const next = value.slice(0, from) + token + value.slice(to);
+  return { value: next, caret: from + token.length };
+}
+
+/** A quick check while typing, with the server's rules (it has the final word and answers 422 otherwise). */
+export function templateProblem(template: string): string | null {
+  const value = template.trim();
+  if (!value) return "Enter a template.";
+  if (value.length > 300) return "Keep it under 300 characters.";
+  if (/^[/\\]/.test(value) || /^[A-Za-z]:/.test(value)) return "Use a path inside the library: no leading “/” or drive letter.";
+  if (value.split(/[/\\]/).some((seg) => ["", ".", ".."].includes(seg.trim()))) return "Folder names can’t be empty, “.” or “..”.";
+  const names = [...value.matchAll(/\{([^{}]*)\}/g)].map((m) => m[1]);
+  const unknown = names.filter((n) => !KNOWN.has(n));
+  if (unknown.length > 0) return `Unknown placeholder${unknown.length === 1 ? "" : "s"}: ${unknown.map((n) => `{${n}}`).join(", ")}.`;
+  if (!names.includes("title")) return "Every template needs {title}.";
+  if (names.includes("ext") && !value.endsWith(".{ext}")) return "{ext} can only end the template, as .{ext}.";
+  if (/[{}]/.test(value.replace(/\{[^{}]*\}/g, ""))) return "A brace is missing its partner.";
+  return null;
+}
+
+export const TEMPLATE_KINDS: { kind: InboxTemplateKind; label: string; description: string }[] = [
+  { kind: "default", label: "Default", description: "Used when none of the templates below applies (or they’re empty)." },
+  { kind: "unidentified", label: "Unidentified", description: "Music that couldn’t be identified, when unidentified files are imported." },
+  { kind: "soundtrack", label: "Soundtrack", description: "Soundtrack albums (by album type or genre)." },
+  { kind: "various_artists", label: "Various artists", description: "Albums credited to “Various Artists”." },
+  { kind: "compilation", label: "Compilation", description: "Compilations, including various-artists albums when that template is empty." },
+  { kind: "multi_disc", label: "Multi-disc", description: "Albums with more than one disc." },
+  { kind: "single", label: "Single", description: "Singles and loose tracks without an album." },
+];
+
+// --- routing rules ------------------------------------------------------------------------------------------------
+
+export const RULE_FIELDS: { value: InboxRuleField; label: string; hint: string }[] = [
+  { value: "codec", label: "Codec", hint: "e.g. flac, mp3, opus" },
+  { value: "lossless", label: "Lossless", hint: "true or false" },
+  { value: "genre", label: "Genre", hint: "e.g. Classical" },
+  { value: "language", label: "Language", hint: "e.g. jpn" },
+  { value: "album_type", label: "Album type", hint: "e.g. album, single, soundtrack" },
+  { value: "artist", label: "Artist", hint: "an artist’s name" },
+  { value: "album_artist", label: "Album artist", hint: "an artist’s name" },
+  { value: "compilation", label: "Compilation", hint: "true or false" },
+  { value: "soundtrack", label: "Soundtrack", hint: "true or false" },
+];
+
+export const RULE_OPERATORS: { value: InboxRule["operator"]; label: string }[] = [
+  { value: "equals", label: "is" },
+  { value: "contains", label: "contains" },
+  { value: "in", label: "is one of (comma-separated)" },
+];
+
+/** Rules in the order they're tried: priority, then name. */
+export function sortRules(rules: InboxRule[]): InboxRule[] {
+  return [...rules].sort((a, b) => a.priority - b.priority || a.name.localeCompare(b.name));
+}
+
+/** Moves a rule up or down and renumbers priorities 10, 20, 30… so the order is what you see. */
+export function moveRule(rules: InboxRule[], index: number, delta: -1 | 1): InboxRule[] {
+  const sorted = sortRules(rules);
+  const target = index + delta;
+  if (index < 0 || index >= sorted.length || target < 0 || target >= sorted.length) return sorted;
+  [sorted[index], sorted[target]] = [sorted[target], sorted[index]];
+  return sorted.map((r, i) => ({ ...r, priority: (i + 1) * 10 }));
+}
+
+/** A new rule after the last one. */
+export function newRule(rules: InboxRule[], rootId: string): InboxRule {
+  const last = sortRules(rules).at(-1);
+  return { name: `Rule ${rules.length + 1}`, priority: Math.min(1000, (last?.priority ?? 0) + 10), field: "codec", operator: "equals", value: "", root_id: rootId };
+}

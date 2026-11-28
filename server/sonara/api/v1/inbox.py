@@ -152,6 +152,12 @@ def list_items(
     return ItemsOut(items=[_item(i) for i in items], total=total)
 
 
+@router.delete("/runs/{run_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_preview(run_id: uuid.UUID, db: DB, _: Manager) -> None:
+    """Delete a preview (previews never touched any file; they also expire after 30 days)."""
+    service.delete_preview(db, service.get_run(db, run_id))
+
+
 @router.post("/runs/{run_id}/rollback")
 def rollback(run_id: uuid.UUID, db: DB, user: Manager, ip: ClientIP) -> dict[str, int]:
     result = service.rollback(db, service.get_run(db, run_id))

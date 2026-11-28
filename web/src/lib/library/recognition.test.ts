@@ -3,6 +3,7 @@ import type { RecognitionCandidate, RecognitionSummary } from "@/lib/api/types";
 import {
   RECOGNITION_TABS,
   approveResultText,
+  skippedTitles,
   attemptText,
   canDecide,
   candidateDetails,
@@ -40,6 +41,7 @@ const summary = (over: Partial<RecognitionSummary> = {}): RecognitionSummary => 
   needs_review: 6,
   potential_duplicates: 2,
   fingerprints: { total: 10, identified: 4, orphaned: 1 },
+  enabled: true,
   fpcalc_available: true,
   acoustid_configured: true,
   problem: null,
@@ -129,11 +131,11 @@ describe("recognition tabs", () => {
 
 describe("recognition notices", () => {
   it("says nothing when everything works", () => {
-    expect(recognitionNotices(summary(), { enabled: true, acoustid: true })).toEqual([]);
+    expect(recognitionNotices(summary())).toEqual([]);
   });
 
   it("explains a missing fpcalc, a provider problem and a missing AcoustID key", () => {
-    const notices = recognitionNotices(summary({ fpcalc_available: false, acoustid_configured: false, problem: "AcoustID rejected the API key." }), null);
+    const notices = recognitionNotices(summary({ fpcalc_available: false, acoustid_configured: false, problem: "AcoustID rejected the API key." }));
     expect(notices.map((n) => [n.id, n.tone])).toEqual([
       ["fpcalc", "error"],
       ["problem", "error"],
@@ -144,10 +146,18 @@ describe("recognition notices", () => {
     expect(notices[2].body).toMatch(/free for non-commercial use and never required/);
   });
 
-  it("mentions settings that switch things off", () => {
-    const notices = recognitionNotices(summary(), { enabled: false, acoustid: false });
-    expect(notices.map((n) => n.id)).toEqual(["disabled", "acoustid"]);
-    expect(notices[1].title).toBe("AcoustID lookups are turned off");
+  it("says when recognition is turned off", () => {
+    const notices = recognitionNotices(summary({ enabled: false }));
+    expect(notices.map((n) => n.id)).toEqual(["disabled"]);
+  });
+
+  it("names skipped tracks that are on screen", () => {
+    const jobs = ["A", "B", "C", "D", "E"].map((t, i) => ({ id: String(i), track: { title: t } as never }));
+    expect(skippedTitles([], jobs)).toBeNull();
+    expect(skippedTitles(["9"], jobs)).toBeNull();
+    expect(skippedTitles(["0"], jobs)).toBe("“A”");
+    expect(skippedTitles(["0", "1"], jobs)).toBe("“A” and “B”");
+    expect(skippedTitles(["0", "1", "2", "3", "4"], jobs)).toBe("“A”, “B”, “C” and 2 more");
   });
 });
 

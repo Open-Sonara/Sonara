@@ -119,9 +119,47 @@ for (const theme of ["dark", "light"] as const) {
           }
           await visit("/library/duplicates", "duplicates", async () => void (await expect(page.getByTestId("duplicate-tiers")).toBeVisible()));
           await visit("/library/duplicates?tier=4", "duplicates: related", async () => void (await expect(page.getByTestId("duplicate-tier-help")).toContainText("dismissed")));
-          for (const s of ["profile", "account", "playback", "notifications", "privacy", "devices", "overview", "users", "backups", "maintenance", "sso", "recognition", "duplicates"]) {
+          for (const s of ["profile", "account", "playback", "notifications", "privacy", "devices", "overview", "users", "backups", "maintenance", "sso", "recognition", "duplicates", "inbox"]) {
             await visit(`/settings/${s}`, `settings/${s}`, async () => void (await expect(page.getByRole("heading", { level: 2 }).first()).toBeVisible()));
           }
+
+          // Phase 12: the inbox and its quarantine.
+          await visit("/library/inbox", "inbox", async () => void (await expect(page.getByTestId("inbox-status")).toBeVisible()));
+          await visit("/library/inbox?tab=quarantine", "inbox: quarantine", async () => void (await expect(page.getByTestId("quarantine")).toBeVisible()));
+
+          // Phase 13: Rewind, its story (the stack's real history), the quiz and challenges.
+          await visit("/rewind", "rewind", async () => void (await expect(page.getByTestId("rewind-achievements")).toBeVisible()));
+          const rewindYears = ((await (await page.request.get("/api/v1/rewind/periods")).json()) as { years: { year: number }[] }).years;
+          if (rewindYears[0]) {
+            await visit(`/rewind/${rewindYears[0].year}`, "rewind: story", async () => void (await expect(page.getByTestId("rewind-story").or(page.getByText("Not enough listening yet"))).toBeVisible()));
+            if (await page.getByTestId("rewind-show-all").isVisible()) {
+              await page.getByTestId("rewind-show-all").click();
+              await expect(page.getByTestId("rewind-story-all")).toBeVisible();
+              await audit(page, "rewind: all cards", findings);
+            }
+          }
+          await visit("/rewind/quiz", "rewind: quiz start", async () => void (await expect(page.getByTestId("quiz-start")).toBeVisible()));
+          await visit("/rewind/challenge", "rewind: challenges", async () => void (await expect(page.getByTestId("challenge-create")).toBeVisible()));
+          const quizRoute = /\/api\/v1\/rewind\/quizzes\/a11y-quiz$/;
+          await page.route(quizRoute, (route) =>
+            route.fulfill({
+              json: {
+                id: "a11y-quiz",
+                period: null,
+                difficulty: "normal",
+                challenge_id: null,
+                time_bonus: true,
+                questions: [{ type: "most_played", prompt: "Which of these did you play most?", media: {}, choices: [{ label: "Song A" }, { label: "Song B" }, { label: "Song C" }, { label: "Song D" }] }],
+                answers: [],
+                score: 0,
+                correct: 0,
+                streak: 0,
+                finished_at: null,
+              },
+            }),
+          );
+          await visit("/rewind/quiz/a11y-quiz", "rewind: quiz question", async () => void (await expect(page.getByTestId("quiz-question")).toBeVisible()));
+          await page.unroute(quizRoute);
 
           // Dialogs.
           await page.goto(`/playlists/${playlist.id}`);

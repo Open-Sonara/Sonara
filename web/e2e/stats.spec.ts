@@ -13,8 +13,8 @@ async function csrf(page: Page): Promise<string> {
   return (await page.context().cookies()).find((c) => c.name === "sonara_csrf")?.value ?? "";
 }
 
-test.describe("listening statistics, Wrapped and personal data", () => {
-  test("seeded plays show up in order, Wrapped draws a card without the host, the export is JSON, and deleting 24 hours empties it", async ({ page, browser, baseURL }) => {
+test.describe("listening statistics, Rewind and personal data", () => {
+  test("seeded plays show up in order, Rewind draws a share card without the host, the export is JSON, and deleting 24 hours empties it", async ({ page, browser, baseURL }) => {
     await login(page);
     const adminHeaders = { "X-CSRF-Token": await csrf(page) };
     const album = await findAlbum(page.request, 3);
@@ -76,16 +76,17 @@ test.describe("listening statistics, Wrapped and personal data", () => {
       await expect(p.getByTestId("chart-hour")).toBeVisible();
       await expect(p.getByTestId("chart-day")).toBeVisible();
 
-      // Wrapped for this year renders and the card downloads as a PNG without the host.
+      // Rewind (which replaced Wrapped) for this year tells the story, and the share card downloads as a PNG without the host.
       const year = new Date().getFullYear();
-      await p.goto(`/wrapped/${year}`);
-      await expect(p.getByTestId("wrapped-minutes")).toBeVisible();
-      await expect(p.getByTestId("wrapped-top-tracks")).toContainText(tracks[0].title);
-      await expect(p.getByTestId("wrapped-card")).toHaveAttribute("data-ready", "true");
+      await p.goto(`/rewind/${year}`);
+      await expect(p.getByTestId("rewind-story")).toBeVisible();
+      await p.getByTestId("rewind-show-all").click();
+      await expect(p.getByTestId("rewind-story-all")).toContainText(tracks[0].title);
+      await expect.poll(() => p.evaluate(() => (window as unknown as { __drawn: string[] }).__drawn.includes("Sonara"))).toBe(true);
       const download = p.waitForEvent("download");
-      await p.getByTestId("wrapped-download").click();
+      await p.getByTestId("rewind-share-download").click();
       const file = await download;
-      expect(file.suggestedFilename()).toBe(`sonara-wrapped-${year}.png`);
+      expect(file.suggestedFilename()).toBe(`sonara-rewind-${year}-story.png`);
       const bytes = readFileSync((await file.path())!);
       expect(bytes.subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
       const drawn = await p.evaluate(() => (window as unknown as { __drawn: string[] }).__drawn);
@@ -93,6 +94,9 @@ test.describe("listening statistics, Wrapped and personal data", () => {
       const host = new URL(baseURL!).host;
       expect(drawn.join(" ")).not.toContain(host);
       expect(drawn.join(" ")).not.toMatch(/https?:\/\/|localhost/);
+      // The display name only appears when the listener asks for it, and the username never does.
+      expect(drawn.join(" ")).not.toContain("Stats Listener");
+      expect(drawn.join(" ")).not.toContain(username);
 
       // Download my data.
       await p.goto("/settings/privacy");

@@ -52,7 +52,19 @@ def list_tracks(
     ] = None,
     limit: Limit = DEFAULT_LIMIT,
     cursor: Cursor = None,
+    ids: Annotated[
+        list[uuid.UUID] | None, Query(max_length=200, description="These tracks, in this order.")
+    ] = None,
 ) -> Page[TrackOut]:
+    if ids:
+        from sqlalchemy import select
+
+        from sonara.models import Track
+
+        found = {t.id: t for t in db.scalars(select(Track).where(Track.id.in_(ids)))}
+        return Page(
+            items=track_outs(db, user, [found[i] for i in dict.fromkeys(ids) if i in found]), next_cursor=None
+        )
     tracks, next_cursor = browse.list_tracks(
         db, sort=sort, limit=limit, cursor=cursor, album_id=album_id, artist_id=artist_id,
         genre_id=genre_id, uncategorized=uncategorized, era=era, mood_id=mood_id, tag_id=tag_id,

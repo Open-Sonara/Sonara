@@ -33,7 +33,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from sonara.core.config import get_settings
-from sonara.core.errors import Conflict, NotFound, ValidationFailed
+from sonara.core.errors import Conflict, NotFound, PathNotAllowed, ValidationFailed
 from sonara.core.paths import paths_overlap, safe_join
 from sonara.core.redis import get_redis
 from sonara.core.timeutil import utcnow
@@ -281,8 +281,31 @@ def _apply_values(facts: Facts, values: dict[str, Any]) -> None:
         facts.recording_id = str(values["mb_recording_id"])
 
 
-def find_duplicate(db: Session, digest: bytes, raw: Any, duration: float) -> tuple[uuid.UUID, int] | None:
+def _checksum_same_size(db: Session, size: int, digest: bytes) -> uuid.UUID | None:
+    """Library files of exactly this size whose checksum isn't known yet: compute it now (there are few)."""
+    candidates = db.scalars(
+        select(AudioFile).where(AudioFile.size_bytes == size, AudioFile.content_hash.is_(None),
+                                AudioFile.status == "present", AudioFile.track_id.is_not(None)).limit(20)
+    )  # fmt: skip
+    for audio in candidates:
+        try:
+            path = safe_join(Path(audio.library_root.path), audio.relative_path)
+            audio.content_hash = fileops.checksum(path)
+        except (OSError, ValueError, PathNotAllowed):
+            continue
+        if audio.content_hash == digest:
+            db.flush()
+            return audio.track_id
+    db.flush()
+    return None
+
+
+def find_duplicate(
+    db: Session, digest: bytes, raw: Any, duration: float, size: int | None = None
+) -> tuple[uuid.UUID, int] | None:
     """A library track that is this file (tier 1) or this recording by fingerprint (tier 2)."""
+    if size is not None and (same_size := _checksum_same_size(db, size, digest)) is not None:
+        return same_size, 1
     same = db.scalar(select(AudioFile.track_id).where(AudioFile.content_hash == digest, AudioFile.status == "present",
                                                       AudioFile.track_id.is_not(None)).limit(1))  # fmt: skip
     if same is not None:
@@ -404,7 +427,7 @@ def process_file(db: Session, cfg: InboxSettings, rcfg: RecognitionSettings, run
     details: dict[str, Any] = {"tags": {"title": meta.title, "artists": meta.artists, "album": meta.album,
                                         "year": meta.year}, "source": "tags", "codec": meta.codec,
                                "bitrate": meta.bitrate_kbps, "lossless": meta.lossless}  # fmt: skip
-    duplicate = find_duplicate(db, item.sha256, raw, duration)
+    duplicate = find_duplicate(db, item.sha256, raw, duration, found.size)
     if duplicate is not None:
         item.duplicate_of_track_id, details["duplicate_tier"] = duplicate
     recognized: Candidate | None = None
@@ -664,6 +687,7 @@ def run_pending(run_id: uuid.UUID | None = None, *, trigger: str = "schedule", d
             inbox_dir().mkdir(parents=True, exist_ok=True)
             if not dry_run:
                 reconcile(db)
+                expire_previews(db)
                 db.commit()
             result = scan(cfg, record_sizes=not dry_run)
             todo = [f for f in result.ready if not already_handled(db, f)]
@@ -735,6 +759,27 @@ def run_pending(run_id: uuid.UUID | None = None, *, trigger: str = "schedule", d
 
 
 # --- reading ------------------------------------------------------------------------------------------------------
+
+
+def delete_preview(db: Session, run: InboxRun) -> None:
+    if not run.dry_run:
+        raise Conflict(
+            "Only previews can be deleted; real runs stay in the journal (roll them back instead)."
+        )
+    if run.status in ("queued", "running"):
+        raise Conflict("Wait until the preview has finished.")
+    db.delete(run)
+    db.flush()
+
+
+def expire_previews(db: Session, *, days: int = 30) -> int:
+    from datetime import timedelta
+
+    from sqlalchemy import delete
+
+    result = db.execute(delete(InboxRun).where(InboxRun.dry_run.is_(True), InboxRun.status.in_(("completed", "failed")),
+                                               InboxRun.created_at < utcnow() - timedelta(days=days)))  # fmt: skip
+    return int(result.rowcount or 0)  # type: ignore[attr-defined]
 
 
 def get_run(db: Session, run_id: uuid.UUID) -> InboxRun:

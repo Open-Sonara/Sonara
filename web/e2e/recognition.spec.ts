@@ -7,6 +7,7 @@ import { findAlbum, login, unique } from "./helpers";
  */
 
 interface Summary {
+  enabled: boolean;
   unidentified: number;
   jobs: Record<string, number>;
   needs_review: number;
@@ -34,7 +35,6 @@ test.describe("recognition and duplicates", () => {
 
   test("the recognition page shows the server's real summary, honest notices and queues unidentified tracks", async ({ page }) => {
     const summary = await get<Summary>(page, "/recognition/summary");
-    const settings = await get<{ enabled: boolean; acoustid: boolean }>(page, "/settings/recognition");
 
     await page.goto("/library");
     await page.getByRole("link", { name: "Recognition" }).click();
@@ -58,9 +58,9 @@ test.describe("recognition and duplicates", () => {
       await expect(acoustidNotice).toContainText("SONARA_ACOUSTID_API_KEY");
       await expect(acoustidNotice).toContainText("never required");
     } else {
-      await expect(acoustidNotice).toHaveCount(settings.acoustid ? 0 : 1);
+      await expect(acoustidNotice).toHaveCount(0);
     }
-    await expect(page.getByTestId("recognition-notice-disabled")).toHaveCount(settings.enabled ? 0 : 1);
+    await expect(page.getByTestId("recognition-notice-disabled")).toHaveCount(summary.enabled ? 0 : 1);
 
     // Tabs carry the summary's counts; "Needs review" is the default.
     const tabs = page.getByTestId("recognition-tabs");
@@ -78,6 +78,46 @@ test.describe("recognition and duplicates", () => {
     expect(response.status()).toBe(202);
     const { queued: count } = (await response.json()) as { queued: number };
     await expect(page.getByText(count === 0 ? /^Nothing to recognize/ : new RegExp(`^Queued ${count.toLocaleString("en-US")} track`))).toBeVisible();
+  });
+
+  test("a job can be removed, and rows left out of a bulk approval are pointed out", async ({ page }) => {
+    // The stack can't fingerprint, so the job list and the decisions are answered here.
+    const track = (await get<{ items: { id: string; title: string }[] }>(page, "/tracks?limit=1&sort=title")).items[0];
+    const full = await get<Record<string, unknown>>(page, `/tracks/${track.id}`);
+    const now = new Date().toISOString();
+    const job = {
+      id: "00000000-0000-4000-8000-0000000000aa",
+      status: "review",
+      reason: "generic_title",
+      best_score: 0.7,
+      candidates: [{ key: "a", provider: "local", providers: ["local"], score: 0.7, method: "fingerprint", recording_id: null, track_id: null, title: "Night Drive", artist: "E2E", album: null, duration_s: 200 }],
+      providers: ["local"],
+      error: null,
+      attempts: 1,
+      next_attempt_at: null,
+      decided_at: null,
+      created_at: now,
+      updated_at: now,
+      track: full,
+    };
+    let removed = false;
+    await page.route(/\/api\/v1\/recognition\?/, (route) => route.fulfill({ json: { total: removed ? 0 : 1, items: removed ? [] : [job] } }));
+    await page.route(/\/api\/v1\/recognition\/approve$/, (route) => route.fulfill({ json: { applied: 0, skipped: 1, skipped_ids: [job.id] } }));
+    await page.route(/\/api\/v1\/recognition\/00000000-0000-4000-8000-0000000000aa$/, (route) => {
+      expect(route.request().method()).toBe("DELETE");
+      removed = true;
+      return route.fulfill({ status: 204, body: "" });
+    });
+    await page.goto("/library/recognition");
+    const row = page.getByTestId("recognition-job");
+    await expect(row).toContainText(track.title);
+    await page.getByRole("checkbox", { name: `Select ${track.title}` }).check();
+    await page.getByTestId("recognition-approve").click();
+    await expect(page.getByText(`Not approved: “${track.title}”.`)).toBeVisible();
+    await expect(row.getByTestId("recognition-skipped")).toBeVisible();
+    await row.getByRole("button", { name: `Remove ${track.title} from this list` }).click();
+    await expect(page.getByText(/Removed “.*” from the list/)).toBeVisible();
+    await expect(page.getByText("Needs review: nothing here")).toBeVisible();
   });
 
   test("a track's menu offers Recognize, with a way to the recognition page", async ({ page }) => {

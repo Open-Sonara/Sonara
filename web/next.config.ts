@@ -39,7 +39,15 @@ export default function config(phase: string): NextConfig {
       },
     },
     async redirects() {
-      return [{ source: "/settings", destination: "/settings/profile", permanent: false }];
+      return [
+        { source: "/settings", destination: "/settings/profile", permanent: false },
+        // Rewind replaced Wrapped (Phase 13): old links land on the matching Rewind.
+        { source: "/wrapped", destination: "/rewind", permanent: false },
+        { source: "/wrapped/:year(\\d{4})", destination: "/rewind/:year", permanent: false },
+        { source: "/wrapped/:year(\\d{4})/:month(0[1-9]|1[0-2])", destination: "/rewind/:year-:month", permanent: false },
+        { source: "/wrapped/:year(\\d{4})/:month([1-9])", destination: "/rewind/:year-0:month", permanent: false },
+        { source: "/wrapped/:path*", destination: "/rewind", permanent: false },
+      ];
     },
     async rewrites() {
       if (!isDevServer) return [];

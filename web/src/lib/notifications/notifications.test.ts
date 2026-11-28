@@ -26,6 +26,11 @@ describe("notifications", () => {
     expect(notificationTarget({ data: { kind: "recognition" } })).toBe("/library/recognition");
     expect(notificationTarget({ data: { kind: "duplicates" } })).toBe("/library/duplicates");
     expect(notificationTarget({ data: { kind: "other" } })).toBeNull();
+    expect(notificationTarget({ data: { kind: "inbox", run_id: PID } })).toBe(`/library/inbox/runs/${PID}`);
+    expect(notificationTarget({ data: { kind: "inbox" } })).toBe("/library/inbox");
+    expect(notificationTarget({ data: { kind: "rewind", period: "2026" } })).toBe("/rewind/2026");
+    expect(notificationTarget({ data: { kind: "rewind", period: "2026-11" } })).toBe("/rewind/2026-11");
+    expect(notificationTarget({ data: { kind: "rewind", period: "../admin" } })).toBe("/rewind");
   });
 
   it("shows a count only when the title doesn't carry one", () => {

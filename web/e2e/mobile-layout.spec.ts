@@ -165,6 +165,13 @@ test.describe("sharing, notifications, privacy and statistics at 360px", () => {
         ["/settings/duplicates", "duplicate-settings"],
         ["/library/recognition", "recognition-summary"],
         ["/library/duplicates", "duplicate-tiers"],
+        ["/library/inbox", "inbox-status"],
+        ["/library/inbox?tab=quarantine", "quarantine"],
+        ["/settings/inbox", "inbox-settings"],
+        ["/rewind", "rewind-periods"],
+        ["/rewind/all", "rewind-period"],
+        ["/rewind/quiz", "quiz-start"],
+        ["/rewind/challenge", "challenge-create"],
       ] as const) {
         await page.goto(path);
         await expect(page.getByTestId(testId)).toBeVisible();

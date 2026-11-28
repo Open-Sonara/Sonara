@@ -11,6 +11,10 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
   then on AcoustID with your own key (`SONARA_ACOUSTID_API_KEY`). Confident matches are applied automatically,
   the rest wait for review with play-while-you-review, bulk approval and rejection; MusicBrainz then fills in the
   release, genres and artwork. `/api/v1/recognition`, the `recognition` settings group, migration 0022.
+- Web UI for Phases 12 and 13:
+  - The Inbox page with status, previews, run reports with metadata changes and disk usage, rollback, a quarantine with retry/restore/delete, and Inbox settings with a routing-rules editor and a visual folder-template editor with live preview.
+  - Rewind, replacing Wrapped (old links redirect): a period picker and archive, interactive story cards (keyboard, swipe, reduced motion), the listening personality, Rewind playlists, share cards in story, square and wide formats, quizzes with audio clips, challenges with an opt-in leaderboard, and achievements.
+- `GET /tracks?ids=` returns several tracks in one request. Inbox previews can be deleted and expire after 30 days. The Inbox recognizes exact copies of library files without fpcalc.
 - Music videos (Phase 16):
   - Tracks can have official, lyric, live, acoustic, visualizer, user and alternate videos.
   - YouTube videos play in YouTube's privacy-enhanced embedded player.

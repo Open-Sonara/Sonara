@@ -20,8 +20,6 @@ import type {
   StatsOverview,
   StatsPeriodQuery,
   TrackStat,
-  Wrapped,
-  WrappedYear,
   MemberRequest,
   NotificationSettings,
   NotificationsPage,
@@ -52,6 +50,20 @@ import type {
   DuplicatesPage,
   DuplicateTier,
   FingerprintCounts,
+  InboxItem,
+  QuizAnswerResult,
+  QuizDifficulty,
+  QuizFinishResult,
+  RewindAchievements,
+  RewindArchiveItem,
+  RewindChallenge,
+  RewindPeriods,
+  RewindPlaylist,
+  RewindQuiz,
+  RewindReport,
+  InboxRetryBody,
+  InboxRun,
+  InboxStatus,
   RecognitionFilter,
   RecognitionJob,
   RecognitionSummary,
@@ -420,9 +432,49 @@ export const recognitionApi = {
   get: (id: string) => api.get<RecognitionJob>(`/recognition/${enc(id)}`),
   apply: (id: string, candidate?: string) => api.post<RecognitionJob>(`/recognition/${enc(id)}/apply`, candidate ? { candidate } : {}),
   reject: (id: string) => api.post<RecognitionJob>(`/recognition/${enc(id)}/reject`),
-  approve: (ids: string[]) => api.post<{ applied: number; skipped: number }>("/recognition/approve", { ids }),
+  approve: (ids: string[]) => api.post<{ applied: number; skipped: number; skipped_ids: string[] }>("/recognition/approve", { ids }),
+  /** Forget a job; it comes back only while the track is still unidentified, or when queued again. */
+  remove: (id: string) => api.delete<void>(`/recognition/${enc(id)}`),
   fingerprints: () => api.get<FingerprintCounts>("/recognition/fingerprints/summary"),
   deleteFingerprints: (scope: "orphaned" | "all") => api.delete<{ deleted: number }>("/recognition/fingerprints", { query: { scope } }),
+};
+
+/** Phase 12: the Sonara Inbox (`library.manage`). */
+export const inboxApi = {
+  status: () => api.get<InboxStatus>("/inbox/status"),
+  run: () => api.post<{ run_id: string }>("/inbox/run"),
+  preview: () => api.post<{ run_id: string }>("/inbox/preview"),
+  runs: (q: { limit?: number; offset?: number } = {}) => api.get<ReviewPage<InboxRun>>("/inbox/runs", { query: { ...q } }),
+  getRun: (id: string) => api.get<InboxRun>(`/inbox/runs/${enc(id)}`),
+  items: (q: { run_id?: string; status?: string; reason?: string; limit?: number; offset?: number }) =>
+    api.get<ReviewPage<InboxItem>>("/inbox/items", { query: { ...q } }),
+  rollback: (id: string) => api.post<{ rolled_back: number; kept: number }>(`/inbox/runs/${enc(id)}/rollback`),
+  retry: (id: string, body: InboxRetryBody) => api.post<InboxItem>(`/inbox/items/${enc(id)}/retry`, body),
+  restore: (id: string) => api.post<InboxItem>(`/inbox/items/${enc(id)}/restore`),
+  deleteFile: (id: string) => api.delete<InboxItem>(`/inbox/items/${enc(id)}/file`),
+  previewTemplate: (template: string, signal?: AbortSignal) =>
+    api.post<{ examples: { track_id: string; title: string; path: string }[] }>("/inbox/templates/preview", { template }, { signal }),
+};
+
+/** Phase 13: Sonara Rewind (`library.stream`). Period keys are path-encoded (custom ranges contain “..”). */
+export const rewindApi = {
+  periods: (tz?: string) => api.get<RewindPeriods>("/rewind/periods", { query: { tz } }),
+  archive: () => api.get<ItemList<RewindArchiveItem>>("/rewind/archive"),
+  report: (period: string) => api.get<RewindReport>(`/rewind/${enc(period)}`),
+  regenerate: (period: string) => api.post<RewindReport>(`/rewind/${enc(period)}/regenerate`),
+  playlists: (period: string) => api.get<ItemList<RewindPlaylist>>(`/rewind/${enc(period)}/playlists`),
+  savePlaylist: (period: string, key: string, name?: string) =>
+    api.post<{ playlist_id: string; name: string }>(`/rewind/${enc(period)}/playlists/${enc(key)}`, name ? { name } : {}),
+  startQuiz: (body: { period?: string; difficulty: QuizDifficulty; count: number; time_bonus: boolean }) => api.post<RewindQuiz>("/rewind/quizzes", body),
+  quiz: (id: string) => api.get<RewindQuiz>(`/rewind/quizzes/${enc(id)}`),
+  answer: (id: string, body: { question: number; choice: number; elapsed_ms?: number }) => api.post<QuizAnswerResult>(`/rewind/quizzes/${enc(id)}/answers`, body),
+  finish: (id: string, leaderboard = false) => api.post<QuizFinishResult>(`/rewind/quizzes/${enc(id)}/finish`, { leaderboard }),
+  achievements: () => api.get<RewindAchievements>("/rewind/achievements"),
+  createChallenge: (body: { name: string; difficulty: QuizDifficulty; count: number; days: number }) => api.post<RewindChallenge>("/rewind/challenges", body),
+  challenge: (code: string) => api.get<RewindChallenge>(`/rewind/challenges/${enc(code)}`),
+  takeChallenge: (code: string) => api.post<RewindQuiz>(`/rewind/challenges/${enc(code)}/quiz`),
+  leaderboard: (code: string) =>
+    api.get<ItemList<{ rank: number; name: string; score: number; correct: number; questions: number }>>(`/rewind/challenges/${enc(code)}/leaderboard`),
 };
 
 export const smartPlaylistsApi = {
@@ -604,8 +656,6 @@ export const statisticsApi = {
   genres: (p: StatsPeriodQuery, limit = 50) => api.get<GenreStats>("/statistics/genres", { query: { ...period(p), limit } }),
   history: (p: StatsPeriodQuery, bucket: HistoryBucket) => api.get<StatsHistory>("/statistics/history", { query: { ...period(p), bucket } }),
   discoveries: (p: StatsPeriodQuery, limit = 50) => api.get<ItemList<Discovery>>("/statistics/discoveries", { query: { ...period(p), limit } }),
-  wrapped: (year: number, month: number | undefined, tz: string) => api.get<Wrapped>("/statistics/wrapped", { query: { year, month, tz } }),
-  wrappedPeriods: (tz: string) => api.get<ItemList<WrappedYear>>("/statistics/wrapped/periods", { query: { tz } }),
 };
 
 // ---------------------------------------------------------------------------

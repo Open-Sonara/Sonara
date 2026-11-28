@@ -1,0 +1,202 @@
+"use client";
+
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ArrowLeft, Brain, ListMusic, Play, Plus, RefreshCw, Rewind } from "lucide-react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useState } from "react";
+import { toast } from "sonner";
+import { PageHeader } from "@/components/layout/page-header";
+import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { Skeleton } from "@/components/ui/skeleton";
+import { EmptyState, ErrorState, ListSkeleton } from "@/components/ui/states";
+import { rewindApi } from "@/lib/api/endpoints";
+import { errorMessage, isApiError } from "@/lib/api/errors";
+import { queryKeys } from "@/lib/api/query-keys";
+import type { RewindPlaylist, RewindReport } from "@/lib/api/types";
+import { useCurrentUser } from "@/lib/auth/auth-provider";
+import { hasPermission } from "@/lib/auth/permissions";
+import { playTracks } from "@/lib/library/play";
+import { KIND_LABELS, parsePeriodKey, periodTitle, plural, storySlides } from "@/lib/rewind/rewind";
+import { loadTracks } from "@/lib/rewind/tracks";
+import { formatDateTime } from "@/lib/utils/format";
+import { formatDay } from "@/lib/stats/stats";
+import { SharePanel } from "./share-panel";
+import { Story } from "./story";
+
+function PlaylistRow({ period, playlist, canSave }: { period: string; playlist: RewindPlaylist; canSave: boolean }) {
+  const router = useRouter();
+  const queryClient = useQueryClient();
+  const [loading, setLoading] = useState(false);
+  const save = useMutation({
+    mutationFn: () => rewindApi.savePlaylist(period, playlist.key),
+    onSuccess: (saved) => {
+      void queryClient.invalidateQueries({ queryKey: ["playlists"] });
+      toast.success(`Saved as “${saved.name}”.`, { action: { label: "Open", onClick: () => router.push(`/playlists/${saved.playlist_id}`) } });
+    },
+    onError: (error) => toast.error(errorMessage(error, "Couldn’t save the playlist.")),
+  });
+  const play = async () => {
+    setLoading(true);
+    try {
+      const tracks = await loadTracks(playlist.track_ids);
+      if (tracks.length === 0) toast.error("None of these tracks are available any more.");
+      else playTracks(tracks, 0);
+    } finally {
+      setLoading(false);
+    }
+  };
+  return (
+    <li className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2 rounded-2xl border bg-card p-4" data-testid="rewind-playlist">
+      <div className="grid min-w-0 flex-1 basis-56 gap-0.5">
+        <p className="font-medium">{playlist.name}</p>
+        <p className="text-sm text-muted-foreground text-pretty">{playlist.description}</p>
+        <p className="text-xs text-muted-foreground">{plural(playlist.track_count, "track")}</p>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" onClick={() => void play()} disabled={loading} aria-label={`Play ${playlist.name}`}>
+          <Play aria-hidden /> {loading ? "Loading…" : "Play"}
+        </Button>
+        {canSave && (
+          <Button size="sm" variant="outline" onClick={() => save.mutate()} disabled={save.isPending} aria-label={`Save ${playlist.name} as a playlist`}>
+            <Plus aria-hidden /> {save.isPending ? "Saving…" : "Save as playlist"}
+          </Button>
+        )}
+      </div>
+    </li>
+  );
+}
+
+function Playlists({ period }: { period: string }) {
+  const user = useCurrentUser();
+  const list = useQuery({ queryKey: queryKeys.rewindPlaylists(period), queryFn: () => rewindApi.playlists(period) });
+  return (
+    <section aria-labelledby="rewind-playlists-title" className="grid min-w-0 gap-3" data-testid="rewind-playlists">
+      <h2 id="rewind-playlists-title" className="text-base font-semibold tracking-tight">
+        Playlists from this period
+      </h2>
+      {list.isPending ? (
+        <ListSkeleton rows={2} />
+      ) : list.isError ? (
+        <ErrorState error={list.error} title="Couldn’t load the playlists" onRetry={() => void list.refetch()} />
+      ) : list.data.items.length === 0 ? (
+        <p className="rounded-2xl border border-dashed p-4 text-sm text-muted-foreground">
+          Playlists appear once a collection has at least five tracks you can still play, like your top 100 or your discoveries.
+        </p>
+      ) : (
+        <ul className="grid gap-2">
+          {list.data.items.map((p) => (
+            <PlaylistRow key={p.key} period={period} playlist={p} canSave={hasPermission(user, "playlists.create")} />
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function ReportHeader({ report, title, onRegenerate, regenerating }: { report: RewindReport; title: string; onRegenerate: () => void; regenerating: boolean }) {
+  const p = report.period;
+  return (
+    <PageHeader
+      title={title}
+      description={
+        <>
+          {KIND_LABELS[report.kind]} · {formatDay(p.first_day)} – {formatDay(p.last_day)} · days in {p.tz}.{" "}
+          {report.finalized && report.stored ? (
+            <span data-testid="rewind-saved">Saved on {formatDateTime(report.generated_at)}; it stays the same until you regenerate it.</span>
+          ) : report.finalized ? null : (
+            <span>This period isn’t over, so it updates as you listen.</span>
+          )}
+        </>
+      }
+      className="pb-0"
+      actions={
+        <>
+          <Button asChild variant="outline">
+            <Link href={`/rewind/quiz?period=${encodeURIComponent(p.key)}`}>
+              <Brain aria-hidden /> Quiz
+            </Link>
+          </Button>
+          {report.finalized && report.stored && (
+            <Button variant="outline" onClick={onRegenerate} disabled={regenerating} data-testid="rewind-regenerate">
+              <RefreshCw aria-hidden /> {regenerating ? "Regenerating…" : "Regenerate"}
+            </Button>
+          )}
+        </>
+      }
+    />
+  );
+}
+
+export function RewindPeriodView({ period }: { period: string }) {
+  const queryClient = useQueryClient();
+  const valid = parsePeriodKey(period) !== null;
+  const title = periodTitle(period);
+  const [confirm, setConfirm] = useState(false);
+  const report = useQuery({ queryKey: queryKeys.rewindReport(period), queryFn: () => rewindApi.report(period), enabled: valid, retry: (n, e) => !(isApiError(e) && e.status < 500) && n < 2 });
+  const regenerate = useMutation({
+    mutationFn: () => rewindApi.regenerate(period),
+    onSuccess: (fresh) => {
+      queryClient.setQueryData(queryKeys.rewindReport(period), fresh);
+      void queryClient.invalidateQueries({ queryKey: queryKeys.rewindArchive });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.rewindPlaylists(period) });
+      toast.success("Rebuilt from your current history and library.");
+    },
+    onError: (error) => toast.error(errorMessage(error, "Couldn’t regenerate this Rewind.")),
+  });
+  const back = (
+    <div>
+      <Button asChild variant="ghost" size="sm">
+        <Link href="/rewind">
+          <ArrowLeft aria-hidden /> Rewind
+        </Link>
+      </Button>
+    </div>
+  );
+
+  if (!valid || (report.isError && isApiError(report.error) && report.error.status === 422)) {
+    return (
+      <div className="grid gap-4 pt-4">
+        {back}
+        <EmptyState icon={Rewind} title="That isn’t a period Rewind can show" description="Pick a year, quarter, month, week, all time or a date range from the Rewind page." />
+      </div>
+    );
+  }
+  if (report.isPending) return <Skeleton className="mt-6 h-[32rem]" />;
+  if (report.isError) return <ErrorState error={report.error} title="Couldn’t load this Rewind" onRetry={() => void report.refetch()} />;
+  const r = report.data;
+  const slides = storySlides(r);
+  return (
+    <div className="grid min-w-0 gap-6 pt-4" data-testid="rewind-period">
+      {back}
+      <ReportHeader report={r} title={title} onRegenerate={() => setConfirm(true)} regenerating={regenerate.isPending} />
+      {!r.available || slides.length === 0 ? (
+        <EmptyState
+          icon={ListMusic}
+          title="Not enough listening yet"
+          description={`A Rewind needs at least five plays in the period; this one has ${plural(r.totals.plays, "play")}. Listen a little more, or pick a longer period.`}
+          action={
+            <Button asChild variant="outline">
+              <Link href="/rewind">Choose another period</Link>
+            </Button>
+          }
+        />
+      ) : (
+        <>
+          <Story slides={slides} report={r} title={`Your Rewind: ${title}`} />
+          <Playlists period={r.period.key} />
+          <SharePanel report={r} periodTitle={title} />
+        </>
+      )}
+      <ConfirmDialog
+        open={confirm}
+        onOpenChange={setConfirm}
+        title="Regenerate this Rewind?"
+        description="It’s rebuilt from your history and library as they are now, and replaces the saved version. Numbers, top lists and the personality may change if your history or metadata changed since."
+        confirmLabel="Regenerate"
+        onConfirm={() => regenerate.mutateAsync()}
+      />
+    </div>
+  );
+}

@@ -10,7 +10,7 @@ from typing import Any
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from sonara.core.config import get_settings
@@ -177,6 +177,27 @@ def test_preview_then_import(env: dict[str, Any], db: Session, dispatched: list[
 
     # Nothing new: the scheduled pass doesn't even create a run.
     assert inbox.run_pending() == {"idle": 1}
+    previews = [r for r in admin.get("/api/v1/inbox/runs").json()["items"] if r["dry_run"]]
+    assert admin.delete(f"/api/v1/inbox/runs/{previews[0]['id']}").status_code == 204
+    assert admin.delete(f"/api/v1/inbox/runs/{run_id}").status_code == 409  # real runs stay
+    # An exact copy of a library file is a tier 1 duplicate even without fingerprints.
+    import shutil
+
+    from sonara.services.analysis import fingerprint as fpmod
+
+    fpmod_binary = fpmod.fpcalc_binary
+    try:
+        fpmod.fpcalc_binary = lambda: None  # type: ignore[assignment]
+        db.execute(text("UPDATE audio_files SET content_hash = NULL"))  # library checksums unknown
+        db.commit()
+        (root / "again").mkdir()
+        shutil.copyfile(env["main"] / "Band" / "Album A" / "02 - Song Two.mp3", root / "again" / "copy.mp3")
+        age_all(root / "again")
+        inbox.run_pending()
+    finally:
+        fpmod.fpcalc_binary = fpmod_binary  # type: ignore[assignment]
+    copy = next(i for i in items(admin, status="quarantined") if i["source_path"] == "again/copy.mp3")
+    assert copy["reason"] == "duplicate" and copy["details"]["duplicate_tier"] == 1
 
 
 def test_quarantine_retry_restore_delete(env: dict[str, Any], dispatched: list[Any]) -> None:
