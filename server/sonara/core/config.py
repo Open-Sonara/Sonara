@@ -80,6 +80,8 @@ class Settings(BaseSettings):
     # --- Background processing -----------------------------------------------------------
     max_download_concurrency: int = Field(default=4, ge=1, le=32)
     worker_concurrency: int = Field(default=4, ge=1, le=64)
+    # FFmpeg transcodes running at once in the API (more requests stream the original or wait briefly).
+    max_transcodes: int = Field(default=2, ge=1, le=32)
 
     @field_validator("trusted_proxies", "cors_origins", mode="before")
     @classmethod

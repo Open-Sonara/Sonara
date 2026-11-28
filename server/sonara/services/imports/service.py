@@ -15,6 +15,7 @@ from sonara.core.errors import Conflict, NotFound, ValidationFailed
 from sonara.core.ordering import keys_after
 from sonara.core.pagination import decode_cursor, encode_cursor
 from sonara.core.paths import is_within
+from sonara.core.sql import in_values
 from sonara.core.timeutil import utcnow
 from sonara.db.session import get_sessionmaker
 from sonara.models import (
@@ -454,6 +455,6 @@ def entry_tracks(db: Session, entries: Sequence[ImportEntry]) -> dict[uuid.UUID,
     return {
         t.id: t
         for t in db.scalars(
-            select(Track).where(Track.id.in_(ids)).options(selectinload(Track.artist_links))
+            select(Track).where(in_values(Track.id, ids)).options(selectinload(Track.artist_links))
         ).unique()
     }

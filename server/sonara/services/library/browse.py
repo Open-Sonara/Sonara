@@ -128,17 +128,20 @@ class AlbumSummary:
     added_at: datetime
 
 
-def _album_stats() -> Select[*tuple[Any, ...]]:
-    return (
-        select(
-            Track.album_id,
-            func.count(Track.id).label("track_count"),
-            func.coalesce(func.sum(Track.duration_ms), 0).label("duration_ms"),
-            func.max(Track.added_at).label("added_at"),
-        )
-        .where(Track.available.is_(True), Track.album_id.isnot(None))
-        .group_by(Track.album_id)
+def _album_stats() -> tuple[Any, Any, Any, Any]:
+    """Per-album figures as correlated subqueries, so only the albums actually returned get counted (an
+    aggregate over every track would cost the same on every page of a large library)."""
+    available = and_(Track.album_id == Album.id, Track.available.is_(True))
+    track_count = select(func.count(Track.id)).where(available).correlate(Album).scalar_subquery()
+    duration = (
+        select(func.coalesce(func.sum(Track.duration_ms), 0))
+        .where(available)
+        .correlate(Album)
+        .scalar_subquery()
     )
+    added = select(func.max(Track.added_at)).where(available).correlate(Album).scalar_subquery()
+    has_tracks = select(Track.id).where(available).correlate(Album).exists()
+    return track_count, duration, added, has_tracks
 
 
 def list_albums(
@@ -153,10 +156,8 @@ def list_albums(
 ) -> tuple[list[AlbumSummary], str | None]:
     from sonara.services.metadata import eras, genres
 
-    stats = _album_stats().subquery()
-    stmt = select(Album, stats.c.track_count, stats.c.duration_ms, stats.c.added_at).join(
-        stats, stats.c.album_id == Album.id
-    )
+    track_count, duration, added_at, has_tracks = _album_stats()
+    stmt = select(Album, track_count, duration, added_at).where(has_tracks)
     if genre_id is not None:
         stmt = stmt.where(
             Album.id.in_(
@@ -180,13 +181,11 @@ def list_albums(
         )
     year = func.coalesce(Album.release_year, 0)
     if sort == "added":
-        stmt = stmt.order_by(stats.c.added_at.desc(), Album.id.desc())
+        stmt = stmt.order_by(added_at.desc(), Album.id.desc())
         if cursor:
             added, last_id = decode_cursor(cursor, 2)
             stamp = datetime.fromisoformat(str(added))
-            stmt = stmt.where(
-                or_(stats.c.added_at < stamp, and_(stats.c.added_at == stamp, Album.id < _uuid(last_id)))
-            )
+            stmt = stmt.where(or_(added_at < stamp, and_(added_at == stamp, Album.id < _uuid(last_id))))
     elif sort == "year":
         stmt = stmt.order_by(year.desc(), Album.title_normalized, Album.id)
         if cursor:
@@ -262,34 +261,40 @@ class ArtistSummary:
 
 
 def _artist_stats_query() -> Select[*tuple[Any, ...]]:
-    track_counts = (
-        select(TrackArtist.artist_id, func.count(func.distinct(Track.id)).label("track_count"))
-        .join(Track, Track.id == TrackArtist.track_id)
-        .where(Track.available.is_(True))
-        .group_by(TrackArtist.artist_id)
-        .subquery()
+    """Artists with at least one available track (credited or as album artist), with their figures computed
+    per returned artist rather than for the whole library."""
+    credited = and_(
+        TrackArtist.artist_id == Artist.id, Track.id == TrackArtist.track_id, Track.available.is_(True)
     )
-    album_counts = (
-        select(
-            Album.album_artist_id.label("artist_id"),
-            func.count(func.distinct(Album.id)).label("album_count"),
-            func.min(cast(Album.artwork_id, String)).label("artwork"),
-        )
-        .join(Track, and_(Track.album_id == Album.id, Track.available.is_(True)))
-        .group_by(Album.album_artist_id)
-        .subquery()
+    album_tracks = and_(
+        Album.album_artist_id == Artist.id, Track.album_id == Album.id, Track.available.is_(True)
     )
-    return (
-        select(
-            Artist,
-            func.coalesce(album_counts.c.album_count, 0),
-            func.coalesce(track_counts.c.track_count, 0),
-            func.coalesce(cast(Artist.artwork_id, String), album_counts.c.artwork),
-        )
-        .outerjoin(track_counts, track_counts.c.artist_id == Artist.id)
-        .outerjoin(album_counts, album_counts.c.artist_id == Artist.id)
-        .where(or_(track_counts.c.track_count > 0, album_counts.c.album_count > 0))
-    )
+    track_count = (
+        select(func.count(func.distinct(Track.id))).select_from(TrackArtist).join(Track, Track.id == TrackArtist.track_id)
+        .where(credited).correlate(Artist).scalar_subquery()
+    )  # fmt: skip
+    album_count = (
+        select(func.count(func.distinct(Album.id))).select_from(Album).join(Track, Track.album_id == Album.id)
+        .where(album_tracks).correlate(Artist).scalar_subquery()
+    )  # fmt: skip
+    album_artwork = (
+        select(func.min(cast(Album.artwork_id, String))).select_from(Album).join(Track, Track.album_id == Album.id)
+        .where(album_tracks).correlate(Artist).scalar_subquery()
+    )  # fmt: skip
+    has_tracks = (
+        select(TrackArtist.track_id).select_from(TrackArtist).join(Track, Track.id == TrackArtist.track_id)
+        .where(credited).correlate(Artist).exists()
+    )  # fmt: skip
+    has_albums = (
+        select(Album.id).select_from(Album).join(Track, Track.album_id == Album.id)
+        .where(album_tracks).correlate(Artist).exists()
+    )  # fmt: skip
+    return select(
+        Artist,
+        func.coalesce(album_count, 0),
+        func.coalesce(track_count, 0),
+        func.coalesce(cast(Artist.artwork_id, String), album_artwork),
+    ).where(or_(has_tracks, has_albums))
 
 
 def _artist_summary(row: tuple[Artist, int, int, object]) -> ArtistSummary:
@@ -360,11 +365,13 @@ def search(db: Session, query: str, *, limit: int = 10) -> SearchResults:
 
     folded = fold(query)
     album_sim = func.word_similarity(folded, Album.title_normalized)
-    stats = _album_stats().subquery()
+    track_count, duration, added_at, has_tracks = _album_stats()
     album_rows = db.execute(
-        select(Album, stats.c.track_count, stats.c.duration_ms, stats.c.added_at)
-        .join(stats, stats.c.album_id == Album.id)
-        .where(or_(Album.title_normalized.op("%>")(folded), Album.title_normalized.startswith(folded)))
+        select(Album, track_count, duration, added_at)
+        .where(
+            has_tracks,
+            or_(Album.title_normalized.op("%>")(folded), Album.title_normalized.startswith(folded)),
+        )
         .order_by(album_sim.desc(), Album.title_normalized)
         .limit(limit)
     ).all()

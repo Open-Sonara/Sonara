@@ -24,6 +24,7 @@ from sqlalchemy.orm import Session
 
 from sonara.core.errors import Conflict, NotFound, ValidationFailed
 from sonara.core.ids import uuid7
+from sonara.core.sql import in_values
 from sonara.models import Genre, GenreAlias, MetadataLock, Track, TrackGenre, TrackSource
 
 _SPLIT = re.compile(r"\s*(?:;|\||/|\\|,|\x00)\s*")
@@ -142,13 +143,13 @@ def classify_tracks(db: Session, track_ids: Sequence[uuid.UUID], index: GenreInd
             select(MetadataLock.entity_id).where(
                 MetadataLock.entity_type == "track",
                 MetadataLock.field == "genres",
-                MetadataLock.entity_id.in_(track_ids),
+                in_values(MetadataLock.entity_id, track_ids),
             )
         )
     )
     rows = db.execute(
         select(TrackSource.track_id, TrackSource.source, TrackSource.values, TrackSource.genre_keys).where(
-            TrackSource.track_id.in_(track_ids)
+            in_values(TrackSource.track_id, track_ids)
         )
     ).all()
     desired: list[dict[str, object]] = []
@@ -175,7 +176,9 @@ def classify_tracks(db: Session, track_ids: Sequence[uuid.UUID], index: GenreInd
         if chosen and source not in FALLBACK_SOURCES:
             covered.add(track_id)
     # Locked tracks keep only the user's genres; others get exactly the desired automatic rows.
-    db.execute(delete(TrackGenre).where(TrackGenre.track_id.in_(track_ids), TrackGenre.source != USER_SOURCE))
+    db.execute(
+        delete(TrackGenre).where(in_values(TrackGenre.track_id, track_ids), TrackGenre.source != USER_SOURCE)
+    )
     for start in range(0, len(desired), 1000):
         db.execute(insert(TrackGenre).values(desired[start : start + 1000]).on_conflict_do_nothing())
 
@@ -197,7 +200,7 @@ def track_genres(
     rows = db.execute(
         select(TrackGenre.track_id, Genre, TrackGenre.source, TrackGenre.confidence)
         .join(Genre, Genre.id == TrackGenre.genre_id)
-        .where(TrackGenre.track_id.in_(track_ids))
+        .where(in_values(TrackGenre.track_id, track_ids))
         .order_by(TrackGenre.confidence.desc(), Genre.name)
     ).all()
     by_track: dict[uuid.UUID, list[tuple[Genre, str, float]]] = defaultdict(list)
@@ -244,7 +247,7 @@ def require_genres(db: Session, genre_ids: Sequence[uuid.UUID]) -> list[uuid.UUI
     ids = list(dict.fromkeys(genre_ids))
     if len(ids) > MAX_GENRES_PER_TRACK:
         raise ValidationFailed({"genre_ids": [f"at most {MAX_GENRES_PER_TRACK} genres per track"]})
-    found = set(db.scalars(select(Genre.id).where(Genre.id.in_(ids)))) if ids else set()
+    found = set(db.scalars(select(Genre.id).where(in_values(Genre.id, ids)))) if ids else set()
     missing = [str(g) for g in ids if g not in found]
     if missing:
         raise ValidationFailed({"genre_ids": [f"unknown genre {missing[0]}"]})
@@ -264,10 +267,10 @@ def effective_genre_filter(db: Session, genre_id: uuid.UUID) -> ColumnElement[bo
         TrackGenre.track_id == Track.id, TrackGenre.source == USER_SOURCE
     )
     user_match = select(TrackGenre.track_id).where(
-        TrackGenre.track_id == Track.id, TrackGenre.source == USER_SOURCE, TrackGenre.genre_id.in_(ids)
+        TrackGenre.track_id == Track.id, TrackGenre.source == USER_SOURCE, in_values(TrackGenre.genre_id, ids)
     )
     auto_match = select(TrackGenre.track_id).where(
-        TrackGenre.track_id == Track.id, TrackGenre.genre_id.in_(ids)
+        TrackGenre.track_id == Track.id, in_values(TrackGenre.genre_id, ids)
     )
     return user_match.exists() | (~has_user.exists() & auto_match.exists())
 

@@ -201,9 +201,16 @@ def note_sign_in(db: Session, user: User, session: AuthSession, *, method: str =
 
 
 def _login_limits(login: str, ip_address: str | None) -> tuple[Limit, ...]:
+    """Failed sign-ins are limited per account and address (strict), per address, and per account overall at
+    five times the strict limit. Someone guessing from one address can't lock the real user out, and guessing
+    spread over many addresses is still capped."""
     settings = get_settings()
     window = settings.login_rate_limit_window_s
-    limits = [Limit(f"login:user:{login.strip().lower()[:254]}", settings.login_rate_limit_per_user, window)]
+    account = login.strip().lower()[:254]
+    limits = [
+        Limit(f"login:user-ip:{account}:{ip_address or '-'}", settings.login_rate_limit_per_user, window),
+        Limit(f"login:user:{account}", settings.login_rate_limit_per_user * 5, window),
+    ]
     if ip_address:
         limits.append(Limit(f"login:ip:{ip_address}", settings.login_rate_limit_per_ip, window))
     return tuple(limits)
@@ -218,11 +225,10 @@ def authenticate(
     ip_address: str | None,
 ) -> User:
     limits = _login_limits(login, ip_address)
-    limiter.check(*limits)
+    limiter.consume(*limits)  # counted up front, atomically; refunded below when the password is right
     user = accounts.find_by_login(db, login)
     valid = verify_password(user.password_hash if user else None, password)
     if not valid or user is None:
-        limiter.hit(*limits)
         audit.record(
             db,
             "auth.login_failed",
@@ -236,6 +242,7 @@ def authenticate(
     if not user.is_active:
         raise AccountDisabled("This account has been disabled. Contact your administrator.")
     limiter.reset(limits[0])
+    limiter.refund(*limits[1:])
     if password_needs_rehash(user.password_hash):
         user.password_hash = hash_password(password)
     user.last_login_at = utcnow()
@@ -368,8 +375,7 @@ def register(
 ) -> User:
     if ip_address:
         reg_limit = Limit(f"register:ip:{ip_address}", get_settings().login_rate_limit_per_ip, 3600)
-        limiter.check(reg_limit)
-        limiter.hit(reg_limit)
+        limiter.consume(reg_limit)
     if not get_group(db, "setup", SetupState).completed:
         raise RegistrationClosed("Registration opens after the initial setup is complete.")
     invite = find_valid_invite(db, invite_token) if invite_token else None
@@ -394,6 +400,8 @@ def register(
         email=email,
         role_codes=[role_code],
         ip_address=ip_address,
+        # An invitation sent to an address, and used with that address, verifies it.
+        email_verified=invite is not None and invite.email is not None,
     )
     if invite is not None:
         invite.used_at = utcnow()

@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from sonara.core.errors import BadRequest, NotFound
 from sonara.core.pagination import decode_cursor, encode_cursor
+from sonara.core.sql import in_values
 from sonara.models import MetadataChangeSet, MetadataHistory, MetadataLock, User
 
 ENTITY_TYPES = ("track", "album", "artist")
@@ -34,7 +35,7 @@ def locked_map(db: Session, entity_type: str, ids: Sequence[uuid.UUID]) -> dict[
     if ids:
         for entity_id, name in db.execute(
             select(MetadataLock.entity_id, MetadataLock.field).where(
-                MetadataLock.entity_type == entity_type, MetadataLock.entity_id.in_(ids)
+                MetadataLock.entity_type == entity_type, in_values(MetadataLock.entity_id, ids)
             )
         ):
             out[entity_id].add(name)

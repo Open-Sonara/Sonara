@@ -1,0 +1,71 @@
+# Benchmarks
+
+Measured, not estimated: response times of the API with synthetic libraries of 10 000, 100 000 and 300 000 tracks. The numbers show how Sonara scales. Your own will differ with hardware, especially on a NAS.
+
+## How it was measured
+
+- **Data** (`server/benchmarks/seed.py`, run against an empty database):
+  - a library of N tracks: 1 artist per 8 tracks, about 10 tracks per album, 10 % of tracks with a featured artist, 1–2 genres per track
+  - one heavy listener: 100 000 listening events over two years (10 000 for the 10k library), favorites and per-track statistics
+  - 50 small playlists and one playlist of 10 000 entries
+- **Requests** (`server/benchmarks/run.py`):
+  - Each runs in-process through the real application (routing, authentication, database and serialization), with the gateway and network left out.
+  - Two warm-up runs, then 7 measured runs. The table shows the median and, in brackets, the slowest run, in milliseconds.
+- **Machine:** AMD Ryzen 7 9800X3D (8 cores), 32 GB RAM, SATA SSD, Windows 11. PostgreSQL 17.6 with default settings (`shared_buffers` 128 MB), Python 3.12, one API process.
+
+Reproduce (from `server/`, with an empty database you can throw away):
+
+```bash
+SONARA_DATABASE_URL=postgresql+psycopg://USER:PASS@HOST:PORT/sonara_bench uv run python -m benchmarks.seed --tracks 100000
+SONARA_DATABASE_URL=… SONARA_REDIS_URL=redis://… uv run python -m benchmarks.run --label "100k tracks"
+```
+
+## Results
+
+| Request | 10 000 tracks | 100 000 tracks | 300 000 tracks |
+|---------|---:|---:|---:|
+| Tracks, first page (50) | 13 (14) | 15 (19) | 15 (19) |
+| Tracks, page 20 by cursor | 13 (13) | 20 (21) | 16 (18) |
+| Albums, first page (50) | 8 (8) | 12 (15) | 11 (12) |
+| Artists, first page (50) | 15 (15) | 134 (152) | 12 (14) |
+| Album page | 12 (13) | 13 (14) | 12 (15) |
+| Artist page | 17 (21) | 19 (23) | 31 (33) |
+| Search, one word | 23 (31) | 61 (62) | 96 (159) |
+| Search, with a typo | 19 (23) | 54 (69) | 68 (102) |
+| Search suggestions | 9 (18) | 8 (9) | 8 (9) |
+| Phrase search ("unplayed … from the 2010s") | 63 (211) | 431 (481) | 935 (980) |
+| Genres with track counts | 14 (17) | 191 (274) | 661 (718) |
+| Sidebar playlists | 12 (13) | 58 (64) | 24 (24) |
+| Playlist entries, first 200 of 10 000 | 35 (154) | 54 (58) | 52 (59) |
+| Playlist entries, first 200 of 10 000, by title | 47 (156) | 104 (544) | 234 (266) |
+| Playlist entries, first 200 of 10 000, by artist | 62 (159) | 138 (608) | 285 (381) |
+| Liked Songs, first page | 13 (14) | 16 (20) | 18 (19) |
+| Smart playlist preview (genre and play-count rule) | 32 (34) | 346 (411) | 1 063 (1 185) |
+| Track radio | 55 (160) | 564 (995) | 822 (1 690) |
+| Home recommendations (cached for the day) | 37 (41) | 50 (57) | 46 (57) |
+| Home recommendations (first build of the day) | 802 | 7 001 | 17 341 |
+| Statistics overview, all time (100 000 plays) | 49 (50) | 502 (589) | 1 003 (1 144) |
+| Top artists, last year | 15 (17) | 131 (161) | 229 (356) |
+| Daily listening, last year | 9 (10) | 35 (40) | 29 (32) |
+| Wrapped, this year | 97 (99) | 1 118 (1 418) | 1 308 (2 083) |
+| Admin overview | 17 (25) | 80 (97) | 192 (406) |
+
+Seeding took 4 s, 32 s and 77 s.
+
+## What the first run found, and what changed
+
+The first run at 100 000 and 300 000 tracks found real problems, fixed before these numbers were taken:
+
+- **A failure, not just slowness.** Building the recommendation index sent every track id as a separate query parameter. At 100 000 tracks this crossed PostgreSQL's limit of 65 535 parameters and the request failed. Long id lists are now sent as one array parameter (`= ANY(:ids)`) throughout. This also removed a second of driver-side query parsing from large playlist responses.
+- **Album and artist pages, and search,** counted tracks for every album and artist in the library on every request (753 ms for a page of artists at 300 000 tracks; 842 ms per search). Counts are now worked out only for the rows returned, and new indexes let PostgreSQL read pages in order (12 ms and 96 ms).
+- **Sorting a 10 000-entry playlist by title** returned and serialized all 10 000 entries (3.5 s). Every order is now sorted by the database and paginated.
+- **Radio and daily mixes** scored every track in Python. They now score a reproducible sample of at most 20 000 related candidates (radio 2.2 s → 0.8 s at 300 000 tracks).
+- **Genre statistics** are aggregated in SQL instead of in Python (statistics overview 2.3 s → 1.0 s).
+
+## What's still slow
+
+- **The first recommendations of the day** take 7 s at 100 000 tracks and 17 s at 300 000. They're built once per listener per day and cached, so only that first visit waits.
+- **Smart playlist previews, phrase search and genre counts** scan the whole library. At 300 000 tracks they take about a second. Saved smart playlists refresh in the background, so playing them isn't affected.
+- **Statistics for all time and Wrapped** take about a second for 100 000 plays.
+
+Everything people do constantly (browsing, paging, search, playlists, Liked Songs, the cached home page) stays within about 100 ms at 300 000 tracks on this machine. Expect roughly 2–5 times these numbers on typical NAS hardware.

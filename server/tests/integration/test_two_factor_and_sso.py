@@ -298,14 +298,34 @@ def test_link_and_email_matching(app: Any, client: TestClient, idp: FakeIdP) -> 
     admin = complete_setup(client)
     admin.patch("/api/v1/me", json={"email": "admin@example.com"})
     _configure(admin, link_by_email=True)
-
-    # A verified e-mail address links to the existing account; an unverified one doesn't.
+    # An address an administrator set is trusted; one a user typed in themselves isn't.
+    admin.post("/api/v1/users", json={"username": "robin", "password": "robin-password-1", "email": "robin@example.com",
+                                      "roles": ["user"]})  # fmt: skip
+    admin.post(
+        "/api/v1/users", json={"username": "mallory", "password": "mallory-password", "roles": ["user"]}
+    )
     with TestClient(app, base_url="http://testserver") as c:
-        r = _sign_in(c, idp, sub="u-unverified", email="admin@example.com", email_verified=False)
+        mallory = login(c, "mallory", "mallory-password")
+        assert (
+            mallory.patch("/api/v1/me", json={"email": "alice@example.com"}).json()["email"]
+            == "alice@example.com"
+        )
+
+    with TestClient(app, base_url="http://testserver") as c:
+        r = _sign_in(c, idp, sub="u-unverified", email="robin@example.com", email_verified=False)
         assert r.headers["location"] == "/login?error=no_account"
-        r = _sign_in(c, idp, sub="u-admin", email="Admin@Example.com", email_verified=True)
+        r = _sign_in(c, idp, sub="u-robin", email="Robin@Example.com", email_verified=True)
         assert r.headers["location"] == "/"
-        assert c.get("/api/v1/auth/me").json()["user"]["username"] == "admin"
+        assert c.get("/api/v1/auth/me").json()["user"]["username"] == "robin"
+        notes = c.get("/api/v1/notifications").json()["items"]
+        assert notes[0]["title"] == "A single sign-on account was linked to yours"
+    with TestClient(app, base_url="http://testserver") as c:
+        # Pre-hijack: Alice signing in must not land in the account Mallory pointed at her address.
+        assert _sign_in(c, idp, sub="u-alice", email="alice@example.com", email_verified=True).headers["location"] == (
+            "/login?error=no_account")  # fmt: skip
+        # Administrators (and accounts with two-factor sign-in) are never linked automatically.
+        assert _sign_in(c, idp, sub="u-admin", email="admin@example.com", email_verified=True).headers["location"] == (
+            "/login?error=no_account")  # fmt: skip
 
     # A signed-in user links another provider account from settings.
     r = admin.post("/api/v1/auth/oidc/link")
@@ -313,9 +333,9 @@ def test_link_and_email_matching(app: Any, client: TestClient, idp: FakeIdP) -> 
     r = _sign_in(admin.client, idp, start=r.json()["url"], sub="u-admin-2")
     assert r.headers["location"] == "/settings/account?linked=1"
     linked = admin.get("/api/v1/me/identities").json()["items"]
-    assert len(linked) == 2
-    assert admin.delete(f"/api/v1/me/identities/{linked[0]['id']}").status_code == 204
+    assert len(linked) == 1
     # That provider account now signs in as the admin.
     with TestClient(app, base_url="http://testserver") as c:
         assert _sign_in(c, idp, sub="u-admin-2").headers["location"] == "/"
         assert c.get("/api/v1/auth/me").json()["user"]["username"] == "admin"
+    assert admin.delete(f"/api/v1/me/identities/{linked[0]['id']}").status_code == 204

@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 
 from sonara.core.errors import BadRequest, NotFound, ValidationFailed
 from sonara.core.pagination import decode_cursor, encode_cursor
+from sonara.core.sql import in_values
 from sonara.core.timeutil import utcnow
 from sonara.models import Notification, Permission, Role, RolePermission, User, UserPreferences, UserRole
 from sonara.worker.dispatch import after_commit
@@ -246,7 +247,7 @@ def mark_read(db: Session, user: User, ids: Sequence[uuid.UUID] | None = None, *
     if ids is not None:
         if not ids:
             return 0
-        stmt = stmt.where(Notification.id.in_(ids))
+        stmt = stmt.where(in_values(Notification.id, ids))
     if read:
         stmt = stmt.where(Notification.read_at.is_(None)).values(read_at=utcnow())
     else:

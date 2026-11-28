@@ -90,7 +90,7 @@ class Artist(UUIDPrimaryKey, Timestamps, Base):
             unique=True,
             postgresql_where=text("musicbrainz_id IS NULL"),
         ),
-        Index("ix_artists_sort_name", "sort_name"),
+        Index("ix_artists_sort_name", "sort_name", "id"),
         Index(
             "ix_artists_name_trgm",
             "name_normalized",
@@ -131,6 +131,8 @@ class Album(UUIDPrimaryKey, Timestamps, Base):
             postgresql_where=text("musicbrainz_release_id IS NULL"),
         ),
         Index("uq_albums_mb_release", "musicbrainz_release_id", unique=True),
+        Index("ix_albums_title", "title_normalized", "id"),
+        Index("ix_albums_artist", "album_artist_id"),
         Index(
             "ix_albums_title_trgm",
             "title_normalized",

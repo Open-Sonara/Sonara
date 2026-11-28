@@ -92,7 +92,7 @@ def get_playlist(playlist_id: uuid.UUID, db: DB, user: CurrentUser) -> PlaylistO
     from sonara.services.discovery.smart import ensure_fresh
 
     playlist = svc.get_visible(db, playlist_id, user)
-    ensure_fresh(db, playlist)
+    ensure_fresh(db, playlist, user)
     return _out(db, playlist, user)
 
 
@@ -129,7 +129,7 @@ def list_entries(
     playlist = svc.get_visible(db, playlist_id, user)
     from sonara.services.discovery.smart import ensure_fresh
 
-    ensure_fresh(db, playlist)
+    ensure_fresh(db, playlist, user)
     entries, next_cursor = svc.list_entries(
         db,
         playlist,
@@ -230,14 +230,14 @@ def export(
 
 
 @router.put("/playlists/{playlist_id}/artwork", response_model=PlaylistOut)
-async def set_cover(
+def set_cover(
     playlist_id: uuid.UUID, db: DB, user: CurrentUser, file: Annotated[UploadFile, File()]
 ) -> PlaylistOut:
     """Upload a cover image (JPEG, PNG, WebP or GIF, up to the artwork size limit)."""
     from sonara.services.library import artwork as artwork_service
 
     playlist = svc.get_editable(db, playlist_id, user)
-    data = await file.read(artwork_service.MAX_IMAGE_BYTES + 1)
+    data = file.file.read(artwork_service.MAX_IMAGE_BYTES + 1)
     if len(data) > artwork_service.MAX_IMAGE_BYTES:
         raise ValidationFailed(
             {"file": [f"images up to {artwork_service.MAX_IMAGE_BYTES // (1024 * 1024)} MB"]}
@@ -505,6 +505,11 @@ def export_my_data(user: CurrentUser) -> StreamingResponse:
     def body() -> Iterator[bytes]:
         # Runs after the request's own session has closed, so it opens its own read-only session.
         with get_sessionmaker()() as db:
+            from sonara.models import User as UserModel
+
+            owner = db.get(UserModel, user_id)
+            if owner is not None:
+                restrictions.apply(db, owner)  # the export shows only what this user may see
             for chunk in privacy.export(db, user_id):
                 yield chunk.encode("utf-8")
 

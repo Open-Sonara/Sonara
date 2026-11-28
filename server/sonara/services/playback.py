@@ -26,6 +26,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from sonara.core.errors import BadRequest, Conflict, NotFound, ValidationFailed
 from sonara.core.pagination import decode_cursor, encode_cursor
+from sonara.core.sql import in_values
 from sonara.core.timeutil import utcnow
 from sonara.models import (
     Album,
@@ -106,7 +107,7 @@ def ratings(db: Session, user: User, ids: Sequence[uuid.UUID]) -> dict[uuid.UUID
         t: int(r)
         for t, r in db.execute(
             select(UserRating.track_id, UserRating.rating).where(
-                UserRating.user_id == user.id, UserRating.track_id.in_(ids)
+                UserRating.user_id == user.id, in_values(UserRating.track_id, ids)
             )
         ).all()
     }
@@ -124,7 +125,9 @@ def liked_ids(db: Session, user: User, entity_type: str, ids: Sequence[uuid.UUID
     return set(
         db.scalars(
             select(Favorite.entity_id).where(
-                Favorite.user_id == user.id, Favorite.entity_type == entity_type, Favorite.entity_id.in_(ids)
+                Favorite.user_id == user.id,
+                Favorite.entity_type == entity_type,
+                in_values(Favorite.entity_id, ids),
             )
         )
     )
@@ -238,7 +241,9 @@ def replace_queue(
     queue = _queue_row(db, user)
     if expected_version is not None and expected_version != queue.version:
         raise Conflict("The queue changed on another device.", details={"current_version": queue.version})
-    available = set(db.scalars(select(Track.id).where(Track.id.in_(track_ids), Track.available.is_(True))))
+    available = set(
+        db.scalars(select(Track.id).where(in_values(Track.id, track_ids), Track.available.is_(True)))
+    )
     kept = [t for t in track_ids if t in available]
     db.execute(delete(PlaybackQueueEntry).where(PlaybackQueueEntry.user_id == user.id))
     for position, track_id in enumerate(kept):

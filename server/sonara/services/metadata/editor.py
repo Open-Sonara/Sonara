@@ -18,6 +18,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from sonara.core.errors import Conflict, NotFound, ValidationFailed
+from sonara.core.sql import in_values
 from sonara.core.timeutil import utcnow
 from sonara.models import (
     Album,
@@ -63,7 +64,9 @@ MAX_BULK = 1000
 
 
 def _artists_value(db: Session, ids: Sequence[uuid.UUID]) -> dict[str, list[str]]:
-    names = dict(db.execute(select(Artist.id, Artist.name).where(Artist.id.in_(ids))).all()) if ids else {}
+    names = (
+        dict(db.execute(select(Artist.id, Artist.name).where(in_values(Artist.id, ids))).all()) if ids else {}
+    )
     return {"ids": [str(i) for i in ids], "names": [names.get(i, "") for i in ids]}
 
 
@@ -213,7 +216,7 @@ def _restore_track_field(db: Session, track: Track, name: str, value: Any, cache
     if name in ("artists", "featured_artists"):
         value = value or {"ids": [], "names": []}
         ids = [uuid.UUID(i) for i in value.get("ids", [])]
-        existing = set(db.scalars(select(Artist.id).where(Artist.id.in_(ids)))) if ids else set()
+        existing = set(db.scalars(select(Artist.id).where(in_values(Artist.id, ids)))) if ids else set()
         if ids and len(existing) == len(ids):
             set_role_links(track, "primary" if name == "artists" else "featured", ids)
         else:
@@ -233,7 +236,7 @@ def _restore_track_field(db: Session, track: Track, name: str, value: Any, cache
         categories.set_user_languages(db, track.id, list(value or []))
     elif name == "genres":
         ids = [uuid.UUID(g) for g in value or []]
-        known = set(db.scalars(select(Genre.id).where(Genre.id.in_(ids)))) if ids else set()
+        known = set(db.scalars(select(Genre.id).where(in_values(Genre.id, ids)))) if ids else set()
         genre_service.set_user_genres(db, track.id, [g for g in ids if g in known])
     else:
         _apply_track_change(db, track, name, value, cache)
@@ -383,7 +386,7 @@ def bulk_edit(
         raise ValidationFailed({"genres": ["set genres or add/remove them, not both"]})
     add = genre_service.require_genres(db, add_genres) if add_genres else []
     remove = set(remove_genres)
-    tracks = list(db.scalars(select(Track).where(Track.id.in_(ids))))
+    tracks = list(db.scalars(select(Track).where(in_values(Track.id, ids))))
     if len(tracks) != len(ids):
         raise ValidationFailed({"track_ids": ["some tracks do not exist"]})
     change_set = history.new_change_set(db, user, action="bulk_edit", entity_type="track",

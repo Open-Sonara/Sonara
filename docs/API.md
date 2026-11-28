@@ -184,6 +184,7 @@ Returned by login, register, refresh and setup-admin:
   "roles": ["admin"],
   "permissions": ["library.view", "library.scan", "…"],
   "history_enabled": true,
+  "email_verified": false,
   "two_factor_enabled": false,
   "password_set": true,
   "restrictions": { "hide_explicit": false, "library_root_ids": [] },
@@ -191,7 +192,7 @@ Returned by login, register, refresh and setup-admin:
   "last_login_at": "…"
 }
 ```
-`password_set` is false for accounts created through single sign-on that never set a password.
+`password_set` is false for accounts created through single sign-on that never set a password. `email_verified` is true when an administrator set the address (or a matching invitation or identity provider did), and false after the user changes it themselves.
 
 ### `Preferences`
 ```json
@@ -203,7 +204,7 @@ Returned by login, register, refresh and setup-admin:
   "preferences": {}
 }
 ```
-`theme` ∈ `dark` | `light` | `system`. `accent_color` is `#rrggbb` or `null` (use the theme default). `streaming_quality` ∈ `original` | `high` | `standard` | `data_saver` | `custom` (`custom_bitrate_kbps` 32–512 required when custom). `preferences` is a free-form object (≤ 16 KB) for UI state.
+`theme` ∈ `dark` | `light` | `system`. `accent_color` is `#rrggbb` or `null` (use the theme default). `streaming_quality` ∈ `original` | `high` | `standard` | `data_saver` | `custom` (`custom_bitrate_kbps` 32–512 required when custom; streams snap it to the nearest of 64, 96, 128, 160, 192, 256 or 320 kbps). `preferences` is a free-form object (≤ 16 KB) for UI state.
 
 ### `POST /auth/login` ✅
 Body: `{ "username": "zoey", "password": "…", "remember": true, "issue_token": false }`. `username` also accepts the email address. `remember: false` makes the cookie a browser-session cookie (server-side expiry still applies).
@@ -229,7 +230,7 @@ Optional sign-in through an identity provider such as Authentik, Authelia, Keycl
 - `GET /auth/oidc/start?next=/path` (public, a browser navigation) → `303` to the provider. Authorization code flow with PKCE (`S256`) and a nonce; the single-use `state` lives 10 minutes and is bound to this browser by an `HttpOnly` `sonara_oidc` cookie.
 - `GET /auth/oidc/callback` (from the provider) → `303` to `next` (same-site paths only, `/` otherwise) with session cookies, or to `/login?error=<code>`. Codes: `disabled`, `expired` (unknown or reused state, or a different browser), `denied`, `provider_unreachable`, `provider_misconfigured`, `token_rejected`, `invalid_token`, `not_allowed` (not in `allowed_groups`), `no_account`, `already_linked`, `account_disabled`.
   - The ID token must be signed with an asymmetric algorithm (RS*, PS*, ES*, EdDSA) by a key from the provider's JWKS (re-fetched once for an unknown key), and have the configured issuer, this client as audience (`azp` when there are several), a valid `exp`/`iat` (60 s leeway) and the nonce. Missing claims are filled from the userinfo endpoint when its `sub` matches.
-  - Accounts are found by the provider's issuer and subject. Otherwise, with `link_by_email`, a **verified** e-mail address links to the Sonara account with that address; with `auto_register`, a new account is created (username from `username_claim`, made unique; display name from `name`; role `default_role`; no password: `password_set: false`). Otherwise the sign-in is refused (`no_account`).
+  - Accounts are found by the provider's issuer and subject. Otherwise, with `link_by_email`, a **verified** e-mail address links to the Sonara account with that address, but only when that account's address is verified on the Sonara side too (`email_verified`: set by an administrator, a matching invitation or the provider) and the account is neither an administrator (`system.manage` or `users.manage`) nor using two-factor sign-in; the link is audited and the user notified; with `auto_register`, a new account is created (username from `username_claim`, made unique; display name from `name`; role `default_role`; no password: `password_set: false`). Otherwise the sign-in is refused (`no_account`).
   - Sonara's own two-factor step is skipped: the identity provider is responsible for it.
 - `POST /auth/oidc/link` (signed in) → `{ url }`: open it in the same browser to link your provider account to this Sonara account; the callback then returns to `/settings/account?linked=1`.
 - `GET /me/identities` → `{ items: [{ id, provider, issuer, email, created_at, last_login_at }] }` · `DELETE /me/identities/{id}` → `204`, or `409` when it's the only way into an account without a password.
@@ -371,7 +372,7 @@ Each category exactly once. Locked fields always win. Changing the order re-reso
 ```json
 { "webhooks_enabled": true, "allow_private_networks": false }
 ```
-`webhooks_enabled` lets users add webhooks and send to them. `allow_private_networks` also allows webhooks to `http://` addresses and private networks (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, fc00::/7, …), for services on your own network such as Home Assistant or ntfy. This server's own addresses (loopback) and link-local addresses stay refused either way.
+`webhooks_enabled` lets users add webhooks and send to them. `allow_private_networks` also allows administrators' webhooks (`system.manage`) to `http://` addresses and private networks (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, fc00::/7, …), for services on your own network such as Home Assistant or ntfy. This server's own addresses (loopback) and link-local addresses stay refused either way.
 
 **BackupSettings** (`backups`)
 ```json
@@ -593,7 +594,7 @@ The match becomes the track's `musicbrainz` source: verified matches rank as `au
 
 - `GET /tracks/{id}/stream?quality=&bitrate=&formats=&device_id=` (`library.stream`) — the audio with `Accept-Ranges: bytes`; `Range` requests return `206` with `Content-Range`, unsatisfiable ranges return `416`. Browsers authenticate with the session cookie, so the URL can be used directly as an `<audio>` source.
   - **Direct or transcoded.** The original file is sent whenever possible. Sonara transcodes (FFmpeg, fixed arguments, low priority) only when the client can't play the codec or a lower quality was asked for. Lossy files are never "upgraded" to a higher bitrate, and a transcode is never reported as lossless.
-  - `quality` ∈ `original` | `high` | `standard` | `data_saver` | `custom` (with `bitrate` 32–512 kbps). Without it, the device's override (`device_id`) applies, then the user's `streaming_quality`, then the server default. Bitrates and the codec (`opus` → Ogg, `aac` → MP4, `mp3`) come from the `audio.transcoding` settings.
+  - `quality` ∈ `original` | `high` | `standard` | `data_saver` | `custom` (with `bitrate` 32–512 kbps, snapped to the nearest of 64, 96, 128, 160, 192, 256 or 320). At most `SONARA_MAX_TRANSCODES` transcodes run at once per API process; when all are busy for 15 s, the original file is sent if the client can play it. Without it, the device's override (`device_id`) applies, then the user's `streaming_quality`, then the server default. Bitrates and the codec (`opus` → Ogg, `aac` → MP4, `mp3`) come from the `audio.transcoding` settings.
   - `formats` lists the codecs the client can play (`flac,opus,aac,mp3`, …). Without it, the codecs every mainstream browser plays are assumed. When the configured codec isn't listed, the first listed one of `opus`, `aac`, `mp3` is used.
   - Transcodes are cached under `<cache>/transcode` per file version, codec and bitrate. Concurrent requests share one FFmpeg run, and later requests (including range requests) are served from the cache. The cache is trimmed hourly to `transcoding.cache_limit_gb`, least recently used first.
   - Headers: `X-Sonara-Transcoded: opus; 160 kbps` on a transcode. `X-Sonara-Transcode-Unavailable: true` when transcoding failed or FFmpeg is missing and the original was sent instead. If the client can't play the original either, the response is `503`.
@@ -659,7 +660,7 @@ Every `Track` returned to an authenticated user carries `liked: true|false`.
 - `GET /playlists` → `{ "folders": [Folder], "playlists": [Playlist], "liked_count": 12 }` — own playlists in sidebar order, then playlists shared with you, then others' `authenticated` playlists (each group by name).
 - `POST /playlists` (`playlists.create`) body `{ name, description?, folder_id?, visibility?, track_ids? }` → `201 Playlist`.
 - `GET /playlists/{id}` · `PATCH /playlists/{id}` body any of `{ name, description, folder_id, visibility, expected_version }` · `DELETE /playlists/{id}`. A `PATCH` that only changes `visibility` also works on source-managed playlists.
-- `GET /playlists/{id}/entries?sort=position|title|artist|album|duration|added&direction=asc|desc&q=&genre_id=&limit=200&cursor=` → paginated `{ id, position, added_at, added_by, added_by_user: { id, username, display_name } | null, track: Track | null, unavailable_title, unavailable_artist }`. `genre_id` keeps tracks with that genre or a sub-genre (`404` for an unknown genre). Only `position` order is cursor-paginated; other orders return the whole playlist (≤ 10 000 entries). Entries whose track is no longer available keep their slot with `track: null` and the snapshot title/artist.
+- `GET /playlists/{id}/entries?sort=position|title|artist|album|duration|added&direction=asc|desc&q=&genre_id=&limit=200&cursor=` → paginated `{ id, position, added_at, added_by, added_by_user: { id, username, display_name } | null, track: Track | null, unavailable_title, unavailable_artist }`. `genre_id` keeps tracks with that genre or a sub-genre (`404` for an unknown genre). Every order is paginated with `next_cursor`: `position` by key, the others are sorted by the database and paged by offset. Entries whose track is gone sort last. Entries whose track is no longer available keep their slot with `track: null` and the snapshot title/artist.
 - `POST /playlists/{id}/tracks` body `{ track_ids?, album_id?, artist_id?, playlist_id?, before_entry_id?, after_entry_id?, skip_duplicates?, expected_version? }` → `{ added, skipped_duplicates, entry_ids, playlist }`. Inserts at the end unless a reference entry is given. Duplicates are kept unless `skip_duplicates`.
 - `DELETE /playlists/{id}/entries/{entry_id}` · `POST /playlists/{id}/entries/remove` body `{ entry_ids, expected_version? }` → `Playlist`.
 - `PATCH /playlists/{id}/order` body `{ entry_ids, before_entry_id?, after_entry_id?, expected_version? }` — moves the listed entries (in the given order) before/after the reference entry, or to the end. Ordering uses fractional keys, so a move rewrites only the moved rows.
@@ -934,7 +935,7 @@ Categories (users only receive the ones their permissions allow):
 - `GET /me/webhooks` → `{ items: [Webhook] }` with Webhook = `{ id, name, kind: "discord" | "generic", url_hint, categories, enabled, signed, last_status: "ok" | "retrying" | "failed" | null, last_error, last_sent_at, failures, created_at }`. The address is stored encrypted and never returned; `url_hint` shows the host and path with Discord tokens and query strings hidden.
 - `POST /me/webhooks` body `{ name, kind, url, categories: [] }` → `201 Webhook` plus `secret` (generic webhooks only, shown once). Empty `categories` means every category you receive. At most 10 per user. `403` when webhooks are turned off on the server.
   - `discord`: the URL Discord shows under *Integrations → Webhooks* (`https://discord.com/api/webhooks/<id>/<token>`; `discordapp.com`, `canary.` and `ptb.` hosts also work). Messages are an embed with the title, body, time and category, posted as "Sonara" with mentions disabled.
-  - `generic`: an `https://` address on the public internet (`http://` and private networks only when `notifications.allow_private_networks` is on). The body is `{ "type": "notification", "notification": Notification, "user": { id, username } }` with headers `X-Sonara-Event: notification`, `X-Sonara-Delivery` (unique id), `X-Sonara-Timestamp` (Unix seconds) and `X-Sonara-Signature: sha256=<hex HMAC-SHA256 of "<timestamp>.<body>" with the secret>`.
+  - `generic`: an `https://` address on the public internet (`http://` and private networks only for administrators, and only when `notifications.allow_private_networks` is on). The body is `{ "type": "notification", "notification": Notification, "user": { id, username } }` with headers `X-Sonara-Event: notification`, `X-Sonara-Delivery` (unique id), `X-Sonara-Timestamp` (Unix seconds) and `X-Sonara-Signature: sha256=<hex HMAC-SHA256 of "<timestamp>.<body>" with the secret>`.
 - `PATCH /me/webhooks/{id}` body any of `{ name, url, categories, enabled }`. Turning a webhook back on resets its failure count.
 - `DELETE /me/webhooks/{id}` → `204`.
 - `POST /me/webhooks/{id}/test` → `{ ok, status_code, error, webhook }`. Sends a test message now; failed tests don't count toward turning the webhook off.

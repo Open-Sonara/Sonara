@@ -146,7 +146,7 @@ def create(body: SmartCreateIn, db: DB, user: Creator) -> SmartPlaylistOut:
 @router.get("/smart-playlists/{playlist_id}", response_model=SmartPlaylistOut)
 def get(playlist_id: uuid.UUID, db: DB, user: CurrentUser) -> SmartPlaylistOut:
     playlist, sp = smart.get(db, user, playlist_id)
-    smart.ensure_fresh(db, playlist)
+    smart.ensure_fresh(db, playlist, user)
     return _out(db, user, playlist, sp)
 
 

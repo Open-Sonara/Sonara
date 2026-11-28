@@ -14,6 +14,7 @@ from sonara.api.deps import DB, require
 from sonara.api.v1._playlists import playlist_out
 from sonara.api.v1._tracks import track_outs
 from sonara.core.errors import NotFound, ValidationFailed
+from sonara.core.sql import in_values
 from sonara.models import Artist, RecommendationHide, Track, User
 from sonara.schemas.common import Items, Schema
 from sonara.schemas.library import TrackOut, artwork_url
@@ -94,7 +95,7 @@ def _card(db: DB, mix: recommend.Mix) -> MixCard:
     covers: list[str] = []
     ids = [uuid.UUID(t) for t in mix.track_ids[:24]]
     seen: set[uuid.UUID] = set()
-    for track in db.scalars(select(Track).where(Track.id.in_(ids))):
+    for track in db.scalars(select(Track).where(in_values(Track.id, ids))):
         art = (track.primary_audio_file.artwork_id if track.primary_audio_file else None) or (
             track.album.artwork_id if track.album else None
         )

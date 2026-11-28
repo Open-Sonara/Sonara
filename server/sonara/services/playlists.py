@@ -18,9 +18,11 @@ from sqlalchemy.orm import Session, selectinload
 from sonara.core.errors import BadRequest, Conflict, Forbidden, NotFound, ValidationFailed
 from sonara.core.ordering import key_between, keys_after
 from sonara.core.pagination import decode_cursor, encode_cursor
+from sonara.core.sql import in_values
 from sonara.core.timeutil import utcnow
 from sonara.models import (
     Album,
+    Artist,
     AudioFile,
     Notification,
     Playlist,
@@ -226,8 +228,13 @@ def _touch(db: Session, playlist: Playlist) -> None:
 # --- playlists -----------------------------------------------------------------------------------------------
 
 
+def _one_line(value: str) -> str:
+    """Control characters (newlines, tabs, ...) become spaces: names end up in file formats such as M3U."""
+    return "".join(" " if ord(ch) < 32 or ord(ch) == 127 else ch for ch in value)
+
+
 def _validate_name(name: str) -> str:
-    value = name.strip()
+    value = _one_line(name).strip()
     if not value or len(value) > 200:
         raise ValidationFailed({"name": ["must be 1-200 characters"]})
     return value
@@ -360,7 +367,9 @@ def _resolve_track_ids(
 ) -> list[uuid.UUID]:
     ids: list[uuid.UUID] = []
     if track_ids:
-        found = set(db.scalars(select(Track.id).where(Track.id.in_(track_ids), Track.available.is_(True))))
+        found = set(
+            db.scalars(select(Track.id).where(in_values(Track.id, track_ids), Track.available.is_(True)))
+        )
         missing = [str(t) for t in track_ids if t not in found]
         if missing:
             raise ValidationFailed(
@@ -396,7 +405,8 @@ def _resolve_track_ids(
             t
             for t in db.scalars(
                 select(PlaylistEntry.track_id)
-                .where(PlaylistEntry.playlist_id == source.id, PlaylistEntry.track_id.isnot(None))
+                .join(Track, Track.id == PlaylistEntry.track_id)  # through Track, so restrictions apply
+                .where(PlaylistEntry.playlist_id == source.id)
                 .order_by(PlaylistEntry.position)
             )
             if t is not None
@@ -521,7 +531,7 @@ def remove_entries(
     rows = db.execute(
         select(PlaylistEntry.id, PlaylistEntry.added_by_id, PlaylistEntry.title_snapshot,
                PlaylistEntry.artist_snapshot)
-        .where(PlaylistEntry.playlist_id == playlist.id, PlaylistEntry.id.in_(entry_ids))
+        .where(PlaylistEntry.playlist_id == playlist.id, in_values(PlaylistEntry.id, entry_ids))
     ).all()  # fmt: skip
     own_only = rights is not None and not rights.remove_any and actor is not None
     if own_only and any(r.added_by_id != actor.id for r in rows):  # type: ignore[union-attr]
@@ -558,7 +568,7 @@ def move_entries(
         e.id: e
         for e in db.scalars(
             select(PlaylistEntry).where(
-                PlaylistEntry.playlist_id == playlist.id, PlaylistEntry.id.in_(entry_ids)
+                PlaylistEntry.playlist_id == playlist.id, in_values(PlaylistEntry.id, entry_ids)
             )
         )
     }
@@ -618,31 +628,50 @@ def list_entries(
         return rows[:limit], next_cursor
     if sort not in ENTRY_SORTS:
         raise BadRequest(f"sort must be one of {', '.join(ENTRY_SORTS)}")
+    # Other orders are sorted by the database and paged by offset (a playlist holds at most 10 000 entries).
+    if not (q or genre_id is not None):
+        stmt = stmt.outerjoin(Track, Track.id == PlaylistEntry.track_id)
+    keys: list[Any]
+    match sort:
+        case "title":
+            keys = [Track.title_normalized]
+        case "artist":
+            first_artist = (
+                select(Artist.sort_name)
+                .join(TrackArtist, TrackArtist.artist_id == Artist.id)
+                .where(TrackArtist.track_id == Track.id, TrackArtist.role == "primary")
+                .order_by(TrackArtist.position)
+                .limit(1)
+                .correlate(Track)
+                .scalar_subquery()
+            )
+            keys = [first_artist, Track.title_normalized]
+        case "album":
+            album_title = (
+                select(Album.title_normalized)
+                .where(Album.id == Track.album_id)
+                .correlate(Track)
+                .scalar_subquery()
+            )
+            keys = [album_title, func.coalesce(Track.disc_number, 1), func.coalesce(Track.track_number, 0)]
+        case "duration":
+            keys = [Track.duration_ms]
+        case _:
+            keys = [PlaylistEntry.added_at]
+    order = [Track.id.is_(None)]  # slots whose track is gone come last either way
+    order += [k.desc().nulls_last() if descending else k.asc().nulls_last() for k in keys]
+    offset = 0
     if cursor:
-        raise BadRequest("Only position order is paginated; other orders return the whole playlist.")
-    rows = list(db.scalars(stmt.limit(MAX_ENTRIES)).unique())
-
-    def key(entry: PlaylistEntry) -> tuple[int, object]:
-        t = entry.track
-        if t is None:
-            return (1, "")
-        match sort:
-            case "title":
-                return (0, t.title_normalized)
-            case "artist":
-                return (0, (t.display_artists[0].sort_name if t.display_artists else "", t.title_normalized))
-            case "album":
-                return (
-                    0,
-                    ((t.album.title_normalized if t.album else ""), t.disc_number or 1, t.track_number or 0),
-                )
-            case "duration":
-                return (0, t.duration_ms or 0)
-            case _:
-                return (0, entry.added_at)
-
-    rows.sort(key=key, reverse=descending)
-    return rows, None
+        (value,) = decode_cursor(cursor, 1)
+        try:
+            offset = max(0, int(str(value)))
+        except ValueError as exc:
+            raise BadRequest("Invalid cursor.") from exc
+    rows = list(
+        db.scalars(stmt.order_by(*order, PlaylistEntry.position).offset(offset).limit(limit + 1)).unique()
+    )
+    next_cursor = encode_cursor([offset + limit]) if len(rows) > limit else None
+    return rows[:limit], next_cursor
 
 
 def cover_artwork_ids(db: Session, playlist_ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, list[uuid.UUID]]:
@@ -674,6 +703,8 @@ def duplicate_playlist(db: Session, playlist: Playlist, user: User, *, name: str
     for entry in db.scalars(
         select(PlaylistEntry).where(PlaylistEntry.playlist_id == playlist.id).order_by(PlaylistEntry.position)
     ):
+        if entry.track_id is not None and entry.track is None:
+            continue  # hidden from this user by content restrictions
         db.add(
             PlaylistEntry(
                 playlist_id=copy.id,
@@ -757,7 +788,12 @@ def merge(
         rows.extend(
             db.execute(
                 select(PlaylistEntry.track_id, PlaylistEntry.title_snapshot, PlaylistEntry.artist_snapshot)
-                .where(PlaylistEntry.playlist_id == source.id)
+                .outerjoin(Track, Track.id == PlaylistEntry.track_id)
+                # Slots without a track, or with one this user may see (restrictions apply through Track).
+                .where(
+                    PlaylistEntry.playlist_id == source.id,
+                    (PlaylistEntry.track_id.is_(None)) | Track.id.isnot(None),
+                )
                 .order_by(PlaylistEntry.position)
             ).all()
         )
@@ -1054,6 +1090,10 @@ def export_playlist(db: Session, playlist: Playlist, fmt: str, *, paths: str = "
     if fmt not in EXPORT_FORMATS:
         raise BadRequest(f"format must be one of {', '.join(EXPORT_FORMATS)}")
     entries, _ = list_entries(db, playlist, limit=MAX_ENTRIES, cursor=None)
+    from sonara.services import restrictions
+
+    if restrictions.current(db) is not None:  # a hidden track doesn't load; leave its slot out entirely
+        entries = [e for e in entries if e.track_id is None or e.track is not None]
     safe_name = (
         "".join(ch if ch.isalnum() or ch in " -_" else "_" for ch in playlist.name).strip() or "playlist"
     )
@@ -1102,17 +1142,17 @@ def export_playlist(db: Session, playlist: Playlist, fmt: str, *, paths: str = "
         for row in rows:
             # Neutralize spreadsheet formula injection.
             writer.writerow(
-                {k: (f"'{v}" if isinstance(v, str) and v[:1] in "=+-@" else v) for k, v in row.items()}
+                {k: (f"'{v}" if isinstance(v, str) and v[:1] in "=+-@\t\r" else v) for k, v in row.items()}
             )
         return ExportFile(buffer.getvalue(), "text/csv", f"{safe_name}.csv")
-    lines = ["#EXTM3U", f"#PLAYLIST:{playlist.name}"]
+    lines = ["#EXTM3U", f"#PLAYLIST:{_one_line(playlist.name)}"]
     for row in rows:
         if not row["location"]:
             continue
         duration_ms = row["duration_ms"]
         seconds = round(duration_ms / 1000) if isinstance(duration_ms, int) and duration_ms else -1
-        lines.append(f"#EXTINF:{seconds},{row['artists']} - {row['title']}".replace("\n", " "))
-        lines.append(str(row["location"]))
+        lines.append(_one_line(f"#EXTINF:{seconds},{row['artists']} - {row['title']}"))
+        lines.append(_one_line(str(row["location"])))
     return ExportFile("\n".join(lines) + "\n", "audio/x-mpegurl", f"{safe_name}.m3u8")
 
 

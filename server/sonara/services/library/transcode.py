@@ -15,6 +15,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import uuid
 from dataclasses import dataclass
@@ -33,7 +34,26 @@ CODECS = ("opus", "aac", "mp3")
 _CONTAINER = {"opus": ("opus", "audio/ogg"), "aac": ("m4a", "audio/mp4"), "mp3": ("mp3", "audio/mpeg")}
 _ENCODER = {"opus": ["-c:a", "libopus", "-vbr", "on"], "aac": ["-c:a", "aac"], "mp3": ["-c:a", "libmp3lame"]}
 TIMEOUT_S = 600
-LOCK_WAIT_S = 300
+LOCK_WAIT_S = 60
+# Custom bitrates snap to these steps, so requests can't create endless distinct transcodes.
+CUSTOM_STEPS = (64, 96, 128, 160, 192, 256, 320)
+SLOT_WAIT_S = 15
+
+_slots: threading.BoundedSemaphore | None = None
+_slots_lock = threading.Lock()
+
+
+def _transcode_slots() -> threading.BoundedSemaphore:
+    """At most ``SONARA_MAX_TRANSCODES`` FFmpeg runs at once per process; the rest get the original file."""
+    global _slots
+    with _slots_lock:
+        if _slots is None:
+            _slots = threading.BoundedSemaphore(get_settings().max_transcodes)
+        return _slots
+
+
+def snap_bitrate(value: int) -> int:
+    return min(CUSTOM_STEPS, key=lambda step: (abs(step - value), step))
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,7 +112,7 @@ def plan(db: Session, user: User, audio: AudioFile, *, quality: str | None = Non
         reason = f"{audio.codec.upper()} can't be played here"
     else:
         target = {"high": tx.high_kbps, "standard": tx.standard_kbps, "data_saver": tx.data_saver_kbps}.get(
-            quality, max(32, min(512, custom or tx.standard_kbps))
+            quality, snap_bitrate(custom or tx.standard_kbps)
         )
         if playable and not audio.lossless and audio.bitrate_kbps and audio.bitrate_kbps <= target * 1.1:
             return Plan(
@@ -159,6 +179,10 @@ def ensure(source: Path, audio: AudioFile, p: Plan) -> Path:
     lock = target.with_suffix(target.suffix + ".lock")
     if not _wait_for_lock(lock):
         raise ServiceUnavailable("The server is busy preparing this track; try again shortly.")
+    slots = _transcode_slots()
+    if not slots.acquire(timeout=SLOT_WAIT_S):
+        lock.unlink(missing_ok=True)
+        raise ServiceUnavailable("The server is busy transcoding other tracks; try again shortly.")
     try:
         if target.exists():
             return target
@@ -181,6 +205,7 @@ def ensure(source: Path, audio: AudioFile, p: Plan) -> Path:
         os.replace(partial, target)
         return target
     finally:
+        slots.release()
         lock.unlink(missing_ok=True)
 
 

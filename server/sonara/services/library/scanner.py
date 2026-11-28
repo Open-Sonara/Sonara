@@ -28,6 +28,7 @@ from sqlalchemy.orm import Session
 
 from sonara.core.ids import uuid7
 from sonara.core.paths import is_within
+from sonara.core.sql import in_values
 from sonara.core.timeutil import utcnow
 from sonara.db.session import get_engine, get_sessionmaker
 from sonara.models import AudioFile, LibraryRoot, LibraryScan, TrackLyrics, TrackSource, User
@@ -423,7 +424,9 @@ class ScanRunner:
                 )
             track_ids = list(
                 db.scalars(
-                    select(AudioFile.track_id).where(AudioFile.id.in_(ids), AudioFile.track_id.isnot(None))
+                    select(AudioFile.track_id).where(
+                        in_values(AudioFile.id, ids), AudioFile.track_id.isnot(None)
+                    )
                 )
             )
             refresh_availability(db, [t for t in track_ids if t is not None])

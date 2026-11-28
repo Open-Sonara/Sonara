@@ -13,6 +13,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from sonara.core.errors import Conflict, NotFound, ValidationFailed
+from sonara.core.sql import in_values
 from sonara.models import Tag, Track, TrackTag, User
 
 _TOKENS = re.compile(r"[^\W_]+")
@@ -91,7 +92,7 @@ def tags_for(db: Session, track_ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, lis
         for track_id, tag in db.execute(
             select(TrackTag.track_id, Tag)
             .join(Tag, Tag.id == TrackTag.tag_id)
-            .where(TrackTag.track_id.in_(track_ids))
+            .where(in_values(TrackTag.track_id, track_ids))
             .order_by(Tag.name)
         ).all():
             out[track_id].append(tag)
@@ -115,11 +116,11 @@ def bulk(db: Session, user: User, track_ids: Sequence[uuid.UUID], *, add: Sequen
     ids = list(dict.fromkeys(track_ids))
     if not ids or len(ids) > 1000:
         raise ValidationFailed({"track_ids": ["choose 1-1000 tracks"]})
-    if len(set(db.scalars(select(Track.id).where(Track.id.in_(ids))))) != len(ids):
+    if len(set(db.scalars(select(Track.id).where(in_values(Track.id, ids))))) != len(ids):
         raise ValidationFailed({"track_ids": ["some tracks do not exist"]})
     add_ids, remove_ids = require_tags(db, add), require_tags(db, remove)
     if remove_ids:
-        db.execute(delete(TrackTag).where(TrackTag.track_id.in_(ids), TrackTag.tag_id.in_(remove_ids)))
+        db.execute(delete(TrackTag).where(in_values(TrackTag.track_id, ids), TrackTag.tag_id.in_(remove_ids)))
     if add_ids:
         rows = [{"track_id": t, "tag_id": g, "created_by_id": user.id} for t in ids for g in add_ids]
         for start in range(0, len(rows), 1000):

@@ -24,6 +24,7 @@ class UserOut(Schema):
     username: str
     display_name: str
     email: str | None
+    email_verified: bool
     is_active: bool
     roles: list[str]
     permissions: list[str]
@@ -41,6 +42,7 @@ class UserOut(Schema):
             username=user.username,
             display_name=user.display_name,
             email=user.email,
+            email_verified=user.email_verified,
             is_active=user.is_active,
             roles=user.role_codes,
             permissions=sorted(user.permission_codes),

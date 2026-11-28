@@ -120,7 +120,8 @@ def _hash(value: str) -> str:
 
 def safe_next(value: str | None) -> str:
     """Only same-site paths are allowed after signing in (no open redirects)."""
-    if not value or not value.startswith("/") or value.startswith("//") or "\\" in value:
+    if (not value or not value.startswith("/") or value.startswith("//") or "\\" in value
+            or any(ord(ch) < 32 or ord(ch) == 127 for ch in value)):  # fmt: skip
         return "/"
     return value[:500]
 
@@ -313,20 +314,34 @@ def callback(db: Session, *, params: dict[str, str], binding: str | None, ip_add
     else:
         user = None
         if cfg.link_by_email and email and email_verified:
-            user = db.scalar(select(User).where(User.email == email))
+            match = db.scalar(select(User).where(User.email == email))
+            # Only addresses Sonara itself trusts, and never accounts that can administer the server or that use
+            # two-factor sign-in: those link from their settings while signed in.
+            if (match is not None and match.email_verified and not match.two_factor_enabled
+                    and not match.has_permission("system.manage") and not match.has_permission("users.manage")):  # fmt: skip
+                user = match
         if user is None and cfg.auto_register:
             from sonara.services import accounts
 
             user = accounts.create_user(db, username=_username_from(claims, cfg, db), password=secrets.token_urlsafe(32),
                                         display_name=str(claims.get("name") or "")[:64] or None,
                                         email=email if email and email_verified and not _email_taken(db, email) else None,
-                                        role_codes=[cfg.default_role], ip_address=ip_address)  # fmt: skip
+                                        role_codes=[cfg.default_role], ip_address=ip_address,
+                                        email_verified=bool(email and email_verified))  # fmt: skip
             user.password_set = False
             created = True
         if user is None:
             raise OidcError("no_account", "no Sonara account is linked to this sign-in")
         identity = UserIdentity(user_id=user.id, issuer=issuer, subject=sub, email=email)
         db.add(identity)
+        audit.record(db, "auth.identity_link", actor=user, target_type="user", target_id=user.id, ip_address=ip_address,
+                     details={"issuer": issuer, "automatic": True, "by_email": not created})  # fmt: skip
+        if not created:
+            from sonara.services import notifications
+
+            notifications.notify(db, user.id, "account", "A single sign-on account was linked to yours",
+                                 f"It matched your e-mail address ({email}). If this wasn't you, unlink it in "
+                                 "Settings \u2192 Account and tell your administrator.")  # fmt: skip
     if user is None or not user.is_active:
         raise OidcError("account_disabled")
     identity.last_login_at, identity.email = now, email or identity.email

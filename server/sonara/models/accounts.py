@@ -29,6 +29,9 @@ class User(UUIDPrimaryKey, Timestamps, Base):
     username: Mapped[str] = mapped_column(String(32), nullable=False)
     display_name: Mapped[str] = mapped_column(String(64), nullable=False)
     email: Mapped[str | None] = mapped_column(String(254))
+    # True when an administrator (or a verified invitation or identity provider) set the address; False after
+    # the user changes it themselves. Single sign-on only links accounts by verified addresses.
+    email_verified: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
     password_hash: Mapped[str] = mapped_column(Text, nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
     history_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))

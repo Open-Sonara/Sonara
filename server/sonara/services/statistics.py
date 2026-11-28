@@ -19,7 +19,7 @@ from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy import ColumnElement, Date, cast, distinct, extract, func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from sonara.core.errors import ValidationFailed
 from sonara.core.timeutil import utcnow
@@ -226,24 +226,47 @@ def top_albums(db: Session, user: User, p: Period, *, limit: int = 50) -> list[d
 
 
 def genres(db: Session, user: User, p: Period, *, limit: int = 50) -> dict[str, Any]:
-    """Top genres (a track counts for each of its effective genres) and genre diversity."""
-    from sonara.services.metadata.genres import track_genres
+    """Top genres (a track counts for each of its effective genres) and genre diversity, aggregated in SQL."""
+    from sonara.models import Genre, TrackGenre
+    from sonara.services.metadata.genres import USER_SOURCE
 
-    stats = [s for s in per_track(db, user, p) if s.plays > 0]
-    by_track = track_genres(db, [s.track_id for s in stats])
-    plays: dict[uuid.UUID, int] = defaultdict(int)
-    listening: dict[uuid.UUID, int] = defaultdict(int)
-    names: dict[uuid.UUID, Any] = {}
-    for s in stats:
-        for genre, _source, _confidence in by_track.get(s.track_id, []):
-            plays[genre.id] += s.plays
-            listening[genre.id] += s.listening_ms
-            names[genre.id] = genre
-    total = sum(plays.values())
-    ordered = sorted(plays, key=lambda g: (plays[g], listening[g]), reverse=True)
-    items = [{"genre": names[g], "plays": plays[g], "listening_ms": listening[g],
-              "share": round(plays[g] / total, 4) if total else 0.0} for g in ordered[:limit]]  # fmt: skip
-    return {"items": items, "genre_count": len(plays), "diversity": diversity(list(plays.values()))}
+    counted = ListeningEvent.counted.is_(True)
+    plays_by_track = (
+        select(ListeningEvent.track_id.label("track_id"), func.count().filter(counted).label("plays"),
+               func.coalesce(func.sum(ListeningEvent.played_ms), 0).label("ms"))
+        .where(*_where(user, p), ListeningEvent.track_id.isnot(None))
+        .group_by(ListeningEvent.track_id)
+        .subquery()
+    )  # fmt: skip
+    # Effective genres: the user's choice when there is one, otherwise every automatic source.
+    chosen = aliased(TrackGenre)
+    override = (
+        select(chosen.track_id)
+        .where(chosen.track_id == TrackGenre.track_id, chosen.source == USER_SOURCE)
+        .exists()
+    )
+    effective = (
+        select(TrackGenre.track_id, TrackGenre.genre_id)
+        .join(plays_by_track, plays_by_track.c.track_id == TrackGenre.track_id)
+        .where((TrackGenre.source == USER_SOURCE) | ~override)
+        .distinct()
+        .subquery()
+    )
+    plays = func.sum(plays_by_track.c.plays)
+    listening = func.sum(plays_by_track.c.ms)
+    rows = db.execute(
+        select(Genre, plays, listening)
+        .select_from(effective)
+        .join(plays_by_track, plays_by_track.c.track_id == effective.c.track_id)
+        .join(Genre, Genre.id == effective.c.genre_id)
+        .where(plays_by_track.c.plays > 0)
+        .group_by(Genre.id)
+        .order_by(plays.desc(), listening.desc(), Genre.name)
+    ).all()
+    total = sum(int(r[1]) for r in rows)
+    items = [{"genre": r[0], "plays": int(r[1]), "listening_ms": int(r[2]),
+              "share": round(int(r[1]) / total, 4) if total else 0.0} for r in rows[:limit]]  # fmt: skip
+    return {"items": items, "genre_count": len(rows), "diversity": diversity([int(r[1]) for r in rows])}
 
 
 def diversity(counts: Sequence[int]) -> float | None:

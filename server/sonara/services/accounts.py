@@ -124,6 +124,7 @@ def create_user(
     role_codes: Sequence[str],
     actor: User | None = None,
     ip_address: str | None = None,
+    email_verified: bool = False,
 ) -> User:
     username = validate_username(username)
     validate_password(password, username)
@@ -133,6 +134,7 @@ def create_user(
         username=username,
         display_name=(display_name or "").strip() or username,
         email=email,
+        email_verified=email_verified and email is not None,
         password_hash=hash_password(password),
         password_changed_at=utcnow(),
         roles=roles,
@@ -189,6 +191,7 @@ def update_user(
         changes["display_name"] = name
     if email_set:
         user.email = normalize_email(email)
+        user.email_verified = user.email is not None  # set by an administrator
         changes["email"] = user.email
     if role_codes is not None:
         roles = get_roles(db, role_codes)

@@ -587,8 +587,9 @@ class ArtistEditIn(Schema):
 MAX_UPLOAD = artwork_service.MAX_IMAGE_BYTES
 
 
-async def _read_image(file: UploadFile) -> bytes:
-    data = await file.read(MAX_UPLOAD + 1)
+def _read_image(file: UploadFile) -> bytes:
+    # Plain (sync) handlers run in the thread pool, so decoding a large image doesn't block the event loop.
+    data = file.file.read(MAX_UPLOAD + 1)
     if len(data) > MAX_UPLOAD:
         raise ValidationFailed({"file": [f"images up to {MAX_UPLOAD // (1024 * 1024)} MB"]})
     return data
@@ -616,10 +617,10 @@ def merge_albums(album_id: uuid.UUID, body: MergeIn, db: DB, user: Editor, ip: C
 
 
 @router.put("/albums/{album_id}/artwork", response_model=EntityMetadataOut)
-async def set_album_artwork(
+def set_album_artwork(
     album_id: uuid.UUID, db: DB, user: Editor, file: Annotated[UploadFile, File()]
 ) -> EntityMetadataOut:
-    data = await _read_image(file)
+    data = _read_image(file)
     album = editor.get_album(db, album_id)
     return _entity_metadata(db, album, editor.set_artwork(db, user, album, data))
 
@@ -652,10 +653,10 @@ def merge_artists(artist_id: uuid.UUID, body: MergeIn, db: DB, user: Editor, ip:
 
 
 @router.put("/artists/{artist_id}/artwork", response_model=EntityMetadataOut)
-async def set_artist_artwork(
+def set_artist_artwork(
     artist_id: uuid.UUID, db: DB, user: Editor, file: Annotated[UploadFile, File()]
 ) -> EntityMetadataOut:
-    data = await _read_image(file)
+    data = _read_image(file)
     artist = editor.get_artist(db, artist_id)
     return _entity_metadata(db, artist, editor.set_artwork(db, user, artist, data))
 

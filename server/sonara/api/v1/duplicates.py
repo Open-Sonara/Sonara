@@ -10,6 +10,7 @@ from pydantic import Field
 
 from sonara.api.deps import DB, ClientIP, require
 from sonara.api.v1._tracks import track_outs
+from sonara.core.sql import in_values
 from sonara.models import AudioFile, DuplicateGroup, User
 from sonara.schemas.common import Schema, UTCDateTime
 from sonara.schemas.library import TrackOut
@@ -69,7 +70,7 @@ def _group_out(db: DB, user: User, group: DuplicateGroup) -> GroupOut:
     outs = {o.id: o for o in track_outs(db, user, [t for _, t in rows])}
     files = dict(
         db.execute(
-            select(AudioFile.track_id, func.count()).where(AudioFile.track_id.in_(ids)).group_by(AudioFile.track_id)
+            select(AudioFile.track_id, func.count()).where(in_values(AudioFile.track_id, ids)).group_by(AudioFile.track_id)
         ).all()
     ) if ids else {}  # fmt: skip
     return GroupOut(

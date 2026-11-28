@@ -81,6 +81,7 @@ def create_first_admin(
         email=email,
         role_codes=[ADMIN_ROLE],
         ip_address=ip_address,
+        email_verified=True,
     )
     user.last_login_at = utcnow()
     audit.record(

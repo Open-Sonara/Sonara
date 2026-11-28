@@ -161,8 +161,10 @@ def reshuffle(db: Session, playlist: Playlist, sp: SmartPlaylist) -> None:
     refresh(db, playlist, sp)
 
 
-def ensure_fresh(db: Session, playlist: Playlist) -> None:
-    if playlist.kind != "smart":
+def ensure_fresh(db: Session, playlist: Playlist, viewer: User | None = None) -> None:
+    """Refresh a dirty or stale smart playlist when its owner opens it (in their own, possibly restricted,
+    session). Other viewers see the last refresh; the scheduled job catches up within minutes."""
+    if playlist.kind != "smart" or (viewer is not None and viewer.id != playlist.owner_id):
         return
     sp = db.get(SmartPlaylist, playlist.id)
     if sp is None:
@@ -206,6 +208,16 @@ def refresh_due(*, limit: int = 200) -> int:
             sp = db.get(SmartPlaylist, playlist_id)
             if playlist is None or sp is None:
                 continue
+            from sonara.services import restrictions
+
+            owner = db.get(User, playlist.owner_id)
+            if owner is not None:
+                restrictions.apply(db, owner)  # match only what the owner may see
+                db.expire_all()
+                playlist = db.get(Playlist, playlist_id)
+                sp = db.get(SmartPlaylist, playlist_id)
+                if playlist is None or sp is None:
+                    continue
             try:
                 refresh(db, playlist, sp)
                 db.commit()

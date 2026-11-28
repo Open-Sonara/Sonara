@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, Query
 
 from sonara.api.deps import DB, require
 from sonara.api.v1._tracks import track_outs
+from sonara.core.sql import in_values
 from sonara.models import Album, Artist, Track, User
 from sonara.schemas.common import Items, Schema, UTCDateTime
 from sonara.schemas.library import GenreRef, TrackOut, artwork_url
@@ -193,7 +194,7 @@ def _track_stats(db: DB, user: User, items: list[stats.TrackStat]) -> list[Track
 
     ids = [s.track_id for s in items]
     tracks = {t.id: t for t in db.scalars(
-        select(Track).where(Track.id.in_(ids)).options(selectinload(Track.artist_links))).unique()}  # fmt: skip
+        select(Track).where(in_values(Track.id, ids)).options(selectinload(Track.artist_links))).unique()}  # fmt: skip
     present = [s for s in items if s.track_id in tracks]
     outs = track_outs(db, user, [tracks[s.track_id] for s in present])
     return [TrackStatOut(track=o, plays=s.plays, listening_ms=s.listening_ms, skips=s.skips,

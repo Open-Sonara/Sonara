@@ -15,6 +15,7 @@ from sonara.services.playback import liked_ids, ratings
 def _lufs(db: Session, tracks: Sequence[Track]) -> dict[Any, float]:
     from sqlalchemy import select
 
+    from sonara.core.sql import in_values
     from sonara.models import AudioFeatures
 
     files = [t.primary_audio_file_id for t in tracks if t.primary_audio_file_id]
@@ -24,7 +25,7 @@ def _lufs(db: Session, tracks: Sequence[Track]) -> dict[Any, float]:
         f: float(v)
         for f, v in db.execute(
             select(AudioFeatures.audio_file_id, AudioFeatures.loudness_lufs).where(
-                AudioFeatures.audio_file_id.in_(files), AudioFeatures.status == "ok",
+                in_values(AudioFeatures.audio_file_id, files), AudioFeatures.status == "ok",
                 AudioFeatures.loudness_lufs.isnot(None),
             )
         ).all()

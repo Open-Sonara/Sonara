@@ -17,6 +17,7 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from sonara.core.errors import Conflict, Forbidden, ValidationFailed
+from sonara.core.sql import in_values
 from sonara.core.timeutil import utcnow
 from sonara.db.session import get_sessionmaker
 from sonara.models import ImportBatch, ImportEntry, User
@@ -111,7 +112,7 @@ def request_find(
     if not all_unmatched:
         if not entry_ids:
             raise ValidationFailed({"entry_ids": ["choose entries or set all_unmatched"]})
-        stmt = stmt.where(ImportEntry.id.in_(entry_ids))
+        stmt = stmt.where(in_values(ImportEntry.id, entry_ids))
     ids = [str(i) for i in db.scalars(stmt.order_by(ImportEntry.position))]
     if not ids:
         raise ValidationFailed({"entry_ids": ["there are no unmatched entries to search for"]})

@@ -2,7 +2,7 @@
 
 Sonara runs as a set of Docker containers. You need Docker Engine 24+ with the Compose plugin (or Docker Desktop, Portainer, Unraid, TrueNAS SCALE, Synology Container Manager).
 
-> **Status:** Sonara is in early development (Phase 1). Published images appear on GitHub Container Registry once the first CI build completes. Until then you can build locally (see the end of this page).
+> **Status:** Sonara is preparing its first release. Images are published to GitHub Container Registry (`ghcr.io/open-sonara/sonara-server`, `-web`, `-gateway`) for `linux/amd64` and `linux/arm64` when the release workflow runs. Until the first tagged release you can build them locally (see the end of this page).
 
 ## 1. Standard Linux / Docker Desktop
 
@@ -32,7 +32,7 @@ Check status at any time with `docker compose ps` (all services should become `h
 | `SONARA_MUSIC_PATH` | `/music` | Your music. Add `:ro` to the mount in `docker-compose.yml` for read-only. |
 | `SONARA_DATA_PATH` | `/data` | Config and secret key, artwork, cache, backups. **Back this up.** |
 | `SONARA_DOWNLOADS_PATH` | `/downloads` | Acquisition staging (temporary files). |
-| named volume `postgres-data` | — | Database. Back it up with `docker compose exec postgres pg_dump -U sonara sonara > sonara.sql`. |
+| named volume `postgres-data` | — | Database. Sonara backs it up itself (daily, into `/data/backups`); see [BACKUPS.md](BACKUPS.md). |
 
 Multiple music locations: mount each under `/music` (e.g. `/mnt/disk1/music:/music/disk1` and `/mnt/disk2/flac:/music/flac:ro`) and add each folder in the wizard. To use bases other than `/music`, set `SONARA_LIBRARY_BASES` (comma-separated container paths).
 
@@ -76,12 +76,68 @@ Set `SONARA_PUBLIC_URL=https://music.example.com`. If your proxy is not on a pri
 
 If the server is reachable from the internet **before** you finish the wizard, set `SONARA_SETUP_TOKEN` so nobody else can claim the administrator account.
 
-## 5. Platform notes
+## 5. Platforms
 
-- **Portainer:** *Stacks → Add stack*, paste `docker-compose.yml`, and add the variables from `.env.example` in the *Environment variables* section (at least `SONARA_DB_PASSWORD`).
-- **Unraid:** use the Compose Manager plugin with the provided compose file (a native template is planned for Phase 10). Map `/mnt/user/media/music` to `SONARA_MUSIC_PATH` and `/mnt/user/appdata/sonara` to `SONARA_DATA_PATH`.
-- **Synology:** Container Manager → *Project* → create from `docker-compose.yml`. Use folders under `/volume1/docker/sonara`.
-- **TrueNAS SCALE:** deploy as a custom app via YAML (Compose) and point the paths at your datasets.
+Sonara is several containers (gateway, web, api, worker, scheduler, PostgreSQL, Valkey), so every platform runs it from the Compose file. The images are multi-architecture (`linux/amd64` and `linux/arm64`), so ARM boards and ARM NAS models work the same way.
+
+### Portainer
+
+1. *Stacks → Add stack*, name it `sonara`.
+2. Build method *Repository* (`https://github.com/Open-Sonara/Sonara`, compose path `docker-compose.yml`), or *Web editor* with the contents of `docker-compose.yml`.
+3. Under *Environment variables*, add at least `SONARA_DB_PASSWORD`, `SONARA_MUSIC_PATH` and `SONARA_DATA_PATH` (absolute host paths), plus anything else from `.env.example` you need.
+4. *Deploy the stack*. Updating: *Pull and redeploy*.
+
+### Unraid
+
+There's no single-container Community Applications template, because Sonara needs several cooperating containers. Use the **Compose Manager** plugin (Community Applications → *Docker Compose Manager*):
+
+1. *Docker* tab → *Compose* → *Add new stack* `sonara`, then *Edit stack* → *Compose file* and paste `docker-compose.yml`.
+2. *Env file*:
+   ```
+   SONARA_DB_PASSWORD=<a long random password>
+   SONARA_MUSIC_PATH=/mnt/user/media/music
+   SONARA_DATA_PATH=/mnt/user/appdata/sonara/data
+   SONARA_DOWNLOADS_PATH=/mnt/user/appdata/sonara/downloads
+   PUID=99
+   PGID=100
+   SONARA_PORT=8080
+   ```
+3. *Compose up*. The WebUI is `http://<unraid-ip>:8080`.
+4. For read-only access to your collection, change the music volume in the compose file to `${SONARA_MUSIC_PATH}:/music:ro`, and add a separate writable share for a managed library (for example `/mnt/user/media/sonara:/music/managed`).
+
+Keep `appdata` on the cache pool. The database lives in the `postgres-data` volume inside Docker's image (`docker.img` or the Docker directory); include it in your backups, or use Sonara's own backups (see [BACKUPS.md](BACKUPS.md)), which land in `/mnt/user/appdata/sonara/data/backups`.
+
+### Synology DSM 7.2+ (Container Manager)
+
+1. Create `/volume1/docker/sonara` (with `data` and `downloads` inside) in File Station, and note your music share, for example `/volume1/music`.
+2. Find your user's IDs over SSH with `id <user>`, or use the defaults below and give that user read access to the music share.
+3. *Container Manager → Project → Create*: path `/volume1/docker/sonara`, *Create docker-compose.yml*, and paste the file. Then add a `.env` next to it (File Station or SSH) with:
+   ```
+   SONARA_DB_PASSWORD=<a long random password>
+   SONARA_MUSIC_PATH=/volume1/music
+   SONARA_DATA_PATH=/volume1/docker/sonara/data
+   SONARA_DOWNLOADS_PATH=/volume1/docker/sonara/downloads
+   PUID=1026
+   PGID=100
+   ```
+4. Build and start the project. Use *Control Panel → Login Portal → Advanced → Reverse Proxy* to put HTTPS in front (enable the WebSocket headers under *Custom Header → Create → WebSocket*).
+
+ARM-based models (for example the *j* and *play* series) use the arm64 images automatically, though low-memory models (1–2 GB) will be slow at audio analysis. Turn analysis off in Settings → Library if needed.
+
+### TrueNAS SCALE 24.10+ (Electric Eel)
+
+1. Create datasets, for example `tank/apps/sonara/data` and `tank/apps/sonara/downloads`. Give the `apps` user (568) write access, and read access to your music dataset.
+2. *Apps → Discover Apps → ⋮ → Install via YAML*, name it `sonara`, and paste `docker-compose.yml` with the variables written out. TrueNAS doesn't read a `.env` file, so replace each `${VAR:-default}` with your value:
+   - `SONARA_DB_PASSWORD` in both the `x-server` and `postgres` sections
+   - volumes such as `/mnt/tank/media/music:/music:ro`, `/mnt/tank/apps/sonara/data:/data` and `/mnt/tank/apps/sonara/downloads:/downloads`
+   - `PUID: "568"` and `PGID: "568"`
+3. Save. The app shows in *Installed*; open `http://<truenas-ip>:8080`.
+
+On older TrueNAS SCALE releases (Dragonfish and earlier), use the Dockge or Portainer catalog app and follow the Portainer steps.
+
+### Raspberry Pi and other ARM boards
+
+Use a 64-bit OS (Raspberry Pi OS 64-bit, Ubuntu Server arm64). A Pi 4 or 5 with 4 GB or more runs Sonara comfortably for personal libraries. Store the database and `/data` on an SSD rather than the SD card. Transcoding and audio analysis are CPU-bound, so lower `SONARA_WORKER_CONCURRENCY` to 2 on a Pi.
 
 ## 6. Updating
 

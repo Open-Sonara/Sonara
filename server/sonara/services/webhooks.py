@@ -48,9 +48,14 @@ def config(db: Session) -> NotificationSettings:
     return get_group(db, "notifications", NotificationSettings)
 
 
-def _validate_url(db: Session, kind: str, url: str) -> str:
+def _private_allowed(db: Session, user: User | None) -> bool:
+    """Private networks (and plain http) only for administrators, and only when the server allows them."""
+    return config(db).allow_private_networks and user is not None and user.has_permission("system.manage")
+
+
+def _validate_url(db: Session, kind: str, url: str, user: User | None = None) -> str:
     url = url.strip()
-    cfg = config(db)
+    private = _private_allowed(db, user)
     if kind == "discord":
         if not _DISCORD.fullmatch(url):
             raise ValidationFailed(
@@ -58,9 +63,7 @@ def _validate_url(db: Session, kind: str, url: str) -> str:
             )
         return url.rstrip("/")
     try:
-        outbound.validate_url(
-            url, allow_private=cfg.allow_private_networks, allow_http=cfg.allow_private_networks
-        )
+        outbound.validate_url(url, allow_private=private, allow_http=private)
     except outbound.UnsafeDestination as exc:
         raise ValidationFailed({"url": [str(exc)]}) from exc
     return url
@@ -112,7 +115,7 @@ def create(db: Session, user: User, *, name: str, kind: str, url: str, categorie
         raise ValidationFailed({"url": [f"you can have at most {MAX_PER_USER} webhooks"]})
     if kind not in ("discord", "generic"):
         raise ValidationFailed({"kind": ["must be 'discord' or 'generic'"]})
-    url = _validate_url(db, kind, url)
+    url = _validate_url(db, kind, url, user)
     plain_secret = None
     if kind == "generic":
         plain_secret = secret or secrets.token_urlsafe(32)
@@ -128,7 +131,7 @@ def update(db: Session, hook: Webhook, fields: dict[str, Any]) -> Webhook:
     if fields.get("name"):
         hook.name = str(fields["name"]).strip()[:100] or hook.name
     if fields.get("url"):
-        url = _validate_url(db, hook.kind, str(fields["url"]))
+        url = _validate_url(db, hook.kind, str(fields["url"]), db.get(User, hook.user_id))
         hook.url_encrypted, hook.url_hint = encrypt_secret(url), hint(hook.kind, url)
     if "categories" in fields and fields["categories"] is not None:
         hook.categories = _categories(fields["categories"])
@@ -212,12 +215,11 @@ def send(db: Session, hook: Webhook, notification: dict[str, Any]) -> Outcome:
     user = db.get(User, hook.user_id)
     if user is None:
         return Outcome(False, error="The owner no longer exists.")
-    cfg = config(db)
+    private = _private_allowed(db, user) and hook.kind == "generic"
     try:
         body, headers = _body(hook, user, notification)
         response = outbound.post_json(decrypt_secret(hook.url_encrypted), {}, content=body, headers=headers,
-                                      allow_private=cfg.allow_private_networks and hook.kind == "generic",
-                                      allow_http=cfg.allow_private_networks and hook.kind == "generic")  # fmt: skip
+                                      allow_private=private, allow_http=private)  # fmt: skip
     except outbound.UnsafeDestination as exc:
         return Outcome(False, error=str(exc))
     except httpx.HTTPError as exc:

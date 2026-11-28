@@ -63,6 +63,7 @@ def create_user(body: UserCreateIn, db: DB, admin: Admin, ip: ClientIP) -> UserO
         role_codes=body.roles,
         actor=admin,
         ip_address=ip,
+        email_verified=True,
     )
     return UserOut.from_user(user)
 

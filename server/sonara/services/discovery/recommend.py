@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session
 
 from sonara.core.errors import NotFound
 from sonara.core.redis import get_redis
+from sonara.core.sql import in_values
 from sonara.core.timeutil import utcnow
 from sonara.models import (
     Artist,
@@ -81,12 +82,46 @@ def _candidates(index: LibraryIndex, profile: profiles.Profile) -> list[TrackInf
     return [t for t in index.tracks.values() if profile.allowed(t.id, t.artists)]
 
 
+# Scoring is pure Python, so very large pools are thinned to a reproducible random sample first: in a library of
+# 300 000 tracks, 20 000 well-mixed candidates give the same quality of mix at a fraction of the cost.
+POOL_CAP = 20_000
+
+
+def _thin(pool: list[TrackInfo], rng: random.Random, cap: int = POOL_CAP) -> list[TrackInfo]:
+    return pool if len(pool) <= cap else rng.sample(pool, cap)
+
+
+def _neighbourhood(index: LibraryIndex, profile: profiles.Profile, seeds: list[TrackInfo], skip: set[uuid.UUID],
+                   rng: random.Random) -> list[TrackInfo]:  # fmt: skip
+    """Candidates for radio: tracks sharing an artist, genre or mood with the seeds (thinned when huge), topped
+    up with a sample of the rest of the library so sparse metadata still gives a station."""
+    near: set[uuid.UUID] = set()
+    for seed in seeds:
+        for artist in seed.artists:
+            near.update(index.by_artist.get(artist, ()))
+        for genre in seed.genres:
+            near.update(index.by_genre.get(genre, ()))
+        for mood in seed.moods:
+            near.update(index.by_mood.get(mood, ()))
+    near -= skip
+    pool = [
+        index.tracks[t]
+        for t in sorted(near)
+        if t in index.tracks and profile.allowed(t, index.tracks[t].artists)
+    ]
+    pool = _thin(pool, rng)
+    if len(pool) < 2_000:
+        rest = [t for t in _candidates(index, profile) if t.id not in skip and t.id not in near]
+        pool += _thin(rest, rng, POOL_CAP - len(pool))
+    return pool
+
+
 def _names(
     db: Session, model: type[Genre] | type[Mood] | type[Artist], ids: list[uuid.UUID]
 ) -> dict[uuid.UUID, str]:
     if not ids:
         return {}
-    return dict(db.execute(select(model.id, model.name).where(model.id.in_(ids))).all())
+    return dict(db.execute(select(model.id, model.name).where(in_values(model.id, ids))).all())
 
 
 # --- the collections --------------------------------------------------------------------------------------------
@@ -118,7 +153,9 @@ def daily_mixes(
         familiar = sorted((t for t in pool if t.id in profile.track_scores),
                           key=lambda t: -profile.track_scores[t.id])[: MIX_SIZE // 2]  # fmt: skip
         anchors = familiar[:5]
-        fresh = [t for t in pool if t.id not in profile.track_scores and t.id not in profile.recently_played]
+        fresh = _thin(
+            [t for t in pool if t.id not in profile.track_scores and t.id not in profile.recently_played], rng
+        )
         fresh.sort(key=lambda t: -(profile.fit(t.genres, t.artists, t.moods)
                                    + (sum(similarity(t, a) for a in anchors) / len(anchors) if anchors else 0.0)
                                    + rng.random() * 0.15))  # fmt: skip
@@ -178,7 +215,7 @@ def _popularity(db: Session) -> dict[uuid.UUID, float]:
 
 def discover(db: Session, index: LibraryIndex, profile: profiles.Profile, seed: str) -> Mix:
     rng = _jitter(f"{seed}:discover")
-    pool = [t for t in _candidates(index, profile) if t.id not in profile.played]
+    pool = _thin([t for t in _candidates(index, profile) if t.id not in profile.played], rng)
     if profile.cold:
         popular = _popularity(db)
         newest = max((t.added_at for t in pool), default=utcnow())
@@ -268,7 +305,7 @@ def daypart_mix(db: Session, index: LibraryIndex, profile: profiles.Profile, see
         return None  # not enough listening at this time of day yet
     top = max(weights.values())
     rng = _jitter(f"{seed}:daypart:{name}")
-    pool = _candidates(index, profile)
+    pool = _thin(_candidates(index, profile), rng)
     pool.sort(key=lambda t: -(max((weights.get(g, 0.0) / top for g in t.genres), default=0.0)
                               + 0.5 * profile.fit(t.genres, t.artists, t.moods) + rng.random() * 0.2))  # fmt: skip
     tracks = _diversify([t.id for t in pool], index, per_artist=profile.per_artist)
@@ -290,9 +327,10 @@ def mood_mixes(
         if len(index.by_mood[mood_id]) < 8 or mood_id not in names:
             continue
         rng = _jitter(f"{seed}:mood:{mood_id}")
-        pool = [
-            index.tracks[t] for t in index.by_mood[mood_id] if profile.allowed(t, index.tracks[t].artists)
-        ]
+        pool = _thin(
+            [index.tracks[t] for t in index.by_mood[mood_id] if profile.allowed(t, index.tracks[t].artists)],
+            rng,
+        )
         pool.sort(key=lambda t: -(profile.fit(t.genres, t.artists, t.moods) + rng.random() * 0.3))
         tracks = _diversify([t.id for t in pool], index, per_artist=max(2, profile.per_artist))
         name, slug, kind = names[mood_id]
@@ -378,7 +416,7 @@ def track_radio(db: Session, user: User, track_id: uuid.UUID, *, limit: int = 50
     profile = profiles.build(db, user, index)
     skip = set(exclude or set()) | {track_id}
     rng = _jitter(f"{user.id}:radio:{track_id}:{len(skip)}")
-    pool = [t for t in _candidates(index, profile) if t.id not in skip]
+    pool = _neighbourhood(index, profile, [seed], skip, rng)
     scored = sorted(pool, key=lambda t: -(similarity(seed, t) + 0.15 * profile.fit(t.genres, t.artists, t.moods)
                                           + rng.random() * 0.05))  # fmt: skip
     ranked = [t.id for t in scored[: limit * 6]]
@@ -458,7 +496,10 @@ def artist_radio(db: Session, user: User, artist_id: uuid.UUID, *, limit: int = 
     rng = _jitter(f"{user.id}:artist-radio:{artist_id}:{len(skip)}")
     related = {a for a, _, _ in related_artists(db, artist_id, limit=10)}
     anchors = [index.tracks[t] for t in own[:10]]
-    pool = [t for t in _candidates(index, profile) if t.id not in skip]
+    pool = _neighbourhood(index, profile, anchors, skip, rng)
+    related_tracks = {t for a in related for t in index.by_artist.get(a, ())} - skip - {t.id for t in pool}
+    pool += [index.tracks[t] for t in sorted(related_tracks)[:2_000] if t in index.tracks
+             and profile.allowed(t, index.tracks[t].artists)]  # fmt: skip
     scored = sorted(pool, key=lambda t: -(
         (0.6 if artist_id in t.artists else 0.35 if set(t.artists) & related else 0.0)
         + sum(similarity(t, a) for a in anchors) / len(anchors) + rng.random() * 0.1))  # fmt: skip

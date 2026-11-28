@@ -190,13 +190,18 @@ def complete_challenge(db: Session, limiter: RateLimiter, token: str, code: str,
     if user is None or not user.is_active:
         client.delete(key)
         raise ChallengeExpired("This sign-in has expired. Enter your password again.")
-    limit = Limit(f"2fa:user:{user.id}", 10, 900)
-    limiter.check(limit)
+    limits = (Limit(f"2fa:user:{user.id}", 10, 900), Limit(f"2fa:user-day:{user.id}", 30, 86400))
+    limiter.consume(*limits)
+    attempts_key = key + ":attempts"
+    attempts = int(client.incr(attempts_key))
+    client.expire(attempts_key, CHALLENGE_TTL_S)
+    if attempts > CHALLENGE_ATTEMPTS:
+        client.delete(key)
+        raise ChallengeExpired("Too many wrong codes. Enter your password again.")
     method = check_code(db, user, code)
     if method is None:
-        limiter.hit(limit)
-        record["attempts"] = int(record.get("attempts", 0)) + 1
-        if record["attempts"] >= CHALLENGE_ATTEMPTS:
+        record["attempts"] = attempts
+        if attempts >= CHALLENGE_ATTEMPTS:
             client.delete(key)
             audit.record(db, "auth.2fa_failed", actor=user, target_type="user", target_id=user.id,
                          ip_address=ip_address, details={"challenge_closed": True})  # fmt: skip
@@ -208,5 +213,6 @@ def complete_challenge(db: Session, limiter: RateLimiter, token: str, code: str,
         )
         raise InvalidCode("That code isn't right.")
     client.delete(key)
-    limiter.reset(limit)
+    limiter.reset(limits[0])
+    limiter.refund(limits[1])
     return user, Challenge(user.id, bool(record["remember"]), bool(record["issue_token"])), method

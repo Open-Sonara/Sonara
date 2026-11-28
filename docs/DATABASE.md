@@ -361,6 +361,8 @@ Play-counting rules: an event counts as a **play** when `played_ms ≥ min(30 s,
 ### `user_two_factor` / `user_identities` — Phase 9 (implemented, migration 0018)
 `user_two_factor`: `user_id` PK/FK (cascade), `secret_encrypted` and `pending_secret_encrypted` bytea (Fernet), `enabled_at`, `last_step` bigint (newest TOTP step used; older codes are refused), `recovery_codes jsonb` (SHA-256 hashes of unused codes), `updated_at`. `user_identities`: `id`, `user_id` FK (cascade), `provider` (`oidc`), `issuer`, `subject`, `email`, `created_at`, `last_login_at`; unique (issuer, subject). `users.password_set` is false for accounts created through single sign-on until a password is set.
 
+`users.email_verified` (migration 0021): true when an administrator, a matching invitation or an identity provider set the address. Migration 0021 also adds browsing indexes `ix_albums_title (title_normalized, id)`, `ix_albums_artist` and widens `ix_artists_sort_name` to `(sort_name, id)`.
+
 `users.restrictions jsonb` (migration 0019): content restrictions set by an administrator, `{ hide_explicit, library_root_ids }`; `{}` means none. They're applied as ORM loader criteria on tracks, albums and artists for that user's requests.
 
 ### `webhooks` — Phase 9 (implemented, migration 0017)

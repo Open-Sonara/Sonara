@@ -13,6 +13,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from sonara.core.ids import uuid7
+from sonara.core.sql import in_values
 from sonara.models import Album, AlbumAlias, Artist, ArtistAlias, AudioFile, Track, TrackArtist, TrackSource
 from sonara.services.library.tags import AudioMetadata
 from sonara.services.library.text import featured_from_title, fold, search_key, sort_name, version_tags
@@ -461,7 +462,7 @@ def refresh_availability(db: Session, track_ids: list[uuid.UUID]) -> None:
         )
         db.execute(
             update(Track)
-            .where(Track.id.in_(chunk))
+            .where(in_values(Track.id, chunk))
             .values(
                 available=exists().where(AudioFile.track_id == Track.id, AudioFile.status == "present"),
                 primary_audio_file_id=present,

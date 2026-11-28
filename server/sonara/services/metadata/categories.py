@@ -26,6 +26,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from sonara.core.errors import NotFound, ValidationFailed
+from sonara.core.sql import in_values
 from sonara.models import (
     AudioFeatures,
     Genre,
@@ -145,7 +146,7 @@ def _genre_slugs(db: Session, track_ids: Sequence[uuid.UUID], index: GenreIndex)
     slugs = {gid: slug for gid, slug in db.execute(select(Genre.id, Genre.slug)).all()}  # noqa: C416
     out: dict[uuid.UUID, set[str]] = defaultdict(set)
     for track_id, genre_id in db.execute(
-        select(TrackGenre.track_id, TrackGenre.genre_id).where(TrackGenre.track_id.in_(track_ids))
+        select(TrackGenre.track_id, TrackGenre.genre_id).where(in_values(TrackGenre.track_id, track_ids))
     ):
         cursor: uuid.UUID | None = genre_id
         while cursor is not None:  # a sub-genre also counts as its ancestors
@@ -246,7 +247,7 @@ def _features_by_track(db: Session, track_ids: Sequence[uuid.UUID]) -> dict[uuid
     rows = db.execute(
         select(Track.id, AudioFeatures)
         .join(AudioFeatures, AudioFeatures.audio_file_id == Track.primary_audio_file_id)
-        .where(Track.id.in_(track_ids), AudioFeatures.status == "ok")
+        .where(in_values(Track.id, track_ids), AudioFeatures.status == "ok")
     ).all()
     return dict(rows)
 
@@ -256,7 +257,7 @@ def _locked(db: Session, track_ids: Sequence[uuid.UUID], names: Sequence[str]) -
     for entity_id, name in db.execute(
         select(MetadataLock.entity_id, MetadataLock.field).where(
             MetadataLock.entity_type == "track",
-            MetadataLock.entity_id.in_(track_ids),
+            in_values(MetadataLock.entity_id, track_ids),
             MetadataLock.field.in_(names),
         )
     ):
@@ -290,19 +291,19 @@ def classify_tracks(db: Session, track_ids: Sequence[uuid.UUID], *, infer: bool 
     sources: dict[uuid.UUID, list[tuple[str, dict[str, Any]]]] = defaultdict(list)
     for track_id, source, values in db.execute(
         select(TrackSource.track_id, TrackSource.source, TrackSource.values).where(
-            TrackSource.track_id.in_(ids)
+            in_values(TrackSource.track_id, ids)
         )
     ):
         sources[track_id].append((source, dict(values or {})))
     decisions: dict[uuid.UUID, dict[uuid.UUID, str]] = defaultdict(dict)
     for track_id, mood_id, source in db.execute(
         select(TrackMood.track_id, TrackMood.mood_id, TrackMood.source).where(
-            TrackMood.track_id.in_(ids), TrackMood.source.in_(("accepted", "dismissed"))
+            in_values(TrackMood.track_id, ids), TrackMood.source.in_(("accepted", "dismissed"))
         )
     ):
         decisions[track_id][mood_id] = source
-    titles = dict(db.execute(select(Track.id, Track.title).where(Track.id.in_(ids))).all())
-    versions = dict(db.execute(select(Track.id, Track.version_tags).where(Track.id.in_(ids))).all())
+    titles = dict(db.execute(select(Track.id, Track.title).where(in_values(Track.id, ids))).all())
+    versions = dict(db.execute(select(Track.id, Track.version_tags).where(in_values(Track.id, ids))).all())
 
     mood_rows: list[dict[str, Any]] = []
     language_rows: list[dict[str, Any]] = []
@@ -349,8 +350,12 @@ def classify_tracks(db: Session, track_ids: Sequence[uuid.UUID], *, infer: bool 
                 genre_slugs.get(track_id, set()),
             )  # fmt: skip
 
-    db.execute(delete(TrackMood).where(TrackMood.track_id.in_(ids), TrackMood.source.notin_(DECISIONS)))
-    db.execute(delete(TrackLanguage).where(TrackLanguage.track_id.in_(ids), TrackLanguage.source != "user"))
+    db.execute(
+        delete(TrackMood).where(in_values(TrackMood.track_id, ids), TrackMood.source.notin_(DECISIONS))
+    )
+    db.execute(
+        delete(TrackLanguage).where(in_values(TrackLanguage.track_id, ids), TrackLanguage.source != "user")
+    )
     for start in range(0, len(mood_rows), 1000):
         db.execute(insert(TrackMood).values(mood_rows[start : start + 1000]).on_conflict_do_nothing())
     for start in range(0, len(language_rows), 1000):
@@ -402,7 +407,7 @@ def effective_moods(db: Session, track_ids: Sequence[uuid.UUID]) -> dict[uuid.UU
         chunk = list(track_ids[chunk_start : chunk_start + 5000])
         for track_id, mood_id, source, confidence in db.execute(
             select(TrackMood.track_id, TrackMood.mood_id, TrackMood.source, TrackMood.confidence).where(
-                TrackMood.track_id.in_(chunk)
+                in_values(TrackMood.track_id, chunk)
             )
         ):
             rows[track_id].append((mood_id, source, float(confidence)))
@@ -435,7 +440,7 @@ def suggestions(
     rows: dict[uuid.UUID, list[tuple[uuid.UUID, str, float]]] = defaultdict(list)
     for track_id, mood_id, source, confidence in db.execute(
         select(TrackMood.track_id, TrackMood.mood_id, TrackMood.source, TrackMood.confidence).where(
-            TrackMood.track_id.in_(track_ids)
+            in_values(TrackMood.track_id, track_ids)
         )
     ):
         if source in DECISIONS:
@@ -472,7 +477,7 @@ def effective_languages(
             TrackLanguage.status,
             TrackLanguage.source,
             TrackLanguage.confidence,
-        ).where(TrackLanguage.track_id.in_(track_ids))
+        ).where(in_values(TrackLanguage.track_id, track_ids))
     ):
         rows[track_id].append((language, status, source, float(confidence)))
     out: dict[uuid.UUID, list[tuple[str, str, str]]] = {}

@@ -23,7 +23,9 @@ def update_me(body: MeUpdateIn, db: DB, user: CurrentUser) -> UserOut:
     if "display_name" in fields and body.display_name is not None:
         user.display_name = body.display_name.strip() or user.display_name
     if "email" in fields:
-        user.email = accounts.normalize_email(str(body.email) if body.email else None)
+        email = accounts.normalize_email(str(body.email) if body.email else None)
+        if email != user.email:
+            user.email, user.email_verified = email, False  # self-asserted until an administrator sets it
     if "history_enabled" in fields and body.history_enabled is not None:
         user.history_enabled = body.history_enabled
     try:

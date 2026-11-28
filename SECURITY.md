@@ -28,8 +28,11 @@ Sonara is a self-hosted service typically reachable on a home network and someti
 | Metadata providers (MusicBrainz, Cover Art Archive, Last.fm) | Privacy, abusive request rates, hostile responses, key disclosure | Only track metadata (titles, artist names, ISRCs, MusicBrainz ids) is sent, never files, paths or user data; the Last.fm key lives only in the environment and is never stored in the database or returned by the API; can be turned off under the `library` enrichment settings; fixed hosts over HTTPS; one request per second shared across workers through Redis with back-off on 503/429; JSON parsed defensively; cover images capped at 20 MB and validated like any artwork. |
 | Spotify connection | Login CSRF, code interception, account mix-ups | OAuth authorization code with PKCE (no client secret stored); single-use `state` kept 10 minutes in Redis and bound to the user who started the flow; read-only playlist scopes only; disconnect deletes the stored tokens. |
 | Sonara Connect WebSocket | Cross-site WebSocket hijacking, controlling another listener's devices, floods | Authenticated with the session cookie or a bearer token; the `Origin` must match the host, `SONARA_PUBLIC_URL` or `SONARA_CORS_ORIGINS`; the device must belong to the user, and commands only reach that user's connected devices; the session is re-checked every minute; 16 KB message and 100-messages-per-10-seconds limits; presence and state live only in Redis. |
-| Webhooks | SSRF into the server's network, token disclosure, mention spam | URLs validated on save (https only; Discord URLs must match Discord's webhook format) and again on every delivery: the host is resolved once, every address checked (loopback, link-local and cloud-metadata, multicast and reserved ranges always refused, private networks only when `notifications.allow_private_networks` is on), and the request sent to the checked address with the real host as `Host` and TLS server name; no redirects; 10 s timeout; URLs and signing secrets encrypted at rest and never returned; Discord messages disable mentions; generic deliveries are HMAC-signed with a timestamp. |
-| Logs and notifications | Secret leakage | Logging filter redacts tokens, passwords, keys, cookies and URL credentials; notification payloads exclude credentials and server paths. |
+| Webhooks | SSRF into the server's network, token disclosure, mention spam | URLs validated on save (https only; Discord URLs must match Discord's webhook format) and again on every delivery: the host is resolved once, every address checked (loopback, link-local and cloud-metadata, multicast and reserved ranges always refused, private networks and plain `http` only when `notifications.allow_private_networks` is on, and then only for administrators), and the request sent to the checked address with the real host as `Host` and TLS server name; no redirects; 10 s timeout; URLs and signing secrets encrypted at rest and never returned; Discord messages disable mentions; generic deliveries are HMAC-signed with a timestamp. |
+| Logs and notifications | Secret leakage | Logging filter redacts tokens, passwords, keys, cookies and URL credentials; HTTP client request logs (which would show webhook URLs with their path tokens) are off; notification payloads exclude credentials and server paths. |
+| Exports | Formula and playlist-line injection, leaking hidden tracks | CSV values starting with `= + - @`, tab or carriage return are prefixed; control characters are stripped from playlist names and every M3U field; exports and copies made by a restricted user only include tracks they may see. |
+| Backups | Crafted backup files | Restores accept only the tables and columns of this schema and the files a backup contains, checked before anything is changed; identifiers are quoted with psycopg's `sql.Identifier`; tar members are checked and extracted with the `data` filter. |
+| Resource use | One user stalling the server | Transcodes are limited per process (`SONARA_MAX_TRANSCODES`, default 2; others get the original file) and custom bitrates snap to seven steps; image uploads are processed in the thread pool, not on the event loop. |
 | Web UI | XSS, clickjacking | React escaping; strict Content-Security-Policy, `frame-ancestors 'none'`, `nosniff`, referrer policy and permissions policy from the gateway. |
 
 ## Hardening recommendations for operators
@@ -38,8 +41,27 @@ Sonara is a self-hosted service typically reachable on a home network and someti
 - Set `SONARA_SETUP_TOKEN` if the server is reachable before the setup wizard is finished.
 - Keep public registration disabled unless you need it; prefer invitations.
 - Mount existing music collections read-only (`:ro`) unless Sonara should manage them.
-- Back up `/data/config/secret.key` together with your database backups.
+- Keep Sonara's backups (they include the secret key) somewhere other than the server, and treat them like passwords. See [docs/BACKUPS.md](docs/BACKUPS.md).
+- If you put your own reverse proxy in front, set `SONARA_GATEWAY_TRUSTED_PROXIES` (and `SONARA_TRUSTED_PROXIES`) to its address rather than the default private ranges, so clients on your network can't claim another address in `X-Forwarded-For`.
 - Keep images up to date (`docker compose pull && docker compose up -d`).
+
+## Pre-release review (Phase 10)
+
+Before the first release, an independent read-only review covered authentication, sessions and CSRF, authorization and ownership on every router, the playlist sharing model, content restrictions, the Connect WebSocket, outbound requests and webhooks, single sign-on and two-factor sign-in, backups, file paths, uploads, exports, logging, the gateway headers and the web UI. It found no critical or high-severity issues. These were fixed:
+
+| Finding | Severity | Fix |
+|---------|----------|-----|
+| Single sign-on linking by e-mail could link a provider account to any Sonara user with that address, including administrators, users with two-factor sign-in, and addresses users typed in themselves ("pre-hijacking"). | Medium | E-mail linking only uses addresses an administrator set (or a verified invitation or provider set): `users.email_verified`. It never links administrators or accounts with two-factor sign-in, and it audits and notifies whenever it links. |
+| One user could stall the API with many distinct transcodes or huge image uploads. | Medium | A per-process transcode limit with a fallback to the original file, custom bitrates snapped to steps, and upload handlers moved off the event loop. |
+| `next=` after sign-in accepted control characters, which browsers strip, allowing an open redirect. | Low | Values with control characters or backslashes are refused on the server and in the web app, which also checks the resolved origin. |
+| Sign-in limits counted in two steps (racy), and the per-account limit let anyone lock an account out. | Low | Atomic count-then-check. Limits are per account and address, per address, and per account overall at five times the strict limit. Two-factor codes also have a daily cap. |
+| Webhook URLs (with path tokens) appeared in HTTP client logs. | Low | Those logs are off. |
+| Restricted users could see the titles of hidden tracks through exports and copies, and viewing someone else's smart playlist refreshed it under the viewer's restrictions. | Low | Exports, copies, merges and adds go through the restricted session. Smart playlists refresh only for their owner, under the owner's restrictions, inline or in the scheduled job. |
+| M3U line injection through playlist names, and missing CSV prefixes. | Low | Control characters are stripped and the CSV guard extended. |
+| A crafted backup could inject SQL during `sonara restore`. | Low | Strict validation before any change, and quoted identifiers. |
+| Private-network webhooks, once allowed, let every user probe the local network. | Low | Only administrators may target private networks. |
+
+Accepted, with documentation: client addresses can be claimed through `X-Forwarded-For` by clients inside the trusted proxy ranges (the default trusts private networks so proxies on your LAN work out of the box; narrow it as described above). The API docs page loads scripts from jsDelivr without integrity hashes (only `/api/docs`).
 
 ## Known limitations
 

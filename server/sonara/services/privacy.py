@@ -12,6 +12,7 @@ from sqlalchemy import and_, delete, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session, selectinload
 
+from sonara.core.sql import in_values
 from sonara.core.timeutil import utcnow
 from sonara.models import (
     Album,
@@ -61,7 +62,7 @@ def _tracks(db: Session, ids: set[uuid.UUID]) -> dict[uuid.UUID, Track]:
     return {
         t.id: t
         for t in db.scalars(
-            select(Track).where(Track.id.in_(ids)).options(selectinload(Track.artist_links))
+            select(Track).where(in_values(Track.id, ids)).options(selectinload(Track.artist_links))
         ).unique()
     }
 
@@ -132,7 +133,7 @@ def export(db: Session, user_id: uuid.UUID) -> Iterator[str]:
                                 ("playlist", Playlist, Playlist.name)):  # fmt: skip
         ids = [f.entity_id for f in favorites if f.entity_type == kind]
         if ids:
-            for entity_id, name in db.execute(select(model.id, column).where(model.id.in_(ids))).all():
+            for entity_id, name in db.execute(select(model.id, column).where(in_values(model.id, ids))).all():
                 names[(kind, entity_id)] = name
     liked_tracks = _tracks(db, {f.entity_id for f in favorites if f.entity_type == "track"})
     yield ', "favorites": ' + json.dumps(

@@ -71,6 +71,20 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
   spelling-insensitive matching, aliases, an ignore list, review-flagged genres from unknown tags, and
   create/rename/re-parent/merge/delete; tracks and albums filterable by genre (including sub-genres), uncategorized
   and era (decades from release years, future decades automatic). Files scanned before the upgrade are re-read once.
+- Performance at scale (Phase 10): measured with synthetic 10k/100k/300k-track libraries (`server/benchmarks`,
+  docs/BENCHMARKS.md). Fixed a failure at 100k tracks (more than 65 535 query parameters) by sending long id lists
+  as one array parameter; album, artist and search pages count only the rows they return, with new indexes
+  (migration 0021); every playlist sort order is paginated by the database; radio and mixes score a sample of
+  related candidates; listening-statistics genres are aggregated in SQL.
+- Security review fixes (Phase 10): single sign-on links accounts by e-mail only to addresses verified on the
+  Sonara side (`users.email_verified`), never administrators or two-factor accounts, and notifies when it does;
+  transcodes are limited (`SONARA_MAX_TRANSCODES`) and custom bitrates snap to steps; uploads no longer block the
+  event loop; `next=` refuses control characters; sign-in limits are atomic and per account and address; webhook
+  URLs no longer appear in logs; restricted users' exports and copies leave hidden tracks out, and smart playlists
+  refresh under their owner's restrictions; M3U/CSV exports are neutralized; restores validate tables and quote
+  identifiers; private-network webhooks are administrator-only. See SECURITY.md.
+- Deployment: platform guides (Portainer, Unraid via Compose Manager, Synology, TrueNAS SCALE, Raspberry Pi), a
+  generated music library for end-to-end tests in CI, and an ARM64 build-and-smoke-test CI job.
 - Backups and restores (Phase 10): consistent online backups of the database (via `COPY` in one read-only
   snapshot), the secret key and artwork into one `.tar.gz`; scheduled daily or weekly with retention, manual
   from the API or `sonara backup`; `sonara restore` rebuilds the schema at the backup's revision, reloads every

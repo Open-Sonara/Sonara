@@ -137,13 +137,13 @@ class ApplyOut(Schema):
 
 
 @router.post("/file", response_model=Items[ImportOut], status_code=status.HTTP_201_CREATED)
-async def import_file(
+def import_file(
     db: DB,
     user: Importer,
     file: Annotated[UploadFile, File(description="Spotify export JSON, CSV, JSON, M3U/M3U8 or text")],
     name: Annotated[str | None, Form(max_length=200)] = None,
 ) -> Items[ImportOut]:
-    content = await file.read(parsers.MAX_BYTES + 1)
+    content = file.file.read(parsers.MAX_BYTES + 1)
     playlists = parsers.detect_and_parse(content, file.filename or "playlist.txt", name=name)
     batches = [svc.create_batch(db, user, pl, source_ref=file.filename) for pl in playlists]
     return Items(items=[ImportOut.from_batch(b) for b in batches])

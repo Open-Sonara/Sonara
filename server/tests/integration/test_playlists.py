@@ -136,6 +136,21 @@ def test_entries_sorting_search_and_pagination(library: dict[str, Any]) -> None:
             break
     assert seen == ["Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot", "Golf"]
 
+    # Other orders are sorted by the database and paged too.
+    seen, cursor = [], None
+    while True:
+        params = {"limit": 3, "sort": "title", "direction": "desc"} | ({"cursor": cursor} if cursor else {})
+        page = admin.get(f"/api/v1/playlists/{pl['id']}/entries", params=params).json()
+        seen += [e["track"]["title"] for e in page["items"]]
+        cursor = page["next_cursor"]
+        if not cursor:
+            break
+    assert seen == ["Golf", "Foxtrot", "Echo", "Delta", "Charlie", "Bravo", "Alpha"]
+    assert titles(admin, pl["id"], sort="artist")[:5] == ["Alpha", "Bravo", "Charlie", "Delta", "Echo"]
+    assert titles(admin, pl["id"], sort="album", direction="desc")[:2] == ["Golf", "Foxtrot"]
+    assert titles(admin, pl["id"], sort="duration", direction="desc")[:2] == ["Foxtrot", "Golf"]
+    assert titles(admin, pl["id"], sort="added")[0] == "Alpha"
+
 
 def test_visibility_rules(app: Any, library: dict[str, Any]) -> None:
     admin: ApiClient = library["admin"]

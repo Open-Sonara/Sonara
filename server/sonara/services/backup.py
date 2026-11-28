@@ -38,6 +38,7 @@ from pathlib import Path
 from typing import Any
 
 import psycopg
+from psycopg import sql
 from sqlalchemy import delete, select, text
 from sqlalchemy.orm import Session
 
@@ -327,6 +328,19 @@ def restore(path: Path, *, log: Callable[[str], None] = logger.info) -> dict[str
     settings = get_settings()
     engine = get_engine()
     tables = {t.name: t for t in _tables()}
+    # Only tables and columns this schema really has, and only the files a backup contains: names from a backup
+    # are never trusted as SQL or as paths. Checked before anything is touched.
+    for name, spec in (manifest.get("tables") or {}).items():
+        table = tables.get(name)
+        if table is None:
+            raise BackupError(f"the backup has an unknown table {name!r}")
+        if not set(spec.get("columns", [])) <= {c.name for c in table.columns}:
+            raise BackupError(f"the backup has unknown columns in {name!r}")
+    allowed_db = {f"db/{name}.csv" for name in tables}
+    for member in info.members:
+        if not (member in ("manifest.json", "config", "db", f"config/{SECRET_FILE_NAME}") or member in allowed_db
+                or member == "artwork" or member.startswith("artwork/")):  # fmt: skip
+            raise BackupError(f"unexpected file in backup: {member!r}")
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         with tarfile.open(path, mode="r:gz") as archive:
@@ -349,9 +363,12 @@ def restore(path: Path, *, log: Callable[[str], None] = logger.info) -> dict[str
         try:
             cursor = raw.cursor()
             present = [name for name in manifest["tables"] if (work / "db" / f"{name}.csv").is_file()]
-            names = ", ".join(f'"{n}"' for n in present)
-            if names:
-                cursor.execute(f"TRUNCATE {names} CASCADE")  # rows the migrations seeded
+            if present:
+                cursor.execute(
+                    sql.SQL("TRUNCATE {} CASCADE").format(
+                        sql.SQL(", ").join(sql.Identifier(n) for n in present)
+                    )
+                )  # rows the migrations seeded
             # Some foreign keys form cycles (a track's primary file belongs to the track), so no table order
             # satisfies them all. Drop them, load everything, and add them back (which re-checks every row).
             cursor.execute(
@@ -360,18 +377,19 @@ def restore(path: Path, *, log: Callable[[str], None] = logger.info) -> dict[str
             )
             foreign_keys = cursor.fetchall()
             for table_name, constraint, _definition in foreign_keys:
-                cursor.execute(f'ALTER TABLE {table_name} DROP CONSTRAINT "{constraint}"')
-            for name in [t for t in tables if t in present] + [t for t in present if t not in tables]:
+                cursor.execute(sql.SQL("ALTER TABLE {} DROP CONSTRAINT {}").format(
+                    sql.SQL(table_name), sql.Identifier(constraint)))  # fmt: skip
+            for name in [t for t in tables if t in present]:
                 columns = manifest["tables"][name]["columns"]
-                column_list = ", ".join(f'"{c}"' for c in columns)
-                with (
-                    (work / "db" / f"{name}.csv").open("rb") as source,
-                    cursor.copy(f'COPY "{name}" ({column_list}) FROM STDIN WITH (FORMAT csv)') as copy,
-                ):
+                statement = sql.SQL("COPY {} ({}) FROM STDIN WITH (FORMAT csv)").format(
+                    sql.Identifier(name), sql.SQL(", ").join(sql.Identifier(c) for c in columns)
+                )
+                with (work / "db" / f"{name}.csv").open("rb") as source, cursor.copy(statement) as copy:
                     while block := source.read(1 << 20):
                         copy.write(block)
-            for table_name, constraint, definition in foreign_keys:
-                cursor.execute(f'ALTER TABLE {table_name} ADD CONSTRAINT "{constraint}" {definition}')
+            for table_name, constraint, definition in foreign_keys:  # from pg_catalog, not the backup
+                cursor.execute(sql.SQL("ALTER TABLE {} ADD CONSTRAINT {} {}").format(
+                    sql.SQL(table_name), sql.Identifier(constraint), sql.SQL(definition)))  # fmt: skip
             raw.commit()
         except BaseException:
             raw.rollback()

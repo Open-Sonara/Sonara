@@ -29,6 +29,7 @@ from sqlalchemy.orm import Session
 from sonara.core.config import get_settings
 from sonara.core.errors import NotFound, ValidationFailed
 from sonara.core.redis import get_redis
+from sonara.core.sql import in_values
 from sonara.core.timeutil import utcnow
 from sonara.db.session import get_sessionmaker
 from sonara.models import Album, Artist, Artwork, Track, TrackEnrichment, TrackSource, User
@@ -525,7 +526,7 @@ def request_refresh(db: Session, track_ids: list[uuid.UUID]) -> int:
         _state(db, track_id)
     result = db.execute(
         update(TrackEnrichment)
-        .where(TrackEnrichment.track_id.in_(track_ids), TrackEnrichment.provider == PROVIDER)
+        .where(in_values(TrackEnrichment.track_id, track_ids), TrackEnrichment.provider == PROVIDER)
         .values(next_attempt_at=utcnow(), status="pending")
     )
     return int(result.rowcount or 0)  # type: ignore[attr-defined]
