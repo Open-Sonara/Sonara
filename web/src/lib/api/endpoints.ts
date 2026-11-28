@@ -1,6 +1,8 @@
 import { api, apiRequest } from "./client";
 import { clearCsrfToken } from "./csrf";
 import type {
+  Backup,
+  UpdateStatus,
   AdminOverview,
   LinkedIdentity,
   OidcStatus,
@@ -220,6 +222,12 @@ export const webhooksApi = {
 export const adminApi = {
   overview: () => api.get<AdminOverview>("/admin/overview"),
   configExportUrl: "/api/v1/admin/config/export",
+  backups: () => api.get<ItemList<Backup>>("/admin/backups"),
+  backupNow: () => api.post<Backup>("/admin/backups"),
+  backupDownloadUrl: (id: string) => `/api/v1/admin/backups/${enc(id)}/download`,
+  deleteBackup: (id: string) => api.delete<void>(`/admin/backups/${enc(id)}`),
+  update: () => api.get<UpdateStatus>("/admin/update"),
+  checkUpdate: () => api.post<UpdateStatus>("/admin/update/check"),
 };
 
 export const meApi = {

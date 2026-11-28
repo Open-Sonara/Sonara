@@ -32,6 +32,21 @@ const AUTH_REDIRECT_EXEMPT_CODES = new Set(["invalid_credentials", "two_factor_r
 
 export type UnauthorizedHandler = (error: ApiError, path: string) => void;
 
+/** True for the answer every non-admin request gets while maintenance mode is on. */
+export function isMaintenanceError(status: number, code: string | undefined): boolean {
+  return status === 503 && code === "maintenance";
+}
+
+let maintenanceHandler: ((message: string) => void) | null = null;
+
+/** Registers the handler for `503 maintenance` answers (the app shows a maintenance screen). */
+export function setMaintenanceHandler(handler: ((message: string) => void) | null): () => void {
+  maintenanceHandler = handler;
+  return () => {
+    if (maintenanceHandler === handler) maintenanceHandler = null;
+  };
+}
+
 let unauthorizedHandler: UnauthorizedHandler | null = null;
 
 /** Registers the global handler for expired/missing sessions. Returns an unsubscribe function. */
@@ -152,6 +167,7 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
     ) {
       unauthorizedHandler?.(error, path);
     }
+    if (isMaintenanceError(response.status, error.code)) maintenanceHandler?.(error.message);
     throw error;
   }
 

@@ -142,6 +142,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
     clearCsrfToken();
     usePlayerStore.getState().reset();
+    // Offline music and the device's record of who it belongs to go with the session.
+    if (typeof indexedDB !== "undefined") await import("@/lib/offline/offline").then((m) => m.clearOffline()).catch(() => undefined);
     await queryClient.cancelQueries();
     queryClient.setQueryData(queryKeys.me, null);
     clearUserQueries(queryClient);

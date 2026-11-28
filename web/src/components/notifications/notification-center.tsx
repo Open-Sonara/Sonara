@@ -29,7 +29,6 @@ function NotificationItem({ n, onOpen }: { n: AppNotification; onOpen: (n: AppNo
   const { mark, remove } = useNotificationActions();
   const Icon = CATEGORY_ICONS[n.category] ?? Bell;
   const count = countLabel(n);
-  const target = notificationTarget(n);
   return (
     <li className={cn("group relative flex min-w-0 items-start gap-3 rounded-lg px-2 py-2.5", !n.read && "bg-brand/5")} data-testid="notification" data-read={n.read || undefined}>
       <span className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-full bg-muted text-muted-foreground" aria-hidden>
@@ -39,8 +38,8 @@ function NotificationItem({ n, onOpen }: { n: AppNotification; onOpen: (n: AppNo
         type="button"
         onClick={() => onOpen(n)}
         className="grid min-w-0 flex-1 gap-0.5 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        aria-label={`${n.read ? "" : "Unread: "}${n.title}${target ? "" : " (mark as read)"}`}
       >
+        {!n.read && <span className="sr-only">Unread: </span>}
         <span className={cn("text-sm text-pretty break-words", !n.read && "font-semibold")}>{n.title}</span>
         {n.body && <span className="text-xs text-muted-foreground text-pretty break-words">{n.body}</span>}
         <span className="text-xs text-muted-foreground">

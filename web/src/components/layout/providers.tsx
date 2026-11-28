@@ -7,6 +7,8 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { AudioEngine } from "@/components/player/audio-engine";
 import { isApiError } from "@/lib/api/errors";
 import { AuthProvider } from "@/lib/auth/auth-provider";
+import { MaintenanceListener } from "./maintenance";
+import { ServiceWorkerManager } from "./pwa";
 import { ThemeProvider } from "./theme-provider";
 
 function createQueryClient() {
@@ -33,6 +35,8 @@ export function Providers({ children }: { children: ReactNode }) {
       <ThemeProvider>
         <TooltipProvider delayDuration={250}>
           <AuthProvider>
+            <MaintenanceListener />
+            <ServiceWorkerManager />
             {children}
             {/* The single persistent playback engine: lives above every route. */}
             <AudioEngine />

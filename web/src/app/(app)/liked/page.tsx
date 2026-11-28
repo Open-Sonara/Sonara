@@ -5,6 +5,8 @@ import { Heart } from "lucide-react";
 import Link from "next/link";
 import { LoadMore } from "@/components/library/cards";
 import { CollectionActions } from "@/components/library/collection-actions";
+import { OfflineToggle } from "@/components/offline/offline";
+import type { ApiTrack } from "@/lib/api/types";
 import { TrackRow } from "@/components/library/track-list";
 import { Button } from "@/components/ui/button";
 import { ListSkeleton, EmptyState, ErrorState } from "@/components/ui/states";
@@ -13,6 +15,17 @@ import { queryKeys } from "@/lib/api/query-keys";
 import { playTracks } from "@/lib/library/play";
 import { usePlaylistsIndex } from "@/lib/library/use-playlists";
 import { formatRelativeTime } from "@/lib/utils/format";
+
+async function loadAllLiked(): Promise<ApiTrack[]> {
+  const out: ApiTrack[] = [];
+  let cursor: string | null = null;
+  do {
+    const page: { items: { track: ApiTrack }[]; next_cursor: string | null } = await favoritesApi.tracks({ limit: 200, cursor: cursor ?? undefined });
+    out.push(...page.items.map((i) => i.track));
+    cursor = page.next_cursor;
+  } while (cursor);
+  return out;
+}
 
 const PAGE = 100;
 
@@ -47,6 +60,7 @@ export default function LikedSongsPage() {
             </p>
           </div>
         </div>
+        <OfflineToggle kind="liked" id={null} name="Liked Songs" artworkUrl={null} loadTracks={loadAllLiked} />
         <CollectionActions tracks={tracks} context={context} label="Liked Songs" addPayload={{ track_ids: tracks.map((t) => t.id) }} disabled={tracks.length === 0} />
       </header>
 

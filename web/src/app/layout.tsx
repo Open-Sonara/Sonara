@@ -11,6 +11,7 @@ export const metadata: Metadata = {
   applicationName: "Sonara",
   appleWebApp: { capable: true, title: "Sonara", statusBarStyle: "black-translucent" },
   formatDetection: { telephone: false },
+  icons: { apple: "/icons/apple-touch-icon.png" },
 };
 
 export const viewport: Viewport = {

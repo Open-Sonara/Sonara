@@ -5,9 +5,10 @@ import { Info } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { SettingsSection } from "@/components/settings/settings-section";
 import { SoundSettings } from "@/components/settings/sound-settings";
+import { OfflineSettingsSection } from "@/components/offline/offline";
 import { useSavePreferences } from "@/components/settings/use-preferences";
 import { Button } from "@/components/ui/button";
-import { NumberInput } from "@/components/ui/fields";
+import { SelectField } from "@/components/ui/fields";
 import { FormField } from "@/components/ui/form-field";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
@@ -16,6 +17,13 @@ import { queryKeys } from "@/lib/api/query-keys";
 import type { Preferences, StreamingQuality } from "@/lib/api/types";
 import { validateCustomBitrate } from "@/lib/utils/validation";
 import { usePlaybackSettings } from "@/stores/playback-settings-store";
+
+/** The bitrates the server streams custom quality at (other values snap to the nearest). */
+const CUSTOM_BITRATES = [64, 96, 128, 160, 192, 256, 320] as const;
+
+function snapBitrate(kbps: number): number {
+  return CUSTOM_BITRATES.reduce((best, b) => (Math.abs(b - kbps) < Math.abs(best - kbps) ? b : best), 192);
+}
 
 const QUALITIES: { value: StreamingQuality; label: string; description: string }[] = [
   { value: "original", label: "Original", description: "Stream the file as stored when your browser can play it; otherwise the server transcodes." },
@@ -30,7 +38,7 @@ function PlaybackForm({ preferences }: { preferences: Preferences }) {
   const queryClient = useQueryClient();
   const formats = usePlaybackSettings((s) => s.formats);
   const [quality, setQuality] = useState<StreamingQuality>(preferences.streaming_quality);
-  const [bitrate, setBitrate] = useState<number>(preferences.custom_bitrate_kbps ?? 192);
+  const [bitrate, setBitrate] = useState<number>(snapBitrate(preferences.custom_bitrate_kbps ?? 192));
   const [error, setError] = useState<string | null>(null);
   const dirty =
     quality !== preferences.streaming_quality ||
@@ -86,7 +94,15 @@ function PlaybackForm({ preferences }: { preferences: Preferences }) {
         </RadioGroup>
         {quality === "custom" && (
           <FormField label="Custom bitrate" error={error} hint="32–512 kbps.">
-            {(control) => <NumberInput {...control} className="max-w-xs" value={bitrate} onValueChange={setBitrate} suffix="kbps" />}
+            {(control) => (
+              <SelectField
+                {...control}
+                className="max-w-xs"
+                value={String(snapBitrate(bitrate))}
+                onValueChange={(v) => setBitrate(Number(v))}
+                options={CUSTOM_BITRATES.map((b) => ({ value: String(b), label: `${b} kbps` }))}
+              />
+            )}
           </FormField>
         )}
       </SettingsSection>
@@ -101,6 +117,9 @@ export default function PlaybackSettingsPage() {
     <div className="grid min-w-0 gap-6">
       <PlaybackForm preferences={preferences} />
       <SoundSettings />
+      <SettingsSection title="Offline listening" description="Keep albums and playlists on this device to play them without a connection. Turn on “Available offline” on an album, playlist or Liked Songs.">
+        <OfflineSettingsSection />
+      </SettingsSection>
     </div>
   );
 }

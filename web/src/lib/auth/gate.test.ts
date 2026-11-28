@@ -91,6 +91,27 @@ describe("decideGate — setup area", () => {
   });
 });
 
+describe("safeNextPath rejects every way off the site", () => {
+  const origin = "https://music.example.org";
+  it("keeps normal paths", () => {
+    expect(safeNextPath("/", origin)).toBe("/");
+    expect(safeNextPath("/albums/1?tab=tracks#top", origin)).toBe("/albums/1?tab=tracks#top");
+    expect(safeNextPath("/settings/profile", origin)).toBe("/settings/profile");
+  });
+  it("refuses control characters, backslashes, protocol-relative and absolute URLs", () => {
+    expect(safeNextPath("/\t/evil.example", origin)).toBeNull();
+    expect(safeNextPath("/\n/evil.example", origin)).toBeNull();
+    expect(safeNextPath(decodeURIComponent("/%09/evil"), origin)).toBeNull();
+    expect(safeNextPath("/\u007f/evil", origin)).toBeNull();
+    expect(safeNextPath("//evil", origin)).toBeNull();
+    expect(safeNextPath("/\\evil", origin)).toBeNull();
+    expect(safeNextPath("/a\\b", origin)).toBeNull();
+    expect(safeNextPath("https://evil", origin)).toBeNull();
+    expect(safeNextPath("javascript:alert(1)", origin)).toBeNull();
+    expect(safeNextPath("  /x", origin)).toBeNull();
+  });
+});
+
 describe("safeNextPath / loginPathFor", () => {
   it("rejects external and auth paths", () => {
     expect(safeNextPath("/settings/profile?x=1")).toBe("/settings/profile?x=1");

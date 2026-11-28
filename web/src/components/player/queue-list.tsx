@@ -35,14 +35,17 @@ function QueueRow({
         type="button"
         onClick={() => jumpTo(position)}
         className="flex min-w-0 flex-1 items-center gap-3 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        aria-label={`Play ${entry.track.title} by ${artistNames(entry.track)}`}
       >
+        <span className="sr-only">Play </span>
         <Artwork src={entry.track.artwork_url} size={64} className="size-10" sizes="40px" />
         <span className="min-w-0 flex-1">
           <span className={cn("block truncate text-sm font-medium", current && "text-brand-text")}>{entry.track.title}</span>
-          <span className="block truncate text-xs text-muted-foreground">{artistNames(entry.track)}</span>
+          <span className="block truncate text-xs text-muted-foreground">
+            <span className="sr-only">by </span>
+            {artistNames(entry.track)}
+          </span>
         </span>
-        <span className="font-mono text-xs tabular-nums text-muted-foreground">
+        <span className="font-mono text-xs tabular-nums text-muted-foreground" aria-hidden>
           {formatDuration(entry.track.duration_ms / 1000)}
         </span>
       </button>

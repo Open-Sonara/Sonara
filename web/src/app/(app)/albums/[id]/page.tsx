@@ -6,6 +6,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Disc3, ImageOff, ImageUp, Merge, Mic2, PencilLine } from "lucide-react";
 import { useMemo, useState } from "react";
 import { CollectionActions } from "@/components/library/collection-actions";
+import { OfflineToggle } from "@/components/offline/offline";
 import { QualityBadge, paletteStyle, usePageTint } from "@/components/library/quality-badge";
 import { TrackRow } from "@/components/library/track-list";
 import { SelectCheckbox, SelectionToolbar, useTrackSelection } from "@/components/library/track-selection";
@@ -118,6 +119,7 @@ function AlbumBody({ album }: { album: AlbumDetail }) {
             </div>
           </div>
         </div>
+        <OfflineToggle kind="album" id={album.id} name={album.title} artworkUrl={album.artwork_url} loadTracks={async () => album.tracks} />
         <CollectionActions
           tracks={album.tracks}
           context={context}

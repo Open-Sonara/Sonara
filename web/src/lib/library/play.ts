@@ -3,6 +3,7 @@
 import { toast } from "sonner";
 import type { ApiTrack } from "@/lib/api/types";
 import type { PlaybackContext } from "@/lib/player/types";
+import { playableNow, useOfflineStore } from "@/stores/offline-store";
 import { usePlayerStore } from "@/stores/player-store";
 import { TRANSCODING_REQUIRED_MESSAGE, isPlayable, preparePlayback, toPlayerTrack } from "./track-mapping";
 
@@ -16,7 +17,14 @@ export function playTracks(
   startIndex = 0,
   options: { context?: PlaybackContext | null; shuffle?: boolean } = {},
 ): boolean {
-  const prepared = preparePlayback(tracks, startIndex);
+  const offline = !useOfflineStore.getState().online;
+  const available = offline ? tracks.filter((t) => playableNow(t.id)) : tracks;
+  if (offline && available.length === 0) {
+    toast.error("You’re offline, and none of these tracks are saved on this device.");
+    return false;
+  }
+  const firstIndex = offline ? Math.max(0, available.indexOf(tracks[startIndex])) : startIndex;
+  const prepared = preparePlayback(available, firstIndex);
   if (prepared.tracks.length === 0) {
     toast.error(tracks.length === 1 ? TRANSCODING_REQUIRED_MESSAGE : "None of these tracks can be played.");
     return false;

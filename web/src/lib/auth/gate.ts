@@ -30,13 +30,32 @@ export interface GateInput {
 const AUTH_PATH_PREFIXES = ["/login", "/register", "/setup"];
 
 /** Only same-origin, non-auth paths are acceptable redirect targets. */
-export function safeNextPath(next: string | null | undefined): string | null {
+// Control characters (U+0000–U+001F, U+007F) are stripped by URL parsers, so "/\t/evil" would become "//evil".
+const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f]/;
+
+/**
+ * A same-site path to return to after signing in, or null. Rejects anything that could leave the site:
+ * protocol-relative and backslash forms, control characters (which URL parsers drop), absolute URLs and
+ * other schemes. The result is rebuilt from the parsed URL (path, query and fragment only).
+ */
+export function safeNextPath(next: string | null | undefined, origin: string = typeof window !== "undefined" ? window.location.origin : "http://sonara.invalid"): string | null {
   if (!next) return null;
-  if (!next.startsWith("/") || next.startsWith("//") || next.startsWith("/\\")) return null;
-  if (AUTH_PATH_PREFIXES.some((prefix) => next === prefix || next.startsWith(`${prefix}?`) || next.startsWith(`${prefix}/`))) {
+  if (CONTROL_CHARACTERS.test(next) || next.includes("\\")) return null;
+  if (!next.startsWith("/") || next.startsWith("//")) return null;
+  let url: URL;
+  let base: URL;
+  try {
+    base = new URL(origin);
+    url = new URL(next, base);
+  } catch {
     return null;
   }
-  return next;
+  if (url.origin !== base.origin) return null;
+  const path = url.pathname + url.search + url.hash;
+  if (AUTH_PATH_PREFIXES.some((prefix) => path === prefix || path.startsWith(`${prefix}?`) || path.startsWith(`${prefix}/`))) {
+    return null;
+  }
+  return path;
 }
 
 export function loginPathFor(location: string | undefined): string {

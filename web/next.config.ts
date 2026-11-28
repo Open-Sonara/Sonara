@@ -24,7 +24,11 @@ export default function config(phase: string): NextConfig {
   return {
     output: "standalone",
     poweredByHeader: false,
-    env: { NEXT_PUBLIC_SONARA_WEB_VERSION: webVersion() },
+    env: {
+      NEXT_PUBLIC_SONARA_WEB_VERSION: webVersion(),
+      // Changes with every build; the service worker imports it so browsers pick up new builds.
+      NEXT_PUBLIC_SONARA_BUILD: process.env.SONARA_BUILD_ID || `${webVersion()}-${Date.now().toString(36)}`,
+    },
     reactStrictMode: true,
     turbopack: {
       rules: {

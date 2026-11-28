@@ -21,6 +21,8 @@ export const SETTINGS_GROUP_LABELS: Record<AnySettingsGroup, string> = {
   analysis: "Analysis settings",
   lyrics: "Lyrics settings",
   notifications: "Notification settings",
+  backups: "Backup settings",
+  maintenance: "Maintenance settings",
   oidc: "Single sign-on settings",
 };
 

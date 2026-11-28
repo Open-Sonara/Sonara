@@ -155,7 +155,7 @@ function AddRootForm({ onDone }: { onDone: () => void }) {
       >
         {(control) => (
           <div className="flex gap-2">
-            <Input {...control} className="font-mono" value={path} onChange={(e) => setPath(e.target.value)} placeholder="/music" spellCheck={false} autoComplete="off" />
+            <Input {...control} className="font-mono" value={path} onChange={(e) => setPath(e.target.value)} placeholder="/data/music" spellCheck={false} autoComplete="off" />
             <Button type="button" variant="outline" onClick={() => setBrowserOpen(true)}>
               <FolderOpen aria-hidden /> Browse
             </Button>

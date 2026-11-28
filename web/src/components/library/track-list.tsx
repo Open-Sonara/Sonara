@@ -14,6 +14,7 @@ import { TRANSCODING_REQUIRED_MESSAGE, formatLabel, isPlayable, needsTranscoding
 import type { PlaybackContext } from "@/lib/player/types";
 import { formatDuration } from "@/lib/utils/format";
 import { cn } from "@/lib/utils";
+import { useOfflineStore } from "@/stores/offline-store";
 import { selectCurrentEntry, usePlayerStore } from "@/stores/player-store";
 import { LikeButton } from "./like-button";
 import { contextKit, dropdownKit, type MenuKit } from "./menu-kit";
@@ -28,7 +29,7 @@ export function ArtistLinks({ artists, className }: { artists: { id: string; nam
           {i > 0 && ", "}
           <Link
             href={`/artists/${artist.id}`}
-            className="rounded-sm outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+            className="inline-block rounded-sm py-1 outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring"
             onClick={(e) => e.stopPropagation()}
             onDoubleClick={(e) => e.stopPropagation()}
           >
@@ -90,7 +91,8 @@ export function TrackRow({
 }: TrackRowProps) {
   const isCurrent = usePlayerStore((s) => selectCurrentEntry(s)?.track.id === track.id);
   const isPlaying = usePlayerStore((s) => s.isPlaying);
-  const playable = isPlayable(track);
+  const offlineBlocked = useOfflineStore((s) => !s.online && !s.sizes.has(track.id));
+  const playable = isPlayable(track) && !offlineBlocked;
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.target !== event.currentTarget) return;
@@ -108,7 +110,7 @@ export function TrackRow({
           {...rowProps}
           role="listitem"
           tabIndex={0}
-          aria-label={`${track.title} by ${track.artists.map((a) => a.name).join(", ")}${playable ? "" : ", needs transcoding"}`}
+          aria-label={`${track.title} by ${track.artists.map((a) => a.name).join(", ")}${offlineBlocked ? ", not available offline" : playable ? "" : ", needs transcoding"}`}
           aria-current={isCurrent ? "true" : undefined}
           data-selected={selected || undefined}
           data-testid="track-row"

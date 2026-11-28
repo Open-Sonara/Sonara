@@ -13,12 +13,9 @@ import { CenteredCardSkeleton } from "@/components/layout/skeletons";
 import { Button } from "@/components/ui/button";
 import { authApi, oidcStartUrl, systemApi } from "@/lib/api/endpoints";
 import { queryKeys } from "@/lib/api/query-keys";
+import { safeNextPath } from "@/lib/auth/gate";
 import { oidcErrorMessage } from "@/lib/auth/login-steps";
 
-/** Only same-site paths are passed on as `next` (the server checks too). */
-function safeNext(value: string | null): string {
-  return value && value.startsWith("/") && !value.startsWith("//") ? value : "/";
-}
 
 /** `/login?error=<code>` after single sign-on. */
 function SingleSignOnError() {
@@ -45,7 +42,7 @@ function SingleSignOn() {
           </div>
           {/* A plain link, not a form: the CSP's form-action would also apply to the provider redirect. */}
           <Button asChild variant="outline" size="lg" className="w-full">
-            <a href={oidcStartUrl(safeNext(params.get("next")))} data-testid="sso-button">
+            <a href={oidcStartUrl(safeNextPath(params.get("next")) ?? "/")} data-testid="sso-button">
               <KeyRound aria-hidden /> Sign in with {oidc.data.provider_name}
             </a>
           </Button>
@@ -74,6 +71,11 @@ function LoginView() {
         )
       }
     >
+      {info.data?.maintenance?.enabled && (
+        <p className="mb-4 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2.5 text-sm" role="status" data-testid="login-maintenance">
+          <span className="font-medium">Down for maintenance.</span> {info.data.maintenance.message || "Only administrators can sign in right now."}
+        </p>
+      )}
       {/* The gate redirects to ?next= (or home) as soon as the session is stored. */}
       <Suspense>
         <SingleSignOnError />

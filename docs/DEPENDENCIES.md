@@ -45,6 +45,7 @@ Development only: pytest (MIT), pytest-cov (MIT), fakeredis (BSD-3-Clause), ruff
 | lucide-react | Icons | ISC |
 | Geist | Font | SIL OFL 1.1 |
 | Vitest, Testing Library, Playwright | Testing | MIT / Apache-2.0 |
+| @axe-core/playwright | Accessibility checks in end-to-end tests (development only, not shipped) | MPL-2.0 |
 
 ## Runtime services and binaries
 

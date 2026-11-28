@@ -82,5 +82,12 @@ test.describe("integrations", () => {
     await expect(listenerPage.locator("#spotify-account").getByRole("button", { name: "Connect Spotify" })).toBeVisible();
     await expect(listenerPage.locator("#spotify-app")).toHaveCount(0);
     await listener.close();
+
+    // Remove the listener so repeated runs don't pile users up.
+    const csrf = (await page.context().cookies()).find((c) => c.name === "sonara_csrf")?.value ?? "";
+    const found = (await (await page.request.get(`/api/v1/users?q=${encodeURIComponent(username)}`)).json()) as { items: { id: string; username: string }[] };
+    for (const user of found.items.filter((u) => u.username === username)) {
+      expect((await page.request.delete(`/api/v1/users/${user.id}`, { headers: { "X-CSRF-Token": csrf } })).status()).toBe(204);
+    }
   });
 });

@@ -159,6 +159,8 @@ test.describe("sharing, notifications, privacy and statistics at 360px", () => {
         ["/settings/account", "two-factor-status"],
         ["/settings/overview", "overview-tracks"],
         ["/settings/sso", "oidc-redirect-uri"],
+        ["/settings/backups", "backup-now"],
+        ["/settings/maintenance", "update-status"],
       ] as const) {
         await page.goto(path);
         await expect(page.getByTestId(testId)).toBeVisible();

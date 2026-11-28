@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { ChevronRight, Folder, FolderPlus, Heart, ListMusic, ListPlus, Pencil, Plus, Rss, Share2, Sparkles, Trash2, Users } from "lucide-react";
+import { ChevronRight, Download, Folder, FolderPlus, Heart, ListMusic, ListPlus, Pencil, Plus, Rss, Share2, Sparkles, Trash2, Users } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import {
@@ -25,6 +25,7 @@ import { groupPlaylists } from "@/lib/playlists/sharing";
 import { safeStorage } from "@/lib/utils/safe-storage";
 import { cn } from "@/lib/utils";
 import { useDialogStore } from "@/stores/dialog-store";
+import { useOfflineStore } from "@/stores/offline-store";
 
 const MAX_FOLDER_DEPTH = 4;
 const OPEN_KEY = "sonara.sidebar.folders";
@@ -44,6 +45,7 @@ function PlaylistLink({ playlist, depth }: { playlist: Playlist; depth: number }
   const pathname = usePathname();
   const open = useDialogStore((s) => s.open);
   const active = pathname === `/playlists/${playlist.id}`;
+  const offline = useOfflineStore((s) => s.enabled && s.collections.some((c) => c.key === `playlist:${playlist.id}`));
   const link = (
     <Link
       href={`/playlists/${playlist.id}`}
@@ -61,6 +63,7 @@ function PlaylistLink({ playlist, depth }: { playlist: Playlist; depth: number }
         <ListMusic className="size-4 shrink-0 text-muted-foreground" aria-hidden />
       )}
       <span className="truncate">{playlist.name}</span>
+      {offline && <Download className="ml-auto size-3.5 shrink-0 text-muted-foreground" aria-label="Available offline" />}
     </Link>
   );
   const canEdit = Boolean(playlist.access?.can_edit);

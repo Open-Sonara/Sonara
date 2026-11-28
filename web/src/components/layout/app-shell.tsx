@@ -17,6 +17,9 @@ import { MobileTabBar } from "./mobile-tab-bar";
 import { RightPanel } from "./right-panel";
 import { Sidebar } from "./sidebar";
 import { UserMenu } from "./user-menu";
+import { MaintenanceBanner, MaintenanceGate } from "./maintenance";
+import { OfflineBanner, OfflineManager } from "@/components/offline/offline";
+import { NowPlayingAnnouncer } from "@/components/player/now-playing-info";
 import { NotificationBell } from "@/components/notifications/notification-center";
 
 /** Transparent over the page header; gains a backdrop once the page scrolls. */
@@ -63,9 +66,21 @@ function TopBar() {
  * tab bar.
  */
 export function AppShell({ children }: { children: ReactNode }) {
+  return (
+    <MaintenanceGate>
+      <Shell>{children}</Shell>
+    </MaintenanceGate>
+  );
+}
+
+function Shell({ children }: { children: ReactNode }) {
   usePlayerShortcuts();
   return (
     <div className="flex h-dvh flex-col overflow-hidden">
+      <MaintenanceBanner />
+      <OfflineBanner />
+      <OfflineManager />
+      <NowPlayingAnnouncer />
       <a
         href="#main"
         className="sr-only z-50 rounded-md bg-brand px-3 py-2 text-sm font-medium text-brand-foreground focus:not-sr-only focus:fixed focus:left-3 focus:top-3"

@@ -96,6 +96,15 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 - Maintenance mode (only administrators can use Sonara meanwhile, with a message), low-disk-space notifications,
   and an optional daily update check against GitHub releases (off by default).
 - `/auth/me` reports server features (offline downloads, webhooks, single sign-on); `audio.offline_downloads`.
+- Web UI for Phase 10: an installable app (manifest, icons, a service worker that caches the app shell but never
+  API data, and a "new version available" prompt); offline listening for albums, playlists and Liked Songs
+  (audio kept in the browser at the chosen offline quality, played back with range support, usage and removal
+  in settings); backups (list, back up now, download, delete, schedule and retention, restore steps) and
+  maintenance settings with an update check; a maintenance screen for everyone but administrators.
+- Accessibility: automated axe checks of the main pages in both themes and at phone width, with every serious
+  and critical finding fixed; lyrics scrolling respects reduced motion, track changes are announced, playlist
+  rows can be moved with buttons as well as by dragging. Known gaps are listed in web/docs/ACCESSIBILITY.md.
+- The device menu scrolls instead of running off the screen when many devices are listed.
 - Web UI for Phase 9: a share dialog (who can open a playlist, viewers and collaborators with their rights),
   playlist badges, "added by", an activity tab and a people tab, "Shared with you" in the sidebar; a notification
   bell with live updates, a notifications page and per-category settings; webhooks (Discord and signed generic)

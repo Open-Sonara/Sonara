@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   Activity,
+  Archive,
   AudioWaveform,
   Bell,
   Compass,
@@ -26,6 +27,7 @@ import {
   Tags,
   UserRound,
   Users,
+  Wrench,
   type LucideIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
@@ -68,6 +70,8 @@ export const ADMIN_SECTIONS: SettingsSection[] = [
   { href: "/settings/acquisition", label: "Acquisition", icon: ShieldCheck, permission: "acquisition.manage" },
   { href: "/settings/server", label: "Server settings", icon: Server, permission: "system.manage" },
   { href: "/settings/sso", label: "Single sign-on", icon: KeyRound, permission: "system.manage" },
+  { href: "/settings/backups", label: "Backups", icon: Archive, permission: "system.manage" },
+  { href: "/settings/maintenance", label: "Maintenance", icon: Wrench, permission: "system.manage" },
   { href: "/settings/system", label: "System status", icon: Activity, permission: "system.view" },
   { href: "/settings/audit", label: "Audit log", icon: ScrollText, permission: "audit.view" },
 ];

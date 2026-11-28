@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useEffect, useRef, useState } from "react";
 import { ArtistLinks } from "@/components/library/track-list";
 import { artistNames } from "@/lib/player/types";
 import { cn } from "@/lib/utils";
@@ -45,7 +46,7 @@ export function NowPlayingInfo({
         {linked && track.album ? (
           <Link
             href={`/albums/${track.album.id}`}
-            className="block truncate rounded-sm text-sm font-medium outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+            className="block truncate rounded-sm py-0.5 text-sm font-medium outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
             title={track.title}
           >
             {track.title}
@@ -66,5 +67,31 @@ export function NowPlayingInfo({
         )}
       </div>
     </div>
+  );
+}
+
+/**
+ * Announces track changes to screen readers ("Now playing: Title by Artist"), politely, and not on
+ * page load. Mounted once in the app shell.
+ */
+export function NowPlayingAnnouncer() {
+  const { track } = useDisplayedTrack();
+  const [message, setMessage] = useState("");
+  const first = useRef(true);
+  const id = track?.id ?? null;
+  useEffect(() => {
+    if (first.current) {
+      first.current = false;
+      return;
+    }
+    if (!track) return;
+    const text = `Now playing: ${track.title} by ${artistNames(track)}`;
+    queueMicrotask(() => setMessage(text));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- announce on track changes only
+  }, [id]);
+  return (
+    <p className="sr-only" aria-live="polite" aria-atomic="true" data-testid="now-playing-announcer">
+      {message}
+    </p>
   );
 }

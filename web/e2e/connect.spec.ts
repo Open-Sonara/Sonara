@@ -86,6 +86,9 @@ test.describe("Sonara Connect", () => {
       await barA.getByTestId("device-picker").click();
       const popover = a.getByTestId("device-popover");
       await expect(popover.getByTestId("device-option-self")).toContainText("This browser");
+      // Earlier specs leave offline devices behind until the run's teardown: the list must stay on-screen and scroll.
+      const box = await popover.boundingBox();
+      expect(box && box.y >= 0 && box.y + box.height <= 800, "the device menu fits in the viewport").toBeTruthy();
       await popover.getByRole("button", { name: "Play on E2E Connect B" }).click();
       await expect(barA.getByTestId("connect-remote-banner")).toHaveText("Playing on E2E Connect B");
       await expect(barB.getByTestId("connect-remote-banner")).toHaveCount(0);

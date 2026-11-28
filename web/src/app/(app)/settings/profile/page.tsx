@@ -87,7 +87,16 @@ function ProfileDetails({ user }: { user: User }) {
           <FormField label="Display name" error={errors.display_name}>
             {(control) => <Input {...control} autoComplete="name" value={displayName} onChange={(e) => setDisplayName(e.target.value)} />}
           </FormField>
-          <FormField label="Email" optional error={errors.email} hint="You can sign in with this address.">
+          <FormField
+            label="Email"
+            optional
+            error={errors.email}
+            hint={
+              email.trim() && (email.trim() !== (user.email ?? "") || user.email_verified === false)
+                ? "You can sign in with this address. An address you set yourself stays unverified until an administrator confirms it, so single sign-on won't link to it."
+                : "You can sign in with this address."
+            }
+          >
             {(control) => <Input {...control} type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} />}
           </FormField>
         </div>

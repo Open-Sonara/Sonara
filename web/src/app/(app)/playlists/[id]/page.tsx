@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useInfiniteQuery, useQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
 import { ArrowDownWideNarrow, ArrowUpNarrowWide, Copy, Download, Globe, ImageUp, ListMusic, Lock, LogOut, Merge, Pencil, Rss, Search, Share2, Trash2, Users } from "lucide-react";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { CollectionActions } from "@/components/library/collection-actions";
 import { PlaylistEntryList } from "@/components/playlists/playlist-entries";
@@ -13,6 +13,8 @@ import { EditPlaylistDialog } from "@/components/playlists/playlist-dialogs";
 import { PlaylistActivityPanel, PlaylistMembersPanel } from "@/components/playlists/playlist-social";
 import { ShareDialog } from "@/components/playlists/share-dialog";
 import { CoverDialog, MergeDialog } from "@/components/playlists/cover-merge-dialogs";
+import { OfflineBadge, OfflineToggle, syncCollection } from "@/components/offline/offline";
+import { useOfflineStore } from "@/stores/offline-store";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { personName, playlistAffordances, playlistBadges } from "@/lib/playlists/sharing";
@@ -108,6 +110,7 @@ export default function PlaylistPage() {
   const { user } = useAuth();
   const [editing, setEditing] = useState(false);
   const [sharing, setSharing] = useState(false);
+  const loadAllTracksRef = useRef<(() => Promise<ApiTrack[]>) | null>(null);
   const [covering, setCovering] = useState(false);
   const [merging, setMerging] = useState(false);
   const [genre, setGenre] = useState("all");
@@ -131,6 +134,14 @@ export default function PlaylistPage() {
   });
 
   const playlist = playlistQuery.data;
+  const offlineCollection = useOfflineStore((s) => (s.enabled ? (s.collections.find((c) => c.key === `playlist:${id}`) ?? null) : null));
+  // Opening a saved playlist brings its offline copy up to date (new tracks saved, removed ones dropped).
+  const syncedFor = useRef<number | null>(null);
+  useEffect(() => {
+    if (!offlineCollection || !playlist || !navigator.onLine || syncedFor.current === playlist.version) return;
+    syncedFor.current = playlist.version;
+    void loadAllTracksRef.current?.().then((all) => syncCollection("playlist", id, playlist.name, playlist.artwork_url, all)).catch(() => undefined);
+  }, [offlineCollection, playlist, id]);
   const entries = useMemo(() => entriesQuery.data?.pages.flatMap((p) => p.items) ?? [], [entriesQuery.data]);
   const positional = sort === "position" && direction === "asc" && !q && !genreId;
   // Source-managed playlists mirror a subscription; the API refuses edits.
@@ -148,7 +159,7 @@ export default function PlaylistPage() {
   const subscription = subscriptions.data?.items.find((s) => s.playlist_id === id);
   const reorderable = a.canReorder && positional;
   const count = entriesQuery.hasNextPage
-    ? positional && playlist
+    ? (positional || (!q && !genreId)) && playlist
       ? Math.max(playlist.entry_count, entries.length + 1)
       : entries.length + 1
     : entries.length;
@@ -167,6 +178,10 @@ export default function PlaylistPage() {
     }
     return (data?.pages.flatMap((p) => p.items) ?? []).map((e) => e.track).filter((t): t is ApiTrack => Boolean(t));
   }, [queryClient, entriesKey, fetchNextPage]);
+
+  useEffect(() => {
+    loadAllTracksRef.current = loadAllTracks;
+  }, [loadAllTracks]);
 
   const handleConflict = (error: unknown, fallback: string) => {
     if (isApiError(error) && error.status === 409) {
@@ -269,6 +284,7 @@ export default function PlaylistPage() {
   const allTracks = entries.map((e) => e.track).filter((t): t is ApiTrack => Boolean(t));
   const VisibilityIcon = playlist.visibility === "private" ? Lock : playlist.visibility === "shared" ? Users : Globe;
   const badges = playlistBadges(playlist);
+  const offlineSaved = offlineCollection !== null;
   const showAddedBy = playlist.member_count > 0 || playlist.collaborative;
 
   return (
@@ -285,8 +301,9 @@ export default function PlaylistPage() {
             <h1 className="break-words text-3xl font-semibold tracking-[-0.03em] text-balance md:text-5xl" data-testid="playlist-title">
               {playlist.name}
             </h1>
-            {badges.length > 0 && (
+            {(badges.length > 0 || offlineSaved) && (
               <div className="flex flex-wrap gap-1.5" data-testid="playlist-badges">
+                <OfflineBadge kind="playlist" id={id} />
                 {badges.map((b) => (
                   <Badge key={b} variant={b === "Collaborative" ? "default" : "secondary"}>
                     {b}
@@ -303,6 +320,7 @@ export default function PlaylistPage() {
             </p>
           </div>
         </div>
+        <OfflineToggle kind="playlist" id={id} name={playlist.name} artworkUrl={playlist.artwork_url ?? playlist.cover_urls[0] ?? null} loadTracks={loadAllTracks} />
         <CollectionActions
           tracks={allTracks}
           context={{ type: "playlist", id }}

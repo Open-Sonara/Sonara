@@ -1,7 +1,7 @@
 "use client";
 
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { ArrowDownToLine, ArrowUpToLine, GripVertical, ListX, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowDownToLine, ArrowUp, ArrowUpToLine, GripVertical, ListX, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
 import { TrackRow } from "@/components/library/track-list";
 import type { MenuKit } from "@/components/library/menu-kit";
@@ -186,6 +186,13 @@ export function PlaylistEntryList({ entries, count, onNeedMore, affordances, meI
             <kit.Separator />
             {reorderable && (
               <>
+                {/* Touch and keyboard alternatives to dragging (drag and drop doesn't work with touch). */}
+                <kit.Item onSelect={() => { const plan = planNudge(order, movingIdsFor(entry.id), -1); if (plan) onMove(plan); }}>
+                  <ArrowUp aria-hidden /> Move up
+                </kit.Item>
+                <kit.Item onSelect={() => { const plan = planNudge(order, movingIdsFor(entry.id), 1); if (plan) onMove(plan); }}>
+                  <ArrowDown aria-hidden /> Move down
+                </kit.Item>
                 <kit.Item onSelect={() => { const plan = planMove(order, movingIdsFor(entry.id), 0); if (plan) onMove(plan); }}>
                   <ArrowUpToLine aria-hidden /> Move to top
                 </kit.Item>

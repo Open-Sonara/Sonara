@@ -13,6 +13,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useAuth } from "@/lib/auth/auth-provider";
+import { InstallMenuItem } from "./pwa";
 import { roleLabel } from "@/lib/auth/permissions";
 
 export function initials(name: string): string {
@@ -30,7 +31,8 @@ export function UserMenu() {
     <DropdownMenu>
       <DropdownMenuTrigger
         className="rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
-        aria-label={`Account menu for ${name}`}
+        // The visible initials start the name (WCAG 2.5.3, label in name).
+        aria-label={`${initials(name)}, account menu for ${name}`}
         data-testid="user-menu-trigger"
       >
         <Avatar>
@@ -60,6 +62,7 @@ export function UserMenu() {
           </DropdownMenuItem>
         </DropdownMenuGroup>
         <DropdownMenuSeparator />
+        <InstallMenuItem />
         <DropdownMenuItem onSelect={() => void signOut()}>
           <LogOut aria-hidden /> Sign out
         </DropdownMenuItem>

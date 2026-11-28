@@ -123,6 +123,7 @@ function UsersAdmin() {
                       <span className="truncate text-xs text-muted-foreground">
                         @{user.username}
                         {user.email ? ` · ${user.email}` : ""}
+                        {user.email && user.email_verified === false ? " (unverified)" : ""}
                       </span>
                     </div>
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 sm:justify-end">

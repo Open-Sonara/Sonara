@@ -196,6 +196,17 @@ export function AudioSettingsFields({ value, onChange, errors }: Props) {
         </div>
       </div>
 
+      {value.offline_downloads !== undefined && (
+        <div className="rounded-xl border p-4">
+          <SwitchRow
+            className="py-0"
+            title="Offline listening in the web app"
+            description="Let people keep albums and playlists in their browser to play without a connection (needs HTTPS). The files are copies of the streams, at the quality each person picks."
+            control={(p) => <Switch {...p} checked={value.offline_downloads ?? true} onCheckedChange={(offline_downloads) => onChange((c) => ({ ...c, offline_downloads }))} />}
+          />
+        </div>
+      )}
+
       <div className="grid gap-3 rounded-xl border p-4">
         <SwitchRow
           className="py-0"

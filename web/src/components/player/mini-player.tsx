@@ -35,8 +35,9 @@ export function MiniPlayer({ className }: { className?: string }) {
             type="button"
             onClick={() => setFullScreen(true)}
             className="min-w-0 flex-1 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            aria-label={`Open full-screen player: ${track.title}`}
+            data-testid="mini-player-open"
           >
+            <span className="sr-only">Open full-screen player: </span>
             <NowPlayingInfo artworkClassName="size-10" linked={false} />
           </button>
         ) : (

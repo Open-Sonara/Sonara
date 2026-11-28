@@ -93,7 +93,14 @@ export function DevicePicker({ size = "sm" }: { size?: "sm" | "md" }) {
           {remote && <span aria-hidden className="absolute bottom-0.5 left-1/2 size-1 -translate-x-1/2 rounded-full bg-brand" />}
         </button>
       </PopoverTrigger>
-      <PopoverContent align="end" side="top" className="grid w-[min(20rem,calc(100vw-2rem))] gap-2 p-2" data-testid="device-popover">
+      {/* Scrolls within the space Radix reports, so a long device list never runs off-screen. */}
+      <PopoverContent
+        align="end"
+        side="top"
+        collisionPadding={8}
+        className="flex max-h-(--radix-popover-content-available-height) w-[min(20rem,calc(100vw-2rem))] flex-col gap-2 overflow-y-auto overscroll-contain p-2"
+        data-testid="device-popover"
+      >
         <p className="px-2 pt-1 text-sm font-semibold">Play on</p>
         {message && (
           <p className="px-2 text-xs text-muted-foreground" role="status">

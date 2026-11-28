@@ -163,7 +163,7 @@ function WebhookFormBody({ existing, categories, onDone }: { existing: Webhook |
             ? `Currently ${existing.url_hint}. Leave empty to keep it.`
             : form.kind === "discord"
               ? "In Discord: Server Settings → Integrations → Webhooks → New Webhook → Copy Webhook URL."
-              : "An https:// address that accepts JSON POST requests."
+              : "An https:// address on the public internet that accepts JSON POST requests. Addresses on your own network and http:// work only for administrators, and only when the server allows them."
         }
       >
         {(control) => (

@@ -3,6 +3,8 @@
 import { useRouter } from "next/navigation";
 import { useEffect, type ReactNode } from "react";
 import { ServerUnavailable } from "@/components/layout/server-unavailable";
+import { OfflineBoot } from "@/components/offline/offline-boot";
+import { isApiError } from "@/lib/api/errors";
 import { decideGate, type GateArea } from "@/lib/auth/gate";
 import { useAuth, useSetupStatusQuery } from "@/lib/auth/auth-provider";
 
@@ -37,15 +39,14 @@ export function Gate({ area, children, fallback }: GateProps) {
 
   const error = (!setup.data && setup.error) || (user === undefined && meError);
   if (error) {
-    return (
-      <ServerUnavailable
-        error={error}
-        onRetry={() => {
-          void setup.refetch();
-          refetchMe();
-        }}
-      />
-    );
+    const retry = () => {
+      void setup.refetch();
+      refetchMe();
+    };
+    const unavailable = <ServerUnavailable error={error} onRetry={retry} />;
+    // No connection at all: music saved on this device can still play.
+    if (area === "app" && isApiError(error) && error.status === 0) return <OfflineBoot fallback={unavailable} onRetry={retry} />;
+    return unavailable;
   }
 
   if (decision.status !== "allow") return <>{fallback}</>;

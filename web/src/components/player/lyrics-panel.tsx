@@ -103,7 +103,7 @@ function SyncedLines({ lyrics, large }: { lyrics: Lyrics; large: boolean }) {
   useEffect(() => {
     if (active < 0 || Date.now() < userScrollUntil.current) return;
     const el = containerRef.current?.querySelector<HTMLElement>(`[data-line="${active}"]`);
-    el?.scrollIntoView({ block: "center", behavior: "smooth" });
+    el?.scrollIntoView({ block: "center", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
   }, [active]);
 
   const pauseAutoScroll = () => {

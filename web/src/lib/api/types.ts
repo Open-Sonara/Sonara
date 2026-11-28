@@ -72,6 +72,8 @@ export interface User {
   history_enabled: boolean;
   /** Two-factor sign-in is on. */
   two_factor_enabled?: boolean;
+  /** True when an administrator set the address; false after the user changed it themselves. */
+  email_verified?: boolean;
   /** False for single sign-on accounts that never set a password. */
   password_set?: boolean;
   restrictions?: UserRestrictions;
@@ -110,7 +112,10 @@ export interface SessionResponse {
   token: string | null;
 }
 
-export type MeResponse = Omit<SessionResponse, "token">;
+export type MeResponse = Omit<SessionResponse, "token"> & {
+  /** Server-wide switches the client needs. */
+  features?: { offline_downloads: boolean; webhooks: boolean; single_sign_on: boolean };
+};
 
 export interface UserSession {
   id: UUID;
@@ -229,6 +234,8 @@ export interface SystemInfo {
   setup_completed: boolean;
   registration_open: boolean;
   server_time: ISODateTime;
+  /** Maintenance mode, for the sign-in page. */
+  maintenance?: { enabled: boolean; message: string };
 }
 
 export type ServiceStatus = "ok" | "degraded" | "down";
@@ -324,6 +331,8 @@ export interface AudioSettings {
     cache_limit_gb?: number;
   };
   storage_limit_gb: number | null;
+  /** Lets the web app keep tracks in the browser for offline listening. */
+  offline_downloads?: boolean;
 }
 
 export interface LibrarySettings {
@@ -974,6 +983,8 @@ export interface MatchingSettings {
 
 /** Every editable settings group (GET/PUT /settings/{group}). */
 export interface SettingsGroups extends AllSettings {
+  backups: BackupSettings;
+  maintenance: MaintenanceSettings;
   notifications: NotificationServerSettings;
   oidc: OidcSettings;
   acquisition: AcquisitionSettings;
@@ -2088,4 +2099,45 @@ export interface AdminOverview {
     failing_tasks: { task: string; error: string | null; last_run_at: ISODateTime | null }[];
     failing_subscriptions: number;
   };
+}
+
+// ---------------------------------------------------------------------------
+// Backups, maintenance and updates (Phase 10)
+
+export interface BackupSettings {
+  enabled: boolean;
+  interval: "daily" | "weekly";
+  keep: number;
+  include_secret_key: boolean;
+  include_artwork: boolean;
+}
+
+export interface MaintenanceSettings {
+  maintenance_mode: boolean;
+  message: string;
+  check_for_updates: boolean;
+}
+
+export interface Backup {
+  id: UUID;
+  kind: "manual" | "scheduled";
+  status: "queued" | "running" | "completed" | "failed";
+  filename: string | null;
+  size_bytes: number | null;
+  details: { tables?: number; rows?: number; includes?: string[]; alembic_revision?: string } | null;
+  error: string | null;
+  created_at: ISODateTime;
+  started_at: ISODateTime | null;
+  finished_at: ISODateTime | null;
+  file_present: boolean;
+}
+
+export interface UpdateStatus {
+  current: string;
+  latest: string | null;
+  url: string | null;
+  available: boolean;
+  checked_at: ISODateTime | null;
+  error: string | null;
+  enabled: boolean;
 }

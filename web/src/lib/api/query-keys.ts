@@ -81,6 +81,9 @@ export const queryKeys = {
   notificationsAll: ["notifications"] as const,
   notificationsUnread: ["notifications", "unread-count"] as const,
   notificationSettings: ["notifications", "settings"] as const,
+  // Phase 10
+  backups: ["admin", "backups"] as const,
+  updateStatus: ["admin", "update"] as const,
   // Phase 9c/9d/9e
   webhooks: ["webhooks"] as const,
   twoFactor: ["auth", "2fa"] as const,
