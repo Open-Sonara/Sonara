@@ -120,6 +120,13 @@ def test_signed_directory_install_and_updates(client: TestClient, db: Session, d
     )
     assert entry["security_review"]["status"] == "reviewed" and entry["installed_version"] is None
     assert entry["latest_compatible"] == "1.0.0" and official["skipped"][0]["id"] == "Broken Entry"
+    assert listing["server_version"]
+    # A preview shows what the release asks for, checked like an install, and registers nothing.
+    preview = admin.get(f"/api/v1/modules/registry/{MODULE_ID}/preview").json()
+    assert (
+        preview["version"] == "1.0.0" and preview["official"] is True and preview["signature_checked"] is True
+    )
+    assert [p["id"] for p in preview["permissions"]] == ["library:read"] and preview["compatible"] is True
     # Nothing is installed until an administrator asks; the module then waits, switched off, for review.
     assert db.get(Module, MODULE_ID) is None
     installed = admin.post(f"/api/v1/modules/registry/{MODULE_ID}/install", json={})

@@ -5,6 +5,11 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 ## [Unreleased]
 
 ### Added
+- Web (Phase 22): module directories in Administration → Modules.
+  - A status for each directory, official and community.
+  - Module cards with Official or Community and review badges, release details, and filters.
+  - An install confirmation that explains what happens. Installed modules link to their directory entry.
+- `GET /modules/registry/{id}/preview` shows what a directory release asks for before it's installed. `GET /modules/registry` includes `server_version`.
 - Web (Phase 21):
   - Discover shows "In your library" and "New to you" sections, with reasons, sources, previews and feedback.
   - A wishlist page, following artists, the original-recording card and other versions on services.

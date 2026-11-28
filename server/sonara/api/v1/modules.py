@@ -160,6 +160,18 @@ def refresh_module_registry(db: DB, _: Admin) -> dict[str, Any]:
     return registry.listing(db, states)
 
 
+@router.get("/modules/registry/{module_id}/preview")
+def preview_from_registry(
+    module_id: str,
+    _: Admin,
+    version: str | None = None,
+    directory: Literal["official", "community"] | None = None,
+) -> dict[str, Any]:
+    """What a release asks for before installing it: the checked manifest's permissions, capabilities, events,
+    warnings and compatibility. Nothing is registered."""
+    return registry.preview(module_id, version, directory)
+
+
 @router.post("/modules/registry/{module_id}/install")
 def install_from_registry(module_id: str, body: RegistryInstallIn, db: DB, user: Admin) -> dict[str, Any]:
     """Install a release from a directory, or move an installed module to it, after checking the manifest's

@@ -29,6 +29,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from sonara import __version__
 from sonara.core import outbound
 from sonara.core.config import get_settings
 from sonara.core.errors import Conflict, NotFound, ValidationFailed
@@ -313,6 +314,7 @@ def listing(db: Session, states: dict[Kind, dict[str, Any]]) -> dict[str, Any]:
         })  # fmt: skip
     return {
         "configured": any(d["configured"] for d in directories),
+        "server_version": __version__,
         "directories": directories,
         "modules": modules,
     }
@@ -332,9 +334,9 @@ def flag_updates(db: Session, states: dict[Kind, dict[str, Any]]) -> int:
     return flagged
 
 
-def install(db: Session, user: User, module_id: str, version: str | None = None,
-            directory: Kind | None = None) -> tuple[Module, str]:  # fmt: skip
-    """Install (or move to) one release, chosen by an administrator. Returns the module and installed|updated."""
+def _release(module_id: str, version: str | None, directory: Kind | None) -> dict[str, Any]:
+    """Find a release in the directories, download its manifest and check it (checksum, signature, identity,
+    compatibility). Nothing is registered."""
     states = fetch_all()
     if not any(s["configured"] for s in states.values()):
         raise Conflict("No module directory is configured on this server.")
@@ -364,7 +366,8 @@ def install(db: Session, user: User, module_id: str, version: str | None = None,
         )
     key = public_key(kind)
     signature = release.get("manifest_signature")
-    if key is not None and signature and not verify_signature(key, raw, signature):
+    signed = bool(key is not None and signature)
+    if signed and not verify_signature(key, raw, str(signature)):
         raise Conflict("The manifest's signature doesn't match the directory's key; nothing was installed.")
     try:
         data = json.loads(raw)
@@ -377,6 +380,26 @@ def install(db: Session, user: User, module_id: str, version: str | None = None,
     problems = mf.compatibility(manifest)
     if problems:
         raise Conflict("This release can't run on this server: " + " ".join(problems))
+    return {"states": states, "entry": entry, "kind": kind, "release": release, "data": data, "manifest": manifest,
+            "digest": digest, "signature_checked": signed}  # fmt: skip
+
+
+def preview(module_id: str, version: str | None = None, directory: Kind | None = None) -> dict[str, Any]:
+    """What a release asks for (permissions, capabilities, events, warnings) before an administrator installs it.
+    The manifest is downloaded and checked exactly as for an install; nothing is registered."""
+    found = _release(module_id, version, directory)
+    report = svc.report(found["data"])
+    return {**report, "id": module_id, "version": found["release"]["version"], "directory": found["kind"],
+            "official": bool(found["entry"]["official"]), "manifest_sha256": found["digest"],
+            "signature_checked": found["signature_checked"]}  # fmt: skip
+
+
+def install(db: Session, user: User, module_id: str, version: str | None = None,
+            directory: Kind | None = None) -> tuple[Module, str]:  # fmt: skip
+    """Install (or move to) one release, chosen by an administrator. Returns the module and installed|updated."""
+    found = _release(module_id, version, directory)
+    states, entry, kind, release = found["states"], found["entry"], found["kind"], found["release"]
+    data, manifest, digest = found["data"], found["manifest"], found["digest"]
     module = db.get(Module, manifest.id)
     if module is None:
         module = svc.register(db, user, data, manifest_url=release["manifest_url"], source="registry")
