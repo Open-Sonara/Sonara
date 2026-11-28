@@ -23,8 +23,7 @@ def _literal(model: type[Any], field: str) -> list[str]:
 
 
 def describe() -> dict[str, Any]:
-    blocks = [ext.Heading, ext.Text, ext.Stats, ext.ListBlock, ext.Table, ext.Tracks, ext.Badge, ext.Link, ext.Button,
-              ext.Divider]  # fmt: skip
+    blocks = ext.BLOCK_TYPES
     return {
         "protocol_version": mf.API_VERSION,
         "request_prefix": "/sonara/v1",
@@ -51,6 +50,25 @@ def describe() -> dict[str, Any]:
         ],
         "sonara_permissions": list(mf.SONARA_PERMISSIONS),
         "frontend_keys": list(mf.Frontend.model_fields),
+        "runtimes": _literal(mf.Manifest, "runtime"),
+        "slots": {slot: {"context": context, "needs": needs} for slot, (context, needs) in mf.SLOTS.items()},
+        "markers": {
+            "needs": "playback:read",
+            "kinds": _literal(ext.Marker, "kind"),
+            "max_markers": 100,
+            "max_ranges": 50,
+        },
+        "components": {
+            "needs": "ui:custom_code",
+            "targets": list(mf.COMPONENT_TARGETS),
+            "capabilities": list(mf.COMPONENT_CAPABILITIES),
+            "listening_capabilities": sorted(mf.LISTENING_CAPABILITIES),
+            "bridge_protocol": 1,
+            "asset_types": sorted(mf.ASSET_TYPES),
+            "max_files": mf.MAX_ASSET_FILES,
+            "max_file_bytes": mf.MAX_ASSET_BYTES,
+            "max_total_bytes": mf.MAX_ASSETS_TOTAL,
+        },
         "config_field_types": _literal(mf.ConfigField, "type"),
         "action_kinds": ["context_action", "page_action", "import_provider"],
         "recognition": {
@@ -80,6 +98,8 @@ def describe() -> dict[str, Any]:
         "signature": {
             "header": "X-Sonara-Signature",
             "format": "sha256=<hex HMAC-SHA256(secret, '<timestamp>.<METHOD>.<path>.<body>')>",
+            # slot and marker requests carry their context as query parameters, and the signature covers them
+            "path": "the request path including its query string, as sent (e.g. /sonara/v1/ui/slots/x?album_id=…)",
             "max_skew_s": 300,
             "vector": {
                 **VECTOR,

@@ -37,7 +37,7 @@ CAPABILITIES: dict[str, str] = {
     "storage_integration": "events and the REST API",
     "notification_integration": "events",
     "automation_integration": "events and the REST API",
-    "ui_extension": "declarative user-interface extensions",
+    "ui_extension": "declarative user-interface extensions, slots and (with ui:custom_code) sandboxed components",
     "audio_analysis": "events and the REST API",
     "recommendation_engine": "catalog provider interface (recommendations) and discovery sections",
     "export_provider": "events, the REST API and context actions",
@@ -67,6 +67,9 @@ PERMISSIONS: dict[str, tuple[str, tuple[str, ...], tuple[str, ...]]] = {
     "recognition:audio": ("Receive short audio clips (about 15 seconds) of music being recognized, including "
                           "microphone recordings, and send them to the module's recognition service.", (), ()),
     "users:read": ("Receive user.created events (user name only).", (), ()),
+    "ui:custom_code": ("Show its own interface code (custom components) in people's browsers, in a sandbox without "
+                       "network access or access to Sonara; only the files listed in its manifest, checked by checksum.",
+                       (), ()),
 }  # fmt: skip
 
 # Events modules (and event webhooks) can receive. scope: system events, or user events (one person's activity).
@@ -94,6 +97,42 @@ HOOK_EVENTS: dict[str, tuple[str, str]] = {
 
 THEME_COLORS = frozenset({"background", "surface", "surface_alt", "text", "text_muted", "accent", "accent_text",
                           "border", "danger", "success", "warning", "focus"})  # fmt: skip
+# Places in the web app where modules can put content (frontend.slots). The value is the context Sonara passes to
+# the module with the request (query parameters), and the module permission that context needs.
+SLOTS: dict[str, tuple[str | None, str | None]] = {
+    "home.top": (None, None),
+    "home.bottom": (None, None),
+    "library.top": (None, None),
+    "search.top": (None, None),
+    "stats.top": (None, None),
+    "stats.bottom": (None, None),
+    "queue.top": (None, None),
+    "album.header": ("album_id", "library:read"),
+    "album.footer": ("album_id", "library:read"),
+    "artist.header": ("artist_id", "library:read"),
+    "artist.footer": ("artist_id", "library:read"),
+    "playlist.header": ("playlist_id", "playlists:read"),
+    "playlist.footer": ("playlist_id", "playlists:read"),
+    "track.details": ("track_id", "library:read"),
+    # what someone is playing right now: playback:read, and only for people who share their listening with modules
+    "now_playing.top": ("track_id", "playback:read"),
+    "now_playing.bottom": ("track_id", "playback:read"),
+    "player.extra": ("track_id", "playback:read"),
+    "full_screen.bottom": ("track_id", "playback:read"),
+}
+# Custom components (ui:custom_code): what each can be used for, and what it may ask the web app for.
+COMPONENT_TARGETS = ("embed", "seek_bar", "visualizer", "artwork", "background")
+COMPONENT_CAPABILITIES = ("playback.state", "playback.control", "track.waveform", "audio.spectrum", "navigate",
+                          "module.actions", "storage")  # fmt: skip
+# Capabilities that hand the component what someone is listening to (see extensions.effective_capabilities).
+LISTENING_CAPABILITIES = frozenset({"playback.state", "track.waveform", "audio.spectrum"})
+ASSET_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
+               ".mjs": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
+               ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg",
+               ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif", ".woff2": "font/woff2",
+               ".wasm": "application/wasm", ".txt": "text/plain; charset=utf-8"}  # fmt: skip
+MAX_ASSET_FILES, MAX_ASSET_BYTES, MAX_ASSETS_TOTAL = 30, 2 * 1024 * 1024, 5 * 1024 * 1024
+ASSET_PATH = r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,80}(/[A-Za-z0-9][A-Za-z0-9_.-]{0,80}){0,3}$"
 PROVIDER_CAPABILITIES = ("track_search", "album_search", "artist_search", "playlist_import", "catalog_metadata",
                          "artwork", "music_videos", "audio_previews", "recommendations")  # fmt: skip
 SONARA_PERMISSIONS = ("library.view", "library.stream", "library.manage", "library.scan", "metadata.edit",
@@ -119,14 +158,109 @@ class _Item(_Strict):
         return value
 
 
-class SidebarItem(_Item):
+class _Content(_Item):
+    """Something with content: declarative blocks from the module (``source``) or a custom component."""
+
+    source: str | None = Field(default=None, pattern=SOURCE)  # GET /sonara/v1/ui<source> on the module
+    component: str | None = Field(default=None, pattern=SLUG)  # an "embed" component (needs ui:custom_code)
+
+    @model_validator(mode="after")
+    def _one(self) -> _Content:
+        if (self.source is None) == (self.component is None):
+            raise ValueError("give either source (declarative content) or component (a custom component)")
+        return self
+
+
+class SidebarItem(_Content):
     icon: str | None = Field(default=None, pattern=r"^[a-z0-9-]{1,32}$")
-    source: str = Field(pattern=SOURCE)  # declarative page content served by the module
 
 
-class Card(_Item):
-    source: str = Field(pattern=SOURCE)
+class Card(_Content):
     refresh_s: int = Field(default=300, ge=30, le=86400)
+
+
+class Slot(Card):
+    """Content in one of the web app's places (SLOTS); requests carry the place's context."""
+
+    slot: str
+
+    @field_validator("slot")
+    @classmethod
+    def _slot(cls, value: str) -> str:
+        if value not in SLOTS:
+            raise ValueError(f"unknown slot {value!r}; one of {', '.join(SLOTS)}")
+        return value
+
+
+class Markers(_Item):
+    """Marks and ranges on the seek bar for the track being played (chapters, cue points, highlights)."""
+
+    source: str = Field(pattern=SOURCE)
+
+
+class Component(_Strict):
+    """A custom component: the module's own HTML, CSS and JavaScript, run in a sandboxed frame (ui:custom_code)."""
+
+    id: str = Field(pattern=SLUG)
+    title: str = Field(min_length=1, max_length=60)
+    description: str | None = Field(default=None, max_length=300)
+    target: Literal["embed", "seek_bar", "visualizer", "artwork", "background"]
+    entry: str = Field(pattern=ASSET_PATH)  # an .html file of manifest.assets
+    capabilities: list[str] = Field(default_factory=list, max_length=len(COMPONENT_CAPABILITIES))
+    height: int = Field(
+        default=160, ge=40, le=1200
+    )  # embeds: starting height (the component may resize itself)
+    permission: str | None = None
+
+    @field_validator("capabilities")
+    @classmethod
+    def _capabilities(cls, value: list[str]) -> list[str]:
+        unknown = [c for c in value if c not in COMPONENT_CAPABILITIES]
+        if unknown:
+            raise ValueError(f"unknown component capabilities: {', '.join(unknown)}")
+        return sorted(set(value))
+
+    @field_validator("permission")
+    @classmethod
+    def _permission(cls, value: str | None) -> str | None:
+        if value is not None and value not in SONARA_PERMISSIONS:
+            raise ValueError(f"unknown Sonara permission {value!r}")
+        return value
+
+    @field_validator("entry")
+    @classmethod
+    def _entry(cls, value: str) -> str:
+        if not value.endswith(".html"):
+            raise ValueError("an .html file")
+        return value
+
+
+class AssetFile(_Strict):
+    path: str = Field(pattern=ASSET_PATH)
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+    @field_validator("path")
+    @classmethod
+    def _type(cls, value: str) -> str:
+        suffix = "." + value.rsplit(".", 1)[-1].lower() if "." in value else ""
+        if suffix not in ASSET_TYPES:
+            raise ValueError(f"file type not allowed; one of {', '.join(sorted(ASSET_TYPES))}")
+        return value
+
+
+class Assets(_Strict):
+    """The files of the module's custom components. Sonara downloads them once (from base_url, or from the module
+    itself at GET /sonara/v1/assets/<path>), checks each checksum and serves them itself."""
+
+    base_url: str | None = Field(default=None, pattern=r"^https://[^\s?#]{4,400}/$")
+    files: list[AssetFile] = Field(min_length=1, max_length=MAX_ASSET_FILES)
+
+    @field_validator("files")
+    @classmethod
+    def _unique(cls, value: list[AssetFile]) -> list[AssetFile]:
+        if len({f.path for f in value}) != len(value):
+            raise ValueError("a file is listed twice")
+        return value
 
 
 class Action(_Item):
@@ -183,6 +317,9 @@ class Frontend(_Strict):
     rewind_cards: list[Card] = Field(default_factory=list, max_length=5)
     right_panels: list[Card] = Field(default_factory=list, max_length=5)
     themes: list[Theme] = Field(default_factory=list, max_length=5)
+    slots: list[Slot] = Field(default_factory=list, max_length=20)
+    seek_bar_markers: list[Markers] = Field(default_factory=list, max_length=3)
+    components: list[Component] = Field(default_factory=list, max_length=10)
 
 
 class ConfigField(_Strict):
@@ -251,16 +388,17 @@ class Manifest(_Strict):
     sonara_api_version: str
     minimum_sonara_version: str = "0.1.0"
     maximum_sonara_version: str | None = None
-    runtime: Literal["container", "remote"]
+    runtime: Literal["container", "remote", "static"]  # static: no service, only frontend items and assets
     capabilities: list[str] = Field(default_factory=list, max_length=len(CAPABILITIES))
     permissions: list[str] = Field(default_factory=list, max_length=len(PERMISSIONS))
     events: list[str] = Field(default_factory=list, max_length=len(HOOK_EVENTS))
     network: Network = Field(default_factory=Network)
-    entrypoint: str = Field(max_length=300)
+    entrypoint: str | None = Field(default=None, max_length=300)  # required unless runtime is static
     hooks: Hooks = Field(default_factory=Hooks)
     config_schema: dict[str, ConfigField] = Field(default_factory=dict, max_length=40)
     provider: ProviderSpec | None = None
     frontend: Frontend = Field(default_factory=Frontend)
+    assets: Assets | None = None
 
     @field_validator("id")
     @classmethod
@@ -302,7 +440,9 @@ class Manifest(_Strict):
 
     @field_validator("entrypoint")
     @classmethod
-    def _entrypoint(cls, value: str) -> str:
+    def _entrypoint(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
         if not re.fullmatch(r"https?://[A-Za-z0-9.\-\[\]:]+(:\d{1,5})?(/[A-Za-z0-9._~/\-]*)?", value):
             raise ValueError("an http(s) address like http://example-module:8080")
         return value.rstrip("/")
@@ -323,7 +463,74 @@ class Manifest(_Strict):
                                                                          "external_service", "music_video_provider",
                                                                          "recommendation_engine"}:  # fmt: skip
             raise ValueError("a provider section needs a provider capability")
+        if self.runtime == "static":
+            self._static()
+        elif self.entrypoint is None:
+            raise ValueError("entrypoint: the module's address (only static modules have none)")
+        self._ui()
         return self
+
+    def _static(self) -> None:
+        """A static module has no service: nothing may need Sonara to call it."""
+        f = self.frontend
+        needs_service = [name for name, used in (
+            ("entrypoint", self.entrypoint is not None), ("events", bool(self.events)), ("provider", self.provider),
+            ("config_schema", bool(self.config_schema)), ("frontend.context_actions", bool(f.context_actions)),
+            ("frontend.page_actions", bool(f.page_actions)), ("frontend.import_providers", bool(f.import_providers)),
+            ("frontend.seek_bar_markers", bool(f.seek_bar_markers)), ("frontend.settings_panels", bool(f.settings_panels)),
+        ) if used]  # fmt: skip
+        sources = [i.id for group in (f.sidebar, f.dashboard_cards, f.discovery_sections, f.rewind_cards, f.right_panels,
+                                      f.slots) for i in group if i.source]  # fmt: skip
+        if needs_service or sources:
+            detail = ", ".join(needs_service + [f"{s} (source)" for s in sources])
+            raise ValueError(f"a static module has no service, so it can't have: {detail}")
+        if set(self.permissions) - {"ui:custom_code"}:
+            raise ValueError("a static module can only ask for ui:custom_code")
+        if self.assets is not None and self.assets.base_url is None:
+            raise ValueError("assets.base_url: a static module's files are downloaded from an https address")
+
+    def _ui(self) -> None:
+        f = self.frontend
+        components = {c.id: c for c in f.components}
+        if len(components) != len(f.components):
+            raise ValueError("frontend.components: an id is used twice")
+        if f.components and "ui:custom_code" not in self.permissions:
+            raise ValueError("custom components need the ui:custom_code permission")
+        if f.components and self.assets is None:
+            raise ValueError("custom components need assets (the files to serve)")
+        files = {a.path for a in self.assets.files} if self.assets else set()
+        for component in f.components:
+            if component.entry not in files:
+                raise ValueError(
+                    f"frontend.components.{component.id}: entry {component.entry} isn't in assets.files"
+                )
+            if "module.actions" in component.capabilities and not f.page_actions:
+                raise ValueError(
+                    f"frontend.components.{component.id}: module.actions needs frontend.page_actions"
+                )
+        for group in (
+            "sidebar",
+            "dashboard_cards",
+            "discovery_sections",
+            "rewind_cards",
+            "right_panels",
+            "slots",
+        ):
+            for item in getattr(f, group):
+                if item.component is None:
+                    continue
+                target = components.get(item.component)
+                if target is None or target.target != "embed":
+                    raise ValueError(f"frontend.{group}.{item.id}: component {item.component!r} isn't an embed "
+                                     "component of this module")  # fmt: skip
+        for slot in f.slots:
+            needs = SLOTS[slot.slot][1]
+            if needs and needs not in self.permissions:
+                raise ValueError(
+                    f"frontend.slots.{slot.id}: the {slot.slot} slot needs the {needs} permission"
+                )
+        if f.seek_bar_markers and "playback:read" not in self.permissions:
+            raise ValueError("frontend.seek_bar_markers needs the playback:read permission")
 
 
 def parse_version(value: str) -> tuple[int, int, int]:
@@ -378,7 +585,11 @@ def warnings(manifest: Manifest) -> list[str]:
         out.append("It asks to edit your library's metadata.")
     if "downloads:request" in manifest.permissions:
         out.append("It asks to request downloads; only your authorized sources are ever used.")
-    if manifest.entrypoint.startswith("http://") and manifest.runtime == "remote":
+    if "ui:custom_code" in manifest.permissions:
+        out.append(
+            "It asks to run its own interface code in people's browsers (sandboxed, without network access)."
+        )
+    if manifest.entrypoint and manifest.entrypoint.startswith("http://") and manifest.runtime == "remote":
         out.append("Its address is not encrypted (http) and it runs outside this server.")
     return out
 

@@ -40,8 +40,9 @@
 		Cross-Origin-Opener-Policy "same-origin"
 		# Next.js inlines bootstrap scripts, hence 'unsafe-inline' for scripts (no third-party script origins).
 		# YouTube's privacy-enhanced player may be framed for music videos; Deezer and Apple previews and
-		# artwork load from their CDNs. Widget pages served by the API set their own policy.
-		?Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://i.ytimg.com https://*.dzcdn.net https://*.mzstatic.com https://lastfm.freetls.fastly.net https://usercontent.jamendo.com https://archive.org https://*.archive.org https://resources.tidal.com https://*.sndcdn.com; media-src 'self' blob: https://*.dzcdn.net https://*.itunes.apple.com https://*.mzstatic.com https://*.jamendo.com https://archive.org https://*.archive.org; connect-src 'self'; font-src 'self' data:; worker-src 'self' blob:; manifest-src 'self'; frame-src https://www.youtube-nocookie.com https://player.vimeo.com https://www.dailymotion.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
+		# artwork load from their CDNs. Widget pages served by the API set their own policy, and so do modules'
+		# custom component files (a sandbox), which the app frames from its own origin (frame-src 'self').
+		?Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://i.ytimg.com https://*.dzcdn.net https://*.mzstatic.com https://lastfm.freetls.fastly.net https://usercontent.jamendo.com https://archive.org https://*.archive.org https://resources.tidal.com https://*.sndcdn.com; media-src 'self' blob: https://*.dzcdn.net https://*.itunes.apple.com https://*.mzstatic.com https://*.jamendo.com https://archive.org https://*.archive.org; connect-src 'self'; font-src 'self' data:; worker-src 'self' blob:; manifest-src 'self'; frame-src 'self' https://www.youtube-nocookie.com https://player.vimeo.com https://www.dailymotion.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
 	}
 
 	handle /_gateway/health {

@@ -600,6 +600,54 @@ def install_theme(db: Session, user: User, theme_id: str, version: str | None = 
     return theme, action
 
 
+def preview_theme(db: Session, theme_id: str, version: str | None = None) -> dict[str, Any]:
+    """What installing a theme release would bring: its parts, contrast checks and required modules (with what
+    the registry offers for each)."""
+    from sonara.services import themes
+
+    found = download_release(theme_id, version, None, "themes")
+    manifest = themes.validate(found["data"])
+    listed = {e["id"]: e for e in entries(found["states"], "modules")}
+    requirements = []
+    for req in manifest.requires:
+        module = db.get(Module, req.id)
+        entry = listed.get(req.id)
+        best = latest_compatible(entry) if entry else None
+        state = ("missing" if module is None else "outdated" if req.minimum_version and
+                 mf.parse_version(module.version) < mf.parse_version(req.minimum_version) else
+                 "enabled" if module.status == "enabled" else "installed")  # fmt: skip
+        requirements.append({"id": req.id, "minimum_version": req.minimum_version, "status": state,
+                             "installed_version": module.version if module else None,
+                             "in_registry": entry is not None, "name": entry["name"] if entry else (module.name if module else None),
+                             "registry_version": best["version"] if best else None,
+                             "official": bool(entry and entry.get("official"))})  # fmt: skip
+    return {"id": manifest.id, "name": manifest.name, "version": manifest.version,
+            "official": bool(found["entry"]["official"]), "manifest_sha256": found["digest"],
+            "components": manifest.components.model_dump(mode="json"),
+            "contrast": themes.report({m: c.model_dump(exclude_none=True) for m, c in manifest.modes.items()}),
+            "requires": requirements, "suggests": [s.model_dump(mode="json") for s in manifest.suggests]}  # fmt: skip
+
+
+def install_requirements(
+    db: Session, user: User, theme_id: str, version: str | None = None
+) -> list[dict[str, Any]]:
+    """Register (or update) from the registry the modules a theme release requires and doesn't find here.
+    Nothing is granted or enabled: each module waits for its permissions to be reviewed."""
+    preview = preview_theme(db, theme_id, version)
+    out = []
+    for req in preview["requires"]:
+        if req["status"] in ("enabled", "installed"):
+            out.append({"id": req["id"], "action": "already_installed", "status": req["status"]})
+            continue
+        if not req["in_registry"]:
+            out.append({"id": req["id"], "action": "not_in_registry", "status": req["status"]})
+            continue
+        module, action = install(db, user, req["id"])
+        out.append({"id": module.id, "action": action, "status": module.status, "version": module.version,
+                    "needs_review": [p.permission for p in svc.permissions(db, module.id) if p.status == "requested"]})  # fmt: skip
+    return out
+
+
 def template(template_id: str, version: str | None = None) -> tuple[Any, dict[str, Any]]:
     """A template release, downloaded, checked and validated (not applied)."""
     from sonara.services import templates

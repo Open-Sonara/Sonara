@@ -30,6 +30,12 @@ class ReleaseIn(Schema):
     version: str | None = Field(default=None, max_length=32)
 
 
+class ThemeInstallIn(ReleaseIn):
+    # also install (register) the modules the theme requires from the registry; their permissions still wait
+    # for an administrator's review
+    with_requirements: bool = False
+
+
 class ApplyIn(Schema):
     version: str | None = Field(default=None, max_length=32)
     name: str | None = Field(default=None, max_length=100)
@@ -41,8 +47,9 @@ def list_themes(db: DB, user: CurrentUser) -> dict[str, Any]:
     admin = user.has_permission("system.manage")
     selected = user.preferences.theme_id if user.preferences else None
     return {
-        "items": [themes.theme_json(t) for t in themes.list_themes(db, include_disabled=admin)],
+        "items": [themes.theme_json(t, db) for t in themes.list_themes(db, include_disabled=admin)],
         "selected": selected,
+        "defaults": themes.components(None),  # Sonara's own variant of every part (the built-in theme)
     }
 
 
@@ -60,12 +67,12 @@ def upload_theme(body: ThemeUploadIn, db: DB, user: Admin, ip: ClientIP) -> dict
     theme, action = themes.install(db, user, body.theme, source="upload")
     audit.record(db, "theme.upload", actor=user, target_type="theme", ip_address=ip,
                  details={"theme": theme.id, "version": theme.version, "action": action})  # fmt: skip
-    return {"action": action, "theme": themes.theme_json(theme)}
+    return {"action": action, "theme": themes.theme_json(theme, db)}
 
 
 @router.get("/themes/{theme_id}")
 def get_theme(theme_id: str, db: DB, _: CurrentUser) -> dict[str, Any]:
-    return themes.theme_json(themes.get(db, theme_id))
+    return themes.theme_json(themes.get(db, theme_id), db)
 
 
 @router.patch("/themes/{theme_id}")
@@ -73,7 +80,7 @@ def update_theme(theme_id: str, body: ThemePatch, db: DB, _: Admin) -> dict[str,
     theme = themes.get(db, theme_id)
     theme.enabled = body.enabled
     db.flush()
-    return themes.theme_json(theme)
+    return themes.theme_json(theme, db)
 
 
 @router.delete("/themes/{theme_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -92,10 +99,21 @@ def catalog(db: DB, _: Viewer) -> dict[str, Any]:
     return registry.catalog(db, registry.fetch_all())
 
 
+@router.get("/registry/themes/{theme_id}/preview")
+def preview_theme(theme_id: str, db: DB, _: Admin, version: str | None = None) -> dict[str, Any]:
+    """A theme release, downloaded and checked (not installed): its parts, contrast and required modules."""
+    return registry.preview_theme(db, theme_id, version)
+
+
 @router.post("/registry/themes/{theme_id}/install")
-def install_theme(theme_id: str, body: ReleaseIn, db: DB, user: Admin) -> dict[str, Any]:
+def install_theme(theme_id: str, body: ThemeInstallIn, db: DB, user: Admin) -> dict[str, Any]:
+    """Install a theme; with ``with_requirements`` also the modules it requires (each then needs its permissions
+    reviewed and to be enabled, as always)."""
+    modules = (
+        registry.install_requirements(db, user, theme_id, body.version) if body.with_requirements else []
+    )
     theme, action = registry.install_theme(db, user, theme_id, body.version)
-    return {"action": action, "theme": themes.theme_json(theme)}
+    return {"action": action, "theme": themes.theme_json(theme, db), "modules": modules}
 
 
 @router.get("/registry/templates/{template_id}")

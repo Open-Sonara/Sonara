@@ -1,4 +1,4 @@
-"""Themes installed on this server: palettes for dark and light mode, a corner radius and a font (no stylesheets)."""
+"""Themes installed on this server: palettes, radius, font, backgrounds and component variants (no stylesheets)."""
 
 from __future__ import annotations
 
@@ -36,6 +36,20 @@ class Theme(Timestamps, Base):
     )
     background_artwork_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("artwork.id", ondelete="SET NULL")
+    )
+    # Phase 26: area -> {artwork_id, fit, opacity} ("main" mirrors background_artwork_id), the parts' variants the
+    # theme chooses (only what differs from Sonara's defaults), required modules and suggested templates
+    backgrounds: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'{}'::jsonb")
+    )
+    components: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'{}'::jsonb")
+    )
+    requires: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'[]'::jsonb")
+    )
+    suggests: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'[]'::jsonb")
     )
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
     installed_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))

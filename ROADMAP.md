@@ -176,5 +176,15 @@ Not possible: ShazamKit (Apple offers it only inside Apple and Android apps), an
 - Templates (layouts, smart-playlist rules, folder naming, Inbox rules, widget styles) start as a registry entry type.
 - sonara-nas holds the NAS deployment templates once container images are published.
 
+## Phase 26 — Customize everything
+People can change nearly anything without touching Sonara's code, in three layers:
+- Themes choose a built-in variant for every part of the interface (seek bar, player bar, Now Playing, sidebar, cards, buttons, track rows, headers, page background, typography, effects, icons) and add backgrounds for the page, sidebar, player, side panel and sign-in page. Still data, still contrast-checked.
+- Modules put declarative content in many more places (slots on Home, album, artist and playlist pages, track details, Now Playing, the player bar…), add seek bar markers, use new blocks, and can provide Home.
+- With an administrator's approval (`ui:custom_code`), modules ship their own interface code as custom components: a different seek bar, a visualizer, artwork, an animated background, embedded pages. They run in a sandbox without network access or access to Sonara, from files checked against the manifest, and talk to Sonara through a small bridge.
+- Themes can require modules and be installed together with them; static modules need no service of their own.
+
+## Demo mode
+`SONARA_DEMO_MODE` runs a public demo with temporary guest accounts that can't bring content in, take files out or change what other people see.
+
 ## After 1.0
 OpenSubsonic API compatibility, ListenBrainz/Last.fm scrobbling, Discord Rich Presence, Home Assistant, Chromecast/AirPlay, native apps.

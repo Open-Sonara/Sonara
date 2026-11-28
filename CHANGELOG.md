@@ -5,6 +5,13 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 ## [Unreleased]
 
 ### Added
+- Phase 26, customize everything (backend):
+  - Themes choose the variant of every part (`components`: seek bar, player bar, Now Playing, sidebar, cards, buttons, track rows, headers, page background, typography, effects, icons), add optional tokens (`sidebar`, `player`, `panel`, `glow`, `waveform_played`, `waveform_rest`, contrast-checked) and backgrounds for the page, sidebar, player, side panel and sign-in page (`fit`, `opacity`). `docs/theme-schema-v1.json` is the format as JSON Schema.
+  - Modules put content in 18 places of the web app (`frontend.slots`, with the place's context: an album, a track, what's playing), add seek bar markers, use new blocks (`chips`, `properties`, `progress`, `callout`, `albums`, `artists`, `input`, `columns`), and can provide Home (`home: "module:<id>:<item>"`).
+  - Custom components (`ui:custom_code`, granted by an administrator): a module's own HTML, CSS and JavaScript for a seek bar, a visualizer, artwork, a background or embedded pages. Files are listed with checksums in the manifest, downloaded once and served by Sonara in a sandbox without network access (`/modules/{id}/ui-assets/…`); components talk to Sonara through a postMessage bridge with declared capabilities.
+  - Static modules (`runtime: "static"`): interface-only modules without a service.
+  - Themes can require modules (`requires`) and suggest templates; the registry previews a theme's requirements and installs them with it (`with_requirements`).
+  - Migration 0038.
 - Demo mode (`SONARA_DEMO_MODE=true`): a public demo where visitors press "Try the demo" and get a temporary guest account (`POST /auth/demo`). Guests play the library and use everything personal; they can't upload, use download sources, make Sonara contact addresses, share or publish anything, change account security, use paid recognition or change what other people see (`403 demo_restricted`). A guest and its data are deleted after `SONARA_DEMO_GUEST_HOURS` (default 3) or when it signs out; `SONARA_DEMO_MAX_GUESTS` and `SONARA_DEMO_GUESTS_PER_IP` bound bursts. Public registration closes; the operator's accounts are unaffected.
 - Web (Phase 24): the simple sidebar style (logo, main pages, then a plain list of playlists) chosen in Settings → Sidebar and layout; the TIDAL account card with your TIDAL playlists to import; SoundCloud's limited mode without app credentials and its authorized sources; recognition modules shown by name with "Open on Shazam" links.
 - Recognition candidates carry `provider_name`; the gateway allows TIDAL and SoundCloud artwork.

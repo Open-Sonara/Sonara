@@ -78,6 +78,8 @@ def call(db: Session, module: Module, method: str, path: str, body: dict[str, An
     """Call ``<entrypoint>/sonara/v1<path>`` and return its JSON object, or raise :class:`ModuleCallError`."""
     if require_enabled and module.status != "enabled":
         raise ModuleCallError("disabled", f"{module.name} is not enabled.")
+    if not module.entrypoint:
+        raise ModuleCallError("static", f"{module.name} has no service to call (a static module).")
     if _paused(module.id):
         raise ModuleCallError("paused", f"{module.name} failed repeatedly; it is paused for a minute.")
     full_path = PREFIX + path
@@ -94,7 +96,7 @@ def call(db: Session, module: Module, method: str, path: str, body: dict[str, An
         headers["X-Sonara-User"] = str(user_id)
     started = time.monotonic()
     try:
-        response = outbound.send(method, module.entrypoint + full_path, content=payload if body is not None else None,
+        response = outbound.send(method, str(module.entrypoint) + full_path, content=payload if body is not None else None,
                                  headers=headers, allow_private=True, allow_http=True, timeout=timeout,
                                  max_bytes=MAX_BYTES)  # fmt: skip
     except httpx.TimeoutException as exc:
@@ -121,6 +123,29 @@ def call(db: Session, module: Module, method: str, path: str, body: dict[str, An
     if kind != "ui":  # UI reads are frequent; keep the log for what matters
         record(db, module, kind, "ok", f"{method} {path}", elapsed)
     return data
+
+
+def get_file(db: Session, module: Module, path: str, *, max_bytes: int) -> bytes:
+    """Download a file from ``<entrypoint>/sonara/v1<path>`` (signed GET), e.g. a custom component file."""
+    if not module.entrypoint:
+        raise ModuleCallError("static", f"{module.name} has no service to call (a static module).")
+    full_path = PREFIX + path
+    timestamp = str(int(time.time()))
+    headers = {"X-Sonara-Module": module.id, "X-Sonara-Timestamp": timestamp,
+               "X-Sonara-Signature": signature(secret(module), timestamp, "GET", full_path, b""),
+               "X-Sonara-Request-Id": uuid.uuid4().hex}  # fmt: skip
+    started = time.monotonic()
+    try:
+        response = outbound.send("GET", module.entrypoint + full_path, headers=headers, allow_private=True,
+                                 allow_http=True, timeout=20.0, max_bytes=max_bytes)  # fmt: skip
+    except (httpx.HTTPError, outbound.UnsafeDestination) as exc:
+        _failed(db, module, "lifecycle", "error", f"GET {path}: {exc}", started)
+        raise ModuleCallError("unreachable", f"{module.name} can't be reached.") from exc
+    if response.status_code != 200:
+        _failed(db, module, "lifecycle", "error", f"GET {path}: HTTP {response.status_code}", started)
+        raise ModuleCallError("refused", f"{module.name} answered with an error ({response.status_code}).",
+                              response.status_code)  # fmt: skip
+    return response.content
 
 
 def _failed(db: Session, module: Module, kind: str, status: str, detail: str, started: float) -> None:

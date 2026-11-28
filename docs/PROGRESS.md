@@ -190,6 +190,16 @@ An audit of §36–39 against the code found parts that weren't built. This phas
 | 25d2: The Nocturne theme and layout (from the maintainer's mock-up), waveform bars in audio analysis (`GET /tracks/{id}/waveform`, migration 0037) | ✅ | Analyzer version 2: existing analyses are redone in the background |
 | 25e: Web: themes in appearance settings and administration, the registry's themes and templates | 🚧 | Theme picker, admin themes, templates, theme background images, the waveform progress bar |
 
+## Phase 26 — Customize everything
+| Item | Status | Notes |
+|------|--------|-------|
+| 26a: Theme components (every part's variant), optional tokens (sidebar, player, panel, glow, waveform) with contrast checks, backgrounds per area with fit and opacity, `requires`/`suggests`, `docs/theme-schema-v1.json` | ✅ | Migration 0038 (`themes.backgrounds`, `components`, `requires`, `suggests`) |
+| 26b: Module slots (18 places, with context and permission rules), seek bar markers, new blocks (chips, properties, progress, callout, albums, artists, input, columns), components in pages/cards/panels/slots, a module page as Home | ✅ | |
+| 26c: Custom components (`ui:custom_code`): files listed with checksums, downloaded once and served by Sonara in a sandbox (opaque origin, no network); daily-rotating addresses; capabilities with the listening rule; static modules | ✅ | Migration 0038 (`module_assets`, `modules.assets_version`/`assets_error`, runtime `static`, nullable entrypoint) |
+| 26d: Themes that require modules: statuses, registry preview, installing requirements with the theme | ✅ | |
+| 26e: Official content: Nocturne 1.1.0 with components; the Spectrum module (a neon seek bar and a visualizer, static); SDK bridge helper | 🚧 | |
+| 26f: Web: theme components, overrides, slots, markers, new blocks, sandboxed components and the bridge, requirements in the admin pages | ⬜ | |
+
 ## Demo mode
 | Item | Status | Notes |
 |------|--------|-------|

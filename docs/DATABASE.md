@@ -213,7 +213,7 @@ One recognition job per track: `id`, `track_id` (unique, FK cascade), `status` (
 `download_jobs` gains `media` (`audio`/`video`) and `result_video_id`.
 
 ### `themes` — Phase 25 (implemented, migration 0036)
-Installed theme packages: `id` (reverse-DNS, PK), `name`, `version`, `author`, `license`, `description`, `official`, `source` (`registry`/`upload`), `manifest_url`, `modes jsonb` (`dark`/`light` → the twelve color tokens, contrast-checked on install), `radius` (0–24), `font` (`system`/`serif`/`mono`/`rounded`), `preview_artwork_id` and `background_artwork_id` (FK artwork, set null), `enabled`, `installed_by_id`, timestamps. `user_preferences.theme_id` (FK themes, set null) is a person's choice. Templates are never stored: applying one creates a layout, smart playlist, widget or settings change.
+Installed theme packages: `id` (reverse-DNS, PK), `name`, `version`, `author`, `license`, `description`, `official`, `source` (`registry`/`upload`), `manifest_url`, `modes jsonb` (`dark`/`light` → the twelve color tokens, contrast-checked on install), `radius` (0–24), `font` (`system`/`serif`/`mono`/`rounded`), `preview_artwork_id` and `background_artwork_id` (FK artwork, set null), `enabled`, `installed_by_id`, timestamps. `user_preferences.theme_id` (FK themes, set null) is a person's choice. Migration 0038 (Phase 26) adds `backgrounds jsonb` (area `main`/`sidebar`/`player`/`panel`/`login` → `{ artwork_id, fit, opacity }`; `main` mirrors `background_artwork_id` and was filled from it), `components jsonb` (the parts' variants the theme chooses, only what differs from the defaults), `requires jsonb` (`[{ type: "module", id, minimum_version }]`) and `suggests jsonb` (`[{ type: "template", id }]`); `modes` may hold the optional tokens `sidebar`, `player`, `panel`, `glow`, `waveform_played`, `waveform_rest`. Templates are never stored: applying one creates a layout, smart playlist, widget or settings change.
 
 ### `video_captions` — Phase 23 (implemented, migration 0034)
 Captions of local and uploaded videos, stored as WebVTT: `id`, `video_id` (FK cascade; index), `language` (e.g. `en`, `pt-BR`; null when unknown), `label`, `source` (`sidecar`/`embedded`/`upload`), `origin` (the sidecar's path in the videos folder, or `stream:<n>` for an embedded subtitle stream; null for uploads; unique with `video_id` and `source` when set), `content` text (WebVTT, at most 2 MB), `created_by_id` (FK set null), timestamps. Sidecar and embedded rows follow their files on each scan; uploads stay until deleted.
@@ -476,11 +476,14 @@ Folder membership of a user's own playlists and folders stays in `playlists.fold
 **`modules`**
 - `id` PK (reverse-DNS); `name`, `description`, `author`, `license`, `homepage`, `repository`, `version`.
 - `sonara_api_version`, `minimum_sonara_version`.
-- `runtime` (`container`, `remote`), `entrypoint`, `manifest_url`, `manifest jsonb` (validated), `capabilities varchar[]`.
+- `runtime` (`container`, `remote`; `static` since migration 0038), `entrypoint` (null for static modules since migration 0038), `manifest_url`, `manifest jsonb` (validated), `capabilities varchar[]`.
 - `status` (`registered`, `enabled`, `disabled`, `incompatible`), `official`.
 - Health: `health`, `health_checked_at`, `health_detail`, `consecutive_failures`, `last_error`.
 - Credentials: `secret_encrypted` (signs requests to the module), `credentials_encrypted` (its API key).
 - `service_user_id` (FK users, set null), `update_available`, `registered_by_id`, `enabled_at`, timestamps.
+- Custom component files (migration 0038): `assets_version` (the version whose files are stored), `assets_error` (why they couldn't be downloaded or checked).
+
+**`module_assets`** (migration 0038): the files of a module's custom components (`ui:custom_code`), downloaded once and checked against the manifest's SHA-256: (`module_id` FK cascade, `path`) PK, `sha256`, `content_type`, `size`, `data bytea` (at most 2 MB a file, 5 MB a module), `created_at`. Replaced when the module's version changes, removed when `ui:custom_code` is revoked.
 
 **`module_versions`**: `id`, `module_id` (cascade), `version`, `manifest`, `checksum` (SHA-256 of the canonical manifest), `source` (`manual`, `url`, `registry`), `installed_by_id`, `installed_at`.
 

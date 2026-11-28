@@ -1,9 +1,13 @@
 """Themes: data packages, never code.
 
-A theme (``theme.json``) gives the twelve color tokens for dark and/or light mode, a corner radius, one of the fonts
-the web app ships (``system``, ``serif``, ``mono``, ``rounded``) and optional preview and background images (https,
-with SHA-256 checksums, at most 2 MB, checked as images and stored as artwork). Stylesheets and scripts are never
-accepted, so a theme can't break the interface or load anything from elsewhere.
+A theme (``theme.json``) gives the twelve color tokens for dark and/or light mode (plus optional tokens for the
+sidebar, player, side panel, glow and waveform), a corner radius, one of the fonts the web app ships (``system``,
+``serif``, ``mono``, ``rounded``), optional images (preview, and backgrounds for the page, sidebar, player, side panel
+and sign-in page; https, with SHA-256 checksums, at most 2 MB, checked as images and stored as artwork) and
+``components``: which built-in variant each part of the interface uses (seek bar, player bar, Now Playing, sidebar,
+cards, buttons, track rows, headers, page background, typography, effects, icons). Parts may also use a custom
+component of a module the theme ``requires`` (Phase 26); themes can suggest templates. Stylesheets and scripts are
+never accepted, so a theme can't break the interface or load anything from elsewhere.
 
 Every palette is contrast-checked (WCAG): text on the background and on surfaces at least 4.5:1, muted text at least
 3:1, text on accent-colored controls at least 4.5:1, and the accent against the background at least 3:1. Themes
@@ -16,9 +20,10 @@ from __future__ import annotations
 
 import hashlib
 import re
+import uuid
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -28,6 +33,9 @@ from sonara.services.modules import manifest as mf
 
 HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
 FONTS = ("system", "serif", "mono", "rounded")
+AREAS = ("main", "sidebar", "player", "panel", "login")  # where background images go ("background" = main)
+# "<module id>:<component id>": a custom component (MODULES.md) of a module the theme requires
+COMPONENT_REF = r"^[a-z0-9][a-z0-9-]*(\.[a-z0-9][a-z0-9-]*)+:[a-z0-9][a-z0-9_.-]{0,39}$"
 MAX_IMAGE_BYTES = 2 * 1024 * 1024
 # (foreground token, background token, minimum ratio)
 CHECKS: tuple[tuple[str, str, float], ...] = (
@@ -39,6 +47,14 @@ CHECKS: tuple[tuple[str, str, float], ...] = (
     ("accent", "background", 3.0),
     ("focus", "background", 3.0),
 )
+# Checked only when the theme sets the optional token (and the area's background, when it has one).
+OPTIONAL_CHECKS: tuple[tuple[str, str, float], ...] = (
+    ("text", "sidebar", 4.5),
+    ("text", "player", 4.5),
+    ("text", "panel", 4.5),
+    ("waveform_played", "player", 3.0),
+)
+OPTIONAL_TOKENS = ("sidebar", "player", "panel", "glow", "waveform_played", "waveform_rest")
 
 
 def _luminance(color: str) -> float:
@@ -72,10 +88,19 @@ class Colors(BaseModel):
     success: str
     warning: str
     focus: str
+    # optional: areas with their own background, the glow color, and the waveform seek bar's two tones
+    sidebar: str | None = None
+    player: str | None = None
+    panel: str | None = None
+    glow: str | None = None
+    waveform_played: str | None = None
+    waveform_rest: str | None = None
 
     @field_validator("*")
     @classmethod
-    def _hex(cls, value: str) -> str:
+    def _hex(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
         if not isinstance(value, str) or not HEX.fullmatch(value):
             raise ValueError("a #rrggbb color")
         return value.lower()
@@ -86,13 +111,172 @@ class ThemeImage(BaseModel):
 
     url: str = Field(pattern=r"^https://\S{4,500}$")
     sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    # backgrounds only: how the image covers its area, and how strongly it shows over the area's color
+    fit: Literal["cover", "top", "tile", "contain"] = "top"
+    opacity: float = Field(default=1.0, ge=0.05, le=1.0)
 
 
 class ThemeImages(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     preview: ThemeImage | None = None
-    background: ThemeImage | None = None
+    background: ThemeImage | None = None  # the page (main content area)
+    sidebar: ThemeImage | None = None
+    player: ThemeImage | None = None
+    panel: ThemeImage | None = None  # the right-hand panel (Now Playing, queue, lyrics...)
+    login: ThemeImage | None = None  # the sign-in page
+
+
+# --- components: which built-in variant each part uses ------------------------------------------------------
+
+
+class _Part(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class SeekBar(_Part):
+    style: Literal["plain", "thin", "waveform", "mirrored", "dots", "module"] = "waveform"
+    bars: int = Field(default=100, ge=40, le=160)  # waveform, mirrored and dots
+    gap: int = Field(default=1, ge=0, le=4)  # pixels between bars
+    rounded: bool = True
+    component: str | None = Field(default=None, pattern=COMPONENT_REF)  # style "module": a seek_bar component
+    fallback: Literal["plain", "thin", "waveform", "mirrored", "dots"] = "plain"  # no waveform / no component
+
+    @model_validator(mode="after")
+    def _module(self) -> SeekBar:
+        if (self.style == "module") != (self.component is not None):
+            raise ValueError('style "module" goes with a component, and a component with style "module"')
+        return self
+
+
+class PlayerBar(_Part):
+    layout: Literal["standard", "centered", "compact", "floating"] = "standard"
+    artwork: Literal["square", "rounded", "circle", "hidden"] = "rounded"
+    background: Literal["solid", "blur", "transparent"] = "solid"
+
+
+class NowPlaying(_Part):
+    artwork: Literal["square", "rounded", "circle", "vinyl"] = "rounded"
+    chips: bool = True  # format, quality and genre chips under the title
+    background: Literal["none", "artwork_blur", "glow"] = "none"
+    artwork_component: str | None = Field(default=None, pattern=COMPONENT_REF)  # an artwork component
+    visualizer: str | None = Field(default=None, pattern=COMPONENT_REF)  # a visualizer component
+
+
+class Sidebar(_Part):
+    style: Literal["solid", "transparent", "glass"] = "solid"
+    active: Literal["pill", "bar", "tint"] = "tint"
+    icons: bool = True
+
+
+class Cards(_Part):
+    artwork_radius: int | None = Field(default=None, ge=0, le=48)  # None: the theme's radius
+    artists: Literal["circle", "rounded", "square"] = "circle"
+    shadow: Literal["none", "soft", "glow"] = "none"
+    hover: Literal["none", "lift", "glow", "zoom"] = "lift"
+    titles: Literal["below", "overlay"] = "below"
+
+
+class Buttons(_Part):
+    shape: Literal["pill", "rounded", "square"] = "rounded"
+    style: Literal["solid", "soft", "outline"] = "solid"
+
+
+class TrackRows(_Part):
+    striped: bool = False
+    artwork: bool = True
+    numbers: bool = True
+    hover: Literal["tint", "outline"] = "tint"
+
+
+class Headers(_Part):
+    style: Literal["plain", "gradient", "artwork_blur", "glow"] = "plain"
+
+
+class Background(_Part):
+    style: Literal["solid", "gradient", "glow", "image"] = "solid"  # gradient: background -> glow token
+    gradient_angle: int = Field(default=180, ge=0, le=360)
+    component: str | None = Field(default=None, pattern=COMPONENT_REF)  # an animated background component
+
+
+class Typography(_Part):
+    heading_font: Literal["system", "serif", "mono", "rounded"] | None = None  # None: the theme's font
+    scale: float = Field(default=1.0, ge=0.85, le=1.25)
+    heading_weight: Literal[400, 500, 600, 700, 800] = 700
+    letter_spacing: Literal["tight", "normal", "wide"] = "normal"
+    uppercase_labels: bool = False
+
+
+class Effects(_Part):
+    glow: Literal["none", "soft", "strong"] = "none"
+    blur: bool = False  # frosted panels and menus
+    motion: Literal["full", "reduced", "none"] = "full"  # people's reduced-motion setting always wins
+    borders: Literal["none", "subtle", "strong"] = "subtle"
+    scrollbars: Literal["thin", "default"] = "default"
+
+
+class Icons(_Part):
+    stroke: Literal["thin", "regular", "bold"] = "regular"
+
+
+class Components(_Part):
+    seek_bar: SeekBar = Field(default_factory=SeekBar)
+    player_bar: PlayerBar = Field(default_factory=PlayerBar)
+    now_playing: NowPlaying = Field(default_factory=NowPlaying)
+    sidebar: Sidebar = Field(default_factory=Sidebar)
+    cards: Cards = Field(default_factory=Cards)
+    buttons: Buttons = Field(default_factory=Buttons)
+    track_rows: TrackRows = Field(default_factory=TrackRows)
+    headers: Headers = Field(default_factory=Headers)
+    background: Background = Field(default_factory=Background)
+    typography: Typography = Field(default_factory=Typography)
+    effects: Effects = Field(default_factory=Effects)
+    icons: Icons = Field(default_factory=Icons)
+
+    def refs(self) -> list[tuple[str, str]]:
+        """(where, "<module>:<component>") for every custom component the theme uses."""
+        found = [("seek_bar", self.seek_bar.component),
+                 ("now_playing.artwork_component", self.now_playing.artwork_component),
+                 ("now_playing.visualizer", self.now_playing.visualizer), ("background", self.background.component)]  # fmt: skip
+        return [(where, ref) for where, ref in found if ref]
+
+
+DEFAULT_COMPONENTS = Components().model_dump(mode="json")
+# The custom-component target each theme field takes (MODULES.md, frontend.components[].target).
+REF_TARGETS = {"seek_bar": "seek_bar", "now_playing.artwork_component": "artwork",
+               "now_playing.visualizer": "visualizer", "background": "background"}  # fmt: skip
+
+
+class Requirement(_Part):
+    type: Literal["module"] = "module"
+    id: str = Field(max_length=64)
+    minimum_version: str | None = Field(default=None, max_length=32)
+
+    @field_validator("id")
+    @classmethod
+    def _id(cls, value: str) -> str:
+        if not mf.ID.fullmatch(value):
+            raise ValueError("a module id like io.github.someone.visualizer")
+        return value
+
+    @field_validator("minimum_version")
+    @classmethod
+    def _version(cls, value: str | None) -> str | None:
+        if value is not None and not mf.SEMVER.fullmatch(value):
+            raise ValueError("a version like 1.2.3")
+        return value
+
+
+class Suggestion(_Part):
+    type: Literal["template"] = "template"
+    id: str = Field(max_length=64)
+
+    @field_validator("id")
+    @classmethod
+    def _id(cls, value: str) -> str:
+        if not mf.ID.fullmatch(value):
+            raise ValueError("a template id like io.github.someone.late-night-layout")
+        return value
 
 
 class ThemeManifest(BaseModel):
@@ -113,6 +297,11 @@ class ThemeManifest(BaseModel):
     radius: int = Field(default=10, ge=0, le=24)
     font: Literal["system", "serif", "mono", "rounded"] = "system"
     images: ThemeImages = Field(default_factory=ThemeImages)
+    components: Components = Field(default_factory=Components)
+    requires: list[Requirement] = Field(
+        default_factory=list, max_length=5
+    )  # modules installed with the theme
+    suggests: list[Suggestion] = Field(default_factory=list, max_length=5)  # templates offered with the theme
 
     @field_validator("id")
     @classmethod
@@ -128,13 +317,28 @@ class ThemeManifest(BaseModel):
             raise ValueError("a version like 1.2.3")
         return value
 
+    @model_validator(mode="after")
+    def _references(self) -> ThemeManifest:
+        required = {r.id for r in self.requires}
+        if len(required) != len(self.requires):
+            raise ValueError("requires lists a module twice")
+        for where, ref in self.components.refs():
+            if ref.split(":", 1)[0] not in required:
+                raise ValueError(f"components.{where} uses a module the theme doesn't list in requires")
+        if self.components.background.style == "image" and self.images.background is None:
+            raise ValueError('components.background.style "image" needs images.background')
+        return self
+
 
 def report(modes: dict[str, Any]) -> dict[str, Any]:
     """Each mode's contrast checks: failures make a theme unusable; warnings are shown."""
     out: dict[str, Any] = {}
     for mode, colors in modes.items():
         checks = []
-        for fg, bg, minimum in CHECKS:
+        optional = [(fg, bg, m) for fg, bg, m in OPTIONAL_CHECKS if colors.get(fg) and colors.get(bg)]
+        if colors.get("waveform_played") and not colors.get("player"):
+            optional.append(("waveform_played", "background", 3.0))
+        for fg, bg, minimum in (*CHECKS, *optional):
             ratio = contrast(colors[fg], colors[bg])
             checks.append(
                 {
@@ -148,6 +352,12 @@ def report(modes: dict[str, Any]) -> dict[str, Any]:
         accent = contrast(colors["accent"], colors["background"])
         warnings = ([f"The accent is {accent}:1 against the background: fine for buttons and outlines, too faint for "
                      "small accent-colored text (4.5:1)."] if accent < 4.5 else [])  # fmt: skip
+        if colors.get("waveform_rest") and colors.get("waveform_played"):
+            behind = colors.get("player") or colors["background"]
+            if contrast(colors["waveform_rest"], behind) < 1.5:
+                warnings.append(
+                    "The unplayed part of the waveform is hard to see against its background (below 1.5:1)."
+                )
         out[mode] = {"checks": checks, "ok": all(c["ok"] for c in checks), "warnings": warnings}
     return out
 
@@ -170,7 +380,7 @@ def validate(data: Any) -> ThemeManifest:
                                manifest.maximum_sonara_version)  # fmt: skip
     if problems:
         raise ValidationFailed({"theme.minimum_sonara_version": problems})
-    checks = report({m: c.model_dump() for m, c in manifest.modes.items()})
+    checks = report({m: c.model_dump(exclude_none=True) for m, c in manifest.modes.items()})
     failing = {f"theme.modes.{mode}": [f"{c['foreground']} on {c['background']} is {c['ratio']}:1 (needs {c['minimum']}:1)"
                                        for c in result["checks"] if not c["ok"]]
                for mode, result in checks.items() if not result["ok"]}  # fmt: skip
@@ -215,29 +425,91 @@ def install(db: Session, user: User | None, data: Any, *, source: str, official:
     ):
         raise Conflict(f"Version {theme.version} is already installed.")
     preview = _image(db, manifest.images.preview)
-    background = _image(db, manifest.images.background)
+    backgrounds: dict[str, Any] = {}
+    for area, field in (("main", "background"), ("sidebar", "sidebar"), ("player", "player"), ("panel", "panel"),
+                        ("login", "login")):  # fmt: skip
+        image = getattr(manifest.images, field)
+        if image is not None:
+            backgrounds[area] = {
+                "artwork_id": str(_image(db, image)),
+                "fit": image.fit,
+                "opacity": image.opacity,
+            }
     if theme is None:
         theme = Theme(id=manifest.id, source=source, modes={})
         db.add(theme)
     theme.name, theme.version, theme.author = manifest.name, manifest.version, manifest.author
     theme.license, theme.description, theme.source = manifest.license, manifest.description, source
     theme.official, theme.manifest_url = official, manifest_url
-    theme.modes = {m: c.model_dump() for m, c in manifest.modes.items()}
+    theme.modes = {m: c.model_dump(exclude_none=True) for m, c in manifest.modes.items()}
     theme.radius, theme.font = manifest.radius, manifest.font
-    theme.preview_artwork_id, theme.background_artwork_id = preview, background
+    theme.preview_artwork_id = preview
+    theme.background_artwork_id = (
+        uuid.UUID(backgrounds["main"]["artwork_id"]) if "main" in backgrounds else None
+    )
+    theme.backgrounds = backgrounds
+    theme.components = manifest.components.model_dump(mode="json", exclude_defaults=True)
+    theme.requires = [r.model_dump(mode="json") for r in manifest.requires]
+    theme.suggests = [r.model_dump(mode="json") for r in manifest.suggests]
     theme.installed_by_id = user.id if user else None
     db.flush()
     return theme, action
 
 
-def theme_json(theme: Theme) -> dict[str, Any]:
+def components(theme: Theme | None) -> dict[str, Any]:
+    """Every part's variant: the theme's choices over Sonara's defaults (``theme`` None: the defaults)."""
+    return Components.model_validate(theme.components if theme else {}).model_dump(mode="json")
+
+
+def requirements(db: Session, theme: Theme) -> list[dict[str, Any]]:
+    """The modules a theme requires and whether they're here: enabled, installed (not enabled), outdated, missing."""
+    from sonara.models import Module
+
+    out = []
+    for req in theme.requires or []:
+        module = db.get(Module, req["id"])
+        minimum = req.get("minimum_version")
+        if module is None:
+            state = "missing"
+        elif minimum and mf.parse_version(module.version) < mf.parse_version(minimum):
+            state = "outdated"
+        else:
+            state = "enabled" if module.status == "enabled" else "installed"
+        out.append({"id": req["id"], "minimum_version": minimum, "status": state,
+                    "name": module.name if module else None, "version": module.version if module else None})  # fmt: skip
+    return out
+
+
+def theme_json(theme: Theme, db: Session | None = None) -> dict[str, Any]:
+    """A theme for the API; with ``db``, its required modules carry their status here."""
     art = "/api/v1/artwork/{}".format
-    return {"id": theme.id, "name": theme.name, "version": theme.version, "author": theme.author, "license": theme.license,
-            "description": theme.description, "official": theme.official, "source": theme.source, "enabled": theme.enabled,
-            "modes": theme.modes, "radius": theme.radius, "font": theme.font,
-            "preview_url": art(theme.preview_artwork_id) if theme.preview_artwork_id else None,
-            "background_url": art(theme.background_artwork_id) if theme.background_artwork_id else None,
-            "contrast": report(theme.modes), "installed_at": theme.created_at, "updated_at": theme.updated_at}  # fmt: skip
+    backgrounds = {area: {"url": art(b["artwork_id"]), "fit": b.get("fit", "top"), "opacity": b.get("opacity", 1.0)}
+                   for area, b in (theme.backgrounds or {}).items()}  # fmt: skip
+    if not backgrounds and theme.background_artwork_id:  # installed before Phase 26
+        backgrounds["main"] = {"url": art(theme.background_artwork_id), "fit": "top", "opacity": 1.0}
+    return {
+        "id": theme.id,
+        "name": theme.name,
+        "version": theme.version,
+        "author": theme.author,
+        "license": theme.license,
+        "description": theme.description,
+        "official": theme.official,
+        "source": theme.source,
+        "enabled": theme.enabled,
+        "modes": theme.modes,
+        "radius": theme.radius,
+        "font": theme.font,
+        "components": components(theme),
+        "preview_url": art(theme.preview_artwork_id) if theme.preview_artwork_id else None,
+        "background_url": backgrounds["main"]["url"] if "main" in backgrounds else None,
+        "backgrounds": backgrounds,
+        "requires": requirements(db, theme) if db is not None else list(theme.requires or []),
+        "suggests": list(theme.suggests or []),
+        "contrast": report(theme.modes),
+        "installed_at": theme.created_at,
+        "updated_at": theme.updated_at,
+    }
 
 
 def list_themes(db: Session, *, include_disabled: bool = False) -> list[Theme]:
@@ -259,3 +531,27 @@ def usable(db: Session, theme_id: str) -> Theme:
     if theme is None or not theme.enabled:
         raise ValidationFailed({"theme_id": ["that theme isn't installed"]})
     return theme
+
+
+def schema_document() -> str:
+    """The theme format as JSON Schema (``docs/theme-schema-v1.json``), for theme authors' editors and tools.
+
+    uv run python -m sonara.services.themes > ../docs/theme-schema-v1.json
+    """
+    import json
+
+    schema = ThemeManifest.model_json_schema()
+    document = {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$id": "https://raw.githubusercontent.com/Open-Sonara/Sonara/main/docs/theme-schema-v1.json",
+        "description": "A Sonara theme (theme.json). Sonara also checks contrast and refuses stylesheets and "
+        "scripts; see THEMES.md in Open-Sonara/Sonara-Docs.",
+        **schema,
+    }
+    return json.dumps(document, indent=2, ensure_ascii=False) + "\n"
+
+
+if __name__ == "__main__":  # pragma: no cover
+    import sys
+
+    sys.stdout.write(schema_document())

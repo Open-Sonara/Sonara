@@ -160,7 +160,11 @@ class LayoutConfig(_Strict):
     right: RightPanel = Field(default_factory=RightPanel)
     player: Literal["bar", "fullscreen"] = "bar"
     density: Literal["comfortable", "compact"] = "comfortable"
-    home: Literal["default", "discovery", "library", "management"] = "default"
+    # a built-in Home, or a module's page ("module:<module id>:<sidebar item>") used as Home
+    home: str = Field(
+        default="default",
+        pattern=r"^(default|discovery|library|management|module:[a-z0-9][a-z0-9.-]{0,63}:[a-z0-9][a-z0-9_.-]{0,39})$",
+    )
 
 
 @dataclass(frozen=True, slots=True)

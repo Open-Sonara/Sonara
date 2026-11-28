@@ -112,6 +112,11 @@
       "description": "Receive user.created events (user name only).",
       "sonara_permissions": [],
       "scopes": []
+    },
+    "ui:custom_code": {
+      "description": "Show its own interface code (custom components) in people's browsers, in a sandbox without network access or access to Sonara; only the files listed in its manifest, checked by checksum.",
+      "sonara_permissions": [],
+      "scopes": []
     }
   },
   "events": {
@@ -238,7 +243,7 @@
       "supported": true
     },
     "ui_extension": {
-      "interface": "declarative user-interface extensions",
+      "interface": "declarative user-interface extensions, slots and (with ui:custom_code) sandboxed components",
       "supported": true
     },
     "audio_analysis": {
@@ -308,8 +313,144 @@
     "metadata_fields",
     "rewind_cards",
     "right_panels",
-    "themes"
+    "themes",
+    "slots",
+    "seek_bar_markers",
+    "components"
   ],
+  "runtimes": [
+    "container",
+    "remote",
+    "static"
+  ],
+  "slots": {
+    "home.top": {
+      "context": null,
+      "needs": null
+    },
+    "home.bottom": {
+      "context": null,
+      "needs": null
+    },
+    "library.top": {
+      "context": null,
+      "needs": null
+    },
+    "search.top": {
+      "context": null,
+      "needs": null
+    },
+    "stats.top": {
+      "context": null,
+      "needs": null
+    },
+    "stats.bottom": {
+      "context": null,
+      "needs": null
+    },
+    "queue.top": {
+      "context": null,
+      "needs": null
+    },
+    "album.header": {
+      "context": "album_id",
+      "needs": "library:read"
+    },
+    "album.footer": {
+      "context": "album_id",
+      "needs": "library:read"
+    },
+    "artist.header": {
+      "context": "artist_id",
+      "needs": "library:read"
+    },
+    "artist.footer": {
+      "context": "artist_id",
+      "needs": "library:read"
+    },
+    "playlist.header": {
+      "context": "playlist_id",
+      "needs": "playlists:read"
+    },
+    "playlist.footer": {
+      "context": "playlist_id",
+      "needs": "playlists:read"
+    },
+    "track.details": {
+      "context": "track_id",
+      "needs": "library:read"
+    },
+    "now_playing.top": {
+      "context": "track_id",
+      "needs": "playback:read"
+    },
+    "now_playing.bottom": {
+      "context": "track_id",
+      "needs": "playback:read"
+    },
+    "player.extra": {
+      "context": "track_id",
+      "needs": "playback:read"
+    },
+    "full_screen.bottom": {
+      "context": "track_id",
+      "needs": "playback:read"
+    }
+  },
+  "markers": {
+    "needs": "playback:read",
+    "kinds": [
+      "chapter",
+      "cue",
+      "highlight"
+    ],
+    "max_markers": 100,
+    "max_ranges": 50
+  },
+  "components": {
+    "needs": "ui:custom_code",
+    "targets": [
+      "embed",
+      "seek_bar",
+      "visualizer",
+      "artwork",
+      "background"
+    ],
+    "capabilities": [
+      "playback.state",
+      "playback.control",
+      "track.waveform",
+      "audio.spectrum",
+      "navigate",
+      "module.actions",
+      "storage"
+    ],
+    "listening_capabilities": [
+      "audio.spectrum",
+      "playback.state",
+      "track.waveform"
+    ],
+    "bridge_protocol": 1,
+    "asset_types": [
+      ".css",
+      ".gif",
+      ".html",
+      ".jpeg",
+      ".jpg",
+      ".js",
+      ".json",
+      ".mjs",
+      ".png",
+      ".svg",
+      ".txt",
+      ".wasm",
+      ".webp",
+      ".woff2"
+    ],
+    "max_files": 30,
+    "max_file_bytes": 2097152,
+    "max_total_bytes": 5242880
+  },
   "config_field_types": [
     "string",
     "integer",
@@ -365,7 +506,15 @@
     "badge",
     "link",
     "button",
-    "divider"
+    "divider",
+    "chips",
+    "properties",
+    "progress",
+    "callout",
+    "albums",
+    "artists",
+    "input",
+    "columns"
   ],
   "badge_tones": [
     "neutral",
@@ -390,6 +539,7 @@
   "signature": {
     "header": "X-Sonara-Signature",
     "format": "sha256=<hex HMAC-SHA256(secret, '<timestamp>.<METHOD>.<path>.<body>')>",
+    "path": "the request path including its query string, as sent (e.g. /sonara/v1/ui/slots/x?album_id=…)",
     "max_skew_s": 300,
     "vector": {
       "secret": "k",

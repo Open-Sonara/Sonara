@@ -6,6 +6,7 @@ import uuid
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Query, Response, status
+from fastapi.responses import Response as RawResponse
 from pydantic import Field, model_validator
 
 from sonara.api.deps import DB, ClientIP, CurrentUser, no_demo, require
@@ -13,6 +14,7 @@ from sonara.core.errors import ValidationFailed
 from sonara.models import Module, User, WebhookDelivery, WebhookSubscription
 from sonara.schemas.common import Items, Schema, UTCDateTime
 from sonara.services import audit, hooks
+from sonara.services.modules import assets as module_assets
 from sonara.services.modules import extensions, registry
 from sonara.services.modules import manifest as mf
 from sonara.services.modules import service as svc
@@ -57,7 +59,7 @@ class ModuleOut(Schema):
     version: str
     update_available: str | None
     runtime: str
-    entrypoint: str
+    entrypoint: str | None
     manifest_url: str | None
     capabilities: list[dict[str, str]]
     status: str
@@ -81,6 +83,8 @@ class ModuleDetailOut(ModuleOut):
     frontend: dict[str, Any]
     provider: dict[str, Any] | None
     versions: list[dict[str, Any]]
+    # custom component files: declared, stored, the version stored, why they couldn't be fetched, where from
+    assets: dict[str, Any]
 
 
 def _module(db: DB, module: Module, *, detail: bool = False) -> ModuleOut:
@@ -113,7 +117,8 @@ def _module(db: DB, module: Module, *, detail: bool = False) -> ModuleOut:
                                     .order_by(ModuleVersion.installed_at.desc()))]  # fmt: skip
     return ModuleDetailOut(**base, config_schema=module.manifest.get("config_schema") or {},
                            config=svc.config_values(db, module), frontend=module.manifest.get("frontend") or {},
-                           provider=module.manifest.get("provider"), versions=versions)  # fmt: skip
+                           provider=module.manifest.get("provider"), versions=versions,
+                           assets=module_assets.status(db, module))  # fmt: skip
 
 
 # --- administration -------------------------------------------------------------------------------------------
@@ -330,6 +335,39 @@ def unregister_module(module_id: str, db: DB, user: Admin, remove_data: bool = F
 def module_ui(module_id: str, source: str, db: DB, user: CurrentUser) -> dict[str, Any]:
     """A page, card or panel of a module (declarative blocks only)."""
     return extensions.ui(db, user, module_id, "/" + source)
+
+
+@router.get("/modules/{module_id}/slots/{item_id}")
+def module_slot(
+    module_id: str,
+    item_id: str,
+    db: DB,
+    user: CurrentUser,
+    track_id: uuid.UUID | None = None,
+    album_id: uuid.UUID | None = None,
+    artist_id: uuid.UUID | None = None,
+    playlist_id: uuid.UUID | None = None,
+) -> dict[str, Any]:
+    """Content a module puts in one of the web app's places, for that place's context (exactly one of the ids,
+    or none: see the slot list in MODULES.md)."""
+    given = {"track_id": track_id, "album_id": album_id, "artist_id": artist_id, "playlist_id": playlist_id}
+    return extensions.slot(db, user, module_id, item_id, given)
+
+
+@router.get("/modules/{module_id}/markers/{item_id}")
+def module_markers(
+    module_id: str, item_id: str, track_id: uuid.UUID, db: DB, user: CurrentUser
+) -> dict[str, Any]:
+    """Marks and ranges on the seek bar for the track being played."""
+    return extensions.markers(db, user, module_id, item_id, track_id)
+
+
+@router.get("/modules/{module_id}/ui-assets/{token}/{path:path}", include_in_schema=True)
+def module_asset(module_id: str, token: str, path: str, db: DB) -> RawResponse:
+    """A file of a module's custom components, served in a sandbox (no sign-in: the address carries a token that
+    changes daily; get current addresses from ``GET /modules/extensions``)."""
+    data, content_type = module_assets.serve(db, module_id, token, path)
+    return RawResponse(data, media_type=content_type, headers=module_assets.HEADERS)
 
 
 class ActionIn(Schema):

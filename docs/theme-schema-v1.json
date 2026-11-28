@@ -1,0 +1,994 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/Open-Sonara/Sonara/main/docs/theme-schema-v1.json",
+  "description": "A Sonara theme (theme.json). Sonara also checks contrast and refuses stylesheets and scripts; see THEMES.md in Open-Sonara/Sonara-Docs.",
+  "$defs": {
+    "Background": {
+      "additionalProperties": false,
+      "properties": {
+        "style": {
+          "default": "solid",
+          "enum": [
+            "solid",
+            "gradient",
+            "glow",
+            "image"
+          ],
+          "title": "Style",
+          "type": "string"
+        },
+        "gradient_angle": {
+          "default": 180,
+          "maximum": 360,
+          "minimum": 0,
+          "title": "Gradient Angle",
+          "type": "integer"
+        },
+        "component": {
+          "anyOf": [
+            {
+              "pattern": "^[a-z0-9][a-z0-9-]*(\\.[a-z0-9][a-z0-9-]*)+:[a-z0-9][a-z0-9_.-]{0,39}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Component"
+        }
+      },
+      "title": "Background",
+      "type": "object"
+    },
+    "Buttons": {
+      "additionalProperties": false,
+      "properties": {
+        "shape": {
+          "default": "rounded",
+          "enum": [
+            "pill",
+            "rounded",
+            "square"
+          ],
+          "title": "Shape",
+          "type": "string"
+        },
+        "style": {
+          "default": "solid",
+          "enum": [
+            "solid",
+            "soft",
+            "outline"
+          ],
+          "title": "Style",
+          "type": "string"
+        }
+      },
+      "title": "Buttons",
+      "type": "object"
+    },
+    "Cards": {
+      "additionalProperties": false,
+      "properties": {
+        "artwork_radius": {
+          "anyOf": [
+            {
+              "maximum": 48,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Artwork Radius"
+        },
+        "artists": {
+          "default": "circle",
+          "enum": [
+            "circle",
+            "rounded",
+            "square"
+          ],
+          "title": "Artists",
+          "type": "string"
+        },
+        "shadow": {
+          "default": "none",
+          "enum": [
+            "none",
+            "soft",
+            "glow"
+          ],
+          "title": "Shadow",
+          "type": "string"
+        },
+        "hover": {
+          "default": "lift",
+          "enum": [
+            "none",
+            "lift",
+            "glow",
+            "zoom"
+          ],
+          "title": "Hover",
+          "type": "string"
+        },
+        "titles": {
+          "default": "below",
+          "enum": [
+            "below",
+            "overlay"
+          ],
+          "title": "Titles",
+          "type": "string"
+        }
+      },
+      "title": "Cards",
+      "type": "object"
+    },
+    "Colors": {
+      "additionalProperties": false,
+      "properties": {
+        "background": {
+          "title": "Background",
+          "type": "string"
+        },
+        "surface": {
+          "title": "Surface",
+          "type": "string"
+        },
+        "surface_alt": {
+          "title": "Surface Alt",
+          "type": "string"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        },
+        "text_muted": {
+          "title": "Text Muted",
+          "type": "string"
+        },
+        "accent": {
+          "title": "Accent",
+          "type": "string"
+        },
+        "accent_text": {
+          "title": "Accent Text",
+          "type": "string"
+        },
+        "border": {
+          "title": "Border",
+          "type": "string"
+        },
+        "danger": {
+          "title": "Danger",
+          "type": "string"
+        },
+        "success": {
+          "title": "Success",
+          "type": "string"
+        },
+        "warning": {
+          "title": "Warning",
+          "type": "string"
+        },
+        "focus": {
+          "title": "Focus",
+          "type": "string"
+        },
+        "sidebar": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Sidebar"
+        },
+        "player": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Player"
+        },
+        "panel": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Panel"
+        },
+        "glow": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Glow"
+        },
+        "waveform_played": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Waveform Played"
+        },
+        "waveform_rest": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Waveform Rest"
+        }
+      },
+      "required": [
+        "background",
+        "surface",
+        "surface_alt",
+        "text",
+        "text_muted",
+        "accent",
+        "accent_text",
+        "border",
+        "danger",
+        "success",
+        "warning",
+        "focus"
+      ],
+      "title": "Colors",
+      "type": "object"
+    },
+    "Components": {
+      "additionalProperties": false,
+      "properties": {
+        "seek_bar": {
+          "$ref": "#/$defs/SeekBar"
+        },
+        "player_bar": {
+          "$ref": "#/$defs/PlayerBar"
+        },
+        "now_playing": {
+          "$ref": "#/$defs/NowPlaying"
+        },
+        "sidebar": {
+          "$ref": "#/$defs/Sidebar"
+        },
+        "cards": {
+          "$ref": "#/$defs/Cards"
+        },
+        "buttons": {
+          "$ref": "#/$defs/Buttons"
+        },
+        "track_rows": {
+          "$ref": "#/$defs/TrackRows"
+        },
+        "headers": {
+          "$ref": "#/$defs/Headers"
+        },
+        "background": {
+          "$ref": "#/$defs/Background"
+        },
+        "typography": {
+          "$ref": "#/$defs/Typography"
+        },
+        "effects": {
+          "$ref": "#/$defs/Effects"
+        },
+        "icons": {
+          "$ref": "#/$defs/Icons"
+        }
+      },
+      "title": "Components",
+      "type": "object"
+    },
+    "Effects": {
+      "additionalProperties": false,
+      "properties": {
+        "glow": {
+          "default": "none",
+          "enum": [
+            "none",
+            "soft",
+            "strong"
+          ],
+          "title": "Glow",
+          "type": "string"
+        },
+        "blur": {
+          "default": false,
+          "title": "Blur",
+          "type": "boolean"
+        },
+        "motion": {
+          "default": "full",
+          "enum": [
+            "full",
+            "reduced",
+            "none"
+          ],
+          "title": "Motion",
+          "type": "string"
+        },
+        "borders": {
+          "default": "subtle",
+          "enum": [
+            "none",
+            "subtle",
+            "strong"
+          ],
+          "title": "Borders",
+          "type": "string"
+        },
+        "scrollbars": {
+          "default": "default",
+          "enum": [
+            "thin",
+            "default"
+          ],
+          "title": "Scrollbars",
+          "type": "string"
+        }
+      },
+      "title": "Effects",
+      "type": "object"
+    },
+    "Headers": {
+      "additionalProperties": false,
+      "properties": {
+        "style": {
+          "default": "plain",
+          "enum": [
+            "plain",
+            "gradient",
+            "artwork_blur",
+            "glow"
+          ],
+          "title": "Style",
+          "type": "string"
+        }
+      },
+      "title": "Headers",
+      "type": "object"
+    },
+    "Icons": {
+      "additionalProperties": false,
+      "properties": {
+        "stroke": {
+          "default": "regular",
+          "enum": [
+            "thin",
+            "regular",
+            "bold"
+          ],
+          "title": "Stroke",
+          "type": "string"
+        }
+      },
+      "title": "Icons",
+      "type": "object"
+    },
+    "NowPlaying": {
+      "additionalProperties": false,
+      "properties": {
+        "artwork": {
+          "default": "rounded",
+          "enum": [
+            "square",
+            "rounded",
+            "circle",
+            "vinyl"
+          ],
+          "title": "Artwork",
+          "type": "string"
+        },
+        "chips": {
+          "default": true,
+          "title": "Chips",
+          "type": "boolean"
+        },
+        "background": {
+          "default": "none",
+          "enum": [
+            "none",
+            "artwork_blur",
+            "glow"
+          ],
+          "title": "Background",
+          "type": "string"
+        },
+        "artwork_component": {
+          "anyOf": [
+            {
+              "pattern": "^[a-z0-9][a-z0-9-]*(\\.[a-z0-9][a-z0-9-]*)+:[a-z0-9][a-z0-9_.-]{0,39}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Artwork Component"
+        },
+        "visualizer": {
+          "anyOf": [
+            {
+              "pattern": "^[a-z0-9][a-z0-9-]*(\\.[a-z0-9][a-z0-9-]*)+:[a-z0-9][a-z0-9_.-]{0,39}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Visualizer"
+        }
+      },
+      "title": "NowPlaying",
+      "type": "object"
+    },
+    "PlayerBar": {
+      "additionalProperties": false,
+      "properties": {
+        "layout": {
+          "default": "standard",
+          "enum": [
+            "standard",
+            "centered",
+            "compact",
+            "floating"
+          ],
+          "title": "Layout",
+          "type": "string"
+        },
+        "artwork": {
+          "default": "rounded",
+          "enum": [
+            "square",
+            "rounded",
+            "circle",
+            "hidden"
+          ],
+          "title": "Artwork",
+          "type": "string"
+        },
+        "background": {
+          "default": "solid",
+          "enum": [
+            "solid",
+            "blur",
+            "transparent"
+          ],
+          "title": "Background",
+          "type": "string"
+        }
+      },
+      "title": "PlayerBar",
+      "type": "object"
+    },
+    "Requirement": {
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "module",
+          "default": "module",
+          "title": "Type",
+          "type": "string"
+        },
+        "id": {
+          "maxLength": 64,
+          "title": "Id",
+          "type": "string"
+        },
+        "minimum_version": {
+          "anyOf": [
+            {
+              "maxLength": 32,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Minimum Version"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "title": "Requirement",
+      "type": "object"
+    },
+    "SeekBar": {
+      "additionalProperties": false,
+      "properties": {
+        "style": {
+          "default": "waveform",
+          "enum": [
+            "plain",
+            "thin",
+            "waveform",
+            "mirrored",
+            "dots",
+            "module"
+          ],
+          "title": "Style",
+          "type": "string"
+        },
+        "bars": {
+          "default": 100,
+          "maximum": 160,
+          "minimum": 40,
+          "title": "Bars",
+          "type": "integer"
+        },
+        "gap": {
+          "default": 1,
+          "maximum": 4,
+          "minimum": 0,
+          "title": "Gap",
+          "type": "integer"
+        },
+        "rounded": {
+          "default": true,
+          "title": "Rounded",
+          "type": "boolean"
+        },
+        "component": {
+          "anyOf": [
+            {
+              "pattern": "^[a-z0-9][a-z0-9-]*(\\.[a-z0-9][a-z0-9-]*)+:[a-z0-9][a-z0-9_.-]{0,39}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Component"
+        },
+        "fallback": {
+          "default": "plain",
+          "enum": [
+            "plain",
+            "thin",
+            "waveform",
+            "mirrored",
+            "dots"
+          ],
+          "title": "Fallback",
+          "type": "string"
+        }
+      },
+      "title": "SeekBar",
+      "type": "object"
+    },
+    "Sidebar": {
+      "additionalProperties": false,
+      "properties": {
+        "style": {
+          "default": "solid",
+          "enum": [
+            "solid",
+            "transparent",
+            "glass"
+          ],
+          "title": "Style",
+          "type": "string"
+        },
+        "active": {
+          "default": "tint",
+          "enum": [
+            "pill",
+            "bar",
+            "tint"
+          ],
+          "title": "Active",
+          "type": "string"
+        },
+        "icons": {
+          "default": true,
+          "title": "Icons",
+          "type": "boolean"
+        }
+      },
+      "title": "Sidebar",
+      "type": "object"
+    },
+    "Suggestion": {
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "template",
+          "default": "template",
+          "title": "Type",
+          "type": "string"
+        },
+        "id": {
+          "maxLength": 64,
+          "title": "Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "title": "Suggestion",
+      "type": "object"
+    },
+    "ThemeImage": {
+      "additionalProperties": false,
+      "properties": {
+        "url": {
+          "pattern": "^https://\\S{4,500}$",
+          "title": "Url",
+          "type": "string"
+        },
+        "sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Sha256",
+          "type": "string"
+        },
+        "fit": {
+          "default": "top",
+          "enum": [
+            "cover",
+            "top",
+            "tile",
+            "contain"
+          ],
+          "title": "Fit",
+          "type": "string"
+        },
+        "opacity": {
+          "default": 1.0,
+          "maximum": 1.0,
+          "minimum": 0.05,
+          "title": "Opacity",
+          "type": "number"
+        }
+      },
+      "required": [
+        "url",
+        "sha256"
+      ],
+      "title": "ThemeImage",
+      "type": "object"
+    },
+    "ThemeImages": {
+      "additionalProperties": false,
+      "properties": {
+        "preview": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ThemeImage"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "background": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ThemeImage"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "sidebar": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ThemeImage"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "player": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ThemeImage"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "panel": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ThemeImage"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "login": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ThemeImage"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "title": "ThemeImages",
+      "type": "object"
+    },
+    "TrackRows": {
+      "additionalProperties": false,
+      "properties": {
+        "striped": {
+          "default": false,
+          "title": "Striped",
+          "type": "boolean"
+        },
+        "artwork": {
+          "default": true,
+          "title": "Artwork",
+          "type": "boolean"
+        },
+        "numbers": {
+          "default": true,
+          "title": "Numbers",
+          "type": "boolean"
+        },
+        "hover": {
+          "default": "tint",
+          "enum": [
+            "tint",
+            "outline"
+          ],
+          "title": "Hover",
+          "type": "string"
+        }
+      },
+      "title": "TrackRows",
+      "type": "object"
+    },
+    "Typography": {
+      "additionalProperties": false,
+      "properties": {
+        "heading_font": {
+          "anyOf": [
+            {
+              "enum": [
+                "system",
+                "serif",
+                "mono",
+                "rounded"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Heading Font"
+        },
+        "scale": {
+          "default": 1.0,
+          "maximum": 1.25,
+          "minimum": 0.85,
+          "title": "Scale",
+          "type": "number"
+        },
+        "heading_weight": {
+          "default": 700,
+          "enum": [
+            400,
+            500,
+            600,
+            700,
+            800
+          ],
+          "title": "Heading Weight",
+          "type": "integer"
+        },
+        "letter_spacing": {
+          "default": "normal",
+          "enum": [
+            "tight",
+            "normal",
+            "wide"
+          ],
+          "title": "Letter Spacing",
+          "type": "string"
+        },
+        "uppercase_labels": {
+          "default": false,
+          "title": "Uppercase Labels",
+          "type": "boolean"
+        }
+      },
+      "title": "Typography",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "id": {
+      "maxLength": 64,
+      "title": "Id",
+      "type": "string"
+    },
+    "type": {
+      "const": "theme",
+      "default": "theme",
+      "title": "Type",
+      "type": "string"
+    },
+    "name": {
+      "maxLength": 60,
+      "minLength": 1,
+      "title": "Name",
+      "type": "string"
+    },
+    "version": {
+      "maxLength": 32,
+      "title": "Version",
+      "type": "string"
+    },
+    "author": {
+      "default": "",
+      "maxLength": 200,
+      "title": "Author",
+      "type": "string"
+    },
+    "license": {
+      "default": "",
+      "maxLength": 64,
+      "title": "License",
+      "type": "string"
+    },
+    "description": {
+      "default": "",
+      "maxLength": 500,
+      "title": "Description",
+      "type": "string"
+    },
+    "homepage": {
+      "anyOf": [
+        {
+          "pattern": "^https://\\S{4,500}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Homepage"
+    },
+    "sonara_api_version": {
+      "default": "1",
+      "title": "Sonara Api Version",
+      "type": "string"
+    },
+    "minimum_sonara_version": {
+      "default": "1.0.0",
+      "title": "Minimum Sonara Version",
+      "type": "string"
+    },
+    "maximum_sonara_version": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Maximum Sonara Version"
+    },
+    "modes": {
+      "additionalProperties": {
+        "$ref": "#/$defs/Colors"
+      },
+      "minProperties": 1,
+      "propertyNames": {
+        "enum": [
+          "dark",
+          "light"
+        ]
+      },
+      "title": "Modes",
+      "type": "object"
+    },
+    "radius": {
+      "default": 10,
+      "maximum": 24,
+      "minimum": 0,
+      "title": "Radius",
+      "type": "integer"
+    },
+    "font": {
+      "default": "system",
+      "enum": [
+        "system",
+        "serif",
+        "mono",
+        "rounded"
+      ],
+      "title": "Font",
+      "type": "string"
+    },
+    "images": {
+      "$ref": "#/$defs/ThemeImages"
+    },
+    "components": {
+      "$ref": "#/$defs/Components"
+    },
+    "requires": {
+      "items": {
+        "$ref": "#/$defs/Requirement"
+      },
+      "maxItems": 5,
+      "title": "Requires",
+      "type": "array"
+    },
+    "suggests": {
+      "items": {
+        "$ref": "#/$defs/Suggestion"
+      },
+      "maxItems": 5,
+      "title": "Suggests",
+      "type": "array"
+    }
+  },
+  "required": [
+    "id",
+    "name",
+    "version",
+    "modes"
+  ],
+  "title": "ThemeManifest",
+  "type": "object"
+}

@@ -172,8 +172,15 @@ def decide(
     if module.status == "enabled":
         _sync_account(db, module)  # the service account follows the decision right away
         _push(db, module)
+        _sync_assets(db, module)  # granting or revoking ui:custom_code fetches or removes component files
     hooks.forget_targets()
     return permissions(db, module.id)
+
+
+def _sync_assets(db: Session, module: Module, *, force: bool = False) -> str | None:
+    from sonara.services.modules import assets
+
+    return assets.sync(db, module, force=force)
 
 
 # --- the service account --------------------------------------------------------------------------------------
@@ -250,6 +257,8 @@ def config_values(db: Session, module: Module, *, reveal: bool = False) -> dict[
 
 def _push(db: Session, module: Module) -> str | None:
     """Send the connection details and configuration to the module; returns a warning when it can't."""
+    if module.runtime == "static":
+        return None  # nothing to tell: it has no service
     body = {**connection(db, module), "config": config_values(db, module, reveal=True),
             "events": module.manifest.get("events") or []}  # fmt: skip
     try:
@@ -272,6 +281,7 @@ def enable(db: Session, user: User, module: Module) -> str | None:
 
     registry.forget_modules()
     warning = _push(db, module)
+    warning = _sync_assets(db, module) or warning
     check_health(db, module)
     client.record(db, module, "lifecycle", "ok", "enabled")
     audit.record(db, "module.enable", actor=user, target_type="module", details={"module": module.id})
@@ -374,6 +384,14 @@ def _check(spec: dict[str, Any], value: Any) -> str | None:
 
 def check_health(db: Session, module: Module) -> str:
     """Ask the module how it is (``GET /sonara/v1/health``): healthy, degraded or unhealthy."""
+    if module.runtime == "static":
+        module.health, module.health_checked_at = "healthy", utcnow()
+        module.health_detail = ("Static module: no service to check." if not module.assets_error
+                                else f"Its files couldn't be downloaded: {module.assets_error}")  # fmt: skip
+        if module.assets_error:
+            module.health = "degraded"
+        db.flush()
+        return module.health
     try:
         data = client.call(db, module, "GET", "/health", kind="health", timeout=5.0, require_enabled=False)
         state = str(data.get("status") or "ok")
@@ -392,6 +410,8 @@ def check_health(db: Session, module: Module) -> str:
 def reload(db: Session, user: User, module: Module) -> dict[str, Any]:
     """Push the connection details again, check health, and look for a newer manifest at its address."""
     warning = _push(db, module) if module.status == "enabled" else None
+    if module.status == "enabled":
+        warning = _sync_assets(db, module, force=True) or warning
     health = check_health(db, module)
     if module.manifest_url:
         try:
@@ -425,6 +445,7 @@ def update(
     if module.status == "enabled":
         _sync_account(db, module)
         _push(db, module)
+        _sync_assets(db, module)
     client.record(db, module, "lifecycle", "ok", f"updated {previous} → {manifest.version}")
     audit.record(db, "module.update", actor=user, target_type="module",
                  details={"module": module.id, "from": previous, "to": manifest.version})  # fmt: skip
