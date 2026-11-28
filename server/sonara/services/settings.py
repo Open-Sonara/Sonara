@@ -378,6 +378,18 @@ class DuplicateSettings(_Group):
     show_related: bool = True
 
 
+class VideoSettings(_Group):
+    """Music videos. YouTube videos play in YouTube's embedded player; local and uploaded files stream from
+    Sonara (converted with FFmpeg when browsers can't play them). Audio never depends on videos."""
+
+    enabled: bool = True
+    auto_match: bool = False  # search YouTube for official videos of tracks as they are added
+    allow_uploads: bool = True
+    max_upload_mb: int = Field(default=2048, ge=10, le=51200)
+    quota_gb: int = Field(default=50, ge=1, le=100000)
+    transcode: bool = True
+
+
 class InboxRule(BaseModel):
     """Send matching files to another library. Rules are tried by ``priority`` (lowest first)."""
 
@@ -477,6 +489,7 @@ GROUPS: dict[str, type[_Group]] = {
     "recognition": RecognitionSettings,
     "duplicates": DuplicateSettings,
     "inbox": InboxSettings,
+    "videos": VideoSettings,
 }
 _INTERNAL_GROUPS: dict[str, type[_Group]] = {"setup": SetupState, "update_state": UpdateState}
 

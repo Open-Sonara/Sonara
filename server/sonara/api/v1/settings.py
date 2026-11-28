@@ -26,6 +26,7 @@ _GROUP_PERMISSIONS = {
     "recognition": "metadata.edit",
     "duplicates": "library.manage",
     "inbox": "library.manage",
+    "videos": "library.manage",
 }
 
 

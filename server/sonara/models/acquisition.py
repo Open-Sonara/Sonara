@@ -94,6 +94,10 @@ class DownloadJob(UUIDPrimaryKey, Base):
     message: Mapped[str | None] = mapped_column(Text)
     result_track_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("tracks.id", ondelete="SET NULL"))
     result_path: Mapped[str | None] = mapped_column(Text)
+    media: Mapped[str] = mapped_column(String(8), nullable=False, server_default="audio")  # audio | video
+    result_video_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("music_videos.id", ondelete="SET NULL")
+    )
     created_at: Mapped[datetime] = mapped_column(server_default=func.now(), nullable=False)
     started_at: Mapped[datetime | None]
     finished_at: Mapped[datetime | None]

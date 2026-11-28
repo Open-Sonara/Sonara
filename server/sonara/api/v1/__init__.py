@@ -31,6 +31,7 @@ from sonara.api.v1 import (
     subscriptions,
     system,
     users,
+    videos,
 )
 
 router = APIRouter(prefix="/api/v1")
@@ -65,5 +66,6 @@ for module in (
     subscriptions,
     integrations,
     providers,
+    videos,
 ):
     router.include_router(module.router)

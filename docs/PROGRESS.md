@@ -27,7 +27,7 @@ _Last updated: 2026-11-28_
 | Web | Persistent player store (queue logic, Media Session) | ✅ | Wired to real tracks with the Phase 2 UI |
 | Deploy | Server, web, gateway Dockerfiles; docker-compose.yml; .env.example | 🚧 | Caddyfile validated locally; images build in CI |
 | CI/CD | Lint/type/test workflows; multi-arch GHCR publishing | 🚧 | |
-| Tests | Backend unit + integration (399 tests through Phase 15) | ✅ | Spotify and MusicBrainz against mock web services; audio analysis against synthesized signals |
+| Tests | Backend unit + integration (404 tests through Phase 16) | ✅ | Spotify and MusicBrainz against mock web services; audio analysis against synthesized signals |
 | Tests | Playwright e2e (setup, auth, admin, library, playlists, imports, downloads, subscriptions, integrations, metadata, review, smart playlists, discovery, lyrics, Connect, sharing, statistics, security, administration, layout, mobile — 43 tests) | ✅ | Passed locally against API + worker + scheduler behind the real Caddy config; CI blocked by GitHub billing lock |
 | Docs | README, INSTALLATION, CONFIGURATION, TROUBLESHOOTING, API, SECURITY, CONTRIBUTING, AGENTS, CHANGELOG | ✅ | Kept current with each change |
 
@@ -148,7 +148,7 @@ _Last updated: 2026-11-28_
 | 13 | Sonara Rewind (§40) | 🚧 Backend done (migration 0024, `/rewind`); web next |
 | 14 | Public Now Playing API, events, API keys and widgets (§36) | 🚧 Backend done (migration 0025, docs/DEVELOPERS.md); web next |
 | 15 | Multi-provider integrations (§38) | 🚧 Backend done (migration 0026, provider interface, link import, history import); web next |
-| 16 | Music videos (§37) | ⬜ |
+| 16 | Music videos (§37) | 🚧 Backend done (migration 0027, `/videos`, video downloads); web next |
 
 ## Known gaps / decisions pending
 - GitHub Actions workflows are manual-only (`workflow_dispatch`). Automatic CI and image publishing on version tags are switched back on by the maintainer when 1.0.0 images should be published (run the workflow by hand until then). Docker is not available on the primary development machine, so container builds are verified once CI runs again.

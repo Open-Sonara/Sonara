@@ -11,6 +11,16 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
   then on AcoustID with your own key (`SONARA_ACOUSTID_API_KEY`). Confident matches are applied automatically,
   the rest wait for review with play-while-you-review, bulk approval and rejection; MusicBrainz then fills in the
   release, genres and artwork. `/api/v1/recognition`, the `recognition` settings group, migration 0022.
+- Music videos (Phase 16):
+  - Tracks can have official, lyric, live, acoustic, visualizer, user and alternate videos.
+  - YouTube videos play in YouTube's privacy-enhanced embedded player.
+  - Local and uploaded videos (MP4, WebM, MOV, MKV) stream with range support. FFmpeg reads their details, makes thumbnails and converts what browsers can't play.
+  - Automatic matching prefers official videos and never suggests covers, art tracks, or live and remix videos of studio recordings; uncertain matches wait for review.
+  - Links have sync offsets for audio/video switching.
+  - Upload limits and a storage quota.
+  - Local copies of authorized YouTube videos can be downloaded on request or automatically for liked songs, playlists or artists.
+  - Now Playing reports when a video is available.
+  - Migration 0027.
 - Music services (Phase 15): one provider interface with declared capabilities and structured errors for Spotify,
   YouTube and YouTube Music, Deezer, Apple Music (public catalog), MusicBrainz, ListenBrainz and the local library;
   paste any supported link to see what it contains and how it matches your library, then import it through the

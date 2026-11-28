@@ -1,0 +1,192 @@
+"""Music videos: a track's videos, review of suggestions, local and uploaded files, streaming, preferences."""
+
+from __future__ import annotations
+
+import uuid
+from typing import Annotated, Any, Literal
+
+from fastapi import APIRouter, Depends, File, Form, Query, UploadFile, status
+from fastapi.responses import FileResponse, JSONResponse
+from pydantic import Field
+
+from sonara.api.deps import DB, ClientIP, require
+from sonara.core.errors import NotFound
+from sonara.models import MusicVideo, Track, User
+from sonara.models.videos import VIDEO_KINDS
+from sonara.schemas.common import Schema
+from sonara.services import audit
+from sonara.services.videos import service as videos
+from sonara.worker import dispatch
+
+router = APIRouter(tags=["videos"])
+Viewer = Annotated[User, Depends(require("library.stream"))]
+Editor = Annotated[User, Depends(require("metadata.edit"))]
+Manager = Annotated[User, Depends(require("library.manage"))]
+Requester = Annotated[User, Depends(require("acquisition.request"))]
+Kind = Literal["official", "lyric", "live", "acoustic", "visualizer", "user", "alternate"]
+
+
+class AddVideoIn(Schema):
+    url: str = Field(min_length=10, max_length=500)
+    kind: Kind | None = None
+    title: str | None = Field(default=None, max_length=500)
+
+
+class LinkPatch(Schema):
+    status: Literal["suggested", "confirmed", "rejected"] | None = None
+    sync_offset_ms: int | None = Field(default=None, ge=-600_000, le=600_000)
+    same_recording: bool | None = None
+    is_default: bool | None = None
+    kind: Kind | None = None
+
+
+class PreferencesIn(Schema):
+    prefer_video: bool | None = None
+    auto_acquire: Literal["never", "requested", "liked", "playlists", "artists"] | None = None
+    playlist_ids: list[uuid.UUID] | None = Field(default=None, max_length=200)
+    artist_ids: list[uuid.UUID] | None = Field(default=None, max_length=200)
+    quality: Literal["auto", "original", "1080p", "720p", "480p"] | None = None
+
+
+def _track(db: DB, track_id: uuid.UUID) -> Track:
+    track = db.get(Track, track_id)
+    if track is None:
+        raise NotFound("Track not found.")
+    return track
+
+
+def _video(db: DB, video_id: uuid.UUID) -> MusicVideo:
+    video = db.get(MusicVideo, video_id)
+    if video is None:
+        raise NotFound("Video not found.")
+    return video
+
+
+def _prefs(row: Any) -> dict[str, Any]:
+    return {"prefer_video": row.prefer_video, "auto_acquire": row.auto_acquire, "playlist_ids": list(row.playlist_ids or []),
+            "artist_ids": list(row.artist_ids or []), "quality": row.quality}  # fmt: skip
+
+
+@router.get("/tracks/{track_id}/videos")
+def track_videos(track_id: uuid.UUID, db: DB, _: Viewer, include_rejected: bool = False) -> dict[str, Any]:
+    _track(db, track_id)
+    return {
+        "items": videos.links_for(db, track_id, include_rejected=include_rejected),
+        "kinds": list(VIDEO_KINDS),
+    }
+
+
+@router.post("/tracks/{track_id}/videos", status_code=status.HTTP_201_CREATED)
+def add_video(track_id: uuid.UUID, body: AddVideoIn, db: DB, user: Editor, ip: ClientIP) -> dict[str, Any]:
+    """Link a YouTube video to the track (it plays in YouTube's embedded player)."""
+    link = videos.add_youtube(db, user, _track(db, track_id), body.url, kind=body.kind, title=body.title)
+    audit.record(db, "video.link", actor=user, target_type="track", target_id=track_id, ip_address=ip,
+                 details={"video_id": str(link.video_id)})  # fmt: skip
+    return {"items": videos.links_for(db, track_id)}
+
+
+@router.post("/tracks/{track_id}/videos/match", status_code=status.HTTP_202_ACCEPTED)
+def match_videos(track_id: uuid.UUID, db: DB, _: Editor) -> dict[str, bool]:
+    """Search for the track's videos in the background (suggestions appear for review)."""
+    _track(db, track_id)
+    dispatch.enqueue_after_commit(db, "videos.match", queue="default", track_ids=[str(track_id)])
+    return {"queued": True}
+
+
+@router.patch("/tracks/{track_id}/videos/{video_id}")
+def update_link(
+    track_id: uuid.UUID, video_id: uuid.UUID, body: LinkPatch, db: DB, user: Editor
+) -> dict[str, Any]:
+    videos.update_link(db, user, track_id, video_id, body.model_dump(exclude_unset=True))
+    return {"items": videos.links_for(db, track_id, include_rejected=True)}
+
+
+@router.delete("/tracks/{track_id}/videos/{video_id}", status_code=status.HTTP_204_NO_CONTENT)
+def unlink(track_id: uuid.UUID, video_id: uuid.UUID, db: DB, _: Editor) -> None:
+    videos.unlink(db, track_id, video_id)
+
+
+@router.get("/videos/review")
+def review(db: DB, _: Editor, limit: Annotated[int, Query(ge=1, le=100)] = 50) -> dict[str, Any]:
+    """Suggested videos waiting for a decision, best first."""
+    from sqlalchemy import select
+
+    from sonara.models import TrackVideoLink
+
+    rows = db.execute(select(TrackVideoLink.track_id).where(TrackVideoLink.status == "suggested")
+                      .order_by(TrackVideoLink.confidence.desc()).limit(limit)).scalars()  # fmt: skip
+    items = []
+    for track_id in dict.fromkeys(rows):
+        track = db.get(Track, track_id)
+        if track is not None:
+            items.append({"track_id": str(track_id), "title": track.title,
+                          "videos": [v for v in videos.links_for(db, track_id) if v["status"] == "suggested"]})  # fmt: skip
+    return {"items": items}
+
+
+@router.get("/videos/{video_id}")
+def get_video(video_id: uuid.UUID, db: DB, _: Viewer) -> dict[str, Any]:
+    return videos.video_json(db, _video(db, video_id))
+
+
+@router.get("/videos/{video_id}/stream", response_model=None)
+def stream(video_id: uuid.UUID, db: DB, _: Viewer,
+           quality: Annotated[Literal["original", "1080p", "720p", "480p"], Query()] = "original") -> FileResponse | JSONResponse:  # fmt: skip
+    """A local video with range support. ``202`` while a browser-friendly copy is being prepared."""
+    _video(db, video_id)
+    found = videos.stream_path(db, video_id, quality)
+    if found is None:
+        return JSONResponse(
+            {"preparing": True, "retry_after_s": 10}, status_code=202, headers={"Retry-After": "10"}
+        )
+    path, media_type = found
+    return FileResponse(path, media_type=media_type, headers={"Cache-Control": "private, max-age=3600"})
+
+
+@router.post("/videos/{video_id}/download", status_code=status.HTTP_202_ACCEPTED)
+def download(video_id: uuid.UUID, db: DB, user: Requester) -> dict[str, Any]:
+    """Keep a local copy of a YouTube video — only from sources an administrator authorized."""
+    result = videos.request_download(db, user, _video(db, video_id))
+    return {"job_id": result.job.id, "state": result.job.state, "created": result.created}
+
+
+@router.post("/videos/upload", status_code=status.HTTP_201_CREATED)
+def upload(db: DB, user: Editor, file: Annotated[UploadFile, File()],
+           track_id: Annotated[uuid.UUID | None, Form()] = None) -> dict[str, Any]:  # fmt: skip
+    row = videos.upload(db, user, file.filename or "video.mp4", file.file, track_id=track_id)
+    assert row.video_id is not None
+    return videos.video_json(db, _video(db, row.video_id))
+
+
+@router.post("/videos/scan", status_code=status.HTTP_202_ACCEPTED)
+def scan(db: DB, _: Manager) -> dict[str, bool]:
+    dispatch.enqueue_after_commit(db, "videos.scan", queue="default")
+    return {"queued": True}
+
+
+@router.get("/videos")
+def status_overview(db: DB, _: Viewer) -> dict[str, Any]:
+    from sqlalchemy import func, select
+
+    from sonara.models import TrackVideoLink, VideoFile
+    from sonara.services.videos import media
+
+    cfg = videos.settings(db)
+    return {
+        "enabled": cfg.enabled, "videos_dir": str(videos.videos_dir()), "ffmpeg_available": media.ffmpeg() is not None,
+        "used_bytes": videos.used_bytes(db), "quota_bytes": cfg.quota_gb * 1024**3,
+        "files": db.scalar(select(func.count()).select_from(VideoFile).where(VideoFile.status == "present")) or 0,
+        "linked_tracks": db.scalar(select(func.count(func.distinct(TrackVideoLink.track_id)))
+                                   .where(TrackVideoLink.status == "confirmed")) or 0,
+        "suggestions": db.scalar(select(func.count()).select_from(TrackVideoLink).where(TrackVideoLink.status == "suggested")) or 0,
+    }  # fmt: skip
+
+
+@router.get("/me/video-preferences")
+def get_preferences(db: DB, user: Viewer) -> dict[str, Any]:
+    return _prefs(videos.preferences(db, user))
+
+
+@router.put("/me/video-preferences")
+def put_preferences(body: PreferencesIn, db: DB, user: Viewer) -> dict[str, Any]:
+    return _prefs(videos.update_preferences(db, user, body.model_dump(exclude_unset=True)))

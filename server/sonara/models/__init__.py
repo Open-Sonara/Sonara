@@ -71,6 +71,7 @@ from sonara.models.playlists import (
 from sonara.models.rewind import RewindAchievement, RewindChallenge, RewindQuiz, RewindReport
 from sonara.models.subscriptions import SourceSubscription, SourceSyncRun, SubscriptionEntry
 from sonara.models.system import AuditLog, BackupRecord, Notification, ScheduledTask, SystemSetting, Webhook
+from sonara.models.videos import MusicVideo, TrackVideoLink, VideoFile, VideoPreferences
 
 __all__ = [
     "AcquisitionSource",
@@ -107,6 +108,7 @@ __all__ = [
     "MetadataLock",
     "Mood",
     "MoodAlias",
+    "MusicVideo",
     "Notification",
     "Permission",
     "PlaybackQueue",
@@ -144,6 +146,7 @@ __all__ = [
     "TrackRecognition",
     "TrackSource",
     "TrackTag",
+    "TrackVideoLink",
     "TwoFactor",
     "User",
     "UserIdentity",
@@ -151,6 +154,8 @@ __all__ = [
     "UserRating",
     "UserRole",
     "UserTrackStatistics",
+    "VideoFile",
+    "VideoPreferences",
     "Webhook",
     "WidgetToken",
 ]

@@ -54,6 +54,7 @@ def test_ensure_system_schedules_is_idempotent(db: Session) -> None:
         "recognition.run",
         "rewind.finalize",
         "smart_playlists.refresh",
+        "videos.scan",
     ]
     assert all(r.next_run_at > utcnow() for r in rows)
     assert by_name["library.scan_scheduled"].interval_seconds == 360 * 60  # default scan interval

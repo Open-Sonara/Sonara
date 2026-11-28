@@ -184,7 +184,7 @@ def now_playing(db: Session, user: User, *, public: bool, row: PublicProfile | N
         "status": "playing" if playing else "paused",
         "track": track_json(db, track, public=public),
         "playback": playback,
-        "music_video": {"available": False},  # music videos arrive in Phase 16
+        "music_video": {"available": _video_available(db, track.id)},
     }
     if not public:
         device = db.get(Device, uuid.UUID(state["device_id"])) if state.get("device_id") else None
@@ -242,3 +242,12 @@ def public_statistics(db: Session, user: User, row: PublicProfile) -> dict[str, 
             "artists": totals["artists"], "tracks": totals["tracks"],
             "top_tracks": [track_json(db, t, public=True) for t in visible],
             "top_artists": [{"id": str(a["artist"].id), "name": a["artist"].name, "plays": a["plays"]} for a in artists]}  # fmt: skip
+
+
+def _video_available(db: Session, track_id: uuid.UUID) -> bool:
+    from sonara.services.videos import service as videos
+
+    try:
+        return videos.settings(db).enabled and videos.has_video(db, track_id)
+    except Exception:  # videos must never break Now Playing
+        return False

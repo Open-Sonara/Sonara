@@ -1049,6 +1049,57 @@ A subscription monitors a YouTube playlist or channel, or a Spotify playlist you
 
 **Spotify sources.** `url` may be a Spotify playlist link once you have [connected Spotify](#spotify-integration-). Spotify never provides audio: each sync reads the playlist's metadata (with ISRCs), matches it against your library, and for missing songs searches YouTube with the import matching engine. `automatic` downloads only candidates at or above the auto threshold; `manual_approval` queues candidates at or above the review threshold for approval. Weaker candidates stay `unmatched` with `message: "No confident YouTube match (best score N); pick one manually."` and can be picked with the acquire endpoint above. Downloads still need an authorized source that covers the YouTube result — usually a channel grant or the provider-wide grant. `authorize_source` is rejected for Spotify links (there is nothing on Spotify to authorize). If the connection breaks (revoked access, expired refresh token), syncs fail with `last_error` and the account shows `status: "error"` until you reconnect.
 
+## Music videos ✅
+
+A track can have several videos: `official`, `lyric`, `live`, `acoustic`, `visualizer`, `user` and `alternate`.
+Each video has a source:
+- **YouTube** videos play in YouTube's own embedded player (privacy-enhanced `youtube-nocookie.com`).
+- **Local** files in the videos folder (`SONARA_VIDEOS_DIR`, default `/data/videos`; scanned every six hours) and **uploaded** files stream from Sonara with range support. When a browser can't play a file as it is (for example MKV, or H.265/HEVC), FFmpeg converts it once into the cache, in the background.
+
+Audio-only playback never depends on videos.
+
+**Video** = `{ id, title, artist, kind, source (youtube | local | upload), official, channel, duration_ms, thumbnail_artwork_id, thumbnail_url, local_copy, playback }`. `playback` is one of:
+- `{ type: "youtube", embed_url, watch_url }`
+- `{ type: "file", stream_url, direct, qualities, width, height }`
+
+**Link** = `{ video, status (suggested | confirmed | rejected), confidence, same_recording, sync_offset_ms, is_default, decided_at }`:
+- `sync_offset_ms`: video time = audio time + offset, for switching between audio and video at the same moment.
+- Switch at the same position only when `same_recording` is true. Videos with intros or other arrangements are not the same recording; start them from the beginning instead of claiming a seamless switch.
+- Never play audio and video at the same time.
+
+**Automatic matching** (on request, or with `videos.auto_match` for tracks added in the last two weeks, each looked up once a month, by the `videos.scan` schedule) searches YouTube for "artist title official video":
+- Scores the title, the artist (also from the channel), official channels (the artist's channel or VEVO, "official video" in the title) and the duration.
+- Never suggests art-track ("- Topic") uploads, covers, karaoke, reactions, or live and remix videos of studio recordings.
+- A clearly official video (confidence ≥ 0.85) is confirmed; the rest wait for review. Rejected suggestions don't come back.
+
+**Local files:**
+- Technical details come from ffprobe (container, codecs, size, duration, bitrate) and a thumbnail from FFmpeg; without them, files are still catalogued.
+- Names like `Artist - Title (Official Video).mp4` are matched to tracks.
+- Supported formats: MP4, M4V, WebM, MOV and MKV. Browsers play H.264, VP8, VP9 and AV1 directly.
+
+**Endpoints:**
+- `GET /tracks/{id}/videos?include_rejected=` (`library.stream`) → `{ items: [Link], kinds }`, default and confirmed first.
+- `POST /tracks/{id}/videos` body `{ url, kind?, title? }` (`metadata.edit`) → `201 { items }` — link one YouTube video (confirmed).
+- `POST /tracks/{id}/videos/match` (`metadata.edit`) → `202` — search in the background.
+- `PATCH /tracks/{id}/videos/{video_id}` body `{ status?, sync_offset_ms? (±600 000), same_recording?, is_default?, kind? }` (`metadata.edit`) → `{ items }`.
+- `DELETE /tracks/{id}/videos/{video_id}` (`metadata.edit`) → `204`.
+- `GET /videos/review` (`metadata.edit`) → `{ items: [{ track_id, title, videos: [Link] }] }` — suggestions, best first.
+- `GET /videos/{id}` → `Video`.
+- `GET /videos/{id}/stream?quality=original|1080p|720p|480p` (`library.stream`) → the file with `Range` support.
+  - `202 { preparing, retry_after_s }` while a converted copy is made.
+  - `409` when it needs converting but FFmpeg is missing or conversion is off.
+- `POST /videos/upload` multipart `file`, optional `track_id` (`metadata.edit`) → `201 Video`. Limited by `max_upload_mb` (`422`) and `quota_gb` (`409`).
+- `POST /videos/{id}/download` (`acquisition.request`) → `202 { job_id, state, created }`. Keeps a local copy of a YouTube video (MP4, up to 1080p), only from sources an administrator authorized (`403` `not_authorized` otherwise). It is a normal download job with `media: "video"`, and the copy is linked to the same tracks.
+- `POST /videos/scan` (`library.manage`) → `202`.
+- `GET /videos` → `{ enabled, videos_dir, ffmpeg_available, used_bytes, quota_bytes, files, linked_tracks, suggestions }`.
+- `GET /me/video-preferences` · `PUT /me/video-preferences` body `{ prefer_video?, auto_acquire? (never | requested | liked | playlists | artists), playlist_ids?, artist_ids?, quality? (auto | original | 1080p | 720p | 480p) }`.
+  - `auto_acquire` other than `never`/`requested` lets the `videos.scan` schedule request local copies of confirmed official YouTube videos for your liked songs, chosen playlists or chosen artists.
+  - Only authorized sources are downloaded; the rest are skipped.
+
+**Settings group `videos`** (`library.manage`): `{ "enabled": true, "auto_match": false, "allow_uploads": true, "max_upload_mb": 2048, "quota_gb": 50, "transcode": true }`.
+
+Now Playing reports `music_video.available` when the track has a confirmed video.
+
 ## Music services ✅
 
 Sonara talks to other music services through one provider interface. Every provider declares what it supports

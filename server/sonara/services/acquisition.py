@@ -206,6 +206,7 @@ def request(
     artist_hint: str | None = None,
     force_approval: bool = False,
     subscription_entry_id: uuid.UUID | None = None,
+    media: str = "audio",
 ) -> RequestResult:
     cfg = settings(db)
     if not cfg.enabled:
@@ -222,8 +223,9 @@ def request(
             "playlist or channel under Settings → Acquisition.",
             details={"reason": "not_authorized"},
         )
-    destination_root(db, cfg)  # fail early with a helpful message if nothing can store the file
-    job_key = f"acquire:{ref.key}"
+    if media == "audio":
+        destination_root(db, cfg)  # fail early with a helpful message if nothing can store the file
+    job_key = f"acquire:{ref.key}" if media == "audio" else f"acquire-video:{ref.key}"
     existing = db.scalar(
         select(DownloadJob).where(DownloadJob.job_key == job_key, DownloadJob.state.in_(ACTIVE_JOB_STATES))
     )
@@ -233,7 +235,13 @@ def request(
     can_approve = user is not None and user.has_permission("acquisition.approve")
     needs_approval = force_approval or (cfg.require_approval and not can_approve)
     state = "awaiting_approval" if needs_approval else "queued"
-    have = existing_audio(db, f"{ref.provider}:{ref.kind}:{ref.id}")
+    have = existing_audio(db, f"{ref.provider}:{ref.kind}:{ref.id}") if media == "audio" else None
+    if media == "video":
+        from sonara.models import VideoFile
+
+        if db.scalar(select(VideoFile.id).where(VideoFile.source_key == f"{ref.provider}:{ref.kind}:{ref.id}",
+                                                VideoFile.status == "present")) is not None:  # fmt: skip
+            state = "skipped"
     if have is not None:
         state = "skipped"
     job_id = uuid7()
@@ -254,9 +262,10 @@ def request(
             import_entry_id=import_entry_id,
             target_playlist_id=target_playlist_id,
             subscription_entry_id=subscription_entry_id,
+            media=media,
             priority=max(-10, min(10, priority)),
             heartbeat_at=utcnow(),
-            message="Already in your library." if have is not None else None,
+            message="Already in your library." if have is not None or state == "skipped" else None,
             result_track_id=have.track_id if have is not None else None,
             finished_at=utcnow() if have is not None else None,
         )
@@ -551,6 +560,8 @@ def _execute(job_id: uuid.UUID, workdir: Path) -> str:
     with session_factory() as db:
         job = db.get(DownloadJob, job_id)
         assert job is not None
+        if job.media == "video":
+            return _execute_video(job_id, workdir)
         requester = job.requested_by_id
         cfg = settings(db)
         provider = registry.get(job.provider)
@@ -661,6 +672,47 @@ def _execute(job_id: uuid.UUID, workdir: Path) -> str:
                                 {"job_id": str(job.id), "track_id": str(track_id), "message": None})  # fmt: skip
         events.after_commit(db, events.library_users(db), "library.track_added",
                             {"count": 1, "track_id": str(track_id), "source": "acquisition"})  # fmt: skip
+        db.commit()
+    return "completed"
+
+
+def _execute_video(job_id: uuid.UUID, workdir: Path) -> str:
+    """Download an authorized video into the videos folder and make it the local copy of its YouTube video."""
+    from sonara.services.videos import service as videos
+
+    session_factory = get_sessionmaker()
+    with session_factory() as db:
+        job = db.get(DownloadJob, job_id)
+        assert job is not None
+        cfg = settings(db)
+        provider = registry.get(job.provider)
+        ref = provider.parse(job.source_url)
+        if not _could_be_authorized(db, ref, job.via_playlist_id):
+            raise _Stop("failed", "policy", "This source is no longer authorized for acquisition.")
+        job.state = "downloading"
+        db.commit()
+    acquire_video = getattr(provider, "acquire_video", None)
+    if acquire_video is None:
+        raise _Stop("failed", "invalid", "This provider can't download videos.")
+
+    def on_progress(p: Progress) -> bool:
+        fraction = (p.downloaded_bytes / p.total_bytes) if p.downloaded_bytes and p.total_bytes else None
+        state = _update(job_id, bytes_done=p.downloaded_bytes, bytes_total=p.total_bytes, speed_bps=p.speed_bps,
+                        eta_s=p.eta_s, progress=round(fraction, 4) if fraction is not None else None)  # fmt: skip
+        return state != "cancelled"
+
+    downloaded = acquire_video(ref, workdir, on_progress, max_bytes=cfg.max_file_size_mb * 1024 * 1024 * 4)
+    with session_factory() as db:
+        job = db.get(DownloadJob, job_id)
+        assert job is not None
+        file = videos.store_acquired(db, downloaded, ref.id, title=job.title)
+        job.result_video_id, job.result_path = file.video_id, file.relative_path
+        job.state, job.finished_at, job.message = "completed", utcnow(), None
+        if job.requested_by_id is not None:
+            from sonara.services import events
+
+            events.after_commit(db, [job.requested_by_id], "download.completed",
+                                {"job_id": str(job.id), "video_id": str(file.video_id), "message": None})  # fmt: skip
         db.commit()
     return "completed"
 

@@ -1,0 +1,653 @@
+"""Music videos: adding, matching, linking, local files, uploads, playback information and acquisition.
+
+A track can have several videos (official, lyric, live, acoustic, visualizer, user, alternate). YouTube videos
+play in YouTube's own embedded player (privacy-enhanced domain); local and uploaded files stream from Sonara,
+converted with FFmpeg when a browser can't play them as they are. Suggested matches carry a confidence and wait
+for a person unless they are clearly the official video. Audio-only playback never depends on any of this.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import logging
+import re
+import shutil
+import uuid
+from datetime import UTC, datetime
+from pathlib import Path, PurePosixPath
+from typing import IO, TYPE_CHECKING, Any
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from sonara.core.config import get_settings
+from sonara.core.errors import Conflict, Forbidden, NotFound, ValidationFailed
+from sonara.core.paths import safe_join, sanitize_component
+from sonara.core.timeutil import utcnow
+from sonara.models import (
+    Artist,
+    Favorite,
+    MusicVideo,
+    PlaylistEntry,
+    Track,
+    TrackArtist,
+    TrackVideoLink,
+    User,
+    VideoFile,
+    VideoPreferences,
+)
+from sonara.services import matching
+from sonara.services.library.catalog import role_ids
+from sonara.services.library.text import fold
+from sonara.services.videos import media
+
+if TYPE_CHECKING:
+    from sonara.services.settings import VideoSettings
+
+logger = logging.getLogger(__name__)
+AUTO_CONFIRM = 0.85
+SUGGEST = 0.5
+_KIND_WORDS = (("lyric", "lyric"), ("visuali", "visualizer"), ("acoustic", "acoustic"), ("live", "live"))
+_NOISE = re.compile(
+    r"[\[(](official|music|video|audio|lyrics?|hd|4k|hq|visuali[sz]er|live|acoustic)[^\])]*[\])]", re.I
+)
+
+
+def settings(db: Session) -> VideoSettings:
+    from sonara.services.settings import VideoSettings, get_group
+
+    return get_group(db, "videos", VideoSettings)
+
+
+def videos_dir() -> Path:
+    return get_settings().resolved_videos_dir
+
+
+def _require_enabled(db: Session) -> VideoSettings:
+    cfg = settings(db)
+    if not cfg.enabled:
+        raise Forbidden("Music videos are turned off in the server settings.")
+    return cfg
+
+
+def kind_from_title(title: str, *, official: bool) -> str:
+    lowered = title.lower()
+    for word, kind in _KIND_WORDS:
+        if word in lowered:
+            return kind
+    return "official" if official else "user"
+
+
+def _artists(db: Session, track: Track) -> list[str]:
+    ids = role_ids(track, "primary")
+    names = dict(db.execute(select(Artist.id, Artist.name).where(Artist.id.in_(ids))).all()) if ids else {}
+    return [names[i] for i in ids if i in names]
+
+
+# --- playback information -------------------------------------------------------------------------------------------
+
+
+def playback(video: MusicVideo, file: VideoFile | None = None) -> dict[str, Any]:
+    if video.source_kind == "youtube":
+        return {"type": "youtube", "embed_url": f"https://www.youtube-nocookie.com/embed/{video.source_ref}",
+                "watch_url": f"https://www.youtube.com/watch?v={video.source_ref}"}  # fmt: skip
+    direct = file is not None and media.playable(file.container, file.video_codec, file.audio_codec)
+    qualities = ["original"] + [
+        q for q, h in media.QUALITIES.items() if file is not None and (file.height or 0) >= h
+    ]
+    return {"type": "file", "stream_url": f"/api/v1/videos/{video.id}/stream", "direct": direct, "qualities": qualities,
+            "width": file.width if file else None, "height": file.height if file else None}  # fmt: skip
+
+
+def video_json(db: Session, video: MusicVideo) -> dict[str, Any]:
+    file = db.scalar(
+        select(VideoFile).where(VideoFile.video_id == video.id, VideoFile.status == "present").limit(1)
+    )
+    return {"id": str(video.id), "title": video.title, "artist": video.artist, "kind": video.kind,
+            "source": video.source_kind, "official": video.official, "channel": video.channel,
+            "duration_ms": video.duration_ms or (file.duration_ms if file else None),
+            "thumbnail_artwork_id": str(video.thumbnail_artwork_id) if video.thumbnail_artwork_id else None,
+            "thumbnail_url": (f"https://i.ytimg.com/vi/{video.source_ref}/hqdefault.jpg" if video.source_kind == "youtube"
+                              else (f"/api/v1/artwork/{video.thumbnail_artwork_id}" if video.thumbnail_artwork_id else None)),
+            "local_copy": file is not None, "playback": playback(video, file)}  # fmt: skip
+
+
+def links_for(db: Session, track_id: uuid.UUID, *, include_rejected: bool = False) -> list[dict[str, Any]]:
+    query = select(TrackVideoLink, MusicVideo).join(MusicVideo, MusicVideo.id == TrackVideoLink.video_id).where(
+        TrackVideoLink.track_id == track_id)  # fmt: skip
+    if not include_rejected:
+        query = query.where(TrackVideoLink.status != "rejected")
+    rows = db.execute(
+        query.order_by(
+            TrackVideoLink.is_default.desc(), TrackVideoLink.status, TrackVideoLink.confidence.desc()
+        )
+    ).all()
+    return [{"video": video_json(db, v), "status": link.status, "confidence": link.confidence,
+             "same_recording": link.same_recording, "sync_offset_ms": link.sync_offset_ms, "is_default": link.is_default,
+             "decided_at": link.decided_at} for link, v in rows]  # fmt: skip
+
+
+def has_video(db: Session, track_id: uuid.UUID) -> bool:
+    return db.scalar(select(TrackVideoLink.video_id).where(TrackVideoLink.track_id == track_id,
+                                                           TrackVideoLink.status == "confirmed").limit(1)) is not None  # fmt: skip
+
+
+# --- adding and linking ------------------------------------------------------------------------------------------------
+
+
+def _video_for(db: Session, *, source_kind: str, source_ref: str, title: str, artist: str | None, kind: str,
+               official: bool, channel: str | None = None, channel_id: str | None = None, duration_ms: int | None = None,
+               user: User | None = None) -> MusicVideo:  # fmt: skip
+    video = db.scalar(
+        select(MusicVideo).where(MusicVideo.source_kind == source_kind, MusicVideo.source_ref == source_ref)
+    )
+    if video is None:
+        video = MusicVideo(source_kind=source_kind, source_ref=source_ref, title=title[:500], artist=(artist or "")[:500] or None,
+                           kind=kind, official=official, channel=channel, channel_id=channel_id, duration_ms=duration_ms,
+                           created_by_id=user.id if user else None)  # fmt: skip
+        db.add(video)
+        db.flush()
+    return video
+
+
+def link(db: Session, track_id: uuid.UUID, video: MusicVideo, *, status: str, confidence: float,
+         same_recording: bool = False, actor: User | None = None) -> TrackVideoLink:  # fmt: skip
+    row = db.get(TrackVideoLink, (track_id, video.id))
+    if row is None:
+        row = TrackVideoLink(track_id=track_id, video_id=video.id, status=status, confidence=round(confidence, 3),
+                             same_recording=same_recording)  # fmt: skip
+        db.add(row)
+    elif row.status != "rejected" or actor is not None:  # a rejected suggestion isn't suggested again
+        if actor is not None or status == "confirmed":
+            row.status = status
+        row.confidence = max(row.confidence, round(confidence, 3))
+    if actor is not None:
+        row.decided_by_id, row.decided_at = actor.id, utcnow()
+    if row.status == "confirmed" and not db.scalar(select(func.count()).select_from(TrackVideoLink).where(
+            TrackVideoLink.track_id == track_id, TrackVideoLink.is_default.is_(True))):  # fmt: skip
+        row.is_default = True
+    db.flush()
+    return row
+
+
+def add_youtube(
+    db: Session, user: User, track: Track, url: str, *, kind: str | None, title: str | None
+) -> TrackVideoLink:
+    """A person links a YouTube video to a track (it plays in YouTube's embedded player)."""
+    from sonara.providers.catalog.registry import get
+
+    _require_enabled(db)
+    provider = get("youtube")
+    ref = provider.parse_url(url) if provider else None
+    if ref is None or ref.kind != "track":
+        raise ValidationFailed({"url": ["paste a link to one YouTube video"]})
+    info = None
+    with contextlib.suppress(Exception):
+        from sonara.providers.acquisition import registry, youtube
+
+        info = registry.get("youtube").describe(youtube.video(ref.id))
+    artists = _artists(db, track)
+    video_title = title or (info.title if info else None) or track.title
+    official = bool(info and _is_official(info.uploader, artists))
+    video = _video_for(db, source_kind="youtube", source_ref=ref.id, title=video_title, artist=", ".join(artists) or None,
+                       kind=kind or kind_from_title(video_title, official=official), official=official,
+                       channel=info.uploader if info else None, channel_id=info.channel_id if info else None,
+                       duration_ms=int(info.duration_s * 1000) if info and info.duration_s else None, user=user)  # fmt: skip
+    return link(db, track.id, video, status="confirmed", confidence=1.0, actor=user)
+
+
+def update_link(
+    db: Session, user: User, track_id: uuid.UUID, video_id: uuid.UUID, values: dict[str, Any]
+) -> TrackVideoLink:
+    row = db.get(TrackVideoLink, (track_id, video_id))
+    if row is None:
+        raise NotFound("This video isn't linked to the track.")
+    if "status" in values and values["status"] is not None:
+        row.status = values["status"]
+        row.decided_by_id, row.decided_at = user.id, utcnow()
+    for name in ("sync_offset_ms", "same_recording"):
+        if name in values and values[name] is not None:
+            setattr(row, name, values[name])
+    if values.get("is_default"):
+        for other in db.scalars(select(TrackVideoLink).where(TrackVideoLink.track_id == track_id)):
+            other.is_default = other.video_id == video_id
+    if values.get("kind"):
+        video = db.get(MusicVideo, video_id)
+        if video is not None:
+            video.kind = values["kind"]
+    if row.status == "rejected":
+        row.is_default = False
+    db.flush()
+    return row
+
+
+def unlink(db: Session, track_id: uuid.UUID, video_id: uuid.UUID) -> None:
+    row = db.get(TrackVideoLink, (track_id, video_id))
+    if row is None:
+        raise NotFound("This video isn't linked to the track.")
+    db.delete(row)
+    db.flush()
+
+
+# --- automatic matching ----------------------------------------------------------------------------------------------
+
+
+def _is_official(uploader: str | None, artists: list[str]) -> bool:
+    if not uploader:
+        return False
+    up = fold(uploader).replace(" ", "")
+    return up.endswith("vevo") or any(fold(a).replace(" ", "") in up for a in artists if a)
+
+
+def score(
+    track: Track, artists: list[str], title: str, uploader: str | None, duration_s: int | None
+) -> tuple[float, str, bool]:
+    """(confidence, kind, official) for a video found for ``track``."""
+    t = fold(title)
+    core = fold(matching.core_title(track.title) or track.title)
+    if not core or (core not in fold(_NOISE.sub(" ", title)) and core not in t):
+        return 0.0, "user", False
+    if uploader and uploader.endswith(" - Topic"):
+        return 0.0, "user", False  # art-track uploads are audio, not videos
+    official = _is_official(uploader, artists) or "official video" in t or "official music video" in t
+    kind = kind_from_title(title, official=official)
+    versions = set(track.version_tags or [])
+    if kind == "live" and "live" not in versions:
+        return 0.0, kind, official  # a live video of a studio track is another recording
+    if any(word in t for word in ("cover", "karaoke", "reaction", "tutorial")) or (
+        "remix" in t and "remix" not in versions
+    ):
+        return 0.0, kind, official
+    artist_ok = any(fold(a) in t or (uploader and fold(a) in fold(uploader)) for a in artists if a)
+    duration = 0.0
+    if duration_s and track.duration_ms:
+        diff = abs(duration_s * 1000 - track.duration_ms) / 1000
+        duration = 1.0 if diff <= 5 else 0.5 if diff <= 45 else 0.0
+    confidence = 0.4 + 0.25 * artist_ok + 0.2 * official + 0.15 * duration
+    if kind in ("lyric", "visualizer"):
+        confidence -= 0.1
+    return round(min(1.0, confidence), 3), kind, official
+
+
+def match_track(db: Session, track: Track) -> list[TrackVideoLink]:
+    """Search YouTube for the track's videos and suggest the best (the official one confirmed when it is clear)."""
+    from sonara.providers.acquisition import registry
+    from sonara.providers.acquisition.base import AcquisitionError
+    from sonara.services import providers
+
+    if "youtube" in providers.disabled(db):
+        return []
+    artists = _artists(db, track)
+    query = f"{artists[0] if artists else ''} {track.title} official video".strip()
+    try:
+        found = registry.get("youtube").search(query, limit=10)
+    except (AcquisitionError, OSError) as exc:
+        logger.info("video search failed", extra={"track_id": str(track.id), "reason": str(exc)})
+        return []
+    scored = []
+    for item in found:
+        confidence, kind, official = score(track, artists, item.title, item.uploader, item.duration_s)
+        if confidence >= SUGGEST:
+            scored.append((confidence, kind, official, item))
+    scored.sort(key=lambda s: (-s[0], not s[2]))
+    out: list[TrackVideoLink] = []
+    for confidence, kind, official, item in scored[:3]:
+        video = _video_for(db, source_kind="youtube", source_ref=item.ref.id, title=item.title, artist=", ".join(artists) or None,
+                           kind=kind, official=official, channel=item.uploader, channel_id=item.channel_id,
+                           duration_ms=int(item.duration_s * 1000) if item.duration_s else None)  # fmt: skip
+        sure = confidence >= AUTO_CONFIRM and official and kind == "official" and not out
+        same = bool(
+            item.duration_s and track.duration_ms and abs(item.duration_s * 1000 - track.duration_ms) <= 2000
+        )
+        out.append(link(db, track.id, video, status="confirmed" if sure else "suggested", confidence=confidence,
+                        same_recording=same))  # fmt: skip
+    return out
+
+
+# --- local files -----------------------------------------------------------------------------------------------------
+
+
+def _guess(path: Path) -> tuple[str | None, str]:
+    """(artist, title) from "Artist - Title (Official Video).mp4"."""
+    stem = _NOISE.sub("", path.stem).strip(" -_")
+    if " - " in stem:
+        artist, title = stem.split(" - ", 1)
+        return artist.strip() or None, title.strip() or stem
+    return None, stem or path.stem
+
+
+def process_file(db: Session, path: Path, *, uploaded_by: User | None = None, source_key: str | None = None,
+                 track_id: uuid.UUID | None = None, title: str | None = None) -> VideoFile:  # fmt: skip
+    """Catalog a video file inside the videos folder (details, thumbnail, links to matching tracks)."""
+    from sonara.services.imports.service import thresholds
+    from sonara.services.library import artwork as artwork_service
+
+    root = videos_dir()
+    relative = path.relative_to(root).as_posix()
+    st = path.stat()
+    info = media.probe(path)
+    row = db.scalar(select(VideoFile).where(VideoFile.relative_path == relative))
+    if row is None:
+        row = VideoFile(relative_path=relative, size_bytes=st.st_size, mtime=datetime.fromtimestamp(st.st_mtime, UTC),
+                        uploaded_by_id=uploaded_by.id if uploaded_by else None, source_key=source_key)  # fmt: skip
+        db.add(row)
+    row.size_bytes, row.mtime, row.status = (
+        st.st_size,
+        datetime.fromtimestamp(st.st_mtime, UTC).replace(microsecond=0),
+        "present",
+    )
+    row.container, row.video_codec, row.audio_codec = info.container, info.video_codec, info.audio_codec
+    row.width, row.height, row.duration_ms, row.bitrate_kbps = (
+        info.width,
+        info.height,
+        info.duration_ms,
+        info.bitrate_kbps,
+    )
+    db.flush()
+    if row.video_id is None:
+        artist, guessed = _guess(path)
+        name = title or guessed
+        video = MusicVideo(source_kind="upload" if uploaded_by else "local", source_ref=str(row.id), title=name[:500],
+                           artist=artist, kind=kind_from_title(path.stem, official="official" in path.stem.lower()),
+                           official="official" in path.stem.lower(), duration_ms=info.duration_ms,
+                           created_by_id=uploaded_by.id if uploaded_by else None)  # fmt: skip
+        db.add(video)
+        db.flush()
+        row.video_id = video.id
+        frame = media.thumbnail(path, (info.duration_ms or 20000) / 1000 * 0.3)
+        if frame:
+            with contextlib.suppress(artwork_service.InvalidImage):
+                video.thumbnail_artwork_id = artwork_service.store_image(db, frame, source="video").id
+        if track_id is not None:
+            link(db, track_id, video, status="confirmed", confidence=1.0, actor=uploaded_by,
+                 same_recording=False)  # fmt: skip
+        else:
+            result = matching.match(db, matching.TrackRef(title=name, artists=(artist,) if artist else (),
+                                                          duration_ms=info.duration_ms), thresholds(db))  # fmt: skip
+            if result.best is not None and result.decision in ("auto", "review"):
+                track = db.get(Track, result.best[0])
+                same = bool(track and track.duration_ms and info.duration_ms
+                            and abs(track.duration_ms - info.duration_ms) <= 1500)  # fmt: skip
+                link(db, result.best[0], video, status="confirmed" if result.decision == "auto" else "suggested",
+                     confidence=result.best[1].score / 100, same_recording=same)  # fmt: skip
+    db.flush()
+    return row
+
+
+def scan(db: Session) -> dict[str, int]:
+    """Catalog new and changed files in the videos folder; mark vanished ones missing (never deletes)."""
+    root = videos_dir()
+    counts = {"added": 0, "updated": 0, "missing": 0}
+    if not root.is_dir():
+        return counts
+    known = {f.relative_path: f for f in db.scalars(select(VideoFile))}
+    seen = set()
+    for path in sorted(root.rglob("*")):
+        if (
+            not path.is_file()
+            or path.suffix.lower() not in media.VIDEO_EXTENSIONS
+            or path.name.startswith(".")
+        ):
+            continue
+        relative = path.relative_to(root).as_posix()
+        seen.add(relative)
+        row = known.get(relative)
+        st = path.stat()
+        if row is not None and row.size_bytes == st.st_size and row.status == "present":
+            continue
+        process_file(db, path)
+        counts["updated" if row is not None else "added"] += 1
+    for relative, row in known.items():
+        if relative not in seen and row.status == "present":
+            row.status = "missing"
+            counts["missing"] += 1
+    db.flush()
+    return counts
+
+
+def used_bytes(db: Session) -> int:
+    return int(
+        db.scalar(
+            select(func.coalesce(func.sum(VideoFile.size_bytes), 0)).where(VideoFile.status == "present")
+        )
+        or 0
+    )
+
+
+def upload(
+    db: Session, user: User, filename: str, stream: IO[bytes], *, track_id: uuid.UUID | None
+) -> VideoFile:
+    cfg = _require_enabled(db)
+    if not cfg.allow_uploads:
+        raise Forbidden("Video uploads are turned off.")
+    suffix = PurePosixPath(filename).suffix.lower()
+    if suffix not in media.VIDEO_EXTENSIONS:
+        raise ValidationFailed({"file": [f"upload {', '.join(sorted(media.VIDEO_EXTENSIONS))} files"]})
+    if track_id is not None and db.get(Track, track_id) is None:
+        raise NotFound("Track not found.")
+    root = videos_dir() / "uploads" / user.id.hex
+    root.mkdir(parents=True, exist_ok=True)
+    name = sanitize_component(PurePosixPath(filename).stem, max_bytes=150) + suffix
+    target = root / name
+    counter = 2
+    while target.exists():
+        target = root / f"{PurePosixPath(name).stem} ({counter}){suffix}"
+        counter += 1
+    limit = cfg.max_upload_mb * 1024 * 1024
+    room = cfg.quota_gb * 1024**3 - used_bytes(db)
+    temp = target.with_name(f".{target.name}.partial")
+    written = 0
+    try:
+        with temp.open("wb") as out:
+            while chunk := stream.read(1 << 20):
+                written += len(chunk)
+                if written > limit:
+                    raise ValidationFailed({"file": [f"videos can be at most {cfg.max_upload_mb} MB"]})
+                if written > room:
+                    raise Conflict("The video storage quota is full.")
+                out.write(chunk)
+        temp.replace(target)
+    finally:
+        with contextlib.suppress(FileNotFoundError):
+            temp.unlink()
+    return process_file(db, target, uploaded_by=user, track_id=track_id)
+
+
+def file_for(db: Session, video_id: uuid.UUID) -> tuple[VideoFile, Path]:
+    file = db.scalar(
+        select(VideoFile).where(VideoFile.video_id == video_id, VideoFile.status == "present").limit(1)
+    )
+    if file is None:
+        raise NotFound("This video has no local file.")
+    path = safe_join(videos_dir(), file.relative_path)
+    if not path.is_file():
+        raise NotFound("The video file is missing.")
+    return file, path
+
+
+def stream_path(db: Session, video_id: uuid.UUID, quality: str) -> tuple[Path, str] | None:
+    """The file to send for ``quality``: the original, a converted copy, or None while it is being prepared."""
+    from sonara.worker import dispatch
+
+    file, path = file_for(db, video_id)
+    direct = media.playable(file.container, file.video_codec, file.audio_codec)
+    if quality == "original" and direct:
+        return path, f"video/{'webm' if file.container == 'webm' else 'mp4'}"
+    cfg = settings(db)
+    if not cfg.transcode or media.ffmpeg() is None:
+        if direct:
+            return path, f"video/{'webm' if file.container == 'webm' else 'mp4'}"
+        raise Conflict(
+            "This video needs converting for browsers, and FFmpeg isn't available or conversion is off."
+        )
+    target = media.cache_path(file.id, quality, file.size_bytes, file.mtime.timestamp())
+    if target.exists():
+        return target, "video/mp4"
+    dispatch.enqueue_after_commit(
+        db, "videos.transcode", queue="analysis", video_id=str(video_id), quality=quality
+    )
+    return None
+
+
+def run_transcode(video_id: uuid.UUID, quality: str) -> str:
+    from sonara.core.redis import get_redis
+    from sonara.db.session import get_sessionmaker
+
+    lock = f"videos:transcode:{video_id}:{quality}"
+    if not get_redis().set(lock, "1", nx=True, ex=media.TRANSCODE_TIMEOUT_S):
+        return "busy"
+    try:
+        with get_sessionmaker()() as db:
+            file, path = file_for(db, video_id)
+            target = media.cache_path(file.id, quality, file.size_bytes, file.mtime.timestamp())
+            if target.exists():
+                return "ready"
+            remux = file.video_codec in media.BROWSER_VIDEO and file.audio_codec in media.BROWSER_AUDIO
+        media.transcode(path, target, quality=quality, remux=remux)
+        return "ready"
+    finally:
+        get_redis().delete(lock)
+
+
+# --- preferences and acquisition --------------------------------------------------------------------------------------
+
+
+def preferences(db: Session, user: User) -> VideoPreferences:
+    row = db.get(VideoPreferences, user.id)
+    if row is None:
+        row = VideoPreferences(user_id=user.id, playlist_ids=[], artist_ids=[])
+        db.add(row)
+        db.flush()
+    return row
+
+
+def update_preferences(db: Session, user: User, values: dict[str, Any]) -> VideoPreferences:
+    row = preferences(db, user)
+    for name in ("prefer_video", "auto_acquire", "quality"):
+        if values.get(name) is not None:
+            setattr(row, name, values[name])
+    for name in ("playlist_ids", "artist_ids"):
+        if values.get(name) is not None:
+            setattr(row, name, list(dict.fromkeys(values[name]))[:200])
+    row.updated_at = utcnow()
+    db.flush()
+    return row
+
+
+def request_download(db: Session, user: User, video: MusicVideo) -> Any:
+    """Acquire a local copy of a YouTube video (only from sources an administrator authorized)."""
+    from sonara.services import acquisition
+
+    _require_enabled(db)
+    if video.source_kind != "youtube":
+        raise Conflict("Only YouTube videos can be downloaded.")
+    return acquisition.request(db, user, f"https://www.youtube.com/watch?v={video.source_ref}", media="video",
+                               title_hint=video.title, artist_hint=video.artist)  # fmt: skip
+
+
+def auto_acquire(db: Session, *, limit: int = 20) -> int:
+    """Request authorized local copies of confirmed official videos for what users chose (liked songs, playlists,
+    artists). Videos from unauthorized sources are skipped silently."""
+    if not settings(db).enabled:
+        return 0
+    requested = 0
+    for prefs in db.scalars(
+        select(VideoPreferences).where(VideoPreferences.auto_acquire.in_(("liked", "playlists", "artists")))
+    ):
+        user = db.get(User, prefs.user_id)
+        if user is None or not user.is_active or not user.has_permission("acquisition.request"):
+            continue
+        scope: Any
+        if prefs.auto_acquire == "liked":
+            scope = select(Favorite.entity_id).where(
+                Favorite.user_id == user.id, Favorite.entity_type == "track"
+            )
+        elif prefs.auto_acquire == "playlists":
+            scope = select(PlaylistEntry.track_id).where(
+                PlaylistEntry.playlist_id.in_(prefs.playlist_ids or [])
+            )
+        else:
+            scope = select(TrackArtist.track_id).where(TrackArtist.artist_id.in_(prefs.artist_ids or []))
+        rows = db.execute(
+            select(MusicVideo)
+            .join(TrackVideoLink, TrackVideoLink.video_id == MusicVideo.id)
+            .where(TrackVideoLink.track_id.in_(scope), TrackVideoLink.status == "confirmed", MusicVideo.source_kind == "youtube",
+                   ~select(VideoFile.id).where(VideoFile.source_key == func.concat("youtube:video:", MusicVideo.source_ref)).exists())
+            .distinct()
+            .limit(limit)
+        ).scalars()  # fmt: skip
+        for video in rows:
+            try:
+                with db.begin_nested():
+                    request_download(db, user, video)
+                requested += 1
+            except (Forbidden, Conflict, ValidationFailed):
+                continue
+    return requested
+
+
+def store_acquired(db: Session, downloaded: Path, video_id: str, *, title: str | None) -> VideoFile:
+    """Move a downloaded video into the videos folder and catalog it as the local copy of its YouTube video."""
+    root = videos_dir() / "acquired"
+    root.mkdir(parents=True, exist_ok=True)
+    target = (
+        root
+        / f"{sanitize_component(title or video_id, max_bytes=120)} [{video_id}]{downloaded.suffix.lower()}"
+    )
+    shutil.move(str(downloaded), str(target))
+    file = process_file(db, target, source_key=f"youtube:video:{video_id}", title=title)
+    youtube_video = db.scalar(
+        select(MusicVideo).where(MusicVideo.source_kind == "youtube", MusicVideo.source_ref == video_id)
+    )
+    if youtube_video is not None and file.video_id is not None:
+        local = db.get(MusicVideo, file.video_id)
+        if local is not None:
+            local.kind, local.official, local.title = (
+                youtube_video.kind,
+                youtube_video.official,
+                youtube_video.title,
+            )
+            for row in db.scalars(select(TrackVideoLink).where(TrackVideoLink.video_id == youtube_video.id)):
+                link(
+                    db,
+                    row.track_id,
+                    local,
+                    status=row.status,
+                    confidence=row.confidence,
+                    same_recording=row.same_recording,
+                )
+                new = db.get(TrackVideoLink, (row.track_id, local.id))
+                if new is not None:
+                    new.sync_offset_ms = row.sync_offset_ms
+    db.flush()
+    return file
+
+
+def auto_match_recent(db: Session, *, limit: int = 50) -> int:
+    """With ``auto_match`` on: look for videos of recently added tracks that have none (each track once a month)."""
+    from datetime import timedelta
+
+    from sonara.core.redis import get_redis
+
+    cfg = settings(db)
+    if not cfg.enabled or not cfg.auto_match:
+        return 0
+    since = utcnow() - timedelta(days=14)
+    candidates = db.scalars(
+        select(Track).where(Track.available.is_(True), Track.added_at >= since,
+                            ~select(TrackVideoLink.video_id).where(TrackVideoLink.track_id == Track.id).exists())
+        .order_by(Track.added_at.desc()).limit(limit * 4)
+    )  # fmt: skip
+    found = checked = 0
+    redis = get_redis()
+    for track in candidates:
+        if checked >= limit:
+            break
+        try:
+            if not redis.set(f"videos:matched:{track.id}", "1", nx=True, ex=30 * 86400):
+                continue
+        except Exception:
+            logger.debug("could not remember a video lookup", exc_info=True)  # without Redis, look anyway
+        checked += 1
+        found += len(match_track(db, track))
+    return found

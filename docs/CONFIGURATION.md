@@ -19,7 +19,7 @@ Sonara has two kinds of configuration:
 | `PUID` / `PGID` | `1000` / `1000` | User/group the server processes run as. `0` is refused. |
 | `TZ` | `Etc/UTC` | Time zone (used for schedules such as the maintenance hour). |
 | `SONARA_GATEWAY_TRUSTED_PROXIES` | `private_ranges` | Proxies the gateway trusts for `X-Forwarded-*` (Caddy syntax: CIDRs or `private_ranges`). |
-| `SONARA_MAX_UPLOAD_SIZE` | `200MB` | Maximum request body size through the gateway. |
+| `SONARA_MAX_UPLOAD_SIZE` | `200MB` | Maximum request body size through the gateway. Raise it (e.g. `2GB`) to upload larger music videos; the `videos.max_upload_mb` setting applies too. |
 
 ### Server (`SONARA_*`, read by api / worker / scheduler)
 
@@ -75,6 +75,7 @@ Edited in *Settings → Server* or via `PUT /api/v1/settings/{group}`. See [API.
 | `backups` | Scheduled backups: `enabled` (default on), `interval` (`daily`/`weekly`), `keep` (default 7), `include_secret_key`, `include_artwork`. See [BACKUPS.md](BACKUPS.md). |
 | `maintenance` | `maintenance_mode` with a `message` (only administrators can use Sonara meanwhile), and `check_for_updates` (daily GitHub release check, default off). |
 | `notifications` | `webhooks_enabled` (default on) lets users send their notifications to Discord or other services; `allow_private_networks` (default off) also allows `http://` and private-network addresses for services on your own network. Loopback and link-local addresses are always refused. |
+| `videos` | Music videos: `enabled`, `auto_match` (search YouTube for official videos of new tracks; default off), `allow_uploads`, `max_upload_mb`, `quota_gb` for local and uploaded videos, `transcode` (convert files browsers can't play, with FFmpeg). Local videos live in `SONARA_VIDEOS_DIR` (default `/data/videos`). Editable with `library.manage`. |
 | `inbox` | The Sonara Inbox (off by default): `mode` (continuous, every 5 minutes, hourly, daily, manual), `readiness` (`stable` for `stable_seconds`, or a `marker_name` file), `operation` (`move`, `copy`, `hardlink`, `reflink`; moves across filesystems are copied and verified first), `default_root_id`, routing `rules`, folder `templates` (default and conditional), `identify`, what to do with `unidentified` files and `duplicates`, `quarantine_operation`, `remove_empty_folders`. Editable with `library.manage`. See [API.md](API.md#sonara-inbox--librarymanage). |
 | `recognition` | Recognizing unidentified music: `enabled`, `auto_queue` (find unidentified tracks automatically), `acoustid` (allow AcoustID lookups when `SONARA_ACOUSTID_API_KEY` is set), `auto_apply` with `auto_apply_score` (default 0.9). Editable with `metadata.edit`. |
 | `duplicates` | `action` for tier 1–2 duplicates (`ask` by default; `keep_both`, `keep_best`, `keep_original`, `keep_smallest`, `prefer_lossless`, `quarantine`, `ignore`), `min_confidence` (default 0.97), `show_related`. Files are never deleted. Editable with `library.manage`. |

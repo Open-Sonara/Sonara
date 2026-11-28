@@ -118,6 +118,40 @@ def analysis_run(entity_id: str | None = None) -> dict[str, int]:
     return service.run_pending()
 
 
+@celery_app.task(name="videos.transcode", queue="analysis")
+def videos_transcode(video_id: str, quality: str = "original") -> str:
+    from sonara.services.videos import service
+
+    return service.run_transcode(uuid.UUID(video_id), quality)
+
+
+@celery_app.task(name="videos.scan", queue="default")
+def videos_scan(entity_id: str | None = None) -> dict[str, int]:
+    from sonara.db.session import session_scope
+    from sonara.services.videos import service
+
+    with session_scope() as db:
+        counts = service.scan(db)
+        counts["videos_found"] = service.auto_match_recent(db)
+        counts["acquisitions_requested"] = service.auto_acquire(db)
+        return counts
+
+
+@celery_app.task(name="videos.match", queue="default")
+def videos_match(track_ids: list[str]) -> int:
+    from sonara.db.session import session_scope
+    from sonara.models import Track
+    from sonara.services.videos import service
+
+    found = 0
+    for track_id in track_ids[:200]:
+        with session_scope() as db:
+            track = db.get(Track, uuid.UUID(track_id))
+            if track is not None:
+                found += len(service.match_track(db, track))
+    return found
+
+
 @celery_app.task(name="history.import", queue="default")
 def history_import(user_id: str, provider: str, username: str) -> dict[str, Any]:
     from sonara.services import providers

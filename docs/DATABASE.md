@@ -194,6 +194,23 @@ The permanent local fingerprint database, one row per distinct file content: `id
 ### `track_recognitions` — Phase 11 (implemented, migration 0022)
 One recognition job per track: `id`, `track_id` (unique, FK cascade), `status` (`queued`/`matched`/`review`/`no_match`/`failed`/`applied`/`rejected`), `reason` (`untagged`/`generic_title`/`unknown_artist`/`requested`), `candidates` jsonb (best first, up to 8, with the values applying would write), `best_score`, `applied_recording_id`, `providers varchar[]`, `error`, `attempts`, `next_attempt_at`, `decided_by_id` (FK set null), `decided_at`, timestamps. Index `(status, next_attempt_at)`.
 
+### `music_videos` / `track_video_links` / `video_files` / `video_preferences` — Phase 16 (implemented, migration 0027)
+`music_videos`:
+- `id`, `title`, `artist`, `kind` (`official`/`lyric`/`live`/`acoustic`/`visualizer`/`user`/`alternate`), `source_kind` (`youtube`/`local`/`upload`), `source_ref` (a YouTube video id or the file's id; unique with `source_kind`), `channel`, `channel_id`, `official`, `duration_ms`, `thumbnail_artwork_id`, `created_by_id`, timestamps.
+- The spec's `video_sources` are this source pair.
+
+`track_video_links`:
+- (`track_id`, `video_id`) PK, `status` (`suggested`/`confirmed`/`rejected`), `confidence`, `same_recording`, `sync_offset_ms`, `is_default`, `created_at`, `decided_by_id`, `decided_at`.
+- These are the spec's `video_sync_offsets`.
+
+`video_files`:
+- `id`, `video_id` (FK set null), `relative_path` (inside the videos folder; unique), `size_bytes`, `mtime`, `container`, `video_codec`, `audio_codec`, `width`, `height`, `duration_ms`, `bitrate_kbps`, `source_key` (`youtube:video:<id>` for acquired copies), `uploaded_by_id`, `status` (`present`/`missing`/`unreadable`), `created_at`.
+
+`video_preferences`:
+- `user_id` PK, `prefer_video`, `auto_acquire` (`never`/`requested`/`liked`/`playlists`/`artists`), `playlist_ids uuid[]`, `artist_ids uuid[]`, `quality`, `updated_at`.
+
+`download_jobs` gains `media` (`audio`/`video`) and `result_video_id`.
+
 ### `track_external_ids` — Phase 15 (implemented, migration 0026)
 One recording's identifier at a music service: (`provider`, `external_id`) PK, `track_id` (FK cascade; index), `url`, `source` (`import`, `url_import`, `acquisition`, `manual`), `created_at`. Several services' ids point at the same local track. Migration 0026 also allows `deezer`, `apple_music` and `musicbrainz` as `import_batches.source_type`.
 

@@ -253,6 +253,58 @@ class YtDlpProvider:
             raise AcquisitionError("No audio file was produced (it may exceed the size limit).", "invalid")
         return max(files, key=lambda p: p.stat().st_size)
 
+    def acquire_video(self, ref: SourceRef, workdir: Path, progress: ProgressSink, *, max_bytes: int) -> Path:
+        """Download the video itself (MP4 when available, up to 1080p), for authorized sources only."""
+        if ref.kind != "video":
+            raise AcquisitionError("Only single videos can be acquired.", "invalid")
+        workdir.mkdir(parents=True, exist_ok=True)
+        args = [
+            *self._base_args(),
+            "--no-playlist", "--no-mtime", "--restrict-filenames", "--no-part",
+            "--match-filter", "!is_live & live_status!=is_upcoming",
+            "--max-filesize", str(max_bytes),
+            "-f", "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/b[height<=1080][ext=mp4]/bv*[height<=1080]+ba/b",
+            "--merge-output-format", "mp4",
+            "-o", "%(id)s.%(ext)s", "-P", str(workdir),
+            "--newline",
+            "--progress-template",
+            f"download:{_PROGRESS_PREFIX}%(progress.downloaded_bytes)s %(progress.total_bytes)s "
+            "%(progress.total_bytes_estimate)s %(progress.speed)s %(progress.eta)s",
+            "--", ref.canonical_url,
+        ]  # fmt: skip
+        popen_kwargs: dict[str, Any] = {}
+        if os.name == "posix":
+            popen_kwargs.update(start_new_session=True, preexec_fn=_limits)
+        proc = subprocess.Popen(  # noqa: S603 - fixed argument list, no shell
+            args, cwd=workdir, env=_env(workdir), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            encoding="utf-8", errors="replace", **popen_kwargs,
+        )  # fmt: skip
+        deadline = time.monotonic() + self.download_timeout_s * 2
+        stderr_tail: list[str] = []
+        try:
+            assert proc.stdout is not None
+            for line in proc.stdout:
+                if time.monotonic() > deadline:
+                    raise AcquisitionError("The download took too long.", "transient")
+                if line.startswith(_PROGRESS_PREFIX) and not progress(_parse_progress(line)):
+                    raise AcquisitionError("Cancelled.", "cancelled")
+            proc.wait(timeout=max(1, deadline - time.monotonic()))
+            if proc.stderr is not None:
+                stderr_tail = proc.stderr.read().splitlines()[-40:]
+        except (AcquisitionError, subprocess.TimeoutExpired) as exc:
+            _kill(proc)
+            if isinstance(exc, AcquisitionError):
+                raise
+            raise AcquisitionError("The download took too long.", "transient") from exc
+        if proc.returncode != 0:
+            raise self._classify("\n".join(stderr_tail))
+        files = [
+            p for p in workdir.iterdir() if p.is_file() and p.suffix.lower() in {".mp4", ".webm", ".mkv"}
+        ]
+        if not files:
+            raise AcquisitionError("No video file was produced (it may exceed the size limit).", "invalid")
+        return max(files, key=lambda p: p.stat().st_size)
+
     def health(self) -> dict[str, object]:
         info: dict[str, object] = {"provider": self.id}
         try:
