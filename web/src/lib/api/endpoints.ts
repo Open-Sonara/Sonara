@@ -219,6 +219,10 @@ import type {
   EventWebhook,
   EventTypeInfo,
   ModuleTargetType,
+  CompilationImport,
+  CompilationResult,
+  CompilationChapterIn,
+  CompilationProcessBody,
 } from "./types";
 
 const enc = encodeURIComponent;
@@ -941,4 +945,21 @@ export const eventWebhooksApi = {
   remove: (id: string) => api.delete<void>(`/me/event-webhooks/${enc(id)}`),
   test: (id: string) => api.post<{ ok: boolean; status: number | null; error: string | null }>(`/me/event-webhooks/${enc(id)}/test`),
   deliveries: (id: string, limit = 50) => api.get<ItemList<HookDelivery>>(`/me/event-webhooks/${enc(id)}/deliveries`, { query: { limit } }),
+};
+
+/** Phase 20: the compilation importer (imports.create). */
+export const compilationsApi = {
+  list: () => api.get<ItemList<CompilationImport>>("/compilations"),
+  create: (body: { track_id: string } | { url: string }, name?: string) => api.post<CompilationImport>("/compilations", { ...body, ...(name ? { name } : {}) }),
+  get: (id: string) => api.get<CompilationImport>(`/compilations/${enc(id)}`),
+  update: (id: string, body: { name?: string; album?: string | null; album_artist?: string | null }) => api.patch<CompilationImport>(`/compilations/${enc(id)}`, body),
+  saveChapters: (id: string, chapters: CompilationChapterIn[]) => api.put<CompilationResult>(`/compilations/${enc(id)}/chapters`, { chapters }),
+  parse: (id: string, text: string, format: "auto" | "timestamps" | "cue" | "json") => api.post<CompilationResult>(`/compilations/${enc(id)}/parse`, { text, format }),
+  fromSource: (id: string, kind: "chapters" | "cue" | "description") => api.post<CompilationResult>(`/compilations/${enc(id)}/from-source`, { kind }),
+  detect: (id: string, body: { method: "silence" | "album" | "durations"; album_id?: string; durations_ms?: number[]; noise_db?: number; min_silence_ms?: number }) =>
+    api.post<CompilationResult>(`/compilations/${enc(id)}/detect`, body),
+  process: (id: string, body: CompilationProcessBody) => api.post<CompilationImport>(`/compilations/${enc(id)}/process`, body),
+  materialize: (id: string, root_id?: string | null) => api.post<CompilationImport>(`/compilations/${enc(id)}/materialize`, { root_id: root_id ?? null }),
+  cancel: (id: string) => api.post<CompilationImport>(`/compilations/${enc(id)}/cancel`),
+  remove: (id: string, removeVirtualTracks: boolean) => api.delete<void>(`/compilations/${enc(id)}`, { query: { remove_virtual_tracks: removeVirtualTracks } }),
 };

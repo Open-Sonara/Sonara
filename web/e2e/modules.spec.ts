@@ -116,7 +116,7 @@ test.describe("modules", () => {
       await config.getByLabel(/NAS token/).fill("e2e-secret-token");
       await expect(config.getByLabel(/NAS token/)).toHaveAttribute("type", "password");
       await config.getByRole("button", { name: "Save settings" }).click();
-      await expect(config).toContainText("Saved, but the module wasn’t told", { timeout: 30_000 });
+      await expect(config).toContainText(/Saved, but the module wasn.t told/, { timeout: 30_000 });
       await expect(config.getByLabel(/NAS token/)).toHaveValue("••••••");
 
       // Health and the log.

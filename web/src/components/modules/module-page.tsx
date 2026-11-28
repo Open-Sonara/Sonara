@@ -206,17 +206,16 @@ function Permissions({ module, highlight }: { module: ModuleDetail; highlight: s
   );
 }
 
-function ConfigForm({ module }: { module: ModuleDetail }) {
+function ConfigForm({ module, warning, onWarning }: { module: ModuleDetail; warning: string | null; onWarning: (w: string | null) => void }) {
   const refresh = useRefresh(module.id);
   const controls = configControls(module.config_schema);
   const initial = configDraft(module.config_schema, module.config);
   const [draft, setDraft] = useState<ConfigDraft>(initial);
   const [errors, setErrors] = useState<Record<string, string>>({});
-  const [warning, setWarning] = useState<string | null>(null);
   const save = useMutation({
     mutationFn: (values: Record<string, unknown>) => modulesApi.configure(module.id, values),
     onSuccess: (r) => {
-      setWarning(r.warning);
+      onWarning(r.warning);
       setErrors({});
       toast.success("Settings saved.");
       refresh();
@@ -444,7 +443,7 @@ function LogTable({ moduleId }: { moduleId: string }) {
   const items = logs.data.items;
   if (items.length === 0) return <p className="text-sm text-muted-foreground">Nothing logged yet.</p>;
   return (
-    <div className="min-w-0 overflow-x-auto rounded-xl border" role="region" aria-label="Module log" tabIndex={0} data-testid="module-log">
+    <div className="min-w-0 overflow-x-auto rounded-xl border [contain:paint]" role="region" aria-label="Module log" tabIndex={0} data-testid="module-log">
       <table className="w-full min-w-[30rem] text-sm">
         <thead className="bg-muted/50 text-left text-xs">
           <tr>
@@ -531,6 +530,8 @@ export function ModulePage({ id }: { id: string }) {
   const [disabling, setDisabling] = useState(false);
   const [removing, setRemoving] = useState(false);
   const [highlight, setHighlight] = useState<string[]>([]);
+  // Kept here: the settings form starts over with the saved values after a save.
+  const [configWarning, setConfigWarning] = useState<string | null>(null);
   const enable = useMutation({
     mutationFn: () => modulesApi.enable(id),
     onSuccess: (r) => {
@@ -619,7 +620,7 @@ export function ModulePage({ id }: { id: string }) {
             <Permissions module={m} highlight={highlight} />
           </TabsContent>
           <TabsContent value="settings">
-            <ConfigForm key={JSON.stringify(m.config)} module={m} />
+            <ConfigForm key={JSON.stringify(m.config)} module={m} warning={configWarning} onWarning={setConfigWarning} />
           </TabsContent>
           <TabsContent value="health">
             <Health module={m} />

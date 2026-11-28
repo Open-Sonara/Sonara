@@ -184,6 +184,7 @@ export const THEME_VARIABLES: Record<string, string[]> = {
   danger: ["--destructive"],
   success: ["--success"],
   warning: ["--warning"],
+  focus: ["--ring"],
 };
 
 /** CSS variables for a theme's colors (only valid #rrggbb values; unknown names are ignored). */

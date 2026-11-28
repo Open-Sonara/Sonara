@@ -22,6 +22,7 @@ import {
   type PlaybackPrefs,
 } from "@/lib/player/sound";
 import type { QueueEntry } from "@/lib/player/types";
+import { displayTimes, spanEnded, spanOf, toSourceTime, type Span } from "@/lib/player/segment";
 import { useAuth } from "@/lib/auth/auth-provider";
 import { selectCurrentEntry, usePlayerStore, type PlayerData } from "@/stores/player-store";
 import { usePlaybackSettings } from "@/stores/playback-settings-store";
@@ -47,6 +48,10 @@ interface Deck {
   /** 0–1 crossfade/sleep level. */
   fade: number;
   fadeTimer: number | null;
+  /** Phase 20: the span of the source file this deck plays (a part of a compilation), in seconds. */
+  span: Span | null;
+  /** Set when the engine pauses a deck at the end of a span, so the pause isn't taken as the listener's. */
+  spanStop: boolean;
 }
 
 /** The entry that plays after the current one ends (null for repeat-one or the end of the queue). */
@@ -91,7 +96,7 @@ export function AudioEngine() {
 
   useEffect(() => {
     if (!aRef.current || !bRef.current) return;
-    const decks: [Deck, Deck] = [aRef.current, bRef.current].map((el) => ({ el, uid: null, source: null, gain: null, norm: 1, fade: 1, fadeTimer: null })) as [Deck, Deck];
+    const decks: [Deck, Deck] = [aRef.current, bRef.current].map((el) => ({ el, uid: null, source: null, gain: null, norm: 1, fade: 1, fadeTimer: null, span: null, spanStop: false })) as [Deck, Deck];
     let active = 0;
     const deck = () => decks[active];
     const idle = () => decks[1 - active];
@@ -99,6 +104,8 @@ export function AudioEngine() {
     const graph: { ctx: AudioContext | null; eq: BiquadFilterNode[]; master: GainNode | null; attached: boolean } = { ctx: null, eq: [], master: null, attached: false };
     const store = () => usePlayerStore.getState();
     const settings = () => usePlaybackSettings.getState();
+    /** Position and length as the listener sees them: within the span for a part of a compilation. */
+    const times = (d: Deck) => displayTimes(d.el.currentTime, Number.isFinite(d.el.duration) ? d.el.duration : Number.NaN, d.span);
 
     const reporter = new ListeningReporter({ send: (body, { keepalive }) => playbackApi.event(body, { keepalive }) });
     let reportingUid: string | null = null;
@@ -204,10 +211,12 @@ export function AudioEngine() {
 
     // ----- loading -----
     const urlFor = (entry: QueueEntry) =>
-      streamUrlWith(entry.track.stream_url, { formats: settings().formats, deviceId: useConnectStore.getState().deviceId });
+      streamUrlWith(entry.track.segment?.source_stream_url ?? entry.track.stream_url, { formats: settings().formats, deviceId: useConnectStore.getState().deviceId });
     const load = (d: Deck, entry: QueueEntry, fade: number) => {
       stopFade(d);
       d.uid = entry.uid;
+      d.span = spanOf(entry.track.segment);
+      d.spanStop = false;
       d.norm = normFor(entry);
       d.fade = fade;
       d.el.src = urlFor(entry);
@@ -219,6 +228,7 @@ export function AudioEngine() {
     const unload = (d: Deck) => {
       stopFade(d);
       d.uid = null;
+      d.span = null;
       d.el.pause();
       d.el.removeAttribute("src");
       d.el.load();
@@ -261,7 +271,8 @@ export function AudioEngine() {
       const next = nextEntry(state);
       const d = deck();
       if (!next || transitioning) return;
-      const remaining = (Number.isFinite(d.el.duration) ? d.el.duration : Infinity) - d.el.currentTime;
+      const shown = times(d);
+      const remaining = (Number.isFinite(shown.duration) ? shown.duration : Infinity) - shown.position;
       if (!force && remaining > preloadLeadSeconds(settings().prefs.crossfade_s)) return;
       if (idle().uid !== next.uid) load(idle(), next, 0);
     };
@@ -301,7 +312,7 @@ export function AudioEngine() {
           }
           pendingSeek = state.seekRequest && state.seekRequest.time > 0 ? state.seekRequest.time : null;
           if (pendingSeek !== null && deck().el.readyState > 0) {
-            deck().el.currentTime = pendingSeek;
+            deck().el.currentTime = toSourceTime(pendingSeek, deck().span);
             pendingSeek = null;
           }
           applyLevels();
@@ -312,7 +323,7 @@ export function AudioEngine() {
 
       if (state.seekRequest && state.seekRequest !== previous?.seekRequest) {
         try {
-          deck().el.currentTime = state.seekRequest.time;
+          deck().el.currentTime = toSourceTime(state.seekRequest.time, deck().span);
         } catch {
           // Not seekable yet.
         }
@@ -358,31 +369,28 @@ export function AudioEngine() {
     const onTime = (d: Deck) => () => {
       if (d !== deck()) return;
       const el = d.el;
-      store().setProgress(el.currentTime, Number.isFinite(el.duration) ? el.duration : undefined);
-      setMediaPositionState(el.duration, el.currentTime, el.playbackRate);
-      if (!el.paused && reportingUid === currentUid) reporter.progress(el.currentTime);
+      const shown = times(d);
+      store().setProgress(shown.position, Number.isFinite(shown.duration) ? shown.duration : undefined);
+      setMediaPositionState(shown.duration, shown.position, el.playbackRate);
+      if (!el.paused && reportingUid === currentUid) reporter.progress(shown.position);
       if (el.paused || transitioning) return;
+      if (spanEnded(el.currentTime, d.span)) {
+        finishSpan(d);
+        return;
+      }
       maybePreload();
       const { prefs, sleep } = settings();
       const state = store();
       const current = selectCurrentEntry(state);
       const next = nextEntry(state);
       if (!current || !next || sleep?.kind === "track" || !shouldCrossfade(prefs.crossfade_s, current.track, next.track)) return;
-      const startAt = crossfadeStartAt(el.duration, prefs.crossfade_s);
-      if (startAt !== null && el.currentTime >= startAt && idle().uid === next.uid && idle().el.readyState >= 2) {
-        startCrossfade(next, Math.min(prefs.crossfade_s, Math.max(0.5, el.duration - el.currentTime)));
+      const startAt = crossfadeStartAt(shown.duration, prefs.crossfade_s);
+      if (startAt !== null && shown.position >= startAt && idle().uid === next.uid && idle().el.readyState >= 2) {
+        startCrossfade(next, Math.min(prefs.crossfade_s, Math.max(0.5, shown.duration - shown.position)));
       }
     };
-    const onEnded = (d: Deck) => () => {
-      if (d !== deck()) return;
-      finishReport();
-      if (Number.isFinite(d.el.duration) && d.el.duration >= 5 && d.el.currentTime < 1) {
-        // "Ended" at the start of a long track: the browser couldn't decode the audio. That's an error,
-        // not a finished track, so don't move on (or let autoplay take over) as if it had played.
-        store().setPlaying(false);
-        store().setStatus("error", "This track could not be played.");
-        return;
-      }
+    /** Moves on after the current track: switches to a buffered next track (gapless), then tells the store. */
+    const advance = (d: Deck) => {
       const { sleep } = settings();
       if (sleep?.kind === "track") {
         settings().setSleep(null);
@@ -403,20 +411,50 @@ export function AudioEngine() {
       }
       store().handleEnded();
     };
-    const onMetadata = (d: Deck) => () => {
+    /** A part of a compilation reached its end: stop before the next song in the file and move on. */
+    const finishSpan = (d: Deck) => {
+      if (d !== deck() || transitioning) return;
+      d.spanStop = true;
+      d.el.pause();
+      finishReport();
+      advance(d);
+    };
+    const onEnded = (d: Deck) => () => {
       if (d !== deck()) return;
-      if (pendingSeek !== null) {
+      finishReport();
+      if (!d.span && Number.isFinite(d.el.duration) && d.el.duration >= 5 && d.el.currentTime < 1) {
+        // "Ended" at the start of a long track: the browser couldn't decode the audio. That's an error,
+        // not a finished track, so don't move on (or let autoplay take over) as if it had played.
+        store().setPlaying(false);
+        store().setStatus("error", "This track could not be played.");
+        return;
+      }
+      advance(d);
+    };
+    const onMetadata = (d: Deck) => () => {
+      if (d === deck() && pendingSeek !== null) {
         try {
-          d.el.currentTime = pendingSeek;
+          d.el.currentTime = toSourceTime(pendingSeek, d.span);
         } catch {
           // start from the beginning
         }
         pendingSeek = null;
+      } else if (d.span && d.el.currentTime < d.span.start - 0.25) {
+        // A part of a compilation (playing or buffered next) starts at its span.
+        try {
+          d.el.currentTime = d.span.start;
+        } catch {
+          // not seekable yet
+        }
       }
-      if (Number.isFinite(d.el.duration)) store().setProgress(d.el.currentTime, d.el.duration);
+      if (d !== deck()) return;
+      const shown = times(d);
+      if (Number.isFinite(shown.duration)) store().setProgress(shown.position, shown.duration);
     };
     const onDuration = (d: Deck) => () => {
-      if (d === deck() && Number.isFinite(d.el.duration)) store().setProgress(d.el.currentTime, d.el.duration);
+      if (d !== deck()) return;
+      const shown = times(d);
+      if (Number.isFinite(shown.duration)) store().setProgress(shown.position, shown.duration);
     };
     const onPlay = (d: Deck) => () => {
       if (d !== deck()) return;
@@ -429,14 +467,18 @@ export function AudioEngine() {
       const entry = selectCurrentEntry(store());
       if (!entry) return;
       if (reportingUid !== entry.uid) {
-        reporter.start(entry.track.id, d.el.currentTime, store().context);
+        reporter.start(entry.track.id, times(d).position, store().context);
         reportingUid = entry.uid;
-      } else reporter.resync(d.el.currentTime);
+      } else reporter.resync(times(d).position);
     };
     const onSeeked = (d: Deck) => () => {
-      if (d === deck()) reporter.resync(d.el.currentTime);
+      if (d === deck()) reporter.resync(times(d).position);
     };
     const onPause = (d: Deck) => () => {
+      if (d.spanStop) {
+        d.spanStop = false;
+        return;
+      }
       if (d !== deck()) return;
       setMediaPlaybackState("paused");
       if (!d.el.ended && d.el.src && store().isPlaying && d.el.readyState > 0 && !transitioning) store().setPlaying(false);
@@ -493,6 +535,12 @@ export function AudioEngine() {
     });
     applySpeed(settings().prefs);
 
+    // Parts of a compilation end mid-file: check more often than timeupdate so the next song isn't heard.
+    const spanTimer = window.setInterval(() => {
+      const d = deck();
+      if (d.span && !d.el.paused && !transitioning && spanEnded(d.el.currentTime, d.span)) finishSpan(d);
+    }, 100);
+
     // Sleep timer (minutes): fade out, then pause.
     const sleepTimer = window.setInterval(() => {
       const { sleep } = settings();
@@ -526,6 +574,7 @@ export function AudioEngine() {
       unsubscribeSettings();
       unregister();
       window.clearInterval(sleepTimer);
+      window.clearInterval(spanTimer);
       for (const d of decks) stopFade(d);
       for (const [d, event, fn] of listeners) d.el.removeEventListener(event, fn);
       window.removeEventListener("pagehide", onPageHide);

@@ -108,6 +108,7 @@ describe("module themes", () => {
     expect(vars["--background"]).toBe("#101010");
     expect(vars["--sidebar"]).toBe("#101010");
     expect(vars["--brand"]).toBe("#ff0000");
+    expect(themeVariables({ focus: "#00FF00" })["--ring"]).toBe("#00ff00");
     expect(vars["--foreground"]).toBeUndefined();
     expect(Object.keys(vars)).not.toContain("nope");
   });

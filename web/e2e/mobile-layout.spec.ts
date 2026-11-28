@@ -191,6 +191,8 @@ test.describe("sharing, notifications, privacy and statistics at 360px", () => {
         ["/settings/playback", "version-preferences"],
         ["/settings/modules", "modules-page"],
         ["/settings/developer#event-webhooks", "event-webhooks"],
+        ["/compilations", "compilations-page"],
+        ["/settings/compilations", "compilation-settings"],
       ] as const) {
         await page.goto(path);
         await expect(page.getByTestId(testId)).toBeVisible();
@@ -213,6 +215,32 @@ test.describe("sharing, notifications, privacy and statistics at 360px", () => {
         } finally {
           await removeModule(page.request, mobileModule, { "X-CSRF-Token": token });
         }
+      }
+      // Phase 20: the compilation editor (removed again below).
+      let compilationId: string | null = null;
+      try {
+        const longest = ((await (await page.request.get("/api/v1/tracks?limit=200&sort=title")).json()) as { items: { id: string; duration_ms: number; segment: unknown }[] }).items
+            .filter((t) => !t.segment)
+            .sort((a, b) => b.duration_ms - a.duration_ms)[0];
+          if (longest) {
+            const made = await page.request.post("/api/v1/compilations", { data: { track_id: longest.id, name: "A11y compilation" }, headers: { "X-CSRF-Token": token } });
+            if (made.ok()) {
+              compilationId = ((await made.json()) as { id: string }).id;
+              await page.request.post(`/api/v1/compilations/${compilationId}/parse`, { data: { text: "0:00 One\n0:08 Two\n0:14 Three", format: "auto" }, headers: { "X-CSRF-Token": token } });
+            }
+          }
+        if (compilationId) {
+          await page.goto(`/compilations/${compilationId}`);
+          await expect(page.getByTestId("chapter-table")).toBeVisible();
+          await noOverflow();
+          // A wide table scrolls in its own box; the phone keeps its width (no zoomed-out layout).
+          expect(await page.evaluate(() => window.innerWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
+          await page.getByTestId("process-button").click();
+          await onScreen(page.getByTestId("process-dialog"));
+          await page.keyboard.press("Escape");
+        }
+      } finally {
+        if (compilationId) await page.request.delete(`/api/v1/compilations/${compilationId}?remove_virtual_tracks=true`, { headers: { "X-CSRF-Token": token } });
       }
       // Phase 18: a track's versions page.
       const firstTrack = ((await (await page.request.get("/api/v1/tracks?limit=1&sort=title")).json()) as { items: { id: string }[] }).items[0];

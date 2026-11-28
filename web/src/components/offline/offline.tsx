@@ -168,8 +168,16 @@ export function OfflineToggle({ kind, id, name, artworkUrl, loadTracks }: { kind
     try {
       if (on) {
         void requestPersist();
-        const tracks = await loadTracks();
+        const all = await loadTracks();
+        // Phase 20: parts of a compilation play a span of another file; they can't be kept offline yet.
+        const parts = all.filter((t) => t.segment).length;
+        const tracks = all.filter((t) => !t.segment);
+        if (parts > 0 && tracks.length === 0) {
+          toast.info("Parts of a compilation can’t be saved offline yet.");
+          return;
+        }
         const result = await syncCollection(kind, id, name, artworkUrl, tracks);
+        if (parts > 0) toast.info(`${parts} part${parts === 1 ? "" : "s"} of a compilation can’t be saved offline yet and ${parts === 1 ? "was" : "were"} left out.`);
         if (result && result.failed > 0) toast.info(`${result.failed} track${result.failed === 1 ? "" : "s"} couldn’t be saved and ${result.failed === 1 ? "was" : "were"} skipped.`);
         else if (result) toast.success(`“${name}” is available offline`);
       } else {

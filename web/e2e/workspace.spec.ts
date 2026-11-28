@@ -131,8 +131,8 @@ test.describe("workspace", () => {
       await page.goto("/");
       const sidebar = page.getByTestId("library-sidebar");
       await sidebar.getByRole("button", { name: "Create or add to Your Library" }).click();
-      // Phase 20 isn’t here yet: shown, labeled and disabled.
-      await expect(page.getByRole("menuitem", { name: /Import compilation.*Phase 20/ })).toHaveAttribute("aria-disabled", "true");
+      // Phase 20: the compilation importer is here.
+      await expect(page.getByRole("menuitem", { name: "Import compilation" })).not.toHaveAttribute("aria-disabled", "true");
       await page.getByRole("menuitem", { name: "Add library shortcut…" }).click();
       const dialog = page.getByTestId("add-shortcut");
       await dialog.getByRole("button", { name: "Add Rewind" }).click();
@@ -151,6 +151,9 @@ test.describe("workspace", () => {
     await page.goto("/");
     const sidebar = page.getByTestId("library-sidebar");
     const handle = page.getByTestId("library-resize");
+    // Wait until the saved layout is applied (the account may not use the default width).
+    const savedWidth = ((await workspace(page)).layout.left as { width: number }).width;
+    await expect.poll(async () => Math.round((await sidebar.boundingBox())?.width ?? 0)).toBe(savedWidth);
     const box = (await handle.boundingBox())!;
     const startWidth = (await sidebar.boundingBox())!.width;
     await page.mouse.move(box.x + box.width / 2, box.y + 200);

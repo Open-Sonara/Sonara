@@ -29,6 +29,7 @@ export function toPlayerTrack(track: ApiTrack): Track {
     loudness: track.loudness ?? null,
     bit_depth: track.format?.bit_depth ?? null,
     lyrics: track.lyrics,
+    segment: track.segment ?? null,
   };
 }
 
@@ -36,13 +37,13 @@ export function toPlayerTrack(track: ApiTrack): Track {
  * Every track can be streamed: files browsers can't decode are transcoded by
  * the server (Phase 8). Kept as a predicate so callers stay unchanged.
  */
-export function isPlayable(track: { playability?: string; format?: { playability: string } }): boolean {
+export function isPlayable(track: { playability?: string; format?: { playability: string } | null }): boolean {
   void track;
   return true;
 }
 
 /** The browser can't decode the original, so the server converts it while streaming. */
-export function needsTranscoding(track: { playability?: string; format?: { playability: string } }): boolean {
+export function needsTranscoding(track: { playability?: string; format?: { playability: string } | null }): boolean {
   return (track.playability ?? track.format?.playability ?? "native") === "requires_transcoding";
 }
 
@@ -111,7 +112,9 @@ function sampleRateLabel(hz: number): string {
 }
 
 /** "FLAC 24/96", "FLAC 16/44.1", "MP3 320", "Opus" … */
-export function formatLabel(format: TrackFormat): string {
+/** "FLAC 24/96", "MP3 320"; empty for parts of a compilation, which own no file. */
+export function formatLabel(format: TrackFormat | null | undefined): string {
+  if (!format) return "";
   const name = codecName(format.codec);
   if (format.lossless) {
     if (format.bit_depth && format.sample_rate_hz) return `${name} ${format.bit_depth}/${sampleRateLabel(format.sample_rate_hz)}`;

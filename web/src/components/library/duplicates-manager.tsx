@@ -80,7 +80,7 @@ function MergeDialog({ group, onClose }: { group: DuplicateGroup; onClose: (resu
                   {m.track.id === group.suggested_keep_track_id && <Badge variant="secondary">Suggested</Badge>}
                 </span>
                 <span className="text-xs text-muted-foreground">
-                  {compareQuality([m.track.format])[0].map((f) => f.label).join(" · ")} · {m.file_count} file{m.file_count === 1 ? "" : "s"}
+                  {m.track.format ? compareQuality([m.track.format])[0].map((f) => f.label).join(" · ") : ""} · {m.file_count} file{m.file_count === 1 ? "" : "s"}
                 </span>
               </span>
             </Label>
@@ -116,7 +116,7 @@ function GroupCard({ group, onMerge }: { group: DuplicateGroup; onMerge: () => v
   const refresh = useRefreshCatalog();
   const related = group.tier === 4;
   const members = related ? group.members : orderedMembers(group);
-  const quality = compareQuality(members.map((m) => m.track.format));
+  const quality = compareQuality(members.map((m) => m.track.format).filter((f): f is NonNullable<typeof f> => Boolean(f)));
   const keepBoth = useMutation({
     mutationFn: () => duplicatesApi.resolve(group.id, { action: "keep_both" }),
     onSuccess: () => {

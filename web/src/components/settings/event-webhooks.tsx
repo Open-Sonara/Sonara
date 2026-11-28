@@ -179,7 +179,7 @@ function WebhookForm({ existing, onDone }: { existing: EventWebhook | null; onDo
 export function DeliveriesTable({ items, label }: { items: HookDelivery[]; label: string }) {
   if (items.length === 0) return <p className="text-sm text-muted-foreground">No deliveries yet.</p>;
   return (
-    <div className="min-w-0 overflow-x-auto rounded-xl border" role="region" aria-label={label} tabIndex={0}>
+    <div className="min-w-0 overflow-x-auto rounded-xl border [contain:paint]" role="region" aria-label={label} tabIndex={0}>
       <table className="w-full min-w-[34rem] text-sm">
         <thead className="bg-muted/50 text-left text-xs">
           <tr>

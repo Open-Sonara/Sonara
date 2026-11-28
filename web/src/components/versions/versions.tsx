@@ -311,7 +311,7 @@ function CompareDialog({ a, b, catalog, onClose }: { a: ApiTrack; b: ApiTrack; c
           <DialogTitle>Compare versions</DialogTitle>
           <DialogDescription>Switching keeps your position, so you can hear the difference.</DialogDescription>
         </DialogHeader>
-        <div className="min-w-0 overflow-x-auto rounded-xl border" role="region" aria-label="Comparison" tabIndex={0}>
+        <div className="min-w-0 overflow-x-auto rounded-xl border [contain:paint]" role="region" aria-label="Comparison" tabIndex={0}>
           <table className="w-full min-w-[28rem] text-sm">
             <thead className="bg-muted/50 text-left text-xs">
               <tr>

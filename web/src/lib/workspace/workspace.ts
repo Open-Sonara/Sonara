@@ -124,6 +124,7 @@ export const DESTINATION_ROUTES: Record<string, string> = {
   playlists: "/playlists",
   versions: "/versions",
   "version-review": "/library/version-review",
+  compilations: "/compilations",
   discover: "/discover",
   history: "/recent",
   statistics: "/stats",

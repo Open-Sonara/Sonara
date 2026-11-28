@@ -14,6 +14,7 @@ import { playTracks } from "@/lib/library/play";
 import { blockTrackIds, knownBlocks, linkTarget, type Tone } from "@/lib/modules/modules";
 import { cn } from "@/lib/utils";
 import { requestModuleAction } from "./action-store";
+import { useModuleItems } from "./use-extensions";
 
 const TONES: Record<Tone, string> = {
   good: "border-success/40 bg-success/10 text-success",
@@ -59,6 +60,9 @@ function useBlockTracks(blocks: UiBlock[]) {
 export function ModuleBlocks({ moduleId, moduleName, blocks, headingLevel = 2 }: { moduleId: string; moduleName: string; blocks: unknown; headingLevel?: 2 | 3 }) {
   const known = knownBlocks(blocks);
   const { byId, pending } = useBlockTracks(known);
+  // Buttons run the module's page actions (or an import provider); anything else is shown, but disabled.
+  const pageActions = useModuleItems("page_actions").filter((x) => x.module.id === moduleId);
+  const importProviders = useModuleItems("import_providers").filter((x) => x.module.id === moduleId);
   const H = headingLevel === 2 ? "h2" : "h3";
   return (
     <div className="grid min-w-0 gap-3" data-testid="module-blocks">
@@ -114,7 +118,7 @@ export function ModuleBlocks({ moduleId, moduleName, blocks, headingLevel = 2 }:
             );
           case "table":
             return (
-              <div key={i} className="min-w-0 overflow-x-auto rounded-xl border" role="region" aria-label={b.columns.join(", ") || "Table"} tabIndex={0}>
+              <div key={i} className="min-w-0 overflow-x-auto rounded-xl border [contain:paint]" role="region" aria-label={b.columns.join(", ") || "Table"} tabIndex={0}>
                 <table className="w-full text-sm">
                   <thead className="bg-muted/50 text-left text-xs">
                     <tr>
@@ -159,14 +163,28 @@ export function ModuleBlocks({ moduleId, moduleName, blocks, headingLevel = 2 }:
                 </ModuleLink>
               </div>
             );
-          case "button":
+          case "button": {
+            const page = pageActions.find((x) => x.item.action === b.action)?.item;
+            const declared = Boolean(page) || importProviders.some((x) => x.item.action === b.action);
+            if (!declared)
+              return (
+                <div key={i} className="flex flex-wrap items-center gap-2">
+                  <Button size="sm" variant="outline" disabled aria-describedby={`block-${i}-hint`}>
+                    <Puzzle aria-hidden /> {b.text}
+                  </Button>
+                  <span id={`block-${i}-hint`} className="text-xs text-muted-foreground">
+                    {moduleName} doesn’t declare this action.
+                  </span>
+                </div>
+              );
             return (
               <div key={i}>
-                <Button size="sm" variant="outline" onClick={() => requestModuleAction({ moduleId, moduleName, action: b.action, title: b.text })}>
+                <Button size="sm" variant={page?.destructive ? "destructive" : "outline"} onClick={() => requestModuleAction({ moduleId, moduleName, action: b.action, title: b.text, confirm: page?.confirm, destructive: page?.destructive })}>
                   <Puzzle aria-hidden /> {b.text}
                 </Button>
               </div>
             );
+          }
           case "divider":
             return <hr key={i} className="border-border" />;
           default:

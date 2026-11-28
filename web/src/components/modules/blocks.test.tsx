@@ -23,6 +23,12 @@ vi.mock("@/components/library/track-list", () => ({
   ),
 }));
 vi.mock("@/lib/library/play", () => ({ playTracks: vi.fn() }));
+const requestModuleAction = vi.fn();
+vi.mock("./action-store", () => ({ requestModuleAction: (...a: unknown[]) => requestModuleAction(...a) }));
+vi.mock("./use-extensions", () => ({
+  useModuleItems: (group: string) =>
+    group === "page_actions" ? [{ module: { id: "community.x", name: "X", version: "1.0.0", health: "healthy" }, item: { id: "rescan", title: "Rescan", action: "rescan", confirm: "Rescan now?" } }] : [],
+}));
 
 function wrap(node: ReactNode) {
   return render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>{node}</QueryClientProvider>);
@@ -65,7 +71,7 @@ describe("the module block renderer", () => {
     const docs = screen.getByRole("link", { name: /Docs/ });
     expect(docs).toHaveAttribute("target", "_blank");
     expect(docs).toHaveAttribute("rel", "noopener noreferrer");
-    expect(screen.getByRole("button", { name: "Rescan" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Rescan" })).toBeEnabled();
     expect(document.querySelector("hr")).not.toBeNull();
     expect(screen.queryByText("alert(1)")).toBeNull();
   });
@@ -82,6 +88,17 @@ describe("the module block renderer", () => {
     const list = await screen.findByRole("list", { name: "Tracks from Scanner" });
     expect(within(list).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Low Tide", "Afterglow"]);
     expect(byIds).toHaveBeenCalledWith(["t2", "t1"]);
+  });
+});
+
+describe("buttons", () => {
+  it("run a declared page action with its confirmation, and show undeclared ones disabled with a hint", async () => {
+    const user = (await import("@testing-library/user-event")).default.setup();
+    wrap(<ModuleBlocks moduleId="community.x" moduleName="X" blocks={[{ type: "button", text: "Rescan", action: "rescan" }, { type: "button", text: "Mystery", action: "nope" }]} />);
+    await user.click(screen.getByRole("button", { name: "Rescan" }));
+    expect(requestModuleAction).toHaveBeenCalledWith(expect.objectContaining({ moduleId: "community.x", action: "rescan", confirm: "Rescan now?" }));
+    expect(screen.getByRole("button", { name: "Mystery" })).toBeDisabled();
+    expect(screen.getByText("X doesn’t declare this action.")).toBeInTheDocument();
   });
 });
 

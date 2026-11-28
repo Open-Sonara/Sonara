@@ -509,7 +509,8 @@ export interface ApiTrack {
   artwork_url: string | null;
   stream_url: string;
   added_at: ISODateTime;
-  format: TrackFormat;
+  /** Null for parts of a compilation (Phase 20): they own no file. */
+  format: TrackFormat | null;
   liked?: boolean;
   /** Phase 6a: the track's genres (user's choice when locked, else every automatic source). */
   genres?: GenreRef[];
@@ -522,6 +523,8 @@ export interface ApiTrack {
   /** Phase 18: what kind of version this recording is (slugs), and the song it performs. */
   version_types?: string[];
   composition_id?: string | null;
+  /** Phase 20: a part of a compilation that plays this span of another track's file. */
+  segment?: TrackSegment | null;
 }
 
 export interface TrackLoudness {
@@ -1003,6 +1006,7 @@ export interface SettingsGroups extends AllSettings {
   inbox: InboxSettings;
   videos: VideoSettings;
   versions: VersionsSettings;
+  compilations: CompilationsSettings;
 }
 
 export type AnySettingsGroup = keyof SettingsGroups;
@@ -2983,6 +2987,13 @@ export interface ModuleContextAction extends ModuleExtensionItem {
   destructive?: boolean;
 }
 
+/** Phase 19 follow-up: actions a module page's buttons run (no targets). */
+export interface ModulePageAction extends ModuleExtensionItem {
+  action: string;
+  confirm?: string | null;
+  destructive?: boolean;
+}
+
 export interface ModuleImportProvider extends ModuleExtensionItem {
   action: string;
   input: "url" | "text" | "none";
@@ -3006,6 +3017,7 @@ export interface ModuleFrontend {
   dashboard_cards?: ModuleCard[];
   context_actions?: ModuleContextAction[];
   import_providers?: ModuleImportProvider[];
+  page_actions?: ModulePageAction[];
   discovery_sections?: ModuleCard[];
   metadata_fields?: ModuleMetadataFieldSpec[];
   rewind_cards?: ModuleCard[];
@@ -3041,6 +3053,7 @@ export interface ModuleExtensions {
   dashboard_cards: ModuleCard[];
   context_actions: ModuleContextAction[];
   import_providers: ModuleImportProvider[];
+  page_actions: ModulePageAction[];
   discovery_sections: ModuleCard[];
   metadata_fields: ModuleMetadataFieldSpec[];
   rewind_cards: ModuleCard[];
@@ -3133,4 +3146,103 @@ export interface EventWebhook {
 export interface EventTypeInfo {
   type: string;
   scope: "user" | "system";
+}
+
+// --- Phase 20: the compilation importer ---------------------------------------------------------------------------
+
+export interface TrackSegment {
+  source_track_id: UUID;
+  start_ms: number;
+  end_ms: number;
+  source_stream_url: string;
+}
+
+export type CompilationStatus = "draft" | "processing" | "completed" | "failed" | "cancelled";
+export type ChapterStatus = "pending" | "done" | "duplicate" | "failed" | "skipped";
+
+export interface CompilationChapterIn {
+  start_ms: number;
+  end_ms: number;
+  title: string | null;
+  artist: string | null;
+  album: string | null;
+  excluded: boolean;
+  uncertain: boolean;
+}
+
+export interface CompilationChapter extends CompilationChapterIn {
+  id: UUID;
+  position: number;
+  status: ChapterStatus | string;
+  track_id: UUID | null;
+  error: string | null;
+}
+
+export interface CompilationSource {
+  kind: "track" | "url" | string;
+  track_id: UUID | null;
+  url: string | null;
+  provider: string | null;
+  download_job_id: UUID | null;
+  title: string;
+  duration_ms: number | null;
+  status: "downloading" | "ready" | "failed" | string;
+  error: string | null;
+  stream_url: string | null;
+  has: { chapters: boolean; cue: boolean; description: boolean };
+  description: string | null;
+}
+
+export interface CompilationReport {
+  mode?: "virtual" | "split";
+  created?: number;
+  duplicates?: number;
+  failed?: number;
+  excluded?: number;
+  playlist_id?: string | null;
+  original?: string;
+  root?: string;
+  cancelled?: boolean;
+}
+
+export interface CompilationImport {
+  id: UUID;
+  name: string;
+  album: string | null;
+  album_artist: string | null;
+  chapter_origin: string | null;
+  mode: "virtual" | "split" | null;
+  status: CompilationStatus;
+  options: { root_id?: string | null; original?: string; create_playlist?: boolean; accurate?: boolean; skip_duplicates?: boolean };
+  playlist_id: UUID | null;
+  report: CompilationReport;
+  error: string | null;
+  source: CompilationSource;
+  chapters: CompilationChapter[];
+  created_at: ISODateTime;
+  started_at: ISODateTime | null;
+  finished_at: ISODateTime | null;
+}
+
+export interface CompilationResult {
+  compilation: CompilationImport;
+  warnings: string[];
+  errors: string[];
+}
+
+export interface CompilationProcessBody {
+  mode: "virtual" | "split";
+  root_id?: string | null;
+  original: "keep" | "archive" | "remove";
+  create_playlist: boolean;
+  accurate: boolean;
+  skip_duplicates: boolean;
+}
+
+export interface CompilationsSettings {
+  enabled: boolean;
+  default_mode: "virtual" | "split";
+  min_segment_s: number;
+  silence_noise_db: number;
+  silence_min_ms: number;
 }

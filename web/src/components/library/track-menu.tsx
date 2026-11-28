@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { AudioLines, AudioWaveform, Check, Clapperboard, Fingerprint, Disc3, EyeOff, GitBranch, Radio, Heart, ListEnd, ListMusic, ListStart, Mic2, PencilLine, Plus, Star, Tags } from "lucide-react";
+import { AudioLines, AudioWaveform, Check, Clapperboard, Fingerprint, Disc3, EyeOff, GitBranch, Radio, Scissors, Heart, ListEnd, ListMusic, ListStart, Mic2, PencilLine, Plus, Star, Tags } from "lucide-react";
 import type { ReactNode } from "react";
 import { toast } from "sonner";
 import { recognitionApi } from "@/lib/api/endpoints";
@@ -23,6 +23,7 @@ import { useMediaQuery } from "@/lib/utils/use-media-query";
 import { useTrackLiked } from "@/stores/likes-store";
 import type { MenuKit } from "./menu-kit";
 import { ModuleActionItems } from "@/components/modules/module-action-items";
+import { useSplitTrack } from "@/components/compilations/use-split-track";
 
 /** Menu items: "New playlist…" plus the user’s own playlists. */
 export function AddToPlaylistItems({ kit, payload, label }: { kit: MenuKit; payload: AddPayload; label?: string }) {
@@ -112,6 +113,8 @@ export function TrackMenuItems({ kit, track, extra }: { kit: MenuKit; track: Api
   const rate = useRateTrack();
   const hide = useHideFromRecommendations();
   const genres = track.genres ?? [];
+  const canImport = hasPermission(user, "imports.create");
+  const split = useSplitTrack();
   return (
     <>
       <kit.Item disabled={!playable} onSelect={() => playNextTracks([track])}>
@@ -228,6 +231,11 @@ export function TrackMenuItems({ kit, track, extra }: { kit: MenuKit; track: Api
       {canEdit && (
         <kit.Item onSelect={() => void recognizeTrack(track, () => router.push("/library/recognition"))}>
           <AudioLines aria-hidden /> Recognize
+        </kit.Item>
+      )}
+      {canImport && !track.segment && (
+        <kit.Item disabled={split.isPending} onSelect={() => split.mutate(track.id)}>
+          <Scissors aria-hidden /> Split into tracks…
         </kit.Item>
       )}
       <ModuleActionItems kit={kit} targetType="track" ids={[track.id]} />

@@ -1,4 +1,5 @@
 import type { TrackLoudness, TrackLyricsState } from "@/lib/api/types";
+import type { PlayerSegment } from "./segment";
 export interface TrackArtist {
   id: string;
   name: string;
@@ -34,6 +35,8 @@ export interface Track {
   bit_depth?: number | null;
   /** Phase 8: stored lyrics state, for the lyrics button. */
   lyrics?: TrackLyricsState;
+  /** Phase 20: a part of a compilation; plays this span of the original's stream. */
+  segment?: PlayerSegment | null;
 }
 
 /** What a queue was started from, reported with queue sync and listening events. */

@@ -111,7 +111,7 @@ function AlbumBody({ album }: { album: AlbumDetail }) {
             </p>
             <GenreChips genres={genres} max={6} />
             <div className="flex flex-wrap items-center gap-2">
-              <QualityBadge formats={album.tracks.map((t) => t.format)} />
+              <QualityBadge formats={album.tracks.flatMap((t) => (t.format ? [t.format] : []))} />
               {(album.label || album.release_date) && (
                 <span className="text-xs text-muted-foreground">
                   {[album.release_date ? formatDate(album.release_date) : null, album.label].filter(Boolean).join(" · ")}

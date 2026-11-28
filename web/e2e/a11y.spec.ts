@@ -68,6 +68,7 @@ for (const theme of ["dark", "light"] as const) {
         const playlist = (await made.json()) as { id: string; name: string };
         let compositionId: string | null = null;
         let moduleId: string | null = null;
+        let compilationId: string | null = null;
         try {
           await page.reload();
           const visit = async (path: string, name: string, ready: () => Promise<void>) => {
@@ -121,7 +122,7 @@ for (const theme of ["dark", "light"] as const) {
           }
           await visit("/library/duplicates", "duplicates", async () => void (await expect(page.getByTestId("duplicate-tiers")).toBeVisible()));
           await visit("/library/duplicates?tier=4", "duplicates: related", async () => void (await expect(page.getByTestId("duplicate-tier-help")).toContainText("dismissed")));
-          for (const s of ["profile", "account", "playback", "notifications", "privacy", "devices", "overview", "users", "backups", "maintenance", "sso", "recognition", "duplicates", "inbox", "developer", "developer/docs", "videos", "integrations", "workspace", "versions", "modules"]) {
+          for (const s of ["profile", "account", "playback", "notifications", "privacy", "devices", "overview", "users", "backups", "maintenance", "sso", "recognition", "duplicates", "inbox", "developer", "developer/docs", "videos", "integrations", "workspace", "versions", "modules", "compilations"]) {
             await visit(`/settings/${s}`, `settings/${s}`, async () => void (await expect(page.getByRole("heading", { level: 2 }).first()).toBeVisible()));
           }
 
@@ -164,6 +165,27 @@ for (const theme of ["dark", "light"] as const) {
           await expect(page.getByTestId("event-choices")).toBeVisible();
           await audit(page, "dialog: event webhook", findings);
           await page.keyboard.press("Escape");
+          // Phase 20: compilation imports, an editor with chapters (timeline markers are sliders) and the process dialog.
+          const longest = ((await (await page.request.get("/api/v1/tracks?limit=200&sort=title")).json()) as { items: { id: string; duration_ms: number; segment: unknown }[] }).items
+            .filter((t) => !t.segment)
+            .sort((a, b) => b.duration_ms - a.duration_ms)[0];
+          if (longest) {
+            const made = await page.request.post("/api/v1/compilations", { data: { track_id: longest.id, name: "A11y compilation" }, headers: headers });
+            if (made.ok()) {
+              compilationId = ((await made.json()) as { id: string }).id;
+              await page.request.post(`/api/v1/compilations/${compilationId}/parse`, { data: { text: "0:00 One\n0:08 Two\n0:14 Three", format: "auto" }, headers: headers });
+            }
+          }
+          await visit("/compilations", "compilations", async () => void (await expect(page.getByTestId("compilations-page")).toBeVisible()));
+          if (compilationId) {
+            await visit(`/compilations/${compilationId}`, "compilation editor", async () => void (await expect(page.getByTestId("timeline-marker").first()).toBeVisible()));
+            await page.getByTestId("timeline-marker").first().focus();
+            await audit(page, "compilation editor: marker focused", findings);
+            await page.getByTestId("process-button").click();
+            await expect(page.getByTestId("process-dialog")).toBeVisible();
+            await audit(page, "dialog: process compilation", findings);
+            await page.keyboard.press("Escape");
+          }
           // Phase 12: the inbox and its quarantine.
           await visit("/library/inbox", "inbox", async () => void (await expect(page.getByTestId("inbox-status")).toBeVisible()));
           await visit("/library/inbox?tab=quarantine", "inbox: quarantine", async () => void (await expect(page.getByTestId("quarantine")).toBeVisible()));
@@ -250,6 +272,7 @@ for (const theme of ["dark", "light"] as const) {
           await page.request.delete(`/api/v1/playlists/${playlist.id}`, { headers });
           if (compositionId) await page.request.delete(`/api/v1/compositions/${compositionId}`, { headers });
           if (moduleId) await removeModule(page.request, moduleId, headers);
+          if (compilationId) await page.request.delete(`/api/v1/compilations/${compilationId}?remove_virtual_tracks=true`, { headers });
         }
         await report(testInfo, findings);
       });

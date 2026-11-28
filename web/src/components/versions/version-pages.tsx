@@ -1,7 +1,7 @@
 "use client";
 
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, Clapperboard, Fingerprint, Layers, Play, Trash2, X } from "lucide-react";
+import { Check, Clapperboard, Fingerprint, Layers, Play, Scissors, Trash2, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
@@ -32,11 +32,29 @@ import { confidenceText, evidenceWords, roleLabel, typeName } from "@/lib/versio
 import { useMetadataDialogStore } from "@/stores/metadata-dialog-store";
 import { TrackVersionsPanel, TypeBadge, useVersionTypes } from "./versions";
 import { ModuleFields } from "@/components/modules/extension-surfaces";
+import { useSplitTrack } from "@/components/compilations/use-split-track";
+import { formatTime } from "@/lib/compilations/compilations";
 
 // --- track page ---------------------------------------------------------------------------------------------------
 
+/** Phase 20: a part of a compilation names the recording it plays and its span. */
+function SegmentOf({ segment }: { segment: NonNullable<ApiTrack["segment"]> }) {
+  const source = useQuery({ queryKey: ["tracks", "detail", segment.source_track_id], queryFn: () => tracksApi.get(segment.source_track_id), retry: false });
+  return (
+    <p className="mt-1 text-sm text-muted-foreground" data-testid="segment-of">
+      Part of{" "}
+      <Link href={`/tracks/${segment.source_track_id}`} className="font-medium text-foreground underline-offset-4 hover:underline">
+        “{source.data?.title ?? "the original recording"}”
+      </Link>
+      , {formatTime(segment.start_ms)}–{formatTime(segment.end_ms)}
+    </p>
+  );
+}
+
 export function TrackPage({ trackId }: { trackId: string }) {
   const track = useQuery({ queryKey: ["tracks", "detail", trackId], queryFn: () => tracksApi.get(trackId) });
+  const canImport = hasPermission(useCurrentUser(), "imports.create");
+  const split = useSplitTrack();
   const openMetadata = useMetadataDialogStore((s) => s.open);
   if (track.isPending) return <Skeleton className="mt-6 h-64" />;
   if (track.isError) return <ErrorState error={track.error} title="Couldn’t load this track" onRetry={() => void track.refetch()} />;
@@ -77,7 +95,13 @@ export function TrackPage({ trackId }: { trackId: string }) {
             <Button variant="outline" onClick={() => openMetadata({ kind: "identifiers", trackId: t.id, title: t.title })}>
               <Fingerprint aria-hidden /> Identifiers
             </Button>
+            {canImport && !t.segment && (
+              <Button variant="outline" disabled={split.isPending} onClick={() => split.mutate(t.id)}>
+                <Scissors aria-hidden /> Split into tracks…
+              </Button>
+            )}
           </div>
+          {t.segment && <SegmentOf segment={t.segment} />}
         </div>
       </div>
       <TrackVersionsPanel trackId={t.id} title={t.title} track={t} />

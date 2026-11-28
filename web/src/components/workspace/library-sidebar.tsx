@@ -25,6 +25,8 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
+import { useCurrentUser } from "@/lib/auth/auth-provider";
+import { hasPermission } from "@/lib/auth/permissions";
 import { useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { toast } from "sonner";
 import { Artwork } from "@/components/player/artwork";
@@ -277,6 +279,7 @@ export function LibrarySidebar({ variant = "sidebar", className }: { variant?: "
   const narrow = useMediaQuery("(max-width: 767px)");
   const openDialog = useDialogStore((s) => s.open);
   const canCreate = useCanCreatePlaylists();
+  const canImport = hasPermission(useCurrentUser(), "imports.create");
   const playlistsVersion = usePlaylistsIndex().dataUpdatedAt;
   const offline = useOfflineStore((s) => s.collections);
   const filter: LibraryFilter = panels.library?.filter ?? "all";
@@ -444,9 +447,11 @@ export function LibrarySidebar({ variant = "sidebar", className }: { variant?: "
         <DropdownMenuItem onSelect={() => setShortcut(true)}>
           <Bookmark aria-hidden /> Add library shortcut…
         </DropdownMenuItem>
-        <DropdownMenuItem disabled>
-          <Library aria-hidden /> Import compilation <span className="ml-auto text-xs text-muted-foreground">Phase 20</span>
-        </DropdownMenuItem>
+        {canImport && (
+          <DropdownMenuItem onSelect={() => router.push("/compilations?new=1")}>
+            <Library aria-hidden /> Import compilation
+          </DropdownMenuItem>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   );
