@@ -38,6 +38,8 @@ pnpm install
 pnpm dev                            # http://localhost:3000 (proxies /api to :8000)
 ```
 
+Sonara Connect (the `/ws/connect` WebSocket) doesn't work through the `pnpm dev` proxy: the proxy changes the `Host` header, so the socket fails the same-origin check, and Next's rewrites don't reliably carry WebSocket upgrades. To work on Connect, run the gateway (`deploy/gateway/Caddyfile` with `SONARA_API_UPSTREAM` and `SONARA_WEB_UPSTREAM` pointing at your API and web servers) and open Sonara through it, or add the dev origin to `SONARA_CORS_ORIGINS`.
+
 ## Checks (run before every push)
 
 ```bash

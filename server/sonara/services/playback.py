@@ -270,7 +270,8 @@ def update_queue_state(
         queue.shuffle = bool(fields["shuffle"])
     if "repeat_mode" in fields:
         queue.repeat_mode = str(fields["repeat_mode"])
-    queue.version += 1
+    if set(fields) - {"position_ms"}:
+        queue.version += 1  # saving the playback position alone doesn't count as a change to the queue
     db.flush()
     return state
 

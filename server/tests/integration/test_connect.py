@@ -76,7 +76,7 @@ def test_connect_flow(admin: ApiClient, client: TestClient) -> None:
     with client.websocket_connect(f"/ws/connect?device_id={laptop}") as lap:
         hello = recv(lap)
         assert hello["type"] == "hello" and hello["device_id"] == laptop
-        assert hello["active_device_id"] is None and hello["state"] is None
+        assert hello["active_device_id"] is None and hello["state"] is None and hello["server_time"]
         assert {d["name"]: d["online"] for d in hello["devices"]} == {"Laptop": True, "Phone": False}
         with client.websocket_connect(f"/ws/connect?device_id={phone}") as ph:
             assert {d["name"]: d["online"] for d in recv(ph)["devices"]} == {"Laptop": True, "Phone": True}
@@ -147,6 +147,7 @@ def test_connect_flow(admin: ApiClient, client: TestClient) -> None:
         assert admin.delete(f"/api/v1/devices/{laptop}").status_code == 204
         assert close_code(lap) == 4404
     assert [d["name"] for d in admin.get("/api/v1/devices").json()["items"]] == ["Pixel"]
+    assert admin.get("/api/v1/playback/connect").json()["state"] is None  # it came from the removed laptop
 
 
 def test_connect_security(

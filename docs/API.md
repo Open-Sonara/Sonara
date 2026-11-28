@@ -678,7 +678,7 @@ A device is one player: a browser, an app or a speaker. A browser keeps its devi
   - A listener keeps at most 50 devices. Registering another forgets the device that has been away longest, never a connected one.
 - `PATCH /devices/{id}` body `{ name?, quality_override? }`. `quality_override` ∈ `original` | `high` | `standard` | `data_saver`, or `null` to clear it. Streams requested with this `device_id` use it unless the request names a quality.
 - `DELETE /devices/{id}` → `204`. Its open socket is closed with code 4404.
-- `GET /playback/connect` → `{ devices: [Device], active_device_id, state }`.
+- `GET /playback/connect` → `{ devices: [Device], active_device_id, state, server_time }`. `server_time` lets clients advance a playing device's position without trusting their own clock. Removing the device that reported `state` clears it.
 - `POST /playback/transfer` body `{ device_id, play: true }` → the same shape.
   - The device must be connected, otherwise `409`.
   - Every device receives a `transfer` event. The named device loads the queue and continues from `state.position_ms`, playing if `play` is true. The others stop.
@@ -703,7 +703,7 @@ Client → server:
   - The target must be one of your devices and connected. Only the target receives the command, as `{ type: "command", from, action, value }`.
 
 Server → client:
-- `hello` `{ device_id, devices, active_device_id, state }` on connect.
+- `hello` `{ device_id, devices, active_device_id, state, server_time }` on connect.
 - `devices`: the same snapshot, sent whenever a device joins, leaves, is renamed or is removed.
 - `active` `{ device_id }`.
 - `state` `{ state: { …, device_id, updated_at } }`.
@@ -717,7 +717,7 @@ Several API replicas share Connect events through Redis pub/sub.
 
 - `GET /playback/queue` → `{ tracks: [Track], current_index, position_ms, shuffle, repeat_mode, context: { type, id } | null, version, updated_at }`. Unavailable tracks are dropped automatically.
 - `PUT /playback/queue` body `{ track_ids (≤ 2000), current_index, position_ms, shuffle, repeat_mode, context?, expected_version? }` — replace the remembered queue.
-- `PATCH /playback/queue` body any of `{ current_index, position_ms, shuffle, repeat_mode, expected_version }`.
+- `PATCH /playback/queue` body any of `{ current_index, position_ms, shuffle, repeat_mode, expected_version }`. Saving only `position_ms` leaves `version` unchanged, so `version` (and Connect's `queue_version`) changes only when the queue itself does.
 - `POST /playback/events` body `{ client_event_id, track_id, started_at, played_ms, final, context? }` → `{ recorded, counted, completed, skipped }`. Send progress during playback and once more with `final: true`. Rules: a play counts once `played_ms ≥ min(30 s, 50 % of duration)`; complete ≥ 90 %; a final report under 30 s that never counted is a skip; reports are idempotent per `client_event_id`; reported time is capped by the wall-clock time since `started_at`; overlapping plays of the same track are counted once. Nothing is stored when the user disabled history (`recorded: false`).
 - `GET /me/history?limit&cursor` → paginated `{ played_at, played_ms, completed, track }` (counted plays, newest first).
 - `DELETE /me/history` — delete your listening history and statistics.

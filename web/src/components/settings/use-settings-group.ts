@@ -19,6 +19,7 @@ export const SETTINGS_GROUP_LABELS: Record<AnySettingsGroup, string> = {
   integrations: "Integration settings",
   metadata: "Metadata precedence",
   analysis: "Analysis settings",
+  lyrics: "Lyrics settings",
 };
 
 /**

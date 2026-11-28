@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import { safeStorage } from "@/lib/utils/safe-storage";
 
-export type RightPanelTab = "now-playing" | "queue";
+export type RightPanelTab = "now-playing" | "queue" | "lyrics";
 
 interface UiState {
   rightPanelOpen: boolean;

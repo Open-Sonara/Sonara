@@ -59,6 +59,7 @@ def delete_device(device_id: uuid.UUID, db: DB, user: Listener) -> Response:
     db.delete(device)
     db.flush()
     connect.clear_active_if(user.id, device_id)
+    connect.clear_state_if(user.id, device_id)
     connect.hub.publish(user.id, {"type": "revoked"}, to=device_id)  # its open socket closes
     _announce(db, user)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

@@ -7,7 +7,7 @@ import { usePlayerStore } from "@/stores/player-store";
 import { TRANSCODING_REQUIRED_MESSAGE, isPlayable, preparePlayback, toPlayerTrack } from "./track-mapping";
 
 function skippedNote(skipped: number): string {
-  return `${skipped} track${skipped === 1 ? "" : "s"} skipped: transcoding arrives in Phase 8.`;
+  return `${skipped} track${skipped === 1 ? "" : "s"} skipped.`;
 }
 
 /** Replaces the queue with `tracks` and starts at `startIndex`. */
@@ -18,7 +18,7 @@ export function playTracks(
 ): boolean {
   const prepared = preparePlayback(tracks, startIndex);
   if (prepared.tracks.length === 0) {
-    toast.error(tracks.length === 1 ? TRANSCODING_REQUIRED_MESSAGE : "None of these tracks can be played yet. Transcoding arrives in Phase 8.");
+    toast.error(tracks.length === 1 ? TRANSCODING_REQUIRED_MESSAGE : "None of these tracks can be played.");
     return false;
   }
   if (prepared.startUnplayable && tracks.length === 1) {
@@ -29,7 +29,7 @@ export function playTracks(
   if (options.shuffle !== undefined && options.shuffle !== store.shuffle) store.toggleShuffle();
   const start = options.shuffle ? Math.floor(Math.random() * prepared.tracks.length) : prepared.startIndex;
   store.setQueue(prepared.tracks, start, { autoplay: true, context: options.context ?? null });
-  if (prepared.startUnplayable) toast.info("That track needs transcoding (Phase 8), so playback starts with the next one.");
+  if (prepared.startUnplayable) toast.info("That track can’t be played, so playback starts with the next one.");
   else if (prepared.skipped > 0) toast.info(skippedNote(prepared.skipped));
   return true;
 }

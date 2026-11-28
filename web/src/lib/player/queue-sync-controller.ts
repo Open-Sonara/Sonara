@@ -26,6 +26,30 @@ function waitForHydration(): Promise<void> {
  * position periodically and on page hide, and adopts the server state on a
  * version conflict. Requests are serialised.
  */
+/** The controller of the signed-in session, for Sonara Connect (state reports and transfers). */
+let current: QueueSyncController | null = null;
+const setCurrent = (controller: QueueSyncController | null) => {
+  current = controller;
+};
+
+/** The server queue version this tab last saw (sent with Connect state reports). */
+export function queueSyncVersion(): number | undefined {
+  return current?.currentVersion;
+}
+
+/** Sends pending queue changes and the position now (before handing playback to another device). */
+export function flushQueueSync(): Promise<void> {
+  return current?.flushNow() ?? Promise.resolve();
+}
+
+/**
+ * Loads the server queue into the player (Connect transfer to this device). `trackId` and `positionMs`
+ * come from the device that was playing and win over the saved queue, which may lag a few seconds.
+ */
+export function reloadServerQueue(options: { trackId?: string | null; positionMs?: number } = {}): Promise<boolean> {
+  return current?.reload(options) ?? Promise.resolve(false);
+}
+
 export class QueueSyncController {
   private synced: QueueSnapshot | null = null;
   private version: number | undefined;
@@ -37,9 +61,14 @@ export class QueueSyncController {
   private stopped = false;
   private lastSavedPositionMs = -1;
 
+  get currentVersion(): number | undefined {
+    return this.version;
+  }
+
   async start(): Promise<void> {
     if (this.started) return;
     this.started = true;
+    setCurrent(this);
     await waitForHydration();
     if (this.stopped) return;
 
@@ -76,10 +105,49 @@ export class QueueSyncController {
 
   stop(): void {
     this.stopped = true;
+    if (current === this) setCurrent(null);
     this.unsubscribe?.();
     if (this.debounce) clearTimeout(this.debounce);
     if (this.positionTimer) clearInterval(this.positionTimer);
     window.removeEventListener("pagehide", this.onPageHide);
+  }
+
+  flushNow(): Promise<void> {
+    if (this.stopped) return Promise.resolve();
+    if (this.debounce) {
+      clearTimeout(this.debounce);
+      this.debounce = null;
+    }
+    this.enqueue(() => this.flush(false));
+    this.savePosition();
+    return this.chain.then(
+      () => undefined,
+      () => undefined,
+    );
+  }
+
+  reload(options: { trackId?: string | null; positionMs?: number }): Promise<boolean> {
+    if (this.stopped) return Promise.resolve(false);
+    if (this.debounce) {
+      clearTimeout(this.debounce);
+      this.debounce = null;
+    }
+    let ok = false;
+    this.enqueue(async () => {
+      try {
+        const server = await playbackApi.queue();
+        if (this.stopped) return;
+        this.version = server.version;
+        this.adopt(server, options);
+        ok = true;
+      } catch {
+        ok = false;
+      }
+    });
+    return this.chain.then(
+      () => ok,
+      () => ok,
+    );
   }
 
   private schedule(): void {
@@ -154,10 +222,11 @@ export class QueueSyncController {
     }
   }
 
-  private adopt(server: PlaybackQueue): void {
-    const prepared = preparePlayback(server.tracks, server.current_index);
+  private adopt(server: PlaybackQueue, override: { trackId?: string | null; positionMs?: number } = {}): void {
+    const preferred = override.trackId ? server.tracks.findIndex((t) => t.id === override.trackId) : -1;
+    const prepared = preparePlayback(server.tracks, preferred >= 0 ? preferred : server.current_index);
     usePlayerStore.getState().restoreQueue(prepared.tracks, Math.max(0, prepared.startIndex), {
-      positionSeconds: server.position_ms / 1000,
+      positionSeconds: (override.positionMs ?? server.position_ms) / 1000,
       shuffle: server.shuffle,
       repeat: server.repeat_mode,
       context: server.context,

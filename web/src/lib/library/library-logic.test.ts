@@ -6,7 +6,7 @@ import {
   formatLabel,
   formatLongDuration,
   groupByDisc,
-  preparePlayback,
+  needsTranscoding, preparePlayback,
   qualitySummary,
   toPlayerTrack,
   totalDurationMs,
@@ -48,7 +48,7 @@ const apiTrack = (id: string, over: Partial<ApiTrack> = {}): ApiTrack => ({
 describe("track mapping", () => {
   it("maps an API track to a player track", () => {
     const t = toPlayerTrack(apiTrack("t1", { liked: true, format: fmt({ playability: "some_browsers" }) }));
-    expect(t).toEqual({
+    expect(t).toMatchObject({
       id: "t1",
       title: "Track t1",
       artists: [{ id: "a1", name: "Nova Lines" }],
@@ -58,6 +58,7 @@ describe("track mapping", () => {
       stream_url: "/api/v1/tracks/t1/stream",
       playability: "some_browsers",
       liked: true,
+      loudness: null,
     });
   });
 
@@ -68,20 +69,18 @@ describe("track mapping", () => {
     expect(artworkUrl(null, 64)).toBeNull();
   });
 
-  it("skips tracks that need transcoding and maps the start index", () => {
+  it("queues every track, including ones the server transcodes", () => {
     const list = [
       apiTrack("a"),
       apiTrack("b", { format: fmt({ codec: "wma", lossless: false, playability: "requires_transcoding" }) }),
       apiTrack("c"),
     ];
-    expect(preparePlayback(list, 2)).toMatchObject({ startIndex: 1, skipped: 1, startUnplayable: false });
-    const fromUnplayable = preparePlayback(list, 1);
-    expect(fromUnplayable.tracks.map((t) => t.id)).toEqual(["a", "c"]);
-    expect(fromUnplayable).toMatchObject({ startIndex: 1, startUnplayable: true });
-    const none = preparePlayback([list[1]], 0);
-    expect(none).toMatchObject({ startIndex: -1, skipped: 1, tracks: [] });
-    // Unplayable last track: wrap to the first playable one.
-    expect(preparePlayback([list[0], list[1]], 1)).toMatchObject({ startIndex: 0, startUnplayable: true });
+    const prepared = preparePlayback(list, 1);
+    expect(prepared.tracks.map((t) => t.id)).toEqual(["a", "b", "c"]);
+    expect(prepared).toMatchObject({ startIndex: 1, skipped: 0, startUnplayable: false });
+    expect(needsTranscoding(list[1])).toBe(true);
+    expect(needsTranscoding(list[0])).toBe(false);
+    expect(prepared.tracks[1].playability).toBe("requires_transcoding");
   });
 });
 

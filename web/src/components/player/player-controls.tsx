@@ -14,7 +14,9 @@ import {
   Volume2,
   VolumeX,
 } from "lucide-react";
-import { useId, useState, type ReactNode } from "react";
+import { useId, useRef, useState, type ReactNode } from "react";
+import { sendRemoteCommand, toggleRemoteMute, useDisplayedTrack, useRemoteDevice, useRemotePosition, useRemoteState } from "@/components/connect/use-remote";
+import type { RepeatMode } from "@/lib/player/types";
 import { LikeButton } from "@/components/library/like-button";
 import { dropdownKit } from "@/components/library/menu-kit";
 import { AddToPlaylistItems } from "@/components/library/track-menu";
@@ -31,6 +33,8 @@ import {
 } from "@/stores/player-store";
 
 export const EMPTY_QUEUE_REASON = "Nothing is playing. Start a track to use playback controls.";
+const REPEAT_ORDER: RepeatMode[] = ["off", "all", "one"];
+const remoteIdleReason = (name: string) => `Nothing is playing on ${name}.`;
 
 interface PlayerButtonProps {
   label: string;
@@ -110,15 +114,19 @@ export function PlayerButton({
 
 export function PlayPauseButton({ size = "lg", className }: { size?: "md" | "lg"; className?: string }) {
   const hasQueue = usePlayerStore(selectHasQueue);
-  const isPlaying = usePlayerStore((s) => s.isPlaying);
+  const localPlaying = usePlayerStore((s) => s.isPlaying);
   const togglePlay = usePlayerStore((s) => s.togglePlay);
+  const remote = useRemoteDevice();
+  const remoteState = useRemoteState();
+  const isPlaying = remote ? Boolean(remoteState?.playing) : localPlaying;
   const Icon = isPlaying ? Pause : Play;
   return (
     <PlayerButton
       label={isPlaying ? "Pause" : "Play"}
       tooltip={isPlaying ? "Pause (Space)" : "Play (Space)"}
-      onClick={togglePlay}
-      disabled={!hasQueue}
+      onClick={remote ? () => sendRemoteCommand("toggle") : togglePlay}
+      disabled={remote ? !remoteState?.track_id : !hasQueue}
+      disabledReason={remote ? remoteIdleReason(remote.name) : EMPTY_QUEUE_REASON}
       variant="primary"
       size={size}
       className={className}
@@ -130,11 +138,23 @@ export function PlayPauseButton({ size = "lg", className }: { size?: "md" | "lg"
 }
 
 export function TransportControls({ className, compact = false }: { className?: string; compact?: boolean }) {
-  const hasQueue = usePlayerStore(selectHasQueue);
-  const canNext = usePlayerStore(selectCanNext);
-  const shuffle = usePlayerStore((s) => s.shuffle);
-  const repeat = usePlayerStore((s) => s.repeat);
-  const { toggleShuffle, cycleRepeat, previous, next } = usePlayerStore.getState();
+  const localHasQueue = usePlayerStore(selectHasQueue);
+  const localCanNext = usePlayerStore(selectCanNext);
+  const localShuffle = usePlayerStore((s) => s.shuffle);
+  const localRepeat = usePlayerStore((s) => s.repeat);
+  const remote = useRemoteDevice();
+  const remoteState = useRemoteState();
+  const local = usePlayerStore.getState();
+  const hasQueue = remote ? Boolean(remoteState?.track_id) : localHasQueue;
+  const canNext = remote ? hasQueue : localCanNext;
+  const shuffle = remote ? Boolean(remoteState?.shuffle) : localShuffle;
+  const repeat: RepeatMode = remote ? (remoteState?.repeat ?? "off") : localRepeat;
+  const nextRepeat = REPEAT_ORDER[(REPEAT_ORDER.indexOf(repeat) + 1) % REPEAT_ORDER.length];
+  const toggleShuffle = remote ? () => sendRemoteCommand("shuffle", !shuffle) : local.toggleShuffle;
+  const cycleRepeat = remote ? () => sendRemoteCommand("repeat", nextRepeat) : local.cycleRepeat;
+  const previous = remote ? () => sendRemoteCommand("previous") : local.previous;
+  const next = remote ? () => sendRemoteCommand("next") : local.next;
+  const idleReason = remote ? remoteIdleReason(remote.name) : EMPTY_QUEUE_REASON;
   const RepeatIcon = repeat === "one" ? Repeat1 : Repeat;
   const repeatLabel = { off: "Repeat: off", all: "Repeat: all", one: "Repeat: one track" }[repeat];
 
@@ -146,13 +166,14 @@ export function TransportControls({ className, compact = false }: { className?: 
           pressed={shuffle}
           onClick={toggleShuffle}
           disabled={!hasQueue}
+          disabledReason={idleReason}
           size="sm"
           tooltip={shuffle ? "Shuffle: on" : "Shuffle: off"}
         >
           <Shuffle className="size-4" aria-hidden />
         </PlayerButton>
       )}
-      <PlayerButton label="Previous" tooltip="Previous (Shift+←)" onClick={previous} disabled={!hasQueue}>
+      <PlayerButton label="Previous" tooltip="Previous (Shift+←)" onClick={previous} disabled={!hasQueue} disabledReason={idleReason}>
         <SkipBack className="size-[1.1rem]" fill="currentColor" aria-hidden />
       </PlayerButton>
       <PlayPauseButton />
@@ -161,7 +182,7 @@ export function TransportControls({ className, compact = false }: { className?: 
         tooltip="Next (Shift+→)"
         onClick={next}
         disabled={!canNext}
-        disabledReason={hasQueue ? "This is the last track in the queue." : EMPTY_QUEUE_REASON}
+        disabledReason={hasQueue ? "This is the last track in the queue." : idleReason}
       >
         <SkipForward className="size-[1.1rem]" fill="currentColor" aria-hidden />
       </PlayerButton>
@@ -171,6 +192,7 @@ export function TransportControls({ className, compact = false }: { className?: 
           pressed={repeat !== "off"}
           onClick={cycleRepeat}
           disabled={!hasQueue}
+          disabledReason={idleReason}
           size="sm"
         >
           <RepeatIcon className="size-4" aria-hidden />
@@ -181,13 +203,19 @@ export function TransportControls({ className, compact = false }: { className?: 
 }
 
 export function SeekBar({ className }: { className?: string }) {
-  const hasQueue = usePlayerStore(selectHasQueue);
-  const currentTime = usePlayerStore((s) => s.currentTime);
+  const localHasQueue = usePlayerStore(selectHasQueue);
+  const localTime = usePlayerStore((s) => s.currentTime);
   const storeDuration = usePlayerStore((s) => s.duration);
   const trackDurationMs = usePlayerStore((s) => selectCurrentEntry(s)?.track.duration_ms ?? 0);
-  const seek = usePlayerStore((s) => s.seek);
+  const localSeek = usePlayerStore((s) => s.seek);
+  const remote = useRemoteDevice();
+  const remoteState = useRemoteState();
+  const remotePosition = useRemotePosition();
   const [dragValue, setDragValue] = useState<number | null>(null);
-  const duration = storeDuration > 0 ? storeDuration : trackDurationMs / 1000;
+  const hasQueue = remote ? Boolean(remoteState?.track_id) : localHasQueue;
+  const currentTime = remote ? remotePosition : localTime;
+  const duration = remote ? (remoteState?.duration_ms ?? 0) / 1000 : storeDuration > 0 ? storeDuration : trackDurationMs / 1000;
+  const seek = remote ? (seconds: number) => sendRemoteCommand("seek", Math.max(0, Math.round(seconds * 1000))) : localSeek;
   const value = Math.min(dragValue ?? currentTime, duration || 0);
   const hintId = useId();
 
@@ -217,7 +245,7 @@ export function SeekBar({ className }: { className?: string }) {
       <span className="w-10 font-mono text-[0.7rem] tabular-nums text-muted-foreground">{formatDuration(duration)}</span>
       {!hasQueue && (
         <span id={hintId} className="sr-only">
-          {EMPTY_QUEUE_REASON}
+          {remote ? remoteIdleReason(remote.name) : EMPTY_QUEUE_REASON}
         </span>
       )}
     </div>
@@ -226,13 +254,34 @@ export function SeekBar({ className }: { className?: string }) {
 
 export function VolumeControl({ className }: { className?: string }) {
   const volume = usePlayerStore((s) => s.volume);
-  const muted = usePlayerStore((s) => s.muted);
+  const localMuted = usePlayerStore((s) => s.muted);
   const { setVolume, toggleMute } = usePlayerStore.getState();
-  const effective = muted ? 0 : volume;
+  const remote = useRemoteDevice();
+  const remoteState = useRemoteState();
+  const [drag, setDrag] = useState<number | null>(null);
+  const lastSent = useRef(0);
+  const effective = remote ? (drag ?? remoteState?.volume ?? 1) : localMuted ? 0 : volume;
+  const muted = remote ? effective === 0 : localMuted;
   const Icon = effective === 0 ? VolumeX : effective < 0.5 ? Volume1 : Volume2;
+  // A remote device gets at most a few volume commands a second while dragging, then the final value.
+  const onRemoteChange = (v: number) => {
+    setDrag(v);
+    const now = Date.now();
+    if (now - lastSent.current >= 300) {
+      lastSent.current = now;
+      sendRemoteCommand("volume", v);
+    }
+  };
   return (
     <div className={cn("flex items-center gap-1", className)}>
-      <PlayerButton label={muted ? "Unmute" : "Mute"} tooltip={muted ? "Unmute (M)" : "Mute (M)"} onClick={toggleMute} size="sm">
+      <PlayerButton
+        label={muted ? "Unmute" : "Mute"}
+        tooltip={muted ? "Unmute (M)" : "Mute (M)"}
+        onClick={remote ? toggleRemoteMute : toggleMute}
+        disabled={Boolean(remote && !remoteState)}
+        disabledReason={remote ? remoteIdleReason(remote.name) : undefined}
+        size="sm"
+      >
         <Icon className="size-4" aria-hidden />
       </PlayerButton>
       <Slider
@@ -241,8 +290,14 @@ export function VolumeControl({ className }: { className?: string }) {
         max={100}
         step={1}
         value={[Math.round(effective * 100)]}
-        onValueChange={([v]) => setVolume(v / 100)}
-        thumbProps={{ "aria-label": "Volume", "aria-valuetext": `${Math.round(effective * 100)}%` }}
+        disabled={Boolean(remote && !remoteState)}
+        onValueChange={([v]) => (remote ? onRemoteChange(v / 100) : setVolume(v / 100))}
+        onValueCommit={([v]) => {
+          if (!remote) return;
+          sendRemoteCommand("volume", v / 100);
+          setDrag(null);
+        }}
+        thumbProps={{ "aria-label": remote ? `Volume on ${remote.name}` : "Volume", "aria-valuetext": `${Math.round(effective * 100)}%` }}
       />
     </div>
   );
@@ -250,21 +305,21 @@ export function VolumeControl({ className }: { className?: string }) {
 
 /** Heart for the current track (shared optimistic state with every track row). */
 export function FavoriteButton({ size = "sm" }: { size?: "sm" | "md" }) {
-  const entry = usePlayerStore(selectCurrentEntry);
-  if (!entry) {
+  const { track } = useDisplayedTrack();
+  if (!track) {
     return (
       <PlayerButton label="Add to Liked Songs" disabled size={size}>
         <Heart className="size-4" aria-hidden />
       </PlayerButton>
     );
   }
-  return <LikeButton trackId={entry.track.id} initial={entry.track.liked ?? false} title={entry.track.title} size={size} />;
+  return <LikeButton trackId={track.id} initial={track.liked ?? false} title={track.title} size={size} />;
 }
 
 /** "Add to playlist" for the current track. */
 export function AddCurrentToPlaylist({ size = "sm" }: { size?: "sm" | "md" }) {
-  const entry = usePlayerStore(selectCurrentEntry);
-  if (!entry) {
+  const { track } = useDisplayedTrack();
+  if (!track) {
     return (
       <PlayerButton label="Add to playlist" disabled size={size}>
         <ListPlus className="size-4" aria-hidden />
@@ -274,7 +329,7 @@ export function AddCurrentToPlaylist({ size = "sm" }: { size?: "sm" | "md" }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
-        aria-label={`Add ${entry.track.title} to a playlist`}
+        aria-label={`Add ${track.title} to a playlist`}
         className={cn(
           "grid shrink-0 place-items-center rounded-full text-muted-foreground outline-none transition-colors duration-150 hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:bg-accent",
           size === "sm" ? "size-8" : "size-9",
@@ -284,7 +339,7 @@ export function AddCurrentToPlaylist({ size = "sm" }: { size?: "sm" | "md" }) {
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" side="top" className="max-h-80 w-60 overflow-y-auto">
         <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">Add to playlist</DropdownMenuLabel>
-        <AddToPlaylistItems kit={dropdownKit} payload={{ track_ids: [entry.track.id] }} label={entry.track.title} />
+        <AddToPlaylistItems kit={dropdownKit} payload={{ track_ids: [track.id] }} label={track.title} />
       </DropdownMenuContent>
     </DropdownMenu>
   );

@@ -14,6 +14,8 @@ const baseURL = process.env.E2E_BASE_URL ?? "http://localhost:3000";
 
 export default defineConfig({
   testDir: "./e2e",
+  // Removes the Connect devices the run's browsers registered (see e2e/global-setup.ts).
+  globalSetup: "./e2e/global-setup.ts",
   fullyParallel: false,
   workers: 1,
   forbidOnly: Boolean(process.env.CI),
@@ -34,7 +36,7 @@ export default defineConfig({
     },
     {
       name: "desktop",
-      testMatch: /(auth|admin|library|playlists|imports|downloads|subscriptions|integrations|metadata|review|smart|discovery)\.spec\.ts/,
+      testMatch: /(auth|admin|library|playlists|imports|downloads|subscriptions|integrations|metadata|review|smart|discovery|lyrics|connect)\.spec\.ts/,
       dependencies: ["setup"],
       use: { ...devices["Desktop Chrome"] },
     },

@@ -3,16 +3,21 @@
 import { cn } from "@/lib/utils";
 import { selectCurrentEntry, usePlayerStore } from "@/stores/player-store";
 import { useUiStore } from "@/stores/ui-store";
+import { DevicePicker, RemoteBanner } from "@/components/connect/device-picker";
+import { useDisplayedTrack, useRemotePosition, useRemoteState } from "@/components/connect/use-remote";
 import { NowPlayingInfo } from "./now-playing-info";
 import { PlayPauseButton } from "./player-controls";
 
 /** Compact player above the mobile tab bar (< 768px). */
 export function MiniPlayer({ className }: { className?: string }) {
-  const entry = usePlayerStore(selectCurrentEntry);
-  const progress = usePlayerStore((s) => {
+  const { track, remote } = useDisplayedTrack();
+  const localProgress = usePlayerStore((s) => {
     const duration = s.duration > 0 ? s.duration : (selectCurrentEntry(s)?.track.duration_ms ?? 0) / 1000;
     return duration > 0 ? Math.min(1, s.currentTime / duration) : 0;
   });
+  const remoteState = useRemoteState();
+  const remotePosition = useRemotePosition();
+  const progress = remote ? (remoteState?.duration_ms ? Math.min(1, (remotePosition * 1000) / remoteState.duration_ms) : 0) : localProgress;
   const setFullScreen = useUiStore((s) => s.setFullScreenPlayerOpen);
 
   return (
@@ -25,20 +30,22 @@ export function MiniPlayer({ className }: { className?: string }) {
         <div className="h-full bg-brand transition-[width] duration-200" style={{ width: `${progress * 100}%` }} />
       </div>
       <div className="flex h-14 items-center gap-2 px-3">
-        {entry ? (
+        {track ? (
           <button
             type="button"
             onClick={() => setFullScreen(true)}
             className="min-w-0 flex-1 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            aria-label={`Open full-screen player: ${entry.track.title}`}
+            aria-label={`Open full-screen player: ${track.title}`}
           >
             <NowPlayingInfo artworkClassName="size-10" linked={false} />
           </button>
         ) : (
           <NowPlayingInfo className="flex-1" artworkClassName="size-10" />
         )}
+        <DevicePicker size="md" />
         <PlayPauseButton size="md" />
       </div>
+      <RemoteBanner />
     </section>
   );
 }

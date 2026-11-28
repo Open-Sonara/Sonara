@@ -28,7 +28,7 @@ _Last updated: 2026-11-27_
 | Deploy | Server, web, gateway Dockerfiles; docker-compose.yml; .env.example | 🚧 | Caddyfile validated locally; images build in CI |
 | CI/CD | Lint/type/test workflows; multi-arch GHCR publishing | 🚧 | |
 | Tests | Backend unit + integration (332 tests through Phase 8c) | ✅ | Spotify and MusicBrainz against mock web services; audio analysis against synthesized signals |
-| Tests | Playwright e2e (setup, auth, admin, library, playlists, imports, downloads, subscriptions, integrations, metadata, review, smart playlists, discovery, layout, mobile — 31 tests) | ✅ | Passed locally against API + worker + scheduler behind the real Caddy config; CI blocked by GitHub billing lock |
+| Tests | Playwright e2e (setup, auth, admin, library, playlists, imports, downloads, subscriptions, integrations, metadata, review, smart playlists, discovery, lyrics, Connect, layout, mobile — 34 tests) | ✅ | Passed locally against API + worker + scheduler behind the real Caddy config; CI blocked by GitHub billing lock |
 | Docs | README, INSTALLATION, CONFIGURATION, TROUBLESHOOTING, API, SECURITY, CONTRIBUTING, AGENTS, CHANGELOG | ✅ | Kept current with each change |
 
 ## Phase 2 — Core music library
@@ -117,7 +117,7 @@ _Last updated: 2026-11-27_
 | 8a: On-demand transcoding (Opus/AAC/MP3) with cache and size limit; quality from request, device or user; `stream-info`; loudness data for normalization | ✅ | Backend. FFmpeg transcodes are verified in CI/Docker; tests mock FFmpeg locally |
 | 8b: Lyrics from tags, sidecar `.lrc` and LRCLIB (background and on-demand, stored for offline use), edits, instrumental, reset, timing offset | ✅ | Backend; migration 0015 |
 | 8c: Devices and Sonara Connect over authenticated WebSockets (presence, state, remote control), playback transfer, per-device quality | ✅ | Backend. Cross-process delivery uses Redis pub/sub |
-| 8: Web player: gapless, crossfade, normalization, equalizer, speed, sleep timer, quality settings, lyrics panel, Connect device picker | ⬜ | |
+| 8: Web player: gapless, crossfade, normalization, equalizer, speed, sleep timer, autoplay, quality badge and settings, lyrics panel and settings, Connect device picker, remote control, device settings | ✅ | |
 
 ## Phases 9–10
 Not started. See [ROADMAP.md](../ROADMAP.md).

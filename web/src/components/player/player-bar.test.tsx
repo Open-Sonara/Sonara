@@ -1,11 +1,17 @@
 import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import type { Track } from "@/lib/player/types";
 import { initialPlayerData, usePlayerStore } from "@/stores/player-store";
 import { PlayerBar } from "./player-bar";
+
+// The sound menu reads saved preferences; none are loaded in this test.
+vi.mock("@/lib/auth/auth-provider", () => ({
+  useAuth: () => ({ user: null, preferences: null, applyPreferences: () => undefined }),
+  useCurrentUser: () => ({ permissions: [] }),
+}));
 
 const track: Track = {
   id: "t1",

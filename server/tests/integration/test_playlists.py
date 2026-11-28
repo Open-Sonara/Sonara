@@ -268,6 +268,10 @@ def test_queue_roundtrip(library: dict[str, Any], db: Session) -> None:
                                                      "expected_version": q["version"]}).json()  # fmt: skip
     assert q2["current_index"] == 2
     assert q2["shuffle"] is True
+    saved = admin.patch(
+        "/api/v1/playback/queue", json={"position_ms": 9000, "expected_version": q2["version"]}
+    )
+    assert saved.json()["position_ms"] == 9000 and saved.json()["version"] == q2["version"]  # position only
     conflict = admin.patch(
         "/api/v1/playback/queue", json={"position_ms": 5, "expected_version": q["version"]}
     )

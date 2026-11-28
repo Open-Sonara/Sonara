@@ -23,16 +23,30 @@ export function toPlayerTrack(track: ApiTrack): Track {
     stream_url: track.stream_url,
     playability: track.format?.playability ?? "native",
     liked: track.liked ?? false,
+    track_number: track.track_number,
+    disc_number: track.disc_number,
+    loudness: track.loudness ?? null,
+    bit_depth: track.format?.bit_depth ?? null,
+    lyrics: track.lyrics,
   };
 }
 
+/**
+ * Every track can be streamed: files browsers can't decode are transcoded by
+ * the server (Phase 8). Kept as a predicate so callers stay unchanged.
+ */
 export function isPlayable(track: { playability?: string; format?: { playability: string } }): boolean {
-  const playability = track.playability ?? track.format?.playability ?? "native";
-  return playability !== "requires_transcoding";
+  void track;
+  return true;
+}
+
+/** The browser can't decode the original, so the server converts it while streaming. */
+export function needsTranscoding(track: { playability?: string; format?: { playability: string } }): boolean {
+  return (track.playability ?? track.format?.playability ?? "native") === "requires_transcoding";
 }
 
 export const TRANSCODING_REQUIRED_MESSAGE =
-  "This file’s format needs server-side transcoding, which arrives in Phase 8.";
+  "Browsers can’t play this file’s format, so the server converts it while streaming. That needs FFmpeg on the server.";
 
 export interface PreparedPlayback {
   tracks: Track[];

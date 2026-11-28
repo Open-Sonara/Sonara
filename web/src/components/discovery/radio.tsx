@@ -11,6 +11,7 @@ import { excludeIds, newRadioTracks, parseRadioContext, radioContext, shouldExte
 import { playTracks } from "@/lib/library/play";
 import { isPlayable, toPlayerTrack } from "@/lib/library/track-mapping";
 import { usePlayerStore } from "@/stores/player-store";
+import { usePlaybackSettings } from "@/stores/playback-settings-store";
 
 /** Replaces the queue with a radio station seeded from a track or an artist. */
 export async function startRadio(kind: RadioKind, id: string, label: string): Promise<void> {
@@ -61,6 +62,39 @@ export function RadioContinuation() {
         pending.current = false;
       });
   }, [station, context, index, length]);
+
+  return null;
+}
+
+/**
+ * Autoplay: while the last track of the queue plays (repeat off), append track
+ * radio from it so playback continues. On by default; a playback setting.
+ */
+export function AutoplayContinuation() {
+  const autoplay = usePlaybackSettings((s) => s.prefs.autoplay);
+  const context = usePlayerStore((s) => s.context);
+  const index = usePlayerStore((s) => s.index);
+  const length = usePlayerStore((s) => s.queue.length);
+  const repeat = usePlayerStore((s) => s.repeat);
+  const isPlaying = usePlayerStore((s) => s.isPlaying);
+  const tried = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!autoplay || !isPlaying || repeat !== "off" || length === 0 || index !== length - 1 || context?.type === "radio") return;
+    const current = usePlayerStore.getState().queue[index];
+    if (!current || tried.current === current.uid) return;
+    tried.current = current.uid;
+    const queued = usePlayerStore.getState().queue.map((e) => e.track.id);
+    radioApi
+      .track(current.track.id, excludeIds(queued))
+      .then(({ tracks }) => {
+        const state = usePlayerStore.getState();
+        if (state.queue[state.queue.length - 1]?.uid !== current.uid) return; // the queue changed meanwhile
+        const fresh = newRadioTracks(tracks, state.queue.map((e) => e.track.id)).filter(isPlayable);
+        if (fresh.length > 0) state.addToQueue(fresh.map(toPlayerTrack));
+      })
+      .catch(() => undefined);
+  }, [autoplay, context, index, length, repeat, isPlaying]);
 
   return null;
 }

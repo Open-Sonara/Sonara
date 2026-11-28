@@ -71,6 +71,18 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
   spelling-insensitive matching, aliases, an ignore list, review-flagged genres from unknown tags, and
   create/rename/re-parent/merge/delete; tracks and albums filterable by genre (including sub-genres), uncategorized
   and era (decades from release years, future decades automatic). Files scanned before the upgrade are re-read once.
+- Web player for Phase 8: gapless playback with a second preloaded deck, crossfade (off by default, never
+  inside an album played in order), volume normalization (track or album) from ReplayGain or analyzed
+  loudness, a 10-band equalizer with presets, playback speed with pitch kept, a sleep timer, and autoplay of
+  similar songs when the queue ends. The player shows the stream quality (and when it is transcoded) and asks
+  for formats the browser can play. A lyrics panel highlights synced lines, follows the song and seeks on
+  click; editors can edit lyrics, adjust timing, look them up again or reset them; Settings → Lyrics. Sonara
+  Connect: each browser registers as a device (one tab holds the connection), the device picker hands
+  playback to another device or controls the one that is playing, and Settings → Devices renames, removes
+  and sets a streaming quality per device. Tracks that claim to play but end immediately are reported as
+  unplayable instead of being skipped silently.
+- Saving the playback position no longer changes the queue's `version`; removing a device clears the
+  playback state it reported; Connect snapshots include `server_time`.
 - Devices and Sonara Connect (Phase 8c backend): each browser or app registers as a device; an authenticated
   WebSocket (`/ws/connect`) shows which devices are online and active, shares the playback state, carries
   remote-control commands (play, pause, skip, seek, volume, shuffle, repeat) between a listener's own devices,

@@ -306,6 +306,8 @@ export interface AudioSettings {
     high_kbps: number;
     standard_kbps: number;
     data_saver_kbps: number;
+    /** Phase 8: cap for the transcode cache (1–10000 GB). */
+    cache_limit_gb?: number;
   };
   storage_limit_gb: number | null;
 }
@@ -488,7 +490,22 @@ export interface ApiTrack {
   genres?: GenreRef[];
   /** Phase 7a: the viewer's 1–5 rating, or null. */
   rating?: number | null;
+  /** Phase 8: gain for volume normalization (null when unknown). */
+  loudness?: TrackLoudness | null;
+  /** Phase 8: what lyrics are stored, without a request. */
+  lyrics?: TrackLyricsState;
 }
+
+export interface TrackLoudness {
+  track_gain_db: number | null;
+  album_gain_db: number | null;
+  /** Linear sample peak (1.0 = full scale). */
+  peak: number | null;
+  lufs: number | null;
+  source: string;
+}
+
+export type TrackLyricsState = "unknown" | "available" | "synced" | "none";
 
 export interface GenreRef {
   id: UUID;
@@ -925,6 +942,7 @@ export interface SettingsGroups extends AllSettings {
   integrations: IntegrationSettings;
   metadata: MetadataSettings;
   analysis: AnalysisSettings;
+  lyrics: LyricsSettings;
 }
 
 export type AnySettingsGroup = keyof SettingsGroups;
@@ -1604,4 +1622,101 @@ export type DiscoveryDiversity = "low" | "balanced" | "high";
 export interface DiscoveryPreferences {
   diversity?: DiscoveryDiversity;
   on_repeat_days?: number;
+}
+
+// ---------------------------------------------------------------------------
+// Phase 8: streaming quality and lyrics
+
+export interface StreamInfo {
+  url: string;
+  transcoded: boolean;
+  quality: string;
+  codec: string;
+  bitrate_kbps: number | null;
+  lossless: boolean;
+  sample_rate_hz: number | null;
+  reason: string;
+}
+
+export interface LyricsLine {
+  time_ms: number;
+  text: string;
+}
+
+export type LyricsStatus = "unknown" | "found" | "none" | "instrumental" | "error";
+export type LyricsLookup = "available" | "later" | "not_needed" | "disabled";
+
+export interface Lyrics {
+  track_id: UUID;
+  status: LyricsStatus;
+  source: "user" | "embedded" | "sidecar" | "lrclib" | null;
+  synced: boolean;
+  lines: LyricsLine[];
+  plain: string | null;
+  lrc: string | null;
+  language: string | null;
+  offset_ms: number;
+  locked: boolean;
+  fetched_at: ISODateTime | null;
+  next_retry_at: ISODateTime | null;
+  error: string | null;
+  lookup: LyricsLookup;
+}
+
+export interface LyricsSettings {
+  lrclib_enabled: boolean;
+  prefetch: boolean;
+  write_sidecar: boolean;
+}
+
+// ---------------------------------------------------------------------------
+// Devices and Sonara Connect (Phase 8)
+
+export type DeviceType = "browser" | "desktop" | "mobile" | "tablet" | "tv" | "speaker" | "other";
+
+export interface Device {
+  id: UUID;
+  name: string;
+  device_type: DeviceType;
+  client_name: string | null;
+  client_version: string | null;
+  /** Streams requested with this device's id use it unless the request names a quality. */
+  quality_override: ServerStreamingQuality | null;
+  last_active_at: ISODateTime | null;
+  created_at: ISODateTime;
+  online: boolean;
+  active: boolean;
+}
+
+export interface DeviceCreateRequest {
+  name: string;
+  device_type?: DeviceType;
+  client_name?: string;
+  client_version?: string;
+  capabilities?: Record<string, unknown>;
+}
+
+export interface DeviceUpdateRequest {
+  name?: string;
+  quality_override?: ServerStreamingQuality | null;
+}
+
+/** What a device reports it is playing (`state` messages); the server adds `device_id` and `updated_at`. */
+export interface ConnectState {
+  track_id: UUID | null;
+  position_ms?: number;
+  duration_ms?: number;
+  playing?: boolean;
+  volume?: number;
+  shuffle?: boolean;
+  repeat?: RepeatModeApi;
+  queue_version?: number;
+  device_id?: UUID;
+  updated_at?: ISODateTime;
+}
+
+export interface ConnectStatus {
+  devices: Device[];
+  active_device_id: UUID | null;
+  state: ConnectState | null;
 }

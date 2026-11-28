@@ -9,53 +9,237 @@ import {
   setMediaPlaybackState,
   setMediaPositionState,
 } from "@/lib/player/media-session";
-import { selectCurrentEntry, usePlayerStore } from "@/stores/player-store";
+import {
+  EQ_BANDS,
+  crossfadeStartAt,
+  normalizationGain,
+  playableFormats,
+  preloadLeadSeconds,
+  readPlaybackPrefs,
+  shouldCrossfade,
+  streamUrlWith,
+  AUTOPLAY_BLOCKED_EVENT,
+  type PlaybackPrefs,
+} from "@/lib/player/sound";
+import type { QueueEntry } from "@/lib/player/types";
+import { useAuth } from "@/lib/auth/auth-provider";
+import { selectCurrentEntry, usePlayerStore, type PlayerData } from "@/stores/player-store";
+import { usePlaybackSettings } from "@/stores/playback-settings-store";
+import { useConnectStore } from "@/stores/connect-store";
+
 import { useUiStore } from "@/stores/ui-store";
 
 const SEEK_OFFSET_SECONDS = 10;
+const SLEEP_FADE_SECONDS = 5;
 
 const LOAD_ERROR = "This track couldn’t be loaded. The file may be missing or unreadable.";
-const DECODE_ERROR_SOME_BROWSERS =
-  "Your browser can’t decode this file (ALAC, for example, plays only in Safari). Server-side transcoding arrives in Phase 8.";
+const TRANSCODE_ERROR = "Your browser can’t play this file’s format and the server couldn’t transcode it (FFmpeg may be missing on the server).";
 const DECODE_ERROR = "Your browser can’t decode this file’s format.";
 
+interface Deck {
+  el: HTMLAudioElement;
+  /** Queue entry loaded in this deck. */
+  uid: string | null;
+  source: MediaElementAudioSourceNode | null;
+  gain: GainNode | null;
+  /** Normalization gain for the loaded track. */
+  norm: number;
+  /** 0–1 crossfade/sleep level. */
+  fade: number;
+  fadeTimer: number | null;
+}
+
+/** The entry that plays after the current one ends (null for repeat-one or the end of the queue). */
+function nextEntry(state: PlayerData): QueueEntry | null {
+  const { queue, index, repeat } = state;
+  if (index < 0 || repeat === "one") return null;
+  if (index < queue.length - 1) return queue[index + 1];
+  if (repeat === "all" && queue.length > 1) return queue[0];
+  return null;
+}
+
+/** Mirrors preferences.playback into the playback settings store and detects playable codecs. */
+function PlaybackSettingsSync() {
+  const { preferences } = useAuth();
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const probe = document.createElement("audio");
+    usePlaybackSettings.getState().setFormats(playableFormats((mime) => probe.canPlayType(mime)));
+  }, []);
+  useEffect(() => {
+    if (preferences && !usePlaybackSettings.getState().dirty) usePlaybackSettings.getState().setPrefs(readPlaybackPrefs(preferences.preferences));
+  }, [preferences]);
+  return null;
+}
+
 /**
- * Owns the one <audio> element for the whole app. It is mounted by the root
- * providers, so it survives every client-side navigation. State flows
- * store → element through subscriptions; element events flow back into the
- * store and into listening reports.
+ * Owns playback for the whole app with two <audio> decks: the next track is
+ * preloaded on the idle deck so it starts without a gap, and the decks
+ * overlap for crossfades. Once the listener has interacted, both decks are
+ * routed through Web Audio for normalization gain and a 10-band equalizer.
+ * State flows store → decks through subscriptions; deck events flow back
+ * into the store and into listening reports.
  */
 export function AudioEngine() {
-  const audioRef = useRef<HTMLAudioElement>(null);
-  const loadedUid = useRef<string | null>(null);
+  const aRef = useRef<HTMLAudioElement>(null);
+  const bRef = useRef<HTMLAudioElement>(null);
 
-  // Persisted queue/volume and UI preferences are restored on the client only.
   useEffect(() => {
     void usePlayerStore.persist.rehydrate();
     void useUiStore.persist.rehydrate();
   }, []);
 
   useEffect(() => {
-    const audio = audioRef.current;
-    if (!audio) return;
+    if (!aRef.current || !bRef.current) return;
+    const decks: [Deck, Deck] = [aRef.current, bRef.current].map((el) => ({ el, uid: null, source: null, gain: null, norm: 1, fade: 1, fadeTimer: null })) as [Deck, Deck];
+    let active = 0;
+    const deck = () => decks[active];
+    const idle = () => decks[1 - active];
 
-    const reporter = new ListeningReporter({
-      send: (body, { keepalive }) => playbackApi.event(body, { keepalive }),
-    });
-    /** Queue entry the reporter's current play belongs to. */
+    const graph: { ctx: AudioContext | null; eq: BiquadFilterNode[]; master: GainNode | null; attached: boolean } = { ctx: null, eq: [], master: null, attached: false };
+    const store = () => usePlayerStore.getState();
+    const settings = () => usePlaybackSettings.getState();
+
+    const reporter = new ListeningReporter({ send: (body, { keepalive }) => playbackApi.event(body, { keepalive }) });
     let reportingUid: string | null = null;
-    /** Seek to apply once a newly loaded source has metadata (restored queues). */
+    let currentUid: string | null = null;
     let pendingSeek: number | null = null;
+    let transitioning = false;
 
-    const playSafely = () => {
-      const promise = audio.play();
+    // ----- levels, EQ and speed -----
+    const applyLevels = () => {
+      const { volume, muted } = store();
+      for (const d of decks) {
+        const level = d.norm * d.fade;
+        if (graph.attached && d.gain) {
+          d.el.volume = 1;
+          d.el.muted = false;
+          d.gain.gain.value = level;
+        } else {
+          d.el.volume = Math.min(1, Math.max(0, volume * Math.min(1, level)));
+          d.el.muted = muted;
+        }
+      }
+      if (graph.master) graph.master.gain.value = muted ? 0 : volume;
+    };
+    const applyEq = (prefs: PlaybackPrefs) => {
+      graph.eq.forEach((f, i) => {
+        f.gain.value = prefs.eq_gains[i] ?? 0;
+      });
+    };
+    const applySpeed = (prefs: PlaybackPrefs) => {
+      for (const d of decks) {
+        const el = d.el as HTMLAudioElement & { preservesPitch?: boolean; webkitPreservesPitch?: boolean };
+        el.preservesPitch = true;
+        el.webkitPreservesPitch = true;
+        el.defaultPlaybackRate = prefs.speed;
+        el.playbackRate = prefs.speed;
+      }
+    };
+    const normFor = (entry: QueueEntry | null) => {
+      const { prefs } = settings();
+      return entry ? normalizationGain(entry.track.loudness, prefs.normalization, store().context?.type, prefs.preamp_db) : 1;
+    };
+    const refreshNorms = () => {
+      const { queue } = store();
+      for (const d of decks) d.norm = normFor(queue.find((e) => e.uid === d.uid) ?? null);
+      applyLevels();
+    };
+
+    /** Builds the Web Audio graph on the first user-initiated play; decks are attached once the context runs. */
+    const ensureGraph = () => {
+      if (graph.ctx || typeof window === "undefined" || !("AudioContext" in window)) return;
+      try {
+        const ctx = new AudioContext();
+        graph.ctx = ctx;
+        graph.master = ctx.createGain();
+        graph.eq = EQ_BANDS.map((freq, i) => {
+          const f = ctx.createBiquadFilter();
+          f.type = i === 0 ? "lowshelf" : i === EQ_BANDS.length - 1 ? "highshelf" : "peaking";
+          f.frequency.value = freq;
+          f.Q.value = 1.1;
+          return f;
+        });
+        for (let i = 1; i < graph.eq.length; i += 1) graph.eq[i - 1].connect(graph.eq[i]);
+        graph.eq[graph.eq.length - 1].connect(graph.master);
+        graph.master.connect(ctx.destination);
+        applyEq(settings().prefs);
+        const attach = () => {
+          if (graph.attached || ctx.state !== "running") return;
+          for (const d of decks) {
+            d.source = ctx.createMediaElementSource(d.el);
+            d.gain = ctx.createGain();
+            d.source.connect(d.gain);
+            d.gain.connect(graph.eq[0]);
+          }
+          graph.attached = true;
+          applyLevels();
+        };
+        if (ctx.state === "running") attach();
+        else void ctx.resume().then(attach, () => undefined);
+      } catch {
+        graph.ctx = null; // Web Audio unavailable: plain playback still works.
+      }
+    };
+
+    const stopFade = (d: Deck) => {
+      if (d.fadeTimer !== null) window.clearInterval(d.fadeTimer);
+      d.fadeTimer = null;
+    };
+    const fadeTo = (d: Deck, target: number, seconds: number, done?: () => void) => {
+      stopFade(d);
+      const start = d.fade;
+      const steps = Math.max(1, Math.round((seconds * 1000) / 50));
+      let step = 0;
+      d.fadeTimer = window.setInterval(() => {
+        step += 1;
+        d.fade = start + ((target - start) * step) / steps;
+        applyLevels();
+        if (step >= steps) {
+          stopFade(d);
+          done?.();
+        }
+      }, 50);
+    };
+
+    // ----- loading -----
+    const urlFor = (entry: QueueEntry) =>
+      streamUrlWith(entry.track.stream_url, { formats: settings().formats, deviceId: useConnectStore.getState().deviceId });
+    const load = (d: Deck, entry: QueueEntry, fade: number) => {
+      stopFade(d);
+      d.uid = entry.uid;
+      d.norm = normFor(entry);
+      d.fade = fade;
+      d.el.src = urlFor(entry);
+      d.el.preload = "auto";
+      d.el.load();
+      applySpeed(settings().prefs);
+      applyLevels();
+    };
+    const unload = (d: Deck) => {
+      stopFade(d);
+      d.uid = null;
+      d.el.pause();
+      d.el.removeAttribute("src");
+      d.el.load();
+    };
+
+    const playSafely = (d: Deck) => {
+      ensureGraph();
+      if (graph.ctx?.state === "suspended") void graph.ctx.resume();
+      const promise = d.el.play();
       if (promise) {
         promise.catch((error: unknown) => {
-          if (error instanceof DOMException && error.name === "AbortError") return; // superseded by a new load
-          usePlayerStore.getState().setPlaying(false);
-          if (error instanceof DOMException && error.name === "NotAllowedError") return; // autoplay blocked
-          if (error instanceof DOMException && error.name === "NotSupportedError") return; // reported by onError
-          usePlayerStore.getState().setStatus("error", "This track could not be played.");
+          if (d !== deck()) return;
+          if (error instanceof DOMException && error.name === "AbortError") return;
+          store().setPlaying(false);
+          if (error instanceof DOMException && error.name === "NotAllowedError") {
+            // The browser wants a click first (e.g. playback handed over from another device).
+            window.dispatchEvent(new Event(AUTOPLAY_BLOCKED_EVENT));
+            return;
+          }
+          if (error instanceof DOMException && error.name === "NotSupportedError") return;
+          store().setStatus("error", "This track could not be played.");
         });
       }
     };
@@ -65,127 +249,257 @@ export function AudioEngine() {
       reportingUid = null;
     };
 
-    const sync = (state = usePlayerStore.getState(), previous?: ReturnType<typeof usePlayerStore.getState>) => {
+    /** Buffers the next entry on the idle deck once the current track nears its end. */
+    const maybePreload = (force = false) => {
+      const state = store();
+      const next = nextEntry(state);
+      const d = deck();
+      if (!next || transitioning) return;
+      const remaining = (Number.isFinite(d.el.duration) ? d.el.duration : Infinity) - d.el.currentTime;
+      if (!force && remaining > preloadLeadSeconds(settings().prefs.crossfade_s)) return;
+      if (idle().uid !== next.uid) load(idle(), next, 0);
+    };
+
+    // ----- store → decks -----
+    const sync = (state = store(), previous?: PlayerData) => {
+      if (!previous || state.volume !== previous.volume || state.muted !== previous.muted) applyLevels();
+      if (previous && state.context !== previous.context) refreshNorms();
       const entry = selectCurrentEntry(state);
 
-      if (!previous || state.volume !== previous.volume || state.muted !== previous.muted) {
-        audio.volume = state.volume;
-        audio.muted = state.muted;
-      }
-
-      if ((entry?.uid ?? null) !== loadedUid.current) {
+      if ((entry?.uid ?? null) !== currentUid) {
         finishReport();
-        loadedUid.current = entry?.uid ?? null;
+        currentUid = entry?.uid ?? null;
         setMediaMetadata(entry?.track ?? null);
-        if (entry) {
-          pendingSeek = state.seekRequest && state.seekRequest.time > 0 ? state.seekRequest.time : null;
-          audio.src = entry.track.stream_url;
-          audio.load();
-          if (state.isPlaying) playSafely();
-        } else {
+        if (!entry) {
           pendingSeek = null;
-          audio.pause();
-          audio.removeAttribute("src");
-          audio.load();
+          unload(decks[0]);
+          unload(decks[1]);
           setMediaPlaybackState("none");
+          return;
         }
+        if (deck().uid !== entry.uid) {
+          const old = deck();
+          if (idle().uid === entry.uid) {
+            // Preloaded (gapless or a skip to the next track): just switch decks.
+            active = 1 - active;
+            stopFade(deck());
+            deck().fade = 1;
+          } else {
+            load(deck(), entry, 1);
+          }
+          if (old !== deck()) {
+            stopFade(old);
+            old.el.pause();
+            old.fade = 1;
+            old.uid = null;
+          }
+          pendingSeek = state.seekRequest && state.seekRequest.time > 0 ? state.seekRequest.time : null;
+          if (pendingSeek !== null && deck().el.readyState > 0) {
+            deck().el.currentTime = pendingSeek;
+            pendingSeek = null;
+          }
+          applyLevels();
+        }
+        if (state.isPlaying) playSafely(deck());
         return;
       }
 
       if (state.seekRequest && state.seekRequest !== previous?.seekRequest) {
         try {
-          audio.currentTime = state.seekRequest.time;
+          deck().el.currentTime = state.seekRequest.time;
         } catch {
-          // Not seekable yet; the store already reflects the requested time.
+          // Not seekable yet.
         }
       }
-
       if (entry) {
-        if (state.isPlaying && audio.paused) playSafely();
-        else if (!state.isPlaying && !audio.paused) audio.pause();
+        if (state.isPlaying && deck().el.paused) playSafely(deck());
+        else if (!state.isPlaying && !deck().el.paused) {
+          deck().el.pause();
+          // A fading-out deck stops with the pause.
+          if (idle().fadeTimer !== null || !idle().el.paused) idle().el.pause();
+        }
+      }
+      if (previous && (state.queue !== previous.queue || state.repeat !== previous.repeat)) {
+        // The upcoming track changed: drop a stale preload.
+        const next = nextEntry(state);
+        if (idle().uid && idle().uid !== next?.uid && !transitioning) unload(idle());
       }
     };
 
-    sync();
-    const unsubscribe = usePlayerStore.subscribe((state, previous) => sync(state, previous));
-
-    const store = () => usePlayerStore.getState();
-    const onTime = () => {
-      store().setProgress(audio.currentTime, Number.isFinite(audio.duration) ? audio.duration : undefined);
-      setMediaPositionState(audio.duration, audio.currentTime, audio.playbackRate);
-      if (!audio.paused && reportingUid === loadedUid.current) reporter.progress(audio.currentTime);
+    // ----- transitions -----
+    const startCrossfade = (next: QueueEntry, seconds: number) => {
+      const old = deck();
+      const incoming = idle();
+      transitioning = true;
+      finishReport();
+      active = 1 - active;
+      currentUid = next.uid;
+      setMediaMetadata(next.track);
+      incoming.fade = 0;
+      applyLevels();
+      playSafely(incoming);
+      store().handleEnded();
+      fadeTo(incoming, 1, seconds);
+      fadeTo(old, 0, seconds, () => {
+        old.el.pause();
+        old.uid = null;
+        old.fade = 1;
+        transitioning = false;
+        applyLevels();
+      });
     };
-    const onMetadata = () => {
+
+    const onTime = (d: Deck) => () => {
+      if (d !== deck()) return;
+      const el = d.el;
+      store().setProgress(el.currentTime, Number.isFinite(el.duration) ? el.duration : undefined);
+      setMediaPositionState(el.duration, el.currentTime, el.playbackRate);
+      if (!el.paused && reportingUid === currentUid) reporter.progress(el.currentTime);
+      if (el.paused || transitioning) return;
+      maybePreload();
+      const { prefs, sleep } = settings();
+      const state = store();
+      const current = selectCurrentEntry(state);
+      const next = nextEntry(state);
+      if (!current || !next || sleep?.kind === "track" || !shouldCrossfade(prefs.crossfade_s, current.track, next.track)) return;
+      const startAt = crossfadeStartAt(el.duration, prefs.crossfade_s);
+      if (startAt !== null && el.currentTime >= startAt && idle().uid === next.uid && idle().el.readyState >= 2) {
+        startCrossfade(next, Math.min(prefs.crossfade_s, Math.max(0.5, el.duration - el.currentTime)));
+      }
+    };
+    const onEnded = (d: Deck) => () => {
+      if (d !== deck()) return;
+      finishReport();
+      if (Number.isFinite(d.el.duration) && d.el.duration >= 5 && d.el.currentTime < 1) {
+        // "Ended" at the start of a long track: the browser couldn't decode the audio. That's an error,
+        // not a finished track, so don't move on (or let autoplay take over) as if it had played.
+        store().setPlaying(false);
+        store().setStatus("error", "This track could not be played.");
+        return;
+      }
+      const { sleep } = settings();
+      if (sleep?.kind === "track") {
+        settings().setSleep(null);
+        store().handleEnded();
+        store().pause();
+        return;
+      }
+      const next = nextEntry(store());
+      if (next && idle().uid === next.uid) {
+        // Gapless: the next track is buffered; start it before the store catches up.
+        active = 1 - active;
+        currentUid = next.uid;
+        setMediaMetadata(next.track);
+        deck().fade = 1;
+        applyLevels();
+        playSafely(deck());
+        d.uid = null;
+      }
+      store().handleEnded();
+    };
+    const onMetadata = (d: Deck) => () => {
+      if (d !== deck()) return;
       if (pendingSeek !== null) {
         try {
-          audio.currentTime = pendingSeek;
+          d.el.currentTime = pendingSeek;
         } catch {
-          // ignore: start from the beginning
+          // start from the beginning
         }
         pendingSeek = null;
       }
-      if (Number.isFinite(audio.duration)) store().setProgress(audio.currentTime, audio.duration);
+      if (Number.isFinite(d.el.duration)) store().setProgress(d.el.currentTime, d.el.duration);
     };
-    const onDuration = () => {
-      if (Number.isFinite(audio.duration)) store().setProgress(audio.currentTime, audio.duration);
+    const onDuration = (d: Deck) => () => {
+      if (d === deck() && Number.isFinite(d.el.duration)) store().setProgress(d.el.currentTime, d.el.duration);
     };
-    const onPlay = () => {
+    const onPlay = (d: Deck) => () => {
+      if (d !== deck()) return;
       store().setPlaying(true);
       setMediaPlaybackState("playing");
     };
-    const onPlaying = () => {
+    const onPlaying = (d: Deck) => () => {
+      if (d !== deck()) return;
       store().setStatus("ready");
       const entry = selectCurrentEntry(store());
       if (!entry) return;
       if (reportingUid !== entry.uid) {
-        reporter.start(entry.track.id, audio.currentTime, store().context);
+        reporter.start(entry.track.id, d.el.currentTime, store().context);
         reportingUid = entry.uid;
-      } else {
-        reporter.resync(audio.currentTime);
-      }
+      } else reporter.resync(d.el.currentTime);
     };
-    const onSeeked = () => reporter.resync(audio.currentTime);
-    const onPause = () => {
+    const onSeeked = (d: Deck) => () => {
+      if (d === deck()) reporter.resync(d.el.currentTime);
+    };
+    const onPause = (d: Deck) => () => {
+      if (d !== deck()) return;
       setMediaPlaybackState("paused");
-      // `ended` handles end-of-track; a load also pauses without user intent.
-      if (!audio.ended && audio.src && store().isPlaying && audio.readyState > 0) store().setPlaying(false);
+      if (!d.el.ended && d.el.src && store().isPlaying && d.el.readyState > 0 && !transitioning) store().setPlaying(false);
     };
-    const onWaiting = () => store().setStatus("buffering");
-    const onCanPlay = () => store().setStatus("ready");
-    const onEnded = () => {
-      finishReport();
-      store().handleEnded();
+    const onWaiting = (d: Deck) => () => {
+      if (d === deck()) store().setStatus("buffering");
     };
-    const onError = () => {
-      if (!audio.src || !loadedUid.current) return;
+    const onCanPlay = (d: Deck) => () => {
+      if (d === deck()) store().setStatus("ready");
+    };
+    const onError = (d: Deck) => () => {
+      if (d !== deck()) {
+        // A failed preload is retried as a normal load when its turn comes.
+        if (d.uid) d.uid = null;
+        return;
+      }
+      if (!d.el.src || !currentUid) return;
       const entry = selectCurrentEntry(store());
-      const code = audio.error?.code;
+      const code = d.el.error?.code;
       const decodeProblem = code === MediaError.MEDIA_ERR_DECODE || code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED;
-      const message = !decodeProblem
-        ? LOAD_ERROR
-        : entry?.track.playability === "some_browsers"
-          ? DECODE_ERROR_SOME_BROWSERS
-          : code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED
-            ? `${LOAD_ERROR} ${DECODE_ERROR}`
-            : DECODE_ERROR;
+      const message = !decodeProblem ? LOAD_ERROR : entry?.track.playability && entry.track.playability !== "native" ? TRANSCODE_ERROR : DECODE_ERROR;
       finishReport();
       store().setPlaying(false);
       store().setStatus("error", message);
     };
-    const onPageHide = () => finishReport(true);
 
-    audio.addEventListener("timeupdate", onTime);
-    audio.addEventListener("durationchange", onDuration);
-    audio.addEventListener("loadedmetadata", onMetadata);
-    audio.addEventListener("play", onPlay);
-    audio.addEventListener("playing", onPlaying);
-    audio.addEventListener("seeked", onSeeked);
-    audio.addEventListener("pause", onPause);
-    audio.addEventListener("waiting", onWaiting);
-    audio.addEventListener("canplay", onCanPlay);
-    audio.addEventListener("ended", onEnded);
-    audio.addEventListener("error", onError);
+    const listeners: [Deck, string, () => void][] = [];
+    for (const d of decks) {
+      const add = (event: string, fn: () => void) => {
+        d.el.addEventListener(event, fn);
+        listeners.push([d, event, fn]);
+      };
+      add("timeupdate", onTime(d));
+      add("durationchange", onDuration(d));
+      add("loadedmetadata", onMetadata(d));
+      add("play", onPlay(d));
+      add("playing", onPlaying(d));
+      add("seeked", onSeeked(d));
+      add("pause", onPause(d));
+      add("waiting", onWaiting(d));
+      add("canplay", onCanPlay(d));
+      add("ended", onEnded(d));
+      add("error", onError(d));
+    }
+    const onPageHide = () => finishReport(true);
     window.addEventListener("pagehide", onPageHide);
+
+    sync();
+    const unsubscribe = usePlayerStore.subscribe((state, previous) => sync(state, previous));
+    const unsubscribeSettings = usePlaybackSettings.subscribe((s, prev) => {
+      if (s.prefs.eq_gains !== prev.prefs.eq_gains) applyEq(s.prefs);
+      if (s.prefs.speed !== prev.prefs.speed) applySpeed(s.prefs);
+      if (s.prefs.normalization !== prev.prefs.normalization || s.prefs.preamp_db !== prev.prefs.preamp_db) refreshNorms();
+    });
+    applySpeed(settings().prefs);
+
+    // Sleep timer (minutes): fade out, then pause.
+    const sleepTimer = window.setInterval(() => {
+      const { sleep } = settings();
+      if (sleep?.kind !== "minutes" || Date.now() < sleep.endsAt) return;
+      settings().setSleep(null);
+      const d = deck();
+      if (d.el.paused) return;
+      fadeTo(d, 0, SLEEP_FADE_SECONDS, () => {
+        store().pause();
+        d.fade = 1;
+        applyLevels();
+      });
+    }, 1000);
 
     const unregister = registerMediaSessionHandlers({
       play: () => store().play(),
@@ -203,21 +517,21 @@ export function AudioEngine() {
     return () => {
       finishReport(true);
       unsubscribe();
+      unsubscribeSettings();
       unregister();
-      audio.removeEventListener("timeupdate", onTime);
-      audio.removeEventListener("durationchange", onDuration);
-      audio.removeEventListener("loadedmetadata", onMetadata);
-      audio.removeEventListener("play", onPlay);
-      audio.removeEventListener("playing", onPlaying);
-      audio.removeEventListener("seeked", onSeeked);
-      audio.removeEventListener("pause", onPause);
-      audio.removeEventListener("waiting", onWaiting);
-      audio.removeEventListener("canplay", onCanPlay);
-      audio.removeEventListener("ended", onEnded);
-      audio.removeEventListener("error", onError);
+      window.clearInterval(sleepTimer);
+      for (const d of decks) stopFade(d);
+      for (const [d, event, fn] of listeners) d.el.removeEventListener(event, fn);
       window.removeEventListener("pagehide", onPageHide);
+      void graph.ctx?.close();
     };
   }, []);
 
-  return <audio ref={audioRef} preload="metadata" className="hidden" aria-hidden="true" />;
+  return (
+    <>
+      <PlaybackSettingsSync />
+      <audio ref={aRef} preload="metadata" className="hidden" aria-hidden="true" data-testid="audio-deck" />
+      <audio ref={bRef} preload="none" className="hidden" aria-hidden="true" data-testid="audio-deck" />
+    </>
+  );
 }

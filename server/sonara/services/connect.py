@@ -149,6 +149,13 @@ def save_state(user_id: uuid.UUID, device_id: uuid.UUID, state: dict[str, Any]) 
     return stored
 
 
+def clear_state_if(user_id: uuid.UUID, device_id: uuid.UUID) -> None:
+    """Forget the last playback state when it came from this device (e.g. the device was removed)."""
+    state = get_state(user_id)
+    if state is not None and state.get("device_id") == str(device_id):
+        get_redis().delete(_state_key(user_id))
+
+
 def clean_command(raw: dict[str, Any]) -> tuple[str, Any] | None:
     action = raw.get("action")
     value = raw.get("value")

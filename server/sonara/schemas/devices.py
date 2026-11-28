@@ -66,6 +66,7 @@ class ConnectOut(Schema):
     devices: list[DeviceOut]
     active_device_id: uuid.UUID | None
     state: dict[str, Any] | None
+    server_time: UTCDateTime
 
 
 class TransferIn(Schema):

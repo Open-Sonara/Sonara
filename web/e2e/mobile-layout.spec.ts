@@ -65,3 +65,53 @@ test.describe("mobile layout (390px)", () => {
     await page.keyboard.press("Escape");
   });
 });
+
+test.describe("player surfaces at 360px", () => {
+  test.use({ viewport: { width: 360, height: 780 } });
+
+  test("playback and device settings, the device menu, lyrics and the sound menu fit a small phone", async ({ page }) => {
+    await login(page);
+    const width = 360;
+    const noOverflow = async () => expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+    const onScreen = async (locator: Locator) => {
+      await expect(locator).toBeVisible();
+      const box = (await locator.boundingBox())!;
+      expect(box.x).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width).toBeLessThanOrEqual(width);
+    };
+
+    await page.goto("/settings/playback");
+    await expect(page.getByTestId("eq-bands")).toBeVisible();
+    await noOverflow();
+    await page.goto("/settings/devices");
+    await expect(page.getByTestId("device-row").filter({ hasText: "This device" })).toBeVisible({ timeout: 15_000 });
+    await noOverflow();
+
+    const album = await findAlbum(page.request, 1);
+    test.skip(!album, "Needs an album. Set E2E_LIBRARY_PATH when running the setup project.");
+    await page.goto(`/albums/${album!.id}`);
+    await page.getByTestId("collection-play").click();
+    const mini = page.getByTestId("mini-player");
+    await expect(mini.getByRole("button", { name: /^Open full-screen player/ })).toBeVisible();
+    await mini.getByTestId("device-picker").click();
+    await onScreen(page.getByTestId("device-popover"));
+    await page.keyboard.press("Escape");
+    await noOverflow();
+
+    await mini.getByRole("button", { name: /^Open full-screen player/ }).click();
+    const player = page.getByRole("dialog", { name: "Now playing" });
+    await expect(player).toBeVisible();
+    await player.getByTestId("fullscreen-lyrics-toggle").click();
+    await expect(player.getByTestId("lyrics-panel")).toBeVisible();
+    expect(await player.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+    await player.getByTestId("sound-menu").click();
+    await onScreen(page.getByTestId("sound-popover"));
+    await page.keyboard.press("Escape");
+    // On a phone the lyrics replace the controls; close them to pause.
+    await player.getByTestId("fullscreen-lyrics-toggle").click();
+    const playPause = player.getByTestId("player-play-pause");
+    await expect(playPause).toBeVisible();
+    if ((await playPause.getAttribute("aria-label")) === "Pause") await playPause.click();
+    await expect(playPause).toHaveAttribute("aria-label", "Play");
+  });
+});

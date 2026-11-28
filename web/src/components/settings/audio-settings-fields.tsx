@@ -178,6 +178,21 @@ export function AudioSettingsFields({ value, onChange, errors }: Props) {
               <NumberInput {...control} value={t.data_saver_kbps} onValueChange={(data_saver_kbps) => setTranscoding({ data_saver_kbps })} suffix="kbps" disabled={!t.enabled} />
             )}
           </FormField>
+          <FormField
+            label="Transcode cache limit"
+            error={errors["transcoding.cache_limit_gb"]}
+            hint="1–10,000 GB. Transcoded files are reused; the least recently played are removed hourly above this size."
+          >
+            {(control) => (
+              <NumberInput
+                {...control}
+                value={t.cache_limit_gb ?? 10}
+                onValueChange={(cache_limit_gb) => setTranscoding({ cache_limit_gb })}
+                suffix="GB"
+                disabled={!t.enabled}
+              />
+            )}
+          </FormField>
         </div>
       </div>
 

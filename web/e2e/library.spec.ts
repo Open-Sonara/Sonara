@@ -22,7 +22,8 @@ test.describe("library browsing and playback", () => {
     // Play: double-click the first playable row; the stream answers with 206.
     const row = page.getByRole("list", { name: "Tracks" }).getByTestId("track-row").first();
     const title = titleFromRowLabel(await row.getAttribute("aria-label"));
-    const stream = page.waitForResponse((r) => r.url().includes("/stream") && r.request().method() === "GET");
+    // The audio itself, not the player's /stream-info quality lookup.
+    const stream = page.waitForResponse((r) => new URL(r.url()).pathname.endsWith("/stream") && r.request().method() === "GET");
     await row.dblclick();
     expect((await stream).status()).toBe(206);
     await expect(page.getByTestId("player-bar").getByTestId("now-playing")).toContainText(title);

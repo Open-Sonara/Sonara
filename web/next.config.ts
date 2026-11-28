@@ -1,5 +1,16 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { NextConfig } from "next";
 import { PHASE_DEVELOPMENT_SERVER } from "next/constants";
+
+/** The web client version, reported when this browser registers as a Connect device. */
+function webVersion(): string {
+  try {
+    return (JSON.parse(readFileSync(join(process.cwd(), "package.json"), "utf8")) as { version?: string }).version ?? "0.0.0";
+  } catch {
+    return process.env.npm_package_version ?? "0.0.0";
+  }
+}
 
 /**
  * In development the browser talks to the Next.js dev server only; `/api/*`
@@ -13,6 +24,7 @@ export default function config(phase: string): NextConfig {
   return {
     output: "standalone",
     poweredByHeader: false,
+    env: { NEXT_PUBLIC_SONARA_WEB_VERSION: webVersion() },
     reactStrictMode: true,
     turbopack: {
       rules: {

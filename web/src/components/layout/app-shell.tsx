@@ -7,8 +7,9 @@ import { FullScreenPlayer } from "@/components/player/full-screen-player";
 import { MiniPlayer } from "@/components/player/mini-player";
 import { PlayerBar } from "@/components/player/player-bar";
 import { QueueSync } from "@/components/player/queue-sync";
+import { ConnectBridge } from "@/components/connect/connect-bridge";
 import { usePlayerShortcuts } from "@/components/player/use-player-shortcuts";
-import { RadioContinuation } from "@/components/discovery/radio";
+import { AutoplayContinuation, RadioContinuation } from "@/components/discovery/radio";
 import { MetadataDialogs } from "@/components/metadata/metadata-dialogs";
 import { PlaylistDialogs } from "@/components/playlists/playlist-dialogs";
 import { SonaraLogo } from "./logo";
@@ -81,14 +82,16 @@ export function AppShell({ children }: { children: ReactNode }) {
         </main>
         <RightPanel />
       </div>
-      <PlayerBar className="hidden md:grid" />
+      <PlayerBar className="hidden md:block" />
       <MiniPlayer className="md:hidden" />
       <MobileTabBar className="md:hidden" />
       <FullScreenPlayer />
       <PlaylistDialogs />
       <MetadataDialogs />
       <RadioContinuation />
+      <AutoplayContinuation />
       <QueueSync />
+      <ConnectBridge />
     </div>
   );
 }

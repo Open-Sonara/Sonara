@@ -1,6 +1,12 @@
 import { api, apiRequest } from "./client";
 import { clearCsrfToken } from "./csrf";
 import type {
+  ConnectStatus,
+  Device,
+  DeviceCreateRequest,
+  DeviceUpdateRequest,
+  Lyrics,
+  StreamInfo,
   HiddenEntityType,
   HiddenItem,
   HomeRecommendations,
@@ -274,6 +280,14 @@ export const tracksApi = {
     api.post<Enrichment>(`/tracks/${enc(id)}/enrichment`, body),
   rejectEnrichment: (id: string) => api.delete<Enrichment>(`/tracks/${enc(id)}/enrichment`),
   analysis: (id: string) => api.get<TrackAnalysis>(`/tracks/${enc(id)}/analysis`),
+  streamInfo: (id: string, q: { formats?: string; quality?: string; bitrate?: number; device_id?: string }, signal?: AbortSignal) =>
+    api.get<StreamInfo>(`/tracks/${enc(id)}/stream-info`, { query: { ...q }, signal }),
+  lyrics: (id: string) => api.get<Lyrics>(`/tracks/${enc(id)}/lyrics`),
+  fetchLyrics: (id: string, force = false) => api.post<Lyrics>(`/tracks/${enc(id)}/lyrics/fetch`, undefined, { query: { force: force || undefined } }),
+  saveLyrics: (id: string, body: { lrc?: string | null; plain?: string | null; instrumental?: boolean; language?: string | null }) =>
+    api.put<Lyrics>(`/tracks/${enc(id)}/lyrics`, body),
+  resetLyrics: (id: string) => api.delete<Lyrics>(`/tracks/${enc(id)}/lyrics`),
+  lyricsOffset: (id: string, offsetMs: number) => api.put<Lyrics>(`/tracks/${enc(id)}/lyrics/offset`, { offset_ms: offsetMs }),
   analyze: (id: string) => api.post<TrackAnalysis>(`/tracks/${enc(id)}/analysis`),
   acceptMood: (id: string, moodId: string) => api.post<void>(`/tracks/${enc(id)}/moods/${enc(moodId)}/accept`),
   dismissMood: (id: string, moodId: string) => api.post<void>(`/tracks/${enc(id)}/moods/${enc(moodId)}/dismiss`),
@@ -452,6 +466,16 @@ export const playbackApi = {
   /** Listening reports are best-effort: a 401 here never redirects. */
   event: (body: PlaybackEventRequest, options?: { keepalive?: boolean }) =>
     api.post<PlaybackEventResponse>("/playback/events", body, { ...options, skipAuthRedirect: true }),
+};
+
+/** Devices and Sonara Connect (the live socket is in lib/connect). */
+export const devicesApi = {
+  list: () => api.get<ItemList<Device>>("/devices"),
+  create: (body: DeviceCreateRequest) => api.post<Device>("/devices", body),
+  update: (id: string, body: DeviceUpdateRequest) => api.patch<Device>(`/devices/${enc(id)}`, body),
+  remove: (id: string) => api.delete<void>(`/devices/${enc(id)}`),
+  connect: () => api.get<ConnectStatus>("/playback/connect"),
+  transfer: (deviceId: string, play = true) => api.post<ConnectStatus>("/playback/transfer", { device_id: deviceId, play }),
 };
 
 export const historyApi = {

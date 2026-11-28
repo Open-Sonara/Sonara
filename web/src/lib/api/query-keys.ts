@@ -67,6 +67,13 @@ export const queryKeys = {
   searchExtras: (q: string) => ["search", "extras", q] as const,
   searchSuggest: (q: string) => ["search", "suggest", q] as const,
   searchRecent: ["search", "recent"] as const,
+  // Phase 8
+  streamInfo: (id: string, formats: string, deviceId: string | null) => ["stream-info", id, formats, deviceId] as const,
+  /** Every stream-info query (refetched when a quality preference or override changes). */
+  streamInfoAll: ["stream-info"] as const,
+  lyrics: (id: string) => ["lyrics", id] as const,
+  devices: ["devices"] as const,
+  track: (id: string) => ["tracks", "detail", id] as const,
   search: (q: string) => ["search", q] as const,
   playlists: ["playlists", "index"] as const,
   playlist: (id: string) => ["playlists", "detail", id] as const,

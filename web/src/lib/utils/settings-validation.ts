@@ -20,6 +20,8 @@ export function validateAudioSettings(value: AudioSettings): FieldErrors {
     errors.preferred_formats = "Each format can appear only once.";
   }
   Object.assign(errors, validateTranscodingBitrates(value.transcoding));
+  const cache = value.transcoding.cache_limit_gb;
+  if (cache !== undefined && (!Number.isInteger(cache) || cache < 1 || cache > 10000)) errors["transcoding.cache_limit_gb"] = "Use 1–10,000 GB.";
   const storage = validateStorageLimit(value.storage_limit_gb);
   if (storage) errors.storage_limit_gb = storage;
   return errors;

@@ -1,3 +1,4 @@
+import type { TrackLoudness, TrackLyricsState } from "@/lib/api/types";
 export interface TrackArtist {
   id: string;
   name: string;
@@ -22,6 +23,15 @@ export interface Track {
   playability?: TrackPlayability;
   /** Liked state when the track was queued; the likes store has the live value. */
   liked?: boolean;
+  /** Phase 8: position on its album (crossfade skips consecutive album tracks). */
+  track_number?: number | null;
+  disc_number?: number | null;
+  /** Phase 8: normalization gain (null = unknown, play at unity). */
+  loudness?: TrackLoudness | null;
+  /** Phase 8: the original's bit depth, for the quality badge. */
+  bit_depth?: number | null;
+  /** Phase 8: stored lyrics state, for the lyrics button. */
+  lyrics?: TrackLyricsState;
 }
 
 /** What a queue was started from, reported with queue sync and listening events. */

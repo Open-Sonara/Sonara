@@ -10,7 +10,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@/compon
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { ApiTrack } from "@/lib/api/types";
 import { playTracks } from "@/lib/library/play";
-import { TRANSCODING_REQUIRED_MESSAGE, formatLabel, isPlayable } from "@/lib/library/track-mapping";
+import { TRANSCODING_REQUIRED_MESSAGE, formatLabel, isPlayable, needsTranscoding } from "@/lib/library/track-mapping";
 import type { PlaybackContext } from "@/lib/player/types";
 import { formatDuration } from "@/lib/utils/format";
 import { cn } from "@/lib/utils";
@@ -45,7 +45,7 @@ export function UnplayableBadge() {
     <Tooltip>
       <TooltipTrigger asChild>
         <span tabIndex={0} className="shrink-0 rounded-full border px-1.5 py-px text-[0.625rem] font-medium uppercase tracking-wide text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring">
-          Needs transcoding
+          Transcoded
         </span>
       </TooltipTrigger>
       <TooltipContent>{TRANSCODING_REQUIRED_MESSAGE}</TooltipContent>
@@ -164,7 +164,7 @@ export function TrackRow({
                     E
                   </span>
                 )}
-                {!playable && <UnplayableBadge />}
+                {needsTranscoding(track) && <UnplayableBadge />}
               </div>
               <ArtistLinks artists={track.artists} className="block text-xs text-muted-foreground" />
             </div>

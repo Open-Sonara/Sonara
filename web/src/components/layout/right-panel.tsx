@@ -4,6 +4,7 @@ import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { LyricsPanel } from "@/components/player/lyrics-panel";
 import { NowPlayingPanel } from "@/components/player/now-playing-panel";
 import { QueueList } from "@/components/player/queue-list";
 import { useMediaQuery } from "@/lib/utils/use-media-query";
@@ -16,8 +17,12 @@ function PanelTabs() {
     <Tabs value={tab} onValueChange={(value) => openRightPanel(value as RightPanelTab)} className="min-h-0 flex-1 gap-4">
       <TabsList className="w-full">
         <TabsTrigger value="now-playing">Now playing</TabsTrigger>
+        <TabsTrigger value="lyrics">Lyrics</TabsTrigger>
         <TabsTrigger value="queue">Queue</TabsTrigger>
       </TabsList>
+      <TabsContent value="lyrics" className="scrollbar-thin min-h-0 overflow-y-auto">
+        <LyricsPanel />
+      </TabsContent>
       <TabsContent value="now-playing" className="scrollbar-thin min-h-0 overflow-y-auto">
         <NowPlayingPanel />
       </TabsContent>
@@ -42,7 +47,7 @@ export function RightPanel() {
     if (!open) return null;
     return (
       <aside
-        aria-label="Now playing and queue"
+        aria-label="Now playing, lyrics and queue"
         className="flex w-80 shrink-0 flex-col gap-3 border-l border-sidebar-border bg-sidebar p-4 animate-fade-in xl:w-96"
       >
         <div className="flex items-center justify-between">

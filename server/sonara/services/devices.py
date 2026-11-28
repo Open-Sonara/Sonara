@@ -84,4 +84,5 @@ def snapshot(db: Session, user_id: uuid.UUID) -> dict[str, Any]:
         "devices": [DeviceOut.from_view(v).model_dump(mode="json") for v in items],
         "active_device_id": str(active) if active else None,
         "state": connect.get_state(user_id),
+        "server_time": utcnow().isoformat(),
     }
