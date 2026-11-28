@@ -185,6 +185,7 @@ Returned by login, register, refresh and setup-admin:
   "history_enabled": true,
   "two_factor_enabled": false,
   "password_set": true,
+  "restrictions": { "hide_explicit": false, "library_root_ids": [] },
   "created_at": "…",
   "last_login_at": "…"
 }
@@ -281,7 +282,9 @@ Query: `q` (matches username/display name/email), `limit`, `cursor`. → paginat
 Body `{ "username", "password", "display_name": null, "email": null, "roles": ["user"] }` → `201 User`.
 
 ### `GET /users/{id}` ✅ · `PATCH /users/{id}` ✅ (`users.manage`)
-PATCH body (all optional): `{ "display_name", "email", "is_active", "roles", "password" }`. Disabling a user or changing their password revokes their sessions. You cannot remove the last active administrator or disable yourself.
+PATCH body (all optional): `{ "display_name", "email", "is_active", "roles", "password", "restrictions" }`. Disabling a user or changing their password revokes their sessions. You cannot remove the last active administrator or disable yourself.
+
+**Content restrictions** (`restrictions: { hide_explicit, library_root_ids }`) limit what a user can see and play: `hide_explicit` hides tracks tagged explicit (tracks without the tag stay visible), and a non-empty `library_root_ids` limits them to those library folders. They're enforced on the server for every request the user makes: browsing, search and suggestions, album and artist pages (shown when at least one of their tracks is allowed), playlists (hidden tracks' slots are left out), the queue, streaming, lyrics, listening events, statistics, recommendations and radio. Hidden items answer `404`. Unknown folder ids return `422`. Changes are audited (`user.restrictions`).
 
 ### `DELETE /users/{id}` ✅ (`users.manage`)
 → `204`. Cannot delete yourself or the last administrator.
@@ -922,6 +925,16 @@ Categories (users only receive the ones their permissions allow):
 - `POST /me/webhooks/{id}/test` → `{ ok, status_code, error, webhook }`. Sends a test message now; failed tests don't count toward turning the webhook off.
 - `POST /me/webhooks/{id}/secret` → `{ secret }`: a new signing secret for a generic webhook.
 - **Request safety:** the host is resolved once and every address is checked. Loopback, link-local (including cloud metadata addresses), multicast, unspecified and reserved addresses are always refused, private networks unless allowed. The request goes to the checked address with the real host in `Host` and as the TLS server name, so certificates are still verified. Redirects are never followed; timeout 10 s.
+
+## Administration overview ✅
+
+- `GET /admin/overview` (`system.view`) → `{ version, generated_at, library, people, playback, jobs }`:
+  - `library`: `{ tracks, missing_tracks, albums, artists, playlists, audio_files, audio_bytes }`.
+  - `people`: `{ users, active_users, signed_in_last_24h, with_sessions }`.
+  - `playback`: `{ devices_online, users_online, playing_now }` from Sonara Connect presence.
+  - `jobs`: `{ downloads: { queued, running, awaiting_approval, failed_last_7_days }, imports_active, recent_imports: [{ id, name, state, total, matched, finished_at }] (last 7 days), last_scan: { state, kind, created_at, finished_at, files_added, files_missing, errors } | null, failing_tasks: [{ task, error, last_run_at }], failing_subscriptions }`.
+  - Service health and disk space are in `GET /system/status`.
+- `GET /admin/config/export` (`system.manage`) → a JSON download (`sonara-configuration-<date>.json`): every settings group plus non-secret deployment settings (public URL, paths, proxies, concurrency). Secrets are never included, only whether they're set (`lastfm_api_key_set`, `oidc_client_secret_set`, `secret_key_from_environment`, `setup_token_set`).
 
 ## Audit log ✅ (`audit.view`)
 

@@ -18,6 +18,7 @@ from sonara.core.security import constant_time_equals
 from sonara.db.session import get_sessionmaker
 from sonara.models import AuthSession, User
 from sonara.services import auth as auth_service
+from sonara.services import restrictions
 
 SESSION_COOKIE = "sonara_session"
 CSRF_COOKIE = "sonara_csrf"
@@ -81,6 +82,7 @@ def get_optional_auth(request: Request, db: DB) -> AuthContext | None:
     session = auth_service.resolve_session(db, token, ip_address=client_ip(request))
     if session is None:
         return None
+    restrictions.apply(db, session.user)
     ctx = AuthContext(user=session.user, session=session, via_cookie=via_cookie)
     request.state.auth = ctx
     return ctx

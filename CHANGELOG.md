@@ -71,6 +71,11 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
   spelling-insensitive matching, aliases, an ignore list, review-flagged genres from unknown tags, and
   create/rename/re-parent/merge/delete; tracks and albums filterable by genre (including sub-genres), uncategorized
   and era (decades from release years, future decades automatic). Files scanned before the upgrade are re-read once.
+- Administration (Phase 9e backend): a dashboard overview (library size, people, who is listening, downloads,
+  imports, the last scan, failing tasks and subscriptions) and a configuration export without secrets.
+- Content restrictions per user: administrators can hide explicit tracks and/or limit someone to chosen library
+  folders, enforced on the server for every request (browsing, search, playlists, queue, streaming, statistics,
+  recommendations).
 - Two-factor sign-in (Phase 9d backend): optional authenticator-app codes with QR setup, ten single-use
   recovery codes, replay protection, a short-lived sign-in challenge with attempt limits, and an
   administrator reset.

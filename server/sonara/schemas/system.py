@@ -222,3 +222,76 @@ class AuditLogOut(Schema):
             details=e.details or {},
             created_at=e.created_at,
         )
+
+
+class LibraryFigures(Schema):
+    tracks: int
+    missing_tracks: int
+    albums: int
+    artists: int
+    playlists: int
+    audio_bytes: int
+    audio_files: int
+
+
+class PeopleFigures(Schema):
+    users: int
+    active_users: int
+    signed_in_last_24h: int
+    with_sessions: int
+
+
+class PlaybackFigures(Schema):
+    devices_online: int
+    users_online: int
+    playing_now: int
+
+
+class DownloadFigures(Schema):
+    queued: int
+    running: int
+    awaiting_approval: int
+    failed_last_7_days: int
+
+
+class RecentImport(Schema):
+    id: str
+    name: str
+    state: str
+    total: int
+    matched: int
+    finished_at: UTCDateTime | None
+
+
+class LastScan(Schema):
+    state: str
+    kind: str
+    created_at: UTCDateTime
+    finished_at: UTCDateTime | None
+    files_added: int
+    files_missing: int
+    errors: int
+
+
+class FailingTask(Schema):
+    task: str
+    error: str | None
+    last_run_at: UTCDateTime | None
+
+
+class JobFigures(Schema):
+    downloads: DownloadFigures
+    imports_active: int
+    recent_imports: list[RecentImport]
+    last_scan: LastScan | None
+    failing_tasks: list[FailingTask]
+    failing_subscriptions: int
+
+
+class AdminOverview(Schema):
+    version: str
+    generated_at: UTCDateTime
+    library: LibraryFigures
+    people: PeopleFigures
+    playback: PlaybackFigures
+    jobs: JobFigures

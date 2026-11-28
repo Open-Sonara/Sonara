@@ -76,18 +76,27 @@ def get_user(user_id: uuid.UUID, db: DB, _: Admin) -> UserOut:
 def update_user(user_id: uuid.UUID, body: UserUpdateIn, db: DB, admin: Admin, ip: ClientIP) -> UserOut:
     user = accounts.get_user(db, user_id)
     fields = body.model_fields_set
-    user, revoke = accounts.update_user(
-        db,
-        user,
-        actor=admin,
-        display_name=body.display_name if "display_name" in fields else None,
-        email=str(body.email) if body.email else None,
-        email_set="email" in fields,
-        is_active=body.is_active if "is_active" in fields else None,
-        role_codes=body.roles if "roles" in fields else None,
-        password=body.password if "password" in fields else None,
-        ip_address=ip,
-    )
+    revoke = False
+    if fields - {"restrictions"} or not fields:
+        user, revoke = accounts.update_user(
+            db,
+            user,
+            actor=admin,
+            display_name=body.display_name if "display_name" in fields else None,
+            email=str(body.email) if body.email else None,
+            email_set="email" in fields,
+            is_active=body.is_active if "is_active" in fields else None,
+            role_codes=body.roles if "roles" in fields else None,
+            password=body.password if "password" in fields else None,
+            ip_address=ip,
+        )
+    if "restrictions" in fields and body.restrictions is not None:
+        from sonara.services import restrictions
+
+        user.restrictions = restrictions.validate(db, body.restrictions.model_dump(mode="json"))
+        audit.record(db, "user.restrictions", actor=admin, target_type="user", target_id=user.id, ip_address=ip,
+                     details=user.restrictions)  # fmt: skip
+        db.flush()
     if revoke:
         auth_service.revoke_user_sessions(db, user.id)
     db.refresh(user)

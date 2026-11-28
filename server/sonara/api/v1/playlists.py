@@ -46,7 +46,7 @@ from sonara.schemas.playlists import (
     QueueUpdateIn,
     RemoveEntriesIn,
 )
-from sonara.services import playback
+from sonara.services import playback, restrictions
 from sonara.services import playlists as svc
 
 router = APIRouter(tags=["playlists"])
@@ -132,6 +132,9 @@ def list_entries(
     entries, next_cursor = svc.list_entries(
         db, playlist, limit=limit, cursor=cursor, sort=sort, descending=direction == "desc", q=q
     )
+    if restrictions.current(db) is not None:
+        # A track the user isn't allowed to see doesn't load at all; leave its slot out instead of showing it.
+        entries = [e for e in entries if e.track_id is None or e.track is not None]
     tracks = [e.track for e in entries if e.track is not None and e.track.available]
     outs = {t.id: t for t in track_outs(db, user, tracks)}
     people = svc.users_by_id(db, [e.added_by_id for e in entries])

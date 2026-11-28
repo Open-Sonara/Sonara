@@ -36,6 +36,10 @@ class User(UUIDPrimaryKey, Timestamps, Base):
     password_changed_at: Mapped[datetime] = mapped_column(server_default=func.now(), nullable=False)
     # False for accounts created through single sign-on until the user sets a password.
     password_set: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
+    # Content restrictions set by an administrator: {"hide_explicit": bool, "library_root_ids": [uuid]}.
+    restrictions: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'{}'::jsonb")
+    )
 
     roles: Mapped[list[Role]] = relationship(secondary="user_roles", lazy="selectin", order_by="Role.code")
     preferences: Mapped[UserPreferences | None] = relationship(

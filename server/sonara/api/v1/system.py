@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Annotated
 
 import redis
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
@@ -16,6 +16,7 @@ from sonara.db.migrations import migrations_current
 from sonara.models import User
 from sonara.schemas.common import Items, Page
 from sonara.schemas.system import (
+    AdminOverview,
     AuditLogOut,
     HealthOut,
     IntegrationOut,
@@ -98,3 +99,26 @@ def audit_logs(
 ) -> Page[AuditLogOut]:
     rows, next_cursor = audit.list_entries(db, limit=limit, cursor=cursor, action=action)
     return Page(items=[AuditLogOut.from_entry(r) for r in rows], next_cursor=next_cursor)
+
+
+@router.get("/admin/overview", response_model=AdminOverview)
+def admin_overview(db: DB, _: Annotated[User, Depends(require("system.view"))]) -> AdminOverview:
+    """Dashboard figures: library size, people, who is listening right now, and background work.
+    Health and disk space are in ``/system/status``."""
+    from sonara.services import admin_overview as overview_service
+
+    return AdminOverview.model_validate(overview_service.overview(db))
+
+
+@router.get("/admin/config/export")
+def export_configuration(db: DB, _: Annotated[User, Depends(require("system.manage"))]) -> Response:
+    """Every settings group and the non-secret deployment settings as a JSON download. Secrets are never
+    included, only whether they are set."""
+    import json
+
+    from sonara.services import admin_overview as overview_service
+
+    body = json.dumps(overview_service.export_configuration(db), indent=2, ensure_ascii=False)
+    stamp = utcnow().strftime("%Y%m%d")
+    return Response(body, media_type="application/json; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="sonara-configuration-{stamp}.json"'})  # fmt: skip

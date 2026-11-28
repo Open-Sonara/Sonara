@@ -12,6 +12,13 @@ from sonara.schemas.common import Schema, UTCDateTime
 _HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
 
 
+class RestrictionsOut(Schema):
+    """Content restrictions: hide tracks tagged explicit, and/or only these library folders (empty = all)."""
+
+    hide_explicit: bool = False
+    library_root_ids: list[uuid.UUID] = Field(default_factory=list, max_length=100)
+
+
 class UserOut(Schema):
     id: uuid.UUID
     username: str
@@ -23,6 +30,7 @@ class UserOut(Schema):
     history_enabled: bool
     two_factor_enabled: bool
     password_set: bool
+    restrictions: RestrictionsOut
     created_at: UTCDateTime
     last_login_at: UTCDateTime | None
 
@@ -39,6 +47,9 @@ class UserOut(Schema):
             history_enabled=user.history_enabled,
             two_factor_enabled=user.two_factor_enabled,
             password_set=user.password_set,
+            restrictions=RestrictionsOut.model_validate(
+                {"hide_explicit": False, "library_root_ids": [], **(user.restrictions or {})}
+            ),
             created_at=user.created_at,
             last_login_at=user.last_login_at,
         )
@@ -189,6 +200,7 @@ class UserUpdateIn(Schema):
     is_active: bool | None = None
     roles: list[str] | None = Field(default=None, min_length=1, max_length=8)
     password: str | None = Field(default=None, min_length=1, max_length=1024)
+    restrictions: RestrictionsOut | None = None
 
 
 class RoleOut(Schema):

@@ -127,7 +127,7 @@ _Last updated: 2026-11-28_
 | 9b: Listening statistics (overview, top lists, skips, trends, hours, streaks, discoveries, diversity), Sonara Wrapped (years and months), data export, deleting recent history | ✅ | Backend |
 | 9c: Webhooks (Discord and generic, signed, retried, SSRF-checked) and notifications from imports, syncs, downloads, scans, failing tasks and sign-ins | ✅ | Backend; migration 0017 |
 | 9d: Optional TOTP two-factor sign-in (recovery codes, admin reset) and OpenID Connect single sign-on (auto-registration, e-mail linking, groups, account linking) | ✅ | Backend; migration 0018 |
-| 9e: Administration improvements | ⬜ | |
+| 9e: Administration overview, configuration export, content restrictions per user (explicit tracks, library folders) | ✅ | Backend; migration 0019 |
 | 9: Web UI | ⬜ | |
 
 ## Phase 10

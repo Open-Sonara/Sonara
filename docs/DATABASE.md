@@ -361,6 +361,8 @@ Play-counting rules: an event counts as a **play** when `played_ms ≥ min(30 s,
 ### `user_two_factor` / `user_identities` — Phase 9 (implemented, migration 0018)
 `user_two_factor`: `user_id` PK/FK (cascade), `secret_encrypted` and `pending_secret_encrypted` bytea (Fernet), `enabled_at`, `last_step` bigint (newest TOTP step used; older codes are refused), `recovery_codes jsonb` (SHA-256 hashes of unused codes), `updated_at`. `user_identities`: `id`, `user_id` FK (cascade), `provider` (`oidc`), `issuer`, `subject`, `email`, `created_at`, `last_login_at`; unique (issuer, subject). `users.password_set` is false for accounts created through single sign-on until a password is set.
 
+`users.restrictions jsonb` (migration 0019): content restrictions set by an administrator, `{ hide_explicit, library_root_ids }`; `{}` means none. They're applied as ORM loader criteria on tracks, albums and artists for that user's requests.
+
 ### `webhooks` — Phase 9 (implemented, migration 0017)
 `id`, `user_id` FK (cascade), `name`, `kind` (`discord`/`generic`), `url_encrypted` bytea and `secret_encrypted` bytea null (Fernet, like provider credentials), `url_hint` (masked address for display), `categories varchar[]` (empty = all), `enabled`, `last_status`, `last_error`, `last_sent_at`, `failures` (consecutive failed deliveries), timestamps. Index on `user_id`.
 
