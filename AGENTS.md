@@ -26,11 +26,7 @@ A self-hosted music platform: FastAPI + Celery + PostgreSQL backend (`server/`),
 | Checks | `pnpm lint && pnpm typecheck && pnpm test && pnpm build` |
 | E2E | `E2E_BASE_URL=http://localhost:8080 pnpm e2e` |
 
-| Task | Command |
-|------|---------|
-| Python SDK (`sdk/python`) | `python -m pytest && ruff check . && mypy src` |
-| TypeScript SDK (`sdk/typescript`) | `npm install && npm test` |
-| Example module (`examples/sonara-example-module`) | `pip install ../../sdk/python pytest && python -m pytest` |
+The SDKs live in [Open-Sonara/Sonara-SDK](https://github.com/Open-Sonara/Sonara-SDK) and modules in [Open-Sonara/sonara-modules](https://github.com/Open-Sonara/sonara-modules). When you change the module protocol (permissions, events, capabilities, `frontend` keys, block types, signatures), regenerate the contract, which is checked by `tests/unit/test_module_protocol.py`: `cd server && uv run python -m sonara.services.modules.protocol > ../docs/module-protocol-v1.json`.
 
 ## Rules
 - **Never** add placeholder UI, fake data or features that look functional but are not. Unavailable features are labeled with the phase that delivers them.

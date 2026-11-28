@@ -16,7 +16,7 @@ A module is a small web service that you run next to Sonara, usually as its own 
 
 An administrator starts the module and registers it in Sonara. The module gets exactly the permissions the administrator grants. A module that fails never affects playback.
 
-This guide covers the protocol, version 1 (`sonara_api_version: "1"`). The [Python and TypeScript SDKs](SDK.md) implement it, with a mock server and test harness, and [examples/sonara-example-module](../examples/sonara-example-module) is a complete module to start from. For the general REST API and real-time events, see [DEVELOPERS.md](DEVELOPERS.md).
+This guide covers the protocol, version 1 (`sonara_api_version: "1"`). The [Python and TypeScript SDKs](SDK.md) implement it, with a mock server and test harness, and [Listening Journal](https://github.com/Open-Sonara/sonara-modules/tree/main/listening-journal) in sonara-modules is a complete module to start from. For the general REST API and real-time events, see [DEVELOPERS.md](DEVELOPERS.md).
 
 ## The pieces
 
@@ -353,8 +353,8 @@ A scheduled check every six hours (`modules.registry`) marks installed modules t
       "license": "MIT",
       "official": false,
       "categories": ["ui_extension", "external_service"],
-      "repository": "https://github.com/Open-Sonara/Sonara",
-      "documentation": "https://github.com/Open-Sonara/Sonara/tree/main/examples/sonara-example-module",
+      "repository": "https://github.com/Open-Sonara/sonara-modules",
+      "documentation": "https://github.com/Open-Sonara/sonara-modules/tree/main/listening-journal",
       "homepage": null,
       "security_review": { "status": "reviewed", "reviewed_at": "2026-11-20T00:00:00Z", "reviewer": "…", "notes": "…", "report_url": "https://…" },
       "releases": [
@@ -391,7 +391,7 @@ A scheduled check every six hours (`modules.registry`) marks installed modules t
 Generate a key, then publish the index with its signature next to it (`registry.json.sig`, the base64 Ed25519 signature of the exact index bytes):
 
 ```bash
-pip install "sonara-sdk[registry]"
+pip install "sonara-sdk[registry] @ git+https://github.com/Open-Sonara/Sonara-SDK#subdirectory=python"
 sonara-registry keygen registry-key.pem                 # prints the public key
 sonara-registry release manifest.json https://example.org/journal/1.0.0/manifest.json --key registry-key.pem
 sonara-registry sign registry.json --key registry-key.pem

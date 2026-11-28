@@ -84,21 +84,18 @@ def test_provider_answers_and_url_patterns() -> None:
 def test_signature_matches_the_sdks() -> None:
     from sonara.services.modules.client import signature
 
-    # The same vector is pinned in sdk/python and sdk/typescript tests.
+    # The same vector is in docs/module-protocol-v1.json, which the SDKs (Open-Sonara/Sonara-SDK) test against.
     assert signature("k", "1", "post", "/p", b"b") == (
         "sha256=c72820576ec1464f7e3adfe2de0f8e1ad5111ce5f0ab80e2f0f75e9066604844"
     )
 
 
 def test_the_example_module_manifest_is_valid_here() -> None:
+    """Listening Journal (Open-Sonara/sonara-modules), with its frontend/extension.json merged in."""
     import json
     from pathlib import Path
 
-    example = Path(__file__).resolve().parents[3] / "examples" / "sonara-example-module"
-    if not example.is_dir():
-        pytest.skip("the examples folder isn't part of this checkout")
-    data = json.loads((example / "manifest.json").read_text(encoding="utf-8"))
-    data["frontend"] = json.loads((example / "frontend" / "extension.json").read_text(encoding="utf-8"))
-    manifest = mf.validate(data)
+    fixture = Path(__file__).resolve().parents[1] / "fixtures" / "listening_journal_manifest.json"
+    manifest = mf.validate(json.loads(fixture.read_text(encoding="utf-8")))
     assert mf.compatibility(manifest) == [] and manifest.provider is not None
     assert [a.action for a in manifest.frontend.context_actions] == ["pin", "unpin"]

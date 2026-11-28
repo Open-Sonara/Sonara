@@ -1,10 +1,10 @@
 # Sonara SDKs
 
-Sonara has two official software development kits. Both cover the REST API, real-time events and the module protocol, and come with testing tools.
+Sonara has two official software development kits. Both cover the REST API, real-time events and the module protocol, and come with testing tools. They live in their own repository, [Open-Sonara/Sonara-SDK](https://github.com/Open-Sonara/Sonara-SDK). Modules built with them, including the example to start from, are in [Open-Sonara/sonara-modules](https://github.com/Open-Sonara/sonara-modules).
 
 | | Python | TypeScript / JavaScript |
 |-|--------|-------------------------|
-| Location | [sdk/python](../sdk/python) (`sonara-sdk`) | [sdk/typescript](../sdk/typescript) (`sonara-sdk`) |
+| Location | [Sonara-SDK/python](https://github.com/Open-Sonara/Sonara-SDK/tree/main/python) (`sonara-sdk`) | [Sonara-SDK/typescript](https://github.com/Open-Sonara/Sonara-SDK/tree/main/typescript) (`sonara-sdk`) |
 | Runtime | Python 3.11+, `httpx` | Node 20+ (the API client and events also work in browsers); no runtime dependencies |
 | API client | `SonaraClient` | `SonaraClient` |
 | Events | `events()` (server-sent events, resumes with `since`) | `events()` (async iterator, resumes with `since`) |
@@ -15,7 +15,27 @@ Sonara has two official software development kits. Both cover the REST API, real
 | Testing | `SonaraHarness`, `MockSonara` | `SonaraHarness`, `MockSonara` (`sonara-sdk/testing`) |
 | Directory tools | `sonara-registry` (checksums, keys, signatures) | — |
 
-[examples/sonara-example-module](../examples/sonara-example-module) is a complete module built with the Python SDK. It includes a manifest, interface extensions, hooks, a music service, tests and a Dockerfile.
+[Listening Journal](https://github.com/Open-Sonara/sonara-modules/tree/main/listening-journal) in sonara-modules is a complete module built with the Python SDK. It includes a manifest, interface extensions, hooks, a music service, tests and a Dockerfile.
+
+## Install
+
+The packages aren't on PyPI or npm yet:
+
+```bash
+pip install "sonara-sdk @ git+https://github.com/Open-Sonara/Sonara-SDK#subdirectory=python"
+```
+
+For TypeScript, clone the repository and build `typescript/`. See the [Sonara-SDK README](https://github.com/Open-Sonara/Sonara-SDK#install).
+
+## The protocol contract
+
+[module-protocol-v1.json](module-protocol-v1.json) is generated from the server's code and checked by its tests. It lists the permissions, events, capabilities, interface keys, block types and badge tones, plus the request signature format with a test vector. Regenerate it after changing any of them:
+
+```bash
+cd server && uv run python -m sonara.services.modules.protocol > ../docs/module-protocol-v1.json
+```
+
+The SDK repository keeps a copy (`scripts/sync_protocol.py` there fetches it), and both SDKs test their constants against it. A protocol change in Sonara therefore shows up as a failing SDK test until the SDKs catch up.
 
 ## Authentication
 
@@ -73,7 +93,7 @@ module.serve(8080);
 - **`SonaraHarness`** activates a module with a random secret and a fake key, then calls it the way Sonara does: signed hooks, UI pages, actions, provider operations and health. No network is involved.
 - **`MockSonara`** is a real HTTP server on localhost. It serves an in-memory library (tracks, search, now playing, playlists) for code that uses the API client. It answers with the same error envelope as Sonara.
 
-The signature algorithm is tested against the same vector in the server, the Python SDK and the TypeScript SDK, so all three always agree.
+The signature algorithm is tested against the same vector, from the protocol file, in the server and both SDKs, so all three always agree.
 
 ## Versioning and compatibility
 
@@ -91,6 +111,6 @@ The signature algorithm is tested against the same vector in the server, the Pyt
 
 1. Publish the container image and the manifest at a stable `https://` address, one manifest per release.
 2. Compute the checksum with `sonara-registry release manifest.json <url>`, which also signs the manifest if you pass `--key`.
-3. Open a pull request against a module directory, or run your own directory. See [MODULES.md](MODULES.md#community-module-directory).
+3. Open a pull request against a module directory, or run your own directory. See [MODULES.md](MODULES.md#community-module-directory). Modules can also be contributed to [sonara-modules](https://github.com/Open-Sonara/sonara-modules).
 
 Sonara never installs or updates a module by itself. An administrator chooses each release. It is registered switched off, and its permissions wait for review.
