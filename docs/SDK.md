@@ -1,6 +1,6 @@
 # Sonara SDKs
 
-Sonara has two official software development kits. Both cover the REST API, real-time events and the module protocol, and come with testing tools. They live in their own repository, [Open-Sonara/Sonara-SDK](https://github.com/Open-Sonara/Sonara-SDK). Modules built with them, including the example to start from, are in [Open-Sonara/sonara-modules](https://github.com/Open-Sonara/sonara-modules).
+Sonara has two official software development kits. Both cover the REST API, real-time events and the module protocol, and come with testing tools. They live in their own repository, [Open-Sonara/Sonara-SDK](https://github.com/Open-Sonara/Sonara-SDK). Modules built with them, including the example to start from, are in [Open-Sonara/sonara-modules](https://github.com/Open-Sonara/sonara-modules). The SDKs are MIT-licensed, so modules and tools built with them can use any license.
 
 | | Python | TypeScript / JavaScript |
 |-|--------|-------------------------|

@@ -171,7 +171,7 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 - Webhook address hints hide everything after the first path segment, where services often put tokens.
 
 ### Changed
-- The SDKs moved to their own repository, [Open-Sonara/Sonara-SDK](https://github.com/Open-Sonara/Sonara-SDK). The example module, Listening Journal, moved to [Open-Sonara/sonara-modules](https://github.com/Open-Sonara/sonara-modules). The server keeps the protocol contract (`docs/module-protocol-v1.json`) that the SDKs test against.
+- The SDKs moved to their own repository, [Open-Sonara/Sonara-SDK](https://github.com/Open-Sonara/Sonara-SDK). The example module, Listening Journal, moved to [Open-Sonara/sonara-modules](https://github.com/Open-Sonara/sonara-modules). The server keeps the protocol contract (`docs/module-protocol-v1.json`) that the SDKs test against. The SDKs are now MIT-licensed; Sonara stays AGPL-3.0-or-later.
 - Files removed when merging duplicates move to the quarantine folder (`/data/quarantine/duplicates`) instead of
   `/data/trash`.
 
