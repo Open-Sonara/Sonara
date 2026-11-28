@@ -165,13 +165,14 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
   lossless, quarantine, ignore); files are never deleted.
 
 ### Fixed
+- Outbound requests read with a size limit (module manifests, the module directory) no longer fail on compressed answers: the body was decoded twice, which broke reading from GitHub.
 - Compilations: removing an import's virtual tracks also removes the album and artists made for them once nothing else uses them. `segment` carries `source_title`. An album's lengths are recorded as `chapter_origin: album` rather than `durations`.
 - Modules: a failed call to a module no longer turns into a server error (a reserved logging key), so unreachable modules can be enabled, checked, reconfigured and removed. A test now refuses reserved keys in log fields.
 - Saving preferences from an older copy no longer turns module sharing off or clears recent searches.
 - Webhook address hints hide everything after the first path segment, where services often put tokens.
 
 ### Changed
-- The SDKs moved to their own repository, [Open-Sonara/Sonara-SDK](https://github.com/Open-Sonara/Sonara-SDK). The example module, Listening Journal, moved to [Open-Sonara/sonara-modules](https://github.com/Open-Sonara/sonara-modules). The server keeps the protocol contract (`docs/module-protocol-v1.json`) that the SDKs test against. The SDKs are now MIT-licensed; Sonara stays AGPL-3.0-or-later.
+- The SDKs moved to their own repository, [Open-Sonara/Sonara-SDK](https://github.com/Open-Sonara/Sonara-SDK). The example module, Listening Journal, moved to [Open-Sonara/Sonara-Modules](https://github.com/Open-Sonara/Sonara-Modules). The server keeps the protocol contract (`docs/module-protocol-v1.json`) that the SDKs test against. The SDKs are now MIT-licensed; Sonara stays AGPL-3.0-or-later.
 - Files removed when merging duplicates move to the quarantine folder (`/data/quarantine/duplicates`) instead of
   `/data/trash`.
 

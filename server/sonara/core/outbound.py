@@ -132,8 +132,12 @@ def send(
                 body.extend(chunk)
                 if len(body) > max_bytes:
                     raise UnsafeDestination(f"The response is larger than {max_bytes} bytes.")
-            return httpx.Response(stream.status_code, headers=stream.headers, content=bytes(body),
-                                  request=stream.request)  # fmt: skip
+            # The body is already decoded (gzip, br…): drop the headers that describe the encoded form.
+            kept = [(k, v) for k, v in stream.headers.multi_items()
+                    if k.lower() not in ("content-encoding", "content-length", "transfer-encoding")]  # fmt: skip
+            return httpx.Response(
+                stream.status_code, headers=kept, content=bytes(body), request=stream.request
+            )
 
 
 def post_json(

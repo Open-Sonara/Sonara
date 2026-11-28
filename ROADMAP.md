@@ -149,7 +149,7 @@ Also:
 
 ## Phase 22 — Developer SDKs, mock server and community module registry
 - SDKs: Python and TypeScript, with API clients, authentication helpers, event subscriptions, provider interfaces, configuration schemas, structured logging and testing utilities.
-- Tooling: a mock Sonara server, example modules and module development documentation. The SDKs live in [Sonara-SDK](https://github.com/Open-Sonara/Sonara-SDK), and modules in [sonara-modules](https://github.com/Open-Sonara/sonara-modules).
+- Tooling: a mock Sonara server, example modules and module development documentation. The SDKs live in [Sonara-SDK](https://github.com/Open-Sonara/Sonara-SDK), and modules in [Sonara-Modules](https://github.com/Open-Sonara/Sonara-Modules).
 - Registry: an optional community module registry with release information, checksums and review status. Official and community modules are told apart, and nothing installs automatically.
 
 ## After 1.0

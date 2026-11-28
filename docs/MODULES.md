@@ -16,7 +16,7 @@ A module is a small web service that you run next to Sonara, usually as its own 
 
 An administrator starts the module and registers it in Sonara. The module gets exactly the permissions the administrator grants. A module that fails never affects playback.
 
-This guide covers the protocol, version 1 (`sonara_api_version: "1"`). The [Python and TypeScript SDKs](SDK.md) implement it, with a mock server and test harness, and [Listening Journal](https://github.com/Open-Sonara/sonara-modules/tree/main/listening-journal) in sonara-modules is a complete module to start from. For the general REST API and real-time events, see [DEVELOPERS.md](DEVELOPERS.md).
+This guide covers the protocol, version 1 (`sonara_api_version: "1"`). The [Python and TypeScript SDKs](SDK.md) implement it, with a mock server and test harness, and [Listening Journal](https://github.com/Open-Sonara/Sonara-Modules/tree/main/listening-journal) in Sonara-Modules is a complete module to start from. For the general REST API and real-time events, see [DEVELOPERS.md](DEVELOPERS.md).
 
 ## The pieces
 
@@ -326,6 +326,8 @@ See [API.md](API.md#modules-) for every endpoint.
 
 A module directory is an optional catalog of modules that administrators can browse and install from. Sonara reads one directory, set with `SONARA_MODULE_REGISTRY_URL`. Without it there is no directory, and modules are registered by their manifest address as above.
 
+The project's community directory is [Open-Sonara/Sonara-Registry](https://github.com/Open-Sonara/Sonara-Registry): set `SONARA_MODULE_REGISTRY_URL=https://raw.githubusercontent.com/Open-Sonara/Sonara-Registry/main/registry.json`. Its README explains how to submit a module and how reviews work. Official modules are maintained in [Open-Sonara/Sonara-Modules](https://github.com/Open-Sonara/Sonara-Modules).
+
 **What Sonara never does with a directory:**
 - installs or updates a module by itself;
 - trusts an unsigned directory's claim that a module is official.
@@ -353,8 +355,8 @@ A scheduled check every six hours (`modules.registry`) marks installed modules t
       "license": "MIT",
       "official": false,
       "categories": ["ui_extension", "external_service"],
-      "repository": "https://github.com/Open-Sonara/sonara-modules",
-      "documentation": "https://github.com/Open-Sonara/sonara-modules/tree/main/listening-journal",
+      "repository": "https://github.com/Open-Sonara/Sonara-Modules",
+      "documentation": "https://github.com/Open-Sonara/Sonara-Modules/tree/main/listening-journal",
       "homepage": null,
       "security_review": { "status": "reviewed", "reviewed_at": "2026-11-20T00:00:00Z", "reviewer": "…", "notes": "…", "report_url": "https://…" },
       "releases": [

@@ -1,6 +1,6 @@
 # Sonara SDKs
 
-Sonara has two official software development kits. Both cover the REST API, real-time events and the module protocol, and come with testing tools. They live in their own repository, [Open-Sonara/Sonara-SDK](https://github.com/Open-Sonara/Sonara-SDK). Modules built with them, including the example to start from, are in [Open-Sonara/sonara-modules](https://github.com/Open-Sonara/sonara-modules). The SDKs are MIT-licensed, so modules and tools built with them can use any license.
+Sonara has two official software development kits. Both cover the REST API, real-time events and the module protocol, and come with testing tools. They live in their own repository, [Open-Sonara/Sonara-SDK](https://github.com/Open-Sonara/Sonara-SDK). Modules built with them, including the example to start from, are in [Open-Sonara/Sonara-Modules](https://github.com/Open-Sonara/Sonara-Modules). The SDKs are MIT-licensed, so modules and tools built with them can use any license.
 
 | | Python | TypeScript / JavaScript |
 |-|--------|-------------------------|
@@ -15,7 +15,7 @@ Sonara has two official software development kits. Both cover the REST API, real
 | Testing | `SonaraHarness`, `MockSonara` | `SonaraHarness`, `MockSonara` (`sonara-sdk/testing`) |
 | Directory tools | `sonara-registry` (checksums, keys, signatures) | — |
 
-[Listening Journal](https://github.com/Open-Sonara/sonara-modules/tree/main/listening-journal) in sonara-modules is a complete module built with the Python SDK. It includes a manifest, interface extensions, hooks, a music service, tests and a Dockerfile.
+[Listening Journal](https://github.com/Open-Sonara/Sonara-Modules/tree/main/listening-journal) in Sonara-Modules is a complete module built with the Python SDK. It includes a manifest, interface extensions, hooks, a music service, tests and a Dockerfile.
 
 ## Install
 
@@ -111,6 +111,6 @@ The signature algorithm is tested against the same vector, from the protocol fil
 
 1. Publish the container image and the manifest at a stable `https://` address, one manifest per release.
 2. Compute the checksum with `sonara-registry release manifest.json <url>`, which also signs the manifest if you pass `--key`.
-3. Open a pull request against a module directory, or run your own directory. See [MODULES.md](MODULES.md#community-module-directory). Modules can also be contributed to [sonara-modules](https://github.com/Open-Sonara/sonara-modules).
+3. Open a pull request against a module directory, or run your own directory. See [MODULES.md](MODULES.md#community-module-directory). Modules can also be contributed to [Sonara-Modules](https://github.com/Open-Sonara/Sonara-Modules).
 
 Sonara never installs or updates a module by itself. An administrator chooses each release. It is registered switched off, and its permissions wait for review.

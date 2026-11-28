@@ -91,7 +91,7 @@ def test_signature_matches_the_sdks() -> None:
 
 
 def test_the_example_module_manifest_is_valid_here() -> None:
-    """Listening Journal (Open-Sonara/sonara-modules), with its frontend/extension.json merged in."""
+    """Listening Journal (Open-Sonara/Sonara-Modules), with its frontend/extension.json merged in."""
     import json
     from pathlib import Path
 
