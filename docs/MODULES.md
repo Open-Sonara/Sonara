@@ -221,6 +221,7 @@ Modules describe interface extensions as data, never code.
 | `settings_panels` | Panels for the module's settings, rendered from `config_schema` |
 | `dashboard_cards` | Cards for Home and the management center |
 | `context_actions` | Track, album, artist or playlist menu items |
+| `page_actions` | Actions that `button` blocks on the module's own pages run (no targets; `confirm` and `destructive` like context actions) |
 | `import_providers` | Entries in the import page; they send a URL or text to an action |
 | `discovery_sections` | Shelves on Discover |
 | `metadata_fields` | Custom fields on tracks, albums or artists. Sonara stores the values, and people with `metadata.edit` edit them. |
@@ -255,7 +256,8 @@ Modules describe interface extensions as data, never code.
 - Content that doesn't follow the schema is refused and logged.
 
 **Actions:**
-- An action is sent as `POST /sonara/v1/actions/<action>` with `{ action, kind, user_id, target_type, target_ids, value }`.
+- An action is sent as `POST /sonara/v1/actions/<action>` with `{ action, kind, user_id, target_type, target_ids, value }`. `kind` is `context_action`, `page_action` or `import_provider`.
+- A `button` block runs a declared page action (or an import provider). Context actions always need targets, so a button can't run them.
 - It answers `{ message, blocks? }`.
 
 ## Providers

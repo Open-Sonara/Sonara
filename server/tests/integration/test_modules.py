@@ -7,6 +7,7 @@ import copy
 import hashlib
 import hmac
 import json
+import logging
 import socket
 import uuid
 from pathlib import Path
@@ -51,6 +52,7 @@ MANIFEST: dict[str, Any] = {
         "dashboard_cards": [{"id": "status", "title": "Scanner status", "source": "/cards/status"},
                             {"id": "broken", "title": "Broken", "source": "/cards/broken"}],
         "context_actions": [{"id": "tag", "title": "Tag with scanner", "targets": ["track"], "action": "tag"}],
+        "page_actions": [{"id": "rescan", "title": "Rescan", "action": "rescan", "confirm": "Scan the NAS again?"}],
         "metadata_fields": [{"id": "anidb", "title": "AniDB id", "entity": "track", "type": "number"}],
         "themes": [{"id": "night", "name": "Night", "colors": {"accent": "#FF00AA"}}],
     },
@@ -106,6 +108,8 @@ class FakeNetwork:
             return httpx.Response(
                 200, json={"blocks": [{"type": "html", "html": "<script>alert(1)</script>"}]}
             )
+        if path == "/sonara/v1/actions/rescan":
+            return httpx.Response(200, json={"message": f"Rescan started ({body['kind']})"})
         if path == "/sonara/v1/actions/tag":
             return httpx.Response(200, json={"message": f"Tagged {len(body['target_ids'])} track"})
         if path == "/sonara/v1/provider/search_tracks":
@@ -191,7 +195,8 @@ def test_manifest_validation_and_review(lib: dict[str, Any], net: FakeNetwork) -
 
 
 def test_module_lifecycle_hooks_extensions_and_isolation(lib: dict[str, Any], net: FakeNetwork, db: Session,
-                                                         dispatched: list[Any], app: Any) -> None:  # fmt: skip
+                                                         dispatched: list[Any], app: Any,
+                                                         caplog: pytest.LogCaptureFixture) -> None:  # fmt: skip
     admin: ApiClient = lib["admin"]
     track = lib["track"]
     admin.post("/api/v1/modules", json={"manifest": MANIFEST})
@@ -254,6 +259,11 @@ def test_module_lifecycle_hooks_extensions_and_isolation(lib: dict[str, Any], ne
     assert admin.put("/api/v1/me/module-sharing", json={"share_activity": True}).json() == {
         "share_activity": True
     }
+    # A preferences save from a copy without the flag doesn't turn sharing off again.
+    stale = admin.get("/api/v1/me/preferences").json()
+    stale["preferences"] = {k: v for k, v in stale["preferences"].items() if k != "modules"} | {"x": 1}
+    assert admin.put("/api/v1/me/preferences", json=stale).status_code == 200
+    assert admin.get("/api/v1/me/module-sharing").json() == {"share_activity": True}
     admin.post("/api/v1/playlists", json={"name": "Shared"})
     deliver_all(dispatched)
     created = [e for e in net.events if e["type"] == "playlist.created"]
@@ -275,6 +285,10 @@ def test_module_lifecycle_hooks_extensions_and_isolation(lib: dict[str, Any], ne
     assert done.json()["message"] == "Tagged 1 track"
     assert admin.post(f"/api/v1/modules/{MODULE_ID}/actions/tag", json={"target_type": "album",
                                                                        "target_ids": [track["id"]]}).status_code == 422  # fmt: skip
+    # Buttons on module pages run page actions, which take no targets.
+    assert ext["page_actions"][0]["confirm"] == "Scan the NAS again?"
+    rescan = admin.post(f"/api/v1/modules/{MODULE_ID}/actions/rescan", json={})
+    assert rescan.status_code == 200 and rescan.json()["message"] == "Rescan started (page_action)"
     assert (
         admin.put("/api/v1/me/library/items", params={"key": f"module:{MODULE_ID}:scanner"}).status_code
         == 204
@@ -311,6 +325,7 @@ def test_module_lifecycle_hooks_extensions_and_isolation(lib: dict[str, Any], ne
     assert [(c.title, c.score) for c in candidates] == [("Open Road", 0.93)]
 
     # Failures stay with the module: deliveries are retried, then the module is paused; Sonara keeps working.
+    caplog.set_level(logging.INFO, logger="sonara.services.modules.client")
     net.fail_hooks = True
     make_mp3(lib["music"] / "late.mp3", title="Late", artist="Neon Coast", album="Afterglow", seconds=60)
     admin.post("/api/v1/library/scan", json={})

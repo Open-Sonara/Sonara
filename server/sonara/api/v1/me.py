@@ -64,6 +64,9 @@ def unlink_identity(identity_id: uuid.UUID, db: DB, user: CurrentUser, ip: Clien
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
+SERVER_MANAGED = ("modules", "recent_searches")  # PUT /me/module-sharing, search history
+
+
 @router.get("/preferences", response_model=PreferencesOut)
 def get_preferences(user: CurrentUser) -> PreferencesOut:
     return PreferencesOut.from_model(user.preferences)
@@ -79,7 +82,9 @@ def put_preferences(body: PreferencesIn, db: DB, user: CurrentUser) -> Preferenc
     prefs.accent_color = body.accent_color
     prefs.streaming_quality = body.streaming_quality
     prefs.custom_bitrate_kbps = body.custom_bitrate_kbps
-    prefs.preferences = body.preferences
+    # Keys other endpoints manage (module sharing, recent searches) can't be overwritten from a stale copy.
+    kept = {k: v for k, v in (prefs.preferences or {}).items() if k in SERVER_MANAGED}
+    prefs.preferences = {**{k: v for k, v in body.preferences.items() if k not in SERVER_MANAGED}, **kept}
     if "timezone" in body.model_fields_set:
         prefs.timezone = body.timezone
     db.flush()

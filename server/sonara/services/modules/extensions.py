@@ -21,7 +21,7 @@ from sonara.models import Module, ModuleFieldValue, User
 from sonara.services.modules import client
 from sonara.services.modules.service import granted
 
-ITEM_GROUPS = ("sidebar", "settings_panels", "dashboard_cards", "context_actions", "import_providers",
+ITEM_GROUPS = ("sidebar", "settings_panels", "dashboard_cards", "context_actions", "page_actions", "import_providers",
                "discovery_sections", "metadata_fields", "rewind_cards", "right_panels", "themes")  # fmt: skip
 SOURCE_GROUPS = ("sidebar", "dashboard_cards", "discovery_sections", "rewind_cards", "right_panels")
 
@@ -224,16 +224,20 @@ ACTION_PERMISSION = {"track": "library.view", "album": "library.view", "artist":
 
 def action(db: Session, user: User, module_id: str, action_id: str, *, target_type: str | None,
            target_ids: list[uuid.UUID], value: str | None) -> dict[str, Any]:  # fmt: skip
-    """Run a context action or import provider declared by the module, for these targets."""
+    """Run an action the module declared: a context action (for targets), a page action (buttons on its pages)
+    or an import provider. When the same action id is declared in several places, targets pick the context
+    action and no targets pick the page action or import provider."""
     module = _module(db, module_id)
     frontend = (module.manifest or {}).get("frontend") or {}
-    item = next((i for i in frontend.get("context_actions") or [] if i.get("action") == action_id), None)
-    kind = "context_action"
-    if item is None:
-        item = next((i for i in frontend.get("import_providers") or [] if i.get("action") == action_id), None)
-        kind = "import_provider"
-    if item is None:
+    declared = [(kind, i) for kind, group in (("context_action", "context_actions"), ("page_action", "page_actions"),
+                                              ("import_provider", "import_providers"))
+                for i in frontend.get(group) or [] if i.get("action") == action_id]  # fmt: skip
+    if not declared:
         raise NotFound("This module has no such action.")
+    wanted = "context_action" if target_ids else None
+    kind, item = next(
+        ((k, i) for k, i in declared if (k == "context_action") == (wanted is not None)), declared[0]
+    )
     if not _allowed(user, item):
         raise Forbidden("You do not have permission to do that.")
     if kind == "context_action":

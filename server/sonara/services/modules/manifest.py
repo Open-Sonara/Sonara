@@ -132,6 +132,14 @@ class Action(_Item):
     destructive: bool = False
 
 
+class PageAction(_Item):
+    """An action buttons on the module's own pages run (no targets)."""
+
+    action: str = Field(pattern=SLUG)
+    confirm: str | None = Field(default=None, max_length=200)
+    destructive: bool = False
+
+
 class ImportProvider(_Item):
     action: str = Field(pattern=SLUG)
     input: Literal["url", "text", "none"] = "url"
@@ -166,6 +174,7 @@ class Frontend(_Strict):
     settings_panels: list[_Item] = Field(default_factory=list, max_length=5)
     dashboard_cards: list[Card] = Field(default_factory=list, max_length=10)
     context_actions: list[Action] = Field(default_factory=list, max_length=20)
+    page_actions: list[PageAction] = Field(default_factory=list, max_length=20)
     import_providers: list[ImportProvider] = Field(default_factory=list, max_length=5)
     discovery_sections: list[Card] = Field(default_factory=list, max_length=10)
     metadata_fields: list[MetadataField] = Field(default_factory=list, max_length=20)

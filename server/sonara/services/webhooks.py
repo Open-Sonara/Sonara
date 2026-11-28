@@ -76,7 +76,13 @@ def hint(kind: str, url: str) -> str:
         segments = parts.path.split("/")
         webhook_id = segments[3] if len(segments) > 3 else ""
         return f"{parts.hostname}/api/webhooks/{webhook_id}/•••"
-    path = parts.path if len(parts.path) <= 40 else parts.path[:39] + "…"
+    # Tokens often live in the path (…/services/T000/B000/XXXX) or the query: show the first segment only.
+    segments = [s for s in parts.path.split("/") if s]
+    path = ""
+    if segments:
+        path = "/" + (segments[0] if len(segments[0]) <= 40 else segments[0][:39] + "…")
+        if len(segments) > 1:
+            path += "/…"
     port = f":{parts.port}" if parts.port else ""
     return f"{parts.scheme}://{parts.hostname}{port}{path}{'?…' if parts.query else ''}"[:200]
 

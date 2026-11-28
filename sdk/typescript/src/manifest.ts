@@ -45,6 +45,7 @@ export interface Frontend {
     confirm?: string;
     destructive?: boolean;
   })[];
+  page_actions?: (FrontendItem & { action: string; confirm?: string; destructive?: boolean })[];
   import_providers?: (FrontendItem & { action: string; input?: "url" | "text" | "none" })[];
   discovery_sections?: (FrontendItem & { source: string; refresh_s?: number })[];
   metadata_fields?: (FrontendItem & { entity: "track" | "album" | "artist"; type?: "text" | "number" | "url" | "date" })[];

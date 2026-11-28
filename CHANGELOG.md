@@ -5,6 +5,11 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 ## [Unreleased]
 
 ### Added
+- Web (Phase 19): module administration in Settings → Modules:
+  - add a module by manifest or address, review it, decide permissions, enable and disable;
+  - settings forms built from the module's schema, health and reload, updates, connection details, log, deliveries, and removal.
+  - Module extensions appear in the sidebar, on Home and in the management center, in track, album, artist and playlist menus, on Imports and Discover, as custom fields, as Rewind cards, in the right panel, and as themes.
+  - "Share my activity with modules" is in the privacy settings, and event webhooks are in the developer settings.
 - SDKs, mock server, example module and community module directory (Phase 22):
   - **Python SDK** (`sdk/python`):
     - the API client (typed errors, retries, pagination) and resumable event streams;
@@ -18,6 +23,7 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
     - Ed25519 signatures via `SONARA_MODULE_REGISTRY_PUBLIC_KEY`, and only a verified directory can mark modules official;
     - administrator-chosen installs and updates, checked against the checksum and signature, that wait switched off for permission review;
     - update flags every six hours (`modules.registry`). Nothing is installed automatically.
+  - Module pages can declare `page_actions` for their `button` blocks.
   - New: `GET /modules/registry`, `POST /modules/registry/refresh`, `POST /modules/registry/{id}/install`, `SONARA_MODULE_REGISTRY_URL`, `SONARA_MODULE_REGISTRY_PUBLIC_KEY`, [docs/SDK.md](docs/SDK.md), and a versioning and deprecation policy for the protocol.
 - Versions: `DELETE /relationships/{id}?forget=true` deletes an automatic link instead of rejecting it; the
   detection pass removes automatic songs left with one recording; Rewind's song cards carry `composition_id` and the
@@ -151,6 +157,11 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
   and related recordings (other versions, listed separately and never merged). Optional automatic handling of
   tier 1–2 duplicates (`duplicates` settings group: keep both, keep best, keep original, keep smallest, prefer
   lossless, quarantine, ignore); files are never deleted.
+
+### Fixed
+- Modules: a failed call to a module no longer turns into a server error (a reserved logging key), so unreachable modules can be enabled, checked, reconfigured and removed. A test now refuses reserved keys in log fields.
+- Saving preferences from an older copy no longer turns module sharing off or clears recent searches.
+- Webhook address hints hide everything after the first path segment, where services often put tokens.
 
 ### Changed
 - Files removed when merging duplicates move to the quarantine folder (`/data/quarantine/duplicates`) instead of

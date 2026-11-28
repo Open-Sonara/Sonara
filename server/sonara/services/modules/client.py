@@ -131,4 +131,4 @@ def _failed(db: Session, module: Module, kind: str, status: str, detail: str, st
         _pause(module.id)
         if module.health != "unhealthy":
             module.health, module.health_checked_at = "unhealthy", utcnow()
-    logger.info("module call failed", extra={"module": module.id, "detail": detail[:200]})
+    logger.info("module call failed", extra={"module_id": module.id, "detail": detail[:200]})

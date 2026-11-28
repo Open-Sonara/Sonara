@@ -268,7 +268,7 @@ Body `{ "username", "password", "display_name": null, "email": null, "invite_tok
 Body (all optional): `{ "display_name", "email", "history_enabled" }` → `200 User`.
 
 ### `GET /me/preferences` ✅ · `PUT /me/preferences` ✅
-Full `Preferences` object in and out. `timezone` (an IANA name such as `Europe/Berlin`, or `null` for UTC) is used for Rewind periods computed on the server; it is left unchanged when the field isn't sent. `422` for an unknown zone.
+Full `Preferences` object in and out. `timezone` (an IANA name such as `Europe/Berlin`, or `null` for UTC) is used for Rewind periods computed on the server; it is left unchanged when the field isn't sent. `422` for an unknown zone. Inside `preferences`, the keys other endpoints manage (`modules`, set by `PUT /me/module-sharing`, and `recent_searches`) are kept as they are and ignored when sent, so a save from an older copy can't undo them.
 
 ---
 
@@ -1187,7 +1187,7 @@ Categories (users only receive the ones their permissions allow):
 
 **Webhooks** send your new notifications on to a Discord channel or any service that accepts JSON. Merges into an unread notification don't send again. Deliveries run in the worker and are retried after 30 s, 2 min and 10 min on network errors, `429` (honoring `Retry-After` up to 10 min) and `5xx`; other `4xx` answers fail at once. Five failed deliveries in a row turn the webhook off and send an `account` notification.
 
-- `GET /me/webhooks` → `{ items: [Webhook] }` with Webhook = `{ id, name, kind: "discord" | "generic", url_hint, categories, enabled, signed, last_status: "ok" | "retrying" | "failed" | null, last_error, last_sent_at, failures, created_at }`. The address is stored encrypted and never returned; `url_hint` shows the host and path with Discord tokens and query strings hidden.
+- `GET /me/webhooks` → `{ items: [Webhook] }` with Webhook = `{ id, name, kind: "discord" | "generic", url_hint, categories, enabled, signed, last_status: "ok" | "retrying" | "failed" | null, last_error, last_sent_at, failures, created_at }`. The address is stored encrypted and never returned; `url_hint` shows the host and the first path segment; the rest of the path, Discord tokens and query strings are hidden.
 - `POST /me/webhooks` body `{ name, kind, url, categories: [] }` → `201 Webhook` plus `secret` (generic webhooks only, shown once). Empty `categories` means every category you receive. At most 10 per user. `403` when webhooks are turned off on the server.
   - `discord`: the URL Discord shows under *Integrations → Webhooks* (`https://discord.com/api/webhooks/<id>/<token>`; `discordapp.com`, `canary.` and `ptb.` hosts also work). Messages are an embed with the title, body, time and category, posted as "Sonara" with mentions disabled.
   - `generic`: an `https://` address on the public internet (`http://` and private networks only for administrators, and only when `notifications.allow_private_networks` is on). The body is `{ "type": "notification", "notification": Notification, "user": { id, username } }` with headers `X-Sonara-Event: notification`, `X-Sonara-Delivery` (unique id), `X-Sonara-Timestamp` (Unix seconds) and `X-Sonara-Signature: sha256=<hex HMAC-SHA256 of "<timestamp>.<body>" with the secret>`.
@@ -1426,7 +1426,7 @@ A Module is `{ id, name, description, author, license, homepage, repository, ver
   - Only enabled modules are listed, and only the items your permissions allow.
   - Sidebar items carry `key` (`module:<id>:<item>`), which you add to Your Library with `PUT /me/library/items?key=`.
 - `GET /modules/{id}/ui/{source}` → a page of declarative blocks fetched from the module. Returns 404 for an undeclared source, and 502 `module_unavailable` when the module fails or sends content outside the block schema.
-- `POST /modules/{id}/actions/{action} { target_type?, target_ids?, value? }` → `{ message, blocks }`. Runs a context action (targets must match the declaration) or an import provider.
+- `POST /modules/{id}/actions/{action} { target_type?, target_ids?, value? }` → `{ message, blocks }`. Runs a context action (targets must match the declaration), a page action (buttons on the module's pages, no targets) or an import provider.
 - `GET /modules/fields/{track|album|artist}/{id}` → `{ items: [{ module_id, module, id, label, type, description, value }] }`.
 - `PUT /modules/{module_id}/fields/{field}/{entity_type}/{id} { value }` (`metadata.edit`) sets a field value; null clears it. Values are checked by type: number, `https://` URL or ISO date.
 - `GET /me/module-sharing` and `PUT /me/module-sharing { share_activity }`: let modules receive events about your own activity (playback, playlists, Rewind, discovery). Off by default.
