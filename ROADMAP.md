@@ -4,15 +4,15 @@ Sonara is delivered in phases. Each phase ends with working functionality, autom
 
 | Phase | Theme | Status |
 |-------|-------|--------|
-| 1 | Project foundation | **In progress** — backend complete and tested; web UI under construction; container builds pending first CI run |
-| 2 | Core music library | **Done** — pending only the first CI container build |
+| 1 | Project foundation | **Done** — container builds and CI pending the first CI run |
+| 2 | Core music library | **Done** |
 | 3 | Playlists | **Done** — cover upload and merge remain |
-| 4 | Import & acquisition engine | **Done** — Chromaprint fingerprinting deferred to Phase 6 enrichment |
-| 5 | Automatic synchronization | **In progress** — backend complete; UI next |
-| 6 | Automatic categorization | Planned |
-| 7 | Advanced discovery | Planned |
-| 8 | Advanced playback (incl. LRCLIB lyrics) | Planned |
-| 9 | Multi-user & statistics | Planned |
+| 4 | Import & acquisition engine | **Done** |
+| 5 | Automatic synchronization | **Done** |
+| 6 | Automatic categorization | **Done** |
+| 7 | Advanced discovery | **Done** |
+| 8 | Advanced playback (incl. LRCLIB lyrics) | **Done** |
+| 9 | Multi-user & statistics | **In progress** — backend done; web UI under construction |
 | 10 | Release preparation | Planned |
 
 ---
