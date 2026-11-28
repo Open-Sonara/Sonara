@@ -103,6 +103,11 @@
       "sonara_permissions": [],
       "scopes": []
     },
+    "recognition:audio": {
+      "description": "Receive short audio clips (about 15 seconds) of music being recognized, including microphone recordings, and send them to the module's recognition service.",
+      "sonara_permissions": [],
+      "scopes": []
+    },
     "users:read": {
       "description": "Receive user.created events (user name only).",
       "sonara_permissions": [],
@@ -205,7 +210,7 @@
       "supported": true
     },
     "recognition_provider": {
-      "interface": "recognition interface (identify fingerprints)",
+      "interface": "recognition interface (identify fingerprints; audio clips with recognition:audio)",
       "supported": true
     },
     "acquisition_provider": {
@@ -316,6 +321,40 @@
     "page_action",
     "import_provider"
   ],
+  "recognition": {
+    "path": "/recognition/identify",
+    "request_fields": [
+      "source",
+      "duration_s",
+      "fingerprint",
+      "checksum",
+      "audio"
+    ],
+    "sources": [
+      "library",
+      "microphone"
+    ],
+    "audio": {
+      "needs": "recognition:audio",
+      "format": "mp3",
+      "fields": [
+        "format",
+        "data",
+        "duration_s"
+      ],
+      "max_seconds": 20
+    },
+    "candidate_fields": [
+      "score",
+      "recording_id",
+      "title",
+      "artist",
+      "album",
+      "duration_s",
+      "isrc",
+      "link"
+    ]
+  },
   "block_types": [
     "heading",
     "text",

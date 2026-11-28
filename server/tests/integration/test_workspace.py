@@ -183,6 +183,11 @@ def test_layouts_presets_and_panels(lib: dict[str, Any]) -> None:
     assert workspace["layout"]["right"]["open"] is False  # the right panel starts closed
 
     # Resizing sends a partial config to the live layout; no saved layout appears.
+    assert workspace["layout"]["left"]["style"] == "library"
+    simple = admin.post("/api/v1/me/workspace/presets/simple_sidebar/apply").json()
+    assert simple["layout"]["left"]["style"] == "simple" and simple["layout"]["left"]["width"] == 240
+    assert admin.patch("/api/v1/me/workspace/layout", json={"left": {"style": "fancy"}}).status_code == 422
+    admin.patch("/api/v1/me/workspace/layout", json={"left": {"style": "library", "width": 300}})
     live = admin.patch("/api/v1/me/workspace/layout", json={"left": {"width": 360}}).json()
     assert (
         live["layout"]["left"]["width"] == 360 and live["layouts"] == [] and live["active_layout_id"] is None

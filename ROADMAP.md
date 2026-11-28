@@ -27,6 +27,8 @@ Sonara is delivered in phases. Each phase ends with working functionality, autom
 | 21 | External discovery, wishlist and original recordings | **Done** (§42, §48.14) |
 | 22 | Developer SDKs, mock server and community module registry | **Done** (§43) |
 | 23 | Completing §36–39: paid recognition services and the microphone, Jamendo, Internet Archive and feeds, video captions, Vimeo and Dailymotion, hardware transcoding | **In progress** — backend done, web next |
+| 24 | More services and recognition: audio for recognition modules, the official Shazam module (unofficial API), TIDAL, SoundCloud, a simple sidebar option | **In progress** |
+| 25 | One registry: signed official entries, theme packages, templates, sonara-themes and sonara-nas | Planned |
 
 ---
 
@@ -161,6 +163,18 @@ An audit of §36–39 found parts that hadn't been built; this phase builds the 
 - Developer portal (§36): a Python example next to the JavaScript one.
 
 Not possible: ShazamKit (Apple offers it only inside Apple and Android apps), and TIDAL, Qobuz, SoundCloud and Bandcamp (no usable public API).
+
+## Phase 24 — More services and recognition
+- Recognition modules: the `recognition:audio` permission lets an approved module receive a short clip of the music being recognized, including microphone recordings. Such modules are asked before the paid services.
+- The official [Shazam recognition module](https://github.com/Open-Sonara/Sonara-Modules/tree/main/shazam-recognition), built on the unofficial ShazamIO client: optional, clearly labeled, never required.
+- TIDAL (catalog and playlists through TIDAL's developer platform) and SoundCloud (with an Artist Pro developer key; embedded players without one).
+- A simple sidebar style (main pages and a plain list of playlists) next to the Your Library sidebar.
+
+## Phase 25 — One registry
+- One directory for modules, themes and templates in Sonara-Registry. Official entries are signed with the official key, so official and community entries can share the index; Sonara needs a single address.
+- Themes become data packages (colors, radius, fonts from an approved list, checked images), not modules, and never arbitrary stylesheets or scripts. Official themes live in sonara-themes.
+- Templates (layouts, smart-playlist rules, folder naming, Inbox rules, widget styles) start as a registry entry type.
+- sonara-nas holds the NAS deployment templates once container images are published.
 
 ## After 1.0
 OpenSubsonic API compatibility, ListenBrainz/Last.fm scrobbling, Discord Rich Presence, Home Assistant, Chromecast/AirPlay, native apps.

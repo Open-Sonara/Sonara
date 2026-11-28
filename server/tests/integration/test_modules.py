@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import contextlib
 import copy
 import hashlib
@@ -25,6 +26,7 @@ from sonara.models import LibraryScan, Module, ModuleFieldValue, User, WebhookDe
 from sonara.services import hooks
 from sonara.services.library import scanner
 from sonara.services.modules import client
+from sonara.services.recognition import remote
 from sonara.services.recognition.base import Sample
 from sonara.services.recognition.modules import ModuleRecognizer
 from tests.audio import make_mp3
@@ -70,6 +72,7 @@ class FakeNetwork:
         self.secret: str | None = None
         self.fail_hooks = False
         self.webhook_status = 200
+        self.recognitions: list[dict[str, Any]] = []
 
     def resolve(self, host: str, port: int, **_: Any) -> list[Any]:
         address = "172.18.0.5" if host == "example-module" else "93.184.216.34"
@@ -121,8 +124,10 @@ class FakeNetwork:
                                                                         "artists": ["Highway Band"],
                                                                         "duration_ms": 60000}]}})  # fmt: skip
         if path == "/sonara/v1/recognition/identify":
+            self.recognitions.append(body)
             return httpx.Response(200, json={"candidates": [
-                {"score": 0.93, "title": "Open Road", "artist": "Highway Band"}, {"score": 7}]})  # fmt: skip
+                {"score": 0.93, "title": "Open Road", "artist": "Highway Band", "isrc": "us-aaa-26-00001",
+                 "link": "https://www.shazam.com/track/1"}, {"score": 7}]})  # fmt: skip
         return httpx.Response(404, json={"error": "unknown"})
 
 
@@ -196,7 +201,8 @@ def test_manifest_validation_and_review(lib: dict[str, Any], net: FakeNetwork) -
 
 def test_module_lifecycle_hooks_extensions_and_isolation(lib: dict[str, Any], net: FakeNetwork, db: Session,
                                                          dispatched: list[Any], app: Any,
-                                                         caplog: pytest.LogCaptureFixture) -> None:  # fmt: skip
+                                                         caplog: pytest.LogCaptureFixture,
+                                                         monkeypatch: pytest.MonkeyPatch) -> None:  # fmt: skip
     admin: ApiClient = lib["admin"]
     track = lib["track"]
     admin.post("/api/v1/modules", json={"manifest": MANIFEST})
@@ -323,6 +329,25 @@ def test_module_lifecycle_hooks_extensions_and_isolation(lib: dict[str, Any], ne
                     fingerprint=np.arange(10, dtype=np.uint32), content_hash=b"\x01" * 32)  # fmt: skip
     candidates = ModuleRecognizer(MODULE_ID, "Example Scanner").identify(db, sample)
     assert [(c.title, c.score) for c in candidates] == [("Open Road", 0.93)]
+    assert (
+        candidates[0].values["isrc"] == "USAAA2600001"
+        and candidates[0].link == "https://www.shazam.com/track/1"
+    )
+    first = net.recognitions[-1]
+    assert first["source"] == "library" and "audio" not in first and first["checksum"] == "01" * 32
+    assert (
+        ModuleRecognizer(MODULE_ID, "Example Scanner").identify_clip(db, b"mic", 10.0) == []
+    )  # no permission
+    # With recognition:audio, a clip goes along with the fingerprint, and microphone recordings are asked about.
+    monkeypatch.setattr(remote, "clip_of", lambda path, duration_s, **kw: b"ID3-library-clip")
+    ModuleRecognizer(MODULE_ID, "Example Scanner", audio=True).identify(db, sample)
+    assert net.recognitions[-1]["audio"] == {"format": "mp3", "data": base64.b64encode(b"ID3-library-clip").decode(),
+                                             "duration_s": 15.0}  # fmt: skip
+    found = ModuleRecognizer(MODULE_ID, "Example Scanner", audio=True).identify_clip(db, b"ID3-mic", 20.0)
+    assert found[0].title == "Open Road"
+    assert net.recognitions[-1] == {"source": "microphone", "duration_s": None, "fingerprint": None, "checksum": None,
+                                    "audio": {"format": "mp3", "data": base64.b64encode(b"ID3-mic").decode(),
+                                              "duration_s": 20.0}}  # fmt: skip
 
     # Failures stay with the module: deliveries are retried, then the module is paused; Sonara keeps working.
     caplog.set_level(logging.INFO, logger="sonara.services.modules.client")

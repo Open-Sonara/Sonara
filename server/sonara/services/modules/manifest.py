@@ -30,7 +30,7 @@ CAPABILITIES: dict[str, str] = {
     "metadata_provider": "catalog provider interface (lookups) and events",
     "external_service": "catalog provider interface",
     "music_video_provider": "catalog provider interface (music videos)",
-    "recognition_provider": "recognition interface (identify fingerprints)",
+    "recognition_provider": "recognition interface (identify fingerprints; audio clips with recognition:audio)",
     "acquisition_provider": "events and the Inbox: authorized files are handed over through the inbox folder",
     "library_scanner": "events and the REST API (imports, library)",
     "filesystem_integration": "events and the Inbox",
@@ -64,6 +64,8 @@ PERMISSIONS: dict[str, tuple[str, tuple[str, ...], tuple[str, ...]]] = {
     "downloads:request": ("Request downloads from authorized sources.", ("acquisition.request",),
                           ("downloads:read", "downloads:write")),
     "events:subscribe": ("Receive events (hooks).", (), ()),
+    "recognition:audio": ("Receive short audio clips (about 15 seconds) of music being recognized, including "
+                          "microphone recordings, and send them to the module's recognition service.", (), ()),
     "users:read": ("Receive user.created events (user name only).", (), ()),
 }  # fmt: skip
 

@@ -236,3 +236,66 @@ def test_microphone_recognition(
 
     # Signed-out visitors can't use it.
     assert TestClient(client.app).post("/api/v1/recognition/listen", files=recording).status_code == 401
+
+
+class FakeListener:
+    """A recognition module granted recognition:audio."""
+
+    def __init__(self, answer: list[base.Candidate]) -> None:
+        self.id, self.name, self.audio, self.remote = (
+            "module:io.github.open-sonara.shazam",
+            "Shazam",
+            True,
+            True,
+        )
+        self.answer = answer
+        self.heard: list[bytes] = []
+
+    def enabled(self, cfg: Any) -> bool:
+        return True
+
+    def identify(self, db: Session, sample: base.Sample) -> list[base.Candidate]:
+        return []
+
+    def identify_clip(self, db: Session, clip: bytes, duration_s: float) -> list[base.Candidate]:
+        self.heard.append(clip)
+        return self.answer
+
+
+def test_audio_modules_are_asked_before_paid_services(
+    lib: ApiClient,  # noqa: F811 - fixture
+    client: TestClient,
+    services: FakeServices,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from sonara.services.recognition import modules
+
+    song = base.Candidate(provider="module:io.github.open-sonara.shazam", score=0.9, title="Fine Song",
+                          artist="Known Band", values={"title": "Fine Song", "artists": ["Known Band"]},
+                          link="https://www.shazam.com/track/1")  # fmt: skip
+    listener = FakeListener([song])
+    monkeypatch.setattr(modules, "recognizers", lambda db: [listener])
+    state = lib.get("/api/v1/recognition/listen").json()
+    assert state["available"] and state["services"] == ["Shazam", "AudD", "ACRCloud"]
+    body = lib.post(
+        "/api/v1/recognition/listen", files={"audio": ("clip.webm", b"webm-recording-bytes", "audio/webm")}
+    ).json()
+    assert (
+        body["providers"] == ["module:io.github.open-sonara.shazam"] and services.calls == []
+    )  # nothing paid
+    assert body["matches"][0]["link"] == "https://www.shazam.com/track/1"
+    assert body["matches"][0]["library_track"]["title"] == "Fine Song" and listener.heard == [
+        b"ID3mic-webm-rec"
+    ]
+
+    # Without paid services, a module alone makes microphone recognition available; nothing at all says why not.
+    monkeypatch.setattr(get_settings(), "audd_api_token", None)
+    monkeypatch.setattr(get_settings(), "acrcloud_host", None)
+    assert lib.get("/api/v1/recognition/listen").json() == {
+        "available": True,
+        "reason": None,
+        "services": ["Shazam"],
+    }
+    monkeypatch.setattr(modules, "recognizers", lambda db: [])
+    state = lib.get("/api/v1/recognition/listen").json()
+    assert not state["available"] and "recognition module" in state["reason"]

@@ -4,7 +4,8 @@ Workflow for each unidentified track (see :mod:`sonara.services.recognition.base
 
 1. use the file's Chromaprint fingerprint and checksum (computed now if the analysis runner hasn't yet),
 2. ask Sonara's own fingerprint database, then AcoustID when the local answer isn't conclusive, then the
-   optional paid services (AudD, ACRCloud; a short clip, within a daily limit) when that still isn't,
+   recognition modules, then the optional paid services (AudD, ACRCloud; a short clip, within a daily limit)
+   when that still isn't,
 3. merge the candidates by recording, score them, and decide: a confident match with a clear lead over any
    different song is applied automatically (when allowed), anything plausible waits for review, the rest is
    recorded as not found and tried again in a month,
@@ -55,7 +56,9 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 SOURCE = "recognition"
-PROVIDERS: list[Provider] = [LocalProvider(), AcoustIDProvider(), AudDProvider(), ACRCloudProvider()]
+FREE: list[Provider] = [LocalProvider(), AcoustIDProvider()]
+PAID: list[Provider] = [AudDProvider(), ACRCloudProvider()]
+PROVIDERS: list[Provider] = [*FREE, *PAID]
 REVIEW_FLOOR = 0.5  # below this a candidate isn't worth showing
 CLEAR_LEAD = 0.1  # how far ahead of a different song the best match must be to be applied automatically
 RETRY_NO_MATCH = timedelta(days=30)
@@ -222,7 +225,7 @@ def recognize(db: Session, job: TrackRecognition, cfg: RecognitionSettings) -> T
     errors: list[str] = []
     from sonara.services.recognition.modules import recognizers
 
-    for provider in [*PROVIDERS, *recognizers(db)]:
+    for provider in [*FREE, *recognizers(db), *PAID]:  # modules before the paid services
         if not provider.enabled(cfg):
             continue
         if provider.remote and any(c.score >= cfg.auto_apply_score for c in found):

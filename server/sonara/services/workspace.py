@@ -135,6 +135,9 @@ class _Strict(BaseModel):
 
 
 class LeftPanel(_Strict):
+    # "library": the Your Library sidebar (filters, sorts, folders, pins); "simple": the main pages and a plain
+    # list of playlists under them
+    style: Literal["library", "simple"] = "library"
     mode: Literal["collapsed", "compact", "standard", "expanded"] = "standard"
     view: Literal["list", "detailed", "grid"] = "list"
     width: int = Field(default=300, ge=72, le=720)
@@ -208,6 +211,12 @@ PRESETS: tuple[Preset, ...] = (
             right=RightPanel(open=True, view="related"),
             home="discovery",
         ),
+    ),
+    Preset(
+        "simple_sidebar",
+        "Simple Sidebar",
+        "The main pages and your playlists in a plain list on the left; the right panel stays closed.",
+        LayoutConfig(left=LeftPanel(style="simple", width=240), right=RightPanel(open=False)),
     ),
     Preset(
         "management",

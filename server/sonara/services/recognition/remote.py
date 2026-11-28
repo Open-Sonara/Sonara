@@ -363,18 +363,27 @@ PROVIDERS: tuple[AudDProvider | ACRCloudProvider, ...] = (AudDProvider(), ACRClo
 # --- the microphone ----------------------------------------------------------------------------------------------------
 
 
+def _listeners(db: Session) -> list[Any]:
+    """Recognition modules that may hear audio (granted recognition:audio)."""
+    from sonara.services.recognition.modules import recognizers
+
+    return [m for m in recognizers(db) if m.audio]
+
+
 def listening(db: Session) -> dict[str, Any]:
-    """Whether a recording can be identified here, and with what."""
+    """Whether a recording can be identified here, and with what (modules first, then the paid services)."""
     cfg = _settings(db)
-    names = [p.name for p in PROVIDERS if p.enabled(cfg)]
+    modules = [m.name for m in _listeners(db)]
+    paid = [p.name for p in PROVIDERS if p.enabled(cfg)] if used_today() < cfg.paid_daily_limit else []
     reason = None
     if not cfg.enabled or not cfg.microphone:
         reason = "Recognizing what the microphone hears is turned off."
-    elif not names:
-        reason = "No recognition service that can identify a recording is set up (an administrator can add AudD or ACRCloud)."
-    elif used_today() >= cfg.paid_daily_limit:
+    elif not modules and not paid and any(p.enabled(cfg) for p in PROVIDERS):
         reason = "Today's limit of paid recognition requests is reached."
-    return {"available": reason is None, "reason": reason, "services": names}
+    elif not modules and not paid:
+        reason = ("No recognition service that can identify a recording is set up (an administrator can add AudD or "
+                  "ACRCloud, or a recognition module allowed to hear audio).")  # fmt: skip
+    return {"available": reason is None, "reason": reason, "services": [*modules, *paid]}
 
 
 def listen(db: Session, data: bytes, filename: str) -> dict[str, Any]:
@@ -396,7 +405,16 @@ def listen(db: Session, data: bytes, filename: str) -> dict[str, Any]:
     found: list[Candidate] = []
     used: list[str] = []
     errors: list[str] = []
-    for provider in PROVIDERS:
+    for module in _listeners(db):  # free, so asked first
+        try:
+            found = module.identify_clip(db, clip, LISTEN_MAX_S)
+            used.append(module.id)
+        except RecognitionError as exc:
+            errors.append(f"{module.name}: {exc}")
+            continue
+        if found:
+            break
+    for provider in PROVIDERS if not found else ():
         if not provider.enabled(cfg):
             continue
         try:

@@ -5,6 +5,9 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 ## [Unreleased]
 
 ### Added
+- Phase 24:
+  - Recognition modules granted the new `recognition:audio` permission receive a 15-second clip with each request and are asked about microphone recordings, before the paid services.
+  - A "simple" sidebar style (`left.style`), with the main pages and a plain list of playlists, and a Simple Sidebar layout preset.
 - Phase 23, completing §36–39 (backend):
   - Recognition can ask AudD (`SONARA_AUDD_API_TOKEN`) and ACRCloud (`SONARA_ACRCLOUD_*`) with a 15-second clip when Sonara's database and AcoustID weren't conclusive, within a daily limit (`paid_daily_limit`).
   - Listeners can identify music playing nearby: `POST /recognition/listen` takes a few seconds recorded in the browser, sends them to AudD or ACRCloud and keeps nothing.

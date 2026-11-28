@@ -1271,12 +1271,13 @@ publish a `workspace.updated` event (`{ what: "library" | "layout" | "panels" }`
 - `GET /me/library/destinations` → `{ items: [{ id, key, title, group (library | management | settings | administration), description, added }] }`. Only the pages your permissions allow are listed. The web app maps `id` to its routes.
 - Page entries (`kind: page`) carry the same object as `destination`: `{ id, key, title, group, description, added }`.
 
-**Layouts.** A layout is `{ left: { mode (collapsed | compact | standard | expanded), view (list | detailed | grid), width 72–720 }, right: { open, view (now_playing | queue | lyrics | video | details | artist | related | history | module), module_panel, width 260–640 }, player (bar | fullscreen), density (comfortable | compact), home (default | discovery | library | management) }`.
+**Layouts.** A layout is `{ left: { style (library | simple), mode (collapsed | compact | standard | expanded), view (list | detailed | grid), width 72–720 }, right: { open, view (now_playing | queue | lyrics | video | details | artist | related | history | module), module_panel, width 260–640 }, player (bar | fullscreen), density (comfortable | compact), home (default | discovery | library | management) }`.
 The **live layout** (what is on screen) is kept apart from **saved layouts** (named snapshots), so resizing a panel never creates or changes a saved layout. The right panel starts closed. The Classic and Discovery Focus presets open it.
 - `GET /me/workspace` → `{ layout, active_layout_id, layouts: [{ id, name, preset, active, config, updated_at }], presets: [{ id, name, description, config }], panels }`.
   - `layout` is the live layout (defaults until changed).
   - `active_layout_id` is the saved layout applied last, if any.
-  - Presets: `classic`, `compact`, `library_focus`, `fullscreen_player`, `discovery_focus`, `management`.
+  - Presets: `classic`, `compact`, `library_focus`, `fullscreen_player`, `discovery_focus`, `simple_sidebar`, `management`.
+  - `left.style`: `library` (default) is the Your Library sidebar with filters, sorts, folders and pins; `simple` shows the main pages (Home, Search, Library, Genres & moods, Imports and the like) and a plain list of playlists under them.
 - `PATCH /me/workspace/layout` changes the live layout with a partial config (deep-merged, e.g. `{ "left": { "width": 360 } }`) and returns the Workspace.
 - `POST /me/workspace/presets/{preset}/apply` makes the preset the live layout and returns the Workspace.
 - `POST /me/workspace/layouts { name, preset?, config?, activate=true }` saves a layout (at most 20; names unique per user).
@@ -1459,7 +1460,7 @@ A Module is `{ id, name, description, author, license, homepage, repository, ver
 
 **Integration points:**
 - **Music services:** modules with a `provider` section appear in `GET /integrations/providers` (ids `mod_…`), and their `url_patterns` work in `POST /integrations/resolve` and `/integrations/import`.
-- **Recognition:** `recognition_provider` modules take part in recognition after the local providers.
+- **Recognition:** `recognition_provider` modules take part in recognition after Sonara's fingerprint database and AcoustID, and before the paid services. Modules granted `recognition:audio` also receive a 15-second MP3 clip with each library request and are asked about microphone recordings (`POST /recognition/listen`) before AudD and ACRCloud; `GET /recognition/listen` then counts them as available services. Their candidates may carry `isrc` and an `https` `link`.
 - **Isolation:** every call to a module has a timeout and a 1 MB limit. After five failures in a row a module is paused for a minute.
 
 ## Event webhooks ✅ (signed in)

@@ -171,6 +171,18 @@ An audit of §36–39 against the code found parts that weren't built. This phas
 | 23d: Python example in the developer portal | ⬜ | Web |
 | Not possible | — | ShazamKit (only inside Apple and Android apps); TIDAL, Qobuz, SoundCloud, Bandcamp (no usable public API) |
 
+## Phase 24 — More services and recognition
+| Item | Status | Notes |
+|------|--------|-------|
+| 24a: `recognition:audio` module permission (clips for library tracks and microphone recordings; modules asked before paid services) | ✅ | Protocol contract regenerated; SDKs: Python `Request.audio()`, TypeScript `audioClip()` |
+| 24b: Official Shazam recognition module (ShazamIO) in Sonara-Modules | 🚧 | Works against Shazam (0.3–0.7 s per clip); re-released Creative Commons music can come back under the wrong name, so answers wait for review |
+| 24c: TIDAL provider (developer platform: catalog, playlists) | ⬜ | |
+| 24d: SoundCloud provider (Artist Pro key: search, import, downloads where allowed; oEmbed players without a key) | ⬜ | |
+| 24e: Simple sidebar style (`left.style: simple`, Simple Sidebar preset) | 🚧 | Backend done; web next |
+
+## Phase 25 — One registry
+Planned (see ROADMAP.md): signed official entries in one index, theme packages, templates, sonara-themes, sonara-nas.
+
 ## Known gaps / decisions pending
 - GitHub Actions workflows are manual-only (`workflow_dispatch`). Automatic CI and image publishing on version tags are switched back on by the maintainer when 1.0.0 images should be published (run the workflow by hand until then). Docker is not available on the primary development machine, so container builds are verified once CI runs again.
 - Symlink-escape unit test is skipped on Windows (symlinks need elevated rights); it runs in CI on Linux.
