@@ -122,6 +122,7 @@ def list_entries(
     sort: Literal["position", "title", "artist", "album", "duration", "added"] = "position",
     direction: Literal["asc", "desc"] = "asc",
     q: Annotated[str | None, Query(max_length=200)] = None,
+    genre_id: uuid.UUID | None = None,
     limit: Annotated[int, Query(ge=1, le=500)] = 200,
     cursor: Cursor = None,
 ) -> Page[PlaylistEntryOut]:
@@ -130,7 +131,14 @@ def list_entries(
 
     ensure_fresh(db, playlist)
     entries, next_cursor = svc.list_entries(
-        db, playlist, limit=limit, cursor=cursor, sort=sort, descending=direction == "desc", q=q
+        db,
+        playlist,
+        limit=limit,
+        cursor=cursor,
+        sort=sort,
+        descending=direction == "desc",
+        q=q,
+        genre_id=genre_id,
     )
     if restrictions.current(db) is not None:
         # A track the user isn't allowed to see doesn't load at all; leave its slot out instead of showing it.

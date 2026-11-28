@@ -588,19 +588,24 @@ def list_entries(
     sort: str = "position",
     descending: bool = False,
     q: str | None = None,
+    genre_id: uuid.UUID | None = None,
 ) -> tuple[list[PlaylistEntry], str | None]:
     stmt = (
         select(PlaylistEntry)
         .where(PlaylistEntry.playlist_id == playlist.id)
         .options(selectinload(PlaylistEntry.track).selectinload(Track.artist_links))
     )
+    if q or genre_id is not None:
+        stmt = stmt.outerjoin(Track, Track.id == PlaylistEntry.track_id)
     if q:
         from sonara.services.library.text import search_key
 
         needle = f"%{search_key(q)}%"
-        stmt = stmt.outerjoin(Track, Track.id == PlaylistEntry.track_id).where(
-            or_(Track.search_text.like(needle), PlaylistEntry.title_snapshot.ilike(f"%{q}%"))
-        )
+        stmt = stmt.where(or_(Track.search_text.like(needle), PlaylistEntry.title_snapshot.ilike(f"%{q}%")))
+    if genre_id is not None:
+        from sonara.services.metadata.genres import effective_genre_filter
+
+        stmt = stmt.where(effective_genre_filter(db, genre_id))
     if sort == "position":
         stmt = stmt.order_by(PlaylistEntry.position.desc() if descending else PlaylistEntry.position)
         if cursor:

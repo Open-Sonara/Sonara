@@ -201,3 +201,16 @@ def test_export_and_delete_recent_history(listened: dict[str, Any], db: Session)
     assert rows[t["Ballad"]].play_count == 0 and rows[t["Ballad"]].skip_count == 2
     assert admin.delete("/api/v1/me/history").status_code == 204
     assert admin.get("/api/v1/statistics/overview", params={"range": "all"}).json()["plays"] == 0
+
+
+def test_playlist_genre_filter(listened: dict[str, Any]) -> None:
+    admin: ApiClient = listened["admin"]
+    t = listened["tracks"]
+    pl = admin.post("/api/v1/playlists", json={"name": "Mixed", "track_ids": list(t.values())}).json()
+    genres = {g["name"]: g["id"] for g in admin.get("/api/v1/genres").json()["items"]}
+    rock = admin.get(f"/api/v1/playlists/{pl['id']}/entries", params={"genre_id": genres["Rock"]}).json()[
+        "items"
+    ]
+    assert sorted(e["track"]["title"] for e in rock) == ["Anthem", "Ballad"]
+    unknown = admin.get(f"/api/v1/playlists/{pl['id']}/entries", params={"genre_id": str(uuid.uuid4())})
+    assert unknown.status_code == 404
