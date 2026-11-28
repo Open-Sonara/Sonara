@@ -403,5 +403,17 @@ Play-counting rules: an event counts as a **play** when `played_ms ≥ min(30 s,
 ### `webhooks` — Phase 9 (implemented, migration 0017)
 `id`, `user_id` FK (cascade), `name`, `kind` (`discord`/`generic`), `url_encrypted` bytea and `secret_encrypted` bytea null (Fernet, like provider credentials), `url_hint` (masked address for display), `categories varchar[]` (empty = all), `enabled`, `last_status`, `last_error`, `last_sent_at`, `failures` (consecutive failed deliveries), timestamps. Index on `user_id`.
 
+### Workspace — Phase 17 (migration 0029)
+- `user_sidebar_items`: (`user_id` FK cascade, `item_key`) PK. Columns:
+  - `position` (fractional key, `COLLATE "C"`, null until the entry is first moved; relative to its siblings);
+  - `added` (genre, page and module shortcuts);
+  - `hidden` (shared playlists and Liked Songs taken out of the sidebar);
+  - `created_at`.
+- `user_pinned_collections`: (`user_id`, `item_key`) PK, `position`, `pinned_at`.
+- `user_workspace_layouts`: `id`, `user_id` FK cascade, `name` (unique per user, case-insensitive), `preset`, `config jsonb` (validated by the API; missing fields fall back to defaults), `active` (at most one per user, partial unique index), timestamps.
+- `user_panel_preferences`: (`user_id`, `panel`) PK, `settings jsonb`, `updated_at`.
+
+Folder membership of a user's own playlists and folders stays in `playlists.folder_id` and `playlist_folders.parent_id`.
+
 ### `backup_records` — Phase 10 (implemented, migration 0020)
 `id`, `kind` (`manual`/`scheduled`), `status` (`queued`/`running`/`completed`/`failed`), `filename` (in `SONARA_BACKUP_DIR`; never a path), `size_bytes`, `details jsonb` (table and row counts, what was included, migration revision), `error`, `created_by_id` FK users null, `created_at`, `started_at`, `finished_at`. Runs interrupted by a worker restart are marked failed after six hours.

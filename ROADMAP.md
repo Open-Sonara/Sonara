@@ -13,13 +13,19 @@ Sonara is delivered in phases. Each phase ends with working functionality, autom
 | 7 | Advanced discovery | **Done** |
 | 8 | Advanced playback (incl. LRCLIB lyrics) | **Done** |
 | 9 | Multi-user & statistics | **Done** |
-| 10 | Release preparation | **In progress** |
-| 11 | Audio recognition and duplicate tiers | Planned (extended spec §39) |
-| 12 | Sonara Inbox: watched folder and automatic sorting | Planned (§41) |
-| 13 | Sonara Rewind (replaces Wrapped) | Planned (§40) |
-| 14 | Public Now Playing API, events, API keys and widgets | Planned (§36) |
-| 15 | Multi-provider integrations | Planned (§38) |
-| 16 | Music videos | Planned (§37) |
+| 10 | Release preparation | **Done** — 1.0.0 prepared; the maintainer pushes the tag |
+| 11 | Audio recognition and duplicate tiers | **Done** (extended spec §39) |
+| 12 | Sonara Inbox: watched folder and automatic sorting | **Done** (§41) |
+| 13 | Sonara Rewind (replaces Wrapped) | **Done** (§40) |
+| 14 | Public Now Playing API, events, API keys and widgets | **Done** (§36) |
+| 15 | Multi-provider integrations | **Done** (§38) |
+| 16 | Music videos | **Done** (§37) |
+| 17 | Workspace and sidebar redesign | **In progress** (extended spec Part 2, §45) |
+| 18 | Recording relationships, covers and alternative versions | Planned (§48.1–48.13) |
+| 19 | Module system and event webhooks | Planned (§43, §46) |
+| 20 | Compilation importer and virtual tracks | Planned (§44) |
+| 21 | External discovery, wishlist and original recordings | Planned (§42, §48.14) |
+| 22 | Developer SDKs, mock server and community module registry | Planned (§43) |
 
 ---
 
@@ -92,6 +98,59 @@ A standard provider interface with declared capabilities and structured capabili
 
 ## Phase 16 — Music videos
 Music videos linked to recordings (official, lyric, live, visualizer, user-provided), embedded provider players and local video files with thumbnails, metadata, transcoding and quality selection, automatic matching with confidence and review, an audio/video switch that keeps the position with configurable offsets, a video player, and video acquisition rules under the existing authorization policy.
+
+## Extended specification, Part 2 (§42–48)
+
+Part 2 is delivered foundation first, as §47 asks. The provider capability architecture, versioned API, event bus
+and fingerprint database came with Phases 11–16. Phases 17–19 add the remaining foundations: flexible sidebar
+architecture, unified recording identities and module interfaces. Feature phases follow.
+
+## Phase 17 — Workspace and sidebar redesign
+A global top bar (home, back/forward, search, discover, profile, notifications, active device) and a resizable "Your Library" sidebar:
+- Library contents: Liked Songs, playlists, smart playlists, folders, pinned and saved albums, followed artists, genres, page shortcuts and, later, module destinations and the wishlist.
+- Organizing: filters, six sorts, custom order with drag-and-drop and keyboard alternatives, pins, context menus filtered by permission, and a create menu.
+- Sidebar modes: collapsed, compact, standard and expanded; list, detailed and grid views.
+
+Also: an optional resizable right panel (Now Playing, queue, lyrics, video, details, artist, related, history), layout presets and saved layouts, a music management center, settings and administration taken out of the main sidebar, and a mobile layout with bottom navigation and bottom sheets. All preferences are stored per user on the server.
+
+## Phase 18 — Recording relationships, covers and alternative versions
+- Identity: compositions, recordings, releases and audio assets kept apart. Recordings link to compositions (several for mashups and medleys) and to the recordings they were derived from, with cycle prevention.
+- Versions: version types (31 built in, more added by administrators) with multiple types per recording. Detection from titles, source titles, tags and MusicBrainz, plus tempo- and pitch-adjusted comparisons from local analysis. Uncertain relationships wait for review, and manual decisions are never overwritten.
+- Credits and genres: distinct artist credit roles. Composition genres are kept separate from recording genres.
+- Duplicates: duplicate detection never merges different versions.
+- Interface and preferences: "Other versions" on track pages and version sections on artist pages. Version preferences apply to search, imports, recommendations, radio, mixes and smart playlists, and shuffle can keep versions apart.
+- Statistics, Rewind and files: composition-level statistics and Rewind insights, and new folder-template variables.
+
+## Phase 19 — Module system and event webhooks
+- Modules: sidecar modules described by a manifest, with compatibility checks, permission review, scoped service credentials, configuration schemas, health checks and logs. Lifecycle: register, enable, disable, reload, update, unregister and remove data. Failures are isolated from playback.
+- Hooks and interfaces: asynchronous hooks with timeouts, retries and structured failures. Remote provider interfaces for discovery, metadata and recognition.
+- Interface extensions: declarative extensions (sidebar destinations, settings panels, dashboard cards, context-menu actions, discovery sections, metadata fields, Rewind cards), with no script injection.
+- Webhooks: event webhooks with signed, retried deliveries.
+
+## Phase 20 — Compilation importer and virtual tracks
+Long recordings (album compilations, DJ mixes, concerts, CUE sheets) become tracks:
+- Boundaries from chapters, descriptions, CUE and JSON chapter files, or pasted timestamps, using a forgiving timestamp parser. Optional silence-based detection is marked uncertain.
+- A timeline editor for boundaries.
+- Output as split files (FFmpeg) or non-destructive virtual tracks that play, seek and queue like any track. Either way, tracks are fingerprinted, identified and de-duplicated, and a playlist in the original order and a report are made.
+- The original is kept, archived or removed only as configured.
+
+## Phase 21 — External discovery, wishlist and original recordings
+Hybrid Discover:
+- Candidates come from enabled providers, are matched against the library and labeled "remote" vs "local".
+- Sections come with honest explanations and source attribution, and feedback stays local.
+- Each candidate has track actions.
+
+Also:
+- A permanent discovery wishlist with states, resolved automatically when the music arrives.
+- Followed external artists.
+- Optional rule-based acquisition within quotas and permissions.
+- Original-recording discovery for covers and edits (disabled, suggest, ask, automatic, wishlist; per version type).
+- Reverse discovery of alternative versions with limits.
+
+## Phase 22 — Developer SDKs, mock server and community module registry
+- SDKs: Python and TypeScript, with API clients, authentication helpers, event subscriptions, provider interfaces, configuration schemas, structured logging and testing utilities.
+- Tooling: a mock Sonara server, example modules and module development documentation.
+- Registry: an optional community module registry with release information, checksums and review status. Official and community modules are told apart, and nothing installs automatically.
 
 ## After 1.0
 OpenSubsonic API compatibility, ListenBrainz/Last.fm scrobbling, Discord Rich Presence, Home Assistant, Chromecast/AirPlay, native apps.

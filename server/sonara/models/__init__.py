@@ -72,6 +72,12 @@ from sonara.models.rewind import RewindAchievement, RewindChallenge, RewindQuiz,
 from sonara.models.subscriptions import SourceSubscription, SourceSyncRun, SubscriptionEntry
 from sonara.models.system import AuditLog, BackupRecord, Notification, ScheduledTask, SystemSetting, Webhook
 from sonara.models.videos import MusicVideo, TrackVideoLink, VideoFile, VideoPreferences
+from sonara.models.workspace import (
+    UserPanelPreference,
+    UserPinnedCollection,
+    UserSidebarItem,
+    UserWorkspaceLayout,
+)
 
 __all__ = [
     "AcquisitionSource",
@@ -150,10 +156,14 @@ __all__ = [
     "TwoFactor",
     "User",
     "UserIdentity",
+    "UserPanelPreference",
+    "UserPinnedCollection",
     "UserPreferences",
     "UserRating",
     "UserRole",
+    "UserSidebarItem",
     "UserTrackStatistics",
+    "UserWorkspaceLayout",
     "VideoFile",
     "VideoPreferences",
     "Webhook",

@@ -5,6 +5,11 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 ## [Unreleased]
 
 ### Added
+- Workspace customization (Phase 17 backend, extended spec Part 2):
+  - Your Library: Liked Songs, playlists, smart playlists, folders, saved albums, followed artists, genre and page shortcuts. It has filters, six sort orders, custom order and pins, moving playlists and folders between folders, and a list of recently played collections.
+  - Saved layouts and six presets (Classic, Compact, Library Focus, Full-Screen Player, Discovery Focus, Music Management) for sidebar width and mode, the right panel and the player.
+  - Remembered panel state, including the mobile navigation tabs.
+  - Everything is stored per user and synchronized to other sessions with `workspace.updated` events. `/api/v1/me/library`, `/api/v1/me/workspace`, migration 0029.
 - Recognition of unidentified music (Phase 11): tracks without tags, with placeholder titles (`track01`,
   `Audio_123456`…) or without an artist are identified by their Chromaprint fingerprint, first against Sonara's
   own permanent fingerprint database (identical copies, re-encodes, recordings that come back under another name),

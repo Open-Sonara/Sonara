@@ -86,6 +86,7 @@ Connect to `wss://<your server>/api/v1/ws` with a session cookie (same origin), 
 | `library` | `library.track_added`, `library.track_removed` (per import, or a count per scan) | `library.view` (keys: `library:read`) |
 | `playlist` | `playlist.updated` (playlists you own or collaborate on) | `library.view` (keys: `playlists:read`) |
 | `download` | `download.progress` (every few seconds while downloading), `.completed`, `.failed` | `acquisition.request` (keys: `downloads:read`) |
+| `workspace` | `workspace.updated` (`{ what }`: your library sidebar, layout or panels changed on another device) | `library.view` (keys: `library:read`) |
 
 Limits: 10 connections per user per server process; more than 60 messages in 10 seconds closes the socket
 (code 1008). Close codes: 4401 not signed in, 4403 not allowed, 4429 too many connections.

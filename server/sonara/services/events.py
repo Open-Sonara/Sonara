@@ -34,9 +34,10 @@ TYPES = (
     "playback.track_changed", "playback.completed", "playback.queue_updated", "playback.device_changed",
     "library.track_added", "library.track_removed", "playlist.updated",
     "download.progress", "download.completed", "download.failed",
+    "workspace.updated",
 )  # fmt: skip
 CHANNEL_SCOPES = {"playback": "playback:read", "library": "library:read", "playlist": "playlists:read",
-                  "download": "downloads:read"}  # fmt: skip
+                  "download": "downloads:read", "workspace": "library:read"}  # fmt: skip
 _CHANNEL = "events:"
 _SEQ = "events:seq:"
 _LOG = "events:log:"

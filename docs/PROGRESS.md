@@ -150,6 +150,16 @@ _Last updated: 2026-11-28_
 | 15 | Multi-provider integrations (§38) | ✅ Backend (migration 0026) and web; services without public APIs listed as unavailable |
 | 16 | Music videos (§37) | ✅ Backend (migration 0027) and web; no captions for local files in this build |
 
+## Phases 17–22 (extended specification Part 2, §42–48)
+| Phase | Theme | Status |
+|-------|-------|--------|
+| 17 | Workspace and sidebar redesign (§45) | 🚧 Backend ✅ (migration 0029: library sidebar order, folders, pins, shortcuts, filters and sorts, layouts and presets, panel preferences, `workspace.updated` events); web shell in progress |
+| 18 | Recording relationships, covers and versions (§48.1–48.13) | ⬜ |
+| 19 | Module system and event webhooks (§43, §46) | ⬜ |
+| 20 | Compilation importer and virtual tracks (§44) | ⬜ |
+| 21 | External discovery, wishlist, original recordings (§42, §48.14) | ⬜ |
+| 22 | SDKs, mock server, community module registry (§43) | ⬜ |
+
 ## Known gaps / decisions pending
 - GitHub Actions workflows are manual-only (`workflow_dispatch`). Automatic CI and image publishing on version tags are switched back on by the maintainer when 1.0.0 images should be published (run the workflow by hand until then). Docker is not available on the primary development machine, so container builds are verified once CI runs again.
 - Symlink-escape unit test is skipped on Windows (symlinks need elevated rights); it runs in CI on Linux.
