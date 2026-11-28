@@ -6,7 +6,21 @@ export const PROJECT_DIRECTORIES = {
   official: "https://raw.githubusercontent.com/Open-Sonara/Sonara-Modules/main/registry.json",
   community: "https://raw.githubusercontent.com/Open-Sonara/Sonara-Registry/main/registry.json",
 } as const;
-export const DIRECTORY_SETTINGS = { official: "SONARA_OFFICIAL_MODULES_URL", community: "SONARA_COMMUNITY_MODULES_URL" } as const;
+export const DIRECTORY_SETTINGS = { registry: "SONARA_REGISTRY_URL", official: "SONARA_OFFICIAL_MODULES_URL", community: "SONARA_COMMUNITY_MODULES_URL" } as const;
+
+/** Phase 25: the Sonara registry (modules, themes and templates in one signed index), and the project's values. */
+export const PROJECT_REGISTRY = {
+  url: "https://raw.githubusercontent.com/Open-Sonara/Sonara-Registry/main/registry.json",
+  publicKey: "On9oem6eztY1RJrXERwLe7Vvu5dPBvmMs+63A0OsP9g=",
+  settings: ["SONARA_REGISTRY_URL", "SONARA_REGISTRY_PUBLIC_KEY", "SONARA_OFFICIAL_PUBLIC_KEY"],
+} as const;
+
+export const DIRECTORY_TITLES = { registry: "Sonara registry", official: "Official directory", community: "Community directory" } as const;
+
+/** The directory a module install should name: only the older official and community directories take one. */
+export function installDirectory(directory: string): "official" | "community" | undefined {
+  return directory === "official" || directory === "community" ? directory : undefined;
+}
 
 /** Where an entry comes from: Official only when the official directory's signature was verified. */
 export function sourceBadge(entry: Pick<DirectoryEntry, "official" | "directory">): { label: string; tone: Tone } {
@@ -50,11 +64,11 @@ export interface DirectoryStatus {
 
 /** The status line for one directory. `formatDate` turns `fetched_at` into words. */
 export function directoryStatus(dir: ModuleDirectory, formatDate: (iso: string) => string = (iso) => iso): DirectoryStatus {
-  const title = dir.kind === "official" ? "Official directory" : "Community directory";
+  const title = DIRECTORY_TITLES[dir.kind] ?? dir.kind;
   if (!dir.configured) return { title, state: `Not set up (${DIRECTORY_SETTINGS[dir.kind]})`, tone: "neutral", warning: null };
   const state = dir.verified
     ? "Signed"
-    : `Unverified: no signing key is configured${dir.kind === "official" ? ", so its modules aren’t marked Official" : ""}`;
+    : `Unverified: no signing key is configured${dir.kind === "official" ? ", so its modules aren’t marked Official" : dir.kind === "registry" ? ", so its entries aren’t marked Official" : ""}`;
   let warning: string | null = null;
   if (dir.error) warning = dir.module_count > 0 && dir.fetched_at ? `${dir.error} Showing the copy from ${formatDate(dir.fetched_at)}.` : dir.error;
   return { title, state, tone: dir.verified ? "good" : "warning", warning };
@@ -68,7 +82,7 @@ export function visibleEntries(entries: DirectoryEntry[], filter: { q: string; c
   return entries
     .filter((e) => !q || [e.name, e.id, e.author, e.description].some((v) => v?.toLowerCase().includes(q)))
     .filter((e) => !filter.category || e.categories.includes(filter.category))
-    .filter((e) => filter.source === "all" || (filter.source === "official" ? e.directory === "official" : e.directory === "community"))
+    .filter((e) => filter.source === "all" || (filter.source === "official" ? e.official || e.directory === "official" : !e.official && e.directory !== "official"))
     .sort((a, b) => Number(b.official) - Number(a.official) || Number(b.directory === "official") - Number(a.directory === "official") || a.name.localeCompare(b.name));
 }
 

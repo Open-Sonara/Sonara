@@ -10,7 +10,13 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Slider } from "@/components/ui/slider";
 import type { ThemeMode } from "@/lib/api/types";
-import { ACCENT_PRESETS, DEFAULT_ACCENT, contrastRatio, isHexColor } from "@/lib/theme/color";
+import { ACCENT_PRESETS, DEFAULT_ACCENT, isHexColor } from "@/lib/theme/color";
+import { accentCheck, readableShade, SONARA_COLORS } from "@/lib/theme/themes";
+import { useActiveTheme } from "@/components/layout/theme-bridge";
+import { ThemesSection } from "@/components/settings/theme-chooser";
+import { SwitchRow } from "@/components/ui/form-field";
+import { Switch } from "@/components/ui/switch";
+import { WAVEFORM_PREFERENCE, waveformEnabled } from "@/lib/player/waveform";
 import { validateHexColor } from "@/lib/utils/validation";
 import { cn } from "@/lib/utils";
 import { ModuleThemesSection } from "@/components/modules/module-themes";
@@ -92,8 +98,33 @@ function ThemePicker() {
   );
 }
 
+/** "Waveform progress bar": loudness bars in the seek bar once a track has been analyzed (on unless switched off). */
+function PlayerAppearance() {
+  const { preferences, save, mutation } = useSavePreferences();
+  const on = waveformEnabled(preferences?.preferences);
+  return (
+    <SettingsSection title="Player">
+      <SwitchRow
+        className="pt-0"
+        title="Waveform progress bar"
+        description="Draws the seek bar as the track’s loudness, played part in your accent colour. Tracks that haven’t been analyzed yet keep the plain bar."
+        control={(p) => (
+          <Switch
+            {...p}
+            checked={on}
+            disabled={mutation.isPending || !preferences}
+            onCheckedChange={(v) => preferences && void save({ preferences: { ...preferences.preferences, [WAVEFORM_PREFERENCE]: v } })}
+          />
+        )}
+      />
+    </SettingsSection>
+  );
+}
+
 function AccentPicker() {
   const { accent, setAccent, resolvedTheme } = useTheme();
+  const { theme: activeTheme } = useActiveTheme();
+  const themeColors = activeTheme?.modes[resolvedTheme] ?? null;
   const { preferences, save, mutation } = useSavePreferences();
   const current = accent ?? DEFAULT_ACCENT;
   const presetMatch = ACCENT_PRESETS.find((p) => p.hex.toLowerCase() === current.toLowerCase());
@@ -114,8 +145,13 @@ function AccentPicker() {
     if (!ok) setAccent(previous);
   };
 
-  const background = resolvedTheme === "light" ? "#ffffff" : "#12151a";
-  const lowContrast = contrastRatio(current, background) < 3;
+  // Checked against the background you actually see: the theme's, or Sonara's own for this mode.
+  const background = themeColors?.background ?? SONARA_COLORS[resolvedTheme].background;
+  const candidate = isHexColor(custom) ? custom : current;
+  const check = accentCheck(candidate, background);
+  const shade = check.level === "warn" ? readableShade(candidate, background, resolvedTheme) : null;
+  const refusal = (ratio: number) => `This colour is only ${ratio}:1 against the ${themeColors ? `${activeTheme?.name} ` : ""}${resolvedTheme} background. Accents need at least 3:1 to be seen; choose a stronger colour.`;
+  const setAside = Boolean(themeColors && accent && accentCheck(accent, themeColors.background).level === "refuse");
 
   return (
     <SettingsSection
@@ -189,7 +225,7 @@ function AccentPicker() {
             variant="outline"
             disabled={mutation.isPending || !custom}
             onClick={() => {
-              const error = validateHexColor(custom);
+              const error = validateHexColor(custom) ?? (accentCheck(custom, background).level === "refuse" ? refusal(accentCheck(custom, background).ratio) : null);
               setCustomError(error);
               if (!error) void commit(custom.toLowerCase());
             }}
@@ -202,9 +238,39 @@ function AccentPicker() {
             {customError}
           </p>
         )}
-        {lowContrast && (
-          <p className="text-[0.8rem] text-warning">
-            This colour has low contrast against the {resolvedTheme} background; highlights may be hard to see.
+        {!customError && isHexColor(custom) && check.level === "refuse" && (
+          <p className="text-[0.8rem] text-destructive" role="status" data-testid="accent-refused">
+            {refusal(check.ratio)}
+          </p>
+        )}
+        {check.level === "warn" && (
+          <div className="grid gap-2 rounded-lg border border-warning/40 bg-warning/10 p-3 text-[0.8rem]" role="status" data-testid="accent-warning">
+            <p className="text-pretty">
+              {candidate} is {check.ratio}:1 against the {resolvedTheme} background: fine for buttons and outlines, but accent-colored text will be hard to read (it needs 4.5:1).
+            </p>
+            {shade && (
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="size-5 rounded-full border" style={{ backgroundColor: shade }} aria-hidden />
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={mutation.isPending}
+                  onClick={() => {
+                    setCustom(shade);
+                    setCustomError(null);
+                    void commit(shade);
+                  }}
+                >
+                  Use the readable shade {shade}
+                </Button>
+              </div>
+            )}
+          </div>
+        )}
+        {setAside && (
+          <p className="text-[0.8rem] text-muted-foreground text-pretty" data-testid="accent-set-aside">
+            Your accent isn’t readable on {activeTheme?.name}’s background, so the theme’s own accent is used while it’s on.
           </p>
         )}
       </div>
@@ -227,7 +293,9 @@ export default function AppearanceSettingsPage() {
   return (
     <div className="grid gap-6">
       <ThemePicker />
+      <ThemesSection />
       <AccentPicker />
+      <PlayerAppearance />
       <ModuleThemesSection />
     </div>
   );

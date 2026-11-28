@@ -169,7 +169,8 @@ export default function HomePage() {
         <>
           {emphasis === "management" && <ManagementCards />}
           {emphasis === "management" && <ModuleDashboardCards />}
-          {canStream && (emphasis === "library" || emphasis === "management") && <RecentCollections />}
+          {/* Quick access to what you played lately (rounded tiles), first unless Home leads with discovery. */}
+          {canStream && emphasis !== "discovery" && <RecentCollections />}
           {canStream ? (
             <HomeShelves />
           ) : (

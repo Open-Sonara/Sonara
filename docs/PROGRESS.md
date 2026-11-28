@@ -188,7 +188,7 @@ An audit of §36–39 against the code found parts that weren't built. This phas
 | 25c: Templates (layout, smart playlist, widget, folder naming, Inbox rules), previewed and applied with Sonara's own validation and permissions | ✅ | |
 | 25d: Repositories: Sonara-Registry (v2 index, build and check tools, official templates), Sonara-Themes (Midnight, Paper, Ultraviolet), Sonara-NAS (per-platform files), official module entries exported from Sonara-Modules | ✅ | Everything signed with the official key |
 | 25d2: The Nocturne theme and layout (from the maintainer's mock-up), waveform bars in audio analysis (`GET /tracks/{id}/waveform`, migration 0037) | ✅ | Analyzer version 2: existing analyses are redone in the background |
-| 25e: Web: themes in appearance settings and administration, the registry's themes and templates | 🚧 | Theme picker, admin themes, templates, theme background images, the waveform progress bar |
+| 25e: Web: themes in appearance settings and administration, the registry's themes and templates | ✅ | Theme picker (pre-paint cache, accent contrast check with a readable shade), admin Themes, Templates browser, theme background images, the waveform progress bar; 476 unit tests, e2e `themes.spec` |
 
 ## Phase 26 — Customize everything
 | Item | Status | Notes |

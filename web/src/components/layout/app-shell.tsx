@@ -26,7 +26,7 @@ import { RealtimeBridge } from "./realtime-bridge";
 import { VideoStage } from "@/components/videos/video-stage";
 import { VersionsBridge } from "@/components/versions/versions";
 import { ModuleActionHost } from "@/components/modules/module-actions";
-import { ModuleThemeBridge } from "@/components/modules/module-themes";
+import { ThemeBackdrop, ThemeBridge } from "./theme-bridge";
 
 /**
  * Signed-in layout (the workspace). Desktop: the global top bar, the sidebar on the left (Your Library, or the simple
@@ -55,7 +55,7 @@ function Shell({ children }: { children: ReactNode }) {
       <RealtimeBridge />
       <WorkspaceSync />
       <VersionsBridge />
-      <ModuleThemeBridge />
+      <ThemeBridge />
       <ModuleActionHost />
       <VideoStage />
       <NowPlayingAnnouncer />
@@ -71,9 +71,10 @@ function Shell({ children }: { children: ReactNode }) {
         <main
           id="main"
           tabIndex={-1}
-          className="scrollbar-thin min-w-0 flex-1 overflow-y-auto overflow-x-hidden bg-[radial-gradient(ellipse_110%_460px_at_40%_0%,color-mix(in_oklab,var(--page-tint,transparent)_30%,transparent),transparent)] bg-no-repeat outline-none [background-attachment:local]"
+          className="scrollbar-thin relative min-w-0 flex-1 overflow-y-auto overflow-x-hidden bg-[radial-gradient(ellipse_110%_460px_at_40%_0%,color-mix(in_oklab,var(--page-tint,transparent)_30%,transparent),transparent)] bg-no-repeat outline-none [background-attachment:local]"
         >
-          <div className="mx-auto w-full max-w-6xl px-4 pb-10 pt-2 md:px-8">{children}</div>
+          <ThemeBackdrop />
+          <div className="relative mx-auto w-full max-w-6xl px-4 pb-10 pt-2 md:px-8">{children}</div>
         </main>
         <RightPanel />
       </div>

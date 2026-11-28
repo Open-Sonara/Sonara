@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { ChevronRight, Pin } from "lucide-react";
+import { ChevronRight, LayoutTemplate, Paintbrush, Pin, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { toast } from "sonner";
 import { useQueryClient } from "@tanstack/react-query";
@@ -88,6 +88,20 @@ function DestinationList({ items, counts }: { items: (Destination & { href: stri
   );
 }
 
+/** A page of this app that isn't a server destination (yet), drawn like the destination cards. */
+function ExtraPage({ href, title, description, icon: Icon, testId }: { href: string; title: string; description: string; icon: LucideIcon; testId: string }) {
+  return (
+    <Link href={href} className="flex min-w-0 items-center gap-3 rounded-2xl border bg-card p-4 outline-none transition-colors hover:bg-accent/40 focus-visible:ring-2 focus-visible:ring-ring" data-testid={testId}>
+      <Icon className="size-5 shrink-0 text-muted-foreground" aria-hidden />
+      <span className="grid min-w-0 flex-1 gap-0.5">
+        <span className="font-medium">{title}</span>
+        <span className="text-sm text-muted-foreground text-pretty">{description}</span>
+      </span>
+      <ChevronRight className="size-4 text-muted-foreground" aria-hidden />
+    </Link>
+  );
+}
+
 function DestinationsPage({ group, title, description, testId, counts, children }: { group: string; title: string; description: string; testId: string; counts?: Record<string, number | undefined>; children?: React.ReactNode }) {
   const destinations = useQuery({ queryKey: DESTINATIONS_KEY, queryFn: workspaceApi.destinations });
   const items = routableDestinations(destinations.data?.items ?? [], group);
@@ -118,13 +132,25 @@ export function ManagementCenter() {
       testId="management-center"
       counts={counts}
     >
+      <div className="grid gap-2 sm:grid-cols-2">
+        <ExtraPage href="/templates" title="Templates" description="Ready-made layouts, smart playlists, widgets, folder templates and Inbox rules from the Sonara registry." icon={LayoutTemplate} testId="templates-entry" />
+      </div>
       <ModuleDashboardCards />
     </DestinationsPage>
   );
 }
 
 export function AdministrationPage() {
-  return <DestinationsPage group="administration" title="Administration" description="Users, storage, workers, library configuration, scheduling, logs, backups and security." testId="administration-center" />;
+  const user = useCurrentUser();
+  return (
+    <DestinationsPage group="administration" title="Administration" description="Users, storage, workers, library configuration, scheduling, logs, backups and security." testId="administration-center">
+      {hasPermission(user, "system.manage") && (
+        <div className="grid gap-2 sm:grid-cols-2">
+          <ExtraPage href="/settings/themes" title="Themes" description="Install color themes from the registry or a theme.json, switch them off, and check their contrast." icon={Paintbrush} testId="themes-entry" />
+        </div>
+      )}
+    </DestinationsPage>
+  );
 }
 
 export { useManagementCounts };

@@ -177,7 +177,7 @@ test.describe("module directories", () => {
 
     // Filters.
     await page.getByLabel("Source").click();
-    await page.getByRole("option", { name: "Community directory" }).click();
+    await page.getByRole("option", { name: "Community", exact: true }).click();
     await expect(entries).toHaveCount(1);
     await expect(entries.first()).toContainText("Mock Lyrics Finder");
     await page.getByLabel("Search modules").fill("nothing like this");

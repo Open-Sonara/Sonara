@@ -13,7 +13,11 @@ export function useSavePreferences() {
   const mutation = useMutation({
     mutationFn: (patch: Partial<Preferences>) => {
       if (!preferences) throw new Error("Preferences are not loaded yet.");
-      return meApi.updatePreferences({ ...preferences, ...patch });
+      // The server keeps theme_id when it isn't sent. Sending it only when it changes means a theme an administrator
+      // switched off since doesn't make every other preference refuse to save.
+      const body: Preferences = { ...preferences, ...patch };
+      if (!("theme_id" in patch)) delete body.theme_id;
+      return meApi.updatePreferences(body);
     },
     onSuccess: (saved) => applyPreferences(saved),
   });

@@ -2,6 +2,7 @@
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Check, LayoutDashboard, Pencil, Trash2 } from "lucide-react";
+import Link from "next/link";
 import { useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import { PageIntro, SettingsSection } from "@/components/settings/settings-section";
@@ -71,7 +72,15 @@ function SidebarStyle() {
 function Presets({ workspace }: { workspace: Workspace }) {
   const apply = useWorkspaceAction((id: string) => workspaceApi.applyPreset(id), "Layout applied.");
   return (
-    <SettingsSection title="Presets" description="Start from a ready-made arrangement. It replaces the current layout; your saved layouts stay.">
+    <SettingsSection
+      title="Presets"
+      description="Start from a ready-made arrangement. It replaces the current layout; your saved layouts stay."
+      footer={
+        <Link href="/templates?kind=layout" className="mr-auto text-sm font-medium text-brand-text underline-offset-4 hover:underline" data-testid="layout-templates-link">
+          Layout templates in the Sonara registry
+        </Link>
+      }
+    >
       <ul className="grid gap-2 sm:grid-cols-2" data-testid="workspace-presets">
         {workspace.presets.map((p) => (
           <li key={p.id} className="grid min-w-0 content-start gap-2 rounded-xl border bg-background/40 p-3">

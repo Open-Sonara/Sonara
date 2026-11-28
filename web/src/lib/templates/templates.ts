@@ -1,0 +1,136 @@
+import type { Permission, TemplateApplyResult } from "@/lib/api/types";
+
+export const TEMPLATE_KINDS = ["layout", "smart_playlist", "widget", "organization", "inbox_rules"] as const;
+
+export const TEMPLATE_KIND_LABELS: Record<string, string> = {
+  layout: "Layout",
+  smart_playlist: "Smart playlist",
+  widget: "Now Playing widget",
+  organization: "Folder template",
+  inbox_rules: "Inbox rules",
+};
+
+/** Plural headings for the kind filter. */
+export const TEMPLATE_KIND_FILTERS: { value: string; label: string }[] = [
+  { value: "all", label: "All templates" },
+  { value: "layout", label: "Layouts" },
+  { value: "smart_playlist", label: "Smart playlists" },
+  { value: "widget", label: "Widgets" },
+  { value: "organization", label: "Folder templates" },
+  { value: "inbox_rules", label: "Inbox rules" },
+];
+
+export function templateKindLabel(kind: string): string {
+  return TEMPLATE_KIND_LABELS[kind] ?? kind.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
+}
+
+/** What each kind needs (the server answers 403 without it). */
+export const TEMPLATE_PERMISSIONS: Record<string, Permission | null> = {
+  layout: null,
+  smart_playlist: "playlists.create",
+  widget: "library.stream",
+  organization: "system.manage",
+  inbox_rules: "system.manage",
+};
+
+/** What applying a template of this kind creates. */
+export const TEMPLATE_CREATES: Record<string, string> = {
+  layout: "Applying saves it as one of your layouts (not switched on until you choose it).",
+  smart_playlist: "Applying creates a private smart playlist for you.",
+  widget: "Applying creates a Now Playing widget in your developer settings.",
+  organization: "Applying replaces the library’s folder template for files Sonara acquires (existing files aren’t moved).",
+  inbox_rules: "Applying adds these Inbox rules to the existing ones (rules with the same name are skipped).",
+};
+
+export function parseKindFilter(value: string | null): string {
+  return TEMPLATE_KIND_FILTERS.some((f) => f.value === value) ? (value as string) : "all";
+}
+
+// --- readable previews ---------------------------------------------------------------------------------------------
+
+const MODE_LABELS: Record<string, string> = { collapsed: "icons only", compact: "compact", standard: "standard", expanded: "expanded" };
+const STYLE_LABELS: Record<string, string> = { library: "Your Library", simple: "Simple" };
+const VIEW_LABELS: Record<string, string> = {
+  now_playing: "Now Playing",
+  queue: "Queue",
+  lyrics: "Lyrics",
+  video: "Music video",
+  details: "Track details",
+  artist: "Artist",
+  related: "Related tracks",
+  history: "Listening history",
+  module: "A module’s panel",
+};
+const HOME_LABELS: Record<string, string> = { default: "the usual mix", discovery: "discovery", library: "your library", management: "music management" };
+
+const record = (value: unknown): Record<string, unknown> => (value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {});
+
+/** A layout config in words; only what the template sets (the rest keeps Sonara's defaults). */
+export function describeLayout(content: Record<string, unknown>): { label: string; value: string }[] {
+  const rows: { label: string; value: string }[] = [];
+  const left = record(content.left);
+  const right = record(content.right);
+  if (Object.keys(left).length) {
+    const parts = [
+      left.style ? `${STYLE_LABELS[String(left.style)] ?? String(left.style)} style` : null,
+      left.mode ? (MODE_LABELS[String(left.mode)] ?? String(left.mode)) : null,
+      left.view && left.view !== "list" ? `${String(left.view)} view` : null,
+      typeof left.width === "number" ? `${left.width} px wide` : null,
+    ].filter(Boolean);
+    rows.push({ label: "Sidebar", value: parts.join(", ") || "Sonara’s default" });
+  }
+  if (Object.keys(right).length) {
+    const open = right.open === true;
+    const parts = [open ? "Open" : "Closed", open && right.view ? `showing ${VIEW_LABELS[String(right.view)] ?? String(right.view)}` : null, open && typeof right.width === "number" ? `${right.width} px wide` : null].filter(Boolean);
+    rows.push({ label: "Right panel", value: parts.join(", ") });
+  }
+  if (content.player) rows.push({ label: "Player", value: content.player === "fullscreen" ? "Full-screen player" : "Player bar" });
+  if (content.density) rows.push({ label: "Density", value: content.density === "compact" ? "Compact" : "Comfortable" });
+  if (content.home) rows.push({ label: "Home leads with", value: HOME_LABELS[String(content.home)] ?? String(content.home) });
+  return rows;
+}
+
+/** A widget's options and allowed sites, as label/value rows. */
+export function describeWidget(content: Record<string, unknown>): { label: string; value: string }[] {
+  const options = record(content.options);
+  const rows = Object.entries(options).map(([key, value]) => ({
+    label: key.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase()),
+    value: typeof value === "boolean" ? (value ? "Yes" : "No") : value === null || value === undefined || value === "" ? "—" : String(value),
+  }));
+  const domains = Array.isArray(content.allowed_domains) ? content.allowed_domains.map(String) : [];
+  rows.push({ label: "Allowed sites", value: domains.length ? domains.join(", ") : "Any site" });
+  return rows;
+}
+
+/** Inbox rules as "Name: field operator value". */
+export function describeInboxRules(content: Record<string, unknown>): string[] {
+  const rules = Array.isArray(content.rules) ? content.rules : [];
+  return rules.map((r) => {
+    const rule = record(r);
+    const op = rule.operator === "contains" ? "contains" : rule.operator === "in" ? "is one of" : "is";
+    return `${String(rule.name ?? "Rule")}: ${String(rule.field ?? "?").replace(/_/g, " ")} ${op} “${String(rule.value ?? "")}”`;
+  });
+}
+
+/** Where to find what applying created, and how to say it. */
+export function appliedLink(result: TemplateApplyResult): { href: string; label: string; message: string } {
+  const name = result.name ? `“${result.name}”` : "it";
+  switch (result.kind) {
+    case "layout":
+      return { href: "/settings/workspace", label: "Open your layouts", message: `Saved ${name} as a layout. Switch to it in Settings → Sidebar and layout.` };
+    case "smart_playlist":
+      return { href: result.playlist_id ? `/playlists/${result.playlist_id}` : "/smart-playlists", label: "Open the smart playlist", message: `Created the smart playlist ${name}.` };
+    case "widget":
+      return { href: "/settings/developer#widgets", label: "Open your widgets", message: `Created the widget ${name}.` };
+    case "organization":
+      return { href: "/settings/library", label: "Open library settings", message: `The folder template is now ${result.organization_template ?? "updated"}.` };
+    case "inbox_rules":
+      return {
+        href: "/settings/inbox",
+        label: "Open Inbox settings",
+        message: result.added ? `Added ${result.added} Inbox rule${result.added === 1 ? "" : "s"}.` : "No rules were added: the Inbox already has rules with these names.",
+      };
+    default:
+      return { href: "/templates", label: "Back to templates", message: "Applied." };
+  }
+}

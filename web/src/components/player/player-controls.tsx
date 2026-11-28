@@ -15,6 +15,11 @@ import {
   VolumeX,
 } from "lucide-react";
 import { useId, useRef, useState, type ReactNode } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { tracksApi } from "@/lib/api/endpoints";
+import { useAuth } from "@/lib/auth/auth-provider";
+import { waveformEnabled, waveformKey, WAVEFORM_STALE_MS } from "@/lib/player/waveform";
+import { WaveformSlider } from "./waveform-seek";
 import { sendRemoteCommand, toggleRemoteMute, useDisplayedTrack, useRemoteDevice, useRemotePosition, useRemoteState } from "@/components/connect/use-remote";
 import type { RepeatMode } from "@/lib/player/types";
 import { LikeButton } from "@/components/library/like-button";
@@ -207,6 +212,8 @@ export function SeekBar({ className }: { className?: string }) {
   const localTime = usePlayerStore((s) => s.currentTime);
   const storeDuration = usePlayerStore((s) => s.duration);
   const trackDurationMs = usePlayerStore((s) => selectCurrentEntry(s)?.track.duration_ms ?? 0);
+  const localTrackId = usePlayerStore((s) => selectCurrentEntry(s)?.track.id ?? null);
+  const localVirtual = usePlayerStore((s) => Boolean(selectCurrentEntry(s)?.track.segment));
   const localSeek = usePlayerStore((s) => s.seek);
   const remote = useRemoteDevice();
   const remoteState = useRemoteState();
@@ -218,30 +225,59 @@ export function SeekBar({ className }: { className?: string }) {
   const seek = remote ? (seconds: number) => sendRemoteCommand("seek", Math.max(0, Math.round(seconds * 1000))) : localSeek;
   const value = Math.min(dragValue ?? currentTime, duration || 0);
   const hintId = useId();
+  // Phase 25: the waveform (loudness bars) when the track has been analyzed; the plain bar otherwise.
+  const { preferences } = useAuth();
+  const trackId = remote ? (remoteState?.track_id ?? null) : localTrackId;
+  const wantWaveform = waveformEnabled(preferences?.preferences) && Boolean(trackId) && !(remote ? false : localVirtual);
+  const waveform = useQuery({
+    queryKey: waveformKey(trackId ?? ""),
+    queryFn: ({ signal }) => tracksApi.waveform(trackId!, signal),
+    enabled: wantWaveform,
+    staleTime: WAVEFORM_STALE_MS,
+    gcTime: WAVEFORM_STALE_MS,
+    retry: false,
+  });
+  const bars = wantWaveform && waveform.data?.bars?.length ? waveform.data.bars : null;
+  const valueText = `${formatDuration(value)} of ${formatDuration(duration)}`;
 
   return (
     <div className={cn("flex w-full items-center gap-2", className)}>
       <span className="w-10 text-right font-mono text-[0.7rem] tabular-nums text-muted-foreground">
         {formatDuration(value)}
       </span>
-      <Slider
-        className="flex-1"
-        min={0}
-        max={duration > 0 ? duration : 1}
-        step={1}
-        value={[value]}
-        disabled={!hasQueue || duration <= 0}
-        onValueChange={([v]) => setDragValue(v)}
-        onValueCommit={([v]) => {
-          seek(v);
-          setDragValue(null);
-        }}
-        aria-describedby={!hasQueue ? hintId : undefined}
-        thumbProps={{
-          "aria-label": "Seek",
-          "aria-valuetext": `${formatDuration(value)} of ${formatDuration(duration)}`,
-        }}
-      />
+      {bars ? (
+        <WaveformSlider
+          className="flex-1"
+          bars={bars}
+          value={value}
+          max={duration}
+          disabled={!hasQueue || duration <= 0}
+          valueText={valueText}
+          describedBy={!hasQueue ? hintId : undefined}
+          onValueChange={setDragValue}
+          onValueCommit={(v) => {
+            seek(v);
+            setDragValue(null);
+          }}
+        />
+      ) : (
+        <Slider
+          className="flex-1"
+          min={0}
+          max={duration > 0 ? duration : 1}
+          step={1}
+          value={[value]}
+          disabled={!hasQueue || duration <= 0}
+          onValueChange={([v]) => setDragValue(v)}
+          onValueCommit={([v]) => {
+            seek(v);
+            setDragValue(null);
+          }}
+          aria-describedby={!hasQueue ? hintId : undefined}
+          thumbProps={{ "aria-label": "Seek", "aria-valuetext": valueText }}
+          data-testid="plain-seek"
+        />
+      )}
       <span className="w-10 font-mono text-[0.7rem] tabular-nums text-muted-foreground">{formatDuration(duration)}</span>
       {!hasQueue && (
         <span id={hintId} className="sr-only">

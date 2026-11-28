@@ -380,7 +380,16 @@ function Widgets() {
   });
   const items = widgets.data?.items ?? [];
   return (
-    <SettingsSection title="Widgets" description="Now Playing for websites, READMEs and stream overlays. Each widget has its own public token, look and allowed sites.">
+    <SettingsSection
+      id="widgets"
+      title="Widgets"
+      description="Now Playing for websites, READMEs and stream overlays. Each widget has its own public token, look and allowed sites."
+      footer={
+        <Link href="/templates?kind=widget" className="mr-auto text-sm font-medium text-brand-text underline-offset-4 hover:underline">
+          Widget templates in the Sonara registry
+        </Link>
+      }
+    >
       {widgets.isPending ? (
         <Skeleton className="h-24" />
       ) : widgets.isError ? (

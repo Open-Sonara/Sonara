@@ -131,6 +131,13 @@ import type {
   SpotifyStatus,
   TidalPlaylist,
   TidalStatus,
+  RegistryCatalog,
+  TemplateApplyResult,
+  TemplateDetail,
+  Theme,
+  ThemeCheckResult,
+  ThemesResponse,
+  Waveform,
   CreateSubscriptionRequest,
   Subscription,
   SubscriptionEntry,
@@ -432,6 +439,8 @@ export const tracksApi = {
     api.post<Enrichment>(`/tracks/${enc(id)}/enrichment`, body),
   rejectEnrichment: (id: string) => api.delete<Enrichment>(`/tracks/${enc(id)}/enrichment`),
   analysis: (id: string) => api.get<TrackAnalysis>(`/tracks/${enc(id)}/analysis`),
+  /** Phase 25: loudness bars for the waveform seek bar (404 until analyzed). */
+  waveform: (id: string, signal?: AbortSignal) => api.get<Waveform>(`/tracks/${enc(id)}/waveform`, { signal }),
   streamInfo: (id: string, q: { formats?: string; quality?: string; bitrate?: number; device_id?: string }, signal?: AbortSignal) =>
     api.get<StreamInfo>(`/tracks/${enc(id)}/stream-info`, { query: { ...q }, signal }),
   lyrics: (id: string) => api.get<Lyrics>(`/tracks/${enc(id)}/lyrics`),
@@ -985,6 +994,7 @@ export const modulesApi = {
   /** Phase 22: the module directories (official and community). Nothing is ever installed by itself. */
   registry: () => api.get<ModuleRegistry>("/modules/registry"),
   refreshRegistry: () => api.post<ModuleRegistry>("/modules/registry/refresh"),
+  /** Without `directory`, the first directory listing the module (the Sonara registry first). */
   installFromRegistry: (id: string, body: { version?: string; directory?: "official" | "community" }) =>
     api.post<{ action: "installed" | "updated"; module: ModuleDetail }>(`/modules/registry/${enc(id)}/install`, body),
   sharing: () => api.get<{ share_activity: boolean }>("/me/module-sharing"),
@@ -1048,4 +1058,22 @@ export const discoveryApi = {
   updateRule: (id: string, body: { name?: string; config?: Record<string, unknown>; enabled?: boolean }) => api.patch<AcquisitionRule>(`/discover/acquisition-rules/${enc(id)}`, body),
   deleteRule: (id: string) => api.delete<void>(`/discover/acquisition-rules/${enc(id)}`),
   runRule: (id: string) => api.post<Record<string, number>>(`/discover/acquisition-rules/${enc(id)}/run`),
+};
+
+/** Phase 25: installed themes (everyone chooses; administrators install, switch off and remove). */
+export const themesApi = {
+  list: () => api.get<ThemesResponse>("/themes"),
+  get: (id: string) => api.get<Theme>(`/themes/${enc(id)}`),
+  check: (theme: unknown) => api.post<ThemeCheckResult>("/themes/check", { theme }),
+  install: (theme: unknown) => api.post<{ action: "installed" | "updated"; theme: Theme }>("/themes", { theme }),
+  setEnabled: (id: string, enabled: boolean) => api.patch<Theme>(`/themes/${enc(id)}`, { enabled }),
+  remove: (id: string) => api.delete<void>(`/themes/${enc(id)}`),
+};
+
+/** Phase 25: themes and templates from the Sonara registry. */
+export const registryApi = {
+  catalog: () => api.get<RegistryCatalog>("/registry"),
+  installTheme: (id: string, version?: string) => api.post<{ action: "installed" | "updated"; theme: Theme }>(`/registry/themes/${enc(id)}/install`, version ? { version } : {}),
+  template: (id: string, version?: string) => api.get<TemplateDetail>(`/registry/templates/${enc(id)}`, { query: { version } }),
+  applyTemplate: (id: string, body: { version?: string; name?: string } = {}) => api.post<TemplateApplyResult>(`/registry/templates/${enc(id)}/apply`, body),
 };

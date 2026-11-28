@@ -171,33 +171,8 @@ export function configBody(schema: Record<string, ConfigFieldSpec>, draft: Confi
 
 // --- themes -----------------------------------------------------------------------------------------------------------
 
-/** Theme color names → the CSS variables they set. */
-export const THEME_VARIABLES: Record<string, string[]> = {
-  background: ["--background", "--sidebar"],
-  surface: ["--surface", "--card", "--popover"],
-  surface_alt: ["--surface-raised", "--muted", "--secondary", "--accent", "--sidebar-accent"],
-  text: ["--foreground", "--card-foreground", "--popover-foreground", "--secondary-foreground", "--accent-foreground", "--sidebar-foreground", "--sidebar-accent-foreground"],
-  text_muted: ["--muted-foreground"],
-  accent: ["--brand"],
-  accent_text: ["--brand-foreground"],
-  border: ["--border", "--input", "--sidebar-border"],
-  danger: ["--destructive"],
-  success: ["--success"],
-  warning: ["--warning"],
-  focus: ["--ring"],
-};
-
-/** CSS variables for a theme's colors (only valid #rrggbb values; unknown names are ignored). */
-export function themeVariables(colors: Record<string, string>): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const [name, color] of Object.entries(colors)) {
-    if (!/^#[0-9a-f]{6}$/i.test(color)) continue;
-    for (const v of THEME_VARIABLES[name] ?? []) out[v] = color.toLowerCase();
-  }
-  return out;
-}
-
-export const ALL_THEME_VARIABLES = [...new Set(Object.values(THEME_VARIABLES).flat())];
+// The token → CSS variable mapping is shared with installed themes (Phase 25).
+export { ALL_THEME_VARIABLES, THEME_VARIABLES, themeVariables } from "@/lib/theme/themes";
 
 /** `<module_id>:<theme_id>` from preferences, or null. */
 export function parseThemeKey(value: unknown): { moduleId: string; themeId: string } | null {

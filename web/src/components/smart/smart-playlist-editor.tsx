@@ -75,6 +75,11 @@ function TemplatePicker({ catalog, onPick }: { catalog: SmartFieldCatalog; onPic
               ))}
             </ul>
           )}
+          <p className="text-sm">
+            <Link href="/templates?kind=smart_playlist" className="font-medium text-brand-text underline-offset-4 hover:underline">
+              More smart playlist templates in the Sonara registry
+            </Link>
+          </p>
         </DialogContent>
       </Dialog>
     </>

@@ -1,48 +1,12 @@
 "use client";
 
 import { Check, Puzzle } from "lucide-react";
-import { useEffect } from "react";
-import { useTheme } from "@/components/layout/theme-provider";
 import { SettingsSection } from "@/components/settings/settings-section";
 import { useSavePreferences } from "@/components/settings/use-preferences";
 import { Button } from "@/components/ui/button";
-import { useAuth } from "@/lib/auth/auth-provider";
-import { ALL_THEME_VARIABLES, findTheme, parseThemeKey, themeVariables } from "@/lib/modules/modules";
-import { foregroundForAccent, isHexColor } from "@/lib/theme/color";
+import { findTheme, parseThemeKey } from "@/lib/modules/modules";
 import { cn } from "@/lib/utils";
 import { useModuleExtensions } from "./use-extensions";
-
-/** Applies the module theme chosen in preferences as CSS variables; the default look when its module is gone. */
-export function ModuleThemeBridge() {
-  const { preferences } = useAuth();
-  const { accent } = useTheme();
-  const extensions = useModuleExtensions();
-  const found = findTheme(extensions.data?.items, preferences?.preferences?.theme_module);
-  const signature = found ? JSON.stringify(found.theme.colors) : "";
-  useEffect(() => {
-    const root = document.documentElement;
-    const vars = signature ? themeVariables(JSON.parse(signature) as Record<string, string>) : {};
-    for (const v of ALL_THEME_VARIABLES) {
-      if (vars[v]) root.style.setProperty(v, vars[v]);
-      else if (v !== "--brand" && v !== "--brand-foreground") root.style.removeProperty(v);
-    }
-    // Without a theme accent, your own accent (or the default) stays.
-    if (!vars["--brand"]) {
-      if (accent && isHexColor(accent)) {
-        root.style.setProperty("--brand", accent);
-        root.style.setProperty("--brand-foreground", foregroundForAccent(accent));
-      } else {
-        root.style.removeProperty("--brand");
-        root.style.removeProperty("--brand-foreground");
-      }
-    } else if (!vars["--brand-foreground"]) {
-      root.style.setProperty("--brand-foreground", foregroundForAccent(vars["--brand"]));
-    }
-    if (signature) root.dataset.moduleTheme = "on";
-    else delete root.dataset.moduleTheme;
-  }, [signature, accent]);
-  return null;
-}
 
 /** Settings → Appearance: themes offered by modules. */
 export function ModuleThemesSection() {
@@ -57,7 +21,8 @@ export function ModuleThemesSection() {
     const next = { ...preferences.preferences };
     if (key) next.theme_module = key;
     else delete next.theme_module;
-    void save({ preferences: next }, { successMessage: key ? "Theme applied." : "Back to the default look." });
+    // A module theme replaces an installed theme (and the other way round).
+    void save(key ? { preferences: next, theme_id: null } : { preferences: next }, { successMessage: key ? "Theme applied." : "Back to the default look." });
   };
   return (
     <SettingsSection title="Module themes" description="Color sets from the modules your administrator enabled. Saved to your account; the default look returns if a module goes away.">

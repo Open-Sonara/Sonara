@@ -94,6 +94,8 @@ export type StreamingQuality = "original" | "high" | "standard" | "data_saver" |
 export interface Preferences {
   theme: ThemeMode;
   accent_color: string | null;
+  /** Phase 25: an installed theme (`GET /themes`); null for Sonara’s own colors. Left unchanged when not sent. */
+  theme_id?: string | null;
   streaming_quality: StreamingQuality;
   custom_bitrate_kbps: number | null;
   /** Phase 13: IANA zone for Rewind days (null = UTC). Kept when a PUT leaves it out. */
@@ -3519,7 +3521,8 @@ export interface DiscoverySettings {
 // --- Phase 22: module directories --------------------------------------------------------------------------------------
 
 export interface ModuleDirectory {
-  kind: "official" | "community";
+  /** Phase 25: `registry` is the Sonara registry (modules, themes and templates), listed first. */
+  kind: "registry" | "official" | "community";
   configured: boolean;
   url: string | null;
   name: string | null;
@@ -3528,6 +3531,8 @@ export interface ModuleDirectory {
   fetched_at: ISODateTime | null;
   error: string | null;
   module_count: number;
+  theme_count?: number;
+  template_count?: number;
   skipped: { position: number; id: string | null; problems: string[] }[];
 }
 
@@ -3562,7 +3567,7 @@ export interface DirectoryEntry {
   author: string;
   license: string;
   official: boolean;
-  directory: "official" | "community";
+  directory: "registry" | "official" | "community";
   categories: string[];
   repository: string | null;
   documentation: string | null;
@@ -3581,4 +3586,123 @@ export interface ModuleRegistry {
   configured: boolean;
   directories: ModuleDirectory[];
   modules: DirectoryEntry[];
+}
+
+// --- Phase 25: themes, templates, the Sonara registry, waveforms -------------------------------------------------------
+
+/** The twelve color tokens of a theme mode (all `#rrggbb`). */
+export interface ThemeColors {
+  background: string;
+  surface: string;
+  surface_alt: string;
+  text: string;
+  text_muted: string;
+  accent: string;
+  accent_text: string;
+  border: string;
+  danger: string;
+  success: string;
+  warning: string;
+  focus: string;
+}
+
+export type ThemeFont = "system" | "serif" | "mono" | "rounded";
+
+export interface ContrastCheck {
+  foreground: string;
+  background: string;
+  ratio: number;
+  minimum: number;
+  ok: boolean;
+}
+
+export interface ContrastReport {
+  ok: boolean;
+  checks: ContrastCheck[];
+  warnings: string[];
+}
+
+export interface Theme {
+  id: string;
+  name: string;
+  version: string;
+  author: string;
+  license: string;
+  description: string;
+  official: boolean;
+  source: "registry" | "upload" | (string & {});
+  enabled: boolean;
+  modes: Partial<Record<"dark" | "light", ThemeColors>>;
+  /** 0–24 px. */
+  radius: number;
+  font: ThemeFont | (string & {});
+  preview_url: string | null;
+  background_url: string | null;
+  contrast: Partial<Record<"dark" | "light", ContrastReport>>;
+  installed_at: ISODateTime;
+  updated_at: ISODateTime;
+}
+
+export interface ThemesResponse {
+  items: Theme[];
+  /** Your `theme_id`. */
+  selected: string | null;
+}
+
+export interface ThemeCheckResult {
+  id: string;
+  name: string;
+  version: string;
+  contrast: Partial<Record<"dark" | "light", ContrastReport>>;
+}
+
+export type TemplateKind = "layout" | "smart_playlist" | "widget" | "organization" | "inbox_rules";
+
+export interface RegistryTheme extends Omit<DirectoryEntry, "directory"> {
+  directory: string;
+}
+
+export interface RegistryTemplate extends Omit<DirectoryEntry, "directory"> {
+  directory: string;
+  kind: TemplateKind | (string & {});
+}
+
+/** `GET /registry`: themes and templates from the Sonara registry. */
+export interface RegistryCatalog {
+  configured: boolean;
+  server_version: string;
+  themes: RegistryTheme[];
+  templates: RegistryTemplate[];
+}
+
+/** `GET /registry/templates/{id}`: the template release and whether you may apply it. */
+export interface TemplateDetail {
+  id: string;
+  kind: TemplateKind | (string & {});
+  name: string;
+  version: string;
+  author: string;
+  license: string;
+  description: string;
+  content: Record<string, unknown>;
+  official: boolean;
+  can_apply: boolean;
+  manifest_sha256: string;
+}
+
+export interface TemplateApplyResult {
+  kind: TemplateKind | (string & {});
+  name?: string;
+  layout_id?: string;
+  playlist_id?: string;
+  widget_id?: string;
+  organization_template?: string;
+  added?: number;
+}
+
+/** `GET /tracks/{id}/waveform`: 160 loudness bars (0–255). */
+export interface Waveform {
+  bars: number[];
+  count: number;
+  duration_ms: number;
 }

@@ -2,7 +2,8 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { ThemeMode } from "@/lib/api/types";
-import { DEFAULT_ACCENT, foregroundForAccent, isHexColor } from "@/lib/theme/color";
+import { setAppearance } from "@/lib/theme/apply";
+import { DEFAULT_ACCENT, isHexColor } from "@/lib/theme/color";
 import { ACCENT_STORAGE_KEY, THEME_STORAGE_KEY } from "@/lib/theme/theme-script";
 import { safeStorage } from "@/lib/utils/safe-storage";
 
@@ -46,16 +47,6 @@ function applyTheme(resolved: ResolvedTheme) {
   root.style.colorScheme = resolved;
 }
 
-function applyAccent(accent: string | null) {
-  const root = document.documentElement;
-  if (accent && isHexColor(accent)) {
-    root.style.setProperty("--brand", accent);
-    root.style.setProperty("--brand-foreground", foregroundForAccent(accent));
-  } else {
-    root.style.removeProperty("--brand");
-    root.style.removeProperty("--brand-foreground");
-  }
-}
 
 /**
  * Theme + accent state. The inline script in the root layout applies the
@@ -86,13 +77,11 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 
   const resolvedTheme = resolve(theme, prefersLight);
 
+  // The accent and the installed theme are painted together (lib/theme/apply), whichever changes first.
   useEffect(() => {
     applyTheme(resolvedTheme);
-  }, [resolvedTheme]);
-
-  useEffect(() => {
-    applyAccent(accent);
-  }, [accent]);
+    setAppearance({ mode: resolvedTheme, accent });
+  }, [resolvedTheme, accent]);
 
   const setTheme = useCallback((next: ThemeMode) => {
     setThemeState(next);

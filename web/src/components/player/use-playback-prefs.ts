@@ -33,7 +33,10 @@ export function usePlaybackPrefs() {
         const base = latest.current;
         if (!base) return;
         try {
-          const saved = await meApi.updatePreferences({ ...base, preferences: { ...base.preferences, playback: usePlaybackSettings.getState().prefs } });
+          // theme_id isn't sent: the server keeps it (a theme switched off since must not block this save).
+          const body = { ...base, preferences: { ...base.preferences, playback: usePlaybackSettings.getState().prefs } };
+          delete body.theme_id;
+          const saved = await meApi.updatePreferences(body);
           if (saveTimer === null) usePlaybackSettings.getState().setDirty(false);
           applyPreferences(saved);
         } catch (error) {

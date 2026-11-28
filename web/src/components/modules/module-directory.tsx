@@ -23,8 +23,10 @@ import {
   DIRECTORY_SETTINGS,
   directoryStatus,
   humanizeCategory,
+  installDirectory,
   MODULE_DIRECTORIES_DOCS,
   PROJECT_DIRECTORIES,
+  PROJECT_REGISTRY,
   reviewBadge,
   safeLink,
   sourceBadge,
@@ -58,10 +60,17 @@ function NotConfigured() {
     <div className="grid gap-3 text-sm" data-testid="directory-not-configured">
       <p className="font-medium">No module directory is configured, so modules are registered by their manifest address.</p>
       <p className="text-muted-foreground text-pretty">
-        To browse modules here, an administrator sets <code className="font-mono text-xs">{DIRECTORY_SETTINGS.official}</code> and <code className="font-mono text-xs">{DIRECTORY_SETTINGS.community}</code> on the server, each with a matching{" "}
-        <code className="font-mono text-xs">_PUBLIC_KEY</code> so its index can be verified.
+        To browse modules (and themes and templates) here, an administrator sets <code className="font-mono text-xs">{DIRECTORY_SETTINGS.registry}</code> with{" "}
+        <code className="font-mono text-xs">SONARA_REGISTRY_PUBLIC_KEY</code> and <code className="font-mono text-xs">SONARA_OFFICIAL_PUBLIC_KEY</code> on the server. The older{" "}
+        <code className="font-mono text-xs">{DIRECTORY_SETTINGS.official}</code> and <code className="font-mono text-xs">{DIRECTORY_SETTINGS.community}</code> still work.
       </p>
       <dl className="grid gap-2">
+        <div className="grid gap-0.5">
+          <dt className="text-xs font-medium text-muted-foreground">The Sonara registry</dt>
+          <dd className="flex min-w-0 flex-wrap items-center gap-2">
+            <code className="min-w-0 font-mono text-xs break-all">{PROJECT_REGISTRY.url}</code>
+          </dd>
+        </div>
         <div className="grid gap-0.5">
           <dt className="text-xs font-medium text-muted-foreground">The project’s official directory</dt>
           <dd className="flex min-w-0 flex-wrap items-center gap-2">
@@ -90,12 +99,14 @@ function DirectoryCard({ dir }: { dir: ModuleDirectory }) {
     <li className="grid min-w-0 gap-1.5 rounded-xl border bg-background/40 p-3 text-sm" data-testid="directory-status" data-kind={dir.kind}>
       <div className="flex min-w-0 flex-wrap items-center gap-2">
         <span className="font-medium">{status.title}</span>
+        {dir.kind === "registry" && <span className="text-xs text-muted-foreground">modules, themes and templates</span>}
         {dir.name && <span className="text-muted-foreground">· {dir.name}</span>}
         <ToneBadge tone={status.tone}>{status.state}</ToneBadge>
       </div>
       {dir.configured && (
         <p className="text-xs text-muted-foreground break-all">
           {dir.url} · {dir.module_count} module{dir.module_count === 1 ? "" : "s"}
+          {dir.kind === "registry" ? ` · ${dir.theme_count ?? 0} theme${dir.theme_count === 1 ? "" : "s"} · ${dir.template_count ?? 0} template${dir.template_count === 1 ? "" : "s"}` : ""}
           {dir.fetched_at ? ` · fetched ${formatDateTime(dir.fetched_at)}` : ""}
         </p>
       )}
@@ -130,7 +141,7 @@ function InstallDialog({ entry, release, onClose }: { entry: DirectoryEntry; rel
   const updating = Boolean(entry.installed_version);
   const review = reviewBadge(entry.security_review);
   const install = useMutation({
-    mutationFn: () => modulesApi.installFromRegistry(entry.id, { ...(release ? { version: release.version } : {}), directory: entry.directory }),
+    mutationFn: () => modulesApi.installFromRegistry(entry.id, { ...(release ? { version: release.version } : {}), ...(installDirectory(entry.directory) ? { directory: installDirectory(entry.directory) } : {}) }),
     onSuccess: (r) => {
       void queryClient.invalidateQueries({ queryKey: ["modules"] });
       toast.success(r.action === "updated" ? `${r.module.name} is now on version ${r.module.version}. Review any new permissions.` : `${r.module.name} is registered, switched off. Review its permissions, then enable it.`);
@@ -164,7 +175,7 @@ function InstallDialog({ entry, release, onClose }: { entry: DirectoryEntry; rel
           )}
           {!entry.official && (
             <div className="grid gap-1 rounded-xl border border-warning/40 bg-warning/10 p-3" data-testid="install-community-warning">
-              <p>{entry.directory === "community" ? "This is a community module. It isn’t maintained by the Sonara project." : "This entry comes from the official directory, but its signature couldn’t be verified."}</p>
+              <p>{entry.directory === "official" ? "This entry comes from the official directory, but its signature couldn’t be verified." : "This is a community module. It isn’t maintained by the Sonara project."}</p>
               <p className="flex flex-wrap items-center gap-2 text-xs">
                 <ToneBadge tone={review.tone}>{review.label}</ToneBadge>
                 {entry.security_review?.reviewer && <span>by {entry.security_review.reviewer}</span>}
@@ -324,7 +335,7 @@ export function ModuleDirectoryView({ focus }: { focus: string | null }) {
   const entries = data ? visibleEntries(data.modules, { q, category, source }) : [];
   const categories = data ? categoriesOf(data.modules) : [];
   return (
-    <SettingsSection title="Module directories" description="Modules published by the Sonara project (official) and by the community. Sonara never installs or updates anything by itself.">
+    <SettingsSection title="Module directories" description="Modules from the Sonara registry, and from the older official and community directories. Sonara never installs or updates anything by itself.">
       <div className="flex flex-wrap items-center gap-2" data-testid="module-directory">
         {data?.configured && (
           <Button size="sm" variant="outline" onClick={() => refresh.mutate()} disabled={refresh.isPending}>
@@ -371,8 +382,8 @@ export function ModuleDirectoryView({ focus }: { focus: string | null }) {
               onValueChange={(v) => setSource(v as SourceFilter)}
               options={[
                 { value: "all", label: "Official and community" },
-                { value: "official", label: "Official directory" },
-                { value: "community", label: "Community directory" },
+                { value: "official", label: "Official" },
+                { value: "community", label: "Community" },
               ]}
             />
           </div>
