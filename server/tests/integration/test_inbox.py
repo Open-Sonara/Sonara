@@ -250,7 +250,7 @@ def test_readiness_copy_mode_duplicates_and_conflicts(env: dict[str, Any], dispa
     (root / "again" / "a.mp3").write_bytes(first.read_bytes())
     make_mp3(root / "again" / "b.mp3", title="Twice", artist="Echo", album="Same", track="1", seconds=5.0)
     (root / "again" / ".sonara-ready").write_text("")
-    age_all(root)
+    age_all(root / "again")  # only the new files: an untouched file keeps its time
     inbox.run_pending()
     reasons = {i["source_path"]: i["reason"] for i in items(admin, status="quarantined")}
     assert reasons == {"again/a.mp3": "duplicate", "again/b.mp3": "conflict"}

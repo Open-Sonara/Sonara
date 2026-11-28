@@ -118,6 +118,15 @@ def analysis_run(entity_id: str | None = None) -> dict[str, int]:
     return service.run_pending()
 
 
+@celery_app.task(name="rewind.finalize", queue="default")
+def rewind_finalize(entity_id: str | None = None) -> int:
+    from sonara.db.session import session_scope
+    from sonara.services.rewind import report
+
+    with session_scope() as db:
+        return report.finalize_due(db)
+
+
 @celery_app.task(name="inbox.run", queue="default")
 def inbox_run(entity_id: str | None = None, run_id: str | None = None) -> dict[str, int]:
     from sonara.services.inbox import service

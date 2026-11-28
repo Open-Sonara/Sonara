@@ -62,6 +62,7 @@ CATEGORIES: dict[str, Category] = {
         ),
         Category("library", "Library", "Library scans that finished with changes or failed.", "library.scan"),
         Category("system", "System", "Background tasks that keep failing.", "system.view"),
+        Category("rewind", "Rewind", "Your Rewind for a year or month is ready."),
         Category(
             "account",
             "Account and security",

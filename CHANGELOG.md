@@ -11,6 +11,13 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
   then on AcoustID with your own key (`SONARA_ACOUSTID_API_KEY`). Confident matches are applied automatically,
   the rest wait for review with play-while-you-review, bulk approval and rejection; MusicBrainz then fills in the
   release, genres and artwork. `/api/v1/recognition`, the `recognition` settings group, migration 0022.
+- Sonara Rewind (Phase 13), replacing Wrapped: weekly, monthly, quarterly, yearly, all-time and custom-range stories
+  from your own listening (top songs, artists, albums, genres and decades, streaks, busiest day and hour, first and
+  last songs, most repeated song in a day, rising artist, new favorites, genre shifts), shown only when there is
+  enough data; an optional, explained listening personality; finished periods stored unchanged in an archive (and
+  announced when a year or month is ready); generated playlists that can be saved; personal quizzes with verified
+  single answers, difficulties, streaks, time bonuses, high scores and achievements; shared library challenges with
+  opt-in leaderboards. `/api/v1/rewind`, a `timezone` preference, migration 0024. `/statistics/wrapped` is deprecated.
 - The Sonara Inbox (Phase 12): drop music into `/data/inbox` and Sonara waits until it has finished copying
   (stable folders or a completion marker), identifies it (tags, checksum, fingerprint, recognition), checks for
   duplicates, routes it to the right library by priority rules, names it with default or conditional folder

@@ -268,7 +268,7 @@ Body `{ "username", "password", "display_name": null, "email": null, "invite_tok
 Body (all optional): `{ "display_name", "email", "history_enabled" }` → `200 User`.
 
 ### `GET /me/preferences` ✅ · `PUT /me/preferences` ✅
-Full `Preferences` object in and out.
+Full `Preferences` object in and out. `timezone` (an IANA name such as `Europe/Berlin`, or `null` for UTC) is used for Rewind periods computed on the server; it is left unchanged when the field isn't sent. `422` for an unknown zone.
 
 ---
 
@@ -897,10 +897,67 @@ Every endpoint takes a period: `range` ∈ `7d` | `30d` (default) | `90d` | `365
 - `GET /statistics/history?bucket=hour|weekday|day|month|year` → `{ period, bucket, items: [{ key, plays, listening_ms }] }`, zero-filled. Keys: hour `0`–`23` (most active listening hours), ISO weekday `1` (Monday)–`7`, day `YYYY-MM-DD` (daily totals; at most 731 days), month `YYYY-MM` (monthly trends), year `YYYY` (yearly trends).
 - `GET /statistics/discoveries?limit=50` → `{ items: [{ artist, first_played_at, plays }] }` — recently discovered artists: first played ever during the period, newest first, with their plays in the period.
 
-**Sonara Wrapped**
+**Sonara Wrapped** (deprecated: use [Rewind](#sonara-rewind--librarystream), which replaces it; these endpoints keep working for older clients)
 - `GET /statistics/wrapped?year=&month=&tz=` → a year or month in review: `{ period, available, listening_ms, minutes, plays, completed, skips, tracks, artists, albums, active_days, new_artists, top_tracks, top_artists, top_albums, top_genres (five of each), genre_count, genre_diversity, top_hour, top_weekday, busiest_day: { key, plays, listening_ms } | null, longest_streak, first_play: { track, played_at } | null, months: [12 monthly buckets for a year, empty for a month], previous_listening_ms }`. `available` is false when there are no plays. `previous_listening_ms` is the previous year's or month's listening time, for comparisons.
 - `GET /statistics/wrapped/periods?tz=` → `{ items: [{ year, plays, months: [{ month, plays }] }] }`, newest first: the years and months that have plays.
 - Share cards are drawn by the client from this data. They show only the listener's own figures and artwork, never the server's address or other users.
+
+## Sonara Rewind ✅ (`library.stream`)
+
+Your listening, told as a story: for a week, month, quarter, year, all time or any date range, from your own history on this server only. Cards appear only when there is enough data (a period needs at least 5 plays; most cards have their own minimum); nothing is estimated and nobody is compared with anyone. Rewind replaces Wrapped.
+
+**Periods** (`{period}` in paths): `2026` · `2026-Q4` · `2026-11` · `2026-W47` (ISO week) · `all` · `2026-01-15..2026-03-31` (custom, up to ten years). Days follow the user's time zone (`timezone` in `PUT /me/preferences`, or `?tz=`; UTC when neither is set).
+
+**Archive.** Finished weeks, months, quarters and years are stored the first time they are built (and every six hours by the `rewind.finalize` schedule, which also notifies the user, category `rewind`, when their year or month is ready). Stored reports stay exactly as they were, even when metadata or history change later, until the user regenerates them. Running periods, all-time and custom ranges are computed live.
+
+**Report** = `{ version, kind (week | month | quarter | year | lifetime | custom), period: { key, start, end, first_day, last_day, days, tz }, totals: { listening_ms, plays, completed, skips, tracks, artists, albums, active_days }, available, cards: [Card], personality, metrics, finalized, stored, generated_at }`. Cards, each `{ type, … }`, in this order when present:
+
+| `type` | Fields |
+|--------|--------|
+| `listening_time` | `minutes`, `hours`, `previous_minutes` (the previous period, when it has data) |
+| `variety` | `tracks`, `artists`, `albums` (unique) |
+| `albums_discovered` | `count` (albums first played ever in the period) |
+| `top_track` / `top_artist` / `top_album` | the most played (2+ plays) with `plays` and four `runners_up` |
+| `top_genre` | `genre`, `share`, `others` |
+| `top_decade` | `decade` (`1980s`), `share` (of plays of dated tracks) |
+| `longest_streak` | `days`, `start`, `end` (2+ days) |
+| `busiest_day` | `date`, `minutes`, `plays` |
+| `top_hour` | `hour` (0–23) |
+| `first_track` / `last_track` | `track`, `played_at` |
+| `repeat_day` | the most repeated track in a single day: `track`, `date`, `plays` (3+) |
+| `rising_artist` | the largest increase over the previous period: `artist`, `plays`, `previous_plays` |
+| `new_favorites` | artists first heard in the period with 3+ plays |
+| `genre_shift` | `gained` / `lost`: `{ genre, from, to }` (share change of 5+ points; both periods need 20+ plays) |
+
+Tracks, artists and albums in cards are snapshots `{ id, title/name, artists, album, album_id, artwork_id, year }`.
+
+**Personality** (optional, entertainment only) = `{ code, name, summary, reasons: [text], runner_up, note }` or `null` when no pattern stands out (and below 20 plays): The Night Owl (35%+ of plays between 10 pm and 4 am), The Genre Explorer (12+ genres, evenly spread), The Nostalgic Listener (40%+ of plays of music 20+ years old), The Repeat Button (one track is 10%+ of plays, or 10+ plays in a day), The Soundtrack Collector (25%+ soundtracks), The Electronic Dreamer (40%+ electronic), The Album Completionist (80%+ of 3+ albums), The Musical Time Traveler (4+ decades with 10%+ each). The strongest pattern relative to its threshold wins; `reasons` explain it.
+
+- `GET /rewind/{period}?tz=` → `Report`.
+- `POST /rewind/{period}/regenerate` → `Report` — rebuild and replace a stored report.
+- `GET /rewind/periods?tz=` → `{ tz, years: [{ year, plays, quarters: [{ quarter, plays }], months: [{ month, plays }] }] }`.
+- `GET /rewind/archive` → `{ items: [{ period_key, kind, first_day, last_day, available, minutes, plays, artists, top_track, top_artist, personality, generated_at }] }` — stored reports, newest first, for revisiting and comparing.
+- `GET /rewind/{period}/playlists` → `{ items: [{ key, name, description, track_ids, track_count }] }` — generated collections with at least 5 available tracks: `top_100`, `favorite_artists` (three songs from each of your top ten artists), `discovered_genre`, `forgotten_favorites` (loved before, not played in the last three months of the period), `year_in_music` (top eight of each month), `late_night`, `discoveries` (first heard in the period), `most_repeated`.
+- `POST /rewind/{period}/playlists/{key}` body `{ name? }` (`playlists.create`) → `201 { playlist_id, name }` — save a collection as a normal, private playlist.
+
+**Quizzes.** Personal quizzes are made from your listening in a period (all time by default); every question has exactly one right answer, checked when it is generated (distractors never share the answer's title, artist, album, year, genre family or play count). Types: `guess_song` (a clip), `guess_artist`, `album_cover`, `most_played`, `listening_time`, `timeline` (which artist you discovered first), `release_year`, `genre_challenge` (a clip of a track that belongs to one genre family only), `reverse_rewind` (a play count → which track). Difficulty: `easy` (your most played tracks, 15 s clips), `normal` (all you played, 10 s), `hard` (less played, 5 s, closer distractors), `expert` (rarely played, 3 s). Clips are `{ track_id, start_s, duration_s }` played through the normal stream. Correct answers stay on the server and are revealed one at a time.
+
+Scoring: 100 points × difficulty (1, 1.5, 2, 3) × (1 + 10% per streak step, up to +50%) × an optional time bonus of up to +50% for answering within 10 seconds. Achievements: `first_quiz`, `perfect_round`, `streak_5`, `expert_clear`, `regular` (ten quizzes), `challenger`.
+
+**Quiz** = `{ id, period, difficulty, challenge_id, time_bonus, questions: [{ type, prompt, media: { clip? | artwork_id? }, choices: [{ label, track_id? | artist_id? | album_id? }] }], answers: [{ question, choice, correct, points, elapsed_ms }], score, correct, streak, finished_at }`.
+
+- `POST /rewind/quizzes` body `{ period?, difficulty, count (3–20), time_bonus }` → `201 Quiz`. `422` when there isn't enough listening or music yet.
+- `GET /rewind/quizzes/{id}` → `Quiz` (your own only).
+- `POST /rewind/quizzes/{id}/answers` body `{ question, choice, elapsed_ms? }` → `{ correct, correct_choice, explanation, points, score, streak }`. `409` when answered before or finished.
+- `POST /rewind/quizzes/{id}/finish` body `{ leaderboard? }` → `{ score, correct, questions, accuracy, best_streak, high_score, new_high_score, achievements: [{ code, name }] }`.
+- `GET /rewind/achievements` → `{ items: [{ code, name, earned_at }], high_scores: { difficulty: score } }`.
+
+**Challenges** are shared quizzes about the library (not anyone's history): guess the song, artist, cover, year or genre.
+- `POST /rewind/challenges` body `{ name, difficulty, count, days (1–90) }` → `201 { code, name, difficulty, questions, expires_at }` — share the code.
+- `GET /rewind/challenges/{code}` → the same summary. `POST /rewind/challenges/{code}/quiz` → `201 Quiz` (`409` after it expired).
+- `GET /rewind/challenges/{code}/leaderboard` → `{ items: [{ rank, name, score, correct, questions }] }` — only participants who finished with `leaderboard: true` (opt-in), shown by display name; visible only to people who took the challenge (and its creator).
+
+**Sharing.** Share cards (story, square, wide) are drawn by the client from report data. They show only the listener's own figures, artwork and (if they choose) display name — never the server's address, usernames, file paths or keys.
 
 ## Playlist imports ✅ (`imports.create`)
 

@@ -66,6 +66,7 @@ from sonara.models.playlists import (
     PlaylistMember,
     UserRating,
 )
+from sonara.models.rewind import RewindAchievement, RewindChallenge, RewindQuiz, RewindReport
 from sonara.models.subscriptions import SourceSubscription, SourceSyncRun, SubscriptionEntry
 from sonara.models.system import AuditLog, BackupRecord, Notification, ScheduledTask, SystemSetting, Webhook
 
@@ -115,6 +116,10 @@ __all__ = [
     "ProviderAccount",
     "RecommendationHide",
     "RecordingFingerprint",
+    "RewindAchievement",
+    "RewindChallenge",
+    "RewindQuiz",
+    "RewindReport",
     "Role",
     "RolePermission",
     "ScheduledTask",

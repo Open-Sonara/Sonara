@@ -48,7 +48,7 @@ This document is the design for the whole schema. Tables are created in the phas
 `user_id` FK → users (cascade), `role_id` FK → roles (restrict). PK (user_id, role_id).
 
 ### `user_preferences` — Phase 1
-`user_id` PK/FK → users (cascade), `theme` (`dark`/`light`/`system`), `accent_color` (hex), `streaming_quality` (`original`/`high`/`standard`/`data_saver`/`custom`), `custom_bitrate_kbps` null, `preferences jsonb` (forward-compatible UI preferences), `updated_at`.
+`user_id` PK/FK → users (cascade), `theme` (`dark`/`light`/`system`), `accent_color` (hex), `streaming_quality` (`original`/`high`/`standard`/`data_saver`/`custom`), `custom_bitrate_kbps` null, `timezone` null (IANA name for Rewind periods; migration 0024), `preferences jsonb` (forward-compatible UI preferences), `updated_at`.
 
 ### `sessions` — Phase 1
 | Column | Type | Notes |
@@ -193,6 +193,9 @@ The permanent local fingerprint database, one row per distinct file content: `id
 
 ### `track_recognitions` — Phase 11 (implemented, migration 0022)
 One recognition job per track: `id`, `track_id` (unique, FK cascade), `status` (`queued`/`matched`/`review`/`no_match`/`failed`/`applied`/`rejected`), `reason` (`untagged`/`generic_title`/`unknown_artist`/`requested`), `candidates` jsonb (best first, up to 8, with the values applying would write), `best_score`, `applied_recording_id`, `providers varchar[]`, `error`, `attempts`, `next_attempt_at`, `decided_by_id` (FK set null), `decided_at`, timestamps. Index `(status, next_attempt_at)`.
+
+### `rewind_reports` / `rewind_quizzes` / `rewind_challenges` / `rewind_achievements` — Phase 13 (implemented, migration 0024)
+`rewind_reports`: `id`, `user_id` (FK cascade), `period_key` (`2026`, `2026-Q4`, `2026-11`, `2026-W47`), `kind` (`week`/`month`/`quarter`/`year`), `tz`, `first_day`, `last_day`, `data` jsonb (the whole report with snapshots of tracks, artists and albums), `finalized`, `generated_at`, timestamps; unique (`user_id`, `period_key`). Only finished periods with enough listening are stored; they change only when the user regenerates them. `rewind_challenges`: `id`, `code` (unique), `name`, `difficulty`, `questions` jsonb (with answers, never sent), `created_by_id` (FK set null), `expires_at`, timestamps. `rewind_quizzes`: `id`, `user_id` (FK cascade), `period_key`, `difficulty`, `challenge_id` (FK cascade), `questions` jsonb (with answers), `answers` jsonb, `time_bonus`, `score`, `correct`, `streak`, `best_streak`, `finished_at`, `on_leaderboard` (opt-in, challenges only), timestamps. `rewind_achievements`: (`user_id`, `code`) PK, `earned_at`, `details` jsonb.
 
 ### `inbox_runs` / `inbox_items` — Phase 12 (implemented, migration 0023)
 `inbox_runs`: `id`, `trigger` (`schedule`/`manual`/`preview`), `dry_run`, `status` (`queued`/`running`/`completed`/`failed`/`rolled_back`), `counts` jsonb, `usage` jsonb (planned and additional bytes, free space per destination), `error`, `started_at`, `finished_at`, `created_by_id` (FK set null), timestamps. `inbox_items` is the durable operation journal and the import report, one row per file and run: `id`, `run_id` (FK cascade), `source_path` (relative to the inbox), `batch`, `size_bytes`, `mtime`, `sha256`, `status` (`planned`/`importing`/`imported`/`quarantined`/`skipped`/`failed`/`restored`/`deleted`/`rolled_back`), `reason`, `operation`, `destination_root_id` (FK set null), `destination_path`, `quarantine_path`, `details` jsonb, `score`, `duplicate_of_track_id`, `track_id`, `audio_file_id` (FKs set null), `error`, timestamps. The row is written as `importing` before a file moves; a crash is repaired from it on the next run. A file is handled once per (`source_path`, `size_bytes`, `mtime`).

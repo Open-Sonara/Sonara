@@ -62,6 +62,7 @@ def system_schedules(db: Session) -> list[SystemSchedule]:
         SystemSchedule("lyrics.fetch", 900, enabled=lyrics.lrclib_enabled and lyrics.prefetch),
         SystemSchedule("maintenance.purge_sessions", 3600),
         SystemSchedule("maintenance.notifications", 86400),
+        SystemSchedule("rewind.finalize", 6 * 3600),
         SystemSchedule("smart_playlists.refresh", 300),
         SystemSchedule("maintenance.transcode_cache", 3600),
         SystemSchedule(

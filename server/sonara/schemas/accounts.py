@@ -67,6 +67,8 @@ class PreferencesIn(Schema):
     accent_color: str | None = None
     streaming_quality: Literal["original", "high", "standard", "data_saver", "custom"] = "original"
     custom_bitrate_kbps: int | None = Field(default=None, ge=32, le=512)
+    # IANA time zone (e.g. "Europe/Berlin") used for Rewind periods; left unchanged when not sent.
+    timezone: str | None = Field(default=None, max_length=64)
     preferences: dict[str, Any] = Field(default_factory=dict)
 
     @field_validator("accent_color")
@@ -77,6 +79,19 @@ class PreferencesIn(Schema):
         if not _HEX.fullmatch(value):
             raise ValueError("must be a #rrggbb color")
         return value.lower()
+
+    @field_validator("timezone")
+    @classmethod
+    def _timezone(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+        try:
+            ZoneInfo(value)
+        except (ZoneInfoNotFoundError, ValueError) as exc:
+            raise ValueError("unknown time zone") from exc
+        return value
 
     @field_validator("preferences")
     @classmethod
@@ -106,6 +121,7 @@ class PreferencesOut(PreferencesIn):
             accent_color=prefs.accent_color,
             streaming_quality=prefs.streaming_quality,
             custom_bitrate_kbps=prefs.custom_bitrate_kbps,
+            timezone=prefs.timezone,
             preferences=prefs.preferences or {},
         )
 

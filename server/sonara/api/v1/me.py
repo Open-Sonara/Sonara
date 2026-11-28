@@ -80,5 +80,7 @@ def put_preferences(body: PreferencesIn, db: DB, user: CurrentUser) -> Preferenc
     prefs.streaming_quality = body.streaming_quality
     prefs.custom_bitrate_kbps = body.custom_bitrate_kbps
     prefs.preferences = body.preferences
+    if "timezone" in body.model_fields_set:
+        prefs.timezone = body.timezone
     db.flush()
     return PreferencesOut.from_model(prefs)

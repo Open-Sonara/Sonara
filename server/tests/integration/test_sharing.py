@@ -243,7 +243,7 @@ def test_notification_center(app: Any, world: dict[str, Any]) -> None:
     try:
         settings = {c["key"]: c for c in sam.get("/api/v1/me/notification-settings").json()["categories"]}
         # A standard user can't download, scan the library or see system health, so those aren't offered.
-        assert set(settings) == {"playlists", "imports", "subscriptions", "account"}
+        assert set(settings) == {"playlists", "imports", "subscriptions", "rewind", "account"}
         assert settings["account"]["mutable"] is False
         assert sam.put("/api/v1/me/notification-settings", json={"muted": ["account"]}).status_code == 422
 

@@ -27,7 +27,7 @@ _Last updated: 2026-11-28_
 | Web | Persistent player store (queue logic, Media Session) | ✅ | Wired to real tracks with the Phase 2 UI |
 | Deploy | Server, web, gateway Dockerfiles; docker-compose.yml; .env.example | 🚧 | Caddyfile validated locally; images build in CI |
 | CI/CD | Lint/type/test workflows; multi-arch GHCR publishing | 🚧 | |
-| Tests | Backend unit + integration (384 tests through Phase 12) | ✅ | Spotify and MusicBrainz against mock web services; audio analysis against synthesized signals |
+| Tests | Backend unit + integration (391 tests through Phase 13) | ✅ | Spotify and MusicBrainz against mock web services; audio analysis against synthesized signals |
 | Tests | Playwright e2e (setup, auth, admin, library, playlists, imports, downloads, subscriptions, integrations, metadata, review, smart playlists, discovery, lyrics, Connect, sharing, statistics, security, administration, layout, mobile — 43 tests) | ✅ | Passed locally against API + worker + scheduler behind the real Caddy config; CI blocked by GitHub billing lock |
 | Docs | README, INSTALLATION, CONFIGURATION, TROUBLESHOOTING, API, SECURITY, CONTRIBUTING, AGENTS, CHANGELOG | ✅ | Kept current with each change |
 
@@ -145,7 +145,7 @@ _Last updated: 2026-11-28_
 |-------|-------|--------|
 | 11 | Audio recognition and duplicate tiers (§39) | 🚧 Backend done (migration 0022, `/recognition`, duplicate tiers); web next |
 | 12 | Sonara Inbox (§41) | 🚧 Backend done (migration 0023, `/inbox`); web next |
-| 13 | Sonara Rewind (§40) | ⬜ |
+| 13 | Sonara Rewind (§40) | 🚧 Backend done (migration 0024, `/rewind`); web next |
 | 14 | Public Now Playing API, events, API keys and widgets (§36) | ⬜ |
 | 15 | Multi-provider integrations (§38) | ⬜ |
 | 16 | Music videos (§37) | ⬜ |

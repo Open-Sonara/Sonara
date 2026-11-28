@@ -116,6 +116,8 @@ class UserPreferences(Base):
     accent_color: Mapped[str | None] = mapped_column(String(7))
     streaming_quality: Mapped[str] = mapped_column(String(16), nullable=False, server_default="original")
     custom_bitrate_kbps: Mapped[int | None] = mapped_column(Integer)
+    # IANA time zone for things computed on the server on the user's behalf (Rewind periods); None = UTC.
+    timezone: Mapped[str | None] = mapped_column(String(64))
     preferences: Mapped[dict[str, Any]] = mapped_column(
         JSONB, nullable=False, server_default=text("'{}'::jsonb")
     )
