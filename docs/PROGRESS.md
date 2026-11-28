@@ -124,7 +124,7 @@ _Last updated: 2026-11-28_
 |------|--------|-------|
 | 9a: Playlist sharing with selected users, collaborators (add / remove own / remove any / reorder), conflict-safe entry edits, contributor info, activity history | ✅ | Backend; migration 0016 |
 | 9a: Notification center (categories, merging, read/unread, muting, live delivery over Connect, retention) | ✅ | Backend |
-| 9b: Listening statistics, Sonara Wrapped, history export | ⬜ | |
+| 9b: Listening statistics (overview, top lists, skips, trends, hours, streaks, discoveries, diversity), Sonara Wrapped (years and months), data export, deleting recent history | ✅ | Backend |
 | 9c: Webhooks (Discord and generic) and notifications from imports, syncs, downloads, scans and failing tasks | ⬜ | |
 | 9d: Optional TOTP two-factor login and OpenID Connect | ⬜ | |
 | 9e: Administration improvements | ⬜ | |

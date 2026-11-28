@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Iterator
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query, Response, status
+from fastapi.responses import StreamingResponse
 from pydantic import Field
 
 from sonara.api.deps import DB, CurrentUser, require
@@ -13,8 +15,9 @@ from sonara.api.v1._playlists import playlist_out, playlist_outs
 from sonara.api.v1._tracks import track_outs
 from sonara.core.errors import Forbidden, NotFound
 from sonara.core.pagination import DEFAULT_LIMIT, MAX_LIMIT
+from sonara.core.timeutil import utcnow
 from sonara.models import Playlist, User
-from sonara.schemas.common import Items, Page, Schema
+from sonara.schemas.common import Items, Page, Schema, UTCDateTime
 from sonara.schemas.playlists import (
     ActivityOut,
     AddTracksIn,
@@ -425,6 +428,29 @@ def listening_history(
 
 
 @router.delete("/me/history", status_code=status.HTTP_204_NO_CONTENT)
-def clear_history(db: DB, user: CurrentUser) -> Response:
-    playback.clear_history(db, user)
+def clear_history(db: DB, user: CurrentUser, since: UTCDateTime | None = None) -> Response:
+    """Delete all listening history, or only what was played since ``since``; statistics follow."""
+    from sonara.services import privacy
+
+    privacy.delete_history(db, user, since=since)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/me/export")
+def export_my_data(user: CurrentUser) -> StreamingResponse:
+    """Download everything Sonara keeps about you as one JSON file."""
+    from sonara.db.session import get_sessionmaker
+    from sonara.services import privacy
+
+    user_id = user.id
+    name = "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in user.username) or "user"
+
+    def body() -> Iterator[bytes]:
+        # Runs after the request's own session has closed, so it opens its own read-only session.
+        with get_sessionmaker()() as db:
+            for chunk in privacy.export(db, user_id):
+                yield chunk.encode("utf-8")
+
+    stamp = utcnow().strftime("%Y%m%d")
+    return StreamingResponse(body(), media_type="application/json; charset=utf-8", headers={
+        "Content-Disposition": f'attachment; filename="sonara-{name}-{stamp}.json"', "Cache-Control": "no-store"})  # fmt: skip

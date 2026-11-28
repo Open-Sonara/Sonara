@@ -71,6 +71,13 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
   spelling-insensitive matching, aliases, an ignore list, review-flagged genres from unknown tags, and
   create/rename/re-parent/merge/delete; tracks and albums filterable by genre (including sub-genres), uncategorized
   and era (decades from release years, future decades automatic). Files scanned before the upgrade are re-read once.
+- Listening statistics and Sonara Wrapped (Phase 9b backend): overview (listening time, plays, daily average,
+  active days, current and longest streaks, top hour, genre diversity, new artists), top tracks, artists,
+  albums and genres, most skipped tracks, history by hour, weekday, day, month and year, recently discovered
+  artists, all in the listener's time zone; Wrapped for any year or month with top fives, habits, the busiest
+  day, the first play and a comparison with the previous period.
+- Your data: download everything Sonara keeps about you as JSON (`GET /me/export`), and delete only recent
+  listening history (`DELETE /me/history?since=`), with per-track statistics rebuilt.
 - Playlist sharing and collaboration (Phase 9a backend): share a playlist with selected users as viewers or
   collaborators (`shared` visibility); collaborators add tracks, remove their own (or any, when allowed) and
   reorder when allowed; entry changes lock the playlist so concurrent edits apply one at a time; entries show

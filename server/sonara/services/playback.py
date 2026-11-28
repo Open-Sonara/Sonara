@@ -447,8 +447,3 @@ def history(
         event, _ = rows[limit - 1]
         next_cursor = encode_cursor([event.started_at.isoformat(), str(event.id)])
     return rows[:limit], next_cursor
-
-
-def clear_history(db: Session, user: User) -> None:
-    db.execute(delete(ListeningEvent).where(ListeningEvent.user_id == user.id))
-    db.execute(delete(UserTrackStatistics).where(UserTrackStatistics.user_id == user.id))

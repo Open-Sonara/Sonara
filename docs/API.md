@@ -738,7 +738,32 @@ Several API replicas share Connect events through Redis pub/sub.
 - `PATCH /playback/queue` body any of `{ current_index, position_ms, shuffle, repeat_mode, expected_version }`. Saving only `position_ms` leaves `version` unchanged, so `version` (and Connect's `queue_version`) changes only when the queue itself does.
 - `POST /playback/events` body `{ client_event_id, track_id, started_at, played_ms, final, context? }` → `{ recorded, counted, completed, skipped }`. Send progress during playback and once more with `final: true`. Rules: a play counts once `played_ms ≥ min(30 s, 50 % of duration)`; complete ≥ 90 %; a final report under 30 s that never counted is a skip; reports are idempotent per `client_event_id`; reported time is capped by the wall-clock time since `started_at`; overlapping plays of the same track are counted once. Nothing is stored when the user disabled history (`recorded: false`).
 - `GET /me/history?limit&cursor` → paginated `{ played_at, played_ms, completed, track }` (counted plays, newest first).
-- `DELETE /me/history` — delete your listening history and statistics.
+- `DELETE /me/history?since=` — delete your listening history and statistics, or with `since` (ISO 8601) only plays that started at or after that moment; per-track statistics are rebuilt from what remains.
+- `GET /me/export` → a JSON download (`sonara-<username>-<date>.json`) with everything Sonara keeps about you: account and preferences, playlist folders, your playlists with their tracks (and smart playlist rules), favorites, ratings, items hidden from recommendations, devices, per-track statistics and the complete listening history. Tracks are described by title, artists, album, duration, ISRC and MusicBrainz id so the file is useful outside Sonara. Passwords, session tokens and other users' data are never included. `format` is `sonara-user-export`, `version` 1.
+
+## Listening statistics ✅ (`library.stream`)
+
+Statistics are personal and computed from the listener's own history. **Listening time** is the sum of `played_ms` over every listening event in the period (counted or not); a **play** follows the play-counting rules above; **artists** are the credited primary and featured artists, so a duet counts for both; a track counts for each of its effective genres.
+
+Every endpoint takes a period: `range` ∈ `7d` | `30d` (default) | `90d` | `365d` | `all`, or an explicit `year` (and optionally `month`), plus `tz` (IANA name, default `UTC`) for days, hours and weekdays. Responses include `period` = `{ key, start, end, first_day, last_day, days, tz }`; for the current year or month, `last_day` is today. An unknown `tz` or a `month` without `year` returns `422`.
+
+- `GET /statistics/overview` → `{ period, listening_ms, plays, completed, skips, tracks, artists, albums, active_days, daily_average_ms, current_streak, longest_streak, top_hour, genre_count, genre_diversity, new_artists, first_played_at, history_enabled }`.
+  - `daily_average_ms` divides listening time by the days in the period.
+  - Streaks are `{ days, start, end }` (local dates): `longest_streak` within the period, `current_streak` over all time, still alive when the last listening day was yesterday.
+  - `top_hour` (0–23) is the hour with the most listening time.
+  - `genre_diversity` is the normalized Shannon entropy of plays across genres (0 = one genre, 1 = perfectly even; `null` without genre data).
+  - `new_artists` counts artists first played ever during the period.
+- `GET /statistics/tracks?order=plays|time|skips&limit=50` → `{ items: [{ track: Track, plays, listening_ms, skips, last_played_at }] }`. `order=skips` lists the most frequently skipped tracks.
+- `GET /statistics/artists?limit=50` → `{ items: [{ artist: { id, name, artwork_url }, plays, listening_ms, tracks }] }`.
+- `GET /statistics/albums?limit=50` → `{ items: [{ album: { id, title, artist, year, artwork_url }, plays, listening_ms }] }`.
+- `GET /statistics/genres?limit=50` → `{ period, items: [{ genre: { id, name, slug }, plays, listening_ms, share }], genre_count, diversity }`.
+- `GET /statistics/history?bucket=hour|weekday|day|month|year` → `{ period, bucket, items: [{ key, plays, listening_ms }] }`, zero-filled. Keys: hour `0`–`23` (most active listening hours), ISO weekday `1` (Monday)–`7`, day `YYYY-MM-DD` (daily totals; at most 731 days), month `YYYY-MM` (monthly trends), year `YYYY` (yearly trends).
+- `GET /statistics/discoveries?limit=50` → `{ items: [{ artist, first_played_at, plays }] }` — recently discovered artists: first played ever during the period, newest first, with their plays in the period.
+
+**Sonara Wrapped**
+- `GET /statistics/wrapped?year=&month=&tz=` → a year or month in review: `{ period, available, listening_ms, minutes, plays, completed, skips, tracks, artists, albums, active_days, new_artists, top_tracks, top_artists, top_albums, top_genres (five of each), genre_count, genre_diversity, top_hour, top_weekday, busiest_day: { key, plays, listening_ms } | null, longest_streak, first_play: { track, played_at } | null, months: [12 monthly buckets for a year, empty for a month], previous_listening_ms }`. `available` is false when there are no plays. `previous_listening_ms` is the previous year's or month's listening time, for comparisons.
+- `GET /statistics/wrapped/periods?tz=` → `{ items: [{ year, plays, months: [{ month, plays }] }] }`, newest first: the years and months that have plays.
+- Share cards are drawn by the client from this data. They show only the listener's own figures and artwork, never the server's address or other users.
 
 ## Playlist imports ✅ (`imports.create`)
 
@@ -845,5 +870,4 @@ Categories: `playlists` (shared with you, collaborators' changes to your playlis
 | Search filters | Structured filters and natural-language queries ("electronic from the 2010s", "unplayed", "flac") as genre, play and quality data become available | 3–6 |
 | Playlist covers & merge | `POST /playlists/{id}/artwork` (upload), `POST /playlists/{id}/merge` | 3 (UI phase) |
 | Real-time | `GET /events` (SSE) | 5 |
-| Statistics | `GET /statistics/overview`, `/artists`, `/tracks`, `/genres`, `/history`, `/wrapped` | 9 |
 | Subsonic | `/rest/*` OpenSubsonic compatibility | post-1.0 |

@@ -1,0 +1,276 @@
+"""A listener's own data: a complete export, and deleting listening history (all or recent)."""
+
+from __future__ import annotations
+
+import json
+import uuid
+from collections.abc import Iterator
+from datetime import UTC, datetime
+from typing import Any
+
+from sqlalchemy import and_, delete, func, select
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.orm import Session, selectinload
+
+from sonara.core.timeutil import utcnow
+from sonara.models import (
+    Album,
+    Artist,
+    Device,
+    Favorite,
+    ListeningEvent,
+    Playlist,
+    PlaylistEntry,
+    PlaylistFolder,
+    RecommendationHide,
+    SmartPlaylist,
+    Track,
+    User,
+    UserRating,
+    UserTrackStatistics,
+)
+
+EXPORT_FORMAT = "sonara-user-export"
+EXPORT_VERSION = 1
+_BATCH = 2000
+
+
+def _iso(value: datetime | None) -> str | None:
+    return value.isoformat() if value else None
+
+
+def _describe(tracks: dict[uuid.UUID, Track], track_id: uuid.UUID | None) -> dict[str, Any]:
+    track = tracks.get(track_id) if track_id else None
+    if track is None:
+        return {"title": None, "artists": None, "album": None}
+    return {
+        "title": track.title,
+        "artists": ", ".join(a.name for a in track.display_artists),
+        "album": track.album.title if track.album else None,
+        "duration_ms": track.duration_ms,
+        "isrc": track.isrc,
+        "musicbrainz_recording_id": str(track.musicbrainz_recording_id)
+        if track.musicbrainz_recording_id
+        else None,
+    }
+
+
+def _tracks(db: Session, ids: set[uuid.UUID]) -> dict[uuid.UUID, Track]:
+    if not ids:
+        return {}
+    return {
+        t.id: t
+        for t in db.scalars(
+            select(Track).where(Track.id.in_(ids)).options(selectinload(Track.artist_links))
+        ).unique()
+    }
+
+
+def export(db: Session, user_id: uuid.UUID) -> Iterator[str]:
+    """Yield the user's data as one JSON document, section by section, without holding it all in memory."""
+    user = db.get(User, user_id)
+    assert user is not None
+    prefs = user.preferences
+    head = {
+        "format": EXPORT_FORMAT,
+        "version": EXPORT_VERSION,
+        "exported_at": utcnow().isoformat(),
+        "account": {"username": user.username, "display_name": user.display_name, "email": user.email,
+                    "created_at": _iso(user.created_at), "roles": user.role_codes,
+                    "history_enabled": user.history_enabled},
+        "preferences": {
+            "theme": prefs.theme, "accent_color": prefs.accent_color, "streaming_quality": prefs.streaming_quality,
+            "custom_bitrate_kbps": prefs.custom_bitrate_kbps, "muted_notifications": prefs.muted_notifications,
+            "preferences": prefs.preferences,
+        } if prefs else None,
+    }  # fmt: skip
+    yield json.dumps(head, ensure_ascii=False)[:-1]
+
+    folders = list(db.scalars(select(PlaylistFolder).where(PlaylistFolder.owner_id == user.id)))
+    folder_names = {f.id: f.name for f in folders}
+    yield ', "playlist_folders": ' + json.dumps(
+        [{"name": f.name, "parent": folder_names.get(f.parent_id) if f.parent_id else None} for f in folders],
+        ensure_ascii=False,
+    )
+
+    yield ', "playlists": ['
+    playlists = list(
+        db.scalars(select(Playlist).where(Playlist.owner_id == user.id).order_by(Playlist.position))
+    )
+    for index, playlist in enumerate(playlists):
+        entries = list(
+            db.scalars(
+                select(PlaylistEntry)
+                .where(PlaylistEntry.playlist_id == playlist.id)
+                .order_by(PlaylistEntry.position)
+            )
+        )
+        tracks = _tracks(db, {e.track_id for e in entries if e.track_id})
+        smart = db.get(SmartPlaylist, playlist.id)
+        item = {
+            "name": playlist.name, "description": playlist.description, "kind": playlist.kind,
+            "visibility": playlist.visibility, "folder": folder_names.get(playlist.folder_id) if playlist.folder_id else None,
+            "created_at": _iso(playlist.created_at),
+            "rules": {"rules": smart.rules, "sort": smart.sort, "sort_direction": smart.sort_direction,
+                      "limit_tracks": smart.limit_tracks, "limit_minutes": smart.limit_minutes} if smart else None,
+            "tracks": [
+                {**(_describe(tracks, e.track_id) if e.track_id in tracks
+                    else {"title": e.title_snapshot, "artists": e.artist_snapshot, "album": None}),
+                 "added_at": _iso(e.added_at)}
+                for e in entries
+            ],
+        }  # fmt: skip
+        yield ("," if index else "") + json.dumps(item, ensure_ascii=False)
+        db.expunge_all()
+    yield "]"
+
+    favorites = list(
+        db.scalars(select(Favorite).where(Favorite.user_id == user_id).order_by(Favorite.created_at))
+    )
+    names: dict[tuple[str, uuid.UUID], str] = {}
+    for kind, model, column in (("album", Album, Album.title), ("artist", Artist, Artist.name),
+                                ("playlist", Playlist, Playlist.name)):  # fmt: skip
+        ids = [f.entity_id for f in favorites if f.entity_type == kind]
+        if ids:
+            for entity_id, name in db.execute(select(model.id, column).where(model.id.in_(ids))).all():
+                names[(kind, entity_id)] = name
+    liked_tracks = _tracks(db, {f.entity_id for f in favorites if f.entity_type == "track"})
+    yield ', "favorites": ' + json.dumps(
+        [
+            {"type": f.entity_type, "liked_at": _iso(f.created_at),
+             **(_describe(liked_tracks, f.entity_id) if f.entity_type == "track"
+                else {"name": names.get((f.entity_type, f.entity_id))})}
+            for f in favorites
+        ],
+        ensure_ascii=False,
+    )  # fmt: skip
+
+    ratings = list(db.scalars(select(UserRating).where(UserRating.user_id == user_id)))
+    rated = _tracks(db, {r.track_id for r in ratings})
+    yield ', "ratings": ' + json.dumps(
+        [
+            {**_describe(rated, r.track_id), "rating": r.rating, "updated_at": _iso(r.updated_at)}
+            for r in ratings
+        ],
+        ensure_ascii=False,
+    )
+
+    hides = list(db.scalars(select(RecommendationHide).where(RecommendationHide.user_id == user_id)))
+    yield ', "hidden_from_recommendations": ' + json.dumps(
+        [{"type": h.entity_type, "id": str(h.entity_id), "hidden_at": _iso(h.created_at)} for h in hides]
+    )
+
+    devices = list(db.scalars(select(Device).where(Device.user_id == user_id).order_by(Device.created_at)))
+    yield ', "devices": ' + json.dumps(
+        [{"name": d.name, "type": d.device_type, "client": d.client_name, "created_at": _iso(d.created_at),
+          "last_active_at": _iso(d.last_active_at)} for d in devices],
+        ensure_ascii=False,
+    )  # fmt: skip
+
+    yield ', "track_statistics": ['
+    first = True
+    last_track: uuid.UUID | None = None
+    while True:
+        stmt = select(UserTrackStatistics).where(UserTrackStatistics.user_id == user_id)
+        if last_track is not None:
+            stmt = stmt.where(UserTrackStatistics.track_id > last_track)
+        rows = list(db.scalars(stmt.order_by(UserTrackStatistics.track_id).limit(_BATCH)))
+        if not rows:
+            break
+        tracks = _tracks(db, {r.track_id for r in rows})
+        for r in rows:
+            stat: dict[str, Any] = {**_describe(tracks, r.track_id), "plays": r.play_count, "completed": r.complete_count,
+                    "partial": r.partial_count, "skips": r.skip_count, "listened_ms": r.total_listened_ms,
+                    "last_played_at": _iso(r.last_played_at)}  # fmt: skip
+            yield ("" if first else ",") + json.dumps(stat, ensure_ascii=False)
+            first = False
+        last_track = rows[-1].track_id
+        db.expunge_all()
+    yield "]"
+
+    yield ', "listening_history": ['
+    first = True
+    cursor: tuple[datetime, uuid.UUID] | None = None
+    while True:
+        events = select(ListeningEvent).where(ListeningEvent.user_id == user_id)
+        if cursor is not None:
+            events = events.where(
+                (ListeningEvent.started_at > cursor[0])
+                | and_(ListeningEvent.started_at == cursor[0], ListeningEvent.id > cursor[1])
+            )
+        batch = list(db.scalars(events.order_by(ListeningEvent.started_at, ListeningEvent.id).limit(_BATCH)))
+        if not batch:
+            break
+        tracks = _tracks(db, {e.track_id for e in batch if e.track_id})
+        for ev in batch:
+            event: dict[str, Any] = {
+                "started_at": _iso(ev.started_at), "ended_at": _iso(ev.ended_at), **_describe(tracks, ev.track_id),
+                "played_ms": ev.played_ms, "counted": ev.counted, "completed": ev.completed, "skipped": ev.skipped,
+                "context": ev.context_type,
+            }  # fmt: skip
+            yield ("" if first else ",") + json.dumps(event, ensure_ascii=False)
+            first = False
+        cursor = (batch[-1].started_at, batch[-1].id)
+        db.expunge_all()
+    yield "]}\n"
+
+
+def delete_history(db: Session, user: User, *, since: datetime | None = None) -> int:
+    """Delete all listening history, or only events that started at or after ``since``.
+
+    Per-track statistics are rebuilt from what remains, so play counts, skips and "last played" stay
+    consistent with the history.
+    """
+    from sonara.services.discovery.smart import mark_dirty
+
+    if since is not None and since.tzinfo is None:
+        since = since.replace(tzinfo=UTC)
+    if since is None:
+        result = db.execute(delete(ListeningEvent).where(ListeningEvent.user_id == user.id))
+        db.execute(delete(UserTrackStatistics).where(UserTrackStatistics.user_id == user.id))
+        mark_dirty(db, owner_id=user.id)
+        return int(getattr(result, "rowcount", 0) or 0)
+    affected = set(
+        db.scalars(
+            select(ListeningEvent.track_id).where(
+                ListeningEvent.user_id == user.id,
+                ListeningEvent.started_at >= since,
+                ListeningEvent.track_id.isnot(None),
+            )
+        )
+    )
+    result = db.execute(
+        delete(ListeningEvent).where(ListeningEvent.user_id == user.id, ListeningEvent.started_at >= since)
+    )
+    if affected:
+        db.execute(
+            delete(UserTrackStatistics).where(
+                UserTrackStatistics.user_id == user.id, UserTrackStatistics.track_id.in_(affected)
+            )
+        )
+        counted = ListeningEvent.counted.is_(True)
+        rebuilt = (
+            select(
+                ListeningEvent.user_id,
+                ListeningEvent.track_id,
+                func.count().filter(counted),
+                func.count().filter(ListeningEvent.completed.is_(True)),
+                func.count().filter(
+                    counted, ListeningEvent.ended_at.isnot(None), ListeningEvent.completed.is_(False)
+                ),
+                func.count().filter(ListeningEvent.skipped.is_(True)),
+                func.coalesce(func.sum(ListeningEvent.played_ms), 0),
+                func.max(ListeningEvent.started_at).filter(counted),
+            )
+            .where(ListeningEvent.user_id == user.id, ListeningEvent.track_id.in_(affected))
+            .group_by(ListeningEvent.user_id, ListeningEvent.track_id)
+        )
+        db.execute(
+            insert(UserTrackStatistics).from_select(
+                ["user_id", "track_id", "play_count", "complete_count", "partial_count", "skip_count",
+                 "total_listened_ms", "last_played_at"],
+                rebuilt,
+            )
+        )  # fmt: skip
+    mark_dirty(db, owner_id=user.id)
+    return int(getattr(result, "rowcount", 0) or 0)
