@@ -747,6 +747,8 @@ def run_pending(*, max_tracks: int = 2000, budget_s: float = 540.0) -> dict[str,
             counts["tracks"] += 1
             counts["types"] += len(summary.types)
             counts["relationships"] += summary.relationships
+    with session_scope() as db:
+        counts["pruned"] = prune_compositions(db)
     if counts["types"] or counts["relationships"]:
         from sonara.services.discovery.smart import mark_dirty
 
@@ -927,15 +929,61 @@ def review_relationship(
     return row
 
 
-def delete_relationship(db: Session, user: User, row: RecordingRelationship) -> None:
-    """Hand-made links are deleted; automatic ones are rejected so detection doesn't suggest them again."""
-    if row.origin == "user":
+def delete_relationship(db: Session, user: User, row: RecordingRelationship, *, forget: bool = False) -> None:
+    """Hand-made links are deleted; automatic ones are rejected so detection doesn't suggest them again, unless
+    ``forget`` is set: then the automatic link is deleted too and a later detection pass may suggest it again."""
+    if row.origin == "user" or forget:
         _review(db, user, "relationship", "delete", track_id=row.track_id, composition_id=row.composition_id,
-                details={"kind": row.kind})  # fmt: skip
+                details={"kind": row.kind, "origin": row.origin})  # fmt: skip
+        track_ids = (row.track_id, row.related_track_id)
         db.delete(row)
+        db.flush()
+        _touch(db, *track_ids)
     else:
         review_relationship(db, user, row, "rejected")
     db.flush()
+
+
+def prune_compositions(db: Session) -> int:
+    """Remove automatic songs that are left with at most one recording (the rest were rejected or deleted).
+
+    Songs that were made or verified by hand, or that carry a MusicBrainz work id, are always kept, as are songs
+    with a hand-made link or a link someone confirmed.
+    """
+    live = (
+        select(func.count())
+        .where(
+            RecordingRelationship.composition_id == Composition.id,
+            RecordingRelationship.kind == "recording_of",
+            RecordingRelationship.status != "rejected",
+        )
+        .correlate(Composition)
+        .scalar_subquery()
+    )
+    by_hand = (
+        select(RecordingRelationship.id)
+        .where(
+            RecordingRelationship.composition_id == Composition.id,
+            or_(
+                RecordingRelationship.origin == "user",
+                (RecordingRelationship.status == "confirmed")
+                & RecordingRelationship.reviewed_by_id.isnot(None),
+            ),
+        )
+        .correlate(Composition)
+        .exists()
+    )
+    ids = list(db.scalars(select(Composition.id).where(
+        Composition.origin == "auto", Composition.verified.is_(False), Composition.musicbrainz_work_id.is_(None),
+        live <= 1, ~by_hand)))  # fmt: skip
+    if not ids:
+        return 0
+    members = list(db.scalars(select(RecordingRelationship.track_id).where(
+        RecordingRelationship.composition_id.in_(ids))))  # fmt: skip
+    db.execute(delete(Composition).where(Composition.id.in_(ids)))
+    _touch(db, *members)
+    db.flush()
+    return len(ids)
 
 
 def review_queue(db: Session, *, limit: int, offset: int) -> tuple[list[RecordingRelationship], int]:

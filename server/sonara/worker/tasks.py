@@ -175,6 +175,49 @@ def inbox_run(entity_id: str | None = None, run_id: str | None = None) -> dict[s
     return service.run_pending(uuid.UUID(run_id) if run_id else None)
 
 
+@celery_app.task(name="discovery.generate", queue="default")
+def discovery_generate(user_id: str) -> dict[str, int]:
+    from sonara.db.session import session_scope
+    from sonara.models import User
+    from sonara.services.external_discovery import engine, originals
+
+    with session_scope() as db:
+        user = db.get(User, uuid.UUID(user_id))
+        if user is None:
+            return {}
+        result = engine.generate(db, user)
+        result["versions"] = originals.reverse(db, user)
+        return result
+
+
+@celery_app.task(name="discovery.refresh", queue="default")
+def discovery_refresh(entity_id: str | None = None) -> int:
+    from sonara.services.external_discovery import engine
+
+    return engine.run_due()
+
+
+@celery_app.task(name="discovery.originals", queue="default")
+def discovery_originals(entity_id: str | None = None) -> dict[str, int]:
+    from sonara.services.external_discovery import originals
+
+    return originals.run()
+
+
+@celery_app.task(name="discovery.rules", queue="default")
+def discovery_rules(entity_id: str | None = None) -> dict[str, int]:
+    from sonara.services.external_discovery import following
+
+    return following.run_rules()
+
+
+@celery_app.task(name="wishlist.reconcile", queue="default")
+def wishlist_reconcile(entity_id: str | None = None) -> dict[str, int]:
+    from sonara.services.external_discovery import wishlist
+
+    return wishlist.reconcile()
+
+
 @celery_app.task(name="compilations.process", queue="default")
 def compilations_process(import_id: str) -> str:
     from sonara.services.compilations import service

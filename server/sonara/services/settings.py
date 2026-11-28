@@ -410,6 +410,20 @@ class VersionSettings(_Group):
         return self
 
 
+class DiscoverySettings(_Group):
+    """External discovery: music from enabled providers that isn't in the library yet. Suggestions are refreshed
+    every ``refresh_hours`` for people who listened recently (and on request). ``hidden_gem_fans`` is the fan count
+    under which an artist counts as a hidden gem; ``new_release_days`` how recent a release must be. With
+    ``originals_enabled``, missing originals of alternative versions are searched (``originals_per_run`` at a time)."""
+
+    enabled: bool = True
+    refresh_hours: int = Field(default=24, ge=1, le=24 * 14)
+    hidden_gem_fans: int = Field(default=50_000, ge=0, le=10_000_000)
+    new_release_days: int = Field(default=30, ge=1, le=365)
+    originals_enabled: bool = True
+    originals_per_run: int = Field(default=100, ge=1, le=1000)
+
+
 class CompilationSettings(_Group):
     """The compilation importer: long recordings (album compilations, DJ mixes, concerts, CUE files) turned into
     tracks. ``default_mode`` is what the importer suggests (``virtual`` keeps one file and needs no FFmpeg;
@@ -537,6 +551,7 @@ GROUPS: dict[str, type[_Group]] = {
     "videos": VideoSettings,
     "versions": VersionSettings,
     "compilations": CompilationSettings,
+    "discovery": DiscoverySettings,
 }
 _INTERNAL_GROUPS: dict[str, type[_Group]] = {"setup": SetupState, "update_state": UpdateState}
 

@@ -357,3 +357,39 @@ def test_preferences_matching_browsing_statistics_and_rewind(
         assert listener.get("/api/v1/versions/review").status_code == 403
         assert listener.post("/api/v1/version-types", json={"name": "X"}).status_code == 403
     assert utcnow()  # keep the import used
+
+
+def test_forgetting_links_and_pruning_single_recording_songs(lib: dict[str, Any], db: Session) -> None:
+    admin: ApiClient = lib["admin"]
+    ids = lib["ids"]
+    (acoustic,) = rel(db, ids["acoustic"])
+    comp_id = acoustic.composition_id
+    # Forgetting an automatic link deletes it instead of rejecting it, so detection may suggest it again.
+    assert admin.delete(f"/api/v1/relationships/{acoustic.id}", params={"forget": "true"}).status_code == 204
+    db.expire_all()
+    assert rel(db, ids["acoustic"]) == []
+    admin.post(f"/api/v1/tracks/{ids['acoustic']}/versions/detect")
+    db.expire_all()
+    assert [r.status for r in rel(db, ids["acoustic"])] == ["suggested"]
+
+    # An automatic song left with one recording is removed by the next pass; the recording stays.
+    others = list(db.scalars(select(RecordingRelationship).where(RecordingRelationship.composition_id == comp_id,
+                                                                 RecordingRelationship.track_id != ids["original"])))  # fmt: skip
+    for row in others:
+        row.status = "rejected"
+    comp = db.get(Composition, comp_id)
+    assert comp is not None and comp.origin == "auto" and comp.musicbrainz_work_id is None
+    db.commit()
+    assert versions.prune_compositions(db) == 1
+    db.commit()
+    db.expire_all()
+    assert db.get(Composition, comp_id) is None and db.get(Track, ids["original"]) is not None
+
+    # A song whose remaining link was confirmed by someone is kept.
+    kept = Composition(title="Night Drive", title_normalized="night drive")
+    db.add(kept)
+    db.flush()
+    db.add(RecordingRelationship(track_id=ids["drive"], kind="recording_of", composition_id=kept.id,
+                                 status="confirmed", reviewed_by_id=db.scalar(select(User.id).limit(1))))  # fmt: skip
+    db.commit()
+    assert versions.prune_compositions(db) == 0

@@ -5,6 +5,23 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 ## [Unreleased]
 
 ### Added
+- Versions: `DELETE /relationships/{id}?forget=true` deletes an automatic link instead of rejecting it; the
+  detection pass removes automatic songs left with one recording; Rewind's song cards carry `composition_id` and the
+  favorite remixer card carries `artist_id`.
+- Web (Phase 18): song pages, version and credit panels on track pages, version browsing by type, the version
+  review queue, version preferences in settings, Rewind version cards, the smart-playlist version rule, and shuffle
+  that spreads versions of the same song apart.
+- External discovery, wishlist and original recordings (Phase 21 backend):
+  - **Discover** now finds music you don't have:
+    - **Sources:** similar artists, top tracks, new releases and genre charts from Deezer, Last.fm (with a key) and modules.
+    - **Merging:** results from different services are merged into one record per song and matched against your library.
+    - **Sections** with the real reasons and sources: new music for you, artists you might like, because you listen to, new releases from artists you follow, this week, hidden gems, trending and new genres, and your discovery mix.
+  - **Feedback** (like, dislike, heard, own, not interested, hide artist or genre, more or less) stays in Sonara.
+  - **Wishlist:** a permanent wishlist that finds authorized sources, acquires through the acquisition engine and resolves itself when the music arrives.
+  - **Following and rules:** followed artists, and administrator rules for automatic acquisition within weekly limits.
+  - **Original recordings:** covers, remixes and nightcore edits get their originals looked up on the services. What happens next is disabled, suggest, ask, wishlist or automatic, set globally or per version type.
+  - **Reverse discovery** suggests versions of songs you love, and a smart playlist rule finds versions whose original is missing.
+  - New: `/api/v1/discover/external`, `/me/wishlist`, `/me/following`, `/tracks/{id}/original`, `/me/discovery-preferences`, `/discover/acquisition-rules`, the `discovery` settings group, migration 0033.
 - Compilation importer (Phase 20 backend): long recordings become tracks. Album compilations, DJ mixes, soundtracks, concerts, videos with several songs and files with CUE sheets all work.
   - **Sources:** a track already in the library, or an authorized link downloaded through the acquisition engine.
   - **Where chapters come from:** embedded chapters, CUE sheets, JSON chapter files, video chapters, descriptions, pasted tracklists, album track lengths, or silence detection (marked uncertain).

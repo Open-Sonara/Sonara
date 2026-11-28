@@ -205,8 +205,8 @@ def review_relationship(relationship_id: uuid.UUID, body: StatusIn, db: DB, user
 
 
 @router.delete("/relationships/{relationship_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_relationship(relationship_id: uuid.UUID, db: DB, user: Editor) -> Response:
-    svc.delete_relationship(db, user, svc.get_relationship(db, relationship_id))
+def delete_relationship(relationship_id: uuid.UUID, db: DB, user: Editor, forget: bool = False) -> Response:
+    svc.delete_relationship(db, user, svc.get_relationship(db, relationship_id), forget=forget)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 

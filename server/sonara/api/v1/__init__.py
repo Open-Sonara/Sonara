@@ -10,6 +10,7 @@ from sonara.api.v1 import (
     devices,
     duplicates,
     enrichment,
+    external_discovery,
     imports,
     inbox,
     integrations,
@@ -75,5 +76,6 @@ for module in (
     workspace,
     modules,
     compilations,
+    external_discovery,
 ):
     router.include_router(module.router)

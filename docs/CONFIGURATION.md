@@ -81,6 +81,7 @@ Edited in *Settings → Server* or via `PUT /api/v1/settings/{group}`. See [API.
 | `duplicates` | `action` for tier 1–2 duplicates (`ask` by default; `keep_both`, `keep_best`, `keep_original`, `keep_smallest`, `prefer_lossless`, `quarantine`, `ignore`), `min_confidence` (default 0.97), `show_related`. Files are never deleted. Editable with `library.manage`. |
 | `versions` | Alternative versions and recording relationships: `enabled`, `use_musicbrainz` (read MusicBrainz relationships when enrichment is on), `tempo_detection`, `type_auto_confirm` (0.8), `auto_confirm` (0.9), `review_floor` (0.5), `max_title_group` (30). Editable with `metadata.edit`. See [API.md](API.md#recording-versions-and-relationships-). |
 | `compilations` | The compilation importer: `enabled`, `default_mode` (`virtual` or `split`), `min_segment_s`, `silence_noise_db`, `silence_min_ms`. Splitting and silence detection need FFmpeg; virtual tracks don't. Editable with `library.manage`. |
+| `discovery` | External discovery: `enabled`, `refresh_hours` (24), `hidden_gem_fans` (50,000), `new_release_days` (30), `originals_enabled`, `originals_per_run` (100). Last.fm suggestions use `SONARA_LASTFM_API_KEY`. Editable with `acquisition.manage`. |
 | `lyrics` | `lrclib_enabled` (default on: LRCLIB is free and needs no key), `prefetch` (background lookups, default on), `write_sidecar` (also save fetched synced lyrics as `.lrc` files in managed roots, default off). Editable with `metadata.edit`. |
 
 ### Connecting Spotify

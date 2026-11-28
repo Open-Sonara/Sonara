@@ -1265,7 +1265,7 @@ The **live layout** (what is on screen) is kept apart from **saved layouts** (na
 - Unknown keys and out-of-range values are refused with field errors (`config.left.width`).
 
 **Panels.** `PUT /me/workspace/panels/{panel}` merges and validates. Panels:
-- `library`: `{ filter, sort, expanded_folders }`.
+- `library`: `{ filter, sort, expanded_folders }`. `expanded_folders` holds sidebar folder ids (UUIDs).
 - `mobile_nav`: `{ tabs }`, 2–5 of `home`, `search`, `discover`, `library`, `now_playing`, `rewind`, `statistics`, `history`, `management`.
 - `top_nav`: `{ show_device_indicator }`.
 
@@ -1319,6 +1319,8 @@ How other versions are linked:
 **One recording.**
 - `GET /tracks/{id}/versions` (`library.view`) → `{ track_id, types: [{ slug, status, origin, confidence, evidence }], credits: [{ id, name, role, artist_id, origin, verified }], credits_locked, compositions: [Relationship], derived_from: [{ relationship, track }], derivatives: [{ relationship, track }], other_versions: [{ track, types, relation (original | version), status, relationship_id, confidence }], original: { track, missing, title, artist } }`.
   - `original.missing` is true for a version whose original recording isn't in the library.
+  - A type's `evidence` is a short string (`title`, `tag`, `source_title`, `musicbrainz`, `tempo`); a relationship's `evidence` is an object (`{ "title": …, "tempo": { "kind", "ratio", "semitones" }, "fingerprint": 0.97 }`).
+  - In `other_versions`, `status`, `relationship_id` and `confidence` describe that other recording's own link to the song (or to this recording), not this recording's link.
 - Tracks also carry `version_types` and `composition_id` everywhere they are listed.
 
 Editing (`metadata.edit`):
@@ -1329,7 +1331,8 @@ Editing (`metadata.edit`):
   - `DELETE /tracks/{id}/credits/lock` unlocks them.
 - `POST /tracks/{id}/relationships { kind: recording_of | derived_from, composition_id? | related_track_id? | new_composition? }` creates a confirmed link. A derivation loop returns 422.
 - `PATCH /relationships/{id} { status: confirmed | rejected }`.
-- `DELETE /relationships/{id}` removes a link made by hand; automatic links are rejected instead.
+- `DELETE /relationships/{id}` removes a link made by hand; automatic links are rejected instead, so detection doesn't suggest them again. `?forget=true` deletes an automatic link too, and a later detection pass may suggest it again.
+- Automatic songs left with at most one recording are removed by the next `versions.detect` pass. Songs made or verified by hand, songs with a MusicBrainz work id, and songs with a hand-made or confirmed link are kept.
 
 A Relationship is `{ id, kind, status (suggested | confirmed | rejected), origin (auto | user | musicbrainz), method, confidence, evidence, track_id, composition, related_track, track, created_at }`.
 
@@ -1343,7 +1346,7 @@ A Relationship is `{ id, kind, status (suggested | confirmed | rejected), origin
 - `GET /compositions/{id}` → `{ …, iswc, language, notes, origin, original_track, artists: [{ name, role, artist_id }], genres: [{ id, name, slug, source }], recordings: [{ track, types, relation, status, plays }], plays }`. `plays` are yours, across all recordings.
 - `POST /compositions { title, original_artist?, musicbrainz_work_id?, genre_ids?, original_track_id? }`.
 - `PATCH /compositions/{id}`: title, original artist, work id, original track, ISWC, language, notes, and `artists` with the roles composer, songwriter, lyricist or arranger.
-- `PUT /compositions/{id}/genres` with a list of genre ids.
+- `PUT /compositions/{id}/genres` with a bare JSON list of genre ids (`["…", "…"]`, not an object).
 - `POST /compositions/{id}/merge?into=`.
 - `DELETE /compositions/{id}`: the recordings stay.
 - Composition genres are separate from each recording's genres. A new composition takes the genres of its original recording; a cover keeps its own.
@@ -1367,11 +1370,11 @@ Where they apply:
 **Statistics.** `GET /statistics/compositions` takes the same period parameters as the other statistics and returns `{ items: [{ composition, plays, recordings: [{ track, plays }] }] }`. Plays of every recording of a song are added up. Recording and artist statistics stay per recording and performer.
 
 **Rewind** adds cards when the data exists:
-- `top_composition`: most played across versions;
+- `top_composition`: most played across versions, with `composition_id`;
 - `version_mix`: share of listening on alternative versions, and the favorite version type;
 - `top_cover` and `top_original`;
-- `favorite_remixer`;
-- `most_versions`: the song with the most versions in the library.
+- `favorite_remixer`: `{ name, artist_id, plays }` (`artist_id` is null for a remixer who isn't a library artist);
+- `most_versions`: the song with the most versions in the library, with `composition_id`.
 
 **Smart playlists** have a `version_type` field: `eq`/`ne` a type, `empty` for no version type, `not_empty` for any.
 
@@ -1514,6 +1517,107 @@ Phase 20. Turns long recordings into tracks: album compilations, continuous DJ m
 CUE sheets use `TRACK`/`TITLE`/`PERFORMER`/`INDEX 01`. JSON chapter files can be a list of `{start, end?, title, artist?}` (seconds or `hh:mm:ss`), ffprobe's `{"chapters": [{start_time, end_time, tags.title}]}`, yt-dlp chapters, or `start_ms`/`end_ms`.
 
 **Settings group `compilations`** (`library.manage`): `{ "enabled": true, "default_mode": "virtual", "min_segment_s": 10, "silence_noise_db": -40, "silence_min_ms": 1500 }`.
+
+## External discovery, wishlist and original recordings ✅ (`library.stream`)
+
+Phase 21. Discover now separates three things:
+- music already in your library (the Phase 7 shelves);
+- music available through enabled services;
+- music that can be acquired from authorized sources.
+
+### Sources and pipeline
+
+**Sources:**
+
+| Source | What it supplies |
+|--------|------------------|
+| Deezer (public API) | Similar artists, top tracks, recent releases, genre charts |
+| Last.fm (with `SONARA_LASTFM_API_KEY`) | Similar artists, top tracks, tag charts |
+| Modules with `recommendations` | Their own recommendations |
+| Apple Music, MusicBrainz | Search, for originals and versions |
+
+Spotify's recommendation endpoint is not needed or used. Sources without public APIs are listed as unavailable (see Music services).
+
+**Pipeline:**
+1. Your taste is read from local data only: most played and liked artists, preferred genres, followed artists, and the interests you set.
+2. Each source is asked a bounded number of questions.
+3. Results are normalized into **external recordings**, merged across providers by ISRC, else by title and artist.
+4. Each recording is matched against the library. Owned music is left out when you ask for new music only (the default).
+5. Anything you dismissed, hid or excluded through version preferences is dropped.
+6. What remains is ranked.
+
+Every item lists its real reasons and the providers it came from. No models are trained on third-party data.
+
+### Endpoints
+
+**Discover:**
+- `GET /discover/external` → `{ generated_at, enabled, sources: [{ id, name }], sections: [Section] }`.
+  - A Section is `{ id, section, seed, title, subtitle, items: [Candidate] }`.
+  - Section types:
+    - `new_for_you`
+    - `artists_like`
+    - `because` (per seed artist)
+    - `new_releases` (followed artists, last 30 days)
+    - `this_week`
+    - `hidden_gems` (artists with fewer than 50,000 fans)
+    - `trending_genres` (per genre)
+    - `explore_genre` (a genre you rarely play, a different one each day)
+    - `discovery_mix`
+    - `alternative_versions`
+  - "Similar to your favorite songs", "Albums you haven't heard" and "Rediscover your favorite era" need a source that offers them. None in this build does, so they aren't shown.
+  - A Candidate is `{ id, section, seed, score, confidence, reasons: [{ code, text }], providers, status, recording, related_track_id, local_track, wishlisted }`.
+  - A Recording is `{ id, title, artists, album, duration_ms, release_year, explicit, artwork_url, preview_url, genres, links: [{ provider, name, url }], local_track_id }`. Previews are the services' own 30-second previews.
+- `POST /discover/external/refresh` → `{ queued }`. Rebuilds your suggestions in the background, at most once every ten minutes. They are also refreshed every `refresh_hours` for people who listened in the last three weeks.
+
+**Feedback** (kept in Sonara, never sent to services):
+- `POST /discover/external/feedback { subject: recording | artist | genre, key, action, label? }`. Actions: `like`, `dislike`, `heard`, `own`, `not_interested`, `hide`, `more`, `less`.
+- `GET /discover/external/feedback` lists what you said; `DELETE /discover/external/feedback/{id}` undoes it.
+
+**Preferences:**
+- `GET /me/discovery-preferences` and `PUT /me/discovery-preferences` take `{ enabled, interests: { genres, artists, languages, periods }, providers, exclude_owned, auto_acquire, original_mode, original_overrides, reverse_enabled, reverse_types, reverse_max_per_composition, auto_per_day, min_confidence }`.
+
+**Wishlist:**
+- `GET /me/wishlist?status` lists entries. `POST /me/wishlist { recording_id | (title, artists, album?), note? }` adds one; there are no duplicates.
+- `PATCH /me/wishlist/{id} { note?, status: interested | dismissed }` and `DELETE /me/wishlist/{id}`.
+- `POST /me/wishlist/{id}/find-source` looks among authorized sources (YouTube, matched like imports).
+- `POST /me/wishlist/{id}/acquire { url? }` (`acquisition.request`) goes through the acquisition engine: authorized sources, approvals, quotas and duplicate checks apply.
+- An entry is `{ id, title, artists, album, duration_ms, status, origin (discovery | original | manual | rule), source_url, message, note, download_job_id, recording, track, related_track_id, created_at, resolved_at }`.
+- States: `interested`, `searching`, `source_available`, `awaiting_approval`, `queued`, `processing`, `added`, `unavailable`, `dismissed`.
+- Entries resolve on their own when matching music reaches the library, however it arrives (every ten minutes, and while the list is open).
+- Your Library shows a `wishlist` entry while entries are open.
+
+**Following:** `GET /me/following`, `POST /me/following { name | artist_id, provider?, external_id? }` and `DELETE /me/following/{id}`. Followed artists feed "New releases".
+
+### Original recordings and other versions
+
+These endpoints cover §48.14.
+- `GET /tracks/{id}/original` → `{ status: in_library | missing | not_a_version, title, artist, original_track, mode, candidates, wishlist }`.
+- `POST /tracks/{id}/original/search` searches the enabled services. It keeps only the same song (by base title) by the original artist, with no version markers of its own.
+  - A credited original artist matches with confidence 0.9; a title-only match gets 0.6.
+  - When the original turns out to be in the library already, the version is queued for relationship detection instead.
+- `POST /tracks/{id}/original/action { action: wishlist | acquire | dismiss | always, candidate_id? }`. `always` sets "acquire originals automatically" for this version type.
+- The hourly `discovery.originals` pass searches versions that need it. It then applies each person's mode to versions they play, like or keep in playlists.
+- Modes, set globally and overridden per version type:
+  - `disabled`;
+  - `suggest` (default; shown on the track page);
+  - `ask` (one notification);
+  - `wishlist`;
+  - `auto` (wishlist plus acquisition when confidence is at least `min_confidence`, within `auto_per_day`, with `acquisition.request`).
+- Originals never replace versions in playlists.
+- Recordings Sonara acquired as versions never start another search, so there are no chains.
+- The smart playlist field `original_missing` collects versions whose original isn't in the library.
+
+**Reverse discovery** (`reverse_enabled`, `reverse_types`) suggests versions (nightcore, covers, remixes…) of the originals you play most, up to `reverse_max_per_composition` each. `GET /tracks/{id}/versions/external` lists them. They are suggestions; wishlist or acquire them yourself.
+
+### Automatic acquisition rules (`acquisition.manage`)
+
+- `GET /discover/acquisition-rules`.
+- `POST /discover/acquisition-rules { name, kind: recommendations | followed_releases | genres | originals, config: { limit_per_week, genres?, min_score? }, enabled }`.
+- `PATCH /discover/acquisition-rules/{id}`, `DELETE /discover/acquisition-rules/{id}`, and `POST /discover/acquisition-rules/{id}/run`.
+
+Rules run daily. They apply only to people who turned on `auto_acquire` and may request downloads, and only within the weekly limit. Every request goes through authorized sources, approvals, the storage quota and duplicate checks. Nothing a person already owns, wishlisted or dismissed is requested again.
+
+**Settings group `discovery`** (`acquisition.manage`): `{ "enabled": true, "refresh_hours": 24, "hidden_gem_fans": 50000, "new_release_days": 30, "originals_enabled": true, "originals_per_run": 100 }`.
 
 ---
 

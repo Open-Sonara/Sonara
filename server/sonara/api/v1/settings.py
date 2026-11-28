@@ -29,6 +29,7 @@ _GROUP_PERMISSIONS = {
     "videos": "library.manage",
     "versions": "metadata.edit",
     "compilations": "library.manage",
+    "discovery": "acquisition.manage",
 }
 
 

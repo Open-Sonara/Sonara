@@ -41,6 +41,9 @@ def test_ensure_system_schedules_is_idempotent(db: Session) -> None:
     by_name = {r.task_name: r for r in rows}
     assert list(by_name) == [
         "analysis.run",
+        "discovery.originals",
+        "discovery.refresh",
+        "discovery.rules",
         "hooks.retry",
         "inbox.run",
         "library.scan_scheduled",
@@ -58,6 +61,7 @@ def test_ensure_system_schedules_is_idempotent(db: Session) -> None:
         "smart_playlists.refresh",
         "versions.detect",
         "videos.scan",
+        "wishlist.reconcile",
     ]
     assert all(r.next_run_at > utcnow() for r in rows)
     assert by_name["library.scan_scheduled"].interval_seconds == 360 * 60  # default scan interval

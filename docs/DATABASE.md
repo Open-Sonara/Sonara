@@ -521,5 +521,36 @@ Folder membership of a user's own playlists and folders stays in `playlists.fold
 - Pruning tracks without audio files leaves virtual tracks alone. If their original goes, they go too.
 - Their availability follows the original's.
 
+### External discovery — Phase 21 (migration 0033)
+
+**`external_recordings`**: recordings known from outside the library.
+- `id`, `title`, `artists varchar[]`, `album`, `duration_ms`, `release_year`, `release_date`, `isrc` (indexed), `explicit`.
+- `title_key`, `artist_key`: indexed together, used for merging.
+- `artwork_url`, `preview_url`, `genres varchar[]`.
+- `local_track_id` (FK tracks, set null), `matched_at`, timestamps.
+
+**`external_recording_identifiers`**: (`provider`, `external_id`) PK, `recording_id` (cascade), `url`, `created_at`.
+
+**`discovery_candidates`**
+- `id`, `user_id` (cascade; null for library-wide originals), `recording_id` (cascade).
+- `section`, `score`, `reasons jsonb`, `providers varchar[]`, `seed`.
+- `related_track_id` (the version or original it is about), `confidence`, `status` (`new`, `dismissed`, `wishlisted`, `owned`), `generated_at`.
+- Unique on (user, section, recording, related track), `NULLS NOT DISTINCT`.
+
+**`discovery_feedback`**: `id`, `user_id`, `subject` (`recording`, `artist`, `genre`), `subject_key`, `label`, `action`, `created_at`. Unique per (user, subject, key, action).
+
+**`discovery_wishlist`**
+- `id`, `user_id`, `recording_id` (set null; unique per user when set).
+- `title`, `artists`, `album`, `duration_ms`, `isrc`.
+- `status`, `origin`, `source_url`.
+- `download_job_id`, `track_id`, `related_track_id` (all set null).
+- `note`, `message`, `resolved_at`, timestamps.
+
+**`followed_artists`**: `id`, `user_id`, `name`, `name_key` (unique per user), `artist_id` (set null), `provider`, `external_id`, `artwork_url`, `notify`, `last_checked_at`, `created_at`.
+
+**`discovery_acquisition_rules`**: `id`, `name`, `kind` (`recommendations`, `followed_releases`, `genres`, `originals`), `config jsonb`, `enabled`, `created_by_id`, `last_run_at`, `last_result`, timestamps.
+
+**`user_discovery_preferences`**: `user_id` PK, `enabled`, `interests jsonb`, `providers varchar[]`, `exclude_owned`, `auto_acquire`, `original_mode`, `original_overrides jsonb`, `reverse_enabled`, `reverse_types varchar[]`, `reverse_max_per_composition`, `auto_per_day`, `min_confidence`, `updated_at`.
+
 ### `backup_records` — Phase 10 (implemented, migration 0020)
 `id`, `kind` (`manual`/`scheduled`), `status` (`queued`/`running`/`completed`/`failed`), `filename` (in `SONARA_BACKUP_DIR`; never a path), `size_bytes`, `details jsonb` (table and row counts, what was included, migration revision), `error`, `created_by_id` FK users null, `created_at`, `started_at`, `finished_at`. Runs interrupted by a worker restart are marked failed after six hours.

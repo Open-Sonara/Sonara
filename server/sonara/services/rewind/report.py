@@ -453,8 +453,8 @@ def version_cards(db: Session, user: User, p: stats.Period) -> list[dict[str, An
         if work is not None:
             ranked = sorted(tracks.items(), key=lambda kv: -kv[1])
             snaps = track_cards(db, [t for t, _ in ranked])
-            cards.append({"type": "top_composition", "title": work.title, "original_artist": work.original_artist_name,
-                          "plays": sum(tracks.values()), "versions": len(tracks),
+            cards.append({"type": "top_composition", "composition_id": str(work.id), "title": work.title,
+                          "original_artist": work.original_artist_name, "plays": sum(tracks.values()), "versions": len(tracks),
                           "recordings": [{"track": snaps.get(t), "plays": n, "types": kinds.get(t, [])}
                                          for t, n in ranked[:5]]})  # fmt: skip
     alternative = {t: n for t, n in plays.items() if detect.main_type(kinds.get(t, []))}
@@ -482,20 +482,26 @@ def version_cards(db: Session, user: User, p: stats.Period) -> list[dict[str, An
             {"type": "top_original", "track": track_cards(db, [best[0]]).get(best[0]), "plays": best[1]}
         )
     remixers: dict[str, int] = {}
-    for track_id, name in db.execute(select(RecordingArtistCredit.track_id, RecordingArtistCredit.name).where(
+    remixer_ids: dict[str, uuid.UUID] = {}
+    for track_id, name, artist_id in db.execute(
+        select(RecordingArtistCredit.track_id, RecordingArtistCredit.name, RecordingArtistCredit.artist_id).where(
             RecordingArtistCredit.track_id.in_(ids), RecordingArtistCredit.role == "remixer")).all():  # fmt: skip
         remixers[name] = remixers.get(name, 0) + plays.get(track_id, 0)
+        if artist_id is not None:
+            remixer_ids.setdefault(name, artist_id)
     if remixers:
         name, count = max(remixers.items(), key=lambda kv: kv[1])
-        cards.append({"type": "favorite_remixer", "name": name, "plays": count})
+        remixer = remixer_ids.get(name)
+        cards.append({"type": "favorite_remixer", "name": name, "artist_id": str(remixer) if remixer else None,
+                      "plays": count})  # fmt: skip
     most = db.execute(select(RecordingRelationship.composition_id, func.count()).where(
         RecordingRelationship.kind == "recording_of", RecordingRelationship.status == "confirmed")
         .group_by(RecordingRelationship.composition_id).order_by(func.count().desc()).limit(1)).first()  # fmt: skip
     if most is not None and most[1] >= 3 and most[0] is not None:
         work = db.get(Composition, most[0])
         if work is not None:
-            cards.append({"type": "most_versions", "title": work.title, "original_artist": work.original_artist_name,
-                          "count": int(most[1])})  # fmt: skip
+            cards.append({"type": "most_versions", "composition_id": str(work.id), "title": work.title,
+                          "original_artist": work.original_artist_name, "count": int(most[1])})  # fmt: skip
     return cards
 
 

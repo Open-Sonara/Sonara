@@ -646,6 +646,14 @@ def _collect(db: Session, user: User) -> list[Item]:
                           description=dest.description or None, destination=dest, added_at=rows[key].created_at,
                           actions=["pin", "remove", "open"], _default=8000 + n))  # fmt: skip
 
+    from sonara.models import WishlistItem
+
+    open_items = db.scalar(select(func.count()).where(WishlistItem.user_id == user.id,
+                                                      WishlistItem.status.notin_(("added", "dismissed")))) or 0  # fmt: skip
+    if open_items or ("wishlist" in rows and rows["wishlist"].added):
+        items.append(Item(key="wishlist", kind="wishlist", title="Discovery wishlist", subtitle="Wishlist",
+                          track_count=open_items, actions=["pin", "remove", "open"], _default=999))  # fmt: skip
+
     from sonara.services.modules import extensions
 
     for n, key in enumerate(sorted(k for k, r in rows.items() if k.startswith("module:") and r.added)):
@@ -908,6 +916,9 @@ def add(db: Session, user: User, key: str) -> None:
         row.added, row.hidden = True, False
     elif kind in ("liked", "folder"):
         _unhide(db, user, key)
+    elif kind == "wishlist":
+        row = _row(db, user, key)
+        row.added, row.hidden = True, False
     elif kind == "module":
         from sonara.services.modules import extensions
 
@@ -915,8 +926,8 @@ def add(db: Session, user: User, key: str) -> None:
             raise NotFound("This module destination is not available.")
         row = _row(db, user, key)
         row.added, row.hidden = True, False
-    else:  # the wishlist arrives with discovery
-        raise NotFound("This kind of item cannot be added yet.")
+    else:
+        raise NotFound("This kind of item cannot be added.")
     db.flush()
     _changed(db, user, "library")
 

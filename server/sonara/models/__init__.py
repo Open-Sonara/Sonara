@@ -22,6 +22,16 @@ from sonara.models.compilations import (
 )
 from sonara.models.developer import ApiKey, PublicProfile, WidgetToken
 from sonara.models.discovery import RecommendationHide, SmartPlaylist, Tag, TrackLyrics, TrackTag
+from sonara.models.external_discovery import (
+    DiscoveryAcquisitionRule,
+    DiscoveryCandidate,
+    DiscoveryFeedback,
+    ExternalRecording,
+    ExternalRecordingIdentifier,
+    FollowedArtist,
+    UserDiscoveryPreferences,
+    WishlistItem,
+)
 from sonara.models.imports import ImportBatch, ImportEntry
 from sonara.models.inbox import InboxItem, InboxRun
 from sonara.models.integrations import ProviderAccount
@@ -129,11 +139,17 @@ __all__ = [
     "CompositionArtist",
     "CompositionGenre",
     "Device",
+    "DiscoveryAcquisitionRule",
+    "DiscoveryCandidate",
+    "DiscoveryFeedback",
     "DownloadJob",
     "DuplicateGroup",
     "DuplicateIgnore",
     "DuplicateMember",
+    "ExternalRecording",
+    "ExternalRecordingIdentifier",
     "Favorite",
+    "FollowedArtist",
     "Genre",
     "GenreAlias",
     "ImportBatch",
@@ -203,6 +219,7 @@ __all__ = [
     "TrackVideoLink",
     "TwoFactor",
     "User",
+    "UserDiscoveryPreferences",
     "UserIdentity",
     "UserPanelPreference",
     "UserPinnedCollection",
@@ -220,4 +237,5 @@ __all__ = [
     "WebhookDelivery",
     "WebhookSubscription",
     "WidgetToken",
+    "WishlistItem",
 ]

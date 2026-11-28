@@ -93,6 +93,7 @@ FIELDS: dict[str, FieldSpec] = {f.name: f for f in (
     FieldSpec("bit_depth", "Bit depth", "number", NUMBER_OPS, minimum=0, maximum=64),
     FieldSpec("explicit", "Explicit", "bool", ("eq", "empty", "not_empty")),
     FieldSpec("version_type", "Version type (cover, nightcore, live…)", "version", SET_OPS),
+    FieldSpec("original_missing", "Original recording not in the library", "bool", ("eq",)),
 )}  # fmt: skip
 CODECS = ("flac", "alac", "wav", "aiff", "mp3", "aac", "opus", "vorbis", "wma", "ape", "wavpack")
 CAMELOT = tuple(f"{n}{m}" for n in range(1, 13) for m in ("A", "B"))
@@ -398,6 +399,26 @@ def _condition_sql(db: Session, c: dict[str, Any], user_id: uuid.UUID) -> Column
             return ~tagged.exists() if op == "empty" else tagged.exists()
         has = tagged.where(TrackTag.tag_id == uuid.UUID(value)).exists()
         return has if op == "eq" else ~has
+    if name == "original_missing":
+        from sonara.models import (
+            Composition,
+            RecordingRelationship,
+            RecordingVersionAssignment,
+            RecordingVersionType,
+        )
+
+        derivative = select(RecordingVersionType.slug).where(
+            RecordingVersionType.category.notin_(("original", "release"))
+        )
+        is_version = select(RecordingVersionAssignment.track_id).where(
+            RecordingVersionAssignment.track_id == Track.id, RecordingVersionAssignment.status != "rejected",
+            RecordingVersionAssignment.version_slug.in_(derivative)).exists()  # fmt: skip
+        has_original = select(RecordingRelationship.track_id).join(
+            Composition, Composition.id == RecordingRelationship.composition_id).where(
+            RecordingRelationship.track_id == Track.id, RecordingRelationship.kind == "recording_of",
+            RecordingRelationship.status != "rejected", Composition.original_track_id.is_not(None)).exists()  # fmt: skip
+        missing = and_(is_version, ~has_original)
+        return missing if value else not_(missing)
     if name == "version_type":
         from sonara.models import RecordingVersionAssignment
 
