@@ -392,3 +392,26 @@ def test_merge_playlists(library: dict[str, Any]) -> None:
     assert r["added"] == 2 and r["deleted"] == [one["id"]]
     assert admin.get(f"/api/v1/playlists/{one['id']}").status_code == 404
     assert titles(admin, target["id"]) == ["Alpha", "Bravo", "Golf", "Bravo", "Alpha"]
+
+
+def test_playlists_holding_a_track(app: Any, library: dict[str, Any]) -> None:
+    admin: ApiClient = library["admin"]
+    alpha, golf = library["tracks"]["Alpha"]["id"], library["tracks"]["Golf"]["id"]
+    mine = admin.post("/api/v1/playlists", json={"name": "Mine", "track_ids": [alpha, golf]}).json()
+    admin.post("/api/v1/playlists", json={"name": "Other", "track_ids": [golf]})
+    public = admin.post("/api/v1/playlists", json={"name": "Everyone", "visibility": "authenticated",
+                                                    "track_ids": [alpha]}).json()  # fmt: skip
+    names = [p["name"] for p in admin.get(f"/api/v1/tracks/{alpha}/playlists").json()["items"]]
+    assert sorted(names) == ["Everyone", "Mine"]
+    admin.post("/api/v1/users", json={"username": "guest2", "password": "guest-password", "roles": ["user"]})
+    with TestClient(app, base_url="http://testserver") as c:
+        guest = login(c, "guest2", "guest-password")
+        # Others see the public one, but can't add to it.
+        assert [p["id"] for p in guest.get(f"/api/v1/tracks/{alpha}/playlists").json()["items"]] == [
+            public["id"]
+        ]
+        assert (
+            guest.get(f"/api/v1/tracks/{alpha}/playlists", params={"editable": "true"}).json()["items"] == []
+        )
+    editable = admin.get(f"/api/v1/tracks/{alpha}/playlists", params={"editable": "true"}).json()["items"]
+    assert mine["id"] in [p["id"] for p in editable]

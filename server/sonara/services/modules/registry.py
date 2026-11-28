@@ -1,13 +1,16 @@
-"""The optional community module directory (spec §43).
+"""The optional module directories (spec §43): one for official modules and one for community modules.
 
 A directory is one JSON index (``registry.json``) listing modules and their releases: repository and
 documentation links, supported Sonara versions, the security review status, categories, and for every release
-the manifest address with its SHA-256 checksum. With ``SONARA_MODULE_REGISTRY_PUBLIC_KEY`` set, the index must
-carry a valid Ed25519 signature (``<index url>.sig``) and releases may carry their own manifest signatures.
+the manifest address with its SHA-256 checksum. Each directory has its own address and key
+(``SONARA_OFFICIAL_MODULES_URL``/``_PUBLIC_KEY``, ``SONARA_COMMUNITY_MODULES_URL``/``_PUBLIC_KEY``). With a key
+set, the index must carry a valid Ed25519 signature (``<index url>.sig``), and releases may carry their own
+manifest signatures.
 
 Sonara never installs or updates a module by itself. An administrator picks a release; Sonara downloads its
 manifest, checks the checksum (and signature), and registers it like any other module: switched off, with its
-permissions waiting for review. Modules are marked official only when a signed index says so.
+permissions waiting for review. Modules count as official only when they come from the official directory and
+its signature was verified; a module listed in both directories is taken from the official one.
 """
 
 from __future__ import annotations
@@ -116,14 +119,21 @@ class Entry(_Open):
 
 # --- configuration and signatures -----------------------------------------------------------------------------
 
+Kind = Literal["official", "community"]
+KINDS: tuple[Kind, ...] = ("official", "community")
+SETTINGS: dict[Kind, tuple[str, str]] = {
+    "official": ("official_modules_url", "official_modules_public_key"),
+    "community": ("community_modules_url", "community_modules_public_key"),
+}
 
-def configured_url() -> str | None:
-    return get_settings().module_registry_url or None
+
+def configured_url(kind: Kind) -> str | None:
+    return getattr(get_settings(), SETTINGS[kind][0]) or None
 
 
-def public_key() -> Any | None:
-    """The configured Ed25519 public key (base64 of the 32 raw bytes, or a PEM block), or None."""
-    raw = get_settings().module_registry_public_key
+def public_key(kind: Kind) -> Any | None:
+    """The directory's Ed25519 public key (base64 of the 32 raw bytes, or a PEM block), or None."""
+    raw = getattr(get_settings(), SETTINGS[kind][1])
     if not raw:
         return None
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
@@ -133,7 +143,7 @@ def public_key() -> Any | None:
     if text.startswith("-----BEGIN"):
         key = load_pem_public_key(text.encode())
         if not isinstance(key, Ed25519PublicKey):
-            raise ValueError("SONARA_MODULE_REGISTRY_PUBLIC_KEY is not an Ed25519 key")
+            raise ValueError("not an Ed25519 key")
         return key
     return Ed25519PublicKey.from_public_bytes(base64.b64decode(text.removeprefix("ed25519:"), validate=True))
 
@@ -161,11 +171,15 @@ def _download(url: str, *, max_bytes: int, allow_private: bool) -> bytes:
     return response.content
 
 
-# --- the index ------------------------------------------------------------------------------------------------
+# --- the indexes ----------------------------------------------------------------------------------------------
 
 
-def parse(raw: bytes, *, verified: bool) -> dict[str, Any]:
-    """Parse an index. Broken entries are skipped (and reported) instead of hiding the whole directory."""
+def parse(raw: bytes, *, kind: Kind, verified: bool) -> dict[str, Any]:
+    """Parse an index. Broken entries are skipped (and reported) instead of hiding the whole directory.
+
+    The directory decides what is official, never the entry: modules count as official only when they come from
+    the official directory and its signature was verified.
+    """
     try:
         data = json.loads(raw)
     except ValueError as exc:
@@ -190,31 +204,33 @@ def parse(raw: bytes, *, verified: bool) -> dict[str, Any]:
             continue
         seen.add(entry.id)
         dumped = entry.model_dump(mode="json")
-        dumped["official"] = bool(entry.official and verified)  # an unsigned index can't vouch for anything
+        dumped["official"] = kind == "official" and verified
+        dumped["directory"] = kind
         entries.append(dumped)
     return {"name": str(data.get("name") or "Module directory")[:100], "updated_at": data.get("updated_at"),
             "modules": entries, "skipped": skipped}  # fmt: skip
 
 
-def _empty(url: str | None, *, error: str | None = None) -> dict[str, Any]:
-    return {"configured": url is not None, "url": url, "name": None, "verified": False, "signature_required": False,
-            "fetched_at": None, "error": error, "modules": [], "skipped": []}  # fmt: skip
+def _empty(kind: Kind, url: str | None, *, error: str | None = None) -> dict[str, Any]:
+    return {"kind": kind, "configured": url is not None, "url": url, "name": None, "verified": False,
+            "signature_required": False, "fetched_at": None, "error": error, "modules": [], "skipped": []}  # fmt: skip
 
 
-def fetch(*, force: bool = False) -> dict[str, Any]:
-    """The directory index, from a six-hour cache unless ``force``. Failures keep the last good copy."""
-    url = configured_url()
+def fetch(kind: Kind, *, force: bool = False) -> dict[str, Any]:
+    """One directory's index, from a six-hour cache unless ``force``. Failures keep the last good copy."""
+    url = configured_url(kind)
     if url is None:
-        return _empty(None)
+        return _empty(kind, None)
     cache = get_redis()
-    cached_raw = cache.get(CACHE_KEY)
+    cache_key = f"{CACHE_KEY}:{kind}"
+    cached_raw = cache.get(cache_key)
     cached: dict[str, Any] | None = json.loads(cached_raw) if cached_raw else None
     if cached and cached.get("url") == url and not force and time.time() - cached.get("_ts", 0) < CACHE_S:
         return cached
     try:
-        key = public_key()
+        key = public_key(kind)
     except (ValueError, binascii.Error) as exc:
-        return _empty(url, error=f"The registry key is not valid: {exc}")
+        return _empty(kind, url, error=f"The directory's signing key is not valid: {exc}")
     try:
         raw = _download(
             url, max_bytes=MAX_INDEX_BYTES, allow_private=True
@@ -225,19 +241,31 @@ def fetch(*, force: bool = False) -> dict[str, Any]:
             if not verify_signature(key, raw, signature):
                 raise ValidationFailed({"registry": ["the index signature doesn't match the configured key"]})
             verified = True
-        parsed = parse(raw, verified=verified)
+        parsed = parse(raw, kind=kind, verified=verified)
     except ValidationFailed as exc:
         message = "; ".join(
             m for msgs in (exc.details or {}).get("fields", {}).values() for m in msgs
         ) or str(exc)
-        logger.warning("module registry unavailable", extra={"error": message})
+        logger.warning("module directory unavailable", extra={"directory": kind, "error": message})
         if cached and cached.get("url") == url:
             return {**cached, "error": message}
-        return _empty(url, error=message)
-    state = {"configured": True, "url": url, "verified": verified, "signature_required": key is not None,
+        return _empty(kind, url, error=message)
+    state = {"kind": kind, "configured": True, "url": url, "verified": verified, "signature_required": key is not None,
              "fetched_at": datetime.now(UTC).isoformat(), "error": None, **parsed, "_ts": time.time()}  # fmt: skip
-    cache.set(CACHE_KEY, json.dumps(state), ex=CACHE_S * 4)
+    cache.set(cache_key, json.dumps(state), ex=CACHE_S * 4)
     return state
+
+
+def fetch_all(*, force: bool = False) -> dict[Kind, dict[str, Any]]:
+    return {kind: fetch(kind, force=force) for kind in KINDS}
+
+
+def entries(states: dict[Kind, dict[str, Any]]) -> list[dict[str, Any]]:
+    """Both directories' modules. A module the official directory lists is never taken from the community one."""
+    official_ids = {e["id"] for e in states["official"]["modules"]}
+    out = list(states["official"]["modules"])
+    out += [e for e in states["community"]["modules"] if e["id"] not in official_ids]
+    return out
 
 
 def _compatible(release: dict[str, Any]) -> list[str]:
@@ -253,11 +281,20 @@ def latest_compatible(entry: dict[str, Any]) -> dict[str, Any] | None:
     return next((r for r in _sorted(entry["releases"]) if not _compatible(r)), None)
 
 
-def listing(db: Session, state: dict[str, Any]) -> dict[str, Any]:
-    """The directory with what is installed here, what runs on this server and which updates exist."""
+def listing(db: Session, states: dict[Kind, dict[str, Any]]) -> dict[str, Any]:
+    """Both directories with what is installed here, what runs on this server and which updates exist."""
     installed = {m.id: m for m in db.scalars(select(Module))}
+    official_ids = {e["id"] for e in states["official"]["modules"]}
+    directories = []
+    for kind in KINDS:
+        public = {k: v for k, v in states[kind].items() if not k.startswith("_") and k != "modules"}
+        skipped = list(public.get("skipped") or [])
+        if kind == "community":
+            skipped += [{"position": None, "id": e["id"], "problems": ["also listed in the official directory"]}
+                        for e in states[kind]["modules"] if e["id"] in official_ids]  # fmt: skip
+        directories.append({**public, "skipped": skipped, "module_count": len(states[kind]["modules"])})
     modules = []
-    for entry in state["modules"]:
+    for entry in entries(states):
         releases = _sorted(entry["releases"])
         best = latest_compatible(entry)
         module = installed.get(entry["id"])
@@ -274,14 +311,17 @@ def listing(db: Session, state: dict[str, Any]) -> dict[str, Any]:
             "installed_status": module.status if module else None,
             "update_available": update,
         })  # fmt: skip
-    public = {k: v for k, v in state.items() if not k.startswith("_")}
-    return {**public, "modules": modules}
+    return {
+        "configured": any(d["configured"] for d in directories),
+        "directories": directories,
+        "modules": modules,
+    }
 
 
-def flag_updates(db: Session, state: dict[str, Any]) -> int:
-    """Mark installed modules that have a newer compatible release in the directory (nothing is installed)."""
+def flag_updates(db: Session, states: dict[Kind, dict[str, Any]]) -> int:
+    """Mark installed modules that have a newer compatible release in a directory (nothing is installed)."""
     flagged = 0
-    by_id = {e["id"]: e for e in state["modules"]}
+    by_id = {e["id"]: e for e in entries(states)}
     for module in db.scalars(select(Module).where(Module.id.in_(list(by_id)))):
         best = latest_compatible(by_id[module.id])
         newer = best is not None and mf.parse_version(best["version"]) > mf.parse_version(module.version)
@@ -292,14 +332,18 @@ def flag_updates(db: Session, state: dict[str, Any]) -> int:
     return flagged
 
 
-def install(db: Session, user: User, module_id: str, version: str | None = None) -> tuple[Module, str]:
+def install(db: Session, user: User, module_id: str, version: str | None = None,
+            directory: Kind | None = None) -> tuple[Module, str]:  # fmt: skip
     """Install (or move to) one release, chosen by an administrator. Returns the module and installed|updated."""
-    state = fetch()
-    if not state["configured"]:
+    states = fetch_all()
+    if not any(s["configured"] for s in states.values()):
         raise Conflict("No module directory is configured on this server.")
-    entry = next((e for e in state["modules"] if e["id"] == module_id), None)
+    entry = next(
+        (e for e in entries(states) if e["id"] == module_id and directory in (None, e["directory"])), None
+    )
     if entry is None:
         raise NotFound("That module isn't in the directory.")
+    kind: Kind = entry["directory"]
     if version:
         release = next((r for r in entry["releases"] if r["version"] == version), None)
         if release is None:
@@ -318,10 +362,10 @@ def install(db: Session, user: User, module_id: str, version: str | None = None)
         raise Conflict(
             f"The manifest's checksum doesn't match the directory (got {digest[:12]}…); nothing was installed."
         )
-    key = public_key()
+    key = public_key(kind)
     signature = release.get("manifest_signature")
     if key is not None and signature and not verify_signature(key, raw, signature):
-        raise Conflict("The manifest's signature doesn't match the registry key; nothing was installed.")
+        raise Conflict("The manifest's signature doesn't match the directory's key; nothing was installed.")
     try:
         data = json.loads(raw)
     except ValueError as exc:
@@ -343,12 +387,12 @@ def install(db: Session, user: User, module_id: str, version: str | None = None)
         module = svc.update(db, user, module, data, source="registry")
         module.manifest_url = release["manifest_url"]
         action = "updated"
-    module.official = bool(entry.get("official")) and bool(state.get("verified"))
+    module.official = bool(entry["official"])  # official directory and verified signature
     module.update_available = None
     db.flush()
     audit.record(db, "module.registry_install", actor=user, target_type="module",
-                 details={"module": module.id, "version": manifest.version, "action": action,
-                          "registry": state["url"], "verified": state.get("verified", False),
+                 details={"module": module.id, "version": manifest.version, "action": action, "directory": kind,
+                          "registry": states[kind]["url"], "verified": states[kind].get("verified", False),
                           "sha256": digest})  # fmt: skip
     return module, action
 
@@ -357,10 +401,9 @@ def check() -> dict[str, int]:
     """The scheduled directory refresh: flags updates of installed modules, installs nothing."""
     from sonara.db.session import session_scope
 
-    if configured_url() is None:
+    if not any(configured_url(kind) for kind in KINDS):
         return {"disabled": 1}
-    state = fetch(force=True)
-    if state["error"]:
-        return {"failed": 1}
+    states = fetch_all(force=True)
+    failed = sum(1 for s in states.values() if s["configured"] and s["error"])
     with session_scope() as db:
-        return {"modules": len(state["modules"]), "updates": flag_updates(db, state)}
+        return {"modules": len(entries(states)), "updates": flag_updates(db, states), "failed": failed}

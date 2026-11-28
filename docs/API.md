@@ -740,6 +740,7 @@ Every `Track` returned to an authenticated user carries `liked: true|false`.
 - **Conflict-safe edits:** entry changes lock the playlist row, so collaborators' changes apply one at a time and fractional positions never collide. Mutations accept an optional `expected_version`; a mismatch returns `409 conflict` with `details.current_version`.
 
 - `GET /playlists` → `{ "folders": [Folder], "playlists": [Playlist], "liked_count": 12 }` — own playlists in sidebar order, then playlists shared with you, then others' `authenticated` playlists (each group by name).
+- `GET /tracks/{id}/playlists?editable=` → `{ items: [Playlist] }`: playlists you can open that hold the track (not smart playlists); with `editable=true`, only those you can add to.
 - `POST /playlists` (`playlists.create`) body `{ name, description?, folder_id?, visibility?, track_ids? }` → `201 Playlist`.
 - `GET /playlists/{id}` · `PATCH /playlists/{id}` body any of `{ name, description, folder_id, visibility, expected_version }` · `DELETE /playlists/{id}`. A `PATCH` that only changes `visibility` also works on source-managed playlists.
 - `GET /playlists/{id}/entries?sort=position|title|artist|album|duration|added&direction=asc|desc&q=&genre_id=&limit=200&cursor=` → paginated `{ id, position, added_at, added_by, added_by_user: { id, username, display_name } | null, track: Track | null, unavailable_title, unavailable_artist }`. `genre_id` keeps tracks with that genre or a sub-genre (`404` for an unknown genre). Every order is paginated with `next_cursor`: `position` by key, the others are sorted by the database and paged by offset. Entries whose track is gone sort last. Entries whose track is no longer available keep their slot with `track: null` and the snapshot title/artist.
@@ -1409,16 +1410,17 @@ Phase 19. Modules are third-party extensions that run as separate services. The 
 | `GET /modules/{id}/logs?limit` | The module's log: health, hooks, calls, actions, lifecycle |
 | `GET /modules/{id}/deliveries?limit` | Hook deliveries |
 | `DELETE /modules/{id}?remove_data=` | Remove the module |
-| `GET /modules/registry` | The community module directory (Phase 22), see below |
-| `POST /modules/registry/refresh` | Download the directory again and flag updates of installed modules |
-| `POST /modules/registry/{id}/install { version? }` | Install a release, or move an installed module to it → `{ action: installed \| updated, module }`. Without `version`, the newest compatible release. 409 when no release runs here, the version is already installed, or the manifest's checksum or signature doesn't match; 422 when the manifest can't be downloaded from a public `https://` address or doesn't match the release. |
+| `GET /modules/registry` | The module directories, official and community (Phase 22), see below |
+| `POST /modules/registry/refresh` | Download the directories again and flag updates of installed modules |
+| `POST /modules/registry/{id}/install { version?, directory? }` | Install a release, or move an installed module to it → `{ action: installed \| updated, module }`. Without `version`, the newest compatible release; `directory` (`official` \| `community`) is optional. 409 when no release runs here, the version is already installed, or the manifest's checksum or signature doesn't match; 422 when the manifest can't be downloaded from a public `https://` address or doesn't match the release. |
 
 A Module is `{ id, name, description, author, license, homepage, repository, version, update_available, runtime, entrypoint, manifest_url, capabilities: [{ id, interface }], status (registered | enabled | disabled | incompatible), official, health (unknown | healthy | degraded | unhealthy), health_checked_at, health_detail, last_error, permissions: [{ id, description, status, decided_at }], events, warnings, problems, enabled_at, created_at, updated_at }`.
 
-**The module directory** (`GET /modules/registry`) → `{ configured, url, name, verified, signature_required, fetched_at, error, skipped: [{ position, id, problems }], modules: [Entry] }`.
-- An Entry is `{ id, name, description, author, license, official, categories, repository, documentation, homepage, security_review: { status (reviewed | unreviewed | flagged), reviewed_at, reviewer, notes, report_url }, releases: [{ version, manifest_url, manifest_sha256, manifest_signature, released_at, notes, changelog_url, sonara_api_version, minimum_sonara_version, maximum_sonara_version, image, image_digest, problems }], latest, latest_compatible, compatible, installed_version, installed_status, update_available }`.
+**The module directories** (`GET /modules/registry`) → `{ configured, directories: [Directory], modules: [Entry] }`.
+- A Directory is `{ kind (official | community), configured, url, name, verified, signature_required, fetched_at, error, module_count, skipped: [{ position, id, problems }] }`, the official one first. A community entry for an id the official directory also lists is reported in `skipped` and ignored.
+- An Entry is `{ id, name, description, author, license, official, directory, categories, repository, documentation, homepage, security_review: { status (reviewed | unreviewed | flagged), reviewed_at, reviewer, notes, report_url }, releases: [{ version, manifest_url, manifest_sha256, manifest_signature, released_at, notes, changelog_url, sonara_api_version, minimum_sonara_version, maximum_sonara_version, image, image_digest, problems }], latest, latest_compatible, compatible, installed_version, installed_status, update_available }`.
 - Releases come newest first. `problems` says why a release can't run on this server.
-- `official` is true only in a directory whose signature was verified.
+- `official` is true only for entries from the official directory whose signature was verified (the entry's own `official` field is ignored).
 - When a download fails, the last good copy is returned with `error` set. Sonara never installs anything by itself. The index format is in [MODULES.md](https://github.com/Open-Sonara/Sonara-Docs/blob/main/MODULES.md#community-module-directory).
 
 **For everyone:**
@@ -1575,7 +1577,7 @@ Every item lists its real reasons and the providers it came from. No models are 
     - `discovery_mix`
     - `alternative_versions`
   - "Similar to your favorite songs", "Albums you haven't heard" and "Rediscover your favorite era" need a source that offers them. None in this build does, so they aren't shown.
-  - A Candidate is `{ id, section, seed, score, confidence, reasons: [{ code, text }], providers, status, recording, related_track_id, local_track, wishlisted }`.
+  - A Candidate is `{ id, section, seed, score, confidence, reasons: [{ code, text }], providers, status, recording, related_track_id, local_track, wishlisted }`. `status` is `new`, `wishlisted`, `dismissed` or `owned`.
   - A Recording is `{ id, title, artists, album, duration_ms, release_year, explicit, artwork_url, preview_url, genres, links: [{ provider, name, url }], local_track_id }`. Previews are the services' own 30-second previews.
 - `POST /discover/external/refresh` → `{ queued }`. Rebuilds your suggestions in the background, at most once every ten minutes. They are also refreshed every `refresh_hours` for people who listened in the last three weeks.
 
@@ -1587,7 +1589,7 @@ Every item lists its real reasons and the providers it came from. No models are 
 - `GET /me/discovery-preferences` and `PUT /me/discovery-preferences` take `{ enabled, interests: { genres, artists, languages, periods }, providers, exclude_owned, auto_acquire, original_mode, original_overrides, reverse_enabled, reverse_types, reverse_max_per_composition, auto_per_day, min_confidence }`.
 
 **Wishlist:**
-- `GET /me/wishlist?status` lists entries. `POST /me/wishlist { recording_id | (title, artists, album?), note? }` adds one; there are no duplicates.
+- `GET /me/wishlist?status` lists entries. `POST /me/wishlist { recording_id | (title, artists, album?), note? }` adds one; there are no duplicates: adding something already on the list returns the existing entry (restored to `interested` if it was dismissed), so acquire or find-source can follow either way.
 - `PATCH /me/wishlist/{id} { note?, status: interested | dismissed }` and `DELETE /me/wishlist/{id}`.
 - `POST /me/wishlist/{id}/find-source` looks among authorized sources (YouTube, matched like imports).
 - `POST /me/wishlist/{id}/acquire { url? }` (`acquisition.request`) goes through the acquisition engine: authorized sources, approvals, quotas and duplicate checks apply.
@@ -1605,7 +1607,7 @@ These endpoints cover §48.14.
 - `POST /tracks/{id}/original/search` searches the enabled services. It keeps only the same song (by base title) by the original artist, with no version markers of its own.
   - A credited original artist matches with confidence 0.9; a title-only match gets 0.6.
   - When the original turns out to be in the library already, the version is queued for relationship detection instead.
-- `POST /tracks/{id}/original/action { action: wishlist | acquire | dismiss | always, candidate_id? }`. `always` sets "acquire originals automatically" for this version type.
+- `POST /tracks/{id}/original/action { action: wishlist | acquire | dismiss | always, candidate_id? }`. `always` sets "acquire originals automatically" for this version type. `acquire` and `always` need `acquisition.request` (403 otherwise).
 - The hourly `discovery.originals` pass searches versions that need it. It then applies each person's mode to versions they play, like or keep in playlists.
 - Modes, set globally and overridden per version type:
   - `disabled`;

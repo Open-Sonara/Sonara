@@ -19,7 +19,7 @@ from sonara.services.external_discovery import engine, originals, wishlist
 from sonara.services.library import scanner
 from sonara.services.versions import service as versions
 from tests.audio import make_mp3
-from tests.helpers import ApiClient, complete_setup
+from tests.helpers import ApiClient, complete_setup, login
 from tests.integration.fakes import FakeProvider, grant, run_jobs
 
 pytestmark = pytest.mark.integration
@@ -249,7 +249,7 @@ def test_wishlist_acquisition_through_authorized_sources(lib: dict[str, Any], db
     assert done["status"] == "added" and done["track"]
 
 
-def test_original_recordings_and_preferences(lib: dict[str, Any], db: Session) -> None:
+def test_original_recordings_and_preferences(lib: dict[str, Any], db: Session, app: Any) -> None:
     admin: ApiClient = lib["admin"]
     nightcore = lib["tracks"]["Shooting Stars (Nightcore)"]
     original = admin.get(f"/api/v1/tracks/{nightcore['id']}/original").json()
@@ -274,6 +274,16 @@ def test_original_recordings_and_preferences(lib: dict[str, Any], db: Session) -
     # Preferences per version type: "always acquire originals of nightcore" sets an override.
     always = admin.post(f"/api/v1/tracks/{nightcore['id']}/original/action", json={"action": "always"}).json()
     assert always["mode"] == "auto"
+    # Without acquisition.request, nobody can turn on automatic acquisition (or acquire) from here.
+    admin.post(
+        "/api/v1/users", json={"username": "listener", "password": "listener-pass-1", "roles": ["user"]}
+    )
+    with TestClient(app, base_url="http://testserver") as c:
+        listener = login(c, "listener", "listener-pass-1")
+        refused = listener.post(
+            f"/api/v1/tracks/{nightcore['id']}/original/action", json={"action": "always"}
+        )
+        assert refused.status_code == 403
     prefs = admin.get("/api/v1/me/discovery-preferences").json()
     assert prefs["original_overrides"] == {"nightcore": "auto"} and prefs["original_mode"] == "suggest"
     assert (

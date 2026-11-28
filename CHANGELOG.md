@@ -5,6 +5,11 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 ## [Unreleased]
 
 ### Added
+- Web (Phase 21):
+  - Discover shows "In your library" and "New to you" sections, with reasons, sources, previews and feedback.
+  - A wishlist page, following artists, the original-recording card and other versions on services.
+  - Discovery settings, and acquisition rules for administrators.
+- `GET /tracks/{id}/playlists?editable=`: the playlists that hold a track.
 - Web (Phase 20): the compilation importer.
   - An imports page and an editor with a timeline whose markers can be dragged or moved with the keyboard, a chapter table, tracklist pasting and boundary detection.
   - A processing dialog for virtual tracks or split files, and a report.
@@ -26,11 +31,11 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
   - **Example module** (`examples/sonara-example-module`): Listening Journal, with a sidebar page, a dashboard card, track actions, hooks, a JSON-file music service, tests and a non-root Dockerfile.
   - **Community module directory:**
     - an optional `registry.json` with releases, checksums, supported versions, security review status and categories;
-    - Ed25519 signatures via `SONARA_MODULE_REGISTRY_PUBLIC_KEY`, and only a verified directory can mark modules official;
+    - two directories, official and community, each with its own address and Ed25519 key; modules count as official only when they come from the official directory and its signature is verified, and a module in both is taken from the official one;
     - administrator-chosen installs and updates, checked against the checksum and signature, that wait switched off for permission review;
     - update flags every six hours (`modules.registry`). Nothing is installed automatically.
   - Module pages can declare `page_actions` for their `button` blocks.
-  - New: `GET /modules/registry`, `POST /modules/registry/refresh`, `POST /modules/registry/{id}/install`, `SONARA_MODULE_REGISTRY_URL`, `SONARA_MODULE_REGISTRY_PUBLIC_KEY`, [Sonara-Docs SDK.md](https://github.com/Open-Sonara/Sonara-Docs/blob/main/SDK.md), and a versioning and deprecation policy for the protocol.
+  - New: `GET /modules/registry`, `POST /modules/registry/refresh`, `POST /modules/registry/{id}/install`, `SONARA_OFFICIAL_MODULES_URL`, `SONARA_OFFICIAL_MODULES_PUBLIC_KEY`, `SONARA_COMMUNITY_MODULES_URL`, `SONARA_COMMUNITY_MODULES_PUBLIC_KEY`, [Sonara-Docs SDK.md](https://github.com/Open-Sonara/Sonara-Docs/blob/main/SDK.md), and a versioning and deprecation policy for the protocol.
 - Versions: `DELETE /relationships/{id}?forget=true` deletes an automatic link instead of rejecting it; the
   detection pass removes automatic songs left with one recording; Rewind's song cards carry `composition_id` and the
   favorite remixer card carries `artist_id`.
@@ -165,6 +170,7 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
   lossless, quarantine, ignore); files are never deleted.
 
 ### Fixed
+- External discovery: `acquire` and `always` on an original recording need `acquisition.request`. The gateway allows Last.fm artwork.
 - Outbound requests read with a size limit (module manifests, the module directory) no longer fail on compressed answers: the body was decoded twice, which broke reading from GitHub.
 - Compilations: removing an import's virtual tracks also removes the album and artists made for them once nothing else uses them. `segment` carries `source_title`. An album's lengths are recorded as `chapter_origin: album` rather than `durations`.
 - Modules: a failed call to a module no longer turns into a server error (a reserved logging key), so unreachable modules can be enabled, checked, reconfigured and removed. A test now refuses reserved keys in log fields.

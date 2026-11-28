@@ -72,6 +72,14 @@ def list_playlists(db: DB, user: CurrentUser) -> LibrarySidebar:
     )
 
 
+@router.get("/tracks/{track_id}/playlists", response_model=Items[PlaylistOut])
+def track_playlists(
+    track_id: uuid.UUID, db: DB, user: CurrentUser, editable: bool = False
+) -> Items[PlaylistOut]:
+    """Your playlists (and ones shared with you) that hold this track; ``editable`` keeps those you can add to."""
+    return Items(items=playlist_outs(db, user, svc.containing(db, user, track_id, editable=editable)))
+
+
 @router.post("/playlists", response_model=PlaylistOut, status_code=status.HTTP_201_CREATED)
 def create_playlist(body: PlaylistCreateIn, db: DB, user: Creator) -> PlaylistOut:
     playlist = svc.create_playlist(

@@ -273,6 +273,18 @@ def _last_playlist_position(db: Session, user: User, folder_id: uuid.UUID | None
     return db.scalar(select(func.max(Playlist.position)).where(Playlist.owner_id == user.id, cond))
 
 
+def containing(db: Session, user: User, track_id: uuid.UUID, *, editable: bool = False) -> list[Playlist]:
+    """Playlists the user can open that hold ``track_id`` (only those they can add to with ``editable``)."""
+    holding = exists().where(PlaylistEntry.playlist_id == Playlist.id, PlaylistEntry.track_id == track_id)
+    playlists = [p for p in list_playlists(db, user) if p.kind != "smart"]
+    ids = set(db.scalars(select(Playlist.id).where(Playlist.id.in_([p.id for p in playlists]), holding)))
+    found = [p for p in playlists if p.id in ids]
+    if editable:
+        rights = access_map(db, found, user)
+        found = [p for p in found if rights.get(p.id) is not None and rights[p.id].add]
+    return found
+
+
 def list_playlists(db: Session, user: User) -> list[Playlist]:
     """The user's own playlists (in sidebar order), then playlists shared with them, then ones others made
     visible to everyone."""

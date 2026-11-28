@@ -440,6 +440,10 @@ def original_action(track_id: uuid.UUID, body: OriginalAction, db: DB, user: Lis
     from sonara.models import UserDiscoveryPreferences
 
     track = _track(db, track_id)
+    if body.action in ("always", "acquire") and not user.has_permission("acquisition.request"):
+        from sonara.core.errors import Forbidden
+
+        raise Forbidden("You do not have permission to request downloads.")
     if body.action == "always":
         info = originals.original_info(db, track)
         from sonara.services.versions import detect

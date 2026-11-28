@@ -1,4 +1,4 @@
-"""Phase 22: the community module directory (signed index, checksums, explicit installs and update flags)."""
+"""Phase 22: the official and community module directories (signatures, checksums, explicit installs, updates)."""
 
 from __future__ import annotations
 
@@ -25,7 +25,8 @@ from tests.helpers import ApiClient, complete_setup
 
 pytestmark = pytest.mark.integration
 
-INDEX_URL = "https://registry.example.org/registry.json"
+INDEX_URL = "https://registry.example.org/registry.json"  # the official directory
+COMMUNITY_URL = "https://community.example.org/registry.json"
 MODULE_ID = "community.example.hello"
 
 
@@ -76,6 +77,10 @@ class Directory:
         signature = self.key.sign(raw_index if not tamper else raw_index + b" ")
         self.files[INDEX_URL + ".sig"] = base64.b64encode(signature)
 
+    def publish_community(self, *entries: dict[str, Any]) -> None:
+        index = {"registry_version": 1, "name": "Community", "modules": list(entries)}
+        self.files[COMMUNITY_URL] = json.dumps(index).encode()
+
     def resolve(self, host: str, port: int, **_: Any) -> list[Any]:
         return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", port))]
 
@@ -92,20 +97,29 @@ def directory(monkeypatch: pytest.MonkeyPatch) -> Directory:
     fake = Directory()
     monkeypatch.setattr(outbound, "resolver", fake.resolve)
     monkeypatch.setattr(outbound, "transport", httpx.MockTransport(fake.handle))
-    monkeypatch.setattr(get_settings(), "module_registry_url", INDEX_URL)
-    monkeypatch.setattr(get_settings(), "module_registry_public_key", fake.public_key)
-    get_redis().delete(registry.CACHE_KEY)
+    monkeypatch.setattr(get_settings(), "official_modules_url", INDEX_URL)
+    monkeypatch.setattr(get_settings(), "official_modules_public_key", fake.public_key)
+    monkeypatch.setattr(get_settings(), "community_modules_url", None)
+    monkeypatch.setattr(get_settings(), "community_modules_public_key", None)
+    for kind in registry.KINDS:
+        get_redis().delete(f"{registry.CACHE_KEY}:{kind}")
     return fake
 
 
 def test_signed_directory_install_and_updates(client: TestClient, db: Session, directory: Directory) -> None:
     admin: ApiClient = complete_setup(client)
     listing = admin.get("/api/v1/modules/registry").json()
-    assert listing["configured"] and listing["verified"] and listing["error"] is None
+    official, community = listing["directories"]
+    assert listing["configured"] and official["kind"] == "official" and community["configured"] is False
+    assert official["verified"] and official["error"] is None and official["module_count"] == 1
     (entry,) = listing["modules"]
-    assert entry["official"] is True and entry["categories"] == ["ui_extension"]
+    assert (
+        entry["official"] is True
+        and entry["directory"] == "official"
+        and entry["categories"] == ["ui_extension"]
+    )
     assert entry["security_review"]["status"] == "reviewed" and entry["installed_version"] is None
-    assert entry["latest_compatible"] == "1.0.0" and listing["skipped"][0]["id"] == "Broken Entry"
+    assert entry["latest_compatible"] == "1.0.0" and official["skipped"][0]["id"] == "Broken Entry"
     # Nothing is installed until an administrator asks; the module then waits, switched off, for review.
     assert db.get(Module, MODULE_ID) is None
     installed = admin.post(f"/api/v1/modules/registry/{MODULE_ID}/install", json={})
@@ -125,7 +139,7 @@ def test_signed_directory_install_and_updates(client: TestClient, db: Session, d
     directory.publish(
         {"1.0.0": manifest("1.0.0"), "1.1.0": manifest("1.1.0", description="Now says goodbye.")}
     )
-    assert registry.check() == {"modules": 1, "updates": 1}
+    assert registry.check() == {"modules": 1, "updates": 1, "failed": 0}
     db.expire_all()
     module = db.get(Module, MODULE_ID)
     assert module is not None and module.version == "1.0.0" and module.update_available == "1.1.0"
@@ -166,15 +180,15 @@ def test_checksums_signatures_and_unsigned_directories(client: TestClient, db: S
     # A tampered index signature hides the directory.
     directory.publish({"1.0.0": manifest("1.0.0")}, tamper=True)
     listing = admin.post("/api/v1/modules/registry/refresh").json()
-    assert "signature" in listing["error"]
-    get_redis().delete(registry.CACHE_KEY)
+    assert "signature" in listing["directories"][0]["error"]
+    get_redis().delete(f"{registry.CACHE_KEY}:official")
     listing = admin.get("/api/v1/modules/registry").json()
-    assert listing["modules"] == [] and "signature" in listing["error"]
+    assert listing["modules"] == [] and "signature" in listing["directories"][0]["error"]
 
     # Without a key the directory is shown unverified, and nothing in it counts as official.
-    monkeypatch.setattr(get_settings(), "module_registry_public_key", None)
+    monkeypatch.setattr(get_settings(), "official_modules_public_key", None)
     listing = admin.post("/api/v1/modules/registry/refresh").json()
-    assert listing["verified"] is False and listing["error"] is None
+    assert listing["directories"][0]["verified"] is False and listing["directories"][0]["error"] is None
     assert listing["modules"][0]["official"] is False
     installed = admin.post(f"/api/v1/modules/registry/{MODULE_ID}/install", json={}).json()
     assert installed["module"]["official"] is False
@@ -189,8 +203,56 @@ def test_checksums_signatures_and_unsigned_directories(client: TestClient, db: S
     assert response.status_code == 422
 
 
+def test_official_and_community_directories(client: TestClient, db: Session, directory: Directory,
+                                             monkeypatch: pytest.MonkeyPatch) -> None:  # fmt: skip
+    admin: ApiClient = complete_setup(client)
+    other = manifest("0.3.0", id="community.example.other", name="Other")
+    raw = json.dumps(other).encode()
+    directory.files["https://modules.example.org/other/0.3.0/manifest.json"] = raw
+    release = {
+        "version": "0.3.0",
+        "manifest_url": "https://modules.example.org/other/0.3.0/manifest.json",
+        "manifest_sha256": hashlib.sha256(raw).hexdigest(),
+        "minimum_sonara_version": "0.1.0",
+    }
+    directory.publish_community(
+        # A community entry can't make itself official, and can't take over an official module's id.
+        {"id": "community.example.other", "name": "Other", "official": True, "repository": "https://github.com/x/o",
+         "releases": [release]},
+        {"id": MODULE_ID, "name": "Impostor", "releases": [release]},
+    )  # fmt: skip
+    monkeypatch.setattr(get_settings(), "community_modules_url", COMMUNITY_URL)
+    listing = admin.get("/api/v1/modules/registry").json()
+    _official, community = listing["directories"]
+    assert community["configured"] and community["verified"] is False and community["module_count"] == 2
+    assert {
+        "id": MODULE_ID,
+        "position": None,
+        "problems": ["also listed in the official directory"],
+    } in community["skipped"]
+    by_id = {m["id"]: m for m in listing["modules"]}
+    assert by_id[MODULE_ID]["directory"] == "official" and by_id[MODULE_ID]["name"] == "Hello Sonara"
+    assert by_id["community.example.other"]["directory"] == "community"
+    assert by_id["community.example.other"]["official"] is False
+    # Installing takes each module from its own directory.
+    done = admin.post("/api/v1/modules/registry/community.example.other/install", json={}).json()
+    assert done["action"] == "installed" and done["module"]["official"] is False
+    assert (
+        admin.post(
+            f"/api/v1/modules/registry/{MODULE_ID}/install", json={"directory": "community"}
+        ).status_code
+        == 404
+    )
+    assert (
+        admin.post(f"/api/v1/modules/registry/{MODULE_ID}/install", json={}).json()["module"]["official"]
+        is True
+    )
+    assert registry.check()["modules"] == 2
+
+
 def test_no_directory_configured(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(get_settings(), "module_registry_url", None)
+    monkeypatch.setattr(get_settings(), "official_modules_url", None)
+    monkeypatch.setattr(get_settings(), "community_modules_url", None)
     admin: ApiClient = complete_setup(client)
     listing = admin.get("/api/v1/modules/registry").json()
     assert listing["configured"] is False and listing["modules"] == []
