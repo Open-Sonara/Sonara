@@ -118,7 +118,15 @@ DESTINATIONS: tuple[Destination, ...] = (
     Destination("admin-backups", "Backups", "administration", "system.manage"),
     Destination("admin-security", "Security", "administration", "system.manage"),
     Destination("admin-modules", "Modules", "administration", "system.manage"),
+    Destination("admin-themes", "Themes", "administration", "system.manage", "Install and manage themes."),
     Destination("settings-event-webhooks", "Event webhooks", "settings"),
+    Destination(
+        "templates",
+        "Templates",
+        "library",
+        "library.view",
+        "Layouts, smart playlists and more from the registry.",
+    ),
 )
 _DESTINATIONS = {d.id: d for d in DESTINATIONS}
 

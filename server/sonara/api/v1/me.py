@@ -88,7 +88,8 @@ def put_preferences(body: PreferencesIn, db: DB, user: CurrentUser) -> Preferenc
     prefs.preferences = {**{k: v for k, v in body.preferences.items() if k not in SERVER_MANAGED}, **kept}
     if "timezone" in body.model_fields_set:
         prefs.timezone = body.timezone
-    if "theme_id" in body.model_fields_set:
+    if "theme_id" in body.model_fields_set and body.theme_id != prefs.theme_id:
+        # an unchanged choice is kept even if the theme was switched off since (clients may send the whole object)
         from sonara.services import themes
 
         prefs.theme_id = themes.usable(db, body.theme_id).id if body.theme_id else None

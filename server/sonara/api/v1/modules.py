@@ -147,7 +147,7 @@ def register_module(body: ManifestIn, db: DB, user: Admin) -> ModuleOut:
 
 class RegistryInstallIn(Schema):
     version: str | None = Field(default=None, max_length=32)
-    directory: Literal["official", "community"] | None = None
+    directory: Literal["registry", "official", "community"] | None = None
 
 
 @router.get("/modules/registry")
@@ -170,7 +170,7 @@ def preview_from_registry(
     module_id: str,
     _: Admin,
     version: str | None = None,
-    directory: Literal["official", "community"] | None = None,
+    directory: Literal["registry", "official", "community"] | None = None,
 ) -> dict[str, Any]:
     """What a release asks for before installing it: the checked manifest's permissions, capabilities, events,
     warnings and compatibility. Nothing is registered."""

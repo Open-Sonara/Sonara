@@ -152,12 +152,11 @@ def test_themes_are_validated_and_contrast_checked(admin: ApiClient, db: Session
     )
     assert admin.get("/api/v1/themes").json()["selected"] == "io.github.open-sonara.midnight"
     admin.patch("/api/v1/themes/io.github.open-sonara.midnight", json={"enabled": False})
-    assert (
-        admin.put(
-            "/api/v1/me/preferences", json={**prefs, "theme_id": "io.github.open-sonara.midnight"}
-        ).status_code
-        == 422
-    )
+    # resending the unchanged choice is fine (clients send the whole object); choosing it anew is not
+    midnight = {**prefs, "theme_id": "io.github.open-sonara.midnight"}
+    assert admin.put("/api/v1/me/preferences", json=midnight).status_code == 200
+    assert admin.put("/api/v1/me/preferences", json={**prefs, "theme_id": None}).status_code == 200
+    assert admin.put("/api/v1/me/preferences", json=midnight).status_code == 422
     assert admin.delete("/api/v1/themes/io.github.open-sonara.midnight").status_code == 204
     db.expire_all()
     assert (
