@@ -498,5 +498,28 @@ Folder membership of a user's own playlists and folders stays in `playlists.fold
 
 **`users.kind`**: `person`, or `module` for module service accounts. Service accounts can't sign in, aren't listed, can't be shared with and get no notifications. Each has its own role, `mod_<hash>`, with exactly the granted permissions.
 
+### Compilation importer — Phase 20 (migration 0032)
+
+**`compilation_sources`**
+- `id`, `kind` (`track`, `url`), `track_id` (FK tracks, set null), `url`, `provider`, `download_job_id` (FK download_jobs, set null).
+- `title`, `duration_ms`, `description`.
+- `chapters jsonb`: embedded or video chapters.
+- `cue_sheet`: a CUE file found next to the recording.
+- `status` (`downloading`, `ready`, `failed`), `error`, `created_by_id`, timestamps.
+
+**`compilation_imports`**
+- `id`, `source_id` (cascade), `user_id` (cascade), `name`, `album`, `album_artist`.
+- `chapter_origin`, `mode` (`split`, `virtual`).
+- `status` (`draft`, `processing`, `completed`, `failed`, `cancelled`).
+- `options jsonb`, `playlist_id` (set null), `report jsonb`, `error`, `started_at`, `finished_at`, timestamps.
+
+**`compilation_chapters`**: `id`, `import_id` (cascade), `position`, `start_ms`, `end_ms` (check `end_ms > start_ms`), `title`, `artist`, `album`, `excluded`, `uncertain`, `status`, `track_id` (set null), `error`.
+
+**`virtual_tracks`**
+- `track_id` PK (FK tracks, cascade), `source_track_id` (FK tracks, cascade), `start_ms`, `end_ms`, `import_id` (set null), `created_at`.
+- A virtual track has no audio file of its own.
+- Pruning tracks without audio files leaves virtual tracks alone. If their original goes, they go too.
+- Their availability follows the original's.
+
 ### `backup_records` — Phase 10 (implemented, migration 0020)
 `id`, `kind` (`manual`/`scheduled`), `status` (`queued`/`running`/`completed`/`failed`), `filename` (in `SONARA_BACKUP_DIR`; never a path), `size_bytes`, `details jsonb` (table and row counts, what was included, migration revision), `error`, `created_by_id` FK users null, `created_at`, `started_at`, `finished_at`. Runs interrupted by a worker restart are marked failed after six hours.

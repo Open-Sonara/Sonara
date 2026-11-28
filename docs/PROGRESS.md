@@ -27,7 +27,7 @@ _Last updated: 2026-11-28_
 | Web | Persistent player store (queue logic, Media Session) | ✅ | Wired to real tracks with the Phase 2 UI |
 | Deploy | Server, web, gateway Dockerfiles; docker-compose.yml; .env.example | 🚧 | Caddyfile validated locally; images build in CI |
 | CI/CD | Lint/type/test workflows; multi-arch GHCR publishing | 🚧 | |
-| Tests | Backend unit + integration (469 tests through Phase 19) | ✅ | Spotify and MusicBrainz against mock web services; audio analysis against synthesized signals |
+| Tests | Backend unit + integration (479 tests through Phase 20) | ✅ | Spotify and MusicBrainz against mock web services; audio analysis against synthesized signals |
 | Tests | Playwright e2e (setup, auth, admin, library, playlists, imports, downloads, subscriptions, integrations, metadata, review, smart playlists, discovery, lyrics, Connect, sharing, statistics, security, administration, layout, mobile — 43 tests) | ✅ | Passed locally against API + worker + scheduler behind the real Caddy config; CI blocked by GitHub billing lock |
 | Docs | README, INSTALLATION, CONFIGURATION, TROUBLESHOOTING, API, SECURITY, CONTRIBUTING, AGENTS, CHANGELOG | ✅ | Kept current with each change |
 
@@ -156,7 +156,7 @@ _Last updated: 2026-11-28_
 | 17 | Workspace and sidebar redesign (§45) | ✅ Backend (migration 0029): library sidebar order, folders, pins, shortcuts, filters and sorts; a live layout with presets and saved layouts; panel preferences; `workspace.updated` events. Web: top bar, Your Library sidebar (drag-and-drop and keyboard reordering, context menus, resizable modes and views), right panel, layout settings, management center, administration, phone navigation with bottom sheets |
 | 18 | Recording relationships, covers and versions (§48.1–48.13) | 🚧 Backend ✅ (migration 0030): compositions; 32 built-in plus custom version types; detection from titles, tags, MusicBrainz, tempo and pitch; credits; relationships with review and cycle prevention; duplicates never merge versions; preferences in search, imports, mixes, radio and smart playlists; composition statistics; Rewind cards; template variables. Web pending |
 | 19 | Module system and event webhooks (§43, §46) | 🚧 Backend ✅ (migration 0031; docs/MODULES.md): manifest validation and compatibility; permission review; service accounts with scoped keys; signed calls; configuration; health and logs; asynchronous hooks with retries; declarative UI extensions; module music services and recognition providers; custom metadata fields; failure isolation; event webhooks. Web pending |
-| 20 | Compilation importer and virtual tracks (§44) | ⬜ |
+| 20 | Compilation importer and virtual tracks (§44) | 🚧 Backend ✅ (migration 0032): track and link sources; chapters from embedded and video chapters, CUE, JSON, descriptions, pasted tracklists, album lengths and silence detection (uncertain); chapter editing; virtual tracks with segment streaming; FFmpeg splitting with duplicate checks, recognition and enrichment; playlists and reports; original kept, archived or removed (downloads only). Web pending |
 | 21 | External discovery, wishlist, original recordings (§42, §48.14) | ⬜ |
 | 22 | SDKs, mock server, community module registry (§43) | ⬜ |
 

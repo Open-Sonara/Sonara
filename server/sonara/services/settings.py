@@ -410,6 +410,19 @@ class VersionSettings(_Group):
         return self
 
 
+class CompilationSettings(_Group):
+    """The compilation importer: long recordings (album compilations, DJ mixes, concerts, CUE files) turned into
+    tracks. ``default_mode`` is what the importer suggests (``virtual`` keeps one file and needs no FFmpeg;
+    ``split`` makes files). Silence detection uses ``silence_noise_db`` and ``silence_min_ms``; segments shorter
+    than ``min_segment_s`` are not made."""
+
+    enabled: bool = True
+    default_mode: Literal["virtual", "split"] = "virtual"
+    min_segment_s: int = Field(default=10, ge=1, le=600)
+    silence_noise_db: float = Field(default=-40.0, ge=-90.0, le=-10.0)
+    silence_min_ms: int = Field(default=1500, ge=200, le=30_000)
+
+
 class VideoSettings(_Group):
     """Music videos. YouTube videos play in YouTube's embedded player; local and uploaded files stream from
     Sonara (converted with FFmpeg when browsers can't play them). Audio never depends on videos."""
@@ -523,6 +536,7 @@ GROUPS: dict[str, type[_Group]] = {
     "inbox": InboxSettings,
     "videos": VideoSettings,
     "versions": VersionSettings,
+    "compilations": CompilationSettings,
 }
 _INTERNAL_GROUPS: dict[str, type[_Group]] = {"setup": SetupState, "update_state": UpdateState}
 

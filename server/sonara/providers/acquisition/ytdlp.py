@@ -143,7 +143,10 @@ class YtDlpProvider:
             track=entry.get("track"),
             album=entry.get("album"),
             release_year=int(year) if isinstance(year, int) else None,
-        )
+            description=str(entry.get("description") or "")[:20_000] or None,
+            chapters=[{"start_time": c.get("start_time"), "end_time": c.get("end_time"), "title": str(c.get("title") or "")[:300]}
+                      for c in (entry.get("chapters") or [])[:500] if isinstance(c, dict)],
+        )  # fmt: skip
 
     def describe(self, ref: SourceRef) -> MediaInfo:
         workdir = Path(os.environ.get("TMPDIR", "/tmp")) / "sonara-describe"  # noqa: S108 - scratch only

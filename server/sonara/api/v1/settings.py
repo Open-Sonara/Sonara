@@ -28,6 +28,7 @@ _GROUP_PERMISSIONS = {
     "inbox": "library.manage",
     "videos": "library.manage",
     "versions": "metadata.edit",
+    "compilations": "library.manage",
 }
 
 

@@ -473,7 +473,8 @@ Adding a library root automatically queues an incremental scan of it. Scheduled 
   "lyrics": "synced",
   "has_video": false,
   "version_types": [],
-  "composition_id": "uuid"
+  "composition_id": "uuid",
+  "segment": null
 }
 ```
 `artists` lists primary artists in tag order, then featured artists. `playability` ∈ `native` (all mainstream browsers) | `some_browsers` (e.g. ALAC: Safari only) | `requires_transcoding` (WMA, APE, WavPack…; streamed as a transcode). Only tracks with a present audio file are listed.
@@ -1449,6 +1450,70 @@ Your own webhooks for Sonara events. They are separate from notification webhook
 - Deliveries are retried on network errors, 429 and 5xx after 30 s, 2 min, 10 min and 1 h.
 - Five failed deliveries in a row turn the webhook off and notify you.
 - Deliveries are kept for 14 days (failed ones for 30).
+
+## Compilation importer ✅ (`imports.create`)
+
+Phase 20. Turns long recordings into tracks: album compilations, continuous DJ mixes, soundtracks, concerts, videos with several songs, and files with a CUE sheet.
+
+**Sources:**
+- A track already in the library. Its embedded chapters (read with ffprobe) or a `.cue` file next to it are used when present.
+- An authorized link. Its video chapters, or timestamps in its description, are read first. The audio is downloaded through the acquisition engine, where authorized sources and approvals apply (`acquisition.request`). It becomes the source when it arrives in the library.
+
+**Chapters:**
+- Each chapter is `{ start_ms, end_ms, title, artist, album, excluded, uncertain }`. Exclude intros, adverts or outros.
+- When a source only gives starts, each chapter ends at the next start, and the last at the recording's end.
+- Detected boundaries (silence) are marked `uncertain`. Continuous mixes rarely have clean gaps, so check them.
+
+**Processing** happens in the background and makes a playlist in the original order and a report. There are two modes:
+- **`virtual`:** each chapter becomes a track that plays its span of the original. Nothing is copied, and the original keeps its continuous listening.
+  - Tracks have `segment: { source_track_id, start_ms, end_ms, source_stream_url }`.
+  - Players can play the original between those offsets. `GET /tracks/{id}/stream` sends the span as its own file, cut once with FFmpeg and cached. Without FFmpeg it returns 503 with that explanation.
+  - Virtual tracks are available exactly when the original is. They can later be turned into files.
+- **`split`:** each chapter is cut into its own file with FFmpeg, tagged and checked for duplicates against the library (checksum and fingerprint), then stored in a writable library with its folder template. Needs FFmpeg and `library.manage`.
+  - Copy mode keeps the original codec. `accurate` re-encodes lossy sources for exact boundaries; lossless sources always become FLAC.
+  - Duplicates are not stored again; the playlist uses the existing track.
+  - Songs without a named artist are queued for recognition, and new tracks for MusicBrainz enrichment.
+
+**The original:**
+- It is kept by default.
+- `archive` moves it out of the library to `<data>/compilations/archive` (writable libraries only).
+- `remove` deletes it, only when Sonara downloaded it for this import. A file you already owned is never deleted.
+
+**Endpoints:**
+
+| Endpoint | What it does |
+|----------|--------------|
+| `GET /compilations` | Your imports (all of them with `library.manage`) |
+| `POST /compilations { track_id \| url, name? }` | Start an import (201) |
+| `GET /compilations/{id}` | The import, see below |
+| `PATCH /compilations/{id} { name?, album?, album_artist? }` | Edit the import |
+| `PUT /compilations/{id}/chapters { chapters }` | Save the edited chapters all at once. Overlaps (`chapters.N.start_ms`) and spans past the end are refused; fields a GET returned may be sent back. → `{ compilation, warnings, errors }` |
+| `POST /compilations/{id}/parse { text, format: auto \| timestamps \| cue \| json }` | Chapters from a pasted tracklist, CUE sheet or JSON chapter file. → `{ compilation, warnings, errors }` |
+| `POST /compilations/{id}/from-source { kind: chapters \| cue \| description }` | Use the chapter information found with the source again |
+| `POST /compilations/{id}/detect { method: silence \| album \| durations, album_id?, durations_ms?, noise_db?, min_silence_ms? }` | Boundaries from silences (FFmpeg `silencedetect`; uncertain), from an album's track lengths, or from given lengths |
+| `POST /compilations/{id}/process { mode: virtual \| split, root_id?, original: keep \| archive \| remove, create_playlist, accurate, skip_duplicates }` | → 202, status `processing`. Errors: 409 while the link is still downloading; 503 for `split` without FFmpeg. |
+| `POST /compilations/{id}/materialize { root_id? }` | Turn a finished virtual import into files (a new split import) |
+| `POST /compilations/{id}/cancel` | Cancel processing |
+| `DELETE /compilations/{id}?remove_virtual_tracks=` | Delete the import record. Files and playlists stay; with `remove_virtual_tracks` its virtual tracks (which own no file) go too. |
+
+`GET /compilations/{id}` returns:
+- `{ id, name, album, album_artist, chapter_origin, mode, status (draft | processing | completed | failed | cancelled), options, playlist_id, report, error, source, chapters, … }`.
+- `source` is `{ kind, track_id, url, provider, download_job_id, title, duration_ms, status (downloading | ready | failed), error, stream_url, has: { chapters, cue, description }, description }`.
+- Each chapter also has `id`, `position`, `status` (pending, done, duplicate, failed, skipped), `track_id` and `error`.
+
+**Tracklist formats:**
+- `00:00 - Song`
+- `0:00 Artist - Title`
+- `1:02:35 Artist - Title`
+- `Track 01 [00:00:00] - Opening`
+- `1. Song 3:42`
+- ranges such as `00:00 - 03:42 Song`
+- brackets, en and em dashes, `|` and bullets
+- fractions such as `00:01:02.500`
+
+CUE sheets use `TRACK`/`TITLE`/`PERFORMER`/`INDEX 01`. JSON chapter files can be a list of `{start, end?, title, artist?}` (seconds or `hh:mm:ss`), ffprobe's `{"chapters": [{start_time, end_time, tags.title}]}`, yt-dlp chapters, or `start_ms`/`end_ms`.
+
+**Settings group `compilations`** (`library.manage`): `{ "enabled": true, "default_mode": "virtual", "min_segment_s": 10, "silence_noise_db": -40, "silence_min_ms": 1500 }`.
 
 ---
 

@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal, Protocol
+from typing import Any, Literal, Protocol
 
 SourceKind = Literal["video", "playlist", "channel"]
 FailureKind = Literal["transient", "unavailable", "policy", "invalid", "disk_full", "internal", "cancelled"]
@@ -55,6 +55,8 @@ class MediaInfo:
     track: str | None = None
     album: str | None = None
     release_year: int | None = None
+    description: str | None = None  # the item's description (tracklists of long videos live here)
+    chapters: list[dict[str, Any]] = field(default_factory=list)  # [{start_time, end_time, title}] in seconds
 
 
 @dataclass(slots=True)

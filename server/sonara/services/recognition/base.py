@@ -74,9 +74,12 @@ def unidentified_condition() -> ColumnElement[bool]:
         .where(TrackArtist.track_id == Track.id, TrackArtist.role == "primary",
                Artist.name_normalized.not_in(UNKNOWN_ARTISTS))
     )  # fmt: skip
+    from sonara.models import VirtualTrack
+
     return and_(
         Track.available.is_(True),
         Track.musicbrainz_recording_id.is_(None),
+        ~exists(select(1).select_from(VirtualTrack).where(VirtualTrack.track_id == Track.id)),
         or_(
             and_(has_sources, or_(~sources.has_key("title"), sources["title"].astext == "filename")),
             Track.title.op("~*")(JUNK_TITLE_PG),

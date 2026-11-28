@@ -14,6 +14,12 @@ from sonara.models.accounts import (
     UserRole,
 )
 from sonara.models.acquisition import AcquisitionSource, DownloadJob
+from sonara.models.compilations import (
+    CompilationChapter,
+    CompilationImport,
+    CompilationSource,
+    VirtualTrack,
+)
 from sonara.models.developer import ApiKey, PublicProfile, WidgetToken
 from sonara.models.discovery import RecommendationHide, SmartPlaylist, Tag, TrackLyrics, TrackTag
 from sonara.models.imports import ImportBatch, ImportEntry
@@ -116,6 +122,9 @@ __all__ = [
     "AuditLog",
     "AuthSession",
     "BackupRecord",
+    "CompilationChapter",
+    "CompilationImport",
+    "CompilationSource",
     "Composition",
     "CompositionArtist",
     "CompositionGenre",
@@ -206,6 +215,7 @@ __all__ = [
     "UserWorkspaceLayout",
     "VideoFile",
     "VideoPreferences",
+    "VirtualTrack",
     "Webhook",
     "WebhookDelivery",
     "WebhookSubscription",

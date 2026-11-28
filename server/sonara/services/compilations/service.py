@@ -1,0 +1,821 @@
+"""Compilation importer (Phase 20): sources, chapter editing, detection, and processing into tracks.
+
+Processing happens in the worker (``compilations.process``):
+
+* **split** — every chapter that isn't excluded is cut out of the original with FFmpeg (stream copy, or re-encoded
+  for exact boundaries; lossless sources always go to FLAC), tagged, checked for duplicates against the library
+  (checksum and fingerprint), and stored in the chosen library; unknown songs are queued for recognition and new
+  tracks for MusicBrainz enrichment.
+* **virtual** — every chapter becomes a track that plays its span of the original file. Nothing is copied; the
+  original keeps its continuous listening experience. Virtual tracks can be turned into files later.
+
+Either way a playlist in the original order and a report are made. The original is kept unless the import says
+otherwise, and a file the library already owned is never deleted (only sources Sonara downloaded for this import
+can be removed after verification).
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+import shutil
+import subprocess
+import uuid
+from pathlib import Path
+from typing import Any
+
+from sqlalchemy import delete, select, update
+from sqlalchemy.orm import Session
+
+from sonara.core.config import get_settings
+from sonara.core.errors import Conflict, Forbidden, NotFound, ServiceUnavailable, ValidationFailed
+from sonara.core.timeutil import utcnow
+from sonara.models import (
+    AudioFile,
+    CompilationChapter,
+    CompilationImport,
+    CompilationSource,
+    DownloadJob,
+    LibraryRoot,
+    Track,
+    User,
+    VirtualTrack,
+)
+from sonara.services.compilations import chapters as parse
+from sonara.worker import dispatch
+
+logger = logging.getLogger(__name__)
+LOSSLESS = {"flac", "alac", "wav", "aiff", "pcm_s16le", "pcm_s24le", "ape", "wavpack"}
+EXTENSIONS = {"mp3": ".mp3", "aac": ".m4a", "alac": ".m4a", "opus": ".opus", "vorbis": ".ogg", "flac": ".flac",
+              "wav": ".wav"}  # fmt: skip
+MAX_CHAPTERS = 500
+
+
+def config(db: Session) -> Any:
+    from sonara.services.settings import CompilationSettings, get_group
+
+    return get_group(db, "compilations", CompilationSettings)
+
+
+def ffmpeg() -> str | None:
+    return shutil.which("ffmpeg")
+
+
+def ffprobe() -> str | None:
+    return shutil.which("ffprobe")
+
+
+def _flags() -> int:
+    import sys
+
+    return int(getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)) if sys.platform == "win32" else 0
+
+
+# --- sources --------------------------------------------------------------------------------------------------
+
+
+def _source_path(db: Session, track: Track) -> Path:
+    from sonara.services.library import streaming
+
+    return streaming.resolve(db, track).path
+
+
+def embedded_chapters(path: Path) -> list[dict[str, Any]]:
+    """Chapters stored in the file (MP4/Matroska/Ogg chapter marks), read with ffprobe."""
+    binary = ffprobe()
+    if binary is None:
+        return []
+    try:
+        result = subprocess.run([binary, "-v", "error", "-print_format", "json", "-show_chapters", "--", str(path)],  # noqa: S603
+                                capture_output=True, timeout=60, check=False, creationflags=_flags())  # fmt: skip
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    if result.returncode != 0:
+        return []
+    return [c.to_json() for c in parse.parse_json(result.stdout.decode("utf-8", "replace")).chapters]
+
+
+def _cue_next_to(path: Path) -> str | None:
+    for candidate in (path.with_suffix(".cue"), path.with_name(path.name + ".cue")):
+        try:
+            if candidate.is_file() and candidate.stat().st_size <= 1_000_000:
+                raw = candidate.read_bytes()
+                for encoding in ("utf-8-sig", "cp1252", "latin-1"):
+                    try:
+                        return raw.decode(encoding)
+                    except UnicodeDecodeError:
+                        continue
+        except OSError:
+            continue
+    return None
+
+
+def get_import(db: Session, user: User, import_id: uuid.UUID) -> CompilationImport:
+    imp = db.get(CompilationImport, import_id)
+    if imp is None or (imp.user_id != user.id and not user.has_permission("library.manage")):
+        raise NotFound("Compilation import not found.")
+    refresh_source(db, imp)
+    return imp
+
+
+def list_imports(db: Session, user: User) -> list[CompilationImport]:
+    query = select(CompilationImport).order_by(CompilationImport.created_at.desc()).limit(200)
+    if not user.has_permission("library.manage"):
+        query = query.where(CompilationImport.user_id == user.id)
+    return list(db.scalars(query))
+
+
+def chapters_of(db: Session, imp: CompilationImport) -> list[CompilationChapter]:
+    return list(db.scalars(select(CompilationChapter).where(CompilationChapter.import_id == imp.id)
+                           .order_by(CompilationChapter.position)))  # fmt: skip
+
+
+def _new_import(db: Session, user: User, source: CompilationSource, name: str | None) -> CompilationImport:
+    imp = CompilationImport(source_id=source.id, user_id=user.id, name=(name or source.title)[:300],
+                            album=source.title[:500])  # fmt: skip
+    db.add(imp)
+    db.flush()
+    return imp
+
+
+def create_from_track(
+    db: Session, user: User, track_id: uuid.UUID, name: str | None = None
+) -> CompilationImport:
+    """Start from a recording in the library; chapters come from the file or a CUE sheet next to it when present."""
+    track = db.get(Track, track_id)
+    if track is None:
+        raise NotFound("Track not found.")
+    if db.get(VirtualTrack, track.id) is not None:
+        raise ValidationFailed({"track_id": ["this is already a part of a compilation"]})
+    path = _source_path(db, track)
+    source = CompilationSource(kind="track", track_id=track.id, title=track.title, duration_ms=track.duration_ms,
+                               chapters=embedded_chapters(path), cue_sheet=_cue_next_to(path), status="ready",
+                               created_by_id=user.id)  # fmt: skip
+    db.add(source)
+    db.flush()
+    imp = _new_import(db, user, source, name)
+    if track.primary_artists:
+        imp.album_artist = track.primary_artists[0].name
+    if source.chapters:
+        set_chapters(db, imp, source.chapters, origin="chapters")
+    elif source.cue_sheet:
+        parsed = parse.parse_cue(source.cue_sheet)
+        checked = parse.normalize(parsed.chapters, source.duration_ms)
+        if checked.chapters:
+            set_chapters(db, imp, checked.chapters, origin="cue")
+    return imp
+
+
+def create_from_url(db: Session, user: User, url: str, name: str | None = None) -> CompilationImport:
+    """Start from an authorized link: its chapters or description come first; the audio is downloaded through the
+    acquisition engine (authorized sources and approvals apply) and becomes the source when it arrives."""
+    from sonara.providers.acquisition import registry
+    from sonara.providers.acquisition.base import AcquisitionError, InvalidSource
+    from sonara.services import acquisition
+
+    if not user.has_permission("acquisition.request"):
+        raise Forbidden(
+            "You do not have permission to download from links.", details={"missing": ["acquisition.request"]}
+        )
+    try:
+        provider, ref = registry.parse(url)
+    except InvalidSource as exc:
+        raise ValidationFailed({"url": [str(exc)]}) from exc
+    try:
+        media = provider.describe(ref)
+    except AcquisitionError as exc:
+        raise ValidationFailed({"url": [f"couldn't read it: {exc}"]}) from exc
+    result = acquisition.request(db, user, url, title_hint=media.title, artist_hint=media.uploader)
+    job = result.job
+    if job.state in ("failed", "rejected", "cancelled"):
+        raise Conflict(job.message or "This link can't be downloaded.")
+    source = CompilationSource(kind="url", url=ref.canonical_url, provider=provider.id, download_job_id=job.id,
+                               title=media.title[:500], duration_ms=(media.duration_s or 0) * 1000 or None,
+                               description=media.description, chapters=media.chapters, status="downloading",
+                               created_by_id=user.id)  # fmt: skip
+    db.add(source)
+    db.flush()
+    imp = _new_import(db, user, source, name)
+    imp.album_artist = media.artist or media.uploader
+    video_chapters = parse.parse_json({"chapters": media.chapters}).chapters if media.chapters else []
+    for chapters, origin in (
+        (video_chapters, "chapters"),
+        (parse.parse_tracklist(media.description or "").chapters, "description"),
+    ):
+        checked = parse.normalize(chapters, source.duration_ms)
+        if len(checked.chapters) >= 2:
+            set_chapters(db, imp, checked.chapters, origin=origin)
+            break
+    refresh_source(db, imp)
+    return imp
+
+
+def refresh_source(db: Session, imp: CompilationImport) -> CompilationSource:
+    """Follow the download of a link source: ready (with its track) once the audio is in the library."""
+    source = db.get(CompilationSource, imp.source_id)
+    assert source is not None
+    if source.status == "downloading" and source.download_job_id:
+        job = db.get(DownloadJob, source.download_job_id)
+        if job is None or job.state in ("failed", "cancelled", "rejected"):
+            source.status, source.error = "failed", (job.message if job else "The download was removed.")
+        elif job.result_track_id is not None and job.state in ("completed", "skipped"):
+            track = db.get(Track, job.result_track_id)
+            source.track_id, source.status = job.result_track_id, "ready"
+            if track is not None and track.duration_ms:
+                source.duration_ms = track.duration_ms
+        db.flush()
+    return source
+
+
+# --- chapters -------------------------------------------------------------------------------------------------
+
+
+def _clean(raw: dict[str, Any], n: int) -> dict[str, Any]:
+    def text(key: str, limit: int = 500) -> str | None:
+        value = raw.get(key)
+        return value.strip()[:limit] if isinstance(value, str) and value.strip() else None
+
+    start, end = raw.get("start_ms"), raw.get("end_ms")
+    if isinstance(start, bool) or not isinstance(start, int) or start < 0:
+        raise ValidationFailed({f"chapters.{n}.start_ms": ["a whole number of milliseconds"]})
+    if isinstance(end, bool) or not isinstance(end, int) or end <= start:
+        raise ValidationFailed({f"chapters.{n}.end_ms": ["after the start"]})
+    return {"start_ms": start, "end_ms": end, "title": text("title") or f"Track {n + 1}", "artist": text("artist"),
+            "album": text("album"), "excluded": bool(raw.get("excluded")), "uncertain": bool(raw.get("uncertain"))}  # fmt: skip
+
+
+def set_chapters(
+    db: Session, imp: CompilationImport, chapters: list[dict[str, Any]], *, origin: str = "manual"
+) -> list[str]:
+    """Replace the chapters (the editor saves them all at once). Overlaps and spans past the end are refused."""
+    if imp.status not in ("draft", "failed"):
+        raise Conflict("This import has already been processed.")
+    if len(chapters) > MAX_CHAPTERS:
+        raise ValidationFailed({"chapters": [f"at most {MAX_CHAPTERS} chapters"]})
+    rows = sorted((_clean(c, n) for n, c in enumerate(chapters)), key=lambda c: c["start_ms"])
+    source = db.get(CompilationSource, imp.source_id)
+    duration = source.duration_ms if source else None
+    for n, row in enumerate(rows):
+        if duration is not None and row["end_ms"] > duration + 1000:
+            raise ValidationFailed(
+                {f"chapters.{n}.end_ms": [f"after the end of the recording ({parse.fmt(duration)})"]}
+            )
+        if n and row["start_ms"] < rows[n - 1]["end_ms"]:
+            raise ValidationFailed({f"chapters.{n}.start_ms": [f"overlaps “{rows[n - 1]['title']}”"]})
+    db.execute(delete(CompilationChapter).where(CompilationChapter.import_id == imp.id))
+    for position, row in enumerate(rows, start=1):
+        db.add(CompilationChapter(import_id=imp.id, position=position, **row))
+    imp.chapter_origin = origin
+    db.flush()
+    warnings = []
+    if duration is not None and rows:
+        covered = sum(r["end_ms"] - r["start_ms"] for r in rows if not r["excluded"])
+        if covered < duration * 0.5:
+            warnings.append("The chapters cover less than half of the recording.")
+    return warnings
+
+
+def from_text(db: Session, imp: CompilationImport, text: str, fmt: str = "auto") -> dict[str, Any]:
+    """Chapters from a pasted tracklist, CUE sheet or JSON chapter file."""
+    parser = {"auto": parse.detect, "timestamps": parse.parse_tracklist, "cue": parse.parse_cue,
+              "json": parse.parse_json}.get(fmt)  # fmt: skip
+    if parser is None:
+        raise ValidationFailed({"format": ["auto, timestamps, cue or json"]})
+    source = db.get(CompilationSource, imp.source_id)
+    parsed = parser(text)
+    checked = parse.normalize(parsed.chapters, source.duration_ms if source else None)
+    if not checked.chapters:
+        raise ValidationFailed({"text": checked.errors or ["no timestamps found"]})
+    warnings = (
+        parsed.warnings + checked.warnings + set_chapters(db, imp, checked.chapters, origin=parsed.origin)
+    )
+    return {"warnings": warnings, "errors": checked.errors}
+
+
+def from_source(db: Session, imp: CompilationImport, kind: str) -> dict[str, Any]:
+    """Use the chapters found with the source again: ``chapters`` (embedded or video), ``cue`` or ``description``."""
+    source = db.get(CompilationSource, imp.source_id)
+    assert source is not None
+    if kind == "chapters" and source.chapters:
+        parsed = parse.parse_json({"chapters": [{"start_ms": c["start_ms"], "end_ms": c.get("end_ms"), "title": c["title"],
+                                                 "artist": c.get("artist")} if "start_ms" in c else c
+                                                for c in source.chapters]})  # fmt: skip
+    elif kind == "cue" and source.cue_sheet:
+        parsed = parse.parse_cue(source.cue_sheet)
+    elif kind == "description" and source.description:
+        parsed = parse.parse_tracklist(source.description)
+    else:
+        raise NotFound("The source has no such chapter information.")
+    checked = parse.normalize(parsed.chapters, source.duration_ms)
+    if not checked.chapters:
+        raise ValidationFailed({"kind": checked.errors or ["no usable chapters"]})
+    return {
+        "warnings": checked.warnings + set_chapters(db, imp, checked.chapters, origin=kind),
+        "errors": checked.errors,
+    }
+
+
+def from_album(db: Session, imp: CompilationImport, *, album_id: uuid.UUID | None = None,
+               durations_ms: list[int] | None = None) -> dict[str, Any]:  # fmt: skip
+    """Boundaries from an album's track lengths (an album played back to back) or from given lengths."""
+    titles: list[str] = []
+    artists: list[str | None] = []
+    if album_id is not None:
+        tracks = list(db.scalars(select(Track).where(Track.album_id == album_id)
+                                 .order_by(Track.disc_number.nulls_first(), Track.track_number.nulls_last())))  # fmt: skip
+        if not tracks or any(not t.duration_ms for t in tracks):
+            raise ValidationFailed({"album_id": ["an album whose tracks all have a length"]})
+        durations_ms = [t.duration_ms or 0 for t in tracks]
+        titles = [t.title for t in tracks]
+        artists = [t.primary_artists[0].name if t.primary_artists else None for t in tracks]
+    if not durations_ms or any(d <= 0 for d in durations_ms):
+        raise ValidationFailed({"durations_ms": ["positive lengths"]})
+    source = db.get(CompilationSource, imp.source_id)
+    parsed = parse.from_durations(durations_ms, titles or None, artists or None)
+    checked = parse.normalize(parsed.chapters, source.duration_ms if source else None)
+    warnings = checked.warnings + set_chapters(db, imp, checked.chapters, origin="durations")
+    if source and source.duration_ms and abs(sum(durations_ms) - source.duration_ms) > 10_000:
+        warnings.append("The lengths don't add up to the recording's length; check the boundaries.")
+    return {"warnings": warnings, "errors": checked.errors}
+
+
+_SILENCE = re.compile(r"silence_(start|end): (-?\d+(?:\.\d+)?)")
+
+
+def silences(path: Path, *, noise_db: float, min_silence_ms: int) -> list[tuple[int, int]]:
+    """Silent stretches found by FFmpeg's ``silencedetect`` as (start, end) milliseconds."""
+    binary = ffmpeg()
+    if binary is None:
+        raise ServiceUnavailable("Silence detection needs FFmpeg, which is not installed.")
+    command = [binary, "-nostdin", "-hide_banner", "-i", str(path), "-af",
+               f"silencedetect=noise={noise_db:g}dB:d={min_silence_ms / 1000:g}", "-f", "null", "-"]  # fmt: skip
+    try:
+        result = subprocess.run(  # noqa: S603
+            command, capture_output=True, timeout=1800, check=False, creationflags=_flags()
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise ServiceUnavailable("Silence detection took too long.") from exc
+    found: list[tuple[int, int]] = []
+    start: int | None = None
+    for kind, value in _SILENCE.findall(result.stderr.decode("utf-8", "replace")):
+        ms = max(0, int(float(value) * 1000))
+        if kind == "start":
+            start = ms
+        elif start is not None:
+            found.append((start, ms))
+            start = None
+    return found
+
+
+def detect_silence(db: Session, imp: CompilationImport, *, noise_db: float | None = None,
+                   min_silence_ms: int | None = None) -> dict[str, Any]:  # fmt: skip
+    """Boundaries at the middle of silent stretches. Detected boundaries are marked uncertain: continuous mixes
+    rarely have clean gaps, so check them before processing."""
+    cfg = config(db)
+    source = refresh_source(db, imp)
+    if source.track_id is None:
+        raise Conflict("The recording isn't in the library yet.")
+    track = db.get(Track, source.track_id)
+    assert track is not None
+    gaps = silences(_source_path(db, track), noise_db=noise_db if noise_db is not None else cfg.silence_noise_db,
+                    min_silence_ms=min_silence_ms or cfg.silence_min_ms)  # fmt: skip
+    duration = source.duration_ms or track.duration_ms
+    cuts = [0] + [(a + b) // 2 for a, b in gaps if a > 0 and (duration is None or b < duration)]
+    chapters = [parse.Chapter(start_ms=s, title=f"Part {n + 1}") for n, s in enumerate(cuts)]
+    checked = parse.normalize(chapters, duration, min_length_ms=cfg.min_segment_s * 1000)
+    rows = [{**c, "uncertain": True} for c in checked.chapters]
+    if len(rows) < 2:
+        return {"warnings": ["No usable silences were found; add boundaries by hand."], "errors": checked.errors,
+                "found": len(gaps)}  # fmt: skip
+    warnings = checked.warnings + set_chapters(db, imp, rows, origin="silence")
+    return {"warnings": warnings, "errors": checked.errors, "found": len(gaps)}
+
+
+def update_details(db: Session, imp: CompilationImport, fields: dict[str, Any]) -> CompilationImport:
+    if imp.status not in ("draft", "failed"):
+        raise Conflict("This import has already been processed.")
+    for key in ("name", "album", "album_artist"):
+        if key in fields:
+            value = (fields[key] or "").strip()
+            if key == "name" and not value:
+                raise ValidationFailed({"name": ["enter a name"]})
+            setattr(imp, key, value[:500] or None if key != "name" else value[:300])
+    db.flush()
+    return imp
+
+
+# --- processing -----------------------------------------------------------------------------------------------
+
+
+def start(db: Session, user: User, imp: CompilationImport, *, mode: str, root_id: uuid.UUID | None,
+          original: str, create_playlist: bool, accurate: bool, skip_duplicates: bool) -> CompilationImport:  # fmt: skip
+    if imp.status not in ("draft", "failed"):
+        raise Conflict("This import is already processing or done.")
+    source = refresh_source(db, imp)
+    if source.status != "ready" or source.track_id is None:
+        raise Conflict("The recording isn't in the library yet." if source.status == "downloading"
+                       else f"The source can't be used: {source.error or source.status}.")  # fmt: skip
+    rows = [c for c in chapters_of(db, imp) if not c.excluded]
+    if not rows:
+        raise ValidationFailed({"chapters": ["add at least one chapter that isn't excluded"]})
+    if mode not in ("split", "virtual"):
+        raise ValidationFailed({"mode": ["split or virtual"]})
+    if original not in ("keep", "archive", "remove"):
+        raise ValidationFailed({"original": ["keep, archive or remove"]})
+    if mode == "virtual" and original != "keep":
+        raise ValidationFailed({"original": ["virtual tracks play the original, so it is kept"]})
+    if original == "remove" and source.kind != "url":
+        raise ValidationFailed({"original": ["only a recording downloaded for this import can be removed"]})
+    if mode == "split":
+        if not user.has_permission("library.manage"):
+            raise Forbidden("Splitting into files needs permission to manage the library.",
+                            details={"missing": ["library.manage"]})  # fmt: skip
+        if ffmpeg() is None:
+            raise ServiceUnavailable(
+                "Splitting needs FFmpeg, which is not installed. Virtual tracks don't need it."
+            )
+        root = _destination(db, root_id)
+        root_id = root.id
+    if original == "archive" and not user.has_permission("library.manage"):
+        raise Forbidden("Archiving the original needs permission to manage the library.")
+    imp.mode, imp.status, imp.error, imp.started_at = mode, "processing", None, utcnow()
+    imp.options = {"root_id": str(root_id) if root_id else None, "original": original, "create_playlist": create_playlist,
+                   "accurate": accurate, "skip_duplicates": skip_duplicates}  # fmt: skip
+    db.execute(update(CompilationChapter).where(CompilationChapter.import_id == imp.id)
+               .values(status="pending", error=None, track_id=None))  # fmt: skip
+    db.flush()
+    dispatch.enqueue_after_commit(db, "compilations.process", queue="default", import_id=str(imp.id))
+    return imp
+
+
+def _destination(db: Session, root_id: uuid.UUID | None) -> LibraryRoot:
+    from sonara.services import acquisition
+
+    root = (
+        db.get(LibraryRoot, root_id)
+        if root_id
+        else acquisition.destination_root(db, acquisition.settings(db))
+    )
+    if root is None or not root.enabled:
+        raise ValidationFailed({"root_id": ["choose a library"]})
+    if root.read_only:
+        raise ValidationFailed({"root_id": ["this library is read-only"]})
+    return root
+
+
+def cancel(db: Session, imp: CompilationImport) -> CompilationImport:
+    if imp.status == "processing":
+        imp.status, imp.finished_at, imp.error = "cancelled", utcnow(), "Cancelled."
+    elif imp.status == "draft":
+        imp.status = "cancelled"
+    db.flush()
+    return imp
+
+
+def delete_import(db: Session, imp: CompilationImport, *, remove_virtual_tracks: bool = False) -> None:
+    """Delete the import record. Files and playlists it made stay; its virtual tracks (which own no file) are
+    removed too when asked."""
+    if imp.status == "processing":
+        raise Conflict("Cancel the import first.")
+    if remove_virtual_tracks:
+        made = list(db.scalars(select(VirtualTrack.track_id).where(VirtualTrack.import_id == imp.id)))
+        if made:
+            db.execute(delete(Track).where(Track.id.in_(made)))
+    source = db.get(CompilationSource, imp.source_id)
+    db.delete(imp)
+    db.flush()
+    if (
+        source is not None
+        and db.scalar(select(CompilationImport.id).where(CompilationImport.source_id == source.id)) is None
+    ):
+        db.delete(source)
+    db.flush()
+
+
+def run(import_id: uuid.UUID) -> str:
+    """Worker: process an import (split or virtual). Returns the final status."""
+    from sonara.db.session import session_scope
+
+    with session_scope() as db:
+        imp = db.get(CompilationImport, import_id)
+        if imp is None or imp.status != "processing":
+            return "skipped"
+        try:
+            report = _split(db, imp) if imp.mode == "split" else _virtual(db, imp)
+        except Exception as exc:
+            logger.exception("compilation import failed", extra={"import_id": str(import_id)})
+            db.rollback()
+            imp = db.get(CompilationImport, import_id)
+            assert imp is not None
+            imp.status, imp.error, imp.finished_at = "failed", str(exc)[:1000], utcnow()
+            return "failed"
+        db.flush()
+        db.refresh(imp, attribute_names=["status"])
+        if imp.status == "cancelled":
+            imp.report = {**report, "cancelled": True}
+            return "cancelled"
+        imp.report, imp.status, imp.finished_at = report, "completed", utcnow()
+        _notify(db, imp)
+        return "completed"
+
+
+def _notify(db: Session, imp: CompilationImport) -> None:
+    from sonara.services import notifications
+
+    made = imp.report.get("created", 0)
+    notifications.notify(db, imp.user_id, "imports", f"“{imp.name}” is split into {made} tracks",
+                         f"{imp.report.get('duplicates', 0)} were already in your library." if imp.report.get("duplicates")
+                         else "", data={"kind": "compilation", "import_id": str(imp.id)})  # fmt: skip
+
+
+def _people(
+    db: Session, imp: CompilationImport, chapter: CompilationChapter, source_track: Track
+) -> tuple[str, str, str]:
+    lead = source_track.primary_artists[0].name if source_track.primary_artists else "Unknown Artist"
+    artist = chapter.artist or imp.album_artist or lead
+    album = chapter.album or imp.album or imp.name
+    return artist, album, imp.album_artist or artist
+
+
+def _playlist(db: Session, imp: CompilationImport, track_ids: list[uuid.UUID]) -> uuid.UUID | None:
+    if not imp.options.get("create_playlist", True) or not track_ids:
+        return None
+    from sonara.services import playlists
+
+    owner = db.get(User, imp.user_id)
+    assert owner is not None
+    playlist = playlists.create_playlist(db, owner, name=imp.name[:200], description="Made from a compilation.",
+                                         folder_id=None, visibility="private")  # fmt: skip
+    playlists.add_tracks(db, playlist, owner, track_ids=track_ids)
+    return playlist.id
+
+
+def _virtual(db: Session, imp: CompilationImport) -> dict[str, Any]:
+    from sonara.services.library.catalog import (
+        CatalogCache,
+        get_or_create_album,
+        get_or_create_artist,
+        refresh_search_text,
+        set_role_links,
+    )
+    from sonara.services.library.text import fold
+
+    source = db.get(CompilationSource, imp.source_id)
+    assert source is not None
+    assert source.track_id is not None
+    original = db.get(Track, source.track_id)
+    assert original is not None
+    cache = CatalogCache()
+    made: list[uuid.UUID] = []
+    for chapter in chapters_of(db, imp):
+        if chapter.excluded:
+            chapter.status = "skipped"
+            continue
+        artist, album, album_artist = _people(db, imp, chapter, original)
+        artist_id = get_or_create_artist(db, artist, None, cache)
+        album_id = get_or_create_album(
+            db, album, get_or_create_artist(db, album_artist, None, cache), None, cache
+        )
+        track = Track(title=chapter.title, title_normalized=fold(chapter.title)[:500], album_id=album_id,
+                      track_number=chapter.position, duration_ms=chapter.end_ms - chapter.start_ms,
+                      release_year=original.release_year, available=original.available,
+                      field_sources={"title": "compilation", "artists": "compilation", "album": "compilation"})  # fmt: skip
+        db.add(track)
+        db.flush()
+        set_role_links(track, "primary", [artist_id])
+        db.flush()
+        refresh_search_text(db, track)
+        db.add(VirtualTrack(track_id=track.id, source_track_id=original.id, start_ms=chapter.start_ms,
+                            end_ms=chapter.end_ms, import_id=imp.id))  # fmt: skip
+        chapter.track_id, chapter.status = track.id, "done"
+        made.append(track.id)
+    db.flush()
+    imp.playlist_id = _playlist(db, imp, made)
+    return {"mode": "virtual", "created": len(made), "duplicates": 0, "failed": 0,
+            "excluded": sum(1 for c in chapters_of(db, imp) if c.excluded), "playlist_id": str(imp.playlist_id) if imp.playlist_id else None,
+            "original": "kept"}  # fmt: skip
+
+
+def _codec_plan(audio: AudioFile, accurate: bool) -> tuple[list[str], str]:
+    """(FFmpeg output options, extension) for one chapter."""
+    codec = (audio.codec or "").lower()
+    if codec in LOSSLESS or audio.lossless:
+        return ["-c:a", "flac"], ".flac"  # decoded and re-encoded losslessly: exact boundaries, no loss
+    extension = EXTENSIONS.get(codec)
+    if extension is None:
+        return ["-c:a", "libopus", "-b:a", "192k"], ".opus"
+    if not accurate:
+        return ["-c:a", "copy"], extension
+    encoders = {"mp3": ["-c:a", "libmp3lame", "-q:a", "0"], "aac": ["-c:a", "aac", "-b:a", "256k"],
+                "opus": ["-c:a", "libopus", "-b:a", "192k"], "vorbis": ["-c:a", "libvorbis", "-q:a", "7"]}  # fmt: skip
+    return encoders.get(codec, ["-c:a", "copy"]), extension
+
+
+def extract(source: Path, target: Path, start_ms: int, end_ms: int, options: list[str]) -> None:
+    binary = ffmpeg()
+    if binary is None:
+        raise ServiceUnavailable("FFmpeg is not installed.")
+    command = [binary, "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-ss", f"{start_ms / 1000:.3f}",
+               "-to", f"{end_ms / 1000:.3f}", "-i", str(source), "-map", "0:a:0", "-map_metadata", "-1",
+               "-vn", *options, str(target)]  # fmt: skip
+    result = subprocess.run(command, capture_output=True, timeout=1800, check=False, creationflags=_flags())  # noqa: S603
+    if result.returncode != 0 or not target.is_file() or target.stat().st_size == 0:
+        raise RuntimeError(result.stderr.decode("utf-8", "replace")[-500:] or "FFmpeg failed")
+
+
+def _tag(
+    path: Path, *, title: str, artist: str, album: str, album_artist: str, number: int, total: int
+) -> None:
+    from mutagen import File as MutagenFile
+
+    audio = MutagenFile(path, easy=True)
+    if audio is None:
+        return
+    audio["title"], audio["artist"], audio["album"] = title, artist, album
+    audio["albumartist"] = album_artist
+    audio["tracknumber"] = f"{number}/{total}"
+    audio.save()
+
+
+def _split(db: Session, imp: CompilationImport) -> dict[str, Any]:
+    from sonara.core.paths import safe_join
+    from sonara.services.inbox import fileops
+    from sonara.services.inbox.service import find_duplicate
+    from sonara.services.library import organize
+    from sonara.services.library.ingest import ingest_file
+
+    source = db.get(CompilationSource, imp.source_id)
+    assert source is not None
+    assert source.track_id is not None
+    original = db.get(Track, source.track_id)
+    assert original is not None
+    assert original.primary_audio_file is not None
+    src_path = _source_path(db, original)
+    root = _destination(db, uuid.UUID(imp.options["root_id"]) if imp.options.get("root_id") else None)
+    options, extension = _codec_plan(original.primary_audio_file, bool(imp.options.get("accurate")))
+    template = root.organization_template or "{album_artist}/{album}/{track} - {title}.{ext}"
+    work = Path(get_settings().data_dir) / "compilations" / "work" / str(imp.id)
+    work.mkdir(parents=True, exist_ok=True)
+    rows = chapters_of(db, imp)
+    total = sum(1 for c in rows if not c.excluded)
+    made: list[uuid.UUID] = []
+    playlist_ids: list[uuid.UUID] = []
+    counts = {"created": 0, "duplicates": 0, "failed": 0}
+    unknown: list[uuid.UUID] = []
+    try:
+        for chapter in rows:
+            db.flush()
+            db.refresh(imp, attribute_names=["status"])
+            if imp.status == "cancelled":
+                break
+            if chapter.excluded:
+                chapter.status = "skipped"
+                continue
+            artist, album, album_artist = _people(db, imp, chapter, original)
+            temp = work / f"{chapter.position:03d}{extension}"
+            try:
+                extract(src_path, temp, chapter.start_ms, chapter.end_ms, options)
+                _tag(temp, title=chapter.title, artist=artist, album=album, album_artist=album_artist,
+                     number=chapter.position, total=total)  # fmt: skip
+                digest = fileops.checksum(temp)
+                raw, duration = _fingerprint(temp)
+                duplicate = find_duplicate(db, digest, raw, duration, temp.stat().st_size)
+                if duplicate is not None and imp.options.get("skip_duplicates", True):
+                    chapter.track_id, chapter.status = duplicate[0], "duplicate"
+                    counts["duplicates"] += 1
+                    playlist_ids.append(duplicate[0])
+                    temp.unlink(missing_ok=True)
+                    continue
+                values = organize.template_values(artist=artist, album_artist=album_artist, album=album,
+                                                  title=chapter.title, year=original.release_year,
+                                                  track=chapter.position, source="compilation")  # fmt: skip
+                relative = organize.unique_path(Path(root.path), organize.render(template, values, extension))
+                target = safe_join(Path(root.path), relative)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                fileops.transfer(
+                    temp, target, "move", expected=digest
+                )  # verified when it crosses filesystems
+                audio = ingest_file(db, root, relative, target, fallback=(chapter.title, artist, album))
+                if raw is not None:
+                    from sonara.services.recognition import store
+
+                    store.remember(db, audio, target, duration, raw)
+                chapter.track_id, chapter.status = audio.track_id, "done"
+                counts["created"] += 1
+                if audio.track_id is not None:
+                    made.append(audio.track_id)
+                    playlist_ids.append(audio.track_id)
+                    if not chapter.artist and not imp.album_artist:
+                        unknown.append(audio.track_id)
+            except Exception as exc:
+                chapter.status, chapter.error = "failed", str(exc)[:500]
+                counts["failed"] += 1
+                temp.unlink(missing_ok=True)
+            db.flush()
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    if made:
+        from sonara.services.metadata.enrichment import request_refresh
+        from sonara.services.recognition.service import queue_tracks
+
+        request_refresh(db, made)
+        if unknown:
+            queue_tracks(db, unknown)  # songs nobody named: identify them
+    imp.playlist_id = _playlist(db, imp, playlist_ids)
+    action = _original(db, imp, source, original)
+    return {"mode": "split", **counts, "excluded": sum(1 for c in rows if c.excluded),
+            "playlist_id": str(imp.playlist_id) if imp.playlist_id else None, "original": action,
+            "root": root.name}  # fmt: skip
+
+
+def _fingerprint(path: Path) -> tuple[Any, float]:
+    from sonara.services.analysis import fingerprint as fp
+
+    if fp.fpcalc_binary() is None:
+        return None, 0.0
+    try:
+        duration, raw = fp.fingerprint_file(path)
+        return raw, duration
+    except Exception:
+        return None, 0.0
+
+
+def _original(db: Session, imp: CompilationImport, source: CompilationSource, original: Track) -> str:
+    """Keep, archive or (for downloads made for this import only) remove the original, after verification."""
+    action = imp.options.get("original", "keep")
+    if action == "keep":
+        return "kept"
+    from sonara.core.paths import safe_join
+    from sonara.services.library.catalog import refresh_availability
+
+    audio = original.primary_audio_file
+    if audio is None or audio.library_root.read_only:
+        return "kept (read-only library)"
+    path = safe_join(Path(audio.library_root.path), audio.relative_path)
+    if action == "archive":
+        archive = Path(get_settings().data_dir) / "compilations" / "archive"
+        archive.mkdir(parents=True, exist_ok=True)
+        target = archive / f"{imp.id}{path.suffix}"
+        shutil.move(str(path), target)
+        outcome = f"archived to {target.name}"
+    elif action == "remove" and source.kind == "url":
+        path.unlink(missing_ok=True)
+        outcome = "removed"
+    else:
+        return "kept"
+    audio.status, audio.missing_since = "missing", utcnow()
+    db.flush()
+    refresh_availability(db, [original.id])
+    return outcome
+
+
+# --- virtual track playback ------------------------------------------------------------------------------------
+
+
+def segment(db: Session, track: Track) -> VirtualTrack | None:
+    return db.get(VirtualTrack, track.id)
+
+
+def segment_file(db: Session, virtual: VirtualTrack) -> tuple[Path, str]:
+    """The span of the original as a file (cut once with FFmpeg and cached), with its media type."""
+    from sonara.services.library import streaming, transcode
+
+    original = db.get(Track, virtual.source_track_id)
+    if original is None:
+        raise NotFound("The recording this part comes from is gone.")
+    target = streaming.resolve(db, original)
+    options, extension = _codec_plan(target.audio_file, accurate=False)
+    if options[1] == "flac":
+        options, extension = ["-c:a", "flac"], ".flac"
+    cache = transcode.cache_dir() / "segments"
+    cache.mkdir(parents=True, exist_ok=True)
+    path = cache / f"{virtual.track_id}-{virtual.start_ms}-{virtual.end_ms}{extension}"
+    if not path.is_file():
+        if ffmpeg() is None:
+            raise ServiceUnavailable("Playing part of a recording as its own stream needs FFmpeg. Players can play the "
+                                     "original from the segment's start instead.")  # fmt: skip
+        temp = path.with_suffix(path.suffix + ".partial")
+        extract(target.path, temp, virtual.start_ms, virtual.end_ms, options)
+        temp.replace(path)
+    media = {".flac": "audio/flac", ".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".opus": "audio/ogg",
+             ".ogg": "audio/ogg", ".wav": "audio/wav"}.get(extension, "application/octet-stream")  # fmt: skip
+    return path, media
+
+
+def materialize(
+    db: Session, user: User, imp: CompilationImport, *, root_id: uuid.UUID | None
+) -> CompilationImport:
+    """Turn the virtual tracks of an import into files (a new split of the same chapters)."""
+    if imp.mode != "virtual" or imp.status != "completed":
+        raise Conflict("Only completed virtual imports can be turned into files.")
+    copy = CompilationImport(source_id=imp.source_id, user_id=user.id, name=imp.name, album=imp.album,
+                             album_artist=imp.album_artist, chapter_origin=imp.chapter_origin)  # fmt: skip
+    db.add(copy)
+    db.flush()
+    for chapter in chapters_of(db, imp):
+        db.add(CompilationChapter(import_id=copy.id, position=chapter.position, start_ms=chapter.start_ms,
+                                  end_ms=chapter.end_ms, title=chapter.title, artist=chapter.artist, album=chapter.album,
+                                  excluded=chapter.excluded, uncertain=chapter.uncertain))  # fmt: skip
+    db.flush()
+    return start(db, user, copy, mode="split", root_id=root_id, original="keep", create_playlist=True, accurate=False,
+                 skip_duplicates=True)  # fmt: skip

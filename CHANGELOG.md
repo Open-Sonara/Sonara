@@ -5,6 +5,16 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 ## [Unreleased]
 
 ### Added
+- Compilation importer (Phase 20 backend): long recordings become tracks. Album compilations, DJ mixes, soundtracks, concerts, videos with several songs and files with CUE sheets all work.
+  - **Sources:** a track already in the library, or an authorized link downloaded through the acquisition engine.
+  - **Where chapters come from:** embedded chapters, CUE sheets, JSON chapter files, video chapters, descriptions, pasted tracklists, album track lengths, or silence detection (marked uncertain).
+  - **Tracklist parsing:** a forgiving parser for MM:SS and HH:MM:SS timestamps, ranges, track numbers, artist–title pairs and every common separator.
+  - **Editing:** the chapters are checked and edited before processing.
+  - **Virtual tracks:** parts that play a span of the original, with no copies. They can be turned into files later.
+  - **Splitting:** FFmpeg cuts the parts (stream copy or exact re-encode) with duplicate checks, recognition for unnamed songs and MusicBrainz enrichment.
+  - **Every import** makes a playlist in the original order and a report.
+  - **Originals** are kept, archived, or removed (downloads only); files you already owned are never deleted.
+  - New: `/api/v1/compilations`, tracks' `segment`, the `compilations` settings group, migration 0032.
 - Modules and event webhooks (Phase 19 backend):
   - **Modules** are third-party extensions that run as their own services and are described by a manifest. Sonara checks compatibility, and administrators review the permissions a module asks for before enabling it.
   - **Service accounts:** each module gets a service account that can't sign in and an API key limited to its granted permissions.

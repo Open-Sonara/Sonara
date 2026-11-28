@@ -97,7 +97,16 @@ def stream_track(
     ``formats`` lists the codecs the client can play (``flac,opus,aac,mp3``); without it the common browser set
     is assumed. ``X-Sonara-Transcoded`` names the codec and bitrate of a transcode.
     """
-    target = streaming.resolve(db, browse.get_track(db, track_id))
+    track = browse.get_track(db, track_id)
+    from sonara.services.compilations import service as compilations
+
+    virtual = compilations.segment(db, track)
+    if virtual is not None:
+        # A part of a compilation: its span of the original, cut once and cached.
+        path, media_type = compilations.segment_file(db, virtual)
+        return FileResponse(path, media_type=media_type, content_disposition_type="inline",
+                            headers={"Cache-Control": "private, max-age=3600", "Accept-Ranges": "bytes"})  # fmt: skip
+    target = streaming.resolve(db, track)
     accept = {f.strip().lower() for f in formats.split(",") if f.strip()} if formats else None
     choice = transcode.plan(db, user, target.audio_file, quality=quality, bitrate=bitrate, accept=accept,
                             device_id=device_id)  # fmt: skip
@@ -142,7 +151,17 @@ def stream_info(
     device_id: uuid.UUID | None = None,
 ) -> StreamInfoOut:
     """What a stream request would send, without sending it (for quality badges in the player)."""
-    target = streaming.resolve(db, browse.get_track(db, track_id))
+    track = browse.get_track(db, track_id)
+    from sonara.services.compilations import service as compilations
+
+    virtual = compilations.segment(db, track)
+    if virtual is not None:
+        source = browse.get_track(db, virtual.source_track_id)
+        audio = streaming.resolve(db, source).audio_file
+        return StreamInfoOut(url=f"/api/v1/tracks/{track_id}/stream", transcoded=False, quality="original",
+                             codec=audio.codec, bitrate_kbps=audio.bitrate_kbps, lossless=audio.lossless,
+                             sample_rate_hz=audio.sample_rate_hz, reason="segment")  # fmt: skip
+    target = streaming.resolve(db, track)
     accept = {f.strip().lower() for f in formats.split(",") if f.strip()} if formats else None
     choice = transcode.plan(db, user, target.audio_file, quality=quality, bitrate=bitrate, accept=accept,
                             device_id=device_id)  # fmt: skip

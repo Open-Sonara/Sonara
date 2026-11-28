@@ -84,6 +84,9 @@ DESTINATIONS: tuple[Destination, ...] = (
     Destination(
         "subscriptions", "Subscriptions", "management", "imports.create", "Followed external playlists."
     ),
+    Destination(
+        "compilations", "Compilation imports", "management", "imports.create", "Long recordings into tracks."
+    ),
     Destination("inbox", "Watched folders", "management", "library.manage", "Sonara Inbox."),
     Destination("quarantine", "Quarantine", "management", "library.manage"),
     Destination("recognition", "Unidentified tracks", "management", "metadata.edit"),

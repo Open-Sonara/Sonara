@@ -175,6 +175,13 @@ def inbox_run(entity_id: str | None = None, run_id: str | None = None) -> dict[s
     return service.run_pending(uuid.UUID(run_id) if run_id else None)
 
 
+@celery_app.task(name="compilations.process", queue="default")
+def compilations_process(import_id: str) -> str:
+    from sonara.services.compilations import service
+
+    return service.run(uuid.UUID(import_id))
+
+
 @celery_app.task(name="hooks.deliver", queue="default")
 def hooks_deliver(delivery_id: str) -> str:
     from sonara.services import hooks

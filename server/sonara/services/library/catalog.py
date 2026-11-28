@@ -472,12 +472,21 @@ def refresh_availability(db: Session, track_ids: list[uuid.UUID]) -> None:
             )
             .execution_options(synchronize_session=False)
         )
+        # Parts of a compilation (virtual tracks) are available exactly when their recording is.
+        db.execute(
+            text("UPDATE tracks t SET available = src.available FROM virtual_tracks v JOIN tracks src "
+                 "ON src.id = v.source_track_id WHERE v.track_id = t.id AND v.source_track_id = ANY(:ids)"),
+            {"ids": list(chunk)},
+        )  # fmt: skip
 
 
 def prune_orphans(db: Session) -> None:
     """Remove tracks without audio files, then albums and artists nothing references."""
     db.execute(
-        text("DELETE FROM tracks t WHERE NOT EXISTS (SELECT 1 FROM audio_files af WHERE af.track_id = t.id)")
+        text(
+            "DELETE FROM tracks t WHERE NOT EXISTS (SELECT 1 FROM audio_files af WHERE af.track_id = t.id)"
+            " AND NOT EXISTS (SELECT 1 FROM virtual_tracks v WHERE v.track_id = t.id)"
+        )  # parts of a compilation
     )
     db.execute(text("DELETE FROM albums a WHERE NOT EXISTS (SELECT 1 FROM tracks t WHERE t.album_id = a.id)"))
     db.execute(

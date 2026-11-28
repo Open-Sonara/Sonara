@@ -5,6 +5,7 @@ from sonara.api.v1 import (
     auth,
     catalog,
     categories,
+    compilations,
     developer,
     devices,
     duplicates,
@@ -73,5 +74,6 @@ for module in (
     videos,
     workspace,
     modules,
+    compilations,
 ):
     router.include_router(module.router)

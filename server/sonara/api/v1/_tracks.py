@@ -48,6 +48,7 @@ def track_outs(db: Session, user: User, tracks: Sequence[Track]) -> list[TrackOu
 
     kinds = versions.active_types(db, ids)
     works = versions.primary_compositions(db, ids)
+    segments = _segments(db, ids)
     outs = [
         TrackOut.from_track(
             t,
@@ -62,7 +63,22 @@ def track_outs(db: Session, user: User, tracks: Sequence[Track]) -> list[TrackOu
         out.has_video = out.id in with_video
         out.version_types = kinds.get(out.id, [])
         out.composition_id = works.get(out.id)
+        out.segment = segments.get(out.id)
     return outs
+
+
+def _segments(db: Session, ids: list[uuid.UUID]) -> dict[uuid.UUID, Any]:
+    if not ids:
+        return {}
+    from sqlalchemy import select
+
+    from sonara.core.sql import in_values
+    from sonara.models import VirtualTrack
+    from sonara.schemas.library import Segment
+
+    return {v.track_id: Segment(source_track_id=v.source_track_id, start_ms=v.start_ms, end_ms=v.end_ms,
+                                source_stream_url=f"/api/v1/tracks/{v.source_track_id}/stream")
+            for v in db.scalars(select(VirtualTrack).where(in_values(VirtualTrack.track_id, ids)))}  # fmt: skip
 
 
 def _with_video(db: Session, ids: list[uuid.UUID]) -> set[uuid.UUID]:

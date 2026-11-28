@@ -68,6 +68,13 @@ def loudness_for(audio: Any, lufs: float | None) -> Loudness | None:
     return None
 
 
+class Segment(Schema):
+    source_track_id: uuid.UUID
+    start_ms: int
+    end_ms: int
+    source_stream_url: str
+
+
 class TrackOut(Schema):
     id: uuid.UUID
     title: str
@@ -92,6 +99,7 @@ class TrackOut(Schema):
     has_video: bool = False  # a confirmed music video is linked
     version_types: list[str] = Field(default_factory=list)  # cover, nightcore, live… (not rejected)
     composition_id: uuid.UUID | None = None  # the composition it performs, when known
+    segment: Segment | None = None  # a part of a compilation: plays this span of another track's file
 
     @classmethod
     def from_track(
