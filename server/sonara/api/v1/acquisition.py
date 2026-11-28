@@ -107,7 +107,7 @@ class SourceOut(Schema):
 class SourceIn(Schema):
     scope_type: Literal["video", "track", "playlist", "channel", "provider"]
     url: str | None = Field(default=None, max_length=2048)
-    provider: Literal["youtube", "jamendo", "internet_archive", "feeds"] = Field(
+    provider: Literal["youtube", "jamendo", "internet_archive", "soundcloud", "feeds"] = Field(
         default="youtube", description="With scope_type provider: which provider to authorize entirely."
     )
     label: str = Field(default="", max_length=200)

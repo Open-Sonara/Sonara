@@ -8,6 +8,8 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 - Phase 24:
   - Recognition modules granted the new `recognition:audio` permission receive a 15-second clip with each request and are asked about microphone recordings, before the paid services.
   - A "simple" sidebar style (`left.style`), with the main pages and a plain list of playlists, and a Simple Sidebar layout preset.
+  - TIDAL (`SONARA_TIDAL_CLIENT_ID`/`_SECRET`): catalog search and link imports through TIDAL's developer platform, metadata only. People can connect their TIDAL account (`/integrations/tidal`) to list and import their own playlists, private ones included.
+  - SoundCloud (`SONARA_SOUNDCLOUD_CLIENT_ID`/`_SECRET`): search, link imports and downloads of tracks their artists made downloadable; without an app, single track links are described through oEmbed. Download requests can carry an API token, which is never sent on to another host.
 - Phase 23, completing §36–39 (backend):
   - Recognition can ask AudD (`SONARA_AUDD_API_TOKEN`) and ACRCloud (`SONARA_ACRCLOUD_*`) with a 15-second clip when Sonara's database and AcoustID weren't conclusive, within a daily limit (`paid_daily_limit`).
   - Listeners can identify music playing nearby: `POST /recognition/listen` takes a few seconds recorded in the browser, sends them to AudD or ACRCloud and keeps nothing.

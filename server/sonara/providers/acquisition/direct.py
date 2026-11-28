@@ -8,6 +8,7 @@ administrator's authorization:
 * **Internet Archive** only downloads files of items with a Creative Commons or public-domain license, and never
   access-restricted items.
 * **Feeds** only download an item's enclosure, the file the publisher distributes for download.
+* **SoundCloud** only downloads tracks their artist made downloadable, through the official API (app credentials).
 
 References are canonical URLs built by Sonara (see each ``parse``), never raw user input passed elsewhere.
 Scopes for grants: a single ``track``, a ``channel`` (a Jamendo artist, an archive item, a feed) or the whole provider.
@@ -34,13 +35,17 @@ from sonara.providers.acquisition.base import (
     ProgressSink,
     SourceRef,
 )
-from sonara.providers.catalog import archive, feeds, jamendo
+from sonara.providers.catalog import archive, feeds, jamendo, soundcloud
 from sonara.providers.catalog.base import AuthRequired, NotFoundError, ProviderError, Unavailable
 
 AUDIO_SUFFIXES = {".mp3", ".m4a", ".aac", ".ogg", ".oga", ".opus", ".flac", ".wav", ".aif", ".aiff"}
 _TYPES = {"audio/mpeg": ".mp3", "audio/mp3": ".mp3", "audio/mp4": ".m4a", "audio/x-m4a": ".m4a", "audio/aac": ".aac",
           "audio/ogg": ".ogg", "audio/opus": ".opus", "audio/flac": ".flac", "audio/x-flac": ".flac",
           "audio/wav": ".wav", "audio/x-wav": ".wav", "audio/aiff": ".aiff", "audio/x-aiff": ".aiff"}  # fmt: skip
+
+
+def _mapping(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
 
 
 def _provider_error(exc: ProviderError) -> AcquisitionError:
@@ -64,7 +69,8 @@ def _suffix(url: str, content_type: str | None, fallback: str = ".mp3") -> str:
     return guessed if guessed in AUDIO_SUFFIXES else fallback
 
 
-def fetch_file(url: str, workdir: Path, progress: ProgressSink, *, max_bytes: int) -> Path:
+def fetch_file(url: str, workdir: Path, progress: ProgressSink, *, max_bytes: int,
+               headers: dict[str, str] | None = None) -> Path:  # fmt: skip
     """Download one file into ``workdir`` with progress and cancellation; returns the path with a fitting suffix."""
     workdir.mkdir(parents=True, exist_ok=True)
     temp = workdir / "download.part"
@@ -73,7 +79,9 @@ def fetch_file(url: str, workdir: Path, progress: ProgressSink, *, max_bytes: in
         return progress(Progress(downloaded_bytes=done, total_bytes=total))
 
     try:
-        final, content_type = outbound.download(url, temp, max_bytes=max_bytes, progress=report)
+        final, content_type = outbound.download(
+            url, temp, max_bytes=max_bytes, progress=report, headers=headers
+        )
     except InterruptedError as exc:
         raise AcquisitionError("Cancelled.", "cancelled") from exc
     except outbound.UnsafeDestination as exc:
@@ -322,3 +330,91 @@ class FeedProvider(_Direct):
     def acquire(self, ref: SourceRef, workdir: Path, progress: ProgressSink, *, max_bytes: int) -> Path:
         _, item = self._item(ref)
         return fetch_file(item.enclosure, workdir, progress, max_bytes=max_bytes)
+
+
+# --- SoundCloud --------------------------------------------------------------------------------------------------------
+
+
+class SoundCloudProvider(_Direct):
+    id = "soundcloud"
+    name = "SoundCloud"
+    _API_TRACK = re.compile(r"^https://api\.soundcloud\.com/tracks/(?:soundcloud:tracks:)?(\d{1,20})$")
+
+    def parse(self, url: str) -> SourceRef:
+        text = url.strip().split("#", 1)[0]
+        m = self._API_TRACK.match(text)
+        if m:
+            return SourceRef(self.id, "track", m[1], f"https://api.soundcloud.com/tracks/{m[1]}")
+        ref = soundcloud.SoundCloud().parse_url(text)
+        if ref is None:
+            raise InvalidSource("not a SoundCloud link")
+        if soundcloud.credentials() is None:
+            raise InvalidSource("SoundCloud downloads need SoundCloud app credentials")
+        try:
+            item = soundcloud.SoundCloud()._resolve(text)
+        except ProviderError as exc:
+            raise InvalidSource(str(exc)) from exc
+        item_id = soundcloud.urn_id(item.get("urn")) or str(item.get("id") or "")
+        kind = str(item.get("kind"))
+        if kind == "track" and item_id:
+            return SourceRef(self.id, "track", item_id, f"https://api.soundcloud.com/tracks/{item_id}")
+        if kind == "user" and item_id:
+            return SourceRef(self.id, "channel", item_id, str(item.get("permalink_url") or text))
+        if kind == "playlist" and item_id:
+            return SourceRef(self.id, "playlist", item_id, str(item.get("permalink_url") or text))
+        raise InvalidSource("that SoundCloud link isn't a track, playlist or artist")
+
+    def _item(self, ref: SourceRef) -> dict[str, Any]:
+        if ref.kind != "track":
+            raise AcquisitionError("Choose one SoundCloud track.", "invalid")
+        try:
+            return soundcloud.SoundCloud().track_item(ref.id)
+        except ProviderError as exc:
+            raise _provider_error(exc) from exc
+
+    def describe(self, ref: SourceRef) -> MediaInfo:
+        item = self._item(ref)
+        track = soundcloud.track_of(item)
+        user = _mapping(item.get("user"))
+        artist = ", ".join(track.artists) or None
+        access = str(item.get("access") or "playable")
+        return MediaInfo(ref=ref, title=track.title, uploader=user.get("username"),
+                         channel_id=soundcloud.urn_id(user.get("urn")) or (str(user.get("id")) if user.get("id") else None),
+                         duration_s=track.duration_ms // 1000 if track.duration_ms else None,
+                         availability="public" if access in ("playable", "preview") else "private", artist=artist,
+                         track=track.title, album=track.album, release_year=track.release_year,
+                         description=f"License: {item['license']}" if item.get("license") else None)  # fmt: skip
+
+    def enumerate(self, ref: SourceRef, *, limit: int) -> CollectionInfo:
+        provider = soundcloud.SoundCloud()
+        try:
+            if ref.kind == "channel":
+                collection = provider.get_artist(ref.id)
+            elif ref.kind == "playlist":
+                collection = provider.get_playlist(ref.id)
+            else:
+                raise AcquisitionError("Choose a SoundCloud artist or playlist.", "invalid")
+        except ProviderError as exc:
+            raise _provider_error(exc) from exc
+        entries = [MediaInfo(ref=SourceRef(self.id, "track", t.id, f"https://api.soundcloud.com/tracks/{t.id}"),
+                             title=t.title, uploader=", ".join(t.artists) or None,
+                             duration_s=t.duration_ms // 1000 if t.duration_ms else None,
+                             artist=", ".join(t.artists) or None, track=t.title, album=t.album,
+                             release_year=t.release_year) for t in collection.tracks[:limit] if t.id.isdigit()]  # fmt: skip
+        return CollectionInfo(ref=ref, title=collection.name, uploader=collection.owner, entries=entries)
+
+    def acquire(self, ref: SourceRef, workdir: Path, progress: ProgressSink, *, max_bytes: int) -> Path:
+        item = self._item(ref)
+        url = str(item.get("download_url") or "")
+        if not item.get("downloadable") or not url.startswith("https://"):
+            raise AcquisitionError("The artist hasn't made this track downloadable on SoundCloud.", "policy")
+        try:
+            token = soundcloud.token()
+        except ProviderError as exc:
+            raise _provider_error(exc) from exc
+        return fetch_file(
+            url, workdir, progress, max_bytes=max_bytes, headers={"Authorization": f"OAuth {token}"}
+        )
+
+    def health(self) -> dict[str, object]:
+        return {"provider": self.id, "name": self.name, "available": soundcloud.credentials() is not None}

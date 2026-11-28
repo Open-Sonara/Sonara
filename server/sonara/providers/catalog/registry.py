@@ -12,6 +12,8 @@ from sonara.providers.catalog.deezer import Deezer
 from sonara.providers.catalog.feeds import Feeds
 from sonara.providers.catalog.jamendo import Jamendo
 from sonara.providers.catalog.others import ListenBrainz, Local, MusicBrainz, Spotify, YouTube
+from sonara.providers.catalog.soundcloud import SoundCloud
+from sonara.providers.catalog.tidal import Tidal
 
 PROVIDERS: tuple[Provider, ...] = (
     Local(),
@@ -23,18 +25,18 @@ PROVIDERS: tuple[Provider, ...] = (
     ListenBrainz(),
     Jamendo(),
     InternetArchive(),
+    Tidal(),
+    SoundCloud(),
     Feeds(),  # last: it recognizes feed-looking addresses from any host
 )
 
 # Services people ask about that this build can't integrate, and why. Shown as unavailable, never as a fake option.
 NOT_AVAILABLE: tuple[tuple[str, str, str], ...] = (
     (
-        "tidal",
-        "TIDAL",
-        "TIDAL's catalog API needs developer credentials issued per application; not part of this build.",
+        "qobuz",
+        "Qobuz",
+        "Qobuz gives API access only to partners it approves. Buy downloads there and add the files to your inbox.",
     ),
-    ("qobuz", "Qobuz", "Qobuz has no public API for third-party applications."),
-    ("soundcloud", "SoundCloud", "SoundCloud isn't accepting new API applications."),
     (
         "bandcamp",
         "Bandcamp",

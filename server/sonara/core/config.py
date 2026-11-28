@@ -56,6 +56,15 @@ class Settings(BaseSettings):
     # Your own Jamendo client ID (https://developer.jamendo.com, free for non-commercial use) for the Jamendo
     # integration: Creative Commons music, with downloads where artists allow them.
     jamendo_client_id: str | None = Field(default=None, max_length=64)
+    # Your own TIDAL app (https://developer.tidal.com) for TIDAL's catalog: search, albums, artists and public
+    # playlists (metadata only), and the catalog country.
+    tidal_client_id: str | None = Field(default=None, max_length=100)
+    tidal_client_secret: SecretStr | None = None
+    tidal_country: str = Field(default="US", max_length=2)
+    # Your own SoundCloud app (https://developers.soundcloud.com; needs SoundCloud Artist Pro): search, playlists,
+    # artists' tracks and downloads where artists allow them. Without it only single track links are described.
+    soundcloud_client_id: str | None = Field(default=None, max_length=100)
+    soundcloud_client_secret: SecretStr | None = None
     # Optional paid recognition services (your own accounts). They receive a short audio clip, only when the free
     # providers weren't conclusive, within the daily limit in the recognition settings; they also power
     # microphone recognition. AudD: https://dashboard.audd.io; ACRCloud: an "Audio & Video Recognition" project.

@@ -45,7 +45,7 @@ class ImportBatch(UUIDPrimaryKey, Base):
         ),
         CheckConstraint(
             "source_type IN ('spotify_export', 'spotify_api', 'csv', 'json', 'm3u', 'text', 'youtube', 'deezer', "
-            "'apple_music', 'musicbrainz', 'jamendo', 'internet_archive', 'feed')",
+            "'apple_music', 'musicbrainz', 'jamendo', 'internet_archive', 'feed', 'tidal', 'soundcloud')",
             name="source_type",
         ),
     )

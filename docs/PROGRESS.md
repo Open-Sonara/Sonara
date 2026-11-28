@@ -175,9 +175,9 @@ An audit of §36–39 against the code found parts that weren't built. This phas
 | Item | Status | Notes |
 |------|--------|-------|
 | 24a: `recognition:audio` module permission (clips for library tracks and microphone recordings; modules asked before paid services) | ✅ | Protocol contract regenerated; SDKs: Python `Request.audio()`, TypeScript `audioClip()` |
-| 24b: Official Shazam recognition module (ShazamIO) in Sonara-Modules | 🚧 | Works against Shazam (0.3–0.7 s per clip); re-released Creative Commons music can come back under the wrong name, so answers wait for review |
-| 24c: TIDAL provider (developer platform: catalog, playlists) | ⬜ | |
-| 24d: SoundCloud provider (Artist Pro key: search, import, downloads where allowed; oEmbed players without a key) | ⬜ | |
+| 24b: Official Shazam recognition module (ShazamIO) in Sonara-Modules | ✅ | Works against Shazam (0.3–0.7 s per clip); re-released Creative Commons music can come back under the wrong name, so answers wait for review |
+| 24c: TIDAL provider (developer platform: catalog, public playlists; metadata only) | ✅ | Migration 0035 (import source types); TIDAL accounts (PKCE) for personal and private playlists |
+| 24d: SoundCloud provider (app credentials: search, import, downloads where allowed; oEmbed for single tracks without them) | ✅ | |
 | 24e: Simple sidebar style (`left.style: simple`, Simple Sidebar preset) | 🚧 | Backend done; web next |
 
 ## Phase 25 — One registry

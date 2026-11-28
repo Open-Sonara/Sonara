@@ -395,9 +395,9 @@ Scheduled backups (`maintenance.backup`); `keep` (1–100) counts scheduled back
 
 **IntegrationSettings**
 ```json
-{ "spotify_client_id": null, "spotify_redirect_uri": null }
+{ "spotify_client_id": null, "spotify_redirect_uri": null, "tidal_redirect_uri": null }
 ```
-`spotify_client_id` is the 32-hex-character client ID of a Spotify developer app the operator created (stored lower-case; no client secret is needed because Sonara uses PKCE). `spotify_redirect_uri` overrides the default callback address and must be `https://…` or a `http://127.0.0.1…` / `http://[::1]…` loopback address (Spotify rejects other `http://` addresses). See [Spotify integration](#spotify-integration-).
+`spotify_client_id` is the 32-hex-character client ID of a Spotify developer app the operator created (stored lower-case; no client secret is needed because Sonara uses PKCE). `spotify_redirect_uri` overrides the default callback address and must be `https://…` or a `http://127.0.0.1…` / `http://[::1]…` loopback address (Spotify rejects other `http://` addresses). See [Spotify integration](#spotify-integration-). `tidal_redirect_uri` does the same for [TIDAL accounts](#tidal-accounts-).
 
 ---
 
@@ -1031,11 +1031,12 @@ Acquisition only works for sources an administrator has authorized, and only int
 
 **Authorized sources** (`acquisition.manage` to change, `acquisition.request` to view)
 - `GET /acquisition/sources` → `{ items: [{ id, provider, scope_type, scope_value, label, notes, created_at }] }`.
-- `POST /acquisition/sources` body `{ scope_type: "video" | "track" | "playlist" | "channel" | "provider", url?, provider? (youtube | jamendo | internet_archive | feeds; for `provider` scope), label?, notes?, confirm_all? }` — `provider` (everything from that service) requires `confirm_all: true`. Channel grants are checked after resolving an item's channel. Per service:
+- `POST /acquisition/sources` body `{ scope_type: "video" | "track" | "playlist" | "channel" | "provider", url?, provider? (youtube | jamendo | internet_archive | soundcloud | feeds; for `provider` scope), label?, notes?, confirm_all? }` — `provider` (everything from that service) requires `confirm_all: true`. Channel grants are checked after resolving an item's channel. Per service:
   - YouTube: `video`, `playlist`, `channel` links.
   - Jamendo: `track` (a track link) or `channel` (an artist link). Tracks whose artist doesn't allow downloads always fail with `failure_kind: "policy"`.
   - Internet Archive: `track` (an `archive.org/download/<item>/<file>` link) or `channel` (an `archive.org/details/<item>` item). Items without a Creative Commons or public-domain `licenseurl`, and access-restricted items, are never downloaded.
   - Feeds: `channel` with the feed's address (it is fetched to check it is a feed); `track` for one item.
+  - SoundCloud (needs app credentials): `track` (a track link, resolved through the API) or `channel` (an artist link). Only tracks whose artist made them downloadable are downloaded (`failure_kind: "policy"` otherwise); the API token goes only to `api.soundcloud.com`, never to the file host it redirects to.
 - `DELETE /acquisition/sources/{id}` (revoke).
 - `GET /acquisition/status` → `{ enabled, paused, require_approval, destination, destination_error, providers: [{ provider, … }], counts }` — YouTube reports `{ provider, status, yt_dlp_version, js_runtime }`; Jamendo, the Internet Archive and feeds `{ provider, name, available }`.
 
@@ -1146,9 +1147,11 @@ working when a service is down or turned off.
 | `listenbrainz` | listening-history import (public listens) | the ListenBrainz user name |
 | `jamendo` | track/album/artist search, playlist import (albums, artists' top tracks, public playlists), catalog metadata, artwork, full-length previews, authorized acquisition (only where the artist allows downloads) | `SONARA_JAMENDO_CLIENT_ID` (free, non-commercial) |
 | `internet_archive` | item search (`album_search`), item import (an item as an album, its audio files as tracks), catalog metadata, artwork, previews, authorized acquisition (only items with a Creative Commons or public-domain license) | — |
+| `tidal` | track/album/artist search, link import (tracks, albums, artists' top tracks, public playlists), catalog metadata, artwork. Metadata only: TIDAL's audio is never streamed or downloaded | `SONARA_TIDAL_CLIENT_ID`, `SONARA_TIDAL_CLIENT_SECRET` (an app at developer.tidal.com), `SONARA_TIDAL_COUNTRY` |
+| `soundcloud` | with an app: track/playlist/artist search, link import (tracks, playlists and sets, artists' tracks), catalog metadata, artwork, authorized acquisition (only tracks their artist made downloadable). Without one: a single track link is described through oEmbed | `SONARA_SOUNDCLOUD_CLIENT_ID`, `SONARA_SOUNDCLOUD_CLIENT_SECRET` (an app at developers.soundcloud.com; SoundCloud requires Artist Pro) |
 | `feeds` (RSS, Atom, podcasts) | import a feed's audio items as a playlist, subscriptions, catalog metadata, authorized acquisition of enclosures | — (each feed is authorized for downloads separately, or all feeds) |
 
-Capabilities: `track_search`, `album_search`, `artist_search`, `playlist_import`, `playlist_export`, `playlist_sync`, `catalog_metadata`, `artwork`, `music_videos`, `audio_previews`, `recommendations`, `authorized_streaming`, `authorized_acquisition`, `library_import`, `history_import`, `oauth`. Services without a usable public API (TIDAL, Qobuz, SoundCloud, Bandcamp) are listed as unavailable with the reason; third-party modules can add services (ids `mod_…`).
+Capabilities: `track_search`, `album_search`, `artist_search`, `playlist_import`, `playlist_export`, `playlist_sync`, `catalog_metadata`, `artwork`, `music_videos`, `audio_previews`, `recommendations`, `authorized_streaming`, `authorized_acquisition`, `library_import`, `history_import`, `oauth`. Services without a usable public API (Qobuz, which only gives partners access, and Bandcamp) are listed as unavailable with the reason; third-party modules can add services (ids `mod_…`).
 
 Integration errors use `error.code` `integration_<reason>` with `details: { provider, reason }`: `unrecognized`/`unsupported` (`422`), `auth_required`/`disabled` (`409`), `not_found` (`404`), `unavailable` (`503`), `provider_error` (`502`).
 
@@ -1161,6 +1164,16 @@ Integration errors use `error.code` `integration_<reason>` with `details: { prov
 - `GET /tracks/{id}/identifiers` (`library.view`) → `{ track_id, isrc, musicbrainz_recording_id, fingerprinted, external_ids: [{ provider, id, url, source }] }` — one recording, its identifiers at every service (from imports and acquisitions). Different versions (live, remix…) stay separate tracks.
 - `POST /me/history/import` body `{ provider: "listenbrainz", username }` (`library.stream`) → `202` — imports public listens (newest first, up to 20 000) as counted plays of matching library tracks (by MusicBrainz id, ISRC, then title and artist), each only once, and updates your statistics. Needs listening history turned on. A notification reports the result.
 - `GET /me/history/import` → `{ status: { state (queued | running | completed | failed), provider, username, fetched, added, already_known, unmatched, error? } | null }`.
+
+## TIDAL accounts ✅
+
+People can connect their own TIDAL account (OAuth with PKCE, scopes `playlists.read user.read`) to list and import their own playlists, private ones included. It uses the app in `SONARA_TIDAL_CLIENT_ID`/`_SECRET`; the app must list the redirect address `GET /integrations/tidal` shows (`tidal_redirect_uri`, by default `SONARA_PUBLIC_URL` + `/api/v1/integrations/tidal/callback`). Tokens are stored encrypted and refreshed when needed. Metadata only.
+
+- `GET /integrations/tidal` → `{ configured, redirect_uri, connected, account: { display_name, external_user_id, status (connected | expired), last_error } | null, scopes }`.
+- `POST /integrations/tidal/authorize` (`imports.create`) → `{ authorize_url }` — open it; TIDAL sends the browser back to the callback, which returns to `/settings/integrations?tidal=connected` (or `?tidal=error&message=`).
+- `POST /integrations/tidal/complete` body `{ url }` (`imports.create`) — when the browser couldn't reach the callback, paste the address it ended on.
+- `DELETE /integrations/tidal` → `204` — disconnect and forget the tokens.
+- `GET /integrations/tidal/playlists` (`imports.create`) → `{ items: [{ id, name, description, track_count, image_url, url }] }`. Import one with `POST /integrations/import { url }`: links to TIDAL playlists are read with your account when you've connected one, so private playlists work too.
 
 ## Spotify integration ✅
 

@@ -212,6 +212,8 @@ class IntegrationSettings(_Group):
 
     spotify_client_id: str | None = Field(default=None, max_length=64)
     spotify_redirect_uri: str | None = Field(default=None, max_length=500)
+    # Where TIDAL sends people back after signing in (registered in your TIDAL app); default from SONARA_PUBLIC_URL.
+    tidal_redirect_uri: str | None = Field(default=None, max_length=500)
     # Music-service providers an administrator turned off (they are never contacted).
     disabled_providers: list[str] = Field(default_factory=list, max_length=50)
 
@@ -225,14 +227,14 @@ class IntegrationSettings(_Group):
             raise ValueError("a Spotify client ID is 32 hexadecimal characters")
         return value.lower()
 
-    @field_validator("spotify_redirect_uri")
+    @field_validator("spotify_redirect_uri", "tidal_redirect_uri")
     @classmethod
     def _redirect(cls, value: str | None) -> str | None:
         if value is None or not value.strip():
             return None
         value = value.strip()
         if not (value.startswith("https://") or value.startswith(("http://127.0.0.1", "http://[::1]"))):
-            raise ValueError("Spotify requires an https:// address or a http://127.0.0.1 loopback address")
+            raise ValueError("use an https:// address or a http://127.0.0.1 loopback address")
         return value
 
 

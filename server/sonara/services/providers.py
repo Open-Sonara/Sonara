@@ -30,7 +30,7 @@ logger = logging.getLogger(__name__)
 
 SOURCE_TYPES = {"spotify": "spotify_api", "youtube": "youtube", "deezer": "deezer", "apple_music": "apple_music",
                 "musicbrainz": "musicbrainz", "jamendo": "jamendo", "internet_archive": "internet_archive",
-                "feeds": "feed"}  # fmt: skip
+                "feeds": "feed", "tidal": "tidal", "soundcloud": "soundcloud"}  # fmt: skip
 PROVIDER_OF_SOURCE = {v: k for k, v in SOURCE_TYPES.items()}
 PREVIEW_LIMIT = 500
 HISTORY_MAX = 20000
@@ -59,6 +59,12 @@ def _provider_for(db: Session, provider_id: str, user: User | None = None) -> An
         raise ProviderProblem("unknown_provider", "Sonara doesn't know this service.", provider_id)
     if provider_id == "spotify":
         return Spotify(user.id if user else None, db)
+    if provider_id == "tidal" and user is not None:
+        from sonara.services import tidal_account
+
+        return (
+            tidal_account.provider_for(db, user) or provider
+        )  # a connected account also reads private playlists
     return provider
 
 

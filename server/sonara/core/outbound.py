@@ -152,19 +152,27 @@ def download(
     allow_http: bool = True,
     timeout: float = 60.0,
     max_redirects: int = 8,
+    headers: dict[str, str] | None = None,
 ) -> tuple[str, str | None]:
     """Stream ``url`` into ``target`` (redirects followed and checked). Returns (final URL, content type).
 
     ``progress(done, total)`` returning False stops the download (``InterruptedError``). HTTP errors raise
-    ``httpx.HTTPStatusError``; a body larger than ``max_bytes`` raises :class:`UnsafeDestination`.
+    ``httpx.HTTPStatusError``; a body larger than ``max_bytes`` raises :class:`UnsafeDestination`. ``headers``
+    (e.g. an API token) are sent only to the original host, never to another host a redirect leads to.
     """
     current = url.split("#", 1)[0]
+    origin = urlsplit(current).hostname
     temp = target.with_name(f".{target.name}.partial")
     for _ in range(max_redirects + 1):
         pinned, request_headers, extensions = _pinned(
             current, allow_private=allow_private, allow_http=allow_http
         )
-        with httpx.Client(timeout=timeout, follow_redirects=False, transport=transport) as client,                 client.stream("GET", pinned, headers=request_headers, extensions=extensions) as stream:  # fmt: skip
+        if headers and urlsplit(current).hostname == origin:
+            request_headers = {**request_headers, **headers}
+        with (
+            httpx.Client(timeout=timeout, follow_redirects=False, transport=transport) as client,
+            client.stream("GET", pinned, headers=request_headers, extensions=extensions) as stream,
+        ):
             if stream.status_code in REDIRECTS:
                 current = _next_hop(current, stream)
                 continue
