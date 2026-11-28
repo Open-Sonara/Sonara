@@ -1,6 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
-import { findAlbum, login, unique } from "./helpers";
+import { findAlbum, login, removeModule, unique } from "./helpers";
 
 /**
  * Automated accessibility checks (axe-core, WCAG 2.0–2.2 A/AA rules) on the main pages, dialogs and
@@ -67,6 +67,7 @@ for (const theme of ["dark", "light"] as const) {
         const made = await page.request.post("/api/v1/playlists", { data: { name: unique("A11y playlist"), track_ids: tracks.items.map((t) => t.id) }, headers });
         const playlist = (await made.json()) as { id: string; name: string };
         let compositionId: string | null = null;
+        let moduleId: string | null = null;
         try {
           await page.reload();
           const visit = async (path: string, name: string, ready: () => Promise<void>) => {
@@ -120,7 +121,7 @@ for (const theme of ["dark", "light"] as const) {
           }
           await visit("/library/duplicates", "duplicates", async () => void (await expect(page.getByTestId("duplicate-tiers")).toBeVisible()));
           await visit("/library/duplicates?tier=4", "duplicates: related", async () => void (await expect(page.getByTestId("duplicate-tier-help")).toContainText("dismissed")));
-          for (const s of ["profile", "account", "playback", "notifications", "privacy", "devices", "overview", "users", "backups", "maintenance", "sso", "recognition", "duplicates", "inbox", "developer", "developer/docs", "videos", "integrations", "workspace", "versions"]) {
+          for (const s of ["profile", "account", "playback", "notifications", "privacy", "devices", "overview", "users", "backups", "maintenance", "sso", "recognition", "duplicates", "inbox", "developer", "developer/docs", "videos", "integrations", "workspace", "versions", "modules"]) {
             await visit(`/settings/${s}`, `settings/${s}`, async () => void (await expect(page.getByRole("heading", { level: 2 }).first()).toBeVisible()));
           }
 
@@ -138,6 +139,31 @@ for (const theme of ["dark", "light"] as const) {
           if (tracks.items[0]) await visit(`/tracks/${tracks.items[0].id}`, "track: versions", async () => void (await expect(page.getByTestId("track-versions")).toBeVisible()));
           compositionId = ((await (await page.request.post("/api/v1/compositions", { data: { title: unique("A11y song") }, headers })).json()) as { id: string }).id;
           await visit(`/compositions/${compositionId}`, "composition", async () => void (await expect(page.getByTestId("composition-page")).toBeVisible()));
+          // Phase 19: a registered (not enabled) module's page, the add dialog and event webhooks.
+          const a11yModule = `community.e2e.${unique("a11y")}`;
+          const registered = await page.request.post("/api/v1/modules", {
+            data: { manifest: { id: a11yModule, name: "A11y module", version: "1.0.0", description: "Checked by the accessibility run.", author: "E2E", license: "MIT", sonara_api_version: "1", runtime: "container", capabilities: ["ui_extension"], permissions: ["library:read"], entrypoint: "http://example-module:8080", config_schema: { folder: { type: "string", title: "Folder", required: true }, token: { type: "string", title: "Token", secret: true }, mode: { type: "string", title: "Mode", enum: ["fast", "full"] } } } },
+            headers,
+          });
+          if (registered.ok()) moduleId = a11yModule;
+          if (moduleId) {
+            await visit(`/settings/modules/${moduleId}`, "module page", async () => void (await expect(page.getByTestId("module-page")).toBeVisible()));
+            await page.getByRole("tab", { name: /Permissions/ }).click();
+            await audit(page, "module page: permissions", findings);
+            await page.getByRole("tab", { name: "Settings" }).click();
+            await expect(page.getByTestId("module-config")).toBeVisible();
+            await audit(page, "module page: settings", findings);
+          }
+          await visit("/settings/modules", "modules", async () => void (await expect(page.getByTestId("modules-list").or(page.getByText("No modules yet"))).toBeVisible()));
+          await page.getByTestId("add-module-button").click();
+          await expect(page.getByTestId("add-module")).toBeVisible();
+          await audit(page, "dialog: add a module", findings);
+          await page.keyboard.press("Escape");
+          await visit("/settings/developer#event-webhooks", "event webhooks", async () => void (await expect(page.getByTestId("event-webhooks")).toBeVisible()));
+          await page.getByTestId("event-webhook-add").click();
+          await expect(page.getByTestId("event-choices")).toBeVisible();
+          await audit(page, "dialog: event webhook", findings);
+          await page.keyboard.press("Escape");
           // Phase 12: the inbox and its quarantine.
           await visit("/library/inbox", "inbox", async () => void (await expect(page.getByTestId("inbox-status")).toBeVisible()));
           await visit("/library/inbox?tab=quarantine", "inbox: quarantine", async () => void (await expect(page.getByTestId("quarantine")).toBeVisible()));
@@ -223,6 +249,7 @@ for (const theme of ["dark", "light"] as const) {
           await page.request.put("/api/v1/me/preferences", { data: prefs, headers });
           await page.request.delete(`/api/v1/playlists/${playlist.id}`, { headers });
           if (compositionId) await page.request.delete(`/api/v1/compositions/${compositionId}`, { headers });
+          if (moduleId) await removeModule(page.request, moduleId, headers);
         }
         await report(testInfo, findings);
       });

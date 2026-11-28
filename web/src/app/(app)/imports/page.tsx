@@ -7,6 +7,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
 import { ImportStateBadge, MatchBar } from "@/components/imports/import-badges";
 import { LinkImport } from "@/components/imports/link-import";
+import { ModuleImportProviders } from "@/components/modules/extension-surfaces";
 import { NewImportDialog } from "@/components/imports/new-import-dialog";
 import { PageHeader } from "@/components/layout/page-header";
 import { RequirePermission } from "@/components/settings/settings-nav";
@@ -103,6 +104,7 @@ function ImportsArea() {
     <div className="grid min-w-0 gap-4 pt-4">
       <PageHeader title="Imports" description="Playlists from elsewhere, matched against your library." className="pb-2" />
       <LinkImport />
+      <ModuleImportProviders />
       <Tabs value={tab} onValueChange={(v) => router.replace(v === "imports" ? "/imports" : `/imports?tab=${v}`, { scroll: false })} className="min-w-0 gap-5">
         <TabsList>
           <TabsTrigger value="imports">One-time imports</TabsTrigger>

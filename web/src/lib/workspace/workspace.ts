@@ -1,4 +1,5 @@
 import type { Destination, LibraryEntry, LibraryFilter, LibrarySort, WorkspaceLayout } from "@/lib/api/types";
+import { moduleKeyHref } from "@/lib/modules/modules";
 
 // --- the library tree ---------------------------------------------------------------------------------------------
 
@@ -156,6 +157,8 @@ export const DESTINATION_ROUTES: Record<string, string> = {
   "admin-logs": "/settings/audit",
   "admin-backups": "/settings/backups",
   "admin-security": "/settings/sso",
+  "admin-modules": "/settings/modules",
+  "settings-event-webhooks": "/settings/developer#event-webhooks",
 };
 
 export function destinationRoute(id: string | null | undefined): string | null {
@@ -168,7 +171,7 @@ export function routableDestinations(items: Destination[], group?: string): (Des
 }
 
 /** Where a library entry opens. */
-export function entryHref(e: Pick<LibraryEntry, "kind" | "id" | "destination">): string | null {
+export function entryHref(e: Pick<LibraryEntry, "kind" | "id" | "destination"> & { key?: string }): string | null {
   switch (e.kind) {
     case "liked":
       return "/liked";
@@ -183,6 +186,8 @@ export function entryHref(e: Pick<LibraryEntry, "kind" | "id" | "destination">):
       return e.id ? `/genres/${e.id}` : null;
     case "page":
       return destinationRoute(e.destination?.id);
+    case "module":
+      return moduleKeyHref(e.key);
     default:
       return null;
   }

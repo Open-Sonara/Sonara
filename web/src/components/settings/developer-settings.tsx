@@ -25,6 +25,7 @@ import { keyState, parseDomains, scopeLabel, SCOPES, widgetCodes, widgetSize } f
 import { cn } from "@/lib/utils";
 import { formatDateTime, formatRelativeTime } from "@/lib/utils/format";
 import { PageIntro, SettingsSection } from "./settings-section";
+import { EventWebhooksSection } from "./event-webhooks";
 
 const KEYS = ["me", "api-keys"] as const;
 const WIDGETS = ["me", "widgets"] as const;
@@ -454,7 +455,7 @@ export function DeveloperSettingsPage() {
     <div className="grid min-w-0 gap-6">
       <PageIntro
         title="Developer"
-        description="API keys, Now Playing widgets and the documentation for building on Sonara."
+        description="API keys, Now Playing widgets, event webhooks and the documentation for building on Sonara."
         actions={
           <Button asChild variant="outline" size="sm">
             <Link href="/settings/developer/docs">
@@ -465,6 +466,7 @@ export function DeveloperSettingsPage() {
       />
       <ApiKeys />
       <Widgets />
+      <EventWebhooksSection />
       <SettingsSection title="Documentation" description="Authentication, scopes, the event stream, widgets and limits.">
         <div className="flex flex-wrap gap-2">
           <Button asChild variant="outline">

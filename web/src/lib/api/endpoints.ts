@@ -205,6 +205,20 @@ import type {
   UpdateUserRequest,
   User,
   UserSession,
+  ModuleSummary,
+  ModuleDetail,
+  ManifestReport,
+  ManifestSource,
+  ModuleExtensions,
+  UiPage,
+  ModuleActionResult,
+  ModuleFieldValue,
+  ModuleLogEntry,
+  HookDelivery,
+  ModuleConnection,
+  EventWebhook,
+  EventTypeInfo,
+  ModuleTargetType,
 } from "./types";
 
 const enc = encodeURIComponent;
@@ -886,4 +900,45 @@ export const spotifyApi = {
   complete: (url: string) => api.post<SpotifyStatus>("/integrations/spotify/complete", { url }),
   disconnect: () => api.delete<void>("/integrations/spotify"),
   playlists: () => api.get<ItemList<SpotifyPlaylist>>("/integrations/spotify/playlists"),
+};
+
+/** Phase 19: modules (administration needs system.manage; extensions are for everyone). */
+export const modulesApi = {
+  list: () => api.get<ItemList<ModuleSummary>>("/modules"),
+  validate: (body: ManifestSource) => api.post<ManifestReport>("/modules/validate", body),
+  register: (body: ManifestSource) => api.post<ModuleDetail>("/modules", body),
+  get: (id: string) => api.get<ModuleDetail>(`/modules/${enc(id)}`),
+  decide: (id: string, body: { grant: string[]; deny: string[] }) => api.post<ModuleDetail>(`/modules/${enc(id)}/permissions`, body),
+  enable: (id: string) => api.post<{ module: ModuleDetail; warning: string | null }>(`/modules/${enc(id)}/enable`),
+  disable: (id: string) => api.post<ModuleDetail>(`/modules/${enc(id)}/disable`),
+  configure: (id: string, values: Record<string, unknown>) => api.put<{ config: Record<string, unknown>; warning: string | null }>(`/modules/${enc(id)}/config`, values),
+  reload: (id: string) => api.post<{ health: string; warning: string | null; update_available: string | null }>(`/modules/${enc(id)}/reload`),
+  update: (id: string, body: ManifestSource) => api.post<ModuleDetail>(`/modules/${enc(id)}/update`, body),
+  health: (id: string) => api.post<{ health: string; detail: string | null }>(`/modules/${enc(id)}/health`),
+  connection: (id: string) => api.get<ModuleConnection>(`/modules/${enc(id)}/connection`),
+  logs: (id: string, limit = 100) => api.get<ItemList<ModuleLogEntry>>(`/modules/${enc(id)}/logs`, { query: { limit } }),
+  deliveries: (id: string, limit = 50) => api.get<ItemList<HookDelivery>>(`/modules/${enc(id)}/deliveries`, { query: { limit } }),
+  remove: (id: string, removeData: boolean) => api.delete<void>(`/modules/${enc(id)}`, { query: { remove_data: removeData } }),
+  extensions: () => api.get<ItemList<ModuleExtensions>>("/modules/extensions"),
+  /** `source` starts with "/" (as declared in the manifest). */
+  ui: (id: string, source: string, signal?: AbortSignal) =>
+    api.get<UiPage>(`/modules/${enc(id)}/ui/${source.replace(/^\/+/, "").split("/").map(enc).join("/")}`, { signal }),
+  action: (id: string, action: string, body: { target_type?: ModuleTargetType; target_ids?: string[]; value?: string | null }) =>
+    api.post<ModuleActionResult>(`/modules/${enc(id)}/actions/${enc(action)}`, body),
+  fields: (entityType: "track" | "album" | "artist", id: string) => api.get<ItemList<ModuleFieldValue>>(`/modules/fields/${entityType}/${enc(id)}`),
+  setField: (moduleId: string, field: string, entityType: "track" | "album" | "artist", id: string, value: string | null) =>
+    api.put<void>(`/modules/${enc(moduleId)}/fields/${enc(field)}/${entityType}/${enc(id)}`, { value }),
+  sharing: () => api.get<{ share_activity: boolean }>("/me/module-sharing"),
+  setSharing: (share_activity: boolean) => api.put<{ share_activity: boolean }>("/me/module-sharing", { share_activity }),
+};
+
+/** Phase 19: your own event webhooks. */
+export const eventWebhooksApi = {
+  events: () => api.get<ItemList<EventTypeInfo>>("/me/event-webhooks/events"),
+  list: () => api.get<ItemList<EventWebhook>>("/me/event-webhooks"),
+  create: (body: { name: string; url: string; event_types: string[] }) => api.post<EventWebhook>("/me/event-webhooks", body),
+  update: (id: string, body: { name?: string; url?: string; event_types?: string[]; enabled?: boolean }) => api.patch<EventWebhook>(`/me/event-webhooks/${enc(id)}`, body),
+  remove: (id: string) => api.delete<void>(`/me/event-webhooks/${enc(id)}`),
+  test: (id: string) => api.post<{ ok: boolean; status: number | null; error: string | null }>(`/me/event-webhooks/${enc(id)}/test`),
+  deliveries: (id: string, limit = 50) => api.get<ItemList<HookDelivery>>(`/me/event-webhooks/${enc(id)}/deliveries`, { query: { limit } }),
 };

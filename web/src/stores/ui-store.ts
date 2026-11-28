@@ -2,12 +2,15 @@ import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import { safeStorage } from "@/lib/utils/safe-storage";
 
-export type RightPanelTab = "now-playing" | "queue" | "lyrics" | "video" | "details" | "artist" | "related" | "history";
+export type RightPanelTab = "now-playing" | "queue" | "lyrics" | "video" | "details" | "artist" | "related" | "history" | "module";
 
 interface UiState {
   rightPanelOpen: boolean;
   rightPanelTab: RightPanelTab;
+  /** `<module id>:<panel id>` when the tab is a module panel. */
+  rightPanelModule: string | null;
   fullScreenPlayerOpen: boolean;
+  openModulePanel: (key: string) => void;
   openRightPanel: (tab: RightPanelTab) => void;
   closeRightPanel: () => void;
   /** Opens the panel on `tab`, or closes it when it already shows that tab. */
@@ -20,7 +23,9 @@ export const useUiStore = create<UiState>()(
     (set, get) => ({
       rightPanelOpen: false,
       rightPanelTab: "queue",
+      rightPanelModule: null,
       fullScreenPlayerOpen: false,
+      openModulePanel: (key) => set({ rightPanelOpen: true, rightPanelTab: "module", rightPanelModule: key }),
       openRightPanel: (tab) => set({ rightPanelOpen: true, rightPanelTab: tab }),
       closeRightPanel: () => set({ rightPanelOpen: false }),
       toggleRightPanel: (tab) => {
@@ -35,7 +40,7 @@ export const useUiStore = create<UiState>()(
       version: 1,
       storage: createJSONStorage(() => safeStorage),
       skipHydration: true,
-      partialize: (s) => ({ rightPanelOpen: s.rightPanelOpen, rightPanelTab: s.rightPanelTab }),
+      partialize: (s) => ({ rightPanelOpen: s.rightPanelOpen, rightPanelTab: s.rightPanelTab, rightPanelModule: s.rightPanelModule }),
     },
   ),
 );

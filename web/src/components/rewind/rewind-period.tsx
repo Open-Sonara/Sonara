@@ -1,6 +1,6 @@
 "use client";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Brain, ListMusic, Play, Plus, RefreshCw, Rewind } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -11,14 +11,15 @@ import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { EmptyState, ErrorState, ListSkeleton } from "@/components/ui/states";
-import { rewindApi } from "@/lib/api/endpoints";
+import { modulesApi, rewindApi } from "@/lib/api/endpoints";
+import { useModuleItems } from "@/components/modules/use-extensions";
 import { errorMessage, isApiError } from "@/lib/api/errors";
 import { queryKeys } from "@/lib/api/query-keys";
 import type { RewindPlaylist, RewindReport } from "@/lib/api/types";
 import { useCurrentUser } from "@/lib/auth/auth-provider";
 import { hasPermission } from "@/lib/auth/permissions";
 import { playTracks } from "@/lib/library/play";
-import { KIND_LABELS, parsePeriodKey, periodTitle, plural, storySlides } from "@/lib/rewind/rewind";
+import { KIND_LABELS, parsePeriodKey, periodTitle, plural, storySlides, withModuleSlides, type StorySlide } from "@/lib/rewind/rewind";
 import { loadTracks } from "@/lib/rewind/tracks";
 import { formatDateTime } from "@/lib/utils/format";
 import { formatDay } from "@/lib/stats/stats";
@@ -135,6 +136,14 @@ export function RewindPeriodView({ period }: { period: string }) {
   const title = periodTitle(period);
   const [confirm, setConfirm] = useState(false);
   const report = useQuery({ queryKey: queryKeys.rewindReport(period), queryFn: () => rewindApi.report(period), enabled: valid, retry: (n, e) => !(isApiError(e) && e.status < 500) && n < 2 });
+  // Phase 19: module cards join the story once their content loads; a card that fails is left out.
+  const moduleCards = useModuleItems("rewind_cards");
+  const moduleContent = useQueries({
+    queries: moduleCards.map(({ module, item }) => ({ queryKey: ["modules", "ui", module.id, item.source], queryFn: ({ signal }: { signal: AbortSignal }) => modulesApi.ui(module.id, item.source, signal), retry: false })),
+  });
+  const moduleSlides: StorySlide[] = moduleCards.flatMap(({ module, item }, i) =>
+    moduleContent[i]?.isSuccess ? [{ kind: "module" as const, moduleId: module.id, moduleName: module.name, title: item.title, source: item.source }] : [],
+  );
   const regenerate = useMutation({
     mutationFn: () => rewindApi.regenerate(period),
     onSuccess: (fresh) => {
@@ -166,7 +175,7 @@ export function RewindPeriodView({ period }: { period: string }) {
   if (report.isPending) return <Skeleton className="mt-6 h-[32rem]" />;
   if (report.isError) return <ErrorState error={report.error} title="Couldn’t load this Rewind" onRetry={() => void report.refetch()} />;
   const r = report.data;
-  const slides = storySlides(r);
+  const slides = r.available ? withModuleSlides(storySlides(r), moduleSlides) : [];
   return (
     <div className="grid min-w-0 gap-6 pt-4" data-testid="rewind-period">
       {back}

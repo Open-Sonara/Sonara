@@ -1,6 +1,6 @@
 "use client";
 
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Download, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
@@ -9,7 +9,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { SelectField } from "@/components/ui/fields";
 import { FormField, SwitchRow } from "@/components/ui/form-field";
 import { Switch } from "@/components/ui/switch";
-import { historyApi, meApi } from "@/lib/api/endpoints";
+import { historyApi, meApi, modulesApi } from "@/lib/api/endpoints";
 import { errorMessage } from "@/lib/api/errors";
 import { queryKeys } from "@/lib/api/query-keys";
 import { useAuth, useCurrentUser } from "@/lib/auth/auth-provider";
@@ -100,6 +100,43 @@ function DeleteHistory() {
   );
 }
 
+const SHARING_KEY = ["me", "module-sharing"] as const;
+
+/** Phase 19: whether modules receive events about your own activity. Off by default. */
+function ModuleSharing() {
+  const queryClient = useQueryClient();
+  const { applyPreferences } = useAuth();
+  const sharing = useQuery({ queryKey: SHARING_KEY, queryFn: modulesApi.sharing });
+  const toggle = useMutation({
+    mutationFn: (on: boolean) => modulesApi.setSharing(on),
+    onSuccess: (saved) => {
+      queryClient.setQueryData(SHARING_KEY, saved);
+      // The choice lives in your preferences too; refresh them so a later preferences save doesn't undo it.
+      void meApi.preferences().then(applyPreferences, () => undefined);
+      toast.success(saved.share_activity ? "Modules can receive your activity." : "Modules no longer receive your activity.");
+    },
+    onError: (error) => toast.error(errorMessage(error, "Couldn’t change that.")),
+  });
+  return (
+    <SettingsSection title="Modules">
+      <SwitchRow
+        className="py-0"
+        title="Share my activity with modules"
+        description="Lets modules your administrator enabled with that permission receive events about what you do: playback, your playlists, Rewind and discovery. Off by default; turning it off stops new events at once."
+        control={(p) => (
+          <Switch
+            {...p}
+            checked={toggle.isPending ? Boolean(toggle.variables) : Boolean(sharing.data?.share_activity)}
+            disabled={sharing.isPending || toggle.isPending}
+            onCheckedChange={(v) => toggle.mutate(v)}
+            data-testid="module-sharing"
+          />
+        )}
+      />
+    </SettingsSection>
+  );
+}
+
 function DownloadData() {
   return (
     <SettingsSection
@@ -127,6 +164,7 @@ export function PrivacySettingsPage() {
       {canStream && <DeleteHistory />}
       {canStream && <HistoryImportSection />}
       <PublicProfileSection />
+      <ModuleSharing />
       <DownloadData />
     </div>
   );

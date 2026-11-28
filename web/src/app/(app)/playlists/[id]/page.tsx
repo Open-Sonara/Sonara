@@ -326,6 +326,7 @@ export default function PlaylistPage() {
           context={{ type: "playlist", id }}
           label={playlist.name}
           addPayload={{ playlist_id: id }}
+          moduleTarget={{ type: "playlist", id }}
           disabled={entriesQuery.isPending}
           onPlay={(shuffle) => {
             void loadAllTracks().then((all) => playTracks(all, 0, { context: { type: "playlist", id }, shuffle }));

@@ -7,6 +7,7 @@ import { AlertTriangle, ArrowRight, Disc3, FolderOpen, FolderPlus } from "lucide
 import { ACTIVE_SCAN_STATES, ScanAllButtons, useScans } from "@/components/library/scan-controls";
 import { HomeShelves } from "@/components/discovery/recommendations";
 import { ManagementCards, RecentCollections } from "@/components/workspace/home-emphasis";
+import { ModuleDashboardCards } from "@/components/modules/extension-surfaces";
 import { useLayout } from "@/lib/workspace/use-workspace";
 import { RootHealthSummary, rootHealthProblem } from "@/components/settings/root-health";
 import { SystemHealthCard } from "@/components/settings/system-status";
@@ -167,6 +168,7 @@ export default function HomePage() {
       ) : (
         <>
           {emphasis === "management" && <ManagementCards />}
+          {emphasis === "management" && <ModuleDashboardCards />}
           {canStream && (emphasis === "library" || emphasis === "management") && <RecentCollections />}
           {canStream ? (
             <HomeShelves />

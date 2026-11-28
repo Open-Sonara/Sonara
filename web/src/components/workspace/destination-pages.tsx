@@ -16,6 +16,7 @@ import { useCurrentUser } from "@/lib/auth/auth-provider";
 import { hasPermission } from "@/lib/auth/permissions";
 import { LIBRARY_KEY } from "@/lib/workspace/use-workspace";
 import { routableDestinations } from "@/lib/workspace/workspace";
+import { ModuleDashboardCards } from "@/components/modules/extension-surfaces";
 
 const DESTINATIONS_KEY = ["me", "library", "destinations"] as const;
 
@@ -87,7 +88,7 @@ function DestinationList({ items, counts }: { items: (Destination & { href: stri
   );
 }
 
-function DestinationsPage({ group, title, description, testId, counts }: { group: string; title: string; description: string; testId: string; counts?: Record<string, number | undefined> }) {
+function DestinationsPage({ group, title, description, testId, counts, children }: { group: string; title: string; description: string; testId: string; counts?: Record<string, number | undefined>; children?: React.ReactNode }) {
   const destinations = useQuery({ queryKey: DESTINATIONS_KEY, queryFn: workspaceApi.destinations });
   const items = routableDestinations(destinations.data?.items ?? [], group);
   return (
@@ -102,6 +103,7 @@ function DestinationsPage({ group, title, description, testId, counts }: { group
       ) : (
         <DestinationList items={items} counts={counts} />
       )}
+      {children}
     </div>
   );
 }
@@ -115,7 +117,9 @@ export function ManagementCenter() {
       description="Imports, downloads, watched folders, quarantine, recognition, duplicates and reviews. Pin any of them to Your Library."
       testId="management-center"
       counts={counts}
-    />
+    >
+      <ModuleDashboardCards />
+    </DestinationsPage>
   );
 }
 

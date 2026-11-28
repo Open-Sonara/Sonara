@@ -4,7 +4,8 @@ import { Heart, ListEnd, ListStart, MoreHorizontal, Play, Shuffle } from "lucide
 import type { ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuSeparator, DropdownMenuTrigger, DropdownMenuItem } from "@/components/ui/dropdown-menu";
-import type { ApiTrack, FavoriteType } from "@/lib/api/types";
+import type { ApiTrack, FavoriteType, ModuleTargetType } from "@/lib/api/types";
+import { ModuleActionItems } from "@/components/modules/module-action-items";
 import { addTracksToQueue, playNextTracks, playTracks } from "@/lib/library/play";
 import { isPlayable } from "@/lib/library/track-mapping";
 import { useFavoriteIds, useToggleFavorite } from "@/lib/library/use-likes";
@@ -27,6 +28,7 @@ export function CollectionActions({
   extraButtons,
   disabled,
   onPlay,
+  moduleTarget,
 }: {
   tracks: ApiTrack[];
   context: PlaybackContext;
@@ -38,6 +40,8 @@ export function CollectionActions({
   disabled?: boolean;
   /** Overrides Play/Shuffle (e.g. to load a long playlist first). */
   onPlay?: (shuffle: boolean) => void;
+  /** Where module context actions apply (album, artist or playlist menus). */
+  moduleTarget?: { type: ModuleTargetType; id: string };
 }) {
   const playable = tracks.some(isPlayable);
   const ids = favorite ? [favorite.id] : [];
@@ -99,6 +103,7 @@ export function CollectionActions({
           {addPayload && <AddToPlaylistSub kit={dropdownKit} payload={addPayload} label={label} disabled={tracks.length === 0} />}
           {extraMenu && <DropdownMenuSeparator />}
           {extraMenu}
+          {moduleTarget && <ModuleActionItems kit={dropdownKit} targetType={moduleTarget.type} ids={[moduleTarget.id]} />}
         </DropdownMenuContent>
       </DropdownMenu>
     </div>

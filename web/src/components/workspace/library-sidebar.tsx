@@ -20,6 +20,7 @@ import {
   Rss,
   Search,
   Sparkles,
+  Puzzle,
   Bookmark,
 } from "lucide-react";
 import Link from "next/link";
@@ -61,7 +62,7 @@ const DRAG_ENTRY = "application/x-sonara-library";
 export const DRAG_TRACKS = "application/x-sonara-tracks";
 export const DRAG_ALBUM = "application/x-sonara-album";
 
-const KIND_ICON = { liked: Heart, folder: FolderInput, page: Bookmark, genre: Sparkles } as const;
+const KIND_ICON = { liked: Heart, folder: FolderInput, page: Bookmark, genre: Sparkles, module: Puzzle } as const;
 
 const REMOVE_TEXT: Record<string, string> = {
   liked: "Liked Songs is hidden from Your Library. Your liked songs stay liked; add it back with + → Add library shortcut.",

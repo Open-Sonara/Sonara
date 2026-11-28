@@ -31,6 +31,7 @@ import { formatDuration } from "@/lib/utils/format";
 import { confidenceText, evidenceWords, roleLabel, typeName } from "@/lib/versions/versions";
 import { useMetadataDialogStore } from "@/stores/metadata-dialog-store";
 import { TrackVersionsPanel, TypeBadge, useVersionTypes } from "./versions";
+import { ModuleFields } from "@/components/modules/extension-surfaces";
 
 // --- track page ---------------------------------------------------------------------------------------------------
 
@@ -80,6 +81,7 @@ export function TrackPage({ trackId }: { trackId: string }) {
         </div>
       </div>
       <TrackVersionsPanel trackId={t.id} title={t.title} track={t} />
+      <ModuleFields entityType="track" entityId={t.id} />
     </div>
   );
 }

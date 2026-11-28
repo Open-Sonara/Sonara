@@ -14,7 +14,9 @@ import {
   periodTitle,
   quarterKey,
   sharePercent,
+  slideTitle,
   storySlides,
+  withModuleSlides,
   weekKey,
 } from "./rewind";
 import { composeShare, shareFileName, shareStrings, SHARE_FORMATS } from "./share-card";
@@ -80,6 +82,14 @@ describe("the story", () => {
   it("shows only the cards the report has, skipping empty ones, and the personality last", () => {
     const slides = storySlides(report());
     expect(slides.map((s) => (s.kind === "card" ? s.card.type : s.kind))).toEqual(["listening_time", "top_track", "top_artist", "longest_streak", "personality"]);
+  });
+
+  it("puts module cards after Sonara’s own cards and before the personality", () => {
+    const extra = [{ kind: "module" as const, moduleId: "m", moduleName: "M", title: "Scanner year", source: "/rewind/year" }];
+    const slides = withModuleSlides(storySlides(report()), extra);
+    expect(slides.map((s) => (s.kind === "card" ? s.card.type : s.kind))).toEqual(["listening_time", "top_track", "top_artist", "longest_streak", "module", "personality"]);
+    expect(slideTitle(slides[4])).toBe("Scanner year");
+    expect(withModuleSlides([], extra).map((s) => s.kind)).toEqual(["module"]);
   });
 
   it("ignores card types it doesn't know yet", () => {

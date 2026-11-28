@@ -7,6 +7,7 @@ import type { RewindArtistSnap, RewindCard, RewindPersonality, RewindReport, Rew
 import { artworkSrc, changeText, plural, sharePercent, slideTitle, spanWords, type StorySlide } from "@/lib/rewind/rewind";
 import { formatDay, formatHourRange } from "@/lib/stats/stats";
 import { cn } from "@/lib/utils";
+import { ModuleSource } from "@/components/modules/blocks";
 
 function Art({ id, alt, className }: { id: string | null | undefined; alt: string; className?: string }) {
   const rounded = className?.includes("rounded-full") ? "rounded-full" : "rounded-2xl";
@@ -329,7 +330,16 @@ export function SlideContent({ slide, report, headingId }: { slide: StorySlide; 
       <h2 id={headingId} className="text-sm font-semibold uppercase tracking-[0.08em] text-brand-text">
         {slideTitle(slide)}
       </h2>
-      {slide.kind === "personality" ? <PersonalityBody personality={slide.personality} /> : <CardBody card={slide.card} report={report} />}
+      {slide.kind === "personality" ? (
+        <PersonalityBody personality={slide.personality} />
+      ) : slide.kind === "module" ? (
+        <div className="grid gap-2" data-testid="rewind-module-card">
+          <ModuleSource moduleId={slide.moduleId} moduleName={slide.moduleName} source={slide.source} headingLevel={3} />
+          <p className="text-xs text-muted-foreground">From {slide.moduleName}</p>
+        </div>
+      ) : (
+        <CardBody card={slide.card} report={report} />
+      )}
     </div>
   );
 }

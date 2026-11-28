@@ -156,7 +156,18 @@ export const CARD_TYPES: RewindCardType[] = [
   "most_versions",
 ];
 
-export type StorySlide = { kind: "card"; card: RewindCard } | { kind: "personality"; personality: RewindPersonality };
+export type StorySlide =
+  | { kind: "card"; card: RewindCard }
+  | { kind: "personality"; personality: RewindPersonality }
+  /** Phase 19: a card a module adds, drawn from its source. */
+  | { kind: "module"; moduleId: string; moduleName: string; title: string; source: string };
+
+/** Module cards go after Sonara’s own cards and before the personality. */
+export function withModuleSlides(slides: StorySlide[], extra: StorySlide[]): StorySlide[] {
+  if (extra.length === 0) return slides;
+  const last = slides[slides.length - 1];
+  return last?.kind === "personality" ? [...slides.slice(0, -1), ...extra, last] : [...slides, ...extra];
+}
 
 /** The slides to show: only cards the report contains (never padded), then the personality when there is one. */
 export function storySlides(report: Pick<RewindReport, "available" | "cards" | "personality">): StorySlide[] {
@@ -218,6 +229,7 @@ export const SLIDE_TITLES: Record<RewindCardType | "personality", string> = {
 };
 
 export function slideTitle(slide: StorySlide): string {
+  if (slide.kind === "module") return slide.title;
   return slide.kind === "personality" ? SLIDE_TITLES.personality : SLIDE_TITLES[slide.card.type];
 }
 

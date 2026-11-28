@@ -22,6 +22,8 @@ import { NowPlayingAnnouncer } from "@/components/player/now-playing-info";
 import { RealtimeBridge } from "./realtime-bridge";
 import { VideoStage } from "@/components/videos/video-stage";
 import { VersionsBridge } from "@/components/versions/versions";
+import { ModuleActionHost } from "@/components/modules/module-actions";
+import { ModuleThemeBridge } from "@/components/modules/module-themes";
 
 /**
  * Signed-in layout (the workspace). Desktop: the global top bar, Your Library on the left, the page, an optional
@@ -48,6 +50,8 @@ function Shell({ children }: { children: ReactNode }) {
       <RealtimeBridge />
       <WorkspaceSync />
       <VersionsBridge />
+      <ModuleThemeBridge />
+      <ModuleActionHost />
       <VideoStage />
       <NowPlayingAnnouncer />
       <a

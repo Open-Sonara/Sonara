@@ -2893,3 +2893,244 @@ export interface CompositionStat {
   plays: number;
   recordings: { track: ApiTrack; plays: number }[];
 }
+
+// --- Phase 19: modules and event webhooks ---------------------------------------------------------------------------
+
+export type ModuleStatus = "registered" | "enabled" | "disabled" | "incompatible";
+export type ModuleHealth = "unknown" | "healthy" | "degraded" | "unhealthy";
+
+export interface ModulePermission {
+  id: string;
+  description: string;
+  /** requested | granted | denied */
+  status: string;
+  decided_at: ISODateTime | null;
+}
+
+export interface ModuleCapability {
+  id: string;
+  interface: string;
+}
+
+export interface ModuleSummary {
+  id: string;
+  name: string;
+  description: string;
+  author: string;
+  license: string;
+  homepage: string | null;
+  repository: string | null;
+  version: string;
+  update_available: string | null;
+  runtime: string;
+  entrypoint: string;
+  manifest_url: string | null;
+  capabilities: ModuleCapability[];
+  status: ModuleStatus;
+  official: boolean;
+  health: ModuleHealth;
+  health_checked_at: ISODateTime | null;
+  health_detail: string | null;
+  last_error: string | null;
+  permissions: ModulePermission[];
+  events: string[];
+  warnings: string[];
+  problems: string[];
+  enabled_at: ISODateTime | null;
+  created_at: ISODateTime;
+  updated_at: ISODateTime;
+}
+
+export interface ConfigFieldSpec {
+  type: "string" | "integer" | "number" | "boolean";
+  title: string;
+  description?: string | null;
+  default?: unknown;
+  enum?: (string | number)[] | null;
+  minimum?: number | null;
+  maximum?: number | null;
+  max_length?: number | null;
+  pattern?: string | null;
+  secret?: boolean;
+  required?: boolean;
+}
+
+export interface ModuleExtensionItem {
+  id: string;
+  title: string;
+  description?: string | null;
+  permission?: string | null;
+}
+
+export type ModuleTargetType = "track" | "album" | "artist" | "playlist";
+
+export interface ModuleSidebarItem extends ModuleExtensionItem {
+  icon?: string | null;
+  source: string;
+  /** module:<module id>:<item id> (only in GET /modules/extensions). */
+  key?: string;
+}
+
+export interface ModuleCard extends ModuleExtensionItem {
+  source: string;
+  refresh_s?: number;
+}
+
+export interface ModuleContextAction extends ModuleExtensionItem {
+  targets: ModuleTargetType[];
+  action: string;
+  confirm?: string | null;
+  destructive?: boolean;
+}
+
+export interface ModuleImportProvider extends ModuleExtensionItem {
+  action: string;
+  input: "url" | "text" | "none";
+}
+
+export interface ModuleMetadataFieldSpec extends ModuleExtensionItem {
+  entity: "track" | "album" | "artist";
+  type: "text" | "number" | "url" | "date";
+}
+
+export interface ModuleTheme {
+  id: string;
+  name: string;
+  mode: "dark" | "light";
+  colors: Record<string, string>;
+}
+
+export interface ModuleFrontend {
+  sidebar?: ModuleSidebarItem[];
+  settings_panels?: ModuleExtensionItem[];
+  dashboard_cards?: ModuleCard[];
+  context_actions?: ModuleContextAction[];
+  import_providers?: ModuleImportProvider[];
+  discovery_sections?: ModuleCard[];
+  metadata_fields?: ModuleMetadataFieldSpec[];
+  rewind_cards?: ModuleCard[];
+  right_panels?: ModuleCard[];
+  themes?: ModuleTheme[];
+}
+
+export interface ModuleDetail extends ModuleSummary {
+  config_schema: Record<string, ConfigFieldSpec>;
+  /** Secret values come back as "••••••". */
+  config: Record<string, unknown>;
+  frontend: ModuleFrontend;
+  provider: Record<string, unknown> | null;
+  versions: { version: string; checksum: string; source: string; installed_at: ISODateTime }[];
+}
+
+export interface ManifestReport {
+  manifest: { id: string; name: string; version: string; description?: string; author?: string; license?: string; entrypoint?: string; runtime?: string; frontend?: ModuleFrontend } & Record<string, unknown>;
+  compatible: boolean;
+  problems: string[];
+  warnings: string[];
+  permissions: { id: string; description: string }[];
+  capabilities: ModuleCapability[];
+  events: string[];
+}
+
+export type ManifestSource = { manifest: Record<string, unknown> } | { manifest_url: string };
+
+export interface ModuleExtensions {
+  module: { id: string; name: string; version: string; health: ModuleHealth };
+  sidebar: ModuleSidebarItem[];
+  settings_panels: ModuleExtensionItem[];
+  dashboard_cards: ModuleCard[];
+  context_actions: ModuleContextAction[];
+  import_providers: ModuleImportProvider[];
+  discovery_sections: ModuleCard[];
+  metadata_fields: ModuleMetadataFieldSpec[];
+  rewind_cards: ModuleCard[];
+  right_panels: ModuleCard[];
+  themes: ModuleTheme[];
+}
+
+/** Declarative interface blocks sent by modules (never HTML). */
+export type UiBlock =
+  | { type: "heading"; text: string }
+  | { type: "text"; text: string }
+  | { type: "stats"; items: { label: string; value: string; hint?: string | null }[] }
+  | { type: "list"; items: { title: string; subtitle?: string | null; href?: string | null; track_id?: string | null; badge?: string | null }[] }
+  | { type: "table"; columns: string[]; rows: string[][] }
+  | { type: "tracks"; track_ids: string[] }
+  | { type: "badge"; text: string; tone?: "neutral" | "good" | "warning" | "bad" }
+  | { type: "link"; text: string; href: string }
+  | { type: "button"; text: string; action: string }
+  | { type: "divider" };
+
+export interface UiPage {
+  title?: string | null;
+  blocks: UiBlock[];
+  refresh_s?: number | null;
+}
+
+export interface ModuleActionResult {
+  message: string;
+  blocks: UiBlock[];
+}
+
+export interface ModuleFieldValue {
+  module_id: string;
+  module: string;
+  id: string;
+  label: string;
+  type: "text" | "number" | "url" | "date";
+  description: string | null;
+  value: string | null;
+}
+
+export interface ModuleLogEntry {
+  kind: string;
+  status: string;
+  detail: string | null;
+  duration_ms: number | null;
+  created_at: ISODateTime;
+}
+
+export interface HookDelivery {
+  id: UUID;
+  event_id: string;
+  event_type: string;
+  /** pending | delivered | retrying | failed | skipped */
+  status: string;
+  attempts: number;
+  response_status: number | null;
+  error: string | null;
+  duration_ms: number | null;
+  next_attempt_at: ISODateTime | null;
+  created_at: ISODateTime;
+  delivered_at: ISODateTime | null;
+}
+
+export interface ModuleConnection {
+  module_id: string;
+  api_url: string | null;
+  api_key: string | null;
+  secret: string;
+  granted: string[];
+  scopes: string[];
+  signature: string;
+}
+
+export interface EventWebhook {
+  id: UUID;
+  name: string;
+  url_hint: string;
+  event_types: string[];
+  enabled: boolean;
+  failures: number;
+  last_status: string | null;
+  last_error: string | null;
+  last_delivery_at: ISODateTime | null;
+  created_at: ISODateTime;
+  /** Only in the answer to creating it. */
+  secret?: string | null;
+}
+
+export interface EventTypeInfo {
+  type: string;
+  scope: "user" | "system";
+}

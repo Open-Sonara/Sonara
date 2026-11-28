@@ -6,6 +6,7 @@ import { ImageOff, ImageUp, Merge, Mic2, PencilLine, Radio } from "lucide-react"
 import { startRadio } from "@/components/discovery/radio";
 import { RelatedArtists } from "@/components/discovery/related-artists";
 import { ArtistVersions } from "@/components/versions/version-pages";
+import { ModuleFields } from "@/components/modules/extension-surfaces";
 import { useState } from "react";
 import { AlbumCard, CARD_GRID } from "@/components/library/cards";
 import { CollectionActions } from "@/components/library/collection-actions";
@@ -102,6 +103,7 @@ function ArtistBody({ artist }: { artist: ArtistDetail }) {
           label={artist.name}
           favorite={{ type: "artist", id: artist.id }}
           addPayload={{ artist_id: artist.id }}
+          moduleTarget={{ type: "artist", id: artist.id }}
           extraButtons={
             <>
               <Button variant="outline" className="h-11 rounded-full px-4" onClick={() => void startRadio("artist", artist.id, artist.name)} disabled={artist.track_count === 0}>
@@ -155,6 +157,7 @@ function ArtistBody({ artist }: { artist: ArtistDetail }) {
       )}
       <AlbumSection title="Albums" albums={artist.albums} />
       <ArtistVersions artistId={artist.id} name={artist.name} />
+      <ModuleFields entityType="artist" entityId={artist.id} />
       <RelatedArtists artistId={artist.id} />
       <AlbumSection title="Appears on" albums={artist.appears_on} />
       {canEdit && <ArtistEditorDialog artist={artist} open={editing} onOpenChange={setEditing} />}

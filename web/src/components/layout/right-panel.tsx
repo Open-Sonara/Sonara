@@ -12,6 +12,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { TrackIdentifiersPanel, TrackVideosPanel } from "@/components/videos/track-videos";
+import { ModulePanelView } from "@/components/modules/extension-surfaces";
+import { useModuleItems } from "@/components/modules/use-extensions";
 import { artistsApi, developerApi, radioApi } from "@/lib/api/endpoints";
 import { playTracks } from "@/lib/library/play";
 import { useMediaQuery } from "@/lib/utils/use-media-query";
@@ -131,10 +133,14 @@ function VideoView() {
 
 function PanelBody() {
   const tab = useUiStore((s) => s.rightPanelTab);
+  const modulePanel = useUiStore((s) => s.rightPanelModule);
   const openRightPanel = useUiStore((s) => s.openRightPanel);
+  const openModulePanel = useUiStore((s) => s.openModulePanel);
+  const modulePanels = useModuleItems("right_panels");
+  const value = tab === "module" ? `module:${modulePanel ?? ""}` : tab;
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3">
-      <Select value={tab} onValueChange={(v) => openRightPanel(v as RightPanelTab)}>
+      <Select value={value} onValueChange={(v) => (v.startsWith("module:") ? openModulePanel(v.slice(7)) : openRightPanel(v as RightPanelTab))}>
         <SelectTrigger className="w-full" aria-label="Panel view" data-testid="panel-view">
           <SelectValue />
         </SelectTrigger>
@@ -144,6 +150,12 @@ function PanelBody() {
               {v.label}
             </SelectItem>
           ))}
+          {modulePanels.map(({ module, item }) => (
+            <SelectItem key={`${module.id}:${item.id}`} value={`module:${module.id}:${item.id}`}>
+              {item.title} · {module.name}
+            </SelectItem>
+          ))}
+          {tab === "module" && !modulePanels.some(({ module, item }) => `${module.id}:${item.id}` === modulePanel) && <SelectItem value={value}>Module panel (unavailable)</SelectItem>}
         </SelectContent>
       </Select>
       <div className="scrollbar-thin min-h-0 flex-1 overflow-y-auto" data-testid={`panel-${tab}`}>
@@ -161,6 +173,8 @@ function PanelBody() {
           <ArtistView />
         ) : tab === "related" ? (
           <RelatedView />
+        ) : tab === "module" ? (
+          <ModulePanelView panelKey={modulePanel} />
         ) : (
           <HistoryView />
         )}

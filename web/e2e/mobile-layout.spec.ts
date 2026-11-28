@@ -1,5 +1,5 @@
 import { expect, test, type Locator } from "@playwright/test";
-import { findAlbum, login } from "./helpers";
+import { findAlbum, login, removeModule, unique } from "./helpers";
 
 test.describe("mobile layout (390px)", () => {
   test("shows the bottom tab bar and mini-player instead of the sidebar", async ({ page }) => {
@@ -189,10 +189,30 @@ test.describe("sharing, notifications, privacy and statistics at 360px", () => {
         ["/library/version-review", "version-review"],
         ["/settings/versions", "versions-settings"],
         ["/settings/playback", "version-preferences"],
+        ["/settings/modules", "modules-page"],
+        ["/settings/developer#event-webhooks", "event-webhooks"],
       ] as const) {
         await page.goto(path);
         await expect(page.getByTestId(testId)).toBeVisible();
         await noOverflow();
+      }
+      // Phase 19: a registered module's page (removed again below).
+      const mobileModule = `community.e2e.${unique("mobile")}`;
+      const made = await page.request.post("/api/v1/modules", {
+        data: { manifest: { id: mobileModule, name: "Mobile module with a fairly long name", version: "1.0.0", sonara_api_version: "1", runtime: "container", capabilities: ["ui_extension"], permissions: ["library:read", "events:subscribe"], events: ["track.discovered"], entrypoint: "http://example-module:8080" } },
+        headers: { "X-CSRF-Token": token },
+      });
+      if (made.ok()) {
+        try {
+          await page.goto(`/settings/modules/${mobileModule}`);
+          await expect(page.getByTestId("module-page")).toBeVisible();
+          await noOverflow();
+          await page.getByRole("tab", { name: /Permissions/ }).click();
+          await expect(page.getByTestId("module-permissions")).toBeVisible();
+          await noOverflow();
+        } finally {
+          await removeModule(page.request, mobileModule, { "X-CSRF-Token": token });
+        }
       }
       // Phase 18: a track's versions page.
       const firstTrack = ((await (await page.request.get("/api/v1/tracks?limit=1&sort=title")).json()) as { items: { id: string }[] }).items[0];

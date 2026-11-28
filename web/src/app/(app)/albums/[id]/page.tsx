@@ -12,6 +12,7 @@ import { TrackRow } from "@/components/library/track-list";
 import { SelectCheckbox, SelectionToolbar, useTrackSelection } from "@/components/library/track-selection";
 import { AlbumEditorDialog, ALBUM_TYPE_LABELS, useArtworkActions } from "@/components/metadata/entity-editors";
 import { GenreChips } from "@/components/metadata/genre-chips";
+import { ModuleFields } from "@/components/modules/extension-surfaces";
 import { MergeDialog } from "@/components/metadata/merge-dialog";
 import { useCanEditMetadata } from "@/components/metadata/use-metadata-actions";
 import { Button } from "@/components/ui/button";
@@ -126,6 +127,7 @@ function AlbumBody({ album }: { album: AlbumDetail }) {
           label={album.title}
           favorite={{ type: "album", id: album.id }}
           addPayload={{ album_id: album.id }}
+          moduleTarget={{ type: "album", id: album.id }}
           extraButtons={
             canEdit ? (
               <Button variant="outline" className="h-11 rounded-full px-4" onClick={() => setEditing(true)}>
@@ -192,6 +194,7 @@ function AlbumBody({ album }: { album: AlbumDetail }) {
           </div>
         ))}
       </section>
+      <ModuleFields entityType="album" entityId={album.id} />
       {canEdit && <AlbumEditorDialog album={album} open={editing} onOpenChange={setEditing} />}
       {canEdit && merging && <MergeDialog kind="album" current={{ id: album.id, name: album.title }} open onOpenChange={setMerging} />}
     </div>

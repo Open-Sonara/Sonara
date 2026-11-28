@@ -22,6 +22,7 @@ import { useMetadataDialogStore } from "@/stores/metadata-dialog-store";
 import { useMediaQuery } from "@/lib/utils/use-media-query";
 import { useTrackLiked } from "@/stores/likes-store";
 import type { MenuKit } from "./menu-kit";
+import { ModuleActionItems } from "@/components/modules/module-action-items";
 
 /** Menu items: "New playlist…" plus the user’s own playlists. */
 export function AddToPlaylistItems({ kit, payload, label }: { kit: MenuKit; payload: AddPayload; label?: string }) {
@@ -229,6 +230,7 @@ export function TrackMenuItems({ kit, track, extra }: { kit: MenuKit; track: Api
           <AudioLines aria-hidden /> Recognize
         </kit.Item>
       )}
+      <ModuleActionItems kit={kit} targetType="track" ids={[track.id]} />
       {extra}
     </>
   );

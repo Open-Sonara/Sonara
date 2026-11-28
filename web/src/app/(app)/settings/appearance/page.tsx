@@ -13,6 +13,7 @@ import type { ThemeMode } from "@/lib/api/types";
 import { ACCENT_PRESETS, DEFAULT_ACCENT, contrastRatio, isHexColor } from "@/lib/theme/color";
 import { validateHexColor } from "@/lib/utils/validation";
 import { cn } from "@/lib/utils";
+import { ModuleThemesSection } from "@/components/modules/module-themes";
 
 const THEMES: { value: ThemeMode; label: string; icon: typeof Moon; description: string }[] = [
   { value: "dark", label: "Dark", icon: Moon, description: "Low-glare ink, the default" },
@@ -227,6 +228,7 @@ export default function AppearanceSettingsPage() {
     <div className="grid gap-6">
       <ThemePicker />
       <AccentPicker />
+      <ModuleThemesSection />
     </div>
   );
 }

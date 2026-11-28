@@ -107,6 +107,9 @@ describe("destinations", () => {
     expect(entryHref({ kind: "page", id: null, destination: d("duplicates", "management") })).toBe("/library/duplicates");
     expect(entryHref({ kind: "liked", id: null, destination: null })).toBe("/liked");
     expect(entryHref({ kind: "album", id: "1", destination: null })).toBe("/albums/1");
+    expect(entryHref({ kind: "module", id: null, destination: null, key: "module:community.example.scanner:scanner" })).toBe("/modules/community.example.scanner/scanner");
+    expect(destinationRoute("admin-modules")).toBe("/settings/modules");
+    expect(destinationRoute("settings-event-webhooks")).toBe("/settings/developer#event-webhooks");
   });
 });
 

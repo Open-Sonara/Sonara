@@ -1,3 +1,6 @@
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { networkInterfaces } from "node:os";
 import { expect, type APIRequestContext, type Page } from "@playwright/test";
 
 export const ADMIN = {
@@ -67,4 +70,56 @@ export async function findAlbum(request: APIRequestContext, minTracks = 1): Prom
 /** "Title by Artist" → "Title" from a track row's accessible name. */
 export function titleFromRowLabel(label: string | null): string {
   return (label ?? "").split(" by ")[0];
+}
+
+/**
+ * Removes a module a test registered. While a module can't be reached, the server currently fails to remove it
+ * (its uninstall call errors), so as a fallback the module is first pointed at a throwaway responder on this
+ * machine that answers `{}`. That needs the API to reach this machine on a non-loopback address.
+ */
+export async function removeModule(request: APIRequestContext, id: string, headers: Record<string, string>): Promise<void> {
+  const direct = await request.delete(`/api/v1/modules/${encodeURIComponent(id)}?remove_data=true`, { headers });
+  if (direct.ok() || direct.status() === 404) return;
+  const host = Object.values(networkInterfaces())
+    .flat()
+    .find((i) => i && i.family === "IPv4" && !i.internal)?.address;
+  if (!host) return;
+  const server = createServer((req, res) => {
+    req.resume();
+    req.on("end", () => {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(req.url?.endsWith("/health") ? '{"status":"ok"}' : "{}");
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, host, resolve));
+  try {
+    const port = (server.address() as AddressInfo).port;
+    const m = (await (await request.get(`/api/v1/modules/${encodeURIComponent(id)}`)).json()) as {
+      name: string;
+      version: string;
+      capabilities: { id: string }[];
+      permissions: { id: string }[];
+      events: string[];
+    };
+    const [major, minor, patch] = m.version.split(".").map(Number);
+    await request.post(`/api/v1/modules/${encodeURIComponent(id)}/update`, {
+      data: {
+        manifest: {
+          id,
+          name: m.name,
+          version: `${major}.${minor}.${patch + 1}`,
+          sonara_api_version: "1",
+          runtime: "container",
+          capabilities: m.capabilities.map((c) => c.id),
+          permissions: m.permissions.map((p) => p.id),
+          events: m.events,
+          entrypoint: `http://${host}:${port}`,
+        },
+      },
+      headers,
+    });
+    await request.delete(`/api/v1/modules/${encodeURIComponent(id)}?remove_data=true`, { headers });
+  } finally {
+    server.close();
+  }
 }
