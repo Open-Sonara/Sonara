@@ -23,6 +23,9 @@ describe("notifications", () => {
     expect(notificationTarget({ data: { subscription_id: PID } })).toBe(`/subscriptions/${PID}`);
     expect(notificationTarget({ data: { playlist_id: "../../admin" } })).toBeNull();
     expect(notificationTarget({ data: {} })).toBeNull();
+    expect(notificationTarget({ data: { kind: "recognition" } })).toBe("/library/recognition");
+    expect(notificationTarget({ data: { kind: "duplicates" } })).toBe("/library/duplicates");
+    expect(notificationTarget({ data: { kind: "other" } })).toBeNull();
   });
 
   it("shows a count only when the title doesn't carry one", () => {

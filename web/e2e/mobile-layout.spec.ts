@@ -161,6 +161,10 @@ test.describe("sharing, notifications, privacy and statistics at 360px", () => {
         ["/settings/sso", "oidc-redirect-uri"],
         ["/settings/backups", "backup-now"],
         ["/settings/maintenance", "update-status"],
+        ["/settings/recognition", "recognition-settings"],
+        ["/settings/duplicates", "duplicate-settings"],
+        ["/library/recognition", "recognition-summary"],
+        ["/library/duplicates", "duplicate-tiers"],
       ] as const) {
         await page.goto(path);
         await expect(page.getByTestId(testId)).toBeVisible();

@@ -283,7 +283,7 @@ def test_review_apply_reject_and_bulk_approve(lib: ApiClient, client: TestClient
     lib.post("/api/v1/recognition/queue", json={"track_ids": [str(mystery.id)]})
     recognition.run_pending()
     r = lib.post("/api/v1/recognition/approve", json={"ids": [item["id"]]})
-    assert r.json() == {"applied": 1, "skipped": 0}
+    assert r.json() == {"applied": 1, "skipped": 0, "skipped_ids": []}
     assert lib.get(f"/api/v1/tracks/{mystery.id}").json()["title"] == "Mystery Song"
 
     # Reviewing needs metadata.edit; deleting fingerprints needs system.manage.
@@ -333,6 +333,12 @@ def test_fingerprints_outlive_files(lib: ApiClient, db: Session, music_dir: Path
     assert counts["total"] == 6
     removed = lib.delete("/api/v1/recognition/fingerprints", params={"scope": "orphaned"}).json()["deleted"]
     assert removed == counts["orphaned"]
+    # Deleting everything: files still in the library are added back from their stored fingerprints.
+    assert lib.delete("/api/v1/recognition/fingerprints", params={"scope": "all"}).json()["deleted"] > 0
+    assert analysis.run_pending()["checksummed"] >= 4
+    job = job_for(db, "mystery.mp3")
+    assert lib.delete(f"/api/v1/recognition/{job.id}").status_code == 204
+    assert lib.get(f"/api/v1/recognition/{job.id}").status_code == 404
 
 
 # --- duplicate tiers ------------------------------------------------------------------------------------------

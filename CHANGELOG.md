@@ -25,6 +25,9 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
   hard-links or reflinks it with verification. Previews show every decision and the disk space needed first;
   files that can't be classified go to a quarantine with retry, restore and delete; every run can be rolled back
   from its journal. `/api/v1/inbox`, the `inbox` settings group (off by default), migration 0023.
+- Web UI for Phase 11: a recognition page (summary, honest notices, recognize all, review with playback,
+  per-candidate apply, "none of these", bulk approval), "Recognize" in the track menu, duplicate tier tabs (related
+  versions can only be dismissed), recognition and duplicates settings, and fingerprint database management.
 - Duplicate tiers: exact file copies (checksum), identical recordings (fingerprint ≥ 0.95), probable duplicates,
   and related recordings (other versions, listed separately and never merged). Optional automatic handling of
   tier 1–2 duplicates (`duplicates` settings group: keep both, keep best, keep original, keep smallest, prefer

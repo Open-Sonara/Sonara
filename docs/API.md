@@ -590,15 +590,16 @@ Applying writes the identity as the track's `recognition` source (verified, so i
 
 **Job** = `{ id, status, reason, best_score, candidates: [Candidate], providers, error, attempts, next_attempt_at, decided_at, created_at, updated_at, track: Track }`; `status` ∈ `queued` | `matched` | `review` | `no_match` | `failed` | `applied` | `rejected`. **Candidate** = `{ key, provider (local | acoustid), providers, score (0–1), method (fingerprint | checksum), recording_id, track_id, title, artist, album, duration_s }` — `track_id` is the identified library track that is the same recording.
 
-- `GET /recognition/summary` → `{ unidentified, jobs: { status: n }, needs_review, potential_duplicates, fingerprints: { total, identified, orphaned }, fpcalc_available, acoustid_configured, problem }` — `problem` is the last provider error (e.g. a rejected AcoustID key).
+- `GET /recognition/summary` → `{ enabled, unidentified, jobs: { status: n }, needs_review, potential_duplicates, fingerprints: { total, identified, orphaned }, fpcalc_available, acoustid_configured, problem }` — `problem` is the last provider error (e.g. a rejected AcoustID key).
 - `GET /recognition?status=&limit=50&offset=0` → `{ items: [Job], total }`; `status` also accepts `needs_review` (`matched` + `review`). Best scores first.
 - `POST /recognition/queue` body `{ track_ids?: [uuid], all_unidentified?: bool }` → `202 { queued }` — recognize these tracks (again), or every unidentified track (also retrying `no_match` and `failed` ones), and start a run.
 - `GET /recognition/{id}` → `Job`.
 - `POST /recognition/{id}/apply` body `{ candidate?: key }` → `Job` — apply a suggestion (the best one by default). `422` for an unknown key, `409` when there is nothing to apply.
 - `POST /recognition/{id}/reject` → `Job` — none is right; the track is left alone and not retried automatically.
-- `POST /recognition/approve` body `{ ids: [uuid] }` (up to 200) → `{ applied, skipped }` — bulk approval of each job's best suggestion (`matched` and `review` jobs only).
+- `POST /recognition/approve` body `{ ids: [uuid] }` (up to 200) → `{ applied, skipped, skipped_ids }` — bulk approval of each job's best suggestion (`matched` and `review` jobs only).
+- `DELETE /recognition/{id}` → `204` — forget a job (it comes back only while the track is still unidentified, or when queued again).
 - `GET /recognition/fingerprints/summary` (`system.manage`) → `{ total, identified, orphaned }`.
-- `DELETE /recognition/fingerprints?scope=orphaned|all` (`system.manage`) → `{ deleted }`. Fingerprints are otherwise kept permanently, also after their files are gone (`orphaned`), so a recording that returns under another name is recognized locally.
+- `DELETE /recognition/fingerprints?scope=orphaned|all` (`system.manage`) → `{ deleted }`. With `all`, files still in the library are added back by the next analysis run from their stored fingerprints. Fingerprints are otherwise kept permanently, also after their files are gone (`orphaned`), so a recording that returns under another name is recognized locally.
 
 **Settings group `recognition`** (`metadata.edit`): `{ "enabled": true, "auto_queue": true, "acoustid": true, "auto_apply": true, "auto_apply_score": 0.9 }` — `auto_queue` finds unidentified tracks on every run (otherwise only queued ones are processed), `acoustid` allows AcoustID lookups when a key is configured, `auto_apply_score` (0.5–1.0).
 

@@ -30,7 +30,7 @@ const QUALITIES: { value: StreamingQuality; label: string; description: string }
   { value: "high", label: "High", description: "Transcoded at the server’s high bitrate." },
   { value: "standard", label: "Standard", description: "Transcoded at the server’s standard bitrate. A good balance on mobile networks." },
   { value: "data_saver", label: "Data saver", description: "Transcoded at the server’s lowest bitrate." },
-  { value: "custom", label: "Custom", description: "Choose your own bitrate between 32 and 512 kbps." },
+  { value: "custom", label: "Custom", description: "Choose your own bitrate, from 64 to 320 kbps." },
 ];
 
 function PlaybackForm({ preferences }: { preferences: Preferences }) {
@@ -93,7 +93,7 @@ function PlaybackForm({ preferences }: { preferences: Preferences }) {
           ))}
         </RadioGroup>
         {quality === "custom" && (
-          <FormField label="Custom bitrate" error={error} hint="32–512 kbps.">
+          <FormField label="Custom bitrate" error={error} hint="The server streams custom quality at these bitrates.">
             {(control) => (
               <SelectField
                 {...control}

@@ -1,6 +1,21 @@
 import { describe, expect, it } from "vitest";
 import type { ApiTrack, TrackFormat } from "@/lib/api/types";
-import { compareQuality, confidenceText, duplicateKindLabel, duplicateReasonLabel, memberReasons, mergeResultText, orderedMembers, qualityFacts } from "./duplicates";
+import {
+  DUPLICATE_ACTIONS,
+  DUPLICATE_TIERS,
+  canMerge,
+  compareQuality,
+  confidenceText,
+  duplicateKindLabel,
+  duplicateReasonLabel,
+  memberReasons,
+  mergeResultText,
+  orderedMembers,
+  parseTier,
+  qualityFacts,
+  tierCount,
+  tierInfo,
+} from "./duplicates";
 
 const fmt = (over: Partial<TrackFormat>): TrackFormat => ({
   codec: "mp3",
@@ -17,13 +32,19 @@ const fmt = (over: Partial<TrackFormat>): TrackFormat => ({
 
 describe("duplicate wording", () => {
   it("names kinds and reasons in plain words", () => {
-    expect(duplicateKindLabel("identical")).toBe("Identical files");
+    expect(duplicateKindLabel("exact")).toBe("Exact copies");
+    expect(duplicateKindLabel("identical")).toBe("Identical recording");
+    expect(duplicateKindLabel("related")).toBe("Related versions");
     expect(duplicateKindLabel("same_recording")).toBe("Same recording");
     expect(duplicateKindLabel("possible")).toBe("Possibly the same, not confirmed by sound");
     expect(duplicateReasonLabel("isrc", null)).toBe("Same ISRC");
     expect(duplicateReasonLabel("musicbrainz", null)).toBe("Same MusicBrainz recording");
     expect(duplicateReasonLabel("fingerprint", 0.973)).toBe("Sounds identical (97% similar)");
     expect(duplicateReasonLabel("metadata", null)).toBe("Same title, artist and length");
+    expect(duplicateReasonLabel("checksum", null)).toBe("Identical file (same checksum)");
+    expect(duplicateReasonLabel("other_version", null)).toBe("A different version");
+    expect(duplicateReasonLabel("same_song", null)).toBe("Same song");
+    expect(duplicateReasonLabel("something_new", null)).toBe("something new");
     expect(memberReasons({ reasons: ["isrc", "fingerprint"], similarity: 0.9 })).toEqual(["Same ISRC", "Sounds identical (90% similar)"]);
     expect(confidenceText(0.856)).toBe("86% confident");
   });
@@ -31,8 +52,51 @@ describe("duplicate wording", () => {
   it("describes merge results", () => {
     expect(mergeResultText({ merged: 1, files_moved_to_trash: 0, files_left_in_place: 0 }, false)).toMatch(/extra files of the kept track/);
     expect(mergeResultText({ merged: 2, files_moved_to_trash: 1, files_left_in_place: 1 }, true)).toBe(
-      "Merged 2 tracks into the one you kept. 1 file moved to Sonara’s trash folder; 1 left in place (read-only library).",
+      "Merged 2 tracks into the one you kept. 1 file moved to the quarantine folder; 1 left in place (read-only library).",
     );
+  });
+});
+
+describe("duplicate tiers", () => {
+  it("lists the four tiers in order with plain names", () => {
+    expect(DUPLICATE_TIERS.map((t) => [t.tier, t.label])).toEqual([
+      [1, "Exact copies"],
+      [2, "Identical recordings"],
+      [3, "Probable duplicates"],
+      [4, "Related versions"],
+    ]);
+    expect(tierInfo(4)?.description).toMatch(/only be dismissed/);
+    expect(tierInfo(9)).toBeUndefined();
+  });
+
+  it("reads the tier from the address, or none for every duplicate", () => {
+    expect(parseTier("2")).toBe(2);
+    expect(parseTier("4")).toBe(4);
+    expect(parseTier(null)).toBeNull();
+    expect(parseTier("0")).toBeNull();
+    expect(parseTier("5")).toBeNull();
+    expect(parseTier("all")).toBeNull();
+  });
+
+  it("counts a tier, or tiers 1–3 together (related versions are separate)", () => {
+    const tiers = { "1": 2, "2": 3, "3": 4, "4": 10 };
+    expect(tierCount(tiers, null)).toBe(9);
+    expect(tierCount(tiers, 4)).toBe(10);
+    expect(tierCount({}, 2)).toBe(0);
+    expect(tierCount(undefined, 1)).toBeUndefined();
+  });
+
+  it("never offers merging related versions or resolved groups", () => {
+    expect(canMerge({ tier: 1, status: "open" })).toBe(true);
+    expect(canMerge({ tier: 3, status: "open" })).toBe(true);
+    expect(canMerge({ tier: 4, status: "open" })).toBe(false);
+    expect(canMerge({ tier: 2, status: "resolved" })).toBe(false);
+  });
+
+  it("explains every automatic action the server accepts", () => {
+    expect(DUPLICATE_ACTIONS.map((a) => a.value)).toEqual(["ask", "keep_both", "keep_best", "keep_original", "keep_smallest", "prefer_lossless", "quarantine", "ignore"]);
+    expect(DUPLICATE_ACTIONS.every((a) => a.description.length > 20)).toBe(true);
+    expect(DUPLICATE_ACTIONS.find((a) => a.value === "quarantine")?.description).toMatch(/quarantine folder/);
   });
 });
 

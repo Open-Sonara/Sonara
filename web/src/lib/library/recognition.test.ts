@@ -1,0 +1,172 @@
+import { describe, expect, it } from "vitest";
+import type { RecognitionCandidate, RecognitionSummary } from "@/lib/api/types";
+import {
+  RECOGNITION_TABS,
+  approveResultText,
+  attemptText,
+  canDecide,
+  candidateDetails,
+  candidateMethodLabel,
+  candidateSources,
+  parseRecognitionTab,
+  queueResultText,
+  recognitionNotices,
+  recognitionReasonLabel,
+  recognitionStatusLabel,
+  scorePercent,
+  sortedCandidates,
+  tabCount,
+} from "./recognition";
+import { fractionToPercent, percentToFraction, validateDuplicateSettings, validateRecognitionSettings } from "./recognition-settings";
+
+const candidate = (over: Partial<RecognitionCandidate> = {}): RecognitionCandidate => ({
+  key: "rec:1",
+  provider: "local",
+  providers: ["local"],
+  score: 0.9,
+  method: "fingerprint",
+  recording_id: null,
+  track_id: null,
+  title: "Song",
+  artist: "Artist",
+  album: "Album",
+  duration_s: 221,
+  ...over,
+});
+
+const summary = (over: Partial<RecognitionSummary> = {}): RecognitionSummary => ({
+  unidentified: 3,
+  jobs: { queued: 1, matched: 2, review: 4, no_match: 0, failed: 1, applied: 7, rejected: 0 },
+  needs_review: 6,
+  potential_duplicates: 2,
+  fingerprints: { total: 10, identified: 4, orphaned: 1 },
+  fpcalc_available: true,
+  acoustid_configured: true,
+  problem: null,
+  ...over,
+});
+
+describe("recognition wording", () => {
+  it("labels reasons and statuses in plain words", () => {
+    expect(recognitionReasonLabel("untagged")).toBe("No tags");
+    expect(recognitionReasonLabel("generic_title")).toBe("Placeholder title");
+    expect(recognitionReasonLabel("unknown_artist")).toBe("No artist");
+    expect(recognitionReasonLabel("requested")).toBe("Requested");
+    expect(recognitionReasonLabel("brand_new")).toBe("brand new");
+    expect(recognitionStatusLabel("applied")).toBe("Identified");
+    expect(recognitionStatusLabel("review")).toBe("Low confidence");
+    expect(recognitionStatusLabel("no_match")).toBe("Not found");
+  });
+
+  it("shows scores as whole percentages", () => {
+    expect(scorePercent(0.934)).toBe("93%");
+    expect(scorePercent(1)).toBe("100%");
+    expect(scorePercent(1.2)).toBe("100%");
+    expect(scorePercent(null)).toBe("—");
+  });
+
+  it("names where a candidate came from", () => {
+    expect(candidateSources(candidate({ track_id: "t1" }))).toEqual(["Your library"]);
+    expect(candidateSources(candidate())).toEqual(["Fingerprint database"]);
+    expect(candidateSources(candidate({ provider: "acoustid", providers: ["acoustid", "local"] }))).toEqual(["AcoustID", "Fingerprint database"]);
+    expect(candidateSources(candidate({ providers: [] }))).toEqual(["Fingerprint database"]);
+    expect(candidateMethodLabel(candidate({ method: "checksum" }))).toBe("identical file");
+    expect(candidateMethodLabel(candidate())).toBeNull();
+    expect(candidateDetails(candidate())).toBe("Artist · Album · 3:41");
+    expect(candidateDetails(candidate({ artist: null, album: null, duration_s: null }))).toBe("");
+  });
+
+  it("orders candidates best first", () => {
+    const list = [candidate({ key: "a", score: 0.6 }), candidate({ key: "b", score: 0.95 }), candidate({ key: "c", score: 0.8 })];
+    expect(sortedCandidates(list).map((c) => c.key)).toEqual(["b", "c", "a"]);
+    expect(list[0].key).toBe("a");
+  });
+
+  it("lets only undecided jobs with a suggestion be applied", () => {
+    expect(canDecide({ status: "review", candidates: [candidate()] })).toBe(true);
+    expect(canDecide({ status: "matched", candidates: [candidate()] })).toBe(true);
+    expect(canDecide({ status: "review", candidates: [] })).toBe(false);
+    expect(canDecide({ status: "applied", candidates: [candidate()] })).toBe(false);
+    expect(canDecide({ status: "no_match", candidates: [] })).toBe(false);
+  });
+
+  it("describes attempts and the next try", () => {
+    const now = new Date("2026-11-28T12:00:00Z");
+    expect(attemptText({ attempts: 0, next_attempt_at: null, status: "queued" }, now)).toBeNull();
+    expect(attemptText({ attempts: 1, next_attempt_at: null, status: "failed" }, now)).toBe("1 attempt");
+    expect(attemptText({ attempts: 2, next_attempt_at: "2026-12-01T12:00:00Z", status: "failed" }, now)).toBe("2 attempts · next try in 3 days");
+    expect(attemptText({ attempts: 3, next_attempt_at: "2026-11-28T11:00:00Z", status: "failed" }, now)).toBe("3 attempts · next try at the next run");
+    expect(attemptText({ attempts: 0, next_attempt_at: "2026-12-01T12:00:00Z", status: "applied" }, now)).toBeNull();
+  });
+
+  it("reports queue and approval results honestly", () => {
+    expect(queueResultText(0)).toMatch(/^Nothing to recognize/);
+    expect(queueResultText(1)).toMatch(/^Queued 1 track\./);
+    expect(queueResultText(1200)).toMatch(/^Queued 1,200 tracks\./);
+    expect(approveResultText({ applied: 3, skipped: 0 })).toBe("Applied the best match to 3 tracks.");
+    expect(approveResultText({ applied: 1, skipped: 2 })).toBe("Applied the best match to 1 track; 2 skipped (already decided or nothing to apply).");
+  });
+});
+
+describe("recognition tabs", () => {
+  it("defaults to Needs review and ignores unknown tabs", () => {
+    expect(RECOGNITION_TABS[0].value).toBe("needs_review");
+    expect(RECOGNITION_TABS.map((t) => t.label)).toEqual(["Needs review", "Identified", "Not found", "Failed", "Rejected", "Queued"]);
+    expect(parseRecognitionTab("failed")).toBe("failed");
+    expect(parseRecognitionTab("matched")).toBe("needs_review");
+    expect(parseRecognitionTab(null)).toBe("needs_review");
+  });
+
+  it("counts each tab from the summary", () => {
+    const s = summary();
+    expect(tabCount(s, "needs_review")).toBe(6);
+    expect(tabCount(s, "applied")).toBe(7);
+    expect(tabCount(s, "rejected")).toBe(0);
+    expect(tabCount({ jobs: {}, needs_review: 0 }, "queued")).toBe(0);
+    expect(tabCount(undefined, "queued")).toBeUndefined();
+  });
+});
+
+describe("recognition notices", () => {
+  it("says nothing when everything works", () => {
+    expect(recognitionNotices(summary(), { enabled: true, acoustid: true })).toEqual([]);
+  });
+
+  it("explains a missing fpcalc, a provider problem and a missing AcoustID key", () => {
+    const notices = recognitionNotices(summary({ fpcalc_available: false, acoustid_configured: false, problem: "AcoustID rejected the API key." }), null);
+    expect(notices.map((n) => [n.id, n.tone])).toEqual([
+      ["fpcalc", "error"],
+      ["problem", "error"],
+      ["acoustid", "info"],
+    ]);
+    expect(notices[1].body).toBe("AcoustID rejected the API key.");
+    expect(notices[2].body).toMatch(/SONARA_ACOUSTID_API_KEY/);
+    expect(notices[2].body).toMatch(/free for non-commercial use and never required/);
+  });
+
+  it("mentions settings that switch things off", () => {
+    const notices = recognitionNotices(summary(), { enabled: false, acoustid: false });
+    expect(notices.map((n) => n.id)).toEqual(["disabled", "acoustid"]);
+    expect(notices[1].title).toBe("AcoustID lookups are turned off");
+  });
+});
+
+describe("recognition and duplicate settings", () => {
+  it("converts scores to whole percentages and back", () => {
+    expect(fractionToPercent(0.97)).toBe(97);
+    expect(fractionToPercent(0.905)).toBe(91);
+    expect(percentToFraction(97)).toBe(0.97);
+    expect(Number.isNaN(percentToFraction(Number.NaN))).toBe(true);
+  });
+
+  it("checks the ranges the server accepts", () => {
+    const rec = { enabled: true, auto_queue: true, acoustid: true, auto_apply: true };
+    expect(validateRecognitionSettings({ ...rec, auto_apply_score: 0.9 })).toEqual({});
+    expect(validateRecognitionSettings({ ...rec, auto_apply_score: 0.5 })).toEqual({});
+    expect(validateRecognitionSettings({ ...rec, auto_apply_score: 0.49 })).toHaveProperty("auto_apply_score");
+    expect(validateRecognitionSettings({ ...rec, auto_apply_score: Number.NaN })).toHaveProperty("auto_apply_score");
+    expect(validateDuplicateSettings({ action: "ask", show_related: true, min_confidence: 0.97 })).toEqual({});
+    expect(validateDuplicateSettings({ action: "ask", show_related: true, min_confidence: 0.89 })).toHaveProperty("min_confidence");
+    expect(validateDuplicateSettings({ action: "ask", show_related: true, min_confidence: 1.01 })).toHaveProperty("min_confidence");
+  });
+});

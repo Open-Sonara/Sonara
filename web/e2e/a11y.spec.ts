@@ -83,7 +83,43 @@ for (const theme of ["dark", "light"] as const) {
           await visit("/stats?period=all", "stats", heading("Listening statistics"));
           await visit(`/wrapped/${new Date().getFullYear()}`, "wrapped", async () => void (await expect(page.getByRole("heading", { level: 1 }).first()).toBeVisible()));
           await visit("/notifications", "notifications", heading("Notifications"));
-          for (const s of ["profile", "account", "playback", "notifications", "privacy", "devices", "overview", "users", "backups", "maintenance", "sso"]) {
+          await visit("/library/recognition", "recognition", async () => void (await expect(page.getByTestId("recognition-summary")).toBeVisible()));
+          // A job with suggestions, answered here because a test stack usually can't fingerprint, so the review markup is audited too.
+          const sample = ((await (await page.request.get("/api/v1/tracks?limit=1&sort=title")).json()) as { items: Record<string, unknown>[] }).items[0];
+          if (sample) {
+            const jobs = /\/api\/v1\/recognition\?/;
+            const now = new Date().toISOString();
+            const candidate = (key: string, score: number, extra: object) => ({ key, provider: "local", providers: ["local"], score, method: "fingerprint", recording_id: null, track_id: null, title: "Night Drive", artist: "Example Artist", album: "Example Album", duration_s: 201, ...extra });
+            await page.route(jobs, (route) =>
+              route.fulfill({
+                json: {
+                  total: 1,
+                  items: [
+                    {
+                      id: "00000000-0000-4000-8000-000000000001",
+                      status: "review",
+                      reason: "generic_title",
+                      best_score: 0.82,
+                      candidates: [candidate("a", 0.82, { track_id: sample.id }), candidate("b", 0.61, { provider: "acoustid", providers: ["acoustid"], method: "checksum" })],
+                      providers: ["local", "acoustid"],
+                      error: null,
+                      attempts: 1,
+                      next_attempt_at: null,
+                      decided_at: null,
+                      created_at: now,
+                      updated_at: now,
+                      track: sample,
+                    },
+                  ],
+                },
+              }),
+            );
+            await visit("/library/recognition", "recognition: job", async () => void (await expect(page.getByTestId("recognition-candidate").first()).toBeVisible()));
+            await page.unroute(jobs);
+          }
+          await visit("/library/duplicates", "duplicates", async () => void (await expect(page.getByTestId("duplicate-tiers")).toBeVisible()));
+          await visit("/library/duplicates?tier=4", "duplicates: related", async () => void (await expect(page.getByTestId("duplicate-tier-help")).toContainText("dismissed")));
+          for (const s of ["profile", "account", "playback", "notifications", "privacy", "devices", "overview", "users", "backups", "maintenance", "sso", "recognition", "duplicates"]) {
             await visit(`/settings/${s}`, `settings/${s}`, async () => void (await expect(page.getByRole("heading", { level: 2 }).first()).toBeVisible()));
           }
 

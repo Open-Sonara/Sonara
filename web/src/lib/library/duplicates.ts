@@ -1,11 +1,75 @@
-import type { DuplicateGroup, DuplicateMember, TrackFormat } from "@/lib/api/types";
+import type { DuplicateAction, DuplicateGroup, DuplicateMember, DuplicateTier, TrackFormat } from "@/lib/api/types";
 import { codecName } from "./track-mapping";
 
 export const DUPLICATE_KIND_LABELS: Record<string, string> = {
-  identical: "Identical files",
+  exact: "Exact copies",
+  identical: "Identical recording",
   same_recording: "Same recording",
   possible: "Possibly the same, not confirmed by sound",
+  related: "Related versions",
 };
+
+export interface DuplicateTierInfo {
+  tier: DuplicateTier;
+  label: string;
+  description: string;
+}
+
+/** The four tiers, as the server defines them. Tier 4 is never merged. */
+export const DUPLICATE_TIERS: DuplicateTierInfo[] = [
+  { tier: 1, label: "Exact copies", description: "Byte-for-byte identical files (the same checksum)." },
+  { tier: 2, label: "Identical recordings", description: "The same recording by sound (Chromaprint fingerprints at least 95% alike), whatever the name, format or bitrate." },
+  {
+    tier: 3,
+    label: "Probable duplicates",
+    description: "The same ISRC or MusicBrainz recording, fingerprints that mostly match, or the same title, artist and length with no fingerprint to confirm.",
+  },
+  { tier: 4, label: "Related versions", description: "Other versions of the same song: live, remix, edit or a different length. Not duplicates, so they can only be dismissed." },
+];
+
+export function tierInfo(tier: number): DuplicateTierInfo | undefined {
+  return DUPLICATE_TIERS.find((t) => t.tier === tier);
+}
+
+/** `?tier=` → 1–4, or null for "every duplicate" (tiers 1–3). */
+export function parseTier(value: string | null): DuplicateTier | null {
+  const n = Number(value);
+  return n === 1 || n === 2 || n === 3 || n === 4 ? n : null;
+}
+
+/** Groups in a tier, or in tiers 1–3 when `tier` is null. */
+export function tierCount(tiers: Record<string, number> | undefined, tier: DuplicateTier | null): number | undefined {
+  if (!tiers) return undefined;
+  if (tier !== null) return tiers[String(tier)] ?? 0;
+  return [1, 2, 3].reduce((n, t) => n + (tiers[String(t)] ?? 0), 0);
+}
+
+/** Related versions (tier 4) can only be dismissed; merging them is refused. */
+export function canMerge(group: Pick<DuplicateGroup, "tier" | "status">): boolean {
+  return group.status === "open" && group.tier !== 4;
+}
+
+export interface DuplicateActionOption {
+  value: DuplicateAction;
+  label: string;
+  description: string;
+}
+
+/** Choices for the `duplicates` settings group. Automatic ones only touch tier 1–2 groups. */
+export const DUPLICATE_ACTIONS: DuplicateActionOption[] = [
+  { value: "ask", label: "Ask me", description: "Every duplicate waits on the duplicates page for a person to decide." },
+  { value: "keep_both", label: "Keep both", description: "Mark exact copies and identical recordings as not duplicates, and keep every file." },
+  { value: "keep_best", label: "Keep the best quality", description: "Merge into the best-quality track (lossless, bit depth, sample rate, bitrate, size)." },
+  { value: "keep_original", label: "Keep the original", description: "Merge into the track that was added first." },
+  { value: "keep_smallest", label: "Keep the smallest file", description: "Merge into the track with the smallest file, to save space." },
+  { value: "prefer_lossless", label: "Prefer lossless", description: "Merge into a lossless track (the earliest added), if there is one." },
+  {
+    value: "quarantine",
+    label: "Keep the best and quarantine the rest",
+    description: "Like “Keep the best quality”, and the other files move to the quarantine folder, where they can be checked and moved back.",
+  },
+  { value: "ignore", label: "Don’t look for duplicates", description: "No duplicate suggestions at all." },
+];
 
 export function duplicateKindLabel(kind: string): string {
   return DUPLICATE_KIND_LABELS[kind] ?? kind.replace(/_/g, " ");
@@ -14,6 +78,8 @@ export function duplicateKindLabel(kind: string): string {
 /** A reason a member was grouped, in plain words. */
 export function duplicateReasonLabel(reason: string, similarity: number | null | undefined): string {
   switch (reason) {
+    case "checksum":
+      return "Identical file (same checksum)";
     case "isrc":
       return "Same ISRC";
     case "musicbrainz":
@@ -22,6 +88,10 @@ export function duplicateReasonLabel(reason: string, similarity: number | null |
       return typeof similarity === "number" ? `Sounds identical (${Math.round(similarity * 100)}% similar)` : "Sounds identical";
     case "metadata":
       return "Same title, artist and length";
+    case "other_version":
+      return "A different version";
+    case "same_song":
+      return "Same song";
     default:
       return reason.replace(/_/g, " ");
   }
@@ -89,11 +159,11 @@ export function orderedMembers(group: Pick<DuplicateGroup, "members" | "suggeste
   return [...group.members].sort((a, b) => Number(b.track.id === group.suggested_keep_track_id) - Number(a.track.id === group.suggested_keep_track_id));
 }
 
-/** "Merged 1 track. 2 files moved to the trash; 1 left in place (read-only library)." */
+/** "Merged 1 track. 2 files moved to the quarantine folder; 1 left in place (read-only library)." */
 export function mergeResultText(result: { merged: number; files_moved_to_trash: number; files_left_in_place: number }, removeFiles: boolean): string {
   const merged = `Merged ${result.merged} track${result.merged === 1 ? "" : "s"} into the one you kept.`;
   if (!removeFiles) return `${merged} Their files stay in the library as extra files of the kept track.`;
-  const moved = `${result.files_moved_to_trash} file${result.files_moved_to_trash === 1 ? "" : "s"} moved to Sonara’s trash folder`;
+  const moved = `${result.files_moved_to_trash} file${result.files_moved_to_trash === 1 ? "" : "s"} moved to the quarantine folder`;
   const left = result.files_left_in_place ? `; ${result.files_left_in_place} left in place (read-only library)` : "";
   return `${merged} ${moved}${left}.`;
 }

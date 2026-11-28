@@ -13,6 +13,9 @@ export function notificationTarget(n: Pick<AppNotification, "data">): string | n
   if (id("import_id")) return `/imports/${id("import_id")}`;
   if (id("subscription_id")) return `/subscriptions/${id("subscription_id")}`;
   if (id("download_id")) return "/downloads";
+  // Phase 11: recognition runs and automatic duplicate decisions.
+  if (n.data?.kind === "recognition") return "/library/recognition";
+  if (n.data?.kind === "duplicates") return "/library/duplicates";
   return null;
 }
 

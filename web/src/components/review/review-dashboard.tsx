@@ -362,7 +362,7 @@ function DuplicatesReview() {
       icon={Copy}
       title="Duplicates"
       count={total}
-      description="The same recording more than once (same ISRC or MusicBrainz recording, or the same sound). Merge them or keep both on the duplicates page."
+      description="Exact copies, identical recordings and probable duplicates. Merge them or keep both on the duplicates page, where related versions are listed too."
     >
       {open.isError ? (
         <ErrorState error={open.error} title="Couldn’t load duplicates" onRetry={() => void open.refetch()} />

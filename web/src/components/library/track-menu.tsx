@@ -1,8 +1,11 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { AudioWaveform, Check, Disc3, EyeOff, Radio, Heart, ListEnd, ListMusic, ListStart, Mic2, PencilLine, Plus, Star, Tags } from "lucide-react";
+import { AudioLines, AudioWaveform, Check, Disc3, EyeOff, Radio, Heart, ListEnd, ListMusic, ListStart, Mic2, PencilLine, Plus, Star, Tags } from "lucide-react";
 import type { ReactNode } from "react";
+import { toast } from "sonner";
+import { recognitionApi } from "@/lib/api/endpoints";
+import { errorMessage } from "@/lib/api/errors";
 import type { ApiTrack } from "@/lib/api/types";
 import { addTracksToQueue, playNextTracks } from "@/lib/library/play";
 import { RATING_VALUES, ratingLabel } from "@/lib/library/ratings";
@@ -81,6 +84,19 @@ export function AddToPlaylistSub({ kit, payload, label, disabled }: { kit: MenuK
       </kit.SubContent>
     </kit.Sub>
   );
+}
+
+/** Queues one track for recognition and offers a way to the recognition page. */
+export async function recognizeTrack(track: Pick<ApiTrack, "id" | "title">, open: () => void): Promise<void> {
+  try {
+    await recognitionApi.queue({ track_ids: [track.id] });
+    toast.success(`“${track.title}” is queued for recognition.`, {
+      description: "Results appear on the recognition page.",
+      action: { label: "Open", onClick: open },
+    });
+  } catch (error) {
+    toast.error(errorMessage(error, "Couldn’t queue that track for recognition."));
+  }
 }
 
 /** Actions for one track, shared by the row's "More" button and right-click menu. */
@@ -197,6 +213,11 @@ export function TrackMenuItems({ kit, track, extra }: { kit: MenuKit; track: Api
       {canEdit && (
         <kit.Item onSelect={() => openMetadata({ kind: "edit-track", trackId: track.id, title: track.title })}>
           <PencilLine aria-hidden /> Edit details…
+        </kit.Item>
+      )}
+      {canEdit && (
+        <kit.Item onSelect={() => void recognizeTrack(track, () => router.push("/library/recognition"))}>
+          <AudioLines aria-hidden /> Recognize
         </kit.Item>
       )}
       {extra}

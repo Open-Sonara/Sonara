@@ -49,6 +49,12 @@ import type {
   SmartTemplate,
   Tag,
   DuplicateGroup,
+  DuplicatesPage,
+  DuplicateTier,
+  FingerprintCounts,
+  RecognitionFilter,
+  RecognitionJob,
+  RecognitionSummary,
   ResolveDuplicateBody,
   ResolveDuplicateResult,
   AnalysisOverview,
@@ -397,11 +403,26 @@ export const genresApi = {
 };
 
 export const duplicatesApi = {
-  list: (q: { status: "open" | "resolved"; limit?: number; offset?: number }) =>
-    api.get<ReviewPage<DuplicateGroup>>("/library/duplicates", { query: { ...q } }),
+  /** Tiers 1–3 without `tier`; `tier: 4` lists related versions. */
+  list: (q: { status: "open" | "resolved"; tier?: DuplicateTier; limit?: number; offset?: number }) =>
+    api.get<DuplicatesPage>("/library/duplicates", { query: { ...q } }),
   get: (id: string) => api.get<DuplicateGroup>(`/library/duplicates/${enc(id)}`),
   scan: () => api.post<void>("/library/duplicates/scan"),
   resolve: (id: string, body: ResolveDuplicateBody) => api.post<ResolveDuplicateResult>(`/library/duplicates/${enc(id)}/resolve`, body),
+};
+
+/** Phase 11: recognizing unidentified music (`metadata.edit`; fingerprints need `system.manage`). */
+export const recognitionApi = {
+  summary: () => api.get<RecognitionSummary>("/recognition/summary"),
+  list: (q: { status?: RecognitionFilter; limit?: number; offset?: number }) =>
+    api.get<ReviewPage<RecognitionJob>>("/recognition", { query: { ...q } }),
+  queue: (body: { track_ids?: string[]; all_unidentified?: boolean }) => api.post<{ queued: number }>("/recognition/queue", body),
+  get: (id: string) => api.get<RecognitionJob>(`/recognition/${enc(id)}`),
+  apply: (id: string, candidate?: string) => api.post<RecognitionJob>(`/recognition/${enc(id)}/apply`, candidate ? { candidate } : {}),
+  reject: (id: string) => api.post<RecognitionJob>(`/recognition/${enc(id)}/reject`),
+  approve: (ids: string[]) => api.post<{ applied: number; skipped: number }>("/recognition/approve", { ids }),
+  fingerprints: () => api.get<FingerprintCounts>("/recognition/fingerprints/summary"),
+  deleteFingerprints: (scope: "orphaned" | "all") => api.delete<{ deleted: number }>("/recognition/fingerprints", { query: { scope } }),
 };
 
 export const smartPlaylistsApi = {

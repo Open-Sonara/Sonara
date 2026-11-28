@@ -993,6 +993,8 @@ export interface SettingsGroups extends AllSettings {
   metadata: MetadataSettings;
   analysis: AnalysisSettings;
   lyrics: LyricsSettings;
+  recognition: RecognitionSettings;
+  duplicates: DuplicateSettings;
 }
 
 export type AnySettingsGroup = keyof SettingsGroups;
@@ -1461,8 +1463,10 @@ export interface ReviewPage<T> {
 // ---------------------------------------------------------------------------
 // Phase 6d: duplicates
 
-export type DuplicateKind = "identical" | "same_recording" | "possible";
-export type DuplicateReason = "isrc" | "musicbrainz" | "fingerprint" | "metadata";
+/** Phase 11: tier 1 `exact`, 2 `identical`, 3 `same_recording` / `possible`, 4 `related` (other versions, never merged). */
+export type DuplicateKind = "exact" | "identical" | "same_recording" | "possible" | "related";
+export type DuplicateTier = 1 | 2 | 3 | 4;
+export type DuplicateReason = "checksum" | "isrc" | "musicbrainz" | "fingerprint" | "metadata" | "other_version" | "same_song";
 
 export interface DuplicateMember {
   track: ApiTrack;
@@ -1474,6 +1478,7 @@ export interface DuplicateMember {
 export interface DuplicateGroup {
   id: UUID;
   kind: DuplicateKind | (string & {});
+  tier: DuplicateTier;
   status: "open" | "resolved";
   resolution: "merged" | "kept_both" | null;
   confidence: number;
@@ -1481,6 +1486,11 @@ export interface DuplicateGroup {
   members: DuplicateMember[];
   created_at: ISODateTime;
   resolved_at: ISODateTime | null;
+}
+
+/** `GET /library/duplicates`: tiers 1–3 without `tier`; `tiers` counts every tier for the requested status. */
+export interface DuplicatesPage extends ReviewPage<DuplicateGroup> {
+  tiers: Record<string, number>;
 }
 
 export interface ResolveDuplicateBody {
@@ -1493,8 +1503,87 @@ export interface ResolveDuplicateResult {
   group: DuplicateGroup;
   kept_track_id: UUID | null;
   merged: number;
+  /** Files moved to the quarantine folder (the key predates the quarantine). */
   files_moved_to_trash: number;
   files_left_in_place: number;
+}
+
+export type DuplicateAction = "ask" | "keep_both" | "keep_best" | "keep_original" | "keep_smallest" | "prefer_lossless" | "quarantine" | "ignore";
+
+/** Settings group `duplicates` (`library.manage`). */
+export interface DuplicateSettings {
+  action: DuplicateAction;
+  /** 0.9–1.0: automatic actions apply only to tier 1–2 groups at least this confident. */
+  min_confidence: number;
+  show_related: boolean;
+}
+
+// ---------------------------------------------------------------------------
+// Phase 11: recognition
+
+export type RecognitionStatus = "queued" | "matched" | "review" | "no_match" | "failed" | "applied" | "rejected";
+/** `needs_review` = `matched` + `review`. */
+export type RecognitionFilter = RecognitionStatus | "needs_review";
+export type RecognitionReason = "untagged" | "generic_title" | "unknown_artist" | "requested";
+
+export interface RecognitionCandidate {
+  key: string;
+  provider: "local" | "acoustid" | (string & {});
+  providers: string[];
+  /** 0–1. */
+  score: number;
+  method: "fingerprint" | "checksum" | (string & {});
+  recording_id: string | null;
+  /** An identified library track that is the same recording. */
+  track_id: UUID | null;
+  title: string | null;
+  artist: string | null;
+  album: string | null;
+  duration_s: number | null;
+}
+
+export interface RecognitionJob {
+  id: UUID;
+  status: RecognitionStatus | (string & {});
+  reason: RecognitionReason | (string & {});
+  best_score: number | null;
+  candidates: RecognitionCandidate[];
+  providers: string[];
+  error: string | null;
+  attempts: number;
+  next_attempt_at: ISODateTime | null;
+  decided_at: ISODateTime | null;
+  created_at: ISODateTime;
+  updated_at: ISODateTime;
+  track: ApiTrack | null;
+}
+
+export interface FingerprintCounts {
+  total: number;
+  identified: number;
+  orphaned: number;
+}
+
+export interface RecognitionSummary {
+  unidentified: number;
+  jobs: Partial<Record<RecognitionStatus, number>>;
+  needs_review: number;
+  potential_duplicates: number;
+  fingerprints: FingerprintCounts;
+  fpcalc_available: boolean;
+  acoustid_configured: boolean;
+  /** The last provider error, e.g. a rejected AcoustID key. */
+  problem: string | null;
+}
+
+/** Settings group `recognition` (`metadata.edit`). */
+export interface RecognitionSettings {
+  enabled: boolean;
+  auto_queue: boolean;
+  acoustid: boolean;
+  auto_apply: boolean;
+  /** 0.5–1.0. */
+  auto_apply_score: number;
 }
 
 // ---------------------------------------------------------------------------

@@ -20,6 +20,8 @@ export const SETTINGS_GROUP_LABELS: Record<AnySettingsGroup, string> = {
   metadata: "Metadata precedence",
   analysis: "Analysis settings",
   lyrics: "Lyrics settings",
+  recognition: "Recognition settings",
+  duplicates: "Duplicate settings",
   notifications: "Notification settings",
   backups: "Backup settings",
   maintenance: "Maintenance settings",

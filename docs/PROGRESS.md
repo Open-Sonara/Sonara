@@ -143,7 +143,7 @@ _Last updated: 2026-11-28_
 ## Phases 11–16 (extended specification, 1.x)
 | Phase | Theme | Status |
 |-------|-------|--------|
-| 11 | Audio recognition and duplicate tiers (§39) | 🚧 Backend done (migration 0022, `/recognition`, duplicate tiers); web next |
+| 11 | Audio recognition and duplicate tiers (§39) | ✅ Backend (migration 0022) and web; microphone recognition and paid providers not included |
 | 12 | Sonara Inbox (§41) | 🚧 Backend done (migration 0023, `/inbox`); web next |
 | 13 | Sonara Rewind (§40) | 🚧 Backend done (migration 0024, `/rewind`); web next |
 | 14 | Public Now Playing API, events, API keys and widgets (§36) | ⬜ |

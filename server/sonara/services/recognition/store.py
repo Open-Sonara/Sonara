@@ -109,4 +109,7 @@ def purge(db: Session, *, scope: str) -> int:
     if scope == "orphaned":
         statement = statement.where(RecordingFingerprint.track_id.is_(None))
     result = db.execute(statement)
+    if scope == "all":
+        # Files still in the library are added back by the analysis runner (from their stored fingerprints).
+        db.execute(update(AudioFile).where(AudioFile.content_hash.is_not(None)).values(content_hash=None))
     return int(result.rowcount or 0)  # type: ignore[attr-defined]

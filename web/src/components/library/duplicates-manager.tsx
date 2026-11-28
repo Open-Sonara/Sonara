@@ -1,7 +1,7 @@
 "use client";
 
-import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { Copy, Merge, ScanSearch, Star, X } from "lucide-react";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Copy, EyeOff, Merge, ScanSearch, Star, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
@@ -15,17 +15,33 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { EmptyState, ErrorState, ListSkeleton } from "@/components/ui/states";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { duplicatesApi } from "@/lib/api/endpoints";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { duplicatesApi, settingsApi } from "@/lib/api/endpoints";
 import { errorMessage } from "@/lib/api/errors";
 import { queryKeys } from "@/lib/api/query-keys";
-import type { DuplicateGroup } from "@/lib/api/types";
-import { compareQuality, confidenceText, duplicateKindLabel, memberReasons, mergeResultText, orderedMembers } from "@/lib/library/duplicates";
+import type { DuplicateGroup, DuplicateTier } from "@/lib/api/types";
+import { useCurrentUser } from "@/lib/auth/auth-provider";
+import { hasPermission } from "@/lib/auth/permissions";
+import {
+  DUPLICATE_TIERS,
+  canMerge,
+  compareQuality,
+  confidenceText,
+  duplicateKindLabel,
+  memberReasons,
+  mergeResultText,
+  orderedMembers,
+  parseTier,
+  tierCount,
+  tierInfo,
+} from "@/lib/library/duplicates";
 import { cn } from "@/lib/utils";
 import { formatDuration, formatRelativeTime } from "@/lib/utils/format";
 
 const PAGE = 25;
 type Status = "open" | "resolved";
+const STATUSES: Status[] = ["open", "resolved"];
+const TIER_VALUES = ["all", "1", "2", "3", "4"] as const;
 
 function MergeDialog({ group, onClose }: { group: DuplicateGroup; onClose: (result?: string) => void }) {
   const refresh = useRefreshCatalog();
@@ -76,9 +92,10 @@ function MergeDialog({ group, onClose }: { group: DuplicateGroup; onClose: (resu
         <div className="flex items-start gap-2 rounded-xl border bg-background/40 p-3">
           <Checkbox id="remove-files" checked={removeFiles} onCheckedChange={(v) => setRemoveFiles(v === true)} className="mt-0.5" />
           <Label htmlFor="remove-files" className="grid gap-0.5 font-normal">
-            <span className="text-sm font-medium">Also move the other files to Sonara’s trash folder</span>
+            <span className="text-sm font-medium">Move the other files to quarantine</span>
             <span className="text-xs text-muted-foreground">
-              They go to the trash folder in Sonara’s data directory, sorted by date, and can be moved back. Files in read-only libraries are never touched.
+              They move to Sonara’s quarantine folder, sorted by date and library, where you can check them and move them back. Nothing is deleted, and files in
+              read-only libraries are never touched.
             </span>
           </Label>
         </div>
@@ -97,13 +114,14 @@ function MergeDialog({ group, onClose }: { group: DuplicateGroup; onClose: (resu
 
 function GroupCard({ group, onMerge }: { group: DuplicateGroup; onMerge: () => void }) {
   const refresh = useRefreshCatalog();
-  const members = orderedMembers(group);
+  const related = group.tier === 4;
+  const members = related ? group.members : orderedMembers(group);
   const quality = compareQuality(members.map((m) => m.track.format));
   const keepBoth = useMutation({
     mutationFn: () => duplicatesApi.resolve(group.id, { action: "keep_both" }),
     onSuccess: () => {
       void refresh();
-      toast.success("Kept both. They won’t be flagged as duplicates again.");
+      toast.success(related ? "Dismissed. These versions won’t be suggested again." : "Kept both. They won’t be flagged as duplicates again.");
     },
     onError: (error) => toast.error(errorMessage(error, "Couldn’t save that.")),
   });
@@ -111,9 +129,9 @@ function GroupCard({ group, onMerge }: { group: DuplicateGroup; onMerge: () => v
     <li className="grid min-w-0 gap-3 rounded-2xl border bg-card p-4" data-testid="duplicate-group">
       <header className="flex min-w-0 flex-wrap items-center gap-2">
         <h2 className="text-sm font-semibold">{duplicateKindLabel(group.kind)}</h2>
-        <span className="text-xs text-muted-foreground">{confidenceText(group.confidence)}</span>
+        {!related && <span className="text-xs text-muted-foreground">{confidenceText(group.confidence)}</span>}
         {group.status === "resolved" && (
-          <Badge variant="outline">{group.resolution === "merged" ? "Merged" : "Kept both"}</Badge>
+          <Badge variant="outline">{group.resolution === "merged" ? "Merged" : related ? "Dismissed" : "Kept both"}</Badge>
         )}
         <span className="ml-auto text-xs text-muted-foreground">
           {group.status === "resolved" && group.resolved_at ? `Resolved ${formatRelativeTime(group.resolved_at)}` : `Found ${formatRelativeTime(group.created_at)}`}
@@ -121,7 +139,7 @@ function GroupCard({ group, onMerge }: { group: DuplicateGroup; onMerge: () => v
       </header>
       <ul className="grid gap-2" aria-label="Tracks in this group">
         {members.map((m, i) => {
-          const suggested = m.track.id === group.suggested_keep_track_id;
+          const suggested = !related && m.track.id === group.suggested_keep_track_id;
           return (
             <li key={m.track.id} className={cn("grid min-w-0 gap-1.5 rounded-xl border bg-background/40 p-3", suggested && "border-brand/40")}>
               <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
@@ -168,24 +186,45 @@ function GroupCard({ group, onMerge }: { group: DuplicateGroup; onMerge: () => v
       </ul>
       {group.status === "open" && (
         <div className="flex flex-wrap gap-2">
-          <Button size="sm" onClick={onMerge}>
-            <Merge aria-hidden /> Merge…
-          </Button>
-          <Button size="sm" variant="outline" onClick={() => keepBoth.mutate()} disabled={keepBoth.isPending} title="They’re not duplicates; don’t flag them again">
-            <Copy aria-hidden /> Keep both
-          </Button>
+          {canMerge(group) ? (
+            <>
+              <Button size="sm" onClick={onMerge}>
+                <Merge aria-hidden /> Merge…
+              </Button>
+              <Button size="sm" variant="outline" onClick={() => keepBoth.mutate()} disabled={keepBoth.isPending} title="They’re not duplicates; don’t flag them again">
+                <Copy aria-hidden /> Keep both
+              </Button>
+            </>
+          ) : (
+            <Button size="sm" variant="outline" onClick={() => keepBoth.mutate()} disabled={keepBoth.isPending} title="Don’t suggest these versions again">
+              <EyeOff aria-hidden /> Dismiss
+            </Button>
+          )}
         </div>
       )}
     </li>
   );
 }
 
-function GroupList({ status }: { status: Status }) {
+function emptyText(status: Status, tier: DuplicateTier | null, relatedOff: boolean): { title: string; description: string } {
+  if (status === "resolved") return { title: "Nothing resolved yet", description: "Duplicates you merge, keep or dismiss appear here." };
+  if (tier === 4)
+    return relatedOff
+      ? { title: "Related versions are turned off", description: "Turn on “Show related versions” in Settings → Duplicates to see other versions of the same song." }
+      : { title: "No related versions found", description: "Other versions of the same song (live, remix, edit) appear here. They’re never merged." };
+  const info = tier ? tierInfo(tier) : null;
+  return {
+    title: info ? `No ${info.label.toLowerCase()} found` : "No duplicates found",
+    description: "Detection runs after scans that change files and after fingerprinting. Different versions (live, remix…) are never treated as duplicates.",
+  };
+}
+
+function GroupList({ status, tier, relatedOff }: { status: Status; tier: DuplicateTier | null; relatedOff: boolean }) {
   const [merging, setMerging] = useState<DuplicateGroup | null>(null);
   const [lastResult, setLastResult] = useState<string | null>(null);
   const groups = useInfiniteQuery({
-    queryKey: queryKeys.duplicates(status),
-    queryFn: ({ pageParam }) => duplicatesApi.list({ status, limit: PAGE, offset: pageParam }),
+    queryKey: queryKeys.duplicates(status, tier ?? "all"),
+    queryFn: ({ pageParam }) => duplicatesApi.list({ status, tier: tier ?? undefined, limit: PAGE, offset: pageParam }),
     initialPageParam: 0,
     getNextPageParam: (last, pages) => {
       const loaded = pages.reduce((n, p) => n + p.items.length, 0);
@@ -209,21 +248,13 @@ function GroupList({ status }: { status: Status }) {
       ) : groups.isError ? (
         <ErrorState error={groups.error} title="Couldn’t load duplicates" onRetry={() => void groups.refetch()} />
       ) : items.length === 0 ? (
-        <EmptyState
-          icon={Copy}
-          title={status === "open" ? "No duplicates found" : "Nothing resolved yet"}
-          description={
-            status === "open"
-              ? "Tracks are flagged when they share an ISRC or MusicBrainz recording, or sound the same. Different versions (live, remix…) are never flagged."
-              : "Duplicates you merge or keep appear here."
-          }
-        />
+        <EmptyState icon={Copy} {...emptyText(status, tier, relatedOff)} />
       ) : (
         <>
           <p className="text-sm text-muted-foreground">
             {total.toLocaleString()} group{total === 1 ? "" : "s"}
           </p>
-          <ul className="grid gap-3" aria-label={status === "open" ? "Open duplicates" : "Resolved duplicates"}>
+          <ul className="grid gap-3" aria-label={`${status === "open" ? "Open" : "Resolved"} ${tier ? tierInfo(tier)!.label.toLowerCase() : "duplicates"}`}>
             {items.map((g) => (
               <GroupCard key={g.id} group={g} onMerge={() => setMerging(g)} />
             ))}
@@ -248,11 +279,33 @@ function GroupList({ status }: { status: Status }) {
   );
 }
 
+function duplicatesHref(status: Status, tier: DuplicateTier | null): string {
+  const q = new URLSearchParams();
+  if (status === "resolved") q.set("tab", "resolved");
+  if (tier) q.set("tier", String(tier));
+  const s = q.toString();
+  return s ? `/library/duplicates?${s}` : "/library/duplicates";
+}
+
 export function DuplicatesManager() {
   const params = useSearchParams();
   const router = useRouter();
   const queryClient = useQueryClient();
+  const user = useCurrentUser();
   const status: Status = params.get("tab") === "resolved" ? "resolved" : "open";
+  const tier = parseTier(params.get("tier"));
+  const counts = useQuery({ queryKey: [...queryKeys.duplicates(status), "counts"], queryFn: () => duplicatesApi.list({ status, limit: 1 }) });
+  const settings = useQuery({
+    queryKey: queryKeys.settingsGroup("duplicates"),
+    queryFn: () => settingsApi.get("duplicates"),
+    enabled: hasPermission(user, "library.manage"),
+  });
+  const tiers = counts.data?.tiers;
+  const countText = (t: DuplicateTier | null) => {
+    const n = tierCount(tiers, t);
+    return n === undefined ? "" : ` (${n.toLocaleString()})`;
+  };
+  const selected = tier ? tierInfo(tier) : null;
   const scan = useMutation({
     mutationFn: duplicatesApi.scan,
     onSuccess: () => {
@@ -265,7 +318,7 @@ export function DuplicatesManager() {
     <div className="grid min-w-0 gap-5 pt-4">
       <PageHeader
         title="Duplicates"
-        description="The same recording more than once: by ISRC, MusicBrainz recording or sound (Chromaprint fingerprints). Merging keeps one track and never deletes files unless you ask."
+        description="The same recording more than once: identical files, the same sound (Chromaprint fingerprints), ISRC or MusicBrainz recording. Merging keeps one track; files are never deleted."
         className="pb-0"
         actions={
           <Button variant="outline" onClick={() => scan.mutate()} disabled={scan.isPending}>
@@ -273,13 +326,40 @@ export function DuplicatesManager() {
           </Button>
         }
       />
-      <Tabs value={status} onValueChange={(v) => router.replace(v === "resolved" ? "/library/duplicates?tab=resolved" : "/library/duplicates", { scroll: false })} className="min-w-0">
-        <TabsList>
+      {/* Each tab owns a panel (Radix renders only the active one's content), so every trigger's aria-controls is valid. */}
+      <Tabs value={status} onValueChange={(v) => router.replace(duplicatesHref(v === "resolved" ? "resolved" : "open", tier), { scroll: false })} className="min-w-0 gap-3">
+        <TabsList aria-label="Status">
           <TabsTrigger value="open">Open</TabsTrigger>
           <TabsTrigger value="resolved">Resolved</TabsTrigger>
         </TabsList>
+        {STATUSES.map((st) => (
+          <TabsContent key={st} value={st} className="min-w-0">
+            <Tabs value={tier ? String(tier) : "all"} onValueChange={(v) => router.replace(duplicatesHref(st, parseTier(v)), { scroll: false })} className="min-w-0 gap-3">
+              <TabsList aria-label="Kind of duplicate" className="scrollbar-thin h-9 w-full justify-start overflow-x-auto overflow-y-hidden sm:w-fit" data-testid="duplicate-tiers">
+                <TabsTrigger value="all" className="flex-none">
+                  All duplicates{countText(null)}
+                </TabsTrigger>
+                {DUPLICATE_TIERS.map((t) => (
+                  <TabsTrigger key={t.tier} value={String(t.tier)} className="flex-none" data-testid={`duplicate-tier-${t.tier}`}>
+                    {t.label}
+                    {countText(t.tier)}
+                  </TabsTrigger>
+                ))}
+              </TabsList>
+              <p className="max-w-3xl text-sm text-muted-foreground text-pretty" data-testid="duplicate-tier-help">
+                {selected
+                  ? selected.description
+                  : "Exact copies, identical recordings and probable duplicates, most certain first. Related versions are listed on their own tab because they aren’t duplicates."}
+              </p>
+              {TIER_VALUES.map((value) => (
+                <TabsContent key={value} value={value} className="min-w-0 pt-2">
+                  <GroupList status={st} tier={parseTier(value)} relatedOff={settings.data?.show_related === false} />
+                </TabsContent>
+              ))}
+            </Tabs>
+          </TabsContent>
+        ))}
       </Tabs>
-      <GroupList key={status} status={status} />
     </div>
   );
 }

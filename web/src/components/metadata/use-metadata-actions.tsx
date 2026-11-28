@@ -11,7 +11,7 @@ import { hasPermission } from "@/lib/auth/permissions";
 import { conflictMessage } from "@/lib/metadata/sources";
 
 /** Query roots that show catalog metadata somewhere. */
-const CATALOG_ROOTS = new Set(["tracks", "albums", "artists", "genres", "eras", "search", "metadata", "favorites", "playlists", "history", "moods", "languages", "duplicates", "tags", "smart"]);
+const CATALOG_ROOTS = new Set(["tracks", "albums", "artists", "genres", "eras", "search", "metadata", "favorites", "playlists", "history", "moods", "languages", "duplicates", "recognition", "tags", "smart"]);
 
 /** Refreshes everything that displays titles, artists, albums or genres after an edit. */
 export function useRefreshCatalog() {

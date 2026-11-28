@@ -59,6 +59,7 @@ class JobsOut(Schema):
 
 
 class SummaryOut(Schema):
+    enabled: bool
     unidentified: int
     jobs: dict[str, int]
     needs_review: int
@@ -158,9 +159,10 @@ def reject(job_id: uuid.UUID, db: DB, user: Editor) -> JobOut:
 
 
 @router.post("/approve")
-def approve(body: ApproveIn, db: DB, user: Editor, ip: ClientIP) -> dict[str, int]:
+def approve(body: ApproveIn, db: DB, user: Editor, ip: ClientIP) -> dict[str, Any]:
     result = service.approve(db, body.ids, actor=user)
-    audit.record(db, "recognition.approve", actor=user, ip_address=ip, details=result)
+    audit.record(db, "recognition.approve", actor=user, ip_address=ip,
+                 details={"applied": result["applied"], "skipped": result["skipped"]})  # fmt: skip
     return result
 
 
@@ -177,3 +179,12 @@ def delete_fingerprints(
     audit.record(db, "recognition.fingerprints.delete", actor=user, ip_address=ip,
                  details={"scope": scope, "deleted": deleted})  # fmt: skip
     return {"deleted": deleted}
+
+
+@router.delete("/{job_id}", status_code=status.HTTP_204_NO_CONTENT)
+def remove(job_id: uuid.UUID, db: DB, user: Editor, ip: ClientIP) -> None:
+    job = service.get_job(db, job_id)
+    audit.record(
+        db, "recognition.remove", actor=user, target_type="track", target_id=job.track_id, ip_address=ip
+    )
+    service.remove(db, job)

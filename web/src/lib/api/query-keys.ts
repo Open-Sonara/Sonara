@@ -51,8 +51,13 @@ export const queryKeys = {
   enrichmentOverview: ["metadata", "enrichment", "overview"] as const,
   analysisOverview: ["metadata", "analysis", "overview"] as const,
   // Phase 6d
-  duplicates: (status: string) => ["duplicates", status] as const,
+  duplicates: (status: string, tier: number | "all" = "all") => ["duplicates", status, tier] as const,
   duplicatesAll: ["duplicates"] as const,
+  // Phase 11
+  recognitionAll: ["recognition"] as const,
+  recognitionSummary: ["recognition", "summary"] as const,
+  recognitionJobs: (status: string) => ["recognition", "jobs", status] as const,
+  fingerprints: ["recognition", "fingerprints"] as const,
   // Phase 7a
   smartFields: ["smart", "fields"] as const,
   smartTemplates: ["smart", "templates"] as const,

@@ -322,22 +322,31 @@ def reject(db: Session, job: TrackRecognition, *, actor: User) -> TrackRecogniti
     return job
 
 
-def approve(db: Session, ids: list[uuid.UUID], *, actor: User) -> dict[str, int]:
+def approve(db: Session, ids: list[uuid.UUID], *, actor: User) -> dict[str, Any]:
     """Apply the best suggestion of each job (bulk approval)."""
-    applied = skipped = 0
-    for job in db.scalars(
-        select(TrackRecognition).where(in_values(TrackRecognition.id, ids)).with_for_update()
-    ):
+    applied = 0
+    found = list(
+        db.scalars(select(TrackRecognition).where(in_values(TrackRecognition.id, ids)).with_for_update())
+    )
+    known = {j.id for j in found}
+    skipped: list[uuid.UUID] = [i for i in ids if i not in known]
+    for job in found:
         if job.status not in ("matched", "review") or not job.candidates:
-            skipped += 1
+            skipped.append(job.id)
             continue
         try:
             with db.begin_nested():
                 apply(db, job, None, actor=actor)
             applied += 1
         except (Conflict, ValidationFailed):
-            skipped += 1
-    return {"applied": applied, "skipped": skipped}
+            skipped.append(job.id)
+    return {"applied": applied, "skipped": len(skipped), "skipped_ids": [str(i) for i in skipped]}
+
+
+def remove(db: Session, job: TrackRecognition) -> None:
+    """Forget a job (it comes back only if the track is still unidentified, or when queued by hand)."""
+    db.delete(job)
+    db.flush()
 
 
 def _uuid(value: Any) -> uuid.UUID | None:
@@ -380,6 +389,7 @@ def summary(db: Session) -> dict[str, Any]:
     ) or 0  # fmt: skip
     counts = {status: int(by_status.get(status, 0)) for status in STATUSES}
     return {
+        "enabled": settings(db).enabled,
         "unidentified": int(unidentified),
         "jobs": counts,
         "needs_review": counts["matched"] + counts["review"],
