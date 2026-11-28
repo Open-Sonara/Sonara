@@ -21,7 +21,7 @@ Sonara is delivered in phases. Each phase ends with working functionality, autom
 | 15 | Multi-provider integrations | **Done** (§38) |
 | 16 | Music videos | **Done** (§37) |
 | 17 | Workspace and sidebar redesign | **In progress** (extended spec Part 2, §45) |
-| 18 | Recording relationships, covers and alternative versions | Planned (§48.1–48.13) |
+| 18 | Recording relationships, covers and alternative versions | **In progress** (§48.1–48.13) |
 | 19 | Module system and event webhooks | Planned (§43, §46) |
 | 20 | Compilation importer and virtual tracks | Planned (§44) |
 | 21 | External discovery, wishlist and original recordings | Planned (§42, §48.14) |

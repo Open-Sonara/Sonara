@@ -19,6 +19,8 @@ from sqlalchemy.orm import Session
 from sonara.core.timeutil import utcnow
 from sonara.models import Favorite, ListeningEvent, RecommendationHide, User, UserPreferences, UserRating
 from sonara.services.discovery.library_index import LibraryIndex
+from sonara.services.versions.prefs import Prefs
+from sonara.services.versions.prefs import load as load_version_prefs
 
 HALF_LIFE_DAYS = 45.0
 HISTORY_DAYS = 365
@@ -43,6 +45,7 @@ class Profile:
     hour_counts: dict[int, dict[uuid.UUID, float]] = field(default_factory=dict)  # UTC hour -> genre weights
     per_artist: int = 2
     on_repeat_days: int = 30
+    versions: Prefs = field(default_factory=Prefs)  # recording version preferences (Phase 18)
 
     def allowed(self, info_id: uuid.UUID, artists: tuple[uuid.UUID, ...]) -> bool:
         return (info_id not in self.hidden_tracks and info_id not in self.recently_skipped
@@ -70,6 +73,12 @@ def build(db: Session, user: User, index: LibraryIndex) -> Profile:
     profile.per_artist = DIVERSITY.get(str(discovery.get("diversity", "balanced")), 2)
     days = discovery.get("on_repeat_days", 30)
     profile.on_repeat_days = days if isinstance(days, int) and 1 <= days <= 365 else 30
+    profile.versions = load_version_prefs(db, user)
+    if profile.versions.excluded_types:
+        # Excluded versions (karaoke, live, slowed…) are never recommended; they stay in the library.
+        profile.hidden_tracks |= {
+            t.id for t in index.tracks.values() if profile.versions.excluded(t.versions)
+        }
 
     scores: dict[uuid.UUID, float] = defaultdict(float)
     last_full: dict[uuid.UUID, datetime] = {}

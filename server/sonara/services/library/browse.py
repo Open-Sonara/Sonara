@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal
 
-from sqlalchemy import Select, String, and_, cast, func, or_, select, text
+from sqlalchemy import Float, Select, String, and_, cast, func, or_, select, text
 from sqlalchemy.orm import Session, aliased, selectinload
 
 from sonara.core.errors import BadRequest, NotFound
@@ -344,8 +344,48 @@ def _prefix_tsquery(query: str) -> str | None:
     return " & ".join(f"{token}:*" for token in tokens)
 
 
-def search(db: Session, query: str, *, limit: int = 10) -> SearchResults:
-    """Full-text prefix search with trigram typo tolerance, grouped by type."""
+def _version_order(prefs: Any, rank: Any) -> list[Any]:
+    from sqlalchemy import case
+
+    from sonara.models import RecordingVersionAssignment
+
+    def has(slugs: list[str]) -> Any:
+        return select(RecordingVersionAssignment.track_id).where(
+            RecordingVersionAssignment.track_id == Track.id, RecordingVersionAssignment.version_slug.in_(slugs),
+            RecordingVersionAssignment.status != "rejected").exists()  # fmt: skip
+
+    order: list[Any] = []
+    if prefs.excluded_types:
+        order.append(case((has(prefs.excluded_types), 1), else_=0))
+    order.append(func.round(rank.cast(Float), 2).desc())
+    if prefs.mode == "prefer_types" and prefs.preferred_types:
+        order.append(case((has(prefs.preferred_types), 0), else_=1))
+    elif prefs.mode == "prefer_original":
+        derived = [
+            "cover",
+            "nightcore",
+            "daycore",
+            "sped_up",
+            "slowed",
+            "slowed_reverb",
+            "remix",
+            "mashup",
+            "live",
+            "karaoke",
+            "instrumental",
+            "8d_audio",
+        ]
+        order.append(case((has(derived), 1), else_=0))
+    if prefs.explicit in ("explicit", "clean"):
+        order.append(case((Track.explicit.is_(prefs.explicit == "explicit"), 0), else_=1))
+    return [*order, Track.id]
+
+
+def search(db: Session, query: str, *, limit: int = 10, prefs: Any = None) -> SearchResults:
+    """Full-text prefix search with trigram typo tolerance, grouped by type.
+
+    With recording version preferences (``prefs``), excluded versions rank last and, among equally relevant
+    results, preferred versions come first."""
     normalized = search_key(query)
     if not normalized:
         return SearchResults([], [], [])
@@ -357,11 +397,10 @@ def search(db: Session, query: str, *, limit: int = 10) -> SearchResults:
     if ts is not None:
         conditions.append(Track.search_vector.op("@@")(ts))
     rank = func.greatest(func.ts_rank(Track.search_vector, ts), similarity) if ts is not None else similarity
-    tracks = list(
-        db.scalars(
-            _track_query().where(or_(*conditions)).order_by(rank.desc(), Track.id).limit(limit)
-        ).unique()
-    )
+    order: list[Any] = [rank.desc(), Track.id]
+    if prefs is not None and not prefs.neutral:
+        order = _version_order(prefs, rank)
+    tracks = list(db.scalars(_track_query().where(or_(*conditions)).order_by(*order).limit(limit)).unique())
 
     folded = fold(query)
     album_sim = func.word_similarity(folded, Album.title_normalized)

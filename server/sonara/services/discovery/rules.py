@@ -92,6 +92,7 @@ FIELDS: dict[str, FieldSpec] = {f.name: f for f in (
     FieldSpec("sample_rate", "Sample rate", "number", NUMBER_OPS, unit="Hz", minimum=0, maximum=1_000_000),
     FieldSpec("bit_depth", "Bit depth", "number", NUMBER_OPS, minimum=0, maximum=64),
     FieldSpec("explicit", "Explicit", "bool", ("eq", "empty", "not_empty")),
+    FieldSpec("version_type", "Version type (cover, nightcore, live…)", "version", SET_OPS),
 )}  # fmt: skip
 CODECS = ("flac", "alac", "wav", "aiff", "mp3", "aac", "opus", "vorbis", "wma", "ape", "wavpack")
 CAMELOT = tuple(f"{n}{m}" for n in range(1, 13) for m in ("A", "B"))
@@ -166,6 +167,12 @@ def _condition(raw: dict[str, Any], path: str, db: Session) -> dict[str, Any]:
         if str(value).lower() not in CODECS:
             raise _fail(path, f"{spec.label}: one of {', '.join(CODECS)}")
         out["value"] = str(value).lower()
+    elif spec.kind == "version":
+        from sonara.models import RecordingVersionType
+
+        if db.get(RecordingVersionType, str(value)) is None:
+            raise _fail(path, f"{spec.label}: unknown version type")
+        out["value"] = str(value)
     elif spec.kind == "key":
         if str(value).upper() not in CAMELOT:
             raise _fail(path, f"{spec.label}: a Camelot code such as 8A or 11B")
@@ -391,6 +398,18 @@ def _condition_sql(db: Session, c: dict[str, Any], user_id: uuid.UUID) -> Column
             return ~tagged.exists() if op == "empty" else tagged.exists()
         has = tagged.where(TrackTag.tag_id == uuid.UUID(value)).exists()
         return has if op == "eq" else ~has
+    if name == "version_type":
+        from sonara.models import RecordingVersionAssignment
+
+        typed = select(RecordingVersionAssignment.track_id).where(
+            RecordingVersionAssignment.track_id == Track.id, RecordingVersionAssignment.status != "rejected",
+            RecordingVersionAssignment.version_slug != "original")  # fmt: skip
+        if op in ("empty", "not_empty"):
+            return ~typed.exists() if op == "empty" else typed.exists()
+        has = select(RecordingVersionAssignment.track_id).where(
+            RecordingVersionAssignment.track_id == Track.id, RecordingVersionAssignment.status != "rejected",
+            RecordingVersionAssignment.version_slug == str(value)).exists()  # fmt: skip
+        return has if op == "eq" else ~has
     if name == "key":
         camelot = _feature(AudioFeatures.camelot)
         if op in ("empty", "not_empty"):
@@ -418,6 +437,14 @@ def _condition_sql(db: Session, c: dict[str, Any], user_id: uuid.UUID) -> Column
     if spec.kind == "number":
         return _number_sql(_number_expr(name, user_id), op, value, c.get("value2"))
     raise ValidationFailed({"rules": [f"unsupported field {name}"]})  # pragma: no cover
+
+
+def mentions(rules: dict[str, Any], field: str) -> bool:
+    """Does any condition of the tree use ``field``?"""
+    return any(
+        mentions(item, field) if "rules" in item else item.get("field") == field
+        for item in rules.get("rules", [])
+    )
 
 
 def compile_rules(db: Session, rules: dict[str, Any], user_id: uuid.UUID) -> ColumnElement[bool]:

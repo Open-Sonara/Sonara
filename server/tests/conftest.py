@@ -52,7 +52,7 @@ from sonara.core.redis import get_redis  # noqa: E402
 
 PRESERVED_TABLES = {"alembic_version", "permissions", "roles", "role_permissions"}
 # Seeded by migrations but changed by tests: snapshotted after migrating and restored after each test.
-RESEEDED_TABLES = ("genres", "genre_aliases", "moods", "mood_aliases")
+RESEEDED_TABLES = ("genres", "genre_aliases", "moods", "mood_aliases", "recording_version_types")
 _SEED_ROWS: dict[str, list[dict[str, Any]]] = {}
 
 

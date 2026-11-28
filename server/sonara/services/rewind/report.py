@@ -420,10 +420,83 @@ def build(db: Session, user: User, kind: str, p: stats.Period) -> dict[str, Any]
         if newcomers:
             cards.append({"type": "new_favorites",
                           "artists": [{"artist": _artist_card(d["artist"]), "plays": d["plays"]} for d in newcomers[:5]]})  # fmt: skip
+    cards.extend(version_cards(db, user, p))
     metrics = _metrics(db, user, p, t, top, genre_stats, decades, repeat)
     base["metrics"] = metrics
     base["personality"] = personality(metrics)
     return base
+
+
+def version_cards(db: Session, user: User, p: stats.Period) -> list[dict[str, Any]]:
+    """Insights about versions (Phase 18): the song played most across all its versions, the most-played
+    original and cover, the favorite version type and remixer, how much listening went to alternative
+    recordings, and the song with the most versions in the library. Only cards with real data are made."""
+    from sonara.models import Composition, RecordingArtistCredit, RecordingRelationship
+    from sonara.services.versions import detect
+    from sonara.services.versions import service as versions
+
+    plays = {s.track_id: s.plays for s in stats.per_track(db, user, p) if s.plays > 0}
+    if not plays:
+        return []
+    ids = list(plays)
+    kinds = versions.active_types(db, ids)
+    works = versions.primary_compositions(db, ids)
+    cards: list[dict[str, Any]] = []
+    per_work: dict[uuid.UUID, dict[uuid.UUID, int]] = {}
+    for track_id, count in plays.items():
+        if track_id in works:
+            per_work.setdefault(works[track_id], {})[track_id] = count
+    multi = [(w, tracks) for w, tracks in per_work.items() if len(tracks) >= 2]
+    if multi:
+        work_id, tracks = max(multi, key=lambda item: sum(item[1].values()))
+        work = db.get(Composition, work_id)
+        if work is not None:
+            ranked = sorted(tracks.items(), key=lambda kv: -kv[1])
+            snaps = track_cards(db, [t for t, _ in ranked])
+            cards.append({"type": "top_composition", "title": work.title, "original_artist": work.original_artist_name,
+                          "plays": sum(tracks.values()), "versions": len(tracks),
+                          "recordings": [{"track": snaps.get(t), "plays": n, "types": kinds.get(t, [])}
+                                         for t, n in ranked[:5]]})  # fmt: skip
+    alternative = {t: n for t, n in plays.items() if detect.main_type(kinds.get(t, []))}
+    total = sum(plays.values())
+    if alternative:
+        by_type: dict[str, int] = {}
+        for track_id, count in alternative.items():
+            main = detect.main_type(kinds.get(track_id, []))
+            if main:
+                by_type[main] = by_type.get(main, 0) + count
+        favorite = max(by_type.items(), key=lambda kv: kv[1])
+        cards.append({"type": "version_mix", "alternative_share": round(sum(alternative.values()) / total, 3),
+                      "favorite_type": {"slug": favorite[0], "name": detect.NAMES.get(favorite[0], favorite[0]),
+                                        "plays": favorite[1]}})  # fmt: skip
+        covers = {t: n for t, n in alternative.items() if "cover" in kinds.get(t, [])}
+        if covers:
+            best = max(covers.items(), key=lambda kv: kv[1])
+            cards.append(
+                {"type": "top_cover", "track": track_cards(db, [best[0]]).get(best[0]), "plays": best[1]}
+            )
+    originals = {t: n for t, n in plays.items() if t in works and not detect.main_type(kinds.get(t, []))}
+    if originals and alternative:
+        best = max(originals.items(), key=lambda kv: kv[1])
+        cards.append(
+            {"type": "top_original", "track": track_cards(db, [best[0]]).get(best[0]), "plays": best[1]}
+        )
+    remixers: dict[str, int] = {}
+    for track_id, name in db.execute(select(RecordingArtistCredit.track_id, RecordingArtistCredit.name).where(
+            RecordingArtistCredit.track_id.in_(ids), RecordingArtistCredit.role == "remixer")).all():  # fmt: skip
+        remixers[name] = remixers.get(name, 0) + plays.get(track_id, 0)
+    if remixers:
+        name, count = max(remixers.items(), key=lambda kv: kv[1])
+        cards.append({"type": "favorite_remixer", "name": name, "plays": count})
+    most = db.execute(select(RecordingRelationship.composition_id, func.count()).where(
+        RecordingRelationship.kind == "recording_of", RecordingRelationship.status == "confirmed")
+        .group_by(RecordingRelationship.composition_id).order_by(func.count().desc()).limit(1)).first()  # fmt: skip
+    if most is not None and most[1] >= 3 and most[0] is not None:
+        work = db.get(Composition, most[0])
+        if work is not None:
+            cards.append({"type": "most_versions", "title": work.title, "original_artist": work.original_artist_name,
+                          "count": int(most[1])})  # fmt: skip
+    return cards
 
 
 def _genre_shift(db: Session, user: User, p: stats.Period, prev: stats.Period,

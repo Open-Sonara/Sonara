@@ -44,6 +44,10 @@ def track_outs(db: Session, user: User, tracks: Sequence[Track]) -> list[TrackOu
     genres = track_genres(db, ids)
     lufs = _lufs(db, tracks)
     with_video = _with_video(db, ids)
+    from sonara.services.versions import service as versions
+
+    kinds = versions.active_types(db, ids)
+    works = versions.primary_compositions(db, ids)
     outs = [
         TrackOut.from_track(
             t,
@@ -56,6 +60,8 @@ def track_outs(db: Session, user: User, tracks: Sequence[Track]) -> list[TrackOu
     ]
     for out in outs:
         out.has_video = out.id in with_video
+        out.version_types = kinds.get(out.id, [])
+        out.composition_id = works.get(out.id)
     return outs
 
 

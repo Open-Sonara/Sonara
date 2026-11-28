@@ -36,6 +36,7 @@ def system_schedules(db: Session) -> list[SystemSchedule]:
         LyricsSettings,
         MaintenanceSettings,
         RecognitionSettings,
+        VersionSettings,
         VideoSettings,
         get_group,
     )
@@ -49,6 +50,7 @@ def system_schedules(db: Session) -> list[SystemSchedule]:
     recognition = get_group(db, "recognition", RecognitionSettings)
     inbox = get_group(db, "inbox", InboxSettings)
     video = get_group(db, "videos", VideoSettings)
+    versions = get_group(db, "versions", VersionSettings)
     inbox_interval = {"continuous": 60, "every_5_minutes": 300, "hourly": 3600, "daily": 86400}.get(
         inbox.mode, 300
     )
@@ -66,6 +68,7 @@ def system_schedules(db: Session) -> list[SystemSchedule]:
         SystemSchedule("maintenance.notifications", 86400),
         SystemSchedule("rewind.finalize", 6 * 3600),
         SystemSchedule("videos.scan", 6 * 3600, enabled=video.enabled),
+        SystemSchedule("versions.detect", 900, enabled=versions.enabled),
         SystemSchedule("smart_playlists.refresh", 300),
         SystemSchedule("maintenance.transcode_cache", 3600),
         SystemSchedule(

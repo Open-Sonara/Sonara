@@ -219,7 +219,9 @@ def search(
     q: Annotated[str, Query(min_length=1, max_length=200)],
     limit: Annotated[int, Query(ge=1, le=50)] = 10,
 ) -> SearchOut:
-    results = browse.search(db, q, limit=limit)
+    from sonara.services.versions import prefs as version_prefs
+
+    results = browse.search(db, q, limit=limit, prefs=version_prefs.load(db, user))
     return SearchOut(
         query=q,
         tracks=track_outs(db, user, results.tracks),

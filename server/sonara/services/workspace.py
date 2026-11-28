@@ -87,6 +87,10 @@ DESTINATIONS: tuple[Destination, ...] = (
     Destination("metadata", "Metadata editor", "management", "metadata.edit"),
     Destination("review", "Classification review", "management", "metadata.edit"),
     Destination("video-review", "Music video review", "management", "metadata.edit"),
+    Destination("version-review", "Version review", "management", "metadata.edit"),
+    Destination(
+        "versions", "Versions", "library", "library.view", "Browse covers, remixes, nightcore and more."
+    ),
     # Settings (always the user's own)
     Destination("settings-playback", "Playback", "settings"),
     Destination("settings-appearance", "Appearance", "settings"),

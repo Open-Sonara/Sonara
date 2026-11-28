@@ -29,7 +29,14 @@ def template_values(
     bitrate: int | None = None,
     source: str | None = None,
     date_added: str | None = None,
+    versions: dict[str, str] | None = None,
 ) -> dict[str, str]:
+    """Placeholder values. ``versions`` adds the version placeholders (``{version_type}``, ``{original_artist}``,
+    ``{original_title}``, ``{performing_artist}``, ``{remix_artist}``, ``{editor}``, ``{composition_id}``); when it
+    is not given they are worked out from the title (empty for originals, so "{version_type}/" folders vanish)."""
+    from sonara.services.versions.detect import template_fields
+
+    version = versions if versions is not None else template_fields(title, [artist] if artist else [])
     disc_track = ""
     if track:
         disc_track = f"{disc}-{track:02d}" if disc and (total_discs or 1) > 1 else f"{track:02d}"
@@ -53,6 +60,18 @@ def template_values(
         "disc_track": disc_track,
         "genre": genre or "",
         "recording_id": recording_id or "",
+        **{
+            key: version.get(key, "")
+            for key in (
+                "version_type",
+                "original_artist",
+                "original_title",
+                "performing_artist",
+                "remix_artist",
+                "editor",
+                "composition_id",
+            )
+        },
     }
 
 

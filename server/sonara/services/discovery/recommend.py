@@ -36,6 +36,7 @@ from sonara.models import (
 from sonara.services.discovery import library_index
 from sonara.services.discovery import profile as profiles
 from sonara.services.discovery.library_index import LibraryIndex, TrackInfo, similarity
+from sonara.services.versions.prefs import collapse as collapse_versions
 
 MIX_SIZE = 40
 CACHE_TTL = 26 * 3600
@@ -53,7 +54,17 @@ class Mix:
 
 
 def _diversify(ranked: list[uuid.UUID], index: LibraryIndex, *, per_artist: int, per_album: int = 3,
-               limit: int = MIX_SIZE) -> list[uuid.UUID]:  # fmt: skip
+               limit: int = MIX_SIZE, profile: profiles.Profile | None = None) -> list[uuid.UUID]:  # fmt: skip
+    if profile is not None:
+        # One version of a song per list, the listener's preferred one (original, nightcore, clean…).
+        works: dict[uuid.UUID, uuid.UUID] = {}
+        for t in ranked:
+            comp = index.tracks[t].composition
+            if comp is not None:
+                works[t] = comp
+        if works:
+            ranked = collapse_versions(ranked, works, {t: list(index.tracks[t].versions) for t in works},
+                                       profile.versions)  # fmt: skip
     artists: Counter[uuid.UUID] = Counter()
     albums: Counter[uuid.UUID] = Counter()
     out: list[uuid.UUID] = []
@@ -163,7 +174,9 @@ def daily_mixes(
         for pair in zip(familiar, fresh, strict=False):  # alternate familiar favourites and new picks
             ranked += [pair[0].id, pair[1].id]
         ranked += [t.id for t in familiar[len(fresh) :]] + [t.id for t in fresh[len(familiar) :]]
-        tracks = _diversify(ranked, index, per_artist=_per_artist(profile, pool), per_album=5)
+        tracks = _diversify(
+            ranked, index, per_artist=_per_artist(profile, pool), per_album=5, profile=profile
+        )
         if len(tracks) < 8:
             continue
         leads = [index.tracks[t].artists[0] for t in tracks if index.tracks[t].artists]
@@ -221,7 +234,7 @@ def discover(db: Session, index: LibraryIndex, profile: profiles.Profile, seed: 
         newest = max((t.added_at for t in pool), default=utcnow())
         pool.sort(key=lambda t: -(popular.get(t.id, 0.0) + 0.3 * (1.0 if (newest - t.added_at).days < 30 else 0.0)
                                   + rng.random() * 0.5))  # fmt: skip
-        tracks = _diversify([t.id for t in pool], index, per_artist=1)
+        tracks = _diversify([t.id for t in pool], index, per_artist=1, profile=profile)
         return Mix("discover", "discover", "Start here", "A varied first look at this library",
                    [str(t) for t in tracks])  # fmt: skip
     anchors = [index.tracks[t] for t, _ in sorted(profile.track_scores.items(), key=lambda kv: -kv[1])[:10]
@@ -229,7 +242,7 @@ def discover(db: Session, index: LibraryIndex, profile: profiles.Profile, seed: 
     pool.sort(key=lambda t: -(profile.fit(t.genres, t.artists, t.moods)
                               + 0.5 * (sum(similarity(t, a) for a in anchors) / len(anchors) if anchors else 0.0)
                               + rng.random() * 0.2))  # fmt: skip
-    tracks = _diversify([t.id for t in pool], index, per_artist=min(2, profile.per_artist))
+    tracks = _diversify([t.id for t in pool], index, per_artist=min(2, profile.per_artist), profile=profile)
     return Mix("discover", "discover", "Discover Mix", "Tracks from your library you haven't played yet",
                [str(t) for t in tracks])  # fmt: skip
 
@@ -275,7 +288,9 @@ def repeat_rewind(db: Session, index: LibraryIndex, profile: profiles.Profile, u
         for t, _ in rows
         if t in index.tracks and t not in recent and profile.allowed(t, index.tracks[t].artists)
     ]
-    tracks = _diversify(ranked, index, per_artist=_per_artist(profile, [index.tracks[t] for t in ranked]))
+    tracks = _diversify(
+        ranked, index, per_artist=_per_artist(profile, [index.tracks[t] for t in ranked]), profile=profile
+    )
     return Mix("repeat-rewind", "repeat_rewind", "Repeat Rewind", "Old favourites you haven't played in a while",
                [str(t) for t in tracks])  # fmt: skip
 
@@ -308,7 +323,7 @@ def daypart_mix(db: Session, index: LibraryIndex, profile: profiles.Profile, see
     pool = _thin(_candidates(index, profile), rng)
     pool.sort(key=lambda t: -(max((weights.get(g, 0.0) / top for g in t.genres), default=0.0)
                               + 0.5 * profile.fit(t.genres, t.artists, t.moods) + rng.random() * 0.2))  # fmt: skip
-    tracks = _diversify([t.id for t in pool], index, per_artist=profile.per_artist)
+    tracks = _diversify([t.id for t in pool], index, per_artist=profile.per_artist, profile=profile)
     return Mix(f"daypart-{name}", "daypart", f"Your {name} mix", f"What you usually play in the {name}",
                [str(t) for t in tracks])  # fmt: skip
 
@@ -332,7 +347,9 @@ def mood_mixes(
             rng,
         )
         pool.sort(key=lambda t: -(profile.fit(t.genres, t.artists, t.moods) + rng.random() * 0.3))
-        tracks = _diversify([t.id for t in pool], index, per_artist=max(2, profile.per_artist))
+        tracks = _diversify(
+            [t.id for t in pool], index, per_artist=max(2, profile.per_artist), profile=profile
+        )
         name, slug, kind = names[mood_id]
         out.append(Mix(f"mood-{slug}", "mood_mix", f"{name} Mix",
                        "For " + name.lower() if kind == "activity" else f"{name} tracks for you", [str(t) for t in tracks]))  # fmt: skip
@@ -421,7 +438,9 @@ def track_radio(db: Session, user: User, track_id: uuid.UUID, *, limit: int = 50
                                           + rng.random() * 0.05))  # fmt: skip
     ranked = [t.id for t in scored[: limit * 6]]
     head = [] if exclude else [track_id]
-    return head + _diversify(ranked, index, per_artist=max(2, profile.per_artist), limit=limit - len(head))
+    return head + _diversify(
+        ranked, index, per_artist=max(2, profile.per_artist), limit=limit - len(head), profile=profile
+    )
 
 
 def related_artists(
@@ -503,4 +522,4 @@ def artist_radio(db: Session, user: User, artist_id: uuid.UUID, *, limit: int = 
     scored = sorted(pool, key=lambda t: -(
         (0.6 if artist_id in t.artists else 0.35 if set(t.artists) & related else 0.0)
         + sum(similarity(t, a) for a in anchors) / len(anchors) + rng.random() * 0.1))  # fmt: skip
-    return _diversify([t.id for t in scored[: limit * 6]], index, per_artist=3, limit=limit)
+    return _diversify([t.id for t in scored[: limit * 6]], index, per_artist=3, limit=limit, profile=profile)

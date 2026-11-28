@@ -79,6 +79,7 @@ Edited in *Settings → Server* or via `PUT /api/v1/settings/{group}`. See [API.
 | `inbox` | The Sonara Inbox (off by default): `mode` (continuous, every 5 minutes, hourly, daily, manual), `readiness` (`stable` for `stable_seconds`, or a `marker_name` file), `operation` (`move`, `copy`, `hardlink`, `reflink`; moves across filesystems are copied and verified first), `default_root_id`, routing `rules`, folder `templates` (default and conditional), `identify`, what to do with `unidentified` files and `duplicates`, `quarantine_operation`, `remove_empty_folders`. Editable with `library.manage`. See [API.md](API.md#sonara-inbox--librarymanage). |
 | `recognition` | Recognizing unidentified music: `enabled`, `auto_queue` (find unidentified tracks automatically), `acoustid` (allow AcoustID lookups when `SONARA_ACOUSTID_API_KEY` is set), `auto_apply` with `auto_apply_score` (default 0.9). Editable with `metadata.edit`. |
 | `duplicates` | `action` for tier 1–2 duplicates (`ask` by default; `keep_both`, `keep_best`, `keep_original`, `keep_smallest`, `prefer_lossless`, `quarantine`, `ignore`), `min_confidence` (default 0.97), `show_related`. Files are never deleted. Editable with `library.manage`. |
+| `versions` | Alternative versions and recording relationships: `enabled`, `use_musicbrainz` (read MusicBrainz relationships when enrichment is on), `tempo_detection`, `type_auto_confirm` (0.8), `auto_confirm` (0.9), `review_floor` (0.5), `max_title_group` (30). Editable with `metadata.edit`. See [API.md](API.md#recording-versions-and-relationships-). |
 | `lyrics` | `lrclib_enabled` (default on: LRCLIB is free and needs no key), `prefetch` (background lookups, default on), `write_sidecar` (also save fetched synced lyrics as `.lrc` files in managed roots, default off). Editable with `metadata.edit`. |
 
 ### Connecting Spotify
@@ -94,4 +95,4 @@ Only playlists you own or collaborate on can be imported or monitored. Tokens ar
 
 ### Organization template placeholders
 
-`{artist}`, `{album_artist}`, `{album}`, `{year}`, `{disc}`, `{track}`, `{disc_track}` (e.g. `1-03` or `03`), `{genre}`, `{title}`, `{recording_id}`. The template must contain `{title}` and be a relative path; each segment is sanitized for Linux, Windows (SMB) and macOS file systems.
+`{artist}`, `{album_artist}`, `{album}`, `{year}`, `{disc}`, `{track}`, `{disc_track}` (e.g. `1-03` or `03`), `{genre}`, `{title}`, `{recording_id}`, and the version placeholders `{version_type}` (empty for originals), `{original_artist}`, `{original_title}`, `{performing_artist}`, `{remix_artist}`, `{editor}`, `{composition_id}`. The template must contain `{title}` and be a relative path; each segment is sanitized for Linux, Windows (SMB) and macOS file systems.

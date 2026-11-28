@@ -5,6 +5,25 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 ## [Unreleased]
 
 ### Added
+- Recording relationships, covers and alternative versions (Phase 18 backend):
+  - Compositions are kept apart from recordings, releases and files.
+    - Recordings link to the compositions they perform (several for mashups) and to the recordings they were made from.
+    - Derivation loops are refused.
+  - 32 version types (cover, nightcore, sped up, slowed + reverb, remix, acoustic, live, 8D audio, remastered, clean…), several per recording, and custom types.
+  - Detection:
+    - Titles and source titles are read, but only their decorations, so "Live Forever" stays a studio song.
+    - Tags, MusicBrainz relationships, and tempo- and pitch-consistent speed changes from the local analysis.
+    - Credits come from titles ("X Remix", "cover by Y").
+    - Confident links are applied, uncertain ones wait for review, and people's decisions are never overwritten.
+  - Credits and genres:
+    - Covers keep their own artists.
+    - Nightcore edits keep the original performers; the uploader becomes the editor.
+    - Composition genres are separate from recording genres.
+  - Different versions are never treated as duplicates.
+  - Browsing: other versions of a track, version sections on artist pages, browsing by type, and a `version_type` smart playlist rule.
+  - Version preferences for search, imports, subscriptions, recommendations, radio and smart playlists.
+  - Statistics across all versions of a song, Rewind version cards, and version placeholders for folder templates and Inbox routing.
+  - API and setup: `/api/v1/version-types`, `/tracks/{id}/versions`, `/compositions`, `/versions/review`, `/me/version-preferences`, the `versions` settings group, migration 0030.
 - Workspace customization (Phase 17 backend, extended spec Part 2):
   - Your Library: Liked Songs, playlists, smart playlists, folders, saved albums, followed artists, genre and page shortcuts. It has filters, six sort orders, custom order and pins, moving playlists and folders between folders, and a list of recently played collections.
   - Saved layouts and six presets (Classic, Compact, Library Focus, Full-Screen Player, Discovery Focus, Music Management) for sidebar width and mode, the right panel and the player.

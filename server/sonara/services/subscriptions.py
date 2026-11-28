@@ -560,6 +560,9 @@ def _sync(db: Session, sub: SourceSubscription, run: SourceSyncRun) -> None:
 
     refresh_acquisitions(db, sub)
     via = sub.source_id if sub.provider == "youtube" and sub.source_kind == "playlist" else None
+    from sonara.services.versions import prefs as version_prefs
+
+    listener = version_prefs.load(db, sub.owner_id)
     for entry in existing.values():
         if entry.removed_at is not None or entry.status not in ("pending", "unmatched"):
             continue
@@ -570,6 +573,7 @@ def _sync(db: Session, sub: SourceSubscription, run: SourceSyncRun) -> None:
                 duration_ms=entry.duration_ms, isrc=entry.isrc, explicit=entry.explicit,
             ),
             limits,
+            listener,
         )  # fmt: skip
         entry.score = result.best[1].score if result.best else None
         if result.decision == "auto" and result.best is not None:

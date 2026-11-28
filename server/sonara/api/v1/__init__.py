@@ -31,6 +31,7 @@ from sonara.api.v1 import (
     subscriptions,
     system,
     users,
+    versions,
     videos,
     workspace,
 )
@@ -67,6 +68,7 @@ for module in (
     subscriptions,
     integrations,
     providers,
+    versions,
     videos,
     workspace,
 ):

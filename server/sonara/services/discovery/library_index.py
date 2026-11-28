@@ -44,6 +44,8 @@ class TrackInfo:
     energy: float | None = None
     danceability: float | None = None
     camelot: str | None = None
+    composition: uuid.UUID | None = None  # Phase 18: the composition it performs
+    versions: tuple[str, ...] = ()  # its version types
 
 
 @dataclass(slots=True)
@@ -105,13 +107,18 @@ def build(db: Session) -> LibraryIndex:
             .where(Track.available.is_(True), AudioFeatures.status == "ok")
         ).all()
     }
+    from sonara.services.versions.service import active_types, primary_compositions
+
+    compositions = primary_compositions(db, ids)
+    version_types = active_types(db, ids)
     for track_id, album_id, year, duration, added in rows:
         bpm, energy, dance, camelot = features.get(track_id, (None, None, None, None))
         info = TrackInfo(
             id=track_id, artists=tuple(dict.fromkeys(artists.get(track_id, []))), album_id=album_id,
             genres=frozenset(track_genres.get(track_id, set())), moods=frozenset(moods.get(track_id, [])),
             year=int(year) if year else None, duration_ms=duration, added_at=added, bpm=bpm, energy=energy,
-            danceability=dance, camelot=camelot,
+            danceability=dance, camelot=camelot, composition=compositions.get(track_id),
+            versions=tuple(version_types.get(track_id, ())),
         )  # fmt: skip
         index.tracks[track_id] = info
         for artist_id in info.artists:

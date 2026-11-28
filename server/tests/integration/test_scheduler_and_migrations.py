@@ -54,6 +54,7 @@ def test_ensure_system_schedules_is_idempotent(db: Session) -> None:
         "recognition.run",
         "rewind.finalize",
         "smart_playlists.refresh",
+        "versions.detect",
         "videos.scan",
     ]
     assert all(r.next_run_at > utcnow() for r in rows)

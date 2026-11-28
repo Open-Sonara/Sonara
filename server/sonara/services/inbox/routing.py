@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 
 from sonara.services.library import organize
 from sonara.services.library.text import fold
+from sonara.services.versions.detect import template_fields
 
 if TYPE_CHECKING:
     from sonara.services.settings import InboxRule, InboxSettings
@@ -39,6 +40,13 @@ class Facts:
     identified: bool = True
 
     @property
+    def version_types(self) -> list[str]:
+        """Version types written in the title ("nightcore", "cover"…), for routing rules."""
+        from sonara.services.versions.detect import parse
+
+        return sorted(parse(self.title).slugs - {"original"})
+
+    @property
     def various(self) -> bool:
         return any(fold(a) in VARIOUS for a in self.album_artists)
 
@@ -62,6 +70,7 @@ class Facts:
             "artist": self.artists, "album_artist": self.album_artists or self.artists,
             "compilation": ["true" if self.compilation or self.various else "false"],
             "soundtrack": ["true" if self.soundtrack else "false"],
+            "version_type": self.version_types or ["original"],
         }  # fmt: skip
         return [fold(str(v)) for v in mapping.get(name, []) if v is not None]
 
@@ -117,5 +126,6 @@ def render(template: str, facts: Facts, extension: str, *, added: str) -> str:
         year=facts.year, disc=facts.disc, total_discs=facts.disc_total, track=facts.track,
         genre=facts.genres[0] if facts.genres else None, recording_id=facts.recording_id, language=facts.language,
         codec=facts.codec, bitrate=facts.bitrate, source="inbox", date_added=added,
+        versions=template_fields(facts.title, facts.artists),
     )  # fmt: skip
     return organize.render(template, values, extension)

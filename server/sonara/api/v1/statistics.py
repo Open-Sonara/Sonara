@@ -237,6 +237,30 @@ def top_albums(db: DB, user: Listener, range_: RangeQ = "30d", year: Year = None
                         for r in stats.top_albums(db, user, p, limit=limit)])  # fmt: skip
 
 
+@router.get("/compositions", response_model=Items[dict[str, Any]])
+def top_compositions(db: DB, user: Listener, range_: RangeQ = "30d", year: Year = None, month: Month = None,
+                     tz: Tz = None, limit: Limit = 50) -> Items[dict[str, Any]]:  # fmt: skip
+    """Songs across all their versions: plays of every recording of a composition added up, with the split."""
+    from sonara.schemas.versions import CompositionRef
+    from sonara.services.versions import views
+
+    p = _period(db, user, range_, year, month, tz)
+    rows = views.top_compositions(db, user, stats._where(user, p), limit=limit)
+    ids = [t for r in rows for t, _ in r["recordings"]]
+    tracks = {t.id: t for t in db.scalars(select_tracks(ids))} if ids else {}
+    outs = {o.id: o for o in track_outs(db, user, list(tracks.values()))}
+    return Items(items=[{
+        "composition": CompositionRef.from_row(r["composition"]).model_dump(mode="json"), "plays": r["plays"],
+        "recordings": [{"track": outs[t].model_dump(mode="json"), "plays": n} for t, n in r["recordings"] if t in outs],
+    } for r in rows])  # fmt: skip
+
+
+def select_tracks(ids: list[uuid.UUID]) -> Any:
+    from sqlalchemy import select
+
+    return select(Track).where(in_values(Track.id, ids))
+
+
 @router.get("/genres", response_model=GenresOut)
 def top_genres(db: DB, user: Listener, range_: RangeQ = "30d", year: Year = None, month: Month = None,
                tz: Tz = None, limit: Limit = 50) -> GenresOut:  # fmt: skip

@@ -71,6 +71,18 @@ from sonara.models.playlists import (
 from sonara.models.rewind import RewindAchievement, RewindChallenge, RewindQuiz, RewindReport
 from sonara.models.subscriptions import SourceSubscription, SourceSyncRun, SubscriptionEntry
 from sonara.models.system import AuditLog, BackupRecord, Notification, ScheduledTask, SystemSetting, Webhook
+from sonara.models.versions import (
+    Composition,
+    CompositionArtist,
+    CompositionGenre,
+    RecordingArtistCredit,
+    RecordingRelationship,
+    RecordingRelationshipReview,
+    RecordingSimilarityScore,
+    RecordingVersionAssignment,
+    RecordingVersionType,
+    UserVersionPreferences,
+)
 from sonara.models.videos import MusicVideo, TrackVideoLink, VideoFile, VideoPreferences
 from sonara.models.workspace import (
     UserPanelPreference,
@@ -93,6 +105,9 @@ __all__ = [
     "AuditLog",
     "AuthSession",
     "BackupRecord",
+    "Composition",
+    "CompositionArtist",
+    "CompositionGenre",
     "Device",
     "DownloadJob",
     "DuplicateGroup",
@@ -127,7 +142,13 @@ __all__ = [
     "ProviderAccount",
     "PublicProfile",
     "RecommendationHide",
+    "RecordingArtistCredit",
     "RecordingFingerprint",
+    "RecordingRelationship",
+    "RecordingRelationshipReview",
+    "RecordingSimilarityScore",
+    "RecordingVersionAssignment",
+    "RecordingVersionType",
     "RewindAchievement",
     "RewindChallenge",
     "RewindQuiz",
@@ -163,6 +184,7 @@ __all__ = [
     "UserRole",
     "UserSidebarItem",
     "UserTrackStatistics",
+    "UserVersionPreferences",
     "UserWorkspaceLayout",
     "VideoFile",
     "VideoPreferences",

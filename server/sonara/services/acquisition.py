@@ -40,6 +40,7 @@ from sonara.models import (
     LibraryRoot,
     Notification,
     Playlist,
+    Track,
     User,
 )
 from sonara.models.acquisition import ACTIVE_JOB_STATES
@@ -662,6 +663,11 @@ def _execute(job_id: uuid.UUID, workdir: Path) -> str:
         audio.acquired_at = utcnow()
         track_id = audio.track_id
         assert track_id is not None
+        source_title = (getattr(media, "title", None) or "").strip()
+        acquired = db.get(Track, track_id)
+        if acquired is not None and source_title and source_title != acquired.title:
+            acquired.source_title = source_title[:500]  # e.g. the video title, kept for version detection
+            acquired.versions_checked_at = None
         job.result_track_id, job.result_path = track_id, relative
         _link_result(db, job, track_id)
         job.state, job.finished_at, job.message = "completed", utcnow(), None

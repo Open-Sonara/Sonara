@@ -265,8 +265,16 @@ def find_candidates(db: Session, ref: TrackRef, *, limit: int = 8) -> list[Track
     return list(db.scalars(stmt).unique())
 
 
-def match(db: Session, ref: TrackRef, thresholds: Thresholds) -> MatchResult:
+def match(db: Session, ref: TrackRef, thresholds: Thresholds, prefs: object | None = None) -> MatchResult:
+    """Score the library for ``ref``. With a listener's version preferences (``prefs``), excluded versions never
+    decide automatically, near-ties go to the preferred version, and (when asked) the preferred version of the
+    matched song replaces it."""
     scored = [(t.id, score(ref, _candidate(t))) for t in find_candidates(db, ref)]
     scored.sort(key=lambda item: item[1].score, reverse=True)
     best = scored[0] if scored else None
-    return MatchResult(decide(best[1].score if best else None, thresholds), best, scored[:5])
+    result = MatchResult(decide(best[1].score if best else None, thresholds), best, scored[:5])
+    if prefs is not None:
+        from sonara.services.versions.prefs import apply_to_match
+
+        result = apply_to_match(db, result, ref.title, prefs, thresholds)  # type: ignore[arg-type]
+    return result

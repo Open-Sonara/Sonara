@@ -471,7 +471,9 @@ Adding a library root automatically queues an incremental scan of it. Scheduled 
   "liked": false, "rating": 4,
   "loudness": { "track_gain_db": -6.5, "album_gain_db": -7.25, "peak": 0.98, "lufs": null, "source": "replaygain" },
   "lyrics": "synced",
-  "has_video": false
+  "has_video": false,
+  "version_types": [],
+  "composition_id": "uuid"
 }
 ```
 `artists` lists primary artists in tag order, then featured artists. `playability` ∈ `native` (all mainstream browsers) | `some_browsers` (e.g. ALAC: Safari only) | `requires_transcoding` (WMA, APE, WavPack…; streamed as a transcode). Only tracks with a present audio file are listed.
@@ -569,6 +571,8 @@ Duplicates come in four **tiers**:
 | 3 | `same_recording` / `possible` | the same ISRC or MusicBrainz recording id (same version tags, durations within 3 s) or fingerprints that match ≥ 0.85; `possible`: same title, primary artist, version and duration within 2 s with no fingerprint to confirm |
 | 4 | `related` | other versions of the same song (title and primary artist match, but a different version, a different duration or fingerprints that differ). Not duplicates: they can only be dismissed, never merged |
 
+Versions include the recording's version types (Phase 18). Recordings with different version types are never duplicates, however closely their fingerprints match, so automatic actions can't touch them. Examples: a remaster and the original, clean and explicit edits, a nightcore edit.
+
 Fingerprints are compared at the best alignment, so leading silence and different encodings don't matter. Detection runs after scans that change files and after fingerprinting; "keep both" decisions are remembered. With the `duplicates` settings below, tier 1 and 2 groups can be resolved automatically; tiers 3 and 4 always wait for a person.
 
 - `GET /library/duplicates?status=open|resolved&tier=&limit=50&offset=0` → `{ items: [Group], total, tiers: { "1": n, "2": n, "3": n, "4": n } }`. Without `tier`, tiers 1–3 are listed (ordered by tier, then confidence); `tier=4` lists related recordings. `Group` = `{ id, kind, tier, status, resolution (merged | kept_both), confidence, suggested_keep_track_id, members: [{ track: Track, reasons: [checksum | isrc | musicbrainz | fingerprint | metadata | other_version | same_song], similarity, file_count }], created_at, resolved_at }`. The suggested track is the best quality (lossless, bit depth, sample rate, bitrate, size). Tier 2 confidence is the weakest link's similarity; tier 1 is 1.0.
@@ -622,7 +626,7 @@ Drop music (single files or whole folders) into the inbox folder (`SONARA_INBOX_
 
 Files that can't be classified safely go to `{SONARA_QUARANTINE_DIR}/inbox/<date>/<original path>` (moved, or copied with `quarantine_operation: "copy"`). Already organized library files are never reorganized. Library managers get a notification after runs that imported or quarantined files. Organizing music videos comes with Phase 16.
 
-**Templates.** Placeholders: `{artist}`, `{album_artist}`, `{album}`, `{title}`, `{track}`/`{track_number}` (two digits), `{disc}`/`{disc_number}`, `{disc_track}` (`2-05` on multi-disc albums), `{year}`, `{decade}` (`1980s`), `{genre}`/`{primary_genre}`, `{language}`, `{codec}`, `{bitrate}`, `{source}` (`inbox`), `{date_added}`, `{recording_id}`; a template may end in `.{ext}` (the real extension is always used). Every template needs `{title}`; empty values disappear with their separators; each folder name is sanitized for every major filesystem, and paths can't leave the library. Conditional templates are tried in this order, the first that applies and is set wins: `unidentified`, `soundtrack`, `various_artists`, `compilation`, `multi_disc`, `single`, then `default`.
+**Templates.** Placeholders: `{artist}`, `{album_artist}`, `{album}`, `{title}`, `{track}`/`{track_number}` (two digits), `{disc}`/`{disc_number}`, `{disc_track}` (`2-05` on multi-disc albums), `{year}`, `{decade}` (`1980s`), `{genre}`/`{primary_genre}`, `{language}`, `{codec}`, `{bitrate}`, `{source}` (`inbox`), `{date_added}`, `{recording_id}`, and the version placeholders `{version_type}`, `{original_artist}`, `{original_title}`, `{performing_artist}`, `{remix_artist}`, `{editor}`, `{composition_id}` (Phase 18); a template may end in `.{ext}` (the real extension is always used). Every template needs `{title}`; empty values disappear with their separators; each folder name is sanitized for every major filesystem, and paths can't leave the library. Conditional templates are tried in this order, the first that applies and is set wins: `unidentified`, `soundtrack`, `various_artists`, `compilation`, `multi_disc`, `single`, then `default`.
 
 **Routing rules** = `{ name, priority (0–1000, lowest first), field, operator, value, root_id }` with `field` ∈ `codec` · `lossless` (`true`/`false`) · `genre` · `language` · `album_type` · `artist` · `album_artist` · `compilation` · `soundtrack`, and `operator` ∈ `equals` · `contains` · `in` (comma-separated values). Comparisons ignore case and accents.
 
@@ -895,6 +899,7 @@ Every endpoint takes a period: `range` ∈ `7d` | `30d` (default) | `90d` | `365
 - `GET /statistics/tracks?order=plays|time|skips&limit=50` → `{ items: [{ track: Track, plays, listening_ms, skips, last_played_at }] }`. `order=skips` lists the most frequently skipped tracks.
 - `GET /statistics/artists?limit=50` → `{ items: [{ artist: { id, name, artwork_url }, plays, listening_ms, tracks }] }`.
 - `GET /statistics/albums?limit=50` → `{ items: [{ album: { id, title, artist, year, artwork_url }, plays, listening_ms }] }`.
+- `GET /statistics/compositions?limit=50` → songs across all their versions (see [Recording versions](#recording-versions-and-relationships-)).
 - `GET /statistics/genres?limit=50` → `{ period, items: [{ genre: { id, name, slug }, plays, listening_ms, share }], genre_count, diversity }`.
 - `GET /statistics/history?bucket=hour|weekday|day|month|year` → `{ period, bucket, items: [{ key, plays, listening_ms }] }`, zero-filled. Keys: hour `0`–`23` (most active listening hours), ISO weekday `1` (Monday)–`7`, day `YYYY-MM-DD` (daily totals; at most 731 days), month `YYYY-MM` (monthly trends), year `YYYY` (yearly trends).
 - `GET /statistics/discoveries?limit=50` → `{ items: [{ artist, first_played_at, plays }] }` — recently discovered artists: first played ever during the period, newest first, with their plays in the period.
@@ -1252,6 +1257,120 @@ publish a `workspace.updated` event (`{ what: "library" | "layout" | "panels" }`
 - `library`: `{ filter, sort, expanded_folders }`.
 - `mobile_nav`: `{ tabs }`, 2–5 of `home`, `search`, `discover`, `library`, `now_playing`, `rewind`, `statistics`, `history`, `management`.
 - `top_nav`: `{ show_device_indicator }`.
+
+## Recording versions and relationships ✅
+
+Phase 18. Sonara keeps four things apart:
+- a **composition**: the musical work;
+- a **recording**: a performance or interpretation of it (a track);
+- a **release**: an album;
+- an **audio asset**: a file.
+
+**Links between recordings.**
+- `recording_of`: a recording performs a composition. A recording can perform several (mashups and medleys).
+- `derived_from`: a recording was made from another recording (nightcore, sped up, slowed, remaster, remix, edit).
+- Derivations never form a loop. Deleting a recording deletes only its links.
+- **Version types** say what a recording is, possibly several at once (a live acoustic cover).
+
+**Detection** runs in the background (`versions.detect`, every 15 minutes, for new or retitled tracks) and on request.
+
+What it reads:
+- The title and the **source title** (such as a video title, kept apart from the display title). Titles are never rewritten.
+- Tags: `SUBTITLE`/`VERSION`/`TIT3`, `REMIXER`/`MIXARTIST`.
+- MusicBrainz relationships, when MusicBrainz enrichment is on: work links with cover/live/instrumental attributes, remix/edit links, remixer/producer/arranger credits, composers and lyricists.
+
+How titles are read:
+- Only decorations count: bracketed parts, a trailing "- …", or a leading "Nightcore - ". "Live Forever" is not a live version.
+- Names in decorations become credits: "(X Remix)" names the remixer, "(cover by Y)" the cover artist, "(X cover)" or "(originally by X)" the original artist.
+
+How other versions are linked:
+- Detection looks for other recordings with the same base title. A shared title alone never links two songs by different artists.
+- A recording that says it is a cover, or another independent performance, is the exception, and then only as a suggestion.
+- Evidence raises confidence:
+  - the same performer;
+  - the original artist named in the title;
+  - a MusicBrainz work;
+  - a fingerprint match;
+  - a speed change in which tempo, length and pitch move together. This comes from the local analysis (BPM, key) and catches nightcore and slowed edits that fingerprints miss.
+- Links at or above `auto_confirm` are applied; uncertain ones wait for review.
+- Titles shared by many recordings ("Intro") never link automatically.
+- A person's confirmations, rejections and edits are never overwritten, and rejected links are not suggested again.
+
+**Credits on same-performance edits.** When a nightcore, sped-up or remastered recording is confirmed as derived from another, the original performers are credited as `performer`. The artist the file names instead becomes the `editor`, never a performer. Performing artists (`track_artists`) are not changed automatically.
+
+**Version types.**
+- `GET /version-types` (`library.view`) → `{ items: [{ slug, name, description, category, same_performance, builtin, browsable, track_count }] }`.
+  - `category` is one of `original`, `edit`, `performance`, `arrangement`, `derivative`, `release`, `other`.
+  - There are 32 built-in types, from `cover`, `nightcore`, `slowed_reverb` and `8d_audio` to `remastered`, `clean` and `unknown`.
+- `POST /version-types { name, slug?, description?, category, same_performance }`, `PATCH /version-types/{slug}` and `DELETE /version-types/{slug}` (`library.manage`). Built-in types can only be renamed or hidden.
+- `GET /version-types/{slug}/tracks?limit&cursor` browses recordings of a type.
+
+**One recording.**
+- `GET /tracks/{id}/versions` (`library.view`) → `{ track_id, types: [{ slug, status, origin, confidence, evidence }], credits: [{ id, name, role, artist_id, origin, verified }], credits_locked, compositions: [Relationship], derived_from: [{ relationship, track }], derivatives: [{ relationship, track }], other_versions: [{ track, types, relation (original | version), status, relationship_id, confidence }], original: { track, missing, title, artist } }`.
+  - `original.missing` is true for a version whose original recording isn't in the library.
+- Tracks also carry `version_types` and `composition_id` everywhere they are listed.
+
+Editing (`metadata.edit`):
+- `POST /tracks/{id}/versions/detect` detects now.
+- `PUT /tracks/{id}/version-types { types }` sets exactly these types, confirmed; the others are rejected.
+- `PUT /tracks/{id}/credits { credits: [{ name, role, artist_id? }] }` replaces the credits and locks them against detection.
+  - Roles: `original_artist`, `performer`, `cover_artist`, `remixer`, `editor`, `producer`, `featured`, `composer`, `songwriter`, `arranger`, `uploader`, `source_channel`.
+  - `DELETE /tracks/{id}/credits/lock` unlocks them.
+- `POST /tracks/{id}/relationships { kind: recording_of | derived_from, composition_id? | related_track_id? | new_composition? }` creates a confirmed link. A derivation loop returns 422.
+- `PATCH /relationships/{id} { status: confirmed | rejected }`.
+- `DELETE /relationships/{id}` removes a link made by hand; automatic links are rejected instead.
+
+A Relationship is `{ id, kind, status (suggested | confirmed | rejected), origin (auto | user | musicbrainz), method, confidence, evidence, track_id, composition, related_track, track, created_at }`.
+
+**Review** (`metadata.edit`):
+- `GET /versions/review?limit&offset` → `{ relationships (best first, with both tracks), total, types: [{ track, type }] }`.
+- `POST /versions/review { relationship_ids, status }`.
+- `POST /versions/review/types { track_id, slug, status }`.
+
+**Compositions.**
+- `GET /compositions?q&limit&cursor` → `{ id, title, original_artist, musicbrainz_work_id, verified }`.
+- `GET /compositions/{id}` → `{ …, iswc, language, notes, origin, original_track, artists: [{ name, role, artist_id }], genres: [{ id, name, slug, source }], recordings: [{ track, types, relation, status, plays }], plays }`. `plays` are yours, across all recordings.
+- `POST /compositions { title, original_artist?, musicbrainz_work_id?, genre_ids?, original_track_id? }`.
+- `PATCH /compositions/{id}`: title, original artist, work id, original track, ISWC, language, notes, and `artists` with the roles composer, songwriter, lyricist or arranger.
+- `PUT /compositions/{id}/genres` with a list of genre ids.
+- `POST /compositions/{id}/merge?into=`.
+- `DELETE /compositions/{id}`: the recordings stay.
+- Composition genres are separate from each recording's genres. A new composition takes the genres of its original recording; a cover keeps its own.
+
+**Artists.** `GET /artists/{id}/versions` → `{ own, remixes_by, covers_by, covers_of, related }` (Tracks). `covers_of` are other artists' performances of this artist's songs; `related` are edits and remixes of them.
+
+**Preferences.** `GET /me/version-preferences` and `PUT /me/version-preferences` take `{ mode, preferred_types, excluded_types, explicit, separate_versions, substitute_in_imports }`.
+- `mode`: `include_all`, `prefer_original`, or `prefer_types` (with `preferred_types`).
+- `explicit`: `any`, `explicit` or `clean`.
+
+Where they apply:
+- Search ranks excluded versions last and, among equally relevant results, preferred versions first.
+- Recommendations, mixes and radio never include excluded versions, and keep one version of a song per list (the preferred one).
+- Smart playlists leave out excluded versions unless their rules use `version_type`.
+- Playlist imports and subscription matching:
+  - never pick an excluded version automatically, unless the imported title asks for it;
+  - settle near-ties by preference;
+  - with `substitute_in_imports`, use your preferred version of a matched song.
+- `separate_versions` asks players to keep versions of one composition apart when shuffling (`composition_id` is on every track).
+
+**Statistics.** `GET /statistics/compositions` takes the same period parameters as the other statistics and returns `{ items: [{ composition, plays, recordings: [{ track, plays }] }] }`. Plays of every recording of a song are added up. Recording and artist statistics stay per recording and performer.
+
+**Rewind** adds cards when the data exists:
+- `top_composition`: most played across versions;
+- `version_mix`: share of listening on alternative versions, and the favorite version type;
+- `top_cover` and `top_original`;
+- `favorite_remixer`;
+- `most_versions`: the song with the most versions in the library.
+
+**Smart playlists** have a `version_type` field: `eq`/`ne` a type, `empty` for no version type, `not_empty` for any.
+
+**Folder templates** (library, acquisition and Inbox) know these placeholders:
+- `{version_type}`: empty for originals, so a `{version_type}/` folder disappears;
+- `{original_artist}`, `{original_title}`, `{performing_artist}`, `{remix_artist}`, `{editor}`, `{composition_id}`.
+
+Inbox routing rules can match `version_type`, for example to send nightcore edits to their own library. By default recordings are filed by their performing artist and release, never copied into several folders.
+
+**Settings group `versions`** (`metadata.edit`): `{ "enabled": true, "use_musicbrainz": true, "tempo_detection": true, "type_auto_confirm": 0.8, "auto_confirm": 0.9, "review_floor": 0.5, "max_title_group": 30 }`. Version types written in titles count as confirmed from `type_auto_confirm`; source titles (0.75) and weaker evidence wait for review.
 
 ---
 

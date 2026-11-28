@@ -40,6 +40,13 @@ TEMPLATE_PLACEHOLDERS = frozenset(
         "source",
         "date_added",
         "ext",
+        "version_type",
+        "original_artist",
+        "original_title",
+        "performing_artist",
+        "remix_artist",
+        "editor",
+        "composition_id",
     }
 )
 _PLACEHOLDER_RE = re.compile(r"\{([a-z_]+)\}")
@@ -378,6 +385,31 @@ class DuplicateSettings(_Group):
     show_related: bool = True
 
 
+class VersionSettings(_Group):
+    """Alternative versions and recording relationships (covers, nightcore, remixes, live…).
+
+    Version types written in titles, source titles and tags count as confirmed from ``type_auto_confirm``.
+    Relationships between recordings need evidence beyond a shared title (the same performer, the original
+    artist named, a MusicBrainz work, a tempo- and pitch-consistent speed change, a fingerprint match); they're
+    applied from ``auto_confirm`` and wait for review from ``review_floor``. Titles shared by more than
+    ``max_title_group`` recordings ("Intro") never link automatically. MusicBrainz relationships are used when
+    MusicBrainz enrichment is on and ``use_musicbrainz`` is set."""
+
+    enabled: bool = True
+    use_musicbrainz: bool = True
+    tempo_detection: bool = True
+    type_auto_confirm: float = Field(default=0.8, ge=0.5, le=1.0)
+    auto_confirm: float = Field(default=0.9, ge=0.6, le=1.0)
+    review_floor: float = Field(default=0.5, ge=0.3, le=0.9)
+    max_title_group: int = Field(default=30, ge=5, le=500)
+
+    @model_validator(mode="after")
+    def _order(self) -> VersionSettings:
+        if self.review_floor >= self.auto_confirm:
+            raise ValueError("review_floor must be below auto_confirm")
+        return self
+
+
 class VideoSettings(_Group):
     """Music videos. YouTube videos play in YouTube's embedded player; local and uploaded files stream from
     Sonara (converted with FFmpeg when browsers can't play them). Audio never depends on videos."""
@@ -398,7 +430,7 @@ class InboxRule(BaseModel):
     name: str = Field(min_length=1, max_length=60)
     priority: int = Field(default=100, ge=0, le=1000)
     field: Literal["codec", "lossless", "genre", "language", "album_type", "artist", "album_artist",
-                   "compilation", "soundtrack"]  # fmt: skip
+                   "compilation", "soundtrack", "version_type"]  # fmt: skip
     operator: Literal["equals", "contains", "in"] = "equals"
     value: str = Field(min_length=1, max_length=200)
     root_id: str = Field(min_length=36, max_length=36)
@@ -490,6 +522,7 @@ GROUPS: dict[str, type[_Group]] = {
     "duplicates": DuplicateSettings,
     "inbox": InboxSettings,
     "videos": VideoSettings,
+    "versions": VersionSettings,
 }
 _INTERNAL_GROUPS: dict[str, type[_Group]] = {"setup": SetupState, "update_state": UpdateState}
 

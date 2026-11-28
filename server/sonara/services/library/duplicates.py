@@ -7,6 +7,11 @@
 4. ``related``: other versions of the same song (live, remix, edits, remasters, fingerprints that differ). These
    are not duplicates; they are listed separately and can only be dismissed, never merged.
 
+Versions come from title markers and from the recording's version types (Phase 18): two recordings with different
+version types (a remaster and the original, a clean and an explicit edit, a nightcore edit) are never duplicates,
+even when their fingerprints match closely, so they can never be merged automatically. Only identical files and
+verified copies of the same recording are.
+
 Resolving a group either keeps both (the pairs are remembered and not flagged again) or merges the tracks:
 one track stays, the others' files become additional files of it, and playlists, favorites, ratings, play
 statistics and history move to it. Files are never deleted; on request, the other files in writable libraries
@@ -114,13 +119,17 @@ def _load(db: Session) -> list[_Info]:
         .outerjoin(AudioFingerprint, AudioFingerprint.audio_file_id == AudioFile.id)
         .where(Track.available.is_(True))
     ).all()  # fmt: skip
+    from sonara.services.versions.service import active_types
+
+    assigned = active_types(db, [r[0] for r in rows])
     out = []
     for (track_id, isrc, mbid, title, artist, versions, duration_ms, size, lossless, bitrate, rate, depth,
          raw, fp_status, content_hash, added_at) in rows:  # fmt: skip
+        versions = canonical_versions(versions or [], assigned.get(track_id, []))
         out.append(
             _Info(
                 id=track_id, isrc=isrc, mbid=str(mbid) if mbid else None, title_key=fold(core_title(title)),
-                artist_key=artist or "", versions=tuple(sorted(versions or [])),
+                artist_key=artist or "", versions=versions,
                 duration_s=duration_ms / 1000 if duration_ms else None, size=size, lossless=bool(lossless),
                 bitrate=bitrate or 0, sample_rate=rate or 0, bit_depth=depth or 0,
                 fingerprint=fp.unpack(raw) if raw and fp_status == "ok" else None,
@@ -128,6 +137,16 @@ def _load(db: Session) -> list[_Info]:
             )
         )  # fmt: skip
     return out
+
+
+_TAG_TO_TYPE = {"remaster": "remastered", "extended": "extended_mix"}
+
+
+def canonical_versions(tags: list[str], types: list[str]) -> tuple[str, ...]:
+    """One vocabulary for title markers and version types ("original" is no version)."""
+    found = {_TAG_TO_TYPE.get(t, t) for t in tags} | set(types)
+    found.discard("original")
+    return tuple(sorted(found))
 
 
 def _key(a: uuid.UUID, b: uuid.UUID) -> tuple[uuid.UUID, uuid.UUID]:
@@ -183,6 +202,8 @@ def find_pairs(
             key = _key(a.id, b.id)
             if key in pairs and pairs[key].exact:
                 continue
+            if a.versions != b.versions:
+                continue  # different versions (remaster, clean edit, …) are never duplicates, however alike
             score, _ = fp.similarity(a.fingerprint, b.fingerprint)
             if score >= SAME_RECORDING:
                 pair = pairs[key]

@@ -66,6 +66,13 @@ class Evaluation:
 def evaluate(db: Session, owner_id: uuid.UUID, config: Config, seed: int) -> Evaluation:
     condition = rule_engine.compile_rules(db, config.rules, owner_id)
     base = select(Track.id, Track.duration_ms).where(Track.available.is_(True), condition)
+    if not rule_engine.mentions(config.rules, "version_type"):
+        # The owner's excluded versions stay out unless the rules ask for versions explicitly.
+        from sonara.services.versions import prefs as version_prefs
+
+        excluded = version_prefs.exclusion_filter(version_prefs.load(db, owner_id))
+        if excluded is not None:
+            base = base.where(excluded)
     matched = int(db.scalar(select(func.count()).select_from(base.subquery())) or 0)
     cap = min(config.limit_tracks or MAX_TRACKS, MAX_TRACKS)
     rows = db.execute(

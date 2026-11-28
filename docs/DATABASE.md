@@ -415,5 +415,54 @@ Play-counting rules: an event counts as a **play** when `played_ms ≥ min(30 s,
 
 Folder membership of a user's own playlists and folders stays in `playlists.folder_id` and `playlist_folders.parent_id`.
 
+### Recording relationships — Phase 18 (migration 0030)
+
+**`recording_version_types`**
+- `slug` PK, `name`, `description`.
+- `category`: `original`, `edit`, `performance`, `arrangement`, `derivative`, `release` or `other`.
+- `same_performance`: the type keeps the original performance and its credits.
+- `builtin` (32 types are seeded), `browsable`, `position`, `module_id`, `created_by_id`, `created_at`.
+
+**`compositions`**
+- `id`, `title`, `title_normalized` (indexed).
+- `musicbrainz_work_id` (unique), `iswc`, `language`, `notes`.
+- `origin` (`auto`, `user`, `musicbrainz`, `module`), `verified`.
+- `original_track_id` (FK tracks, set null), `original_artist_name`.
+- Timestamps.
+
+**`composition_artists`**: `id`, `composition_id` (cascade), `artist_id` (set null), `name`, `role` (`original_artist`, `composer`, `songwriter`, `lyricist`, `arranger`), `position`. Unique on (composition, role, lower(name)).
+
+**`composition_genres`**: (`composition_id`, `genre_id`) PK, `source`, `confidence`, `created_at`.
+
+**`recording_relationships`**
+- `id`, `track_id` (FK tracks, cascade).
+- `kind`: `recording_of` with `composition_id` (cascade), or `derived_from` with `related_track_id` (cascade). A check allows exactly one target, and never the track itself.
+- `status` (`suggested`, `confirmed`, `rejected`), `origin`, `method`, `confidence`, `evidence jsonb`.
+- `reviewed_by_id`, `reviewed_at`, timestamps.
+- Indexes: partial unique indexes per kind, and (status, confidence) for the review queue.
+- Derivation loops are refused by a recursive check. Deleting a recording deletes its relationships only.
+
+**`recording_version_assignments`**
+- (`track_id`, `version_slug`) PK. The slug FK cascades on delete and update.
+- `status`, `confidence`, `evidence`, timestamps.
+- `origin`: `title`, `source_title`, `tags`, `musicbrainz`, `audio`, `user` or `module`.
+- Rejected rows stop the type from being suggested again.
+
+**`recording_artist_credits`**
+- `id`, `track_id` (cascade), `artist_id` (set null), `name`, `role` (12 roles, check constraint), `position`, `origin`, `verified`, `created_at`.
+- Unique on (track, role, lower(name)).
+- A `metadata_locks` row (`track`, `credits`) stops automatic credits.
+
+**`recording_similarity_scores`**: (`track_a_id` < `track_b_id`, `method`) PK, `score`, `details`, `computed_at`. Methods: `fingerprint`, `tempo`.
+
+**`recording_relationship_reviews`**: an audit trail of people's decisions. Columns: `id`, `track_id`, `relationship_id`, `composition_id`, `subject`, `action`, `details`, `user_id`, `created_at`.
+
+**`user_version_preferences`**: `user_id` PK, `mode`, `preferred_types varchar[]`, `excluded_types varchar[]`, `explicit`, `separate_versions`, `substitute_in_imports`, `updated_at`.
+
+**`tracks`** gains three columns:
+- `source_title`: where the file came from, such as a video title;
+- `title_key`: the folded base title without version decorations (indexed);
+- `versions_checked_at`: null means detection is due (partial index).
+
 ### `backup_records` — Phase 10 (implemented, migration 0020)
 `id`, `kind` (`manual`/`scheduled`), `status` (`queued`/`running`/`completed`/`failed`), `filename` (in `SONARA_BACKUP_DIR`; never a path), `size_bytes`, `details jsonb` (table and row counts, what was included, migration revision), `error`, `created_by_id` FK users null, `created_at`, `started_at`, `finished_at`. Runs interrupted by a worker restart are marked failed after six hours.

@@ -122,7 +122,9 @@ def _file_match(db: Session, location: str) -> uuid.UUID | None:
     return None
 
 
-def match_entry(db: Session, entry: ImportEntry, limits: matching.Thresholds) -> None:
+def match_entry(
+    db: Session, entry: ImportEntry, limits: matching.Thresholds, prefs: object | None = None
+) -> None:
     if entry.status in ("rejected", "skipped") or entry.decision == "user":
         return
     if entry.location:
@@ -139,7 +141,7 @@ def match_entry(db: Session, entry: ImportEntry, limits: matching.Thresholds) ->
         isrc=entry.isrc,
         explicit=entry.explicit,
     )
-    result = matching.match(db, ref, limits)
+    result = matching.match(db, ref, limits, prefs)
     entry.candidates = [
         {"track_id": str(track_id), "score": s.score, "factors": s.factors}
         for track_id, s in result.candidates
@@ -207,11 +209,15 @@ def run_matching(batch_id: uuid.UUID, *, only_unmatched: bool = False) -> str:
                     .order_by(ImportEntry.position)
                 )
             )
+            from sonara.services.versions import prefs as version_prefs
+
+            owner = db.scalar(select(ImportBatch.owner_id).where(ImportBatch.id == batch_id))
+            listener = version_prefs.load(db, owner)
             for start in range(0, len(ids), 100):
                 for entry in db.scalars(
                     select(ImportEntry).where(ImportEntry.id.in_(ids[start : start + 100]))
                 ):
-                    match_entry(db, entry, limits)
+                    match_entry(db, entry, limits, listener)
                 batch = db.get(ImportBatch, batch_id)
                 assert batch is not None
                 if batch.state == "cancelled":

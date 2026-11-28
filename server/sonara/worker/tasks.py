@@ -175,6 +175,13 @@ def inbox_run(entity_id: str | None = None, run_id: str | None = None) -> dict[s
     return service.run_pending(uuid.UUID(run_id) if run_id else None)
 
 
+@celery_app.task(name="versions.detect", queue="default")
+def versions_detect(entity_id: str | None = None) -> dict[str, int]:
+    from sonara.services.versions import service
+
+    return service.run_pending()
+
+
 @celery_app.task(name="recognition.run", queue="default")
 def recognition_run(entity_id: str | None = None) -> dict[str, int]:
     from sonara.services.recognition import service

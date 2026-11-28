@@ -179,6 +179,11 @@ class Track(UUIDPrimaryKey, Timestamps, Base):
         TSVECTOR, Computed("to_tsvector('simple'::regconfig, search_text)", persisted=True)
     )
     added_at: Mapped[datetime] = mapped_column(server_default=func.now(), nullable=False)
+    # Phase 18: the title where the file came from (a video title, say), kept apart from the display title, the
+    # folded title without version decorations (to find other versions) and when versions were last detected.
+    source_title: Mapped[str | None] = mapped_column(String(500))
+    title_key: Mapped[str | None] = mapped_column(String(500))
+    versions_checked_at: Mapped[datetime | None]
 
     album: Mapped[Album | None] = relationship(lazy="joined")
     artist_links: Mapped[list[TrackArtist]] = relationship(
@@ -197,6 +202,8 @@ class Track(UUIDPrimaryKey, Timestamps, Base):
         Index("ix_tracks_title", "title_normalized"),
         Index("ix_tracks_isrc", "isrc"),
         Index("ix_tracks_mb_recording", "musicbrainz_recording_id"),
+        Index("ix_tracks_title_key", "title_key"),
+        Index("ix_tracks_versions_unchecked", "id", postgresql_where=text("versions_checked_at IS NULL")),
         Index("ix_tracks_search_vector", "search_vector", postgresql_using="gin"),
         Index(
             "ix_tracks_search_trgm",

@@ -90,6 +90,8 @@ class TrackOut(Schema):
     loudness: Loudness | None = None
     lyrics: str = "unknown"  # unknown | available | synced | none
     has_video: bool = False  # a confirmed music video is linked
+    version_types: list[str] = Field(default_factory=list)  # cover, nightcore, live… (not rejected)
+    composition_id: uuid.UUID | None = None  # the composition it performs, when known
 
     @classmethod
     def from_track(
