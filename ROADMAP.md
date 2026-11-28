@@ -27,7 +27,7 @@ Sonara is delivered in phases. Each phase ends with working functionality, autom
 | 21 | External discovery, wishlist and original recordings | **Done** (§42, §48.14) |
 | 22 | Developer SDKs, mock server and community module registry | **Done** (§43) |
 | 23 | Completing §36–39: paid recognition services and the microphone, Jamendo, Internet Archive and feeds, video captions, Vimeo and Dailymotion, hardware transcoding | **Done** |
-| 24 | More services and recognition: audio for recognition modules, the official Shazam module (unofficial API), TIDAL, SoundCloud, a simple sidebar option | **In progress** |
+| 24 | More services and recognition: audio for recognition modules, the official Shazam module (unofficial API), TIDAL, SoundCloud, a simple sidebar option | **Done** |
 | 25 | One registry: signed official entries, theme packages, templates, Sonara-Themes and Sonara-NAS | **In progress** — backend, registry and repos done; web next |
 
 ---

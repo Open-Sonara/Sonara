@@ -13,8 +13,8 @@ export function findProgressLabel(find: ImportFindProgress, ownSource = false): 
   return `${ownSource ? "Finding sources…" : "Searching YouTube…"} ${find.done.toLocaleString()} of ${find.total.toLocaleString()} checked${found}${queued}`;
 }
 
-/** Imports whose entries carry their own file (Jamendo, the Internet Archive, feeds): finding lists it instead of searching YouTube. */
-export const OWN_SOURCE_TYPES: ReadonlySet<string> = new Set(["jamendo", "internet_archive", "feed"]);
+/** Imports whose entries carry their own file (Jamendo, the Internet Archive, SoundCloud, feeds): finding lists it instead of searching YouTube. */
+export const OWN_SOURCE_TYPES: ReadonlySet<string> = new Set(["jamendo", "internet_archive", "soundcloud", "feed"]);
 
 export function hasOwnSources(sourceType: string): boolean {
   return OWN_SOURCE_TYPES.has(sourceType);

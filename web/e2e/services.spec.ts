@@ -25,13 +25,23 @@ test.describe("music services", () => {
     await expect(list.getByTestId("music-provider")).toHaveCount(providers.length);
     for (const p of providers) {
       const row = list.getByTestId("music-provider").filter({ hasText: p.name }).first();
-      if (!p.available && p.reason) await expect(row).toContainText(p.reason);
-      // A service that only needs setting up (Jamendo without its client ID) says what it needs and what it could do.
-      if (!p.available && !p.reason && p.capabilities.length > 0) {
+      // A service that only needs setting up (Jamendo or TIDAL without credentials) says what it needs and what it could do.
+      if (!p.available && p.capabilities.length > 0) {
         await expect(row).toContainText("Not set up");
         if (p.requires) await expect(row.getByTestId("provider-unavailable")).toContainText(p.requires);
         if (p.terms) await expect(row).toContainText(p.terms);
+      } else if (!p.available && p.reason) {
+        await expect(row).toContainText(p.reason);
       }
+    }
+    // Phase 24: SoundCloud without app credentials only describes single track links (oEmbed).
+    const soundcloud = providers.find((p) => p.id === "soundcloud" && p.available);
+    if (soundcloud && !soundcloud.capabilities.includes("track_search")) {
+      const row = list.getByTestId("music-provider").filter({ hasText: soundcloud.name }).first();
+      await expect(row).toContainText("Limited");
+      await expect(row.getByTestId("provider-limited")).toContainText("single track links");
+      await expect(row.getByRole("list", { name: `What ${soundcloud.name} can do` }).getByRole("listitem")).toHaveText(soundcloud.capabilities.map((c) => (c === "artwork" ? "Artwork" : "Catalog metadata")));
+      if (soundcloud.requires) await expect(row).toContainText(soundcloud.requires);
     }
     // Phase 23: the Internet Archive and feeds, with their capabilities in plain words.
     for (const id of ["internet_archive", "feeds"]) {
@@ -45,6 +55,75 @@ test.describe("music services", () => {
       await expect(row.getByRole("button", { name: `Check ${deezer.name} now` })).toBeVisible();
       await expect(row).toContainText("Previews");
     }
+  });
+
+  test("TIDAL: without credentials the card says what the server needs, with no Connect button", async ({ page }) => {
+    const status = (await (await page.request.get("/api/v1/integrations/tidal")).json()) as { configured: boolean; redirect_uri: string };
+    test.skip(status.configured, "This server has TIDAL credentials.");
+    await page.goto("/settings/integrations");
+    const card = page.locator("#tidal-account");
+    await expect(card.getByTestId("tidal-account-state")).toContainText("SONARA_TIDAL_CLIENT_ID and SONARA_TIDAL_CLIENT_SECRET");
+    await expect(card.getByRole("button", { name: /Connect TIDAL/ })).toHaveCount(0);
+    // Administrators see the address the TIDAL app must list.
+    await expect(card.getByTestId("tidal-redirect")).toContainText(status.redirect_uri);
+    await page.goto("/imports");
+    await expect(page.getByTestId("link-import-hint")).toContainText("TIDAL");
+  });
+
+  test("TIDAL connected (answered here): your playlists import through the link import, and the callback is handled", async ({ page }) => {
+    let connected = false;
+    let imported: unknown = null;
+    let completed: unknown = null;
+    const status = () => ({
+      configured: true,
+      redirect_uri: "https://music.example/api/v1/integrations/tidal/callback",
+      connected,
+      account: connected ? { display_name: "E2E Listener", external_user_id: "123", status: "connected", last_error: null } : null,
+      scopes: ["playlists.read", "user.read"],
+    });
+    await page.route("**/api/v1/integrations/tidal", (route) => (route.request().method() === "GET" ? json(route, status()) : route.fallback()));
+    await page.route("**/api/v1/integrations/tidal/complete", (route) => {
+      completed = route.request().postDataJSON();
+      connected = true;
+      return json(route, status());
+    });
+    await page.route("**/api/v1/integrations/tidal/playlists", (route) =>
+      json(route, { items: [{ id: "p1", name: "E2E Night Drive", description: "Private mix", track_count: 12, image_url: null, url: "https://tidal.com/browse/playlist/0f1e2d3c-1111-2222-3333-444455556666" }] }),
+    );
+    await page.route("**/api/v1/integrations/import", (route) => {
+      imported = route.request().postDataJSON();
+      return json(route, { batch_id: "e2e-tidal-batch", name: "E2E Night Drive", source_type: "tidal", total: 12 }, 201);
+    });
+    await page.route("**/api/v1/imports/e2e-tidal-batch**", (route) => json(route, { error: { code: "not_found", message: "Not found." } }, 404));
+
+    // Not connected yet: Connect, and the paste fallback for a callback that didn't load.
+    await page.goto("/settings/integrations");
+    const card = page.locator("#tidal-account");
+    await expect(card.getByTestId("tidal-connect")).toHaveText(/Connect TIDAL/);
+    await card.getByRole("button", { name: /TIDAL sent you to a page that didn’t load/ }).click();
+    const paste = card.getByTestId("tidal-paste");
+    await paste.getByLabel("Address of the page that didn’t load").fill("https://music.example/api/v1/integrations/tidal/callback?state=abc");
+    await paste.getByRole("button", { name: "Finish connecting" }).click();
+    await expect(paste).toContainText("sign-in details");
+    await paste.getByLabel("Address of the page that didn’t load").fill("https://music.example/api/v1/integrations/tidal/callback?code=xyz&state=abc");
+    await paste.getByRole("button", { name: "Finish connecting" }).click();
+    await expect.poll(() => completed).toEqual({ url: "https://music.example/api/v1/integrations/tidal/callback?code=xyz&state=abc" });
+
+    // Connected: the playlists, imported as a normal playlist import.
+    await expect(card.getByTestId("tidal-account-state")).toContainText("Signed in as E2E Listener");
+    const row = card.getByTestId("tidal-playlist");
+    await expect(row).toContainText("E2E Night Drive");
+    await expect(row).toContainText("12 tracks · Private mix");
+    await row.getByRole("button", { name: "Import E2E Night Drive" }).click();
+    await expect.poll(() => imported).toEqual({ url: "https://tidal.com/browse/playlist/0f1e2d3c-1111-2222-3333-444455556666" });
+    await expect(page).toHaveURL(/\/imports\/e2e-tidal-batch$/);
+
+    // The OAuth callback's return: connected, or an error with the reason.
+    await page.goto("/settings/integrations?tidal=connected");
+    await expect(page.getByText("TIDAL connected")).toBeVisible();
+    await expect(page).toHaveURL(/\/settings\/integrations$/);
+    await page.goto("/settings/integrations?tidal=error&message=Access%20was%20denied");
+    await expect(page.locator("#tidal-account")).toContainText("TIDAL didn’t connect: Access was denied");
   });
 
   test("a pasted link is previewed with its matches and imported; errors are explained", async ({ page }) => {

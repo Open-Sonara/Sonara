@@ -130,7 +130,7 @@ test.describe("recognition and duplicates", () => {
       status: "review",
       reason: "untagged",
       best_score: 0.85,
-      candidates: [candidate("a", "audd", { score: 0.85, link: "https://lis.tn/e2e" }), candidate("b", "acrcloud"), candidate("c", "module:e2e-recognizer", { score: 0.6 })],
+      candidates: [candidate("a", "audd", { score: 0.85, link: "https://lis.tn/e2e" }), candidate("b", "acrcloud"), candidate("c", "module:e2e-recognizer", { score: 0.6, link: "https://www.shazam.com/track/123/e2e" })],
       providers: ["audd", "acrcloud", "module:e2e-recognizer"],
       error: null,
       attempts: 1,
@@ -151,6 +151,7 @@ test.describe("recognition and duplicates", () => {
     await expect(rows.nth(1).getByRole("list", { name: "Found by" })).toHaveText("ACRCloud");
     await expect(rows.nth(1).getByRole("link")).toHaveCount(0);
     await expect(rows.nth(2).getByRole("list", { name: "Found by" })).toHaveText("Module: e2e-recognizer");
+    await expect(rows.nth(2).getByRole("link", { name: "Open on Shazam" })).toHaveAttribute("href", "https://www.shazam.com/track/123/e2e");
   });
 
   test("a track's menu offers Recognize, with a way to the recognition page", async ({ page }) => {

@@ -129,6 +129,8 @@ import type {
   UndoResult,
   SpotifyPlaylist,
   SpotifyStatus,
+  TidalPlaylist,
+  TidalStatus,
   CreateSubscriptionRequest,
   Subscription,
   SubscriptionEntry,
@@ -942,6 +944,16 @@ export const spotifyApi = {
   complete: (url: string) => api.post<SpotifyStatus>("/integrations/spotify/complete", { url }),
   disconnect: () => api.delete<void>("/integrations/spotify"),
   playlists: () => api.get<ItemList<SpotifyPlaylist>>("/integrations/spotify/playlists"),
+};
+
+/** Phase 24: a person's own TIDAL account (OAuth with PKCE; metadata only). Import playlists with servicesApi.importLink. */
+export const tidalApi = {
+  status: () => api.get<TidalStatus>("/integrations/tidal"),
+  authorize: () => api.post<{ authorize_url: string }>("/integrations/tidal/authorize"),
+  /** Paste fallback: the full address the browser ended on. */
+  complete: (url: string) => api.post<TidalStatus>("/integrations/tidal/complete", { url }),
+  disconnect: () => api.delete<void>("/integrations/tidal"),
+  playlists: () => api.get<ItemList<TidalPlaylist>>("/integrations/tidal/playlists"),
 };
 
 /** Phase 19: modules (administration needs system.manage; extensions are for everyone). */

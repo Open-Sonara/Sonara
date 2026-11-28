@@ -192,6 +192,76 @@ test.describe("workspace", () => {
     expect(((await workspace(page)).layout.left as { mode: string }).mode).toBe("compact");
   });
 
+  test("the simple sidebar style: main pages, a plain list of playlists, collapsing, the preset, and back to Your Library", async ({ page }) => {
+    const headers = { "X-CSRF-Token": await csrf(page) };
+    const name = unique("E2E simple");
+    const created = await page.request.post("/api/v1/playlists", { data: { name }, headers });
+    expect(created.ok()).toBeTruthy();
+    const playlist = (await created.json()) as { id: string };
+    try {
+      await page.goto("/settings/workspace");
+      await expect(page.getByTestId("workspace-presets")).toContainText("Simple Sidebar");
+      const style = page.getByTestId("sidebar-style");
+      await expect(style.getByRole("radio", { name: /Your Library/ })).toBeChecked();
+      await style.getByRole("radio", { name: /Simple/ }).click();
+      const sidebar = page.getByTestId("simple-sidebar");
+      await expect(sidebar).toBeVisible();
+      await expect(page.getByTestId("library-sidebar")).toHaveCount(0);
+      await expect.poll(async () => ((await workspace(page)).layout.left as { style: string }).style).toBe("simple");
+
+      // The main pages, in order, as links with icons; the logo sits at the top.
+      await expect(sidebar.getByRole("link", { name: "Sonara home" })).toBeVisible();
+      const nav = sidebar.getByRole("navigation", { name: "Main" });
+      await expect(nav.getByRole("link")).toHaveText(["Home", "Search", "Discover", "Library", "Genres & moods", "Imports"]);
+
+      // Playlists: Liked Songs first (unless hidden), then names only, no artwork.
+      const list = sidebar.getByTestId("simple-playlists");
+      const items = (await (await page.request.get("/api/v1/me/library?filter=playlists&sort=alphabetical")).json()) as { items: { kind: string }[] };
+      if (items.items.some((e) => e.kind === "liked")) await expect(list.getByTestId("simple-playlist").first()).toHaveText("Liked Songs");
+      const row = list.getByTestId("simple-playlist").filter({ hasText: name });
+      await expect(row).toHaveCount(1);
+      await expect(list.locator("img")).toHaveCount(0);
+      await row.getByRole("link", { name }).click();
+      await expect(page).toHaveURL(new RegExp(`/playlists/${playlist.id}$`));
+      await expect(row.getByRole("link", { name })).toHaveAttribute("aria-current", "page");
+      // Right-click opens the same actions as Your Library.
+      await row.click({ button: "right" });
+      await expect(page.getByRole("menuitem", { name: "Rename…" })).toBeVisible();
+      await page.keyboard.press("Escape");
+
+      // Keyboard: the arrow keys move between the links.
+      await nav.getByRole("link", { name: "Home" }).focus();
+      await page.keyboard.press("ArrowDown");
+      await expect(nav.getByRole("link", { name: "Search" })).toBeFocused();
+      await page.keyboard.press("End");
+      await expect(list.getByRole("link").last()).toBeFocused();
+      await nav.getByRole("link", { name: "Genres & moods" }).click();
+      await expect(page).toHaveURL(/\/genres$/);
+      await expect(nav.getByRole("link", { name: "Genres & moods" })).toHaveAttribute("aria-current", "page");
+
+      // Collapsed: icons only.
+      await sidebar.getByTestId("simple-sidebar-collapse").click();
+      await expect(sidebar).toHaveAttribute("data-mode", "collapsed");
+      await expect(sidebar.getByText("Playlists", { exact: true })).toHaveCount(0);
+      await expect(nav.getByRole("link", { name: "Search" })).toHaveAttribute("title", "Search");
+      await expect.poll(async () => Math.round((await sidebar.boundingBox())?.width ?? 0)).toBe(72);
+      await sidebar.getByTestId("simple-sidebar-collapse").click();
+      await expect(sidebar).toHaveAttribute("data-mode", "open");
+
+      // The preset applies the simple style at 240 px with the right panel closed; then back to Your Library.
+      await page.goto("/settings/workspace");
+      await page.getByTestId("workspace-presets").getByRole("button", { name: "Apply Simple Sidebar" }).click();
+      await expect.poll(async () => ((await workspace(page)).layout.left as { style: string; width: number }).width).toBe(240);
+      await expect.poll(async () => Math.round((await page.getByTestId("simple-sidebar").boundingBox())?.width ?? 0)).toBe(240);
+      await page.getByTestId("sidebar-style").getByRole("radio", { name: /Your Library/ }).click();
+      await expect(page.getByTestId("library-sidebar")).toBeVisible();
+      await expect(page.getByTestId("simple-sidebar")).toHaveCount(0);
+      await expect.poll(async () => ((await workspace(page)).layout.left as { style: string }).style).toBe("library");
+    } finally {
+      await page.request.delete(`/api/v1/playlists/${playlist.id}`, { headers });
+    }
+  });
+
   test("the side panel switches views and the choice is remembered", async ({ page }) => {
     await page.goto("/");
     await page.getByTestId("player-bar").getByRole("button", { name: "Queue" }).click();

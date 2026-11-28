@@ -120,6 +120,7 @@ def analyze(db: Session, audio: AudioFile, *, max_minutes: int) -> AudioFeatures
             camelot=data["camelot"], key_confidence=data["key_confidence"], energy=data["energy"],
             danceability=data["danceability"], onset_rate=data["onset_rate"], brightness_hz=data["brightness_hz"],
             leading_silence_ms=data["leading_silence_ms"], trailing_silence_ms=data["trailing_silence_ms"],
+            waveform=data["waveform"],
         )  # fmt: skip
     db.execute(
         insert(AudioFeatures)

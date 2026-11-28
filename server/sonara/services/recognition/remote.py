@@ -192,7 +192,7 @@ def _candidate(provider: str, *, score: float, title: str | None, artist: str | 
     for key, value in (("album", album), ("isrc", isrc), ("mb_recording_id", recording_id), ("year", year)):
         if value:
             values[key] = value
-    return Candidate(provider=provider, score=round(min(1.0, score), 4), recording_id=recording_id, title=title,
+    return Candidate(provider=provider, provider_name={"audd": "AudD", "acrcloud": "ACRCloud"}.get(provider), score=round(min(1.0, score), 4), recording_id=recording_id, title=title,
                      artist=artist, album=album, duration_s=duration_s, values=values, link=link)  # fmt: skip
 
 

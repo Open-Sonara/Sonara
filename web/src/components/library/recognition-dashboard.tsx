@@ -45,6 +45,7 @@ import {
 } from "@/lib/library/recognition";
 import { formatLabel, isPlayable } from "@/lib/library/track-mapping";
 import { safeHttpsUrl } from "@/lib/library/listen";
+import { useModuleNames } from "@/components/modules/use-extensions";
 import { cn } from "@/lib/utils";
 
 const PAGE = 25;
@@ -252,6 +253,7 @@ function CandidateRow({
   const title = candidate.title ?? "Unknown title";
   const details = candidateDetails(candidate);
   const method = candidateMethodLabel(candidate);
+  const modules = useModuleNames();
   const linkLabel = candidateLinkLabel(candidate);
   const link = linkLabel ? safeHttpsUrl(candidate.link) : null;
   return (
@@ -269,7 +271,7 @@ function CandidateRow({
         </span>
       </div>
       <ul className="flex flex-wrap items-center gap-1" aria-label="Found by">
-        {candidateSources(candidate).map((label) => (
+        {candidateSources(candidate, modules).map((label) => (
           <li key={label} className="rounded-md border px-1.5 py-px text-[0.65rem] text-muted-foreground">
             {label}
           </li>

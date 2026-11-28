@@ -67,6 +67,19 @@ export const ACQUISITION_PROVIDERS: AcquisitionProviderInfo[] = [
     note: "Items without a Creative Commons or public-domain license, and access-restricted items, are never downloaded.",
   },
   {
+    id: "soundcloud",
+    name: "SoundCloud",
+    everythingFrom: "SoundCloud",
+    linkError: "Paste a SoundCloud track or artist link.",
+    scopes: [
+      { value: "track", title: "One track", description: "Only this track (a soundcloud.com/<artist>/<track> link).", placeholder: "https://soundcloud.com/…/…", label: "Track" },
+      { value: "channel", title: "An artist", description: "Every track by this artist (a soundcloud.com/<artist> link).", placeholder: "https://soundcloud.com/…", label: "Artist" },
+      { value: "provider", title: "All of SoundCloud", description: "Any SoundCloud track its artist made downloadable.", label: "Entire provider" },
+    ],
+    providerWarning: "Anyone allowed to request downloads could then fetch any SoundCloud track its artist made downloadable. Prefer authorizing specific artists.",
+    note: "Needs SoundCloud app credentials. Only tracks whose artist made them downloadable are downloaded, whatever is authorized.",
+  },
+  {
     id: "feeds",
     name: "Feeds",
     everythingFrom: "any feed",

@@ -10,6 +10,8 @@ import {
   candidateLinkLabel,
   candidateMethodLabel,
   candidateSources,
+  moduleNamesFromServices,
+  songLinkLabel,
   paidServiceState,
   paidUsageText,
   recognitionServiceName,
@@ -210,11 +212,27 @@ describe("paid recognition services", () => {
     expect(candidateSources(candidate({ provider: "module:x", providers: [] }))).toEqual(["Module: x"]);
   });
 
-  it("offers the service's page only for https links", () => {
+  it("labels the song's page by where it goes, https only", () => {
     expect(candidateLinkLabel(candidate({ provider: "audd", providers: ["audd"], link: "https://lis.tn/abc" }))).toBe("Open on AudD");
     expect(candidateLinkLabel(candidate({ provider: "audd", providers: ["audd"], link: "http://lis.tn/abc" }))).toBeNull();
     expect(candidateLinkLabel(candidate({ provider: "audd", providers: ["audd"], link: null }))).toBeNull();
-    expect(candidateLinkLabel(candidate({ provider: "local", providers: ["local", "acrcloud"], link: "https://example.com/x" }))).toBe("Open on ACRCloud");
+    expect(candidateLinkLabel(candidate({ provider: "module:shazam", providers: ["module:shazam"], link: "https://www.shazam.com/track/123/song" }))).toBe("Open on Shazam");
+    expect(songLinkLabel("https://example.com/x")).toBe("Open the song’s page");
+    expect(songLinkLabel("https://audd.io/x")).toBe("Open on AudD");
+    expect(songLinkLabel("https://open.spotify.com/track/1")).toBe("Open on Spotify");
+    expect(songLinkLabel("javascript:alert(1)")).toBeNull();
+    expect(songLinkLabel("not a link")).toBeNull();
+  });
+
+  it("names recognition modules when their names are known", () => {
+    expect(recognitionServiceName("module:shazam", { shazam: "Shazam" })).toBe("Shazam");
+    expect(recognitionServiceName("module:other", { shazam: "Shazam" })).toBe("Module: other");
+    expect(candidateSources(candidate({ provider: "module:shazam", providers: ["module:shazam", "audd"] }), { shazam: "Shazam" })).toEqual(["Shazam", "AudD"]);
+    // Listeners only get names: one module among the services and one module answering is unambiguous.
+    expect(moduleNamesFromServices(["Shazam", "AudD"], ["module:shazam", "audd"])).toEqual({ shazam: "Shazam" });
+    expect(moduleNamesFromServices(["Shazam", "Other", "AudD"], ["module:shazam"])).toEqual({});
+    expect(moduleNamesFromServices(["Shazam"], ["module:a", "module:b"])).toEqual({});
+    expect(moduleNamesFromServices(["AudD", "ACRCloud"], ["audd"])).toEqual({});
   });
 
   it("says whether each paid service is set up and on", () => {

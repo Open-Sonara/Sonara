@@ -14,8 +14,11 @@ import { PlaylistDialogs } from "@/components/playlists/playlist-dialogs";
 import { MobileTabBar } from "./mobile-tab-bar";
 import { RightPanel } from "./right-panel";
 import { LibrarySidebar } from "@/components/workspace/library-sidebar";
+import { SimpleSidebar } from "@/components/workspace/simple-sidebar";
 import { WorkspaceTopBar } from "@/components/workspace/top-bar";
 import { WorkspaceSync } from "@/components/workspace/workspace-sync";
+import { useLayout } from "@/lib/workspace/use-workspace";
+import { sidebarStyle } from "@/lib/workspace/workspace";
 import { MaintenanceBanner, MaintenanceGate } from "./maintenance";
 import { OfflineBanner, OfflineManager } from "@/components/offline/offline";
 import { NowPlayingAnnouncer } from "@/components/player/now-playing-info";
@@ -26,7 +29,8 @@ import { ModuleActionHost } from "@/components/modules/module-actions";
 import { ModuleThemeBridge } from "@/components/modules/module-themes";
 
 /**
- * Signed-in layout (the workspace). Desktop: the global top bar, Your Library on the left, the page, an optional
+ * Signed-in layout (the workspace). Desktop: the global top bar, the sidebar on the left (Your Library, or the simple
+ * style with the main pages and a plain list of playlists), the page, an optional
  * right panel and the player bar along the bottom. Phones (< 768px): the top bar, the page, the mini-player and a
  * bottom tab bar.
  */
@@ -42,6 +46,7 @@ function Shell({ children }: { children: ReactNode }) {
   usePlayerShortcuts();
   // Phones get Your Library as its own view (the Library tab), not a hidden copy of the sidebar.
   const desktop = useMediaQuery("(min-width: 768px)");
+  const { layout } = useLayout();
   return (
     <div className="flex h-dvh flex-col overflow-hidden">
       <MaintenanceBanner />
@@ -62,7 +67,7 @@ function Shell({ children }: { children: ReactNode }) {
       </a>
       <WorkspaceTopBar />
       <div className="flex min-h-0 flex-1">
-        {desktop && <LibrarySidebar />}
+        {desktop && (sidebarStyle(layout) === "simple" ? <SimpleSidebar /> : <LibrarySidebar />)}
         <main
           id="main"
           tabIndex={-1}

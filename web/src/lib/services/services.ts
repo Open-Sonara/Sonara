@@ -26,9 +26,11 @@ export function capabilityLabel(c: string): string {
 
 export const MATCH_LABELS: Record<string, string> = { matched: "In your library", review: "Needs review", unmatched: "Not in your library" };
 
-/** Services whose catalogs can be searched from the imports page (public APIs only). */
+/** Services whose catalogs can be searched from the imports page, when they're set up and can search tracks. */
+const SEARCHABLE = ["deezer", "apple_music", "musicbrainz", "tidal", "soundcloud", "jamendo"];
+
 export function searchableProviders(providers: MusicProvider[]): MusicProvider[] {
-  return providers.filter((p) => ["deezer", "apple_music", "musicbrainz"].includes(p.id) && p.available && p.enabled && p.capabilities.includes("track_search"));
+  return providers.filter((p) => SEARCHABLE.includes(p.id) && p.available && p.enabled && p.capabilities.includes("track_search"));
 }
 
 /** A link preview, summarized: "12 in your library · 3 to review · 1 not found". */
@@ -80,6 +82,8 @@ const NAMES: Record<string, string> = {
   listenbrainz: "ListenBrainz",
   jamendo: "Jamendo",
   internet_archive: "Internet Archive",
+  tidal: "TIDAL",
+  soundcloud: "SoundCloud",
   feeds: "Feeds",
   feed: "Feed",
   local: "Your library",
@@ -98,6 +102,29 @@ export function unavailableReason(provider: Pick<MusicProvider, "reason" | "requ
   if (provider.reason) return provider.reason;
   if (provider.requires) return `Needs ${provider.requires}`;
   return "Not available in this build.";
+}
+
+/** What a service that only needs setting up is missing, without repeating the "Not set up" badge next to it. */
+export function setupReason(provider: Pick<MusicProvider, "reason" | "requires">): string {
+  const text = unavailableReason(provider).replace(/^not set up:\s*/i, "");
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+/**
+ * A service that works, but with less than it could (SoundCloud without app credentials describes single track links
+ * through oEmbed). Its `requires` says what more needs ("For search, playlists and downloads: …").
+ */
+export function limitedNote(provider: Pick<MusicProvider, "id" | "available" | "capabilities" | "requires">): string | null {
+  if (!provider.available || !provider.requires || !/^for /i.test(provider.requires)) return null;
+  if (provider.id === "soundcloud" && !provider.capabilities.includes("track_search")) {
+    return "Without app credentials, only single track links work: they’re described through SoundCloud’s oEmbed.";
+  }
+  return "Works with what it has now; more needs setting up.";
+}
+
+/** "Needs: …", unless the server's text already says what it is for ("For search, …: …"). */
+export function requiresText(requires: string): string {
+  return /^for /i.test(requires) ? requires : `Needs: ${requires}`;
 }
 
 export function providerName(id: string): string {

@@ -152,6 +152,24 @@ test.describe("modules", () => {
     }
   });
 
+  test("a recognition module that asks to hear audio is reviewed with what recognition:audio means", async ({ page }) => {
+    await login(page);
+    await page.goto("/settings/modules");
+    await page.getByTestId("add-module-button").click();
+    const dialog = page.getByTestId("add-module");
+    const id = `community.e2e.${unique("recognizer")}`;
+    const recognizer: Record<string, unknown> = { ...manifest(id, "E2E Recognizer"), capabilities: ["recognition_provider"], permissions: ["recognition:audio"] };
+    for (const key of ["frontend", "events", "config_schema"]) delete recognizer[key];
+    await dialog.getByLabel("Manifest JSON").fill(JSON.stringify(recognizer, null, 2));
+    // Only checked, never registered: nothing to clean up.
+    await dialog.getByRole("button", { name: "Check the manifest" }).click();
+    const review = dialog.getByTestId("manifest-review");
+    await expect(review).toContainText("recognition:audio");
+    await expect(review).toContainText("Receive short audio clips");
+    await expect(review).toContainText("recognition_provider");
+    await page.keyboard.press("Escape");
+  });
+
   test("extensions render from mocked answers: a sidebar page, a dashboard card, a context action and a custom field", async ({ page }) => {
     test.setTimeout(90_000);
     await login(page);

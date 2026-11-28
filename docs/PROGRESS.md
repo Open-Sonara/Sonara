@@ -174,11 +174,11 @@ An audit of §36–39 against the code found parts that weren't built. This phas
 ## Phase 24 — More services and recognition
 | Item | Status | Notes |
 |------|--------|-------|
-| 24a: `recognition:audio` module permission (clips for library tracks and microphone recordings; modules asked before paid services) | ✅ | Protocol contract regenerated; SDKs: Python `Request.audio()`, TypeScript `audioClip()` |
+| 24a: `recognition:audio` module permission (clips for library tracks and microphone recordings; modules asked before paid services) | ✅ | Web: permission review, module names and "Open on Shazam" links; Protocol contract regenerated; SDKs: Python `Request.audio()`, TypeScript `audioClip()` |
 | 24b: Official Shazam recognition module (ShazamIO) in Sonara-Modules | ✅ | Works against Shazam (0.3–0.7 s per clip); re-released Creative Commons music can come back under the wrong name, so answers wait for review |
 | 24c: TIDAL provider (developer platform: catalog, public playlists; metadata only) | ✅ | Migration 0035 (import source types); TIDAL accounts (PKCE) for personal and private playlists |
 | 24d: SoundCloud provider (app credentials: search, import, downloads where allowed; oEmbed for single tracks without them) | ✅ | |
-| 24e: Simple sidebar style (`left.style: simple`, Simple Sidebar preset) | 🚧 | Backend done; web next |
+| 24e: Simple sidebar style (`left.style: simple`, Simple Sidebar preset) | ✅ | Backend and web (Settings → Sidebar and layout) |
 
 ## Phase 25 — One registry
 | Item | Status | Notes |
@@ -187,7 +187,8 @@ An audit of §36–39 against the code found parts that weren't built. This phas
 | 25b: Themes as data: palettes, radius, font, checked images; WCAG contrast checks; install from the registry or by upload; `theme_id` preference | ✅ | Migration 0036 (`themes`, `user_preferences.theme_id`, artwork source `theme`) |
 | 25c: Templates (layout, smart playlist, widget, folder naming, Inbox rules), previewed and applied with Sonara's own validation and permissions | ✅ | |
 | 25d: Repositories: Sonara-Registry (v2 index, build and check tools, official templates), Sonara-Themes (Midnight, Paper, Ultraviolet), Sonara-NAS (per-platform files), official module entries exported from Sonara-Modules | ✅ | Everything signed with the official key |
-| 25e: Web: themes in appearance settings and administration, the registry's themes and templates | ⬜ | Next |
+| 25d2: The Nocturne theme and layout (from the maintainer's mock-up), waveform bars in audio analysis (`GET /tracks/{id}/waveform`, migration 0037) | ✅ | Analyzer version 2: existing analyses are redone in the background |
+| 25e: Web: themes in appearance settings and administration, the registry's themes and templates | ⬜ | Next: theme picker, admin themes, templates, theme background images, the waveform progress bar |
 
 ## Known gaps / decisions pending
 - GitHub Actions workflows are manual-only (`workflow_dispatch`). Automatic CI and image publishing on version tags are switched back on by the maintainer when 1.0.0 images should be published (run the workflow by hand until then). Docker is not available on the primary development machine, so container builds are verified once CI runs again.

@@ -69,7 +69,9 @@ function StatusCard() {
                     <HealthBadge status={p.status} />
                   </span>
                 ) : (
-                  <ToneBadge tone={p.available ? "good" : "neutral"}>{p.available ? "Available" : p.provider === "jamendo" ? "Not set up: SONARA_JAMENDO_CLIENT_ID" : "Not available"}</ToneBadge>
+                  <ToneBadge tone={p.available ? "good" : "neutral"} className="max-w-full text-left [overflow-wrap:anywhere]">
+                    {p.available ? "Available" : (p.reason ?? "Not available")}
+                  </ToneBadge>
                 )}
               </li>
             ))}
@@ -127,7 +129,7 @@ function AcquisitionSettingsPage() {
   const user = useCurrentUser();
   return (
     <div className="grid min-w-0 gap-6">
-      <PageIntro title="Acquisition" description="Downloading music from YouTube, Jamendo, the Internet Archive and feeds into a managed library, limited to sources you authorize." />
+      <PageIntro title="Acquisition" description="Downloading music from YouTube, Jamendo, the Internet Archive, SoundCloud and feeds into a managed library, limited to sources you authorize." />
       <StatusCard />
       {(hasPermission(user, "acquisition.manage") || hasPermission(user, "system.manage")) && <AcquisitionForm />}
       <AuthorizedSources />

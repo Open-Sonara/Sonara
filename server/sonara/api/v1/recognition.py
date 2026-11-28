@@ -40,6 +40,7 @@ class CandidateOut(Schema):
     album: str | None
     duration_s: float | None
     link: str | None = None
+    provider_name: str | None = None
 
 
 class JobOut(Schema):

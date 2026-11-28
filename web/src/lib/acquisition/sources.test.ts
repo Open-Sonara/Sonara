@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { capabilityLabel, isConfigurable, linkError, providerName, unavailableReason } from "@/lib/services/services";
+import { capabilityLabel, isConfigurable, limitedNote, linkError, providerName, requiresText, searchableProviders, setupReason, unavailableReason } from "@/lib/services/services";
+import type { MusicProvider } from "@/lib/api/types";
 import { ApiError } from "@/lib/api/errors";
 import { ACQUISITION_PROVIDERS, acquisitionProvider, defaultScope, providerStatusName, scopeLabel, sourceDetail, sourceTitle, subscriptionSourceLabel } from "./sources";
 
@@ -10,6 +11,7 @@ describe("authorized sources per service", () => {
       youtube: ["video", "playlist", "channel", "provider"],
       jamendo: ["track", "channel", "provider"],
       internet_archive: ["track", "channel", "provider"],
+      soundcloud: ["track", "channel", "provider"],
       feeds: ["channel", "track", "provider"],
     });
     expect(defaultScope("youtube")).toBe("playlist");
@@ -23,6 +25,8 @@ describe("authorized sources per service", () => {
     expect(scopeLabel("internet_archive", "track")).toBe("File");
     expect(scopeLabel("internet_archive", "channel")).toBe("Item");
     expect(scopeLabel("feeds", "channel")).toBe("Feed");
+    expect(scopeLabel("soundcloud", "channel")).toBe("Artist");
+    expect(acquisitionProvider("soundcloud").scopes.find((s) => s.value === "provider")?.title).toBe("All of SoundCloud");
     expect(scopeLabel("youtube", "video")).toBe("Video");
     expect(scopeLabel("youtube", "provider")).toBe("Entire provider");
     expect(scopeLabel("mod_x", "track")).toBe("Track");
@@ -57,6 +61,8 @@ describe("music services", () => {
     expect(providerName("jamendo")).toBe("Jamendo");
     expect(providerName("internet_archive")).toBe("Internet Archive");
     expect(providerName("feeds")).toBe("Feeds");
+    expect(providerName("tidal")).toBe("TIDAL");
+    expect(providerName("soundcloud")).toBe("SoundCloud");
     expect(providerName("mod_radio")).toBe("Mod radio");
     expect(capabilityLabel("authorized_acquisition")).toBe("Authorized acquisition");
     expect(capabilityLabel("album_search")).toBe("Album search");
@@ -75,5 +81,51 @@ describe("music services", () => {
     const message = linkError(new ApiError({ status: 422, code: "integration_unrecognized", message: "x" })).message;
     expect(message).toContain("doesn’t look like a link");
     expect(message).toContain("feed");
+  });
+});
+
+describe("services that need setting up or are limited (TIDAL, SoundCloud)", () => {
+  const provider = (over: Partial<MusicProvider>): MusicProvider => ({
+    id: "x",
+    name: "X",
+    description: "",
+    available: true,
+    enabled: true,
+    capabilities: [],
+    requires: null,
+    terms: "",
+    health: {},
+    reason: null,
+    ...over,
+  });
+
+  it("says what a service needs without repeating “Not set up”", () => {
+    expect(setupReason({ reason: "Not set up: needs SONARA_TIDAL_CLIENT_ID and SONARA_TIDAL_CLIENT_SECRET: an app", requires: "x" })).toBe(
+      "Needs SONARA_TIDAL_CLIENT_ID and SONARA_TIDAL_CLIENT_SECRET: an app",
+    );
+    expect(setupReason({ reason: null, requires: "SONARA_JAMENDO_CLIENT_ID" })).toBe("Needs SONARA_JAMENDO_CLIENT_ID");
+    expect(setupReason({ reason: "Something else.", requires: null })).toBe("Something else.");
+  });
+
+  it("explains SoundCloud without app credentials from its capabilities", () => {
+    const limited = provider({ id: "soundcloud", capabilities: ["artwork", "catalog_metadata"], requires: "For search, playlists and downloads: SONARA_SOUNDCLOUD_CLIENT_ID" });
+    expect(limitedNote(limited)).toMatch(/single track links/);
+    expect(limitedNote({ ...limited, capabilities: ["artwork", "catalog_metadata", "track_search", "playlist_import"] })).toBe("Works with what it has now; more needs setting up.");
+    expect(limitedNote({ ...limited, requires: null })).toBeNull();
+    expect(limitedNote({ ...limited, available: false })).toBeNull();
+    expect(limitedNote(provider({ requires: "yt-dlp (included in the Docker image)" }))).toBeNull();
+    expect(requiresText("For search, playlists and downloads: SONARA_SOUNDCLOUD_CLIENT_ID")).toBe("For search, playlists and downloads: SONARA_SOUNDCLOUD_CLIENT_ID");
+    expect(requiresText("yt-dlp")).toBe("Needs: yt-dlp");
+  });
+
+  it("offers TIDAL and SoundCloud catalog search only once they can search", () => {
+    const list = [
+      provider({ id: "tidal", available: false, capabilities: ["track_search"] }),
+      provider({ id: "soundcloud", capabilities: ["artwork", "catalog_metadata"] }),
+      provider({ id: "deezer", capabilities: ["track_search"] }),
+      provider({ id: "spotify", capabilities: ["track_search"] }),
+    ];
+    expect(searchableProviders(list).map((p) => p.id)).toEqual(["deezer"]);
+    expect(searchableProviders([provider({ id: "tidal", capabilities: ["track_search"] }), provider({ id: "soundcloud", capabilities: ["track_search"] })]).map((p) => p.id)).toEqual(["tidal", "soundcloud"]);
   });
 });

@@ -12,7 +12,7 @@ import { errorMessage } from "@/lib/api/errors";
 import type { MusicProvider } from "@/lib/api/types";
 import { useCurrentUser } from "@/lib/auth/auth-provider";
 import { hasPermission } from "@/lib/auth/permissions";
-import { capabilityLabel, isConfigurable, unavailableReason } from "@/lib/services/services";
+import { capabilityLabel, isConfigurable, limitedNote, requiresText, setupReason, unavailableReason } from "@/lib/services/services";
 import { formatRelativeTime } from "@/lib/utils/format";
 
 const PROVIDERS = ["integrations", "providers"] as const;
@@ -40,6 +40,7 @@ function ProviderRow({ provider, isAdmin }: { provider: MusicProvider; isAdmin: 
   const switchId = `provider-${provider.id}`;
   // Jamendo without its client ID: say what it can do and what it needs, not just "not available".
   const configurable = isConfigurable(provider);
+  const limited = limitedNote(provider);
   return (
     <li className="grid min-w-0 gap-2 border-t py-4 first:border-t-0 first:pt-0" data-testid="music-provider">
       <div className="flex min-w-0 flex-wrap items-start gap-3">
@@ -50,6 +51,8 @@ function ProviderRow({ provider, isAdmin }: { provider: MusicProvider; isAdmin: 
               <span className="rounded-full border border-warning/50 px-2 py-px text-[0.7rem] text-warning">Not set up</span>
             ) : !provider.available ? (
               <span className="rounded-full border px-2 py-px text-[0.7rem] text-muted-foreground">Not available</span>
+            ) : limited && provider.enabled ? (
+              <span className="rounded-full border border-warning/50 px-2 py-px text-[0.7rem] text-warning">Limited</span>
             ) : provider.enabled ? (
               <span className="flex items-center gap-1 text-xs font-normal text-success">
                 <CheckCircle2 className="size-3.5" aria-hidden /> On
@@ -78,7 +81,12 @@ function ProviderRow({ provider, isAdmin }: { provider: MusicProvider; isAdmin: 
         <>
           {configurable && (
             <p className="text-sm text-pretty" data-testid="provider-unavailable">
-              {unavailableReason(provider)}
+              {setupReason(provider)}
+            </p>
+          )}
+          {limited && (
+            <p className="text-sm text-pretty" data-testid="provider-limited">
+              {limited}
             </p>
           )}
           {provider.capabilities.length > 0 && (
@@ -90,7 +98,7 @@ function ProviderRow({ provider, isAdmin }: { provider: MusicProvider; isAdmin: 
               ))}
             </ul>
           )}
-          {provider.requires && !(configurable && !provider.reason) && <p className="text-xs text-muted-foreground">Needs: {provider.requires}</p>}
+          {provider.requires && !configurable && <p className="text-xs text-muted-foreground">{requiresText(provider.requires)}</p>}
           {provider.terms && <p className="text-xs text-muted-foreground">{provider.terms}</p>}
           {(h.last_success_at || h.last_error || h.requests) && (
             <p className="text-xs text-muted-foreground" data-testid="provider-health">

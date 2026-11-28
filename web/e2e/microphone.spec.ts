@@ -157,6 +157,25 @@ test.describe("identify a song with the microphone", () => {
     await expect(dialog.getByTestId("listen-start")).toBeVisible();
   });
 
+  test("a recognition module's match is named after the module and links to the song's page", async ({ page }) => {
+    await page.route("**/api/v1/recognition/listen", (route) => {
+      if (route.request().method() === "GET") return json(route, { available: true, reason: null, services: ["Shazam", "AudD"] });
+      return json(route, {
+        status: "matched",
+        matches: [match({ key: "module:shazam:1", provider: "module:shazam", providers: ["module:shazam"], link: "https://www.shazam.com/track/123/e2e-heard-song" })],
+        providers: ["module:shazam"],
+        error: null,
+      });
+    });
+    const dialog = await openIdentify(page);
+    await expect(dialog.getByTestId("listen-explanation")).toContainText("Shazam and AudD");
+    await dialog.getByTestId("listen-start").click();
+    const row = dialog.getByTestId("listen-match");
+    await expect(row).toBeVisible({ timeout: 25_000 });
+    await expect(row).toContainText("Found by Shazam");
+    await expect(row.getByRole("link", { name: "Open on Shazam" })).toHaveAttribute("href", "https://www.shazam.com/track/123/e2e-heard-song");
+  });
+
   test("the server's limits and refusals are explained", async ({ page }) => {
     let answer: { status: number; body: unknown; headers?: Record<string, string> } = {
       status: 429,

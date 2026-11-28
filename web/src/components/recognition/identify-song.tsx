@@ -26,7 +26,8 @@ import {
   safeHttpsUrl,
 } from "@/lib/library/listen";
 import { playTracks } from "@/lib/library/play";
-import { recognitionServiceName } from "@/lib/library/recognition";
+import { moduleNamesFromServices, recognitionServiceName, songLinkLabel, type ModuleNames } from "@/lib/library/recognition";
+import { useModuleNames } from "@/components/modules/use-extensions";
 import { isPlayable } from "@/lib/library/track-mapping";
 import { cn } from "@/lib/utils";
 
@@ -145,11 +146,12 @@ function useOneShotRecording(onRecorded: (recording: Blob, filename: string) => 
   return { start, stop, level, remaining };
 }
 
-function MatchRow({ match, canStream }: { match: ListenMatch; canStream: boolean }) {
+function MatchRow({ match, canStream, modules }: { match: ListenMatch; canStream: boolean; modules: ModuleNames }) {
   const [added, setAdded] = useState(false);
   const title = match.title ?? "Unknown title";
   const track = match.library_track;
   const link = safeHttpsUrl(match.link);
+  const linkLabel = songLinkLabel(link);
   const wishlist = useMutation({
     mutationFn: () => discoveryApi.addWishlist({ title, artists: match.artist ? [match.artist] : [], album: match.album ?? null }),
     onSuccess: () => {
@@ -159,7 +161,7 @@ function MatchRow({ match, canStream }: { match: ListenMatch; canStream: boolean
     onError: (error) => toast.error(errorMessage(error, "Couldn’t add it to your wishlist.")),
   });
   const details = [match.artist, match.album, match.release_year].filter(Boolean).join(" · ");
-  const found = [...new Set((match.providers.length > 0 ? match.providers : [match.provider]).map(recognitionServiceName))].join(" and ");
+  const found = [...new Set((match.providers.length > 0 ? match.providers : [match.provider]).map((p) => recognitionServiceName(p, modules)))].join(" and ");
   return (
     <li className="grid min-w-0 gap-2 rounded-xl border bg-background/40 p-3" data-testid="listen-match">
       <div className="grid min-w-0 gap-0.5">
@@ -198,10 +200,10 @@ function MatchRow({ match, canStream }: { match: ListenMatch; canStream: boolean
             </Button>
           ))
         )}
-        {link && (
+        {link && linkLabel && (
           <Button size="sm" variant="ghost" asChild>
             <a href={link} target="_blank" rel="noopener noreferrer">
-              <ExternalLink aria-hidden /> Open on AudD
+              <ExternalLink aria-hidden /> {linkLabel}
             </a>
           </Button>
         )}
@@ -258,6 +260,7 @@ function IdentifySong() {
     [queryClient],
   );
   const recorder = useOneShotRecording(identify);
+  const knownModules = useModuleNames();
 
   const begin = async () => {
     const support = recordingSupport({
@@ -352,7 +355,7 @@ function IdentifySong() {
           <div className="grid gap-3" data-testid="listen-result">
             <ul className="grid gap-2" aria-label="What was heard">
               {phase.result.matches.map((m) => (
-                <MatchRow key={m.key} match={m} canStream={canStream} />
+                <MatchRow key={m.key} match={m} canStream={canStream} modules={{ ...moduleNamesFromServices(state.services, phase.result.providers), ...knownModules }} />
               ))}
             </ul>
             <Button variant="ghost" size="sm" onClick={() => setPhase({ kind: "idle" })} className="justify-self-start">

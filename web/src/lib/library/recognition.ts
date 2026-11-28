@@ -63,28 +63,69 @@ export function scorePercent(score: number | null | undefined): string {
 
 const SERVICE_NAMES: Record<string, string> = { acoustid: "AcoustID", audd: "AudD", acrcloud: "ACRCloud" };
 
-/** A recognition service's name: "AudD", "ACRCloud", "Module: shazam-bridge". */
-export function recognitionServiceName(provider: string): string {
+/** Module ids → names, when known (from the modules list, module extensions, or the microphone's services). */
+export type ModuleNames = Readonly<Record<string, string>>;
+
+/** A recognition service's name: "AudD", "ACRCloud", a module's name, or "Module: shazam-bridge" when it isn't known. */
+export function recognitionServiceName(provider: string, modules: ModuleNames = {}): string {
   if (SERVICE_NAMES[provider]) return SERVICE_NAMES[provider];
-  if (provider.startsWith("module:")) return `Module: ${provider.slice("module:".length)}`;
+  if (provider.startsWith("module:")) {
+    const id = provider.slice("module:".length);
+    return modules[id] ?? `Module: ${id}`;
+  }
   return provider;
 }
 
-/** Where a candidate came from: "Your library", "Fingerprint database", "AcoustID", "AudD", "ACRCloud", "Module: …". */
-export function candidateSources(candidate: Pick<RecognitionCandidate, "provider" | "providers" | "track_id">): string[] {
+/** Where a candidate came from: "Your library", "Fingerprint database", "AcoustID", "AudD", "ACRCloud", a module. */
+export function candidateSources(candidate: Pick<RecognitionCandidate, "provider" | "providers" | "track_id">, modules: ModuleNames = {}): string[] {
   const providers = candidate.providers.length > 0 ? candidate.providers : [candidate.provider];
   const labels = providers.map((p) => {
     if (p === "local") return candidate.track_id ? "Your library" : "Fingerprint database";
-    return recognitionServiceName(p);
+    return recognitionServiceName(p, modules);
   });
   return [...new Set(labels)];
 }
 
-/** "Open on AudD" for a candidate with an https link to the service's page, or null. */
-export function candidateLinkLabel(candidate: Pick<RecognitionCandidate, "provider" | "providers" | "link">): string | null {
-  if (!candidate.link || !candidate.link.startsWith("https://")) return null;
-  const service = [candidate.provider, ...candidate.providers].find((p) => p === "audd" || p === "acrcloud") ?? "audd";
-  return `Open on ${recognitionServiceName(service)}`;
+/** Song pages by host: the label says where the link goes. */
+const LINK_HOSTS: [RegExp, string][] = [
+  [/(^|\.)shazam\.com$/i, "Shazam"],
+  [/(^|\.)lis\.tn$/i, "AudD"],
+  [/(^|\.)audd\.io$/i, "AudD"],
+  [/(^|\.)acrcloud\.com$/i, "ACRCloud"],
+  [/(^|\.)spotify\.com$/i, "Spotify"],
+  [/(^|\.)music\.apple\.com$/i, "Apple Music"],
+  [/(^|\.)deezer\.com$/i, "Deezer"],
+  [/(^|\.)musicbrainz\.org$/i, "MusicBrainz"],
+  [/(^|\.)youtube\.com$|(^|\.)youtu\.be$/i, "YouTube"],
+];
+
+/** "Open on Shazam" / "Open on AudD" by the link's host, else "Open the song's page"; null without an https link. */
+export function songLinkLabel(link: string | null | undefined): string | null {
+  if (!link) return null;
+  let url: URL;
+  try {
+    url = new URL(link);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "https:") return null;
+  const known = LINK_HOSTS.find(([pattern]) => pattern.test(url.hostname));
+  return known ? `Open on ${known[1]}` : "Open the song’s page";
+}
+
+/** The label for a candidate's link to the song's page, or null when it has none. */
+export function candidateLinkLabel(candidate: Pick<RecognitionCandidate, "link">): string | null {
+  return songLinkLabel(candidate.link);
+}
+
+/**
+ * Module names for microphone results. Only the names reach listeners (`GET /recognition/listen` → `services`), so a
+ * module is named only when it can't be confused: one module among the services, and one module provider answering.
+ */
+export function moduleNamesFromServices(services: string[], providers: string[]): ModuleNames {
+  const moduleServices = services.filter((name) => !Object.values(SERVICE_NAMES).includes(name));
+  const moduleIds = [...new Set(providers.filter((p) => p.startsWith("module:")).map((p) => p.slice("module:".length)))];
+  return moduleServices.length === 1 && moduleIds.length === 1 ? { [moduleIds[0]]: moduleServices[0] } : {};
 }
 
 /** The environment variables each paid service needs. */

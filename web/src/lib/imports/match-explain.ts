@@ -198,6 +198,8 @@ const SOURCE_LABELS: Record<string, string> = {
   jamendo: "Jamendo",
   internet_archive: "Internet Archive",
   feed: "Feed",
+  tidal: "TIDAL",
+  soundcloud: "SoundCloud",
 };
 
 export function sourceLabel(sourceType: string): string {

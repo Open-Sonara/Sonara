@@ -18,7 +18,7 @@ import { hasPermission } from "@/lib/auth/permissions";
 import { hasOwnSources } from "@/lib/imports/find";
 import { sourceLabel, type MatchThresholds } from "@/lib/imports/match-explain";
 
-const OWN_SOURCE_NAMES: Record<string, string> = { jamendo: "Jamendo", internet_archive: "the Internet Archive", feed: "a feed" };
+const OWN_SOURCE_NAMES: Record<string, string> = { jamendo: "Jamendo", internet_archive: "the Internet Archive", soundcloud: "SoundCloud", feed: "a feed" };
 
 export function FindOnYoutubeDialog({
   item,
@@ -42,7 +42,7 @@ export function FindOnYoutubeDialog({
   const missing = item.unmatched + item.review;
   const [scope, setScope] = useState(selectedIds.length > 0 ? "selected" : "all");
   const [download, setDownload] = useState(canAcquire);
-  // Jamendo, Internet Archive and feed imports carry their own files: their source is listed, YouTube isn't searched.
+  // Jamendo, Internet Archive, SoundCloud and feed imports carry their own files: their source is listed, YouTube isn't searched.
   const own = hasOwnSources(item.source_type);
 
   const find = useMutation({

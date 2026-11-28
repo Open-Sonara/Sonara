@@ -5,11 +5,15 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 ## [Unreleased]
 
 ### Added
+- Web (Phase 24): the simple sidebar style (logo, main pages, then a plain list of playlists) chosen in Settings → Sidebar and layout; the TIDAL account card with your TIDAL playlists to import; SoundCloud's limited mode without app credentials and its authorized sources; recognition modules shown by name with "Open on Shazam" links.
+- Recognition candidates carry `provider_name`; the gateway allows TIDAL and SoundCloud artwork.
 - Phase 25, one registry (backend):
   - The Sonara registry (`SONARA_REGISTRY_URL`, registry_version 2) lists modules, themes and templates in one index. An entry is official only when it carries an `official_signature` made with the official key (`SONARA_OFFICIAL_PUBLIC_KEY`); official releases must be signed too. The older official and community directories are still read.
   - Themes are data: color tokens for dark and light mode, a radius, a font and checked images, refused when they fail WCAG contrast checks. Administrators install them (`/themes`, `/registry/themes/{id}/install`); everyone picks one (`theme_id`).
   - Templates from the registry (layouts, smart playlists, widgets, folder naming, Inbox rules) are previewed and applied with Sonara's own validation and permissions (`/registry/templates/{id}/apply`).
   - New repositories: Sonara-Themes (official themes) and Sonara-NAS (deployment files for Unraid, Synology, TrueNAS, Portainer and Raspberry Pi).
+  - The Nocturne theme (ink-black, a violet glow, a lavender accent) and the Nocturne layout template (simple sidebar, Now Playing on the right) in the registry.
+  - Audio analysis records waveform bars (analyzer version 2; existing analyses are redone in the background); `GET /tracks/{id}/waveform` serves them for a waveform progress bar.
 - Web (Phase 23):
   - "Identify a song" in the top bar records a few seconds after you allow the microphone, stops it at once, and shows the match (play it, open it, or add it to the wishlist).
   - Recognition shows the paid services' state and the day's usage, with their settings.

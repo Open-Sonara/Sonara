@@ -167,8 +167,8 @@ export function LinkImport() {
           Import from a link
         </h2>
         <p className="text-sm text-muted-foreground text-pretty" data-testid="link-import-hint">
-          Paste a playlist, album, artist or track link from Spotify, YouTube, Deezer, Apple Music, MusicBrainz, Jamendo or the Internet Archive, or any feed address (RSS, Atom
-          or podcast). Nothing changes until you import.
+          Paste a playlist, album, artist or track link from Spotify, YouTube, TIDAL, SoundCloud, Deezer, Apple Music, MusicBrainz, Jamendo or the Internet Archive, or any
+          feed address (RSS, Atom or podcast). Nothing changes until you import.
         </p>
       </header>
       <form onSubmit={submit} className="flex flex-wrap items-end gap-2">

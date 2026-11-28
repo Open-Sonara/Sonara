@@ -10,7 +10,7 @@ from sqlalchemy import select
 
 from sonara.api.deps import DB, require
 from sonara.api.v1._tracks import track_outs
-from sonara.core.errors import ServiceUnavailable
+from sonara.core.errors import NotFound, ServiceUnavailable
 from sonara.models import AudioFeatures, Mood, Track, User
 from sonara.schemas.common import Items, Schema, UTCDateTime
 from sonara.schemas.library import TrackOut
@@ -178,6 +178,23 @@ def track_analysis(track_id: uuid.UUID, db: DB, _: Viewer) -> TrackAnalysisOut:
     return TrackAnalysisOut(
         features=FeaturesOut.from_row(features, stale=_stale(db, track, features)) if features else None
     )
+
+
+@router.get("/tracks/{track_id}/waveform")
+def track_waveform(track_id: uuid.UUID, db: DB, _: Viewer, response: Response) -> dict[str, object]:
+    """Loudness bars (0-255) for a waveform progress bar, from the track's audio analysis."""
+    track = editor.get_track(db, track_id)
+    features = analysis.features_for_track(db, track)
+    if features is None or not features.waveform:
+        raise NotFound(
+            "This track has no waveform yet: it hasn't been analyzed (again) since waveforms were added."
+        )
+    response.headers["Cache-Control"] = "private, max-age=86400"
+    return {
+        "bars": list(features.waveform),
+        "count": len(features.waveform),
+        "duration_ms": features.duration_ms,
+    }
 
 
 @router.post("/tracks/{track_id}/analysis", response_model=TrackAnalysisOut)

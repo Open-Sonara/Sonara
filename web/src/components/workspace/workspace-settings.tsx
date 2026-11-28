@@ -19,7 +19,8 @@ import { workspaceApi } from "@/lib/api/endpoints";
 import { errorMessage, isApiError } from "@/lib/api/errors";
 import type { Workspace } from "@/lib/api/types";
 import { useLayout, useSavePanel, WORKSPACE_KEY } from "@/lib/workspace/use-workspace";
-import { MOBILE_TABS, mobileTabs } from "@/lib/workspace/workspace";
+import { MOBILE_TABS, mobileTabs, SIDEBAR_STYLES, sidebarStyle } from "@/lib/workspace/workspace";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { cn } from "@/lib/utils";
 
 function useWorkspaceAction<A extends unknown[]>(fn: (...args: A) => Promise<unknown>, success?: string) {
@@ -30,6 +31,41 @@ function useWorkspaceAction<A extends unknown[]>(fn: (...args: A) => Promise<unk
     onError: (error) => toast.error(errorMessage(error, "Couldn’t change the layout.")),
     onSettled: () => void queryClient.invalidateQueries({ queryKey: WORKSPACE_KEY }),
   });
+}
+
+/** Your Library (artwork, filters, folders) or the simple style (main pages and a plain list of playlists). */
+function SidebarStyle() {
+  const { layout, update } = useLayout();
+  const current = sidebarStyle(layout);
+  return (
+    <SettingsSection title="Sidebar style" description="What the left sidebar shows on larger screens. Phones keep their tabs at the bottom.">
+      <RadioGroup
+        value={current}
+        onValueChange={(v) => {
+          const style = v === "simple" ? "simple" : "library";
+          update({ left: { style } }, { delay: 0 });
+          toast.success(style === "simple" ? "Switched to the simple sidebar." : "Switched to Your Library.");
+        }}
+        className="grid gap-2 sm:grid-cols-2"
+        aria-label="Sidebar style"
+        data-testid="sidebar-style"
+      >
+        {SIDEBAR_STYLES.map((s) => (
+          <Label
+            key={s.value}
+            htmlFor={`sidebar-style-${s.value}`}
+            className="flex cursor-pointer items-start gap-3 rounded-xl border p-3 font-normal has-[[data-state=checked]]:border-brand has-[[data-state=checked]]:bg-brand/5"
+          >
+            <RadioGroupItem id={`sidebar-style-${s.value}`} value={s.value} className="mt-0.5" />
+            <span className="grid gap-0.5">
+              <span className="text-sm font-medium">{s.label}</span>
+              <span className="text-xs text-muted-foreground text-pretty">{s.description}</span>
+            </span>
+          </Label>
+        ))}
+      </RadioGroup>
+    </SettingsSection>
+  );
 }
 
 function Presets({ workspace }: { workspace: Workspace }) {
@@ -233,13 +269,14 @@ export function WorkspaceSettingsPage() {
   const { workspace } = useLayout();
   return (
     <div className="grid min-w-0 gap-6" data-testid="workspace-settings">
-      <PageIntro title="Sidebar and layout" description="How the window is arranged: presets, saved layouts, density, what Home leads with, and your phone tabs. Kept on the server, so it follows you." />
+      <PageIntro title="Sidebar and layout" description="How the window is arranged: the sidebar style, presets, saved layouts, density, what Home leads with, and your phone tabs. Kept on the server, so it follows you." />
       {workspace.isPending ? (
         <Skeleton className="h-64" />
       ) : workspace.isError ? (
         <ErrorState error={workspace.error} title="Couldn’t load your layout" onRetry={() => void workspace.refetch()} />
       ) : (
         <>
+          <SidebarStyle />
           <Presets workspace={workspace.data} />
           <SavedLayouts workspace={workspace.data} />
           <Options workspace={workspace.data} />

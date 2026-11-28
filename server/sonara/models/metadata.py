@@ -277,6 +277,7 @@ class AudioFeatures(Base):
     danceability: Mapped[float | None] = mapped_column(Float)
     onset_rate: Mapped[float | None] = mapped_column(Float)
     brightness_hz: Mapped[float | None] = mapped_column(Float)
+    waveform: Mapped[bytes | None] = mapped_column(LargeBinary)  # loudness bars 0-255 (analyzer version 2)
     leading_silence_ms: Mapped[int | None] = mapped_column(Integer)
     trailing_silence_ms: Mapped[int | None] = mapped_column(Integer)
     # Need optional machine-learning models that this build does not include; always empty for now.

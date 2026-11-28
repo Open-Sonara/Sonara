@@ -140,4 +140,6 @@ export const queryKeys = {
   subscriptionEntriesAll: (id: string) => ["subscriptions", "entries", id] as const,
   spotifyStatus: ["integrations", "spotify", "status"] as const,
   spotifyPlaylists: ["integrations", "spotify", "playlists"] as const,
+  tidalStatus: ["integrations", "tidal", "status"] as const,
+  tidalPlaylists: ["integrations", "tidal", "playlists"] as const,
 };

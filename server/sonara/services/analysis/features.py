@@ -20,7 +20,8 @@ from dataclasses import asdict, dataclass
 
 import numpy as np
 
-ANALYZER_VERSION = 1
+ANALYZER_VERSION = 2  # 2: waveform bars
+WAVEFORM_BARS = 160
 RATE = 44100
 LOW_RATE = 11025  # tempo/key work on a 4x decimated mono signal
 SILENCE_DB = -60.0
@@ -50,6 +51,7 @@ class Features:
     brightness_hz: float | None
     leading_silence_ms: int
     trailing_silence_ms: int
+    waveform: bytes | None = None  # WAVEFORM_BARS loudness bars, 0-255, for a waveform progress bar
 
     def as_dict(self) -> dict[str, object]:
         return asdict(self)
@@ -217,6 +219,19 @@ def _onset_rate(env: np.ndarray, fps: float) -> float:
     return float(peaks.sum()) / (env.size / fps)
 
 
+def waveform(chunk_db: list[float], bars: int = WAVEFORM_BARS) -> bytes | None:
+    """The loudest 100 ms in each of ``bars`` equal stretches of the track, scaled so the loudest bar is 255.
+    Square-root scaled so quiet passages still show. None when there's nothing to draw."""
+    if len(chunk_db) < bars:
+        return None
+    levels = np.power(10.0, np.array(chunk_db, dtype=np.float64) / 20.0)
+    peaks = np.array([part.max() for part in np.array_split(levels, bars)])
+    top = float(peaks.max())
+    if top <= 1e-6:
+        return None
+    return bytes(np.clip(np.sqrt(peaks / top) * 255.0, 0, 255).round().astype(np.uint8).tolist())
+
+
 class Analyzer:
     """Streaming analysis of interleaved 16-bit PCM (1 or 2 channels) at 44.1 kHz."""
 
@@ -305,4 +320,5 @@ class Analyzer:
             brightness_hz=brightness,
             leading_silence_ms=leading * 100,
             trailing_silence_ms=trailing * 100 if leading < len(silent) else 0,
+            waveform=waveform(self._chunk_db),
         )

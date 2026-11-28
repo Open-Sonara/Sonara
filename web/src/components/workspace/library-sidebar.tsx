@@ -28,7 +28,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useCurrentUser } from "@/lib/auth/auth-provider";
 import { hasPermission } from "@/lib/auth/permissions";
-import { useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useMemo, useState, type DragEvent, type KeyboardEvent } from "react";
 import { toast } from "sonner";
 import { Artwork } from "@/components/player/artwork";
 import { Button } from "@/components/ui/button";
@@ -56,10 +56,11 @@ import { cn } from "@/lib/utils";
 import { useMediaQuery } from "@/lib/utils/use-media-query";
 import { playEntry } from "@/lib/workspace/play";
 import { LIBRARY_KEY, useLayout, useLibraryEntries, usePanels, useSavePanel } from "@/lib/workspace/use-workspace";
-import { buildTree, entryHref, filterDownloads, FILTERS, folderChoices, folderPanelId, modeForWidth, moveTarget, SORTS, visibleRows, LEFT_WIDTH, clamp } from "@/lib/workspace/workspace";
+import { buildTree, entryHref, filterDownloads, FILTERS, folderChoices, folderPanelId, moveTarget, SORTS, visibleRows } from "@/lib/workspace/workspace";
 import { useDialogStore } from "@/stores/dialog-store";
 import { useOfflineStore } from "@/stores/offline-store";
 import { AddShortcutDialog } from "./add-shortcut-dialog";
+import { SidebarResizeHandle, useSidebarResize } from "./sidebar-resize";
 
 const DRAG_ENTRY = "application/x-sonara-library";
 export const DRAG_TRACKS = "application/x-sonara-tracks";
@@ -77,7 +78,7 @@ const REMOVE_TEXT: Record<string, string> = {
   page: "The shortcut is removed. The page stays where it was.",
 };
 
-function useInvalidateLibrary() {
+export function useInvalidateLibrary() {
   const queryClient = useQueryClient();
   return () => {
     void queryClient.invalidateQueries({ queryKey: LIBRARY_KEY });
@@ -181,7 +182,8 @@ function useEntryActions({ entry, items, canReorder, onMove, onRemove, onMoveToF
   return rows;
 }
 
-function EntryMenu(props: MenuProps & { open: boolean; onOpenChange: (o: boolean) => void; narrow: boolean }) {
+/** An entry's actions: a dropdown (a bottom sheet on phones). Also used by the simple sidebar. */
+export function EntryMenu(props: MenuProps & { open: boolean; onOpenChange: (o: boolean) => void; narrow: boolean }) {
   const rows = useEntryActions(props);
   const { entry, open, onOpenChange, narrow } = props;
   if (narrow) {
@@ -235,6 +237,31 @@ function EntryMenu(props: MenuProps & { open: boolean; onOpenChange: (o: boolean
         ))}
       </DropdownMenuContent>
     </DropdownMenu>
+  );
+}
+
+/** "Remove from Your Library", confirmed, with what it means for this kind of entry. */
+export function RemoveEntryDialog({ entry, onClose }: { entry: LibraryEntry | null; onClose: () => void }) {
+  const invalidate = useInvalidateLibrary();
+  return (
+    <ConfirmDialog
+      open={Boolean(entry)}
+      onOpenChange={(o) => !o && onClose()}
+      title={`Remove “${entry?.title ?? ""}” from Your Library?`}
+      description={entry ? (REMOVE_TEXT[entry.kind] ?? "It’s removed from Your Library. Nothing is deleted.") : ""}
+      confirmLabel="Remove"
+      onConfirm={async () => {
+        if (!entry) return;
+        try {
+          await workspaceApi.removeItem(entry.key);
+          toast.success(`Removed “${entry.title}” from Your Library.`);
+          invalidate();
+        } catch (error) {
+          toast.error(errorMessage(error, "Couldn’t remove it."));
+          throw error;
+        }
+      }}
+    />
   );
 }
 
@@ -295,8 +322,7 @@ export function LibrarySidebar({ variant = "sidebar", className }: { variant?: "
   const [shortcut, setShortcut] = useState(false);
   const [editOrder, setEditOrder] = useState(false);
   const [dropHint, setDropHint] = useState<{ key: string; where: "before" | "after" | "inside" } | null>(null);
-  const [width, setWidth] = useState<number | null>(null);
-  const resizing = useRef<{ startX: number; startW: number } | null>(null);
+  const resize = useSidebarResize();
   const invalidate = useInvalidateLibrary();
   useEffect(() => {
     const t = window.setTimeout(() => setDebounced(q.trim()), 250);
@@ -334,28 +360,6 @@ export function LibrarySidebar({ variant = "sidebar", className }: { variant?: "
     else next.add(id);
     // The server keeps folder ids (UUIDs); anything else would be refused.
     setPanel({ expanded_folders: [...next].filter((x) => /^[0-9a-f-]{36}$/i.test(x)) });
-  };
-
-  // --- resizing ---
-  const onResizeStart = (e: ReactPointerEvent<HTMLDivElement>) => {
-    e.currentTarget.setPointerCapture(e.pointerId);
-    resizing.current = { startX: e.clientX, startW: layout.left.width };
-  };
-  const onResizeMove = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (!resizing.current) return;
-    setWidth(clamp(resizing.current.startW + e.clientX - resizing.current.startX, LEFT_WIDTH.min, LEFT_WIDTH.max));
-  };
-  const onResizeEnd = () => {
-    if (resizing.current && width !== null) update({ left: { width, mode: modeForWidth(width) } }, { delay: 0 });
-    resizing.current = null;
-    setWidth(null);
-  };
-  const onResizeKey = (e: KeyboardEvent<HTMLDivElement>) => {
-    const delta = e.key === "ArrowLeft" ? -16 : e.key === "ArrowRight" ? 16 : 0;
-    if (!delta) return;
-    e.preventDefault();
-    const next = clamp(layout.left.width + delta, LEFT_WIDTH.min, LEFT_WIDTH.max);
-    update({ left: { width: next, mode: modeForWidth(next) } });
   };
 
   // --- drag and drop ---
@@ -483,7 +487,7 @@ export function LibrarySidebar({ variant = "sidebar", className }: { variant?: "
     </DropdownMenu>
   );
 
-  const shownWidth = width ?? layout.left.width;
+  const shownWidth = resize.width;
   return (
     <aside
       aria-label="Your Library"
@@ -698,42 +702,8 @@ export function LibrarySidebar({ variant = "sidebar", className }: { variant?: "
           </ul>
         )}
       </nav>
-      {!page && !narrow && (
-        <div
-          role="separator"
-          aria-orientation="vertical"
-          aria-label="Resize Your Library"
-          aria-valuemin={LEFT_WIDTH.min}
-          aria-valuemax={LEFT_WIDTH.max}
-          aria-valuenow={shownWidth}
-          tabIndex={0}
-          onPointerDown={onResizeStart}
-          onPointerMove={onResizeMove}
-          onPointerUp={onResizeEnd}
-          onPointerCancel={onResizeEnd}
-          onKeyDown={onResizeKey}
-          className="absolute inset-y-0 -right-1 z-10 w-2 cursor-col-resize outline-none hover:bg-brand/30 focus-visible:bg-brand/50"
-          data-testid="library-resize"
-        />
-      )}
-      <ConfirmDialog
-        open={Boolean(removing)}
-        onOpenChange={(o) => !o && setRemoving(null)}
-        title={`Remove “${removing?.title ?? ""}” from Your Library?`}
-        description={removing ? (REMOVE_TEXT[removing.kind] ?? "It’s removed from Your Library. Nothing is deleted.") : ""}
-        confirmLabel="Remove"
-        onConfirm={async () => {
-          if (!removing) return;
-          try {
-            await workspaceApi.removeItem(removing.key);
-            toast.success(`Removed “${removing.title}” from Your Library.`);
-            invalidate();
-          } catch (error) {
-            toast.error(errorMessage(error, "Couldn’t remove it."));
-            throw error;
-          }
-        }}
-      />
+      {!page && !narrow && <SidebarResizeHandle label="Resize Your Library" width={shownWidth} handlers={resize.handlers} testId="library-resize" />}
+      <RemoveEntryDialog entry={removing} onClose={() => setRemoving(null)} />
       {moving && <MoveToFolderDialog entry={moving} items={all} onClose={() => setMoving(null)} onMove={(folderId) => void move({ key: moving.key, folder_id: folderId })} />}
       {shortcut && <AddShortcutDialog onClose={() => setShortcut(false)} />}
     </aside>

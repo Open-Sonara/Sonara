@@ -891,7 +891,7 @@ export interface AcquireResult {
 
 export type SourceScope = "video" | "track" | "playlist" | "channel" | "provider";
 /** Services whose downloads can be authorized (Phase 23 adds Jamendo, the Internet Archive and feeds). */
-export type AcquisitionProvider = "youtube" | "jamendo" | "internet_archive" | "feeds";
+export type AcquisitionProvider = "youtube" | "jamendo" | "internet_archive" | "soundcloud" | "feeds";
 
 export interface AuthorizedSource {
   id: UUID;
@@ -922,6 +922,8 @@ export interface AcquisitionProviderStatus {
   js_runtime?: string | null;
   name?: string;
   available?: boolean;
+  /** Why it can't be used now (e.g. missing credentials). */
+  reason?: string | null;
 }
 
 export interface AcquisitionStatus {
@@ -1157,9 +1159,38 @@ export interface SpotifyPlaylist {
   can_monitor: boolean;
 }
 
+/** Phase 24: a person's TIDAL connection (metadata only). */
+export interface TidalAccount {
+  display_name: string;
+  external_user_id: string;
+  status: "connected" | "expired" | (string & {});
+  last_error: string | null;
+}
+
+export interface TidalStatus {
+  /** The server has SONARA_TIDAL_CLIENT_ID and _SECRET. */
+  configured: boolean;
+  /** The address the TIDAL app must list. */
+  redirect_uri: string;
+  connected: boolean;
+  account: TidalAccount | null;
+  scopes: string[];
+}
+
+export interface TidalPlaylist {
+  id: string;
+  name: string;
+  description: string;
+  track_count: number | null;
+  image_url: string | null;
+  url: string;
+}
+
 export interface IntegrationSettings {
   spotify_client_id: string | null;
   spotify_redirect_uri: string | null;
+  /** Phase 24: overrides the TIDAL callback address (same rules as Spotify’s). */
+  tidal_redirect_uri?: string | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -2852,10 +2883,12 @@ export interface Destination {
 }
 
 export type LeftMode = "collapsed" | "compact" | "standard" | "expanded";
+/** Phase 24: `library` is the Your Library sidebar; `simple` lists the main pages and your playlists as plain text. */
+export type LeftStyle = "library" | "simple";
 export type RightView = "now_playing" | "queue" | "lyrics" | "video" | "details" | "artist" | "related" | "history" | "module";
 
 export interface WorkspaceLayout {
-  left: { mode: LeftMode; view: "list" | "detailed" | "grid"; width: number };
+  left: { style: LeftStyle; mode: LeftMode; view: "list" | "detailed" | "grid"; width: number };
   right: { open: boolean; view: RightView; module_panel: string | null; width: number };
   player: "bar" | "fullscreen";
   density: "comfortable" | "compact";

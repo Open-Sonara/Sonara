@@ -37,7 +37,7 @@ function AuthorizeForm({ onDone }: { onDone: () => void }) {
   const provider = acquisitionProvider(providerId);
   const current = provider.scopes.find((s) => s.value === scope) ?? provider.scopes[0];
   const wide = current.value === "provider";
-  // Jamendo without its client ID can be authorized, but nothing downloads until it's set up.
+  // A service that isn't set up (no client ID) can be authorized, but nothing downloads from it until it is.
   const health = status.data?.providers.find((p) => p.provider === providerId);
   const notReady = health?.available === false;
   const create = useMutation({
@@ -94,7 +94,7 @@ function AuthorizeForm({ onDone }: { onDone: () => void }) {
       </FormField>
       {notReady && (
         <p className="rounded-xl border border-warning/40 bg-warning/10 p-3 text-sm text-pretty" role="note" data-testid="source-provider-unavailable">
-          {provider.name} isn’t set up on this server{providerId === "jamendo" ? " (SONARA_JAMENDO_CLIENT_ID)" : ""}, so nothing downloads from it yet. A grant you add now applies once it is.
+          {health?.reason ? `${health.reason.replace(/\.$/, "")}.` : `${provider.name} isn’t available on this server.`} Nothing downloads from it until then; a grant you add now applies once it is.
         </p>
       )}
       <RadioGroup

@@ -125,6 +125,7 @@ class Candidate:
     values: dict[str, Any] = field(default_factory=dict)  # what applying writes as the "recognition" source
     providers: list[str] = field(default_factory=list)
     link: str | None = None  # the service's page for the song, when it gives one
+    provider_name: str | None = None  # how to show the provider (a module's name, "AudD"…)
 
     @property
     def key(self) -> str:
@@ -144,6 +145,7 @@ class Candidate:
             "score": round(self.score, 4), "method": self.method, "recording_id": self.recording_id,
             "track_id": self.track_id, "title": self.title, "artist": self.artist, "album": self.album,
             "duration_s": self.duration_s, "values": self.values, "link": self.link,
+            "provider_name": self.provider_name,
         }  # fmt: skip
 
 

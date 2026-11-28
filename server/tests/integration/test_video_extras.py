@@ -254,3 +254,22 @@ def test_musicbrainz_listed_videos_come_first(
     assert by_ref["mbListed001"].status == "suggested"
     assert by_ref["searchVid01"].status == "suggested"  # one confirmed video is enough
     assert list(by_ref).count("mbListed002") == 1
+
+
+def test_waveform_endpoint(
+    lib: dict[str, Any],  # noqa: F811 - fixture
+    db: Session,
+) -> None:
+    from sonara.models import AudioFeatures, Track
+
+    admin: ApiClient = lib["admin"]
+    track_id = lib["tracks"]["Open Road"]
+    assert admin.get(f"/api/v1/tracks/{track_id}/waveform").status_code == 404  # not analyzed yet
+    track = db.get(Track, uuid.UUID(track_id))
+    assert track is not None and track.primary_audio_file_id is not None
+    db.add(AudioFeatures(audio_file_id=track.primary_audio_file_id, analyzer_version=2, status="ok", file_size=1,
+                         file_mtime=track.added_at, duration_ms=200000, waveform=bytes(range(0, 160))))  # fmt: skip
+    db.commit()
+    r = admin.get(f"/api/v1/tracks/{track_id}/waveform")
+    assert r.status_code == 200 and r.json()["count"] == 160 and r.json()["bars"][:3] == [0, 1, 2]
+    assert r.headers["cache-control"] == "private, max-age=86400"

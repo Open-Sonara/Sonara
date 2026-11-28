@@ -101,6 +101,31 @@ test.describe("downloads and authorized sources", () => {
     }
   });
 
+  test("SoundCloud grants: a track, an artist or everything, and why nothing downloads yet without credentials", async ({ page }) => {
+    await login(page);
+    const status = (await (await page.request.get("/api/v1/acquisition/status")).json()) as { providers: { provider: string; available?: boolean; reason?: string | null }[] };
+    const soundcloud = status.providers.find((p) => p.provider === "soundcloud");
+    await page.goto("/settings/acquisition");
+    const providers = page.getByTestId("acquisition-status").getByRole("list", { name: "Providers" });
+    await expect(providers).toContainText("SoundCloud");
+    if (soundcloud?.available === false && soundcloud.reason) await expect(providers.getByTestId("acquisition-provider").filter({ hasText: "SoundCloud" })).toContainText(soundcloud.reason);
+
+    await page.getByRole("button", { name: "Authorize a source" }).click();
+    const dialog = page.getByRole("dialog", { name: "Authorize a source" });
+    await dialog.getByRole("combobox", { name: "Service" }).click();
+    await page.getByRole("option", { name: "SoundCloud" }).click();
+    await expect(dialog.getByRole("radio", { name: /One track/ })).toBeChecked();
+    await expect(dialog.getByRole("radio", { name: /An artist/ })).toBeVisible();
+    await expect(dialog.getByRole("radio", { name: /All of SoundCloud/ })).toBeVisible();
+    await expect(dialog).toContainText("made them downloadable");
+    if (soundcloud?.available === false && soundcloud.reason) await expect(dialog.getByTestId("source-provider-unavailable")).toContainText(soundcloud.reason.replace(/\.$/, ""));
+    await dialog.getByRole("radio", { name: /All of SoundCloud/ }).click();
+    await dialog.getByRole("button", { name: "Authorize" }).click();
+    await expect(dialog.getByText("Confirm that you want to authorize everything from SoundCloud.")).toBeVisible();
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(dialog).toBeHidden();
+  });
+
   test("an entire-provider grant needs explicit confirmation", async ({ page }) => {
     await login(page);
     await page.goto("/settings/acquisition");

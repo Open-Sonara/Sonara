@@ -114,7 +114,8 @@ class ModuleRecognizer:
         return Candidate(provider=self.id, score=float(score), recording_id=recording, title=text("title"),
                          artist=text("artist"), album=text("album"),
                          duration_s=float(duration) if isinstance(duration, int | float) and not isinstance(duration, bool) else None,
-                         values=values, link=link if link and link.startswith("https://") else None)  # fmt: skip
+                         values=values, link=link if link and link.startswith("https://") else None,
+                         provider_name=self.name)  # fmt: skip
 
 
 def recognizers(db: Session) -> list[ModuleRecognizer]:

@@ -11,7 +11,8 @@ import { NotificationBell } from "@/components/notifications/notification-center
 import { IdentifySongButton, IdentifySongDialog } from "@/components/recognition/identify-song";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { usePanels } from "@/lib/workspace/use-workspace";
+import { useLayout, usePanels } from "@/lib/workspace/use-workspace";
+import { sidebarStyle } from "@/lib/workspace/workspace";
 
 /**
  * The global bar: home, history, search (with "Identify a song" beside it), discover, the active device,
@@ -21,6 +22,8 @@ export function WorkspaceTopBar() {
   const router = useRouter();
   const pathname = usePathname();
   const panels = usePanels();
+  // The simple sidebar shows the logo itself.
+  const simple = sidebarStyle(useLayout().layout) === "simple";
   const remote = useRemoteDevice();
   const [q, setQ] = useState("");
   const [identifying, setIdentifying] = useState(false);
@@ -38,7 +41,7 @@ export function WorkspaceTopBar() {
   );
   return (
     <header className="flex h-14 shrink-0 items-center gap-1 border-b border-sidebar-border bg-sidebar px-2 md:gap-2 md:px-3" data-testid="top-bar">
-      <Link href="/" aria-label="Sonara home" className="hidden shrink-0 rounded-md px-2 outline-none focus-visible:ring-2 focus-visible:ring-ring lg:block">
+      <Link href="/" aria-label="Sonara home" className={cn("hidden shrink-0 rounded-md px-2 outline-none focus-visible:ring-2 focus-visible:ring-ring", simple ? "md:hidden" : "lg:block")}>
         <SonaraLogo markClassName="size-5" />
       </Link>
       <nav aria-label="Main" className="flex shrink-0 items-center gap-0.5">

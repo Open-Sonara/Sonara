@@ -232,12 +232,22 @@ export function mergeLayout(base: WorkspaceLayout, patch: DeepPartial<WorkspaceL
 }
 
 export const DEFAULT_LAYOUT: WorkspaceLayout = {
-  left: { mode: "standard", view: "list", width: 300 },
+  left: { style: "library", mode: "standard", view: "list", width: 300 },
   right: { open: false, view: "now_playing", module_panel: null, width: 340 },
   player: "bar",
   density: "comfortable",
   home: "default",
 };
+
+/** The sidebar style of a layout: `simple`, or the Your Library sidebar for anything else (older layouts have none). */
+export function sidebarStyle(layout: Pick<WorkspaceLayout, "left"> | null | undefined): WorkspaceLayout["left"]["style"] {
+  return layout?.left?.style === "simple" ? "simple" : "library";
+}
+
+export const SIDEBAR_STYLES: { value: WorkspaceLayout["left"]["style"]; label: string; description: string }[] = [
+  { value: "library", label: "Your Library", description: "Playlists, albums, artists and shortcuts with artwork, filters, sorting, folders and pins." },
+  { value: "simple", label: "Simple", description: "The main pages, then your playlists as a plain list of names." },
+];
 
 // --- mobile tabs --------------------------------------------------------------------------------------------------
 
