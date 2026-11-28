@@ -332,6 +332,33 @@ class UpdateState(_Group):
     error: str | None = None
 
 
+class RecognitionSettings(_Group):
+    """Recognizing music whose identity is unknown (untagged files, names like "track01", unknown artists).
+
+    Sonara compares Chromaprint fingerprints with its own fingerprint database first; with
+    ``SONARA_ACOUSTID_API_KEY`` set and ``acoustid`` on, unresolved files are looked up on AcoustID (free for
+    non-commercial use, three requests a second), and the recordings found are described from MusicBrainz.
+    Matches scoring at least ``auto_apply_score`` (with a clear lead over the next candidate) are applied when
+    ``auto_apply`` is on; the rest wait for review."""
+
+    enabled: bool = True
+    auto_queue: bool = True
+    acoustid: bool = True
+    auto_apply: bool = True
+    auto_apply_score: float = Field(default=0.9, ge=0.5, le=1.0)
+
+
+class DuplicateSettings(_Group):
+    """What to do with duplicates. Automatic actions only ever apply to tier 1 (identical file contents) and
+    tier 2 (the same recording by fingerprint) with at least ``min_confidence``; everything else waits for review.
+    Files are never deleted: ``quarantine`` moves the other files of writable libraries to the quarantine folder."""
+
+    action: Literal["ask", "keep_both", "keep_best", "keep_original", "keep_smallest", "prefer_lossless",
+                    "quarantine", "ignore"] = "ask"  # fmt: skip
+    min_confidence: float = Field(default=0.97, ge=0.9, le=1.0)
+    show_related: bool = True
+
+
 class SetupState(_Group):
     completed: bool = False
     completed_at: str | None = None
@@ -355,6 +382,8 @@ GROUPS: dict[str, type[_Group]] = {
     "oidc": OidcSettings,
     "backups": BackupSettings,
     "maintenance": MaintenanceSettings,
+    "recognition": RecognitionSettings,
+    "duplicates": DuplicateSettings,
 }
 _INTERNAL_GROUPS: dict[str, type[_Group]] = {"setup": SetupState, "update_state": UpdateState}
 

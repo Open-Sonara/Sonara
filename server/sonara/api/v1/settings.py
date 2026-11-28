@@ -23,6 +23,8 @@ _GROUP_PERMISSIONS = {
     "metadata": "metadata.edit",
     "analysis": "metadata.edit",
     "lyrics": "metadata.edit",
+    "recognition": "metadata.edit",
+    "duplicates": "library.manage",
 }
 
 
@@ -84,7 +86,7 @@ def put_one(
     put_group(db, group, validated, actor=admin)
     if group == "metadata" and previous is not None and previous != validated:
         dispatch.enqueue_after_commit(db, "metadata.reresolve", queue="default")
-    if group in ("background", "library", "analysis", "lyrics", "backups", "maintenance"):
+    if group in ("background", "library", "analysis", "lyrics", "backups", "maintenance", "recognition"):
         scheduling.ensure_system_schedules(db)
     if group == "maintenance":
         from sonara.services import maintenance

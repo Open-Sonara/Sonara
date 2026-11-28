@@ -1,15 +1,17 @@
-"""Duplicate detection and resolution.
+"""Duplicate detection and resolution, in four tiers.
 
-Two tracks are duplicates when they are the same *recording*: the same ISRC or MusicBrainz recording id, or
-Chromaprint fingerprints that match (``same_recording``; ``identical`` when the files are also the same
-size). Tracks with the same title, primary artist, version and duration but no fingerprint to confirm are
-``possible`` duplicates. Different recordings of the same song (live, remix… or fingerprints that differ)
-are never flagged.
+1. ``exact``: the files have identical contents (same SHA-256 checksum).
+2. ``identical``: the same recording by fingerprint (similarity ≥ 0.95) despite different names, codecs or bitrates.
+3. ``same_recording`` (the same ISRC or MusicBrainz recording id, or fingerprints that match ≥ 0.85) and
+   ``possible`` (same title, primary artist, version and duration but no fingerprint to confirm).
+4. ``related``: other versions of the same song (live, remix, edits, remasters, fingerprints that differ). These
+   are not duplicates; they are listed separately and can only be dismissed, never merged.
 
 Resolving a group either keeps both (the pairs are remembered and not flagged again) or merges the tracks:
-the best-quality track stays, the others' files become additional files of it, and playlists, favorites,
-ratings, play statistics and history move to it. Files are never deleted automatically; on request, the
-other files in writable libraries are moved to Sonara's trash folder, read-only libraries are left alone.
+one track stays, the others' files become additional files of it, and playlists, favorites, ratings, play
+statistics and history move to it. Files are never deleted; on request, the other files in writable libraries
+are moved to the quarantine folder, read-only libraries are left alone. The ``duplicates`` settings can resolve
+tier 1 and tier 2 groups automatically when their confidence is high enough; nothing else is ever automatic.
 """
 
 from __future__ import annotations
@@ -23,6 +25,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 from sqlalchemy import delete, select, text, update
@@ -51,10 +54,15 @@ from sonara.services.library.catalog import refresh_availability
 from sonara.services.library.text import fold
 from sonara.services.matching import core_title
 
+if TYPE_CHECKING:
+    from sonara.services.settings import DuplicateSettings
+
 logger = logging.getLogger(__name__)
 SAME_RECORDING = 0.85
-IDENTICAL = 0.98
+IDENTICAL = 0.95
 DURATION_WINDOW_S = 3.0
+TIERS = {"exact": 1, "identical": 2, "same_recording": 3, "possible": 3, "related": 4}
+AUTOMATIC = ("keep_both", "keep_best", "keep_original", "keep_smallest", "prefer_lossless", "quarantine")
 
 
 @dataclass(slots=True)
@@ -72,6 +80,8 @@ class _Info:
     sample_rate: int
     bit_depth: int
     fingerprint: np.ndarray | None = None
+    content_hash: bytes | None = None
+    added: float = 0.0
 
 
 @dataclass(slots=True)
@@ -79,6 +89,7 @@ class _Pair:
     reasons: set[str] = field(default_factory=set)
     similarity: float | None = None
     identical: bool = False
+    exact: bool = False
 
 
 def _quality(info: _Info) -> tuple[int, int, int, int, int]:
@@ -97,14 +108,15 @@ def _load(db: Session) -> list[_Info]:
     rows = db.execute(
         select(Track.id, Track.isrc, Track.musicbrainz_recording_id, Track.title, primary_artist, Track.version_tags,
                Track.duration_ms, AudioFile.size_bytes, AudioFile.lossless, AudioFile.bitrate_kbps,
-               AudioFile.sample_rate_hz, AudioFile.bit_depth, AudioFingerprint.fingerprint, AudioFingerprint.status)
+               AudioFile.sample_rate_hz, AudioFile.bit_depth, AudioFingerprint.fingerprint, AudioFingerprint.status,
+               AudioFile.content_hash, Track.added_at)
         .join(AudioFile, AudioFile.id == Track.primary_audio_file_id)
         .outerjoin(AudioFingerprint, AudioFingerprint.audio_file_id == AudioFile.id)
         .where(Track.available.is_(True))
     ).all()  # fmt: skip
     out = []
     for (track_id, isrc, mbid, title, artist, versions, duration_ms, size, lossless, bitrate, rate, depth,
-         raw, fp_status) in rows:  # fmt: skip
+         raw, fp_status, content_hash, added_at) in rows:  # fmt: skip
         out.append(
             _Info(
                 id=track_id, isrc=isrc, mbid=str(mbid) if mbid else None, title_key=fold(core_title(title)),
@@ -112,6 +124,7 @@ def _load(db: Session) -> list[_Info]:
                 duration_s=duration_ms / 1000 if duration_ms else None, size=size, lossless=bool(lossless),
                 bitrate=bitrate or 0, sample_rate=rate or 0, bit_depth=depth or 0,
                 fingerprint=fp.unpack(raw) if raw and fp_status == "ok" else None,
+                content_hash=content_hash, added=added_at.timestamp() if added_at else 0.0,
             )
         )  # fmt: skip
     return out
@@ -133,6 +146,16 @@ def find_pairs(
             or b.duration_s is None
             or abs(a.duration_s - b.duration_s) <= DURATION_WINDOW_S
         )
+
+    by_hash: dict[bytes, list[uuid.UUID]] = defaultdict(list)
+    for info in infos:
+        if info.content_hash:
+            by_hash[info.content_hash].append(info.id)
+    for ids in by_hash.values():
+        for first_id, second_id in itertools.combinations(ids, 2):
+            pair = pairs[_key(first_id, second_id)]
+            pair.reasons.add("checksum")
+            pair.similarity, pair.identical, pair.exact = 1.0, True, True
 
     for attr, reason in (("isrc", "isrc"), ("mbid", "musicbrainz")):
         groups: dict[str, list[uuid.UUID]] = defaultdict(list)
@@ -157,13 +180,15 @@ def find_pairs(
             assert b.fingerprint is not None
             if fp.quick_similarity(a.fingerprint, b.fingerprint) < SAME_RECORDING - 0.1:
                 continue
-            score, _ = fp.similarity(a.fingerprint, b.fingerprint)
             key = _key(a.id, b.id)
+            if key in pairs and pairs[key].exact:
+                continue
+            score, _ = fp.similarity(a.fingerprint, b.fingerprint)
             if score >= SAME_RECORDING:
                 pair = pairs[key]
                 pair.reasons.add("fingerprint")
                 pair.similarity = score
-                pair.identical = score >= IDENTICAL and a.size == b.size
+                pair.identical = score >= IDENTICAL
             elif key in pairs and pairs[key].reasons:
                 pairs[
                     key
@@ -186,6 +211,32 @@ def find_pairs(
     return {k: v for k, v in pairs.items() if v.reasons and k not in ignored}
 
 
+def find_related(
+    infos: list[_Info],
+    duplicates: dict[tuple[uuid.UUID, uuid.UUID], _Pair],
+    ignored: set[tuple[uuid.UUID, uuid.UUID]],
+) -> dict[tuple[uuid.UUID, uuid.UUID], _Pair]:
+    """Other versions of the same song: same title and primary artist, but not the same recording."""
+    related: dict[tuple[uuid.UUID, uuid.UUID], _Pair] = {}
+    by_song: dict[tuple[str, str], list[_Info]] = defaultdict(list)
+    for info in infos:
+        if info.title_key and info.artist_key:
+            by_song[(info.title_key, info.artist_key)].append(info)
+    for members in by_song.values():
+        if len(members) > 50:
+            continue  # a generic title shared by dozens of tracks says nothing
+        for x, y in itertools.combinations(members, 2):
+            key = _key(x.id, y.id)
+            if key in duplicates or key in ignored:
+                continue
+            reasons = {"other_version"} if x.versions != y.versions else {"same_song"}
+            score = None
+            if x.fingerprint is not None and y.fingerprint is not None:
+                score = fp.quick_similarity(x.fingerprint, y.fingerprint)
+            related[key] = _Pair(reasons=reasons, similarity=score)
+    return related
+
+
 def _components(pairs: dict[tuple[uuid.UUID, uuid.UUID], _Pair]) -> list[set[uuid.UUID]]:
     parent: dict[uuid.UUID, uuid.UUID] = {}
 
@@ -204,26 +255,33 @@ def _components(pairs: dict[tuple[uuid.UUID, uuid.UUID], _Pair]) -> list[set[uui
     return [g for g in groups.values() if len(g) > 1]
 
 
-def detect(db: Session) -> dict[str, int]:
-    """Rebuild the open duplicate groups (resolved groups and remembered "keep both" pairs stay)."""
-    infos = _load(db)
-    ignored = {(a, b) for a, b in db.execute(select(DuplicateIgnore.track_a, DuplicateIgnore.track_b)).all()}
-    pairs = find_pairs(infos, ignored)
-    db.execute(delete(DuplicateGroup).where(DuplicateGroup.status == "open"))
-    counts: dict[str, int] = defaultdict(int)
+def settings(db: Session) -> DuplicateSettings:
+    from sonara.services.settings import DuplicateSettings, get_group
+
+    return get_group(db, "duplicates", DuplicateSettings)
+
+
+def _store_groups(db: Session, pairs: dict[tuple[uuid.UUID, uuid.UUID], _Pair], *, related: bool,
+                  counts: dict[str, int]) -> None:  # fmt: skip
     for members in _components(pairs):
         member_pairs = {k: v for k, v in pairs.items() if k[0] in members and k[1] in members}
         reasons = set().union(*(p.reasons for p in member_pairs.values()))
-        if all(p.identical for p in member_pairs.values()):
-            kind = "identical"
-        elif reasons & {"isrc", "musicbrainz", "fingerprint"}:
-            kind = "same_recording"
-        else:
-            kind = "possible"
         sims = [p.similarity for p in member_pairs.values() if p.similarity is not None]
-        confidence = max(sims) if sims else (1.0 if kind != "possible" else 0.6)
-        signature = hashlib.sha1(",".join(sorted(str(m) for m in members)).encode()).hexdigest()  # noqa: S324
-        group = DuplicateGroup(kind=kind, confidence=round(confidence, 3), signature=signature)
+        if related:
+            kind, confidence = "related", (max(sims) if sims else 0.5)
+        elif all(p.exact for p in member_pairs.values()):
+            kind, confidence = "exact", 1.0
+        elif all(p.identical for p in member_pairs.values()):
+            kind, confidence = "identical", min(sims) if sims else 0.95  # every link must be this strong
+        elif reasons & {"isrc", "musicbrainz", "fingerprint", "checksum"}:
+            kind, confidence = "same_recording", (max(sims) if sims else 1.0)
+        else:
+            kind, confidence = "possible", 0.6
+        prefix = "related:" if related else ""
+        signature = hashlib.sha1((prefix + ",".join(sorted(str(m) for m in members))).encode()).hexdigest()  # noqa: S324
+        group = DuplicateGroup(
+            kind=kind, tier=TIERS[kind], confidence=round(confidence, 3), signature=signature
+        )
         db.add(group)
         db.flush()
         for member in members:
@@ -234,8 +292,79 @@ def detect(db: Session) -> dict[str, int]:
                 similarity=max((p.similarity for p in mine if p.similarity is not None), default=None),
             ))  # fmt: skip
         counts[kind] += 1
+
+
+def detect(db: Session) -> dict[str, int]:
+    """Rebuild the open duplicate groups (resolved groups and remembered "keep both" pairs stay), then apply
+    the automatic action to tier 1 and 2 groups when one is configured."""
+    cfg = settings(db)
+    db.execute(delete(DuplicateGroup).where(DuplicateGroup.status == "open"))
+    if cfg.action == "ignore":
+        db.flush()
+        return {}
+    infos = _load(db)
+    ignored = {(a, b) for a, b in db.execute(select(DuplicateIgnore.track_a, DuplicateIgnore.track_b)).all()}
+    pairs = find_pairs(infos, ignored)
+    counts: dict[str, int] = defaultdict(int)
+    _store_groups(db, pairs, related=False, counts=counts)
+    if cfg.show_related:
+        _store_groups(db, find_related(infos, pairs, ignored), related=True, counts=counts)
     db.flush()
+    if cfg.action in AUTOMATIC:
+        resolved = auto_resolve(db, cfg)
+        if resolved:
+            counts["auto_resolved"] = resolved
     return dict(counts)
+
+
+def choose(db: Session, track_ids: list[uuid.UUID], rule: str) -> uuid.UUID:
+    """Which track a merge keeps under an automatic rule."""
+    infos = [i for i in _load(db) if i.id in set(track_ids)]
+    if not infos:
+        return track_ids[0]
+    if rule == "keep_original":
+        return min(infos, key=lambda i: (i.added, str(i.id))).id
+    if rule == "keep_smallest":
+        return min(infos, key=lambda i: (i.size or 0, str(i.id))).id
+    if rule == "prefer_lossless":
+        return min(infos, key=lambda i: (not i.lossless, i.added, str(i.id))).id
+    return max(infos, key=_quality).id
+
+
+def auto_resolve(db: Session, cfg: DuplicateSettings) -> int:
+    """Resolve open tier 1 and tier 2 groups at or above the confidence threshold with the configured action."""
+    from sonara.services import audit, notifications
+
+    groups = list(db.scalars(
+        select(DuplicateGroup).where(DuplicateGroup.status == "open", DuplicateGroup.tier <= 2,
+                                     DuplicateGroup.confidence >= cfg.min_confidence)
+    ))  # fmt: skip
+    done = moved = 0
+    for group in groups:
+        try:
+            with db.begin_nested():
+                if cfg.action == "keep_both":
+                    keep_both(db, None, group)
+                else:
+                    ids = [m.track_id for m, _ in members(db, group)]
+                    summary = merge(db, None, group, keep_track_id=choose(db, ids, cfg.action),
+                                    remove_files=cfg.action == "quarantine")  # fmt: skip
+                    moved += int(str(summary.get("files_moved_to_trash", 0)))
+            done += 1
+        except Conflict:
+            continue
+    if done:
+        audit.record(
+            db,
+            "duplicates.auto_resolve",
+            details={"action": cfg.action, "groups": done, "files_quarantined": moved},
+        )
+        notifications.notify_permission(
+            db, "library.manage", "library", f"{done} duplicate {'group' if done == 1 else 'groups'} resolved automatically",
+            f"Rule: {cfg.action.replace('_', ' ')}." + (f" {moved} files moved to quarantine." if moved else ""),
+            data={"kind": "duplicates"}, group_key="duplicates:auto",
+        )  # fmt: skip
+    return done
 
 
 # --- reading --------------------------------------------------------------------------------------------------
@@ -266,26 +395,42 @@ def best_track(db: Session, track_ids: list[uuid.UUID]) -> uuid.UUID:
     return max(infos.values(), key=_quality).id
 
 
-def list_groups(db: Session, *, status: str, limit: int, offset: int) -> tuple[list[DuplicateGroup], int]:
+def list_groups(db: Session, *, status: str, limit: int, offset: int,
+                tier: int | None = None) -> tuple[list[DuplicateGroup], int]:  # fmt: skip
+    """Groups of one tier, or of tiers 1-3 (the duplicates) when no tier is given."""
+    from sqlalchemy import func
+
     base = select(DuplicateGroup).where(DuplicateGroup.status == status)
-    total = len(list(db.scalars(base)))
-    order = (DuplicateGroup.confidence.desc(), DuplicateGroup.created_at)
-    return list(db.scalars(base.order_by(*order).limit(limit).offset(offset))), total
+    base = base.where(DuplicateGroup.tier == tier) if tier else base.where(DuplicateGroup.tier <= 3)
+    total = db.scalar(select(func.count()).select_from(base.subquery())) or 0
+    order = (DuplicateGroup.tier, DuplicateGroup.confidence.desc(), DuplicateGroup.created_at)
+    return list(db.scalars(base.order_by(*order).limit(limit).offset(offset))), int(total)
+
+
+def tier_counts(db: Session, *, status: str) -> dict[str, int]:
+    from sqlalchemy import func
+
+    rows = db.execute(select(DuplicateGroup.tier, func.count()).where(DuplicateGroup.status == status)
+                      .group_by(DuplicateGroup.tier)).all()  # fmt: skip
+    found = {int(tier): int(count) for tier, count in rows}
+    return {str(tier): found.get(tier, 0) for tier in (1, 2, 3, 4)}
 
 
 # --- resolving ------------------------------------------------------------------------------------------------
 
 
-def keep_both(db: Session, user: User, group: DuplicateGroup) -> DuplicateGroup:
+def keep_both(db: Session, user: User | None, group: DuplicateGroup) -> DuplicateGroup:
+    """Keep every track (for related recordings: dismiss the suggestion). Remembered for these pairs."""
     if group.status != "open":
         raise Conflict("This duplicate group was already resolved.")
     ids = [m.track_id for m, _ in members(db, group)]
     for a, b in itertools.combinations(ids, 2):
         first, second = _key(a, b)
-        db.execute(insert(DuplicateIgnore).values(track_a=first, track_b=second, created_by_id=user.id)
+        db.execute(insert(DuplicateIgnore).values(track_a=first, track_b=second,
+                                                  created_by_id=user.id if user else None)
                    .on_conflict_do_nothing())  # fmt: skip
     group.status, group.resolution = "resolved", "kept_both"
-    group.resolved_at, group.resolved_by_id = utcnow(), user.id
+    group.resolved_at, group.resolved_by_id = utcnow(), user.id if user else None
     db.flush()
     return group
 
@@ -328,11 +473,15 @@ def merge_track_into(db: Session, source_id: uuid.UUID, target_id: uuid.UUID) ->
     refresh_availability(db, [target_id])
 
 
-def _trash(audio: AudioFile, root: LibraryRoot) -> Path:
+def _quarantine(audio: AudioFile, root: LibraryRoot) -> Path:
     path = safe_join(Path(root.path), audio.relative_path)
     stamp = datetime.now().strftime("%Y%m%d")
     destination = (
-        get_settings().data_dir / "trash" / stamp / (root.name or str(root.id)) / audio.relative_path
+        get_settings().resolved_quarantine_dir
+        / "duplicates"
+        / stamp
+        / (root.name or str(root.id))
+        / audio.relative_path
     )
     destination = destination.with_name(f"{destination.stem}.{audio.id.hex[:8]}{destination.suffix}")
     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -340,10 +489,14 @@ def _trash(audio: AudioFile, root: LibraryRoot) -> Path:
     return destination
 
 
-def merge(db: Session, user: User, group: DuplicateGroup, *, keep_track_id: uuid.UUID | None,
+def merge(db: Session, user: User | None, group: DuplicateGroup, *, keep_track_id: uuid.UUID | None,
           remove_files: bool) -> dict[str, object]:  # fmt: skip
     if group.status != "open":
         raise Conflict("This duplicate group was already resolved.")
+    if group.tier >= 4:
+        raise Conflict(
+            "Related recordings are different recordings and can't be merged; dismiss them instead."
+        )
     ids = [m.track_id for m, _ in members(db, group)]
     if len(ids) < 2:
         raise Conflict("This group has fewer than two tracks left.")
@@ -366,20 +519,21 @@ def merge(db: Session, user: User, group: DuplicateGroup, *, keep_track_id: uuid
                 skipped += 1
                 continue
             try:
-                destination = _trash(audio, root)
+                destination = _quarantine(audio, root)
             except OSError as exc:
-                logger.warning("could not move duplicate to trash", extra={"audio_file_id": str(audio.id),
-                                                                           "reason": str(exc)})  # fmt: skip
+                logger.warning("could not move duplicate to quarantine", extra={"audio_file_id": str(audio.id),
+                                                                                "reason": str(exc)})  # fmt: skip
                 skipped += 1
                 continue
             logger.info(
-                "duplicate moved to trash", extra={"audio_file_id": str(audio.id), "to": str(destination)}
+                "duplicate moved to quarantine",
+                extra={"audio_file_id": str(audio.id), "to": str(destination)},
             )
             db.delete(audio)
             removed += 1
         db.flush()
     group.status, group.resolution = "resolved", "merged"
-    group.resolved_at, group.resolved_by_id = utcnow(), user.id
+    group.resolved_at, group.resolved_by_id = utcnow(), user.id if user else None
     from sonara.services.discovery.smart import mark_dirty
 
     mark_dirty(db)

@@ -37,6 +37,7 @@ Sonara has two kinds of configuration:
 | `SONARA_SECRET_KEY` | auto | ≥ 32 characters. If unset, generated once and stored in `$SONARA_CONFIG_DIR/secret.key`. Changing it invalidates stored third-party credentials. |
 | `SONARA_SETUP_TOKEN` | — | Required by the wizard to create the first admin, if set. |
 | `SONARA_PUBLIC_URL` | — | External URL (used in links, and accepted as a browser origin for the Connect WebSocket when a proxy rewrites the `Host` header). |
+| `SONARA_ACOUSTID_API_KEY` | — | Your own AcoustID application key ([register one](https://acoustid.org/new-application)). Lets recognition look unidentified music up on AcoustID (free for non-commercial use). Without it, only Sonara's own fingerprint database is used. |
 | `SONARA_LASTFM_API_KEY` | — | Your own Last.fm API key ([create one](https://www.last.fm/api/account/create)). With `lastfm` in the library enrichment providers, Last.fm tags fill in genres and suggest moods. Kept out of the settings API on purpose. |
 | `SONARA_MAX_TRANSCODES` | `2` | FFmpeg transcodes running at once per API process. When all are busy, listeners get the original file if their browser can play it. |
 | `SONARA_OIDC_CLIENT_SECRET` | — | Client secret for single sign-on, if your identity provider gives the client one (confidential client). Leave it unset for public clients, which use PKCE alone. Never stored in the database. |
@@ -74,6 +75,8 @@ Edited in *Settings → Server* or via `PUT /api/v1/settings/{group}`. See [API.
 | `backups` | Scheduled backups: `enabled` (default on), `interval` (`daily`/`weekly`), `keep` (default 7), `include_secret_key`, `include_artwork`. See [BACKUPS.md](BACKUPS.md). |
 | `maintenance` | `maintenance_mode` with a `message` (only administrators can use Sonara meanwhile), and `check_for_updates` (daily GitHub release check, default off). |
 | `notifications` | `webhooks_enabled` (default on) lets users send their notifications to Discord or other services; `allow_private_networks` (default off) also allows `http://` and private-network addresses for services on your own network. Loopback and link-local addresses are always refused. |
+| `recognition` | Recognizing unidentified music: `enabled`, `auto_queue` (find unidentified tracks automatically), `acoustid` (allow AcoustID lookups when `SONARA_ACOUSTID_API_KEY` is set), `auto_apply` with `auto_apply_score` (default 0.9). Editable with `metadata.edit`. |
+| `duplicates` | `action` for tier 1–2 duplicates (`ask` by default; `keep_both`, `keep_best`, `keep_original`, `keep_smallest`, `prefer_lossless`, `quarantine`, `ignore`), `min_confidence` (default 0.97), `show_related`. Files are never deleted. Editable with `library.manage`. |
 | `lyrics` | `lrclib_enabled` (default on: LRCLIB is free and needs no key), `prefetch` (background lookups, default on), `write_sidecar` (also save fetched synced lyrics as `.lrc` files in managed roots, default off). Editable with `metadata.edit`. |
 
 ### Connecting Spotify

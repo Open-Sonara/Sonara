@@ -64,5 +64,6 @@ Development only: pytest (MIT), pytest-cov (MIT), fakeredis (BSD-3-Clause), ruff
 | Spotify Web API | Playlist metadata import (never audio) | Spotify Developer Terms; operator supplies their own app credentials |
 | YouTube (via yt-dlp) | Playlist enumeration and acquisition from sources the operator authorizes | Platform terms apply; operator responsibility |
 | MusicBrainz / Cover Art Archive | Metadata and artwork | CC0 (core data) / per-image licenses; rate limit 1 req/s with descriptive User-Agent |
+| AcoustID | Recognizing unidentified music by fingerprint (compressed fingerprint and duration only, never audio) | Free for non-commercial use with the operator's own application key; 3 requests/s. Paid recognition services are never required |
 | LRCLIB | Synced/plain lyrics, cached locally | Free public API, no key; descriptive User-Agent requested; lyrics rights remain with their owners |
 | Last.fm | Tags, artist info | Last.fm API terms; operator supplies API key |

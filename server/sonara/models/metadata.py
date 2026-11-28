@@ -9,6 +9,7 @@ from typing import Any
 from sqlalchemy import (
     BigInteger,
     Boolean,
+    CheckConstraint,
     Float,
     ForeignKey,
     Index,
@@ -303,12 +304,83 @@ class AudioFingerprint(Base):
     created_at: Mapped[datetime] = mapped_column(server_default=func.now(), nullable=False)
 
 
+class RecordingFingerprint(UUIDPrimaryKey, Timestamps, Base):
+    """The permanent local fingerprint database: one row per distinct audio file content (by checksum).
+
+    Rows outlive the files they came from (unless an administrator deletes them), so a recording that comes back
+    under another name or format is recognized locally. Only fingerprints Sonara generated itself are stored,
+    never third-party recognition signatures.
+    """
+
+    __tablename__ = "recording_fingerprints"
+
+    algorithm: Mapped[str] = mapped_column(String(16), nullable=False, server_default="chromaprint")
+    algorithm_version: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default="1")
+    fingerprint: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    duration_s: Mapped[float | None] = mapped_column(Float)
+    sample_rate_hz: Mapped[int | None] = mapped_column(Integer)
+    channels: Mapped[int | None] = mapped_column(SmallInteger)
+    codec: Mapped[str | None] = mapped_column(String(24))
+    file_sha256: Mapped[bytes] = mapped_column(LargeBinary(32), nullable=False)
+    file_size: Mapped[int | None] = mapped_column(BigInteger)
+    track_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("tracks.id", ondelete="SET NULL"))
+    musicbrainz_recording_id: Mapped[uuid.UUID | None]
+    isrc: Mapped[str | None] = mapped_column(String(15))
+    # How sure the link to a recording is: 1.0 for tagged or verified files, lower for recognized ones.
+    confidence: Mapped[float] = mapped_column(Float, nullable=False, server_default=text("1"))
+    source: Mapped[str] = mapped_column(String(16), nullable=False, server_default="local")
+
+    __table_args__ = (
+        Index("uq_recording_fingerprints_file", "file_sha256", "algorithm", "algorithm_version", unique=True),
+        Index("ix_recording_fingerprints_duration", "duration_s"),
+        Index("ix_recording_fingerprints_track", "track_id"),
+    )
+
+
+class TrackRecognition(UUIDPrimaryKey, Timestamps, Base):
+    """A recognition job for a track whose identity is unknown or doubtful, and its result."""
+
+    __tablename__ = "track_recognitions"
+
+    track_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tracks.id", ondelete="CASCADE"), nullable=False)
+    # queued | matched | review | no_match | failed | applied | rejected
+    status: Mapped[str] = mapped_column(String(16), nullable=False, server_default="queued")
+    reason: Mapped[str] = mapped_column(String(32), nullable=False)  # why the track counts as unidentified
+    candidates: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'[]'::jsonb")
+    )
+    best_score: Mapped[float | None] = mapped_column(Float)
+    applied_recording_id: Mapped[uuid.UUID | None]
+    providers: Mapped[list[str]] = mapped_column(
+        ARRAY(String(24)), nullable=False, server_default=text("'{}'")
+    )
+    error: Mapped[str | None] = mapped_column(Text)
+    attempts: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default="0")
+    next_attempt_at: Mapped[datetime | None]
+    decided_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    decided_at: Mapped[datetime | None]
+
+    __table_args__ = (
+        Index("uq_track_recognitions_track", "track_id", unique=True),
+        Index("ix_track_recognitions_status", "status", "next_attempt_at"),
+        CheckConstraint(
+            "status IN ('queued', 'matched', 'review', 'no_match', 'failed', 'applied', 'rejected')",
+            name="status",
+        ),
+    )
+
+
 class DuplicateGroup(UUIDPrimaryKey, Timestamps, Base):
     """Tracks that are the same recording (or identical files), found by identifiers or fingerprints."""
 
     __tablename__ = "duplicate_groups"
 
-    kind: Mapped[str] = mapped_column(String(16), nullable=False)  # identical | same_recording | possible
+    # Tier 1 exact (same file contents), 2 identical (same recording by fingerprint), 3 probable
+    # (same_recording by fingerprint or identifiers, possible by metadata only), 4 related (other versions).
+    kind: Mapped[str] = mapped_column(
+        String(16), nullable=False
+    )  # exact | identical | same_recording | possible | related
+    tier: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default="3")
     status: Mapped[str] = mapped_column(String(16), nullable=False, server_default="open")  # open | resolved
     resolution: Mapped[str | None] = mapped_column(String(16))  # merged | kept_both
     confidence: Mapped[float] = mapped_column(Float, nullable=False)

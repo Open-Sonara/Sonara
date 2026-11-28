@@ -50,6 +50,39 @@ def fingerprint_file(path: Path) -> tuple[float, np.ndarray]:
     return parse_output(done.stdout)
 
 
+def compressed_fingerprint(path: Path) -> tuple[float, str]:
+    """(duration, Chromaprint's compressed base64 fingerprint), the form AcoustID lookups take."""
+    binary = fpcalc_binary()
+    if binary is None:
+        raise FingerprintError("fpcalc (Chromaprint) is not installed")
+    flags = int(getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)) if sys.platform == "win32" else 0
+    try:
+        done = subprocess.run(  # noqa: S603 - fixed argument list, no shell
+            [binary, "-json", "-length", str(LENGTH_S), str(path)], capture_output=True, timeout=TIMEOUT_S,
+            check=False, creationflags=flags,
+        )  # fmt: skip
+    except subprocess.TimeoutExpired as exc:
+        raise FingerprintError("fingerprinting took too long") from exc
+    if done.returncode != 0:
+        raise FingerprintError("fpcalc failed")
+    try:
+        data = json.loads(done.stdout)
+        return float(data.get("duration") or 0.0), str(data["fingerprint"])
+    except (ValueError, KeyError, TypeError) as exc:
+        raise FingerprintError("fpcalc returned an unreadable fingerprint") from exc
+
+
+def file_checksum(path: Path, chunk: int = 1 << 20) -> bytes:
+    """SHA-256 of the file's bytes (identifies exact copies)."""
+    import hashlib
+
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        while block := handle.read(chunk):
+            digest.update(block)
+    return digest.digest()
+
+
 def parse_output(stdout: bytes) -> tuple[float, np.ndarray]:
     try:
         data = json.loads(stdout)

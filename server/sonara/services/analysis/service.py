@@ -91,7 +91,7 @@ def last_problem() -> str | None:
     return value.decode() if isinstance(value, bytes) else (str(value) if value else None)
 
 
-def _path(audio: AudioFile) -> Path:
+def audio_path(audio: AudioFile) -> Path:
     try:
         return safe_join(Path(audio.library_root.path), audio.relative_path)
     except PathNotAllowed as exc:
@@ -103,7 +103,7 @@ def analyze(db: Session, audio: AudioFile, *, max_minutes: int) -> AudioFeatures
     values: dict[str, object] = {"analyzer_version": ANALYZER_VERSION, "file_size": audio.size_bytes,
                                  "file_mtime": audio.mtime, "analyzed_at": utcnow()}  # fmt: skip
     try:
-        path = _path(audio)
+        path = audio_path(audio)
         if not path.is_file():
             raise decode.DecodeError("the file is missing on disk")
         result = decode.analyze_file(path, channels=audio.channels or 2, max_seconds=max_minutes * 60)
@@ -172,7 +172,7 @@ def fingerprint(db: Session, audio: AudioFile) -> AudioFingerprint:
     values: dict[str, object] = {"algorithm": "chromaprint", "file_size": audio.size_bytes,
                                  "file_mtime": audio.mtime, "created_at": utcnow()}  # fmt: skip
     try:
-        duration, raw = fp.fingerprint_file(_path(audio))
+        duration, raw = fp.fingerprint_file(audio_path(audio))
     except (fp.FingerprintError, decode.DecodeError) as exc:
         values.update(status="failed", error=str(exc)[:500], duration_s=None, fingerprint=None)
     else:
@@ -183,6 +183,10 @@ def fingerprint(db: Session, audio: AudioFile) -> AudioFingerprint:
         .on_conflict_do_update(index_elements=[AudioFingerprint.audio_file_id], set_=values)
     )
     db.flush()
+    if values["status"] == "ok":
+        from sonara.services.recognition import store
+
+        store.remember(db, audio, audio_path(audio), duration, raw)
     row = db.get(AudioFingerprint, audio.id, populate_existing=True)
     assert row is not None
     return row
@@ -240,6 +244,9 @@ def run_pending(*, max_files: int = 500, budget_s: float = 540.0) -> dict[str, i
                 return {"unavailable": 1}
             analysis_ids = due_files(db, max_files) if have_ffmpeg else []
             fingerprint_ids = due_fingerprints(db, max_files) if have_fpcalc else []
+            from sonara.services.recognition import store
+
+            checksum_ids = store.backfill_due(db, max_files)
         for audio_id in analysis_ids:
             if time.monotonic() - started > budget_s:
                 break
@@ -271,11 +278,29 @@ def run_pending(*, max_files: int = 500, budget_s: float = 540.0) -> dict[str, i
                     logger.exception("fingerprinting failed", extra={"audio_file_id": str(audio_id)})
                     db.rollback()
                     result["error"] = result.get("error", 0) + 1
-        if result.get("fingerprinted") or result.get("ok"):
+        for audio_id in checksum_ids:  # files fingerprinted before the fingerprint database existed
+            if time.monotonic() - started > budget_s:
+                break
+            with session_factory() as db:
+                audio = db.get(AudioFile, audio_id)
+                try:
+                    if audio is not None and store.backfill(db, audio, audio_path(audio)):
+                        db.commit()
+                        result["checksummed"] = result.get("checksummed", 0) + 1
+                except decode.DecodeError:
+                    db.rollback()
+        if result.get("fingerprinted") or result.get("checksummed"):
+            from sonara.services.recognition.service import settings as recognition_settings
+            from sonara.worker import dispatch
+
+            with session_factory() as db:
+                if recognition_settings(db).enabled:
+                    dispatch.send_now("recognition.run", {}, "default")
+        if result.get("fingerprinted") or result.get("ok") or result.get("checksummed"):
             from sonara.services.discovery.smart import mark_dirty
 
             with session_factory() as db:
-                if result.get("fingerprinted"):
+                if result.get("fingerprinted") or result.get("checksummed"):
                     duplicates.detect(db)
                 mark_dirty(db)  # BPM, key, energy and moods may have changed
                 db.commit()

@@ -559,12 +559,48 @@ Measured: integrated loudness (ITU-R BS.1770 / EBU R128, LUFS), loudness range (
 
 ## Duplicates ✅ (`library.manage`)
 
-Tracks are duplicates when they are the same **recording**: the same ISRC or MusicBrainz recording id (same version tags, durations within 3 s), or Chromaprint fingerprints that match (similarity ≥ 0.85 at the best alignment, so leading silence and different encodings don't matter). `kind` is `identical` (fingerprints match ≥ 0.98 and the files are the same size), `same_recording`, or `possible` (same title, primary artist, version and duration within 2 s, but no fingerprint to confirm). Different recordings of the same song — live, remix… versions, or fingerprints that don't match — are never flagged. Detection runs after scans that change files and after fingerprinting; "keep both" decisions are remembered.
+Duplicates come in four **tiers**:
 
-- `GET /library/duplicates?status=open|resolved&limit=50&offset=0` → `{ items: [Group], total }`; `Group` = `{ id, kind, status, resolution (merged | kept_both), confidence, suggested_keep_track_id, members: [{ track: Track, reasons: [isrc | musicbrainz | fingerprint | metadata], similarity, file_count }], created_at, resolved_at }`. The suggested track is the best quality (lossless, bit depth, sample rate, bitrate, size).
+| Tier | `kind` | Found by |
+|------|--------|----------|
+| 1 | `exact` | identical file contents (same SHA-256 checksum) |
+| 2 | `identical` | the same recording by Chromaprint fingerprint (similarity ≥ 0.95 for every link), whatever the name, codec or bitrate |
+| 3 | `same_recording` / `possible` | the same ISRC or MusicBrainz recording id (same version tags, durations within 3 s) or fingerprints that match ≥ 0.85; `possible`: same title, primary artist, version and duration within 2 s with no fingerprint to confirm |
+| 4 | `related` | other versions of the same song (title and primary artist match, but a different version, a different duration or fingerprints that differ). Not duplicates: they can only be dismissed, never merged |
+
+Fingerprints are compared at the best alignment, so leading silence and different encodings don't matter. Detection runs after scans that change files and after fingerprinting; "keep both" decisions are remembered. With the `duplicates` settings below, tier 1 and 2 groups can be resolved automatically; tiers 3 and 4 always wait for a person.
+
+- `GET /library/duplicates?status=open|resolved&tier=&limit=50&offset=0` → `{ items: [Group], total, tiers: { "1": n, "2": n, "3": n, "4": n } }`. Without `tier`, tiers 1–3 are listed (ordered by tier, then confidence); `tier=4` lists related recordings. `Group` = `{ id, kind, tier, status, resolution (merged | kept_both), confidence, suggested_keep_track_id, members: [{ track: Track, reasons: [checksum | isrc | musicbrainz | fingerprint | metadata | other_version | same_song], similarity, file_count }], created_at, resolved_at }`. The suggested track is the best quality (lossless, bit depth, sample rate, bitrate, size). Tier 2 confidence is the weakest link's similarity; tier 1 is 1.0.
 - `POST /library/duplicates/scan` → `202` — run detection now.
 - `GET /library/duplicates/{id}` → `Group`.
-- `POST /library/duplicates/{id}/resolve` body `{ action: "keep_both" | "merge", keep_track_id?, remove_files? }` → `{ group, kept_track_id, merged, files_moved_to_trash, files_left_in_place }`. **Merge** keeps one track (default: the suggested one); the other tracks' files become additional files of it, and playlist entries, favorites, ratings, play statistics, listening history, queue entries and import/subscription/download links move to it. **Files are not deleted**: with `remove_files: true`, the other files in writable libraries are moved to `{SONARA_DATA_DIR}/trash/<date>/<library>/…`; files in read-only libraries are left in place. `409` if the group was already resolved.
+- `POST /library/duplicates/{id}/resolve` body `{ action: "keep_both" | "merge", keep_track_id?, remove_files? }` → `{ group, kept_track_id, merged, files_moved_to_trash, files_left_in_place }`. **Merge** keeps one track (default: the suggested one); the other tracks' files become additional files of it, and playlist entries, favorites, ratings, play statistics, listening history, queue entries and import/subscription/download links move to it. **Files are not deleted**: with `remove_files: true`, the other files in writable libraries are moved to `{quarantine}/duplicates/<date>/<library>/…` (`SONARA_QUARANTINE_DIR`, default `/data/quarantine`; `files_moved_to_trash` counts them); files in read-only libraries are left in place. `409` if the group was already resolved, or when merging related recordings (tier 4).
+
+**Settings group `duplicates`** (`library.manage`): `{ "action": "ask", "min_confidence": 0.97, "show_related": true }`. `action` ∈ `ask` (default: everything waits for review) · `keep_both` · `keep_best` (merge, keeping the best quality) · `keep_original` (the track added first) · `keep_smallest` · `prefer_lossless` (a lossless track, the earliest added) · `quarantine` (like `keep_best`, and the other files move to the quarantine folder) · `ignore` (no duplicate suggestions at all). Automatic actions apply only to tier 1 and 2 groups whose confidence is at least `min_confidence` (0.9–1.0); they are recorded in the audit log and announced to library managers. `show_related` turns tier 4 suggestions on or off.
+
+## Recognition ✅ (`metadata.edit`)
+
+Recognizes music whose identity is unknown. A track is **unidentified** when it has no MusicBrainz recording id and its title came from the file name (`reason: "untagged"`), its title is a placeholder like `track01`, `Audio_123456` or `unknown song` (`generic_title`), or it has no real artist (`unknown_artist`). The `recognition.run` schedule (every 30 minutes, and right after fingerprinting) queues them and, for each:
+
+1. uses the file's Chromaprint fingerprint and SHA-256 checksum (computed then if the analysis runner hasn't yet),
+2. asks Sonara's own fingerprint database: identical copies in the library, then every stored fingerprint of a compatible duration (±3 s). A match with an identified library track copies that track's identity; a match with a remembered recording gives its MusicBrainz id,
+3. when the local answer isn't conclusive and `SONARA_ACOUSTID_API_KEY` is set (with `acoustid` on), sends the compressed fingerprint and duration (never audio) to [AcoustID](https://acoustid.org) — free for non-commercial use, three requests a second, shared by all workers,
+4. merges the candidates per recording and decides: a candidate at or above `auto_apply_score` that leads any *different* song by at least 0.1 is `matched` (and applied when `auto_apply` is on); anything from 0.5 waits for review (`review`); otherwise `no_match`, tried again after 30 days.
+
+Applying writes the identity as the track's `recognition` source (verified, so it ranks as `authoritative` above placeholder tags; locked fields never change), re-categorizes the track, links the stored fingerprint to the recording and asks MusicBrainz enrichment for the full details (release, genres, artwork) by that recording id. It is recorded in the change history as `action: "recognize"`. Library managers get a notification after runs that identified tracks or left some for review. Organizing recognized files into folders comes with the Sonara Inbox (Phase 12); microphone recognition and paid providers are not part of this build.
+
+**Job** = `{ id, status, reason, best_score, candidates: [Candidate], providers, error, attempts, next_attempt_at, decided_at, created_at, updated_at, track: Track }`; `status` ∈ `queued` | `matched` | `review` | `no_match` | `failed` | `applied` | `rejected`. **Candidate** = `{ key, provider (local | acoustid), providers, score (0–1), method (fingerprint | checksum), recording_id, track_id, title, artist, album, duration_s }` — `track_id` is the identified library track that is the same recording.
+
+- `GET /recognition/summary` → `{ unidentified, jobs: { status: n }, needs_review, potential_duplicates, fingerprints: { total, identified, orphaned }, fpcalc_available, acoustid_configured, problem }` — `problem` is the last provider error (e.g. a rejected AcoustID key).
+- `GET /recognition?status=&limit=50&offset=0` → `{ items: [Job], total }`; `status` also accepts `needs_review` (`matched` + `review`). Best scores first.
+- `POST /recognition/queue` body `{ track_ids?: [uuid], all_unidentified?: bool }` → `202 { queued }` — recognize these tracks (again), or every unidentified track (also retrying `no_match` and `failed` ones), and start a run.
+- `GET /recognition/{id}` → `Job`.
+- `POST /recognition/{id}/apply` body `{ candidate?: key }` → `Job` — apply a suggestion (the best one by default). `422` for an unknown key, `409` when there is nothing to apply.
+- `POST /recognition/{id}/reject` → `Job` — none is right; the track is left alone and not retried automatically.
+- `POST /recognition/approve` body `{ ids: [uuid] }` (up to 200) → `{ applied, skipped }` — bulk approval of each job's best suggestion (`matched` and `review` jobs only).
+- `GET /recognition/fingerprints/summary` (`system.manage`) → `{ total, identified, orphaned }`.
+- `DELETE /recognition/fingerprints?scope=orphaned|all` (`system.manage`) → `{ deleted }`. Fingerprints are otherwise kept permanently, also after their files are gone (`orphaned`), so a recording that returns under another name is recognized locally.
+
+**Settings group `recognition`** (`metadata.edit`): `{ "enabled": true, "auto_queue": true, "acoustid": true, "auto_apply": true, "auto_apply_score": 0.9 }` — `auto_queue` finds unidentified tracks on every run (otherwise only queued ones are processed), `acoustid` allows AcoustID lookups when a key is configured, `auto_apply_score` (0.5–1.0).
 
 ## MusicBrainz enrichment ✅ (`metadata.edit`)
 

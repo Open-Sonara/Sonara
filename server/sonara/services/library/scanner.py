@@ -481,6 +481,8 @@ class ScanRunner:
                 if audio is None:
                     audio = AudioFile(library_root_id=root_id, relative_path=found.relative)
                     db.add(audio)
+                elif audio.size_bytes != found.size or audio.mtime != found.mtime:
+                    audio.content_hash = None  # recomputed with the next fingerprint
                 audio.size_bytes = found.size
                 audio.mtime = found.mtime
                 audio.codec = meta.codec[:24]

@@ -42,10 +42,12 @@ from sonara.models.metadata import (
     MetadataLock,
     Mood,
     MoodAlias,
+    RecordingFingerprint,
     TrackEnrichment,
     TrackGenre,
     TrackLanguage,
     TrackMood,
+    TrackRecognition,
     TrackSource,
 )
 from sonara.models.playback import (
@@ -109,6 +111,7 @@ __all__ = [
     "PlaylistMember",
     "ProviderAccount",
     "RecommendationHide",
+    "RecordingFingerprint",
     "Role",
     "RolePermission",
     "ScheduledTask",
@@ -125,6 +128,7 @@ __all__ = [
     "TrackLanguage",
     "TrackLyrics",
     "TrackMood",
+    "TrackRecognition",
     "TrackSource",
     "TrackTag",
     "TwoFactor",

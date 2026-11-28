@@ -120,8 +120,8 @@ def test_detection_by_identifiers_metadata_and_fingerprints(lib: ApiClient, db: 
     result = analysis.run_pending()
     assert result["fingerprinted"] == 7
     found = groups(lib)
-    kinds = sorted(g["kind"] for g in found)
-    assert kinds == ["same_recording", "same_recording"]
+    kinds = sorted((g["tier"], g["kind"]) for g in found)
+    assert kinds == [(2, "identical"), (3, "same_recording")]  # the re-encoded copy matches at >= 0.95
     by_prints = next(g for g in found if any("fingerprint" in m["reasons"] for m in g["members"]))
     assert sorted(m["track"]["title"] for m in by_prints["members"]) == ["Real Name", "Track 01"]
     assert by_prints["confidence"] > 0.9
@@ -191,8 +191,8 @@ def test_merge_can_move_other_files_to_trash(lib: ApiClient, db: Session, music_
     assert r.status_code == 200, r.text
     assert (r.json()["files_moved_to_trash"], r.json()["files_left_in_place"]) == (1, 0)
     assert not (music_dir / "mp3" / "song.mp3").exists()
-    trashed = list((get_settings().data_dir / "trash").rglob("song.*.mp3"))
-    assert len(trashed) == 1
+    quarantined = list((get_settings().resolved_quarantine_dir / "duplicates").rglob("song.*.mp3"))
+    assert len(quarantined) == 1
     bad = lib.post(f"/api/v1/library/duplicates/{group['id']}/resolve", json={"action": "merge"})
     assert bad.status_code == 409
 

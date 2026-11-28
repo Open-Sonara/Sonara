@@ -135,7 +135,7 @@ A **recording as it appears in the library**. One track may have several `audio_
 | relative_path | text | relative to the root; unique per root |
 | size_bytes | bigint | |
 | mtime | timestamptz | change detection |
-| content_hash | bytea null | BLAKE2b of file content (duplicate detection); computed lazily |
+| content_hash | bytea null | SHA-256 of the file content (tier 1 duplicates, fingerprint database); computed with the fingerprint, cleared when the file changes |
 | codec / container | text | from FFprobe |
 | bitrate_kbps / sample_rate_hz / bit_depth / channels | int null | |
 | lossless | bool | true only for genuinely lossless codecs |
@@ -188,8 +188,14 @@ Custom tags shared across the library. `tags`: `id`, `name`, `slug` unique, `cre
 ### `audio_fingerprints` — Phase 6 (implemented, migration 0012)
 `audio_file_id` PK/FK (cascade), `algorithm` (`chromaprint`), `status` (`ok`/`failed`), `error`, `duration_s`, `fingerprint` bytea (raw 32-bit values, little-endian, first 120 s), `file_size` + `file_mtime` (the file version fingerprinted), `created_at`.
 
+### `recording_fingerprints` — Phase 11 (implemented, migration 0022)
+The permanent local fingerprint database, one row per distinct file content: `id`, `algorithm` (`chromaprint`), `algorithm_version`, `fingerprint` bytea (raw 32-bit values, first 120 s), `duration_s`, `sample_rate_hz`, `channels`, `codec`, `file_sha256` (32 bytes), `file_size`, `track_id` (FK set null: rows outlive their files), `musicbrainz_recording_id`, `isrc`, `confidence` (1.0 for tagged/verified recordings, the match score for recognized ones, 0.5 while unknown), `source` (`local`: only fingerprints Sonara computed itself), timestamps. Unique `(file_sha256, algorithm, algorithm_version)`; indexes on `duration_s` and `track_id`. Deleted only by an administrator.
+
+### `track_recognitions` — Phase 11 (implemented, migration 0022)
+One recognition job per track: `id`, `track_id` (unique, FK cascade), `status` (`queued`/`matched`/`review`/`no_match`/`failed`/`applied`/`rejected`), `reason` (`untagged`/`generic_title`/`unknown_artist`/`requested`), `candidates` jsonb (best first, up to 8, with the values applying would write), `best_score`, `applied_recording_id`, `providers varchar[]`, `error`, `attempts`, `next_attempt_at`, `decided_by_id` (FK set null), `decided_at`, timestamps. Index `(status, next_attempt_at)`.
+
 ### `duplicate_groups` / `duplicate_members` / `duplicate_ignores` — Phase 6 (implemented, migration 0012)
-`duplicate_groups`: `id`, `kind` (`identical`/`same_recording`/`possible`), `status` (`open`/`resolved`), `resolution` (`merged`/`kept_both`), `confidence`, `signature` (hash of the member set), `resolved_at`, `resolved_by_id`, timestamps; open groups are rebuilt by each detection run. `duplicate_members`: (`group_id`, `track_id`) PK, `reasons text[]`, `similarity`. `duplicate_ignores`: (`track_a`, `track_b`) PK (ordered pair), `created_by_id`, `created_at` — pairs a person kept, never flagged again.
+`duplicate_groups`: `id`, `kind` (`exact`/`identical`/`same_recording`/`possible`/`related`), `tier` (1 exact, 2 identical, 3 same_recording or possible, 4 related; migration 0022), `status` (`open`/`resolved`), `resolution` (`merged`/`kept_both`), `confidence`, `signature` (hash of the member set), `resolved_at`, `resolved_by_id`, timestamps; open groups are rebuilt by each detection run. `duplicate_members`: (`group_id`, `track_id`) PK, `reasons text[]`, `similarity`. `duplicate_ignores`: (`track_a`, `track_b`) PK (ordered pair), `created_by_id`, `created_at` — pairs a person kept, never flagged again.
 
 ### `track_lyrics` — Phase 8 (implemented, migration 0015)
 `track_id` PK/FK (cascade), `status` (`found`/`none`/`instrumental`/`error`), `source` (`user`/`embedded`/`sidecar`/`lrclib`; null when nothing was found), `synced_lrc` text null (LRC with timestamps), `plain_text` text null, `provider_id` null (LRCLIB id), `language` null, `offset_ms` int default 0 (positive shows lines later), `locked` bool (hand edits are never replaced automatically), `error` null, `fetched_at` null (last LRCLIB lookup), `next_retry_at` null (when to ask LRCLIB again; null = no automatic retry), `updated_at`. Index (`status`, `next_retry_at`). One row per track that has lyrics or has been looked up. This table is the offline store: lyrics are part of database backups, and nothing is exported elsewhere unless `lyrics.write_sidecar` is on.

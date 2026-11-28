@@ -32,6 +32,7 @@ class MemberOut(Schema):
 class GroupOut(Schema):
     id: uuid.UUID
     kind: str
+    tier: int
     status: str
     resolution: str | None
     confidence: float
@@ -44,13 +45,14 @@ class GroupOut(Schema):
 class GroupsOut(Schema):
     items: list[GroupOut]
     total: int
+    tiers: dict[str, int] = Field(description="Groups per tier (1-4) with the requested status.")
 
 
 class ResolveIn(Schema):
     action: Literal["keep_both", "merge"]
     keep_track_id: uuid.UUID | None = None
     remove_files: bool = Field(
-        default=False, description="Move the other files of writable libraries to the trash."
+        default=False, description="Move the other files of writable libraries to the quarantine folder."
     )
 
 
@@ -74,7 +76,8 @@ def _group_out(db: DB, user: User, group: DuplicateGroup) -> GroupOut:
         ).all()
     ) if ids else {}  # fmt: skip
     return GroupOut(
-        id=group.id, kind=group.kind, status=group.status, resolution=group.resolution, confidence=group.confidence,
+        id=group.id, kind=group.kind, tier=group.tier, status=group.status, resolution=group.resolution,
+        confidence=group.confidence,
         suggested_keep_track_id=duplicates.best_track(db, ids) if ids else group.id,
         members=[MemberOut(track=outs[t.id], reasons=list(m.reasons or []), similarity=m.similarity,
                            file_count=int(files.get(t.id, 0))) for m, t in rows if t.id in outs],
@@ -87,11 +90,15 @@ def list_groups(
     db: DB,
     user: Manager,
     status_filter: Annotated[Literal["open", "resolved"], Query(alias="status")] = "open",
+    tier: Annotated[
+        int | None, Query(ge=1, le=4, description="Only this tier; tiers 1-3 when omitted.")
+    ] = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
     offset: Annotated[int, Query(ge=0, le=100000)] = 0,
 ) -> GroupsOut:
-    groups, total = duplicates.list_groups(db, status=status_filter, limit=limit, offset=offset)
-    return GroupsOut(items=[_group_out(db, user, g) for g in groups], total=total)
+    groups, total = duplicates.list_groups(db, status=status_filter, tier=tier, limit=limit, offset=offset)
+    return GroupsOut(items=[_group_out(db, user, g) for g in groups], total=total,
+                     tiers=duplicates.tier_counts(db, status=status_filter))  # fmt: skip
 
 
 @router.post("/scan", status_code=status.HTTP_202_ACCEPTED)

@@ -94,8 +94,8 @@ def _uuid(value: Any) -> uuid.UUID | None:
         return None
 
 
-def _embedded(db: Session, track_id: uuid.UUID) -> dict[str, Any]:
-    row = db.get(TrackSource, (track_id, "embedded"))
+def _embedded(db: Session, track_id: uuid.UUID, source: str = "embedded") -> dict[str, Any]:
+    row = db.get(TrackSource, (track_id, source))
     return dict(row.values or {}) if row else {}
 
 
@@ -109,7 +109,9 @@ def track_ref(db: Session, track: Track) -> matching.TrackRef:
         album=album.title if album else None,
         duration_ms=track.duration_ms,
         isrc=track.isrc,
-        musicbrainz_recording_id=embedded.get("mb_recording_id"),
+        # A recording recognized by its fingerprint is as good as one named in the tags.
+        musicbrainz_recording_id=embedded.get("mb_recording_id")
+        or _embedded(db, track.id, "recognition").get("mb_recording_id"),
         explicit=track.explicit,
     )
 

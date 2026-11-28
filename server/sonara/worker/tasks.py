@@ -118,6 +118,13 @@ def analysis_run(entity_id: str | None = None) -> dict[str, int]:
     return service.run_pending()
 
 
+@celery_app.task(name="recognition.run", queue="default")
+def recognition_run(entity_id: str | None = None) -> dict[str, int]:
+    from sonara.services.recognition import service
+
+    return service.run_pending()
+
+
 @celery_app.task(name="lyrics.fetch", queue="default")
 def lyrics_fetch(entity_id: str | None = None) -> dict[str, int]:
     from sonara.services.library import lyrics

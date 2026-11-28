@@ -4,6 +4,22 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Added
+- Recognition of unidentified music (Phase 11): tracks without tags, with placeholder titles (`track01`,
+  `Audio_123456`…) or without an artist are identified by their Chromaprint fingerprint, first against Sonara's
+  own permanent fingerprint database (identical copies, re-encodes, recordings that come back under another name),
+  then on AcoustID with your own key (`SONARA_ACOUSTID_API_KEY`). Confident matches are applied automatically,
+  the rest wait for review with play-while-you-review, bulk approval and rejection; MusicBrainz then fills in the
+  release, genres and artwork. `/api/v1/recognition`, the `recognition` settings group, migration 0022.
+- Duplicate tiers: exact file copies (checksum), identical recordings (fingerprint ≥ 0.95), probable duplicates,
+  and related recordings (other versions, listed separately and never merged). Optional automatic handling of
+  tier 1–2 duplicates (`duplicates` settings group: keep both, keep best, keep original, keep smallest, prefer
+  lossless, quarantine, ignore); files are never deleted.
+
+### Changed
+- Files removed when merging duplicates move to the quarantine folder (`/data/quarantine/duplicates`) instead of
+  `/data/trash`.
+
 ## [1.0.0] - 2026-11-28
 
 The first release: everything below, from the server foundation (Phase 1) to release preparation (Phase 10).
