@@ -6,9 +6,9 @@ Sonara is an open-source, self-hosted music streaming and library management pla
 
 No subscriptions, no ads, no mandatory cloud services.
 
-> **Project status: early development (Phase 1 of 10).** The server foundation (accounts, security, setup wizard API, library roots, scheduler) is implemented and tested; the web interface and container publishing are being completed. Music scanning and playback arrive in Phase 2. See [ROADMAP.md](ROADMAP.md) and [docs/PROGRESS.md](docs/PROGRESS.md).
+> **Project status: pre-release (Phase 9 of 10).** Phases 1–8 are implemented and tested: library scanning and streaming, playlists, imports and synchronization, categorization, discovery and the advanced player. Phase 9 (multi-user and statistics) has its server side done and its web interface under construction; Phase 10 prepares the first release. See [ROADMAP.md](ROADMAP.md) and [docs/PROGRESS.md](docs/PROGRESS.md).
 
-## Highlights (planned and in progress)
+## Highlights
 
 - Spotify-style interface with a persistent player, dark and light themes and artwork-driven colors.
 - Library scanning for MP3, FLAC, AAC/M4A, ALAC, Opus, Ogg Vorbis, WAV and more, with read-only library support.
@@ -16,8 +16,10 @@ No subscriptions, no ads, no mandatory cloud services.
 - YouTube playlist import and continuous synchronization, with acquisition only from sources the administrator authorizes.
 - Metadata enrichment (MusicBrainz, Cover Art Archive), automatic genre/mood/era/language categorization with confidence scores, and an editor with locks and undo.
 - Smart playlists, personalized mixes, artist/track radio — computed locally.
+- Gapless playback, crossfade, loudness normalization, an equalizer, on-demand transcoding, and Sonara Connect to move and control playback across your devices.
 - Lyrics: embedded, `.lrc`, and LRCLIB downloads stored for offline use.
-- Multi-user with roles, invitations, listening statistics and yearly "Wrapped" summaries.
+- Multi-user with roles, invitations, content restrictions, shared and collaborative playlists, listening statistics and "Wrapped" summaries.
+- A notification center that can also post to Discord or any webhook; optional two-factor sign-in and single sign-on (OpenID Connect).
 - One `docker compose up`, a single exposed port, AMD64 and ARM64 images.
 
 ## Quick start
