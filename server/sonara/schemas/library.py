@@ -70,6 +70,7 @@ def loudness_for(audio: Any, lufs: float | None) -> Loudness | None:
 
 class Segment(Schema):
     source_track_id: uuid.UUID
+    source_title: str | None = None
     start_ms: int
     end_ms: int
     source_stream_url: str

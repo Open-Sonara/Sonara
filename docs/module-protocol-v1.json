@@ -1,0 +1,364 @@
+{
+  "protocol_version": "1",
+  "request_prefix": "/sonara/v1",
+  "permissions": {
+    "library:read": {
+      "description": "Read the library: tracks, albums, artists, artwork, lyrics and search.",
+      "sonara_permissions": [
+        "library.view",
+        "library.stream"
+      ],
+      "scopes": [
+        "library:read"
+      ]
+    },
+    "library:write": {
+      "description": "Edit metadata, tags, ratings and favorites.",
+      "sonara_permissions": [
+        "library.view",
+        "metadata.edit"
+      ],
+      "scopes": [
+        "library:read",
+        "library:write"
+      ]
+    },
+    "playback:read": {
+      "description": "See what is playing (only for people who share their listening with modules).",
+      "sonara_permissions": [
+        "library.stream"
+      ],
+      "scopes": [
+        "playback:read"
+      ]
+    },
+    "playback:write": {
+      "description": "Control playback on devices.",
+      "sonara_permissions": [
+        "library.stream"
+      ],
+      "scopes": [
+        "playback:write"
+      ]
+    },
+    "playlists:read": {
+      "description": "Read playlists.",
+      "sonara_permissions": [
+        "library.view"
+      ],
+      "scopes": [
+        "playlists:read"
+      ]
+    },
+    "playlists:write": {
+      "description": "Create and edit playlists.",
+      "sonara_permissions": [
+        "library.view",
+        "playlists.create"
+      ],
+      "scopes": [
+        "playlists:read",
+        "playlists:write"
+      ]
+    },
+    "statistics:read": {
+      "description": "Read listening statistics.",
+      "sonara_permissions": [
+        "library.stream"
+      ],
+      "scopes": [
+        "statistics:read"
+      ]
+    },
+    "imports:create": {
+      "description": "Start playlist imports.",
+      "sonara_permissions": [
+        "imports.create"
+      ],
+      "scopes": [
+        "imports:write"
+      ]
+    },
+    "downloads:read": {
+      "description": "See the download queue.",
+      "sonara_permissions": [
+        "acquisition.request"
+      ],
+      "scopes": [
+        "downloads:read"
+      ]
+    },
+    "downloads:request": {
+      "description": "Request downloads from authorized sources.",
+      "sonara_permissions": [
+        "acquisition.request"
+      ],
+      "scopes": [
+        "downloads:read",
+        "downloads:write"
+      ]
+    },
+    "events:subscribe": {
+      "description": "Receive events (hooks).",
+      "sonara_permissions": [],
+      "scopes": []
+    },
+    "users:read": {
+      "description": "Receive user.created events (user name only).",
+      "sonara_permissions": [],
+      "scopes": []
+    }
+  },
+  "events": {
+    "track.discovered": {
+      "scope": "system",
+      "needs": "library:read"
+    },
+    "track.imported": {
+      "scope": "system",
+      "needs": "library:read"
+    },
+    "track.identification_requested": {
+      "scope": "system",
+      "needs": "library:read"
+    },
+    "track.metadata_updated": {
+      "scope": "system",
+      "needs": "library:read"
+    },
+    "track.analysis_completed": {
+      "scope": "system",
+      "needs": "library:read"
+    },
+    "track.duplicate_detected": {
+      "scope": "system",
+      "needs": "library:read"
+    },
+    "playlist.created": {
+      "scope": "user",
+      "needs": "playlists:read"
+    },
+    "playlist.updated": {
+      "scope": "user",
+      "needs": "playlists:read"
+    },
+    "playlist.sync_completed": {
+      "scope": "user",
+      "needs": "playlists:read"
+    },
+    "playback.started": {
+      "scope": "user",
+      "needs": "playback:read"
+    },
+    "playback.completed": {
+      "scope": "user",
+      "needs": "playback:read"
+    },
+    "discovery.requested": {
+      "scope": "user",
+      "needs": "library:read"
+    },
+    "library.scan_requested": {
+      "scope": "system",
+      "needs": "library:read"
+    },
+    "library.scan_completed": {
+      "scope": "system",
+      "needs": "library:read"
+    },
+    "download.requested": {
+      "scope": "system",
+      "needs": "downloads:read"
+    },
+    "download.completed": {
+      "scope": "system",
+      "needs": "downloads:read"
+    },
+    "rewind.generated": {
+      "scope": "user",
+      "needs": "statistics:read"
+    },
+    "user.created": {
+      "scope": "system",
+      "needs": "users:read"
+    },
+    "system.started": {
+      "scope": "system",
+      "needs": "events:subscribe"
+    }
+  },
+  "capabilities": {
+    "discovery_provider": {
+      "interface": "catalog provider interface (search, lookups, recommendations)",
+      "supported": true
+    },
+    "metadata_provider": {
+      "interface": "catalog provider interface (lookups) and events",
+      "supported": true
+    },
+    "external_service": {
+      "interface": "catalog provider interface",
+      "supported": true
+    },
+    "music_video_provider": {
+      "interface": "catalog provider interface (music videos)",
+      "supported": true
+    },
+    "recognition_provider": {
+      "interface": "recognition interface (identify fingerprints)",
+      "supported": true
+    },
+    "acquisition_provider": {
+      "interface": "events and the Inbox: authorized files are handed over through the inbox folder",
+      "supported": true
+    },
+    "library_scanner": {
+      "interface": "events and the REST API (imports, library)",
+      "supported": true
+    },
+    "filesystem_integration": {
+      "interface": "events and the Inbox",
+      "supported": true
+    },
+    "storage_integration": {
+      "interface": "events and the REST API",
+      "supported": true
+    },
+    "notification_integration": {
+      "interface": "events",
+      "supported": true
+    },
+    "automation_integration": {
+      "interface": "events and the REST API",
+      "supported": true
+    },
+    "ui_extension": {
+      "interface": "declarative user-interface extensions",
+      "supported": true
+    },
+    "audio_analysis": {
+      "interface": "events and the REST API",
+      "supported": true
+    },
+    "recommendation_engine": {
+      "interface": "catalog provider interface (recommendations) and discovery sections",
+      "supported": true
+    },
+    "export_provider": {
+      "interface": "events, the REST API and context actions",
+      "supported": true
+    },
+    "theme": {
+      "interface": "declarative theme colors",
+      "supported": true
+    },
+    "authentication_integration": {
+      "interface": "not available: modules can't sign people in",
+      "supported": false
+    }
+  },
+  "provider_capabilities": [
+    "track_search",
+    "album_search",
+    "artist_search",
+    "playlist_import",
+    "catalog_metadata",
+    "artwork",
+    "music_videos",
+    "audio_previews",
+    "recommendations"
+  ],
+  "provider_operations": [
+    "search_tracks",
+    "search_albums",
+    "search_artists",
+    "get_track",
+    "get_album",
+    "get_artist",
+    "get_playlist",
+    "get_recommendations",
+    "get_preview"
+  ],
+  "sonara_permissions": [
+    "library.view",
+    "library.stream",
+    "library.manage",
+    "library.scan",
+    "metadata.edit",
+    "playlists.create",
+    "imports.create",
+    "acquisition.request",
+    "acquisition.approve",
+    "system.view",
+    "system.manage"
+  ],
+  "frontend_keys": [
+    "sidebar",
+    "settings_panels",
+    "dashboard_cards",
+    "context_actions",
+    "page_actions",
+    "import_providers",
+    "discovery_sections",
+    "metadata_fields",
+    "rewind_cards",
+    "right_panels",
+    "themes"
+  ],
+  "config_field_types": [
+    "string",
+    "integer",
+    "number",
+    "boolean"
+  ],
+  "action_kinds": [
+    "context_action",
+    "page_action",
+    "import_provider"
+  ],
+  "block_types": [
+    "heading",
+    "text",
+    "stats",
+    "list",
+    "table",
+    "tracks",
+    "badge",
+    "link",
+    "button",
+    "divider"
+  ],
+  "badge_tones": [
+    "neutral",
+    "good",
+    "warning",
+    "bad"
+  ],
+  "theme_colors": [
+    "accent",
+    "accent_text",
+    "background",
+    "border",
+    "danger",
+    "focus",
+    "success",
+    "surface",
+    "surface_alt",
+    "text",
+    "text_muted",
+    "warning"
+  ],
+  "signature": {
+    "header": "X-Sonara-Signature",
+    "format": "sha256=<hex HMAC-SHA256(secret, '<timestamp>.<METHOD>.<path>.<body>')>",
+    "max_skew_s": 300,
+    "vector": {
+      "secret": "k",
+      "timestamp": "1",
+      "method": "post",
+      "path": "/p",
+      "body": "b",
+      "signature": "sha256=c72820576ec1464f7e3adfe2de0f8e1ad5111ce5f0ab80e2f0f75e9066604844"
+    }
+  }
+}

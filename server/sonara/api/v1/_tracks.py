@@ -73,12 +73,14 @@ def _segments(db: Session, ids: list[uuid.UUID]) -> dict[uuid.UUID, Any]:
     from sqlalchemy import select
 
     from sonara.core.sql import in_values
-    from sonara.models import VirtualTrack
+    from sonara.models import Track, VirtualTrack
     from sonara.schemas.library import Segment
 
-    return {v.track_id: Segment(source_track_id=v.source_track_id, start_ms=v.start_ms, end_ms=v.end_ms,
-                                source_stream_url=f"/api/v1/tracks/{v.source_track_id}/stream")
-            for v in db.scalars(select(VirtualTrack).where(in_values(VirtualTrack.track_id, ids)))}  # fmt: skip
+    rows = list(db.execute(select(VirtualTrack, Track.title).join(Track, Track.id == VirtualTrack.source_track_id)
+                           .where(in_values(VirtualTrack.track_id, ids))))  # fmt: skip
+    return {v.track_id: Segment(source_track_id=v.source_track_id, source_title=title, start_ms=v.start_ms,
+                                end_ms=v.end_ms, source_stream_url=f"/api/v1/tracks/{v.source_track_id}/stream")
+            for v, title in rows}  # fmt: skip
 
 
 def _with_video(db: Session, ids: list[uuid.UUID]) -> set[uuid.UUID]:

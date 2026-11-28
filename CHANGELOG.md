@@ -5,6 +5,12 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 ## [Unreleased]
 
 ### Added
+- Web (Phase 20): the compilation importer.
+  - An imports page and an editor with a timeline whose markers can be dragged or moved with the keyboard, a chapter table, tracklist pasting and boundary detection.
+  - A processing dialog for virtual tracks or split files, and a report.
+  - The player plays virtual tracks as spans of the original, with gapless playback and crossfade.
+  - Compilation settings.
+- `docs/module-protocol-v1.json`: a machine-readable description of the module protocol (permissions, events, capabilities, interface keys, block types, the signature format with a test vector), generated from the server and checked by its tests, for the SDKs to test against.
 - Web (Phase 19): module administration in Settings → Modules:
   - add a module by manifest or address, review it, decide permissions, enable and disable;
   - settings forms built from the module's schema, health and reload, updates, connection details, log, deliveries, and removal.
@@ -159,6 +165,7 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
   lossless, quarantine, ignore); files are never deleted.
 
 ### Fixed
+- Compilations: removing an import's virtual tracks also removes the album and artists made for them once nothing else uses them. `segment` carries `source_title`. An album's lengths are recorded as `chapter_origin: album` rather than `durations`.
 - Modules: a failed call to a module no longer turns into a server error (a reserved logging key), so unreachable modules can be enabled, checked, reconfigured and removed. A test now refuses reserved keys in log fields.
 - Saving preferences from an older copy no longer turns module sharing off or clears recent searches.
 - Webhook address hints hide everything after the first path segment, where services often put tokens.

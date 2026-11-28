@@ -1478,7 +1478,7 @@ Phase 20. Turns long recordings into tracks: album compilations, continuous DJ m
 
 **Processing** happens in the background and makes a playlist in the original order and a report. There are two modes:
 - **`virtual`:** each chapter becomes a track that plays its span of the original. Nothing is copied, and the original keeps its continuous listening.
-  - Tracks have `segment: { source_track_id, start_ms, end_ms, source_stream_url }`.
+  - Tracks have `segment: { source_track_id, source_title, start_ms, end_ms, source_stream_url }`, and `format` is `null` (a part owns no file of its own).
   - Players can play the original between those offsets. `GET /tracks/{id}/stream` sends the span as its own file, cut once with FFmpeg and cached. Without FFmpeg it returns 503 with that explanation.
   - Virtual tracks are available exactly when the original is. They can later be turned into files.
 - **`split`:** each chapter is cut into its own file with FFmpeg, tagged and checked for duplicates against the library (checksum and fingerprint), then stored in a writable library with its folder template. Needs FFmpeg and `library.manage`.
@@ -1506,10 +1506,11 @@ Phase 20. Turns long recordings into tracks: album compilations, continuous DJ m
 | `POST /compilations/{id}/process { mode: virtual \| split, root_id?, original: keep \| archive \| remove, create_playlist, accurate, skip_duplicates }` | → 202, status `processing`. Errors: 409 while the link is still downloading; 503 for `split` without FFmpeg. |
 | `POST /compilations/{id}/materialize { root_id? }` | Turn a finished virtual import into files (a new split import) |
 | `POST /compilations/{id}/cancel` | Cancel processing |
-| `DELETE /compilations/{id}?remove_virtual_tracks=` | Delete the import record. Files and playlists stay; with `remove_virtual_tracks` its virtual tracks (which own no file) go too. |
+| `DELETE /compilations/{id}?remove_virtual_tracks=` | Delete the import record. Files and playlists stay; with `remove_virtual_tracks` its virtual tracks (which own no file) go too, with the album and artists made for them once nothing else uses them. |
 
 `GET /compilations/{id}` returns:
 - `{ id, name, album, album_artist, chapter_origin, mode, status (draft | processing | completed | failed | cancelled), options, playlist_id, report, error, source, chapters, … }`.
+- `chapter_origin` says where the current chapters came from: `chapters` (embedded or video chapters), `cue`, `description`, `tracklist` (pasted timestamps), `json`, `album` (an album's track lengths), `durations` (pasted lengths), `silence`, or `manual` (saved from the editor).
 - `source` is `{ kind, track_id, url, provider, download_job_id, title, duration_ms, status (downloading | ready | failed), error, stream_url, has: { chapters, cue, description }, description }`.
 - Each chapter also has `id`, `position`, `status` (pending, done, duplicate, failed, skipped), `track_id` and `error`.
 

@@ -90,6 +90,8 @@ HOOK_EVENTS: dict[str, tuple[str, str]] = {
     "system.started": ("system", "events:subscribe"),
 }
 
+THEME_COLORS = frozenset({"background", "surface", "surface_alt", "text", "text_muted", "accent", "accent_text",
+                          "border", "danger", "success", "warning", "focus"})  # fmt: skip
 PROVIDER_CAPABILITIES = ("track_search", "album_search", "artist_search", "playlist_import", "catalog_metadata",
                          "artwork", "music_videos", "audio_previews", "recommendations")  # fmt: skip
 SONARA_PERMISSIONS = ("library.view", "library.stream", "library.manage", "library.scan", "metadata.edit",
@@ -159,10 +161,8 @@ class Theme(_Strict):
     @field_validator("colors")
     @classmethod
     def _colors(cls, value: dict[str, str]) -> dict[str, str]:
-        allowed = {"background", "surface", "surface_alt", "text", "text_muted", "accent", "accent_text", "border",
-                   "danger", "success", "warning", "focus"}  # fmt: skip
         for key, color in value.items():
-            if key not in allowed:
+            if key not in THEME_COLORS:
                 raise ValueError(f"unknown color {key!r}")
             if not re.fullmatch(r"#[0-9a-fA-F]{6}", color):
                 raise ValueError(f"{key}: use #rrggbb")

@@ -12,7 +12,15 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from sonara.models import AudioFile, CompilationImport, LibraryScan, RecordingFingerprint, Track, VirtualTrack
+from sonara.models import (
+    Album,
+    AudioFile,
+    CompilationImport,
+    LibraryScan,
+    RecordingFingerprint,
+    Track,
+    VirtualTrack,
+)
 from sonara.services.compilations import service as compilations
 from sonara.services.library import catalog, scanner
 from tests.audio import make_mp3
@@ -127,6 +135,7 @@ def test_virtual_tracks(lib: dict[str, Any], db: Session, dispatched: list[Any])
     assert [e["track"]["title"] for e in entries] == ["Opening Track", "Second Track", "Third Track"]
     second = entries[1]["track"]
     assert second["segment"]["source_track_id"] == mix["id"] and second["segment"]["start_ms"] == 30_000
+    assert second["segment"]["source_title"] == mix["title"] and second["format"] is None
     assert (
         second["artists"][0]["name"] == "Neon Coast"
         and entries[0]["track"]["artists"][0]["name"] == "DJ Someone"
@@ -138,6 +147,7 @@ def test_virtual_tracks(lib: dict[str, Any], db: Session, dispatched: list[Any])
     assert admin.get(f"/api/v1/tracks/{second['id']}/stream-info").json()["reason"] == "segment"
     # Deleting the import record keeps the tracks unless asked to remove the virtual ones (they own no file).
     other = admin.post("/api/v1/compilations", json={"track_id": mix["id"]}).json()
+    admin.patch(f"/api/v1/compilations/{other['id']}", json={"album": "Late Set"})
     admin.post(f"/api/v1/compilations/{other['id']}/parse", json={"text": TRACKLIST})
     admin.post(
         f"/api/v1/compilations/{other['id']}/process", json={"mode": "virtual", "create_playlist": False}
@@ -154,6 +164,9 @@ def test_virtual_tracks(lib: dict[str, Any], db: Session, dispatched: list[Any])
     )
     db.expire_all()
     assert all(db.get(Track, uuid.UUID(t)) is None for t in made)
+    # The album made for those parts went with them; the source's album stays.
+    assert db.scalar(select(Album).where(Album.title == "Late Set")) is None
+    assert db.scalar(select(Album).where(Album.title == "Night Drive Mix")) is not None
     # The original stays a track of its own; parts are not "orphans" and follow its availability.
     catalog.prune_orphans(db)
     db.commit()

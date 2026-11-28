@@ -333,7 +333,8 @@ def from_album(db: Session, imp: CompilationImport, *, album_id: uuid.UUID | Non
     source = db.get(CompilationSource, imp.source_id)
     parsed = parse.from_durations(durations_ms, titles or None, artists or None)
     checked = parse.normalize(parsed.chapters, source.duration_ms if source else None)
-    warnings = checked.warnings + set_chapters(db, imp, checked.chapters, origin="durations")
+    origin = "album" if album_id is not None else "durations"
+    warnings = checked.warnings + set_chapters(db, imp, checked.chapters, origin=origin)
     if source and source.duration_ms and abs(sum(durations_ms) - source.duration_ms) > 10_000:
         warnings.append("The lengths don't add up to the recording's length; check the boundaries.")
     return {"warnings": warnings, "errors": checked.errors}
@@ -480,7 +481,17 @@ def delete_import(db: Session, imp: CompilationImport, *, remove_virtual_tracks:
     if remove_virtual_tracks:
         made = list(db.scalars(select(VirtualTrack.track_id).where(VirtualTrack.import_id == imp.id)))
         if made:
+            from sonara.models import TrackArtist
+            from sonara.services.library.catalog import prune_entities
+
+            albums = [a for a in db.scalars(select(Track.album_id).where(Track.id.in_(made)).distinct()) if a]
+            artists = list(
+                db.scalars(select(TrackArtist.artist_id).where(TrackArtist.track_id.in_(made)).distinct())
+            )
             db.execute(delete(Track).where(Track.id.in_(made)))
+            db.flush()
+            # The album and artists made for the chapters go too once nothing else uses them.
+            prune_entities(db, album_ids=albums, artist_ids=artists)
     source = db.get(CompilationSource, imp.source_id)
     db.delete(imp)
     db.flush()
