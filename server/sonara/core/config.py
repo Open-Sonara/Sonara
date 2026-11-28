@@ -75,6 +75,11 @@ class Settings(BaseSettings):
     # Module directories: the official one and the community one. Each is the address of a registry.json (empty:
     # not used) and the Ed25519 public key its index must be signed with (base64 of the 32 raw bytes, or PEM).
     # Nothing is ever installed automatically; administrators choose releases in Administration > Modules.
+    # The Sonara registry (registry_version 2): one directory of modules, themes and templates, and the key its
+    # index is signed with. Entries signed with the official key (and their releases) count as official.
+    registry_url: str | None = Field(default=None, max_length=500)
+    registry_public_key: str | None = Field(default=None, max_length=500)
+    official_public_key: str | None = Field(default=None, max_length=500)
     official_modules_url: str | None = Field(default=None, max_length=500)
     official_modules_public_key: str | None = Field(default=None, max_length=500)
     community_modules_url: str | None = Field(default=None, max_length=500)

@@ -150,7 +150,7 @@ A **recording as it appears in the library**. One track may have several `audio_
 Unique `(library_root_id, relative_path)`. Index on `content_hash`.
 
 ### `artwork` — Phase 2
-`id`, `sha256` bytea unique, `mime_type`, `width`, `height`, `storage_path` (relative to artwork dir), `thumbnail_sizes int[]` (pre-rendered WebP sizes), `source` (`embedded`/`folder`/`cover_art_archive`/`user`/`generated`/`video`; `video` for video thumbnails since migration 0034), `dominant_colors jsonb` (palette for UI), `created_at`.
+`id`, `sha256` bytea unique, `mime_type`, `width`, `height`, `storage_path` (relative to artwork dir), `thumbnail_sizes int[]` (pre-rendered WebP sizes), `source` (`embedded`/`folder`/`cover_art_archive`/`user`/`generated`/`video`/`theme`; `video` for video thumbnails since migration 0034, `theme` for theme images since 0036), `dominant_colors jsonb` (palette for UI), `created_at`.
 
 ### `genres` — Phase 6 (implemented, migration 0009)
 `id`, `name`, `slug` unique, `parent_id` FK → genres null (restrict), `is_system`, `auto_created` (made from a file's genre tag), `needs_review`, `description`, timestamps. Migration 0009 seeds the specification's hierarchy (45 genres, deterministic UUIDv5 ids). "Uncategorized" is not stored: it is the set of tracks without genres.
@@ -210,6 +210,9 @@ One recognition job per track: `id`, `track_id` (unique, FK cascade), `status` (
 - `user_id` PK, `prefer_video`, `auto_acquire` (`never`/`requested`/`liked`/`playlists`/`artists`), `playlist_ids uuid[]`, `artist_ids uuid[]`, `quality`, `updated_at`.
 
 `download_jobs` gains `media` (`audio`/`video`) and `result_video_id`.
+
+### `themes` — Phase 25 (implemented, migration 0036)
+Installed theme packages: `id` (reverse-DNS, PK), `name`, `version`, `author`, `license`, `description`, `official`, `source` (`registry`/`upload`), `manifest_url`, `modes jsonb` (`dark`/`light` → the twelve color tokens, contrast-checked on install), `radius` (0–24), `font` (`system`/`serif`/`mono`/`rounded`), `preview_artwork_id` and `background_artwork_id` (FK artwork, set null), `enabled`, `installed_by_id`, timestamps. `user_preferences.theme_id` (FK themes, set null) is a person's choice. Templates are never stored: applying one creates a layout, smart playlist, widget or settings change.
 
 ### `video_captions` — Phase 23 (implemented, migration 0034)
 Captions of local and uploaded videos, stored as WebVTT: `id`, `video_id` (FK cascade; index), `language` (e.g. `en`, `pt-BR`; null when unknown), `label`, `source` (`sidecar`/`embedded`/`upload`), `origin` (the sidecar's path in the videos folder, or `stream:<n>` for an embedded subtitle stream; null for uploads; unique with `video_id` and `source` when set), `content` text (WebVTT, at most 2 MB), `created_by_id` (FK set null), timestamps. Sidecar and embedded rows follow their files on each scan; uploads stay until deleted.

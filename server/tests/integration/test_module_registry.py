@@ -109,7 +109,8 @@ def directory(monkeypatch: pytest.MonkeyPatch) -> Directory:
 def test_signed_directory_install_and_updates(client: TestClient, db: Session, directory: Directory) -> None:
     admin: ApiClient = complete_setup(client)
     listing = admin.get("/api/v1/modules/registry").json()
-    official, community = listing["directories"]
+    registry_dir, official, community = listing["directories"]
+    assert registry_dir["kind"] == "registry" and registry_dir["configured"] is False
     assert listing["configured"] and official["kind"] == "official" and community["configured"] is False
     assert official["verified"] and official["error"] is None and official["module_count"] == 1
     (entry,) = listing["modules"]
@@ -146,7 +147,7 @@ def test_signed_directory_install_and_updates(client: TestClient, db: Session, d
     directory.publish(
         {"1.0.0": manifest("1.0.0"), "1.1.0": manifest("1.1.0", description="Now says goodbye.")}
     )
-    assert registry.check() == {"modules": 1, "updates": 1, "failed": 0}
+    assert registry.check() == {"modules": 1, "themes": 0, "templates": 0, "updates": 1, "failed": 0}
     db.expire_all()
     module = db.get(Module, MODULE_ID)
     assert module is not None and module.version == "1.0.0" and module.update_available == "1.1.0"
@@ -187,15 +188,15 @@ def test_checksums_signatures_and_unsigned_directories(client: TestClient, db: S
     # A tampered index signature hides the directory.
     directory.publish({"1.0.0": manifest("1.0.0")}, tamper=True)
     listing = admin.post("/api/v1/modules/registry/refresh").json()
-    assert "signature" in listing["directories"][0]["error"]
+    assert "signature" in listing["directories"][1]["error"]
     get_redis().delete(f"{registry.CACHE_KEY}:official")
     listing = admin.get("/api/v1/modules/registry").json()
-    assert listing["modules"] == [] and "signature" in listing["directories"][0]["error"]
+    assert listing["modules"] == [] and "signature" in listing["directories"][1]["error"]
 
     # Without a key the directory is shown unverified, and nothing in it counts as official.
     monkeypatch.setattr(get_settings(), "official_modules_public_key", None)
     listing = admin.post("/api/v1/modules/registry/refresh").json()
-    assert listing["directories"][0]["verified"] is False and listing["directories"][0]["error"] is None
+    assert listing["directories"][1]["verified"] is False and listing["directories"][1]["error"] is None
     assert listing["modules"][0]["official"] is False
     installed = admin.post(f"/api/v1/modules/registry/{MODULE_ID}/install", json={}).json()
     assert installed["module"]["official"] is False
@@ -230,7 +231,7 @@ def test_official_and_community_directories(client: TestClient, db: Session, dir
     )  # fmt: skip
     monkeypatch.setattr(get_settings(), "community_modules_url", COMMUNITY_URL)
     listing = admin.get("/api/v1/modules/registry").json()
-    _official, community = listing["directories"]
+    _registry, _official, community = listing["directories"]
     assert community["configured"] and community["verified"] is False and community["module_count"] == 2
     assert {
         "id": MODULE_ID,

@@ -5,6 +5,11 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 ## [Unreleased]
 
 ### Added
+- Phase 25, one registry (backend):
+  - The Sonara registry (`SONARA_REGISTRY_URL`, registry_version 2) lists modules, themes and templates in one index. An entry is official only when it carries an `official_signature` made with the official key (`SONARA_OFFICIAL_PUBLIC_KEY`); official releases must be signed too. The older official and community directories are still read.
+  - Themes are data: color tokens for dark and light mode, a radius, a font and checked images, refused when they fail WCAG contrast checks. Administrators install them (`/themes`, `/registry/themes/{id}/install`); everyone picks one (`theme_id`).
+  - Templates from the registry (layouts, smart playlists, widgets, folder naming, Inbox rules) are previewed and applied with Sonara's own validation and permissions (`/registry/templates/{id}/apply`).
+  - New repositories: Sonara-Themes (official themes) and Sonara-NAS (deployment files for Unraid, Synology, TrueNAS, Portainer and Raspberry Pi).
 - Web (Phase 23):
   - "Identify a song" in the top bar records a few seconds after you allow the microphone, stops it at once, and shows the match (play it, open it, or add it to the wishlist).
   - Recognition shows the paid services' state and the day's usage, with their settings.

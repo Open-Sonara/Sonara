@@ -1455,11 +1455,40 @@ Phase 19. Modules are third-party extensions that run as separate services. The 
 A Module is `{ id, name, description, author, license, homepage, repository, version, update_available, runtime, entrypoint, manifest_url, capabilities: [{ id, interface }], status (registered | enabled | disabled | incompatible), official, health (unknown | healthy | degraded | unhealthy), health_checked_at, health_detail, last_error, permissions: [{ id, description, status, decided_at }], events, warnings, problems, enabled_at, created_at, updated_at }`.
 
 **The module directories** (`GET /modules/registry`) → `{ configured, server_version, directories: [Directory], modules: [Entry] }`.
-- A Directory is `{ kind (official | community), configured, url, name, verified, signature_required, fetched_at, error, module_count, skipped: [{ position, id, problems }] }`, the official one first. A community entry for an id the official directory also lists is reported in `skipped` and ignored.
+- A Directory is `{ kind (registry | official | community), configured, url, name, verified, signature_required, fetched_at, error, module_count, theme_count, template_count, skipped: [{ position, id, problems }] }`: the Sonara registry (`SONARA_REGISTRY_URL`) first, then the older official and community directories. An id an earlier directory lists is reported in a later one's `skipped` and ignored.
 - An Entry is `{ id, name, description, author, license, official, directory, categories, repository, documentation, homepage, security_review: { status (reviewed | unreviewed | flagged), reviewed_at, reviewer, notes, report_url }, releases: [{ version, manifest_url, manifest_sha256, manifest_signature, released_at, notes, changelog_url, sonara_api_version, minimum_sonara_version, maximum_sonara_version, image, image_digest, problems }], latest, latest_compatible, compatible, installed_version, installed_status, update_available }`.
 - Releases come newest first. `problems` says why a release can't run on this server.
-- `official` is true only for entries from the official directory whose signature was verified (the entry's own `official` field is ignored).
+- `official`: in the Sonara registry, true only when the entry carries an `official_signature` that the official key (`SONARA_OFFICIAL_PUBLIC_KEY`) verifies over its canonical JSON (the entry without `official` and `official_signature`, keys sorted, no spaces, UTF-8); an official entry's releases must be signed with the same key. In the older directories, true only for entries from the official directory whose signature was verified. The entry's own `official` field is always ignored.
 - When a download fails, the last good copy is returned with `error` set. Sonara never installs anything by itself. The index format is in [MODULES.md](https://github.com/Open-Sonara/Sonara-Docs/blob/main/MODULES.md#community-module-directory).
+
+## Themes and templates ✅
+
+**Themes** are data packages: the twelve color tokens (`background`, `surface`, `surface_alt`, `text`, `text_muted`, `accent`, `accent_text`, `border`, `danger`, `success`, `warning`, `focus`) for `dark` and/or `light`, a `radius` (0–24), a `font` (`system` | `serif` | `mono` | `rounded`) and optional `images.preview`/`images.background` (`{ url (https), sha256 }`, at most 2 MB, stored as artwork). Stylesheets and scripts are refused. Every palette is contrast-checked: text on `background`/`surface`/`surface_alt` ≥ 4.5:1, `text_muted` ≥ 3:1, `accent_text` on `accent` ≥ 4.5:1, `accent` and `focus` on `background` ≥ 3:1; failing themes get `422` listing each pair. An accent below 4.5:1 against the background is a warning (fine for controls, not for small text). The format is in [THEMES.md](https://github.com/Open-Sonara/Sonara-Docs/blob/main/THEMES.md).
+
+**Theme** = `{ id, name, version, author, license, description, official, source (registry | upload), enabled, modes: { dark?, light? }, radius, font, preview_url, background_url, contrast: { <mode>: { ok, checks: [{ foreground, background, ratio, minimum, ok }], warnings } }, installed_at, updated_at }`.
+
+- `GET /themes` → `{ items: [Theme], selected }` — installed themes (administrators also see switched-off ones); `selected` is your `theme_id`.
+- `GET /themes/{id}` → `Theme`.
+- `POST /themes/check { theme }` (`system.manage`) → `{ id, name, version, contrast }` — validate without installing (`422` with every problem).
+- `POST /themes { theme }` (`system.manage`) → `201 { action (installed | updated), theme }` — install from JSON; replaces a theme with the same id.
+- `PATCH /themes/{id} { enabled }` · `DELETE /themes/{id}` (`system.manage`). Deleting clears everyone's choice of it.
+- Choose one with `PUT /me/preferences { …, theme_id }` (`null` for Sonara's own colors; `422` for a missing or switched-off theme). `theme` stays the dark/light/system choice.
+
+**Templates** are reusable configurations from the registry, copied into your account (or the server settings) when applied. `kind` and what applying creates:
+
+| Kind | Content | Creates | Needs |
+|------|---------|---------|-------|
+| `layout` | a layout config | a saved workspace layout (not activated) | — |
+| `smart_playlist` | `rules`, `sort`, `sort_direction`, `limit_tracks`, `limit_minutes`, `description` | a private smart playlist | `playlists.create` |
+| `widget` | `options`, `allowed_domains` | a Now Playing widget | `library.stream` |
+| `organization` | `template` | the library's folder template | `system.manage` |
+| `inbox_rules` | `rules` | Inbox rules added to the existing ones (same names skipped) | `system.manage` |
+
+**From the Sonara registry** (`SONARA_REGISTRY_URL`, see [Modules](#modules-)):
+- `GET /registry` (`library.view`) → `{ configured, server_version, themes: [Entry & { installed_version, update_available }], templates: [Entry & { kind }] }` — entries as in the module directories, with releases and `problems`.
+- `POST /registry/themes/{id}/install { version? }` (`system.manage`) → `{ action, theme }` — the release manifest is downloaded and checked (checksum; signature for official entries, which must have one), validated and installed (`409` when that version is installed).
+- `GET /registry/templates/{id}?version=` (`library.view`) → the template (`{ id, kind, name, version, content, … }`) plus `{ official, can_apply, manifest_sha256 }` — what applying would create.
+- `POST /registry/templates/{id}/apply { version?, name? }` → `201 { kind, …ids }` (`layout_id`, `playlist_id`, `widget_id`, `organization_template` or `added`); `403` without the kind's permission. Content is validated with the same rules as Sonara's own forms.
 
 **For everyone:**
 - `GET /modules/extensions` → `{ items: [{ module: { id, name, version, health }, sidebar, settings_panels, dashboard_cards, context_actions, import_providers, discovery_sections, metadata_fields, rewind_cards, right_panels, themes }] }`.

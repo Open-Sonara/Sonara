@@ -1,4 +1,13 @@
-"""The optional module directories (spec §43): one for official modules and one for community modules.
+"""The optional directories of modules, themes and templates (spec §43).
+
+**The Sonara registry** (``SONARA_REGISTRY_URL``, ``registry_version`` 2) is one index of modules, themes and
+templates. Its index may be signed (``SONARA_REGISTRY_PUBLIC_KEY``); an entry counts as official only when it
+carries an ``official_signature`` made with the official key (``SONARA_OFFICIAL_PUBLIC_KEY``) over the entry's
+canonical JSON, so official and community entries can share one index. Official releases' manifests are signed
+with the same key.
+
+**The older directories** (``registry_version`` 1), still read when configured: one for official modules and one for
+community modules.
 
 A directory is one JSON index (``registry.json``) listing modules and their releases: repository and
 documentation links, supported Sonara versions, the security review status, categories, and for every release
@@ -42,6 +51,8 @@ from sonara.services.modules import service as svc
 logger = logging.getLogger(__name__)
 
 INDEX_VERSION = 1
+REGISTRY_VERSION = 2
+TYPES = {"module": "modules", "theme": "themes", "template": "templates"}
 CACHE_KEY = "modules:registry"
 CACHE_S = 6 * 3600
 MAX_INDEX_BYTES = 2_000_000
@@ -118,11 +129,30 @@ class Entry(_Open):
         return [c for c in dict.fromkeys(value) if c in mf.CAPABILITIES]  # unknown categories are dropped
 
 
+class ThemeEntry(Entry):
+    categories: list[str] = Field(default_factory=list, max_length=20)
+
+    @field_validator("categories")
+    @classmethod
+    def _categories(cls, value: list[str]) -> list[str]:
+        return [c[:40] for c in dict.fromkeys(value) if isinstance(c, str)][:20]
+
+
+class TemplateEntry(ThemeEntry):
+    kind: Literal["layout", "smart_playlist", "widget", "organization", "inbox_rules"]
+
+
+MODELS: dict[str, type[Entry]] = {"module": Entry, "theme": ThemeEntry, "template": TemplateEntry}
+
+
 # --- configuration and signatures -----------------------------------------------------------------------------
 
-Kind = Literal["official", "community"]
-KINDS: tuple[Kind, ...] = ("official", "community")
+Kind = Literal["registry", "official", "community"]
+KINDS: tuple[Kind, ...] = ("registry", "official", "community")
+LABELS: dict[Kind, str] = {"registry": "Sonara registry", "official": "official directory",
+                           "community": "community directory"}  # fmt: skip
 SETTINGS: dict[Kind, tuple[str, str]] = {
+    "registry": ("registry_url", "registry_public_key"),
     "official": ("official_modules_url", "official_modules_public_key"),
     "community": ("community_modules_url", "community_modules_public_key"),
 }
@@ -134,7 +164,23 @@ def configured_url(kind: Kind) -> str | None:
 
 def public_key(kind: Kind) -> Any | None:
     """The directory's Ed25519 public key (base64 of the 32 raw bytes, or a PEM block), or None."""
-    raw = getattr(get_settings(), SETTINGS[kind][1])
+    return load_key(getattr(get_settings(), SETTINGS[kind][1]))
+
+
+def official_key() -> Any | None:
+    """The key official registry entries and releases are signed with (falls back to the official directory's)."""
+    cfg = get_settings()
+    return load_key(cfg.official_public_key or cfg.official_modules_public_key)
+
+
+def canonical(entry: dict[str, Any]) -> bytes:
+    """The bytes an entry's ``official_signature`` covers: its JSON without ``official`` and the signature, keys
+    sorted, no spaces, UTF-8."""
+    body = {k: v for k, v in entry.items() if k not in ("official", "official_signature")}
+    return json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+
+
+def load_key(raw: str | None) -> Any | None:
     if not raw:
         return None
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
@@ -185,6 +231,8 @@ def parse(raw: bytes, *, kind: Kind, verified: bool) -> dict[str, Any]:
         data = json.loads(raw)
     except ValueError as exc:
         raise ValidationFailed({"registry": ["the index isn't JSON"]}) from exc
+    if kind == "registry":
+        return parse_registry(data)
     if not isinstance(data, dict) or not isinstance(data.get("modules"), list):
         raise ValidationFailed({"registry": ["the index needs a modules list"]})
     if int(data.get("registry_version") or 0) != INDEX_VERSION:
@@ -209,12 +257,53 @@ def parse(raw: bytes, *, kind: Kind, verified: bool) -> dict[str, Any]:
         dumped["directory"] = kind
         entries.append(dumped)
     return {"name": str(data.get("name") or "Module directory")[:100], "updated_at": data.get("updated_at"),
-            "modules": entries, "skipped": skipped}  # fmt: skip
+            "modules": entries, "themes": [], "templates": [], "skipped": skipped}  # fmt: skip
+
+
+def parse_registry(data: Any) -> dict[str, Any]:
+    """A registry_version 2 index: modules, themes and templates. Official only with a valid official signature."""
+    if not isinstance(data, dict) or not isinstance(data.get("entries"), list):
+        raise ValidationFailed({"registry": ["the index needs an entries list"]})
+    if int(data.get("registry_version") or 0) != REGISTRY_VERSION:
+        raise ValidationFailed(
+            {"registry": [f"the Sonara registry setting reads registry_version {REGISTRY_VERSION}"]}
+        )
+    key = official_key()
+    out: dict[str, list[dict[str, Any]]] = {"modules": [], "themes": [], "templates": []}
+    skipped: list[dict[str, Any]] = []
+    seen: set[tuple[str, str]] = set()
+    for position, item in enumerate(data["entries"][:3000]):
+        kind = item.get("type", "module") if isinstance(item, dict) else None
+        model = MODELS.get(str(kind))
+        if model is None:
+            skipped.append({"position": position, "id": item.get("id") if isinstance(item, dict) else None,
+                            "problems": [f"unknown type {kind!r}"]})  # fmt: skip
+            continue
+        try:
+            entry = model.model_validate(item)
+        except ValidationError as exc:
+            problems = [".".join(str(p) for p in e["loc"]) + ": " + str(e["msg"]) for e in exc.errors()][:5]
+            skipped.append({"position": position, "id": item.get("id"), "problems": problems})
+            continue
+        if (str(kind), entry.id) in seen:
+            skipped.append({"position": position, "id": entry.id, "problems": ["listed twice"]})
+            continue
+        seen.add((str(kind), entry.id))
+        signature = item.get("official_signature")
+        dumped = entry.model_dump(mode="json")
+        dumped["type"] = kind
+        dumped["official"] = bool(key is not None and isinstance(signature, str)
+                                  and verify_signature(key, canonical(item), signature))  # fmt: skip
+        dumped["directory"] = "registry"
+        out[TYPES[str(kind)]].append(dumped)
+    return {"name": str(data.get("name") or "Sonara registry")[:100], "updated_at": data.get("updated_at"), **out,
+            "skipped": skipped}  # fmt: skip
 
 
 def _empty(kind: Kind, url: str | None, *, error: str | None = None) -> dict[str, Any]:
     return {"kind": kind, "configured": url is not None, "url": url, "name": None, "verified": False,
-            "signature_required": False, "fetched_at": None, "error": error, "modules": [], "skipped": []}  # fmt: skip
+            "signature_required": False, "fetched_at": None, "error": error, "modules": [], "themes": [],
+            "templates": [], "skipped": []}  # fmt: skip
 
 
 def fetch(kind: Kind, *, force: bool = False) -> dict[str, Any]:
@@ -261,11 +350,16 @@ def fetch_all(*, force: bool = False) -> dict[Kind, dict[str, Any]]:
     return {kind: fetch(kind, force=force) for kind in KINDS}
 
 
-def entries(states: dict[Kind, dict[str, Any]]) -> list[dict[str, Any]]:
-    """Both directories' modules. A module the official directory lists is never taken from the community one."""
-    official_ids = {e["id"] for e in states["official"]["modules"]}
-    out = list(states["official"]["modules"])
-    out += [e for e in states["community"]["modules"] if e["id"] not in official_ids]
+def entries(states: dict[Kind, dict[str, Any]], kind: str = "modules") -> list[dict[str, Any]]:
+    """The directories' modules (or themes, templates): the registry first, then the official directory, then the
+    community one. An id listed earlier is never taken from a later directory."""
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for directory in KINDS:
+        for entry in states.get(directory, {}).get(kind) or []:
+            if entry["id"] not in seen:
+                seen.add(entry["id"])
+                out.append(entry)
     return out
 
 
@@ -285,15 +379,26 @@ def latest_compatible(entry: dict[str, Any]) -> dict[str, Any] | None:
 def listing(db: Session, states: dict[Kind, dict[str, Any]]) -> dict[str, Any]:
     """Both directories with what is installed here, what runs on this server and which updates exist."""
     installed = {m.id: m for m in db.scalars(select(Module))}
-    official_ids = {e["id"] for e in states["official"]["modules"]}
     directories = []
+    earlier: dict[str, Kind] = {}
     for kind in KINDS:
-        public = {k: v for k, v in states[kind].items() if not k.startswith("_") and k != "modules"}
+        public = {k: v for k, v in states[kind].items()
+                  if not k.startswith("_") and k not in ("modules", "themes", "templates")}  # fmt: skip
         skipped = list(public.get("skipped") or [])
-        if kind == "community":
-            skipped += [{"position": None, "id": e["id"], "problems": ["also listed in the official directory"]}
-                        for e in states[kind]["modules"] if e["id"] in official_ids]  # fmt: skip
-        directories.append({**public, "skipped": skipped, "module_count": len(states[kind]["modules"])})
+        for e in states[kind]["modules"]:
+            if e["id"] in earlier:
+                skipped.append(
+                    {
+                        "position": None,
+                        "id": e["id"],
+                        "problems": [f"also listed in the {LABELS[earlier[e['id']]]}"],
+                    }
+                )
+            else:
+                earlier[e["id"]] = kind
+        directories.append({**public, "skipped": skipped, "module_count": len(states[kind]["modules"]),
+                            "theme_count": len(states[kind].get("themes") or []),
+                            "template_count": len(states[kind].get("templates") or [])})  # fmt: skip
     modules = []
     for entry in entries(states):
         releases = _sorted(entry["releases"])
@@ -334,17 +439,18 @@ def flag_updates(db: Session, states: dict[Kind, dict[str, Any]]) -> int:
     return flagged
 
 
-def _release(module_id: str, version: str | None, directory: Kind | None) -> dict[str, Any]:
-    """Find a release in the directories, download its manifest and check it (checksum, signature, identity,
-    compatibility). Nothing is registered."""
+def download_release(item_id: str, version: str | None, directory: Kind | None,
+                     kind_of_item: str = "modules") -> dict[str, Any]:  # fmt: skip
+    """Find a release of a module, theme or template, download its manifest and check its checksum and signature
+    (official entries with the official key). Nothing is installed."""
     states = fetch_all()
     if not any(s["configured"] for s in states.values()):
-        raise Conflict("No module directory is configured on this server.")
-    entry = next(
-        (e for e in entries(states) if e["id"] == module_id and directory in (None, e["directory"])), None
-    )
+        raise Conflict("No module directory or registry is configured on this server.")
+    entry = next((e for e in entries(states, kind_of_item) if e["id"] == item_id and directory in (None, e["directory"])),
+                 None)  # fmt: skip
+    what = {"modules": "module", "themes": "theme", "templates": "template"}[kind_of_item]
     if entry is None:
-        raise NotFound("That module isn't in the directory.")
+        raise NotFound(f"That {what} isn't in the directory.")
     kind: Kind = entry["directory"]
     if version:
         release = next((r for r in entry["releases"] if r["version"] == version), None)
@@ -364,15 +470,38 @@ def _release(module_id: str, version: str | None, directory: Kind | None) -> dic
         raise Conflict(
             f"The manifest's checksum doesn't match the directory (got {digest[:12]}…); nothing was installed."
         )
-    key = public_key(kind)
+    key = official_key() if entry.get("official") and kind == "registry" else public_key(kind)
     signature = release.get("manifest_signature")
     signed = bool(key is not None and signature)
     if signed and not verify_signature(key, raw, str(signature)):
         raise Conflict("The manifest's signature doesn't match the directory's key; nothing was installed.")
+    if entry.get("official") and kind == "registry" and not signed:
+        raise Conflict("An official release must carry a valid signature; nothing was installed.")
     try:
         data = json.loads(raw)
     except ValueError as exc:
         raise ValidationFailed({"manifest": ["the release manifest isn't JSON"]}) from exc
+    if (
+        not isinstance(data, dict)
+        or str(data.get("id")) != entry["id"]
+        or str(data.get("version")) != release["version"]
+    ):
+        raise ValidationFailed({"manifest": [f"the manifest isn't {entry['id']} {release['version']}"]})
+    return {
+        "states": states,
+        "entry": entry,
+        "kind": kind,
+        "release": release,
+        "data": data,
+        "digest": digest,
+        "signature_checked": signed,
+    }
+
+
+def _release(module_id: str, version: str | None, directory: Kind | None) -> dict[str, Any]:
+    """A module release, downloaded and checked like any (checksum, signature, identity, compatibility)."""
+    found = download_release(module_id, version, directory, "modules")
+    entry, release, data = found["entry"], found["release"], found["data"]
     manifest = mf.validate(data)
     if manifest.id != entry["id"] or manifest.version != release["version"]:
         raise ValidationFailed({"manifest": [f"the manifest is {manifest.id} {manifest.version}, not "
@@ -380,8 +509,7 @@ def _release(module_id: str, version: str | None, directory: Kind | None) -> dic
     problems = mf.compatibility(manifest)
     if problems:
         raise Conflict("This release can't run on this server: " + " ".join(problems))
-    return {"states": states, "entry": entry, "kind": kind, "release": release, "data": data, "manifest": manifest,
-            "digest": digest, "signature_checked": signed}  # fmt: skip
+    return {**found, "manifest": manifest}
 
 
 def preview(module_id: str, version: str | None = None, directory: Kind | None = None) -> dict[str, Any]:
@@ -429,4 +557,52 @@ def check() -> dict[str, int]:
     states = fetch_all(force=True)
     failed = sum(1 for s in states.values() if s["configured"] and s["error"])
     with session_scope() as db:
-        return {"modules": len(entries(states)), "updates": flag_updates(db, states), "failed": failed}
+        return {"modules": len(entries(states)), "themes": len(entries(states, "themes")),
+                "templates": len(entries(states, "templates")), "updates": flag_updates(db, states), "failed": failed}  # fmt: skip
+
+
+# --- themes and templates from the registry ----------------------------------------------------------------------
+
+
+def _listed(entry: dict[str, Any], installed_version: str | None = None) -> dict[str, Any]:
+    releases = _sorted(entry["releases"])
+    best = latest_compatible(entry)
+    update = (best["version"] if best and installed_version
+              and mf.parse_version(best["version"]) > mf.parse_version(installed_version) else None)  # fmt: skip
+    return {**{k: v for k, v in entry.items() if k != "releases"},
+            "releases": [{**r, "problems": _compatible(r)} for r in releases], "latest": releases[0]["version"],
+            "latest_compatible": best["version"] if best else None, "compatible": best is not None,
+            "installed_version": installed_version, "update_available": update}  # fmt: skip
+
+
+def catalog(db: Session, states: dict[Kind, dict[str, Any]]) -> dict[str, Any]:
+    """Themes and templates in the registry, with what is installed here."""
+    from sonara.models import Theme
+
+    installed = {t.id: t.version for t in db.scalars(select(Theme))}
+    return {
+        "configured": any(s["configured"] for s in states.values()),
+        "server_version": __version__,
+        "themes": [_listed(e, installed.get(e["id"])) for e in entries(states, "themes")],
+        "templates": [_listed(e) for e in entries(states, "templates")],
+    }
+
+
+def install_theme(db: Session, user: User, theme_id: str, version: str | None = None) -> tuple[Any, str]:
+    from sonara.services import themes
+
+    found = download_release(theme_id, version, None, "themes")
+    theme, action = themes.install(db, user, found["data"], source="registry", official=bool(found["entry"]["official"]),
+                                   manifest_url=found["release"]["manifest_url"])  # fmt: skip
+    audit.record(db, "theme.registry_install", actor=user, target_type="theme",
+                 details={"theme": theme.id, "version": theme.version, "action": action, "sha256": found["digest"],
+                          "official": theme.official})  # fmt: skip
+    return theme, action
+
+
+def template(template_id: str, version: str | None = None) -> tuple[Any, dict[str, Any]]:
+    """A template release, downloaded, checked and validated (not applied)."""
+    from sonara.services import templates
+
+    found = download_release(template_id, version, None, "templates")
+    return templates.validate(found["data"]), found

@@ -26,7 +26,7 @@ A self-hosted music platform: FastAPI + Celery + PostgreSQL backend (`server/`),
 | Checks | `pnpm lint && pnpm typecheck && pnpm test && pnpm build` |
 | E2E | `E2E_BASE_URL=http://localhost:8080 pnpm e2e` |
 
-The SDKs live in [Open-Sonara/Sonara-SDK](https://github.com/Open-Sonara/Sonara-SDK) and modules in [Open-Sonara/Sonara-Modules](https://github.com/Open-Sonara/Sonara-Modules). When you change the module protocol (permissions, events, capabilities, `frontend` keys, block types, signatures), regenerate the contract, which is checked by `tests/unit/test_module_protocol.py`: `cd server && uv run python -m sonara.services.modules.protocol > ../docs/module-protocol-v1.json`.
+The SDKs live in [Open-Sonara/Sonara-SDK](https://github.com/Open-Sonara/Sonara-SDK), official modules in [Open-Sonara/Sonara-Modules](https://github.com/Open-Sonara/Sonara-Modules), official themes in [Open-Sonara/Sonara-Themes](https://github.com/Open-Sonara/Sonara-Themes), the registry of modules, themes and templates in [Open-Sonara/Sonara-Registry](https://github.com/Open-Sonara/Sonara-Registry), and NAS deployment files in [Open-Sonara/Sonara-NAS](https://github.com/Open-Sonara/Sonara-NAS). Registry entries and releases count as official only when signed with the official key; never commit that private key. When you change the module protocol (permissions, events, capabilities, `frontend` keys, block types, signatures), regenerate the contract, which is checked by `tests/unit/test_module_protocol.py`: `cd server && uv run python -m sonara.services.modules.protocol > ../docs/module-protocol-v1.json`.
 
 ## Rules
 - **Never** add placeholder UI, fake data or features that look functional but are not. Unavailable features are labeled with the phase that delivers them.

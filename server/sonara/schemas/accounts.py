@@ -65,6 +65,8 @@ class UserRef(Schema):
 class PreferencesIn(Schema):
     theme: Literal["dark", "light", "system"] = "dark"
     accent_color: str | None = None
+    # An installed theme (GET /themes); None for Sonara's own colors. Left unchanged when not sent.
+    theme_id: str | None = Field(default=None, max_length=64)
     streaming_quality: Literal["original", "high", "standard", "data_saver", "custom"] = "original"
     custom_bitrate_kbps: int | None = Field(default=None, ge=32, le=512)
     # IANA time zone (e.g. "Europe/Berlin") used for Rewind periods; left unchanged when not sent.
@@ -119,6 +121,7 @@ class PreferencesOut(PreferencesIn):
         return cls(
             theme=prefs.theme,
             accent_color=prefs.accent_color,
+            theme_id=prefs.theme_id,
             streaming_quality=prefs.streaming_quality,
             custom_bitrate_kbps=prefs.custom_bitrate_kbps,
             timezone=prefs.timezone,

@@ -181,7 +181,13 @@ An audit of §36–39 against the code found parts that weren't built. This phas
 | 24e: Simple sidebar style (`left.style: simple`, Simple Sidebar preset) | 🚧 | Backend done; web next |
 
 ## Phase 25 — One registry
-Planned (see ROADMAP.md): signed official entries in one index, theme packages, templates, sonara-themes, sonara-nas.
+| Item | Status | Notes |
+|------|--------|-------|
+| 25a: The Sonara registry (registry_version 2): modules, themes and templates in one index; official = signed with the official key over the entry's canonical JSON; official releases must be signed | ✅ | `SONARA_REGISTRY_URL`, `SONARA_REGISTRY_PUBLIC_KEY`, `SONARA_OFFICIAL_PUBLIC_KEY`; the older two directories still read |
+| 25b: Themes as data: palettes, radius, font, checked images; WCAG contrast checks; install from the registry or by upload; `theme_id` preference | ✅ | Migration 0036 (`themes`, `user_preferences.theme_id`, artwork source `theme`) |
+| 25c: Templates (layout, smart playlist, widget, folder naming, Inbox rules), previewed and applied with Sonara's own validation and permissions | ✅ | |
+| 25d: Repositories: Sonara-Registry (v2 index, build and check tools, official templates), Sonara-Themes (Midnight, Paper, Ultraviolet), Sonara-NAS (per-platform files), official module entries exported from Sonara-Modules | ✅ | Everything signed with the official key |
+| 25e: Web: themes in appearance settings and administration, the registry's themes and templates | ⬜ | Next |
 
 ## Known gaps / decisions pending
 - GitHub Actions workflows are manual-only (`workflow_dispatch`). Automatic CI and image publishing on version tags are switched back on by the maintainer when 1.0.0 images should be published (run the workflow by hand until then). Docker is not available on the primary development machine, so container builds are verified once CI runs again.

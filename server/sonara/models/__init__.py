@@ -98,6 +98,7 @@ from sonara.models.playlists import (
 from sonara.models.rewind import RewindAchievement, RewindChallenge, RewindQuiz, RewindReport
 from sonara.models.subscriptions import SourceSubscription, SourceSyncRun, SubscriptionEntry
 from sonara.models.system import AuditLog, BackupRecord, Notification, ScheduledTask, SystemSetting, Webhook
+from sonara.models.themes import Theme
 from sonara.models.versions import (
     Composition,
     CompositionArtist,
@@ -205,6 +206,7 @@ __all__ = [
     "SubscriptionEntry",
     "SystemSetting",
     "Tag",
+    "Theme",
     "Track",
     "TrackArtist",
     "TrackEnrichment",

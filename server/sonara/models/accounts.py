@@ -116,6 +116,8 @@ class UserPreferences(Base):
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
     theme: Mapped[str] = mapped_column(String(16), nullable=False, server_default="dark")
     accent_color: Mapped[str | None] = mapped_column(String(7))
+    # An installed theme's palette (None: Sonara's own); ``theme`` stays the dark/light/system choice.
+    theme_id: Mapped[str | None] = mapped_column(ForeignKey("themes.id", ondelete="SET NULL"))
     streaming_quality: Mapped[str] = mapped_column(String(16), nullable=False, server_default="original")
     custom_bitrate_kbps: Mapped[int | None] = mapped_column(Integer)
     # IANA time zone for things computed on the server on the user's behalf (Rewind periods); None = UTC.

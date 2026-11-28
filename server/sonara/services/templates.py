@@ -1,0 +1,131 @@
+"""Templates: reusable configurations from the registry, copied into an account or the server settings.
+
+A template (``template.json``) has a ``kind`` and ``content``; applying it validates the content with the same rules
+as Sonara's own forms and creates something you then own and can change:
+
+* ``layout`` — a saved workspace layout (``content`` is a layout config);
+* ``smart_playlist`` — a smart playlist (``rules``, ``sort``, ``sort_direction``, ``limit_tracks``, ``limit_minutes``,
+  ``description``); needs ``playlists.create``;
+* ``widget`` — a Now Playing widget (``options``, ``allowed_domains``); needs ``library.stream``;
+* ``organization`` — the library's folder template (``template``); administrators only;
+* ``inbox_rules`` — Sonara Inbox rules added to the existing ones (``rules``); administrators only.
+
+Nothing in a template runs code, and nothing is applied without a person asking.
+"""
+
+from __future__ import annotations
+
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from sqlalchemy.orm import Session
+
+from sonara.core.errors import Forbidden, ValidationFailed
+from sonara.models import User
+from sonara.services.modules import manifest as mf
+
+KINDS = ("layout", "smart_playlist", "widget", "organization", "inbox_rules")
+PERMISSIONS = {"layout": None, "smart_playlist": "playlists.create", "widget": "library.stream",
+               "organization": "system.manage", "inbox_rules": "system.manage"}  # fmt: skip
+
+
+class TemplateManifest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    id: str = Field(max_length=64)
+    type: Literal["template"] = "template"
+    kind: Literal["layout", "smart_playlist", "widget", "organization", "inbox_rules"]
+    name: str = Field(min_length=1, max_length=100)
+    version: str = Field(max_length=32)
+    author: str = Field(default="", max_length=200)
+    license: str = Field(default="", max_length=64)
+    description: str = Field(default="", max_length=1000)
+    sonara_api_version: str = "1"
+    minimum_sonara_version: str = "1.0.0"
+    maximum_sonara_version: str | None = None
+    content: dict[str, Any]
+
+    @field_validator("id")
+    @classmethod
+    def _id(cls, value: str) -> str:
+        if not mf.ID.fullmatch(value):
+            raise ValueError("a reverse-DNS style id like io.github.someone.late-night")
+        return value
+
+    @field_validator("version", "minimum_sonara_version", "maximum_sonara_version")
+    @classmethod
+    def _semver(cls, value: str | None) -> str | None:
+        if value is not None and not mf.SEMVER.fullmatch(value):
+            raise ValueError("a version like 1.2.3")
+        return value
+
+
+def validate(data: Any) -> TemplateManifest:
+    if not isinstance(data, dict):
+        raise ValidationFailed({"template": ["a JSON object"]})
+    try:
+        manifest = TemplateManifest.model_validate(data)
+    except ValidationError as exc:
+        fields: dict[str, list[str]] = {}
+        for err in exc.errors():
+            fields.setdefault("template." + ".".join(str(p) for p in err["loc"]), []).append(str(err["msg"]))
+        raise ValidationFailed(fields) from exc
+    problems = mf.requirements(manifest.sonara_api_version, manifest.minimum_sonara_version,
+                               manifest.maximum_sonara_version)  # fmt: skip
+    if problems:
+        raise ValidationFailed({"template.minimum_sonara_version": problems})
+    return manifest
+
+
+def can_apply(user: User, kind: str) -> bool:
+    permission = PERMISSIONS[kind]
+    return permission is None or user.has_permission(permission)
+
+
+def apply(db: Session, user: User, manifest: TemplateManifest, *, name: str | None = None) -> dict[str, Any]:
+    """Copy a template into the account (or the server settings). Returns what was created or changed."""
+    if not can_apply(user, manifest.kind):
+        raise Forbidden(
+            f"Applying {manifest.kind.replace('_', ' ')} templates needs {PERMISSIONS[manifest.kind]}."
+        )
+    content, title = manifest.content, (name or manifest.name).strip()[:100] or manifest.name
+    if manifest.kind == "layout":
+        from sonara.services import workspace
+
+        layout = workspace.create_layout(db, user, name=title, preset=None, config=content, activate=False)
+        return {"kind": "layout", "layout_id": str(layout.id), "name": layout.name}
+    if manifest.kind == "smart_playlist":
+        from sonara.services.discovery import smart
+
+        config = smart.validate_config(db, rules=content.get("rules"), sort=str(content.get("sort") or "added"),
+                                       sort_direction=str(content.get("sort_direction") or "desc"),
+                                       limit_tracks=content.get("limit_tracks"), limit_minutes=content.get("limit_minutes"))  # fmt: skip
+        playlist, _ = smart.create(db, user, name=title, description=str(content.get("description") or "")[:1000],
+                                   folder_id=None, visibility="private", config=config)  # fmt: skip
+        return {"kind": "smart_playlist", "playlist_id": str(playlist.id), "name": playlist.name}
+    if manifest.kind == "widget":
+        from sonara.services import widgets
+
+        widget, _ = widgets.create(db, user, name=title, options=dict(content.get("options") or {}),
+                                   allowed_domains=list(content.get("allowed_domains") or []))  # fmt: skip
+        return {"kind": "widget", "widget_id": str(widget.id), "name": widget.name}
+    from sonara.services.settings import InboxSettings, LibrarySettings, get_group, put_group
+
+    if manifest.kind == "organization":
+        current = get_group(db, "library", LibrarySettings)
+        try:
+            put_group(db, "library", {**current.model_dump(mode="json"), "organization_template": content.get("template")},
+                      actor=user)  # fmt: skip
+        except ValidationError as exc:
+            raise ValidationFailed(
+                {"template.content.template": [str(e["msg"]) for e in exc.errors()]}
+            ) from exc
+        return {"kind": "organization", "organization_template": content.get("template")}
+    inbox = get_group(db, "inbox", InboxSettings).model_dump(mode="json")
+    names = {r["name"] for r in inbox["rules"]}
+    added = [r for r in content.get("rules") or [] if isinstance(r, dict) and r.get("name") not in names]
+    try:
+        put_group(db, "inbox", {**inbox, "rules": [*inbox["rules"], *added]}, actor=user)
+    except ValidationError as exc:
+        raise ValidationFailed({"template.content.rules": [str(e["msg"]) for e in exc.errors()]}) from exc
+    return {"kind": "inbox_rules", "added": len(added)}

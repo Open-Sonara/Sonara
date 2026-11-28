@@ -33,6 +33,7 @@ from sonara.api.v1 import (
     statistics,
     subscriptions,
     system,
+    themes,
     tidal_account,
     users,
     versions,
@@ -77,6 +78,7 @@ for module in (
     videos,
     workspace,
     modules,
+    themes,
     compilations,
     external_discovery,
 ):

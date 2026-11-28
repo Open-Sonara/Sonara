@@ -40,13 +40,16 @@ The guides live in [Open-Sonara/Sonara-Docs](https://github.com/Open-Sonara/Sona
 - [CONFIGURATION.md](https://github.com/Open-Sonara/Sonara-Docs/blob/main/CONFIGURATION.md): environment variables and server settings.
 - [BACKUPS.md](https://github.com/Open-Sonara/Sonara-Docs/blob/main/BACKUPS.md) and [TROUBLESHOOTING.md](https://github.com/Open-Sonara/Sonara-Docs/blob/main/TROUBLESHOOTING.md).
 - [DEVELOPERS.md](https://github.com/Open-Sonara/Sonara-Docs/blob/main/DEVELOPERS.md): API keys, events, Now Playing widgets.
-- [MODULES.md](https://github.com/Open-Sonara/Sonara-Docs/blob/main/MODULES.md): writing modules, and the module directory.
+- [MODULES.md](https://github.com/Open-Sonara/Sonara-Docs/blob/main/MODULES.md): writing modules, and the Sonara registry.
+- [THEMES.md](https://github.com/Open-Sonara/Sonara-Docs/blob/main/THEMES.md): the theme format and its contrast rules.
 - [SDK.md](https://github.com/Open-Sonara/Sonara-Docs/blob/main/SDK.md): the Python and TypeScript SDKs.
 
 **Related repositories:**
-- [Sonara-SDK](https://github.com/Open-Sonara/Sonara-SDK): the SDKs.
+- [Sonara-Registry](https://github.com/Open-Sonara/Sonara-Registry): the registry of modules, themes and templates (official and community).
 - [Sonara-Modules](https://github.com/Open-Sonara/Sonara-Modules): official modules.
-- [Sonara-Registry](https://github.com/Open-Sonara/Sonara-Registry): community modules.
+- [Sonara-Themes](https://github.com/Open-Sonara/Sonara-Themes): official themes.
+- [Sonara-NAS](https://github.com/Open-Sonara/Sonara-NAS): deployment files for NAS systems and small servers.
+- [Sonara-SDK](https://github.com/Open-Sonara/Sonara-SDK): the SDKs.
 
 References and project documents in this repository:
 
