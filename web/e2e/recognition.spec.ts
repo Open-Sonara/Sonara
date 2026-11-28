@@ -120,6 +120,39 @@ test.describe("recognition and duplicates", () => {
     await expect(page.getByText("Needs review: nothing here")).toBeVisible();
   });
 
+  test("suggestions from paid services and modules are labelled, with AudD's page", async ({ page }) => {
+    const track = (await get<{ items: { id: string; title: string }[] }>(page, "/tracks?limit=1&sort=title")).items[0];
+    const full = await get<Record<string, unknown>>(page, `/tracks/${track.id}`);
+    const now = new Date().toISOString();
+    const candidate = (key: string, provider: string, over: object = {}) => ({ key, provider, providers: [provider], score: 0.8, method: "fingerprint", recording_id: null, track_id: null, title: `Song ${key}`, artist: "E2E", album: null, duration_s: 200, link: null, ...over });
+    const job = {
+      id: "00000000-0000-4000-8000-0000000000ab",
+      status: "review",
+      reason: "untagged",
+      best_score: 0.85,
+      candidates: [candidate("a", "audd", { score: 0.85, link: "https://lis.tn/e2e" }), candidate("b", "acrcloud"), candidate("c", "module:e2e-recognizer", { score: 0.6 })],
+      providers: ["audd", "acrcloud", "module:e2e-recognizer"],
+      error: null,
+      attempts: 1,
+      next_attempt_at: null,
+      decided_at: null,
+      created_at: now,
+      updated_at: now,
+      track: full,
+    };
+    await page.route(/\/api\/v1\/recognition\?/, (route) => route.fulfill({ json: { total: 1, items: [job] } }));
+    await page.goto("/library/recognition");
+    const rows = page.getByTestId("recognition-candidate");
+    await expect(rows).toHaveCount(3);
+    await expect(rows.nth(0).getByRole("list", { name: "Found by" })).toHaveText("AudD");
+    const audd = rows.nth(0).getByRole("link", { name: "Open on AudD" });
+    await expect(audd).toHaveAttribute("href", "https://lis.tn/e2e");
+    await expect(audd).toHaveAttribute("target", "_blank");
+    await expect(rows.nth(1).getByRole("list", { name: "Found by" })).toHaveText("ACRCloud");
+    await expect(rows.nth(1).getByRole("link")).toHaveCount(0);
+    await expect(rows.nth(2).getByRole("list", { name: "Found by" })).toHaveText("Module: e2e-recognizer");
+  });
+
   test("a track's menu offers Recognize, with a way to the recognition page", async ({ page }) => {
     const album = await findAlbum(page.request, 1);
     test.skip(!album, "Needs an album. Set E2E_LIBRARY_PATH when running the setup project.");
@@ -200,6 +233,63 @@ test.describe("recognition and duplicates", () => {
     } finally {
       expect((await page.request.put("/api/v1/settings/recognition", { data: recognition, headers })).ok()).toBeTruthy();
       expect((await page.request.put("/api/v1/settings/duplicates", { data: duplicates, headers })).ok()).toBeTruthy();
+    }
+  });
+
+  test("Identify a song says why it can't run here instead of offering a recorder", async ({ page }) => {
+    const listening = await get<{ available: boolean; reason: string | null; services: string[] }>(page, "/recognition/listen");
+    await page.goto("/");
+    await page.getByRole("button", { name: "Identify a song" }).click();
+    const dialog = page.getByRole("dialog", { name: "Identify a song" });
+    if (listening.available) {
+      await expect(dialog.getByTestId("listen-explanation")).toContainText(listening.services.join(" and "));
+      await expect(dialog.getByTestId("listen-start")).toBeVisible();
+    } else {
+      await expect(dialog.getByTestId("listen-unavailable")).toHaveText(listening.reason!);
+      await expect(dialog.getByTestId("listen-start")).toHaveCount(0);
+      await expect(dialog.getByRole("button", { name: /listening/i })).toHaveCount(0);
+    }
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+  });
+
+  test("administrators see the paid services' state and their settings; switching the microphone off is reflected", async ({ page }) => {
+    const headers = { "X-CSRF-Token": await csrf(page) };
+    const summary = await get<Summary & { services: { id: string; name: string; configured: boolean; enabled: boolean }[]; paid_used_today: number; paid_daily_limit: number }>(page, "/recognition/summary");
+    const recognition = await get<Record<string, unknown> & { microphone: boolean; paid_daily_limit: number }>(page, "/settings/recognition");
+    try {
+      await page.goto("/library/recognition");
+      const paid = page.getByTestId("recognition-paid");
+      await expect(paid.getByTestId("recognition-paid-usage")).toHaveText(
+        summary.paid_daily_limit > 0
+          ? `${summary.paid_used_today.toLocaleString("en-US")} of ${summary.paid_daily_limit.toLocaleString("en-US")} paid requests used today`
+          : /Paid requests are off/,
+      );
+      for (const s of summary.services) {
+        const row = paid.getByTestId(`recognition-service-${s.id}`);
+        await expect(row).toContainText(s.name);
+        if (!s.configured) await expect(row).toContainText(s.id === "audd" ? "Not set up: SONARA_AUDD_API_TOKEN" : "Not set up: SONARA_ACRCLOUD_HOST");
+        else await expect(row).toContainText(s.enabled ? "On" : "Off in settings");
+      }
+
+      await page.goto("/settings/recognition");
+      const form = page.getByTestId("recognition-settings");
+      await expect(form.getByRole("switch", { name: "Ask AudD" })).toBeVisible();
+      await expect(form.getByRole("switch", { name: "Ask ACRCloud" })).toBeVisible();
+      await expect(form.getByLabel("Paid requests per day")).toHaveValue(String(recognition.paid_daily_limit));
+      const mic = form.getByRole("switch", { name: "Identify songs with the microphone" });
+      await expect(mic).toHaveAttribute("aria-checked", String(recognition.microphone));
+      if (recognition.microphone) {
+        await mic.click();
+        await page.getByRole("button", { name: "Save changes" }).click();
+        await expect(page.getByText("Recognition settings saved")).toBeVisible();
+      }
+      expect((await get<{ microphone: boolean }>(page, "/settings/recognition")).microphone).toBe(false);
+      await page.getByRole("button", { name: "Identify a song" }).click();
+      await expect(page.getByRole("dialog", { name: "Identify a song" }).getByTestId("listen-unavailable")).toHaveText("Recognizing what the microphone hears is turned off.");
+      await page.keyboard.press("Escape");
+    } finally {
+      expect((await page.request.put("/api/v1/settings/recognition", { data: recognition, headers })).ok()).toBeTruthy();
     }
   });
 

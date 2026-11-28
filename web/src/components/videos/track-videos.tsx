@@ -24,7 +24,8 @@ import { hasPermission } from "@/lib/auth/permissions";
 import { providerName } from "@/lib/services/services";
 import { openVideo } from "@/lib/videos/switch";
 import { uploadVideo } from "@/lib/videos/upload";
-import { looksLikeYouTube, offsetText, VIDEO_KIND_LABELS, VIDEO_SOURCE_LABELS, videoKindLabel } from "@/lib/videos/videos";
+import { offsetText, VIDEO_KIND_LABELS, VIDEO_SOURCE_LABELS, videoKindLabel, videoLinkSource } from "@/lib/videos/videos";
+import { VideoCaptions } from "./video-captions";
 import { cn } from "@/lib/utils";
 import { formatDuration } from "@/lib/utils/format";
 
@@ -108,6 +109,7 @@ export function VideoLinkRow({ trackId, link, onChanged }: { trackId: string; li
           </Button>
         )}
       </div>
+      {(v.source === "local" || v.source === "upload") && <VideoCaptions video={v} canEdit={canEdit} onChanged={onChanged} />}
       {canEdit && link.status !== "rejected" && (
         <details className="rounded-lg border bg-background/40 px-3 py-2">
           <summary className="cursor-pointer text-xs font-medium">Sync with the audio</summary>
@@ -169,20 +171,26 @@ function AddVideo({ trackId, onChanged }: { trackId: string; onChanged: () => vo
       if (file.current) file.current.value = "";
     }
   };
+  const source = videoLinkSource(url);
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (looksLikeYouTube(url)) add.mutate();
+    if (source) add.mutate();
   };
   return (
     <div className="grid gap-3 rounded-xl border bg-background/40 p-3" data-testid="add-video">
       <form onSubmit={submit} noValidate className="flex flex-wrap items-end gap-2">
-        <FormField label="YouTube link" className="min-w-56 flex-1" error={url.trim() && !looksLikeYouTube(url) ? "Paste a youtube.com or youtu.be link." : null}>
-          {(control) => <Input {...control} type="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://www.youtube.com/watch?v=…" autoComplete="off" spellCheck={false} />}
+        <FormField
+          label="Video link"
+          className="min-w-56 flex-1"
+          error={url.trim() && !source ? "Paste a YouTube, Vimeo (vimeo.com/…) or Dailymotion (dailymotion.com/video/… or dai.ly/…) link." : null}
+          hint={source ? `${VIDEO_SOURCE_LABELS[source]} video` : "YouTube, Vimeo or Dailymotion. Each plays in its own player."}
+        >
+          {(control) => <Input {...control} type="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://www.youtube.com/watch?v=… or https://vimeo.com/…" autoComplete="off" spellCheck={false} />}
         </FormField>
         <FormField label="Kind" className="w-40">
           {(control) => <SelectField {...control} value={kind} onValueChange={setKind} options={Object.entries(VIDEO_KIND_LABELS).filter(([k]) => k !== "user").map(([value, label]) => ({ value, label }))} />}
         </FormField>
-        <Button type="submit" variant="outline" disabled={!looksLikeYouTube(url) || add.isPending}>
+        <Button type="submit" variant="outline" disabled={!source || add.isPending}>
           <Link2 aria-hidden /> {add.isPending ? "Linking…" : "Link"}
         </Button>
       </form>
@@ -232,7 +240,7 @@ export function TrackVideosPanel({ trackId }: { trackId: string }) {
       ) : videos.isError ? (
         <ErrorState error={videos.error} title="Couldn’t load the videos" onRetry={() => void videos.refetch()} />
       ) : videos.data.items.length === 0 ? (
-        <EmptyState title="No videos for this track" description={canEdit ? "Link a YouTube video, find matches or upload a file below." : "None has been linked yet."} />
+        <EmptyState title="No videos for this track" description={canEdit ? "Link a YouTube, Vimeo or Dailymotion video, find matches or upload a file below." : "None has been linked yet."} />
       ) : (
         <ul className="grid gap-2">
           {videos.data.items.map((link) => (

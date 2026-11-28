@@ -24,6 +24,7 @@ import {
   retryCountdown,
   sizeLabel,
 } from "@/lib/downloads/format";
+import { providerName } from "@/lib/services/services";
 import { playTracks } from "@/lib/library/play";
 import { formatDuration, formatRelativeTime } from "@/lib/utils/format";
 import { cn } from "@/lib/utils";
@@ -96,7 +97,7 @@ export function DownloadRow({ job, canApprove }: { job: Download; canApprove: bo
           {(job.artist || job.uploader) && <span className="truncate">{job.artist ?? job.uploader}</span>}
           {job.duration_s ? <span>· {formatDuration(job.duration_s)}</span> : null}
           <a href={job.source_url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 rounded-sm outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
-            · {job.provider === "youtube" ? "YouTube" : job.provider} <ExternalLink className="size-3" aria-hidden />
+            · {providerName(job.provider)} <ExternalLink className="size-3" aria-hidden />
           </a>
           <span>· added {formatRelativeTime(job.created_at)}</span>
           {job.priority !== 0 && <span>· priority {job.priority > 0 ? `+${job.priority}` : job.priority}</span>}

@@ -15,7 +15,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import type { ApiTrack, FoundCandidate, ImportDecisionAction, ImportEntry } from "@/lib/api/types";
-import { VERDICT_LABELS, candidateMeta, candidateVerdict, isFindable, youtubeState } from "@/lib/imports/find";
+import { VERDICT_LABELS, candidateMeta, candidateVerdict, isFindable, isOwnSource, ownSourceLabel, youtubeState } from "@/lib/imports/find";
 import { decisionLabel, type MatchThresholds } from "@/lib/imports/match-explain";
 import { formatDuration } from "@/lib/utils/format";
 import { cn } from "@/lib/utils";
@@ -110,6 +110,34 @@ function YouTubeSection({ entry, thresholds, canAcquire, busy, searched, onDownl
   const candidates = entry.found_candidates ?? [];
   const best = candidates[0];
   const verdict = candidateVerdict(entry.found_score ?? best?.score, thresholds);
+  if (best && isOwnSource(best)) {
+    // Imported from Jamendo, the Internet Archive or a feed: the file comes from there, nothing was searched.
+    return (
+      <div className="grid min-w-0 gap-2 rounded-lg border border-dashed bg-background/40 p-2.5 lg:col-span-5 lg:ml-[2.25rem]" data-testid="own-source-section">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
+          <div className="min-w-0 flex-1 basis-48">
+            <a
+              href={best.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex max-w-full items-center gap-1 rounded-sm text-sm font-medium outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <span className="truncate">{best.title}</span>
+              <ExternalLink className="size-3 shrink-0 text-muted-foreground" aria-hidden />
+            </a>
+            <p className="truncate text-xs text-muted-foreground" data-testid="own-source-label">
+              {ownSourceLabel(best)}
+            </p>
+          </div>
+          {canAcquire && onDownload && (
+            <Button size="xs" variant="outline" disabled={busy} onClick={() => onDownload(entry, best.url)} aria-label={`Download “${best.title}” for ${entry.title}`}>
+              <Download aria-hidden /> Download
+            </Button>
+          )}
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="grid min-w-0 gap-2 rounded-lg border border-dashed bg-background/40 p-2.5 lg:col-span-5 lg:ml-[2.25rem]" data-testid="youtube-section" data-verdict={state === "none" ? "none" : verdict}>
       <p className="flex flex-wrap items-center gap-1.5 text-xs font-medium">

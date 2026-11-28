@@ -13,8 +13,15 @@ export function percentToFraction(value: number): number {
 
 const inRange = (v: number, min: number, max: number) => Number.isFinite(v) && v >= min && v <= max;
 
+export const PAID_DAILY_LIMIT_MAX = 100_000;
+
 export function validateRecognitionSettings(value: RecognitionSettings): FieldErrors {
-  return inRange(value.auto_apply_score, 0.5, 1) ? {} : { auto_apply_score: "Use 50–100%." };
+  const errors: FieldErrors = {};
+  if (!inRange(value.auto_apply_score, 0.5, 1)) errors.auto_apply_score = "Use 50–100%.";
+  if (!(Number.isInteger(value.paid_daily_limit) && inRange(value.paid_daily_limit, 0, PAID_DAILY_LIMIT_MAX))) {
+    errors.paid_daily_limit = "Use a whole number from 0 to 100,000.";
+  }
+  return errors;
 }
 
 export function validateDuplicateSettings(value: DuplicateSettings): FieldErrors {

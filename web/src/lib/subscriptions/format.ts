@@ -259,12 +259,23 @@ export interface SubscriptionFormValues {
   max_entries: number | null;
 }
 
+/** An http(s) address with a host: YouTube, or a feed the server will try to read. */
+export function isWebAddress(value: string): boolean {
+  try {
+    const url = new URL(value.trim());
+    return (url.protocol === "https:" || url.protocol === "http:") && url.hostname.length > 0;
+  } catch {
+    return false;
+  }
+}
+
 export function validateSubscriptionForm(values: SubscriptionFormValues, { requireUrl }: { requireUrl: boolean }): Record<string, string> {
   const errors: Record<string, string> = {};
   if (requireUrl) {
     const url = (values.url ?? "").trim();
-    const youtube = /^https?:\/\/(www\.|m\.|music\.)?(youtube\.com|youtu\.be)\//i.test(url);
-    if (!youtube && !isSpotifyPlaylistLink(url)) errors.url = "Paste a YouTube playlist or channel link, or a Spotify playlist link.";
+    // Any other web address may be an RSS, Atom or podcast feed; the server reads it to find out.
+    if (!isWebAddress(url) && !isSpotifyPlaylistLink(url)) errors.url = "Paste a YouTube playlist or channel link, a Spotify playlist link, or a feed address.";
+    else if (!isSpotifyPlaylistLink(url) && /^https?:\/\/(open|play)\.spotify\.com\//i.test(url)) errors.url = "Only Spotify playlists can be followed, not albums, artists or tracks.";
   }
   if (values.schedule === "custom") {
     const cron = validateCron(values.cron);

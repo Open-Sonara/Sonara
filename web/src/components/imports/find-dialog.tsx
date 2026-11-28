@@ -15,7 +15,10 @@ import { queryKeys } from "@/lib/api/query-keys";
 import type { PlaylistImport } from "@/lib/api/types";
 import { useAuth } from "@/lib/auth/auth-provider";
 import { hasPermission } from "@/lib/auth/permissions";
-import type { MatchThresholds } from "@/lib/imports/match-explain";
+import { hasOwnSources } from "@/lib/imports/find";
+import { sourceLabel, type MatchThresholds } from "@/lib/imports/match-explain";
+
+const OWN_SOURCE_NAMES: Record<string, string> = { jamendo: "Jamendo", internet_archive: "the Internet Archive", feed: "a feed" };
 
 export function FindOnYoutubeDialog({
   item,
@@ -39,6 +42,8 @@ export function FindOnYoutubeDialog({
   const missing = item.unmatched + item.review;
   const [scope, setScope] = useState(selectedIds.length > 0 ? "selected" : "all");
   const [download, setDownload] = useState(canAcquire);
+  // Jamendo, Internet Archive and feed imports carry their own files: their source is listed, YouTube isn't searched.
+  const own = hasOwnSources(item.source_type);
 
   const find = useMutation({
     mutationFn: () =>
@@ -49,7 +54,7 @@ export function FindOnYoutubeDialog({
     onSuccess: (result) => {
       queryClient.setQueryData(queryKeys.importDetail(item.id), result.import);
       void queryClient.invalidateQueries({ queryKey: queryKeys.imports });
-      toast.success(`Searching YouTube for ${result.searching.toLocaleString()} track${result.searching === 1 ? "" : "s"}`);
+      toast.success(`${own ? "Finding sources for" : "Searching YouTube for"} ${result.searching.toLocaleString()} track${result.searching === 1 ? "" : "s"}`);
       onStarted();
       onOpenChange(false);
     },
@@ -60,9 +65,11 @@ export function FindOnYoutubeDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>Find on YouTube</DialogTitle>
+          <DialogTitle>{own ? "Find sources" : "Find on YouTube"}</DialogTitle>
           <DialogDescription>
-            Sonara searches YouTube Music (then regular YouTube) for tracks that aren’t in your library and scores each result like a library match.
+            {own
+              ? `Tracks imported from ${OWN_SOURCE_NAMES[item.source_type] ?? sourceLabel(item.source_type)} come with their own file, so nothing is searched: each track’s source is listed, ready to download.`
+              : "Sonara searches YouTube Music (then regular YouTube) for tracks that aren’t in your library and scores each result like a library match."}
           </DialogDescription>
         </DialogHeader>
         <RadioGroup value={scope} onValueChange={setScope} className="grid gap-2" aria-label="Which tracks">
@@ -85,12 +92,13 @@ export function FindOnYoutubeDialog({
             <div className="flex items-start gap-2">
               <Checkbox id="find-download" checked={download} onCheckedChange={(v) => setDownload(v === true)} />
               <Label htmlFor="find-download" className="text-sm font-medium">
-                Download confident matches automatically
+                {own ? "Download them automatically" : "Download confident matches automatically"}
               </Label>
             </div>
             <p className="text-xs text-muted-foreground">
-              Only matches scoring {thresholds.auto} or more download on their own; live, remix and sped-up versions are never picked; and downloads only
-              come from authorized sources
+              {own
+                ? "Downloads only come from authorized sources"
+                : `Only matches scoring ${thresholds.auto} or more download on their own; live, remix and sped-up versions are never picked; and downloads only come from authorized sources`}
               {canManage ? (
                 <>
                   {" "}
@@ -101,18 +109,18 @@ export function FindOnYoutubeDialog({
                   )
                 </>
               ) : null}
-              . You can download any other candidate yourself afterwards.
+              {own ? "." : ". You can download any other candidate yourself afterwards."}
             </p>
           </div>
         ) : (
-          <p className="text-xs text-muted-foreground">You’ll see the best YouTube candidates for each track. Your role doesn’t include downloading.</p>
+          <p className="text-xs text-muted-foreground">{own ? "You’ll see each track’s source." : "You’ll see the best YouTube candidates for each track."} Your role doesn’t include downloading.</p>
         )}
         <DialogFooter>
           <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
           <Button onClick={() => find.mutate()} disabled={find.isPending || (scope === "all" ? missing === 0 : selectedIds.length === 0)}>
-            {find.isPending ? "Starting…" : "Search YouTube"}
+            {find.isPending ? "Starting…" : own ? "Find sources" : "Search YouTube"}
           </Button>
         </DialogFooter>
       </DialogContent>

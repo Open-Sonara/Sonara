@@ -8,17 +8,22 @@ import { useRemoteDevice } from "@/components/connect/use-remote";
 import { SonaraLogo } from "@/components/layout/logo";
 import { UserMenu } from "@/components/layout/user-menu";
 import { NotificationBell } from "@/components/notifications/notification-center";
+import { IdentifySongButton, IdentifySongDialog } from "@/components/recognition/identify-song";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { usePanels } from "@/lib/workspace/use-workspace";
 
-/** The global bar: home, history, search, discover, the active device, notifications and the profile menu. */
+/**
+ * The global bar: home, history, search (with "Identify a song" beside it), discover, the active device,
+ * notifications and the profile menu. On phones the search field becomes an icon, and the microphone sits next to it.
+ */
 export function WorkspaceTopBar() {
   const router = useRouter();
   const pathname = usePathname();
   const panels = usePanels();
   const remote = useRemoteDevice();
   const [q, setQ] = useState("");
+  const [identifying, setIdentifying] = useState(false);
   const showDevice = panels.top_nav?.show_device_indicator !== false;
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -54,12 +59,14 @@ export function WorkspaceTopBar() {
           onFocus={() => pathname !== "/search" && router.prefetch("/search")}
           placeholder="What do you want to play?"
           aria-label="Search"
-          className="h-10 w-full rounded-full border bg-background/60 pr-4 pl-9 text-sm outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
+          className="h-10 w-full rounded-full border bg-background/60 pr-11 pl-9 text-sm outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
           data-testid="top-search"
         />
+        <IdentifySongButton onClick={() => setIdentifying(true)} className="absolute inset-y-0 right-1 my-auto text-muted-foreground hover:text-foreground" />
       </form>
       <div className="ml-auto flex shrink-0 items-center gap-0.5 md:ml-0">
         <span className="md:hidden">{iconLink("/search", "Search", Search)}</span>
+        <IdentifySongButton onClick={() => setIdentifying(true)} className="md:hidden" />
         {iconLink("/discover", "Discover", Compass)}
         {showDevice && remote && (
           <span className="hidden max-w-40 items-center gap-1.5 truncate rounded-full bg-brand/15 px-3 py-1 text-xs font-medium text-brand-text md:flex" data-testid="top-device">
@@ -70,6 +77,7 @@ export function WorkspaceTopBar() {
         <NotificationBell />
         <UserMenu />
       </div>
+      <IdentifySongDialog open={identifying} onOpenChange={setIdentifying} />
     </header>
   );
 }

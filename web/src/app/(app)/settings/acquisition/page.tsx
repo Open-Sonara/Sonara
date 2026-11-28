@@ -10,8 +10,10 @@ import { RequirePermission } from "@/components/settings/settings-nav";
 import { useSettingsGroup } from "@/components/settings/use-settings-group";
 import { Button } from "@/components/ui/button";
 import { HealthBadge } from "@/components/ui/health-badge";
+import { ToneBadge } from "@/components/ui/tone-badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ErrorState } from "@/components/ui/states";
+import { providerStatusName } from "@/lib/acquisition/sources";
 import { acquisitionApi } from "@/lib/api/endpoints";
 import { queryKeys } from "@/lib/api/query-keys";
 import { useCurrentUser } from "@/lib/auth/auth-provider";
@@ -39,8 +41,8 @@ function StatusCard() {
             </div>
             <div className="grid min-w-0 gap-0.5 bg-card px-4 py-3">
               <dt className="text-xs text-muted-foreground">Destination</dt>
-              <dd className="truncate text-sm font-medium" title={status.data.destination?.name}>
-                {status.data.destination?.name ?? "Not set"}
+              <dd className="truncate text-sm font-medium" title={status.data.destination ?? undefined}>
+                {status.data.destination ?? "Not set"}
               </dd>
             </div>
           </dl>
@@ -58,13 +60,17 @@ function StatusCard() {
           )}
           <ul className="grid gap-2" aria-label="Providers">
             {status.data.providers.map((p) => (
-              <li key={p.provider} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-background/40 px-3 py-2">
-                <span className="text-sm font-medium">{p.provider === "youtube" ? "YouTube (yt-dlp)" : p.provider}</span>
-                <span className="flex items-center gap-3 text-xs text-muted-foreground">
-                  {p.yt_dlp_version && <span>yt-dlp {p.yt_dlp_version}</span>}
-                  <span>JavaScript runtime: {p.js_runtime ?? "missing"}</span>
-                  <HealthBadge status={p.status} />
-                </span>
+              <li key={p.provider} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-background/40 px-3 py-2" data-testid="acquisition-provider">
+                <span className="text-sm font-medium">{providerStatusName(p)}</span>
+                {p.status !== undefined ? (
+                  <span className="flex items-center gap-3 text-xs text-muted-foreground">
+                    {p.yt_dlp_version && <span>yt-dlp {p.yt_dlp_version}</span>}
+                    <span>JavaScript runtime: {p.js_runtime ?? "missing"}</span>
+                    <HealthBadge status={p.status} />
+                  </span>
+                ) : (
+                  <ToneBadge tone={p.available ? "good" : "neutral"}>{p.available ? "Available" : p.provider === "jamendo" ? "Not set up: SONARA_JAMENDO_CLIENT_ID" : "Not available"}</ToneBadge>
+                )}
               </li>
             ))}
           </ul>
@@ -121,7 +127,7 @@ function AcquisitionSettingsPage() {
   const user = useCurrentUser();
   return (
     <div className="grid min-w-0 gap-6">
-      <PageIntro title="Acquisition" description="Downloading music from YouTube into a managed library, limited to sources you authorize." />
+      <PageIntro title="Acquisition" description="Downloading music from YouTube, Jamendo, the Internet Archive and feeds into a managed library, limited to sources you authorize." />
       <StatusCard />
       {(hasPermission(user, "acquisition.manage") || hasPermission(user, "system.manage")) && <AcquisitionForm />}
       <AuthorizedSources />

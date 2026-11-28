@@ -92,8 +92,8 @@ function NewSubscriptionForm({ onDone, initialUrl, initialName }: { onDone: () =
       <DialogHeader>
         <DialogTitle>New subscription</DialogTitle>
         <DialogDescription>
-          Follow a YouTube playlist or channel, or one of your Spotify playlists. Sonara checks it on your schedule and keeps a playlist that mirrors it, matching against your
-          library first.
+          Follow a YouTube playlist or channel, one of your Spotify playlists, or an RSS or podcast feed. Sonara checks it on your schedule and keeps a playlist that
+          mirrors it, matching against your library first.
         </DialogDescription>
       </DialogHeader>
       {errors.form && (

@@ -149,12 +149,12 @@ export function SubscriptionFields({
           "Source",
           <>
             <FormField
-              label="Playlist or channel link"
+              label="Playlist, channel or feed link"
               error={errors.url}
               hint={
                 spotify
                   ? "Read through your Spotify connection (Settings → Integrations). Only playlists you own or collaborate on can be monitored."
-                  : "A YouTube playlist or channel, or a Spotify playlist you own or collaborate on."
+                  : "A YouTube playlist or channel, a Spotify playlist you own or collaborate on, or any RSS, Atom or podcast feed address."
               }
             >
               {(control) => (
@@ -170,7 +170,7 @@ export function SubscriptionFields({
             </FormField>
           </>,
         )}
-      <FormField label="Name" optional={mode === "create"} error={errors.name} hint={mode === "create" ? "Defaults to the playlist or channel title." : undefined}>
+      <FormField label="Name" optional={mode === "create"} error={errors.name} hint={mode === "create" ? "Defaults to the playlist, channel or feed title." : undefined}>
         {(control) => <Input {...control} value={state.name} onChange={(e) => onChange({ name: e.target.value })} />}
       </FormField>
 
@@ -254,7 +254,7 @@ export function SubscriptionFields({
                       onCheckedChange={(v) => onChange({ authorize_source: v === true })}
                     />
                     <Label htmlFor="authorize-source" className="grid gap-0.5 text-sm font-normal">
-                      <span className="font-medium">Allow downloads from this playlist</span>
+                      <span className="font-medium">Allow downloads from this source</span>
                       <span className="text-xs text-muted-foreground">Adds it to the authorized sources in Settings → Acquisition.</span>
                     </Label>
                   </div>

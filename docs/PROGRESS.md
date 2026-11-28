@@ -165,10 +165,10 @@ An audit of §36–39 against the code found parts that weren't built. This phas
 
 | Item | Status | Notes |
 |------|--------|-------|
-| 23a: AudD and ACRCloud recognition (a 15-second clip after the free providers, daily limit `paid_daily_limit`), microphone recognition (`/recognition/listen`, nothing stored) | 🚧 | Backend done (tests with mocked services); web next. Gateway allows `microphone=(self)` |
-| 23b: Jamendo, Internet Archive and RSS/Atom/podcast feed providers: import, previews, feed subscriptions, authorized downloads (Jamendo only where allowed, the archive only with an open license, feed enclosures) | 🚧 | Backend done (migration 0034: `track` grants, import source types); `defusedxml` parses feeds; outbound fetches follow and check redirects; web next |
-| 23c: Video captions (sidecar, embedded, uploads), Vimeo and Dailymotion videos, hardware transcoding (NVENC, Quick Sync, VA-API, VideoToolbox) with software fallback, MusicBrainz-linked videos and the album in matching | 🚧 | Backend done (migration 0034: `video_captions`); fixes Phase 16 video thumbnails, which the artwork `source` constraint rejected; web next |
-| 23d: Python example in the developer portal | ⬜ | Web |
+| 23a: AudD and ACRCloud recognition (a 15-second clip after the free providers, daily limit `paid_daily_limit`), microphone recognition (`/recognition/listen`, nothing stored) | ✅ | Backend (tests with mocked services) and web (Identify a song in the top bar, paid-service state and settings). Gateway allows `microphone=(self)` |
+| 23b: Jamendo, Internet Archive and RSS/Atom/podcast feed providers: import, previews, feed subscriptions, authorized downloads (Jamendo only where allowed, the archive only with an open license, feed enclosures) | ✅ | Backend done (migration 0034: `track` grants, import source types); `defusedxml` parses feeds; outbound fetches follow and check redirects; web: services, per-service authorized sources, own-source finding, feed subscriptions |
+| 23c: Video captions (sidecar, embedded, uploads), Vimeo and Dailymotion videos, hardware transcoding (NVENC, Quick Sync, VA-API, VideoToolbox) with software fallback, MusicBrainz-linked videos and the album in matching | ✅ | Backend done (migration 0034: `video_captions`); fixes Phase 16 video thumbnails, which the artwork `source` constraint rejected; web: Vimeo/Dailymotion player, captions menu and uploads, hardware settings |
+| 23d: Python example in the developer portal | ✅ | httpx and websockets |
 | Not possible | — | ShazamKit (only inside Apple and Android apps); TIDAL, Qobuz, SoundCloud, Bandcamp (no usable public API) |
 
 ## Phase 24 — More services and recognition

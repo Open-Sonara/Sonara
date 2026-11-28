@@ -43,7 +43,7 @@ function Preview({ preview }: { preview: LinkPreview }) {
         <ExternalArt src={preview.artwork_url} className="size-24 shrink-0" />
         <div className="grid min-w-0 flex-1 basis-56 gap-1">
           <p className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
-            {providerName(preview.provider)} · {preview.kind}
+            {preview.provider === "feeds" ? "Feed" : `${providerName(preview.provider)} · ${preview.kind}`}
           </p>
           <p className="text-lg font-semibold break-words">{preview.name}</p>
           {preview.owner && <p className="text-sm text-muted-foreground">by {preview.owner}</p>}
@@ -166,7 +166,10 @@ export function LinkImport() {
         <h2 id="link-import-title" className="text-base font-semibold tracking-tight">
           Import from a link
         </h2>
-        <p className="text-sm text-muted-foreground text-pretty">Paste a playlist, album, artist or track link from Spotify, YouTube, Deezer, Apple Music or MusicBrainz. Nothing changes until you import.</p>
+        <p className="text-sm text-muted-foreground text-pretty" data-testid="link-import-hint">
+          Paste a playlist, album, artist or track link from Spotify, YouTube, Deezer, Apple Music, MusicBrainz, Jamendo or the Internet Archive, or any feed address (RSS, Atom
+          or podcast). Nothing changes until you import.
+        </p>
       </header>
       <form onSubmit={submit} className="flex flex-wrap items-end gap-2">
         <FormField label="Link" className="min-w-56 flex-1">

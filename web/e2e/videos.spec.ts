@@ -85,11 +85,13 @@ test.describe("music videos", () => {
     await panel.getByRole("button", { name: "Confirm “E2E video 2”" }).click();
     await expect.poll(() => patched).toEqual({ status: "confirmed" });
 
-    // Linking: only YouTube addresses are accepted.
+    // Linking: YouTube, Vimeo and Dailymotion addresses are accepted.
     const add = page.getByTestId("add-video");
-    await add.getByLabel("YouTube link").fill("https://example.com/video");
-    await expect(add).toContainText("Paste a youtube.com or youtu.be link.");
-    await add.getByLabel("YouTube link").fill("https://www.youtube.com/watch?v=abcdefghij3");
+    await add.getByLabel("Video link").fill("https://example.com/video");
+    await expect(add).toContainText("Paste a YouTube, Vimeo (vimeo.com/…) or Dailymotion");
+    await add.getByLabel("Video link").fill("https://vimeo.com/76979871");
+    await expect(add).toContainText("Vimeo video");
+    await add.getByLabel("Video link").fill("https://www.youtube.com/watch?v=abcdefghij3");
     await add.getByRole("button", { name: "Link" }).click();
     await expect(page.getByText("Video linked.")).toBeVisible();
     expect(added).toEqual({ url: "https://www.youtube.com/watch?v=abcdefghij3", kind: "official" });
@@ -133,6 +135,160 @@ test.describe("music videos", () => {
     await expect(page.getByTestId("video-stage")).toHaveCount(0);
     await expect(bar.getByTestId("player-play-pause")).toHaveAttribute("aria-label", "Pause");
     await bar.getByTestId("player-play-pause").click();
+  });
+
+  test("a Vimeo video plays in Vimeo's own player, starting where the audio was (#t=)", async ({ page }) => {
+    const album = await findAlbum(page.request, 1);
+    test.skip(!album, "Needs an album.");
+    const frames: string[] = [];
+    await page.route(/^https:\/\/player\.vimeo\.com\//, (route) => {
+      frames.push(route.request().url());
+      return route.fulfill({ status: 200, contentType: "text/html", body: "<!doctype html><title>stub</title>" });
+    });
+    const vimeo = link("21", "confirmed", {
+      sync_offset_ms: 4000,
+      video: { ...link("21", "confirmed").video, source: "vimeo", playback: { type: "vimeo", embed_url: "https://player.vimeo.com/video/76979871?dnt=1", watch_url: "https://vimeo.com/76979871" } },
+    });
+    await page.route(/\/api\/v1\/tracks\/[^/]+\/videos(\?.*)?$/, (route) => json(route, { items: [vimeo], kinds: ["official"] }));
+    await page.route("**/api/v1/me/now-playing", async (route) => {
+      const response = await route.fetch();
+      const body = (await response.json()) as { music_video: { available: boolean } };
+      return json(route, { ...body, music_video: { available: true } });
+    });
+    await page.goto(`/albums/${album!.id}`);
+    await page.getByTestId("collection-play").click();
+    const bar = page.getByTestId("player-bar");
+    await expect(bar.getByTestId("player-play-pause")).toHaveAttribute("aria-label", "Pause");
+    await bar.getByTestId("video-toggle").click();
+    const stage = page.getByTestId("video-stage");
+    const frame = stage.getByTestId("video-embed");
+    await expect(frame).toHaveAttribute("data-source", "vimeo");
+    const src = new URL((await frame.getAttribute("src"))!);
+    expect(src.origin).toBe("https://player.vimeo.com");
+    expect(src.pathname).toBe("/video/76979871");
+    expect(src.searchParams.get("dnt")).toBe("1");
+    expect(src.searchParams.get("autoplay")).toBe("1");
+    // Same recording with a 4 s offset: the video starts at least 4 s in.
+    expect(src.hash).toMatch(/^#t=\d+s$/);
+    expect(Number(src.hash.match(/\d+/)![0])).toBeGreaterThanOrEqual(4);
+    // Audio and video never play together.
+    await expect(bar.getByTestId("player-play-pause")).toHaveAttribute("aria-label", "Play");
+    expect(frames.every((u) => new URL(u).hostname === "player.vimeo.com")).toBe(true);
+    await stage.getByTestId("video-close").click();
+    await expect(stage).toHaveCount(0);
+    await bar.getByTestId("player-play-pause").click();
+  });
+
+  test("a file video gets its caption tracks and a captions menu; a track's panel lists and adds captions", async ({ page }) => {
+    const album = await findAlbum(page.request, 1);
+    test.skip(!album, "Needs an album.");
+    const vid = "00000000-0000-4000-8000-0000000000c1";
+    let captions = [
+      { id: "cap-en", language: "en", label: "English", source: "sidecar", url: `/api/v1/videos/${vid}/captions/cap-en.vtt` },
+      { id: "cap-pt", language: "pt-BR", label: "Portuguese", source: "upload", url: `/api/v1/videos/${vid}/captions/cap-pt.vtt` },
+    ];
+    const file = () =>
+      link("c1", "confirmed", {
+        same_recording: false,
+        video: {
+          ...link("c1", "confirmed").video,
+          id: vid,
+          source: "upload",
+          playback: { type: "file", stream_url: `/api/v1/videos/${vid}/stream`, direct: true, qualities: [], width: 1280, height: 720 },
+          captions,
+        },
+      });
+    await page.route(/\/api\/v1\/tracks\/[^/]+\/videos(\?.*)?$/, (route) => json(route, { items: [file()], kinds: ["official"] }));
+    // The probe gets an answer; the <video> element's own request is left pending, so nothing tries to decode a fake file.
+    await page.route(`**/api/v1/videos/${vid}/stream**`, (route) => {
+      if (route.request().headers()["range"] === "bytes=0-0") return route.fulfill({ status: 206, contentType: "video/mp4", headers: { "Content-Range": "bytes 0-0/1000" }, body: "0" });
+      return new Promise(() => undefined);
+    });
+    await page.route(/\/api\/v1\/videos\/[^/]+\/captions\/[^/]+\.vtt$/, (route) => route.fulfill({ status: 200, contentType: "text/vtt", body: "WEBVTT\n\n00:00.000 --> 00:05.000\nHello\n" }));
+    let uploaded: string | null = null;
+    await page.route(`**/api/v1/videos/${vid}/captions`, (route) => {
+      if (route.request().method() !== "POST") return route.fallback();
+      uploaded = route.request().postDataBuffer()?.toString("utf8") ?? "";
+      const caption = { id: "cap-de", language: "de", label: "German", source: "upload", url: `/api/v1/videos/${vid}/captions/cap-de.vtt` };
+      captions = [...captions, caption];
+      return json(route, caption, 201);
+    });
+
+    await page.goto(`/albums/${album!.id}`);
+    const row = page.getByTestId("track-row").first();
+    const title = ((await row.getAttribute("aria-label")) ?? "").split(" by ")[0];
+    await row.getByRole("button", { name: `More actions for ${title}` }).click();
+    await page.getByRole("menuitem", { name: "Videos…" }).click();
+    const panel = page.getByTestId("track-videos");
+    const item = panel.getByTestId("video-link");
+    await expect(item).toContainText("Uploaded");
+
+    // The captions section: where each comes from; only uploads can be removed.
+    const section = item.getByTestId("video-captions-panel");
+    await section.locator("summary").click();
+    const rows = section.getByTestId("video-caption");
+    await expect(rows).toHaveCount(2);
+    await expect(rows.nth(0)).toContainText("From a file next to the video");
+    await expect(rows.nth(0)).toContainText("Its file decides");
+    await expect(rows.nth(0).getByRole("button", { name: /Remove/ })).toHaveCount(0);
+    await expect(rows.nth(1)).toContainText("Uploaded");
+    await expect(rows.nth(1).getByRole("button", { name: "Remove the Portuguese captions" })).toBeVisible();
+    await section.getByLabel("Language").fill("english");
+    await section.getByTestId("caption-file").setInputFiles({ name: "song.de.vtt", mimeType: "text/vtt", buffer: Buffer.from("WEBVTT\n\n00:00.000 --> 00:01.000\nHallo\n") });
+    await section.getByRole("button", { name: "Add captions" }).click();
+    await expect(section).toContainText("Use a language code such as en or pt-BR.");
+    await section.getByLabel("Language").fill("de");
+    await section.getByRole("button", { name: "Add captions" }).click();
+    await expect(page.getByText("Added the “German” captions.")).toBeVisible();
+    expect(uploaded).toContain('name="file"; filename="song.de.vtt"');
+    expect(uploaded).toContain('name="language"');
+
+    // Playing it: a <track> per caption, and the captions menu.
+    await panel.getByRole("button", { name: "Play the video “E2E video c1”" }).click();
+    await page.keyboard.press("Escape");
+    const stage = page.getByTestId("video-stage");
+    const video = stage.getByTestId("video-file");
+    await expect(video).toBeAttached();
+    const tracks = video.locator("track");
+    await expect(tracks).toHaveCount(3);
+    await expect(tracks.nth(0)).toHaveAttribute("kind", "subtitles");
+    await expect(tracks.nth(0)).toHaveAttribute("src", `/api/v1/videos/${vid}/captions/cap-en.vtt`);
+    await expect(tracks.nth(0)).toHaveAttribute("srclang", "en");
+    await expect(tracks.nth(0)).toHaveAttribute("label", "English");
+    const menu = stage.getByRole("combobox", { name: "Captions" });
+    await expect(menu).toHaveText(/Off/);
+    await menu.click();
+    await page.getByRole("option", { name: "Portuguese (pt-BR)" }).click();
+    await expect(menu).toHaveText(/Portuguese/);
+    await expect.poll(() => video.evaluate((v: HTMLVideoElement) => Array.from(v.textTracks).map((t) => `${t.language}:${t.mode}`))).toEqual(["en:disabled", "pt-BR:showing", "de:disabled"]);
+    // The choice is remembered for this user on this device.
+    const stored = await page.evaluate(() => Object.entries(localStorage).find(([k]) => k.startsWith("sonara.captions."))?.[1]);
+    expect(stored).toBe("lang:pt-BR");
+    await stage.getByTestId("video-close").click();
+    await page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith("sonara.captions.")).forEach((k) => localStorage.removeItem(k)));
+  });
+
+  test("Settings → Videos offers hardware acceleration with what this FFmpeg has", async ({ page }) => {
+    const hardware = (await (await page.request.get("/api/v1/videos/hardware")).json()) as { ffmpeg: boolean; encoders: Record<string, boolean>; selected: string; last_problem: { message: string } | null };
+    await page.goto("/settings/videos");
+    const field = page.getByTestId("video-hardware");
+    const select = field.getByRole("combobox", { name: "Hardware acceleration" });
+    await expect(select).toBeVisible();
+    await expect(field).toContainText("The GPU must be passed to the container");
+    await select.click();
+    await expect(page.getByRole("option", { name: /^None \(software, libx264\)$/ })).toBeVisible();
+    for (const [value, label] of [
+      ["nvenc", "NVIDIA NVENC"],
+      ["qsv", "Intel Quick Sync"],
+      ["vaapi", "VA-API"],
+      ["videotoolbox", "Apple VideoToolbox"],
+    ] as const) {
+      const suffix = !hardware.ffmpeg ? " (no FFmpeg)" : hardware.encoders[value] ? "" : " (not in this FFmpeg)";
+      await expect(page.getByRole("option", { name: `${label}${suffix}`, exact: true })).toBeVisible();
+    }
+    await page.keyboard.press("Escape");
+    if (!hardware.ffmpeg) await expect(field.getByTestId("video-hardware-notice").first()).toContainText("FFmpeg isn’t installed");
+    if (hardware.last_problem) await expect(field).toContainText(hardware.last_problem.message);
   });
 
   test("Settings → Videos shows your preferences and the server's storage honestly", async ({ page }) => {

@@ -184,6 +184,7 @@ export const IMPORT_STATE_LABELS: Record<ImportState, string> = {
 
 const SOURCE_LABELS: Record<string, string> = {
   spotify: "Spotify export",
+  spotify_export: "Spotify export",
   spotify_api: "Spotify",
   csv: "CSV",
   json: "JSON",
@@ -191,6 +192,12 @@ const SOURCE_LABELS: Record<string, string> = {
   m3u8: "M3U playlist",
   text: "Pasted list",
   youtube: "YouTube",
+  deezer: "Deezer",
+  apple_music: "Apple Music",
+  musicbrainz: "MusicBrainz",
+  jamendo: "Jamendo",
+  internet_archive: "Internet Archive",
+  feed: "Feed",
 };
 
 export function sourceLabel(sourceType: string): string {

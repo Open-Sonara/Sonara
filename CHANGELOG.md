@@ -5,6 +5,12 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 ## [Unreleased]
 
 ### Added
+- Web (Phase 23):
+  - "Identify a song" in the top bar records a few seconds after you allow the microphone, stops it at once, and shows the match (play it, open it, or add it to the wishlist).
+  - Recognition shows the paid services' state and the day's usage, with their settings.
+  - Jamendo, the Internet Archive and feeds in the music services, imports (own sources), subscriptions and downloads; authorized sources per service.
+  - Vimeo and Dailymotion in the player, a captions menu and caption uploads for local videos, and the hardware transcoding setting.
+  - A Python example in the developer guide.
 - Phase 24:
   - Recognition modules granted the new `recognition:audio` permission receive a 15-second clip with each request and are asked about microphone recordings, before the paid services.
   - A "simple" sidebar style (`left.style`), with the main pages and a plain list of playlists, and a Simple Sidebar layout preset.

@@ -78,6 +78,8 @@ import type {
   VideoPreferences,
   VideosSummary,
   Video,
+  VideoCaption,
+  VideoHardware,
   Widget,
   WidgetOptions,
   InboxItem,
@@ -96,7 +98,9 @@ import type {
   InboxStatus,
   RecognitionFilter,
   RecognitionJob,
+  RecognitionListening,
   RecognitionSummary,
+  ListenResult,
   ResolveDuplicateBody,
   ResolveDuplicateResult,
   AnalysisOverview,
@@ -500,6 +504,14 @@ export const recognitionApi = {
   remove: (id: string) => api.delete<void>(`/recognition/${enc(id)}`),
   fingerprints: () => api.get<FingerprintCounts>("/recognition/fingerprints/summary"),
   deleteFingerprints: (scope: "orphaned" | "all") => api.delete<{ deleted: number }>("/recognition/fingerprints", { query: { scope } }),
+  /** Phase 23 (`library.view`): whether what the microphone hears can be identified here. */
+  listening: () => api.get<RecognitionListening>("/recognition/listen"),
+  /** Identify a few seconds recorded with the microphone; nothing is stored. */
+  listen: (audio: Blob, filename: string, signal?: AbortSignal) => {
+    const form = new FormData();
+    form.append("audio", audio, filename);
+    return apiRequest<ListenResult>("/recognition/listen", { method: "POST", formData: form, signal });
+  },
 };
 
 /** Phase 12: the Sonara Inbox (`library.manage`). */
@@ -587,6 +599,19 @@ export const videosApi = {
   summary: () => api.get<VideosSummary>("/videos"),
   preferences: () => api.get<VideoPreferences>("/me/video-preferences"),
   savePreferences: (body: Partial<VideoPreferences>) => api.put<VideoPreferences>("/me/video-preferences", body),
+  /** Phase 23 (`library.manage`): FFmpeg's hardware encoders, the chosen one and the last fallback. */
+  hardware: () => api.get<VideoHardware>("/videos/hardware"),
+  captions: (id: string) => api.get<ItemList<VideoCaption>>(`/videos/${enc(id)}/captions`),
+  /** WebVTT or SubRip (at most 2 MB) for a local or uploaded video (`metadata.edit`). */
+  uploadCaption: (id: string, file: File, body: { language?: string; label?: string } = {}) => {
+    const form = new FormData();
+    form.append("file", file, file.name);
+    if (body.language) form.append("language", body.language);
+    if (body.label) form.append("label", body.label);
+    return apiRequest<VideoCaption>(`/videos/${enc(id)}/captions`, { method: "POST", formData: form });
+  },
+  /** Uploaded captions only; sidecar and embedded ones follow their files (409). */
+  deleteCaption: (id: string, captionId: string) => api.delete<void>(`/videos/${enc(id)}/captions/${enc(captionId)}`),
 };
 
 type DeepPartial<T> = { [K in keyof T]?: T[K] extends object ? DeepPartial<T[K]> : T[K] };

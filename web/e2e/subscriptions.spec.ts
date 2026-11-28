@@ -11,7 +11,7 @@ test.describe("subscriptions", () => {
     await page.goto("/imports?tab=subscriptions");
     await page.getByRole("button", { name: "New subscription" }).first().click();
     const dialog = page.getByRole("dialog", { name: "New subscription" });
-    await dialog.getByRole("textbox", { name: "Playlist or channel link" }).fill(url);
+    await dialog.getByRole("textbox", { name: "Playlist, channel or feed link" }).fill(url);
     await dialog.getByRole("textbox", { name: /^Name/ }).fill(name);
     const dontDownload = dialog.getByRole("radio", { name: /Don’t download/ });
     if (await dontDownload.count()) await dontDownload.click(); // keep the test from authorizing a source

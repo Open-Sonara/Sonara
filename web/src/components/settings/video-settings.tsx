@@ -13,18 +13,21 @@ import { ErrorState } from "@/components/ui/states";
 import { Switch } from "@/components/ui/switch";
 import { videosApi } from "@/lib/api/endpoints";
 import { errorMessage } from "@/lib/api/errors";
-import type { VideoPreferences, VideoSettings } from "@/lib/api/types";
+import type { HardwareAcceleration, VideoPreferences, VideoSettings } from "@/lib/api/types";
 import { useCurrentUser } from "@/lib/auth/auth-provider";
 import { hasPermission } from "@/lib/auth/permissions";
 import { usePlaylistsIndex } from "@/lib/library/use-playlists";
+import { cn } from "@/lib/utils";
 import { formatBytes } from "@/lib/utils/format";
 import type { FieldErrors } from "@/lib/utils/validation";
+import { HARDWARE_OPTIONS, hardwareNotices, hardwareOptionLabel, type HardwareNotice } from "@/lib/videos/videos";
 import { ArtistPicker } from "./public-profile";
 import { PageIntro, SettingsSection } from "./settings-section";
 import { useSettingsGroup } from "./use-settings-group";
 
 const PREFS = ["me", "video-preferences"] as const;
 const SUMMARY = ["videos", "summary"] as const;
+const HARDWARE = ["videos", "hardware"] as const;
 
 const AUTO: { value: VideoPreferences["auto_acquire"]; label: string; description: string }[] = [
   { value: "never", label: "Never", description: "No local copies are made for you." },
@@ -182,16 +185,59 @@ function validate(v: VideoSettings): FieldErrors {
   return e;
 }
 
+const NOTICE_TONE: Record<HardwareNotice["tone"], string> = {
+  warning: "border-warning/40 bg-warning/10",
+  error: "border-destructive/40 bg-destructive/10",
+  info: "bg-background/40",
+};
+
+/** The H.264 encoder for conversions, with what this server's FFmpeg offers and the last time it fell back. */
+function HardwareField({ value, onChange, disabled }: { value: HardwareAcceleration; onChange: (v: HardwareAcceleration) => void; disabled: boolean }) {
+  const hardware = useQuery({ queryKey: HARDWARE, queryFn: videosApi.hardware, staleTime: 30_000 });
+  const hw = hardware.data;
+  const notices = hardwareNotices(value, hw);
+  return (
+    <div className="grid gap-2" data-testid="video-hardware">
+      <FormField
+        label="Hardware acceleration"
+        hint="For converting files browsers can’t play. The GPU must be passed to the container (for example --gpus all for NVIDIA, or /dev/dri for Intel and VA-API); if the encoder fails, Sonara converts in software instead."
+      >
+        {(control) => (
+          <SelectField
+            {...control}
+            className="max-w-xs"
+            value={value}
+            onValueChange={onChange}
+            disabled={disabled}
+            options={HARDWARE_OPTIONS.map((o) => ({ value: o.value, label: hardwareOptionLabel(o, hw) }))}
+          />
+        )}
+      </FormField>
+      {hardware.isError && <p className="text-xs text-muted-foreground">Couldn’t check which encoders this server’s FFmpeg has: {errorMessage(hardware.error)}</p>}
+      {notices.length > 0 && (
+        <ul className="grid gap-1.5" aria-label="Hardware acceleration status">
+          {notices.map((n) => (
+            <li key={n.text} className={cn("rounded-lg border px-3 py-2 text-xs text-pretty", NOTICE_TONE[n.tone])} data-testid="video-hardware-notice">
+              {n.text}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 function ServerSettings() {
   const settings = useSettingsGroup("videos", validate);
+  const queryClient = useQueryClient();
   const v = settings.value;
   const set = (patch: Partial<VideoSettings>) => settings.setDraft((c) => ({ ...c, ...patch }));
   return (
     <form
       noValidate
-      onSubmit={(e) => {
+      onSubmit={async (e) => {
         e.preventDefault();
-        void settings.save();
+        if (await settings.save()) void queryClient.invalidateQueries({ queryKey: HARDWARE });
       }}
     >
       <SettingsSection
@@ -222,6 +268,7 @@ function ServerSettings() {
               <SwitchRow title="Find videos automatically" description="Looks up tracks added in the last two weeks on YouTube, each once a month. Clearly official ones are confirmed; the rest wait for review." control={(c) => <Switch {...c} checked={v.auto_match} onCheckedChange={(x) => set({ auto_match: x })} />} />
               <SwitchRow title="Allow uploads" description="People who can edit metadata may upload video files." control={(c) => <Switch {...c} checked={v.allow_uploads} onCheckedChange={(x) => set({ allow_uploads: x })} />} />
               <SwitchRow title="Convert files browsers can’t play" description="MKV, H.265 and similar are converted once into the cache with FFmpeg." control={(c) => <Switch {...c} checked={v.transcode} onCheckedChange={(x) => set({ transcode: x })} />} />
+              <HardwareField value={v.hardware_acceleration ?? "none"} onChange={(x) => set({ hardware_acceleration: x })} disabled={!v.transcode} />
               <div className="grid gap-3 sm:grid-cols-2">
                 <FormField label="Largest upload" error={settings.errors.max_upload_mb}>
                   {(control) => <NumberInput {...control} className="max-w-40" value={v.max_upload_mb} onValueChange={(x) => set({ max_upload_mb: x })} suffix="MB" />}
@@ -243,7 +290,7 @@ export function VideoSettingsPage() {
   const canManage = hasPermission(user, "library.manage");
   return (
     <div className="grid min-w-0 gap-6">
-      <PageIntro title="Videos" description="Music videos from YouTube (in its privacy-enhanced player), your videos folder and uploads." />
+      <PageIntro title="Videos" description="Music videos from YouTube (in its privacy-enhanced player), Vimeo and Dailymotion, your videos folder and uploads." />
       <Preferences />
       {canManage && <Storage />}
       {canManage && <ServerSettings />}

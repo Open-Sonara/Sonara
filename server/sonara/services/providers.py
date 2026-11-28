@@ -88,7 +88,8 @@ def overview(db: Session) -> list[dict[str, Any]]:
     for p in registry.all_providers():
         out.append({"id": p.id, "name": p.name, "description": p.description, "available": p.available(),
                     "enabled": p.id not in off, "capabilities": p.get_capabilities(), "requires": p.requires,
-                    "terms": p.terms, "health": http.health(p.id), "reason": None})  # fmt: skip
+                    "terms": p.terms, "health": http.health(p.id),
+                    "reason": None if p.available() else f"Not set up: needs {p.requires}" if p.requires else "Not set up"})  # fmt: skip
     for pid, name, reason in registry.NOT_AVAILABLE:
         out.append({"id": pid, "name": name, "description": "", "available": False, "enabled": False,
                     "capabilities": [], "requires": None, "terms": "", "health": {}, "reason": reason})  # fmt: skip

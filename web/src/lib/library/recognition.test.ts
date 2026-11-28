@@ -7,8 +7,12 @@ import {
   attemptText,
   canDecide,
   candidateDetails,
+  candidateLinkLabel,
   candidateMethodLabel,
   candidateSources,
+  paidServiceState,
+  paidUsageText,
+  recognitionServiceName,
   parseRecognitionTab,
   queueResultText,
   recognitionNotices,
@@ -44,6 +48,13 @@ const summary = (over: Partial<RecognitionSummary> = {}): RecognitionSummary => 
   enabled: true,
   fpcalc_available: true,
   acoustid_configured: true,
+  services: [
+    { id: "audd", name: "AudD", configured: false, enabled: false },
+    { id: "acrcloud", name: "ACRCloud", configured: false, enabled: false },
+  ],
+  paid_used_today: 0,
+  paid_daily_limit: 100,
+  microphone: { available: false, reason: "No recognition service that can identify a recording is set up.", services: [] },
   problem: null,
   ...over,
 });
@@ -170,13 +181,68 @@ describe("recognition and duplicate settings", () => {
   });
 
   it("checks the ranges the server accepts", () => {
-    const rec = { enabled: true, auto_queue: true, acoustid: true, auto_apply: true };
+    const rec = { enabled: true, auto_queue: true, acoustid: true, audd: true, acrcloud: true, paid_daily_limit: 100, microphone: true, auto_apply: true };
     expect(validateRecognitionSettings({ ...rec, auto_apply_score: 0.9 })).toEqual({});
+    expect(validateRecognitionSettings({ ...rec, auto_apply_score: 0.9, paid_daily_limit: 0 })).toEqual({});
+    expect(validateRecognitionSettings({ ...rec, auto_apply_score: 0.9, paid_daily_limit: 100_000 })).toEqual({});
+    expect(validateRecognitionSettings({ ...rec, auto_apply_score: 0.9, paid_daily_limit: 100_001 })).toHaveProperty("paid_daily_limit");
+    expect(validateRecognitionSettings({ ...rec, auto_apply_score: 0.9, paid_daily_limit: -1 })).toHaveProperty("paid_daily_limit");
+    expect(validateRecognitionSettings({ ...rec, auto_apply_score: 0.9, paid_daily_limit: 2.5 })).toHaveProperty("paid_daily_limit");
+    expect(validateRecognitionSettings({ ...rec, auto_apply_score: 0.9, paid_daily_limit: Number.NaN })).toHaveProperty("paid_daily_limit");
     expect(validateRecognitionSettings({ ...rec, auto_apply_score: 0.5 })).toEqual({});
     expect(validateRecognitionSettings({ ...rec, auto_apply_score: 0.49 })).toHaveProperty("auto_apply_score");
     expect(validateRecognitionSettings({ ...rec, auto_apply_score: Number.NaN })).toHaveProperty("auto_apply_score");
     expect(validateDuplicateSettings({ action: "ask", show_related: true, min_confidence: 0.97 })).toEqual({});
     expect(validateDuplicateSettings({ action: "ask", show_related: true, min_confidence: 0.89 })).toHaveProperty("min_confidence");
     expect(validateDuplicateSettings({ action: "ask", show_related: true, min_confidence: 1.01 })).toHaveProperty("min_confidence");
+  });
+});
+
+describe("paid recognition services", () => {
+  it("names every recognition service, including modules", () => {
+    expect(recognitionServiceName("audd")).toBe("AudD");
+    expect(recognitionServiceName("acrcloud")).toBe("ACRCloud");
+    expect(recognitionServiceName("acoustid")).toBe("AcoustID");
+    expect(recognitionServiceName("module:shazam-bridge")).toBe("Module: shazam-bridge");
+    expect(recognitionServiceName("other")).toBe("other");
+    expect(candidateSources(candidate({ provider: "audd", providers: ["audd"] }))).toEqual(["AudD"]);
+    expect(candidateSources(candidate({ provider: "acrcloud", providers: ["acrcloud", "local"], track_id: "t1" }))).toEqual(["ACRCloud", "Your library"]);
+    expect(candidateSources(candidate({ provider: "module:x", providers: [] }))).toEqual(["Module: x"]);
+  });
+
+  it("offers the service's page only for https links", () => {
+    expect(candidateLinkLabel(candidate({ provider: "audd", providers: ["audd"], link: "https://lis.tn/abc" }))).toBe("Open on AudD");
+    expect(candidateLinkLabel(candidate({ provider: "audd", providers: ["audd"], link: "http://lis.tn/abc" }))).toBeNull();
+    expect(candidateLinkLabel(candidate({ provider: "audd", providers: ["audd"], link: null }))).toBeNull();
+    expect(candidateLinkLabel(candidate({ provider: "local", providers: ["local", "acrcloud"], link: "https://example.com/x" }))).toBe("Open on ACRCloud");
+  });
+
+  it("says whether each paid service is set up and on", () => {
+    expect(paidServiceState({ id: "audd", configured: false, enabled: false })).toEqual({ tone: "neutral", text: "Not set up: SONARA_AUDD_API_TOKEN" });
+    expect(paidServiceState({ id: "acrcloud", configured: false, enabled: false }).text).toBe(
+      "Not set up: SONARA_ACRCLOUD_HOST, SONARA_ACRCLOUD_ACCESS_KEY, SONARA_ACRCLOUD_ACCESS_SECRET",
+    );
+    expect(paidServiceState({ id: "audd", configured: true, enabled: true })).toEqual({ tone: "good", text: "On" });
+    expect(paidServiceState({ id: "audd", configured: true, enabled: false })).toEqual({ tone: "warning", text: "Off in settings" });
+    expect(paidServiceState({ id: "mystery", configured: false, enabled: false }).text).toBe("Not set up");
+  });
+
+  it("counts today's paid requests against the limit", () => {
+    expect(paidUsageText(3, 100)).toBe("3 of 100 paid requests used today");
+    expect(paidUsageText(1200, 100000)).toBe("1,200 of 100,000 paid requests used today");
+    expect(paidUsageText(0, 0)).toBe("Paid requests are off (daily limit 0).");
+    expect(paidUsageText(4, 0)).toBe("Paid requests are off (daily limit 0); 4 used today.");
+  });
+
+  it("doesn't claim only the local database is used when a paid service is on", () => {
+    const off = recognitionNotices(summary({ acoustid_configured: false }));
+    expect(off.find((n) => n.id === "acoustid")?.title).toBe("Only your own fingerprint database is used");
+    const on = recognitionNotices(
+      summary({ acoustid_configured: false, services: [{ id: "audd", name: "AudD", configured: true, enabled: true }] }),
+    );
+    const notice = on.find((n) => n.id === "acoustid")!;
+    expect(notice.title).toBe("AcoustID isn’t set up");
+    expect(notice.body).toMatch(/then asks AudD/);
+    expect(notice.body).toMatch(/SONARA_ACOUSTID_API_KEY/);
   });
 });

@@ -82,6 +82,11 @@ describe("match factor explanations", () => {
     expect(decisionLabel("acquired")).toBe("Downloaded");
     expect(decisionLabel(null)).toBeNull();
     expect(sourceLabel("text")).toBe("Pasted list");
+    expect(sourceLabel("jamendo")).toBe("Jamendo");
+    expect(sourceLabel("internet_archive")).toBe("Internet Archive");
+    expect(sourceLabel("feed")).toBe("Feed");
+    expect(sourceLabel("spotify_export")).toBe("Spotify export");
+    expect(sourceLabel("apple_music")).toBe("Apple Music");
     expect(sourceLabel("xspf")).toBe("XSPF");
   });
 

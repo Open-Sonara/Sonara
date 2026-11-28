@@ -139,7 +139,8 @@ def grant_source(
             provider=provider_id,
             scope_type=scope_type,
             scope_value=value,
-            label=label.strip()[:200] or value,
+            label=label.strip()[:200]
+            or (f"All of {registry.get(provider_id).name}" if value == "*" else value),
             notes=notes.strip()[:2000],
             granted_by_id=actor.id,
         )

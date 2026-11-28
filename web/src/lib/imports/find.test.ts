@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ImportFindProgress } from "@/lib/api/types";
-import { VERDICT_LABELS, candidateVerdict, durationComparison, findProgressLabel, findSummary, isFindRunning, youtubeState } from "./find";
+import { VERDICT_LABELS, candidateVerdict, durationComparison, findProgressLabel, findSummary, hasOwnSources, isFindRunning, isOwnSource, ownSourceLabel, youtubeState } from "./find";
 
 const progress = (over: Partial<ImportFindProgress> = {}): ImportFindProgress => ({
   total: 10,
@@ -49,5 +49,27 @@ describe("find on YouTube", () => {
     expect(youtubeState({ status: "unmatched", found_candidates: [] }, true)).toBe("none");
     expect(youtubeState({ status: "unmatched", found_candidates: [] }, false)).toBe("hidden");
     expect(youtubeState({ status: "matched", found_candidates: [candidate] }, true)).toBe("hidden");
+  });
+});
+
+describe("an import's own source (Jamendo, the Internet Archive, feeds)", () => {
+  it("recognizes the own-source candidate and says where it's from", () => {
+    expect(isOwnSource({ factors: { own_source: true } })).toBe(true);
+    expect(isOwnSource({ factors: { title: 1 } })).toBe(false);
+    expect(isOwnSource(null)).toBe(false);
+    expect(ownSourceLabel({ channel: "Jamendo" })).toBe("From Jamendo");
+    expect(ownSourceLabel({ channel: "Internet Archive" })).toBe("From the Internet Archive");
+    expect(ownSourceLabel({ channel: "Feeds" })).toBe("From the feed");
+    expect(ownSourceLabel({ channel: "RSS and podcast feeds" })).toBe("From the feed");
+    expect(ownSourceLabel({ channel: null })).toBe("From its own source");
+  });
+
+  it("knows which imports carry their own files", () => {
+    expect(hasOwnSources("jamendo")).toBe(true);
+    expect(hasOwnSources("internet_archive")).toBe(true);
+    expect(hasOwnSources("feed")).toBe(true);
+    expect(hasOwnSources("youtube")).toBe(false);
+    expect(findProgressLabel(progress(), true)).toMatch(/^Finding sources… 3 of 10 checked/);
+    expect(findProgressLabel(progress())).toMatch(/^Searching YouTube…/);
   });
 });

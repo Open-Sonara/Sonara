@@ -15,13 +15,28 @@ test.describe("music services", () => {
   });
 
   test("Settings → Integrations lists every service with what it can do, and why some aren't available", async ({ page }) => {
-    const providers = ((await (await page.request.get("/api/v1/integrations/providers")).json()) as { items: { id: string; name: string; available: boolean; reason: string | null }[] }).items;
+    const providers = (
+      (await (await page.request.get("/api/v1/integrations/providers")).json()) as {
+        items: { id: string; name: string; available: boolean; reason: string | null; requires: string | null; capabilities: string[]; terms: string }[];
+      }
+    ).items;
     await page.goto("/settings/integrations");
     const list = page.getByTestId("music-services");
     await expect(list.getByTestId("music-provider")).toHaveCount(providers.length);
     for (const p of providers) {
       const row = list.getByTestId("music-provider").filter({ hasText: p.name }).first();
       if (!p.available && p.reason) await expect(row).toContainText(p.reason);
+      // A service that only needs setting up (Jamendo without its client ID) says what it needs and what it could do.
+      if (!p.available && !p.reason && p.capabilities.length > 0) {
+        await expect(row).toContainText("Not set up");
+        if (p.requires) await expect(row.getByTestId("provider-unavailable")).toContainText(p.requires);
+        if (p.terms) await expect(row).toContainText(p.terms);
+      }
+    }
+    // Phase 23: the Internet Archive and feeds, with their capabilities in plain words.
+    for (const id of ["internet_archive", "feeds"]) {
+      const p = providers.find((x) => x.id === id && x.available);
+      if (p) await expect(list.getByTestId("music-provider").filter({ hasText: p.name }).first()).toContainText("Authorized acquisition");
     }
     const deezer = providers.find((p) => p.id === "deezer" && p.available);
     if (deezer) {

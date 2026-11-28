@@ -51,6 +51,56 @@ test.describe("downloads and authorized sources", () => {
     await expect(page.getByText(label)).toHaveCount(0);
   });
 
+  test("a provider-wide Jamendo grant explains its scopes, needs confirmation, and is revoked", async ({ page }) => {
+    await login(page);
+    const status = (await (await page.request.get("/api/v1/acquisition/status")).json()) as { providers: { provider: string; name?: string; available?: boolean }[] };
+    const jamendo = status.providers.find((p) => p.provider === "jamendo");
+    const before = ((await (await page.request.get("/api/v1/acquisition/sources")).json()) as { items: { id: string; provider: string; scope_type: string }[] }).items;
+    test.skip(before.some((s) => s.provider === "jamendo" && s.scope_type === "provider"), "A provider-wide Jamendo grant already exists on this server; it isn't touched.");
+    const csrf = (await page.context().cookies()).find((c) => c.name === "sonara_csrf")?.value ?? "";
+    let createdId: string | null = null;
+    try {
+      await page.goto("/settings/acquisition");
+      // The status lists the new services by name.
+      const providers = page.getByTestId("acquisition-status").getByRole("list", { name: "Providers" });
+      await expect(providers).toContainText("Jamendo");
+      await expect(providers).toContainText("Internet Archive");
+
+      await page.getByRole("button", { name: "Authorize a source" }).click();
+      const dialog = page.getByRole("dialog", { name: "Authorize a source" });
+      await dialog.getByRole("combobox", { name: "Service" }).click();
+      await page.getByRole("option", { name: "Jamendo" }).click();
+      // Jamendo's scopes: a track, an artist, or everything.
+      await expect(dialog.getByRole("radio", { name: /One track/ })).toBeChecked();
+      await expect(dialog.getByRole("radio", { name: /An artist/ })).toBeVisible();
+      await expect(dialog.getByRole("radio", { name: /One video/ })).toHaveCount(0);
+      await expect(dialog).toContainText("whose artist doesn’t allow downloads are always refused");
+      if (jamendo?.available === false) await expect(dialog.getByTestId("source-provider-unavailable")).toContainText("SONARA_JAMENDO_CLIENT_ID");
+
+      await dialog.getByRole("radio", { name: /All of Jamendo/ }).click();
+      await dialog.getByRole("button", { name: "Authorize" }).click();
+      await expect(dialog.getByText("Confirm that you want to authorize everything from Jamendo.")).toBeVisible();
+      await dialog.getByRole("checkbox", { name: /everything from Jamendo may be acquired/ }).check();
+      const created = page.waitForResponse((r) => r.url().endsWith("/api/v1/acquisition/sources") && r.request().method() === "POST");
+      await dialog.getByRole("button", { name: "Authorize" }).click();
+      const response = await created;
+      expect(response.status()).toBe(201);
+      expect(response.request().postDataJSON()).toMatchObject({ scope_type: "provider", provider: "jamendo", confirm_all: true });
+      createdId = ((await response.json()) as { id: string }).id;
+      await expect(dialog).toBeHidden();
+
+      const row = page.getByRole("list", { name: "Authorized sources" }).getByTestId("authorized-source").filter({ hasText: "All of Jamendo" });
+      await expect(row).toContainText("Entire provider");
+      await expect(row).toContainText("Jamendo");
+      await row.getByRole("button", { name: "Revoke All of Jamendo" }).click();
+      await page.getByRole("alertdialog").getByRole("button", { name: "Revoke" }).click();
+      await expect(page.getByRole("list", { name: "Authorized sources" }).getByText("All of Jamendo")).toHaveCount(0);
+      createdId = null;
+    } finally {
+      if (createdId) await page.request.delete(`/api/v1/acquisition/sources/${createdId}`, { headers: { "X-CSRF-Token": csrf } });
+    }
+  });
+
   test("an entire-provider grant needs explicit confirmation", async ({ page }) => {
     await login(page);
     await page.goto("/settings/acquisition");

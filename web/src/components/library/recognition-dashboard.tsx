@@ -1,7 +1,7 @@
 "use client";
 
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, AudioLines, Check, ExternalLink, Info, Play, ScanSearch, Settings2, Trash2, X, XCircle } from "lucide-react";
+import { AlertTriangle, AudioLines, Check, ExternalLink, Info, Mic, Play, ScanSearch, Settings2, Trash2, X, XCircle } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
@@ -27,8 +27,11 @@ import {
   attemptText,
   canDecide,
   candidateDetails,
+  candidateLinkLabel,
   candidateMethodLabel,
   candidateSources,
+  paidServiceState,
+  paidUsageText,
   parseRecognitionTab,
   queueResultText,
   recognitionNotices,
@@ -41,6 +44,7 @@ import {
   type RecognitionNotice,
 } from "@/lib/library/recognition";
 import { formatLabel, isPlayable } from "@/lib/library/track-mapping";
+import { safeHttpsUrl } from "@/lib/library/listen";
 import { cn } from "@/lib/utils";
 
 const PAGE = 25;
@@ -142,6 +146,52 @@ function Notices({ notices, canEditSettings }: { notices: RecognitionNotice[]; c
   );
 }
 
+const SERVICE_DOT: Record<string, string> = { good: "bg-success", warning: "bg-warning", neutral: "bg-muted-foreground/50" };
+
+/** AudD and ACRCloud: whether each is set up and on, today's paid requests, and whether "Identify a song" works. */
+function PaidServices({ summary }: { summary: RecognitionSummary }) {
+  const services = summary.services ?? [];
+  if (services.length === 0) return null;
+  const mic = summary.microphone;
+  return (
+    <section aria-labelledby="recognition-paid-title" className="grid min-w-0 gap-3 rounded-2xl border bg-card p-4" data-testid="recognition-paid">
+      <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <h2 id="recognition-paid-title" className="text-sm font-semibold">
+          Paid services
+        </h2>
+        <p className="text-xs text-muted-foreground tabular-nums" data-testid="recognition-paid-usage">
+          {paidUsageText(summary.paid_used_today, summary.paid_daily_limit)}
+        </p>
+      </div>
+      <p className="text-xs text-muted-foreground text-pretty">
+        Optional, with your own keys. They get a 15-second clip only when your fingerprint database and AcoustID weren’t conclusive.
+      </p>
+      <ul className="grid gap-2 sm:grid-cols-2" aria-label="Paid recognition services">
+        {services.map((s) => {
+          const state = paidServiceState(s);
+          return (
+            <li key={s.id} className="grid min-w-0 content-start gap-0.5 rounded-xl border bg-background/40 px-3 py-2" data-testid={`recognition-service-${s.id}`}>
+              <span className="text-sm font-medium">{s.name}</span>
+              <span className="flex min-w-0 items-start gap-1.5 text-xs text-muted-foreground">
+                <span className={cn("mt-1 size-1.5 shrink-0 rounded-full", SERVICE_DOT[state.tone])} aria-hidden />
+                <span className="min-w-0 [overflow-wrap:anywhere]">{state.text}</span>
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+      {mic && (
+        <p className="flex items-start gap-2 text-xs text-muted-foreground" data-testid="recognition-microphone">
+          <Mic className="mt-px size-3.5 shrink-0" aria-hidden />
+          <span className="text-pretty">
+            {mic.available ? `Identify a song (the microphone in the top bar) uses ${mic.services.join(" and ")}.` : `Identify a song: ${mic.reason ?? "not available."}`}
+          </span>
+        </p>
+      )}
+    </section>
+  );
+}
+
 // --- jobs -----------------------------------------------------------------------------------------------------
 
 /** Plays or opens the library track a candidate is the same recording as. */
@@ -202,6 +252,8 @@ function CandidateRow({
   const title = candidate.title ?? "Unknown title";
   const details = candidateDetails(candidate);
   const method = candidateMethodLabel(candidate);
+  const linkLabel = candidateLinkLabel(candidate);
+  const link = linkLabel ? safeHttpsUrl(candidate.link) : null;
   return (
     <li className={cn("grid min-w-0 gap-1.5 rounded-xl border bg-background/40 p-3", best && "border-brand/40")} data-testid="recognition-candidate">
       <div className="flex min-w-0 flex-wrap items-start gap-x-3 gap-y-1">
@@ -224,6 +276,18 @@ function CandidateRow({
         ))}
         {method && <li className="rounded-md border px-1.5 py-px text-[0.65rem] text-muted-foreground">{method}</li>}
       </ul>
+      {link && (
+        <p>
+          <a
+            href={link}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1 rounded-sm text-xs font-medium text-brand-text underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            {linkLabel} <ExternalLink className="size-3" aria-hidden />
+          </a>
+        </p>
+      )}
       {candidate.track_id && (
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <p className="text-xs text-muted-foreground">Same recording as a track in your library.</p>
@@ -500,7 +564,7 @@ export function RecognitionDashboard() {
     <div className="grid min-w-0 gap-5 pt-4">
       <PageHeader
         title="Recognition"
-        description="Finds out what untagged or unnamed music is by its sound. Sonara compares fingerprints with the music it already knows first, and with AcoustID when it’s set up."
+        description="Finds out what untagged or unnamed music is by its sound. Sonara compares fingerprints with the music it already knows first, then asks AcoustID, AudD or ACRCloud when they’re set up."
         className="pb-0"
         actions={
           <>
@@ -523,6 +587,7 @@ export function RecognitionDashboard() {
         <>
           <Notices notices={notices} canEditSettings={hasPermission(user, "metadata.edit")} />
           <SummaryTiles summary={summary.data} canManageLibrary={hasPermission(user, "library.manage")} />
+          <PaidServices summary={summary.data} />
           {polling && (
             <p className="text-sm text-muted-foreground" role="status">
               Recognizing {formatTileCount(summary.data.jobs.queued ?? 0)} track{summary.data.jobs.queued === 1 ? "" : "s"} in the background. This page updates on its own.

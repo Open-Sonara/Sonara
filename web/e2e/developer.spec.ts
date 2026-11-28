@@ -112,4 +112,13 @@ test.describe("developer access", () => {
       expect((await page.request.put("/api/v1/me/public-profile", { data: restore, headers })).ok()).toBeTruthy();
     }
   });
+
+  test("the developer guide has JavaScript and Python examples for the event stream", async ({ page }) => {
+    await page.goto("/settings/developer/docs");
+    const docs = page.getByTestId("developer-docs");
+    await expect(docs.getByRole("heading", { name: /^Python/ })).toBeVisible();
+    await expect(docs).toContainText("pip install httpx websockets");
+    await expect(docs).toContainText("/api/v1/me/now-playing");
+    await expect(docs).toContainText("\"type\": \"subscribe\", \"channels\": [\"playback\"], \"since\": seq");
+  });
 });

@@ -12,13 +12,14 @@ import { subscriptionsApi } from "@/lib/api/endpoints";
 import { errorMessage } from "@/lib/api/errors";
 import { queryKeys } from "@/lib/api/query-keys";
 import type { Subscription } from "@/lib/api/types";
+import { subscriptionSourceLabel } from "@/lib/acquisition/sources";
 import { countsSummary, scheduleLabel } from "@/lib/subscriptions/format";
 import { formatRelativeTime } from "@/lib/utils/format";
 import { NewSubscriptionDialog } from "./new-subscription-dialog";
 
+/** "YouTube playlist", "Spotify playlist", "Feed". */
 export function sourceDescription(sub: Pick<Subscription, "provider" | "source_kind">): string {
-  const provider = sub.provider === "youtube" ? "YouTube" : sub.provider === "spotify" ? "Spotify" : sub.provider;
-  return `${provider} ${sub.source_kind === "channel" ? "channel" : "playlist"}`;
+  return subscriptionSourceLabel(sub);
 }
 
 /** Shared toggle + Sync now handlers for a subscription. */
@@ -124,8 +125,8 @@ export function SubscriptionsPanel() {
     <div className="grid min-w-0 gap-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="max-w-2xl text-sm text-muted-foreground">
-          Subscriptions follow a YouTube playlist or channel and keep a playlist that mirrors it, checking on your schedule and downloading what’s
-          new when you allow it.
+          Subscriptions follow a YouTube playlist or channel, a Spotify playlist or an RSS or podcast feed and keep a playlist that mirrors it,
+          checking on your schedule and downloading what’s new when you allow it.
         </p>
         <Button
           onClick={() => {

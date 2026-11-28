@@ -12,7 +12,7 @@ import { errorMessage } from "@/lib/api/errors";
 import type { MusicProvider } from "@/lib/api/types";
 import { useCurrentUser } from "@/lib/auth/auth-provider";
 import { hasPermission } from "@/lib/auth/permissions";
-import { capabilityLabel } from "@/lib/services/services";
+import { capabilityLabel, isConfigurable, unavailableReason } from "@/lib/services/services";
 import { formatRelativeTime } from "@/lib/utils/format";
 
 const PROVIDERS = ["integrations", "providers"] as const;
@@ -38,13 +38,17 @@ function ProviderRow({ provider, isAdmin }: { provider: MusicProvider; isAdmin: 
   });
   const h = provider.health ?? {};
   const switchId = `provider-${provider.id}`;
+  // Jamendo without its client ID: say what it can do and what it needs, not just "not available".
+  const configurable = isConfigurable(provider);
   return (
     <li className="grid min-w-0 gap-2 border-t py-4 first:border-t-0 first:pt-0" data-testid="music-provider">
       <div className="flex min-w-0 flex-wrap items-start gap-3">
         <div className="grid min-w-0 flex-1 basis-60 gap-0.5">
           <p className="flex flex-wrap items-center gap-2 font-medium">
             {provider.name}
-            {!provider.available ? (
+            {configurable ? (
+              <span className="rounded-full border border-warning/50 px-2 py-px text-[0.7rem] text-warning">Not set up</span>
+            ) : !provider.available ? (
               <span className="rounded-full border px-2 py-px text-[0.7rem] text-muted-foreground">Not available</span>
             ) : provider.enabled ? (
               <span className="flex items-center gap-1 text-xs font-normal text-success">
@@ -58,9 +62,9 @@ function ProviderRow({ provider, isAdmin }: { provider: MusicProvider; isAdmin: 
           </p>
           <p className="text-sm text-muted-foreground text-pretty">{provider.description}</p>
         </div>
-        {isAdmin && provider.available && provider.id !== "local" && (
+        {isAdmin && (provider.available || configurable) && provider.id !== "local" && (
           <div className="flex items-center gap-2">
-            <Button size="sm" variant="ghost" onClick={() => check.mutate()} disabled={check.isPending || !provider.enabled} aria-label={`Check ${provider.name} now`}>
+            <Button size="sm" variant="ghost" onClick={() => check.mutate()} disabled={check.isPending || !provider.enabled || !provider.available} aria-label={`Check ${provider.name} now`}>
               <Activity aria-hidden /> {check.isPending ? "Checking…" : "Check now"}
             </Button>
             <label htmlFor={switchId} className="sr-only">
@@ -70,8 +74,13 @@ function ProviderRow({ provider, isAdmin }: { provider: MusicProvider; isAdmin: 
           </div>
         )}
       </div>
-      {provider.available ? (
+      {provider.available || configurable ? (
         <>
+          {configurable && (
+            <p className="text-sm text-pretty" data-testid="provider-unavailable">
+              {unavailableReason(provider)}
+            </p>
+          )}
           {provider.capabilities.length > 0 && (
             <ul className="flex flex-wrap gap-1" aria-label={`What ${provider.name} can do`}>
               {provider.capabilities.map((c) => (
@@ -81,7 +90,7 @@ function ProviderRow({ provider, isAdmin }: { provider: MusicProvider; isAdmin: 
               ))}
             </ul>
           )}
-          {provider.requires && <p className="text-xs text-muted-foreground">Needs: {provider.requires}</p>}
+          {provider.requires && !(configurable && !provider.reason) && <p className="text-xs text-muted-foreground">Needs: {provider.requires}</p>}
           {provider.terms && <p className="text-xs text-muted-foreground">{provider.terms}</p>}
           {(h.last_success_at || h.last_error || h.requests) && (
             <p className="text-xs text-muted-foreground" data-testid="provider-health">
@@ -92,7 +101,7 @@ function ProviderRow({ provider, isAdmin }: { provider: MusicProvider; isAdmin: 
           )}
         </>
       ) : (
-        <p className="text-sm text-muted-foreground">{provider.reason ?? "Not available in this build."}</p>
+        <p className="text-sm text-muted-foreground">{unavailableReason(provider)}</p>
       )}
     </li>
   );
@@ -104,8 +113,9 @@ export function MusicServices() {
   const isAdmin = hasPermission(user, "system.manage");
   const providers = useQuery({ queryKey: PROVIDERS, queryFn: servicesApi.providers });
   const items = providers.data?.items ?? [];
-  const available = items.filter((p) => p.available);
-  const unavailable = items.filter((p) => !p.available);
+  // Services that only need setting up stay with the others; those this build doesn't offer are listed apart.
+  const available = items.filter((p) => p.available || isConfigurable(p));
+  const unavailable = items.filter((p) => !p.available && !isConfigurable(p));
   return (
     <SettingsSection
       title="Music services"

@@ -50,7 +50,10 @@ export function linkError(error: unknown): LinkError {
   const provider = isApiError(error) && error.details && typeof error.details.provider === "string" ? providerName(error.details.provider) : "That service";
   switch (code) {
     case "integration_unrecognized":
-      return { message: "That doesn’t look like a link Sonara knows. Paste a link to a playlist, album, artist or track on a supported service.", settingsLink: false };
+      return {
+        message: "That doesn’t look like a link Sonara knows, and it isn’t a feed. Paste a link to a playlist, album, artist or track on a supported service, or an RSS or podcast feed address.",
+        settingsLink: false,
+      };
     case "integration_unsupported":
       return { message: `${provider} links of this kind can’t be imported.`, settingsLink: false };
     case "integration_auth_required":
@@ -75,8 +78,27 @@ const NAMES: Record<string, string> = {
   apple_music: "Apple Music",
   musicbrainz: "MusicBrainz",
   listenbrainz: "ListenBrainz",
+  jamendo: "Jamendo",
+  internet_archive: "Internet Archive",
+  feeds: "Feeds",
+  feed: "Feed",
   local: "Your library",
 };
+
+/**
+ * Services that can't be used yet but could be, once configured (Jamendo without a client ID), versus those this
+ * build doesn't offer at all (TIDAL, Qobuz…): the first kind declares capabilities.
+ */
+export function isConfigurable(provider: Pick<MusicProvider, "available" | "capabilities">): boolean {
+  return !provider.available && provider.capabilities.length > 0;
+}
+
+/** Why a provider can't be used: the server's reason, else what it needs ("Needs SONARA_JAMENDO_CLIENT_ID…"). */
+export function unavailableReason(provider: Pick<MusicProvider, "reason" | "requires">): string {
+  if (provider.reason) return provider.reason;
+  if (provider.requires) return `Needs ${provider.requires}`;
+  return "Not available in this build.";
+}
 
 export function providerName(id: string): string {
   return NAMES[id] ?? id.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());

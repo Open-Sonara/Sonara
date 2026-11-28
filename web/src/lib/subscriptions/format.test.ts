@@ -103,7 +103,11 @@ describe("subscription form validation", () => {
   });
 
   it("checks the URL, cron, durations and entry limit", () => {
-    expect(validateSubscriptionForm({ ...base, url: "https://example.com" }, { requireUrl: true })).toHaveProperty("url");
+    // Any web address may be a feed (the server reads it); other text isn't a link.
+    expect(validateSubscriptionForm({ ...base, url: "https://example.com/podcast.xml" }, { requireUrl: true })).toEqual({});
+    expect(validateSubscriptionForm({ ...base, url: "example.com/feed" }, { requireUrl: true })).toHaveProperty("url");
+    expect(validateSubscriptionForm({ ...base, url: "ftp://example.com/feed" }, { requireUrl: true })).toHaveProperty("url");
+    expect(validateSubscriptionForm({ ...base, url: "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M" }, { requireUrl: true })).toEqual({});
     expect(validateSubscriptionForm({ ...base, url: "" }, { requireUrl: false })).toEqual({});
     expect(validateSubscriptionForm({ ...base, schedule: "custom", cron: "61 * * * *" }, { requireUrl: true })).toHaveProperty("cron");
     expect(validateSubscriptionForm({ ...base, min_duration_s: 300, max_duration_s: 60 }, { requireUrl: true })).toHaveProperty("max_duration_s");

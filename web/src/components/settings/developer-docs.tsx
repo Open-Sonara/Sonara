@@ -55,6 +55,52 @@ function Pre({ children }: { children: string }) {
   );
 }
 
+/** Now Playing over HTTP, then live events over the WebSocket (hello → snapshot → subscribe with `since`). */
+const PYTHON_EXAMPLE = `import asyncio, json, os
+
+import httpx
+from websockets.asyncio.client import connect
+from websockets.exceptions import ConnectionClosed
+
+SERVER = "music.example.com"
+HEADERS = {"Authorization": f"Bearer {os.environ['SONARA_API_KEY']}"}  # snr_…
+
+def now_playing():
+    r = httpx.get(f"https://{SERVER}/api/v1/me/now-playing", headers=HEADERS, timeout=10)
+    r.raise_for_status()
+    return r.json()  # { playing, status, track, playback, … }
+
+async def listen():
+    seq, delay = None, 1
+    while True:
+        try:
+            async with connect(f"wss://{SERVER}/api/v1/ws", additional_headers=HEADERS) as ws:
+                hello = json.loads(await ws.recv())     # {"type": "hello", "seq": …, "channels": […]}
+                snapshot = json.loads(await ws.recv())  # {"type": "snapshot", "now_playing": …}
+                print("snapshot:", snapshot["now_playing"])
+                if seq is None:
+                    seq = hello["seq"]
+                # After a reconnect, events missed since seq are replayed first.
+                await ws.send(json.dumps({"type": "subscribe", "channels": ["playback"], "since": seq}))
+                delay = 1
+                async for raw in ws:
+                    msg = json.loads(raw)
+                    if msg["type"] == "resync":  # too much was missed: read the state again
+                        print("now:", await asyncio.to_thread(now_playing))
+                    elif msg["type"].startswith("playback."):
+                        print(msg["type"], msg["payload"])
+                    seq = msg.get("seq", seq)
+        except ConnectionClosed as closed:
+            if closed.rcvd and closed.rcvd.code in (4401, 4403):
+                raise  # not signed in, or the key lacks playback:read
+        except OSError:
+            pass
+        await asyncio.sleep(delay)  # reconnect with a growing delay
+        delay = min(delay * 2, 30)
+
+print(now_playing()["status"])
+asyncio.run(listen())`;
+
 export function DeveloperDocsPage() {
   return (
     <div className="grid min-w-0 gap-6" data-testid="developer-docs">
@@ -133,11 +179,17 @@ export function DeveloperDocsPage() {
           Limits: 10 connections per user per server process; more than 60 messages in 10 seconds closes the socket (1008). Close codes: 4401 not signed in, 4403 not allowed, 4429 too many
           connections. Server-sent events are a listen-only alternative: <C>GET /api/v1/events?channels=playback,library&amp;since=&lt;seq&gt;</C>.
         </p>
+        <h3 className="text-sm font-semibold">JavaScript (a public widget in the browser)</h3>
         <Pre>{`const ws = new WebSocket("wss://music.example.com/api/v1/ws?widget=wgt_yourWidgetToken");
 ws.onmessage = (message) => {
   const data = JSON.parse(message.data);
   if (data.type === "snapshot") console.log(data.now_playing?.track?.title);
 };`}</Pre>
+        <h3 className="text-sm font-semibold">Python (an API key with playback:read)</h3>
+        <p className="text-sm text-muted-foreground text-pretty">
+          With <C>pip install httpx websockets</C> (websockets 13 or later). The key goes in the <C>Authorization</C> header for both the request and the socket.
+        </p>
+        <Pre>{PYTHON_EXAMPLE}</Pre>
       </SettingsSection>
       <SettingsSection title="Widgets">
         <Table

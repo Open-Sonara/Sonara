@@ -889,12 +889,15 @@ export interface AcquireResult {
 // ---------------------------------------------------------------------------
 // Phase 4: acquisition
 
-export type SourceScope = "video" | "playlist" | "channel" | "provider";
+export type SourceScope = "video" | "track" | "playlist" | "channel" | "provider";
+/** Services whose downloads can be authorized (Phase 23 adds Jamendo, the Internet Archive and feeds). */
+export type AcquisitionProvider = "youtube" | "jamendo" | "internet_archive" | "feeds";
 
 export interface AuthorizedSource {
   id: UUID;
-  provider: string;
+  provider: AcquisitionProvider | (string & {});
   scope_type: SourceScope;
+  /** `*` for a provider-wide grant. */
   scope_value: string | null;
   label: string;
   notes: string;
@@ -904,23 +907,29 @@ export interface AuthorizedSource {
 export interface CreateSourceRequest {
   scope_type: SourceScope;
   url?: string;
+  /** With `scope_type: "provider"`: which service to authorize entirely. */
+  provider?: AcquisitionProvider;
   label?: string;
   notes?: string;
   confirm_all?: boolean;
 }
 
+/** YouTube reports yt-dlp's state; Jamendo, the Internet Archive and feeds report `name` and `available`. */
 export interface AcquisitionProviderStatus {
   provider: string;
-  status: "ok" | "degraded" | "down" | string;
-  yt_dlp_version: string | null;
-  js_runtime: string | null;
+  status?: "ok" | "degraded" | "down" | string;
+  yt_dlp_version?: string | null;
+  js_runtime?: string | null;
+  name?: string;
+  available?: boolean;
 }
 
 export interface AcquisitionStatus {
   enabled: boolean;
   paused: boolean;
   require_approval: boolean;
-  destination: { id: UUID; name: string; path?: string } | null;
+  /** The destination library's name. */
+  destination: string | null;
   destination_error: string | null;
   providers: AcquisitionProviderStatus[];
   counts: Record<string, number>;
@@ -1543,7 +1552,8 @@ export type RecognitionReason = "untagged" | "generic_title" | "unknown_artist" 
 
 export interface RecognitionCandidate {
   key: string;
-  provider: "local" | "acoustid" | (string & {});
+  /** `module:<id>` for recognizers added by modules. */
+  provider: "local" | "acoustid" | "audd" | "acrcloud" | (string & {});
   providers: string[];
   /** 0–1. */
   score: number;
@@ -1555,6 +1565,41 @@ export interface RecognitionCandidate {
   artist: string | null;
   album: string | null;
   duration_s: number | null;
+  /** The service's page for the song (AudD), when given. */
+  link?: string | null;
+}
+
+/** Phase 23: a paid recognition service (AudD, ACRCloud). */
+export interface RecognitionService {
+  id: "audd" | "acrcloud" | (string & {});
+  name: string;
+  /** Its keys are set on the server. */
+  configured: boolean;
+  /** Configured and switched on in the `recognition` settings. */
+  enabled: boolean;
+}
+
+/** Whether what the microphone hears can be identified here (`GET /recognition/listen`). */
+export interface RecognitionListening {
+  available: boolean;
+  /** Why it isn't available (switched off, no service set up, or today's paid limit reached). */
+  reason: string | null;
+  /** Service names, e.g. ["AudD", "ACRCloud"]. */
+  services: string[];
+}
+
+export interface ListenMatch extends RecognitionCandidate {
+  isrc: string | null;
+  release_year: number | null;
+  /** The library's copy (by MusicBrainz id, ISRC, or a confident title and artist match). */
+  library_track: ApiTrack | null;
+}
+
+export interface ListenResult {
+  status: "matched" | "no_match";
+  matches: ListenMatch[];
+  providers: string[];
+  error: string | null;
 }
 
 export interface RecognitionJob {
@@ -1589,6 +1634,11 @@ export interface RecognitionSummary {
   fingerprints: FingerprintCounts;
   fpcalc_available: boolean;
   acoustid_configured: boolean;
+  /** Phase 23: AudD and ACRCloud. */
+  services: RecognitionService[];
+  paid_used_today: number;
+  paid_daily_limit: number;
+  microphone: RecognitionListening;
   /** The last provider error, e.g. a rejected AcoustID key. */
   problem: string | null;
 }
@@ -1598,6 +1648,13 @@ export interface RecognitionSettings {
   enabled: boolean;
   auto_queue: boolean;
   acoustid: boolean;
+  /** Phase 23: paid services, used only when their keys are set. */
+  audd: boolean;
+  acrcloud: boolean;
+  /** 0–100 000 paid requests a day (library and microphone together). */
+  paid_daily_limit: number;
+  /** Allows identifying what the microphone hears. */
+  microphone: boolean;
   auto_apply: boolean;
   /** 0.5–1.0. */
   auto_apply_score: number;
@@ -2669,19 +2726,47 @@ export interface HistoryImportStatus {
 
 export type VideoKind = "official" | "lyric" | "live" | "acoustic" | "visualizer" | "user" | "alternate";
 
+export type VideoSource = "youtube" | "vimeo" | "dailymotion" | "local" | "upload";
+export type EmbeddedPlayback = { type: "youtube" | "vimeo" | "dailymotion"; embed_url: string; watch_url: string };
+export type FilePlayback = { type: "file"; stream_url: string; direct: boolean; qualities: string[]; width: number | null; height: number | null };
+
+/** Phase 23: captions of a local or uploaded video; `url` serves WebVTT. */
+export interface VideoCaption {
+  id: string;
+  language: string | null;
+  label: string;
+  source: "sidecar" | "embedded" | "upload" | (string & {});
+  url: string;
+}
+
 export interface Video {
   id: string;
   title: string;
   artist: string | null;
   kind: VideoKind | (string & {});
-  source: "youtube" | "local" | "upload";
+  source: VideoSource | (string & {});
   official: boolean;
   channel: string | null;
   duration_ms: number | null;
   thumbnail_artwork_id: string | null;
   thumbnail_url: string | null;
   local_copy: boolean;
-  playback: { type: "youtube"; embed_url: string; watch_url: string } | { type: "file"; stream_url: string; direct: boolean; qualities: string[]; width: number | null; height: number | null };
+  playback: EmbeddedPlayback | FilePlayback;
+  /** Local and uploaded videos only (embedded players show their own). */
+  captions?: VideoCaption[];
+}
+
+/** Phase 23: `GET /videos/hardware`. */
+export type HardwareAcceleration = "none" | "nvenc" | "qsv" | "vaapi" | "videotoolbox";
+
+export interface VideoHardware {
+  ffmpeg: boolean;
+  /** Which hardware H.264 encoders this FFmpeg build has (whether the hardware works is only known by converting). */
+  encoders: Partial<Record<Exclude<HardwareAcceleration, "none">, boolean>>;
+  selected: HardwareAcceleration | (string & {});
+  vaapi_device: string;
+  vaapi_device_present: boolean;
+  last_problem: { at: string | null; message: string } | null;
 }
 
 export interface VideoLink {
@@ -2720,6 +2805,8 @@ export interface VideoSettings {
   max_upload_mb: number;
   quota_gb: number;
   transcode: boolean;
+  /** Phase 23: the H.264 encoder for conversions (software fallback when it fails). */
+  hardware_acceleration: HardwareAcceleration;
 }
 
 // ---------------------------------------------------------------------------

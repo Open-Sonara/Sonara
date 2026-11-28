@@ -9,7 +9,7 @@ import { toast } from "sonner";
 import { AcquireResultDialog } from "@/components/imports/acquire-result-dialog";
 import { EntryRow } from "@/components/imports/entry-row";
 import { FindOnYoutubeDialog } from "@/components/imports/find-dialog";
-import { findProgressLabel, findSummary, isFindRunning } from "@/lib/imports/find";
+import { findProgressLabel, findSummary, hasOwnSources, isFindRunning } from "@/lib/imports/find";
 import { ImportStateBadge, MatchBar } from "@/components/imports/import-badges";
 import { TrackSearchDialog } from "@/components/imports/track-search-dialog";
 import { useMatchThresholds } from "@/components/imports/use-match-thresholds";
@@ -338,7 +338,7 @@ function ImportDetail() {
           )}
           {settled && item.unmatched + item.review > 0 && (
             <Button variant="outline" onClick={() => setFinding(true)} data-testid="find-on-youtube">
-              <Search aria-hidden /> Find on YouTube
+              <Search aria-hidden /> {hasOwnSources(item.source_type) ? "Find sources" : "Find on YouTube"}
             </Button>
           )}
           {offerDownloads && (
@@ -380,7 +380,7 @@ function ImportDetail() {
             <div className="grid gap-1.5" role="status" data-testid="find-progress">
               <p className="flex items-center gap-2 text-sm text-muted-foreground">
                 <Loader2 className="size-4 animate-spin" aria-hidden />
-                {findProgressLabel(item.find)}
+                {findProgressLabel(item.find, hasOwnSources(item.source_type))}
               </p>
               <div className="h-1.5 overflow-hidden rounded-full bg-muted" aria-hidden>
                 <div className="h-full rounded-full bg-brand transition-[width] duration-500" style={{ width: `${item.find.total ? (item.find.done / item.find.total) * 100 : 0}%` }} />

@@ -1,4 +1,4 @@
-import type { RecognitionCandidate, RecognitionFilter, RecognitionJob, RecognitionSummary } from "@/lib/api/types";
+import type { RecognitionCandidate, RecognitionFilter, RecognitionJob, RecognitionService, RecognitionSummary } from "@/lib/api/types";
 import { formatDuration, formatRelativeTime } from "@/lib/utils/format";
 
 /** Why a track counts as unidentified, in plain words. */
@@ -61,15 +61,56 @@ export function scorePercent(score: number | null | undefined): string {
   return `${Math.round(Math.min(1, Math.max(0, score)) * 100)}%`;
 }
 
-/** Where a candidate came from: "Your library", "Fingerprint database", "AcoustID". */
+const SERVICE_NAMES: Record<string, string> = { acoustid: "AcoustID", audd: "AudD", acrcloud: "ACRCloud" };
+
+/** A recognition service's name: "AudD", "ACRCloud", "Module: shazam-bridge". */
+export function recognitionServiceName(provider: string): string {
+  if (SERVICE_NAMES[provider]) return SERVICE_NAMES[provider];
+  if (provider.startsWith("module:")) return `Module: ${provider.slice("module:".length)}`;
+  return provider;
+}
+
+/** Where a candidate came from: "Your library", "Fingerprint database", "AcoustID", "AudD", "ACRCloud", "Module: …". */
 export function candidateSources(candidate: Pick<RecognitionCandidate, "provider" | "providers" | "track_id">): string[] {
   const providers = candidate.providers.length > 0 ? candidate.providers : [candidate.provider];
   const labels = providers.map((p) => {
     if (p === "local") return candidate.track_id ? "Your library" : "Fingerprint database";
-    if (p === "acoustid") return "AcoustID";
-    return p;
+    return recognitionServiceName(p);
   });
   return [...new Set(labels)];
+}
+
+/** "Open on AudD" for a candidate with an https link to the service's page, or null. */
+export function candidateLinkLabel(candidate: Pick<RecognitionCandidate, "provider" | "providers" | "link">): string | null {
+  if (!candidate.link || !candidate.link.startsWith("https://")) return null;
+  const service = [candidate.provider, ...candidate.providers].find((p) => p === "audd" || p === "acrcloud") ?? "audd";
+  return `Open on ${recognitionServiceName(service)}`;
+}
+
+/** The environment variables each paid service needs. */
+export const SERVICE_KEYS: Record<string, string[]> = {
+  audd: ["SONARA_AUDD_API_TOKEN"],
+  acrcloud: ["SONARA_ACRCLOUD_HOST", "SONARA_ACRCLOUD_ACCESS_KEY", "SONARA_ACRCLOUD_ACCESS_SECRET"],
+};
+
+export interface ServiceState {
+  tone: "good" | "neutral" | "warning";
+  text: string;
+}
+
+/** "Not set up: SONARA_AUDD_API_TOKEN", "On", or "Off in settings". */
+export function paidServiceState(service: Pick<RecognitionService, "id" | "configured" | "enabled">): ServiceState {
+  if (!service.configured) {
+    const keys = SERVICE_KEYS[service.id];
+    return { tone: "neutral", text: keys ? `Not set up: ${keys.join(", ")}` : "Not set up" };
+  }
+  return service.enabled ? { tone: "good", text: "On" } : { tone: "warning", text: "Off in settings" };
+}
+
+/** "3 of 100 paid requests used today"; a limit of 0 means paid lookups are off. */
+export function paidUsageText(used: number, limit: number): string {
+  if (limit <= 0) return `Paid requests are off (daily limit 0)${used > 0 ? `; ${used.toLocaleString("en-US")} used today` : ""}.`;
+  return `${used.toLocaleString("en-US")} of ${limit.toLocaleString("en-US")} paid requests used today`;
 }
 
 /** "identical file" for checksum matches; fingerprint matches need no note. */
@@ -153,11 +194,12 @@ export function recognitionNotices(summary: RecognitionSummary): RecognitionNoti
     notices.push({ id: "problem", tone: "error", title: "The last lookup ran into a problem", body: summary.problem });
   }
   if (!summary.acoustid_configured) {
+    const paid = (summary.services ?? []).filter((s) => s.enabled).map((s) => s.name);
     notices.push({
       id: "acoustid",
       tone: "info",
-      title: "Only your own fingerprint database is used",
-      body: "Sonara compares unidentified tracks with the music it already knows. To also look them up on AcoustID, set SONARA_ACOUSTID_API_KEY to your own application key: it’s free for non-commercial use and never required. Only fingerprints are sent, never audio.",
+      title: paid.length > 0 ? "AcoustID isn’t set up" : "Only your own fingerprint database is used",
+      body: `Sonara compares unidentified tracks with the music it already knows${paid.length > 0 ? `, then asks ${paid.join(" and ")}` : ""}. To also look them up on AcoustID, set SONARA_ACOUSTID_API_KEY to your own application key: it’s free for non-commercial use and never required. Only fingerprints are sent, never audio.`,
     });
   }
   return notices;

@@ -7,10 +7,17 @@ export function isFindRunning(item: Pick<PlaylistImport, "state" | "find">): boo
   return Boolean(item.find && !item.find.finished && (item.state === "queued" || item.state === "matching"));
 }
 
-export function findProgressLabel(find: ImportFindProgress): string {
+export function findProgressLabel(find: ImportFindProgress, ownSource = false): string {
   const found = find.found > 0 ? ` · ${find.found.toLocaleString()} found` : "";
   const queued = find.download && find.queued > 0 ? ` · ${find.queued.toLocaleString()} queued for download` : "";
-  return `Searching YouTube… ${find.done.toLocaleString()} of ${find.total.toLocaleString()} checked${found}${queued}`;
+  return `${ownSource ? "Finding sources…" : "Searching YouTube…"} ${find.done.toLocaleString()} of ${find.total.toLocaleString()} checked${found}${queued}`;
+}
+
+/** Imports whose entries carry their own file (Jamendo, the Internet Archive, feeds): finding lists it instead of searching YouTube. */
+export const OWN_SOURCE_TYPES: ReadonlySet<string> = new Set(["jamendo", "internet_archive", "feed"]);
+
+export function hasOwnSources(sourceType: string): boolean {
+  return OWN_SOURCE_TYPES.has(sourceType);
 }
 
 /** Summary after a run: "Found likely matches for 4 of 10. 3 downloads queued." */
@@ -75,6 +82,23 @@ export function candidateExplanation(factors: MatchFactors | null | undefined, c
     .slice(0, 4)
     .map((e) => (COMPARED.has(e.id) ? `${e.label} ${e.detail.toLowerCase()}` : e.label))
     .join(" · ");
+}
+
+/**
+ * Entries imported from Jamendo, the Internet Archive or a feed aren't searched for: their own source is the
+ * candidate (`factors.own_source`, `channel` = the service).
+ */
+export function isOwnSource(candidate: { factors?: MatchFactors | null } | null | undefined): boolean {
+  return candidate?.factors?.own_source === true;
+}
+
+/** "From Jamendo", "From the Internet Archive", "From the feed". */
+export function ownSourceLabel(candidate: { channel: string | null }): string {
+  const channel = candidate.channel?.trim();
+  if (!channel) return "From its own source";
+  if (/^(rss and podcast )?feeds?$/i.test(channel)) return "From the feed";
+  if (/^internet archive$/i.test(channel)) return "From the Internet Archive";
+  return `From ${channel}`;
 }
 
 /** Entries a find run can target: not linked to a library track yet. */

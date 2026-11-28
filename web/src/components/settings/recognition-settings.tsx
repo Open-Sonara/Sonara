@@ -16,10 +16,11 @@ import { formatTileCount } from "@/lib/admin/admin";
 import { recognitionApi } from "@/lib/api/endpoints";
 import { errorMessage } from "@/lib/api/errors";
 import { queryKeys } from "@/lib/api/query-keys";
-import type { DuplicateAction, DuplicateSettings, RecognitionSettings } from "@/lib/api/types";
+import type { DuplicateAction, DuplicateSettings, RecognitionService, RecognitionSettings } from "@/lib/api/types";
 import { useCurrentUser } from "@/lib/auth/auth-provider";
 import { hasPermission } from "@/lib/auth/permissions";
 import { DUPLICATE_ACTIONS } from "@/lib/library/duplicates";
+import { paidServiceState, paidUsageText } from "@/lib/library/recognition";
 import { fractionToPercent, percentToFraction, validateDuplicateSettings, validateRecognitionSettings } from "@/lib/library/recognition-settings";
 import { PageIntro, SettingsSection } from "./settings-section";
 import { useSettingsGroup } from "./use-settings-group";
@@ -39,11 +40,21 @@ function SaveFooter({ dirty, saving, onReset }: { dirty: boolean; saving: boolea
   );
 }
 
+/** "Not set up on this server: SONARA_AUDD_API_TOKEN." when the summary says a paid service has no keys. */
+function serviceNote(services: RecognitionService[] | undefined, id: string): string {
+  const service = services?.find((s) => s.id === id);
+  if (!service || service.configured) return "";
+  return ` ${paidServiceState(service).text.replace(/^Not set up/, "Not set up on this server")}.`;
+}
+
 function RecognitionSettingsCard() {
   const settings = useSettingsGroup("recognition", validateRecognitionSettings);
   const queryClient = useQueryClient();
+  const summary = useQuery({ queryKey: queryKeys.recognitionSummary, queryFn: recognitionApi.summary, staleTime: 30_000 });
+  const services = summary.data?.services;
   const value = settings.value;
   const set = (patch: Partial<RecognitionSettings>) => settings.setDraft((c) => ({ ...c, ...patch }));
+  const paidOn = value ? value.audd || value.acrcloud : false;
   return (
     <form
       noValidate
@@ -81,6 +92,40 @@ function RecognitionSettingsCard() {
                 description="Only when the server has SONARA_ACOUSTID_API_KEY set. Sends the compressed fingerprint and duration, never audio. Free for non-commercial use."
                 disabled={!value.enabled}
                 control={(p) => <Switch {...p} checked={value.acoustid} disabled={!value.enabled} onCheckedChange={(acoustid) => set({ acoustid })} />}
+              />
+              <SwitchRow
+                title="Ask AudD"
+                description={`Paid, with your own SONARA_AUDD_API_TOKEN. Gets a 15-second clip only when your fingerprint database and AcoustID weren’t conclusive.${serviceNote(services, "audd")}`}
+                disabled={!value.enabled}
+                control={(p) => <Switch {...p} checked={value.audd} disabled={!value.enabled} onCheckedChange={(audd) => set({ audd })} />}
+              />
+              <SwitchRow
+                title="Ask ACRCloud"
+                description={`Paid, with your own SONARA_ACRCLOUD_HOST, SONARA_ACRCLOUD_ACCESS_KEY and SONARA_ACRCLOUD_ACCESS_SECRET. Asked after AudD, under the same rule.${serviceNote(services, "acrcloud")}`}
+                disabled={!value.enabled}
+                control={(p) => <Switch {...p} checked={value.acrcloud} disabled={!value.enabled} onCheckedChange={(acrcloud) => set({ acrcloud })} />}
+              />
+              <FormField
+                label="Paid requests per day"
+                error={settings.errors.paid_daily_limit}
+                hint={`0–100,000, AudD and ACRCloud together, for the library and the microphone. 0 stops paid requests.${summary.data ? ` ${paidUsageText(summary.data.paid_used_today, summary.data.paid_daily_limit).replace(/\.?$/, ".")}` : ""}`}
+              >
+                {(control) => (
+                  <NumberInput
+                    {...control}
+                    className="max-w-48"
+                    value={value.paid_daily_limit}
+                    onValueChange={(paid_daily_limit) => set({ paid_daily_limit })}
+                    suffix="a day"
+                    disabled={!value.enabled || !paidOn}
+                  />
+                )}
+              </FormField>
+              <SwitchRow
+                title="Identify songs with the microphone"
+                description="Lets people record a few seconds in the browser (Identify a song, in the top bar) to find out what’s playing nearby. Needs AudD or ACRCloud; recordings are sent to them and not kept."
+                disabled={!value.enabled}
+                control={(p) => <Switch {...p} checked={value.microphone} disabled={!value.enabled} onCheckedChange={(microphone) => set({ microphone })} />}
               />
               <SwitchRow
                 title="Apply confident matches automatically"
@@ -188,7 +233,7 @@ export function RecognitionSettingsPage() {
     <div className="grid min-w-0 gap-6">
       <PageIntro
         title="Recognition"
-        description="Identifies music by its sound with Chromaprint fingerprints: first against your own library and fingerprint database, then on AcoustID when the server has a key."
+        description="Identifies music by its sound with Chromaprint fingerprints: first against your own library and fingerprint database, then on AcoustID, AudD or ACRCloud when the server has their keys."
         actions={
           <Button asChild variant="outline" size="sm">
             <Link href="/library/recognition">
