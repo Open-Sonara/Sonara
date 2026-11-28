@@ -17,7 +17,7 @@ import socket
 import time
 import uuid
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from pathlib import Path
 
 import mutagen
@@ -47,10 +47,8 @@ from sonara.providers.acquisition import registry
 from sonara.providers.acquisition.base import AcquisitionError, InvalidSource, MediaInfo, Progress, SourceRef
 from sonara.providers.acquisition.youtube import guess_artist_title
 from sonara.services import audit
-from sonara.services.library import artwork as artwork_service
 from sonara.services.library import organize
-from sonara.services.library.catalog import CatalogCache, apply_metadata
-from sonara.services.library.tags import AudioMetadata, UnreadableAudio, read_metadata
+from sonara.services.library.tags import UnreadableAudio, read_metadata
 from sonara.services.settings import AcquisitionSettings, BackgroundSettings, LibrarySettings, get_group
 from sonara.worker import dispatch
 
@@ -676,7 +674,7 @@ def _atomic_move(source: Path, target: Path) -> None:
     temp = target.with_name(f".{target.name}.{uuid.uuid4().hex}.partial")
     try:
         shutil.copy2(source, temp)
-        with open(temp, "rb") as fh:
+        with open(temp, "r+b") as fh:  # Windows can only flush handles opened for writing
             os.fsync(fh.fileno())
         os.replace(temp, target)
     finally:
@@ -689,36 +687,9 @@ def _ingest(
     db: Session, root: LibraryRoot, relative: str, path: Path, *, overrides: tuple[str, str, str | None]
 ) -> AudioFile:
     """Catalog a freshly acquired file (the scanner would find it later too; this makes it immediate)."""
-    meta: AudioMetadata = read_metadata(path)
-    title, artist, album = overrides
-    meta.title = meta.title or title
-    meta.artists = meta.artists or [artist]
-    meta.album = meta.album or album
-    art_id = None
-    if meta.picture is not None:
-        with contextlib.suppress(artwork_service.InvalidImage):
-            art_id = artwork_service.store_image(db, meta.picture.data, source="embedded").id
-    st = path.stat()
-    audio = AudioFile(
-        library_root_id=root.id,
-        relative_path=relative,
-        size_bytes=st.st_size,
-        mtime=datetime.fromtimestamp(st.st_mtime, UTC).replace(microsecond=0),
-        codec=meta.codec[:24],
-        container=meta.container[:24],
-        bitrate_kbps=meta.bitrate_kbps,
-        sample_rate_hz=meta.sample_rate_hz,
-        bit_depth=meta.bit_depth,
-        channels=meta.channels,
-        duration_ms=meta.duration_ms,
-        lossless=meta.lossless,
-        artwork_id=art_id,
-        tags_raw=meta.raw,
-    )
-    db.add(audio)
-    db.flush()
-    apply_metadata(db, audio, meta, filename=path.name, artwork_id=art_id, cache=CatalogCache())
-    return audio
+    from sonara.services.library.ingest import ingest_file
+
+    return ingest_file(db, root, relative, path, fallback=overrides)
 
 
 def _link_result(db: Session, job: DownloadJob, track_id: uuid.UUID) -> None:

@@ -31,6 +31,7 @@ def system_schedules(db: Session) -> list[SystemSchedule]:
         AnalysisSettings,
         BackgroundSettings,
         BackupSettings,
+        InboxSettings,
         LibrarySettings,
         LyricsSettings,
         MaintenanceSettings,
@@ -45,6 +46,10 @@ def system_schedules(db: Session) -> list[SystemSchedule]:
     backups = get_group(db, "backups", BackupSettings)
     maintenance = get_group(db, "maintenance", MaintenanceSettings)
     recognition = get_group(db, "recognition", RecognitionSettings)
+    inbox = get_group(db, "inbox", InboxSettings)
+    inbox_interval = {"continuous": 60, "every_5_minutes": 300, "hourly": 3600, "daily": 86400}.get(
+        inbox.mode, 300
+    )
     return [
         SystemSchedule(
             "maintenance.backup", 86400 if backups.interval == "daily" else 7 * 86400, enabled=backups.enabled
@@ -53,6 +58,7 @@ def system_schedules(db: Session) -> list[SystemSchedule]:
         SystemSchedule("maintenance.update_check", 86400, enabled=maintenance.check_for_updates),
         SystemSchedule("analysis.run", 900, enabled=analysis.enabled),
         SystemSchedule("recognition.run", 1800, enabled=recognition.enabled),
+        SystemSchedule("inbox.run", inbox_interval, enabled=inbox.enabled and inbox.mode != "manual"),
         SystemSchedule("lyrics.fetch", 900, enabled=lyrics.lrclib_enabled and lyrics.prefetch),
         SystemSchedule("maintenance.purge_sessions", 3600),
         SystemSchedule("maintenance.notifications", 86400),

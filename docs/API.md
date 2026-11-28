@@ -602,6 +602,45 @@ Applying writes the identity as the track's `recognition` source (verified, so i
 
 **Settings group `recognition`** (`metadata.edit`): `{ "enabled": true, "auto_queue": true, "acoustid": true, "auto_apply": true, "auto_apply_score": 0.9 }` — `auto_queue` finds unidentified tracks on every run (otherwise only queued ones are processed), `acoustid` allows AcoustID lookups when a key is configured, `auto_apply_score` (0.5–1.0).
 
+## Sonara Inbox ✅ (`library.manage`)
+
+Drop music (single files or whole folders) into the inbox folder (`SONARA_INBOX_DIR`, default `/data/inbox`) and Sonara identifies, organizes and imports it into your libraries. Off by default (`inbox.enabled`). The inbox must not overlap any library or the quarantine folder; runs refuse to start otherwise (`status.problems`).
+
+**What a run does**, for each audio file that is complete and not handled before:
+
+1. **Complete?** With `readiness: "stable"` a top-level folder (or loose file) is processed once nothing in it changed for `stable_seconds` and no file grew since the last look; with `readiness: "marker"` once the folder contains `marker_name` (default `.sonara-ready`, removed afterwards). Hidden files, `.part`/`.tmp`/`.crdownload`-style partial downloads and symlinks are ignored.
+2. Reads tags and technical details (unreadable → quarantine `corrupt`), computes the SHA-256 checksum and the Chromaprint fingerprint.
+3. Looks for the same file (tier 1) or recording (tier 2, fingerprint ≥ 0.95) in the library.
+4. When the tags don't say what the music is (no or placeholder title, no artist) and `identify` is on, recognizes it like [Recognition](#recognition--metadataedit) does (Sonara's fingerprint database, then AcoustID if configured). Still unknown → quarantine `unknown_recording` (or imported with the `unidentified` template when `unidentified: "import"`).
+5. Duplicates follow `duplicates`: `quarantine` (default), `skip` (left in the inbox, not tried again) or `import` (the duplicates page will list them).
+6. Chooses the destination library: the first routing rule that matches (by `priority`), else `default_root_id`, else the first writable managed library. Destinations must be enabled, writable *managed* libraries (`no_library` otherwise; the file stays in the inbox).
+7. Renders the folder template (see below). A destination that already exists, or that another file of the same run claims, goes to quarantine (`conflict`, or `duplicate` when it is the same file). Missing write access → `permissions`.
+8. Records the plan in the journal, then places the file with `operation`: `move` (default; an atomic rename on the same filesystem, otherwise copy → verify size and SHA-256 → rename → only then remove the original), `copy`, `hardlink` or `reflink` (each falls back to a verified copy where the filesystem can't). Temporary files never appear under the final name.
+9. Catalogs the file right away, applies the recognized identity (as the track's `recognition` source; MusicBrainz then fills in the rest), and copies `cover`/`folder`/`front` images of the folder next to the music (never overwriting). Emptied inbox folders are removed when `remove_empty_folders` is on; other files (`.txt`, `.cue`…) are left alone.
+
+Files that can't be classified safely go to `{SONARA_QUARANTINE_DIR}/inbox/<date>/<original path>` (moved, or copied with `quarantine_operation: "copy"`). Already organized library files are never reorganized. Library managers get a notification after runs that imported or quarantined files. Organizing music videos comes with Phase 16.
+
+**Templates.** Placeholders: `{artist}`, `{album_artist}`, `{album}`, `{title}`, `{track}`/`{track_number}` (two digits), `{disc}`/`{disc_number}`, `{disc_track}` (`2-05` on multi-disc albums), `{year}`, `{decade}` (`1980s`), `{genre}`/`{primary_genre}`, `{language}`, `{codec}`, `{bitrate}`, `{source}` (`inbox`), `{date_added}`, `{recording_id}`; a template may end in `.{ext}` (the real extension is always used). Every template needs `{title}`; empty values disappear with their separators; each folder name is sanitized for every major filesystem, and paths can't leave the library. Conditional templates are tried in this order, the first that applies and is set wins: `unidentified`, `soundtrack`, `various_artists`, `compilation`, `multi_disc`, `single`, then `default`.
+
+**Routing rules** = `{ name, priority (0–1000, lowest first), field, operator, value, root_id }` with `field` ∈ `codec` · `lossless` (`true`/`false`) · `genre` · `language` · `album_type` · `artist` · `album_artist` · `compilation` · `soundtrack`, and `operator` ∈ `equals` · `contains` · `in` (comma-separated values). Comparisons ignore case and accents.
+
+**Run** = `{ id, trigger (schedule | manual | preview), dry_run, status (queued | running | completed | failed | rolled_back), counts: { imported, quarantined, skipped, failed, planned, waiting, other_files, deferred }, usage: { planned_bytes, additional_bytes, free_bytes: { root_id: n } }, error, started_at, finished_at, created_at }`.
+**Item** (the journal and import report) = `{ id, run_id, source_path, batch, size_bytes, status (planned | importing | imported | quarantined | skipped | failed | restored | deleted | rolled_back), reason (unknown_recording | corrupt | unsupported | uncertain_metadata | duplicate | conflict | permissions | no_library), operation, destination_root_id, destination_path, quarantine_path, details: { tags, source (tags | recognition | person), changes: { field: [before, after] }, candidates, recognized, duplicate_tier, template, rule, codec, bitrate, lossless }, score, duplicate_of_track_id, track_id, error, created_at, updated_at }`.
+
+- `GET /inbox/status` → `{ enabled, mode, path, exists, writable, quarantine_path, pending: { ready, waiting, other_files, bytes }, quarantined, problems, last_run_id, last_run_at }`.
+- `POST /inbox/run` → `202 { run_id }` — process the inbox now (also when automatic processing is off).
+- `POST /inbox/preview` → `202 { run_id }` — simulate: every decision (destination, metadata changes, duplicates, conflicts, quarantine reasons, disk usage) without touching a file. Items of a preview stay `planned` (or show the quarantine reason they would get).
+- `GET /inbox/runs?limit=20&offset=0` → `{ items: [Run], total }`; `GET /inbox/runs/{id}` → `Run`.
+- `GET /inbox/items?run_id=&status=&reason=&limit=50&offset=0` → `{ items: [Item], total }`. Without `run_id`, previews are left out — `status=quarantined` is the quarantine dashboard.
+- `POST /inbox/runs/{id}/rollback` → `{ rolled_back, kept }` — undo a run from its journal: moved files go back to their inbox path, Sonara's copies and links are removed (only when unchanged), their tracks leave the library, quarantined files return. Rolled-back files aren't processed again until they change. `409` for previews and unfinished runs.
+- `POST /inbox/items/{id}/retry` body `{ title?, artist?, album?, root_id?, allow_duplicate?, allow_unidentified? }` → `Item` — process a quarantined file again, optionally with the right details (they become the track's identity) or allowances; it stays in quarantine with the new reason if it still can't be imported.
+- `POST /inbox/items/{id}/restore` → `Item` — put a quarantined file back into the inbox (it is processed again on the next run).
+- `DELETE /inbox/items/{id}/file` → `Item` — permanently delete a quarantined file (the only way Sonara deletes inbox audio, and only on request). `409` when the item isn't in quarantine.
+- `POST /inbox/templates/preview` body `{ template }` → `{ examples: [{ track_id, title, path }] }` — where recent library tracks would go; `422` with the reason for an invalid template.
+- `GET /inbox/reasons` → `{ reasons }`.
+
+**Settings group `inbox`** (`library.manage`): `{ "enabled": false, "mode": "every_5_minutes", "readiness": "stable", "stable_seconds": 120, "marker_name": ".sonara-ready", "operation": "move", "default_root_id": null, "rules": [], "templates": { "default": "{album_artist}/{album}/{disc_track} - {title}", "single": null, "compilation": "Compilations/{album}/{disc_track} - {artist} - {title}", "various_artists": null, "soundtrack": null, "multi_disc": null, "unidentified": "Unidentified/{title}" }, "identify": true, "unidentified": "quarantine", "duplicates": "quarantine", "quarantine_operation": "move", "remove_empty_folders": true }`. `mode` ∈ `continuous` (every minute) · `every_5_minutes` · `hourly` · `daily` · `manual` (only `POST /inbox/run`).
+
 ## MusicBrainz enrichment ✅ (`metadata.edit`)
 
 When `library.enrichment.enabled` is on and `musicbrainz` is among its `providers` (the default), the worker looks every track up on MusicBrainz in the background (the `metadata.enrich` schedule runs every 10 minutes; MusicBrainz allows about one request per second, so a large library takes hours the first time). For each track:

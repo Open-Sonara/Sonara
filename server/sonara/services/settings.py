@@ -30,9 +30,43 @@ TEMPLATE_PLACEHOLDERS = frozenset(
         "genre",
         "title",
         "recording_id",
+        "track_number",
+        "disc_number",
+        "decade",
+        "primary_genre",
+        "language",
+        "codec",
+        "bitrate",
+        "source",
+        "date_added",
+        "ext",
     }
 )
 _PLACEHOLDER_RE = re.compile(r"\{([a-z_]+)\}")
+
+
+def validate_template(value: str) -> str:
+    """A relative path template with known placeholders and {title}; ``.{ext}`` may end it."""
+    value = value.strip()
+    if not value or len(value) > 300:
+        raise ValueError("template must be 1-300 characters")
+    if value.startswith(("/", "\\")) or re.match(r"^[A-Za-z]:", value):
+        raise ValueError("template must be a relative path")
+    segments = re.split(r"[/\\]", value)
+    if any(seg.strip() in {"", ".", ".."} for seg in segments):
+        raise ValueError("template segments must not be empty, '.' or '..'")
+    names = set(_PLACEHOLDER_RE.findall(value))
+    unknown = names - TEMPLATE_PLACEHOLDERS
+    if unknown:
+        raise ValueError(f"unknown placeholder(s): {', '.join(sorted(unknown))}")
+    if "title" not in names:
+        raise ValueError("template must include {title}")
+    if "ext" in names and not value.endswith(".{ext}"):
+        raise ValueError("{ext} may only end the template, as .{ext}")
+    stray = _PLACEHOLDER_RE.sub("", value)
+    if "{" in stray or "}" in stray:
+        raise ValueError("unbalanced braces in template")
+    return value
 
 
 _DEFAULT_FORMATS: tuple[AudioFormat, ...] = ("flac", "opus", "m4a", "mp3")
@@ -95,24 +129,7 @@ class LibrarySettings(_Group):
     @field_validator("organization_template")
     @classmethod
     def _template(cls, value: str) -> str:
-        value = value.strip()
-        if not value or len(value) > 300:
-            raise ValueError("template must be 1-300 characters")
-        if value.startswith(("/", "\\")) or re.match(r"^[A-Za-z]:", value):
-            raise ValueError("template must be a relative path")
-        segments = re.split(r"[/\\]", value)
-        if any(seg.strip() in {"", ".", ".."} for seg in segments):
-            raise ValueError("template segments must not be empty, '.' or '..'")
-        names = set(_PLACEHOLDER_RE.findall(value))
-        unknown = names - TEMPLATE_PLACEHOLDERS
-        if unknown:
-            raise ValueError(f"unknown placeholder(s): {', '.join(sorted(unknown))}")
-        if "title" not in names:
-            raise ValueError("template must include {title}")
-        stray = _PLACEHOLDER_RE.sub("", value)
-        if "{" in stray or "}" in stray:
-            raise ValueError("unbalanced braces in template")
-        return value
+        return validate_template(value)
 
     @field_validator("excluded_patterns")
     @classmethod
@@ -359,6 +376,79 @@ class DuplicateSettings(_Group):
     show_related: bool = True
 
 
+class InboxRule(BaseModel):
+    """Send matching files to another library. Rules are tried by ``priority`` (lowest first)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=60)
+    priority: int = Field(default=100, ge=0, le=1000)
+    field: Literal["codec", "lossless", "genre", "language", "album_type", "artist", "album_artist",
+                   "compilation", "soundtrack"]  # fmt: skip
+    operator: Literal["equals", "contains", "in"] = "equals"
+    value: str = Field(min_length=1, max_length=200)
+    root_id: str = Field(min_length=36, max_length=36)
+
+
+class InboxTemplates(BaseModel):
+    """Folder templates; the first that applies wins (unidentified, soundtrack, various artists, compilation,
+    multi-disc, single), then ``default``. Empty templates fall through to the next."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    default: str = "{album_artist}/{album}/{disc_track} - {title}"
+    single: str | None = None
+    compilation: str | None = "Compilations/{album}/{disc_track} - {artist} - {title}"
+    various_artists: str | None = None
+    soundtrack: str | None = None
+    multi_disc: str | None = None
+    unidentified: str | None = "Unidentified/{title}"
+
+    @field_validator("default")
+    @classmethod
+    def _default(cls, value: str) -> str:
+        return validate_template(value)
+
+    @field_validator("single", "compilation", "various_artists", "soundtrack", "multi_disc", "unidentified")
+    @classmethod
+    def _templates(cls, value: str | None) -> str | None:
+        if value is None or not value.strip():
+            return None
+        return validate_template(value)
+
+
+class InboxSettings(_Group):
+    """The Sonara Inbox: music dropped into the inbox folder is identified, organized and imported.
+
+    Off by default. Files are processed once they are complete: unchanged for ``stable_seconds`` (the whole
+    folder), or when the folder contains ``marker_name``. ``operation`` copies, moves (copy-and-verify across
+    filesystems; the original is removed only after the copy is verified), hard-links or reflinks into the
+    destination library. Files that can't be classified safely go to the quarantine folder for review."""
+
+    enabled: bool = False
+    mode: Literal["continuous", "every_5_minutes", "hourly", "daily", "manual"] = "every_5_minutes"
+    readiness: Literal["stable", "marker"] = "stable"
+    stable_seconds: int = Field(default=120, ge=10, le=86400)
+    marker_name: str = Field(default=".sonara-ready", min_length=1, max_length=100)
+    operation: Literal["move", "copy", "hardlink", "reflink"] = "move"
+    default_root_id: str | None = Field(default=None, max_length=36)
+    rules: list[InboxRule] = Field(default_factory=list, max_length=50)
+    templates: InboxTemplates = Field(default_factory=InboxTemplates)
+    identify: bool = True
+    unidentified: Literal["quarantine", "import"] = "quarantine"
+    duplicates: Literal["quarantine", "skip", "import"] = "quarantine"
+    quarantine_operation: Literal["move", "copy"] = "move"
+    remove_empty_folders: bool = True
+
+    @field_validator("marker_name")
+    @classmethod
+    def _marker(cls, value: str) -> str:
+        value = value.strip()
+        if not value or "/" in value or "\\" in value or value in (".", "..") or "\x00" in value:
+            raise ValueError("enter a file name without folders")
+        return value
+
+
 class SetupState(_Group):
     completed: bool = False
     completed_at: str | None = None
@@ -384,6 +474,7 @@ GROUPS: dict[str, type[_Group]] = {
     "maintenance": MaintenanceSettings,
     "recognition": RecognitionSettings,
     "duplicates": DuplicateSettings,
+    "inbox": InboxSettings,
 }
 _INTERNAL_GROUPS: dict[str, type[_Group]] = {"setup": SetupState, "update_state": UpdateState}
 

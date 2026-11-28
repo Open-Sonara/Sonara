@@ -11,6 +11,13 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
   then on AcoustID with your own key (`SONARA_ACOUSTID_API_KEY`). Confident matches are applied automatically,
   the rest wait for review with play-while-you-review, bulk approval and rejection; MusicBrainz then fills in the
   release, genres and artwork. `/api/v1/recognition`, the `recognition` settings group, migration 0022.
+- The Sonara Inbox (Phase 12): drop music into `/data/inbox` and Sonara waits until it has finished copying
+  (stable folders or a completion marker), identifies it (tags, checksum, fingerprint, recognition), checks for
+  duplicates, routes it to the right library by priority rules, names it with default or conditional folder
+  templates (singles, compilations, various artists, soundtracks, multi-disc, unidentified) and moves, copies,
+  hard-links or reflinks it with verification. Previews show every decision and the disk space needed first;
+  files that can't be classified go to a quarantine with retry, restore and delete; every run can be rolled back
+  from its journal. `/api/v1/inbox`, the `inbox` settings group (off by default), migration 0023.
 - Duplicate tiers: exact file copies (checksum), identical recordings (fingerprint ≥ 0.95), probable duplicates,
   and related recordings (other versions, listed separately and never merged). Optional automatic handling of
   tier 1–2 duplicates (`duplicates` settings group: keep both, keep best, keep original, keep smallest, prefer

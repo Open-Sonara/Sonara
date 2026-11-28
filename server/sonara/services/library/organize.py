@@ -24,11 +24,25 @@ def template_values(
     track: int | None = None,
     genre: str | None = None,
     recording_id: str | None = None,
+    language: str | None = None,
+    codec: str | None = None,
+    bitrate: int | None = None,
+    source: str | None = None,
+    date_added: str | None = None,
 ) -> dict[str, str]:
     disc_track = ""
     if track:
         disc_track = f"{disc}-{track:02d}" if disc and (total_discs or 1) > 1 else f"{track:02d}"
     return {
+        "track_number": f"{track:02d}" if track else "",
+        "disc_number": str(disc) if disc else "",
+        "decade": f"{year // 10 * 10}s" if year else "",
+        "primary_genre": genre or "",
+        "language": language or "",
+        "codec": codec or "",
+        "bitrate": f"{bitrate} kbps" if bitrate else "",
+        "source": source or "",
+        "date_added": date_added or "",
         "artist": artist or "Unknown Artist",
         "album_artist": album_artist or artist or "Unknown Artist",
         "album": album or "Singles",
@@ -48,6 +62,7 @@ def render(template: str, values: dict[str, str], extension: str) -> str:
     Empty placeholders are removed together with dangling separators ("{disc_track} - {title}" with no
     track number becomes just the title); each segment is sanitized for every major filesystem.
     """
+    template = template.removesuffix(".{ext}")  # the real extension is always appended
     segments = [s for s in template.replace("\\", "/").split("/") if s.strip()]
     rendered: list[str] = []
     for index, segment in enumerate(segments):

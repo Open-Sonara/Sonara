@@ -16,6 +16,7 @@ from sonara.models.accounts import (
 from sonara.models.acquisition import AcquisitionSource, DownloadJob
 from sonara.models.discovery import RecommendationHide, SmartPlaylist, Tag, TrackLyrics, TrackTag
 from sonara.models.imports import ImportBatch, ImportEntry
+from sonara.models.inbox import InboxItem, InboxRun
 from sonara.models.integrations import ProviderAccount
 from sonara.models.library import (
     Album,
@@ -91,6 +92,8 @@ __all__ = [
     "GenreAlias",
     "ImportBatch",
     "ImportEntry",
+    "InboxItem",
+    "InboxRun",
     "Invite",
     "LibraryRoot",
     "LibraryScan",
