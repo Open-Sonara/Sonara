@@ -66,6 +66,7 @@ for (const theme of ["dark", "light"] as const) {
         const tracks = (await (await page.request.get("/api/v1/tracks?limit=3&sort=title")).json()) as { items: { id: string }[] };
         const made = await page.request.post("/api/v1/playlists", { data: { name: unique("A11y playlist"), track_ids: tracks.items.map((t) => t.id) }, headers });
         const playlist = (await made.json()) as { id: string; name: string };
+        let compositionId: string | null = null;
         try {
           await page.reload();
           const visit = async (path: string, name: string, ready: () => Promise<void>) => {
@@ -119,7 +120,7 @@ for (const theme of ["dark", "light"] as const) {
           }
           await visit("/library/duplicates", "duplicates", async () => void (await expect(page.getByTestId("duplicate-tiers")).toBeVisible()));
           await visit("/library/duplicates?tier=4", "duplicates: related", async () => void (await expect(page.getByTestId("duplicate-tier-help")).toContainText("dismissed")));
-          for (const s of ["profile", "account", "playback", "notifications", "privacy", "devices", "overview", "users", "backups", "maintenance", "sso", "recognition", "duplicates", "inbox", "developer", "developer/docs", "videos", "integrations", "workspace"]) {
+          for (const s of ["profile", "account", "playback", "notifications", "privacy", "devices", "overview", "users", "backups", "maintenance", "sso", "recognition", "duplicates", "inbox", "developer", "developer/docs", "videos", "integrations", "workspace", "versions"]) {
             await visit(`/settings/${s}`, `settings/${s}`, async () => void (await expect(page.getByRole("heading", { level: 2 }).first()).toBeVisible()));
           }
 
@@ -130,6 +131,13 @@ for (const theme of ["dark", "light"] as const) {
           await visit("/manage", "management center", async () => void (await expect(page.getByTestId("management-center")).toBeVisible()));
           await visit("/administration", "administration", async () => void (await expect(page.getByTestId("administration-center")).toBeVisible()));
           await visit("/library/videos", "videos: review", async () => void (await expect(page.getByRole("heading", { level: 1, name: "Videos to review" })).toBeVisible()));
+          // Phase 18: versions (a song made for the check is deleted afterwards).
+          await visit("/versions", "versions: browse", heading("Versions"));
+          await visit("/versions/live", "versions: one type", async () => void (await expect(page.getByTestId("version-type-tracks")).toBeVisible()));
+          await visit("/library/version-review", "versions: review", heading("Version review"));
+          if (tracks.items[0]) await visit(`/tracks/${tracks.items[0].id}`, "track: versions", async () => void (await expect(page.getByTestId("track-versions")).toBeVisible()));
+          compositionId = ((await (await page.request.post("/api/v1/compositions", { data: { title: unique("A11y song") }, headers })).json()) as { id: string }).id;
+          await visit(`/compositions/${compositionId}`, "composition", async () => void (await expect(page.getByTestId("composition-page")).toBeVisible()));
           // Phase 12: the inbox and its quarantine.
           await visit("/library/inbox", "inbox", async () => void (await expect(page.getByTestId("inbox-status")).toBeVisible()));
           await visit("/library/inbox?tab=quarantine", "inbox: quarantine", async () => void (await expect(page.getByTestId("quarantine")).toBeVisible()));
@@ -214,6 +222,7 @@ for (const theme of ["dark", "light"] as const) {
         } finally {
           await page.request.put("/api/v1/me/preferences", { data: prefs, headers });
           await page.request.delete(`/api/v1/playlists/${playlist.id}`, { headers });
+          if (compositionId) await page.request.delete(`/api/v1/compositions/${compositionId}`, { headers });
         }
         await report(testInfo, findings);
       });

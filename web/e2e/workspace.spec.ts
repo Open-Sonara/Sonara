@@ -22,15 +22,24 @@ async function library(page: Page): Promise<Entry[]> {
 }
 
 async function workspace(page: Page) {
-  return (await (await page.request.get("/api/v1/me/workspace")).json()) as { layout: Record<string, unknown>; layouts: { id: string; name: string }[]; panels: Record<string, unknown> };
+  return (await (await page.request.get("/api/v1/me/workspace")).json()) as {
+    layout: Record<string, unknown>;
+    active_layout_id: string | null;
+    layouts: { id: string; name: string; active: boolean }[];
+    panels: Record<string, unknown>;
+  };
 }
 
-/** Restores the layouts and panels captured before a test (new saved layouts are deleted). */
+/** Restores the live layout, saved layouts and panels captured before a test (new saved layouts are deleted). */
 async function restore(page: Page, before: Awaited<ReturnType<typeof workspace>>) {
   const headers = { "X-CSRF-Token": await csrf(page) };
   const now = await workspace(page);
   for (const l of now.layouts) if (!before.layouts.some((b) => b.id === l.id)) await page.request.delete(`/api/v1/me/workspace/layouts/${l.id}`, { headers });
-  if (before.layouts.length > 0) await page.request.patch("/api/v1/me/workspace/layout", { data: before.layout, headers });
+  if (before.active_layout_id && now.active_layout_id !== before.active_layout_id && now.layouts.some((l) => l.id === before.active_layout_id)) {
+    await page.request.post(`/api/v1/me/workspace/layouts/${before.active_layout_id}/activate`, { headers });
+  }
+  // The live layout is kept apart from saved layouts, so it is always put back on its own.
+  await page.request.patch("/api/v1/me/workspace/layout", { data: before.layout, headers });
   for (const panel of ["library", "mobile_nav", "top_nav"]) {
     const value = (before.panels as Record<string, unknown>)[panel];
     if (value) await page.request.put(`/api/v1/me/workspace/panels/${panel}`, { data: value, headers });
@@ -149,6 +158,7 @@ test.describe("workspace", () => {
     await page.mouse.move(box.x + 120, box.y + 200, { steps: 5 });
     await page.mouse.up();
     await expect.poll(async () => ((await workspace(page)).layout.left as { width: number }).width).toBeGreaterThan(startWidth + 60);
+    expect((await workspace(page)).layouts.length).toBe(before.layouts.length);
     await page.reload();
     await expect.poll(async () => (await page.getByTestId("library-sidebar").boundingBox())?.width ?? 0).toBeGreaterThan(startWidth + 60);
 
@@ -166,8 +176,17 @@ test.describe("workspace", () => {
     await page.getByRole("button", { name: "Save layout" }).click();
     const saved = page.getByTestId("workspace-layout").filter({ hasText: name });
     await expect(saved).toContainText("In use");
+    const snapshot = (await workspace(page)).layouts.find((l) => l.name === name) as unknown as { config: { left: { mode: string } } };
+    expect(snapshot.config.left.mode).toBe("expanded");
     await page.getByTestId("workspace-presets").getByRole("button", { name: "Apply Compact" }).click();
     await expect(page.getByTestId("library-sidebar")).toHaveAttribute("data-mode", "compact");
+    await expect.poll(async () => ((await workspace(page)).layouts.find((l) => l.name === name) as unknown as { config: { left: { mode: string } } }).config.left.mode).toBe("expanded");
+    // Deleting the saved layout leaves what is on screen alone.
+    await saved.getByRole("button", { name: `Delete ${name}` }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: /Delete/ }).click();
+    await expect(saved).toHaveCount(0);
+    await expect(page.getByTestId("library-sidebar")).toHaveAttribute("data-mode", "compact");
+    expect(((await workspace(page)).layout.left as { mode: string }).mode).toBe("compact");
   });
 
   test("the side panel switches views and the choice is remembered", async ({ page }) => {

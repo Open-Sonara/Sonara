@@ -5,6 +5,7 @@ import { useMemo, useState } from "react";
 import { useGenres } from "@/components/metadata/genre-picker";
 import { useMoods } from "@/components/metadata/mood-picker";
 import { useTags } from "@/components/metadata/use-tags";
+import { useVersionTypes } from "@/components/versions/versions";
 import { Input } from "@/components/ui/input";
 import { searchApi } from "@/lib/api/endpoints";
 import type { SmartField, SmartFieldCatalog } from "@/lib/api/types";
@@ -133,6 +134,7 @@ export function ValueEditor({
   const genres = useGenres();
   const moods = useMoods();
   const tags = useTags();
+  const versionTypes = useVersionTypes();
   const genreOptions = useMemo(
     () => flattenTree(buildGenreTree(genres.data?.items ?? [])).map((g) => ({ value: g.id, label: g.name, depth: g.depth - 1 })),
     [genres.data],
@@ -213,6 +215,18 @@ export function ValueEditor({
           placeholder="Choose a tag"
           label="Tag"
           emptyText="No tags yet. Editors create them in the track editor or Settings → Tags."
+          invalid={invalid}
+          className="flex-1"
+        />
+      );
+    case "version":
+      return (
+        <SingleSelect
+          value={typeof value === "string" ? value : null}
+          onChange={set}
+          options={(versionTypes.data?.items ?? []).filter((t) => t.slug !== "original").map((t) => ({ value: t.slug, label: t.name, hint: String(t.track_count) }))}
+          placeholder="Choose a version type"
+          label="Version type"
           invalid={invalid}
           className="flex-1"
         />

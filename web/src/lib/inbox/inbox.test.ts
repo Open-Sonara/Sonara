@@ -90,6 +90,7 @@ describe("template chips", () => {
     expect(templateProblem("{album_artist}/{album}/{disc_track} - {title}")).toBeNull();
     expect(templateProblem("{album}/{title}.{ext}")).toBeNull();
     expect(templateProblem("{primary_genre}/{track_number} {title}")).toBeNull();
+    expect(templateProblem("{version_type}/{original_artist}/{original_title} ({performing_artist}, {remix_artist}, {editor}) {composition_id} {title}")).toBeNull();
     expect(templateProblem("")).toBe("Enter a template.");
     expect(templateProblem("{album}")).toBe("Every template needs {title}.");
     expect(templateProblem("{album}/{nope}/{title}")).toBe("Unknown placeholder: {nope}.");

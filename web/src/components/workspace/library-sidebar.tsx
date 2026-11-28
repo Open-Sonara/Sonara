@@ -52,7 +52,7 @@ import { cn } from "@/lib/utils";
 import { useMediaQuery } from "@/lib/utils/use-media-query";
 import { playEntry } from "@/lib/workspace/play";
 import { LIBRARY_KEY, useLayout, useLibraryEntries, usePanels, useSavePanel } from "@/lib/workspace/use-workspace";
-import { buildTree, entryHref, filterDownloads, FILTERS, folderChoices, modeForWidth, moveTarget, SORTS, visibleRows, LEFT_WIDTH, clamp } from "@/lib/workspace/workspace";
+import { buildTree, entryHref, filterDownloads, FILTERS, folderChoices, folderPanelId, modeForWidth, moveTarget, SORTS, visibleRows, LEFT_WIDTH, clamp } from "@/lib/workspace/workspace";
 import { useDialogStore } from "@/stores/dialog-store";
 import { useOfflineStore } from "@/stores/offline-store";
 import { AddShortcutDialog } from "./add-shortcut-dialog";
@@ -323,11 +323,12 @@ export function LibrarySidebar({ variant = "sidebar", className }: { variant?: "
       invalidate();
     }
   };
-  const toggleFolder = (key: string) => {
+  const toggleFolder = (id: string) => {
     const next = new Set(expanded);
-    if (next.has(key)) next.delete(key);
-    else next.add(key);
-    setPanel({ expanded_folders: [...next] });
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    // The server keeps folder ids (UUIDs); anything else would be refused.
+    setPanel({ expanded_folders: [...next].filter((x) => /^[0-9a-f-]{36}$/i.test(x)) });
   };
 
   // --- resizing ---
@@ -585,7 +586,7 @@ export function LibrarySidebar({ variant = "sidebar", className }: { variant?: "
               const href = entryHref(entry);
               const active = href !== null && pathname === href;
               const folder = entry.kind === "folder";
-              const isOpen = expanded.has(entry.key);
+              const isOpen = expanded.has(folderPanelId(entry));
               const hint = dropHint?.key === entry.key ? dropHint.where : null;
               const draggable = canReorder && (entry.actions.includes("move") || entry.pinned) && !narrow;
               const shared = (entry.kind === "playlist" || entry.kind === "smart_playlist") && !entry.is_owner;
@@ -621,7 +622,7 @@ export function LibrarySidebar({ variant = "sidebar", className }: { variant?: "
                       className="grid size-6 shrink-0 place-items-center rounded text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
                       aria-expanded={isOpen}
                       aria-label={`${isOpen ? "Close" : "Open"} folder ${label}`}
-                      onClick={() => toggleFolder(entry.key)}
+                      onClick={() => toggleFolder(folderPanelId(entry))}
                     >
                       <ChevronRight className={cn("size-4 transition-transform motion-reduce:transition-none", isOpen && "rotate-90")} aria-hidden />
                     </button>
@@ -656,7 +657,7 @@ export function LibrarySidebar({ variant = "sidebar", className }: { variant?: "
                         {content}
                       </Link>
                     ) : (
-                      <button type="button" className={cn(cls, "text-left")} aria-label={collapsed ? label : undefined} aria-expanded={folder ? isOpen : undefined} onClick={() => folder && toggleFolder(entry.key)} onKeyDown={(e) => keyOnRow(e, entry)}>
+                      <button type="button" className={cn(cls, "text-left")} aria-label={collapsed ? label : undefined} aria-expanded={folder ? isOpen : undefined} onClick={() => folder && toggleFolder(folderPanelId(entry))} onKeyDown={(e) => keyOnRow(e, entry)}>
                         {content}
                       </button>
                     );

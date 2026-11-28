@@ -21,6 +21,7 @@ export function toPlayerTrack(track: ApiTrack): Track {
     duration_ms: track.duration_ms,
     artwork_url: track.artwork_url,
     stream_url: track.stream_url,
+    composition_id: track.composition_id ?? null,
     playability: track.format?.playability ?? "native",
     liked: track.liked ?? false,
     track_number: track.track_number,

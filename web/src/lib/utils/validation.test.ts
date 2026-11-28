@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { foregroundForAccent, contrastRatio } from "@/lib/theme/color";
 import { formatBytes, formatDuration, greetingForHour } from "./format";
-import { renderTemplatePreview, validateOrganizationTemplate } from "./template";
+import { DEFAULT_TEMPLATE_SAMPLE, renderTemplatePreview, validateOrganizationTemplate } from "./template";
 import {
   fieldErrorsFromApi,
   passwordRules,
@@ -122,6 +122,10 @@ describe("organization template", () => {
       "Artist/2024 - Album/01 Title.flac",
     );
     expect(renderTemplatePreview("")).toBe("");
+    // An original has no version type, so a {version_type}/ folder disappears.
+    expect(renderTemplatePreview("{version_type}/{performing_artist}/{title}")).toBe("Artist/Title.flac");
+    expect(renderTemplatePreview("{version_type}/{title}", { ...DEFAULT_TEMPLATE_SAMPLE, version_type: "Nightcore" })).toBe("Nightcore/Title.flac");
+    expect(validateOrganizationTemplate("{original_artist}/{remix_artist}/{editor}/{composition_id}/{title}")).toBeNull();
   });
 });
 

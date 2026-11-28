@@ -5,6 +5,7 @@ import { AudioLines, MoreHorizontal, Play } from "lucide-react";
 import { Fragment, useMemo, type KeyboardEvent, type ReactNode } from "react";
 import { useCanEditMetadata } from "@/components/metadata/use-metadata-actions";
 import { Artwork } from "@/components/player/artwork";
+import { ListVersionBadge } from "@/components/versions/versions";
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -172,6 +173,7 @@ export function TrackRow({
                     E
                   </span>
                 )}
+                <ListVersionBadge types={track.version_types} />
                 {needsTranscoding(track) && <UnplayableBadge />}
               </div>
               <ArtistLinks artists={track.artists} className="block text-xs text-muted-foreground" />

@@ -10,6 +10,7 @@ import type { RuleGroup } from "@/lib/api/types";
 import type { Lookup } from "@/lib/smart/format";
 import { isGroup } from "@/lib/smart/rules";
 import { useTags } from "@/components/metadata/use-tags";
+import { useVersionTypes } from "@/components/versions/versions";
 
 /** Every value used with an exact artist/album field in the tree. */
 function entityIds(tree: RuleGroup | null | undefined, field: "artist_id" | "album_id"): string[] {
@@ -29,6 +30,7 @@ export function useRuleLookup(tree: RuleGroup | null | undefined, extra: Record<
   const genres = useGenres();
   const moods = useMoods();
   const tags = useTags();
+  const versionTypes = useVersionTypes();
   const artistIds = useMemo(() => entityIds(tree, "artist_id"), [tree]);
   const albumIds = useMemo(() => entityIds(tree, "album_id"), [tree]);
   const artists = useQueries({ queries: artistIds.map((id) => ({ queryKey: queryKeys.artist(id), queryFn: () => artistsApi.get(id), staleTime: 300_000, retry: false })) });
@@ -47,6 +49,7 @@ export function useRuleLookup(tree: RuleGroup | null | undefined, extra: Record<
     if (kind === "genre") return genres.data?.items.find((g) => g.id === value)?.name;
     if (kind === "mood") return [...(moods.data?.moods ?? []), ...(moods.data?.activities ?? [])].find((m) => m.id === value)?.name;
     if (kind === "tag") return tags.data?.items.find((t) => t.id === value)?.name;
+    if (kind === "version") return versionTypes.data?.items.find((t) => t.slug === value)?.name;
     return labels[value];
   };
   return { lookup, labels };

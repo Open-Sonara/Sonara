@@ -243,6 +243,62 @@ function CardBody({ card, report }: { card: RewindCard; report: Pick<RewindRepor
           )}
         </div>
       );
+    case "top_composition":
+      return (
+        <>
+          <Big>{card.title}</Big>
+          <Line>
+            {card.original_artist ? `by ${card.original_artist}: ` : ""}
+            {plural(card.plays, "play")} across {plural(card.versions, "version")}.
+          </Line>
+          <ol className="grid gap-1 border-t pt-3 text-sm" aria-label="Versions you played">
+            {card.recordings
+              .filter((r) => r.track)
+              .map((r, i) => (
+                <li key={`${r.track!.id}-${i}`} className="flex min-w-0 items-baseline gap-2">
+                  <span className="min-w-0 flex-1 truncate">{trackLine(r.track!)}</span>
+                  {r.types.length > 0 && <span className="shrink-0 text-xs text-muted-foreground">{r.types.map((t) => t.replace(/_/g, " ")).join(", ")}</span>}
+                  <span className="shrink-0 text-muted-foreground tabular-nums">{plural(r.plays, "play")}</span>
+                </li>
+              ))}
+          </ol>
+        </>
+      );
+    case "version_mix":
+      return (
+        <>
+          <Big>{sharePercent(card.alternative_share)}</Big>
+          <Line>of your listening went to covers, remixes, live recordings and other versions.</Line>
+          <Line muted>
+            Your favorite kind: {card.favorite_type.name.toLowerCase()} ({plural(card.favorite_type.plays, "play")}).
+          </Line>
+        </>
+      );
+    case "top_original":
+    case "top_cover":
+      return card.track ? (
+        <TrackHero track={card.track}>
+          <Line muted>
+            {plural(card.plays, "play")}: {card.type === "top_cover" ? "the cover you played most." : "the original recording you played most."}
+          </Line>
+        </TrackHero>
+      ) : null;
+    case "favorite_remixer":
+      return (
+        <>
+          <Big>{card.name}</Big>
+          <Line>{plural(card.plays, "play")} of their remixes.</Line>
+        </>
+      );
+    case "most_versions":
+      return (
+        <>
+          <Big>{card.title}</Big>
+          <Line>
+            {card.original_artist ? `by ${card.original_artist} ` : ""}has {plural(card.count, "version")} in the library, more than any other song.
+          </Line>
+        </>
+      );
     default:
       return null;
   }

@@ -130,6 +130,8 @@ describe("labels, values and summaries", () => {
     expect(opLabel("empty")).toBe("is empty");
     expect(opLabel("empty", { name: "last_played", kind: "date" })).toBe("never");
     expect(opLabel("empty", { name: "genre", kind: "genre" })).toBe("has none");
+    expect(opLabel("empty", { name: "version_type", kind: "version" })).toBe("is none (originals)");
+    expect(formatValue({ name: "version_type", label: "Version type", kind: "version" } as never, { op: "eq", value: "nightcore" }, (k, v) => (k === "version" && v === "nightcore" ? "Nightcore" : undefined))).toBe("Nightcore");
   });
 
   it("converts display units", () => {

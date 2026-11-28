@@ -11,6 +11,13 @@ export const TEMPLATE_PLACEHOLDERS = [
   "genre",
   "title",
   "recording_id",
+  "version_type",
+  "original_artist",
+  "original_title",
+  "performing_artist",
+  "remix_artist",
+  "editor",
+  "composition_id",
 ] as const;
 
 export type TemplatePlaceholder = (typeof TEMPLATE_PLACEHOLDERS)[number];
@@ -26,6 +33,13 @@ export const TEMPLATE_PLACEHOLDER_HELP: Record<TemplatePlaceholder, string> = {
   genre: "Primary genre",
   title: "Track title (required)",
   recording_id: "MusicBrainz recording ID",
+  version_type: "Version type, like Nightcore or Live (empty for originals, so a {version_type}/ folder disappears)",
+  original_artist: "The original artist of a cover or edit",
+  original_title: "The original song title of a cover or edit",
+  performing_artist: "Who performs this recording",
+  remix_artist: "The remixer",
+  editor: "Who made the edit (nightcore, sped up…)",
+  composition_id: "Sonara song id shared by every version of a song",
 };
 
 export interface TemplateSample {
@@ -39,6 +53,13 @@ export interface TemplateSample {
   genre: string;
   title: string;
   recording_id: string;
+  version_type: string;
+  original_artist: string;
+  original_title: string;
+  performing_artist: string;
+  remix_artist: string;
+  editor: string;
+  composition_id: string;
   extension: string;
 }
 
@@ -53,6 +74,13 @@ export const DEFAULT_TEMPLATE_SAMPLE: TemplateSample = {
   genre: "Electronic",
   title: "Title",
   recording_id: "8f3471b5-7e6a-48da-86a9-c1c07a0f47ae",
+  version_type: "",
+  original_artist: "",
+  original_title: "",
+  performing_artist: "Artist",
+  remix_artist: "",
+  editor: "",
+  composition_id: "0b9e6f52-2c55-4c1e-9d0a-5d1f4a7c2e10",
   extension: "flac",
 };
 
@@ -88,6 +116,6 @@ export function renderTemplatePreview(template: string, sample: TemplateSample =
     }
     return whole;
   });
-  const normalized = body.replace(/\\/g, "/").replace(/\/{2,}/g, "/");
+  const normalized = body.replace(/\\/g, "/").replace(/\/{2,}/g, "/").replace(/^\//, "");
   return normalized ? `${normalized}.${sample.extension}` : "";
 }

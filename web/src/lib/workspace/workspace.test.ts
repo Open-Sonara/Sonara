@@ -64,7 +64,7 @@ describe("the library tree", () => {
   it("shows folder contents only when expanded", () => {
     const tree = buildTree(items);
     expect(visibleRows(tree, new Set()).map((n) => n.entry.key)).toEqual(["liked", "playlist:a", "folder:f", "playlist:d", "playlist:orphan"]);
-    expect(visibleRows(tree, new Set(["folder:f"])).map((n) => n.entry.key)).toEqual(["liked", "playlist:a", "folder:f", "playlist:b", "folder:g", "playlist:d", "playlist:orphan"]);
+    expect(visibleRows(tree, new Set(["f"])).map((n) => n.entry.key)).toEqual(["liked", "playlist:a", "folder:f", "playlist:b", "folder:g", "playlist:d", "playlist:orphan"]);
   });
 });
 
@@ -98,6 +98,9 @@ describe("destinations", () => {
   it("maps known ids to routes and drops the rest", () => {
     expect(destinationRoute("history")).toBe("/recent");
     expect(destinationRoute("admin-backups")).toBe("/settings/backups");
+    expect(destinationRoute("versions")).toBe("/versions");
+    expect(destinationRoute("version-review")).toBe("/library/version-review");
+    expect(destinationRoute("tracks")).toBe("/library?tab=tracks");
     expect(destinationRoute("module:x")).toBeNull();
     const d = (id: string, group: string) => ({ id, key: `page:${id}`, title: id, group, description: "", added: false });
     expect(routableDestinations([d("imports", "management"), d("brand-new", "management"), d("rewind", "library")], "management").map((x) => x.href)).toEqual(["/imports"]);

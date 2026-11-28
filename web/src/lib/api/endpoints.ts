@@ -51,6 +51,14 @@ import type {
   DuplicateTier,
   FingerprintCounts,
   ApiKey,
+  ArtistVersions,
+  CompositionDetail,
+  CompositionRef,
+  CompositionStat,
+  Relationship,
+  TrackVersions,
+  VersionPreferences,
+  VersionType,
   Destination,
   LibraryEntry,
   LibraryFilter,
@@ -566,11 +574,48 @@ export const workspaceApi = {
   workspace: () => api.get<Workspace>("/me/workspace"),
   patchLayout: (patch: DeepPartial<WorkspaceLayout>) => api.patch<Workspace>("/me/workspace/layout", patch),
   applyPreset: (id: string) => api.post<Workspace>(`/me/workspace/presets/${enc(id)}/apply`),
-  createLayout: (body: { name: string; preset?: string; config?: WorkspaceLayout; activate?: boolean }) => api.post<Workspace>("/me/workspace/layouts", body),
+  /** Returns the saved layout (not the Workspace). */
+  createLayout: (body: { name: string; preset?: string; config?: WorkspaceLayout; activate?: boolean }) => api.post<Workspace["layouts"][number]>("/me/workspace/layouts", body),
   updateLayout: (id: string, body: { name?: string; config?: WorkspaceLayout }) => api.patch<Workspace>(`/me/workspace/layouts/${enc(id)}`, body),
   activateLayout: (id: string) => api.post<Workspace>(`/me/workspace/layouts/${enc(id)}/activate`),
   deleteLayout: (id: string) => api.delete<Workspace>(`/me/workspace/layouts/${enc(id)}`),
   setPanel: <P extends keyof WorkspacePanels>(panel: P, body: WorkspacePanels[P]) => api.put<Workspace>(`/me/workspace/panels/${panel}`, body),
+};
+
+/** Phase 18: recording versions, relationships and compositions. */
+export const versionsApi = {
+  types: () => api.get<ItemList<VersionType>>("/version-types"),
+  createType: (body: { name: string; slug?: string; description?: string; category: string; same_performance: boolean }) => api.post<VersionType>("/version-types", body),
+  updateType: (slug: string, body: Partial<{ name: string; description: string; browsable: boolean; category: string; same_performance: boolean }>) =>
+    api.patch<VersionType>(`/version-types/${enc(slug)}`, body),
+  deleteType: (slug: string) => api.delete<void>(`/version-types/${enc(slug)}`),
+  typeTracks: (slug: string, q: { limit?: number; cursor?: string | null } = {}) => api.get<Paginated<ApiTrack>>(`/version-types/${enc(slug)}/tracks`, { query: { ...q } }),
+  forTrack: (id: string) => api.get<TrackVersions>(`/tracks/${enc(id)}/versions`),
+  detect: (id: string) => api.post<unknown>(`/tracks/${enc(id)}/versions/detect`),
+  setTypes: (id: string, types: string[]) => api.put<unknown>(`/tracks/${enc(id)}/version-types`, { types }),
+  setCredits: (id: string, credits: { name: string; role: string; artist_id?: string | null }[]) => api.put<unknown>(`/tracks/${enc(id)}/credits`, { credits }),
+  unlockCredits: (id: string) => api.delete<void>(`/tracks/${enc(id)}/credits/lock`),
+  link: (id: string, body: { kind: "recording_of" | "derived_from"; composition_id?: string; related_track_id?: string; new_composition?: { title: string; original_artist?: string } }) =>
+    api.post<Relationship>(`/tracks/${enc(id)}/relationships`, body),
+  setRelationship: (id: string, status: "confirmed" | "rejected") => api.patch<Relationship>(`/relationships/${enc(id)}`, { status }),
+  removeRelationship: (id: string) => api.delete<void>(`/relationships/${enc(id)}`),
+  review: (q: { limit?: number; offset?: number } = {}) =>
+    api.get<{ relationships: Relationship[]; total: number; types: { track: ApiTrack; type: { slug: string; name?: string; confidence?: number | null; evidence?: unknown } }[] }>("/versions/review", { query: { ...q } }),
+  reviewBulk: (relationship_ids: string[], status: "confirmed" | "rejected") => api.post<unknown>("/versions/review", { relationship_ids, status }),
+  reviewType: (track_id: string, slug: string, status: "confirmed" | "rejected") => api.post<unknown>("/versions/review/types", { track_id, slug, status }),
+  compositions: (q: { q?: string; limit?: number; cursor?: string | null } = {}) => api.get<Paginated<CompositionRef>>("/compositions", { query: { ...q } }),
+  composition: (id: string) => api.get<CompositionDetail>(`/compositions/${enc(id)}`),
+  createComposition: (body: { title: string; original_artist?: string; musicbrainz_work_id?: string; genre_ids?: string[]; original_track_id?: string }) =>
+    api.post<CompositionDetail>("/compositions", body),
+  updateComposition: (id: string, body: Record<string, unknown>) => api.patch<CompositionDetail>(`/compositions/${enc(id)}`, body),
+  /** The body is the bare list of genre ids. */
+  setCompositionGenres: (id: string, genre_ids: string[]) => api.put<CompositionDetail>(`/compositions/${enc(id)}/genres`, genre_ids),
+  mergeComposition: (id: string, into: string) => api.post<unknown>(`/compositions/${enc(id)}/merge`, undefined, { query: { into } }),
+  deleteComposition: (id: string) => api.delete<void>(`/compositions/${enc(id)}`),
+  artist: (id: string) => api.get<ArtistVersions>(`/artists/${enc(id)}/versions`),
+  preferences: () => api.get<VersionPreferences>("/me/version-preferences"),
+  savePreferences: (body: VersionPreferences) => api.put<VersionPreferences>("/me/version-preferences", body),
+  compositionStats: (query: Record<string, string | number | undefined>) => api.get<ItemList<CompositionStat>>("/statistics/compositions", { query }),
 };
 
 export const smartPlaylistsApi = {

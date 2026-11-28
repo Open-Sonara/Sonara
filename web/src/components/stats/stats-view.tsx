@@ -35,6 +35,7 @@ import {
   trendBuckets,
   type PeriodChoice,
 } from "@/lib/stats/stats";
+import { CompositionStats } from "@/components/versions/version-pages";
 import { BarChart } from "./bar-chart";
 import { RankedRow, StatSection, StatTile, chartData, playsAndTime, useStatPlayers } from "./stat-parts";
 
@@ -323,6 +324,7 @@ export function StatsView() {
             ))}
           </div>
           <Lists params={params} keyPart={keyPart} />
+          <CompositionStats params={{ ...params }} />
           {overview.data.first_played_at && (
             <p className="text-xs text-muted-foreground">Your history starts {formatDate(overview.data.first_played_at)}.</p>
           )}

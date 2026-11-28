@@ -2,7 +2,14 @@ import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import { safeStorage } from "@/lib/utils/safe-storage";
 import { indexAfterMove, moveItem, shuffled, toEntries } from "@/lib/player/queue";
+import { separateVersionsOn, spreadVersions } from "@/lib/versions/versions";
+
 import type { PlaybackContext, PlaybackStatus, QueueEntry, RepeatMode, Track } from "@/lib/player/types";
+
+/** With the “keep versions apart” preference, recordings of one song are spread out (the current one stays first). */
+function keepVersionsApart(order: QueueEntry[]): QueueEntry[] {
+  return separateVersionsOn() ? spreadVersions(order, (e) => e.track.composition_id ?? null, 8, 1) : order;
+}
 
 /** Pressing "previous" later than this restarts the current track instead. */
 export const RESTART_THRESHOLD_SECONDS = 3;
@@ -128,7 +135,7 @@ export const createPlayerStore = (random: () => number = Math.random) =>
           if (get().shuffle) {
             const current = entries[start];
             const rest = shuffled(entries.filter((_, i) => i !== start), random);
-            set({ queue: [current, ...rest], baseOrder, context, ...moveTo(0, autoplay) });
+            set({ queue: keepVersionsApart([current, ...rest]), baseOrder, context, ...moveTo(0, autoplay) });
           } else {
             set({ queue: entries, baseOrder, context, ...moveTo(start, autoplay) });
           }
@@ -305,7 +312,7 @@ export const createPlayerStore = (random: () => number = Math.random) =>
           const current = queue[index];
           if (!shuffle) {
             const rest = shuffled(queue.filter((_, i) => i !== index), random);
-            set({ shuffle: true, queue: [current, ...rest], index: 0 });
+            set({ shuffle: true, queue: keepVersionsApart([current, ...rest]), index: 0 });
           } else {
             const byUid = new Map(queue.map((e) => [e.uid, e]));
             const restored = baseOrder.map((uid) => byUid.get(uid)).filter((e): e is QueueEntry => Boolean(e));

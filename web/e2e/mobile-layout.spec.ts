@@ -184,9 +184,21 @@ test.describe("sharing, notifications, privacy and statistics at 360px", () => {
         ["/manage", "management-center"],
         ["/administration", "administration-center"],
         ["/settings/workspace", "workspace-settings"],
+        ["/versions", "versions-browse"],
+        ["/versions/live", "version-type-tracks"],
+        ["/library/version-review", "version-review"],
+        ["/settings/versions", "versions-settings"],
+        ["/settings/playback", "version-preferences"],
       ] as const) {
         await page.goto(path);
         await expect(page.getByTestId(testId)).toBeVisible();
+        await noOverflow();
+      }
+      // Phase 18: a track's versions page.
+      const firstTrack = ((await (await page.request.get("/api/v1/tracks?limit=1&sort=title")).json()) as { items: { id: string }[] }).items[0];
+      if (firstTrack) {
+        await page.goto(`/tracks/${firstTrack.id}`);
+        await expect(page.getByTestId("track-versions")).toBeVisible();
         await noOverflow();
       }
       await page.goto(`/playlists/${id}`);

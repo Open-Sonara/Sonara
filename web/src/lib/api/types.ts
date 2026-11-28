@@ -519,6 +519,9 @@ export interface ApiTrack {
   loudness?: TrackLoudness | null;
   /** Phase 8: what lyrics are stored, without a request. */
   lyrics?: TrackLyricsState;
+  /** Phase 18: what kind of version this recording is (slugs), and the song it performs. */
+  version_types?: string[];
+  composition_id?: string | null;
 }
 
 export interface TrackLoudness {
@@ -999,6 +1002,7 @@ export interface SettingsGroups extends AllSettings {
   duplicates: DuplicateSettings;
   inbox: InboxSettings;
   videos: VideoSettings;
+  versions: VersionsSettings;
 }
 
 export type AnySettingsGroup = keyof SettingsGroups;
@@ -2276,7 +2280,7 @@ export interface InboxItem {
   updated_at: ISODateTime;
 }
 
-export type InboxRuleField = "codec" | "lossless" | "genre" | "language" | "album_type" | "artist" | "album_artist" | "compilation" | "soundtrack";
+export type InboxRuleField = "codec" | "lossless" | "genre" | "language" | "album_type" | "artist" | "album_artist" | "compilation" | "soundtrack" | "version_type";
 
 export interface InboxRule {
   name: string;
@@ -2372,7 +2376,19 @@ export type RewindCard =
   | { type: "repeat_day"; track: RewindTrackSnap | null; date: string; plays: number }
   | { type: "rising_artist"; artist: RewindArtistSnap; plays: number; previous_plays: number }
   | { type: "new_favorites"; artists: { artist: RewindArtistSnap; plays: number }[] }
-  | { type: "genre_shift"; gained?: { genre: string; from: number; to: number }; lost?: { genre: string; from: number; to: number } };
+  | { type: "genre_shift"; gained?: { genre: string; from: number; to: number }; lost?: { genre: string; from: number; to: number } }
+  | {
+      type: "top_composition";
+      title: string;
+      original_artist: string | null;
+      plays: number;
+      versions: number;
+      recordings: { track: RewindTrackSnap | null; plays: number; types: string[] }[];
+    }
+  | { type: "version_mix"; alternative_share: number; favorite_type: { slug: string; name: string; plays: number } }
+  | { type: "top_cover" | "top_original"; track: RewindTrackSnap | null; plays: number }
+  | { type: "favorite_remixer"; name: string; plays: number }
+  | { type: "most_versions"; title: string; original_artist: string | null; count: number };
 
 export type RewindCardType = RewindCard["type"];
 
@@ -2764,4 +2780,116 @@ export interface Workspace {
   layouts: { id: string; name: string; preset: string | null; active: boolean; config: WorkspaceLayout; updated_at: string }[];
   presets: { id: string; name: string; description: string; config: WorkspaceLayout }[];
   panels: WorkspacePanels;
+}
+
+
+// ---------------------------------------------------------------------------
+// Phase 18: recording versions and relationships
+
+export interface VersionType {
+  slug: string;
+  name: string;
+  description: string;
+  category: "original" | "edit" | "performance" | "arrangement" | "derivative" | "release" | "other" | (string & {});
+  same_performance: boolean;
+  builtin: boolean;
+  browsable: boolean;
+  track_count: number;
+}
+
+export interface TrackVersionType {
+  slug: string;
+  status: "suggested" | "confirmed" | "rejected" | (string & {});
+  origin: string;
+  confidence: number | null;
+  evidence: unknown;
+}
+
+export interface RecordingCredit {
+  id: string;
+  name: string;
+  role: string;
+  artist_id: string | null;
+  origin: string;
+  verified: boolean;
+}
+
+export interface CompositionRef {
+  id: string;
+  title: string;
+  original_artist: string | null;
+  musicbrainz_work_id: string | null;
+  verified: boolean;
+}
+
+export interface Relationship {
+  id: string;
+  kind: "recording_of" | "derived_from";
+  status: "suggested" | "confirmed" | "rejected";
+  origin: "auto" | "user" | "musicbrainz" | (string & {});
+  method: string | null;
+  confidence: number | null;
+  evidence: unknown;
+  track_id: string;
+  composition: CompositionRef | null;
+  related_track: ApiTrack | null;
+  track: ApiTrack | null;
+  created_at: string;
+}
+
+export interface TrackVersions {
+  track_id: string;
+  types: TrackVersionType[];
+  credits: RecordingCredit[];
+  credits_locked: boolean;
+  compositions: Relationship[];
+  derived_from: { relationship: Relationship; track: ApiTrack | null }[];
+  derivatives: { relationship: Relationship; track: ApiTrack | null }[];
+  other_versions: { track: ApiTrack; types: string[]; relation: "original" | "version" | (string & {}); status: string; relationship_id: string | null; confidence: number | null }[];
+  original: { track: ApiTrack | null; missing: boolean; title: string | null; artist: string | null };
+}
+
+export interface CompositionDetail extends CompositionRef {
+  iswc: string | null;
+  language: string | null;
+  notes: string | null;
+  origin: string;
+  original_track: ApiTrack | null;
+  artists: { name: string; role: string; artist_id: string | null }[];
+  genres: { id: string; name: string; slug: string; source: string }[];
+  recordings: { track: ApiTrack; types: string[]; relation: string; status: string; plays: number }[];
+  plays: number;
+}
+
+export interface ArtistVersions {
+  own: ApiTrack[];
+  remixes_by: ApiTrack[];
+  covers_by: ApiTrack[];
+  covers_of: ApiTrack[];
+  related: ApiTrack[];
+}
+
+export interface VersionPreferences {
+  mode: "include_all" | "prefer_original" | "prefer_types";
+  preferred_types: string[];
+  excluded_types: string[];
+  explicit: "any" | "explicit" | "clean";
+  separate_versions: boolean;
+  substitute_in_imports: boolean;
+}
+
+export interface VersionsSettings {
+  enabled: boolean;
+  use_musicbrainz: boolean;
+  tempo_detection: boolean;
+  type_auto_confirm: number;
+  auto_confirm: number;
+  review_floor: number;
+  max_title_group: number;
+}
+
+export interface CompositionStat {
+  composition: CompositionRef;
+  plays: number;
+  recordings: { track: ApiTrack; plays: number }[];
 }

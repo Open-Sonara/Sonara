@@ -6,6 +6,7 @@ import { useState, type FormEvent } from "react";
 import { SettingsSection } from "@/components/settings/settings-section";
 import { SoundSettings } from "@/components/settings/sound-settings";
 import { OfflineSettingsSection } from "@/components/offline/offline";
+import { VersionPreferencesSection } from "@/components/versions/version-settings";
 import { useSavePreferences } from "@/components/settings/use-preferences";
 import { Button } from "@/components/ui/button";
 import { SelectField } from "@/components/ui/fields";
@@ -117,6 +118,7 @@ export default function PlaybackSettingsPage() {
     <div className="grid min-w-0 gap-6">
       <PlaybackForm preferences={preferences} />
       <SoundSettings />
+      <VersionPreferencesSection />
       <SettingsSection title="Offline listening" description="Keep albums and playlists on this device to play them without a connection. Turn on “Available offline” on an album, playlist or Liked Songs.">
         <OfflineSettingsSection />
       </SettingsSection>

@@ -127,7 +127,7 @@ function SavedLayouts({ workspace }: { workspace: Workspace }) {
         open={Boolean(deleting)}
         onOpenChange={(o) => !o && setDeleting(null)}
         title={`Delete “${deleting?.name ?? ""}”?`}
-        description="Only the saved arrangement goes. If it’s in use, another saved layout takes over."
+        description="Only the saved arrangement goes; what’s on screen stays as it is."
         confirmLabel="Delete layout"
         destructive
         onConfirm={async () => {

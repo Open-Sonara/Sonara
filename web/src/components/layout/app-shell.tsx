@@ -21,6 +21,7 @@ import { OfflineBanner, OfflineManager } from "@/components/offline/offline";
 import { NowPlayingAnnouncer } from "@/components/player/now-playing-info";
 import { RealtimeBridge } from "./realtime-bridge";
 import { VideoStage } from "@/components/videos/video-stage";
+import { VersionsBridge } from "@/components/versions/versions";
 
 /**
  * Signed-in layout (the workspace). Desktop: the global top bar, Your Library on the left, the page, an optional
@@ -46,6 +47,7 @@ function Shell({ children }: { children: ReactNode }) {
       <OfflineManager />
       <RealtimeBridge />
       <WorkspaceSync />
+      <VersionsBridge />
       <VideoStage />
       <NowPlayingAnnouncer />
       <a

@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ImageOff, ImageUp, Merge, Mic2, PencilLine, Radio } from "lucide-react";
 import { startRadio } from "@/components/discovery/radio";
 import { RelatedArtists } from "@/components/discovery/related-artists";
+import { ArtistVersions } from "@/components/versions/version-pages";
 import { useState } from "react";
 import { AlbumCard, CARD_GRID } from "@/components/library/cards";
 import { CollectionActions } from "@/components/library/collection-actions";
@@ -153,6 +154,7 @@ function ArtistBody({ artist }: { artist: ArtistDetail }) {
         <EmptyState icon={Mic2} title="No tracks for this artist" />
       )}
       <AlbumSection title="Albums" albums={artist.albums} />
+      <ArtistVersions artistId={artist.id} name={artist.name} />
       <RelatedArtists artistId={artist.id} />
       <AlbumSection title="Appears on" albums={artist.appears_on} />
       {canEdit && <ArtistEditorDialog artist={artist} open={editing} onOpenChange={setEditing} />}

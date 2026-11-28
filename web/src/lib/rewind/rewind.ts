@@ -148,6 +148,12 @@ export const CARD_TYPES: RewindCardType[] = [
   "rising_artist",
   "new_favorites",
   "genre_shift",
+  "top_composition",
+  "version_mix",
+  "top_original",
+  "top_cover",
+  "favorite_remixer",
+  "most_versions",
 ];
 
 export type StorySlide = { kind: "card"; card: RewindCard } | { kind: "personality"; personality: RewindPersonality };
@@ -168,7 +174,13 @@ function cardHasContent(card: RewindCard): boolean {
     case "first_track":
     case "last_track":
     case "repeat_day":
+    case "top_cover":
+    case "top_original":
       return Boolean(card.track);
+    case "top_composition":
+      return card.versions >= 2 && card.recordings.length > 0;
+    case "favorite_remixer":
+      return Boolean(card.name) && card.plays > 0;
     case "new_favorites":
       return card.artists.length > 0;
     case "genre_shift":
@@ -196,6 +208,12 @@ export const SLIDE_TITLES: Record<RewindCardType | "personality", string> = {
   rising_artist: "Rising artist",
   new_favorites: "New favorites",
   genre_shift: "Genre shift",
+  top_composition: "Top song across versions",
+  version_mix: "Your version mix",
+  top_original: "Top original",
+  top_cover: "Top cover",
+  favorite_remixer: "Favorite remixer",
+  most_versions: "Most versions",
   personality: "Listening personality",
 };
 

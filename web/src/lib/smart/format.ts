@@ -27,6 +27,7 @@ export function opLabel(op: string, field?: Pick<SmartField, "name" | "kind">): 
     if (op === "not_empty") return "at some point";
   }
   if (field?.kind === "bool" && (op === "empty" || op === "not_empty")) return op === "empty" ? "is unknown" : "is known";
+  if (field?.kind === "version" && (op === "empty" || op === "not_empty")) return op === "empty" ? "is none (originals)" : "is any type";
   if (field && ["genre", "mood", "language", "tag", "key"].includes(String(field.kind)) && (op === "empty" || op === "not_empty")) {
     return op === "empty" ? "has none" : "has any";
   }
@@ -152,11 +153,12 @@ export function formatValue(field: SmartField | undefined, condition: Pick<RuleC
     case "genre":
     case "mood":
     case "tag":
+    case "version":
     case "artist":
     case "album": {
       const name = typeof value === "string" ? lookup?.(String(field.kind), value) : undefined;
       if (name) return name;
-      return { genre: "a genre", mood: "a mood", tag: "a tag", artist: "a specific artist", album: "a specific album" }[String(field.kind)] ?? "?";
+      return { genre: "a genre", mood: "a mood", tag: "a tag", version: "a version type", artist: "a specific artist", album: "a specific album" }[String(field.kind)] ?? "?";
     }
     default:
       return typeof value === "string" ? `“${value}”` : String(value ?? "?");

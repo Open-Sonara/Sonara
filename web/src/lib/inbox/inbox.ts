@@ -222,6 +222,13 @@ export const PLACEHOLDERS: Placeholder[] = [
   { token: "{source}", label: "Source", example: "inbox" },
   { token: "{date_added}", label: "Date added", example: "2026-11-28" },
   { token: "{recording_id}", label: "Recording id", example: "…" },
+  { token: "{version_type}", label: "Version type", example: "Nightcore (empty for originals)" },
+  { token: "{original_artist}", label: "Original artist", example: "Nova Lines" },
+  { token: "{original_title}", label: "Original title", example: "Neon Rain" },
+  { token: "{performing_artist}", label: "Performing artist", example: "Ava" },
+  { token: "{remix_artist}", label: "Remix artist", example: "Kilo" },
+  { token: "{editor}", label: "Editor", example: "…" },
+  { token: "{composition_id}", label: "Song id", example: "…" },
   { token: ".{ext}", label: "Extension", example: ".flac" },
 ];
 
@@ -247,6 +254,13 @@ const KNOWN = new Set([
   "date_added",
   "recording_id",
   "ext",
+  "version_type",
+  "original_artist",
+  "original_title",
+  "performing_artist",
+  "remix_artist",
+  "editor",
+  "composition_id",
 ]);
 
 /** Inserts `token` at the selection (replacing it) and says where the caret goes. */
@@ -301,6 +315,7 @@ export const RULE_FIELDS: { value: InboxRuleField; label: string; hint: string }
   { value: "album_artist", label: "Album artist", hint: "an artist’s name" },
   { value: "compilation", label: "Compilation", hint: "true or false" },
   { value: "soundtrack", label: "Soundtrack", hint: "true or false" },
+  { value: "version_type", label: "Version type", hint: "e.g. nightcore, live, cover, original" },
 ];
 
 export const RULE_OPERATORS: { value: InboxRule["operator"]; label: string }[] = [

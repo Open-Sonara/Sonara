@@ -30,12 +30,18 @@ function contains(node: TreeNode, target: TreeNode): boolean {
 }
 
 /** The rows to show: folders open only when expanded. */
+/** What the library panel's `expanded_folders` stores for a folder: its id (a UUID), not the entry key. */
+export function folderPanelId(e: Pick<LibraryEntry, "id" | "key">): string {
+  return e.id ?? e.key.replace(/^folder:/, "");
+}
+
+/** Rows to draw: folder contents only when the folder's id is in `expanded`. */
 export function visibleRows(tree: TreeNode[], expanded: Set<string>): TreeNode[] {
   const out: TreeNode[] = [];
   const walk = (nodes: TreeNode[]) => {
     for (const n of nodes) {
       out.push(n);
-      if (n.entry.kind === "folder" && expanded.has(n.entry.key)) walk(n.children);
+      if (n.entry.kind === "folder" && expanded.has(folderPanelId(n.entry))) walk(n.children);
     }
   };
   walk(tree);
@@ -111,6 +117,12 @@ export const SORTS: { value: LibrarySort; label: string }[] = [
 
 /** Server destination ids → this app's routes. Ids not listed here aren't shown. */
 export const DESTINATION_ROUTES: Record<string, string> = {
+  albums: "/albums",
+  artists: "/artists",
+  tracks: "/library?tab=tracks",
+  playlists: "/playlists",
+  versions: "/versions",
+  "version-review": "/library/version-review",
   discover: "/discover",
   history: "/recent",
   statistics: "/stats",

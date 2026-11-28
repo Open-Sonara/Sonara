@@ -12,6 +12,8 @@ export interface TrackAlbum {
 export type TrackPlayability = "native" | "some_browsers" | "requires_transcoding";
 
 export interface Track {
+  /** Phase 18: the song this recording performs (keeps versions apart when shuffling). */
+  composition_id?: string | null;
   id: string;
   title: string;
   artists: TrackArtist[];

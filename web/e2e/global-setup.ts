@@ -7,6 +7,7 @@ import { ADMIN } from "./helpers";
  */
 interface WorkspaceSnapshot {
   layout: unknown;
+  active_layout_id?: string | null;
   layouts: { id: string }[];
   panels: Record<string, unknown>;
 }
@@ -41,7 +42,11 @@ export default async function globalSetup(config: FullConfig) {
       if (before) {
         const now = (await (await api.get("/api/v1/me/workspace")).json()) as WorkspaceSnapshot;
         for (const l of now.layouts) if (!before.layouts.some((b) => b.id === l.id)) await api.delete(`/api/v1/me/workspace/layouts/${l.id}`, { headers: { "X-CSRF-Token": token } });
-        if (before.layouts.length > 0) await api.patch("/api/v1/me/workspace/layout", { data: before.layout, headers: { "X-CSRF-Token": token } });
+        // The live layout is separate from saved layouts: put the saved one that was in use back, then the live layout itself.
+        if (before.active_layout_id && now.active_layout_id !== before.active_layout_id && now.layouts.some((l) => l.id === before.active_layout_id)) {
+          await api.post(`/api/v1/me/workspace/layouts/${before.active_layout_id}/activate`, { headers: { "X-CSRF-Token": token } });
+        }
+        await api.patch("/api/v1/me/workspace/layout", { data: before.layout, headers: { "X-CSRF-Token": token } });
         for (const [panel, value] of Object.entries(before.panels ?? {})) await api.put(`/api/v1/me/workspace/panels/${panel}`, { data: value, headers: { "X-CSRF-Token": token } });
       }
       // Closed browsers drop off within a moment; give the last ones a few seconds.
