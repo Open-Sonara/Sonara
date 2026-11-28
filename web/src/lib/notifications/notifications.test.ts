@@ -1,0 +1,56 @@
+import { describe, expect, it } from "vitest";
+import type { AppNotification } from "@/lib/api/types";
+import { countLabel, notificationTarget, withNotification, withRead, without } from "./notifications";
+
+const PID = "01a21e5e-def3-7021-9082-06f69c010059";
+const n = (id: string, overrides: Partial<AppNotification> = {}): AppNotification => ({
+  id,
+  category: "playlists",
+  title: `Notification ${id}`,
+  body: "",
+  data: {},
+  count: 1,
+  read: false,
+  created_at: "2026-11-28T10:00:00Z",
+  updated_at: "2026-11-28T10:00:00Z",
+  ...overrides,
+});
+const pages = (items: AppNotification[], unread = 0) => ({ pages: [{ items, next_cursor: null, unread_count: unread }], pageParams: [null] });
+
+describe("notifications", () => {
+  it("navigates by data", () => {
+    expect(notificationTarget({ data: { playlist_id: PID } })).toBe(`/playlists/${PID}`);
+    expect(notificationTarget({ data: { subscription_id: PID } })).toBe(`/subscriptions/${PID}`);
+    expect(notificationTarget({ data: { playlist_id: "../../admin" } })).toBeNull();
+    expect(notificationTarget({ data: {} })).toBeNull();
+  });
+
+  it("shows a count only when the title doesn't carry one", () => {
+    expect(countLabel({ count: 3, title: "Sam added 5 tracks to “Road Trip”" })).toBeNull();
+    expect(countLabel({ count: 3, title: "Zoey shared “Road Trip” with you" })).toBe("3 times");
+    expect(countLabel({ count: 1, title: "Anything" })).toBeNull();
+  });
+
+  it("moves a live (merged) notification to the top and updates counts", () => {
+    const data = pages([n("a"), n("b")], 2);
+    const merged = n("b", { title: "Sam added 4 tracks", count: 2 });
+    const next = withNotification(data, merged, 2, false)!;
+    expect(next.pages[0].items.map((x) => x.id)).toEqual(["b", "a"]);
+    expect(next.pages[0].items[0].title).toBe("Sam added 4 tracks");
+    expect(next.pages[0].unread_count).toBe(2);
+    expect(withNotification(undefined, merged, 1, false)).toBeUndefined();
+  });
+
+  it("marks read, drops read items from the unread list, and deletes", () => {
+    const data = pages([n("a"), n("b")], 2);
+    const all = withRead(data, ["a"], true, 1, false)!;
+    expect(all.pages[0].items.map((x) => [x.id, x.read])).toEqual([
+      ["a", true],
+      ["b", false],
+    ]);
+    const unreadOnly = withRead(data, "all", true, 0, true)!;
+    expect(unreadOnly.pages[0].items).toEqual([]);
+    const cleared = without(all, (x) => !x.read, 1)!;
+    expect(cleared.pages[0].items.map((x) => x.id)).toEqual(["b"]);
+  });
+});

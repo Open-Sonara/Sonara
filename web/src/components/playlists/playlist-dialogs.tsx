@@ -10,44 +10,16 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Textarea } from "@/components/ui/textarea";
 import { foldersApi, playlistsApi } from "@/lib/api/endpoints";
 import { errorMessage, isApiError } from "@/lib/api/errors";
-import type { Playlist, PlaylistVisibility } from "@/lib/api/types";
+import type { Playlist } from "@/lib/api/types";
+import { addablePlaylists } from "@/lib/playlists/sharing";
+import { ShareDialog } from "./share-dialog";
 import { invalidatePlaylist, useAddToPlaylist, useCanCreatePlaylists, usePlaylistsIndex, type AddPayload } from "@/lib/library/use-playlists";
 import { useDialogStore, type PlaylistSeed } from "@/stores/dialog-store";
 
 const NAME_MAX = 120;
-
-export function VisibilityField({ value, onChange }: { value: PlaylistVisibility; onChange: (v: PlaylistVisibility) => void }) {
-  const options: { value: PlaylistVisibility; title: string; description: string; disabled?: boolean }[] = [
-    { value: "private", title: "Private", description: "Only you can see it." },
-    { value: "authenticated", title: "All users", description: "Everyone signed in to this server can view and duplicate it." },
-    { value: "shared", title: "Selected users", description: "Sharing with specific people arrives in Phase 9.", disabled: true },
-  ];
-  return (
-    <fieldset className="grid gap-2">
-      <legend className="pb-1 text-sm font-medium">Visibility</legend>
-      <RadioGroup value={value} onValueChange={(v) => onChange(v as PlaylistVisibility)} className="grid gap-2" aria-label="Visibility">
-        {options.map((o) => (
-          <Label
-            key={o.value}
-            htmlFor={`vis-${o.value}`}
-            className="flex cursor-pointer items-start gap-3 rounded-xl border p-3 font-normal has-[[data-state=checked]]:border-brand has-[[data-state=checked]]:bg-brand/5 has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-60"
-          >
-            <RadioGroupItem id={`vis-${o.value}`} value={o.value} disabled={o.disabled} className="mt-0.5" />
-            <span className="grid gap-0.5">
-              <span className="text-sm font-medium">{o.title}</span>
-              <span className="text-xs text-muted-foreground">{o.description}</span>
-            </span>
-          </Label>
-        ))}
-      </RadioGroup>
-    </fieldset>
-  );
-}
 
 function CreatePlaylistForm({ folderId, seed, onDone }: { folderId: string | null; seed: PlaylistSeed | null; onDone: () => void }) {
   const router = useRouter();
@@ -165,7 +137,7 @@ function FolderNameForm({ mode, id, parentId, initial, onDone }: { mode: "create
   );
 }
 
-/** Edit name, description and visibility of a playlist you own. */
+/** Edit the name and description of a playlist you own (sharing is in the Share dialog). */
 export function EditPlaylistDialog({ playlist, open, onOpenChange }: { playlist: Playlist; open: boolean; onOpenChange: (open: boolean) => void }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -178,11 +150,10 @@ function EditPlaylistForm({ playlist, onDone }: { playlist: Playlist; onDone: ()
   const queryClient = useQueryClient();
   const [name, setName] = useState(playlist.name);
   const [description, setDescription] = useState(playlist.description);
-  const [visibility, setVisibility] = useState<PlaylistVisibility>(playlist.visibility);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const save = useMutation({
     mutationFn: () =>
-      playlistsApi.update(playlist.id, { name: name.trim(), description: description.trim(), visibility, expected_version: playlist.version }),
+      playlistsApi.update(playlist.id, { name: name.trim(), description: description.trim(), expected_version: playlist.version }),
     onSuccess: (saved) => {
       invalidatePlaylist(queryClient, saved.id);
       toast.success("Playlist updated");
@@ -212,7 +183,7 @@ function EditPlaylistForm({ playlist, onDone }: { playlist: Playlist; onDone: ()
     >
       <DialogHeader>
         <DialogTitle>Edit details</DialogTitle>
-        <DialogDescription>Change how this playlist is named, described and shared.</DialogDescription>
+        <DialogDescription>Change how this playlist is named and described.</DialogDescription>
       </DialogHeader>
       <FormField label="Name" error={errors.name}>
         {(control) => <Input {...control} value={name} onChange={(e) => setName(e.target.value)} />}
@@ -220,8 +191,9 @@ function EditPlaylistForm({ playlist, onDone }: { playlist: Playlist; onDone: ()
       <FormField label="Description" optional error={errors.description}>
         {(control) => <Textarea {...control} value={description} onChange={(e) => setDescription(e.target.value)} className="min-h-20" />}
       </FormField>
-      <VisibilityField value={visibility} onChange={setVisibility} />
-      {errors.visibility && <p role="alert" className="text-[0.8rem] text-destructive">{errors.visibility}</p>}
+      {playlist.access?.can_share && (
+        <p className="text-xs text-muted-foreground">To change who can open or edit it, use Share on the playlist page.</p>
+      )}
       <DialogFooter>
         <Button type="button" variant="outline" onClick={onDone}>
           Cancel
@@ -240,7 +212,7 @@ function AddToPlaylistDialog({ payload, label, onDone }: { payload: AddPayload; 
   const add = useAddToPlaylist();
   const canCreate = useCanCreatePlaylists();
   const open = useDialogStore((s) => s.open);
-  const own = (playlists.data?.playlists ?? []).filter((p) => p.is_owner && p.kind !== "source_managed" && p.kind !== "smart" && p.id !== payload.playlist_id);
+  const own = addablePlaylists(playlists.data?.playlists ?? [], payload.playlist_id);
   return (
     <Dialog open onOpenChange={(o) => !o && onDone()}>
       <DialogContent className="max-h-[85dvh] overflow-y-auto sm:max-w-sm" data-testid="add-to-playlist-dialog">
@@ -301,6 +273,7 @@ export function PlaylistDialogs() {
       {dialog?.kind === "edit-playlist" && (
         <EditPlaylistDialog playlist={dialog.playlist} open onOpenChange={(open) => !open && close()} />
       )}
+      {dialog?.kind === "share-playlist" && <ShareDialog playlist={dialog.playlist} open onOpenChange={(open) => !open && close()} />}
       <Dialog open={formOpen} onOpenChange={(open) => !open && close()}>
         <DialogContent className="sm:max-w-md">
           {dialog?.kind === "create-playlist" && <CreatePlaylistForm folderId={dialog.folderId} seed={dialog.seed} onDone={close} />}

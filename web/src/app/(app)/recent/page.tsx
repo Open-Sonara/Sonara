@@ -51,8 +51,8 @@ export default function RecentlyPlayedPage() {
           <EyeOff className="mt-0.5 size-4 shrink-0" aria-hidden />
           <p>
             History collection is off, so new plays aren’t recorded. You can turn it on in{" "}
-            <Link href="/settings/profile" className="font-medium text-foreground underline-offset-4 hover:underline">
-              your profile
+            <Link href="/settings/privacy" className="font-medium text-foreground underline-offset-4 hover:underline">
+              Privacy settings
             </Link>
             .
           </p>
@@ -97,6 +97,7 @@ export default function RecentlyPlayedPage() {
           try {
             await historyApi.clear();
             await queryClient.invalidateQueries({ queryKey: queryKeys.history });
+            void queryClient.invalidateQueries({ queryKey: queryKeys.statsAll });
             toast.success("Listening history cleared");
           } catch (error) {
             toast.error(errorMessage(error, "Couldn’t clear your history."));

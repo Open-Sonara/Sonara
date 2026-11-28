@@ -20,7 +20,8 @@ import { Label } from "@/components/ui/label";
 import { NewPasswordField } from "@/components/ui/password-field";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
-import { rolesApi, usersApi } from "@/lib/api/endpoints";
+import { libraryApi, rolesApi, usersApi } from "@/lib/api/endpoints";
+import { restrictionsEqual, restrictionsFromForm } from "@/lib/admin/admin";
 import { errorMessage, isApiError } from "@/lib/api/errors";
 import { queryKeys } from "@/lib/api/query-keys";
 import type { Role, UpdateUserRequest, User } from "@/lib/api/types";
@@ -197,6 +198,9 @@ function EditUserForm({ user, isSelf, onDone }: { user: User; isSelf: boolean; o
   const [password, setPassword] = useState("");
   const [errors, setErrors] = useState<FieldErrors>({});
   const [formError, setFormError] = useState<string | null>(null);
+  const roots = useQuery({ queryKey: queryKeys.libraryRoots, queryFn: libraryApi.roots, staleTime: 60_000 });
+  const [hideExplicit, setHideExplicit] = useState(user.restrictions?.hide_explicit ?? false);
+  const [rootIds, setRootIds] = useState<string[]>(user.restrictions?.library_root_ids ?? []);
 
   const update = useMutation({
     mutationFn: (body: UpdateUserRequest) => usersApi.update(user.id, body),
@@ -232,6 +236,8 @@ function EditUserForm({ user, isSelf, onDone }: { user: User; isSelf: boolean; o
     if (JSON.stringify([...selectedRoles].sort()) !== JSON.stringify([...user.roles].sort())) body.roles = selectedRoles;
     if (active !== user.is_active) body.is_active = active;
     if (password) body.password = password;
+    const restrictions = restrictionsFromForm(hideExplicit, rootIds, roots.data ? roots.data.items.map((r) => r.id) : rootIds);
+    if (!restrictionsEqual(restrictions, user.restrictions)) body.restrictions = restrictions;
     if (Object.keys(body).length === 0) {
       onDone();
       return;
@@ -264,6 +270,42 @@ function EditUserForm({ user, isSelf, onDone }: { user: User; isSelf: boolean; o
         />
       </div>
       {errors.is_active && <p role="alert" className="text-[0.8rem] text-destructive">{errors.is_active}</p>}
+      <fieldset className="grid gap-3 rounded-xl border px-4 py-3" data-testid="user-restrictions">
+        <legend className="px-1 text-sm font-medium">Content restrictions</legend>
+        <p className="text-xs text-muted-foreground">The server hides restricted content everywhere for this person: browsing, search, playlists, streaming and recommendations.</p>
+        <SwitchRow
+          className="py-0"
+          title="Hide explicit tracks"
+          description="Only tracks tagged explicit are hidden. Tracks without the tag stay visible, so check your tags."
+          control={(p) => <Switch {...p} checked={hideExplicit} onCheckedChange={setHideExplicit} />}
+        />
+        <div className="grid gap-2">
+          <p className="text-sm font-medium">Only these library folders</p>
+          <p className="text-xs text-muted-foreground">Leave all unticked to allow every folder.</p>
+          {roots.isPending ? (
+            <p className="text-xs text-muted-foreground">Loading library folders…</p>
+          ) : roots.isError ? (
+            <p className="text-xs text-destructive">{errorMessage(roots.error, "Couldn’t load library folders.")}</p>
+          ) : roots.data.items.length === 0 ? (
+            <p className="text-xs text-muted-foreground">No library folders yet.</p>
+          ) : (
+            <div className="grid gap-1.5">
+              {roots.data.items.map((root) => (
+                <Label key={root.id} className="flex min-w-0 items-center gap-2 text-sm font-normal">
+                  <Checkbox
+                    checked={rootIds.includes(root.id)}
+                    onCheckedChange={(v) => setRootIds((ids) => (v === true ? [...new Set([...ids, root.id])] : ids.filter((x) => x !== root.id)))}
+                  />
+                  <span className="min-w-0 truncate" title={root.path}>
+                    {root.name}
+                  </span>
+                </Label>
+              ))}
+            </div>
+          )}
+          {errors.restrictions && <p role="alert" className="text-[0.8rem] text-destructive">{errors.restrictions}</p>}
+        </div>
+      </fieldset>
       <details className="group rounded-xl border px-4 py-3">
         <summary className="cursor-pointer text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring">Set a new password</summary>
         <div className="pt-3">

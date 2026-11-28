@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Download, Eraser, Pause, Play, Plus, RotateCw } from "lucide-react";
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { toast } from "sonner";
 import { AddDownloadDialog } from "@/components/downloads/add-download-dialog";
 import { DownloadRow } from "@/components/downloads/download-row";
@@ -37,6 +37,10 @@ function DownloadManager() {
   const canManage = hasPermission(user, "acquisition.manage");
   const [adding, setAdding] = useState(false);
   const [filter, setFilter] = useState<Filter>("all");
+  useEffect(() => {
+    // /downloads?filter=approval (linked from the admin overview) opens on the approvals.
+    if (new URLSearchParams(window.location.search).get("filter") === "approval") queueMicrotask(() => setFilter("approval"));
+  }, []);
   const [busy, setBusy] = useState<string | null>(null);
 
   const downloads = useQuery({

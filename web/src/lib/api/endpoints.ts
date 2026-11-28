@@ -1,6 +1,31 @@
 import { api, apiRequest } from "./client";
 import { clearCsrfToken } from "./csrf";
 import type {
+  AdminOverview,
+  LinkedIdentity,
+  OidcStatus,
+  TwoFactorSetup,
+  TwoFactorStatus,
+  Webhook,
+  WebhookCreateRequest,
+  WebhookTestResult,
+  AlbumStat,
+  ArtistStat,
+  Discovery,
+  GenreStats,
+  HistoryBucket,
+  StatsHistory,
+  StatsOverview,
+  StatsPeriodQuery,
+  TrackStat,
+  Wrapped,
+  WrappedYear,
+  MemberRequest,
+  NotificationSettings,
+  NotificationsPage,
+  PlaylistActivity,
+  PlaylistMembers,
+  PlaylistPerson,
   ConnectStatus,
   Device,
   DeviceCreateRequest,
@@ -164,6 +189,37 @@ export const authApi = {
   sessions: () => api.get<ItemList<UserSession>>("/auth/sessions"),
   revokeSession: (id: string) => api.delete<void>(`/auth/sessions/${enc(id)}`),
   changePassword: (body: ChangePasswordRequest) => api.post<void>("/auth/password", body),
+  /** The second sign-in step, after `two_factor_required`. */
+  login2fa: (body: { challenge: string; code: string }) => api.post<SessionResponse>("/auth/login/2fa", body),
+  twoFactor: () => api.get<TwoFactorStatus>("/auth/2fa"),
+  twoFactorSetup: (password: string) => api.post<TwoFactorSetup>("/auth/2fa/setup", { password }),
+  twoFactorEnable: (code: string) => api.post<{ recovery_codes: string[] }>("/auth/2fa/enable", { code }),
+  twoFactorDisable: (password: string, code: string) => api.post<void>("/auth/2fa/disable", { password, code }),
+  recoveryCodes: (password: string) => api.post<{ recovery_codes: string[] }>("/auth/2fa/recovery-codes", { password }),
+  oidc: () => api.get<OidcStatus>("/auth/oidc"),
+  oidcLink: () => api.post<{ url: string }>("/auth/oidc/link"),
+  identities: () => api.get<ItemList<LinkedIdentity>>("/me/identities"),
+  removeIdentity: (id: string) => api.delete<void>(`/me/identities/${enc(id)}`),
+};
+
+/** A plain link target (not a form post: the CSP's form-action applies to redirects). */
+export function oidcStartUrl(next: string): string {
+  return `/api/v1/auth/oidc/start?next=${encodeURIComponent(next)}`;
+}
+
+export const webhooksApi = {
+  list: () => api.get<ItemList<Webhook>>("/me/webhooks"),
+  create: (body: WebhookCreateRequest) => api.post<Webhook & { secret?: string | null }>("/me/webhooks", body),
+  update: (id: string, body: Partial<Pick<WebhookCreateRequest, "name" | "url" | "categories">> & { enabled?: boolean }) =>
+    api.patch<Webhook>(`/me/webhooks/${enc(id)}`, body),
+  remove: (id: string) => api.delete<void>(`/me/webhooks/${enc(id)}`),
+  test: (id: string) => api.post<WebhookTestResult>(`/me/webhooks/${enc(id)}/test`),
+  newSecret: (id: string) => api.post<{ secret: string }>(`/me/webhooks/${enc(id)}/secret`),
+};
+
+export const adminApi = {
+  overview: () => api.get<AdminOverview>("/admin/overview"),
+  configExportUrl: "/api/v1/admin/config/export",
 };
 
 export const meApi = {
@@ -186,6 +242,7 @@ export const usersApi = {
   update: (id: string, body: UpdateUserRequest) => api.patch<User>(`/users/${enc(id)}`, body),
   remove: (id: string) => api.delete<void>(`/users/${enc(id)}`),
   revokeSessions: (id: string) => api.post<void>(`/users/${enc(id)}/revoke-sessions`),
+  disableTwoFactor: (id: string) => api.delete<void>(`/users/${enc(id)}/2fa`),
 };
 
 export const rolesApi = {
@@ -429,7 +486,7 @@ export const playlistsApi = {
   remove: (id: string) => api.delete<void>(`/playlists/${enc(id)}`),
   entries: (
     id: string,
-    q: PageQuery & { sort?: PlaylistEntrySort; direction?: "asc" | "desc"; q?: string } = {},
+    q: PageQuery & { sort?: PlaylistEntrySort; direction?: "asc" | "desc"; q?: string; genre_id?: string } = {},
   ) => api.get<Paginated<PlaylistEntry>>(`/playlists/${enc(id)}/entries`, { query: { ...q } }),
   addTracks: (id: string, body: AddTracksRequest) => api.post<AddTracksResponse>(`/playlists/${enc(id)}/tracks`, body),
   removeEntries: (id: string, entry_ids: string[], expected_version?: number) =>
@@ -438,6 +495,28 @@ export const playlistsApi = {
   duplicate: (id: string, name?: string) => api.post<Playlist>(`/playlists/${enc(id)}/duplicate`, name ? { name } : {}),
   exportUrl: (id: string, format: ExportFormat) =>
     `/api/v1/playlists/${enc(id)}/export?format=${format}`,
+  setCover: (id: string, file: File) => apiRequest<Playlist>(`/playlists/${enc(id)}/artwork`, { method: "PUT", formData: artworkForm(file) }),
+  resetCover: (id: string) => api.delete<Playlist>(`/playlists/${enc(id)}/artwork`),
+  merge: (id: string, body: { playlist_ids: string[]; skip_duplicates?: boolean; delete_sources?: boolean; expected_version?: number }) =>
+    api.post<{ added: number; skipped_duplicates: number; deleted: string[]; playlist: Playlist }>(`/playlists/${enc(id)}/merge`, body),
+  // Sharing and activity
+  people: (q: string, signal?: AbortSignal) => api.get<ItemList<PlaylistPerson>>("/people", { query: { q, limit: 20 }, signal }),
+  members: (id: string) => api.get<PlaylistMembers>(`/playlists/${enc(id)}/members`),
+  setMember: (id: string, userId: string, body: MemberRequest) => api.put<PlaylistMembers>(`/playlists/${enc(id)}/members/${enc(userId)}`, body),
+  removeMember: (id: string, userId: string) => api.delete<void>(`/playlists/${enc(id)}/members/${enc(userId)}`),
+  activity: (id: string, cursor?: string | null) =>
+    api.get<Paginated<PlaylistActivity>>(`/playlists/${enc(id)}/activity`, { query: { limit: 50, cursor: cursor ?? undefined } }),
+};
+
+export const notificationsApi = {
+  list: (q: { unread?: boolean; category?: string; limit?: number; cursor?: string | null } = {}) =>
+    api.get<NotificationsPage>("/notifications", { query: { unread: q.unread || undefined, category: q.category, limit: q.limit ?? 30, cursor: q.cursor ?? undefined } }),
+  unreadCount: () => api.get<{ unread_count: number }>("/notifications/unread-count"),
+  mark: (body: { ids?: string[]; all?: boolean; read?: boolean }) => api.post<{ unread_count: number }>("/notifications/read", body),
+  remove: (id: string) => api.delete<void>(`/notifications/${enc(id)}`),
+  clear: (readOnly: boolean) => api.delete<{ unread_count: number }>("/notifications", { query: { read_only: readOnly || undefined } }),
+  settings: () => api.get<NotificationSettings>("/me/notification-settings"),
+  saveSettings: (muted: string[]) => api.put<NotificationSettings>("/me/notification-settings", { muted }),
 };
 
 export const foldersApi = {
@@ -480,7 +559,24 @@ export const devicesApi = {
 
 export const historyApi = {
   list: (q: PageQuery = {}) => api.get<Paginated<HistoryItem>>("/me/history", { query: { ...q } }),
-  clear: () => api.delete<void>("/me/history"),
+  /** Everything, or only plays that started at or after `since`. */
+  clear: (since?: Date) => api.delete<void>("/me/history", { query: { since: since?.toISOString() } }),
+  exportUrl: "/api/v1/me/export",
+};
+
+const period = (p: StatsPeriodQuery) => ({ range: p.range, year: p.year, month: p.month, tz: p.tz });
+
+export const statisticsApi = {
+  overview: (p: StatsPeriodQuery) => api.get<StatsOverview>("/statistics/overview", { query: period(p) }),
+  tracks: (p: StatsPeriodQuery, order: "plays" | "time" | "skips" = "plays", limit = 50) =>
+    api.get<ItemList<TrackStat>>("/statistics/tracks", { query: { ...period(p), order, limit } }),
+  artists: (p: StatsPeriodQuery, limit = 50) => api.get<ItemList<ArtistStat>>("/statistics/artists", { query: { ...period(p), limit } }),
+  albums: (p: StatsPeriodQuery, limit = 50) => api.get<ItemList<AlbumStat>>("/statistics/albums", { query: { ...period(p), limit } }),
+  genres: (p: StatsPeriodQuery, limit = 50) => api.get<GenreStats>("/statistics/genres", { query: { ...period(p), limit } }),
+  history: (p: StatsPeriodQuery, bucket: HistoryBucket) => api.get<StatsHistory>("/statistics/history", { query: { ...period(p), bucket } }),
+  discoveries: (p: StatsPeriodQuery, limit = 50) => api.get<ItemList<Discovery>>("/statistics/discoveries", { query: { ...period(p), limit } }),
+  wrapped: (year: number, month: number | undefined, tz: string) => api.get<Wrapped>("/statistics/wrapped", { query: { year, month, tz } }),
+  wrappedPeriods: (tz: string) => api.get<ItemList<WrappedYear>>("/statistics/wrapped/periods", { query: { tz } }),
 };
 
 // ---------------------------------------------------------------------------

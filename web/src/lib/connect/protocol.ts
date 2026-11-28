@@ -1,4 +1,4 @@
-import type { ConnectState, Device, RepeatModeApi } from "@/lib/api/types";
+import type { AppNotification, ConnectState, Device, RepeatModeApi } from "@/lib/api/types";
 
 /** Sonara Connect wire protocol (docs/API.md, "Devices and Sonara Connect"). */
 
@@ -36,9 +36,10 @@ export type ServerEvent =
   | { type: "command"; from: string; action: CommandAction; value: unknown }
   | { type: "transfer"; device_id: string; play: boolean; state: ConnectState | null }
   | { type: "error"; code: string; message: string }
+  | { type: "notification"; notification: AppNotification; unread: number }
   | { type: "pong" };
 
-const EVENT_TYPES = new Set(["hello", "devices", "active", "state", "command", "transfer", "error", "pong"]);
+const EVENT_TYPES = new Set(["hello", "devices", "active", "state", "command", "transfer", "error", "notification", "pong"]);
 
 export function parseServerEvent(text: unknown): ServerEvent | null {
   if (typeof text !== "string") return null;

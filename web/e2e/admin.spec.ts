@@ -1,5 +1,16 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { login, unique } from "./helpers";
+
+/** Delete an account these tests created, through the admin API, so repeated runs don't pile users up. */
+async function deleteUser(page: Page, username: string): Promise<void> {
+  const csrf = (await page.context().cookies()).find((c) => c.name === "sonara_csrf")?.value ?? "";
+  const found = await page.request.get(`/api/v1/users?q=${encodeURIComponent(username)}`);
+  const users = ((await found.json()) as { items: { id: string; username: string }[] }).items;
+  for (const user of users.filter((u) => u.username === username)) {
+    const r = await page.request.delete(`/api/v1/users/${user.id}`, { headers: { "X-CSRF-Token": csrf } });
+    expect(r.status()).toBe(204);
+  }
+}
 
 test.describe("administration", () => {
   test.beforeEach(async ({ page }) => {
@@ -21,6 +32,7 @@ test.describe("administration", () => {
 
     await page.getByRole("searchbox", { name: "Search users" }).fill(username);
     await expect(page.getByRole("list", { name: "Users" })).toContainText(`@${username}`);
+    await deleteUser(page, username);
   });
 
   test("creates an invite whose one-time link registers a new account", async ({ page, browser }) => {
@@ -50,5 +62,6 @@ test.describe("administration", () => {
     // The invite is now used and can't be reused.
     await page.reload();
     await expect(page.getByRole("list", { name: "Invites" })).toContainText(`by @${username}`);
+    await deleteUser(page, username);
   });
 });

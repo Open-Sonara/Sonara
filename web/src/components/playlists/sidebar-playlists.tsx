@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { ChevronRight, Folder, FolderPlus, Heart, ListMusic, ListPlus, Pencil, Plus, Rss, Sparkles, Trash2 } from "lucide-react";
+import { ChevronRight, Folder, FolderPlus, Heart, ListMusic, ListPlus, Pencil, Plus, Rss, Share2, Sparkles, Trash2, Users } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import {
@@ -21,6 +21,7 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import type { Playlist, PlaylistFolder } from "@/lib/api/types";
 import { useCanCreatePlaylists, usePlaylistsIndex } from "@/lib/library/use-playlists";
+import { groupPlaylists } from "@/lib/playlists/sharing";
 import { safeStorage } from "@/lib/utils/safe-storage";
 import { cn } from "@/lib/utils";
 import { useDialogStore } from "@/stores/dialog-store";
@@ -54,24 +55,39 @@ function PlaylistLink({ playlist, depth }: { playlist: Playlist; depth: number }
         <Rss className="size-4 shrink-0 text-muted-foreground" aria-label="Synchronized" />
       ) : playlist.kind === "smart" ? (
         <Sparkles className="size-4 shrink-0 text-muted-foreground" aria-label="Smart playlist" />
+      ) : playlist.collaborative ? (
+        <Users className="size-4 shrink-0 text-muted-foreground" aria-label="Collaborative" />
       ) : (
         <ListMusic className="size-4 shrink-0 text-muted-foreground" aria-hidden />
       )}
       <span className="truncate">{playlist.name}</span>
     </Link>
   );
-  if (!playlist.is_owner || playlist.kind === "source_managed") return link;
+  const canEdit = Boolean(playlist.access?.can_edit);
+  const canShare = Boolean(playlist.access?.can_share);
+  if (!canEdit && !canShare) return link;
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild>{link}</ContextMenuTrigger>
       <ContextMenuContent className="w-48">
-        <ContextMenuItem onSelect={() => open({ kind: "edit-playlist", playlist })}>
-          <Pencil aria-hidden /> Rename or edit…
-        </ContextMenuItem>
-        <ContextMenuSeparator />
-        <ContextMenuItem variant="destructive" onSelect={() => open({ kind: "delete-playlist", id: playlist.id, name: playlist.name, navigateAway: false })}>
-          <Trash2 aria-hidden /> Delete
-        </ContextMenuItem>
+        {canEdit && (
+          <ContextMenuItem onSelect={() => open({ kind: "edit-playlist", playlist })}>
+            <Pencil aria-hidden /> Rename or edit…
+          </ContextMenuItem>
+        )}
+        {canShare && (
+          <ContextMenuItem onSelect={() => open({ kind: "share-playlist", playlist })}>
+            <Share2 aria-hidden /> Share…
+          </ContextMenuItem>
+        )}
+        {canEdit && (
+          <>
+            <ContextMenuSeparator />
+            <ContextMenuItem variant="destructive" onSelect={() => open({ kind: "delete-playlist", id: playlist.id, name: playlist.name, navigateAway: false })}>
+              <Trash2 aria-hidden /> Delete
+            </ContextMenuItem>
+          </>
+        )}
       </ContextMenuContent>
     </ContextMenu>
   );
@@ -178,8 +194,7 @@ export function SidebarPlaylists() {
   };
 
   const folders = [...(index.data?.folders ?? [])].sort((a, b) => (a.position < b.position ? -1 : a.position > b.position ? 1 : 0));
-  const own = (index.data?.playlists ?? []).filter((p) => p.is_owner);
-  const shared = (index.data?.playlists ?? []).filter((p) => !p.is_owner);
+  const { own, shared, others } = groupPlaylists(index.data?.playlists ?? []);
   const childrenOf = (id: string | null) => folders.filter((f) => f.parent_id === id);
   const playlistsIn = (id: string | null) => own.filter((p) => (p.folder_id ?? null) === id);
 
@@ -257,8 +272,20 @@ export function SidebarPlaylists() {
             )}
             {shared.length > 0 && (
               <>
-                <li className="px-2 pb-0.5 pt-3 text-[0.65rem] font-semibold uppercase tracking-[0.08em] text-muted-foreground">Shared with everyone</li>
+                <li className="px-2 pb-0.5 pt-3 text-[0.65rem] font-semibold uppercase tracking-[0.08em] text-muted-foreground" data-testid="sidebar-shared-heading">
+                  Shared with you
+                </li>
                 {shared.map((p) => (
+                  <li key={p.id} data-testid="sidebar-shared-playlist">
+                    <PlaylistLink playlist={p} depth={0} />
+                  </li>
+                ))}
+              </>
+            )}
+            {others.length > 0 && (
+              <>
+                <li className="px-2 pb-0.5 pt-3 text-[0.65rem] font-semibold uppercase tracking-[0.08em] text-muted-foreground">From others</li>
+                {others.map((p) => (
                   <li key={p.id}>
                     <PlaylistLink playlist={p} depth={0} />
                   </li>

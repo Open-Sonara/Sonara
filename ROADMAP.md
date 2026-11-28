@@ -12,7 +12,7 @@ Sonara is delivered in phases. Each phase ends with working functionality, autom
 | 6 | Automatic categorization | **Done** |
 | 7 | Advanced discovery | **Done** |
 | 8 | Advanced playback (incl. LRCLIB lyrics) | **Done** |
-| 9 | Multi-user & statistics | **In progress** — backend done; web UI under construction |
+| 9 | Multi-user & statistics | **Done** |
 | 10 | Release preparation | Planned |
 
 ---

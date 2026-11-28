@@ -227,6 +227,12 @@ export function AudioEngine() {
     const playSafely = (d: Deck) => {
       ensureGraph();
       if (graph.ctx?.state === "suspended") void graph.ctx.resume();
+      if (store().status === "error" && d === deck()) {
+        // Retrying a track that failed: start from a fresh load, so a file that can't be decoded
+        // fails the same way again instead of sitting at 0:00 looking like it plays.
+        store().setStatus("loading");
+        d.el.load();
+      }
       const promise = d.el.play();
       if (promise) {
         promise.catch((error: unknown) => {

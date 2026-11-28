@@ -8,7 +8,8 @@ import type { MenuKit } from "@/components/library/menu-kit";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Skeleton } from "@/components/ui/skeleton";
-import type { PlaylistEntry } from "@/lib/api/types";
+import type { PlaylistEntry, PlaylistPerson } from "@/lib/api/types";
+import { canRemoveEntry, initials, personName, removableIds, type Affordances } from "@/lib/playlists/sharing";
 import { planMove, planNudge, rangeBetween, type ReorderPlan } from "@/lib/library/reorder";
 import { cn } from "@/lib/utils";
 
@@ -21,13 +22,33 @@ export interface EntryListProps {
   count: number;
   /** Load the next page when rows near the end of what's loaded become visible. */
   onNeedMore: () => void;
-  canEdit: boolean;
+  /** What the signed-in user may do (from the playlist's `access`). */
+  affordances: Affordances;
+  meId: string | null;
   reorderable: boolean;
+  /** Show who added each entry (playlists with members). */
+  showAddedBy?: boolean;
   onPlay: (index: number) => void;
   onMove: (plan: ReorderPlan) => void;
   onRemove: (entryIds: string[]) => void;
   /** Move to the very end (works even when not everything is loaded). */
   onMoveToEnd: (entryIds: string[]) => void;
+}
+
+/** Initials of whoever added the entry (wide screens only). */
+function AddedBy({ person }: { person: PlaylistPerson | null }) {
+  if (!person) return <span className="hidden w-7 md:inline-block" aria-hidden />;
+  const name = personName(person);
+  return (
+    <span
+      className="hidden size-7 shrink-0 place-items-center rounded-full bg-muted text-[0.6rem] font-semibold text-muted-foreground md:grid"
+      title={`Added by ${name}`}
+      aria-label={`Added by ${name}`}
+      data-testid="added-by"
+    >
+      {initials(name)}
+    </span>
+  );
 }
 
 function scrollParent(): HTMLElement | null {
@@ -39,7 +60,10 @@ function scrollParent(): HTMLElement | null {
  * ranges), drag-and-drop reordering of the selection, and keyboard/menu
  * equivalents (Alt+↑/↓, move to top/bottom) for touch and keyboard users.
  */
-export function PlaylistEntryList({ entries, count, onNeedMore, canEdit, reorderable, onPlay, onMove, onRemove, onMoveToEnd }: EntryListProps) {
+export function PlaylistEntryList({ entries, count, onNeedMore, affordances, meId, reorderable, showAddedBy = false, onPlay, onMove, onRemove, onMoveToEnd }: EntryListProps) {
+  const removable = (entry: PlaylistEntry) => canRemoveEntry(affordances, entry, meId);
+  const selectable = (entry: PlaylistEntry) => reorderable || removable(entry);
+  const removableOf = (ids: string[]) => removableIds(affordances, entries, ids, meId);
   const listRef = useRef<HTMLDivElement>(null);
   const [scrollMargin, setScrollMargin] = useState(0);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -153,9 +177,11 @@ export function PlaylistEntryList({ entries, count, onNeedMore, canEdit, reorder
 
   const selectedIds = order.filter((id) => visibleSelection.has(id));
 
-  const entryMenu = (entry: PlaylistEntry) =>
-    canEdit
-      ? (kit: MenuKit) => (
+  const entryMenu = (entry: PlaylistEntry) => {
+    const moving = movingIdsFor(entry.id);
+    const removeIds = removableOf(moving);
+    if (!reorderable && removeIds.length === 0) return undefined;
+    const EntryMenu = (kit: MenuKit) => (
           <>
             <kit.Separator />
             {reorderable && (
@@ -168,16 +194,20 @@ export function PlaylistEntryList({ entries, count, onNeedMore, canEdit, reorder
                 </kit.Item>
               </>
             )}
-            <kit.Item variant="destructive" onSelect={() => onRemove(movingIdsFor(entry.id))}>
-              <ListX aria-hidden /> {visibleSelection.has(entry.id) && visibleSelection.size > 1 ? `Remove ${visibleSelection.size} from playlist` : "Remove from playlist"}
-            </kit.Item>
+            {removeIds.length > 0 && (
+              <kit.Item variant="destructive" onSelect={() => onRemove(removeIds)}>
+                <ListX aria-hidden /> {removeIds.length > 1 ? `Remove ${removeIds.length} from playlist` : "Remove from playlist"}
+              </kit.Item>
+            )}
           </>
-        )
-      : undefined;
+        );
+    return EntryMenu;
+  };
+  const selectedRemovable = removableOf(selectedIds);
 
   return (
     <div className="grid min-w-0 gap-2">
-      {canEdit && selectedIds.length > 0 && (
+      {affordances.canChangeEntries && selectedIds.length > 0 && (
         <div
           role="toolbar"
           aria-label="Selected tracks"
@@ -196,9 +226,11 @@ export function PlaylistEntryList({ entries, count, onNeedMore, canEdit, reorder
               </Button>
             </>
           )}
-          <Button size="sm" variant="ghost" className="text-destructive" onClick={() => { onRemove(selectedIds); clearSelection(); }}>
-            <Trash2 aria-hidden /> Remove
-          </Button>
+          {selectedRemovable.length > 0 && (
+            <Button size="sm" variant="ghost" className="text-destructive" onClick={() => { onRemove(selectedRemovable); clearSelection(); }}>
+              <Trash2 aria-hidden /> {selectedRemovable.length === selectedIds.length ? "Remove" : `Remove ${selectedRemovable.length} you added`}
+            </Button>
+          )}
           <Button size="sm" variant="ghost" className="ml-auto" onClick={clearSelection}>
             Clear selection
           </Button>
@@ -241,6 +273,7 @@ export function PlaylistEntryList({ entries, count, onNeedMore, canEdit, reorder
                   showArtwork
                   selected={visibleSelection.has(entry.id)}
                   menuExtra={entryMenu(entry)}
+                  trailingMeta={showAddedBy ? <AddedBy person={entry.added_by_user} /> : undefined}
                   rowProps={{
                     "aria-posinset": item.index + 1,
                     "aria-setsize": count,
@@ -253,7 +286,7 @@ export function PlaylistEntryList({ entries, count, onNeedMore, canEdit, reorder
                     ...({ "data-entry-id": entry.id } as object),
                   }}
                   leading={
-                    canEdit ? (
+                    selectable(entry) ? (
                       <div className="flex items-center gap-1">
                         {reorderable && <GripVertical className="hidden size-4 cursor-grab text-muted-foreground md:block" aria-hidden />}
                         <Checkbox
@@ -268,6 +301,8 @@ export function PlaylistEntryList({ entries, count, onNeedMore, canEdit, reorder
                           className="opacity-100 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 data-[state=checked]:opacity-100"
                         />
                       </div>
+                    ) : affordances.canChangeEntries ? (
+                      <span className="block size-4" aria-hidden />
                     ) : null
                   }
                 />
@@ -286,7 +321,7 @@ export function PlaylistEntryList({ entries, count, onNeedMore, canEdit, reorder
                     <p className="truncate text-sm line-through decoration-muted-foreground/50">{entry.unavailable_title ?? "Unknown track"}</p>
                     <p className="truncate text-xs">{entry.unavailable_artist ?? "Unknown artist"} · no longer in the library</p>
                   </div>
-                  {canEdit && (
+                  {removable(entry) && (
                     <Button variant="ghost" size="icon-sm" aria-label={`Remove ${entry.unavailable_title ?? "unavailable track"}`} onClick={() => onRemove([entry.id])}>
                       <ListX aria-hidden />
                     </Button>

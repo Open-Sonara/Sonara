@@ -28,7 +28,7 @@ _Last updated: 2026-11-28_
 | Deploy | Server, web, gateway Dockerfiles; docker-compose.yml; .env.example | 🚧 | Caddyfile validated locally; images build in CI |
 | CI/CD | Lint/type/test workflows; multi-arch GHCR publishing | 🚧 | |
 | Tests | Backend unit + integration (356 tests through Phase 9e) | ✅ | Spotify and MusicBrainz against mock web services; audio analysis against synthesized signals |
-| Tests | Playwright e2e (setup, auth, admin, library, playlists, imports, downloads, subscriptions, integrations, metadata, review, smart playlists, discovery, lyrics, Connect, layout, mobile — 34 tests) | ✅ | Passed locally against API + worker + scheduler behind the real Caddy config; CI blocked by GitHub billing lock |
+| Tests | Playwright e2e (setup, auth, admin, library, playlists, imports, downloads, subscriptions, integrations, metadata, review, smart playlists, discovery, lyrics, Connect, sharing, statistics, security, administration, layout, mobile — 43 tests) | ✅ | Passed locally against API + worker + scheduler behind the real Caddy config; CI blocked by GitHub billing lock |
 | Docs | README, INSTALLATION, CONFIGURATION, TROUBLESHOOTING, API, SECURITY, CONTRIBUTING, AGENTS, CHANGELOG | ✅ | Kept current with each change |
 
 ## Phase 2 — Core music library
@@ -128,7 +128,7 @@ _Last updated: 2026-11-28_
 | 9c: Webhooks (Discord and generic, signed, retried, SSRF-checked) and notifications from imports, syncs, downloads, scans, failing tasks and sign-ins | ✅ | Backend; migration 0017 |
 | 9d: Optional TOTP two-factor sign-in (recovery codes, admin reset) and OpenID Connect single sign-on (auto-registration, e-mail linking, groups, account linking) | ✅ | Backend; migration 0018 |
 | 9e: Administration overview, configuration export, content restrictions per user (explicit tracks, library folders) | ✅ | Backend; migration 0019 |
-| 9: Web UI | ⬜ | |
+| 9: Web UI (share dialog, collaboration and activity, notification bell and settings, webhooks, statistics and Wrapped with share cards, privacy, two-factor and single sign-on, admin overview, content restrictions, playlist covers, merging and genre filter) | ✅ | |
 
 ## Phase 10
 Not started. See [ROADMAP.md](../ROADMAP.md).

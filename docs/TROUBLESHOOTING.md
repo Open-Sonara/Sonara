@@ -55,6 +55,10 @@ Start with `docker compose ps` and `docker compose logs -f api worker scheduler 
 - **Duplicates found by sound don't appear.** Fingerprints need `fpcalc` (Chromaprint; included in the Docker image) and audio analysis turned on; identifier-based duplicates (ISRC, MusicBrainz) are found without it. Status: `GET /api/v1/metadata/analysis`.
 - **I merged duplicates and want a removed file back.** Files moved on request are in `{SONARA_DATA_DIR}/trash/<date>/<library>/` with their library path; move it back into the library and rescan.
 - **Two albums or artists should be one.** Use merge (album or artist page → Merge). Merges can't be undone, so check the selection first.
+- **Someone lost their authenticator app.** A recovery code works in place of a code. Without one, an administrator turns two-factor sign-in off for them (Settings → Users, or `DELETE /api/v1/users/{id}/2fa`); they can set it up again afterwards.
+- **Single sign-on returns to the sign-in page with an error.** The message names the problem. `provider_misconfigured`: the issuer in Settings → Single sign-on must match the provider's discovery document exactly. `token_rejected`: check the client id, `SONARA_OIDC_CLIENT_SECRET` and that the provider has `<SONARA_PUBLIC_URL>/api/v1/auth/oidc/callback` as a redirect URI (without `SONARA_PUBLIC_URL`, the address the browser used). `no_account`: link the account from Settings → Account first, or allow automatic registration. `expired`: the sign-in took over 10 minutes or was finished in another browser.
+- **A webhook stopped sending.** After five failed deliveries in a row it turns itself off and you get an account notification; the last error is shown next to it. Fix the address and turn it back on. Webhooks to a local service need `notifications.allow_private_networks`; this server's own address (localhost) is always refused.
+- **A restricted user can't find some music.** Check their content restrictions (Settings → Users → Edit): hidden explicit tracks and library-folder limits apply everywhere for that user, by design.
 
 ## Resetting
 

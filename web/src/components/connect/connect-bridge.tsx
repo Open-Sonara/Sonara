@@ -15,6 +15,7 @@ import { isApiError } from "@/lib/api/errors";
 import { flushQueueSync, reloadServerQueue, queueSyncVersion } from "@/lib/player/queue-sync-controller";
 import { AUTOPLAY_BLOCKED_EVENT, playableFormats } from "@/lib/player/sound";
 import type { RepeatMode } from "@/lib/player/types";
+import { applyLiveNotification } from "@/components/notifications/use-notifications";
 import { useConnectStore } from "@/stores/connect-store";
 import { selectCurrentEntry, usePlayerStore } from "@/stores/player-store";
 
@@ -183,6 +184,10 @@ function handleEvent(client: ConnectClient, event: ServerEvent, queryClient: Que
       break;
     case "state":
       if (client.isPlaybackTab()) followRemoteQueue(event.state);
+      break;
+    case "notification":
+      // Every tab gets this (the leader relays it), so each bell updates.
+      applyLiveNotification(queryClient, event.notification, event.unread);
       break;
     case "error":
       if (event.code === "device_offline" || event.code === "unknown_device") toast.error(event.message);

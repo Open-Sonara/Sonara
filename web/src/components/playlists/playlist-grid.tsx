@@ -9,6 +9,7 @@ import { EmptyState, ErrorState } from "@/components/ui/states";
 import type { Playlist } from "@/lib/api/types";
 import { formatLongDuration } from "@/lib/library/track-mapping";
 import { useCanCreatePlaylists, usePlaylistsIndex } from "@/lib/library/use-playlists";
+import { groupPlaylists, personName } from "@/lib/playlists/sharing";
 import { useDialogStore } from "@/stores/dialog-store";
 
 export function PlaylistCover({ playlist, className, size = 256 }: { playlist: Pick<Playlist, "artwork_url" | "cover_urls">; className?: string; size?: 256 | 512 }) {
@@ -33,7 +34,8 @@ export function PlaylistCard({ playlist }: { playlist: Playlist }) {
           {playlist.name}
         </Link>
         <span className="truncate text-xs text-muted-foreground">
-          {playlist.is_owner ? "" : `By ${playlist.owner.display_name || playlist.owner.username} · `}
+          {playlist.collaborative ? "Collaborative · " : ""}
+          {playlist.is_owner ? "" : `By ${personName(playlist.owner)} · `}
           {playlist.entry_count} track{playlist.entry_count === 1 ? "" : "s"}
           {playlist.duration_ms > 0 ? ` · ${formatLongDuration(playlist.duration_ms)}` : ""}
         </span>
@@ -42,7 +44,23 @@ export function PlaylistCard({ playlist }: { playlist: Playlist }) {
   );
 }
 
-/** Liked Songs + all playlists (own first, then shared with everyone). */
+function Section({ title, playlists, testId }: { title: string; playlists: Playlist[]; testId: string }) {
+  if (playlists.length === 0) return null;
+  return (
+    <section className="grid min-w-0 gap-3" aria-label={title} data-testid={testId}>
+      <h2 className="text-base font-semibold tracking-tight">{title}</h2>
+      <div className={CARD_GRID} role="list" aria-label={title}>
+        {playlists.map((playlist) => (
+          <div role="listitem" key={playlist.id} className="min-w-0">
+            <PlaylistCard playlist={playlist} />
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+/** Liked Songs + your playlists, then playlists shared with you, then others' public ones. */
 export function PlaylistGrid() {
   const index = usePlaylistsIndex();
   const canCreate = useCanCreatePlaylists();
@@ -50,6 +68,7 @@ export function PlaylistGrid() {
   if (index.isPending) return <CardGridSkeleton count={6} />;
   if (index.isError) return <ErrorState error={index.error} title="Couldn’t load playlists" onRetry={() => void index.refetch()} />;
   const { playlists, liked_count } = index.data;
+  const { own, shared, others } = groupPlaylists(playlists);
   return (
     <div className="grid min-w-0 gap-5">
       {canCreate && (
@@ -80,12 +99,14 @@ export function PlaylistGrid() {
             </div>
           </article>
         </div>
-        {playlists.map((playlist) => (
+        {own.map((playlist) => (
           <div role="listitem" key={playlist.id} className="min-w-0">
             <PlaylistCard playlist={playlist} />
           </div>
         ))}
       </div>
+      <Section title="Shared with you" playlists={shared} testId="playlists-shared" />
+      <Section title="From others" playlists={others} testId="playlists-others" />
       {playlists.length === 0 && (
         <EmptyState
           icon={ListMusic}

@@ -3,13 +3,19 @@
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useInfiniteQuery, useQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
-import { ArrowDownWideNarrow, ArrowUpNarrowWide, Copy, Download, Globe, ListMusic, Lock, Pencil, Rss, Search, Trash2 } from "lucide-react";
+import { ArrowDownWideNarrow, ArrowUpNarrowWide, Copy, Download, Globe, ImageUp, ListMusic, Lock, LogOut, Merge, Pencil, Rss, Search, Share2, Trash2, Users } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { CollectionActions } from "@/components/library/collection-actions";
 import { PlaylistEntryList } from "@/components/playlists/playlist-entries";
 import { PlaylistCover } from "@/components/playlists/playlist-grid";
 import { EditPlaylistDialog } from "@/components/playlists/playlist-dialogs";
+import { PlaylistActivityPanel, PlaylistMembersPanel } from "@/components/playlists/playlist-social";
+import { ShareDialog } from "@/components/playlists/share-dialog";
+import { CoverDialog, MergeDialog } from "@/components/playlists/cover-merge-dialogs";
+import { Badge } from "@/components/ui/badge";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { personName, playlistAffordances, playlistBadges } from "@/lib/playlists/sharing";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -22,7 +28,7 @@ import { SelectField } from "@/components/ui/fields";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { EmptyState, ErrorState } from "@/components/ui/states";
-import { playlistsApi, subscriptionsApi } from "@/lib/api/endpoints";
+import { genresApi, playlistsApi, subscriptionsApi } from "@/lib/api/endpoints";
 import { useAuth } from "@/lib/auth/auth-provider";
 import { hasPermission } from "@/lib/auth/permissions";
 import { errorMessage, isApiError } from "@/lib/api/errors";
@@ -101,16 +107,24 @@ export default function PlaylistPage() {
   const openDialog = useDialogStore((s) => s.open);
   const { user } = useAuth();
   const [editing, setEditing] = useState(false);
+  const [sharing, setSharing] = useState(false);
+  const [covering, setCovering] = useState(false);
+  const [merging, setMerging] = useState(false);
+  const [genre, setGenre] = useState("all");
+  const genreId = genre === "all" ? "" : genre;
+  const genres = useQuery({ queryKey: queryKeys.genres, queryFn: genresApi.list, staleTime: 5 * 60_000 });
+  const [tab, setTab] = useState("tracks");
   const [sort, setSort] = useState<PlaylistEntrySort>("position");
   const [direction, setDirection] = useState<"asc" | "desc">("asc");
   const [filter, setFilter] = useState("");
   const q = useDebouncedValue(filter.trim(), 300);
 
   const playlistQuery = useQuery({ queryKey: queryKeys.playlist(id), queryFn: () => playlistsApi.get(id) });
-  const entriesKey = queryKeys.playlistEntries(id, sort, direction, q);
+  const entriesKey = queryKeys.playlistEntries(id, sort, direction, q, genreId);
   const entriesQuery = useInfiniteQuery({
     queryKey: entriesKey,
-    queryFn: ({ pageParam }) => playlistsApi.entries(id, { sort, direction, q: q || undefined, limit: PAGE_SIZE, cursor: pageParam }),
+    queryFn: ({ pageParam }) =>
+      playlistsApi.entries(id, { sort, direction, q: q || undefined, genre_id: genreId || undefined, limit: PAGE_SIZE, cursor: pageParam }),
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.next_cursor,
     enabled: playlistQuery.isSuccess,
@@ -118,20 +132,21 @@ export default function PlaylistPage() {
 
   const playlist = playlistQuery.data;
   const entries = useMemo(() => entriesQuery.data?.pages.flatMap((p) => p.items) ?? [], [entriesQuery.data]);
-  const positional = sort === "position" && direction === "asc" && !q;
+  const positional = sort === "position" && direction === "asc" && !q && !genreId;
   // Source-managed playlists mirror a subscription; the API refuses edits.
   const managed = playlist?.kind === "source_managed";
   // Smart playlists take their entries from rules; the API refuses manual adds, removals and reordering.
   const smart = playlist?.kind === "smart";
-  const canManage = Boolean(playlist?.is_owner) && !managed;
-  const canEdit = canManage && !smart;
+  // Everything follows the server's `access` for the signed-in user (owner, collaborator, viewer, public).
+  const a = playlistAffordances(playlist?.access);
+  const canManage = a.canEdit;
   const subscriptions = useQuery({
     queryKey: queryKeys.subscriptions,
     queryFn: subscriptionsApi.list,
     enabled: managed && Boolean(playlist?.is_owner) && hasPermission(user, "imports.create"),
   });
   const subscription = subscriptions.data?.items.find((s) => s.playlist_id === id);
-  const reorderable = canEdit && positional;
+  const reorderable = a.canReorder && positional;
   const count = entriesQuery.hasNextPage
     ? positional && playlist
       ? Math.max(playlist.entry_count, entries.length + 1)
@@ -156,7 +171,8 @@ export default function PlaylistPage() {
   const handleConflict = (error: unknown, fallback: string) => {
     if (isApiError(error) && error.status === 409) {
       invalidatePlaylist(queryClient, id);
-      toast.error("This playlist was changed elsewhere, so the latest version has been loaded. Please try again.");
+      void queryClient.invalidateQueries({ queryKey: queryKeys.playlistActivity(id) });
+      toast.error("Someone else changed this playlist. The latest version is loaded; try again.");
     } else {
       void queryClient.invalidateQueries({ queryKey: queryKeys.playlistEntriesAll(id) });
       toast.error(errorMessage(error, fallback));
@@ -251,7 +267,9 @@ export default function PlaylistPage() {
   }
 
   const allTracks = entries.map((e) => e.track).filter((t): t is ApiTrack => Boolean(t));
-  const VisibilityIcon = playlist.visibility === "private" ? Lock : Globe;
+  const VisibilityIcon = playlist.visibility === "private" ? Lock : playlist.visibility === "shared" ? Users : Globe;
+  const badges = playlistBadges(playlist);
+  const showAddedBy = playlist.member_count > 0 || playlist.collaborative;
 
   return (
     <div className="grid min-w-0 gap-6 pt-6">
@@ -261,14 +279,24 @@ export default function PlaylistPage() {
           <div className="grid min-w-0 gap-2">
             <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-[0.1em] text-muted-foreground">
               <VisibilityIcon className="size-3.5" aria-hidden />
-              {smart ? "Smart playlist" : "Playlist"}{playlist.visibility === "private" ? " · private" : " · visible to all users"}
+              {smart ? "Smart playlist" : "Playlist"}
+              {playlist.visibility === "private" ? " · private" : playlist.visibility === "shared" ? " · shared with selected people" : " · visible to everyone"}
             </p>
             <h1 className="break-words text-3xl font-semibold tracking-[-0.03em] text-balance md:text-5xl" data-testid="playlist-title">
               {playlist.name}
             </h1>
+            {badges.length > 0 && (
+              <div className="flex flex-wrap gap-1.5" data-testid="playlist-badges">
+                {badges.map((b) => (
+                  <Badge key={b} variant={b === "Collaborative" ? "default" : "secondary"}>
+                    {b}
+                  </Badge>
+                ))}
+              </div>
+            )}
             {playlist.description && <p className="max-w-2xl whitespace-pre-line text-sm text-muted-foreground">{playlist.description}</p>}
             <p className="text-sm text-muted-foreground">
-              <span className="font-medium text-foreground">{playlist.owner.display_name || playlist.owner.username}</span>
+              <span className="font-medium text-foreground">{personName(playlist.owner)}</span>
               {" · "}
               {playlist.entry_count} track{playlist.entry_count === 1 ? "" : "s"}
               {playlist.duration_ms > 0 && `, ${formatLongDuration(playlist.duration_ms)}`}
@@ -285,7 +313,11 @@ export default function PlaylistPage() {
             void loadAllTracks().then((all) => playTracks(all, 0, { context: { type: "playlist", id }, shuffle }));
           }}
           extraButtons={
-            !canManage ? (
+            a.canShare ? (
+              <Button variant="outline" size="lg" className="h-11 rounded-full" onClick={() => setSharing(true)} data-testid="playlist-share">
+                <Share2 aria-hidden /> Share
+              </Button>
+            ) : !playlist.is_owner ? (
               <Button variant="outline" size="lg" className="h-11 rounded-full" onClick={() => void duplicate()}>
                 <Copy aria-hidden /> Duplicate
               </Button>
@@ -298,9 +330,29 @@ export default function PlaylistPage() {
                   <Pencil aria-hidden /> Edit details
                 </DropdownMenuItem>
               )}
+              {canManage && (
+                <DropdownMenuItem onSelect={() => setCovering(true)}>
+                  <ImageUp aria-hidden /> Change cover…
+                </DropdownMenuItem>
+              )}
+              {a.canAdd && (
+                <DropdownMenuItem onSelect={() => setMerging(true)}>
+                  <Merge aria-hidden /> Merge playlists into this…
+                </DropdownMenuItem>
+              )}
+              {a.canShare && (
+                <DropdownMenuItem onSelect={() => setSharing(true)}>
+                  <Share2 aria-hidden /> Share…
+                </DropdownMenuItem>
+              )}
               <DropdownMenuItem onSelect={() => void duplicate()}>
                 <Copy aria-hidden /> Duplicate
               </DropdownMenuItem>
+              {a.canLeave && (
+                <DropdownMenuItem onSelect={() => setTab("people")}>
+                  <LogOut aria-hidden /> Leave playlist…
+                </DropdownMenuItem>
+              )}
               {canManage && (
                 <DropdownMenuItem variant="destructive" onSelect={() => openDialog({ kind: "delete-playlist", id, name: playlist.name, navigateAway: true })}>
                   <Trash2 aria-hidden /> Delete
@@ -326,11 +378,48 @@ export default function PlaylistPage() {
           )}
         </div>
       )}
+      <Tabs value={tab} onValueChange={setTab} className="min-w-0 gap-4">
+        <TabsList aria-label="Playlist sections">
+          <TabsTrigger value="tracks">Tracks</TabsTrigger>
+          <TabsTrigger value="activity">Activity</TabsTrigger>
+          {a.canSeeMembers && <TabsTrigger value="people">People{playlist.member_count > 0 ? ` (${playlist.member_count + 1})` : ""}</TabsTrigger>}
+        </TabsList>
+        <TabsContent value="activity" className="min-w-0">
+          <PlaylistActivityPanel playlistId={id} />
+        </TabsContent>
+        {a.canSeeMembers && (
+          <TabsContent value="people" className="min-w-0">
+            <PlaylistMembersPanel playlist={playlist} onManage={a.canShare ? () => setSharing(true) : undefined} />
+          </TabsContent>
+        )}
+        <TabsContent value="tracks" className="grid min-w-0 gap-6">
       <div className="flex flex-wrap items-center gap-2">
         <div className="relative min-w-0 flex-1 basis-56 sm:max-w-xs">
           <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
           <Input type="search" aria-label="Filter this playlist" placeholder="Filter tracks" value={filter} onChange={(e) => setFilter(e.target.value)} className="pl-8" />
         </div>
+        <SelectField
+          aria-label="Filter by genre"
+          className="w-44"
+          value={genre}
+          onValueChange={setGenre}
+          options={[
+            { value: "all", label: "All genres" },
+            ...[...(genres.data?.items ?? [])].filter((g) => g.track_count > 0).sort((x, y) => x.name.localeCompare(y.name)).map((g) => ({ value: g.id, label: g.name })),
+          ]}
+        />
+        {(filter || genreId) && (
+          <Button
+            variant="ghost"
+            className="h-9"
+            onClick={() => {
+              setFilter("");
+              setGenre("all");
+            }}
+          >
+            Clear filters
+          </Button>
+        )}
         <SelectField aria-label="Sort by" className="w-40" value={sort} onValueChange={setSort} options={SORTS} />
         <Button
           variant="outline"
@@ -362,7 +451,7 @@ export default function PlaylistPage() {
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
-      {canEdit && !positional && entries.length > 1 && (
+      {a.canReorder && !positional && entries.length > 1 && (
         <p className="-mt-3 text-xs text-muted-foreground">Switch to custom order with no filter to reorder by dragging.</p>
       )}
 
@@ -375,8 +464,8 @@ export default function PlaylistPage() {
       ) : entriesQuery.isError ? (
         <ErrorState error={entriesQuery.error} title="Couldn’t load the tracks" onRetry={() => void entriesQuery.refetch()} />
       ) : entries.length === 0 ? (
-        q ? (
-          <EmptyState icon={Search} title={`No tracks match “${q}”`} />
+        q || genreId ? (
+          <EmptyState icon={Search} title={q ? `No tracks match “${q}”` : "No tracks in this genre"} />
         ) : (
           <EmptyState
             icon={ListMusic}
@@ -386,12 +475,12 @@ export default function PlaylistPage() {
                 ? "Tracks appear here after the subscription’s next successful sync."
                 : smart
                   ? "No tracks match the rules right now. Edit the rules, or wait for music that matches."
-                  : canEdit
+                  : a.canAdd
                   ? "Use “Add to playlist” on any track, album or artist."
-                  : "The owner hasn’t added anything yet."
+                  : "Nothing has been added yet."
             }
             action={
-              canEdit ? (
+              a.canAdd ? (
                 <Button asChild variant="outline">
                   <Link href="/search">Find music</Link>
                 </Button>
@@ -404,7 +493,9 @@ export default function PlaylistPage() {
           entries={entries}
           count={count}
           onNeedMore={needMore}
-          canEdit={canEdit}
+          affordances={a}
+          meId={user?.id ?? null}
+          showAddedBy={showAddedBy}
           reorderable={reorderable}
           onPlay={(index) => void playFrom(index)}
           onMove={(plan) => void move(plan)}
@@ -413,7 +504,13 @@ export default function PlaylistPage() {
         />
       )}
 
+        </TabsContent>
+      </Tabs>
+
       {canManage && <EditPlaylistDialog playlist={playlist} open={editing} onOpenChange={setEditing} />}
+      {a.canShare && <ShareDialog playlist={playlist} open={sharing} onOpenChange={setSharing} />}
+      {canManage && <CoverDialog playlist={playlist} open={covering} onOpenChange={setCovering} />}
+      {a.canAdd && <MergeDialog playlist={playlist} open={merging} onOpenChange={setMerging} />}
     </div>
   );
 }

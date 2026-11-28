@@ -25,6 +25,7 @@ import { queryKeys } from "@/lib/api/query-keys";
 import type { User } from "@/lib/api/types";
 import { useCurrentUser } from "@/lib/auth/auth-provider";
 import { roleLabel } from "@/lib/auth/permissions";
+import { isRestricted, restrictionsSummary } from "@/lib/admin/admin";
 import { formatRelativeTime } from "@/lib/utils/format";
 import { useDebouncedValue } from "@/lib/utils/use-debounced-value";
 
@@ -39,6 +40,7 @@ function UsersAdmin() {
   const [editing, setEditing] = useState<User | null>(null);
   const [deleting, setDeleting] = useState<User | null>(null);
   const [revoking, setRevoking] = useState<User | null>(null);
+  const [resetting2fa, setResetting2fa] = useState<User | null>(null);
 
   const users = useInfiniteQuery({
     queryKey: queryKeys.users(q),
@@ -111,6 +113,12 @@ function UsersAdmin() {
                         <span className="truncate text-sm font-medium">{user.display_name || user.username}</span>
                         {isSelf && <Badge variant="outline">You</Badge>}
                         {!user.is_active && <Badge variant="destructive">Disabled</Badge>}
+                        {user.two_factor_enabled && <Badge variant="outline">2FA</Badge>}
+                        {isRestricted(user.restrictions) && (
+                          <Badge variant="outline" title={restrictionsSummary(user.restrictions)} data-testid="restricted-badge">
+                            Restricted
+                          </Badge>
+                        )}
                       </div>
                       <span className="truncate text-xs text-muted-foreground">
                         @{user.username}
@@ -143,6 +151,11 @@ function UsersAdmin() {
                       <DropdownMenuItem onSelect={() => setRevoking(user)}>
                         <ShieldOff aria-hidden /> Sign out everywhere
                       </DropdownMenuItem>
+                      {user.two_factor_enabled && (
+                        <DropdownMenuItem onSelect={() => setResetting2fa(user)}>
+                          <ShieldOff aria-hidden /> Turn off two-factor
+                        </DropdownMenuItem>
+                      )}
                       {!isSelf && (
                         <>
                           <DropdownMenuSeparator />
@@ -175,6 +188,25 @@ function UsersAdmin() {
         confirmLabel="Delete user"
         destructive
         onConfirm={() => (deleting ? remove(deleting) : undefined)}
+      />
+      <ConfirmDialog
+        open={Boolean(resetting2fa)}
+        onOpenChange={(open) => !open && setResetting2fa(null)}
+        title={`Turn off two-factor sign-in for @${resetting2fa?.username ?? ""}?`}
+        description="Use this when they’ve lost their phone and their recovery codes. Their password alone will sign them in until they turn it on again. They’ll be notified."
+        confirmLabel="Turn off two-factor"
+        destructive
+        onConfirm={async () => {
+          if (!resetting2fa) return;
+          try {
+            await usersApi.disableTwoFactor(resetting2fa.id);
+            void queryClient.invalidateQueries({ queryKey: queryKeys.usersAll });
+            toast.success(`Two-factor sign-in is off for @${resetting2fa.username}`);
+          } catch (error) {
+            toast.error(errorMessage(error, "Couldn’t turn off two-factor sign-in."));
+            throw error;
+          }
+        }}
       />
       <ConfirmDialog
         open={Boolean(revoking)}

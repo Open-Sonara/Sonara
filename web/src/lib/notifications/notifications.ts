@@ -1,0 +1,66 @@
+import type { InfiniteData } from "@tanstack/react-query";
+import type { AppNotification, NotificationsPage } from "@/lib/api/types";
+
+const UUID = /^[0-9a-f-]{36}$/i;
+
+/** Where clicking a notification goes, from its `data` (null when it has nowhere to go). */
+export function notificationTarget(n: Pick<AppNotification, "data">): string | null {
+  const id = (key: string) => {
+    const value = n.data?.[key];
+    return typeof value === "string" && UUID.test(value) ? value : null;
+  };
+  if (id("playlist_id")) return `/playlists/${id("playlist_id")}`;
+  if (id("import_id")) return `/imports/${id("import_id")}`;
+  if (id("subscription_id")) return `/subscriptions/${id("subscription_id")}`;
+  if (id("download_id")) return "/downloads";
+  return null;
+}
+
+/**
+ * "3 times" when a merged notification's title doesn't already say how many (titles like
+ * "Sam added 5 tracks" carry their own count), otherwise null.
+ */
+export function countLabel(n: Pick<AppNotification, "count" | "title">): string | null {
+  if (n.count <= 1 || /\d/.test(n.title)) return null;
+  return `${n.count} times`;
+}
+
+export const CATEGORY_LABELS: Record<string, string> = {
+  playlists: "Playlists",
+  imports: "Imports",
+  subscriptions: "Subscriptions",
+  downloads: "Downloads",
+  library: "Library",
+  system: "System",
+  account: "Account and security",
+};
+
+type Pages = InfiniteData<NotificationsPage, string | null>;
+
+/** A live notification (new or merged) goes to the top of the first page, replacing its old copy. */
+export function withNotification(data: Pages | undefined, n: AppNotification, unread: number, unreadOnly: boolean): Pages | undefined {
+  if (!data) return data;
+  const pages = data.pages.map((page) => ({ ...page, items: page.items.filter((item) => item.id !== n.id), unread_count: unread }));
+  if (!unreadOnly || !n.read) pages[0] = { ...pages[0], items: [n, ...pages[0].items] };
+  return { ...data, pages };
+}
+
+/** Applies read/unread to the given ids (or all) in cached pages. */
+export function withRead(data: Pages | undefined, ids: string[] | "all", read: boolean, unread: number, unreadOnly: boolean): Pages | undefined {
+  if (!data) return data;
+  const hit = (id: string) => ids === "all" || ids.includes(id);
+  return {
+    ...data,
+    pages: data.pages.map((page) => ({
+      ...page,
+      unread_count: unread,
+      items: page.items.map((item) => (hit(item.id) ? { ...item, read } : item)).filter((item) => !(unreadOnly && item.read && read && hit(item.id))),
+    })),
+  };
+}
+
+/** Drops notifications from cached pages (deleted, or "Clear read"). */
+export function without(data: Pages | undefined, keep: (n: AppNotification) => boolean, unread: number): Pages | undefined {
+  if (!data) return data;
+  return { ...data, pages: data.pages.map((page) => ({ ...page, unread_count: unread, items: page.items.filter(keep) })) };
+}

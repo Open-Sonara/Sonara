@@ -73,12 +73,31 @@ export const queryKeys = {
   streamInfoAll: ["stream-info"] as const,
   lyrics: (id: string) => ["lyrics", id] as const,
   devices: ["devices"] as const,
+  // Phase 9
+  playlistMembers: (id: string) => ["playlists", "members", id] as const,
+  playlistActivity: (id: string) => ["playlists", "activity", id] as const,
+  people: (q: string) => ["people", q] as const,
+  notifications: (unread: boolean) => ["notifications", "list", unread] as const,
+  notificationsAll: ["notifications"] as const,
+  notificationsUnread: ["notifications", "unread-count"] as const,
+  notificationSettings: ["notifications", "settings"] as const,
+  // Phase 9c/9d/9e
+  webhooks: ["webhooks"] as const,
+  twoFactor: ["auth", "2fa"] as const,
+  oidcStatus: ["auth", "oidc"] as const,
+  identities: ["me", "identities"] as const,
+  adminOverview: ["admin", "overview"] as const,
+  // Phase 9b
+  stats: (part: string, period: string, extra = "") => ["statistics", part, period, extra] as const,
+  statsAll: ["statistics"] as const,
+  wrapped: (year: number, month: number | null, tz: string) => ["statistics", "wrapped", year, month, tz] as const,
+  wrappedPeriods: (tz: string) => ["statistics", "wrapped-periods", tz] as const,
   track: (id: string) => ["tracks", "detail", id] as const,
   search: (q: string) => ["search", q] as const,
   playlists: ["playlists", "index"] as const,
   playlist: (id: string) => ["playlists", "detail", id] as const,
-  playlistEntries: (id: string, sort: string, direction: string, q: string) =>
-    ["playlists", "entries", id, sort, direction, q] as const,
+  playlistEntries: (id: string, sort: string, direction: string, q: string, genre = "") =>
+    ["playlists", "entries", id, sort, direction, q, genre] as const,
   playlistEntriesAll: (id: string) => ["playlists", "entries", id] as const,
   likedTracks: ["favorites", "tracks"] as const,
   favoriteIds: (type: string, ids: string) => ["favorites", "ids", type, ids] as const,

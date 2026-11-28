@@ -2,7 +2,7 @@
 
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense } from "react";
-import { ClipboardCheck, Copy, ListMusic } from "lucide-react";
+import { ChartColumn, ClipboardCheck, Copy, ListMusic } from "lucide-react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/lib/auth/auth-provider";
@@ -55,9 +55,17 @@ function LibraryLinks() {
   const { user } = useAuth();
   const canManage = hasPermission(user, "library.manage");
   const canEdit = hasPermission(user, "metadata.edit");
-  if (!canManage && !canEdit) return null;
+  const canStream = hasPermission(user, "library.stream");
+  if (!canManage && !canEdit && !canStream) return null;
   return (
     <>
+      {canStream && (
+        <Button asChild variant="outline" size="sm">
+          <Link href="/stats">
+            <ChartColumn aria-hidden /> Statistics
+          </Link>
+        </Button>
+      )}
       {canEdit && (
         <Button asChild variant="outline" size="sm">
           <Link href="/review">

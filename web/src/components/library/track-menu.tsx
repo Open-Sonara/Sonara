@@ -12,6 +12,7 @@ import { useRateTrack } from "./star-rating";
 import { useToggleTrackLike } from "@/lib/library/use-likes";
 import { useAddToPlaylist, useCanCreatePlaylists, usePlaylistsIndex, type AddPayload } from "@/lib/library/use-playlists";
 import { useAuth } from "@/lib/auth/auth-provider";
+import { addablePlaylists } from "@/lib/playlists/sharing";
 import { hasPermission } from "@/lib/auth/permissions";
 import { useDialogStore } from "@/stores/dialog-store";
 import { useMetadataDialogStore } from "@/stores/metadata-dialog-store";
@@ -26,7 +27,8 @@ export function AddToPlaylistItems({ kit, payload, label }: { kit: MenuKit; payl
   const canCreate = useCanCreatePlaylists();
   const open = useDialogStore((s) => s.open);
   // Source-managed playlists mirror a subscription and can’t take manual additions.
-  const own = (playlists.data?.playlists ?? []).filter((p) => p.is_owner && p.kind !== "source_managed" && p.kind !== "smart" && p.id !== payload.playlist_id);
+  // Own and collaborative playlists that take manual additions (the server's access says which).
+  const own = addablePlaylists(playlists.data?.playlists ?? [], payload.playlist_id);
   return (
     <>
         {canCreate && (

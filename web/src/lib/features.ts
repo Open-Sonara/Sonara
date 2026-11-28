@@ -1,5 +1,6 @@
 import {
   Album,
+  ChartColumn,
   ClipboardCheck,
   Clock3,
   Compass,
@@ -24,6 +25,7 @@ export type FeatureKey =
   | "discover"
   | "library"
   | "recent"
+  | "stats"
   | "liked"
   | "albums"
   | "artists"
@@ -81,6 +83,15 @@ export const FEATURES: Record<FeatureKey, Feature> = {
     icon: Clock3,
     phase: null,
     description: "A history of what you listened to, if you keep history collection on.",
+  },
+  stats: {
+    key: "stats",
+    label: "Statistics",
+    href: "/stats",
+    icon: ChartColumn,
+    phase: null,
+    permission: "library.stream",
+    description: "Your listening time, top tracks, artists and genres, and Sonara Wrapped.",
   },
   liked: {
     key: "liked",
@@ -171,6 +182,7 @@ export const SIDEBAR_PRIMARY: FeatureKey[] = ["home", "search", "discover"];
 export const SIDEBAR_LIBRARY: FeatureKey[] = [
   "library",
   "recent",
+  "stats",
   "liked",
   "albums",
   "artists",

@@ -24,6 +24,8 @@
   --color-brand-foreground: var(--brand-foreground);
   /* Accent-coloured text that keeps AA contrast on light surfaces. */
   --color-brand-text: color-mix(in oklab, var(--brand) var(--brand-text-mix), black);
+  /* Chart marks: the accent, one step darker on the dark surface (kept inside the dark lightness band). */
+  --color-chart: color-mix(in oklab, var(--brand) var(--chart-mix), black);
   --color-primary: var(--brand);
   --color-primary-foreground: var(--brand-foreground);
   --color-ring: var(--brand);
@@ -85,6 +87,7 @@
   --brand: #ff7a45;
   --brand-foreground: #1a0b04;
   --brand-text-mix: 55%;
+  --chart-mix: 100%;
 
   --background: #f6f7f9;
   --foreground: #0f1217;
@@ -123,6 +126,7 @@
 /* Dark theme (default) */
 .dark {
   --brand-text-mix: 100%;
+  --chart-mix: 88%;
 
   --background: #0b0d10;
   --foreground: #e8ecf1;

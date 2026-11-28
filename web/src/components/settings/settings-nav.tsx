@@ -5,8 +5,10 @@ import { usePathname } from "next/navigation";
 import {
   Activity,
   AudioWaveform,
+  Bell,
   Compass,
   FolderOpen,
+  Gauge,
   Hash,
   KeyRound,
   Layers,
@@ -17,6 +19,7 @@ import {
   Palette,
   Plug,
   ScrollText,
+  Shield,
   Server,
   ShieldCheck,
   SlidersHorizontal,
@@ -41,15 +44,19 @@ export interface SettingsSection {
 
 export const ACCOUNT_SECTIONS: SettingsSection[] = [
   { href: "/settings/profile", label: "Profile", icon: UserRound },
+  { href: "/settings/account", label: "Account", icon: KeyRound },
   { href: "/settings/appearance", label: "Appearance", icon: Palette },
   { href: "/settings/playback", label: "Playback", icon: SlidersHorizontal },
   { href: "/settings/devices", label: "Devices", icon: MonitorSpeaker, permission: "library.stream" },
   { href: "/settings/recommendations", label: "Recommendations", icon: Compass },
+  { href: "/settings/notifications", label: "Notifications", icon: Bell },
+  { href: "/settings/privacy", label: "Privacy", icon: Shield },
   { href: "/settings/sessions", label: "Sessions", icon: MonitorSmartphone },
   { href: "/settings/integrations", label: "Integrations", icon: Plug },
 ];
 
 export const ADMIN_SECTIONS: SettingsSection[] = [
+  { href: "/settings/overview", label: "Overview", icon: Gauge, permission: "system.view" },
   { href: "/settings/users", label: "Users", icon: Users, permission: "users.manage" },
   { href: "/settings/invites", label: "Invites", icon: Mail, permission: "users.manage" },
   { href: "/settings/library", label: "Library folders", icon: FolderOpen, permission: "library.manage" },
@@ -60,6 +67,7 @@ export const ADMIN_SECTIONS: SettingsSection[] = [
   { href: "/settings/lyrics", label: "Lyrics", icon: MicVocal, permission: "metadata.edit" },
   { href: "/settings/acquisition", label: "Acquisition", icon: ShieldCheck, permission: "acquisition.manage" },
   { href: "/settings/server", label: "Server settings", icon: Server, permission: "system.manage" },
+  { href: "/settings/sso", label: "Single sign-on", icon: KeyRound, permission: "system.manage" },
   { href: "/settings/system", label: "System status", icon: Activity, permission: "system.view" },
   { href: "/settings/audit", label: "Audit log", icon: ScrollText, permission: "audit.view" },
 ];

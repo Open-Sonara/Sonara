@@ -87,7 +87,8 @@ test.describe("player surfaces at 360px", () => {
     await expect(page.getByTestId("device-row").filter({ hasText: "This device" })).toBeVisible({ timeout: 15_000 });
     await noOverflow();
 
-    const album = await findAlbum(page.request, 1);
+    // An album whose tracks decode: the one-track fixture album holds a stub file that "ends" at 0:00.
+    const album = await findAlbum(page.request, 2);
     test.skip(!album, "Needs an album. Set E2E_LIBRARY_PATH when running the setup project.");
     await page.goto(`/albums/${album!.id}`);
     await page.getByTestId("collection-play").click();
@@ -113,5 +114,65 @@ test.describe("player surfaces at 360px", () => {
     await expect(playPause).toBeVisible();
     if ((await playPause.getAttribute("aria-label")) === "Pause") await playPause.click();
     await expect(playPause).toHaveAttribute("aria-label", "Play");
+  });
+});
+
+test.describe("sharing, notifications, privacy and statistics at 360px", () => {
+  test.use({ viewport: { width: 360, height: 780 } });
+
+  test("the bell panel, the share dialog, the activity tab and notification settings fit a small phone", async ({ page }) => {
+    await login(page);
+    const width = 360;
+    const noOverflow = async () => expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+    const onScreen = async (locator: Locator) => {
+      await expect(locator).toBeVisible();
+      const box = (await locator.boundingBox())!;
+      expect(box.x).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width).toBeLessThanOrEqual(width);
+    };
+    const token = (await page.context().cookies()).find((c) => c.name === "sonara_csrf")?.value ?? "";
+    const made = await page.request.post("/api/v1/playlists", { data: { name: "E2E narrow sharing" }, headers: { "X-CSRF-Token": token } });
+    expect(made.ok()).toBeTruthy();
+    const { id } = (await made.json()) as { id: string };
+    try {
+      await page.getByTestId("notification-bell").click();
+      await onScreen(page.getByTestId("notification-panel"));
+      await page.keyboard.press("Escape");
+
+      await page.goto(`/playlists/${id}`);
+      await page.getByRole("tab", { name: "Activity" }).click();
+      await expect(page.getByTestId("playlist-activity")).toContainText("You created the playlist");
+      await noOverflow();
+      await page.getByTestId("playlist-share").click();
+      const dialog = page.getByTestId("share-dialog");
+      await onScreen(dialog);
+      expect(await dialog.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+      await page.keyboard.press("Escape");
+
+      await page.goto("/settings/notifications");
+      await expect(page.getByTestId("notification-categories")).toBeVisible();
+      await noOverflow();
+      await page.goto("/settings/privacy");
+      await expect(page.getByTestId("download-my-data")).toBeVisible();
+      await noOverflow();
+      for (const [path, testId] of [
+        ["/settings/account", "two-factor-status"],
+        ["/settings/overview", "overview-tracks"],
+        ["/settings/sso", "oidc-redirect-uri"],
+      ] as const) {
+        await page.goto(path);
+        await expect(page.getByTestId(testId)).toBeVisible();
+        await noOverflow();
+      }
+      await page.goto(`/playlists/${id}`);
+      await expect(page.getByRole("combobox", { name: "Filter by genre" })).toBeVisible();
+      await noOverflow();
+      await page.goto("/stats?period=all");
+      await expect(page.getByRole("heading", { name: "Listening statistics" })).toBeVisible();
+      await expect(page.getByTestId("stats-overview").or(page.getByText("No listening in this period"))).toBeVisible();
+      await noOverflow();
+    } finally {
+      await page.request.delete(`/api/v1/playlists/${id}`, { headers: { "X-CSRF-Token": token } });
+    }
   });
 });

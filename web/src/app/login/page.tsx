@@ -1,13 +1,59 @@
 "use client";
 
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
+import { Suspense } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { KeyRound } from "lucide-react";
 import { AuthCard } from "@/components/auth/auth-card";
+import { FormAlert } from "@/components/auth/form-alert";
 import { LoginForm } from "@/components/auth/login-form";
 import { Gate } from "@/components/layout/gate";
 import { CenteredCardSkeleton } from "@/components/layout/skeletons";
-import { systemApi } from "@/lib/api/endpoints";
+import { Button } from "@/components/ui/button";
+import { authApi, oidcStartUrl, systemApi } from "@/lib/api/endpoints";
 import { queryKeys } from "@/lib/api/query-keys";
+import { oidcErrorMessage } from "@/lib/auth/login-steps";
+
+/** Only same-site paths are passed on as `next` (the server checks too). */
+function safeNext(value: string | null): string {
+  return value && value.startsWith("/") && !value.startsWith("//") ? value : "/";
+}
+
+/** `/login?error=<code>` after single sign-on. */
+function SingleSignOnError() {
+  const error = oidcErrorMessage(useSearchParams().get("error"));
+  if (!error) return null;
+  return (
+    <FormAlert className="mb-4">
+      <span data-testid="sso-error">{error}</span>
+    </FormAlert>
+  );
+}
+
+function SingleSignOn() {
+  const params = useSearchParams();
+  const oidc = useQuery({ queryKey: queryKeys.oidcStatus, queryFn: authApi.oidc, staleTime: 60_000, retry: false });
+  return (
+    <>
+      {oidc.data?.enabled && (
+        <div className="mt-5 grid gap-4">
+          <div className="flex items-center gap-3 text-xs text-muted-foreground" aria-hidden>
+            <span className="h-px flex-1 bg-border" />
+            or
+            <span className="h-px flex-1 bg-border" />
+          </div>
+          {/* A plain link, not a form: the CSP's form-action would also apply to the provider redirect. */}
+          <Button asChild variant="outline" size="lg" className="w-full">
+            <a href={oidcStartUrl(safeNext(params.get("next")))} data-testid="sso-button">
+              <KeyRound aria-hidden /> Sign in with {oidc.data.provider_name}
+            </a>
+          </Button>
+        </div>
+      )}
+    </>
+  );
+}
 
 function LoginView() {
   const info = useQuery({ queryKey: queryKeys.systemInfo, queryFn: systemApi.info, staleTime: 60_000 });
@@ -29,7 +75,13 @@ function LoginView() {
       }
     >
       {/* The gate redirects to ?next= (or home) as soon as the session is stored. */}
+      <Suspense>
+        <SingleSignOnError />
+      </Suspense>
       <LoginForm />
+      <Suspense>
+        <SingleSignOn />
+      </Suspense>
     </AuthCard>
   );
 }

@@ -71,6 +71,14 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
   spelling-insensitive matching, aliases, an ignore list, review-flagged genres from unknown tags, and
   create/rename/re-parent/merge/delete; tracks and albums filterable by genre (including sub-genres), uncategorized
   and era (decades from release years, future decades automatic). Files scanned before the upgrade are re-read once.
+- Web UI for Phase 9: a share dialog (who can open a playlist, viewers and collaborators with their rights),
+  playlist badges, "added by", an activity tab and a people tab, "Shared with you" in the sidebar; a notification
+  bell with live updates, a notifications page and per-category settings; webhooks (Discord and signed generic)
+  with tests and status; a statistics page with charts and top lists; Wrapped for years and months with a
+  downloadable share card that never shows the server's address; privacy settings (history collection, deleting
+  recent history, downloading your data); two-factor setup and the code step at sign-in; single sign-on (sign-in
+  button, linked accounts, administrator settings); an administration overview with configuration export;
+  content restrictions in user editing; playlist covers, merging and a genre filter.
 - A wrong two-factor code now answers `invalid_code`, and an expired or closed sign-in challenge
   `challenge_expired`, instead of both being `invalid_credentials`.
 - Playlist covers and merging: upload a custom cover (or go back to the generated mosaic), and merge other

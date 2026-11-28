@@ -17,6 +17,7 @@ import { MobileTabBar } from "./mobile-tab-bar";
 import { RightPanel } from "./right-panel";
 import { Sidebar } from "./sidebar";
 import { UserMenu } from "./user-menu";
+import { NotificationBell } from "@/components/notifications/notification-center";
 
 /** Transparent over the page header; gains a backdrop once the page scrolls. */
 function useScrolled(): boolean {
@@ -48,7 +49,8 @@ function TopBar() {
       >
         <SonaraLogo markClassName="size-5" />
       </Link>
-      <div className="ml-auto">
+      <div className="ml-auto flex items-center gap-1">
+        <NotificationBell />
         <UserMenu />
       </div>
     </header>

@@ -20,6 +20,8 @@ export const SETTINGS_GROUP_LABELS: Record<AnySettingsGroup, string> = {
   metadata: "Metadata precedence",
   analysis: "Analysis settings",
   lyrics: "Lyrics settings",
+  notifications: "Notification settings",
+  oidc: "Single sign-on settings",
 };
 
 /**

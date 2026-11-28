@@ -70,8 +70,20 @@ export interface User {
   roles: string[];
   permissions: string[];
   history_enabled: boolean;
+  /** Two-factor sign-in is on. */
+  two_factor_enabled?: boolean;
+  /** False for single sign-on accounts that never set a password. */
+  password_set?: boolean;
+  restrictions?: UserRestrictions;
   created_at: ISODateTime;
   last_login_at: ISODateTime | null;
+}
+
+/** Content restrictions an administrator sets; enforced by the server. */
+export interface UserRestrictions {
+  hide_explicit: boolean;
+  /** Empty = every library folder. */
+  library_root_ids: UUID[];
 }
 
 export type ThemeMode = "dark" | "light" | "system";
@@ -126,7 +138,8 @@ export interface RegisterRequest {
 }
 
 export interface ChangePasswordRequest {
-  current_password: string;
+  /** Omitted when the account has no password yet (single sign-on). */
+  current_password?: string;
   new_password: string;
 }
 
@@ -165,6 +178,7 @@ export interface UpdateUserRequest {
   is_active?: boolean;
   roles?: string[];
   password?: string;
+  restrictions?: UserRestrictions;
 }
 
 export type InviteStatus = "pending" | "used" | "expired" | "revoked";
@@ -570,6 +584,26 @@ export type TrackSort = "title" | "added";
 
 export type PlaylistVisibility = "private" | "authenticated" | "shared";
 
+/** A user as playlists show them (owner, member, who added an entry, activity actor). */
+export interface PlaylistPerson {
+  id: UUID;
+  username: string;
+  display_name: string;
+}
+
+export type PlaylistRole = "owner" | "collaborator" | "viewer" | "public";
+
+/** What the signed-in user can do with a playlist. */
+export interface PlaylistAccess {
+  role: PlaylistRole;
+  can_edit: boolean;
+  can_share: boolean;
+  can_add: boolean;
+  can_remove: boolean;
+  can_remove_own: boolean;
+  can_reorder: boolean;
+}
+
 export interface Playlist {
   id: UUID;
   name: string;
@@ -578,8 +612,10 @@ export interface Playlist {
   folder_id: UUID | null;
   visibility: PlaylistVisibility;
   collaborative: boolean;
-  owner: { id: UUID; username: string; display_name: string };
+  owner: PlaylistPerson;
   is_owner: boolean;
+  access: PlaylistAccess;
+  member_count: number;
   entry_count: number;
   duration_ms: number;
   version: number;
@@ -608,6 +644,7 @@ export interface PlaylistEntry {
   position: string;
   added_at: ISODateTime;
   added_by: UUID | null;
+  added_by_user: PlaylistPerson | null;
   track: ApiTrack | null;
   unavailable_title: string | null;
   unavailable_artist: string | null;
@@ -937,6 +974,8 @@ export interface MatchingSettings {
 
 /** Every editable settings group (GET/PUT /settings/{group}). */
 export interface SettingsGroups extends AllSettings {
+  notifications: NotificationServerSettings;
+  oidc: OidcSettings;
   acquisition: AcquisitionSettings;
   matching: MatchingSettings;
   integrations: IntegrationSettings;
@@ -1719,4 +1758,334 @@ export interface ConnectStatus {
   devices: Device[];
   active_device_id: UUID | null;
   state: ConnectState | null;
+}
+
+// ---------------------------------------------------------------------------
+// Playlist sharing, activity and notifications (Phase 9)
+
+export type MemberRole = "viewer" | "collaborator";
+
+export interface PlaylistMember {
+  user: PlaylistPerson;
+  role: MemberRole;
+  can_remove: boolean;
+  can_reorder: boolean;
+  added_at: ISODateTime;
+}
+
+export interface PlaylistMembers {
+  owner: PlaylistPerson;
+  visibility: PlaylistVisibility;
+  members: PlaylistMember[];
+}
+
+export interface MemberRequest {
+  role: MemberRole;
+  can_remove?: boolean;
+  can_reorder?: boolean;
+}
+
+export type PlaylistActivityAction =
+  | "created"
+  | "duplicated"
+  | "renamed"
+  | "description_changed"
+  | "visibility_changed"
+  | "tracks_added"
+  | "tracks_removed"
+  | "reordered"
+  | "member_added"
+  | "member_updated"
+  | "member_removed"
+  | "member_left";
+
+export interface PlaylistActivity {
+  id: UUID;
+  /** One of PlaylistActivityAction; unknown actions from newer servers are possible. */
+  action: string;
+  actor: PlaylistPerson | null;
+  details: Record<string, unknown>;
+  created_at: ISODateTime;
+  updated_at: ISODateTime;
+}
+
+export type NotificationCategory = "playlists" | "imports" | "subscriptions" | "downloads" | "library" | "system" | "account";
+
+export interface AppNotification {
+  id: UUID;
+  category: NotificationCategory | string;
+  title: string;
+  body: string;
+  data: Record<string, unknown>;
+  count: number;
+  read: boolean;
+  created_at: ISODateTime;
+  updated_at: ISODateTime;
+}
+
+export interface NotificationsPage {
+  items: AppNotification[];
+  next_cursor: string | null;
+  unread_count: number;
+}
+
+export interface NotificationCategorySetting {
+  key: string;
+  label: string;
+  description: string;
+  muted: boolean;
+  mutable: boolean;
+}
+
+export interface NotificationSettings {
+  categories: NotificationCategorySetting[];
+}
+
+// ---------------------------------------------------------------------------
+// Listening statistics and Sonara Wrapped (Phase 9b)
+
+export type StatsRange = "7d" | "30d" | "90d" | "365d" | "all";
+
+/** A period: a range, or a calendar year or month, in the listener's time zone. */
+export interface StatsPeriodQuery {
+  range?: StatsRange;
+  year?: number;
+  month?: number;
+  tz: string;
+}
+
+export interface StatsPeriod {
+  key: string;
+  start: ISODateTime | null;
+  end: ISODateTime;
+  first_day: string;
+  last_day: string;
+  days: number;
+  tz: string;
+}
+
+export interface Streak {
+  days: number;
+  start: string | null;
+  end: string | null;
+}
+
+export interface StatsOverview {
+  period: StatsPeriod;
+  listening_ms: number;
+  plays: number;
+  completed: number;
+  skips: number;
+  tracks: number;
+  artists: number;
+  albums: number;
+  active_days: number;
+  daily_average_ms: number;
+  current_streak: Streak;
+  longest_streak: Streak;
+  top_hour: number | null;
+  genre_count: number;
+  genre_diversity: number | null;
+  new_artists: number;
+  first_played_at: ISODateTime | null;
+  history_enabled: boolean;
+}
+
+export interface StatsArtistCard {
+  id: UUID;
+  name: string;
+  artwork_url: string | null;
+}
+
+export interface StatsAlbumCard {
+  id: UUID;
+  title: string;
+  artist: string;
+  year: number | null;
+  artwork_url: string | null;
+}
+
+export interface TrackStat {
+  track: ApiTrack;
+  plays: number;
+  listening_ms: number;
+  skips: number;
+  last_played_at: ISODateTime | null;
+}
+
+export interface ArtistStat {
+  artist: StatsArtistCard;
+  plays: number;
+  listening_ms: number;
+  tracks: number;
+}
+
+export interface AlbumStat {
+  album: StatsAlbumCard;
+  plays: number;
+  listening_ms: number;
+}
+
+export interface GenreStat {
+  genre: { id: UUID; name: string; slug: string };
+  plays: number;
+  listening_ms: number;
+  share: number;
+}
+
+export interface GenreStats {
+  period: StatsPeriod;
+  items: GenreStat[];
+  genre_count: number;
+  diversity: number | null;
+}
+
+export type HistoryBucket = "hour" | "weekday" | "day" | "month" | "year";
+
+export interface BucketStat {
+  key: string;
+  plays: number;
+  listening_ms: number;
+}
+
+export interface StatsHistory {
+  period: StatsPeriod;
+  bucket: HistoryBucket;
+  items: BucketStat[];
+}
+
+export interface Discovery {
+  artist: StatsArtistCard;
+  first_played_at: ISODateTime;
+  plays: number;
+}
+
+export interface Wrapped {
+  period: StatsPeriod;
+  available: boolean;
+  listening_ms: number;
+  minutes: number;
+  plays: number;
+  completed: number;
+  skips: number;
+  tracks: number;
+  artists: number;
+  albums: number;
+  active_days: number;
+  new_artists: number;
+  top_tracks: TrackStat[];
+  top_artists: ArtistStat[];
+  top_albums: AlbumStat[];
+  top_genres: GenreStat[];
+  genre_count: number;
+  genre_diversity: number | null;
+  top_hour: number | null;
+  top_weekday: number | null;
+  busiest_day: BucketStat | null;
+  longest_streak: Streak;
+  first_play: { track: ApiTrack | null; played_at: ISODateTime } | null;
+  months: BucketStat[];
+  previous_listening_ms: number | null;
+}
+
+export interface WrappedYear {
+  year: number;
+  plays: number;
+  months: { month: number; plays: number }[];
+}
+
+// ---------------------------------------------------------------------------
+// Webhooks, two-factor sign-in, single sign-on (Phase 9c/9d) and administration (9e)
+
+export interface NotificationServerSettings {
+  webhooks_enabled: boolean;
+  allow_private_networks: boolean;
+}
+
+export interface OidcSettings {
+  enabled: boolean;
+  provider_name: string;
+  issuer: string | null;
+  client_id: string | null;
+  scopes: string;
+  username_claim: string;
+  auto_register: boolean;
+  default_role: string;
+  link_by_email: boolean;
+  groups_claim: string;
+  allowed_groups: string[];
+}
+
+export type WebhookKind = "discord" | "generic";
+
+export interface Webhook {
+  id: UUID;
+  name: string;
+  kind: WebhookKind;
+  url_hint: string;
+  categories: string[];
+  enabled: boolean;
+  signed: boolean;
+  last_status: "ok" | "retrying" | "failed" | null;
+  last_error: string | null;
+  last_sent_at: ISODateTime | null;
+  failures: number;
+  created_at: ISODateTime;
+}
+
+export interface WebhookCreateRequest {
+  name: string;
+  kind: WebhookKind;
+  url: string;
+  categories: string[];
+}
+
+export interface WebhookTestResult {
+  ok: boolean;
+  status_code: number | null;
+  error: string | null;
+  webhook: Webhook;
+}
+
+export interface TwoFactorStatus {
+  enabled: boolean;
+  enabled_at: ISODateTime | null;
+  recovery_codes_left: number;
+  available: boolean;
+}
+
+export interface TwoFactorSetup {
+  secret: string;
+  otpauth_url: string;
+  qr_svg: string;
+}
+
+export interface OidcStatus {
+  enabled: boolean;
+  provider_name: string;
+}
+
+export interface LinkedIdentity {
+  id: UUID;
+  provider: string;
+  issuer: string;
+  email: string | null;
+  created_at: ISODateTime;
+  last_login_at: ISODateTime | null;
+}
+
+export interface AdminOverview {
+  version: string;
+  generated_at: ISODateTime;
+  library: { tracks: number; missing_tracks: number; albums: number; artists: number; playlists: number; audio_files: number; audio_bytes: number };
+  people: { users: number; active_users: number; signed_in_last_24h: number; with_sessions: number };
+  playback: { devices_online: number; users_online: number; playing_now: number };
+  jobs: {
+    downloads: { queued: number; running: number; awaiting_approval: number; failed_last_7_days: number };
+    imports_active: number;
+    recent_imports: { id: UUID; name: string; state: string; total: number; matched: number; finished_at: ISODateTime | null }[];
+    last_scan: { state: string; kind: string; created_at: ISODateTime; finished_at: ISODateTime | null; files_added: number; files_missing: number; errors: number } | null;
+    failing_tasks: { task: string; error: string | null; last_run_at: ISODateTime | null }[];
+    failing_subscriptions: number;
+  };
 }
