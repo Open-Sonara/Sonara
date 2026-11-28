@@ -9,11 +9,14 @@ from fastapi import APIRouter, Depends, Query, Response, status
 from pydantic import Field
 
 from sonara.api.deps import DB, CurrentUser, require
+from sonara.api.v1._playlists import playlist_out, playlist_outs
 from sonara.api.v1._tracks import track_outs
+from sonara.core.errors import Forbidden, NotFound
 from sonara.core.pagination import DEFAULT_LIMIT, MAX_LIMIT
 from sonara.models import Playlist, User
 from sonara.schemas.common import Items, Page, Schema
 from sonara.schemas.playlists import (
+    ActivityOut,
     AddTracksIn,
     AddTracksOut,
     DuplicateIn,
@@ -25,10 +28,14 @@ from sonara.schemas.playlists import (
     LikedTrackOut,
     ListeningEventIn,
     ListeningEventOut,
+    MemberIn,
+    MemberOut,
+    MembersOut,
     MoveEntriesIn,
     PlaylistCreateIn,
     PlaylistEntryOut,
     PlaylistOut,
+    PlaylistOwner,
     PlaylistUpdateIn,
     QueueContext,
     QueueOut,
@@ -47,8 +54,7 @@ Cursor = Annotated[str | None, Query(max_length=512)]
 
 
 def _out(db: DB, playlist: Playlist, user: User) -> PlaylistOut:
-    covers = svc.cover_artwork_ids(db, [playlist.id]).get(playlist.id, [])
-    return PlaylistOut.from_playlist(playlist, user.id, covers)
+    return playlist_out(db, user, playlist)
 
 
 # --- playlists ------------------------------------------------------------------------------------------------
@@ -56,11 +62,9 @@ def _out(db: DB, playlist: Playlist, user: User) -> PlaylistOut:
 
 @router.get("/playlists", response_model=LibrarySidebar)
 def list_playlists(db: DB, user: CurrentUser) -> LibrarySidebar:
-    playlists = svc.list_playlists(db, user)
-    covers = svc.cover_artwork_ids(db, [p.id for p in playlists])
     return LibrarySidebar(
         folders=[FolderOut.from_folder(f) for f in svc.list_folders(db, user)],
-        playlists=[PlaylistOut.from_playlist(p, user.id, covers.get(p.id)) for p in playlists],
+        playlists=playlist_outs(db, user, svc.list_playlists(db, user)),
         liked_count=playback.liked_count(db, user),
     )
 
@@ -91,8 +95,13 @@ def get_playlist(playlist_id: uuid.UUID, db: DB, user: CurrentUser) -> PlaylistO
 
 @router.patch("/playlists/{playlist_id}", response_model=PlaylistOut)
 def update_playlist(playlist_id: uuid.UUID, body: PlaylistUpdateIn, db: DB, user: CurrentUser) -> PlaylistOut:
-    playlist = svc.get_editable(db, playlist_id, user, body.expected_version)
     fields = {k: getattr(body, k) for k in body.model_fields_set if k != "expected_version"}
+    if set(fields) <= {"visibility"}:
+        # Sharing settings can change on any playlist the user owns, including source-managed ones.
+        playlist = svc.get_shareable(db, playlist_id, user)
+        svc._check_version(playlist, body.expected_version)
+    else:
+        playlist = svc.get_editable(db, playlist_id, user, body.expected_version)
     return _out(db, svc.update_playlist(db, playlist, user, fields=fields), user)
 
 
@@ -122,15 +131,23 @@ def list_entries(
     )
     tracks = [e.track for e in entries if e.track is not None and e.track.available]
     outs = {t.id: t for t in track_outs(db, user, tracks)}
+    people = svc.users_by_id(db, [e.added_by_id for e in entries])
     return Page(
-        items=[PlaylistEntryOut.from_entry(e, outs.get(e.track_id) if e.track_id else None) for e in entries],
+        items=[
+            PlaylistEntryOut.from_entry(
+                e,
+                outs.get(e.track_id) if e.track_id else None,
+                people.get(e.added_by_id) if e.added_by_id else None,
+            )
+            for e in entries
+        ],
         next_cursor=next_cursor,
     )
 
 
 @router.post("/playlists/{playlist_id}/tracks", response_model=AddTracksOut)
 def add_tracks(playlist_id: uuid.UUID, body: AddTracksIn, db: DB, user: CurrentUser) -> AddTracksOut:
-    playlist = svc.get_editable(db, playlist_id, user, body.expected_version)
+    playlist, _ = svc.get_for_entries(db, playlist_id, user, "add", body.expected_version)
     result = svc.add_tracks(
         db,
         playlist,
@@ -153,27 +170,24 @@ def add_tracks(playlist_id: uuid.UUID, body: AddTracksIn, db: DB, user: CurrentU
 
 @router.delete("/playlists/{playlist_id}/entries/{entry_id}", response_model=PlaylistOut)
 def remove_entry(playlist_id: uuid.UUID, entry_id: uuid.UUID, db: DB, user: CurrentUser) -> PlaylistOut:
-    playlist = svc.get_editable(db, playlist_id, user)
-    if svc.remove_entries(db, playlist, [entry_id]) == 0:
-        from sonara.core.errors import NotFound
-
+    playlist, rights = svc.get_for_entries(db, playlist_id, user, "remove")
+    if svc.remove_entries(db, playlist, [entry_id], actor=user, rights=rights) == 0:
         raise NotFound("Entry not found.")
     return _out(db, playlist, user)
 
 
 @router.post("/playlists/{playlist_id}/entries/remove", response_model=PlaylistOut)
 def remove_entries(playlist_id: uuid.UUID, body: RemoveEntriesIn, db: DB, user: CurrentUser) -> PlaylistOut:
-    playlist = svc.get_editable(db, playlist_id, user, body.expected_version)
-    svc.remove_entries(db, playlist, body.entry_ids)
+    playlist, rights = svc.get_for_entries(db, playlist_id, user, "remove", body.expected_version)
+    svc.remove_entries(db, playlist, body.entry_ids, actor=user, rights=rights)
     return _out(db, playlist, user)
 
 
 @router.patch("/playlists/{playlist_id}/order", response_model=PlaylistOut)
 def move_entries(playlist_id: uuid.UUID, body: MoveEntriesIn, db: DB, user: CurrentUser) -> PlaylistOut:
-    playlist = svc.get_editable(db, playlist_id, user, body.expected_version)
-    svc.move_entries(
-        db, playlist, body.entry_ids, before_entry_id=body.before_entry_id, after_entry_id=body.after_entry_id
-    )
+    playlist, _ = svc.get_for_entries(db, playlist_id, user, "reorder", body.expected_version)
+    svc.move_entries(db, playlist, body.entry_ids, before_entry_id=body.before_entry_id,
+                     after_entry_id=body.after_entry_id, actor=user)  # fmt: skip
     return _out(db, playlist, user)
 
 
@@ -199,6 +213,68 @@ def export(
         media_type=f"{exported.media_type}; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="{exported.filename}"'},
     )
+
+
+# --- sharing and activity -------------------------------------------------------------------------------------
+
+
+def _members_out(db: DB, playlist: Playlist) -> MembersOut:
+    return MembersOut(
+        owner=PlaylistOwner.from_user(playlist.owner),
+        visibility=playlist.visibility,
+        members=[MemberOut.from_member(m) for m in svc.members(db, playlist)],
+    )
+
+
+@router.get("/people", response_model=Items[PlaylistOwner])
+def people(
+    db: DB, user: Creator, q: Annotated[str, Query(max_length=64)] = "",
+    limit: Annotated[int, Query(ge=1, le=50)] = 20,
+) -> Items[PlaylistOwner]:  # fmt: skip
+    """Other active users to share playlists with, matched by username or display name."""
+    return Items(items=[PlaylistOwner.from_user(u) for u in svc.find_people(db, user, q, limit=limit)])
+
+
+@router.get("/playlists/{playlist_id}/members", response_model=MembersOut)
+def list_members(playlist_id: uuid.UUID, db: DB, user: CurrentUser) -> MembersOut:
+    """Who the playlist is shared with. Visible to the owner and to the people on the list."""
+    playlist = svc.get_visible(db, playlist_id, user)
+    rights = svc.access(db, playlist, user)
+    if rights is None or rights.role == "public":
+        raise Forbidden("Only the owner and the people it's shared with can see who has access.")
+    return _members_out(db, playlist)
+
+
+@router.put("/playlists/{playlist_id}/members/{member_id}", response_model=MembersOut)
+def set_member(
+    playlist_id: uuid.UUID, member_id: uuid.UUID, body: MemberIn, db: DB, user: CurrentUser
+) -> MembersOut:
+    playlist = svc.get_shareable(db, playlist_id, user)
+    svc.set_member(db, playlist, user, member_id, role=body.role, can_remove=body.can_remove,
+                   can_reorder=body.can_reorder)  # fmt: skip
+    return _members_out(db, playlist)
+
+
+@router.delete("/playlists/{playlist_id}/members/{member_id}", status_code=status.HTTP_204_NO_CONTENT)
+def remove_member(playlist_id: uuid.UUID, member_id: uuid.UUID, db: DB, user: CurrentUser) -> Response:
+    """The owner removes someone, or members remove themselves to leave a playlist."""
+    playlist = (
+        svc.get_visible(db, playlist_id, user)
+        if member_id == user.id
+        else svc.get_shareable(db, playlist_id, user)
+    )
+    svc.remove_member(db, playlist, user, member_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/playlists/{playlist_id}/activity", response_model=Page[ActivityOut])
+def playlist_activity(
+    playlist_id: uuid.UUID, db: DB, user: CurrentUser, limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    cursor: Cursor = None,
+) -> Page[ActivityOut]:  # fmt: skip
+    playlist = svc.get_visible(db, playlist_id, user)
+    rows, next_cursor = svc.activity(db, playlist, limit=limit, cursor=cursor)
+    return Page(items=[ActivityOut.from_activity(a) for a in rows], next_cursor=next_cursor)
 
 
 # --- folders --------------------------------------------------------------------------------------------------

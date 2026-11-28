@@ -51,8 +51,15 @@ class Notification(UUIDPrimaryKey, CreatedAt, Base):
     body: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
     data: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
     read_at: Mapped[datetime | None]
+    # Unread notifications with the same key are merged ("Sam added 5 tracks" instead of five rows).
+    group_key: Mapped[str | None] = mapped_column(String(160))
+    count: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
+    updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), nullable=False)
 
-    __table_args__ = (Index("ix_notifications_user_created", "user_id", "created_at"),)
+    __table_args__ = (
+        Index("ix_notifications_user_created", "user_id", "created_at"),
+        Index("ix_notifications_unread", "user_id", "group_key", postgresql_where=text("read_at IS NULL")),
+    )
 
 
 class ScheduledTask(UUIDPrimaryKey, Timestamps, Base):

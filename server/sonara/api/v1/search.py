@@ -7,7 +7,7 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Query, Response, status
 from pydantic import Field
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from sonara.api.deps import DB, require
@@ -18,6 +18,7 @@ from sonara.schemas.library import TrackOut
 from sonara.services.discovery import query as phrase
 from sonara.services.discovery import rules as rule_engine
 from sonara.services.library.text import fold, search_key
+from sonara.services.playlists import visible_clause
 
 router = APIRouter(prefix="/search", tags=["library"])
 Viewer = Annotated[User, Depends(require("library.view"))]
@@ -86,8 +87,8 @@ def extras(
     key = search_key(q)
     pattern = f"%{key}%"
     playlists = list(db.scalars(
-        select(Playlist).where(or_(Playlist.owner_id == user.id, Playlist.visibility == "authenticated"),
-                               func.lower(Playlist.name).like(pattern)).order_by(Playlist.name).limit(10)))  # fmt: skip
+        select(Playlist).where(visible_clause(user), func.lower(Playlist.name).like(pattern))
+        .order_by(Playlist.name).limit(10)))  # fmt: skip
     genres = list(
         db.scalars(select(Genre).where(func.lower(Genre.name).like(pattern)).order_by(Genre.name).limit(10))
     )

@@ -8,15 +8,29 @@ import json
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from pathlib import PurePosixPath
 
-from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy import ColumnElement, and_, delete, exists, func, or_, select, update
 from sqlalchemy.orm import Session, selectinload
 
 from sonara.core.errors import BadRequest, Conflict, Forbidden, NotFound, ValidationFailed
 from sonara.core.ordering import key_between, keys_after
 from sonara.core.pagination import decode_cursor, encode_cursor
-from sonara.models import Album, AudioFile, Playlist, PlaylistEntry, PlaylistFolder, Track, TrackArtist, User
+from sonara.core.timeutil import utcnow
+from sonara.models import (
+    Album,
+    AudioFile,
+    Notification,
+    Playlist,
+    PlaylistActivity,
+    PlaylistEntry,
+    PlaylistFolder,
+    PlaylistMember,
+    Track,
+    TrackArtist,
+    User,
+)
 
 MAX_ENTRIES = 10_000
 MAX_FOLDER_DEPTH = 4
@@ -25,15 +39,104 @@ _PARKED = "~tmp"
 
 
 # --- access ------------------------------------------------------------------------------------------------
+#
+# Who can do what with a playlist:
+# * the owner can do everything (entries of smart and source-managed playlists are filled automatically);
+# * with visibility ``authenticated`` every signed-in user can open it;
+# * members can open it unless it is ``private``; collaborators can also add tracks, remove the ones they
+#   added (or any, with ``can_remove``) and reorder (with ``can_reorder``).
+# Changing details, sharing and deleting stay with the owner.
+
+MANUAL_KINDS = ("custom", "imported")
 
 
-def can_view(playlist: Playlist, user: User) -> bool:
-    return playlist.owner_id == user.id or playlist.visibility == "authenticated"
+@dataclass(frozen=True, slots=True)
+class Access:
+    role: str  # owner | collaborator | viewer | public
+    view: bool = True
+    edit: bool = False  # rename, description, folder, delete
+    share: bool = False  # visibility and members
+    add: bool = False
+    remove_any: bool = False
+    remove_own: bool = False
+    reorder: bool = False
+
+
+def _member(db: Session, playlist_id: uuid.UUID, user_id: uuid.UUID) -> PlaylistMember | None:
+    return db.get(PlaylistMember, (playlist_id, user_id))
+
+
+def access_for(playlist: Playlist, user: User, member: PlaylistMember | None) -> Access | None:
+    """The user's rights on ``playlist`` given their membership row, or None if they can't open it."""
+    manual = playlist.kind in MANUAL_KINDS
+    if playlist.owner_id == user.id:
+        return Access("owner", edit=playlist.kind != "source_managed", share=True, add=manual,
+                      remove_any=manual, remove_own=manual, reorder=manual)  # fmt: skip
+    if member is not None and playlist.visibility != "private":
+        if member.role == "collaborator" and manual and user.has_permission("playlists.create"):
+            return Access("collaborator", add=True, remove_any=member.can_remove, remove_own=True,
+                          reorder=member.can_reorder)  # fmt: skip
+        return Access("viewer")
+    if playlist.visibility == "authenticated":
+        return Access("public")
+    return None
+
+
+def access(db: Session, playlist: Playlist, user: User) -> Access | None:
+    member = None if playlist.owner_id == user.id else _member(db, playlist.id, user.id)
+    return access_for(playlist, user, member)
+
+
+def access_map(db: Session, playlists: Sequence[Playlist], user: User) -> dict[uuid.UUID, Access]:
+    others = [p.id for p in playlists if p.owner_id != user.id]
+    members: dict[uuid.UUID, PlaylistMember] = {}
+    if others:
+        members = {
+            m.playlist_id: m
+            for m in db.scalars(
+                select(PlaylistMember).where(
+                    PlaylistMember.user_id == user.id, PlaylistMember.playlist_id.in_(others)
+                )
+            )
+        }
+    result: dict[uuid.UUID, Access] = {}
+    for p in playlists:
+        a = access_for(p, user, members.get(p.id))
+        if a is not None:
+            result[p.id] = a
+    return result
+
+
+def member_counts(db: Session, playlist_ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, int]:
+    if not playlist_ids:
+        return {}
+    return {
+        pid: int(n)
+        for pid, n in db.execute(
+            select(PlaylistMember.playlist_id, func.count())
+            .where(PlaylistMember.playlist_id.in_(playlist_ids))
+            .group_by(PlaylistMember.playlist_id)
+        ).all()
+    }
+
+
+def visible_clause(user: User) -> ColumnElement[bool]:
+    """SQL condition: playlists ``user`` can open."""
+    shared = exists().where(PlaylistMember.playlist_id == Playlist.id, PlaylistMember.user_id == user.id)
+    return or_(
+        Playlist.owner_id == user.id,
+        Playlist.visibility == "authenticated",
+        and_(Playlist.visibility == "shared", shared),
+    )
+
+
+def can_view(db: Session, playlist: Playlist, user: User) -> bool:
+    return access(db, playlist, user) is not None
 
 
 def get_visible(db: Session, playlist_id: uuid.UUID, user: User) -> Playlist:
     playlist = db.get(Playlist, playlist_id)
-    if playlist is None or not can_view(playlist, user):
+    if playlist is None or not can_view(db, playlist, user):
         raise NotFound("Playlist not found.")
     return playlist
 
@@ -43,22 +146,66 @@ def ensure_manual(playlist: Playlist) -> None:
         raise Forbidden(
             "Smart playlists are filled by their rules. Change the rules, or duplicate the playlist."
         )
-
-
-def get_editable(
-    db: Session, playlist_id: uuid.UUID, user: User, expected_version: int | None = None
-) -> Playlist:
-    playlist = get_visible(db, playlist_id, user)
-    if playlist.owner_id != user.id:
-        raise Forbidden("Only the owner can change this playlist.")
     if playlist.kind == "source_managed":
         raise Forbidden("This playlist is managed by a synchronized source and cannot be edited directly.")
+
+
+def _check_version(playlist: Playlist, expected_version: int | None) -> None:
     if expected_version is not None and expected_version != playlist.version:
         raise Conflict(
             "This playlist was changed elsewhere. Reload it and try again.",
             details={"current_version": playlist.version},
         )
+
+
+def _locked(db: Session, playlist_id: uuid.UUID) -> Playlist | None:
+    """Load the playlist holding its row lock, so concurrent edits by collaborators apply one at a time."""
+    db.execute(select(Playlist.id).where(Playlist.id == playlist_id).with_for_update())
+    return db.get(Playlist, playlist_id, populate_existing=True)
+
+
+def get_editable(
+    db: Session, playlist_id: uuid.UUID, user: User, expected_version: int | None = None
+) -> Playlist:
+    """A playlist whose details the user may change (the owner, and not a source-managed playlist)."""
+    playlist = get_visible(db, playlist_id, user)
+    if playlist.owner_id != user.id:
+        raise Forbidden("Only the owner can change this playlist.")
+    if playlist.kind == "source_managed":
+        raise Forbidden("This playlist is managed by a synchronized source and cannot be edited directly.")
+    _check_version(playlist, expected_version)
     return playlist
+
+
+def get_shareable(db: Session, playlist_id: uuid.UUID, user: User) -> Playlist:
+    playlist = get_visible(db, playlist_id, user)
+    if playlist.owner_id != user.id:
+        raise Forbidden("Only the owner can change who this playlist is shared with.")
+    return playlist
+
+
+def get_for_entries(
+    db: Session, playlist_id: uuid.UUID, user: User, need: str, expected_version: int | None = None
+) -> tuple[Playlist, Access]:
+    """Lock a playlist for an entry change (``need`` = add | remove | reorder) and return the user's rights."""
+    playlist = _locked(db, playlist_id)
+    rights = access(db, playlist, user) if playlist is not None else None
+    if playlist is None or rights is None:
+        raise NotFound("Playlist not found.")
+    allowed = {
+        "add": rights.add,
+        "remove": rights.remove_any or rights.remove_own,
+        "reorder": rights.reorder,
+    }[need]
+    if not allowed:
+        if rights.role == "owner":
+            ensure_manual(playlist)
+        if rights.role in ("viewer", "public"):
+            raise Forbidden("Only the owner and collaborators can change this playlist.")
+        ensure_manual(playlist)
+        raise Forbidden("The owner hasn't allowed you to do that in this playlist.")
+    _check_version(playlist, expected_version)
+    return playlist, rights
 
 
 def _touch(db: Session, playlist: Playlist) -> None:
@@ -86,10 +233,8 @@ def _validate_name(name: str) -> str:
 
 
 def _validate_visibility(visibility: str) -> str:
-    if visibility == "shared":
-        raise ValidationFailed({"visibility": ["sharing with selected users arrives in Phase 9"]})
-    if visibility not in ("private", "authenticated"):
-        raise ValidationFailed({"visibility": ["must be 'private' or 'authenticated'"]})
+    if visibility not in ("private", "shared", "authenticated"):
+        raise ValidationFailed({"visibility": ["must be 'private', 'shared' or 'authenticated'"]})
     return visibility
 
 
@@ -108,16 +253,25 @@ def _last_playlist_position(db: Session, user: User, folder_id: uuid.UUID | None
 
 
 def list_playlists(db: Session, user: User) -> list[Playlist]:
-    """The user's own playlists (in sidebar order) followed by playlists others made visible."""
+    """The user's own playlists (in sidebar order), then playlists shared with them, then ones others made
+    visible to everyone."""
     own = list(db.scalars(select(Playlist).where(Playlist.owner_id == user.id).order_by(Playlist.position)))
+    member_of = exists().where(PlaylistMember.playlist_id == Playlist.id, PlaylistMember.user_id == user.id)
+    shared = list(
+        db.scalars(
+            select(Playlist)
+            .where(Playlist.owner_id != user.id, Playlist.visibility != "private", member_of)
+            .order_by(func.lower(Playlist.name))
+        )
+    )
     others = list(
         db.scalars(
             select(Playlist)
-            .where(Playlist.owner_id != user.id, Playlist.visibility == "authenticated")
-            .order_by(Playlist.name)
+            .where(Playlist.owner_id != user.id, Playlist.visibility == "authenticated", ~member_of)
+            .order_by(func.lower(Playlist.name))
         )
     )
-    return own + others
+    return own + shared + others
 
 
 def create_playlist(
@@ -141,6 +295,7 @@ def create_playlist(
     playlist.owner = user
     db.add(playlist)
     db.flush()
+    record_activity(db, playlist, user, "created", {"name": playlist.name})
     return playlist
 
 
@@ -152,11 +307,22 @@ def update_playlist(
     fields: dict[str, object],
 ) -> Playlist:
     if "name" in fields:
-        playlist.name = _validate_name(str(fields["name"]))
+        name = _validate_name(str(fields["name"]))
+        if name != playlist.name:
+            record_activity(db, playlist, user, "renamed", {"from": playlist.name, "to": name})
+            playlist.name = name
     if "description" in fields:
-        playlist.description = str(fields["description"] or "").strip()[:2000]
+        description = str(fields["description"] or "").strip()[:2000]
+        if description != playlist.description:
+            record_activity(db, playlist, user, "description_changed", {})
+            playlist.description = description
     if "visibility" in fields:
-        playlist.visibility = _validate_visibility(str(fields["visibility"]))
+        visibility = _validate_visibility(str(fields["visibility"]))
+        if visibility != playlist.visibility:
+            record_activity(
+                db, playlist, user, "visibility_changed", {"from": playlist.visibility, "to": visibility}
+            )
+            playlist.visibility = visibility
     if "folder_id" in fields:
         folder_id = fields["folder_id"]
         folder = _own_folder(db, folder_id if isinstance(folder_id, uuid.UUID) else None, user)
@@ -333,20 +499,43 @@ def add_tracks(
             db.flush()
             entry_ids.append(entry.id)
         _touch(db, playlist)
+        sample = [{"title": snapshots[i][0], "artist": snapshots[i][1]} for i in ids[:5] if i in snapshots]
+        record_activity(db, playlist, user, "tracks_added", {"count": len(ids), "tracks": sample}, merge=True)
+        _tell_owner(db, playlist, user, "added", len(ids))
     return AddResult(len(ids), skipped, entry_ids)
 
 
-def remove_entries(db: Session, playlist: Playlist, entry_ids: Sequence[uuid.UUID]) -> int:
+def remove_entries(
+    db: Session,
+    playlist: Playlist,
+    entry_ids: Sequence[uuid.UUID],
+    *,
+    actor: User | None = None,
+    rights: Access | None = None,
+) -> int:
+    """Remove entries. A collaborator without ``can_remove`` may only remove entries they added."""
     ensure_manual(playlist)
     if not entry_ids:
         raise ValidationFailed({"entry_ids": ["at least one entry is required"]})
-    result = db.execute(
-        delete(PlaylistEntry).where(PlaylistEntry.playlist_id == playlist.id, PlaylistEntry.id.in_(entry_ids))
-    )
-    removed = int(getattr(result, "rowcount", 0) or 0)
-    if removed:
-        _touch(db, playlist)
-    return removed
+    rows = db.execute(
+        select(PlaylistEntry.id, PlaylistEntry.added_by_id, PlaylistEntry.title_snapshot,
+               PlaylistEntry.artist_snapshot)
+        .where(PlaylistEntry.playlist_id == playlist.id, PlaylistEntry.id.in_(entry_ids))
+    ).all()  # fmt: skip
+    own_only = rights is not None and not rights.remove_any and actor is not None
+    if own_only and any(r.added_by_id != actor.id for r in rows):  # type: ignore[union-attr]
+        raise Forbidden("You can only remove tracks you added to this playlist.")
+    if not rows:
+        return 0
+    db.execute(delete(PlaylistEntry).where(PlaylistEntry.id.in_([r.id for r in rows])))
+    _touch(db, playlist)
+    if actor is not None:
+        sample = [{"title": r.title_snapshot, "artist": r.artist_snapshot} for r in rows[:5]]
+        record_activity(
+            db, playlist, actor, "tracks_removed", {"count": len(rows), "tracks": sample}, merge=True
+        )
+        _tell_owner(db, playlist, actor, "removed", len(rows))
+    return len(rows)
 
 
 def move_entries(
@@ -356,9 +545,10 @@ def move_entries(
     *,
     before_entry_id: uuid.UUID | None,
     after_entry_id: uuid.UUID | None,
+    actor: User | None = None,
 ) -> None:
-    ensure_manual(playlist)
     """Move ``entry_ids`` (in the given order) to sit before/after a reference entry, or to the end."""
+    ensure_manual(playlist)
     if not entry_ids or len(set(entry_ids)) != len(entry_ids):
         raise ValidationFailed({"entry_ids": ["provide distinct entries to move"]})
     if before_entry_id in entry_ids or after_entry_id in entry_ids:
@@ -381,6 +571,8 @@ def move_entries(
     for entry_id, position in zip(entry_ids, keys_after(low, len(entry_ids), before=high), strict=True):
         entries[entry_id].position = position
     _touch(db, playlist)
+    if actor is not None:
+        record_activity(db, playlist, actor, "reordered", {"count": len(entry_ids)}, merge=True)
 
 
 ENTRY_SORTS = ("position", "title", "artist", "album", "duration", "added")
@@ -488,7 +680,251 @@ def duplicate_playlist(db: Session, playlist: Playlist, user: User, *, name: str
         )
     db.flush()
     _touch(db, copy)
+    record_activity(db, copy, user, "duplicated", {"from": playlist.name})
     return copy
+
+
+# --- sharing ---------------------------------------------------------------------------------------------------
+
+
+def find_people(db: Session, user: User, q: str, *, limit: int = 20) -> list[User]:
+    """Active users other than user whose username or display name contains q."""
+    stmt = select(User).where(User.id != user.id, User.is_active.is_(True))
+    needle = q.strip().lower()
+    if needle:
+        escaped = needle.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        pattern = f"%{escaped}%"
+        stmt = stmt.where(
+            or_(
+                func.lower(User.username).like(pattern, escape="\\"),
+                func.lower(User.display_name).like(pattern, escape="\\"),
+            )
+        )
+    return list(db.scalars(stmt.order_by(func.lower(User.display_name)).limit(limit)))
+
+
+def members(db: Session, playlist: Playlist) -> list[PlaylistMember]:
+    return list(
+        db.scalars(
+            select(PlaylistMember)
+            .where(PlaylistMember.playlist_id == playlist.id)
+            .order_by(PlaylistMember.role.desc(), PlaylistMember.created_at)
+        )
+    )
+
+
+def _member_details(member: PlaylistMember) -> dict[str, object]:
+    return {
+        "user": {"id": str(member.user_id), "name": member.user.display_name},
+        "role": member.role,
+        "can_remove": member.can_remove,
+        "can_reorder": member.can_reorder,
+    }
+
+
+def set_member(
+    db: Session,
+    playlist: Playlist,
+    owner: User,
+    user_id: uuid.UUID,
+    *,
+    role: str,
+    can_remove: bool = False,
+    can_reorder: bool = False,
+) -> PlaylistMember:
+    """Share ``playlist`` with a user, or change what they can do. A private playlist becomes ``shared``."""
+    if role not in ("viewer", "collaborator"):
+        raise ValidationFailed({"role": ["must be 'viewer' or 'collaborator'"]})
+    if user_id == playlist.owner_id:
+        raise ValidationFailed({"user_id": ["the owner already has full access"]})
+    target = db.get(User, user_id)
+    if target is None or not target.is_active:
+        raise ValidationFailed({"user_id": ["user not found"]})
+    if role == "collaborator":
+        if playlist.kind not in MANUAL_KINDS:
+            raise ValidationFailed(
+                {"role": ["this playlist is filled automatically, so it can only be shared to view"]}
+            )
+        if not target.has_permission("playlists.create"):
+            raise ValidationFailed({"role": [f"{target.display_name} isn't allowed to edit playlists"]})
+    else:
+        can_remove = can_reorder = False
+    member = _member(db, playlist.id, user_id)
+    previous = member.role if member else None
+    changed = member is None or (member.role, member.can_remove, member.can_reorder) != (
+        role,
+        can_remove,
+        can_reorder,
+    )
+    if member is None:
+        member = PlaylistMember(playlist_id=playlist.id, user_id=user_id, added_by_id=owner.id)
+        member.user = target
+        db.add(member)
+    member.role, member.can_remove, member.can_reorder = role, can_remove, can_reorder
+    if playlist.visibility == "private":
+        record_activity(db, playlist, owner, "visibility_changed", {"from": "private", "to": "shared"})
+        playlist.visibility = "shared"
+    db.flush()
+    _sync_collaborative(db, playlist)
+    if changed:
+        record_activity(db, playlist, owner, "member_added" if previous is None else "member_updated",
+                        _member_details(member))  # fmt: skip
+        if previous != role and (previous is None or role == "collaborator"):
+            from sonara.services import notifications
+
+            verb = "invited you to collaborate on" if role == "collaborator" else "shared"
+            title = f"{owner.display_name} {verb} \u201c{playlist.name}\u201d"
+            if role == "viewer":
+                title += " with you"
+            notifications.notify(
+                db, user_id, "playlists", title, data={"playlist_id": str(playlist.id), "role": role}
+            )
+    return member
+
+
+def remove_member(db: Session, playlist: Playlist, actor: User, user_id: uuid.UUID) -> None:
+    """The owner removes someone, or a member leaves."""
+    if actor.id not in (playlist.owner_id, user_id):
+        raise Forbidden("Only the owner can change who this playlist is shared with.")
+    member = _member(db, playlist.id, user_id)
+    if member is None:
+        raise NotFound("That person isn't a member of this playlist.")
+    details = _member_details(member)
+    db.delete(member)
+    db.flush()
+    _sync_collaborative(db, playlist)
+    record_activity(db, playlist, actor, "member_left" if actor.id == user_id else "member_removed", details)
+
+
+def _sync_collaborative(db: Session, playlist: Playlist) -> None:
+    playlist.collaborative = bool(
+        db.scalar(
+            select(func.count())
+            .select_from(PlaylistMember)
+            .where(PlaylistMember.playlist_id == playlist.id, PlaylistMember.role == "collaborator")
+        )
+    )
+    db.flush()
+
+
+def _tell_owner(db: Session, playlist: Playlist, actor: User, verb: str, count: int) -> None:
+    """Let the owner know when a collaborator changes their playlist (merged while unread)."""
+    if actor.id == playlist.owner_id or count <= 0:
+        return
+    from sonara.services import notifications
+
+    key = f"playlist:{playlist.id}:{actor.id}:{verb}"
+    previous = db.scalar(
+        select(Notification).where(
+            Notification.user_id == playlist.owner_id,
+            Notification.group_key == key,
+            Notification.read_at.is_(None),
+        )
+    )
+    total = count + (int(previous.data.get("tracks", 0)) if previous is not None else 0)
+    noun = "track" if total == 1 else "tracks"
+    preposition = "to" if verb == "added" else "from"
+    notifications.notify(
+        db, playlist.owner_id, "playlists",
+        f"{actor.display_name} {verb} {total} {noun} {preposition} \u201c{playlist.name}\u201d",
+        data={"playlist_id": str(playlist.id), "actor_id": str(actor.id), "tracks": total}, group_key=key,
+    )  # fmt: skip
+
+
+# --- activity --------------------------------------------------------------------------------------------------
+
+MERGE_WINDOW = timedelta(minutes=10)
+ACTIVITY_SAMPLE = 5
+
+
+def record_activity(
+    db: Session,
+    playlist: Playlist,
+    actor: User | None,
+    action: str,
+    details: dict[str, object],
+    *,
+    merge: bool = False,
+) -> None:
+    """Append to the playlist's history. With ``merge``, a repeat of the same change by the same person within
+    ten minutes updates the previous row (counts add up, a few track names are kept)."""
+    now = utcnow()
+    if merge and actor is not None:
+        last = db.scalar(
+            select(PlaylistActivity)
+            .where(PlaylistActivity.playlist_id == playlist.id)
+            .order_by(PlaylistActivity.updated_at.desc(), PlaylistActivity.id.desc())
+            .limit(1)
+        )
+        if (last is not None and last.actor_id == actor.id and last.action == action
+                and last.updated_at >= now - MERGE_WINDOW):  # fmt: skip
+            merged = dict(last.details)
+            merged["count"] = int(merged.get("count", 0)) + int(details.get("count", 0))  # type: ignore[call-overload]
+            tracks = list(merged.get("tracks", []))
+            tracks.extend(details.get("tracks", []))  # type: ignore[arg-type]
+            if tracks:
+                merged["tracks"] = tracks[:ACTIVITY_SAMPLE]
+            last.details = merged
+            last.updated_at = now
+            db.flush()
+            return
+    db.add(PlaylistActivity(playlist_id=playlist.id, actor_id=actor.id if actor else None, action=action,
+                            details=details, created_at=now, updated_at=now))  # fmt: skip
+    db.flush()
+
+
+def activity(
+    db: Session, playlist: Playlist, *, limit: int, cursor: str | None
+) -> tuple[list[PlaylistActivity], str | None]:
+    stmt = select(PlaylistActivity).where(PlaylistActivity.playlist_id == playlist.id)
+    if cursor:
+        stamp, last_id = decode_cursor(cursor, 2)
+        try:
+            when, last = datetime.fromisoformat(str(stamp)), uuid.UUID(str(last_id))
+        except ValueError as exc:
+            raise BadRequest("Invalid cursor.") from exc
+        stmt = stmt.where(
+            or_(PlaylistActivity.updated_at < when,
+                and_(PlaylistActivity.updated_at == when, PlaylistActivity.id < last))
+        )  # fmt: skip
+    rows = list(
+        db.scalars(
+            stmt.order_by(PlaylistActivity.updated_at.desc(), PlaylistActivity.id.desc()).limit(limit + 1)
+        )
+    )
+    next_cursor = None
+    if len(rows) > limit:
+        next_cursor = encode_cursor([rows[limit - 1].updated_at.isoformat(), str(rows[limit - 1].id)])
+    return rows[:limit], next_cursor
+
+
+ACTIVITY_KEEP = 1000
+
+
+def trim_activity(db: Session) -> int:
+    """Keep the newest 1000 history entries of each playlist."""
+    ranked = select(
+        PlaylistActivity.id,
+        func.row_number()
+        .over(
+            partition_by=PlaylistActivity.playlist_id,
+            order_by=(PlaylistActivity.updated_at.desc(), PlaylistActivity.id.desc()),
+        )
+        .label("rank"),
+    ).subquery()
+    result = db.execute(
+        delete(PlaylistActivity).where(
+            PlaylistActivity.id.in_(select(ranked.c.id).where(ranked.c.rank > ACTIVITY_KEEP))
+        )
+    )
+    return int(getattr(result, "rowcount", 0) or 0)
+
+
+def users_by_id(db: Session, ids: Sequence[uuid.UUID | None]) -> dict[uuid.UUID, User]:
+    wanted = {i for i in ids if i is not None}
+    if not wanted:
+        return {}
+    return {u.id: u for u in db.scalars(select(User).where(User.id.in_(wanted)))}
 
 
 # --- export ----------------------------------------------------------------------------------------------------

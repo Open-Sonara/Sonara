@@ -71,6 +71,13 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
   spelling-insensitive matching, aliases, an ignore list, review-flagged genres from unknown tags, and
   create/rename/re-parent/merge/delete; tracks and albums filterable by genre (including sub-genres), uncategorized
   and era (decades from release years, future decades automatic). Files scanned before the upgrade are re-read once.
+- Playlist sharing and collaboration (Phase 9a backend): share a playlist with selected users as viewers or
+  collaborators (`shared` visibility); collaborators add tracks, remove their own (or any, when allowed) and
+  reorder when allowed; entry changes lock the playlist so concurrent edits apply one at a time; entries show
+  who added them; a playlist activity history merges bursts of changes; `GET /people` finds users to share with.
+- Notification center: notifications per user with categories, merging of repeated events, read/unread,
+  muting per category, live delivery over Sonara Connect and daily clean-up. Playlist shares and collaborators'
+  changes are the first notifications. Liking a playlist now requires being able to open it.
 - Web player for Phase 8: gapless playback with a second preloaded deck, crossfade (off by default, never
   inside an album played in order), volume normalization (track or album) from ReplayGain or analyzed
   loudness, a 10-band equalizer with presets, playback speed with pitch kept, a sleep timer, and autoplay of

@@ -9,12 +9,12 @@ from fastapi import APIRouter, Depends, Response, status
 from pydantic import Field
 
 from sonara.api.deps import DB, CurrentUser, require
+from sonara.api.v1._playlists import playlist_out
 from sonara.api.v1._tracks import track_outs
 from sonara.models import Playlist, SmartPlaylist, Track, User
 from sonara.schemas.common import Items, Schema, UTCDateTime
 from sonara.schemas.library import TrackOut
 from sonara.schemas.playlists import PlaylistOut
-from sonara.services import playlists as playlist_service
 from sonara.services.discovery import rules as rule_engine
 from sonara.services.discovery import smart
 from sonara.services.discovery import tags as tag_service
@@ -88,9 +88,8 @@ class CatalogOut(Schema):
 
 
 def _out(db: DB, user: User, playlist: Playlist, sp: SmartPlaylist) -> SmartPlaylistOut:
-    covers = playlist_service.cover_artwork_ids(db, [playlist.id]).get(playlist.id, [])
     return SmartPlaylistOut(
-        playlist=PlaylistOut.from_playlist(playlist, user.id, covers), rules=sp.rules, sort=sp.sort,
+        playlist=playlist_out(db, user, playlist), rules=sp.rules, sort=sp.sort,
         sort_direction=sp.sort_direction, limit_tracks=sp.limit_tracks, limit_minutes=sp.limit_minutes,
         matched=sp.matched, refreshed_at=sp.refreshed_at, error=sp.error,
         uses_listening_data=rule_engine.personal(sp.rules),

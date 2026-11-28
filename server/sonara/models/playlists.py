@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
+from typing import Any
 
 from sqlalchemy import (
     Boolean,
@@ -15,6 +16,7 @@ from sqlalchemy import (
     func,
     text,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from sonara.db.base import Base, Timestamps, UUIDPrimaryKey
@@ -90,6 +92,47 @@ class PlaylistEntry(UUIDPrimaryKey, Base):
         Index("uq_playlist_entries_position", "playlist_id", "position", unique=True),
         Index("ix_playlist_entries_track", "track_id"),
     )
+
+
+class PlaylistMember(Base):
+    """A user a playlist is shared with: a viewer, or a collaborator who can add (and optionally remove or
+    reorder) tracks. Members only have access while the playlist's visibility is not ``private``."""
+
+    __tablename__ = "playlist_members"
+
+    playlist_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("playlists.id", ondelete="CASCADE"), primary_key=True
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    role: Mapped[str] = mapped_column(String(16), nullable=False, server_default="viewer")
+    can_remove: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    can_reorder: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    added_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now(), nullable=False)
+
+    user: Mapped[User] = relationship(foreign_keys=[user_id], lazy="joined")
+
+    __table_args__ = (
+        Index("ix_playlist_members_user", "user_id"),
+        CheckConstraint("role IN ('viewer', 'collaborator')", name="role"),
+    )
+
+
+class PlaylistActivity(UUIDPrimaryKey, Timestamps, Base):
+    """What happened to a playlist and who did it. Bursts of the same change by one person are merged."""
+
+    __tablename__ = "playlist_activity"
+
+    playlist_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("playlists.id", ondelete="CASCADE"), nullable=False
+    )
+    actor_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    action: Mapped[str] = mapped_column(String(32), nullable=False)
+    details: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
+
+    actor: Mapped[User | None] = relationship(lazy="joined")
+
+    __table_args__ = (Index("ix_playlist_activity_playlist", "playlist_id", "updated_at"),)
 
 
 class Favorite(Base):

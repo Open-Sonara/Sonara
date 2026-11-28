@@ -582,21 +582,38 @@ Every `Track` returned to an authenticated user carries `liked: true|false`.
   "id": "uuid", "name": "Late Night", "description": "", "kind": "custom", "folder_id": null,
   "visibility": "private", "collaborative": false,
   "owner": { "id": "uuid", "username": "zoey", "display_name": "Zoey" }, "is_owner": true,
-  "entry_count": 42, "duration_ms": 9876543, "version": 7,
+  "access": { "role": "owner", "can_edit": true, "can_share": true, "can_add": true, "can_remove": true,
+              "can_remove_own": true, "can_reorder": true },
+  "member_count": 2, "entry_count": 42, "duration_ms": 9876543, "version": 7,
   "artwork_url": null, "cover_urls": ["/api/v1/artwork/…"], "created_at": "…", "updated_at": "…"
 }
 ```
-`cover_urls` holds up to four album artworks for a generated mosaic when `artwork_url` is null. `visibility` ∈ `private` | `authenticated` (all signed-in users can view and duplicate); `shared` (selected users) arrives in Phase 9 and is rejected with `422` until then. Only the owner can modify a playlist. Mutations accept an optional `expected_version`; a mismatch returns `409 conflict` with `details.current_version`.
+`cover_urls` holds up to four album artworks for a generated mosaic when `artwork_url` is null.
 
-- `GET /playlists` → `{ "folders": [Folder], "playlists": [Playlist], "liked_count": 12 }` — own playlists in sidebar order, then others' `authenticated` playlists.
+**Who can open and change a playlist**
+- `visibility` ∈ `private` (only the owner), `shared` (the owner and the people it is shared with) or `authenticated` (every signed-in user can open and duplicate it).
+- **Members** are people a playlist is shared with: `viewer`s can open it; `collaborator`s can also add tracks, remove the tracks they added, and — when the owner allows it — remove any track (`can_remove`) and reorder (`can_reorder`). Members keep access while the playlist is `shared` or `authenticated`; making it `private` hides it from them without removing them from the list.
+- Collaborators need `playlists.create`. Smart and source-managed playlists fill themselves, so they can only be shared to view. `collaborative` is true while a playlist has at least one collaborator.
+- Renaming, describing, moving, sharing and deleting stay with the owner. `access` describes what the signed-in user can do (`role` ∈ `owner` | `collaborator` | `viewer` | `public`).
+- **Conflict-safe edits:** entry changes lock the playlist row, so collaborators' changes apply one at a time and fractional positions never collide. Mutations accept an optional `expected_version`; a mismatch returns `409 conflict` with `details.current_version`.
+
+- `GET /playlists` → `{ "folders": [Folder], "playlists": [Playlist], "liked_count": 12 }` — own playlists in sidebar order, then playlists shared with you, then others' `authenticated` playlists (each group by name).
 - `POST /playlists` (`playlists.create`) body `{ name, description?, folder_id?, visibility?, track_ids? }` → `201 Playlist`.
-- `GET /playlists/{id}` · `PATCH /playlists/{id}` body any of `{ name, description, folder_id, visibility, expected_version }` · `DELETE /playlists/{id}`.
-- `GET /playlists/{id}/entries?sort=position|title|artist|album|duration|added&direction=asc|desc&q=&limit=200&cursor=` → paginated `{ id, position, added_at, added_by, track: Track | null, unavailable_title, unavailable_artist }`. Only `position` order is cursor-paginated; other orders return the whole playlist (≤ 10 000 entries). Entries whose track is no longer available keep their slot with `track: null` and the snapshot title/artist.
+- `GET /playlists/{id}` · `PATCH /playlists/{id}` body any of `{ name, description, folder_id, visibility, expected_version }` · `DELETE /playlists/{id}`. A `PATCH` that only changes `visibility` also works on source-managed playlists.
+- `GET /playlists/{id}/entries?sort=position|title|artist|album|duration|added&direction=asc|desc&q=&limit=200&cursor=` → paginated `{ id, position, added_at, added_by, added_by_user: { id, username, display_name } | null, track: Track | null, unavailable_title, unavailable_artist }`. Only `position` order is cursor-paginated; other orders return the whole playlist (≤ 10 000 entries). Entries whose track is no longer available keep their slot with `track: null` and the snapshot title/artist.
 - `POST /playlists/{id}/tracks` body `{ track_ids?, album_id?, artist_id?, playlist_id?, before_entry_id?, after_entry_id?, skip_duplicates?, expected_version? }` → `{ added, skipped_duplicates, entry_ids, playlist }`. Inserts at the end unless a reference entry is given. Duplicates are kept unless `skip_duplicates`.
 - `DELETE /playlists/{id}/entries/{entry_id}` · `POST /playlists/{id}/entries/remove` body `{ entry_ids, expected_version? }` → `Playlist`.
 - `PATCH /playlists/{id}/order` body `{ entry_ids, before_entry_id?, after_entry_id?, expected_version? }` — moves the listed entries (in the given order) before/after the reference entry, or to the end. Ordering uses fractional keys, so a move rewrites only the moved rows.
 - `POST /playlists/{id}/duplicate` body `{ name? }` → `201 Playlist` (works on any playlist you can view).
 - `GET /playlists/{id}/export?format=m3u8|json|csv&paths=absolute|relative|url` → file download. M3U8 lists container paths by default; CSV values starting with `= + - @` are prefixed to prevent formula injection.
+
+**Sharing and activity**
+- `GET /people?q=&limit=20` (`playlists.create`) → `{ items: [{ id, username, display_name }] }` — other active users whose username or display name contains `q`.
+- `GET /playlists/{id}/members` → `{ owner, visibility, members: [{ user, role, can_remove, can_reorder, added_at }] }`. Only the owner and members can see it (`403` for others who can open the playlist).
+- `PUT /playlists/{id}/members/{user_id}` (owner) body `{ role: "viewer" | "collaborator", can_remove?, can_reorder? }` → the member list. Adds or updates a member; a `private` playlist becomes `shared`. `422` for yourself, unknown or disabled users, collaborators without `playlists.create`, and collaborators on smart or source-managed playlists. The member is notified when they are added or become a collaborator.
+- `DELETE /playlists/{id}/members/{user_id}` → `204`. The owner removes someone, or a member removes themselves to leave.
+- `GET /playlists/{id}/activity?limit=50&cursor=` (anyone who can open it) → paginated `{ id, action, actor: { id, username, display_name } | null, details, created_at, updated_at }`, newest first. Actions: `created`, `duplicated` (`{ from }`), `renamed` (`{ from, to }`), `description_changed`, `visibility_changed` (`{ from, to }`), `tracks_added` / `tracks_removed` (`{ count, tracks: [{ title, artist }] }`, at most five names), `reordered` (`{ count }`), `member_added` / `member_updated` / `member_removed` / `member_left` (`{ user: { id, name }, role, can_remove, can_reorder }`). Repeated additions, removals or moves by the same person within ten minutes are merged into one entry. Each playlist keeps its newest 1000 entries.
+- When a collaborator adds or removes tracks, the owner gets a notification ("Sam added 3 tracks to “Road Trip”"), merged while unread.
 
 **Folders** (`playlists.create` to create): `POST /playlist-folders` `{ name, parent_id? }` (nesting depth ≤ 4) · `PATCH /playlist-folders/{id}` `{ name }` · `DELETE /playlist-folders/{id}` (sub-folders are removed; their playlists move to the top level).
 
@@ -709,6 +726,7 @@ Server → client:
 - `state` `{ state: { …, device_id, updated_at } }`.
 - `command`.
 - `transfer` `{ device_id, play, state }`.
+- `notification` `{ notification: Notification, unread }` when a new notification arrives (see Notifications).
 - `error` `{ code, message }`, where `code` is one of `bad_message`, `too_large`, `bad_state`, `bad_command`, `unknown_device`, `device_offline` or `unknown_type`.
 
 Several API replicas share Connect events through Redis pub/sub.
@@ -794,6 +812,25 @@ Endpoints (prefix `/integrations/spotify`):
 - `POST /complete` (`imports.create`) body `{ url }` (the full redirect address) → the status object above. `400` when the address has no code, the sign-in was cancelled, or the state is unknown or expired (states are single-use); `403` when a different user started the sign-in; `422` when Spotify rejects the code.
 - `DELETE` → `204` — disconnect and forget the stored tokens (Spotify subscriptions stop syncing until you reconnect).
 - `GET /playlists` (`imports.create`) → `{ items: [{ id, name, owner_name, is_owner, collaborative, track_count, image_url, url, can_monitor }] }` — your playlists (owned and followed). `can_monitor` is true for owned and collaborative playlists; only those can be imported or subscribed to.
+
+## Notifications ✅
+
+Each user has a notification center. Services add notifications inside their own transaction; unread notifications about the same thing are merged (`count` goes up and the entry moves to the top). Connected devices get a `notification` event over Sonara Connect once the change is committed.
+
+**Notification**
+```json
+{ "id": "uuid", "category": "playlists", "title": "Sam added 3 tracks to “Road Trip”", "body": "",
+  "data": { "playlist_id": "uuid", "actor_id": "uuid", "tracks": 3 }, "count": 2, "read": false,
+  "created_at": "…", "updated_at": "…" }
+```
+Categories: `playlists` (shared with you, collaborators' changes to your playlists), `imports` (`imports.create`), `subscriptions` (`imports.create`), `downloads` (`acquisition.request`), `library` (`library.scan`), `system` (`system.view`) and `security` (always on). Users only receive categories their permissions allow.
+
+- `GET /notifications?unread=false&category=&limit=30&cursor=` → `{ items: [Notification], next_cursor, unread_count }`, most recent activity first.
+- `GET /notifications/unread-count` → `{ unread_count }`.
+- `POST /notifications/read` body `{ ids?: [uuid], all?: false, read?: true }` → `{ unread_count }`. Marks the given notifications (or all) read, or unread with `read: false`.
+- `DELETE /notifications/{id}` → `204` · `DELETE /notifications?read_only=false` → `{ unread_count }`.
+- `GET /me/notification-settings` → `{ categories: [{ key, label, description, muted, mutable }] }` (only categories you can receive) · `PUT /me/notification-settings` body `{ muted: [key] }`. `security` can't be muted.
+- Retention: read notifications are deleted after 30 days, unread ones after 180, and each user keeps at most 500 (`maintenance.notifications`, daily).
 
 ## Audit log ✅ (`audit.view`)
 

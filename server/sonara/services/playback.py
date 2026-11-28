@@ -55,7 +55,8 @@ def set_favorite(db: Session, user: User, entity_type: str, entity_id: uuid.UUID
     if model is None:
         raise NotFound(f"Unknown favorite type '{entity_type}'.")
     if liked:
-        if db.get(model, entity_id) is None:
+        entity = db.get(model, entity_id)
+        if entity is None or (isinstance(entity, Playlist) and not _can_open(db, entity, user)):
             raise NotFound(f"{entity_type.capitalize()} not found.")
         db.execute(
             insert(Favorite)
@@ -72,6 +73,12 @@ def set_favorite(db: Session, user: User, entity_type: str, entity_id: uuid.UUID
         )
     if entity_type == "track":
         _listening_changed(db, user)
+
+
+def _can_open(db: Session, playlist: Playlist, user: User) -> bool:
+    from sonara.services.playlists import can_view
+
+    return can_view(db, playlist, user)
 
 
 def set_rating(db: Session, user: User, track_id: uuid.UUID, rating: int | None) -> None:

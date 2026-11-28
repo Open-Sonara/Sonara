@@ -2,7 +2,7 @@
 
 Legend: ✅ done (tested) · 🚧 in progress · ⬜ not started · ⏸️ deferred
 
-_Last updated: 2026-11-27_
+_Last updated: 2026-11-28_
 
 ## Phase 1 — Project foundation
 
@@ -49,7 +49,7 @@ _Last updated: 2026-11-27_
 | Item | Status | Notes |
 |------|--------|-------|
 | Schema: playlists, entries (fractional keys, `COLLATE "C"`), folders, favorites, ratings, queue, listening events, per-user track stats | ✅ | Migration 0003 |
-| Playlist CRUD, visibility (private / all users), optimistic concurrency | ✅ | Selected-user sharing in Phase 9 |
+| Playlist CRUD, visibility (private / shared / all users), optimistic concurrency | ✅ | Selected-user sharing delivered in Phase 9a |
 | Add tracks/albums/artists/playlists, insert at position, duplicates policy, multi-remove, drag-reorder | ✅ | |
 | Entry sorting, in-playlist search, pagination, unavailable-track snapshots | ✅ | |
 | Duplicate playlist; export M3U8 / JSON / CSV | ✅ | |
@@ -119,7 +119,18 @@ _Last updated: 2026-11-27_
 | 8c: Devices and Sonara Connect over authenticated WebSockets (presence, state, remote control), playback transfer, per-device quality | ✅ | Backend. Cross-process delivery uses Redis pub/sub |
 | 8: Web player: gapless, crossfade, normalization, equalizer, speed, sleep timer, autoplay, quality badge and settings, lyrics panel and settings, Connect device picker, remote control, device settings | ✅ | |
 
-## Phases 9–10
+## Phase 9 — Multi-user & statistics
+| Item | Status | Notes |
+|------|--------|-------|
+| 9a: Playlist sharing with selected users, collaborators (add / remove own / remove any / reorder), conflict-safe entry edits, contributor info, activity history | ✅ | Backend; migration 0016 |
+| 9a: Notification center (categories, merging, read/unread, muting, live delivery over Connect, retention) | ✅ | Backend |
+| 9b: Listening statistics, Sonara Wrapped, history export | ⬜ | |
+| 9c: Webhooks (Discord and generic) and notifications from imports, syncs, downloads, scans and failing tasks | ⬜ | |
+| 9d: Optional TOTP two-factor login and OpenID Connect | ⬜ | |
+| 9e: Administration improvements | ⬜ | |
+| 9: Web UI | ⬜ | |
+
+## Phase 10
 Not started. See [ROADMAP.md](../ROADMAP.md).
 
 ## Known gaps / decisions pending

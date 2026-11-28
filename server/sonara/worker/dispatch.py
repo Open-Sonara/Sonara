@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 logger = logging.getLogger(__name__)
 
 _PENDING_KEY = "sonara_pending_tasks"
+_CALLBACKS_KEY = "sonara_after_commit"
 
 
 def _celery_send(task_name: str, kwargs: dict[str, Any], queue: str | None) -> None:
@@ -42,13 +43,25 @@ def enqueue_after_commit(db: Session, task_name: str, *, queue: str | None = Non
     pending.append((task_name, kwargs, queue))
 
 
+def after_commit(db: Session, callback: Callable[[], None]) -> None:
+    """Run ``callback`` once the surrounding transaction commits (dropped if it rolls back)."""
+    callbacks: list[Callable[[], None]] = db.info.setdefault(_CALLBACKS_KEY, [])
+    callbacks.append(callback)
+
+
 @event.listens_for(Session, "after_commit")
 def _flush_pending(session: Session) -> None:
     pending = session.info.pop(_PENDING_KEY, None)
     for task_name, kwargs, queue in pending or []:
         send_now(task_name, kwargs, queue)
+    for callback in session.info.pop(_CALLBACKS_KEY, None) or []:
+        try:
+            callback()
+        except Exception:
+            logger.warning("an after-commit callback failed", exc_info=True)
 
 
 @event.listens_for(Session, "after_rollback")
 def _drop_pending(session: Session) -> None:
     session.info.pop(_PENDING_KEY, None)
+    session.info.pop(_CALLBACKS_KEY, None)

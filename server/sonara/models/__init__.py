@@ -52,7 +52,15 @@ from sonara.models.playback import (
     PlaybackQueueEntry,
     UserTrackStatistics,
 )
-from sonara.models.playlists import Favorite, Playlist, PlaylistEntry, PlaylistFolder, UserRating
+from sonara.models.playlists import (
+    Favorite,
+    Playlist,
+    PlaylistActivity,
+    PlaylistEntry,
+    PlaylistFolder,
+    PlaylistMember,
+    UserRating,
+)
 from sonara.models.subscriptions import SourceSubscription, SourceSyncRun, SubscriptionEntry
 from sonara.models.system import AuditLog, Notification, ScheduledTask, SystemSetting
 
@@ -92,8 +100,10 @@ __all__ = [
     "PlaybackQueue",
     "PlaybackQueueEntry",
     "Playlist",
+    "PlaylistActivity",
     "PlaylistEntry",
     "PlaylistFolder",
+    "PlaylistMember",
     "ProviderAccount",
     "RecommendationHide",
     "Role",

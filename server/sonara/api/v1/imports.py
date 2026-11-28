@@ -287,14 +287,11 @@ def approve(batch_id: uuid.UUID, body: ApproveIn, db: DB, user: Importer) -> Imp
 
 @router.post("/{batch_id}/apply", response_model=ApplyOut)
 def apply(batch_id: uuid.UUID, body: ApplyIn, db: DB, user: Importer) -> ApplyOut:
-    from sonara.services import playlists as playlist_service
+    from sonara.api.v1._playlists import playlist_out
 
     batch = svc.get_batch(db, user, batch_id)
     playlist = svc.apply(db, batch, user, name=body.name)
-    covers = playlist_service.cover_artwork_ids(db, [playlist.id]).get(playlist.id, [])
-    return ApplyOut(
-        import_=ImportOut.from_batch(batch), playlist=PlaylistOut.from_playlist(playlist, user.id, covers)
-    )
+    return ApplyOut(import_=ImportOut.from_batch(batch), playlist=playlist_out(db, user, playlist))
 
 
 @router.post("/{batch_id}/find", response_model=FindOut, status_code=status.HTTP_202_ACCEPTED)

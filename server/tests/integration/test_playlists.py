@@ -143,7 +143,9 @@ def test_visibility_rules(app: Any, library: dict[str, Any]) -> None:
     private = admin.post("/api/v1/playlists", json={"name": "Secret", "track_ids": [alpha]}).json()
     public = admin.post("/api/v1/playlists", json={"name": "For everyone", "visibility": "authenticated",
                                                     "track_ids": [alpha]}).json()  # fmt: skip
-    assert admin.post("/api/v1/playlists", json={"name": "x", "visibility": "shared"}).status_code == 422
+    # Shared with nobody yet: only the owner can open it.
+    shared = admin.post("/api/v1/playlists", json={"name": "x", "visibility": "shared"}).json()
+    assert admin.post("/api/v1/playlists", json={"name": "x", "visibility": "everyone"}).status_code == 422
     admin.post("/api/v1/users", json={"username": "guest", "password": "guest-password", "roles": ["user"]})
     with TestClient(app, base_url="http://testserver") as c:
         guest = login(c, "guest", "guest-password")
@@ -152,6 +154,7 @@ def test_visibility_rules(app: Any, library: dict[str, Any]) -> None:
         assert sidebar["playlists"][0]["is_owner"] is False
         assert guest.get(f"/api/v1/playlists/{private['id']}").status_code == 404
         assert guest.get(f"/api/v1/playlists/{private['id']}/entries").status_code == 404
+        assert guest.get(f"/api/v1/playlists/{shared['id']}").status_code == 404
         assert guest.patch(f"/api/v1/playlists/{public['id']}", json={"name": "Hijack"}).status_code == 403
         assert guest.delete(f"/api/v1/playlists/{public['id']}").status_code == 403
         copy = guest.post(f"/api/v1/playlists/{public['id']}/duplicate", json={}).json()

@@ -1,19 +1,49 @@
 from __future__ import annotations
 
 import uuid
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import Field
 
-from sonara.models import ListeningEvent, Playlist, PlaylistEntry, PlaylistFolder
+from sonara.models import (
+    ListeningEvent,
+    Playlist,
+    PlaylistActivity,
+    PlaylistEntry,
+    PlaylistFolder,
+    PlaylistMember,
+    User,
+)
 from sonara.schemas.common import Schema, UTCDateTime
 from sonara.schemas.library import TrackOut, artwork_url
+from sonara.services.playlists import Access
 
 
 class PlaylistOwner(Schema):
     id: uuid.UUID
     username: str
     display_name: str
+
+    @classmethod
+    def from_user(cls, user: User) -> PlaylistOwner:
+        return cls(id=user.id, username=user.username, display_name=user.display_name)
+
+
+class PlaylistAccessOut(Schema):
+    """What the signed-in user can do with the playlist."""
+
+    role: Literal["owner", "collaborator", "viewer", "public"]
+    can_edit: bool
+    can_share: bool
+    can_add: bool
+    can_remove: bool
+    can_remove_own: bool
+    can_reorder: bool
+
+    @classmethod
+    def from_access(cls, a: Access) -> PlaylistAccessOut:
+        return cls(role=a.role, can_edit=a.edit, can_share=a.share, can_add=a.add,
+                   can_remove=a.remove_any, can_remove_own=a.remove_own, can_reorder=a.reorder)  # fmt: skip
 
 
 class PlaylistOut(Schema):
@@ -26,6 +56,8 @@ class PlaylistOut(Schema):
     collaborative: bool
     owner: PlaylistOwner
     is_owner: bool
+    access: PlaylistAccessOut
+    member_count: int
     entry_count: int
     duration_ms: int
     version: int
@@ -36,7 +68,13 @@ class PlaylistOut(Schema):
 
     @classmethod
     def from_playlist(
-        cls, p: Playlist, viewer_id: uuid.UUID, covers: list[uuid.UUID] | None = None
+        cls,
+        p: Playlist,
+        viewer_id: uuid.UUID,
+        covers: list[uuid.UUID] | None = None,
+        *,
+        access: Access,
+        member_count: int = 0,
     ) -> PlaylistOut:
         return cls(
             id=p.id,
@@ -48,6 +86,8 @@ class PlaylistOut(Schema):
             collaborative=p.collaborative,
             owner=PlaylistOwner(id=p.owner.id, username=p.owner.username, display_name=p.owner.display_name),
             is_owner=p.owner_id == viewer_id,
+            access=PlaylistAccessOut.from_access(access),
+            member_count=member_count,
             entry_count=p.entry_count,
             duration_ms=p.duration_ms,
             version=p.version,
@@ -63,17 +103,21 @@ class PlaylistEntryOut(Schema):
     position: str
     added_at: UTCDateTime
     added_by: uuid.UUID | None
+    added_by_user: PlaylistOwner | None = None
     track: TrackOut | None
     unavailable_title: str | None = None
     unavailable_artist: str | None = None
 
     @classmethod
-    def from_entry(cls, entry: PlaylistEntry, track: TrackOut | None) -> PlaylistEntryOut:
+    def from_entry(
+        cls, entry: PlaylistEntry, track: TrackOut | None, added_by: User | None = None
+    ) -> PlaylistEntryOut:
         return cls(
             id=entry.id,
             position=entry.position,
             added_at=entry.added_at,
             added_by=entry.added_by_id,
+            added_by_user=PlaylistOwner.from_user(added_by) if added_by else None,
             track=track,
             unavailable_title=entry.title_snapshot if track is None else None,
             unavailable_artist=entry.artist_snapshot if track is None else None,
@@ -124,6 +168,45 @@ class MoveEntriesIn(Schema):
     before_entry_id: uuid.UUID | None = None
     after_entry_id: uuid.UUID | None = None
     expected_version: int | None = None
+
+
+class MemberOut(Schema):
+    user: PlaylistOwner
+    role: Literal["viewer", "collaborator"]
+    can_remove: bool
+    can_reorder: bool
+    added_at: UTCDateTime
+
+    @classmethod
+    def from_member(cls, m: PlaylistMember) -> MemberOut:
+        return cls(user=PlaylistOwner.from_user(m.user), role=m.role, can_remove=m.can_remove,
+                   can_reorder=m.can_reorder, added_at=m.created_at)  # fmt: skip
+
+
+class MembersOut(Schema):
+    owner: PlaylistOwner
+    visibility: Literal["private", "shared", "authenticated"]
+    members: list[MemberOut]
+
+
+class MemberIn(Schema):
+    role: Literal["viewer", "collaborator"] = "viewer"
+    can_remove: bool = False
+    can_reorder: bool = False
+
+
+class ActivityOut(Schema):
+    id: uuid.UUID
+    action: str
+    actor: PlaylistOwner | None
+    details: dict[str, Any]
+    created_at: UTCDateTime
+    updated_at: UTCDateTime
+
+    @classmethod
+    def from_activity(cls, a: PlaylistActivity) -> ActivityOut:
+        return cls(id=a.id, action=a.action, actor=PlaylistOwner.from_user(a.actor) if a.actor else None,
+                   details=a.details, created_at=a.created_at, updated_at=a.updated_at)  # fmt: skip
 
 
 class DuplicateIn(Schema):

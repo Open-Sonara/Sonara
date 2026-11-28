@@ -225,11 +225,11 @@ Custom tags shared across the library. `tags`: `id`, `name`, `slug` unique, `cre
 ### `playlist_folders` — Phase 3
 `id`, `owner_id` FK (cascade), `parent_id` FK → playlist_folders null (cascade), `name`, `position`, `depth` (check ≤ configured maximum), timestamps.
 
-### `playlist_permissions` — Phase 9
-`playlist_id`, `user_id`, `level` (`view`/`edit`). PK (playlist_id, user_id).
+### `playlist_members` — Phase 9 (implemented, migration 0016)
+`playlist_id` FK (cascade), `user_id` FK users (cascade), `role` (`viewer`/`collaborator`), `can_remove`, `can_reorder`, `added_by_id` FK users null (set null), `created_at`. PK (playlist_id, user_id); index on `user_id`. Members have access while the playlist's visibility is `shared` or `authenticated`. Collaborators can always add and remove their own additions. This one table replaces the design's separate `playlist_permissions` and `playlist_collaborators`. `playlists.collaborative` is kept in sync (true while any collaborator exists).
 
-### `playlist_collaborators` / activity — Phase 9
-`playlist_collaborators`: `playlist_id`, `user_id`, `can_add`, `can_remove`, `can_reorder`, `added_at`. Activity history uses `audit_logs` scoped to the playlist.
+### `playlist_activity` — Phase 9 (implemented, migration 0016)
+`id`, `playlist_id` FK (cascade), `actor_id` FK users null (set null), `action`, `details jsonb`, `created_at`, `updated_at`. Index (playlist_id, updated_at). Bursts of the same change by the same person within ten minutes update one row. A daily task keeps the newest 1000 rows per playlist. The design's plan to reuse `audit_logs` was dropped: playlist history is visible to listeners, and the audit log is for administrators.
 
 ### `smart_playlists` — Phase 7 (implemented, migration 0013)
 `playlist_id` PK/FK (cascade; the playlist has `kind = 'smart'`), `rules jsonb` (validated tree of all/any groups and conditions), `sort`, `sort_direction`, `limit_tracks`, `limit_minutes`, `random_seed`, `dirty` (indexed; set when the library, metadata or the owner's listening data changes), `matched`, `refreshed_at`, `error`. Matching tracks are materialized as ordinary `playlist_entries` instead of the design's separate cache table, so playback and sharing work unchanged.
@@ -355,8 +355,8 @@ Play-counting rules: an event counts as a **play** when `played_ms ≥ min(30 s,
 ### `audit_logs` — Phase 1
 `id`, `actor_id` FK users null (set null), `action` (e.g. `user.create`, `setup.complete`, `library_root.update`), `target_type`, `target_id`, `ip_address` inet null, `details jsonb` (secrets never logged), `created_at`. Index `(created_at desc)`, `(target_type, target_id)`.
 
-### `notifications` — Phase 9 (table Phase 1)
-`id`, `user_id` FK (cascade), `category`, `title`, `body`, `data jsonb`, `read_at`, `created_at`.
+### `notifications` — Phase 9 (table Phase 1, implemented in migration 0016)
+`id`, `user_id` FK (cascade), `category`, `title`, `body`, `data jsonb`, `read_at`, `created_at`, plus `group_key` (unread notifications with the same key are merged), `count` and `updated_at` (last activity, used for ordering). Indexes (user_id, created_at) and a partial index (user_id, group_key) where `read_at IS NULL`. `user_preferences.muted_notifications varchar[]` lists the categories a user turned off.
 
 ### `backup_records` — Phase 10
 `id`, `kind`, `path`, `size_bytes`, `status`, `started_at`, `finished_at`, `error`.

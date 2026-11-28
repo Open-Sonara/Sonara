@@ -11,6 +11,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import insert
 
 from sonara.api.deps import DB, require
+from sonara.api.v1._playlists import playlist_out
 from sonara.api.v1._tracks import track_outs
 from sonara.core.errors import NotFound, ValidationFailed
 from sonara.models import Artist, RecommendationHide, Track, User
@@ -154,8 +155,7 @@ def save_mix(mix_id: str, body: SaveMixIn, db: DB, user: Annotated[User, Depends
         db, user, name=body.name or mix.title, description=mix.subtitle
     )
     playlist_service.add_tracks(db, playlist, user, track_ids=[uuid.UUID(t) for t in mix.track_ids])
-    covers = playlist_service.cover_artwork_ids(db, [playlist.id]).get(playlist.id, [])
-    return PlaylistOut.from_playlist(playlist, user.id, covers)
+    return playlist_out(db, user, playlist)
 
 
 @router.post("/mixes/refresh", status_code=status.HTTP_204_NO_CONTENT)

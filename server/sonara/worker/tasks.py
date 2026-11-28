@@ -150,3 +150,22 @@ def transcode_cache(entity_id: str | None = None) -> int:
     with session_scope() as db:
         limit = get_group(db, "audio", AudioSettings).transcoding.cache_limit_gb
     return transcode.trim(limit * 1024**3)
+
+
+@celery_app.task(name="maintenance.notifications", queue="default")
+def notifications_maintenance(entity_id: str | None = None) -> dict[str, int]:
+    """Drop old notifications and trim long playlist histories."""
+    from sonara.services import notifications
+    from sonara.services import playlists as playlist_service
+
+    try:
+        with session_scope() as db:
+            counts = {
+                "notifications": notifications.purge(db),
+                "activity": playlist_service.trim_activity(db),
+            }
+    except Exception as exc:
+        _record("maintenance.notifications", entity_id, f"{type(exc).__name__}: {exc}")
+        raise
+    _record("maintenance.notifications", entity_id, None)
+    return counts
