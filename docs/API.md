@@ -211,7 +211,7 @@ Body: `{ "username": "zoey", "password": "…", "remember": true, "issue_token":
 When the account has two-factor sign-in on, a correct password returns `401 two_factor_required` with `details: { challenge, methods: ["totp", "recovery"], expires_in: 300 }` and no session yet.
 
 ### `POST /auth/login/2fa` ✅
-Body `{ "challenge": "…", "code": "123456" }`: a code from the authenticator app, or one of the recovery codes (case and dashes don't matter). → `200` session response, with `remember` and `issue_token` taken from the login request. A code can't be used twice, and a recovery code works once (the user gets an `account` notification with the number left). The challenge is single-use, expires after 5 minutes and closes after 5 wrong codes (`401`); codes are also limited to 10 attempts per user per 15 minutes (`429`).
+Body `{ "challenge": "…", "code": "123456" }`: a code from the authenticator app, or one of the recovery codes (case and dashes don't matter). → `200` session response, with `remember` and `issue_token` taken from the login request. A code can't be used twice, and a recovery code works once (the user gets an `account` notification with the number left). A wrong code answers `401 invalid_code` (try again); an expired, used or closed challenge answers `401 challenge_expired` (start again with the password). The challenge is single-use, expires after 5 minutes and closes after 5 wrong codes; codes are also limited to 10 attempts per user per 15 minutes (`429`).
 
 ### Two-factor sign-in ✅
 Optional, per user, with any authenticator app (TOTP: SHA-1, 6 digits, 30 s, one step of clock drift either way).
@@ -652,7 +652,7 @@ Every `Track` returned to an authenticated user carries `liked: true|false`.
 - `PATCH /playlists/{id}/order` body `{ entry_ids, before_entry_id?, after_entry_id?, expected_version? }` — moves the listed entries (in the given order) before/after the reference entry, or to the end. Ordering uses fractional keys, so a move rewrites only the moved rows.
 - `POST /playlists/{id}/duplicate` body `{ name? }` → `201 Playlist` (works on any playlist you can view).
 - `PUT /playlists/{id}/artwork` (multipart `file`; owner) → `Playlist` with `artwork_url` set: a custom cover instead of the generated mosaic. Images are validated like other artwork (JPEG, PNG, WebP, GIF; size and decompression-bomb limits); invalid files return `422`. `DELETE /playlists/{id}/artwork` goes back to the mosaic.
-- `POST /playlists/{id}/merge` (owner or collaborator) body `{ playlist_ids: [1–20], skip_duplicates?: false, delete_sources?: false, expected_version? }` → `{ added, skipped_duplicates, deleted, playlist }`. Appends the entries of the listed playlists (any you can open), in order and including unavailable slots. `delete_sources` deletes them afterwards, and is refused (`422`) unless you own every source and none is source-managed.
+- `POST /playlists/{id}/merge` (owner or collaborator) body `{ playlist_ids: [1–20], skip_duplicates?: false, delete_sources?: false, expected_version? }` → `{ added, skipped_duplicates, deleted: [uuid], playlist }`. Appends the entries of the listed playlists (any you can open), in order and including unavailable slots. `delete_sources` deletes them afterwards, and is refused (`422`) unless you own every source and none is source-managed.
 - `GET /playlists/{id}/export?format=m3u8|json|csv&paths=absolute|relative|url` → file download. M3U8 lists container paths by default; CSV values starting with `= + - @` are prefixed to prevent formula injection.
 
 **Sharing and activity**
@@ -912,7 +912,7 @@ Categories (users only receive the ones their permissions allow):
 - `GET /notifications/unread-count` → `{ unread_count }`.
 - `POST /notifications/read` body `{ ids?: [uuid], all?: false, read?: true }` → `{ unread_count }`. Marks the given notifications (or all) read, or unread with `read: false`.
 - `DELETE /notifications/{id}` → `204` · `DELETE /notifications?read_only=false` → `{ unread_count }`.
-- `GET /me/notification-settings` → `{ categories: [{ key, label, description, muted, mutable }] }` (only categories you can receive) · `PUT /me/notification-settings` body `{ muted: [key] }`. `security` can't be muted.
+- `GET /me/notification-settings` → `{ categories: [{ key, label, description, muted, mutable }] }` (only categories you can receive) · `PUT /me/notification-settings` body `{ muted: [key] }`. `account` can't be muted.
 - Retention: read notifications are deleted after 30 days, unread ones after 180, and each user keeps at most 500 (`maintenance.notifications`, daily).
 - Muting a category stops it everywhere: in the notification center and on webhooks.
 

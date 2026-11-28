@@ -28,7 +28,7 @@ const UNSAFE_METHODS = new Set<HttpMethod>(["POST", "PUT", "PATCH", "DELETE"]);
 const AUTH_REDIRECT_EXEMPT_PATHS = new Set(["/auth/me"]);
 
 /** 401 codes that describe the request, not the session (wrong password). */
-const AUTH_REDIRECT_EXEMPT_CODES = new Set(["invalid_credentials"]);
+const AUTH_REDIRECT_EXEMPT_CODES = new Set(["invalid_credentials", "two_factor_required", "invalid_code", "challenge_expired"]);
 
 export type UnauthorizedHandler = (error: ApiError, path: string) => void;
 

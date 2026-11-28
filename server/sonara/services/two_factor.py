@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 
 from sonara.core import totp
 from sonara.core.crypto import decrypt_secret, encrypt_secret
-from sonara.core.errors import Conflict, InvalidCredentials, ValidationFailed
+from sonara.core.errors import ChallengeExpired, Conflict, InvalidCode, ValidationFailed
 from sonara.core.ratelimit import Limit, RateLimiter
 from sonara.core.redis import get_redis
 from sonara.core.security import verify_password
@@ -184,12 +184,12 @@ def complete_challenge(db: Session, limiter: RateLimiter, token: str, code: str,
     client = get_redis()
     raw = client.get(key)
     if not raw:
-        raise InvalidCredentials("This sign-in has expired. Enter your password again.")
+        raise ChallengeExpired("This sign-in has expired. Enter your password again.")
     record = json.loads(raw)
     user = db.get(User, uuid.UUID(record["user_id"]))
     if user is None or not user.is_active:
         client.delete(key)
-        raise InvalidCredentials("This sign-in has expired. Enter your password again.")
+        raise ChallengeExpired("This sign-in has expired. Enter your password again.")
     limit = Limit(f"2fa:user:{user.id}", 10, 900)
     limiter.check(limit)
     method = check_code(db, user, code)
@@ -200,13 +200,13 @@ def complete_challenge(db: Session, limiter: RateLimiter, token: str, code: str,
             client.delete(key)
             audit.record(db, "auth.2fa_failed", actor=user, target_type="user", target_id=user.id,
                          ip_address=ip_address, details={"challenge_closed": True})  # fmt: skip
-            raise InvalidCredentials("Too many wrong codes. Enter your password again.")
+            raise ChallengeExpired("Too many wrong codes. Enter your password again.")
         ttl = client.ttl(key)
         client.set(key, json.dumps(record), ex=ttl if isinstance(ttl, int) and ttl > 0 else CHALLENGE_TTL_S)
         audit.record(
             db, "auth.2fa_failed", actor=user, target_type="user", target_id=user.id, ip_address=ip_address
         )
-        raise InvalidCredentials("That code isn't right.")
+        raise InvalidCode("That code isn't right.")
     client.delete(key)
     limiter.reset(limit)
     return user, Challenge(user.id, bool(record["remember"]), bool(record["issue_token"])), method

@@ -66,15 +66,15 @@ def test_two_factor_sign_in(app: Any, client: TestClient) -> None:
         assert "sonara_session" not in c.cookies
         # The code that turned 2FA on can't be used again; the next one can.
         used = totp.code_at(secret, totp.current_step())
-        assert (
-            c.post("/api/v1/auth/login/2fa", json={"challenge": challenge, "code": used}).status_code == 401
-        )
+        reused = c.post("/api/v1/auth/login/2fa", json={"challenge": challenge, "code": used})
+        assert reused.status_code == 401 and reused.json()["error"]["code"] == "invalid_code"
         nxt = totp.code_at(secret, totp.current_step() + 1)
         r = c.post("/api/v1/auth/login/2fa", json={"challenge": challenge, "code": nxt})
         assert r.status_code == 200, r.text
         assert r.json()["user"]["username"] == "admin" and "sonara_session" in c.cookies
         # The challenge is single-use.
-        assert c.post("/api/v1/auth/login/2fa", json={"challenge": challenge, "code": nxt}).status_code == 401
+        again = c.post("/api/v1/auth/login/2fa", json={"challenge": challenge, "code": nxt})
+        assert again.status_code == 401 and again.json()["error"]["code"] == "challenge_expired"
 
     # A recovery code works once, and the user hears about it.
     with TestClient(app, base_url="http://testserver") as c:
@@ -95,7 +95,7 @@ def test_two_factor_sign_in(app: Any, client: TestClient) -> None:
                 == 401
             )
         r = c.post("/api/v1/auth/login/2fa", json={"challenge": challenge, "code": recovery[1]})
-        assert r.status_code == 401 and "expired" in r.json()["error"]["message"]
+        assert r.status_code == 401 and r.json()["error"]["code"] == "challenge_expired"
     titles = [n["title"] for n in admin.get("/api/v1/notifications").json()["items"]]
     assert "A recovery code was used to sign in" in titles
     assert admin.get("/api/v1/auth/2fa").json()["recovery_codes_left"] == 9

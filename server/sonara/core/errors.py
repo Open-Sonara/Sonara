@@ -60,6 +60,18 @@ class TwoFactorRequired(SonaraError):
     status_code, code = 401, "two_factor_required"
 
 
+class InvalidCode(SonaraError):
+    """A wrong two-factor code; the sign-in challenge is still open."""
+
+    status_code, code = 401, "invalid_code"
+
+
+class ChallengeExpired(SonaraError):
+    """The two-factor challenge expired, was used, or closed after too many wrong codes: start again."""
+
+    status_code, code = 401, "challenge_expired"
+
+
 class Forbidden(SonaraError):
     status_code, code = 403, "forbidden"
 

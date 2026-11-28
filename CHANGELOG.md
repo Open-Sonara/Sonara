@@ -71,6 +71,8 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
   spelling-insensitive matching, aliases, an ignore list, review-flagged genres from unknown tags, and
   create/rename/re-parent/merge/delete; tracks and albums filterable by genre (including sub-genres), uncategorized
   and era (decades from release years, future decades automatic). Files scanned before the upgrade are re-read once.
+- A wrong two-factor code now answers `invalid_code`, and an expired or closed sign-in challenge
+  `challenge_expired`, instead of both being `invalid_credentials`.
 - Playlist covers and merging: upload a custom cover (or go back to the generated mosaic), and merge other
   playlists into one, optionally deleting your own sources afterwards.
 - Filter a playlist's entries by genre (`genre_id`, sub-genres included).
