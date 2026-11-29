@@ -33,6 +33,18 @@ describe("notifications", () => {
     expect(notificationTarget({ data: { kind: "rewind", period: "../admin" } })).toBe("/rewind");
   });
 
+  it("opens Flow pages from flow notifications (Phase 29)", () => {
+    expect(notificationTarget({ category: "flow", data: { kind: "flow_approval", approval_id: PID, execution_id: PID } })).toBe("/flow/approvals");
+    expect(notificationTarget({ data: { kind: "flow_approval" } })).toBe("/flow/approvals");
+    expect(notificationTarget({ category: "flow", data: { execution_id: PID, workflow_id: PID } })).toBe(`/flow/runs/${PID}`);
+    expect(notificationTarget({ data: { kind: "flow", workflow_id: PID } })).toBe(`/flow/${PID}/runs`);
+    expect(notificationTarget({ data: { kind: "flow", workflow_id: "../admin" } })).toBe("/flow");
+    // A workflow's in-app message that mentions a playlist still opens its execution.
+    expect(notificationTarget({ category: "flow", data: { playlist_id: PID, execution_id: PID } })).toBe(`/flow/runs/${PID}`);
+    // Other categories are unaffected.
+    expect(notificationTarget({ category: "playlists", data: { playlist_id: PID, execution_id: PID } })).toBe(`/playlists/${PID}`);
+  });
+
   it("shows a count only when the title doesn't carry one", () => {
     expect(countLabel({ count: 3, title: "Sam added 5 tracks to “Road Trip”" })).toBeNull();
     expect(countLabel({ count: 3, title: "Zoey shared “Road Trip” with you" })).toBe("3 times");

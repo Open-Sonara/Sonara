@@ -23,6 +23,7 @@ import { useMediaQuery } from "@/lib/utils/use-media-query";
 import { useTrackLiked } from "@/stores/likes-store";
 import type { MenuKit } from "./menu-kit";
 import { ModuleActionItems } from "@/components/modules/module-action-items";
+import { FlowRunItems } from "@/components/flow/run-menu";
 import { useSplitTrack } from "@/components/compilations/use-split-track";
 import { useCompilationOptions } from "@/components/compilations/use-compilation-options";
 
@@ -247,6 +248,7 @@ export function TrackMenuItems({ kit, track, extra, inQueue = false }: { kit: Me
         </kit.Item>
       )}
       <ModuleActionItems kit={kit} targetType="track" ids={[track.id]} />
+      <FlowRunItems kit={kit} entityType="track" entityId={track.id} />
       {extra}
     </>
   );

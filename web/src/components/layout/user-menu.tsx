@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { BarChart3, Gift, History, Library, LogOut, Settings, ShieldCheck, SlidersHorizontal, Sparkles, Tags, UserRound, Wrench } from "lucide-react";
+import { BarChart3, Gift, History, Library, LogOut, Settings, ShieldCheck, SlidersHorizontal, Sparkles, Tags, UserRound, Workflow, Wrench } from "lucide-react";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import {
   DropdownMenu,
@@ -16,6 +16,8 @@ import { useAuth } from "@/lib/auth/auth-provider";
 import { InstallMenuItem } from "./pwa";
 import { hasPermission, roleLabel } from "@/lib/auth/permissions";
 import type { Permission } from "@/lib/api/types";
+import { canSeeFlow } from "@/lib/flow/flow-access";
+import { usePendingApprovals } from "@/components/flow/use-approvals";
 
 /** Pages that left the sidebar: reachable here, and pinnable with + → Add library shortcut. */
 const LIBRARY_PAGES: { href: string; label: string; icon: typeof Library; permission?: Permission }[] = [
@@ -35,6 +37,24 @@ export function initials(name: string): string {
   if (parts.length === 0) return "?";
   if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
   return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+}
+
+/** Phase 29: Flow, next to Music management, with how many approvals wait for you (read while the menu is open). */
+function FlowMenuItem() {
+  const { count } = usePendingApprovals();
+  return (
+    <DropdownMenuItem asChild>
+      <Link href="/flow" data-testid="user-menu-flow">
+        <Workflow aria-hidden /> Flow
+        {count > 0 && (
+          <span className="ml-auto rounded-full bg-brand px-1.5 py-px text-[0.7rem] font-semibold tabular-nums text-brand-foreground">
+            {count.toLocaleString("en-US")}
+            <span className="sr-only"> {count === 1 ? "approval waits" : "approvals wait"} for you</span>
+          </span>
+        )}
+      </Link>
+    </DropdownMenuItem>
+  );
 }
 
 export function UserMenu() {
@@ -86,6 +106,7 @@ export function UserMenu() {
               </Link>
             </DropdownMenuItem>
           )}
+          {canSeeFlow(user) && <FlowMenuItem />}
           {ADMIN.some((p) => hasPermission(user, p)) && (
             <DropdownMenuItem asChild>
               <Link href="/administration">

@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import type { ApiTrack, FavoriteType, ModuleTargetType } from "@/lib/api/types";
 import { ModuleActionItems } from "@/components/modules/module-action-items";
+import { FlowRunItems } from "@/components/flow/run-menu";
 import { addTracksToQueue, playNextTracks, playTracks } from "@/lib/library/play";
 import { isPlayable } from "@/lib/library/track-mapping";
 import { useFavoriteIds, useToggleFavorite } from "@/lib/library/use-likes";
@@ -44,7 +45,7 @@ export function CollectionActions({
   disabled?: boolean;
   /** Overrides Play/Shuffle (e.g. to load a long playlist first). */
   onPlay?: (shuffle: boolean) => void;
-  /** Where module context actions apply (album, artist or playlist menus). */
+  /** Where module context actions and manual workflows (Phase 29, "Run workflow") apply: album, artist or playlist menus. */
   moduleTarget?: { type: ModuleTargetType; id: string };
 }) {
   const playable = tracks.some(isPlayable);
@@ -74,6 +75,7 @@ export function CollectionActions({
       {extraMenu && <kit.Separator />}
       {extra(kit)}
       {moduleTarget && <ModuleActionItems kit={kit} targetType={moduleTarget.type} ids={[moduleTarget.id]} />}
+      {moduleTarget && <FlowRunItems kit={kit} entityType={moduleTarget.type} entityId={moduleTarget.id} />}
     </>
   );
 

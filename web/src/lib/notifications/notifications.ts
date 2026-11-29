@@ -6,11 +6,13 @@ const UUID = /^[0-9a-f-]{36}$/i;
 const PERIOD = /^(all|\d{4}(-Q[1-4]|-\d{2}|-W\d{2})?|\d{4}-\d{2}-\d{2}\.\.\d{4}-\d{2}-\d{2})$/;
 
 /** Where clicking a notification goes, from its `data` (null when it has nowhere to go). */
-export function notificationTarget(n: Pick<AppNotification, "data">): string | null {
+export function notificationTarget(n: Pick<AppNotification, "data"> & Partial<Pick<AppNotification, "category">>): string | null {
   const id = (key: string) => {
     const value = n.data?.[key];
     return typeof value === "string" && UUID.test(value) ? value : null;
   };
+  const flow = flowTarget(n, id);
+  if (flow) return flow;
   if (id("playlist_id")) return `/playlists/${id("playlist_id")}`;
   if (id("import_id")) return `/imports/${id("import_id")}`;
   if (id("subscription_id")) return `/subscriptions/${id("subscription_id")}`;
@@ -25,6 +27,21 @@ export function notificationTarget(n: Pick<AppNotification, "data">): string | n
   if (n.data?.kind === "recognition") return "/library/recognition";
   if (n.data?.kind === "duplicates") return "/library/duplicates";
   return null;
+}
+
+/**
+ * Phase 29 (Sonara Flow): approvals open the approvals page; other flow notifications (a failed or suspended
+ * workflow, a workflow's own in-app message) open the execution, else the workflow's history, else the list.
+ * Flow notifications use the category `flow` or `data.kind` `flow` / `flow_approval`.
+ */
+function flowTarget(n: Pick<AppNotification, "data"> & Partial<Pick<AppNotification, "category">>, id: (key: string) => string | null): string | null {
+  const kind = n.data?.kind;
+  const flow = n.category === "flow" || kind === "flow" || kind === "flow_approval";
+  if (!flow) return null;
+  if (kind === "flow_approval" || id("approval_id")) return "/flow/approvals";
+  if (id("execution_id")) return `/flow/runs/${id("execution_id")}`;
+  if (id("workflow_id")) return `/flow/${id("workflow_id")}/runs`;
+  return "/flow";
 }
 
 /**
@@ -45,6 +62,7 @@ export const CATEGORY_LABELS: Record<string, string> = {
   system: "System",
   account: "Account and security",
   rewind: "Rewind",
+  flow: "Flow",
 };
 
 type Pages = InfiniteData<NotificationsPage, string | null>;
