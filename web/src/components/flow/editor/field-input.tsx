@@ -340,6 +340,7 @@ export function FieldInput({ field, value, onChange, env, control }: { field: Fl
           variables={env.variables}
           readOnly={disabled}
           label={field.label}
+          entities={{ lists: env.lists, labels: env.labels, onLabel: env.onLabel }}
         />
       );
     case "variable_name": {

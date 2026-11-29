@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Iterator
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 import pytest
@@ -266,6 +266,13 @@ def test_wait_until_checks_then_meets_or_times_out(
     wf = create(admin, g)
     ex = run(admin, wf["id"], dispatched)
     assert ex["state"] == "waiting"
+    until = steps(execution(admin, ex["id"]))["until"]
+    # It checks again at wake_at, and gives up at the deadline (expires_at), two minutes from the start.
+    assert until["wake_at"] is not None and until["expires_at"] is not None
+    wakes, gives_up = (
+        datetime.fromisoformat(until[k].replace("Z", "+00:00")) for k in ("wake_at", "expires_at")
+    )
+    assert wakes < gives_up and (gives_up - wakes).total_seconds() == pytest.approx(60, abs=2)
     _expire_waits(ex["id"])
     engine.wake_due()
     drain(dispatched)

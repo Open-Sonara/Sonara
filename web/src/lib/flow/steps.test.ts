@@ -1,9 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { manualTriggerEntity } from "./manual";
-import { childExecutions, hasOutput, itemLabel, simulatedText, stepTiming, wouldSentence } from "./steps";
+import { hasOutput, itemLabel, simulatedText, stepTiming, wouldSentence } from "./steps";
 import { EMPTY_GRAPH, type FlowGraph, type FlowNode, type FlowStep } from "./types";
-
-const CHILD = "0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b";
 
 const step = (overrides: Partial<FlowStep> = {}): FlowStep => ({
   id: "s1",
@@ -19,6 +17,8 @@ const step = (overrides: Partial<FlowStep> = {}): FlowStep => ({
   output: null,
   error: null,
   simulated: false,
+  wake_at: null,
+  expires_at: null,
   ...overrides,
 });
 
@@ -35,23 +35,16 @@ describe("steps", () => {
     expect(wouldSentence("MP3 copy made")).toBe("MP3 copy made");
   });
 
-  it("reads when a waiting step wakes or gives up", () => {
-    expect(stepTiming(step({ state: "waiting", node_type: "logic.wait", output: { wake_at: "2026-11-29T11:00:00Z" } }))).toEqual({ wakes: "2026-11-29T11:00:00Z", expires: null });
-    expect(stepTiming(step({ state: "waiting", node_type: "logic.wait_until", output: { next_check_at: "2026-11-29T10:05:00Z", deadline: "2026-11-30T10:00:00Z" } }))).toEqual({
+  it("reads when a waiting step wakes or gives up from wake_at and expires_at", () => {
+    expect(stepTiming(step({ state: "waiting", node_type: "logic.wait", wake_at: "2026-11-29T11:00:00Z" }))).toEqual({ wakes: "2026-11-29T11:00:00Z", expires: null });
+    expect(stepTiming(step({ state: "waiting", node_type: "logic.wait_until", wake_at: "2026-11-29T10:05:00Z", expires_at: "2026-11-30T10:00:00Z" }))).toEqual({
       wakes: "2026-11-29T10:05:00Z",
       expires: "2026-11-30T10:00:00Z",
     });
-    expect(stepTiming(step({ state: "waiting", node_type: "logic.approval" }), { expires_at: "2026-12-01T00:00:00Z" })).toEqual({ wakes: null, expires: "2026-12-01T00:00:00Z" });
-    expect(stepTiming(step({ state: "waiting", output: { wake_at: "not a date" } }))).toBeNull();
-    expect(stepTiming(step({ state: "completed", output: { wake_at: "2026-11-29T11:00:00Z" } }))).toBeNull();
-  });
-
-  it("finds executions this one started from its steps' outputs", () => {
-    const execution = {
-      id: "self",
-      steps: [step({ label: "Run Tidy up", output: { execution_id: CHILD } }), step({ output: { execution_id: CHILD } }), step({ output: { execution_id: "nope" } }), step({ output: { execution_id: "self" } })],
-    };
-    expect(childExecutions(execution)).toEqual([{ id: CHILD, label: "Run Tidy up" }]);
+    // An approval wakes when it expires: only the expiry is shown.
+    expect(stepTiming(step({ state: "waiting", node_type: "logic.approval", wake_at: "2026-12-01T00:00:00Z", expires_at: "2026-12-01T00:00:00Z" }))).toEqual({ wakes: null, expires: "2026-12-01T00:00:00Z" });
+    expect(stepTiming(step({ state: "waiting", wake_at: "not a date" }))).toBeNull();
+    expect(stepTiming(step({ state: "completed", wake_at: "2026-11-29T11:00:00Z" }))).toBeNull();
   });
 
   it("counts For Each items from one and hides empty outputs", () => {

@@ -1,6 +1,8 @@
 "use client";
 
+import { usePathname } from "next/navigation";
 import type { ReactNode } from "react";
+import { cn } from "@/lib/utils";
 import { useMediaQuery } from "@/lib/utils/use-media-query";
 import { FullScreenPlayer } from "@/components/player/full-screen-player";
 import { MiniPlayer } from "@/components/player/mini-player";
@@ -46,8 +48,14 @@ export function AppShell({ children }: { children: ReactNode }) {
   );
 }
 
+/** Pages that use the whole width of the main area instead of the reading column: the workflow editor's canvas. */
+export function isWidePage(pathname: string): boolean {
+  return /^\/flow\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(pathname);
+}
+
 function Shell({ children }: { children: ReactNode }) {
   usePlayerShortcuts();
+  const wide = isWidePage(usePathname() ?? "");
   // Phones get Your Library as its own view (the Library tab), not a hidden copy of the sidebar.
   const desktop = useMediaQuery("(min-width: 768px)");
   const { layout } = useLayout();
@@ -84,7 +92,7 @@ function Shell({ children }: { children: ReactNode }) {
             className="scrollbar-thin relative min-w-0 flex-1 overflow-y-auto overflow-x-hidden bg-[radial-gradient(ellipse_110%_460px_at_40%_0%,color-mix(in_oklab,var(--page-tint,transparent)_30%,transparent),transparent)] bg-no-repeat outline-none [background-attachment:local]"
           >
             <ThemeBackdrop scroller />
-            <div className="relative mx-auto w-full max-w-6xl px-4 pb-10 pt-2 md:px-8">{children}</div>
+            <div className={cn("relative mx-auto w-full px-4 pb-10 pt-2 md:px-8", wide ? "max-w-none" : "max-w-6xl")}>{children}</div>
           </main>
         </div>
         <RightPanel />

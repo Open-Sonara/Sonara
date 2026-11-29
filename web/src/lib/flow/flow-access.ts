@@ -29,14 +29,26 @@ export function canReadFlowSettings(user: Who): boolean {
   return hasAnyPermission(user, ["flow.manage", "system.manage"]);
 }
 
-export type FlowListTab = FlowScope;
+/** The list's tabs: Mine (`personal`), Shared with me, System and Everyone's (`all`). */
+export type FlowListTab = FlowScope | "all";
 
-/** Mine and Shared with me for everyone who uses Flow, System for people who manage it. */
+/** Mine and Shared with me for everyone who uses Flow; System and Everyone's for people who manage it. */
 export function flowListTabs(user: Who): FlowListTab[] {
   const tabs: FlowListTab[] = [];
   if (canUseFlow(user) || canManageFlow(user)) tabs.push("personal", "shared");
-  if (canManageFlow(user)) tabs.push("system");
+  if (canManageFlow(user)) tabs.push("system", "all");
   return tabs;
+}
+
+/**
+ * What a tab asks the server for, and which of the answers it shows. The server's `scope` filters on the workflow's
+ * kind, so "Mine" reads everything visible and keeps what you own (personal, or shared by you), and "Shared with me"
+ * leaves out the ones you shared yourself.
+ */
+export function listTabQuery(tab: FlowListTab, userId: string | undefined): { scope: FlowScope | "all"; keep: (w: Pick<FlowWorkflowSummary, "scope" | "owner">) => boolean } {
+  if (tab === "personal") return { scope: "all", keep: (w) => w.scope !== "system" && Boolean(userId) && w.owner?.id === userId };
+  if (tab === "shared") return { scope: "shared", keep: (w) => w.owner?.id !== userId };
+  return { scope: tab, keep: () => true };
 }
 
 export function parseListTab(value: string | null | undefined, tabs: FlowListTab[]): FlowListTab {
@@ -62,6 +74,8 @@ export function workflowRowActions(user: (Who & { id?: string }) | null | undefi
   const owner = Boolean(user?.id && w.owner?.id === user.id);
   const system = w.scope === "system";
   const mayCreate = system ? manage : canUseFlow(user);
+  // The owner and Flow administrators turn it on and off, suspend, share and delete it (the server's "admin" access).
+  const administer = owner || manage;
   return {
     open: true,
     // Runs need a published version; the server also checks the trigger and the person's permissions.
@@ -70,11 +84,12 @@ export function workflowRowActions(user: (Who & { id?: string }) | null | undefi
     duplicate: mayCreate,
     // Exports leave out secrets and stored ids, so anyone who can see the workflow may export it.
     export: true,
-    share: owner || manage,
+    // System workflows aren't shared: everyone with flow.manage already manages them.
+    share: administer && !system,
     options: w.can_edit,
-    suspend: w.can_edit || manage,
-    remove: owner || manage,
-    toggle: w.can_edit,
+    suspend: administer,
+    remove: administer,
+    toggle: administer,
   };
 }
 

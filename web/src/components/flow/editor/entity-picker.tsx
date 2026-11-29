@@ -14,24 +14,7 @@ import { buildGenreTree, flattenTree } from "@/lib/metadata/genre-tree";
 import { roleLabel } from "@/lib/auth/permissions";
 import { useDebouncedValue } from "@/lib/utils/use-debounced-value";
 
-/** Field types that pick a stored thing by id (contract §4). */
-export const ENTITY_FIELD_TYPES: ReadonlySet<FlowFieldType> = new Set([
-  "track",
-  "album",
-  "artist",
-  "playlist",
-  "playlist_folder",
-  "user",
-  "role",
-  "library_root",
-  "device",
-  "genre",
-  "mood",
-  "version_type",
-  "event",
-  "workflow",
-  "notification_webhook",
-]);
+export { ENTITY_FIELD_TYPES } from "@/lib/flow/editor/fields";
 
 const SEARCHED: ReadonlySet<string> = new Set(["track", "album", "artist", "user"]);
 
@@ -175,6 +158,7 @@ export function EntityPicker({
         selectedLabel={chosen ?? (value ? (type === "user" ? "A person (chosen earlier)" : value) : undefined)}
         placeholder={PLACEHOLDERS[type] ?? "Choose"}
         label={label}
+        nameWithValue
         loading={searched ? search.loading : lists.loading[type]}
         onQueryChange={searched ? setQuery : undefined}
         emptyText={searched ? "Nothing found." : "Nothing to choose from yet."}

@@ -18,7 +18,7 @@ import { workflowRowActions } from "@/lib/flow/flow-access";
 import { downloadFlowFile } from "@/lib/flow/flow-file";
 import { manualTriggerEntity } from "@/lib/flow/manual";
 import { originLabel, reasonLabel } from "@/lib/flow/run-states";
-import type { FlowWorkflowSummary } from "@/lib/flow/types";
+import type { FlowWarning, FlowWorkflowSummary } from "@/lib/flow/types";
 import { formatRelativeTime } from "@/lib/utils/format";
 import { noteFlowError } from "./flow-status";
 import { FlowOptionsDialog } from "./options-dialog";
@@ -28,13 +28,37 @@ import { ExecutionStateChip } from "./state-chip";
 
 type Dialog = "run" | "share" | "options" | "delete" | null;
 
-/** Static warnings (workflows that would start each other in a loop), for enabled workflows only. */
+/**
+ * Static warnings (workflows that could start each other in a loop, starts loop prevention skipped). The list gives
+ * their number; the messages are read when the person opens them.
+ */
 function Warnings({ workflow }: { workflow: FlowWorkflowSummary }) {
-  const warnings = useQuery({ queryKey: flowKeys.warnings(workflow.id), queryFn: () => flowApi.warnings(workflow.id), enabled: workflow.enabled, staleTime: 5 * 60_000, retry: false });
+  const [open, setOpen] = useState(false);
+  const count = workflow.warnings ?? 0;
+  const warnings = useQuery({ queryKey: flowKeys.warnings(workflow.id), queryFn: () => flowApi.warnings(workflow.id), enabled: open && count > 0, staleTime: 60_000, retry: false });
+  if (count === 0) return null;
   const items = warnings.data?.items ?? [];
-  if (!workflow.enabled || items.length === 0) return null;
   return (
-    <ul className="grid gap-1" aria-label={`Warnings for ${workflow.name}`} data-testid="workflow-warnings">
+    <div className="grid gap-1" data-testid="workflow-warnings">
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+        className="inline-flex w-fit items-center gap-1.5 rounded-md text-xs font-medium text-[color-mix(in_oklab,var(--warning)_80%,black)] outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring dark:text-warning"
+      >
+        <TriangleAlert className="size-3.5 shrink-0" aria-hidden />
+        {count === 1 ? "1 warning" : `${count.toLocaleString("en-US")} warnings`}
+        <span className="sr-only"> for {workflow.name}</span>
+      </button>
+      {open && (warnings.isPending ? <p className="text-xs text-muted-foreground">Loading…</p> : warnings.isError ? <p className="text-xs text-destructive">Couldn’t load the warnings.</p> : null)}
+      {open && items.length > 0 && <WarningList workflow={workflow} items={items} />}
+    </div>
+  );
+}
+
+function WarningList({ workflow, items }: { workflow: FlowWorkflowSummary; items: FlowWarning[] }) {
+  return (
+    <ul className="grid gap-1" aria-label={`Warnings for ${workflow.name}`}>
       {items.map((w, i) => (
         <li key={`${w.kind}:${i}`} className="flex items-start gap-2 rounded-lg border border-warning/40 bg-warning/10 px-2.5 py-1.5 text-xs text-pretty">
           <TriangleAlert className="mt-px size-3.5 shrink-0" aria-hidden />
@@ -45,11 +69,15 @@ function Warnings({ workflow }: { workflow: FlowWorkflowSummary }) {
                 {" "}
                 (
                 {w.workflows.map((o, j) => (
-                  <span key={o.id}>
+                  <span key={`${o.id}:${j}`}>
                     {j > 0 && ", "}
-                    <Link href={`/flow/${o.id}`} className="underline underline-offset-2">
-                      {o.name}
-                    </Link>
+                    {o.name ? (
+                      <Link href={`/flow/${o.id}`} className="underline underline-offset-2">
+                        {o.name}
+                      </Link>
+                    ) : (
+                      "another person’s workflow"
+                    )}
                   </span>
                 ))}
                 )
@@ -62,7 +90,8 @@ function Warnings({ workflow }: { workflow: FlowWorkflowSummary }) {
   );
 }
 
-export function WorkflowRow({ workflow, showOwner }: { workflow: FlowWorkflowSummary; showOwner: boolean }) {
+/** `showScope`: say which workflows are shared or the system's (on lists that mix kinds). */
+export function WorkflowRow({ workflow, showOwner, showScope = false }: { workflow: FlowWorkflowSummary; showOwner: boolean; showScope?: boolean }) {
   const user = useCurrentUser();
   const router = useRouter();
   const queryClient = useQueryClient();
@@ -137,6 +166,8 @@ export function WorkflowRow({ workflow, showOwner }: { workflow: FlowWorkflowSum
             <Link href={`/flow/${workflow.id}`} className="min-w-0 truncate rounded-sm font-medium outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring">
               {workflow.name}
             </Link>
+            {showScope && workflow.scope === "shared" && <ToneBadge tone="neutral">{workflow.owner?.id === user.id ? "Shared by you" : "Shared"}</ToneBadge>}
+            {showScope && workflow.scope === "system" && <ToneBadge tone="neutral">System</ToneBadge>}
             {workflow.suspended && <ToneBadge tone="bad">Suspended</ToneBadge>}
             {unpublished ? <ToneBadge tone="neutral">Not published yet</ToneBadge> : workflow.has_draft_changes && <ToneBadge tone="warning">Draft changes not published</ToneBadge>}
             {origin && <ToneBadge tone="neutral">{origin}</ToneBadge>}

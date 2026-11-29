@@ -19,6 +19,7 @@ const RESTRICTED = {
   account: "Passwords, email, two-step sign-in, linked accounts (Spotify, TIDAL, single sign-on) and API keys",
   paid_services: "Paid recognition services (recognition modules still work)",
   shared_changes: "Changes other people would see (fetching lyrics, original recordings, compilation tracks)",
+  automations: "Automations (Sonara Flow): creating, changing and running workflows",
 };
 
 async function csrf(page: Page): Promise<string> {

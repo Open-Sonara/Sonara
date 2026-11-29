@@ -20,6 +20,8 @@ export interface OptionsDraft {
   concurrency: number;
   retry_attempts: number;
   retry_backoff_s: number;
+  /** When a failed action has no `error` path: end the run, or let the other branches finish. */
+  on_failure: "stop" | "continue";
 }
 
 export function optionsToDraft(options: FlowOptions | null | undefined): OptionsDraft {
@@ -34,6 +36,7 @@ export function optionsToDraft(options: FlowOptions | null | undefined): Options
     concurrency: o.concurrency ?? 1,
     retry_attempts: o.retry?.attempts ?? DEFAULT_RETRY.attempts,
     retry_backoff_s: o.retry?.backoff_s ?? DEFAULT_RETRY.backoff_s,
+    on_failure: o.on_failure === "continue" ? "continue" : "stop",
   };
 }
 
@@ -47,6 +50,7 @@ export function draftToOptions(draft: OptionsDraft): FlowOptions {
     daily_acquisitions: draft.daily_acquisitions,
     concurrency: draft.concurrency,
     retry: { attempts: draft.retry_attempts, backoff_s: draft.retry_backoff_s },
+    on_failure: draft.on_failure,
   };
 }
 

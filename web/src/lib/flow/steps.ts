@@ -1,18 +1,8 @@
 /** Sonara Flow (Phase 29): reading an execution's steps for the timeline. */
-import type { FlowApproval, FlowExecution, FlowStep } from "./types";
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+import type { FlowStep } from "./types";
 
 function record(value: unknown): Record<string, unknown> | null {
   return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
-}
-
-function isoAt(output: Record<string, unknown> | null, keys: string[]): string | null {
-  for (const key of keys) {
-    const value = output?.[key];
-    if (typeof value === "string" && !Number.isNaN(Date.parse(value))) return value;
-  }
-  return null;
 }
 
 /** What a simulated action says it would have done (`{simulated: true, would: "…"}`), or null. */
@@ -29,42 +19,26 @@ export function wouldSentence(text: string): string {
 }
 
 export interface StepTiming {
-  /** When a Wait wakes, or a Wait Until checks next. */
+  /** When a Wait wakes, a Wait Until checks again, or a failed step is tried again. */
   wakes: string | null;
-  /** When a Wait Until or an approval gives up. */
+  /** When an approval expires, or a Wait Until gives up. */
   expires: string | null;
 }
 
 /**
- * When a waiting step wakes or gives up, from its output (`wake_at`, `next_check_at`, `deadline`, `expires_at`) or,
- * for an approval, the pending approval of its execution.
+ * When a waiting step wakes or gives up (the server's `wake_at` and `expires_at`). An approval's wake-up is its
+ * expiry, so only that is shown.
  */
-export function stepTiming(step: Pick<FlowStep, "state" | "node_type" | "output">, approval?: Pick<FlowApproval, "expires_at"> | null): StepTiming | null {
+export function stepTiming(step: Pick<FlowStep, "state" | "node_type" | "wake_at" | "expires_at">): StepTiming | null {
   if (step.state !== "waiting") return null;
-  const output = record(step.output);
-  const wakes = isoAt(output, ["wake_at", "next_check_at", "resume_at"]);
-  const expires = approval?.expires_at ?? isoAt(output, ["expires_at", "deadline", "timeout_at"]);
+  const valid = (value: string | null | undefined) => (value && !Number.isNaN(Date.parse(value)) ? value : null);
+  const expires = valid(step.expires_at);
+  const wakes = isApprovalStep(step) ? null : valid(step.wake_at);
   return wakes || expires ? { wakes, expires } : null;
 }
 
 export function isApprovalStep(step: Pick<FlowStep, "node_type">): boolean {
   return step.node_type === "logic.approval";
-}
-
-/**
- * Executions this one started (sub-workflows, "Run another workflow"), from the `execution_id` their steps return.
- * The execution itself has no list of children.
- */
-export function childExecutions(execution: Pick<FlowExecution, "id" | "steps">): { id: string; label: string }[] {
-  const seen = new Set<string>([execution.id]);
-  const out: { id: string; label: string }[] = [];
-  for (const step of execution.steps) {
-    const id = record(step.output)?.execution_id;
-    if (typeof id !== "string" || !UUID.test(id) || seen.has(id)) continue;
-    seen.add(id);
-    out.push({ id, label: step.label || step.node_id });
-  }
-  return out;
 }
 
 /** "Item 3" for the third For Each item (indexes count from 0). */

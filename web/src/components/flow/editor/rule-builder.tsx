@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { FormField } from "@/components/ui/form-field";
 import { Switch } from "@/components/ui/switch";
 import { countComparisons } from "@/lib/flow/editor/condition";
-import { fieldValue, isFieldVisible, missingRequired } from "@/lib/flow/editor/fields";
+import { conditionPickerTypes, fieldValue, isFieldVisible, missingRequired } from "@/lib/flow/editor/fields";
 import { type CatalogIndex, createIdFactory, indexCatalog, unavailableReason } from "@/lib/flow/editor/graph";
 import { type RuleModel, type RuleStep, isRuleStepType, ruleToGraph, stepFromType } from "@/lib/flow/editor/rule";
 import { availableVariables } from "@/lib/flow/editor/variables";
@@ -75,10 +75,11 @@ export function RuleBuilderForm({
   }, [rule]);
   const graph = useMemo(() => ruleToGraph(withIds, index, createIdFactory(stepIds(withIds))), [withIds, index]);
   const need = useMemo(() => {
-    const types = new Set<string>();
+    // The "Only if" conditions can pick items too (fields whose values name playlists, library folders…).
+    const types = new Set<string>(conditionPickerTypes(catalog));
     for (const s of [withIds.trigger, ...withIds.actions]) for (const f of (s && index.get(s.type)?.fields) ?? []) types.add(f.type);
     return types;
-  }, [withIds, index]);
+  }, [catalog, withIds, index]);
   const lists = useEntityLists(need, catalog, workflowId);
 
   const envFor = (step: RuleStep): FieldEnv => ({
@@ -115,6 +116,7 @@ export function RuleBuilderForm({
           options={triggers}
           placeholder="Choose what starts the workflow"
           label="Trigger"
+          nameWithValue
           emptyText="No triggers are available."
         />
         {withIds.trigger && <StepFields step={withIds.trigger} index={index} env={envFor(withIds.trigger)} onChange={(s) => setStep("trigger", s)} showErrors={showErrors} />}
@@ -131,7 +133,13 @@ export function RuleBuilderForm({
           </label>
         </div>
         {conditionOn ? (
-          <ConditionBuilder value={withIds.condition} onChange={(condition) => onChange({ ...withIds, condition })} catalog={catalog} variables={conditionVariables} />
+          <ConditionBuilder
+            value={withIds.condition}
+            onChange={(condition) => onChange({ ...withIds, condition })}
+            catalog={catalog}
+            variables={conditionVariables}
+            entities={{ lists, labels, onLabel: (id, name) => setLabels((l) => ({ ...l, [id]: name })) }}
+          />
         ) : (
           <p className="text-sm text-muted-foreground">The actions run every time the trigger fires.</p>
         )}

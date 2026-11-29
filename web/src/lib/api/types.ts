@@ -2160,7 +2160,7 @@ export interface PlaylistActivity {
   updated_at: ISODateTime;
 }
 
-export type NotificationCategory = "playlists" | "imports" | "subscriptions" | "downloads" | "library" | "system" | "account";
+export type NotificationCategory = "playlists" | "imports" | "subscriptions" | "downloads" | "library" | "system" | "account" | "flow";
 
 export interface AppNotification {
   id: UUID;
@@ -2951,7 +2951,7 @@ export interface PublicProfile {
 
 export type PublicProfileUpdate = Partial<Omit<PublicProfile, "private_until" | "private_session">> & { private_minutes?: number };
 
-export type ApiScope = "playback:read" | "playback:write" | "library:read" | "library:write" | "playlists:read" | "playlists:write" | "statistics:read" | "downloads:read" | "downloads:write" | "imports:write" | "library:scan" | "inbox:write";
+export type ApiScope = "playback:read" | "playback:write" | "library:read" | "library:write" | "playlists:read" | "playlists:write" | "statistics:read" | "downloads:read" | "downloads:write" | "imports:write" | "library:scan" | "inbox:write" | "flow:run";
 
 export interface ApiKey {
   id: string;

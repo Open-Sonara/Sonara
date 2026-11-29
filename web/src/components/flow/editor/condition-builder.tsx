@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowDown, ArrowUp, Ban, ListPlus, Plus, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, Ban, Braces, ListPlus, ListRestart, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { SingleSelect, type SelectOption } from "@/components/smart/single-select";
 import { Button } from "@/components/ui/button";
@@ -28,10 +28,12 @@ import {
   toggleNot,
   updateAt,
 } from "@/lib/flow/editor/condition";
+import { conditionPicker, hasExpression, pickerFitsOperator } from "@/lib/flow/editor/fields";
 import type { VariableSuggestion } from "@/lib/flow/editor/variables";
 import type { FlowCatalog, FlowCatalogField, FlowComparison, FlowCondition, FlowOperator, FlowValueType } from "@/lib/flow/types";
 import { cn } from "@/lib/utils";
 import { DurationInput, NumberField } from "./basic-inputs";
+import { EntityPicker, type EntityLists } from "./entity-picker";
 import { TemplateInput } from "./template-input";
 
 const MAX_DEPTH = 4;
@@ -52,6 +54,14 @@ interface Ctx {
   fieldOptions: SelectOption[];
   variables: VariableSuggestion[];
   readOnly: boolean;
+  entities?: ConditionEntities;
+}
+
+/** What the value pickers need: the loaded lists and the names of things picked in this session. */
+export interface ConditionEntities {
+  lists: EntityLists;
+  labels: Readonly<Record<string, string>>;
+  onLabel: (id: string, name: string) => void;
 }
 
 /**
@@ -66,6 +76,7 @@ export function ConditionBuilder({
   variables,
   readOnly = false,
   label = "Conditions",
+  entities,
 }: {
   value: FlowCondition | null | undefined;
   onChange: (tree: FlowCondition) => void;
@@ -73,13 +84,15 @@ export function ConditionBuilder({
   variables: VariableSuggestion[];
   readOnly?: boolean;
   label?: string;
+  /** With these, a field whose values name items (its catalogue `entity`) gets a picker for them. */
+  entities?: ConditionEntities;
 }) {
   const root = normalizeCondition(value);
   const fieldOptions: SelectOption[] = [
     ...catalog.fields.map((f) => ({ value: f.id, label: f.label, group: f.group, hint: f.type })),
     { value: EXPR_OPTION, label: "An expression…", group: "Advanced", hint: "any value" },
   ];
-  const ctx: Ctx = { root, set: onChange, catalog, fieldsById: new Map(catalog.fields.map((f) => [f.id, f])), fieldOptions, variables, readOnly };
+  const ctx: Ctx = { root, set: onChange, catalog, fieldsById: new Map(catalog.fields.map((f) => [f.id, f])), fieldOptions, variables, readOnly, entities };
   return (
     <div role="group" aria-label={label} className="min-w-0">
       <GroupView ctx={ctx} node={root} path={[]} depth={1} />
@@ -210,6 +223,7 @@ function ComparisonRow({ ctx, cmp, path, count }: { ctx: Ctx; cmp: FlowCompariso
             selectedLabel={field?.label ?? (expr ? "An expression…" : cmp.field)}
             placeholder="Choose a field"
             label="Field"
+            nameWithValue
           />
         </div>
         <SelectField
@@ -239,8 +253,43 @@ function ComparisonRow({ ctx, cmp, path, count }: { ctx: Ctx; cmp: FlowCompariso
   );
 }
 
+/** A picked item (by id), or a value from the workflow instead. */
+function PickedValue({ ctx, picker, value, onValue, label }: { ctx: Ctx; picker: NonNullable<ReturnType<typeof conditionPicker>>; value: unknown; onValue: (v: unknown) => void; label: string }) {
+  const entities = ctx.entities as ConditionEntities;
+  const asTemplate = typeof value === "string" && hasExpression(value);
+  return (
+    <div className="grid gap-1">
+      {asTemplate ? (
+        <TemplateInput value={String(value)} onChange={onValue} variables={ctx.variables} filters={ctx.catalog.filters} label={label} disabled={ctx.readOnly} />
+      ) : (
+        <EntityPicker
+          type={picker}
+          value={typeof value === "string" && value ? value : null}
+          onChange={(v) => onValue(v ?? "")}
+          label={label}
+          lists={entities.lists}
+          labels={entities.labels}
+          onLabel={entities.onLabel}
+        />
+      )}
+      {!ctx.readOnly && (
+        <button
+          type="button"
+          className="inline-flex items-center gap-1 justify-self-start text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+          onClick={() => onValue(asTemplate ? "" : "{{ }}")}
+        >
+          {asTemplate ? <ListRestart className="size-3" aria-hidden /> : <Braces className="size-3" aria-hidden />}
+          {asTemplate ? "Choose instead" : "Use a value from the workflow"}
+        </button>
+      )}
+    </div>
+  );
+}
+
 function ValueInput({ ctx, cmp, field, type, onValue }: { ctx: Ctx; cmp: FlowComparison; field: FlowCatalogField | undefined; type: FlowValueType | undefined; onValue: (v: unknown) => void }) {
+  const picker = ctx.entities && pickerFitsOperator(cmp.op) ? conditionPicker(field) : null;
   const one = (value: unknown, set: (v: unknown) => void, label: string) => {
+    if (picker) return <PickedValue ctx={ctx} picker={picker} value={value} onValue={set} label={label} />;
     if (cmp.op === "in_last" || cmp.op === "not_in_last" || type === "duration") return <DurationInput value={value} onChange={set} label={label} />;
     if (type === "enum" && field?.options?.length) {
       return <SelectField aria-label={label} value={typeof value === "string" ? value : ""} onValueChange={set} options={field.options} placeholder="Choose" disabled={ctx.readOnly} />;

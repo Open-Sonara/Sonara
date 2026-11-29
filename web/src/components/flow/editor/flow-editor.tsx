@@ -13,7 +13,9 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { ErrorState } from "@/components/ui/states";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { errorMessage, isApiError } from "@/lib/api/errors";
+import { useCurrentUser } from "@/lib/auth/auth-provider";
 import { type FlowTestRequest, flowApi, flowKeys } from "@/lib/flow/api";
+import { canManageFlow } from "@/lib/flow/flow-access";
 import { copySelection, parseClipboard, pastePayload, payloadOrigin, serializeClipboard, type ClipboardPayload } from "@/lib/flow/editor/clipboard";
 import {
   DEFAULT_NODE_SIZE,
@@ -24,6 +26,7 @@ import {
   createNode,
   deleteSelection,
   indexCatalog,
+  nodeTitle,
   normalizeGraph,
   selectAll,
   takenIds,
@@ -36,13 +39,14 @@ import {
   regroupAfterMove,
   collapsedGroupOf,
 } from "@/lib/flow/editor/graph";
+import { conditionPickerTypes } from "@/lib/flow/editor/fields";
 import { autoArrange } from "@/lib/flow/editor/layout";
 import { type EditorRFEdge, type EditorRFNode, type Measured, applyPositions, applyResize, parseRfId, toSelection } from "@/lib/flow/editor/mapping";
 import { readRule, ruleToGraph, type RuleModel } from "@/lib/flow/editor/rule";
 import { matchShortcut } from "@/lib/flow/editor/shortcuts";
 import type { EntityLookup } from "@/lib/flow/editor/summary";
 import { availableVariables } from "@/lib/flow/editor/variables";
-import type { FlowCatalog, FlowExecution, FlowProblem, FlowValidation, FlowVariable, FlowWorkflow } from "@/lib/flow/types";
+import type { FlowCatalog, FlowExecution, FlowProblem, FlowValidation, FlowVariable, FlowWebhookToken, FlowWorkflow } from "@/lib/flow/types";
 import { isTypingTarget } from "@/lib/player/shortcuts";
 import { cn } from "@/lib/utils";
 import { safeStorage } from "@/lib/utils/safe-storage";
@@ -61,6 +65,7 @@ import { useAutosave } from "./use-autosave";
 import { useEditorState } from "./use-editor-state";
 import { VariablesEditor } from "./variables-editor";
 import { WarningsPanel, mergeWarnings } from "./warnings-panel";
+import { WebhookTokensDialog } from "./webhook-tokens";
 
 const SNAP_KEY = "sonara.flow.snap";
 const NOTE_SIZE = { w: 240, h: 120 };
@@ -109,7 +114,10 @@ export function FlowEditor({ workflow, catalog }: { workflow: FlowWorkflow; cata
   const router = useRouter();
   const queryClient = useQueryClient();
   const rf = useReactFlow<EditorRFNode, EditorRFEdge>();
+  const user = useCurrentUser();
   const readOnly = !workflow.can_edit;
+  // Turning on and off, and webhook addresses, are for the owner and Flow administrators (the server checks too).
+  const canAdminister = canManageFlow(user) || (workflow.scope !== "system" && workflow.owner?.id === user.id);
   const wide = useMediaQuery("(min-width: 1024px)");
   const [initial] = useState(() => ({ graph: normalizeGraph(workflow.draft), revision: workflow.draft_revision }));
   const editor = useEditorState(initial.graph);
@@ -161,6 +169,7 @@ export function FlowEditor({ workflow, catalog }: { workflow: FlowWorkflow; cata
   const [ruleDraft, setRuleDraft] = useState<RuleModel | null>(null);
   const [ruleErrors, setRuleErrors] = useState(false);
   const [publishing, setPublishing] = useState(false);
+  const [tokens, setTokens] = useState<FlowWebhookToken[]>([]);
 
   const rootRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
@@ -196,7 +205,6 @@ export function FlowEditor({ workflow, catalog }: { workflow: FlowWorkflow; cata
     retry: false,
   });
   const lastResults = useQuery({ queryKey: flowKeys.lastResults(id), queryFn: () => flowApi.lastResults(id), refetchInterval: 60_000, retry: false });
-  const warningsQuery = useQuery({ queryKey: flowKeys.warnings(id), queryFn: () => flowApi.warnings(id), retry: false });
   const testPoll = useQuery({
     queryKey: flowKeys.execution(testRun?.id ?? "none"),
     queryFn: () => flowApi.execution(testRun?.id as string),
@@ -208,7 +216,8 @@ export function FlowEditor({ workflow, catalog }: { workflow: FlowWorkflow; cata
 
   const autosave = useAutosave({ workflowId: id, graph, initialRevision: initial.revision, enabled: !readOnly, onValidation: setValidation });
   const effectiveValidation = validation ?? initialValidation.data ?? null;
-  const warnings = useMemo(() => mergeWarnings(workflow.warnings ?? [], warningsQuery.data?.items ?? []), [workflow.warnings, warningsQuery.data]);
+  // GET /workflows/{id} carries the warnings list; publishing and turning on return the workflow again.
+  const warnings = useMemo(() => mergeWarnings(workflow.warnings ?? [], []), [workflow.warnings]);
   const problemCount = (effectiveValidation?.errors.length ?? 0) + (effectiveValidation?.warnings.length ?? 0) + warnings.length;
 
   const setWorkflow = useCallback(
@@ -270,8 +279,10 @@ export function FlowEditor({ workflow, catalog }: { workflow: FlowWorkflow; cata
   const need = useMemo(() => {
     const types = new Set<string>();
     for (const n of graph.nodes) for (const f of index.get(n.type)?.fields ?? []) types.add(f.type);
+    // Conditions can pick items too (fields whose values name playlists, library folders…).
+    if (types.has("condition")) for (const t of conditionPickerTypes(catalog)) types.add(t);
     return types;
-  }, [graph.nodes, index]);
+  }, [catalog, graph.nodes, index]);
   const lists = useEntityLists(need, catalog, id);
   const lookup: EntityLookup = useCallback((type, value) => labels[value] ?? lists.options[type]?.find((o) => o.value === value)?.label, [labels, lists]);
   const onLabel = useCallback((value: string, name: string) => setLabels((l) => (l[value] === name ? l : { ...l, [value]: name })), []);
@@ -750,6 +761,7 @@ export function FlowEditor({ workflow, catalog }: { workflow: FlowWorkflow; cata
       const res = await flowApi.publish(id);
       setWorkflow(res.workflow);
       toast.success(`Version ${res.version} published`);
+      if (res.webhooks?.length) setTokens(res.webhooks);
     } catch (e) {
       const list = problemsFromError(e);
       if (list) {
@@ -762,6 +774,22 @@ export function FlowEditor({ workflow, catalog }: { workflow: FlowWorkflow; cata
       setPublishing(false);
     }
   }, [autosave, effectiveValidation, id, setWorkflow, wide]);
+
+  const regenerateWebhook = useCallback(
+    async (nodeId: string) => {
+      try {
+        const token = await flowApi.regenerateWebhook(id, nodeId);
+        setTokens([token]);
+        void queryClient.invalidateQueries({ queryKey: flowKeys.workflow(id) });
+      } catch (e) {
+        toast.error(errorMessage(e, "Couldn’t make a new address."));
+        throw e;
+      }
+    },
+    [id, queryClient],
+  );
+
+  const nodeLabels = useMemo(() => Object.fromEntries(graph.nodes.map((n) => [n.id, nodeTitle(n, index.get(n.type))])), [graph.nodes, index]);
 
   const setEnabled = useCallback(
     async (enabled: boolean) => {
@@ -876,8 +904,9 @@ export function FlowEditor({ workflow, catalog }: { workflow: FlowWorkflow; cata
           .then(setWorkflow)
           .catch((e: unknown) => toast.error(errorMessage(e)));
       },
+      regenerateWebhook: canAdminister ? regenerateWebhook : null,
     }),
-    [apply, clearSelection, connect, duplicate, groupSelection, id, removeSelection, setWorkflow, ungroupSelection],
+    [apply, canAdminister, clearSelection, connect, duplicate, groupSelection, id, regenerateWebhook, removeSelection, setWorkflow, ungroupSelection],
   );
 
   const canvasContext: CanvasContextValue = useMemo(
@@ -963,6 +992,7 @@ export function FlowEditor({ workflow, catalog }: { workflow: FlowWorkflow; cata
       <EditorToolbar
         workflow={workflow}
         readOnly={readOnly}
+        canToggle={canAdminister}
         saveStatus={autosave.status}
         saveError={autosave.error}
         dirty={autosave.dirty}
@@ -1111,6 +1141,7 @@ export function FlowEditor({ workflow, catalog }: { workflow: FlowWorkflow; cata
       )}
 
       <ShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
+      <WebhookTokensDialog tokens={tokens} labels={nodeLabels} onClose={() => setTokens([])} />
       {testOpen && <TestRunDialog open={testOpen} onOpenChange={setTestOpen} graph={graph} index={index} lists={lists} labels={labels} onLabel={onLabel} onRun={runTest} />}
       <Dialog open={ruleDraft !== null} onOpenChange={(o) => !o && setRuleDraft(null)}>
         <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl">

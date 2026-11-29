@@ -39,6 +39,7 @@ export function SingleSelect({
   emptyText = "Nothing matches.",
   invalid,
   className,
+  nameWithValue = false,
 }: {
   value: string | null;
   onChange: (value: string, option: SelectOption) => void;
@@ -53,6 +54,11 @@ export function SingleSelect({
   emptyText?: string;
   invalid?: boolean;
   className?: string;
+  /**
+   * Name the trigger "label: shown text" instead of just "label", so the visible text is part of its accessible name
+   * (WCAG 2.5.3) where the label isn't shown next to it.
+   */
+  nameWithValue?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -72,7 +78,13 @@ export function SingleSelect({
       }}
     >
       <PopoverTrigger asChild>
-        <Button type="button" variant="outline" className={cn("w-full min-w-0 justify-between font-normal", className)} aria-label={label} aria-invalid={invalid || undefined}>
+        <Button
+          type="button"
+          variant="outline"
+          className={cn("w-full min-w-0 justify-between font-normal", className)}
+          aria-label={nameWithValue ? `${label}: ${text ?? placeholder}` : label}
+          aria-invalid={invalid || undefined}
+        >
           <span className={cn("truncate", !text && "text-muted-foreground")}>{text ?? placeholder}</span>
           <ChevronsUpDown className="size-4 shrink-0 opacity-60" aria-hidden />
         </Button>

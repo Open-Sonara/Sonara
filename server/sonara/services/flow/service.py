@@ -362,7 +362,8 @@ def regenerate_webhook(db: Session, workflow: FlowWorkflow, node_id: str) -> dic
 def duplicate(db: Session, user: User, workflow: FlowWorkflow) -> FlowWorkflow:
     same_owner = workflow.owner_id == user.id or workflow.scope == "system"
     draft = workflow.draft if same_owner else graphs.mask_secrets(workflow.draft, strip=True)
-    scope = workflow.scope if same_owner else "personal"
+    # Shares aren't copied, so a copy of a shared workflow is a personal one.
+    scope = "system" if workflow.scope == "system" else "personal"
     copy = create(db, user, name=f"{workflow.name[:190]} (copy)", description=workflow.description, scope=scope,
                   graph=None, options=dict(workflow.options or {}) if user.has_permission("flow.manage") else
                   {k: v for k, v in (workflow.options or {}).items() if k not in ("max_runs_per_hour",
@@ -416,6 +417,8 @@ def set_shares(db: Session, user: User, workflow: FlowWorkflow, shares: list[dic
     db.add_all(rows)
     if rows and workflow.scope == "personal":
         workflow.scope = "shared"
+    elif not rows and workflow.scope == "shared":
+        workflow.scope = "personal"
     db.flush()
 
 

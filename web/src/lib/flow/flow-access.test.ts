@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ApiError } from "@/lib/api/errors";
 import type { Permission } from "@/lib/api/types";
-import { canSeeFlow, flowListTabs, flowStateFromError, flowStateFromSettings, parseListTab, showRunSubmenu, workflowRowActions } from "./flow-access";
+import { canSeeFlow, flowListTabs, flowStateFromError, flowStateFromSettings, listTabQuery, parseListTab, showRunSubmenu, workflowRowActions } from "./flow-access";
 import type { FlowWorkflowSummary } from "./types";
 
 const who = (id: string, ...permissions: Permission[]) => ({ id, permissions });
@@ -22,11 +22,25 @@ describe("who sees Flow", () => {
     expect(canSeeFlow(null)).toBe(false);
   });
 
-  it("offers the System tab only to people who manage Flow", () => {
+  it("offers the System and Everyone's tabs only to people who manage Flow", () => {
     expect(flowListTabs(who("a", "flow.use"))).toEqual(["personal", "shared"]);
-    expect(flowListTabs(who("a", "flow.use", "flow.manage"))).toEqual(["personal", "shared", "system"]);
+    expect(flowListTabs(who("a", "flow.use", "flow.manage"))).toEqual(["personal", "shared", "system", "all"]);
     expect(parseListTab("system", ["personal", "shared"])).toBe("personal");
     expect(parseListTab("shared", ["personal", "shared"])).toBe("shared");
+  });
+
+  it("keeps your own workflows in Mine once you share them, and out of Shared with me", () => {
+    const mine = { scope: "shared" as const, owner: { id: "me", name: "Me" } };
+    const theirs = { scope: "shared" as const, owner: { id: "sam", name: "Sam" } };
+    const personal = { scope: "personal" as const, owner: { id: "me", name: "Me" } };
+    const system = { scope: "system" as const, owner: null };
+    const tab = (t: Parameters<typeof listTabQuery>[0]) => listTabQuery(t, "me");
+    expect(tab("personal").scope).toBe("all");
+    expect([mine, theirs, personal, system].filter(tab("personal").keep)).toEqual([mine, personal]);
+    expect(tab("shared").scope).toBe("shared");
+    expect([mine, theirs].filter(tab("shared").keep)).toEqual([theirs]);
+    expect(tab("all")).toMatchObject({ scope: "all" });
+    expect([mine, theirs, personal, system].filter(tab("all").keep)).toHaveLength(4);
   });
 });
 
@@ -51,8 +65,8 @@ describe("workflow row actions", () => {
     expect(actions).toMatchObject({ open: true, history: true, duplicate: true, export: true, run: false, share: false, options: false, suspend: false, remove: false, toggle: false });
   });
 
-  it("lets a sharee with edit access change it, but not share or delete it", () => {
-    expect(workflowRowActions(who("sam", "flow.use"), workflow({ scope: "shared" }))).toMatchObject({ options: true, toggle: true, run: true, share: false, remove: false });
+  it("lets a sharee with edit access change it, but not turn it on, suspend, share or delete it", () => {
+    expect(workflowRowActions(who("sam", "flow.use"), workflow({ scope: "shared" }))).toMatchObject({ options: true, run: true, toggle: false, suspend: false, share: false, remove: false });
   });
 
   it("needs a published version to run", () => {
@@ -62,7 +76,7 @@ describe("workflow row actions", () => {
   it("keeps system workflows to people who manage Flow", () => {
     const system = workflow({ scope: "system", owner: null, can_edit: false, can_run: false });
     expect(workflowRowActions(who("me", "flow.use"), system)).toMatchObject({ duplicate: false, share: false, remove: false, suspend: false });
-    expect(workflowRowActions(who("me", "flow.manage"), { ...system, can_edit: true })).toMatchObject({ duplicate: true, share: true, remove: true, suspend: true });
+    expect(workflowRowActions(who("me", "flow.manage"), { ...system, can_edit: true })).toMatchObject({ duplicate: true, share: false, remove: true, suspend: true, toggle: true });
   });
 });
 

@@ -1,5 +1,57 @@
 /** Field helpers for the configuration form: visibility (`show_if`), current values, emptiness and required checks. */
-import type { FlowField, FlowNodeType } from "../types";
+import type { FlowCatalog, FlowCatalogField, FlowField, FlowFieldType, FlowNodeType, FlowOperator } from "../types";
+
+/** Field types that pick a stored thing by id (contract §4). */
+export const ENTITY_FIELD_TYPES: ReadonlySet<FlowFieldType> = new Set([
+  "track",
+  "album",
+  "artist",
+  "playlist",
+  "playlist_folder",
+  "user",
+  "role",
+  "library_root",
+  "device",
+  "genre",
+  "mood",
+  "version_type",
+  "event",
+  "workflow",
+  "notification_webhook",
+]);
+
+/** Comparisons whose value is one item, so a picker fits (`is`, `is not`, a list that `contains` it). */
+const PICKER_OPERATORS: ReadonlySet<FlowOperator> = new Set(["eq", "ne", "contains", "not_contains"]);
+
+/** Value types an item id can be (numbers, dates, durations and the like never are). */
+const ID_VALUE_TYPES: ReadonlySet<string> = new Set(["text", "list", "enum"]);
+
+/**
+ * The picker a condition field's values can be chosen with: its `entity` when that's a picker type and the values are
+ * text or a list. Catalogues without `subject` used `entity` for what the field reads (`track.title` had
+ * `entity: "track"`), so there the entity only counts when it isn't the field's own root.
+ */
+export function conditionPicker(field: Pick<FlowCatalogField, "id" | "type" | "entity" | "subject"> | undefined): FlowFieldType | null {
+  const entity = field?.entity;
+  if (!field || !entity || !ENTITY_FIELD_TYPES.has(entity as FlowFieldType) || !ID_VALUE_TYPES.has(field.type)) return null;
+  const describesValues = field.subject !== undefined || entity !== field.id.split(".")[0];
+  return describesValues ? (entity as FlowFieldType) : null;
+}
+
+/** Whether a comparison with this operator takes a picked item as its value. */
+export function pickerFitsOperator(op: FlowOperator): boolean {
+  return PICKER_OPERATORS.has(op);
+}
+
+/** The picker types the condition fields use (their lists load when a condition is on screen). */
+export function conditionPickerTypes(catalog: Pick<FlowCatalog, "fields"> | undefined): FlowFieldType[] {
+  const types = new Set<FlowFieldType>();
+  for (const f of catalog?.fields ?? []) {
+    const picker = conditionPicker(f);
+    if (picker) types.add(picker);
+  }
+  return [...types];
+}
 
 /** The stored placeholder for a secret that has a value (contract §4: the value itself is never returned). */
 export const SECRET_SET = "__set__";

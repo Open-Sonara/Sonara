@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
@@ -6,6 +7,7 @@ import type { FlowCondition } from "@/lib/flow/types";
 import { CATALOG, nodeType } from "@/lib/flow/editor/test-catalog";
 import type { VariableSuggestion } from "@/lib/flow/editor/variables";
 import { ConditionBuilder } from "./condition-builder";
+import type { EntityLists } from "./entity-picker";
 import { Palette } from "./palette";
 import { TemplateInput } from "./template-input";
 
@@ -111,6 +113,43 @@ describe("ConditionBuilder", () => {
     expect(screen.getByRole("group", { name: "Not" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Remove “not”" }));
     expect(onTree.mock.lastCall?.[0]).toMatchObject({ all: [{ field: "track.genre" }, { any: expect.any(Array) }] });
+  });
+
+  it("picks the value of a field whose values name items (its catalogue entity)", async () => {
+    const user = userEvent.setup();
+    const onTree = vi.fn();
+    const catalog = {
+      ...CATALOG,
+      fields: [{ id: "track.playlist_ids", label: "In playlist", group: "Library", type: "list" as const, operators: ["contains" as const], entity: "playlist", subject: "track" }],
+    };
+    const lists: EntityLists = { options: { playlist: [{ value: "p1", label: "Gym" }] }, loading: {}, errors: {} };
+    function Picked() {
+      const [tree, setTree] = useState<FlowCondition>({ all: [] });
+      return (
+        <ConditionBuilder
+          value={tree}
+          onChange={(t) => {
+            setTree(t);
+            onTree(t);
+          }}
+          catalog={catalog}
+          variables={VARIABLES}
+          entities={{ lists, labels: {}, onLabel: () => undefined }}
+        />
+      );
+    }
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <Picked />
+      </QueryClientProvider>,
+    );
+    await user.click(screen.getByRole("button", { name: "Add condition" }));
+    await user.click(screen.getByRole("button", { name: "Value: Choose a playlist" }));
+    await user.click(screen.getByRole("option", { name: /Gym/ }));
+    expect(onTree).toHaveBeenLastCalledWith({ all: [{ field: "track.playlist_ids", op: "contains", value: "p1" }] });
+    // A value from the workflow instead.
+    await user.click(screen.getByRole("button", { name: "Use a value from the workflow" }));
+    expect(onTree.mock.lastCall?.[0]).toEqual({ all: [{ field: "track.playlist_ids", op: "contains", value: "{{ }}" }] });
   });
 
   it("limits operators to the field's and hides the value for value-less operators", async () => {

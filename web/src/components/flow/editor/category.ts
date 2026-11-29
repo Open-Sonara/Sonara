@@ -57,8 +57,12 @@ export function categoryKey(type: string, nt: FlowNodeType | undefined): Categor
   return BY_CATEGORY[nt.category] ?? "action";
 }
 
+/** Logic nodes that choose a path by a condition; the other logic nodes (For Each, Merge, Stop…) are "Logic". */
+const CONDITION_TYPES = new Set(["logic.if", "logic.switch", "logic.filter"]);
+
 export function categoryStyle(type: string, nt: FlowNodeType | undefined): CategoryStyle {
-  return STYLES[categoryKey(type, nt)];
+  const style = STYLES[categoryKey(type, nt)];
+  return style.key === "logic" && !CONDITION_TYPES.has(type) && nt?.category !== "condition" ? { ...style, label: "Logic" } : style;
 }
 
 /** Palette section order and headings. */

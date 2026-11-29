@@ -143,6 +143,23 @@ function OptionsForm({ workflow, settings, onClose }: { workflow: FlowWorkflow; 
             {(c) => <NumberInput {...c} value={draft.retry_backoff_s} onValueChange={(v) => set({ retry_backoff_s: v })} suffix="seconds" />}
           </FormField>
         </div>
+        <FormField
+          label="After the last retry"
+          hint="Only for actions whose “Failed” output isn’t connected; a connected one always takes that path and the run ends partly completed."
+        >
+          {(c) => (
+            <SelectField
+              {...c}
+              className="max-w-sm"
+              value={draft.on_failure}
+              onValueChange={(on_failure) => set({ on_failure })}
+              options={[
+                { value: "stop", label: "Stop the whole run (failed)" },
+                { value: "continue", label: "Let other branches finish (partly completed)" },
+              ]}
+            />
+          )}
+        </FormField>
       </fieldset>
       {!settings && <p className="text-xs text-muted-foreground">Administrators set the server-wide defaults and limits; values above them are refused when you save.</p>}
       <DialogFooter>

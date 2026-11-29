@@ -192,7 +192,13 @@ export interface FlowCatalogField {
   group: string;
   type: FlowValueType;
   operators: FlowOperator[];
+  /**
+   * The kind of item the field's values name (`playlist` for `track.playlist_ids`), so the condition builder can offer
+   * a picker. Catalogues without `subject` used it for what the field reads (`track` for `track.title`).
+   */
   entity: string | null;
+  /** What the field reads (`track`, `listening`, `system`…). */
+  subject?: string | null;
   options?: FlowFieldOption[];
 }
 
@@ -244,6 +250,8 @@ export interface FlowOptions {
   daily_acquisitions?: number | null;
   concurrency?: number;
   retry?: { attempts: number; backoff_s: number };
+  /** When an action fails and its `error` output isn't connected: end the run (default), or let other branches finish. */
+  on_failure?: "stop" | "continue" | null;
 }
 
 export interface FlowShare {
@@ -272,22 +280,62 @@ export interface FlowWorkflowSummary {
   can_edit: boolean;
   can_run: boolean;
   origin: FlowOrigin;
+  /** How many warnings `GET …/warnings` lists (possible loops, starts that loop prevention skipped). */
+  warnings: number;
+  /** Starts skipped by rate limits, cooldowns or loop prevention, counted since the workflow was made. */
+  skipped_total?: number;
 }
 
 export interface FlowWarning {
   kind: string;
   message: string;
-  workflows: { id: UUID; name: string }[];
+  /** `name` is null for another person's workflow you can't see. */
+  workflows: { id: UUID; name: string | null }[];
 }
 
-export interface FlowWorkflow extends FlowWorkflowSummary {
+/** A published webhook trigger. Its token is shown only once: after publishing, or when a new address is made. */
+export interface FlowWebhookInfo {
+  node_id: string;
+  configured: boolean;
+  /** Requests must be signed (the trigger has a signing secret). */
+  signed: boolean;
+  created_at: ISODateTime | null;
+}
+
+/** A webhook address with its token, as publishing and "new address" return it. Never shown again. */
+export interface FlowWebhookToken {
+  node_id: string;
+  token: string;
+  /** Absolute when the server knows its public address (SONARA_PUBLIC_URL), otherwise `/api/v1/flow/hooks/<token>`. */
+  url: string;
+}
+
+export interface FlowScheduleInfo {
+  node_id: string;
+  next_run_at: ISODateTime | null;
+  last_run_at: ISODateTime | null;
+}
+
+export interface FlowWorkflow extends Omit<FlowWorkflowSummary, "warnings"> {
   draft: FlowGraph;
   draft_revision: number;
   draft_updated_at: ISODateTime | null;
+  draft_updated_by: { id: UUID; name: string } | null;
   published: FlowGraph | null;
   options: FlowOptions;
   shares: FlowShare[];
   warnings: FlowWarning[];
+  webhooks: FlowWebhookInfo[];
+  schedules: FlowScheduleInfo[];
+  created_at: ISODateTime;
+  updated_at: ISODateTime;
+}
+
+export interface FlowPublishResult {
+  version: number;
+  workflow: FlowWorkflow;
+  /** Webhook triggers that got an address with this version; each token is shown only here. */
+  webhooks: FlowWebhookToken[];
 }
 
 export interface FlowVersionSummary {
@@ -316,6 +364,10 @@ export interface FlowExecutionSummary {
   steps_total: number;
   steps_failed: number;
   depth: number;
+  created_at?: ISODateTime;
+  /** Skipped starts folded into this row (at most one skipped row per workflow per minute). */
+  skip_count?: number;
+  dry_run?: boolean;
 }
 
 export interface FlowStep {
@@ -332,6 +384,23 @@ export interface FlowStep {
   output: unknown;
   error: { code: string; message: string } | null;
   simulated: boolean;
+  /** While waiting: when a Wait wakes, a Wait Until checks again, or a failed step is tried again. */
+  wake_at: ISODateTime | null;
+  /** While waiting: when an approval expires, or a Wait Until gives up. */
+  expires_at: ISODateTime | null;
+  /** The output the step finished on (`out`, `true`, `case:rock`…). */
+  port?: string | null;
+  /** While an approval step waits: its approval. */
+  approval_id?: string | null;
+  /** Waiting to be tried again after a failure. */
+  retrying?: boolean;
+}
+
+/** An execution this one started (a sub-workflow, or "Run another workflow"). */
+export interface FlowChildExecution {
+  id: UUID;
+  workflow: { id: UUID; name: string };
+  state: FlowExecutionState;
 }
 
 export interface FlowExecution extends FlowExecutionSummary {
@@ -339,6 +408,11 @@ export interface FlowExecution extends FlowExecutionSummary {
   parent_execution_id: UUID | null;
   steps: FlowStep[];
   variables: Record<string, unknown>;
+  children: FlowChildExecution[];
+  action_count?: number;
+  running_ms?: number | null;
+  started_by?: { id: UUID; name: string } | null;
+  event_id?: string | null;
 }
 
 export interface FlowNodeResult {
@@ -356,7 +430,15 @@ export interface FlowApproval {
   requested_at: ISODateTime;
   expires_at: ISODateTime | null;
   can_decide: boolean;
+  state: FlowApprovalState;
+  decided_by: { id: UUID; name: string } | null;
+  decided_at: ISODateTime | null;
+  note: string | null;
+  /** People with this permission decide; null when named people do. */
+  permission?: string | null;
 }
+
+export type FlowApprovalState = "pending" | "approved" | "rejected" | "expired" | "cancelled";
 
 // --- import, export, templates -----------------------------------------------------------------------------------
 

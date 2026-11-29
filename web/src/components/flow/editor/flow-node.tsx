@@ -72,7 +72,9 @@ function FlowNodeView({ id, data: node, selected }: NodeProps<FlowRFNode>) {
           id={port}
           isConnectable={!ctx.readOnly}
           style={{ ...HANDLE_STYLE, top: 26 + i * 20 }}
-          aria-label={`Input${inputs.length > 1 ? ` ${port}` : ""} of ${title}`}
+          // Handles are plain (role-less) elements, so a tooltip rather than an ARIA name; the step's menu and the
+          // settings panel connect steps from the keyboard.
+          title={`Input${inputs.length > 1 ? ` ${port}` : ""} of ${title}`}
           className="border-foreground/50! bg-card!"
         />
       ))}
@@ -159,7 +161,7 @@ function FlowNodeView({ id, data: node, selected }: NodeProps<FlowRFNode>) {
                 id={port.id}
                 isConnectable={!ctx.readOnly}
                 style={HANDLE_STYLE}
-                aria-label={`Output “${port.label}” of ${title}`}
+                title={`Output “${port.label}” of ${title}`}
                 className={cn("bg-card!", port.id === "error" ? "border-destructive!" : "border-foreground/50!")}
               />
             </div>

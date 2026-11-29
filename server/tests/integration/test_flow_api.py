@@ -226,6 +226,11 @@ def test_access_rules_and_sharing(admin: ApiClient, client: TestClient, dispatch
     assert kim.delete(f"{FLOW}/workflows/{wid}").status_code == 403  # only the owner or flow.manage
     assert kim.put(f"{FLOW}/workflows/{wid}/shares", json=[]).status_code == 403
     assert kim.get(f"{FLOW}/executions", params={"workflow_id": wid}).json()["items"][0]["id"] == ex["id"]
+    # shares aren't copied: a copy of a shared workflow is personal; unsharing makes it personal again
+    copy = sam.post(f"{FLOW}/workflows/{wid}/duplicate").json()
+    assert copy["scope"] == "personal" and copy["shares"] == []
+    assert sam.put(f"{FLOW}/workflows/{wid}/shares", json=[]).json()["scope"] == "personal"
+    assert kim.get(f"{FLOW}/workflows/{wid}").status_code == 404
     # a system workflow is for flow.manage only
     system = create(admin, manual_graph([], []), scope="system", name="System")
     assert sam.get(f"{FLOW}/workflows/{system['id']}").status_code == 404

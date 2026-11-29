@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { type CatalogIndex, nodeTitle } from "@/lib/flow/editor/graph";
 import type { FlowGraph, FlowProblem, FlowValidation, FlowWarning, FlowWorkflow } from "@/lib/flow/types";
 
-const RECURSION_KINDS = new Set(["recursion", "cycle", "loop", "chain"]);
+const RECURSION_KINDS = new Set(["recursion", "cycle", "cycle_inactive", "loop", "loop_prevented", "depth_exceeded", "chain"]);
 
 export function isRecursionWarning(w: FlowWarning): boolean {
   return RECURSION_KINDS.has(w.kind) || /recurs|loop|cycle|trigger each other/i.test(w.message);
@@ -124,11 +124,17 @@ export function WarningsPanel({
                   )}
                   {w.workflows.length > 0 && (
                     <p className="flex flex-wrap gap-x-2 text-xs">
-                      {w.workflows.map((wf) => (
-                        <Link key={wf.id} href={`/flow/${wf.id}`} className="text-brand-text underline-offset-2 hover:underline">
-                          {wf.name}
-                        </Link>
-                      ))}
+                      {w.workflows.map((wf, j) =>
+                        wf.name ? (
+                          <Link key={`${wf.id}:${j}`} href={`/flow/${wf.id}`} className="text-brand-text underline-offset-2 hover:underline">
+                            {wf.name}
+                          </Link>
+                        ) : (
+                          <span key={`${wf.id}:${j}`} className="text-muted-foreground">
+                            Another person’s workflow
+                          </span>
+                        ),
+                      )}
                     </p>
                   )}
                 </li>

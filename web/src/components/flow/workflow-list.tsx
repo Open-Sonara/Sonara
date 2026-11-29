@@ -10,11 +10,11 @@ import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { EmptyState, ErrorState, ListSkeleton } from "@/components/ui/states";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useCurrentUser } from "@/lib/auth/auth-provider";
 import { useGuestDemo } from "@/lib/auth/use-demo";
 import { flowApi, flowKeys } from "@/lib/flow/api";
-import { canManageFlow, canUseFlow, flowListTabs, parseListTab, type FlowListTab } from "@/lib/flow/flow-access";
+import { canManageFlow, canUseFlow, flowListTabs, listTabQuery, parseListTab, type FlowListTab } from "@/lib/flow/flow-access";
 import { executionPollInterval } from "@/lib/flow/run-states";
 import { useDebouncedValue } from "@/lib/utils/use-debounced-value";
 import { FlowShell } from "./flow-shell";
@@ -22,7 +22,7 @@ import { useNoteFlowError } from "./flow-status";
 import { FlowImportDialog } from "./import-dialog";
 import { WorkflowRow } from "./workflow-row";
 
-const TAB_LABELS: Record<FlowListTab, string> = { personal: "Mine", shared: "Shared with me", system: "System" };
+const TAB_LABELS: Record<FlowListTab, string> = { personal: "Mine", shared: "Shared with me", system: "System", all: "Everyone’s" };
 
 /** Where the editor builder's create page starts; system workflows are made from the System tab. */
 function newHref(mode: "rules" | "canvas", tab: FlowListTab): string {
@@ -32,7 +32,7 @@ function newHref(mode: "rules" | "canvas", tab: FlowListTab): string {
 function NewWorkflowMenu({ tab, onImport }: { tab: FlowListTab; onImport: () => void }) {
   const user = useCurrentUser();
   const demo = useGuestDemo();
-  const allowed = tab === "system" ? canManageFlow(user) : canUseFlow(user);
+  const allowed = tab === "system" ? canManageFlow(user) : canUseFlow(user) && tab !== "all";
   if (!allowed) return null;
   if (demo) {
     return (
@@ -89,6 +89,7 @@ function NoWorkflows({ tab, query, onImport }: { tab: FlowListTab; query: string
   const user = useCurrentUser();
   if (query) return <EmptyState icon={Search} title={`No workflows match “${query}”`} description="Try another word from the name or description." />;
   if (tab === "shared") return <EmptyState icon={Workflow} title="Nothing shared with you yet" description="When someone shares a workflow with you, it shows here. It keeps acting with its owner’s permissions." />;
+  if (tab === "all") return <EmptyState icon={Workflow} title="No workflows on this server yet" description="Everyone’s workflows show here: personal, shared and system ones." />;
   if (tab === "system")
     return (
       <EmptyState
@@ -136,27 +137,27 @@ function WorkflowList() {
   const [query, setQuery] = useState("");
   const q = useDebouncedValue(query.trim(), 300);
   const [importing, setImporting] = useState(false);
+  const { scope, keep } = listTabQuery(tab, user.id);
   const list = useQuery({
     queryKey: flowKeys.list(tab, q),
-    queryFn: () => flowApi.list({ scope: tab, q }),
+    queryFn: () => flowApi.list({ scope, q }),
     // Refresh while a run that the rows show is still going.
     refetchInterval: (query) => executionPollInterval((query.state.data?.items ?? []).flatMap((w) => (w.last_execution ? [w.last_execution.state] : [])), 10_000),
   });
   useNoteFlowError(list.error);
-  const items = list.data?.items ?? [];
+  const items = (list.data?.items ?? []).filter(keep);
   return (
-    <div className="grid min-w-0 gap-4">
+    // The list is the selected tab's panel, so the tabs point at something (aria-controls).
+    <Tabs value={tab} onValueChange={(v) => router.replace(v === tabs[0] ? "/flow" : `/flow?tab=${v}`, { scroll: false })} className="grid min-w-0 gap-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         {tabs.length > 1 && (
-          <Tabs value={tab} onValueChange={(v) => router.replace(v === tabs[0] ? "/flow" : `/flow?tab=${v}`, { scroll: false })}>
-            <TabsList aria-label="Whose workflows">
-              {tabs.map((t) => (
-                <TabsTrigger key={t} value={t} data-testid={`flow-tab-${t}`}>
-                  {TAB_LABELS[t]}
-                </TabsTrigger>
-              ))}
-            </TabsList>
-          </Tabs>
+          <TabsList aria-label="Whose workflows">
+            {tabs.map((t) => (
+              <TabsTrigger key={t} value={t} data-testid={`flow-tab-${t}`}>
+                {TAB_LABELS[t]}
+              </TabsTrigger>
+            ))}
+          </TabsList>
         )}
         <div className="flex flex-wrap items-center gap-2">
           <div className="relative">
@@ -166,21 +167,23 @@ function WorkflowList() {
           <NewWorkflowMenu tab={tab} onImport={() => setImporting(true)} />
         </div>
       </div>
-      {list.isPending ? (
-        <ListSkeleton rows={4} />
-      ) : list.isError ? (
-        <ErrorState error={list.error} title="Couldn’t load workflows" onRetry={() => void list.refetch()} />
-      ) : items.length === 0 ? (
-        <NoWorkflows tab={tab} query={q} onImport={() => setImporting(true)} />
-      ) : (
-        <ul className="divide-y rounded-2xl border bg-card" aria-label={`${TAB_LABELS[tab]} workflows`} data-testid="workflow-list">
-          {items.map((w) => (
-            <WorkflowRow key={w.id} workflow={w} showOwner={tab !== "personal"} />
-          ))}
-        </ul>
-      )}
+      <TabsContent value={tab} className="min-w-0 text-base">
+        {list.isPending ? (
+          <ListSkeleton rows={4} />
+        ) : list.isError ? (
+          <ErrorState error={list.error} title="Couldn’t load workflows" onRetry={() => void list.refetch()} />
+        ) : items.length === 0 ? (
+          <NoWorkflows tab={tab} query={q} onImport={() => setImporting(true)} />
+        ) : (
+          <ul className="divide-y rounded-2xl border bg-card" aria-label={`${TAB_LABELS[tab]} workflows`} data-testid="workflow-list">
+            {items.map((w) => (
+              <WorkflowRow key={w.id} workflow={w} showOwner={tab !== "personal"} showScope={tab === "personal" || tab === "all"} />
+            ))}
+          </ul>
+        )}
+      </TabsContent>
       <FlowImportDialog open={importing} onOpenChange={setImporting} />
-    </div>
+    </Tabs>
   );
 }
 

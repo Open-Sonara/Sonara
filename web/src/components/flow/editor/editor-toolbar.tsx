@@ -106,6 +106,7 @@ function SaveIndicator({ status, dirty, error, onRetry }: { status: SaveStatus; 
 export function EditorToolbar({
   workflow,
   readOnly,
+  canToggle,
   saveStatus,
   saveError,
   dirty,
@@ -127,6 +128,8 @@ export function EditorToolbar({
 }: {
   workflow: FlowWorkflow;
   readOnly: boolean;
+  /** Turning it on and off is for the owner and Flow administrators. */
+  canToggle: boolean;
   saveStatus: SaveStatus;
   saveError: unknown;
   dirty: boolean;
@@ -172,10 +175,9 @@ export function EditorToolbar({
       </div>
 
       <div className="flex flex-wrap items-center gap-1.5">
-        <Button type="button" size="sm" variant="ghost" onClick={onShowProblems} aria-label={`Problems and warnings: ${problemCount}`}>
+        <Button type="button" size="sm" variant="ghost" onClick={onShowProblems} title="Problems and warnings">
           {errorCount > 0 ? <AlertTriangle className="text-destructive" aria-hidden /> : <ListChecks aria-hidden />}
-          <span className="hidden sm:inline">Problems</span>
-          <span className="tabular-nums">{problemCount}</span>
+          <span className="sr-only sm:not-sr-only">Problems</span> <span className="tabular-nums">{problemCount}</span>
         </Button>
         <Button asChild size="sm" variant="ghost">
           <Link href={`/flow/${workflow.id}/runs`}>
@@ -193,8 +195,18 @@ export function EditorToolbar({
             </Button>
           </>
         )}
-        <div className="flex items-center gap-1.5 pl-1" title={noVersion ? "Publish a version first: the published version is what runs." : undefined}>
-          <Switch id={enableId} checked={workflow.enabled} disabled={readOnly || noVersion} onCheckedChange={onEnable} aria-describedby={noVersion ? `${enableId}-hint` : undefined} />
+        <div
+          className="flex items-center gap-1.5 pl-1"
+          title={noVersion ? "Publish a version first: the published version is what runs." : !canToggle ? "Only its owner and Flow administrators turn it on or off." : undefined}
+        >
+          <Switch
+            id={enableId}
+            checked={workflow.enabled}
+            disabled={readOnly || noVersion || !canToggle}
+            onCheckedChange={onEnable}
+            aria-describedby={noVersion ? `${enableId}-hint` : undefined}
+            data-testid="flow-editor-enabled"
+          />
           <label htmlFor={enableId} className="text-sm">
             On
           </label>

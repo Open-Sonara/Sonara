@@ -29,6 +29,7 @@ describe("workflow options", () => {
       concurrency: 1,
       retry_attempts: 0,
       retry_backoff_s: 30,
+      on_failure: "stop",
     });
     expect(draftToOptions(draft)).toEqual({
       cooldown_s: 0,
@@ -39,11 +40,12 @@ describe("workflow options", () => {
       daily_acquisitions: null,
       concurrency: 1,
       retry: { attempts: 0, backoff_s: 30 },
+      on_failure: "stop",
     });
   });
 
   it("round-trips chosen values", () => {
-    const options = { cooldown_s: 120, max_runs_per_hour: 10, chain_events: true, timeout_minutes: 5, max_actions: 50, daily_acquisitions: 3, concurrency: 2, retry: { attempts: 3, backoff_s: 60 } };
+    const options = { cooldown_s: 120, max_runs_per_hour: 10, chain_events: true, timeout_minutes: 5, max_actions: 50, daily_acquisitions: 3, concurrency: 2, retry: { attempts: 3, backoff_s: 60 }, on_failure: "continue" as const };
     expect(draftToOptions(optionsToDraft(options))).toEqual(options);
     expect(optionsToDraft({ chain_events: false }).chain_events).toBe("block");
   });

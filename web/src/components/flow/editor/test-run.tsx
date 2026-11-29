@@ -11,7 +11,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { ToneBadge } from "@/components/ui/tone-badge";
 import type { FlowTestRequest } from "@/lib/flow/api";
-import { type CatalogIndex, isTriggerNode } from "@/lib/flow/editor/graph";
+import { type CatalogIndex, isTriggerNode, nodeTitle } from "@/lib/flow/editor/graph";
 import type { FlowExecution, FlowExecutionState, FlowFieldType, FlowGraph, FlowStep } from "@/lib/flow/types";
 import { cn } from "@/lib/utils";
 import { STEP_STATE_LABELS, stepTone } from "./category";
@@ -94,7 +94,10 @@ export function TestRunDialog({
   const [payload, setPayload] = useState("{\n  \n}");
   const [approvals, setApprovals] = useState<"approved" | "rejected">("approved");
   const [busy, setBusy] = useState(false);
-  const hasTrigger = graph.nodes.some((n) => isTriggerNode(n, index));
+  const triggers = useMemo(() => graph.nodes.filter((n) => isTriggerNode(n, index) && !n.disabled), [graph.nodes, index]);
+  const [triggerId, setTriggerId] = useState<string | null>(null);
+  const startAt = triggers.find((t) => t.id === triggerId) ?? triggers[0] ?? null;
+  const hasTrigger = startAt !== null;
 
   let payloadError: string | null = null;
   let parsed: Record<string, unknown> | null = null;
@@ -113,6 +116,7 @@ export function TestRunDialog({
     const request: FlowTestRequest = { graph };
     if (kind === "entity" && entityId) request.sample = { entity_type: entityType, entity_id: entityId };
     if (kind === "payload" && parsed) request.sample = { payload: parsed };
+    if (startAt) request.sample = { ...request.sample, trigger_node_id: startAt.id };
     if (options.approvals) request.approvals = approvals;
     setBusy(true);
     try {
@@ -137,6 +141,13 @@ export function TestRunDialog({
           <p className="text-sm text-destructive">Add a trigger first: a test starts where the workflow would.</p>
         ) : (
           <div className="grid gap-4">
+            {triggers.length > 1 && startAt && (
+              <FormField label="Start from">
+                {(control) => (
+                  <SelectField {...control} value={startAt.id} onValueChange={setTriggerId} options={triggers.map((t) => ({ value: t.id, label: nodeTitle(t, index.get(t.type)) }))} />
+                )}
+              </FormField>
+            )}
             <fieldset className="grid gap-2">
               <legend className="mb-1 text-sm font-medium">Start it with</legend>
               <RadioGroup value={kind} onValueChange={(v) => setKind(v as typeof kind)} className="grid gap-2">

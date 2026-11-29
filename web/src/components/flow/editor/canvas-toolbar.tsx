@@ -81,8 +81,8 @@ export function CanvasToolbar(props: {
     <div role="toolbar" aria-label="Canvas tools" className="flex flex-wrap items-center gap-0.5 rounded-xl border bg-card/95 p-1 shadow-sm backdrop-blur">
       {!readOnly && (
         <>
-          <Button type="button" size="sm" variant={props.paletteOpen ? "secondary" : "default"} onClick={props.onTogglePalette} aria-pressed={props.paletteOpen} aria-label="Steps list">
-            <Plus aria-hidden /> <span className="hidden sm:inline">Add step</span>
+          <Button type="button" size="sm" variant={props.paletteOpen ? "secondary" : "default"} onClick={props.onTogglePalette} aria-pressed={props.paletteOpen} title="The list of steps to add">
+            <Plus aria-hidden /> <span className="sr-only sm:not-sr-only">Add step</span>
           </Button>
           <Sep />
           <ToolButton label="Undo" onClick={props.onUndo} disabled={!props.canUndo}>

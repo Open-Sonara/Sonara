@@ -9,12 +9,12 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { EmptyState, ErrorState, ListSkeleton } from "@/components/ui/states";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { ToneBadge, type Tone } from "@/components/ui/tone-badge";
 import { errorMessage } from "@/lib/api/errors";
 import { flowApi, flowKeys } from "@/lib/flow/api";
-import type { FlowApproval } from "@/lib/flow/types";
+import type { FlowApproval, FlowApprovalState } from "@/lib/flow/types";
 import { formatDateTime, formatRelativeTime } from "@/lib/utils/format";
 import { FlowShell } from "./flow-shell";
 import { noteFlowError, useNoteFlowError } from "./flow-status";
@@ -22,22 +22,12 @@ import { APPROVALS_POLL_MS } from "./use-approvals";
 
 type Decision = "approve" | "reject";
 
-/**
- * Decided approvals may carry their outcome (`state`, `decided_by`, `decided_at`, `note`); they're shown when the
- * server sends them and left out otherwise.
- */
-type ApprovalWithOutcome = FlowApproval & {
-  state?: "pending" | "approved" | "rejected" | "expired" | string;
-  decided_by?: { id: string; name: string } | null;
-  decided_at?: string | null;
-  note?: string | null;
-};
-
-const OUTCOMES: Record<string, { label: string; tone: Tone }> = {
+const OUTCOMES: Record<FlowApprovalState, { label: string; tone: Tone }> = {
   pending: { label: "Waiting", tone: "warning" },
   approved: { label: "Approved", tone: "good" },
   rejected: { label: "Rejected", tone: "bad" },
   expired: { label: "Expired", tone: "neutral" },
+  cancelled: { label: "Cancelled", tone: "neutral" },
 };
 
 function DecideDialog({ approval, decision, onClose }: { approval: FlowApproval; decision: Decision; onClose: () => void }) {
@@ -88,18 +78,16 @@ function DecideDialog({ approval, decision, onClose }: { approval: FlowApproval;
   );
 }
 
-/** `fromPendingList`: it came from the waiting list, so it is pending even without a `state`. */
-function ApprovalCard({ approval, fromPendingList, onDecide }: { approval: ApprovalWithOutcome; fromPendingList: boolean; onDecide: (decision: Decision) => void }) {
-  const outcome = approval.state ? OUTCOMES[approval.state] : undefined;
-  // Without a state on the "All" list, only an approval you can still decide is known to be waiting.
-  const pending = approval.state ? approval.state === "pending" : fromPendingList || approval.can_decide;
+function ApprovalCard({ approval, onDecide }: { approval: FlowApproval; onDecide: (decision: Decision) => void }) {
+  const outcome = OUTCOMES[approval.state] ?? OUTCOMES.pending;
+  const pending = approval.state === "pending";
   return (
-    <li className="grid min-w-0 gap-2 p-4" data-testid="flow-approval" data-approval-id={approval.id}>
+    <li className="grid min-w-0 gap-2 p-4" data-testid="flow-approval" data-approval-id={approval.id} data-state={approval.state}>
       <div className="flex min-w-0 flex-wrap items-start gap-3">
         <div className="grid min-w-0 flex-1 gap-0.5">
           <p className="flex flex-wrap items-center gap-2">
             <span className="font-medium">{approval.node_label}</span>
-            {outcome && <ToneBadge tone={outcome.tone}>{outcome.label}</ToneBadge>}
+            <ToneBadge tone={outcome.tone}>{outcome.label}</ToneBadge>
           </p>
           <p className="text-sm text-muted-foreground">
             <Link href={`/flow/${approval.workflow.id}`} className="underline-offset-4 hover:underline">
@@ -125,9 +113,9 @@ function ApprovalCard({ approval, fromPendingList, onDecide }: { approval: Appro
       {approval.message && <p className="text-sm whitespace-pre-wrap text-pretty">{approval.message}</p>}
       <p className="flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
         <span title={formatDateTime(approval.requested_at)}>Requested {formatRelativeTime(approval.requested_at)}</span>
-        {approval.expires_at && (
+        {approval.expires_at && (pending || approval.state === "expired") && (
           <span title={formatDateTime(approval.expires_at)}>
-            {pending ? "Expires" : "Deadline"} {formatRelativeTime(approval.expires_at)} ({formatDateTime(approval.expires_at)})
+            {pending ? "Expires" : "Expired"} {formatRelativeTime(approval.expires_at)} ({formatDateTime(approval.expires_at)})
           </span>
         )}
         {approval.decided_by && (
@@ -154,44 +142,45 @@ function ApprovalList() {
   });
   useNoteFlowError(approvals.error);
   const [deciding, setDeciding] = useState<{ approval: FlowApproval; decision: Decision } | null>(null);
-  const items = (approvals.data?.items ?? []) as ApprovalWithOutcome[];
+  const items = approvals.data?.items ?? [];
   return (
-    <div className="grid min-w-0 gap-4">
+    // The list is the selected tab's panel, so the tabs point at something (aria-controls).
+    <Tabs value={tab} onValueChange={(v) => router.replace(v === "all" ? "/flow/approvals?tab=all" : "/flow/approvals", { scroll: false })} className="grid min-w-0 gap-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <Tabs value={tab} onValueChange={(v) => router.replace(v === "all" ? "/flow/approvals?tab=all" : "/flow/approvals", { scroll: false })}>
-          <TabsList aria-label="Which approvals">
-            <TabsTrigger value="pending" data-testid="approvals-tab-pending">
-              Waiting
-            </TabsTrigger>
-            <TabsTrigger value="all" data-testid="approvals-tab-all">
-              All
-            </TabsTrigger>
-          </TabsList>
-        </Tabs>
+        <TabsList aria-label="Which approvals">
+          <TabsTrigger value="pending" data-testid="approvals-tab-pending">
+            Waiting
+          </TabsTrigger>
+          <TabsTrigger value="all" data-testid="approvals-tab-all">
+            All
+          </TabsTrigger>
+        </TabsList>
         <p className="max-w-xl text-sm text-muted-foreground">
           An Approval step pauses its workflow until someone allowed to decide approves or rejects it. Nothing is held while it waits; when it expires, the workflow takes
           its “expired” path.
         </p>
       </div>
-      {approvals.isPending ? (
-        <ListSkeleton rows={3} />
-      ) : approvals.isError ? (
-        <ErrorState error={approvals.error} title="Couldn’t load approvals" onRetry={() => void approvals.refetch()} />
-      ) : items.length === 0 ? (
-        <EmptyState
-          icon={Inbox}
-          title={tab === "pending" ? "Nothing waiting for a decision" : "No approval requests yet"}
-          description="When a workflow reaches an Approval step meant for you, it shows here and you get a notification."
-        />
-      ) : (
-        <ul className="divide-y rounded-2xl border bg-card" aria-label={tab === "pending" ? "Approvals waiting" : "Approval requests"} data-testid="flow-approvals">
-          {items.map((a) => (
-            <ApprovalCard key={a.id} approval={a} fromPendingList={tab === "pending"} onDecide={(decision) => setDeciding({ approval: a, decision })} />
-          ))}
-        </ul>
-      )}
+      <TabsContent value={tab} className="min-w-0 text-base">
+        {approvals.isPending ? (
+          <ListSkeleton rows={3} />
+        ) : approvals.isError ? (
+          <ErrorState error={approvals.error} title="Couldn’t load approvals" onRetry={() => void approvals.refetch()} />
+        ) : items.length === 0 ? (
+          <EmptyState
+            icon={Inbox}
+            title={tab === "pending" ? "Nothing waiting for a decision" : "No approval requests yet"}
+            description="When a workflow reaches an Approval step meant for you, it shows here and you get a notification."
+          />
+        ) : (
+          <ul className="divide-y rounded-2xl border bg-card" aria-label={tab === "pending" ? "Approvals waiting" : "Approval requests"} data-testid="flow-approvals">
+            {items.map((a) => (
+              <ApprovalCard key={a.id} approval={a} onDecide={(decision) => setDeciding({ approval: a, decision })} />
+            ))}
+          </ul>
+        )}
+      </TabsContent>
       {deciding && <DecideDialog approval={deciding.approval} decision={deciding.decision} onClose={() => setDeciding(null)} />}
-    </div>
+    </Tabs>
   );
 }
 

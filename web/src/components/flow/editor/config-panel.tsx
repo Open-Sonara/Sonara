@@ -1,8 +1,9 @@
 "use client";
 
-import { Copy, Group, Trash2, Ungroup, X } from "lucide-react";
+import { CalendarClock, Copy, Group, KeyRound, Trash2, Ungroup, X } from "lucide-react";
 import { useId, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { SelectField } from "@/components/ui/fields";
 import { FormField, SwitchRow } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
@@ -13,7 +14,7 @@ import { RETRY_KEY, fieldValue, isFieldVisible, readRetry } from "@/lib/flow/edi
 import { type CatalogIndex, type Selection, connectableTargets, nodeTitle, outputPorts, selectionSize } from "@/lib/flow/editor/graph";
 import type { VariableSuggestion } from "@/lib/flow/editor/variables";
 import type { FlowCatalog, FlowGraph, FlowGroup, FlowNode, FlowNodeResult, FlowNote, FlowWorkflow } from "@/lib/flow/types";
-import { formatDateTime } from "@/lib/utils/format";
+import { formatDateTime, formatRelativeTime } from "@/lib/utils/format";
 import { STEP_STATE_LABELS, categoryStyle, stepTone } from "./category";
 import type { NodeProblems, TestOverlay } from "./editor-context";
 import type { EntityLists } from "./entity-picker";
@@ -32,6 +33,8 @@ export interface ConfigActions {
   updateNote: (id: string, patch: Partial<Omit<FlowNote, "id">>, key?: string) => void;
   clearSelection: () => void;
   saveDescription: (text: string) => void;
+  /** A new secret address for a published webhook trigger (null when you may not: owner and Flow administrators only). */
+  regenerateWebhook: ((nodeId: string) => Promise<void>) | null;
 }
 
 export interface ConfigPanelProps {
@@ -85,7 +88,75 @@ function PanelHeader({ title, kind, onClose }: { title: string; kind: string; on
   );
 }
 
-function NodeConfig({ node, index, catalog, graph, readOnly, problems, results, test, variablesFor, lists, labels, onLabel, actions }: ConfigPanelProps & { node: FlowNode }) {
+/** A webhook trigger's secret address: made when the version with this trigger is published, shown once, replaceable. */
+function WebhookAddress({ node, workflow, actions }: { node: FlowNode; workflow: FlowWorkflow; actions: ConfigActions }) {
+  const [confirming, setConfirming] = useState(false);
+  const hook = workflow.webhooks?.find((w) => w.node_id === node.id && w.configured);
+  const regenerate = actions.regenerateWebhook;
+  return (
+    <section className="grid gap-2 rounded-xl border p-3 text-sm" aria-label="Webhook address" data-testid="flow-webhook-address">
+      <p className="flex items-center gap-1.5 font-medium">
+        <KeyRound className="size-3.5 text-muted-foreground" aria-hidden /> Address
+      </p>
+      {hook ? (
+        <>
+          <p className="text-muted-foreground">
+            This trigger has a secret address{hook.created_at ? ` (made ${formatRelativeTime(hook.created_at)})` : ""}. It was shown once, when it was made
+            {hook.signed ? "; requests must be signed with the signing secret" : ""}.
+          </p>
+          {regenerate && (
+            <Button type="button" size="sm" variant="outline" className="justify-self-start" onClick={() => setConfirming(true)}>
+              Make a new address
+            </Button>
+          )}
+          {regenerate && (
+            <ConfirmDialog
+              open={confirming}
+              onOpenChange={setConfirming}
+              title="Make a new webhook address?"
+              description="The current address stops working at once. The new one is shown once, so copy it before closing."
+              confirmLabel="Make a new address"
+              onConfirm={() => regenerate(node.id)}
+            />
+          )}
+        </>
+      ) : (
+        <p className="text-muted-foreground">Publish the workflow to get its secret address. It’s shown once, right after publishing.</p>
+      )}
+    </section>
+  );
+}
+
+/** A schedule trigger's next and last run, from the published version's schedule. */
+function ScheduleTimes({ node, workflow }: { node: FlowNode; workflow: FlowWorkflow }) {
+  const schedule = workflow.schedules?.find((s) => s.node_id === node.id);
+  return (
+    <section className="grid gap-1 rounded-xl border p-3 text-sm" aria-label="Schedule" data-testid="flow-schedule-times">
+      <p className="flex items-center gap-1.5 font-medium">
+        <CalendarClock className="size-3.5 text-muted-foreground" aria-hidden /> Schedule
+      </p>
+      {!schedule ? (
+        <p className="text-muted-foreground">Publish the workflow to schedule it. It runs on schedule once it’s turned on.</p>
+      ) : (
+        <>
+          <p data-testid="flow-schedule-next">
+            {schedule.next_run_at ? (
+              <>
+                Next run {formatRelativeTime(schedule.next_run_at)} <span className="text-muted-foreground">({formatDateTime(schedule.next_run_at)})</span>
+              </>
+            ) : (
+              <span className="text-muted-foreground">No next run: the schedule has ended.</span>
+            )}
+          </p>
+          {schedule.last_run_at && <p className="text-muted-foreground">Last run {formatDateTime(schedule.last_run_at)}</p>}
+          {!workflow.enabled && <p className="text-xs text-muted-foreground">The workflow is off, so it won’t run until it’s turned on.</p>}
+        </>
+      )}
+    </section>
+  );
+}
+
+function NodeConfig({ node, index, catalog, graph, workflow, readOnly, problems, results, test, variablesFor, lists, labels, onLabel, actions }: ConfigPanelProps & { node: FlowNode }) {
   const nt = index.get(node.type);
   const style = categoryStyle(node.type, nt);
   const title = nodeTitle(node, nt);
@@ -202,6 +273,9 @@ function NodeConfig({ node, index, catalog, graph, readOnly, problems, results, 
           </div>
         )}
       </fieldset>
+
+      {node.type === "trigger.webhook" && <WebhookAddress node={node} workflow={workflow} actions={actions} />}
+      {node.type === "trigger.schedule" && <ScheduleTimes node={node} workflow={workflow} />}
 
       {!readOnly && <Connections node={node} graph={graph} index={index} actions={actions} />}
 

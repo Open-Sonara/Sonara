@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowLeft, ArrowRight, LayoutTemplate, ListChecks, LoaderCircle, Waypoints } from "lucide-react";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
@@ -17,22 +17,34 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { errorMessage } from "@/lib/api/errors";
 import { useAuth } from "@/lib/auth/auth-provider";
 import { flowApi, flowKeys } from "@/lib/flow/api";
+import { canManageFlow } from "@/lib/flow/flow-access";
 import { createIdFactory, indexCatalog } from "@/lib/flow/editor/graph";
 import { emptyRule, ruleToGraph, type RuleModel } from "@/lib/flow/editor/rule";
 import { EMPTY_GRAPH, type FlowGraph, type FlowScope } from "@/lib/flow/types";
 import { RuleBuilderForm, ruleProblems } from "./rule-builder";
 
+/** `?mode=`: the list's "Rule builder" / "Blank canvas" links send `rules` / `canvas` (`rule` / `blank` work too). */
+export function modeFromParam(value: string | null): "rule" | "blank" {
+  return value === "canvas" || value === "blank" ? "blank" : "rule";
+}
+
+/** `?scope=system` (the System tab's links) starts a system workflow for people who may make one. */
+export function scopeFromParam(value: string | null, canSystem: boolean): FlowScope {
+  return value === "system" && canSystem ? "system" : "personal";
+}
+
 /** `/flow/new`: the rule builder (default), a blank canvas, or a template (the templates page). */
 export function NewWorkflow() {
   const router = useRouter();
+  const params = useSearchParams();
   const queryClient = useQueryClient();
   const { user } = useAuth();
-  const canSystem = Boolean(user?.permissions.includes("flow.manage"));
+  const canSystem = canManageFlow(user);
   const catalog = useQuery({ queryKey: flowKeys.catalog, queryFn: flowApi.catalog, staleTime: 5 * 60_000 });
   const index = useMemo(() => indexCatalog(catalog.data), [catalog.data]);
-  const [mode, setMode] = useState<"rule" | "blank">("rule");
+  const [mode, setMode] = useState<"rule" | "blank">(() => modeFromParam(params.get("mode")));
   const [name, setName] = useState("");
-  const [scope, setScope] = useState<FlowScope>("personal");
+  const [scope, setScope] = useState<FlowScope>(() => scopeFromParam(params.get("scope"), canSystem));
   const [rule, setRule] = useState<RuleModel>(emptyRule);
   const [tried, setTried] = useState(false);
   const [busy, setBusy] = useState(false);

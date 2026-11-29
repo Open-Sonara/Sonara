@@ -48,7 +48,7 @@ export function ExecutionRow({ execution, showWorkflow }: { execution: FlowExecu
           {execution.steps_total.toLocaleString("en-US")} {execution.steps_total === 1 ? "step" : "steps"}
           {execution.steps_failed > 0 && <span className="text-destructive"> · {execution.steps_failed.toLocaleString("en-US")} failed</span>}
         </span>
-        <span>Version {execution.version}</span>
+        <span>{execution.version > 0 ? `Version ${execution.version}` : "Draft"}</span>
       </p>
       {reason && <p className="text-xs text-muted-foreground">{reason}</p>}
     </li>

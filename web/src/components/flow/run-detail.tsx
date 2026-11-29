@@ -17,8 +17,8 @@ import { useCurrentUser } from "@/lib/auth/auth-provider";
 import { flowApi, flowKeys } from "@/lib/flow/api";
 import { canManageFlow, canSeeFlow } from "@/lib/flow/flow-access";
 import { canRetryExecution, formatMs, isExecutionActive, reasonLabel } from "@/lib/flow/run-states";
-import { childExecutions, hasOutput, isApprovalStep, itemLabel, simulatedText, stepTiming, wouldSentence } from "@/lib/flow/steps";
-import type { FlowApproval, FlowExecution, FlowStep, FlowStepState } from "@/lib/flow/types";
+import { hasOutput, isApprovalStep, itemLabel, simulatedText, stepTiming, wouldSentence } from "@/lib/flow/steps";
+import type { FlowExecution, FlowStep, FlowStepState } from "@/lib/flow/types";
 import { cn } from "@/lib/utils";
 import { formatDateTime, formatRelativeTime } from "@/lib/utils/format";
 import { FlowShell } from "./flow-shell";
@@ -46,10 +46,10 @@ function When({ at, prefix }: { at: string; prefix: string }) {
   );
 }
 
-function StepItem({ step, approval }: { step: FlowStep; approval: FlowApproval | null }) {
+function StepItem({ step }: { step: FlowStep }) {
   const { icon: Icon, className } = STEP_ICONS[step.state] ?? STEP_ICONS.pending;
   const would = simulatedText(step);
-  const timing = stepTiming(step, approval);
+  const timing = stepTiming(step);
   const item = itemLabel(step.item_index);
   const approvalStep = isApprovalStep(step);
   return (
@@ -95,7 +95,8 @@ function StepItem({ step, approval }: { step: FlowStep; approval: FlowApproval |
               </Link>
             </span>
           )}
-          {timing?.wakes && <When at={timing.wakes} prefix={approvalStep ? "Checks again" : "Wakes"} />}
+          {step.retrying && <span>Failed; it’s tried again automatically.</span>}
+          {timing?.wakes && <When at={timing.wakes} prefix={step.retrying ? "Tries again" : step.node_type === "logic.wait_until" ? "Checks again" : "Wakes"} />}
           {timing?.expires && <When at={timing.expires} prefix={approvalStep ? "Expires" : "Gives up"} />}
           {!approvalStep && !timing && <span className="text-muted-foreground">Waiting; no worker is held while it waits.</span>}
         </p>
@@ -128,7 +129,7 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
 }
 
 function Summary({ execution }: { execution: FlowExecution }) {
-  const children = childExecutions(execution);
+  const children = execution.children ?? [];
   const reason = reasonLabel(execution.reason);
   return (
     <section className="grid gap-4 rounded-2xl border bg-card p-5" aria-label="About this execution" data-testid="flow-run-summary">
@@ -143,12 +144,18 @@ function Summary({ execution }: { execution: FlowExecution }) {
           <Link href={`/flow/${execution.workflow.id}`} className="underline-offset-4 hover:underline">
             {execution.workflow.name}
           </Link>{" "}
-          <span className="text-muted-foreground">· version {execution.version}</span>
+          <span className="text-muted-foreground">· {execution.version > 0 ? `version ${execution.version}` : "the draft"}</span>
         </Fact>
         <Fact label="Trigger">{execution.trigger.label}</Fact>
         <Fact label="Started">{execution.started_at ? formatDateTime(execution.started_at) : "Not started"}</Fact>
         {execution.finished_at && <Fact label="Finished">{formatDateTime(execution.finished_at)}</Fact>}
-        {execution.duration_ms !== null && <Fact label="Running time">{formatMs(execution.duration_ms)}</Fact>}
+        {execution.duration_ms !== null && <Fact label={execution.finished_at ? "Took" : "Going for"}>{formatMs(execution.duration_ms)}</Fact>}
+        {/* The time limit counts only running time: waits and approvals are left out. */}
+        {typeof execution.running_ms === "number" && execution.duration_ms !== null && execution.duration_ms - execution.running_ms >= 1000 && (
+          <Fact label="Running time">
+            {formatMs(execution.running_ms)} <span className="text-muted-foreground">(without waits and approvals)</span>
+          </Fact>
+        )}
         <Fact label="Steps">
           {execution.steps_total.toLocaleString("en-US")}
           {execution.steps_failed > 0 && <span className="text-destructive"> · {execution.steps_failed.toLocaleString("en-US")} failed</span>}
@@ -165,10 +172,11 @@ function Summary({ execution }: { execution: FlowExecution }) {
           <Fact label="Started">
             <ul className="grid gap-0.5" data-testid="flow-run-children">
               {children.map((c) => (
-                <li key={c.id}>
+                <li key={c.id} className="flex flex-wrap items-center gap-2">
                   <Link href={`/flow/runs/${c.id}`} className="underline underline-offset-4">
-                    Execution started by “{c.label}”
+                    {c.workflow.name}
                   </Link>
+                  <ExecutionStateChip state={c.state} />
                 </li>
               ))}
             </ul>
@@ -256,9 +264,6 @@ export function FlowRunPage({ runId }: { runId: UUID }) {
   });
   useNoteFlowError(execution.error);
   const e = execution.data;
-  const awaiting = e?.state === "awaiting_approval" || Boolean(e?.steps.some((s) => s.state === "waiting" && isApprovalStep(s)));
-  const approvals = useQuery({ queryKey: flowKeys.approvals("pending"), queryFn: () => flowApi.approvals("pending"), enabled: awaiting, retry: false });
-  const approval = approvals.data?.items.find((a) => a.execution_id === runId) ?? null;
   return (
     <FlowShell
       title={e ? e.workflow.name : "Execution"}
@@ -302,7 +307,7 @@ export function FlowRunPage({ runId }: { runId: UUID }) {
               ) : (
                 <ol className="grid" aria-label="Steps in order" data-testid="flow-steps">
                   {e.steps.map((s) => (
-                    <StepItem key={s.id} step={s} approval={isApprovalStep(s) ? approval : null} />
+                    <StepItem key={s.id} step={s} />
                   ))}
                 </ol>
               )}

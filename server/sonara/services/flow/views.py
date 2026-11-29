@@ -205,9 +205,15 @@ def step_out(step: FlowStep, labels: dict[str, str]) -> dict[str, Any]:
     data = step.state_data or {}
     raw_wait = data.get("wait")
     wait: dict[str, Any] = raw_wait if isinstance(raw_wait, dict) else {}
-    expires = None
+    expires: datetime | None = None
     if step.state == "waiting" and data.get("approval"):
         expires = step.wake_at
+    elif step.state == "waiting" and not data.get("retry") and isinstance(wait.get("deadline"), str):
+        # Wait Until: wakes to check again (wake_at) until its deadline (expires_at).
+        try:
+            expires = datetime.fromisoformat(wait["deadline"])
+        except ValueError:
+            expires = None
     duration = None
     if step.started_at and step.finished_at:
         duration = max(0, int((step.finished_at - step.started_at).total_seconds() * 1000))
