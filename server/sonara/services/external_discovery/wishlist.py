@@ -176,12 +176,14 @@ def find_source(db: Session, user: User, item: WishlistItem) -> WishlistItem:
     return item
 
 
-def search_now(db: Session, item: WishlistItem) -> WishlistItem:
-    """Search the providers and record what was found (the worker's half of ``find_source``)."""
+def search_now(db: Session, item: WishlistItem, *, any_source: bool | None = None) -> WishlistItem:
+    """Search the providers and record what was found (the worker's half of ``find_source``). ``any_source``
+    None: as the entry's owner may (:func:`acquisition.admin_any_source`); False: only authorized sources count."""
     from sonara.services import acquisition
     from sonara.services.external_discovery import finding
 
-    any_source = acquisition.admin_any_source(db, db.get(User, item.user_id))
+    if any_source is None:
+        any_source = acquisition.admin_any_source(db, db.get(User, item.user_id))
     try:
         candidates, problems = finding.find(db, title=item.title, artists=list(item.artists), album=item.album,
                                             duration_ms=item.duration_ms, any_source=any_source)  # fmt: skip
@@ -239,10 +241,17 @@ def run_find(item_id: uuid.UUID) -> str:
 
 
 def acquire(
-    db: Session, user: User, item: WishlistItem, url: str | None = None, *, automatic: bool = False
+    db: Session,
+    user: User,
+    item: WishlistItem,
+    url: str | None = None,
+    *,
+    automatic: bool = False,
+    strict_sources: bool = False,
 ) -> WishlistItem:
     """Request the recording from an authorized source (approvals and limits apply; for automatic requests also the
-    storage quota)."""
+    storage quota). ``strict_sources``: an automation (Sonara Flow) asks, so the source is searched again among
+    authorized sources only and the download never skips them (``acquisition.request(automatic=True)``)."""
     from sonara.services import acquisition
     from sonara.services.external_discovery import finding, quota
 
@@ -257,13 +266,22 @@ def acquire(
         if problem:
             raise Conflict(problem, details={"reason": "quota"})
     if url is None:
-        if item.source_url is None or finding.best_authorized(item.source_candidates or []) is None:
-            search_now(db, item)
+        if (
+            strict_sources
+            or item.source_url is None
+            or finding.best_authorized(item.source_candidates or []) is None
+        ):
+            search_now(db, item, any_source=False if strict_sources else None)
         url = item.source_url
     if not url:
         raise Conflict(item.message or "No authorized source was found for it.")
     result = acquisition.request(
-        db, user, url, title_hint=item.title, artist_hint=item.artists[0] if item.artists else None
+        db,
+        user,
+        url,
+        title_hint=item.title,
+        artist_hint=item.artists[0] if item.artists else None,
+        automatic=strict_sources,
     )
     item.download_job_id, item.source_url = result.job.id, url
     item.automatic = item.automatic or automatic

@@ -53,11 +53,11 @@ def list_tags(db: Session) -> list[tuple[Tag, int]]:
     return [(t, int(counts.get(t.id, 0))) for t in db.scalars(select(Tag).order_by(Tag.name))]
 
 
-def create_tag(db: Session, user: User, name: str) -> Tag:
+def create_tag(db: Session, user: User | None, name: str) -> Tag:
     name, slug = _clean(name)
     if db.scalar(select(Tag.id).where(Tag.slug == slug)) is not None:
         raise Conflict(f"A tag called '{name}' already exists.")
-    tag = Tag(name=name, slug=slug, created_by_id=user.id)
+    tag = Tag(name=name, slug=slug, created_by_id=user.id if user else None)
     db.add(tag)
     db.flush()
     return tag
@@ -111,7 +111,7 @@ def set_track_tags(db: Session, user: User, track_id: uuid.UUID, tag_ids: Sequen
     return tags_for(db, [track_id]).get(track_id, [])
 
 
-def bulk(db: Session, user: User, track_ids: Sequence[uuid.UUID], *, add: Sequence[uuid.UUID],
+def bulk(db: Session, user: User | None, track_ids: Sequence[uuid.UUID], *, add: Sequence[uuid.UUID],
          remove: Sequence[uuid.UUID]) -> int:  # fmt: skip
     ids = list(dict.fromkeys(track_ids))
     if not ids or len(ids) > 1000:
@@ -122,7 +122,8 @@ def bulk(db: Session, user: User, track_ids: Sequence[uuid.UUID], *, add: Sequen
     if remove_ids:
         db.execute(delete(TrackTag).where(in_values(TrackTag.track_id, ids), TrackTag.tag_id.in_(remove_ids)))
     if add_ids:
-        rows = [{"track_id": t, "tag_id": g, "created_by_id": user.id} for t in ids for g in add_ids]
+        creator = user.id if user else None  # None: an automation (Sonara Flow system workflow)
+        rows = [{"track_id": t, "tag_id": g, "created_by_id": creator} for t in ids for g in add_ids]
         for start in range(0, len(rows), 1000):
             db.execute(insert(TrackTag).values(rows[start : start + 1000]).on_conflict_do_nothing())
     db.flush()

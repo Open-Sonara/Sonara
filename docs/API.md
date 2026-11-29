@@ -480,10 +480,10 @@ Adding a library root automatically queues an incremental scan of it. Scheduled 
   "state": "running", "trigger": "manual",
   "files_seen": 1200, "files_added": 40, "files_updated": 3, "files_unchanged": 1150, "files_missing": 7,
   "errors": 1, "error_samples": [ { "path": "Artist/broken.mp3", "error": "unrecognized audio format" } ],
-  "message": null, "created_at": "…", "started_at": "…", "finished_at": null
+  "message": null, "sub_path": null, "created_at": "…", "started_at": "…", "finished_at": null
 }
 ```
-`state` ∈ `queued` | `running` | `completed` | `failed` | `cancelled`. `trigger` ∈ `manual` | `scheduled` | `setup` | `root_added` | `watch`.
+`state` ∈ `queued` | `running` | `completed` | `failed` | `cancelled`. `trigger` ∈ `manual` | `scheduled` | `setup` | `root_added` | `watch` | `automation` (a Sonara Flow workflow). `sub_path` is the folder of the root a scan covers alone (only Flow's "Scan a folder" sets it; `null` for whole roots): only files under it are read or marked missing.
 
 ## Browsing ✅ (`library.view`)
 
@@ -1910,7 +1910,137 @@ Visual automation (Phase 29): workflows are graphs of triggers, logic, transform
 - **NodeType** = `{ type, category, group, label, description, icon, inputs, outputs: [{ id, label, optional? }], fields: [{ key, label, type, required, expressions, help, default, options, min, max, placeholder, secret, show_if }], produces: [{ path, type, label }], permission, scopes, destructive, idempotent, emits, available, unavailable_reason, module, dry_run }`. Every node type is listed; those you can't use have `available: false` and a reason.
 - **Ports**: triggers have no input; other nodes have `in`. Actions also have an optional `error` output. `logic.switch` lists only `default` in the catalogue: its `case:<key>` outputs come from its `cases`, a list of `{ key, label?, value }` (chosen when `value` matches the node's `value` field by its `operator`) or `{ key, label?, condition }` (chosen when the condition holds); a list of keys or a `{ key: value }` mapping are accepted too. The first matching case wins. Per-node retry lives in `config.retry = { attempts, backoff_s }` on any node.
 - **Field** (conditions) = `{ id, label, group, type, operators, entity, subject, options? }`; types `text`, `number`, `boolean`, `date`, `duration` (seconds), `bytes`, `list`, `enum`. Text comparisons ignore case. `entity` is the kind of item the field's values name, for a picker (`playlist`, `library_root`, `version_type`; `null` for plain values); `subject` is what the field reads (`track`, `library`, `user`; `null` for system values); `options` are the known values of enums and of some lists. The fields are listed under Condition fields below.
-- Node types shipped by the core: triggers `trigger.<event>` (one per hook event, with an optional `filter` condition evaluated before anything is recorded), `trigger.schedule`, `trigger.manual`, `trigger.webhook`; logic `logic.if`, `logic.switch`, `logic.filter`, `logic.foreach`, `logic.parallel`, `logic.merge`, `logic.wait`, `logic.wait_until`, `logic.approval`, `logic.stop`, `logic.subflow`; `variable.set`; transforms `transform.template`, `transform.pick`, `transform.list`, `transform.math`, `transform.date`; actions `action.notify.in_app`, `action.flow.run_workflow`.
+- Node types shipped by the core: triggers `trigger.<event>` (one per hook event, with an optional `filter` condition evaluated before anything is recorded), `trigger.schedule`, `trigger.manual`, `trigger.webhook`; logic `logic.if`, `logic.switch`, `logic.filter`, `logic.foreach`, `logic.parallel`, `logic.merge`, `logic.wait`, `logic.wait_until`, `logic.approval`, `logic.stop`, `logic.subflow`; `variable.set`; transforms `transform.template`, `transform.pick`, `transform.list`, `transform.math`, `transform.date`; actions `action.notify.in_app`, `action.flow.run_workflow`, and the built-in actions listed under **Actions** below.
+
+### Actions
+
+Built-in actions call the same service functions as Sonara's own API routes, with the same checks, so a workflow can never do more than its owner could do by hand. The rules every action follows:
+
+- **Permission and scopes.** Each action declares the permission the acting user needs (checked when the step runs: `permission_missing`) and the workflow scopes it may be used in (checked on publish). Server-wide operations (scans, file moves, the Inbox quarantine, pausing the download queue, backups) are **system-only**.
+- **Who it acts for.** Personal and shared workflows act for their owner. Actions that need a person (playlists, playback, wishlist, preferences, discovery feedback) take an `as_user` field in **system** workflows only: required there, refused elsewhere. That person must be an active account (not a demo guest), hold the permission too, and their content restrictions apply.
+- **Entities as the owner sees them.** Track, album, playlist and other ids come from pickers or `{{trigger.*}}` (track fields default to `{{trigger.track.id}}`) and are loaded as the acting person sees them: something hidden from them is `not_found`.
+- **Dry runs.** Test runs never change anything: `simulated` actions return `{ simulated: true, would: "…" }` with a plain sentence of what they would do; `safe` (read-only) actions really run.
+- **Destructive actions** (`destructive: true`) need `confirm_permanent: true` before they touch a file (`confirmation_required` otherwise; imported workflows get it switched off). No action deletes audio.
+- **Lists** (discovery results, several tracks) come out as `items` plus `count`, ready for `logic.foreach`; fields marked "one or a list" accept a list from an earlier step (`{{nodes.<id>.items}}`); entity pickers take a literal list only through an expression.
+- **Errors** are `{ code, message }`: `not_found`, `config_invalid`, `permission_missing`, `conflict`, `forbidden`, `path_not_allowed`, `unavailable` (retried by the node's retry policy), `disabled`, `demo_restricted`, `confirmation_required`, plus action-specific codes below. An action's optional `error` output receives them.
+- **Not provided:** sending email (Sonara has no email sending; a module can add it). "Execute approved module action" comes with module nodes; "Run another workflow" is `action.flow.run_workflow`.
+
+#### Library
+
+Metadata is written through the metadata editor, so each change is a change set in the history (undoable there) and **locks the fields it changes**, as edits in the editor do. **Locked fields are left alone**: the step skips them and reports them (`skipped_locked`, or `skipped: "locked"`), unless its `change_locked` option is on (the owner could change them in the editor too). Recognition and enrichment keep their own rules (they never overwrite locked fields).
+
+| Type | Label | Permission | Scopes | Destructive | Dry run | Fields → outputs |
+|---|---|---|---|---|---|---|
+| `action.library.scan` | Scan library | `library.scan` | system | no | simulated | `root_id` (empty: every library folder), `kind` (`incremental` \| `full`) → `scan_id`, `created` (false: a scan of that root was already running and is returned), `state`. The scan runs in the background (`trigger: "automation"`). |
+| `action.library.scan_folder` | Scan a folder | `library.scan` | system | no | simulated | `root_id`, `sub_path` (relative, `/`-separated, must exist inside the root: `path_not_allowed`), `kind` → as above plus `sub_path`. Only files under the folder are read or marked missing. |
+| `action.library.identify` | Identify recording | `metadata.edit` | all | no | simulated | `track_id`, `when` (`now` \| `queue`) → `status` (`applied` \| `matched` \| `review` \| `no_match` \| `queued`), `best_score`, `candidates`, `recording_id`. Recognition's own rules: clear matches are applied when automatic applying is on, the rest wait in the recognition review. Fails with `disabled`, `recognition_failed` or `unavailable`. |
+| `action.library.fingerprint` | Generate fingerprint | `metadata.edit` | all | no | simulated | `track_id` → `status`, `duration_s`. Unavailable without fpcalc; `fingerprint_failed`. |
+| `action.library.analyze` | Analyze audio | `metadata.edit` | all | no | simulated | `track_id` → `bpm`, `key`, `mode`, `camelot`, `energy`, `danceability`, `loudness_lufs`, `duration_ms` (the track's Analyze button). Unavailable without FFmpeg; `analysis_failed`. |
+| `action.library.enrich` | Refresh metadata | `metadata.edit` | all | no | simulated | `track_id`, `when` → `status` (`matched` \| `review` \| `no_match` \| `error` \| `queued`), `score`, `recording_id`, `lastfm`. MusicBrainz (and Last.fm tags when configured), like the track's Refresh button. |
+| `action.library.assign_genre` | Assign genre | `metadata.edit` | all | no | simulated | `track_id`, `genre_id` (one or a list), `mode` (`add` \| `replace` \| `remove`), `change_locked` → `changed`, `genres`, `skipped` (`locked` \| `unchanged`). |
+| `action.library.assign_mood` | Assign mood | `metadata.edit` | all | no | simulated | `track_id`, `mood_id` (moods or activities, one kind per step), `mode`, `change_locked` → `changed`, `moods`, `skipped`. |
+| `action.library.add_tag` | Add tag | `metadata.edit` | all | no | simulated | `track_id` (one or a list), `tag` (a name, matched like the tag list), `create` (default on) → `tag {id, name}`, `tracks`. |
+| `action.library.remove_tag` | Remove tag | `metadata.edit` | all | no | simulated | `track_id` (one or a list), `tag` → `tag`, `tracks` (the tag itself stays). |
+| `action.library.update_metadata` | Update metadata | `metadata.edit` | all | no | simulated | `track_id`, `changes` (field → value; fields `title`, `artists`, `featured_artists`, `album`, `album_artist`, `track_number`, `disc_number`, `year`, `explicit`, `isrc`, `composer`, `languages`; lists may be comma-separated text; other fields are refused on publish), `change_locked` → `changed`, `skipped_locked`. |
+| `action.library.lock_metadata` | Lock metadata | `metadata.edit` | all | no | simulated | `track_id`, `fields` (multiselect of the editor's track fields) → `locked`, `already`. |
+| `action.library.organize` | Organize file | `library.manage` | system | **yes** | simulated (names the new place) | `track_id`, `confirm_permanent` → `moved` (false: already in place), `from`, `to`, `library`. Moves the file to the place its library's organization template gives it. |
+| `action.library.move` | Move recording to another library | `library.manage` | system | **yes** | simulated | `track_id`, `root_id` (destination), `confirm_permanent` → as above. |
+| `action.library.flag_review` | Flag recording for review | `metadata.edit` | all | no | simulated | `track_id` → `queued`. Puts the track in the metadata review queue (Metadata → Review → MusicBrainz matches) for a person to search, choose a match or reject; nothing about the track changes. |
+| `action.library.quarantine` | Move eligible file to quarantine | `library.manage` | system | **yes** | simulated | `item_id` (an Inbox item), `confirm_permanent` → `quarantined`, `path`, `reason`. Eligible: files the Inbox left in place, unsupported files (`unsupported: leave`) and skipped duplicates (`duplicates: skip`), still unchanged in the inbox. They are placed like any quarantined file and can be retried, restored or deleted from the quarantine. |
+
+Organizing and moving work only between **managed, writable** libraries (`conflict` for read-only or unmanaged ones: Sonara never writes to read-only roots). The destination comes from the library's organization template (or the server default), with " (2)" added when the name is taken. The file moves like the Inbox moves files: a rename on the same filesystem, otherwise a copy that is verified before the original is removed. A `.lrc` lyrics file next to it moves too. The track keeps its id, so playlists, history and statistics stay attached. Nothing is deleted. The audit log records `library.scan`, `library.file_moved` and `inbox.quarantine` with the workflow and execution.
+
+#### Discovery
+
+Lists come out as `items` (plain objects) plus `count`, ready for `logic.foreach`. Library tracks carry `track_id`; recordings found on music services carry `recording_id` (an external recording), which "Add recording to wishlist" and "Queue authorized acquisition" (mode `search`) accept. `as_user` (system workflows only) names the person whose taste, wishlist or suggestions are used.
+
+| Type | Label | Permission | Scopes | Destructive | Dry run | Fields → outputs |
+|---|---|---|---|---|---|---|
+| `action.discover.find_original` | Find original recording | `library.stream` | all | no | simulated (lists earlier candidates) | `track_id` (default `{{trigger.track.id}}`), `search` (default on) → `status` (`in_library` \| `missing` \| `not_a_version`), `original_track_id`, `title`, `artist`, `items` [{recording_id, candidate_id, title, artists, album, confidence, providers, local_track_id}], `count`. The search is Sonara's original-recording search (candidates are kept library-wide, as the track page's Search does). |
+| `action.discover.find_versions` | Find covers, nightcore versions and remixes | `library.view` | all | no | safe | `track_id`, `version_types` (multiselect of version slugs; default cover, nightcore, remix; empty = all), `source` (`library` \| `services` \| `both`), `as_user` → `items` (library: {track_id, version_types, relation, status}; suggestions: {recording_id, version_types}), `library_count`, `suggested_count`. Library: recording relationships and version types (versions service). Services: the reverse-discovery suggestions Sonara already found for that track for the person (the track page's list); Sonara has no per-track service search for versions, so none is started. |
+| `action.discover.find_videos` | Find music videos | `metadata.edit` | all | no | simulated (lists current links) | `track_id` → `items` [{video_id, title, kind, official, source, channel, url (watch link), status, confidence, local_copy}], `found`, `confirmed_video_id`. Runs Sonara's own matching (MusicBrainz links, YouTube search, video modules): a clear official video is linked, everything else waits in Videos → Review. |
+| `action.discover.related_artists` | Find related artists | `library.view` | all | no | simulated (library part runs) | `artist_id` or `track_id` (its first artist), `source`, `limit` (1–50), `as_user` → `items` [{artist_id?, name, score?, reasons?, provider?, url?, source}], `artist`. Library: the related-artists recommender; services: similar artists from the enabled discovery sources. |
+| `action.discover.similar_tracks` | Find similar tracks | `library.stream` | all (system needs `as_user`) | no | simulated (library part runs) | `track_id`, `source`, `limit`, `as_user` → `items` (library: the track-radio picks for the person; services: similar songs as external recordings). |
+| `action.discover.missing_album_tracks` | Find missing album tracks | `library.view` | all (a service in system workflows needs `as_user`) | no | simulated (library part runs) | `album_id` (default `{{trigger.track.album_id}}`), `service` (`none` \| `deezer` \| `apple` \| `tidal` \| `jamendo` \| `soundcloud`) → `missing_numbers` (numbers below the album's track count that no library track has; single-disc albums), `items` (the service tracklist's songs that match no library track, as external recordings), `album`, `service_album_url`. Uses the provider album search and link preview (matching) services. |
+| `action.discover.add_to_wishlist` | Add recording to wishlist | `library.stream` | all (system needs `as_user`) | no | simulated | `recording_id`, or `title` + `artist`; `album`, `note` → `item_id`, `status`, `created`, `title`. Never adds the same recording twice. |
+
+#### Acquisition
+
+| Type | Label | Permission | Scopes | Destructive | Dry run | Fields → outputs |
+|---|---|---|---|---|---|---|
+| `action.acquisition.queue` | Queue authorized acquisition | `acquisition.request` | all | no | simulated | `mode`: `url` (`url`, `media` audio \| video, `playlist_id`), `search` (`recording_id`, or `title` + `artist`: the best authorized source), `wishlist` (`wishlist_item_id`: searched again among authorized sources, then followed; counts toward the automatic-discovery storage quota); `priority` (−10…10), `as_user` → `job_id`, `state`, `title`, `url`, `priority`, `created`, `wishlist_item_id`. Daily quota: yes. |
+| `action.acquisition.request_approval` | Request acquisition approval | `acquisition.request` | all | no | simulated | As above (modes `url` and `search`); the download always waits for approval (`awaiting_approval`, approvers notified). Daily quota: yes. |
+| `action.acquisition.retry` | Retry failed acquisition | `acquisition.request` | all | no | simulated | `job_id` (default `{{trigger.job_id}}`) → `job_id`, `state`, `title`. Marks the job automatic. Daily quota: yes. |
+| `action.acquisition.cancel` | Cancel acquisition | `acquisition.request` | all | no | simulated | `job_id` → …, `cancelled`. Nothing is deleted; it can be retried. |
+| `action.acquisition.set_priority` | Change job priority | `acquisition.request` | all | no | simulated | `job_id`, `priority` (−10…10; the dispatcher starts higher first) → job. |
+| `action.acquisition.pause_queue` | Pause acquisition queue | `acquisition.manage` | system | no | simulated | → `paused`, `changed`. The existing `acquisition.paused` setting (Downloads → Pause). |
+| `action.acquisition.resume_queue` | Resume acquisition queue | `acquisition.manage` | system | no | simulated | → `paused`, `changed`; queued downloads are sent to the workers. |
+| `action.acquisition.sync_subscription` | Synchronize external playlist | `imports.create` | all (system needs `as_user`) | no | simulated | `subscription_id` (the person's subscription) → `run_id`, `created`, `state`, `name`. The subscription's Sync now (background); its own settings decide what it acquires. |
+
+**Workflows never skip the authorized sources.** Every download a workflow requests or re-queues is *automatic*: `acquisition.request(..., automatic=True)` and `retry(..., automatic=True)` ignore `admins_any_source` even when the workflow's owner is an administrator, and the job keeps `download_jobs.automatic = true`, so the check at download time (channel grants) applies the list too. The approval policy follows the requester (the owner, the system workflow's `as_user`, or nobody: then approval is needed whenever `require_approval` is on). Requests count toward the workflow's `daily_acquisitions` (`quota = "acquisition"`; over it the step fails with `limit_reached:daily_acquisitions`); acquisition on/off, the pause, durations, sizes, free space and duplicate checks still apply, and wishlist requests also respect the automatic-discovery storage quota. Demo guests can't acquire. Step error codes include `not_authorized`, `no_authorized_source`, `conflict`, `not_found`, `permission_missing`, `demo_restricted`.
+
+#### Playlists
+
+Every playlist action works as the person the workflow acts for: the owner (personal and shared workflows) or, in system workflows, the person chosen in `as_user` (required there, refused elsewhere; that person needs the permission too and their content restrictions apply). It calls the same service functions as the playlist API, so only the owner's playlists, or playlists the owner may add to as a collaborator, can change; other people's private playlists are `not_found`, view-only ones `forbidden`. None is destructive. All write in the step's transaction (idempotent) and emit `playlist.created` / `playlist.updated` where they change entries.
+
+| Type | Label | Permission | Dry run | Key fields → outputs |
+|---|---|---|---|---|
+| `action.playlist.create` | Create playlist | `playlists.create` | simulated | `name` (template), `description`, `folder_id` or `folder_name` (found case-insensitively among top-level folders, or created), `visibility`, `track_ids` (optional track or list), `reuse` (use an own playlist with that name in that folder) → `playlist_id, name, created, added` |
+| `action.playlist.add_track` | Add to playlist | `playlists.create` | simulated | `playlist_id`, `track_id` (one id or a list; default `{{trigger.track.id}}`), `skip_duplicates` (default on) → `added, skipped, entry_ids` |
+| `action.playlist.remove_track` | Remove from playlist | `playlists.create` | simulated | `playlist_id`, `track_id` (one or a list; every entry of those tracks) → `removed` |
+| `action.playlist.refresh_smart` | Refresh smart playlist | `playlists.create` | simulated | `playlist_id` (own smart playlist) → `changed, matched, error` |
+| `action.playlist.duplicate` | Duplicate playlist | `playlists.create` | simulated | `playlist_id` (any playlist the person can open), `name` (default "… (copy)") → `playlist_id, name, entries` |
+| `action.playlist.export` | Export playlist | `library.view` | simulated | `playlist_id`, `format` (`m3u8` \| `json` \| `csv`), `paths` (`url` default \| `relative` \| `absolute`) → `file, filename, format, bytes, entries, content` |
+| `action.playlist.create_folder` | Create playlist folder | `playlists.create` | simulated | `name`, `parent_id`, `reuse` (default on: an own folder with that name under that parent) → `folder_id, name, created` |
+| `action.playlist.artwork` | Update playlist artwork | `playlists.create` | simulated | `playlist_id` (own playlist), `mode` (`track`: the track's cover, `reset`: back to the generated mosaic), `track_id` → `artwork_id` |
+
+Export writes the same file the playlist page downloads (`playlists.export_playlist`) to `<data dir>/exports/playlists/<user id>/<name>-<playlist id prefix>.<ext>`, replacing that playlist's previous export in the same format. The step output names it (`file`, relative to the data directory) and holds the text itself (`content`) when it is at most 64 KB, so later steps (a webhook, a notification) can use it. There is no download route for it.
+
+#### Playback
+
+Sonara Connect on the acting person's own devices only (owner, or `as_user` in system workflows). Devices are looked up with `devices.get_own` and events go to that person's Connect channel, so another person's device is `not_found`; a device that isn't connected is `device_offline` (retryable). The device field defaults to the device playing now (the active device). Events are published after the step's transaction commits. All need `library.stream`, work in every scope (system: with `as_user`), are not destructive, not idempotent, and simulated in dry runs.
+
+| Type | Label | How | Key fields → outputs |
+|---|---|---|---|
+| `action.playback.start` | Start playback | replaces the remembered queue (`PUT /playback/queue` logic) with the tracks, then sends the device a `transfer` event with `state: null` (it loads the queue from the start and plays) | `source` (`track` \| `tracks` \| `album` \| `playlist`), `track_id` / `track_ids` / `album_id` / `playlist_id`, `shuffle`, `device_id` → `device_id, device, tracks` |
+| `action.playback.add_to_queue` | Add to queue | appends to the remembered queue; a connected target device gets a `transfer` with its current state, so it reloads the queue and continues where it is | `track_id` (one or a list), `device_id` → `added, queue_length, notified` |
+| `action.playback.play_next` | Play next | inserts after the current track, same as above | same |
+| `action.playback.pause` | Pause playback | Connect command `pause` | `device_id` → `device_id, device, action, value` |
+| `action.playback.resume` | Resume playback | command `play` | `device_id` |
+| `action.playback.volume` | Change volume | command `volume` (percent / 100) | `volume` (0–100), `device_id` |
+| `action.playback.shuffle` | Shuffle | command `shuffle` | `enabled`, `device_id` |
+| `action.playback.repeat` | Repeat mode | command `repeat` | `mode` (`off` \| `all` \| `one`), `device_id` |
+| `action.playback.transfer` | Transfer playback | the steps of `POST /playback/transfer` (active device, `transfer` with the last state, `devices` snapshot) | `device_id` (required), `play` (default on) → `device_id, device` |
+
+Commands from a workflow reach the device as `{ type: "command", from: "flow", action, value }`.
+
+#### Notifications
+
+| Type | Label | Permission | Scopes | Destructive | Dry run | Fields → outputs |
+|---|---|---|---|---|---|---|
+| `action.notify.discord` | Send Discord message | — (flow.use) | all | no | simulated | `webhook_id` (notification_webhook, a stored Discord webhook), `title`, `body` → `sent`, `status`, `webhook` |
+| `action.notify.webhook` | Send webhook | — (flow.use) | all | no | simulated | `webhook_id` (a stored generic webhook), `title`, `body`, `data` (key_value, added to the message's `data`) → `sent`, `status`, `webhook` |
+| `action.notify.admin_alert` | Alert administrators | — (flow.use) | all | no | simulated | `title`, `body`, `severity` (info, warning, critical: prefixes the title), `permission` (system workflows only; default `system.manage`) → `sent`, `title` |
+| `action.notify.request_review` | Request manual review | `library.view` | all | no | simulated | `track_id` (optional, default `{{trigger.track.id}}`), `reason`, `reviewers` (metadata.edit, library.manage, system.manage) → `sent`, `track_id` |
+
+- Webhooks are chosen by id, never by address. Personal and shared workflows use their owner's webhooks; system workflows only webhooks owned by someone holding `flow.manage`. The message is sent at once through the webhook service (outbound address checks, signing, Discord formatting) as a notification of category `flow` (no notification row is created; the webhook's category filter doesn't apply). The result is recorded on the webhook as for other deliveries; a failure fails the step with `webhook_failed` (retried by the node's retry policy when the error is temporary), `webhooks_disabled` or `webhook_disabled`.
+- Alerts and review requests are in-app notifications (category `flow`). Repeated alerts from one workflow, and repeated reviews of one track, merge into one unread entry with a count. Personal and shared workflows always alert `system.manage` holders.
+- There is no email action: Sonara has no email sending (a module can provide one).
+
+#### System
+
+| Type | Label | Permission | Scopes | Destructive | Dry run | Fields → outputs |
+|---|---|---|---|---|---|---|
+| `action.system.library_report` | Generate library report | `system.view` | all | no | simulated (computes the real report, skips the notification) | `samples` (files listed per problem, 0–200), `notify` (none, me, admins: system workflows only) → `summary`, `counts` {tracks, albums, artists, duration_ms, size_bytes, missing_files, unreadable_files, analysis_failed, fingerprint_failed}, `duplicates` {open, related, by_tier}, `analysis`, `fingerprints`, `libraries` [{id, name, files, missing, unreadable, size_bytes}], `storage` [{label, path, total_bytes, free_bytes, used_bytes}], `problems` [{problem, track_id, title, library, path, detail}], `sent` |
+| `action.system.verify_integrity` | Verify audio integrity | `library.scan` (+ `metadata.edit` to decode) | all | no | simulated (runs the read-only checks; a decode is only described) | `mode` (library, track), `track_id`, `decode`, `limit` → `ok`, `problems`, `counts` (library), `track_id`, `file`, `decoded` |
+| `action.system.backup` | Trigger backup | `system.manage` | system | no | simulated | `retention` (rotate: counted and pruned with the scheduled backups; keep: until deleted) → `backup_id`, `status`, `already_running` |
+| `action.system.refresh_integration` | Refresh integration | `system.manage` | all | no | simulated | `provider` (a music service id such as `musicbrainz`, or a module's `mod_…`), `fail_if_unhealthy` → `ok`, `provider`, `name`, `error`, `health` |
+| `action.system.discovery_feedback` | Discovery feedback | `library.stream` | all (system: `as_user`) | no | simulated | `subject` (track, artist, genre: of the track; artist_name, genre_name), `feedback` (less, more, hide), `track_id`, `name`, `as_user` → `subject`, `key`, `feedback` |
+
+- Integrity checks use what Sonara already records: files the scanner marked `unreadable` or `missing`, and failed analyses and fingerprints that still describe the file. For one track it also checks the file is on disk with its scanned size; `decode` runs the audio analysis now (a full FFmpeg decode, like the track's Analyze button) and reports `decode_failed`. Problem kinds: `unreadable`, `missing`, `missing_on_disk`, `changed`, `unreachable`, `no_file`, `analysis_failed`, `fingerprint_failed`, `decode_failed`.
+- A backup started while another is queued or running isn't started again (`already_running: true`). The audit log records `backup.create` with the workflow and execution ids.
+- Unknown or turned-off services fail with `integration_unknown_provider` or `integration_disabled`; an unhealthy service gives `ok: false`, or fails with `integration_unavailable` when `fail_if_unhealthy` is on.
+- Feedback on a track (less or hide) hides it from Sonara's own recommendations and mixes, like "Don't recommend". Feedback on an artist or genre tunes Discover, like the More/Less like this buttons.
 
 ### Graphs, expressions and conditions
 

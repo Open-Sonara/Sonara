@@ -352,7 +352,8 @@ Unique `(task_name, entity_id)` (nulls not distinct).
 | external_source_id | uuid FK | |
 | import_entry_id / subscription_id | uuid null | |
 | requested_by | uuid FK users null | |
-| priority | smallint | |
+| priority | smallint | -10..10; the dispatcher starts higher first |
+| automatic | boolean | migration 0048, default false: requested by a Sonara Flow workflow; never skips the authorized sources (`admins_any_source` doesn't apply), whoever owns the workflow |
 | progress / bytes_total / bytes_done / speed_bps / eta_s | | |
 | attempts / max_attempts / next_attempt_at | | |
 | worker_id / heartbeat_at | | |
@@ -371,7 +372,7 @@ Unique `(task_name, entity_id)` (nulls not distinct).
 Same durable-job pattern for audio analysis: `id`, `audio_file_id`, `job_key`, `state`, `analyzer`, `priority`, `attempts`, `heartbeat_at`, timestamps.
 
 ### `library_scans` — Phase 2
-`id`, `library_root_id` null (null = all roots), `kind` (`full`/`incremental`), `state` (`queued`/`running`/`completed`/`failed`/`cancelled`), `trigger`, `requested_by_id`, counters (`files_seen`, `files_added`, `files_updated`, `files_unchanged`, `files_missing`, `errors`), `error_samples jsonb`, `attempts`, `worker_id`, `heartbeat_at`, `message`, `created_at`, `started_at`, `finished_at`. Partial unique index allows one active scan per root (or one all-roots scan).
+`id`, `library_root_id` null (null = all roots), `kind` (`full`/`incremental`), `state` (`queued`/`running`/`completed`/`failed`/`cancelled`), `trigger`, `requested_by_id`, counters (`files_seen`, `files_added`, `files_updated`, `files_unchanged`, `files_missing`, `errors`), `error_samples jsonb`, `attempts`, `worker_id`, `heartbeat_at`, `message`, `created_at`, `started_at`, `finished_at`. Partial unique index allows one active scan per root (or one all-roots scan). Migration 0048: `sub_path` text null (one folder of the root, relative; only files under it are read or marked missing), and `trigger` may also be `automation` (a Sonara Flow workflow).
 
 ---
 
@@ -629,6 +630,8 @@ Workflows, their immutable versions, the trigger index, the event intake, execut
 **`flow_approvals`**: `id`, `execution_id` (cascade), `step_id` (FK steps, cascade), `workflow_id` (cascade), `node_label`, `message`, `permission` (who may decide) or `user_ids uuid[]`, `state` (`pending`, `approved`, `rejected`, `expired`, `cancelled`), `requested_at`, `expires_at`, `decided_by_id` (set null), `decided_at`, `note`. Indexes: `requested_at` where pending; `execution_id`.
 
 `api_keys.scopes` gains `flow:run`; `system_settings` gains the group `flow`.
+
+**Flow actions (migration 0048)**: `library_scans.sub_path` and the `automation` scan trigger (Scan a folder), `download_jobs.automatic` (downloads requested by workflows never skip the authorized sources). See those tables.
 
 ### `backup_records` — Phase 10 (implemented, migration 0020)
 `id`, `kind` (`manual`/`scheduled`), `status` (`queued`/`running`/`completed`/`failed`), `filename` (in `SONARA_BACKUP_DIR`; never a path), `size_bytes`, `details jsonb` (table and row counts, what was included, migration revision), `error`, `created_by_id` FK users null, `created_at`, `started_at`, `finished_at`. Runs interrupted by a worker restart are marked failed after six hours.

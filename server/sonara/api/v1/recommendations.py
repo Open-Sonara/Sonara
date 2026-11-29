@@ -8,18 +8,16 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, Path, Query, Response, status
 from pydantic import Field
 from sqlalchemy import delete, select
-from sqlalchemy.dialects.postgresql import insert
 
 from sonara.api.deps import DB, require
 from sonara.api.v1._playlists import playlist_out
 from sonara.api.v1._tracks import track_outs
-from sonara.core.errors import NotFound, ValidationFailed
+from sonara.core.errors import ValidationFailed
 from sonara.core.sql import in_values
 from sonara.models import Artist, RecommendationHide, Track, User
 from sonara.schemas.common import Items, Schema
 from sonara.schemas.library import TrackOut, artwork_url
 from sonara.schemas.playlists import PlaylistOut
-from sonara.services import hooks
 from sonara.services import playlists as playlist_service
 from sonara.services.discovery import recommend
 
@@ -221,17 +219,7 @@ def hidden(db: DB, user: Listener) -> Items[HiddenOut]:
 
 @router.post("/recommendations/hidden", status_code=status.HTTP_204_NO_CONTENT)
 def hide(body: HideIn, db: DB, user: Listener) -> Response:
-    model = Track if body.entity_type == "track" else Artist
-    if db.get(model, body.entity_id) is None:
-        raise NotFound(f"{body.entity_type.capitalize()} not found.")
-    added = db.execute(insert(RecommendationHide).values(user_id=user.id, entity_type=body.entity_type,
-                                                         entity_id=body.entity_id).on_conflict_do_nothing()
-                       .returning(RecommendationHide.entity_id)).first()  # fmt: skip
-    if added is not None and body.entity_type == "track":
-        # "Not interested" / "don't recommend this" is Sonara's dislike of a track (Sonara Flow: track disliked).
-        hooks.emit(db, "track.disliked", {"track_id": str(body.entity_id), "via": "not_recommended"},
-                   user_id=user.id)  # fmt: skip
-    recommend.forget(user)
+    recommend.hide(db, user, body.entity_type, body.entity_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 

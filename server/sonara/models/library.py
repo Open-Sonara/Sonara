@@ -309,6 +309,8 @@ class LibraryScan(UUIDPrimaryKey, Base):
     state: Mapped[str] = mapped_column(String(16), nullable=False, server_default="queued")
     trigger: Mapped[str] = mapped_column(String(16), nullable=False, server_default="manual")
     requested_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    # only this folder of the root (relative, "/"-separated); files elsewhere in the root are left alone
+    sub_path: Mapped[str | None] = mapped_column(Text)
     files_seen: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
     files_added: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
     files_updated: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
@@ -331,7 +333,9 @@ class LibraryScan(UUIDPrimaryKey, Base):
     __table_args__ = (
         CheckConstraint("kind IN ('full', 'incremental')", name="kind"),
         CheckConstraint("state IN ('queued', 'running', 'completed', 'failed', 'cancelled')", name="state"),
-        CheckConstraint("trigger IN ('manual', 'scheduled', 'setup', 'root_added', 'watch')", name="trigger"),
+        CheckConstraint(
+            "trigger IN ('manual', 'scheduled', 'setup', 'root_added', 'watch', 'automation')", name="trigger"
+        ),
         # At most one active scan per root (NULL root = all roots).
         Index(
             "uq_library_scans_active",

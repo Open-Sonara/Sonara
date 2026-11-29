@@ -360,7 +360,12 @@ def get_track(db: Session, track_id: uuid.UUID) -> Track:
 
 
 def edit_one(
-    db: Session, user: User, track: Track, changes: dict[str, Any], lock: Iterable[str], unlock: Iterable[str]
+    db: Session,
+    user: User | None,
+    track: Track,
+    changes: dict[str, Any],
+    lock: Iterable[str],
+    unlock: Iterable[str],
 ) -> MetadataChangeSet:
     change_set = history.new_change_set(db, user, action="edit", entity_type="track",
                                         summary=f"Edited “{track.title}”")  # fmt: skip

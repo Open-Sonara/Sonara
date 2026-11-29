@@ -404,6 +404,26 @@ def collections(
     return cold, mixes
 
 
+def hide(db: Session, user: User, entity_type: str, entity_id: uuid.UUID) -> None:
+    """ "Not for me": never recommend this track or artist to ``user`` again (their mixes are rebuilt)."""
+    from sqlalchemy.dialects.postgresql import insert
+
+    from sonara.models import Artist, RecommendationHide, Track
+    from sonara.services import hooks
+
+    model = Track if entity_type == "track" else Artist
+    if db.get(model, entity_id) is None:
+        raise NotFound(f"{entity_type.capitalize()} not found.")
+    added = db.execute(insert(RecommendationHide).values(user_id=user.id, entity_type=entity_type,
+                                                         entity_id=entity_id).on_conflict_do_nothing()
+                       .returning(RecommendationHide.entity_id)).first()  # fmt: skip
+    if added is not None and entity_type == "track":
+        # "Not interested" / "don't recommend this" is Sonara's dislike of a track (Sonara Flow: track disliked).
+        hooks.emit(db, "track.disliked", {"track_id": str(entity_id), "via": "not_recommended"},
+                   user_id=user.id)  # fmt: skip
+    forget(user)
+
+
 def forget(user: User) -> None:
     try:
         redis = get_redis()
