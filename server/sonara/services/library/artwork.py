@@ -6,6 +6,7 @@ import hashlib
 import io
 import logging
 import os
+import uuid
 import warnings
 from collections import Counter
 from dataclasses import dataclass
@@ -82,6 +83,17 @@ def _palette(image: Image.Image) -> dict[str, object]:
     vivid = max(colors, key=lambda c: saturation(c) * (0.35 + max(c) / 255), default=(128, 128, 128))
     return {"primary": _hex(colors[0]) if colors else "#808080", "vivid": _hex(vivid),
             "palette": [_hex(c) for c in colors[:6]]}  # fmt: skip
+
+
+# Artwork that only fills a gap (a YouTube download's video thumbnail): any real cover replaces it.
+FALLBACK_SOURCES = ("video",)
+
+
+def is_fallback(db: Session, artwork_id: uuid.UUID | None) -> bool:
+    """True for a cover that only fills a gap until a real one is found."""
+    if artwork_id is None:
+        return False
+    return db.scalar(select(Artwork.source).where(Artwork.id == artwork_id)) in FALLBACK_SOURCES
 
 
 def store_image(db: Session, data: bytes, *, source: str) -> Artwork:

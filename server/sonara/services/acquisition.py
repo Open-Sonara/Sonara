@@ -12,6 +12,7 @@ import contextlib
 import logging
 import os
 import random
+import re
 import shutil
 import socket
 import time
@@ -58,6 +59,8 @@ from sonara.services import audit
 from sonara.services.library import organize
 from sonara.services.library.tags import UnreadableAudio, read_metadata
 from sonara.services.settings import AcquisitionSettings, BackgroundSettings, LibrarySettings, get_group
+from sonara.services.versions import upload_source
+from sonara.services.versions.upload_source import EditSource
 from sonara.worker import dispatch
 
 logger = logging.getLogger(__name__)
@@ -747,11 +750,23 @@ def _handle_provider_error(job_id: uuid.UUID, exc: AcquisitionError) -> str:
         return "failed"
 
 
-def _media_metadata(media: MediaInfo, job: DownloadJob) -> tuple[str, str, str | None]:
+def _media_metadata(
+    media: MediaInfo, job: DownloadJob, db: Session | None = None
+) -> tuple[str, str, str | None, EditSource | None]:
+    """(artist, title, album, the original of an edit). Structured music metadata wins; an edit upload (nightcore,
+    sped up…) is credited to the song it was made from; otherwise the video title is split."""
     if media.track and media.artist:
-        return media.artist.split(",")[0].strip(), media.track, media.album
+        return media.artist.split(",")[0].strip(), media.track, media.album, None
+    edit = upload_source.from_upload(media.title, media.description, media.uploader, db=db)
+    # Hints that only repeat the video's own title and channel (playlists, subscriptions) aren't curated details.
+    raw_title = not job.title or job.title == media.title
+    raw_artist = not job.artist or job.artist == media.uploader
+    if edit is not None and raw_title:
+        channel = re.sub(r"\s+-\s+topic$", "", media.uploader or "", flags=re.IGNORECASE).strip()
+        artist = (edit.artist or channel or "Unknown Artist") if raw_artist else str(job.artist)
+        return artist, edit.track_title(), media.album, edit
     artist, title = guess_artist_title(media.title, media.uploader)
-    return job.artist or artist, job.title or title, media.album
+    return job.artist or artist, job.title or title, media.album, None
 
 
 def _demo_playlist_item(ref: SourceRef) -> bool:
@@ -793,7 +808,7 @@ def _execute(job_id: uuid.UUID, workdir: Path) -> str:
         scope = authorization(db, ref, channel_id=media.channel_id, via_playlist=job.via_playlist_id)
         if scope is None:
             raise _Stop("failed", "policy", "This source is not authorized for acquisition.")
-        artist, title, album = _media_metadata(media, job)
+        artist, title, album, edit = _media_metadata(media, job, db)
         job.title, job.artist, job.uploader, job.duration_s = (
             title[:500],
             artist[:500],
@@ -892,6 +907,10 @@ def _execute(job_id: uuid.UUID, workdir: Path) -> str:
             acquired.source_title = source_title[:500]  # e.g. the video title, kept for version detection
             acquired.versions_checked_at = None
         job.result_track_id, job.result_path = track_id, relative
+        if edit is not None:
+            upload_source.credit(
+                db, track_id, edit, media.uploader
+            )  # the original artist; the channel as editor
         _link_result(db, job, track_id)
         job.state, job.finished_at, job.message = "completed", utcnow(), None
         from sonara.services import events
@@ -912,7 +931,14 @@ def _execute(job_id: uuid.UUID, workdir: Path) -> str:
         wishlist.on_track_imported(
             db, track_id
         )  # entries and playlist slots waiting for it resolve right away
+        audio_id = audio.id
         db.commit()
+    if ref.provider == "youtube":
+        from sonara.services.videos import sources as video_sources
+
+        # The video it came from becomes its video, and its thumbnail its cover when it has none.
+        video_sources.after_download(track_id, audio_id, ref.id, title=source_title or None, uploader=media.uploader,
+                                     channel_id=media.channel_id, duration_s=media.duration_s)  # fmt: skip
     return "completed"
 
 

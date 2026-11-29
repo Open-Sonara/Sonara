@@ -76,6 +76,14 @@ def _reset_redis() -> None:
     get_redis().flushall()
 
 
+@pytest.fixture(autouse=True)
+def _no_youtube_thumbnails(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Downloads from YouTube fetch their video's thumbnail as a cover: never from the network in tests."""
+    from sonara.services.videos import sources
+
+    monkeypatch.setattr(sources, "fetch_thumbnail", lambda video_id: None)
+
+
 @pytest.fixture(scope="session")
 def migrated_db() -> str:
     if not _TEST_DB:

@@ -151,7 +151,7 @@ A **recording as it appears in the library**. One track may have several `audio_
 Unique `(library_root_id, relative_path)`. Index on `content_hash`.
 
 ### `artwork` — Phase 2
-`id`, `sha256` bytea unique, `mime_type`, `width`, `height`, `storage_path` (relative to artwork dir), `thumbnail_sizes int[]` (pre-rendered WebP sizes), `source` (`embedded`/`folder`/`cover_art_archive`/`user`/`generated`/`video`/`theme`; `video` for video thumbnails since migration 0034, `theme` for theme images since 0036), `dominant_colors jsonb` (palette for UI), `created_at`.
+`id`, `sha256` bytea unique, `mime_type`, `width`, `height`, `storage_path` (relative to artwork dir), `thumbnail_sizes int[]` (pre-rendered WebP sizes), `source` (`embedded`/`folder`/`cover_art_archive`/`user`/`generated`/`video`/`theme`; `video` for video thumbnails since migration 0034, and for a YouTube download's thumbnail standing in as its cover until a real one is found, `theme` for theme images since 0036), `dominant_colors jsonb` (palette for UI), `created_at`.
 
 ### `genres` — Phase 6 (implemented, migration 0009)
 `id`, `name`, `slug` unique, `parent_id` FK → genres null (restrict), `is_system`, `auto_created` (made from a file's genre tag), `needs_review`, `description`, timestamps. Migration 0009 seeds the specification's hierarchy (45 genres, deterministic UUIDv5 ids). "Uncategorized" is not stored: it is the set of tracks without genres.
@@ -458,6 +458,7 @@ Folder membership of a user's own playlists and folders stays in `playlists.fold
 
 **`recording_artist_credits`**
 - `id`, `track_id` (cascade), `artist_id` (set null), `name`, `role` (12 roles, check constraint), `position`, `origin`, `verified`, `created_at`.
+- `origin` says where a credit came from (for example `title`, `derived`, `user`); `source` marks credits from a download's source: the original artist and the channel of an edit upload such as nightcore.
 - Unique on (track, role, lower(name)).
 - A `metadata_locks` row (`track`, `credits`) stops automatic credits.
 

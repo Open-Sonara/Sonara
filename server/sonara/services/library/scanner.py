@@ -520,7 +520,10 @@ class ScanRunner:
                 audio.status = "present"
                 audio.status_detail = None
                 audio.missing_since = None
-                audio.artwork_id = art_id
+                if art_id is not None or not artwork_service.is_fallback(db, audio.artwork_id):
+                    audio.artwork_id = (
+                        art_id  # a video thumbnail standing in stays until the file has a cover
+                    )
                 audio.tags_raw = meta.raw
                 audio.scanned_at = utcnow()
                 db.flush()

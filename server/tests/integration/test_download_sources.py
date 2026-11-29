@@ -1,0 +1,142 @@
+"""What a song downloaded from YouTube gets from its video: the video itself, a cover when it has none, and, for
+edits like nightcore, the song it was made from."""
+
+from __future__ import annotations
+
+import io
+from typing import Any
+
+import pytest
+from PIL import Image
+from sqlalchemy import select, update
+from sqlalchemy.orm import Session
+
+from sonara.models import Album, Artwork, AudioFile, MusicVideo, RecordingArtistCredit, Track, TrackVideoLink
+from sonara.services.videos import sources
+from tests.integration.fakes import V1, V2, V3, FakeProvider, grant, run_jobs
+
+pytestmark = pytest.mark.integration
+
+
+def letterboxed(width: int = 480, height: int = 360, bar: int = 45) -> bytes:
+    """A thumbnail like YouTube's hqdefault: a 16:9 picture with black bars above and below."""
+    image = Image.new("RGB", (width, height), (0, 0, 0))
+    image.paste(Image.new("RGB", (width, height - 2 * bar), (200, 40, 90)), (0, bar))
+    out = io.BytesIO()
+    image.save(out, "JPEG")
+    return out.getvalue()
+
+
+def test_square_cover_trims_bars_and_keeps_the_centre() -> None:
+    cover = sources.square_cover(letterboxed())
+    assert cover is not None
+    image = Image.open(io.BytesIO(cover))
+    assert image.size == (270, 270)  # the 480x270 picture between the bars, centre square
+    assert image.getpixel((5, 5))[0] > 150  # no black bar left
+    dark = io.BytesIO()
+    Image.new("RGB", (480, 360), (5, 5, 5)).save(dark, "PNG")
+    assert sources.square_cover(dark.getvalue()) is not None  # a dark picture isn't trimmed away
+    assert sources.square_cover(b"not an image") is None
+
+
+def download(admin: Any, db: Session, fake: FakeProvider, video_id: str) -> Track:
+    grant(admin, "video", f"https://www.youtube.com/watch?v={video_id}")
+    job = admin.post("/api/v1/downloads", json={"url": f"https://youtu.be/{video_id}"}).json()
+    assert run_jobs(db) == ["completed"]
+    db.expire_all()
+    done = admin.get(f"/api/v1/downloads/{job['id']}").json()
+    track = db.get(Track, done["result_track_id"])
+    assert track is not None
+    return track
+
+
+def test_a_download_gets_its_video_and_a_cover(
+    setup: dict[str, Any], fake: FakeProvider, db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    admin = setup["admin"]
+    asked: list[str] = []
+    monkeypatch.setattr(sources, "fetch_thumbnail", lambda vid: asked.append(vid) or letterboxed())
+    fake.add(V1, "Nova Lines - Neon Rain (Official Video)", uploader="NovaLinesVEVO")
+    track = download(admin, db, fake, V1)
+    links = admin.get(f"/api/v1/tracks/{track.id}/videos").json()["items"]
+    assert len(links) == 1
+    link = links[0]
+    assert (link["status"], link["same_recording"], link["is_default"]) == ("confirmed", True, True)
+    assert link["video"]["playback"]["watch_url"].endswith(V1) and link["video"]["official"] is True
+    # No cover in the file: the thumbnail, squared, stands in, marked as a fallback.
+    audio = db.scalar(select(AudioFile).where(AudioFile.track_id == track.id))
+    assert audio is not None and audio.artwork_id is not None and asked == [V1]
+    art = db.get(Artwork, audio.artwork_id)
+    assert art is not None and (art.source, art.width, art.height) == ("video", 270, 270)
+    assert admin.get(f"/api/v1/tracks/{track.id}").json()["artwork_url"]
+    # YouTube's auto-generated "- Topic" uploads are a still image: no video link, but their picture is the cover.
+    fake.add(V2, "Quiet Hours", uploader="Nova Lines - Topic", track="Quiet Hours", artist="Nova Lines")
+    topic = download(admin, db, fake, V2)
+    assert admin.get(f"/api/v1/tracks/{topic.id}/videos").json()["items"] == []
+    topic_audio = db.scalar(select(AudioFile).where(AudioFile.track_id == topic.id))
+    assert topic_audio is not None and topic_audio.artwork_id is not None
+
+
+def test_a_real_cover_replaces_the_stand_in(setup: dict[str, Any], fake: FakeProvider, db: Session,
+                                           monkeypatch: pytest.MonkeyPatch) -> None:  # fmt: skip
+    from sonara.services.library import artwork as artwork_service
+    from sonara.services.library import catalog
+    from sonara.services.metadata import sources as metadata_sources
+
+    monkeypatch.setattr(sources, "fetch_thumbnail", lambda vid: letterboxed())
+    fake.add(V1, "Nova Lines - Neon Rain", uploader="Nova Lines", album="Night Drive")
+    track = download(setup["admin"], db, fake, V1)
+    album = db.get(Album, track.album_id)
+    assert album is not None and album.artwork_id is not None
+    assert artwork_service.is_fallback(db, album.artwork_id)
+    real = io.BytesIO()
+    Image.new("RGB", (300, 300), (10, 120, 200)).save(real, "PNG")
+    cover = artwork_service.store_image(db, real.getvalue(), source="embedded")
+    catalog._update_album(db, album, metadata_sources.Resolved(), set(), cover.id)
+    assert album.artwork_id == cover.id  # a cover in the file wins over the thumbnail
+
+
+def test_nightcore_downloads_credit_the_original(
+    setup: dict[str, Any], fake: FakeProvider, db: Session
+) -> None:
+    admin = setup["admin"]
+    fake.add(V1, "「Nightcore」 Sweet but Psycho - Ava Max ♡ (Lyrics)", uploader="Nightcore Venyx",
+             description="Artist ➥ Ava Max\n\nSong ➥ Sweet but Psycho\n\nStream ➥ https://avamax.lnk.to/x")  # fmt: skip
+    track = download(admin, db, fake, V1)
+    body = admin.get(f"/api/v1/tracks/{track.id}").json()
+    assert body["title"] == "Sweet but Psycho (Nightcore)"
+    assert [a["name"] for a in body["artists"]] == ["Ava Max"]
+    assert track.source_title == "「Nightcore」 Sweet but Psycho - Ava Max ♡ (Lyrics)"
+    credits = {
+        (c.role, c.name)
+        for c in db.scalars(select(RecordingArtistCredit).where(RecordingArtistCredit.track_id == track.id))
+    }
+    assert credits == {("original_artist", "Ava Max"), ("editor", "Nightcore Venyx")}
+    # A plain upload is split as before.
+    fake.add(V2, "Nova Lines - Neon Rain", uploader="Nova Lines")
+    plain = download(admin, db, fake, V2)
+    assert (plain.title, admin.get(f"/api/v1/tracks/{plain.id}").json()["artists"][0]["name"]) == (
+        "Neon Rain",
+        "Nova Lines",
+    )
+
+
+def test_older_downloads_catch_up(setup: dict[str, Any], fake: FakeProvider, db: Session,
+                                  monkeypatch: pytest.MonkeyPatch) -> None:  # fmt: skip
+    fake.add(V1, "Nova Lines - Neon Rain", uploader="Nova Lines")
+    fake.add(V3, "Nova Lines - Low Tide", uploader="Nova Lines")
+    first, second = download(setup["admin"], db, fake, V1), download(setup["admin"], db, fake, V3)
+    # As if they were downloaded before this existed: no links, no covers.
+    db.execute(TrackVideoLink.__table__.delete())
+    db.execute(update(AudioFile).values(artwork_id=None))
+    db.commit()
+    monkeypatch.setattr(sources, "fetch_thumbnail", lambda vid: letterboxed())
+    assert sources.catch_up(db, limit=1) == {"videos": 1, "covers": 1}
+    assert sources.catch_up(db, limit=5) == {"videos": 1, "covers": 1}
+    assert sources.catch_up(db, limit=5) == {"videos": 0, "covers": 0}  # nothing left, nothing repeated
+    db.expire_all()
+    for track in (first, second):
+        assert (
+            db.scalar(select(TrackVideoLink.status).where(TrackVideoLink.track_id == track.id)) == "confirmed"
+        )
+    assert db.scalar(select(MusicVideo.source_ref).where(MusicVideo.source_ref == V3)) == V3

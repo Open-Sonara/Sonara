@@ -433,8 +433,16 @@ def _update_album(
         album.album_type = str(values["album_type"])
     if album.musicbrainz_release_group_id is None:
         album.musicbrainz_release_group_id = _uuid(values.get("mb_release_group_id"))
-    if album.artwork_id is None and artwork_id is not None and "artwork" not in locks:
-        album.artwork_id = artwork_id
+    from sonara.services.library.artwork import is_fallback
+
+    if (
+        artwork_id is not None
+        and "artwork" not in locks
+        and (
+            album.artwork_id is None or (album.artwork_id != artwork_id and is_fallback(db, album.artwork_id))
+        )
+    ):
+        album.artwork_id = artwork_id  # a cover in the file also replaces a video thumbnail standing in
 
 
 def refresh_search_text(db: Session, track: Track) -> None:

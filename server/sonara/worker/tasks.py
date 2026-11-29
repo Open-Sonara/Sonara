@@ -146,12 +146,16 @@ def videos_transcode(video_id: str, quality: str = "original") -> str:
 @celery_app.task(name="videos.scan", queue="default")
 def videos_scan(entity_id: str | None = None) -> dict[str, int]:
     from sonara.db.session import session_scope
-    from sonara.services.videos import service
+    from sonara.services.videos import service, sources
 
     with session_scope() as db:
         counts = service.scan(db)
         counts["videos_found"] = service.auto_match_recent(db)
         counts["acquisitions_requested"] = service.auto_acquire(db)
+        caught_up = sources.catch_up(
+            db
+        )  # songs downloaded from YouTube before their videos and covers were used
+        counts["source_videos"], counts["source_covers"] = caught_up["videos"], caught_up["covers"]
         return counts
 
 

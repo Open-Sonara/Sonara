@@ -82,7 +82,7 @@ _RULES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
     )
 )  # fmt: skip
 
-_BRACKETED = re.compile(r"[\(\[\{【]([^\)\]\}】]*)[\)\]\}】]")
+_BRACKETED = re.compile(r"[\(\[\{【「『]([^\)\]\}】」』]*)[\)\]\}】」』]")
 _TRAILING = re.compile(r"\s[-–—|]\s+(.+)$")  # noqa: RUF001
 _DASHES = "-–—"  # noqa: RUF001
 _PREFIX = re.compile(

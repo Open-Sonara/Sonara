@@ -358,8 +358,10 @@ def fetch_cover(db: Session, track: Track, info: mb.ReleaseInfo, cfg: Config) ->
     if "artwork" in history.locked_fields(db, "album", album.id):
         return False
     current = db.get(Artwork, album.artwork_id) if album.artwork_id else None
-    if current is not None and (
-        cfg.prefer_embedded_artwork or current.source in ("cover_art_archive", "user")
+    if (
+        current is not None
+        and current.source not in artwork_service.FALLBACK_SOURCES  # a video thumbnail standing in
+        and (cfg.prefer_embedded_artwork or current.source in ("cover_art_archive", "user"))
     ):
         return False
     redis = get_redis()
