@@ -49,7 +49,8 @@ def load_or_create_secret(config_dir: Path) -> bytes:
 
     config_dir.mkdir(parents=True, exist_ok=True)
     key = secrets.token_urlsafe(48).encode("ascii")
-    tmp = config_dir / f".{SECRET_FILE_NAME}.{os.getpid()}.tmp"
+    # unique per call, not just per process: threads of one process may start at the same moment too
+    tmp = config_dir / f".{SECRET_FILE_NAME}.{os.getpid()}.{secrets.token_hex(4)}.tmp"
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     try:
         os.write(fd, key + b"\n")

@@ -232,7 +232,7 @@ def test_secret_file_created_once_under_concurrency(tmp_path: Path) -> None:
         t.start()
     for t in threads:
         t.join()
-    assert len(set(results)) == 1
+    assert len(results) == 8 and len(set(results)) == 1  # every thread got the key, none failed
     assert len(results[0]) >= 48
     if sys.platform != "win32":
         assert (tmp_path / "secret.key").stat().st_mode & 0o777 == 0o600
