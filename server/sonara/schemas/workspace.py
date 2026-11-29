@@ -85,6 +85,13 @@ class MoveIn(Schema):
     )
 
 
+class DividerIn(Schema):
+    before: str | None = Field(
+        default=None, max_length=120, description="Put it before this top-level entry."
+    )
+    after: str | None = Field(default=None, max_length=120, description="Put it after this top-level entry.")
+
+
 class LikeIn(Schema):
     track_ids: list[uuid.UUID] | None = Field(default=None, max_length=1000)
     album_id: uuid.UUID | None = None

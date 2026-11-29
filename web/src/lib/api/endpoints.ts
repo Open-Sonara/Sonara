@@ -688,6 +688,8 @@ export const workspaceApi = {
   unpin: (key: string) => api.delete<void>("/me/library/pins", { query: { key } }),
   addItem: (key: string) => api.put<void>("/me/library/items", undefined, { query: { key } }),
   removeItem: (key: string) => api.delete<void>("/me/library/items", { query: { key } }),
+  /** A divider line at the top level: next to an entry, or above the first unpinned one. */
+  addDivider: (place: { before?: string; after?: string } = {}) => api.post<LibraryEntry>("/me/library/dividers", place),
   recent: (limit = 12) => api.get<ItemList<LibraryEntry>>("/me/library/recent", { query: { limit } }),
   destinations: () => api.get<ItemList<Destination>>("/me/library/destinations"),
   workspace: () => api.get<Workspace>("/me/workspace"),

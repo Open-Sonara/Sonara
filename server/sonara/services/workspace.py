@@ -46,8 +46,9 @@ from sonara.services import events
 
 MAX_PINS = 50
 MAX_LAYOUTS = 20
+MAX_DIVIDERS = 100
 KEY = re.compile(
-    r"^(?:liked|wishlist|(?:playlist|folder|album|artist|genre):[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-"
+    r"^(?:liked|wishlist|(?:playlist|folder|album|artist|genre|divider):[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-"
     r"[0-9a-f]{12}|page:[a-z0-9-]{1,40}|module:[a-z0-9._-]{1,64}:[a-z0-9._-]{1,40})$"
 )
 FILTERS = ("all", "playlists", "albums", "artists", "genres", "folders", "downloads", "smart")
@@ -492,9 +493,7 @@ def _changed(db: Session, user: User, what: str) -> None:
 @dataclass(slots=True)
 class Item:
     key: str
-    kind: (
-        str  # liked | playlist | smart_playlist | folder | album | artist | genre | page | module | wishlist
-    )
+    kind: str  # liked | playlist | smart_playlist | folder | album | artist | genre | page | module | wishlist | divider
     title: str
     id: uuid.UUID | None = None
     subtitle: str | None = None
@@ -720,6 +719,11 @@ def _collect(db: Session, user: User) -> list[Item]:
                           description=entry.get("description"), added_at=rows[key].created_at,
                           actions=["pin", "remove", "open"], _default=9000 + n))  # fmt: skip
 
+    # Dividers: lines between entries at the top level, in custom order (a row each, nothing else to them).
+    for n, key in enumerate(sorted(k for k, r in rows.items() if k.startswith("divider:") and r.added)):
+        items.append(Item(key=key, kind="divider", title="Divider", added_at=rows[key].created_at, actions=["remove"],
+                          _default=9500 + n))  # fmt: skip
+
     for item in items:
         row = rows.get(item.key)
         if row is not None:
@@ -786,7 +790,10 @@ def library(db: Session, user: User, *, flt: str = "all", sort: str = "custom", 
         raise ValidationFailed({"filter": [f"one of {', '.join(FILTERS)}"]})
     if sort not in SORTS:
         raise ValidationFailed({"sort": [f"one of {', '.join(SORTS)}"]})
-    items = [i for i in _collect(db, user) if (include_hidden or not i.hidden) and _matches(i, flt)]
+    # Dividers only mean something in your own order, with everything shown.
+    dividers = flt == "all" and sort == "custom" and not query
+    items = [i for i in _collect(db, user)
+             if (include_hidden or not i.hidden) and _matches(i, flt) and (dividers or i.kind != "divider")]  # fmt: skip
     if query:
         needle = query.casefold().strip()
         items = [i for i in items if needle in i.title.casefold() or needle in (i.creator or "").casefold()]
@@ -794,11 +801,15 @@ def library(db: Session, user: User, *, flt: str = "all", sort: str = "custom", 
     return pinned + _sorted([i for i in items if not i.pinned], sort)
 
 
-def _resolve(db: Session, user: User, key: str) -> Item:
-    for item in _collect(db, user):
+def _find(items: list[Item], key: str) -> Item:
+    for item in items:
         if item.key == key:
             return item
     raise NotFound("This item is not in your library.")
+
+
+def _resolve(db: Session, user: User, key: str) -> Item:
+    return _find(_collect(db, user), key)
 
 
 def _row(db: Session, user: User, key: str) -> UserSidebarItem:
@@ -868,23 +879,28 @@ def move(db: Session, user: User, key: str, *, before: str | None = None, after:
     as dragging into or out of the pinned area does. Neighbours that never had a custom position get one first, in
     the order they are shown now.
     """
-    item = _resolve(db, user, check_key(key))
+    # Collected once: building the library is the slow part of a move.
+    items = _collect(db, user)
+    item = _find(items, check_key(key))
     if pinned is True and not item.pinned:
+        if item.kind == "divider":
+            raise ValidationFailed({"pinned": ["dividers can't be pinned"]})
         _pin_row(db, user, key)
         item.pinned = True
     elif pinned is False and item.pinned:
         db.execute(delete(UserPinnedCollection).where(UserPinnedCollection.user_id == user.id,
                                                       UserPinnedCollection.item_key == key))  # fmt: skip
         db.flush()
-        item = _resolve(db, user, key)
+        item.pinned, item.pin_position = False, None
     if item.pinned:
         _move_pin(db, user, key, before=before, after=after)
         _changed(db, user, "library")
         return
     if change_folder and folder_id != item.folder_id:
         _move_into(db, user, item, folder_id)
-    siblings = _custom_order([i for i in _collect(db, user)
-                              if not i.pinned and i.folder_id == item.folder_id and i.key != key])  # fmt: skip
+    siblings = _custom_order(
+        [i for i in items if not i.pinned and i.folder_id == item.folder_id and i.key != key]
+    )
     keys = [s.key for s in siblings]
     for ref in (before, after):
         if ref is not None and ref not in keys:
@@ -949,6 +965,8 @@ def pin(db: Session, user: User, key: str) -> None:
     item = _resolve(db, user, check_key(key))
     if item.pinned:
         return
+    if item.kind == "divider":
+        raise ValidationFailed({"key": ["dividers can't be pinned"]})
     _pin_row(db, user, key)
     _changed(db, user, "library")
 
@@ -1002,6 +1020,28 @@ def add(db: Session, user: User, key: str) -> None:
     _changed(db, user, "library")
 
 
+def add_divider(db: Session, user: User, *, before: str | None = None, after: str | None = None) -> Item:
+    """A divider line at the top level of your library: next to ``before``/``after`` (top-level, unpinned entries),
+    or above the first unpinned entry. Remove it like any entry."""
+    items = _collect(db, user)
+    if sum(1 for i in items if i.kind == "divider") >= MAX_DIVIDERS:
+        raise Conflict(f"You can have at most {MAX_DIVIDERS} dividers.")
+    top = _custom_order([i for i in items if not i.pinned and i.folder_id is None])
+    for ref in (before, after):
+        if ref is not None and ref not in {i.key for i in top}:
+            raise ValidationFailed(
+                {"before" if ref == before else "after": ["not an unpinned entry at the top level"]}
+            )
+    if before is None and after is None and top:
+        before = top[0].key
+    key = f"divider:{uuid.uuid4()}"
+    row = _row(db, user, key)
+    row.added = True
+    db.flush()
+    move(db, user, key, before=before, after=after)
+    return _resolve(db, user, key)
+
+
 def _unhide(db: Session, user: User, key: str) -> None:
     row = db.get(UserSidebarItem, (user.id, key))
     if row is not None:
@@ -1030,7 +1070,7 @@ def remove(db: Session, user: User, key: str) -> None:
         db.execute(
             delete(UserSidebarItem).where(UserSidebarItem.user_id == user.id, UserSidebarItem.item_key == key)
         )
-    elif kind in ("genre", "page", "module"):
+    elif kind in ("genre", "page", "module", "divider"):
         db.execute(
             delete(UserSidebarItem).where(UserSidebarItem.user_id == user.id, UserSidebarItem.item_key == key)
         )

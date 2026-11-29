@@ -12,6 +12,7 @@ from sonara.models import User
 from sonara.schemas.common import Items
 from sonara.schemas.workspace import (
     DestinationOut,
+    DividerIn,
     LayoutCreateIn,
     LayoutOut,
     LayoutUpdateIn,
@@ -75,6 +76,13 @@ def move_item(body: MoveIn, db: DB, user: CurrentUser) -> Response:
     svc.move(db, user, body.key, before=body.before, after=body.after, folder_id=body.folder_id,
              change_folder="folder_id" in body.model_fields_set, pinned=body.pinned)  # fmt: skip
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/me/library/dividers", response_model=LibraryItemOut, status_code=status.HTTP_201_CREATED)
+def add_divider(body: DividerIn, db: DB, user: CurrentUser) -> LibraryItemOut:
+    """Add a divider line to Your Library (top level): before or after an entry, or above the first unpinned one.
+    Move it like any entry; remove it with ``DELETE /me/library/items?key=divider:<id>``."""
+    return LibraryItemOut.from_item(svc.add_divider(db, user, before=body.before, after=body.after))
 
 
 @router.post("/me/library/liked", response_model=LikedOut)

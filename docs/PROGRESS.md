@@ -235,6 +235,7 @@ An audit of §40–47 against the code (five reviewers, one per area) found part
 ## After 1.0.0 (Unreleased)
 | Item | Status | Notes |
 |------|--------|-------|
+| Your Library dividers (`divider:<id>` sidebar items, top level, not pinnable; + → Add divider, entry menu → Add divider below), right-click menu on the list, steadier and optimistic drag and drop, one library build per move | ✅ | `test_workspace.py::test_dividers`; `workspace.test.ts` (applyMove); e2e `workspace.spec.ts` |
 | YouTube source search: YouTube Music results (title only) completed from the regular results or looked up (two at most), regular YouTube always searched; fixes "No authorized source" on Request and imports finding no sources | ✅ | `test_acquisition_unit.py` (search); checked against real YouTube |
 | Duplicates backup folder: merged copies move out of the library for manual merges (asked) and automatic ones (`move_files`, any rule), into `backup_folder` or `{quarantine}/duplicates`, checked against libraries, inbox folders and downloads; listed under Backed up and restorable (`duplicate_backups`, migration 0046) | ✅ | `test_duplicates.py` (folder checks, restore, automatic); e2e `recognition.spec.ts` |
 | Settings → Integrations: Spotify and TIDAL settings in a dialog from their Music services row; `?settings=spotify|tidal` and the OAuth return open it | ✅ | e2e `integrations.spec.ts`, `services.spec.ts`; unit test for the links |

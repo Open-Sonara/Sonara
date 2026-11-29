@@ -3132,7 +3132,7 @@ export interface VideoSettings {
 // ---------------------------------------------------------------------------
 // Phase 17: workspace and library sidebar
 
-export type LibraryKind = "liked" | "playlist" | "smart_playlist" | "folder" | "album" | "artist" | "genre" | "page";
+export type LibraryKind = "liked" | "playlist" | "smart_playlist" | "folder" | "album" | "artist" | "genre" | "page" | "divider";
 export type LibraryFilter = "all" | "playlists" | "albums" | "artists" | "genres" | "folders" | "smart" | "downloads";
 export type LibrarySort = "custom" | "recent_played" | "recent_added" | "alphabetical" | "creator" | "most_played";
 export type LibraryAction = "play" | "shuffle" | "pin" | "unpin" | "rename" | "edit" | "move" | "share" | "duplicate" | "remove" | "delete" | "open";

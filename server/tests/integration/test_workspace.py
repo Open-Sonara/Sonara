@@ -332,3 +332,38 @@ def test_every_entry_reorders_and_drags_into_and_out_of_pins(lib: dict[str, Any]
     # Pinning next to an entry that isn't pinned is refused (and nothing changes).
     bad = admin.post("/api/v1/me/library/move", json={"key": "page:imports", "pinned": True, "before": gym})
     assert bad.status_code == 422 and items(admin)["page:imports"]["pinned"] is False
+
+
+def test_dividers(lib: dict[str, Any]) -> None:
+    admin: ApiClient = lib["admin"]
+    ids = [admin.post("/api/v1/playlists", json={"name": n}).json()["id"] for n in ("Gym", "Chill")]
+    gym, chill = (f"playlist:{i}" for i in ids)
+    folder = admin.post("/api/v1/playlist-folders", json={"name": "Moods"}).json()["id"]
+    assert admin.post("/api/v1/me/library/move", json={"key": chill, "folder_id": folder}).status_code == 204
+    # Without a place: above the first entry; or after (before) a top-level entry.
+    first = admin.post("/api/v1/me/library/dividers", json={})
+    assert first.status_code == 201, first.text
+    top = first.json()
+    assert (top["kind"], top["title"], top["actions"], top["pinned"]) == (
+        "divider",
+        "Divider",
+        ["remove"],
+        False,
+    )
+    below = admin.post("/api/v1/me/library/dividers", json={"after": gym}).json()["key"]
+    order = keys(admin)
+    assert order.index(top["key"]) == 0 and order.index(below) == order.index(gym) + 1
+    # Only at the top level, never pinned or in folders; only in your own order with everything shown.
+    assert admin.post("/api/v1/me/library/dividers", json={"after": chill}).status_code == 422
+    assert admin.put("/api/v1/me/library/pins", params={"key": below}).status_code == 422
+    assert admin.post("/api/v1/me/library/move", json={"key": below, "pinned": True}).status_code == 422
+    assert admin.post("/api/v1/me/library/move", json={"key": below, "folder_id": folder}).status_code == 422
+    assert all(not k.startswith("divider:") for k in keys(admin, sort="alphabetical"))
+    assert all(not k.startswith("divider:") for k in keys(admin, filter="playlists"))
+    assert all(not k.startswith("divider:") for k in keys(admin, q="gym"))
+    # Moved like any entry, removed for good.
+    assert admin.post("/api/v1/me/library/move", json={"key": below, "before": "liked"}).status_code == 204
+    assert keys(admin).index(below) == keys(admin).index("liked") - 1
+    assert admin.delete("/api/v1/me/library/items", params={"key": below}).status_code == 204
+    assert below not in keys(admin, include_hidden=True)
+    assert admin.post("/api/v1/me/library/dividers", json={"before": "nope"}).status_code == 422

@@ -4,7 +4,12 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Added
+- Your Library: **dividers**, lines to group your entries. Add one from + → "Add divider" (at the top), or from an entry's menu → "Add divider below", then drag it where you want it; its menu removes it. They show in your own order (`POST /me/library/dividers`).
+- Your Library: right-clicking the list outside an entry offers what + does: create a playlist, smart playlist, folder or divider, import, subscribe, add a shortcut.
+
 ### Changed
+- Your Library: dragging entries is quicker and steadier. A move shows at once instead of after the server answers and the list reloads, the drop marker no longer flickers as the pointer crosses a row, the list redraws only when the drop place changes, and the dragged row is dimmed a frame later so Chrome doesn't cancel the drag. The server builds the library once per move instead of three times.
 - CI: the end-to-end tests start with the other checks instead of after them, and on GitHub's runners they run in four parts at once, each against its own stack (about 15 minutes for a run instead of 30). Self-hosted runners still run them as one job.
 
 ## [1.1.0] - 2026-11-29

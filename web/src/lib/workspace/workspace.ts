@@ -118,6 +118,34 @@ export function dropMove(source: LibraryEntry, target: LibraryEntry, where: Drop
   return canNest(source) ? { ...base, folder_id: targetFolder } : null;
 }
 
+/**
+ * The list as it will be after `move`, to show a move at once (the server's answer replaces it): the entry goes next to
+ * `before`/`after`, or to the end of its new folder or group; `pinned` and `folder_id` change when sent. The tree is
+ * built from relative order, so placing it next to its reference in the flat list is enough. Unknown references
+ * leave the list as it is.
+ */
+export function applyMove(items: LibraryEntry[], move: LibraryMove): LibraryEntry[] {
+  const source = items.find((e) => e.key === move.key);
+  if (!source) return items;
+  const moved: LibraryEntry = {
+    ...source,
+    ...(move.pinned !== undefined ? { pinned: move.pinned } : {}),
+    ...("folder_id" in move ? { folder_id: move.folder_id ?? null } : {}),
+  };
+  const rest = items.filter((e) => e.key !== move.key);
+  let index: number;
+  if (move.before) index = rest.findIndex((e) => e.key === move.before);
+  else if (move.after) {
+    const at = rest.findIndex((e) => e.key === move.after);
+    index = at < 0 ? -1 : at + 1;
+  } else if (moved.pinned) {
+    // Into the pinned group without a neighbour: after the last pin.
+    index = rest.reduce((last, e, i) => (e.pinned ? i + 1 : last), 0);
+  } else index = rest.length;
+  if (index < 0) return items;
+  return [...rest.slice(0, index), moved, ...rest.slice(index)];
+}
+
 /** The move for dropping an unpinned entry on the "pin" area: pinned, first. */
 export function pinMove(source: LibraryEntry, items: LibraryEntry[]): LibraryMove | null {
   if (source.pinned) return null;
@@ -133,7 +161,7 @@ export function lengthLabel(ms: number): string {
   return h > 0 ? `${h} h ${minutes % 60} min` : `${minutes} min`;
 }
 
-const KIND_LABELS: Record<string, string> = { liked: "Playlist", playlist: "Playlist", smart_playlist: "Smart playlist", folder: "Folder", album: "Album", artist: "Artist", genre: "Genre", page: "Shortcut", wishlist: "Wishlist" };
+const KIND_LABELS: Record<string, string> = { divider: "Divider", liked: "Playlist", playlist: "Playlist", smart_playlist: "Smart playlist", folder: "Folder", album: "Album", artist: "Artist", genre: "Genre", page: "Shortcut", wishlist: "Wishlist" };
 
 /** The second line of an entry: its kind, then the server's subtitle (without saying the kind twice). */
 export function entrySubtitle(e: Pick<LibraryEntry, "kind" | "subtitle" | "creator">): string {

@@ -125,6 +125,33 @@ test.describe("workspace", () => {
     }
   });
 
+  test("dividers: from + and from right-clicking the list, then removed from their menu", async ({ page }) => {
+    const headers = { "X-CSRF-Token": await csrf(page) };
+    const dividers = async () => (await library(page)).filter((e) => e.key.startsWith("divider:")).map((e) => e.key);
+    const existing = await dividers();
+    try {
+      await page.goto("/");
+      const sidebar = page.getByTestId("library-sidebar");
+      await expect(sidebar.getByTestId("library-items")).toBeVisible();
+      const shown = sidebar.getByTestId("library-divider");
+      const start = await shown.count();
+      await sidebar.getByTestId("library-plus").click();
+      await page.getByRole("menuitem", { name: "Add divider" }).click();
+      await expect(shown).toHaveCount(start + 1);
+      // Right-clicking the list itself (not an entry) offers the same.
+      await sidebar.getByTestId("sidebar-playlists").dispatchEvent("contextmenu", { clientX: 40, clientY: 400 });
+      await page.getByTestId("library-context-menu").getByRole("menuitem", { name: "Add divider" }).click();
+      await expect(shown).toHaveCount(start + 2);
+      expect((await dividers()).length).toBe(existing.length + 2);
+      // A divider's menu removes it.
+      await shown.first().getByRole("button", { name: "Actions for Divider" }).click();
+      await page.getByRole("menuitem", { name: "Remove divider" }).click();
+      await expect(shown).toHaveCount(start + 1);
+    } finally {
+      for (const key of await dividers()) if (!existing.includes(key)) await page.request.delete(`/api/v1/me/library/items?key=${key}`, { headers });
+    }
+  });
+
   test("a page shortcut, from + → Add library shortcut, is listed and removed again", async ({ page }) => {
     const headers = { "X-CSRF-Token": await csrf(page) };
     try {

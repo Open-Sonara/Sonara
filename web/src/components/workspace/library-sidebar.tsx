@@ -20,6 +20,7 @@ import {
   Plus,
   Rss,
   Search,
+  SeparatorHorizontal,
   Sparkles,
   Puzzle,
   BookmarkPlus,
@@ -30,12 +31,13 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useCurrentUser } from "@/lib/auth/auth-provider";
 import { hasPermission } from "@/lib/auth/permissions";
-import { useEffect, useMemo, useState, type DragEvent, type KeyboardEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type ComponentType, type DragEvent, type KeyboardEvent } from "react";
 import { toast } from "sonner";
 import { AlbumEditorDialog, ArtistEditorDialog } from "@/components/metadata/entity-editors";
 import { Artwork } from "@/components/player/artwork";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "@/components/ui/context-menu";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -61,6 +63,7 @@ import { useMediaQuery } from "@/lib/utils/use-media-query";
 import { playEntry } from "@/lib/workspace/play";
 import { LIBRARY_KEY, useLayout, useLibraryEntries, usePanels, useSavePanel } from "@/lib/workspace/use-workspace";
 import {
+  applyMove,
   buildTree,
   canNest,
   dropMove,
@@ -182,6 +185,8 @@ function useEntryActions({ entry, items, canReorder, onMove, onRemove, onMoveToF
     if (up) rows.push({ id: "up", label: "Move up", onSelect: () => onMove(up) });
     if (down) rows.push({ id: "down", label: "Move down", onSelect: () => onMove(down) });
     if (has("move") && canNest(entry)) rows.push({ id: "folder", label: "Move to folder…", onSelect: () => onMoveToFolder(entry) });
+    // Dividers sit at the top level, between unpinned entries.
+    if (!entry.pinned && !entry.folder_id && entry.kind !== "divider") rows.push({ id: "divider", label: "Add divider below", onSelect: () => void run(() => workspaceApi.addDivider({ after: entry.key })) });
   }
   if (has("rename")) {
     rows.push({
@@ -198,7 +203,12 @@ function useEntryActions({ entry, items, canReorder, onMove, onRemove, onMoveToF
   }
   if (has("share")) rows.push({ id: "share", label: "Share…", onSelect: () => void withPlaylist((p) => open({ kind: "share-playlist", playlist: p })) });
   if (has("duplicate")) rows.push({ id: "duplicate", label: "Duplicate", onSelect: () => void run(() => playlistsApi.duplicate(entry.id!), `Duplicated “${entry.title}”.`) });
-  if (has("remove")) rows.push({ id: "remove", label: "Remove from Your Library", separator: true, onSelect: () => onRemove(entry) });
+  if (has("remove"))
+    rows.push(
+      entry.kind === "divider"
+        ? { id: "remove", label: "Remove divider", separator: true, onSelect: () => void run(() => workspaceApi.removeItem(entry.key)) }
+        : { id: "remove", label: "Remove from Your Library", separator: true, onSelect: () => onRemove(entry) },
+    );
   if (has("delete")) {
     rows.push({
       id: "delete",
@@ -440,6 +450,9 @@ export function LibrarySidebar({ variant = "sidebar", className }: { variant?: "
   const [shortcut, setShortcut] = useState(false);
   const [editOrder, setEditOrder] = useState(false);
   const [dragKey, setDragKey] = useState<string | null>(null);
+  // The dragged entry for the drop logic, set at once (the state only dims the row, a frame later).
+  const dragRef = useRef<string | null>(null);
+  const pendingMoves = useRef(0);
   const [dropHint, setDropHint] = useState<{ key: string; where: DropWhere } | null>(null);
   const [pinHint, setPinHint] = useState(false);
   const resize = useSidebarResize();
@@ -464,15 +477,36 @@ export function LibrarySidebar({ variant = "sidebar", className }: { variant?: "
   const collapsed = mode === "collapsed";
   const detailed = view === "detailed" || mode === "expanded";
   const dragged = dragKey ? (all.find((x) => x.key === dragKey) ?? null) : null;
+  const draggedEntry = () => (dragRef.current ? (all.find((x) => x.key === dragRef.current) ?? null) : null);
+  const libraryKey = useMemo(() => [...LIBRARY_KEY, filter, sort, debounced] as const, [filter, sort, debounced]);
 
   const setPanel = (body: { filter?: LibraryFilter; sort?: LibrarySort; expanded_folders?: string[]; recent_open?: boolean }) => savePanel.mutate({ panel: "library", body });
+  // Moves show at once; the library is fetched again once every move sent has been answered.
   const move = async (body: LibraryMove) => {
+    pendingMoves.current += 1;
+    await queryClient.cancelQueries({ queryKey: libraryKey });
+    queryClient.setQueryData<{ filter: LibraryFilter; sort: LibrarySort; items: LibraryEntry[] }>(libraryKey, (page) => (page ? { ...page, items: applyMove(page.items, body) } : page));
     try {
       await workspaceApi.move(body);
-      invalidate();
     } catch (error) {
       toast.error(errorMessage(error, "Couldn’t move that."));
+    } finally {
+      pendingMoves.current -= 1;
+      if (pendingMoves.current === 0) invalidate();
+    }
+  };
+  const addDivider = async () => {
+    // Dividers live in your own order with everything shown: switch to it so the new one is visible.
+    if (!canReorder) {
+      setQ("");
+      setPanel({ filter: "all", sort: "custom" });
+    }
+    try {
+      await workspaceApi.addDivider();
       invalidate();
+      if (!canReorder) toast.success("Added a divider at the top. Showing your own order, where dividers are.");
+    } catch (error) {
+      toast.error(errorMessage(error, "Couldn’t add a divider."));
     }
   };
   const toggleFolder = (id: string) => {
@@ -487,33 +521,45 @@ export function LibrarySidebar({ variant = "sidebar", className }: { variant?: "
   const onDragStart = (e: DragEvent, entry: LibraryEntry) => {
     e.dataTransfer.setData(DRAG_ENTRY, entry.key);
     e.dataTransfer.effectAllowed = "move";
-    setDragKey(entry.key);
+    dragRef.current = entry.key;
+    // Changing the dragged row while the browser takes its picture can cancel the drag (Chrome): dim it next frame.
+    window.requestAnimationFrame(() => setDragKey(dragRef.current));
   };
   const endDrag = () => {
+    dragRef.current = null;
     setDragKey(null);
     setDropHint(null);
     setPinHint(false);
   };
-  const dropWhere = (e: DragEvent, entry: LibraryEntry): DropWhere => {
+  // Only a different place re-renders the list (dragover fires many times a second).
+  const showHint = (key: string, where: DropWhere) => setDropHint((h) => (h?.key === key && h.where === where ? h : { key, where }));
+  const dropWhere = (e: DragEvent, entry: LibraryEntry, source: LibraryEntry | null): DropWhere => {
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
     const y = (e.clientY - rect.top) / rect.height;
-    if (entry.kind === "folder" && entry.is_owner && dragged && canNest(dragged) && y > 0.25 && y < 0.75) return "inside";
+    if (entry.kind === "folder" && entry.is_owner && source && canNest(source) && y > 0.25 && y < 0.75) return "inside";
     return y < 0.5 ? "before" : "after";
   };
   const takesTracks = (entry: LibraryEntry) => (entry.kind === "playlist" && entry.id !== null) || (entry.kind === "liked" && canLike);
   const onDragOver = (e: DragEvent, entry: LibraryEntry) => {
     const types = e.dataTransfer.types;
     if (types.includes(DRAG_ENTRY)) {
-      if (!canReorder || !dragged) return;
-      const where = dropWhere(e, entry);
-      if (dropMove(dragged, entry, where)) {
+      const source = draggedEntry();
+      if (!canReorder || !source) return;
+      const where = dropWhere(e, entry, source);
+      if (dropMove(source, entry, where)) {
         e.preventDefault();
-        setDropHint({ key: entry.key, where });
-      } else setDropHint(null);
+        e.dataTransfer.dropEffect = "move";
+        showHint(entry.key, where);
+      } else setDropHint((h) => (h === null ? h : null));
     } else if ((types.includes(DRAG_TRACKS) || types.includes(DRAG_ALBUM)) && takesTracks(entry)) {
       e.preventDefault();
-      setDropHint({ key: entry.key, where: "inside" });
+      showHint(entry.key, "inside");
     }
+  };
+  // Moving between a row's own parts isn't leaving it.
+  const onDragLeave = (e: DragEvent) => {
+    if (e.relatedTarget instanceof Node && (e.currentTarget as Node).contains(e.relatedTarget)) return;
+    setDropHint(null);
   };
   const addToLiked = async (tracks: string[] | null, album: string | null) => {
     try {
@@ -528,8 +574,8 @@ export function LibrarySidebar({ variant = "sidebar", className }: { variant?: "
   };
   const onDrop = async (e: DragEvent, entry: LibraryEntry) => {
     e.preventDefault();
-    const where = dropWhere(e, entry);
-    const source = dragged;
+    const source = draggedEntry();
+    const where = dropWhere(e, entry, source);
     endDrag();
     if (e.dataTransfer.getData(DRAG_ENTRY)) {
       const body = source ? dropMove(source, entry, where) : null;
@@ -562,6 +608,26 @@ export function LibrarySidebar({ variant = "sidebar", className }: { variant?: "
     }
   };
 
+  // What + offers, and right-clicking the list outside an entry: things to create, then things to bring in.
+  const createGroups: { id: string; label: string; icon: ComponentType<{ "aria-hidden"?: boolean }>; onSelect: () => void }[][] = [
+    [
+      ...(canCreate
+        ? [
+            { id: "playlist", label: "Create playlist", icon: ListMusic, onSelect: () => openDialog({ kind: "create-playlist", folderId: null, seed: null }) },
+            { id: "smart", label: "Create smart playlist", icon: Sparkles, onSelect: () => router.push("/smart-playlists/new") },
+            { id: "folder", label: "Create playlist folder", icon: FolderPlus, onSelect: () => openDialog({ kind: "create-folder", parentId: null }) },
+          ]
+        : []),
+      { id: "divider", label: "Add divider", icon: SeparatorHorizontal, onSelect: () => void addDivider() },
+    ],
+    [
+      { id: "import", label: "Import playlist", icon: Import, onSelect: () => router.push("/imports") },
+      { id: "subscribe", label: "Subscribe to an external playlist", icon: Rss, onSelect: () => router.push("/imports?tab=subscriptions") },
+      { id: "shortcut", label: "Add library shortcut…", icon: Bookmark, onSelect: () => setShortcut(true) },
+      ...(canImport ? [{ id: "compilation", label: "Import compilation", icon: Library, onSelect: () => router.push("/compilations?new=1") }] : []),
+    ],
+  ];
+
   const plusMenu = (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -570,34 +636,16 @@ export function LibrarySidebar({ variant = "sidebar", className }: { variant?: "
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align={collapsed ? "start" : "end"} className="w-64">
-        {canCreate && (
-          <>
-            <DropdownMenuItem onSelect={() => openDialog({ kind: "create-playlist", folderId: null, seed: null })}>
-              <ListMusic aria-hidden /> Create playlist
-            </DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => router.push("/smart-playlists/new")}>
-              <Sparkles aria-hidden /> Create smart playlist
-            </DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => openDialog({ kind: "create-folder", parentId: null })}>
-              <FolderPlus aria-hidden /> Create playlist folder
-            </DropdownMenuItem>
-            <DropdownMenuSeparator />
-          </>
-        )}
-        <DropdownMenuItem onSelect={() => router.push("/imports")}>
-          <Import aria-hidden /> Import playlist
-        </DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => router.push("/imports?tab=subscriptions")}>
-          <Rss aria-hidden /> Subscribe to an external playlist
-        </DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => setShortcut(true)}>
-          <Bookmark aria-hidden /> Add library shortcut…
-        </DropdownMenuItem>
-        {canImport && (
-          <DropdownMenuItem onSelect={() => router.push("/compilations?new=1")}>
-            <Library aria-hidden /> Import compilation
-          </DropdownMenuItem>
-        )}
+        {createGroups.map((group, g) => (
+          <div key={g}>
+            {g > 0 && <DropdownMenuSeparator />}
+            {group.map(({ id, label, icon: Icon, onSelect }) => (
+              <DropdownMenuItem key={id} onSelect={onSelect}>
+                <Icon aria-hidden /> {label}
+              </DropdownMenuItem>
+            ))}
+          </div>
+        ))}
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -720,6 +768,10 @@ export function LibrarySidebar({ variant = "sidebar", className }: { variant?: "
           </div>
         </>
       )}
+      <ContextMenu>
+        {/* Right-clicking the list outside an entry offers what + does (entries open their own menu). Not on touch
+            screens, where a long press would open it over an entry's own menu. */}
+        <ContextMenuTrigger asChild disabled={narrow}>
       <nav aria-label="Your Library items" className="scrollbar-thin min-h-0 flex-1 overflow-y-auto px-2 pb-3" data-testid="sidebar-playlists">
         {library.isPending ? (
           <div className="grid gap-2 p-1">
@@ -748,6 +800,55 @@ export function LibrarySidebar({ variant = "sidebar", className }: { variant?: "
               const shared = (entry.kind === "playlist" || entry.kind === "smart_playlist") && !entry.is_owner;
               const label = entry.title;
               const details = detailed && view !== "grid" ? entryDetails(entry) : [];
+              const drag = {
+                draggable,
+                onDragStart: (e: DragEvent) => onDragStart(e, entry),
+                onDragEnd: endDrag,
+                onDragOver: (e: DragEvent) => onDragOver(e, entry),
+                onDragLeave,
+                onDrop: (e: DragEvent) => void onDrop(e, entry),
+                onContextMenu: (e: React.MouseEvent) => {
+                  e.preventDefault();
+                  setMenuKey(entry.key);
+                },
+              };
+              if (entry.kind === "divider") {
+                return (
+                  <li
+                    key={entry.key}
+                    className={cn("group relative flex min-h-7 min-w-0 items-center gap-1 rounded-lg pr-1", view === "grid" && !collapsed && "col-span-full", dragKey === entry.key && "opacity-50", draggable && "cursor-grab active:cursor-grabbing")}
+                    {...drag}
+                    data-testid="library-divider"
+                    data-key={entry.key}
+                  >
+                    {hint === "before" && <span aria-hidden className="absolute inset-x-1 top-0 h-0.5 rounded bg-brand" />}
+                    {hint === "after" && <span aria-hidden className="absolute inset-x-1 bottom-0 h-0.5 rounded bg-brand" />}
+                    <div role="separator" aria-label="Divider" className={cn("h-px flex-1 bg-sidebar-border", collapsed ? "mx-3" : "mx-2")} />
+                    {editOrder && canReorder && (
+                      <span className="flex shrink-0 gap-0.5">
+                        <Button size="icon-sm" variant="ghost" aria-label="Move divider up" disabled={!moveTarget(all, entry.key, -1)} onClick={() => void move(moveTarget(all, entry.key, -1)!)}>
+                          <ArrowUp aria-hidden />
+                        </Button>
+                        <Button size="icon-sm" variant="ghost" aria-label="Move divider down" disabled={!moveTarget(all, entry.key, 1)} onClick={() => void move(moveTarget(all, entry.key, 1)!)}>
+                          <ArrowDown aria-hidden />
+                        </Button>
+                      </span>
+                    )}
+                    <EntryMenu
+                      entry={entry}
+                      items={all}
+                      canReorder={canReorder}
+                      onMove={(b) => void move(b)}
+                      onRemove={setRemoving}
+                      onMoveToFolder={setMoving}
+                      open={menuKey === entry.key}
+                      onOpenChange={(o) => setMenuKey(o ? entry.key : null)}
+                      narrow={narrow}
+                      hiddenTrigger={collapsed}
+                    />
+                  </li>
+                );
+              }
               return (
                 <li
                   key={entry.key}
@@ -759,16 +860,7 @@ export function LibrarySidebar({ variant = "sidebar", className }: { variant?: "
                     dragKey === entry.key && "opacity-50",
                   )}
                   style={view !== "grid" && !collapsed ? { paddingLeft: depth * 14 } : undefined}
-                  draggable={draggable}
-                  onDragStart={(e) => onDragStart(e, entry)}
-                  onDragEnd={endDrag}
-                  onDragOver={(e) => onDragOver(e, entry)}
-                  onDragLeave={() => setDropHint(null)}
-                  onDrop={(e) => void onDrop(e, entry)}
-                  onContextMenu={(e) => {
-                    e.preventDefault();
-                    setMenuKey(entry.key);
-                  }}
+                  {...drag}
                   data-testid="library-item"
                   data-key={entry.key}
                   data-shared={shared || undefined}
@@ -861,7 +953,8 @@ export function LibrarySidebar({ variant = "sidebar", className }: { variant?: "
             onDragLeave={() => setPinHint(false)}
             onDrop={(e) => {
               e.preventDefault();
-              const body = dragged ? pinMove(dragged, all) : null;
+              const source = draggedEntry();
+              const body = source ? pinMove(source, all) : null;
               endDrag();
               if (body) void move(body);
             }}
@@ -873,6 +966,20 @@ export function LibrarySidebar({ variant = "sidebar", className }: { variant?: "
           </div>
         )}
       </nav>
+        </ContextMenuTrigger>
+        <ContextMenuContent className="w-64" data-testid="library-context-menu">
+          {createGroups.map((group, g) => (
+            <div key={g}>
+              {g > 0 && <ContextMenuSeparator />}
+              {group.map(({ id, label, icon: Icon, onSelect }) => (
+                <ContextMenuItem key={id} onSelect={onSelect}>
+                  <Icon aria-hidden /> {label}
+                </ContextMenuItem>
+              ))}
+            </div>
+          ))}
+        </ContextMenuContent>
+      </ContextMenu>
       {!page && !narrow && <SidebarResizeHandle label="Resize Your Library" width={shownWidth} handlers={resize.handlers} testId="library-resize" />}
       <RemoveEntryDialog entry={removing} onClose={() => setRemoving(null)} />
       {moving && <MoveToFolderDialog entry={moving} items={all} onClose={() => setMoving(null)} onMove={(folderId) => void move({ key: moving.key, folder_id: folderId })} />}

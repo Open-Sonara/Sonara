@@ -420,7 +420,7 @@ Play-counting rules: an event counts as a **play** when `played_ms ≥ min(30 s,
 ### Workspace — Phase 17 (migration 0029)
 - `user_sidebar_items`: (`user_id` FK cascade, `item_key`) PK. Columns:
   - `position` (fractional key, `COLLATE "C"`, null until the entry is first moved; relative to its siblings);
-  - `added` (genre, page and module shortcuts);
+  - `added` (genre, page and module shortcuts, and dividers: `divider:<id>`, a line in Your Library with no other data);
   - `hidden` (shared playlists and Liked Songs taken out of the sidebar);
   - `created_at`.
 - `user_pinned_collections`: (`user_id`, `item_key`) PK, `position`, `pinned_at`.

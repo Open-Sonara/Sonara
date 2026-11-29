@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { LibraryEntry } from "@/lib/api/types";
 import {
+  applyMove,
   buildTree,
   canNest,
   DEFAULT_LAYOUT,
@@ -125,6 +126,22 @@ describe("drag and drop", () => {
     expect(pinMove(album, items)).toEqual({ key: "album:x", pinned: true, before: "liked" });
     expect(pinMove(album, [])).toEqual({ key: "album:x", pinned: true });
     expect(pinMove(liked, items)).toBeNull();
+  });
+});
+
+describe("showing a move at once", () => {
+  const keys = (list: LibraryEntry[]) => list.map((x) => x.key);
+  it("places the entry next to its reference, into a folder or the pins, and leaves unknown moves alone", () => {
+    expect(keys(applyMove(items, { key: "playlist:d", before: "playlist:a" })).slice(0, 3)).toEqual(["liked", "playlist:d", "playlist:a"]);
+    expect(keys(applyMove(items, { key: "playlist:a", after: "playlist:d" })).slice(-2)).toEqual(["playlist:a", "playlist:orphan"]);
+    const inside = applyMove(items, { key: "playlist:a", folder_id: "f" });
+    expect(inside.at(-1)).toMatchObject({ key: "playlist:a", folder_id: "f" });
+    // The tree shows it last in the folder.
+    expect(buildTree(inside).find((n) => n.entry.key === "folder:f")!.children.map((n) => n.entry.key)).toEqual(["playlist:b", "folder:g", "playlist:a"]);
+    expect(applyMove(items, { key: "playlist:d", pinned: true })[1]).toMatchObject({ key: "playlist:d", pinned: true });
+    expect(applyMove(items, { key: "liked", pinned: false, after: "playlist:d" }).find((x) => x.key === "liked")).toMatchObject({ pinned: false });
+    expect(applyMove(items, { key: "playlist:a", before: "nope" })).toBe(items);
+    expect(applyMove(items, { key: "nope", before: "playlist:a" })).toBe(items);
   });
 });
 

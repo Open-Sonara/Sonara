@@ -1357,7 +1357,7 @@ Phase 17. Everything is per user and kept on the server, so it follows you acros
 publish a `workspace.updated` event (`{ what: "library" | "layout" | "panels" }`) to your other sessions.
 
 **Your Library.** Entries have keys: `liked`, `playlist:<id>`, `folder:<id>`, `album:<id>`, `artist:<id>`,
-`genre:<id>`, `page:<destination>` (later also `module:<module>:<destination>` and `wishlist`).
+`genre:<id>`, `page:<destination>` (later also `module:<module>:<destination>`, `wishlist` and `divider:<id>`).
 - `GET /me/library?filter&sort&q&include_hidden` → `{ filter, sort, items: [{ key, kind (liked | playlist | smart_playlist | folder | album | artist | genre | page), id, title, subtitle, description, artwork_url, cover_urls, folder_id, position, pinned, creator, is_owner, track_count, duration_ms, added_at, last_played_at, play_count, hidden, actions, destination, year, followed, saved }] }`.
   - Lists Liked Songs, your playlists and folders, playlists shared with you or saved, saved albums, saved artists and artists you follow for new releases (`POST /me/following`; one entry when both, `followed: true`, subtitle `Artist · Following`), and the genres and pages you added.
   - Albums carry `year` (release year), `track_count` (tracks the library has) and `duration_ms` (their total length). `saved` marks saved albums, artists and playlists.
@@ -1370,6 +1370,7 @@ publish a `workspace.updated` event (`{ what: "library" | "layout" | "panels" }`
   - Sending `folder_id` (null for the top level) moves your own playlist or folder into that folder. A folder can't go inside itself, and nesting is limited to 4 levels.
   - `pinned: true` pins the entry next to `before`/`after` (pinned entries; none: the end of the pins); `pinned: false` unpins it next to unpinned siblings. Dragging into or out of the pinned area uses this.
   - Drag-and-drop and keyboard "move up/down/to folder" both use this.
+- `POST /me/library/dividers { before?, after? }` → `201` the new entry (`kind: "divider"`, `title: "Divider"`, `actions: ["remove"]`). A divider is a line between entries at the top level of Your Library: next to `before`/`after` (unpinned top-level entries; otherwise `422`), or above the first unpinned entry. It moves like any entry (`POST /me/library/move`), but can't be pinned or go into a folder (`422`), and `DELETE /me/library/items?key=divider:<id>` removes it. Dividers are listed only with `filter=all`, `sort=custom` and no `q`. At most 100.
 - `POST /me/library/liked { track_ids? | album_id? }` (`library.stream`) → `{ added }`: adds tracks, or an album's tracks, to Liked Songs (dropping them on Liked Songs).
 - `PUT /me/library/pins?key=` pins an entry (newest first; at most 50). `DELETE /me/library/pins?key=` unpins it.
 - `PUT /me/library/items?key=` adds an entry: a genre or page shortcut, or a saved album, artist or playlist. It also shows a hidden entry again.
