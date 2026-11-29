@@ -67,6 +67,10 @@ Cursor-based. Request: `?limit=50&cursor=<opaque>` (`limit` 1–200, default 50)
 | 500 | `internal_error` | Unexpected error (logged with request id). |
 | 503 | `service_unavailable` | A dependency (database, Redis) is unavailable. |
 
+### Deprecated endpoints
+
+Within `/api/v1` changes are additive. When an endpoint is deprecated (announced in the CHANGELOG, kept for at least two minor releases and six months), its successful answers carry `Deprecation: @<unix time>` (RFC 9745), `Sunset: <HTTP date>` (RFC 8594) once the removal date is known, and `Link: <…>; rel="deprecation"` pointing at the announcement; OpenAPI marks it `deprecated`. Routes opt in with the `sonara.api.deprecation.deprecated(since=…, sunset=…, link=…)` dependency. No endpoint is deprecated today.
+
 ---
 
 ## Health and system
@@ -463,6 +467,7 @@ With no `path`, `path` is `null` and `entries` lists the bases. Hidden directori
 - `POST /library/scan` (`library.scan`) body `{ "root_id": null, "kind": "incremental" }` (`kind` ∈ `incremental` | `full`; `root_id` null = all enabled roots) → `202 Scan`. If a scan for the same scope is already queued or running, that scan is returned instead of creating another.
 - `GET /library/scans?limit=20` (`library.scan`) → `{ "items": [Scan] }`, newest first.
 - `GET /library/scans/{id}` · `POST /library/scans/{id}/cancel` (`library.scan`).
+- API keys and modules: the `library:scan` scope (module permission `library:scan`). Keys made before it existed keep using `library:read` (reading scans) and `library:write` (starting and cancelling them).
 - `GET /library/stats` (`library.view`) → `{ "tracks", "albums", "artists", "duration_ms", "size_bytes", "missing_files", "unreadable_files" }`.
 
 Adding a library root automatically queues an incremental scan of it. Scheduled scans follow `background.scan_interval_minutes` / `scan_enabled`.
@@ -585,6 +590,7 @@ Measured: integrated loudness (ITU-R BS.1770 / EBU R128, LUFS), loudness range (
 - `POST /tracks/{id}/analysis` (`metadata.edit`) → analyze now (seconds); `503` when FFmpeg is not installed.
 - `GET /metadata/analysis` (`metadata.edit`) → `{ enabled, ffmpeg_available, fpcalc_available, problem, analyzer_version, max_minutes, counts: { analyzed, failed, pending }, fingerprints: { fingerprinted, failed, pending }, not_included }`. The same runs also compute Chromaprint fingerprints (first two minutes, with `fpcalc`) for duplicate detection.
 - `POST /metadata/analysis/run` → `202` — start a run now.
+- Results from audio analysis modules (`analysis:write`): see Modules → "Data from modules". `GET /tracks/{id}/analysis/modules` lists them next to Sonara's own; they never replace it.
 
 **Settings group `analysis`** (`metadata.edit`): `{ "enabled": true, "max_minutes": 15 }` — `max_minutes` (1–60) caps how much of each file is analyzed.
 
@@ -955,7 +961,7 @@ The guide for integrations (authentication, scopes, events protocol, examples, w
 
 **API keys** (signed-in sessions only; keys can't manage keys)
 - `GET /me/api-keys` → `{ items: [{ id, name, prefix, scopes, created_at, last_used_at, expires_at, revoked_at }], scopes }`.
-- `POST /me/api-keys` body `{ name, scopes, expires_in_days? }` → `201` with `token` (`snr_…`, shown once). Scopes: `playback:read`, `playback:write`, `library:read`, `library:write`, `playlists:read`, `playlists:write`, `statistics:read`, `downloads:read`, `downloads:write`. At most 25 active keys.
+- `POST /me/api-keys` body `{ name, scopes, expires_in_days? }` → `201` with `token` (`snr_…`, shown once). Scopes: `playback:read`, `playback:write`, `library:read`, `library:write`, `playlists:read`, `playlists:write`, `statistics:read`, `downloads:read`, `downloads:write`, `imports:write`, `library:scan` (start and follow library scans), `inbox:write` (`POST /inbox/uploads`). `analysis:write` exists only on modules' service keys. At most 25 active keys.
 - `DELETE /me/api-keys/{id}` → the revoked key; deleting a key that is already revoked removes it for good (`204`).
 - With `Authorization: Bearer snr_…` a request acts as the owner within the key's scopes, matched by method and path; outside them `403` (`details.missing_scope`, or `details.api_key` for things keys can never do: accounts, sessions, administration, settings, keys, widgets, privacy). Revoked or expired keys get `401`.
 
@@ -975,6 +981,8 @@ The guide for integrations (authentication, scopes, events protocol, examples, w
 
 **Events**
 - `GET /api/v1/ws` (WebSocket) and `GET /api/v1/events?channels=&since=` (server-sent events): see [DEVELOPERS.md](https://github.com/Open-Sonara/Sonara-Docs/blob/main/DEVELOPERS.md#real-time-events). Event `{ id, type, version: 1, ts, seq, session_id, payload }`; the last 200 events per user are kept for a day for recovery.
+- An API key opens either with any channel scope (`playback:read`, `library:read`, `playlists:read`, `downloads:read`); each channel then needs its own scope. Modules' service keys get the channels their grants cover (see Modules).
+- Sonara's own widget page (`.html`) follows `/public/widgets/{token}/events` and polls the JSON every 15 seconds only while that stream is down.
 
 ## Sonara Rewind ✅ (`library.stream`)
 
@@ -1481,8 +1489,8 @@ Phase 19. Modules are third-party extensions that run as separate services. The 
 | Endpoint | What it does |
 |----------|--------------|
 | `GET /modules` | List modules (Module) |
-| `POST /modules/validate { manifest \| manifest_url }` | Check a manifest without registering: `{ manifest, compatible, problems, warnings, permissions: [{ id, description }], capabilities: [{ id, interface }], events }` |
-| `POST /modules { manifest \| manifest_url }` | Register a module (201). It stays `registered` until enabled, or `incompatible`. Errors: 409 for a duplicate id, 422 with field paths such as `manifest.frontend.sidebar.0.source`. |
+| `POST /modules/validate { manifest \| manifest_url }` | Check a manifest without registering: `{ manifest, compatible, problems, warnings, permissions: [{ id, description }], capabilities: [{ id, interface }], events, network: { required, enforced: false, note } }` |
+| `POST /modules { manifest \| manifest_url, secret? }` | Register a module (201). It stays `registered` until enabled, or `incompatible`. `secret`: the one the module was started with (`SONARA_MODULE_SECRET`; at least 32 characters of letters, digits and `- _ + / = . ~`); without it Sonara makes one to copy into the module. Errors: 409 for a duplicate id, 422 with field paths such as `manifest.frontend.sidebar.0.source`. |
 | `GET /modules/{id}` | One module, with `config_schema`, `config` (secret values masked), `frontend`, `provider`, `versions` and `assets` (custom component files: `{ declared, stored, version, error, source (base_url \| module), allowed }`) |
 | `POST /modules/{id}/permissions { grant, deny }` | Review requested permissions |
 | `POST /modules/{id}/enable` | → `{ module, warning }`. 409 until every permission is decided, or when the module is incompatible. |
@@ -1492,9 +1500,10 @@ Phase 19. Modules are third-party extensions that run as separate services. The 
 | `POST /modules/{id}/update { manifest \| manifest_url }` | Move to another version; new permissions wait for review |
 | `POST /modules/{id}/health` | Check health now |
 | `GET /modules/{id}/connection` | `{ module_id, api_url, api_key, secret, granted, scopes, signature }`. Audited. |
+| `PUT /modules/{id}/secret { secret }` | Use the secret the module was started with for every request to it (pre-shared; the SDKs refuse activations they can't verify). An enabled module is activated again → `{ warning }`. Audited. |
 | `GET /modules/{id}/logs?limit` | The module's log: health, hooks, calls, actions, lifecycle |
 | `GET /modules/{id}/deliveries?limit` | Hook deliveries |
-| `DELETE /modules/{id}?remove_data=` | Remove the module |
+| `DELETE /modules/{id}?remove_data=` | Remove the module. With `remove_data=true` also what Sonara kept for it: its custom field values and analysis results, identifiers at its music service (`mod_…`) on library tracks and discovered recordings, its place in recommendations and people's provider choices, and candidates only it suggested in open recognitions. People's own data is kept but unlinked: followed artists, compilation sources, and playlist subscriptions (paused). |
 | `GET /modules/registry` | The module directories, official and community (Phase 22), see below |
 | `POST /modules/registry/refresh` | Download the directories again and flag updates of installed modules |
 | `GET /modules/registry/{id}/preview?version=&directory=` | What a release asks for before installing it: the manifest is downloaded and checked like an install (checksum, signature, identity, compatibility), nothing is registered → the `POST /modules/validate` report plus `{ id, version, directory, official, manifest_sha256, signature_checked }` |
@@ -1502,7 +1511,18 @@ Phase 19. Modules are third-party extensions that run as separate services. The 
 
 Custom component files (`ui:custom_code`, Phase 26) are downloaded and checked when the module is enabled, when the permission is granted while it's enabled, after an update and on reload; revoking the permission removes them. A warning in the enable/reload answer says when they couldn't be downloaded (`assets.error`); the components stay off until then.
 
-A Module is `{ id, name, description, author, license, homepage, repository, version, update_available, runtime (container | remote | static), entrypoint (null for static modules), manifest_url, capabilities: [{ id, interface }], status (registered | enabled | disabled | incompatible), official, health (unknown | healthy | degraded | unhealthy), health_checked_at, health_detail, last_error, permissions: [{ id, description, status, decided_at }], events, warnings, problems, enabled_at, created_at, updated_at }`.
+A Module is `{ id, name, description, author, license, homepage, repository, version, update_available, runtime (container | remote | static), entrypoint (null for static modules), manifest_url, capabilities: [{ id, interface }], status (registered | enabled | disabled | incompatible), official, health (unknown | healthy | degraded | unhealthy), health_checked_at, health_detail, last_error, permissions: [{ id, description, status, decided_at }], events, warnings, problems, network: { required, enforced, note }, enabled_at, created_at, updated_at }`. `network` repeats what the manifest says about network access; Sonara doesn't run modules, so it can't enforce it (`enforced` is always false).
+
+**Settings panels** (`frontend.settings_panels`): `GET /modules/extensions` lists a panel with a `source` to everyone its `permission` allows (Settings → Module settings shows its blocks, fetched with `GET /modules/{id}/ui/<source>` like any page; `input` and `button` blocks run page actions); a panel without one is the module's settings form and is listed to administrators only.
+
+**Modules' service accounts and events.** A module's service key opens `GET /api/v1/ws` and `GET /api/v1/events` with the channels its grants cover: `library` (`library:read`, the same library events people get), `download` (its own download requests), and `playback` (`playback:read`) and `playlist` (`playlists:read`) for the people who share their activity with modules, each event a copy with the person's `user_id` in `payload`.
+
+**Music videos from modules.** Modules with the `music_videos` provider capability are asked (`get_music_videos`) during video matching, after MusicBrainz and the YouTube search. Their videos must be YouTube, Vimeo or Dailymotion videos (they play in that service's player) and are scored like YouTube's results, never above the module's own `confidence`; a clearly official one is confirmed, the rest wait for review. A failing module is skipped; switching the module's service (or YouTube, Vimeo or Dailymotion) off in Integrations skips it.
+
+**Data from modules** (also for API keys with the matching scope):
+- `POST /inbox/uploads` multipart `file`, optional `batch` (a folder name; files of one album share it; default `upload-<module id or user name>`) and `complete` (default `true`: writes the batch's marker file when the Inbox waits for one) (`inbox.upload`; modules: `inbox:upload`; API keys: `inbox:write`) → `201 { path, batch, size_bytes, sha256, readiness, complete }`. The file is streamed into a hidden temporary file inside the inbox folder and moved to `<inbox>/<batch>/` without replacing anything (`name (2).flac`…); the Inbox then processes it like any file in its folder. `409` while the Inbox is off; `422` for a type the Inbox doesn't import, an empty file, more than 2 GB, or an unsafe batch name.
+- `PUT /tracks/{id}/analysis/module` body `{ bpm? (20–400), key? (A–G with # or b), mode? (major | minor), energy?, danceability?, valence?, acousticness?, instrumentalness?, speechiness?, confidence? (each 0–1), loudness_lufs? (−70–10), labels? (up to 20, 1–60 characters), extra? (up to 20 named text, number or boolean values) }` (modules granted `analysis:write` only; `403` for anyone else) → `{ module_id, module, module_version, values, conflicts: [{ field, module, sonara }], updated_at }`. It replaces that module's previous result for the track. `DELETE` the same path → `204`.
+- `GET /tracks/{id}/analysis/modules` (`library.view`) → `{ items: [same shape] }`. Sonara's own analysis is never changed and stays what Sonara uses; `conflicts` lists where a module's bpm (more than 2 apart), key, mode, energy or danceability (more than 0.15) or loudness (more than 1.5 LU) differs from it. Results stay when a module is removed, unless its data is removed too.
 
 **The module directories** (`GET /modules/registry`) → `{ configured, server_version, directories: [Directory], modules: [Entry] }`.
 - A Directory is `{ kind (registry | official | community), configured, url, name, verified, signature_required, fetched_at, error, module_count, theme_count, template_count, skipped: [{ position, id, problems }] }`: the Sonara registry (`SONARA_REGISTRY_URL`) first, then the older official and community directories. An id an earlier directory lists is reported in a later one's `skipped` and ignored.

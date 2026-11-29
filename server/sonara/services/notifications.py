@@ -140,9 +140,25 @@ def notify(
         from sonara.services import webhooks
 
         webhooks.queue(db, user_id, row)
+        _to_modules(db, user_id, row)
     payload = out(row)
     after_commit(db, lambda: _push(user_id, payload))
     return row
+
+
+# Notifications modules never receive (notification.created), even for people who share their activity.
+PRIVATE_CATEGORIES = frozenset({"account"})
+
+
+def _to_modules(db: Session, user_id: uuid.UUID, row: Notification) -> None:
+    """``notification.created`` for notification modules (notifications:read), only for people who share their
+    activity with modules, and never account and security notifications."""
+    if row.category in PRIVATE_CATEGORIES:
+        return
+    from sonara.services import hooks
+
+    hooks.emit(db, "notification.created", {"notification_id": str(row.id), "category": row.category,
+                                            "title": row.title, "body": row.body}, user_id=user_id)  # fmt: skip
 
 
 def notify_permission(db: Session, permission: str, category: str, title: str, body: str = "", *,

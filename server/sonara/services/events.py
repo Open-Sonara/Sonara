@@ -48,8 +48,10 @@ def channel_of(event_type: str) -> str:
 
 
 def publish(user_id: uuid.UUID, event_type: str, payload: dict[str, Any], *,
-            session_id: str | None = None) -> dict[str, Any] | None:  # fmt: skip
+            session_id: str | None = None, to_modules: bool = True) -> dict[str, Any] | None:  # fmt: skip
     """Record and broadcast an event for one user. Never raises: events are best-effort."""
+    if to_modules:
+        _to_modules(user_id, event_type, payload, session_id)
     try:
         client = get_redis()
         seq = int(client.incr(_SEQ + str(user_id)))
@@ -201,18 +203,100 @@ def after_commit(db: Any, user_ids: list[uuid.UUID], event_type: str, payload: d
 
 
 def library_users(db: Any) -> list[uuid.UUID]:
-    """Everyone who can see the library (library events go to all of them)."""
+    """Everyone who can see the library (library events go to all of them), and the service accounts of enabled
+    modules granted ``library:read``."""
     from sqlalchemy import select
 
     from sonara.models import Permission, Role, RolePermission, User, UserRole
 
-    return list(db.scalars(
+    people = list(db.scalars(
         select(UserRole.user_id).join(Role, Role.id == UserRole.role_id)
         .join(RolePermission, RolePermission.role_id == Role.id)
         .join(Permission, Permission.code == RolePermission.permission_code)
         .join(User, User.id == UserRole.user_id)
         .where(Permission.code == "library.view", User.is_active.is_(True), User.kind == "person").distinct()
     ))  # fmt: skip
+    return people + _granted_accounts(db, "library:read")
+
+
+# --- modules' service accounts (Phase 27) -----------------------------------------------------------------------
+# A module's service account can open /ws and /events with its service key. It receives what its grants cover:
+# library events (library:read) like everyone who sees the library, its own downloads (downloads:read), and — only
+# for people who share their activity with modules — their playback (playback:read) and playlist (playlists:read)
+# events, each a copy carrying the person's ``user_id``.
+MODULE_CHANNELS = {"playback": "playback:read", "playlist": "playlists:read"}
+_MODULE_CACHE_S = 30.0
+_module_cache: dict[str, tuple[float, Any]] = {}
+_module_lock = threading.Lock()
+
+
+def _granted_accounts(db: Any, permission: str) -> list[uuid.UUID]:
+    """Active service accounts of enabled modules granted a module permission."""
+    from sqlalchemy import select
+
+    from sonara.models import Module, ModulePermission, User
+
+    return list(db.scalars(
+        select(Module.service_user_id).join(ModulePermission, ModulePermission.module_id == Module.id)
+        .join(User, User.id == Module.service_user_id)
+        .where(Module.status == "enabled", ModulePermission.permission == permission,
+               ModulePermission.status == "granted", User.is_active.is_(True))
+    ))  # fmt: skip
+
+
+def _cached(key: str, load: Any) -> Any:
+    import time
+
+    now = time.monotonic()
+    with _module_lock:
+        hit = _module_cache.get(key)
+        if hit is not None and now - hit[0] < _MODULE_CACHE_S:
+            return hit[1]
+    value = load()
+    with _module_lock:
+        _module_cache[key] = (now, value)
+    return value
+
+
+def forget_module_listeners() -> None:
+    """Forget which modules listen (after modules are enabled, disabled or their grants change)."""
+    with _module_lock:
+        _module_cache.clear()
+
+
+def _to_modules(user_id: uuid.UUID, event_type: str, payload: dict[str, Any], session_id: str | None) -> None:
+    permission = MODULE_CHANNELS.get(channel_of(event_type))
+    if permission is None:
+        return
+    try:
+        from sonara.db.session import session_scope
+
+        def accounts() -> list[uuid.UUID]:
+            with session_scope() as db:
+                return _granted_accounts(db, permission)
+
+        targets = [t for t in _cached(f"accounts:{permission}", accounts) if t != user_id]
+        if not targets:
+            return
+
+        def sharing() -> bool:
+            from sonara.services import hooks
+
+            with session_scope() as db:
+                return hooks.shares_activity(db, user_id)
+
+        if not _cached(f"shares:{user_id}", sharing):
+            return
+        for target in targets:
+            publish(
+                target,
+                event_type,
+                {**payload, "user_id": str(user_id)},
+                session_id=session_id,
+                to_modules=False,
+            )
+    except Exception:
+        logger.debug("could not pass an event on to modules", extra={"type": event_type}, exc_info=True)
 
 
 def playback_changes(previous: dict[str, Any] | None, current: dict[str, Any]) -> list[str]:

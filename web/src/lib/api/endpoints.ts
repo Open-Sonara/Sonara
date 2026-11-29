@@ -233,6 +233,7 @@ import type {
   ModuleExtensions,
   UiPage,
   ModuleActionResult,
+  ModuleAnalysisResult,
   ModuleFieldValue,
   ModuleLogEntry,
   HookDelivery,
@@ -997,7 +998,12 @@ export const tidalApi = {
 export const modulesApi = {
   list: () => api.get<ItemList<ModuleSummary>>("/modules"),
   validate: (body: ManifestSource) => api.post<ManifestReport>("/modules/validate", body),
-  register: (body: ManifestSource) => api.post<ModuleDetail>("/modules", body),
+  /** `secret`: the one the module was started with (SONARA_MODULE_SECRET), when it has its own (Phase 27). */
+  register: (body: ManifestSource, secret?: string) => api.post<ModuleDetail>("/modules", secret ? { ...body, secret } : body),
+  /** Phase 27: use the secret the module was started with; an enabled module is activated again. */
+  setSecret: (id: string, secret: string) => api.put<{ warning: string | null }>(`/modules/${enc(id)}/secret`, { secret }),
+  /** Phase 27: analysis results modules stored for a track, next to Sonara's own. */
+  analysisResults: (trackId: string) => api.get<ItemList<ModuleAnalysisResult>>(`/tracks/${enc(trackId)}/analysis/modules`),
   get: (id: string) => api.get<ModuleDetail>(`/modules/${enc(id)}`),
   decide: (id: string, body: { grant: string[]; deny: string[] }) => api.post<ModuleDetail>(`/modules/${enc(id)}/permissions`, body),
   enable: (id: string) => api.post<{ module: ModuleDetail; warning: string | null }>(`/modules/${enc(id)}/enable`),

@@ -34,7 +34,14 @@ from sonara.services.modules.service import granted
 ITEM_GROUPS = ("sidebar", "settings_panels", "dashboard_cards", "context_actions", "page_actions", "import_providers",
                "discovery_sections", "metadata_fields", "rewind_cards", "right_panels", "themes", "slots",
                "seek_bar_markers", "components")  # fmt: skip
-SOURCE_GROUPS = ("sidebar", "dashboard_cards", "discovery_sections", "rewind_cards", "right_panels")
+SOURCE_GROUPS = (
+    "sidebar",
+    "dashboard_cards",
+    "discovery_sections",
+    "rewind_cards",
+    "right_panels",
+    "settings_panels",
+)
 CONTEXT_PARAMS = ("track_id", "album_id", "artist_id", "playlist_id")
 
 
@@ -307,6 +314,10 @@ def for_user(db: Session, user: User) -> list[dict[str, Any]]:
                     item["context"] = mf.SLOTS[item["slot"]][0]
             elif group == "seek_bar_markers":
                 items = items if _listening_allowed(db, module, user, allowed) else []
+            elif (
+                group == "settings_panels"
+            ):  # without a source: the module's settings form, for administrators
+                items = [i for i in items if i.get("source") or user.has_permission("system.manage")]
             elif group == "components":
                 for item in items:
                     item["url"] = assets.url(module, item["entry"])

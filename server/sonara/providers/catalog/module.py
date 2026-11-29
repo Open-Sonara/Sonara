@@ -25,6 +25,8 @@ from sonara.providers.catalog.base import (
 
 _HTTPS = re.compile(r"^https://[^\s]{1,2000}$")
 _ISRC = re.compile(r"^[A-Z]{2}[A-Z0-9]{3}\d{7}$")
+MAX_VIDEOS = 10
+VIDEO_KINDS = ("official", "lyric", "live", "acoustic", "visualizer", "user", "alternate")
 
 
 def provider_id(module_id: str) -> str:
@@ -73,6 +75,34 @@ def parse_collection(provider: str, kind: str, data: Any) -> ExternalCollection 
                               owner=_text(data.get("owner"), 300), description=_text(data.get("description"), 2000) or "",
                               url=_url(data.get("url")), artwork_url=_url(data.get("artwork_url")), tracks=tracks,
                               total=_int(data.get("total"), 0, 10_000_000))  # fmt: skip
+
+
+def parse_video(data: Any) -> dict[str, Any] | None:
+    """A music video a module found: it must be a YouTube, Vimeo or Dailymotion video (Sonara plays those in the
+    service's own embedded player), with a title. Returns ``{source_kind, source_ref, url, title, channel,
+    duration_ms, official, kind, confidence}`` or None."""
+    from sonara.providers.catalog.registry import get
+    from sonara.services.videos.service import embed_source
+
+    if not isinstance(data, dict):
+        return None
+    url, title = _url(data.get("url")), _text(data.get("title"), 500)
+    if not url or not title:
+        return None
+    found = embed_source(url)
+    if found is None:
+        youtube = get("youtube")
+        ref = youtube.parse_url(url) if youtube else None
+        found = ("youtube", ref.id) if ref is not None and ref.kind == "track" else None
+    if found is None:
+        return None
+    confidence = data.get("confidence")
+    kind = data.get("kind")
+    return {"source_kind": found[0], "source_ref": found[1], "url": url, "title": title,
+            "channel": _text(data.get("channel"), 200), "duration_ms": _int(data.get("duration_ms"), 1, 6 * 3600 * 1000),
+            "official": data.get("official") is True, "kind": kind if kind in VIDEO_KINDS else None,
+            "confidence": float(confidence) if isinstance(confidence, int | float) and not isinstance(confidence, bool)
+            and 0 <= confidence <= 1 else None}  # fmt: skip
 
 
 class ModuleProvider(Provider):
@@ -185,6 +215,16 @@ class ModuleProvider(Provider):
         if not isinstance(chapters, list):
             raise NotFoundError(f"{self.name} has no tracklist for this recording.")
         return [c for c in chapters[:1000] if isinstance(c, dict)]
+
+    def get_music_videos(self, track: ExternalTrack, *, recording_id: str | None = None,
+                         limit: int = 5) -> list[dict[str, Any]]:  # fmt: skip
+        """Videos of a track the module knows (``music_videos``): YouTube, Vimeo or Dailymotion videos only."""
+        self._need(Capability.MUSIC_VIDEOS, "get_music_videos")
+        body = {"track": {"title": track.title, "artists": track.artists, "album": track.album,
+                          "duration_ms": track.duration_ms, "isrc": track.isrc,
+                          "musicbrainz_recording_id": recording_id}, "limit": min(limit, MAX_VIDEOS)}  # fmt: skip
+        found = self._call("get_music_videos", body).get("videos") or []
+        return [v for v in (parse_video(x) for x in found[: MAX_VIDEOS * 2]) if v][: min(limit, MAX_VIDEOS)]
 
     def check_health(self) -> dict[str, Any]:
         from sonara.db.session import session_scope

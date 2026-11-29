@@ -374,10 +374,13 @@ def png(db: Session, payload: dict[str, Any]) -> bytes:
 
 
 def html_page(token: str, payload: dict[str, Any], *, api_base: str) -> str:
-    """A self-contained page for iframes and OBS browser sources; it refreshes itself every 15 seconds."""
+    """A self-contained page for iframes and OBS browser sources. It follows playback live over server-sent events
+    (``/public/widgets/<token>/events``) and only polls the JSON, every 15 seconds, while that stream is down
+    (browsers without EventSource, proxies that block streams)."""
     opts = WidgetOptions.model_validate(payload["options"])
     background, text, muted = _colors(opts)
-    config = json.dumps({"json": f"{api_base}/public/widgets/{token}.json", "options": opts.model_dump()})
+    config = json.dumps({"json": f"{api_base}/public/widgets/{token}.json",
+                         "events": f"{api_base}/public/widgets/{token}/events", "options": opts.model_dump()})  # fmt: skip
     initial = json.dumps(payload).replace("</", "<\\/")
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -403,7 +406,11 @@ const sub=[o.show_artist?t.artists.map(a=>a.name).join(", "):"",o.show_album&&t.
 const bar=o.show_progress&&n.playback&&t.duration_ms&&o.layout==="expanded"?'<div class="b"><i style="width:'+(100*pos/t.duration_ms).toFixed(2)+'%"></i></div>':"";
 w.innerHTML=art+'<div class="m">'+(o.layout==="expanded"?'<div class="l">'+st+'</div>':"")+'<div class="t">'+esc(t.title)+'</div>'+(sub?'<div class="s">'+esc(sub)+'</div>':"")+bar+'</div>'}}
 async function refresh(){{try{{const r=await fetch(C.json,{{cache:"no-store"}});if(r.ok)D=await r.json()}}catch(e){{}}render()}}
-render();setInterval(refresh,15000);setInterval(render,1000);
+let P=null;function poll(on){{if(on&&!P){{P=setInterval(refresh,15000);refresh()}}else if(!on&&P){{clearInterval(P);P=null}}}}
+function live(){{if(!window.EventSource){{poll(true);return}}const es=new EventSource(C.events);
+const take=e=>{{try{{D=JSON.parse(e.data);render()}}catch(x){{}}}};es.addEventListener("snapshot",take);es.addEventListener("now_playing",take);
+es.onopen=()=>poll(false);es.onerror=()=>{{poll(true);if(es.readyState===2){{setTimeout(live,30000)}}}}}}
+render();live();setInterval(render,1000);
 </script></body></html>"""
 
 

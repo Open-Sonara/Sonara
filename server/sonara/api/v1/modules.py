@@ -10,6 +10,7 @@ from fastapi.responses import Response as RawResponse
 from pydantic import Field, model_validator
 
 from sonara.api.deps import DB, ClientIP, CurrentUser, no_demo, require
+from sonara.api.v1 import modules_data
 from sonara.core.errors import ValidationFailed
 from sonara.models import Module, User, WebhookDelivery, WebhookSubscription
 from sonara.schemas.common import Items, Schema, UTCDateTime
@@ -20,6 +21,7 @@ from sonara.services.modules import manifest as mf
 from sonara.services.modules import service as svc
 
 router = APIRouter(tags=["modules"])
+router.include_router(modules_data.router)  # inbox uploads and analysis results from modules
 Admin = Annotated[User, Depends(require("system.manage"))]
 Editor = Annotated[User, Depends(require("metadata.edit"))]
 
@@ -27,6 +29,8 @@ Editor = Annotated[User, Depends(require("metadata.edit"))]
 class ManifestIn(Schema):
     manifest: dict[str, Any] | None = None
     manifest_url: str | None = Field(default=None, max_length=1000)
+    # registering: the secret the module was started with (SONARA_MODULE_SECRET), when it has one
+    secret: str | None = Field(default=None, max_length=200)
 
     @model_validator(mode="after")
     def _one(self) -> ManifestIn:
@@ -72,6 +76,8 @@ class ModuleOut(Schema):
     events: list[str]
     warnings: list[str]
     problems: list[str]
+    # what the manifest says about network access (Sonara can't enforce it: see note)
+    network: dict[str, Any]
     enabled_at: UTCDateTime | None
     created_at: UTCDateTime
     updated_at: UTCDateTime
@@ -90,9 +96,10 @@ class ModuleDetailOut(ModuleOut):
 def _module(db: DB, module: Module, *, detail: bool = False) -> ModuleOut:
     try:
         parsed = mf.Manifest.model_validate(module.manifest)
-        warnings, problems = mf.warnings(parsed), mf.compatibility(parsed)
+        warnings, problems, network = mf.warnings(parsed), mf.compatibility(parsed), mf.network(parsed)
     except Exception:
         warnings, problems = [], ["The stored manifest is no longer valid; update the module."]
+        network = {"required": True, "enforced": False, "note": mf.NETWORK_NOTE}
     perms = [PermissionOut(id=p.permission, description=mf.PERMISSIONS.get(p.permission, ("",))[0], status=p.status,
                            decided_at=p.decided_at) for p in svc.permissions(db, module.id)]  # fmt: skip
     base = {
@@ -104,6 +111,7 @@ def _module(db: DB, module: Module, *, detail: bool = False) -> ModuleOut:
         "status": module.status, "official": module.official, "health": module.health,
         "health_checked_at": module.health_checked_at, "health_detail": module.health_detail, "last_error": module.last_error,
         "permissions": perms, "events": list(module.manifest.get("events") or []), "warnings": warnings, "problems": problems,
+        "network": network,
         "enabled_at": module.enabled_at, "created_at": module.created_at, "updated_at": module.updated_at,
     }  # fmt: skip
     if not detail:
@@ -140,9 +148,8 @@ def validate_manifest(body: ManifestIn, _: Admin) -> dict[str, Any]:
 def register_module(body: ManifestIn, db: DB, user: Admin) -> ModuleOut:
     """Register a running module by its manifest. It stays off until its permissions are reviewed and it's enabled."""
     data, source = body.load()
-    return _module(
-        db, svc.register(db, user, data, manifest_url=body.manifest_url, source=source), detail=True
-    )
+    module = svc.register(db, user, data, manifest_url=body.manifest_url, source=source, secret=body.secret)
+    return _module(db, module, detail=True)
 
 
 class RegistryInstallIn(Schema):
@@ -265,6 +272,17 @@ def update_module(module_id: str, body: ManifestIn, db: DB, user: Admin) -> Modu
 def check_module_health(module_id: str, db: DB, _: Admin) -> dict[str, Any]:
     module = svc.get(db, module_id)
     return {"health": svc.check_health(db, module), "detail": module.health_detail}
+
+
+class SecretIn(Schema):
+    secret: str = Field(min_length=1, max_length=200)
+
+
+@router.put("/modules/{module_id}/secret")
+def set_module_secret(module_id: str, body: SecretIn, db: DB, user: Admin) -> dict[str, Any]:
+    """Use the secret the module was started with (``SONARA_MODULE_SECRET``) for every request to it. An enabled
+    module is activated again with it."""
+    return {"warning": svc.set_secret(db, user, svc.get(db, module_id), body.secret)}
 
 
 @router.get("/modules/{module_id}/connection")

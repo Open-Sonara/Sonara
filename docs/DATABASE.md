@@ -40,7 +40,7 @@ This document is the design for the whole schema. Tables are created in the phas
 `id`, `code` (unique: `admin`, `library_manager`, `user`, `restricted`; `demo` is created for demo guests and removed when no guest is left after demo mode is turned off; `mod_…` roles belong to modules' service accounts), `name`, `description`, `is_system` (system roles cannot be deleted).
 
 ### `permissions` — Phase 1
-`code` text PK (e.g. `library.scan`), `description`.
+`code` text PK (e.g. `library.scan`), `description`. Migration 0043 adds `inbox.upload` (hand audio files to the Inbox over the API), granted to the `admin` and `library_manager` roles.
 
 ### `role_permissions` — Phase 1
 `role_id` FK → roles (cascade), `permission_code` FK → permissions (cascade). PK (role_id, permission_code).
@@ -496,6 +496,10 @@ Folder membership of a user's own playlists and folders stays in `playlists.fold
 **`module_health_records`**: the module's log. Columns: `id`, `module_id` (cascade), `kind`, `status`, `detail`, `duration_ms`, `created_at`. The last 500 entries per module are kept.
 
 **`module_field_values`**: (`module_id`, `field_id`, `entity_type`, `entity_id`) PK, `value`, `updated_by_id`, `updated_at`. There is no foreign key: values survive unregistering unless the module's data is removed.
+
+**`module_analysis_results`** (migration 0043): audio analysis results a module stored (`analysis:write`), kept apart from Sonara's own `audio_features` and never written into them. (`module_id`, `track_id` FK tracks cascade) PK, `module_version` (the module's version when stored), `values jsonb` (`bpm`, `key`, `mode`, `energy`, `danceability`, `valence`, `acousticness`, `instrumentalness`, `speechiness`, `loudness_lufs`, `confidence`, `labels`, `extra`; only what the module sent), `created_at`, `updated_at`; index on `track_id`. Like custom field values there is no foreign key to `modules`: results survive unregistering unless the module's data is removed.
+
+Removing a module's data (`DELETE /modules/{id}?remove_data=true`) deletes its rows in `module_field_values` and `module_analysis_results`, `track_external_ids` and `external_recording_identifiers` under its provider id (`mod_` + 12 hex characters of the SHA-256 of its id), `discovery_candidates` only it suggested (and removes it from the others' and from `user_discovery_preferences.providers`), and its candidates in open `track_recognitions`; it unlinks `followed_artists` and `compilation_sources` (provider set to null) and pauses `source_subscriptions` that used it. Its own rows (versions, permissions, configuration, log, deliveries, `module_assets`) go with the module in any case.
 
 **`webhook_subscriptions`**: `id`, `user_id` (cascade), `name`, `url_encrypted`, `url_hint`, `secret_encrypted`, `event_types varchar[]`, `enabled`, `failures`, `last_status`, `last_error`, `last_delivery_at`, timestamps.
 

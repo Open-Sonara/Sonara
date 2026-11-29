@@ -22,6 +22,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from sonara.core import outbound
+from sonara.models import ApiKey as ApiKeyModel
 from sonara.models import LibraryScan, Module, ModuleFieldValue, User, WebhookDelivery
 from sonara.services import hooks
 from sonara.services.library import scanner
@@ -73,6 +74,15 @@ class FakeNetwork:
         self.fail_hooks = False
         self.webhook_status = 200
         self.recognitions: list[dict[str, Any]] = []
+        self.secrets: dict[
+            str, str
+        ] = {}  # per module: what it was activated with, or started with (pre-shared)
+        self.verify_activation = (
+            False  # like the SDKs: refuse an activation that isn't signed with a known secret
+        )
+        self.timeout_paths: set[str] = set()
+        self.videos: list[Any] = []
+        self.video_requests: list[dict[str, Any]] = []
 
     def resolve(self, host: str, port: int, **_: Any) -> list[Any]:
         address = "172.18.0.5" if host == "example-module" else "93.184.216.34"
@@ -85,17 +95,34 @@ class FakeNetwork:
             self.webhook_events.append((dict(request.headers), request.content))
             return httpx.Response(self.webhook_status)
         path = request.url.path
-        if self.secret is not None and path != "/sonara/v1/activate":
-            expected = client.signature(self.secret, request.headers["x-sonara-timestamp"], request.method, path,
+        if path in self.timeout_paths:
+            raise httpx.ReadTimeout("no answer", request=request)
+        known = self.secrets.get(request.headers.get("x-sonara-module", ""), self.secret)
+        if known is not None and (path != "/sonara/v1/activate" or self.verify_activation):
+            expected = client.signature(known, request.headers["x-sonara-timestamp"], request.method, path,
                                         request.content)  # fmt: skip
-            assert hmac.compare_digest(expected, request.headers["x-sonara-signature"]), "bad signature"
+            signed = hmac.compare_digest(expected, request.headers["x-sonara-signature"])
+            if not signed and (path == "/sonara/v1/activate" or self.verify_activation):
+                return httpx.Response(401, json={"error": "bad signature"})  # like the SDKs
+            assert signed, "bad signature"
+        elif path == "/sonara/v1/activate" and self.verify_activation:
+            return httpx.Response(401, json={"error": "no secret yet"})
         body = json.loads(request.content) if request.content else {}
         if path == "/sonara/v1/health":
             return httpx.Response(200, json={"status": "ok", "version": "1.0.0"})
         if path == "/sonara/v1/activate":
             self.activations.append(body)
-            self.secret = body["secret"]
+            self.secret = self.secrets[body["module_id"]] = body["secret"]
             return httpx.Response(200, json={})
+        if path == "/sonara/v1/ui/settings/me":
+            return httpx.Response(200, json={"title": "Your scanner settings", "blocks": [
+                {"type": "text", "text": f"Settings for {request.headers.get('x-sonara-user')}"},
+                {"type": "input", "action": "save-folder", "placeholder": "Folder", "button": "Save"}]})  # fmt: skip
+        if path == "/sonara/v1/provider/get_music_videos":
+            self.video_requests.append(body)
+            if self.videos == "fail":
+                return httpx.Response(500, json={"error": "down"})
+            return httpx.Response(200, json={"videos": self.videos})
         if path in ("/sonara/v1/configure", "/sonara/v1/deactivate", "/sonara/v1/uninstall"):
             return httpx.Response(200, json={})
         if path == "/sonara/v1/hooks":
@@ -366,10 +393,50 @@ def test_module_lifecycle_hooks_extensions_and_isolation(lib: dict[str, Any], ne
         client.call(db, module, "GET", "/health")
     assert paused.value.code == "paused"
     db.commit()  # keep what the direct calls logged
+    # A failing, paused module doesn't touch playback: the library answers, the track streams (whole and in ranges),
+    # and playback reports are taken; none of it waits for the module or even calls it.
+    asked = len(net.requests)
     assert admin.get("/api/v1/tracks").status_code == 200
+    whole = admin.get(f"/api/v1/tracks/{track['id']}/stream")
+    assert (
+        whole.status_code == 200
+        and whole.headers["content-type"].startswith("audio/")
+        and len(whole.content) > 1000
+    )
+    part = admin.get(f"/api/v1/tracks/{track['id']}/stream", headers={"Range": "bytes=0-1023"})
+    assert part.status_code == 206 and part.content == whole.content[:1024]
+    from datetime import UTC, datetime
+
+    played = admin.post("/api/v1/playback/events", json={"client_event_id": "broken-1", "track_id": track["id"],
+                                                          "started_at": datetime.now(UTC).isoformat(), "played_ms": 0})  # fmt: skip
+    assert played.status_code in (200, 201, 202), played.text
+    assert (
+        admin.get(f"/api/v1/modules/{MODULE_ID}/ui/cards/status").status_code == 424
+    )  # its own card fails fast
+    assert len(net.requests) == asked  # paused: nothing was sent to it
     from sonara.core.redis import get_redis
 
     get_redis().delete(f"modules:paused:{MODULE_ID}")
+    # A module that stops answering (timeouts) is paused the same way, and playback still doesn't notice.
+    net.fail_hooks = False
+    net.timeout_paths = {"/sonara/v1/hooks", "/sonara/v1/health"}
+    db.refresh(module)
+    module.consecutive_failures = 0
+    for _ in range(client.PAUSE_AFTER):
+        with pytest.raises(client.ModuleCallError) as slow:
+            client.call(db, module, "POST", "/hooks", {"type": "ping"}, kind="hook", timeout=0.5)
+        assert slow.value.code == "timeout"
+    with pytest.raises(client.ModuleCallError) as paused:
+        client.call(db, module, "GET", "/health")
+    assert paused.value.code == "paused" and module.health == "unhealthy"
+    db.commit()
+    again = admin.get(f"/api/v1/tracks/{track['id']}/stream", headers={"Range": "bytes=0-1023"})
+    assert again.status_code == 206 and again.content == whole.content[:1024]
+    assert admin.post("/api/v1/playback/events", json={"client_event_id": "broken-2", "track_id": track["id"],
+                                                       "started_at": datetime.now(UTC).isoformat(),
+                                                       "played_ms": 0}).status_code in (200, 201, 202)  # fmt: skip
+    get_redis().delete(f"modules:paused:{MODULE_ID}")
+    net.timeout_paths = set()
     net.fail_hooks = False
     logs = admin.get(f"/api/v1/modules/{MODULE_ID}/logs").json()["items"]
     assert any(r["status"] == "error" and "HTTP 503" in (r["detail"] or "") for r in logs)
@@ -461,3 +528,496 @@ def test_event_webhooks(
     deliveries = admin.get(f"/api/v1/me/event-webhooks/{hooks_list[0]['id']}/deliveries").json()["items"]
     assert deliveries[0]["status"] == "failed" and deliveries[0]["response_status"] == 410
     assert admin.delete(f"/api/v1/me/event-webhooks/{hooks_list[0]['id']}").status_code == 204
+
+
+# --- Phase 27: completing §43 -------------------------------------------------------------------------------------
+
+
+def register_and_enable(admin: ApiClient, manifest: dict[str, Any], *, grant: list[str] | None = None,
+                        secret: str | None = None) -> dict[str, Any]:  # fmt: skip
+    body: dict[str, Any] = {"manifest": manifest}
+    if secret is not None:
+        body["secret"] = secret
+    registered = admin.post("/api/v1/modules", json=body)
+    assert registered.status_code == 201, registered.text
+    wanted = manifest.get("permissions") or []
+    granted = wanted if grant is None else grant
+    if wanted:
+        decided = admin.post(f"/api/v1/modules/{manifest['id']}/permissions",
+                             json={"grant": granted, "deny": [p for p in wanted if p not in granted]})  # fmt: skip
+        assert decided.status_code == 200, decided.text
+    enabled = admin.post(f"/api/v1/modules/{manifest['id']}/enable")
+    assert enabled.status_code == 200, enabled.text
+    return dict(enabled.json())
+
+
+def service_key(admin: ApiClient, module_id: str) -> dict[str, str]:
+    return {
+        "Authorization": f"Bearer {admin.get(f'/api/v1/modules/{module_id}/connection').json()['api_key']}"
+    }
+
+
+def test_settings_panels_network_and_pre_shared_secret(
+    lib: dict[str, Any], net: FakeNetwork, app: Any
+) -> None:
+    admin: ApiClient = lib["admin"]
+    manifest = copy.deepcopy(MANIFEST)
+    manifest["frontend"]["settings_panels"] = [
+        {"id": "mine", "title": "Scanner for you", "source": "/settings/me"},  # each person's own panel
+        {"id": "server", "title": "Scanner settings"},  # the module's own settings form, for administrators
+    ]
+    manifest["frontend"]["page_actions"].append(
+        {"id": "save-folder", "title": "Save", "action": "save-folder"}
+    )
+    bad = copy.deepcopy(manifest)
+    bad["frontend"]["settings_panels"][0]["component"] = "x"
+    fields = admin.post("/api/v1/modules/validate", json={"manifest": bad}).json()["error"]["details"][
+        "fields"
+    ]
+    assert "manifest.frontend.settings_panels.0.component" in fields
+    report = admin.post("/api/v1/modules/validate", json={"manifest": manifest}).json()
+    assert report["network"]["required"] is True and report["network"]["enforced"] is False
+    assert "can't enforce" in report["network"]["note"]
+    offline = copy.deepcopy(manifest)
+    offline["network"] = {"required": False}
+    assert (
+        admin.post("/api/v1/modules/validate", json={"manifest": offline}).json()["network"]["required"]
+        is False
+    )
+
+    # The module was started with its own secret and refuses activations it can't verify (like the SDKs do).
+    net.verify_activation = True
+    secret = "s3cret-the-module-was-started-with-0123456789"
+    net.secrets[MODULE_ID] = secret
+    assert admin.post("/api/v1/modules", json={"manifest": manifest, "secret": "short"}).status_code == 422
+    enabled = register_and_enable(admin, manifest, grant=["library:read", "events:subscribe", "playlists:read"],
+                                  secret=secret)  # fmt: skip
+    assert enabled["warning"] is None and net.activations[-1]["secret"] == secret
+    assert enabled["module"]["network"]["required"] is True
+    # A module that doesn't know the secret refuses, and the administrator is told what to do.
+    net.secrets[MODULE_ID] = "another-secret-the-module-has-0123456789abcdef"
+    reloaded = admin.post(f"/api/v1/modules/{MODULE_ID}/reload").json()
+    assert "SONARA_MODULE_SECRET" in reloaded["warning"]
+    assert admin.put(f"/api/v1/modules/{MODULE_ID}/secret", json={"secret": "x"}).status_code == 422
+    fixed = admin.put(f"/api/v1/modules/{MODULE_ID}/secret", json={"secret": net.secrets[MODULE_ID]})
+    assert fixed.status_code == 200 and fixed.json() == {"warning": None}
+    assert net.activations[-1]["secret"] == net.secrets[MODULE_ID]
+    assert admin.get(f"/api/v1/modules/{MODULE_ID}/connection").json()["secret"] == net.secrets[MODULE_ID]
+
+    # Settings panels: administrators see both; people only the module's own panel, with their own content.
+    panels = admin.get("/api/v1/modules/extensions").json()["items"][0]["settings_panels"]
+    assert [p["id"] for p in panels] == ["mine", "server"]
+    page = admin.get(f"/api/v1/modules/{MODULE_ID}/ui/settings/me").json()
+    assert page["title"] == "Your scanner settings" and page["blocks"][1]["type"] == "input"
+    admin.post(
+        "/api/v1/users", json={"username": "listener", "password": "listener-password", "roles": ["user"]}
+    )
+    with TestClient(app, base_url="http://testserver") as c:
+        person = login(c, "listener", "listener-password")
+        mine = person.get("/api/v1/modules/extensions").json()["items"][0]["settings_panels"]
+        assert [p["id"] for p in mine] == ["mine"]
+        shown = person.get(f"/api/v1/modules/{MODULE_ID}/ui/settings/me").json()
+        assert shown["blocks"][0]["text"].startswith("Settings for ")
+        assert (
+            person.get(f"/api/v1/modules/{MODULE_ID}").status_code == 403
+        )  # the settings form stays admin-only
+
+
+VIDEO_MODULE = "community.example.videos"
+VIDEO_MANIFEST: dict[str, Any] = {
+    "id": VIDEO_MODULE, "name": "Anime Videos", "version": "1.0.0", "sonara_api_version": "1", "runtime": "container",
+    "capabilities": ["music_video_provider"], "entrypoint": "http://example-module:8080",
+    "provider": {"name": "Anime Videos", "capabilities": ["music_videos"]},
+}  # fmt: skip
+
+
+def test_music_videos_from_a_module(lib: dict[str, Any], net: FakeNetwork, db: Session,
+                                    monkeypatch: pytest.MonkeyPatch) -> None:  # fmt: skip
+    from sonara.models import MusicVideo, Track, TrackVideoLink
+    from sonara.providers.catalog.module import provider_id
+    from sonara.services.settings import IntegrationSettings, get_group, put_group
+    from sonara.services.videos import service as videos
+
+    admin: ApiClient = lib["admin"]
+    monkeypatch.setattr(
+        videos, "_youtube_matches", lambda *a, **k: []
+    )  # YouTube's own search finds nothing here
+    report = admin.post("/api/v1/modules/validate", json={"manifest": VIDEO_MANIFEST}).json()
+    assert report["compatible"] and report["capabilities"][0]["id"] == "music_video_provider"
+    register_and_enable(admin, VIDEO_MANIFEST)
+    net.videos = [
+        {
+            "url": "https://www.youtube.com/watch?v=abcdefghijk",
+            "title": "Highway Band - Open Road (Official Video)",
+            "channel": "HighwayBandVEVO",
+            "duration_ms": 61_000,
+            "confidence": 0.9,
+            "official": True,
+        },
+        {
+            "url": "https://vimeo.com/123456789",
+            "title": "Highway Band - Open Road (Lyric Video)",
+            "channel": "fan uploads",
+            "duration_ms": 60_000,
+        },
+        {"url": "https://videos.example.com/watch/1", "title": "Open Road"},  # not a service Sonara can embed
+        {"url": "http://www.youtube.com/watch?v=zzzzzzzzzzz", "title": "Open Road"},  # not https
+        {
+            "url": "https://www.dailymotion.com/video/x8abcd1",
+            "title": "Another Song (Official Video)",
+            "channel": "HighwayBandVEVO",
+        },  # another song: Sonara's own score refuses it
+        {"title": "no address"},
+    ]
+    track = db.get(Track, uuid.UUID(lib["track"]["id"]))
+    assert track is not None
+    found = videos.match_track(db, track)
+    db.commit()
+    asked = net.video_requests[-1]["track"]
+    assert asked["title"] == "Open Road" and asked["artists"] == ["Highway Band"]
+    rows = {(v.source_kind, v.source_ref): row for row, v in db.execute(
+        select(TrackVideoLink, MusicVideo).join(MusicVideo, MusicVideo.id == TrackVideoLink.video_id))}  # fmt: skip
+    assert set(rows) == {("youtube", "abcdefghijk"), ("vimeo", "123456789")} and len(found) == 2
+    official, lyric = rows[("youtube", "abcdefghijk")], rows[("vimeo", "123456789")]
+    # Clearly the official video: confirmed, but never above the module's own confidence. The rest waits for review.
+    assert official.status == "confirmed" and official.confidence == 0.9 and official.same_recording is True
+    assert lyric.status == "suggested" and 0.5 <= lyric.confidence < 0.85
+    assert {item["video"]["source"] for item in videos.links_for(db, track.id)} == {"youtube", "vimeo"}
+    official_id = official.video_id
+
+    # A video service switched off here isn't suggested; a failing module is skipped without breaking matching.
+    cfg = get_group(db, "integrations", IntegrationSettings)
+    cfg.disabled_providers = ["vimeo"]
+    put_group(db, "integrations", cfg)
+    db.execute(TrackVideoLink.__table__.delete())
+    assert {r.video_id for r in videos.match_track(db, track)} == {official_id}
+    net.videos = "fail"  # type: ignore[assignment]
+    assert videos.match_track(db, track) == []
+    # The module's own service can be switched off like any integration.
+    cfg.disabled_providers = [provider_id(VIDEO_MODULE)]
+    put_group(db, "integrations", cfg)
+    before = len(net.video_requests)
+    assert videos.match_track(db, track) == [] and len(net.video_requests) == before
+
+
+SCANNER = "community.example.nas"
+SCANNER_MANIFEST: dict[str, Any] = {
+    "id": SCANNER, "name": "NAS Scanner", "version": "1.0.0", "sonara_api_version": "1", "runtime": "container",
+    "capabilities": ["library_scanner", "acquisition_provider"], "entrypoint": "http://example-module:8080",
+    "permissions": ["library:read", "library:scan", "inbox:upload"],
+}  # fmt: skip
+
+
+def test_modules_start_scans_and_hand_files_to_the_inbox(lib: dict[str, Any], net: FakeNetwork, db: Session,
+                                                         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:  # fmt: skip
+    from sonara.core.config import get_settings
+    from sonara.services.inbox import service as inbox
+
+    admin: ApiClient = lib["admin"]
+    monkeypatch.setattr(get_settings(), "inbox_dir", tmp_path / "inbox")
+    register_and_enable(admin, SCANNER_MANIFEST)
+    assert set(net.activations[-1]["scopes"]) == {"library:read", "library:scan", "inbox:write"}
+    key = service_key(admin, SCANNER)
+    c = admin.client
+
+    # Library scans: started and followed with library:scan (Sonara permission library.scan), nothing more.
+    started = c.post("/api/v1/library/scan", json={}, headers=key)
+    assert started.status_code == 202, started.text
+    assert c.get("/api/v1/library/scans", headers=key).status_code == 200
+    assert (
+        c.get("/api/v1/library/browse", params={"path": "/"}, headers=key).status_code == 403
+    )  # no host folders
+
+    # Files go to the Inbox over the API: refused while the Inbox is off, then checked and stored for processing.
+    song = tmp_path / "song.mp3"
+    make_mp3(song, title="Uploaded", artist="Upload Band", album="Sent", seconds=30)
+    data = song.read_bytes()
+
+    def upload(name: str, content: bytes, headers: dict[str, str] = key, **form: str) -> httpx.Response:
+        return c.post("/api/v1/inbox/uploads", files={"file": (name, content, "audio/mpeg")}, data=form,
+                      headers=headers)  # fmt: skip
+
+    assert upload("song.mp3", data).status_code == 409
+    current = admin.get("/api/v1/settings/inbox").json()
+    assert admin.put("/api/v1/settings/inbox", json={**current, "enabled": True}).status_code == 200
+    first = upload("../../etc/song.mp3", data)
+    assert first.status_code == 201, first.text
+    stored = first.json()
+    assert stored["batch"] == f"upload-{SCANNER}" and stored["path"] == f"upload-{SCANNER}/song.mp3"
+    assert stored["size_bytes"] == len(data) and stored["sha256"] == hashlib.sha256(data).hexdigest()
+    root = tmp_path / "inbox"
+    assert (root / stored["path"]).read_bytes() == data
+    second = upload("song.mp3", data, batch="Upload Band - Sent").json()  # an album's files share a batch
+    third = upload("song.mp3", data, batch="Upload Band - Sent").json()
+    assert (
+        second["path"] == "Upload Band - Sent/song.mp3" and third["path"] == "Upload Band - Sent/song (2).mp3"
+    )
+    assert upload("notes.txt", b"hello").status_code == 422
+    assert upload("empty.mp3", b"").status_code == 422
+    assert upload("song.mp3", data, batch="../outside").status_code == 422
+    assert not list(root.glob(".sonara-uploads/*"))  # no partial files left behind
+    # The Inbox finds them like any file dropped into its folder.
+    found = inbox.scan(inbox.settings(db), record_sizes=False)
+    assert {f.relative for f in found.ready + found.waiting} == {
+        stored["path"],
+        second["path"],
+        third["path"],
+    }
+    # When the Inbox waits for a marker, "complete" marks the batch.
+    current = admin.get("/api/v1/settings/inbox").json()
+    assert admin.put("/api/v1/settings/inbox", json={**current, "readiness": "marker"}).status_code == 200
+    assert upload("song.mp3", data, batch="Marked", complete="true").status_code == 201
+    assert (root / "Marked" / current["marker_name"]).exists()
+    assert upload("song.mp3", data, batch="Open", complete="false").status_code == 201
+    assert not (root / "Open" / current["marker_name"]).exists()
+
+    # Without the grant there's no way in; personal keys with inbox:write work for people allowed to upload.
+    reader = admin.post("/api/v1/me/api-keys", json={"name": "r", "scopes": ["library:read"]}).json()["token"]
+    assert upload("song.mp3", data, headers={"Authorization": f"Bearer {reader}"}).status_code == 403
+    writer = admin.post("/api/v1/me/api-keys", json={"name": "w", "scopes": ["inbox:write"]}).json()["token"]
+    assert upload("song.mp3", data, headers={"Authorization": f"Bearer {writer}"}).status_code == 201
+    assert (
+        admin.post("/api/v1/me/api-keys", json={"name": "a", "scopes": ["analysis:write"]}).status_code == 422
+    )
+    # Keys made before library:scan existed keep starting scans with library:write.
+    legacy = admin.post("/api/v1/me/api-keys", json={"name": "l", "scopes": ["library:write"]}).json()[
+        "token"
+    ]
+    assert (
+        c.post("/api/v1/library/scan", json={}, headers={"Authorization": f"Bearer {legacy}"}).status_code
+        == 202
+    )
+
+
+ANALYZER = "community.example.ai-genres"
+ANALYZER_MANIFEST: dict[str, Any] = {
+    "id": ANALYZER, "name": "AI Genres", "version": "2.1.0", "sonara_api_version": "1", "runtime": "container",
+    "capabilities": ["audio_analysis"], "entrypoint": "http://example-module:8080",
+    "permissions": ["library:read", "analysis:write"],
+}  # fmt: skip
+
+
+def test_analysis_results_from_modules(lib: dict[str, Any], net: FakeNetwork, db: Session) -> None:
+    from sonara.core.timeutil import utcnow
+    from sonara.models import AudioFeatures, ModuleAnalysisResult, Track
+
+    admin: ApiClient = lib["admin"]
+    track_id = lib["track"]["id"]
+    track = db.get(Track, uuid.UUID(track_id))
+    assert track is not None and track.primary_audio_file_id is not None
+    db.add(AudioFeatures(audio_file_id=track.primary_audio_file_id, analyzer_version=2, status="ok", file_size=1,
+                         file_mtime=utcnow(), bpm=120.0, musical_key="A", mode="minor", energy=0.4))  # fmt: skip
+    db.commit()
+    register_and_enable(admin, ANALYZER_MANIFEST)
+    key = service_key(admin, ANALYZER)
+    url = f"/api/v1/tracks/{track_id}/analysis/module"
+    c = admin.client
+    values = {"bpm": 128.0, "key": "A", "mode": "minor", "energy": 0.8, "danceability": 0.7,
+              "labels": ["Anime", "J-Pop", "Anime"], "extra": {"model": "genres-v3"}}  # fmt: skip
+    stored = c.put(url, json=values, headers=key)
+    assert stored.status_code == 200, stored.text
+    result = stored.json()
+    assert (
+        result["module_id"] == ANALYZER
+        and result["module"] == "AI Genres"
+        and result["module_version"] == "2.1.0"
+    )
+    assert result["values"]["labels"] == ["Anime", "J-Pop"]
+    # Where it disagrees with Sonara's own analysis, that's shown, not resolved silently; Sonara's values stay.
+    conflicts = {(x["field"], x["module"], x["sonara"]) for x in result["conflicts"]}
+    assert conflicts == {("bpm", 128.0, 120.0), ("energy", 0.8, 0.4)}
+    db.expire_all()
+    own = db.get(AudioFeatures, track.primary_audio_file_id)
+    assert own is not None and own.bpm == 120.0 and own.energy == 0.4
+    assert c.put(url, json={"bpm": 1000}, headers=key).status_code == 422
+    assert c.put(url, json={"tempo": 120}, headers=key).status_code == 422  # unknown fields are refused
+    assert c.put(url, json={"key": "H"}, headers=key).status_code == 422
+    # Only modules store results: not people, and not modules without the grant.
+    assert admin.put(url, json=values).status_code == 403
+    listed = admin.get(f"/api/v1/tracks/{track_id}/analysis/modules").json()["items"]
+    assert len(listed) == 1 and listed[0]["values"]["bpm"] == 128.0
+    assert c.get(f"/api/v1/tracks/{track_id}/analysis/modules", headers=key).status_code == 200
+    # A newer result replaces the module's own; removing it leaves nothing behind.
+    assert c.put(url, json={"bpm": 120.5}, headers=key).json()["conflicts"] == []
+    assert c.delete(url, headers=key).status_code == 204
+    db.expire_all()
+    assert db.scalar(select(ModuleAnalysisResult)) is None
+    admin.post(
+        f"/api/v1/modules/{ANALYZER}/permissions",
+        json={"grant": ["library:read"], "deny": ["analysis:write"]},
+    )
+    assert c.put(url, json=values, headers=service_key(admin, ANALYZER)).status_code == 403
+
+
+def test_removing_module_data(lib: dict[str, Any], net: FakeNetwork, db: Session) -> None:
+    from sonara.models import (
+        DiscoveryCandidate,
+        ExternalRecording,
+        ExternalRecordingIdentifier,
+        FollowedArtist,
+        ModuleAnalysisResult,
+        TrackExternalId,
+        TrackRecognition,
+    )
+    from sonara.providers.catalog.module import provider_id
+    from sonara.services.settings import IntegrationSettings, get_group, put_group
+
+    admin: ApiClient = lib["admin"]
+    grant = ["library:read", "events:subscribe", "playlists:read"]
+    register_and_enable(admin, MANIFEST, grant=grant)
+    pid = provider_id(MODULE_ID)
+    track_id = uuid.UUID(lib["track"]["id"])
+    user = db.scalar(select(User).where(User.username == "admin"))
+    assert user is not None
+    recognizer = f"module:{MODULE_ID}"
+
+    rec = ExternalRecording(
+        title="Open Road", artists=["Highway Band"], title_key="open road", artist_key="highway band"
+    )
+    other = ExternalRecording(title="Other", artists=["X"], title_key="other", artist_key="x")
+    db.add_all([rec, other])
+    db.flush()
+    db.add_all([
+        ModuleFieldValue(module_id=MODULE_ID, field_id="anidb", entity_type="track", entity_id=track_id, value="1"),
+        ModuleAnalysisResult(module_id=MODULE_ID, track_id=track_id, module_version="1.0.0", values={"bpm": 1.0}),
+        TrackExternalId(provider=pid, external_id="t1", track_id=track_id, source="url_import"),
+        TrackExternalId(provider="deezer", external_id="d1", track_id=track_id, source="url_import"),
+        ExternalRecordingIdentifier(provider=pid, external_id="t1", recording_id=rec.id),
+        DiscoveryCandidate(user_id=user.id, recording_id=rec.id, section="for_you", providers=[pid]),
+        DiscoveryCandidate(user_id=user.id, recording_id=other.id, section="for_you", providers=[pid, "deezer"]),
+        FollowedArtist(user_id=user.id, name="Highway Band", name_key="highway band", provider=pid, external_id="a1"),
+        TrackRecognition(track_id=track_id, status="review", reason="untagged", best_score=0.9,
+                         providers=["acoustid", recognizer[:24]],
+                         candidates=[{"provider": recognizer, "providers": [recognizer], "score": 0.9},
+                                     {"provider": "acoustid", "providers": ["acoustid", recognizer], "score": 0.6}]),
+    ])  # fmt: skip
+    cfg = get_group(db, "integrations", IntegrationSettings)
+    cfg.disabled_providers = [pid, "vimeo"]
+    put_group(db, "integrations", cfg)
+    db.commit()
+
+    # Unregistering without removing data keeps all of it.
+    assert admin.delete(f"/api/v1/modules/{MODULE_ID}").status_code == 204
+    db.expire_all()
+    assert (
+        db.scalar(select(ModuleFieldValue)) is not None
+        and db.scalar(select(ModuleAnalysisResult)) is not None
+    )
+    assert db.scalar(select(TrackExternalId).where(TrackExternalId.provider == pid)) is not None
+
+    register_and_enable(admin, MANIFEST, grant=grant)
+    assert admin.delete(f"/api/v1/modules/{MODULE_ID}", params={"remove_data": "true"}).status_code == 204
+    db.expire_all()
+    assert db.scalar(select(ModuleFieldValue)) is None and db.scalar(select(ModuleAnalysisResult)) is None
+    assert [r.provider for r in db.scalars(select(TrackExternalId))] == [
+        "deezer"
+    ]  # other services' links stay
+    assert db.scalar(select(ExternalRecordingIdentifier)) is None
+    assert [c.providers for c in db.scalars(select(DiscoveryCandidate))] == [["deezer"]]
+    followed = db.scalar(select(FollowedArtist))
+    assert followed is not None and followed.name == "Highway Band" and followed.provider is None
+    recognition = db.scalar(select(TrackRecognition))
+    assert recognition is not None and recognition.providers == ["acoustid"] and recognition.best_score == 0.6
+    assert [c["providers"] for c in recognition.candidates] == [["acoustid"]]
+    assert get_group(db, "integrations", IntegrationSettings).disabled_providers == ["vimeo"]
+    assert db.scalar(select(Module)) is None
+
+
+def test_module_service_accounts_receive_events(lib: dict[str, Any], net: FakeNetwork, db: Session) -> None:
+    from sonara.services import api_keys, events
+
+    admin: ApiClient = lib["admin"]
+    manifest = copy.deepcopy(MANIFEST)
+    manifest["permissions"] = ["library:read", "playback:read", "events:subscribe", "playlists:read"]
+    register_and_enable(admin, manifest)
+    module = db.get(Module, MODULE_ID)
+    assert module is not None and module.service_user_id is not None
+    account = module.service_user_id
+    key = service_key(admin, MODULE_ID)
+    person = db.scalar(select(User).where(User.username == "admin"))
+    assert person is not None
+
+    # Library events reach the module's account like everyone who sees the library.
+    assert account in events.library_users(db)
+    # People's playback reaches it only when they share their activity with modules, with whose it was.
+    start = events.current_seq(account)
+    events.publish(person.id, "playback.started", {"track_id": lib["track"]["id"], "playing": True})
+    assert events.since(account, start)[0] == []
+    admin.put("/api/v1/me/module-sharing", json={"share_activity": True})
+    events.publish(person.id, "playback.started", {"track_id": lib["track"]["id"], "playing": True})
+    events.publish(person.id, "workspace.updated", {"what": "layout"})  # never for modules
+    copies, _ = events.since(account, start)
+    assert [(e["type"], e["payload"]["user_id"]) for e in copies] == [("playback.started", str(person.id))]
+
+    # Its service key opens the WebSocket with exactly the channels its grants cover, and gets what it missed.
+    with admin.client.websocket_connect("/api/v1/ws", headers=key) as ws:
+        hello = ws.receive_json()
+        assert hello["type"] == "hello" and set(hello["channels"]) == {
+            "library",
+            "playback",
+            "playlist",
+            "workspace",
+        }
+        ws.receive_json()  # snapshot
+        ws.send_json({"type": "subscribe", "channels": ["library", "playback", "download"], "since": start})
+        assert ws.receive_json() == {
+            "type": "subscribed",
+            "channels": ["library", "playback"],
+            "denied": ["download"],
+        }
+        replayed = ws.receive_json()
+        assert replayed["type"] == "playback.started" and replayed["payload"]["user_id"] == str(person.id)
+        events.bus.deliver(
+            account, {"type": "library.track_added", "seq": 10_000, "payload": {"track_id": "t"}}
+        )
+        assert ws.receive_json()["type"] == "library.track_added"
+    # A key with only library:read (no playback) can use the event stream too; one without any channel can't.
+    reader = admin.post("/api/v1/me/api-keys", json={"name": "r", "scopes": ["library:read"]}).json()["token"]
+    with admin.client.websocket_connect("/api/v1/ws", headers={"Authorization": f"Bearer {reader}"}) as ws:
+        assert ws.receive_json()["channels"] == ["library", "workspace"]
+    library_only = db.scalar(select(ApiKeyModel).where(ApiKeyModel.name == "r"))
+    assert library_only is not None
+    api_keys.check(library_only, "GET", "/api/v1/events")  # no longer needs playback:read
+    stats = admin.post("/api/v1/me/api-keys", json={"name": "s", "scopes": ["statistics:read"]}).json()[
+        "token"
+    ]
+    assert admin.client.get("/api/v1/events", headers={"Authorization": f"Bearer {stats}"}).status_code == 403
+
+
+NOTIFIER = "community.example.discord"
+NOTIFIER_MANIFEST: dict[str, Any] = {
+    "id": NOTIFIER, "name": "Discord", "version": "1.0.0", "sonara_api_version": "1", "runtime": "container",
+    "capabilities": ["notification_integration"], "entrypoint": "http://example-module:8080",
+    "permissions": ["events:subscribe", "notifications:read"], "events": ["notification.created"],
+}  # fmt: skip
+
+
+def test_notification_modules(
+    lib: dict[str, Any], net: FakeNetwork, db: Session, dispatched: list[Any]
+) -> None:
+    from sonara.services import notifications
+
+    admin: ApiClient = lib["admin"]
+    register_and_enable(admin, NOTIFIER_MANIFEST)
+    person = db.scalar(select(User).where(User.username == "admin"))
+    assert person is not None
+    notifications.notify(db, person.id, "rewind", "Your Rewind is ready", "2026")
+    db.commit()
+    deliver_all(dispatched)
+    assert not [e for e in net.events if e["type"] == "notification.created"]  # not shared: nothing goes out
+    admin.put("/api/v1/me/module-sharing", json={"share_activity": True})
+    db.expire_all()
+    notifications.notify(db, person.id, "rewind", "Your Rewind is ready", "2027")
+    notifications.notify(db, person.id, "account", "New sign-in", "From a new device")  # never to modules
+    db.commit()
+    assert deliver_all(dispatched) == ["delivered"]
+    sent = [e for e in net.events if e["type"] == "notification.created"]
+    assert len(sent) == 1 and sent[0]["user_id"] == str(person.id)
+    assert {k: sent[0]["payload"][k] for k in ("category", "title", "body")} == {
+        "category": "rewind", "title": "Your Rewind is ready", "body": "2027"}  # fmt: skip
+    # Without notifications:read the module isn't asked.
+    admin.post(f"/api/v1/modules/{NOTIFIER}/permissions", json={"grant": ["events:subscribe"],
+                                                                "deny": ["notifications:read"]})  # fmt: skip
+    notifications.notify(db, person.id, "rewind", "Again", "")
+    db.commit()
+    assert deliver_all(dispatched) == []

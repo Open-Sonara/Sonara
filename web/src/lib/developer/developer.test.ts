@@ -8,7 +8,7 @@ import { handleProblem, keyState, parseDomains, publicUrls, scopeLabel, SCOPES, 
 
 describe("developer access", () => {
   it("labels every scope the server lists", () => {
-    const server = ["playback:read", "playback:write", "library:read", "library:write", "playlists:read", "playlists:write", "statistics:read", "downloads:read", "downloads:write"];
+    const server = ["playback:read", "playback:write", "library:read", "library:write", "playlists:read", "playlists:write", "statistics:read", "downloads:read", "downloads:write", "imports:write", "library:scan", "inbox:write"];
     expect(SCOPES.map((s) => s.value)).toEqual(server);
     expect(scopeLabel("playback:read")).toBe("Read playback");
     expect(scopeLabel("future:scope")).toBe("future:scope");
