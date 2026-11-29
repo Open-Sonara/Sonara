@@ -54,6 +54,8 @@ class Facts:
     disc_total: int | None = None
     year: int | None = None
     genres: list[str] = field(default_factory=list)
+    # spelling keys of the genres and of their parent genres in the taxonomy (filled by the inbox)
+    genre_keys: list[str] = field(default_factory=list)
     language: str | None = None
     codec: str = ""
     bitrate: int | None = None
@@ -119,6 +121,15 @@ class Facts:
 
 
 def matches(rule: InboxRule, facts: Facts) -> bool:
+    if rule.field == "genre" and rule.operator in ("equals", "in"):
+        # By the genre taxonomy: any spelling of a genre ("hip hop", "Hip-Hop"), and a parent genre matches its
+        # sub-genres ("Hip-hop" matches "Trap").
+        from sonara.services.metadata.genres import genre_key
+
+        spellings = rule.value.split(",") if rule.operator == "in" else [rule.value]
+        asked = {genre_key(o) for o in spellings if o.strip()}
+        keys = set(facts.genre_keys) or {genre_key(g) for g in facts.genres}
+        return bool(asked & keys)
     values = facts.value(rule.field)
     wanted = fold(rule.value)
     if rule.operator == "contains":

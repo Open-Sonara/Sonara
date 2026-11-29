@@ -218,13 +218,13 @@ class InboxWatcher:
     def _watch_until_changed(
         self, watched: dict[str, Path], targets: dict[str, tuple[Path, str | None]]
     ) -> None:
-        watch = self._watch
-        if watch is None:
-            from watchfiles import watch as watchfiles_watch
-
-            watch = watchfiles_watch
         checked = self._clock()
         try:
+            watch = self._watch
+            if watch is None:
+                from watchfiles import watch as watchfiles_watch
+
+                watch = watchfiles_watch
             for changes in watch(*watched.values(), stop_event=self.stop, rust_timeout=int(QUIET_S * 1000),
                                  yield_on_timeout=True, raise_interrupt=False, force_polling=False):  # fmt: skip
                 if changes:
@@ -234,7 +234,11 @@ class InboxWatcher:
                     return
                 if self._clock() - checked >= REFRESH_S:
                     checked = self._clock()
-                    latest = self.targets()
+                    try:
+                        latest = self.targets()
+                    except Exception:  # the database is briefly unreachable: keep watching what we have
+                        logger.warning("inbox watcher could not read the folders", exc_info=True)
+                        continue
                     _publish(self.states(latest))
                     if latest != targets:
                         return  # folders or settings changed: watch the new set

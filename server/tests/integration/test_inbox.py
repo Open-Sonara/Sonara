@@ -967,3 +967,56 @@ def test_scheduled_passes_bring_the_follow_up_check_forward(
     assert row is not None and row.next_run_at <= utcnow() + timedelta(
         seconds=65
     )  # brought forward (60 s wait)
+
+
+def test_watcher_with_real_filesystem_events(env: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    """watchfiles itself: a new file in a continuous folder queues a pass over that folder."""
+    import threading
+
+    from sonara.services.inbox import watch
+
+    put(env["admin"], env["cfg"], mode="continuous")
+    monkeypatch.setattr(watch, "QUIET_S", 0.3)
+    stop, got = threading.Event(), threading.Event()
+    sent: list[str] = []
+
+    def send(key: str) -> None:
+        sent.append(key)
+        got.set()
+
+    thread = threading.Thread(target=watch.InboxWatcher(stop, send=send, mounts="").run, daemon=True)
+    thread.start()
+    try:
+        deadline = time.monotonic() + 20
+        n = 0
+        while not got.is_set() and time.monotonic() < deadline:
+            (env["inbox"] / f"new-{n}.mp3").write_bytes(b"x" * 100)  # until the watcher has started
+            n += 1
+            got.wait(1.0)
+    finally:
+        stop.set()
+        thread.join(15)
+    assert sent and sent[0] == "main"
+    assert not thread.is_alive()
+
+
+def test_genre_rules_follow_the_taxonomy(env: dict[str, Any], db: Session, music_dir: Path,
+                                         dispatched: list[Any]) -> None:  # fmt: skip
+    """A rule on a genre matches every spelling of it and its sub-genres ("Hip Hop" catches "trap")."""
+    admin, root = env["admin"], env["inbox"]
+    rap = library(admin, music_dir, "Rap")
+    put(admin, env["cfg"], rules=[{"name": "Hip-hop", "priority": 1, "field": "genre", "operator": "equals",
+                                   "value": "Hip Hop", "root_id": rap["id"]}])  # fmt: skip
+    make_mp3(root / "a" / "1.mp3", title="Beat", artist="MC", album="Tape", track="1", genre="trap")
+    make_mp3(root / "b" / "1.mp3", title="Calm", artist="Quiet", album="Rest", track="1", genre="Jazz")
+    age_all(root)
+    run_id = start(admin, dispatched, "preview", env["settle"])
+    by_name = {i["source_path"]: i for i in items(admin, run_id=run_id)}
+    assert (
+        by_name["a/1.mp3"]["destination_root_id"] == rap["id"]
+        and by_name["a/1.mp3"]["details"]["rule"] == "Hip-hop"
+    )
+    assert by_name["b/1.mp3"]["destination_root_id"] == env["main_id"]
+    taxonomy = inbox.Taxonomy.load(db)
+    assert inbox.canonical_genres(taxonomy, ["hip hop", "TRAP"]) == ["Hip-hop", "Trap"]
+    assert "hiphop" in taxonomy.keys(["Trap"])

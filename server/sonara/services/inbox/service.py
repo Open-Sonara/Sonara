@@ -641,6 +641,25 @@ class Taxonomy:
         names = {gid: str(name) for gid, name in db.execute(select(Genre.id, Genre.name)).all()}
         return cls(GenreIndex.load(db), names)
 
+    def keys(self, values: list[str]) -> list[str]:
+        """Spelling keys of these genres and of every parent genre above them."""
+        from sonara.services.metadata.genres import genre_key
+
+        out: list[str] = []
+        for value in values:
+            key = genre_key(value)
+            if key and key not in out:
+                out.append(key)
+            genre_id = self.index.keys.get(key)
+            seen: set[uuid.UUID] = set()
+            while genre_id is not None and genre_id not in seen:
+                seen.add(genre_id)
+                genre_id = self.index.parents.get(genre_id)
+                parent = self.names.get(genre_id) if genre_id is not None else None
+                if parent and (parent_key := genre_key(parent)) not in out:
+                    out.append(parent_key)
+        return out
+
 
 def canonical_genres(taxonomy: Taxonomy | None, values: list[str]) -> list[str]:
     """Genre spellings as the taxonomy names them ("hip hop" -> "Hip-Hop", aliases to their genre); ignored
@@ -855,6 +874,7 @@ def analyze(db: Session, ctx: Context, item: InboxItem, found: Found, *, overrid
         if looked_up is not None:
             details["musicbrainz"] = looked_up
     facts.genres = canonical_genres(ctx.genres, facts.genres)
+    facts.genre_keys = ctx.genres.keys(facts.genres) if ctx.genres is not None else []
     facts.refresh_album_type()
     details["recognized"] = recognized
     details["changes"] = _changes(meta, facts)
@@ -1096,6 +1116,8 @@ def consolidate(db: Session, ctx: Context, analyses: list[Analysis]) -> None:
                 f.release_types = list(release_types)
             if genre:
                 f.genres = [genre, *(g for g in f.genres if g != genre)]
+                if ctx.genres is not None:
+                    f.genre_keys = ctx.genres.keys(f.genres)
             f.refresh_album_type()
         choices: list[tuple[uuid.UUID, str | None]] = []
         for m in members:
