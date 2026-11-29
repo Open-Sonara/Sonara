@@ -1,6 +1,6 @@
 "use client";
 
-import { Heart, ListEnd, ListStart, MoreHorizontal, Play, Shuffle } from "lucide-react";
+import { Heart, ListEnd, ListStart, MoreHorizontal, Pause, Play, Shuffle } from "lucide-react";
 import type { ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -12,6 +12,7 @@ import { useFavoriteIds, useToggleFavorite } from "@/lib/library/use-likes";
 import type { AddPayload } from "@/lib/library/use-playlists";
 import type { PlaybackContext } from "@/lib/player/types";
 import { cn } from "@/lib/utils";
+import { usePlayerStore } from "@/stores/player-store";
 import { useState } from "react";
 import { dropdownKit, type MenuKit } from "./menu-kit";
 import { MenuSheet, sheetKit, usePhone } from "./menu-sheet";
@@ -52,6 +53,12 @@ export function CollectionActions({
   const toggleFavorite = useToggleFavorite((favorite?.type ?? "album") as Exclude<FavoriteType, "track">, ids);
   const liked = favorite ? Boolean(favorites.data?.has(favorite.id)) : false;
   const cannotPlay = disabled || !playable;
+  // This collection is what the queue holds: Play continues where the listener is (its track and position) instead of
+  // starting over, and pauses while it plays. Shuffle always starts afresh.
+  const current = usePlayerStore((s) => (s.queue.length > 0 ? s.context : null));
+  const playing = usePlayerStore((s) => s.isPlaying);
+  const isCurrent = current !== null && current.type === context.type && (current.id ?? null) === (context.id ?? null);
+  const playLabel = isCurrent ? (playing ? "Pause" : "Resume") : "Play";
   const phone = usePhone();
   const [sheet, setSheet] = useState(false);
   const extra = (kit: MenuKit) => (typeof extraMenu === "function" ? extraMenu(kit) : extraMenu);
@@ -75,12 +82,16 @@ export function CollectionActions({
       <Button
         size="lg"
         className="h-11 gap-2 rounded-full px-5"
-        disabled={cannotPlay}
-        onClick={() => (onPlay ? onPlay(false) : playTracks(tracks, 0, { context, shuffle: false }))}
-        aria-label={`Play ${label}`}
+        disabled={cannotPlay && !isCurrent}
+        onClick={() => {
+          if (isCurrent) return playing ? usePlayerStore.getState().pause() : usePlayerStore.getState().play();
+          return onPlay ? onPlay(false) : playTracks(tracks, 0, { context, shuffle: false });
+        }}
+        aria-label={`${playLabel} ${label}`}
         data-testid="collection-play"
+        data-state={isCurrent ? (playing ? "playing" : "paused") : undefined}
       >
-        <Play className="size-4" fill="currentColor" aria-hidden /> Play
+        {isCurrent && playing ? <Pause className="size-4" fill="currentColor" aria-hidden /> : <Play className="size-4" fill="currentColor" aria-hidden />} {playLabel}
       </Button>
       <Button
         variant="outline"

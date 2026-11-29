@@ -274,6 +274,17 @@ describe("volume, seek and persistence", () => {
     expect(next.getState().isPlaying).toBe(false);
   });
 
+  it("reopens where the current track was, paused", async () => {
+    state().setQueue(tracks("a", "b"), 1);
+    state().setProgress(105, 285);
+    const next = createPlayerStore(pickFirst);
+    await next.persist.rehydrate();
+    expect(next.getState().index).toBe(1);
+    expect(next.getState().currentTime).toBe(105);
+    expect(next.getState().seekRequest?.time).toBe(105); // the engine seeks there once the track loads
+    expect(next.getState().isPlaying).toBe(false);
+  });
+
   it("ignores corrupt persisted data", async () => {
     localStorage.setItem("sonara.player", JSON.stringify({ state: { queue: [{ nope: true }], volume: "loud", index: 7 }, version: 1 }));
     const next = createPlayerStore(pickFirst);

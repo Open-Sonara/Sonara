@@ -361,6 +361,8 @@ export const createPlayerStore = (random: () => number = Math.random) =>
           shuffle: state.shuffle,
           repeat: state.repeat,
           context: state.context,
+          // Where the current track was: reopening Sonara puts the listener back there (paused).
+          currentTime: state.currentTime,
         }),
         merge: (persisted, current) => {
           const p = (persisted ?? {}) as Partial<PlayerData>;
@@ -368,6 +370,7 @@ export const createPlayerStore = (random: () => number = Math.random) =>
           const uids = new Set(queue.map((e) => e.uid));
           const baseOrder = Array.isArray(p.baseOrder) ? p.baseOrder.filter((u) => uids.has(u)) : [];
           const index = queue.length === 0 ? -1 : clamp(Number(p.index) || 0, 0, queue.length - 1);
+          const resumeAt = queue.length > 0 && typeof p.currentTime === "number" && Number.isFinite(p.currentTime) && p.currentTime > 0 ? p.currentTime : 0;
           return {
             ...current,
             queue,
@@ -380,6 +383,9 @@ export const createPlayerStore = (random: () => number = Math.random) =>
             context: queue.length > 0 && p.context && typeof p.context === "object" ? p.context : null,
             isPlaying: false,
             status: queue.length > 0 ? "loading" : "idle",
+            // The engine seeks there once the track has loaded.
+            currentTime: resumeAt,
+            seekRequest: resumeAt > 0 ? seekTo(resumeAt) : current.seekRequest,
           };
         },
       },
