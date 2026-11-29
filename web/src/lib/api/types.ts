@@ -1037,6 +1037,7 @@ export interface AcquisitionSettings {
   min_duration_s: number;
   max_duration_s: number;
   min_free_space_gb: number;
+  archive_open_license_only: boolean;
 }
 
 export interface MatchingSettings {

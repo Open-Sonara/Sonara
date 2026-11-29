@@ -5,8 +5,8 @@ refused, every redirect checked, the size limit enforced while streaming). Each 
 administrator's authorization:
 
 * **Jamendo** only downloads tracks whose artist allows downloads (``audiodownload_allowed``).
-* **Internet Archive** only downloads files of items with a Creative Commons or public-domain license, and never
-  access-restricted items.
+* **Internet Archive** only downloads files of items with a Creative Commons or public-domain license (unless an
+  administrator turned that rule off, or the item is the operator's demo playlist), and never access-restricted items.
 * **Feeds** only download an item's enclosure, the file the publisher distributes for download.
 * **SoundCloud** only downloads tracks their artist made downloadable, through the official API (app credentials).
 
@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import mimetypes
 import re
+from contextvars import ContextVar
 from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import unquote, urlsplit
@@ -190,6 +191,9 @@ class JamendoProvider(_Direct):
 
 # --- Internet Archive --------------------------------------------------------------------------------------------------
 
+# Whether this download needs an open license; the acquisition job sets it from Settings → Acquisition.
+ARCHIVE_OPEN_LICENSE_ONLY: ContextVar[bool] = ContextVar("archive_open_license_only", default=True)
+
 
 class ArchiveProvider(_Direct):
     id = "internet_archive"
@@ -259,9 +263,10 @@ class ArchiveProvider(_Direct):
         meta = data.get("metadata") or {}
         if str(meta.get("access-restricted-item", "")).lower() == "true" or data.get("is_dark"):
             raise AcquisitionError("This item is access-restricted.", "unavailable")
-        if archive.open_license(meta) is None:
+        if ARCHIVE_OPEN_LICENSE_ONLY.get() and archive.open_license(meta) is None:
             raise AcquisitionError(
-                "This item has no Creative Commons or public-domain license, so Sonara won't download it.",
+                "This item has no Creative Commons or public-domain license, so Sonara won't download it. An "
+                "administrator can allow unlicensed Internet Archive items in Settings → Acquisition.",
                 "policy",
             )
         return fetch_file(archive.file_url(identifier, name), workdir, progress, max_bytes=max_bytes)

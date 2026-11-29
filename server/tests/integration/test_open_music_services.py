@@ -293,6 +293,14 @@ def test_internet_archive_needs_an_open_license(setup: dict[str, Any], net: Fake
     job = admin.get(f"/api/v1/downloads/{r.json()['id']}").json()
     assert job["failure_kind"] == "policy" and "license" in job["message"]
 
+    # An administrator can allow items without one (Settings → Acquisition) and take responsibility for them.
+    cfg = admin.get("/api/v1/settings/acquisition").json()
+    assert cfg["archive_open_license_only"] is True
+    put = admin.put("/api/v1/settings/acquisition", json={**cfg, "archive_open_license_only": False})
+    assert put.status_code == 200, put.text
+    assert admin.post(f"/api/v1/downloads/{r.json()['id']}/retry").status_code == 200
+    assert run_jobs(db)[0] in {"completed", "skipped"}  # the fake archive serves Moth's audio again
+
 
 def test_feeds_import_subscribe_and_download(setup: dict[str, Any], net: FakeNet, db: Session,
                                             fake: FakeProvider) -> None:  # fmt: skip

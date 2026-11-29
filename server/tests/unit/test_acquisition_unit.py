@@ -113,3 +113,26 @@ def test_unique_path(tmp_path) -> None:  # type: ignore[no-untyped-def]
     (tmp_path / "A" / "song.mp3").write_bytes(b"")
     assert unique_path(tmp_path, "A/song.mp3") == "A/song (2).mp3"
     assert unique_path(tmp_path, "A/other.mp3") == "A/other.mp3"
+
+
+def test_demo_playlist_item_is_exempt_from_the_archive_license_rule(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The operator chose SONARA_DEMO_PLAYLIST, so its own item downloads without an open license.
+    from sonara.core.config import get_settings
+    from sonara.providers.acquisition.base import SourceRef
+    from sonara.services.acquisition import _demo_playlist_item
+
+    settings = get_settings()
+    moth = SourceRef(
+        "internet_archive",
+        "track",
+        "night_tapes/02 Moth.mp3",
+        "https://archive.org/download/night_tapes/02%20Moth.mp3",
+    )
+    monkeypatch.setattr(settings, "demo_mode", True)
+    monkeypatch.setattr(settings, "demo_playlist", "https://archive.org/details/night_tapes")
+    assert _demo_playlist_item(moth)
+    monkeypatch.setattr(settings, "demo_playlist", "https://archive.org/details/other_item")
+    assert not _demo_playlist_item(moth)
+    monkeypatch.setattr(settings, "demo_playlist", "https://archive.org/details/night_tapes")
+    monkeypatch.setattr(settings, "demo_mode", False)
+    assert not _demo_playlist_item(moth)

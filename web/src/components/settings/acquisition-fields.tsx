@@ -37,6 +37,12 @@ export function AcquisitionSettingsFields({ value, onChange, errors }: Props<Acq
           description="Requests from people without approval rights wait until someone who can approve accepts them."
           control={(p) => <Switch {...p} checked={value.require_approval} onCheckedChange={(v) => set("require_approval", v)} />}
         />
+        <SwitchRow
+          className="border-t"
+          title="Internet Archive: openly licensed items only"
+          description="Download archive items only when they carry a Creative Commons or public-domain license. When off, any item from an authorized source downloads, and you're responsible for having the right to copy it. The demo playlist (SONARA_DEMO_PLAYLIST) is always allowed."
+          control={(p) => <Switch {...p} checked={value.archive_open_license_only} onCheckedChange={(v) => set("archive_open_license_only", v)} />}
+        />
       </div>
       <FormField
         label="Destination library"
