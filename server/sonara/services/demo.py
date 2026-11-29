@@ -166,6 +166,16 @@ def ensure_playlist(db: Session) -> dict[str, Any]:
     if ref.provider == "spotify":
         return _remember({"state": "error", "message": "SONARA_DEMO_PLAYLIST: use a playlist Sonara can download "
                           "from (YouTube, Jamendo, the Internet Archive, SoundCloud or a feed), not Spotify."})  # fmt: skip
+    from sonara.services import acquisition
+
+    cfg = acquisition.settings(db)
+    if not cfg.enabled:
+        return _remember({"state": "error", "message": "Acquisition is turned off (Settings → Acquisition)."})
+    try:
+        acquisition.destination_root(db, cfg)
+    except SonaraError:
+        return _remember({"state": "error", "message": "Downloads need a writable, managed library folder "
+                          "(Administration → Library folders)."})  # fmt: skip
     sub = db.scalar(select(SourceSubscription).where(
         SourceSubscription.owner_id == operator.id, SourceSubscription.provider == ref.provider,
         SourceSubscription.source_kind == ref.kind, SourceSubscription.source_id == ref.id))  # fmt: skip
@@ -194,7 +204,7 @@ def ensure_playlist(db: Session) -> dict[str, Any]:
             playlist.name = sub.name = title[:200]
     db.flush()
     return _remember({"state": "ready", "playlist_id": str(playlist.id), "name": playlist.name,
-                      "subscription_id": str(sub.id)})  # fmt: skip
+                      "subscription_id": str(sub.id), "counts": subscriptions.status_counts(db, sub)})  # fmt: skip
 
 
 def _role(db: Session) -> Role:
