@@ -585,6 +585,16 @@ def _media_metadata(media: MediaInfo, job: DownloadJob) -> tuple[str, str, str |
     return job.artist or artist, job.title or title, media.album
 
 
+def _demo_playlist_item(ref: SourceRef) -> bool:
+    """Whether ``ref`` is a file of the Internet Archive item the operator chose as the demo playlist
+    (``SONARA_DEMO_PLAYLIST``): choosing it is the operator's decision, so the open-license rule doesn't apply."""
+    from sonara.providers.catalog.archive import DETAILS
+
+    settings = get_settings()
+    page = DETAILS.match((settings.demo_playlist or "").strip()) if settings.demo_mode else None
+    return bool(page and ref.provider == "internet_archive" and ref.id.split("/", 1)[0] == page[1])
+
+
 def _execute(job_id: uuid.UUID, workdir: Path) -> str:
     session_factory = get_sessionmaker()
     with session_factory() as db:
@@ -664,7 +674,15 @@ def _execute(job_id: uuid.UUID, workdir: Path) -> str:
             })  # fmt: skip
         return state != "cancelled"
 
-    downloaded = provider.acquire(ref, workdir, on_progress, max_bytes=cfg.max_file_size_mb * 1024 * 1024)
+    from sonara.providers.acquisition.direct import ARCHIVE_OPEN_LICENSE_ONLY
+
+    license_rule = ARCHIVE_OPEN_LICENSE_ONLY.set(
+        cfg.archive_open_license_only and not _demo_playlist_item(ref)
+    )
+    try:
+        downloaded = provider.acquire(ref, workdir, on_progress, max_bytes=cfg.max_file_size_mb * 1024 * 1024)
+    finally:
+        ARCHIVE_OPEN_LICENSE_ONLY.reset(license_rule)
     if _update(job_id, state="verifying", progress=1.0, speed_bps=None, eta_s=None) == "cancelled":
         return "cancelled"
     try:

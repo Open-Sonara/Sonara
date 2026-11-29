@@ -158,7 +158,7 @@ describe("Phase 4 settings validation", () => {
   });
 
   it("validates acquisition limits", () => {
-    const base = { enabled: true, paused: false, require_approval: true, destination_root_id: null, max_file_size_mb: 500, min_duration_s: 30, max_duration_s: 1800, min_free_space_gb: 5 };
+    const base = { enabled: true, paused: false, require_approval: true, destination_root_id: null, max_file_size_mb: 500, min_duration_s: 30, max_duration_s: 1800, min_free_space_gb: 5, archive_open_license_only: true };
     expect(validateAcquisitionSettings(base)).toEqual({});
     expect(validateAcquisitionSettings({ ...base, min_duration_s: 2000 })).toHaveProperty("max_duration_s");
     expect(validateAcquisitionSettings({ ...base, max_file_size_mb: 0 })).toHaveProperty("max_file_size_mb");

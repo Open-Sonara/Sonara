@@ -4,6 +4,15 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [1.0.3] - 2026-11-29
+
+### Changed
+- The Internet Archive's open-license rule is a setting: Settings → Acquisition → "Internet Archive: openly licensed items only" (`archive_open_license_only`, on by default). Turned off, any item from an authorized source downloads and the administrator is responsible for having the right to copy it. The demo playlist's own item (`SONARA_DEMO_PLAYLIST`) is always allowed, because the operator chose it.
+
+### Fixed
+- When YouTube refuses the server ("Sign in to confirm you're not a bot", common for servers in data centres), downloads and link previews say so plainly and are marked "Not available from the source" instead of an unexpected error. yt-dlp's advice to pass browser cookies isn't shown: Sonara doesn't sign in to YouTube.
+- Internet Archive links to an item's file list (`archive.org/download/<item>`, where "Download options" leads) are recognized, like its `archive.org/details/<item>` page.
+
 ## [1.0.2] - 2026-11-28
 
 ### Fixed

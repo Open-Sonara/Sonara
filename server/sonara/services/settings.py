@@ -199,6 +199,9 @@ class AcquisitionSettings(_Group):
     min_duration_s: int = Field(default=30, ge=0, le=3600)
     max_duration_s: int = Field(default=1800, ge=60, le=6 * 3600)
     min_free_space_gb: int = Field(default=5, ge=0, le=10_000)
+    # Internet Archive items download only with a Creative Commons or public-domain license. Turning this off
+    # makes the administrator responsible for what's downloaded from the archive, as for any authorized source.
+    archive_open_license_only: bool = True
 
     @model_validator(mode="after")
     def _durations(self) -> AcquisitionSettings:

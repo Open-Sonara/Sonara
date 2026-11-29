@@ -1061,7 +1061,7 @@ Acquisition only works for sources an administrator has authorized, and only int
 - `POST /acquisition/sources` body `{ scope_type: "video" | "track" | "playlist" | "channel" | "provider", url?, provider? (youtube | jamendo | internet_archive | soundcloud | feeds; for `provider` scope), label?, notes?, confirm_all? }` — `provider` (everything from that service) requires `confirm_all: true`. Channel grants are checked after resolving an item's channel. Per service:
   - YouTube: `video`, `playlist`, `channel` links.
   - Jamendo: `track` (a track link) or `channel` (an artist link). Tracks whose artist doesn't allow downloads always fail with `failure_kind: "policy"`.
-  - Internet Archive: `track` (an `archive.org/download/<item>/<file>` link) or `channel` (an `archive.org/details/<item>` item). Items without a Creative Commons or public-domain `licenseurl`, and access-restricted items, are never downloaded.
+  - Internet Archive: `track` (an `archive.org/download/<item>/<file>` link) or `channel` (an item: `archive.org/details/<item>`, or its file list `archive.org/download/<item>`). Items without a Creative Commons or public-domain `licenseurl` aren't downloaded while the acquisition setting `archive_open_license_only` is on (the default), except files of the demo playlist's item (`SONARA_DEMO_PLAYLIST`, chosen by the operator); access-restricted items never are.
   - Feeds: `channel` with the feed's address (it is fetched to check it is a feed); `track` for one item.
   - SoundCloud (needs app credentials): `track` (a track link, resolved through the API) or `channel` (an artist link). Only tracks whose artist made them downloadable are downloaded (`failure_kind: "policy"` otherwise); the API token goes only to `api.soundcloud.com`, never to the file host it redirects to.
 - `DELETE /acquisition/sources/{id}` (revoke).
@@ -1078,7 +1078,7 @@ Acquisition only works for sources an administrator has authorized, and only int
 - `POST /imports/youtube` (`imports.create`) body `{ url, name?, limit? }` → `201 Import` — enumerates a playlist or channel (metadata only) and matches it against the library like any other import.
 - `POST /imports/{id}/acquire` (`acquisition.request`) body `{ entry_ids?, all_unmatched? }` → `{ queued, already_present, not_authorized, jobs }`. A grant on the source playlist authorizes its entries. Completed acquisitions link the import entry (`decision: "acquired"`) and fill the applied playlist's slot in its original position.
 
-**Settings group `acquisition`**: `{ enabled, paused, require_approval, destination_root_id, max_file_size_mb, min_duration_s, max_duration_s, min_free_space_gb }`. Requests from users without `acquisition.approve` (and future automatic subscription acquisitions) wait in `awaiting_approval` while `require_approval` is on.
+**Settings group `acquisition`**: `{ enabled, paused, require_approval, destination_root_id, max_file_size_mb, min_duration_s, max_duration_s, min_free_space_gb, archive_open_license_only }`. `archive_open_license_only` (default `true`): Internet Archive items download only with a Creative Commons or public-domain license; when off, the administrator is responsible for what is copied. Requests from users without `acquisition.approve` (and future automatic subscription acquisitions) wait in `awaiting_approval` while `require_approval` is on.
 
 ## Subscriptions (synchronized sources) ✅ (`imports.create`; automatic downloads also need `acquisition.request`)
 
