@@ -125,6 +125,8 @@ export function SubscriptionFields({
   mode,
   canAcquire,
   canAuthorize,
+  folderField,
+  sources,
 }: {
   state: SubscriptionFormState;
   onChange: (patch: Partial<SubscriptionFormState>) => void;
@@ -132,6 +134,10 @@ export function SubscriptionFields({
   mode: "create" | "edit";
   canAcquire: boolean;
   canAuthorize: boolean;
+  /** Where the playlist goes (shown after the name when creating). */
+  folderField?: ReactNode;
+  /** Several sources at once: shown instead of the link and name (each keeps its own). */
+  sources?: ReactNode;
 }) {
   const cronError = state.schedule === "custom" ? validateCron(state.cron) : null;
   const downloadsApply = canAcquire && state.mode !== "metadata_only";
@@ -144,7 +150,9 @@ export function SubscriptionFields({
 
   return (
     <div className="grid gap-5">
+      {mode === "create" && sources && section("Sources", sources)}
       {mode === "create" &&
+        !sources &&
         section(
           "Source",
           <>
@@ -170,9 +178,12 @@ export function SubscriptionFields({
             </FormField>
           </>,
         )}
-      <FormField label="Name" optional={mode === "create"} error={errors.name} hint={mode === "create" ? "Defaults to the playlist, channel or feed title." : undefined}>
-        {(control) => <Input {...control} value={state.name} onChange={(e) => onChange({ name: e.target.value })} />}
-      </FormField>
+      {!sources && (
+        <FormField label="Name" optional={mode === "create"} error={errors.name} hint={mode === "create" ? "Defaults to the playlist, channel or feed title." : undefined}>
+          {(control) => <Input {...control} value={state.name} onChange={(e) => onChange({ name: e.target.value })} />}
+        </FormField>
+      )}
+      {mode === "create" && folderField}
 
       <ChoiceGroup
         legend="What to do"

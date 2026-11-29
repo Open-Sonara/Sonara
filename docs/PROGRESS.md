@@ -235,6 +235,7 @@ An audit of §40–47 against the code (five reviewers, one per area) found part
 | Item | Status | Notes |
 |------|--------|-------|
 | Full lyrics view (`/lyrics`) with personal display choices (preferences.lyrics: where the button opens lyrics, background from artwork, theme or own colour with readable text, size, alignment, dimming, following); "Full view" from the side panel; back and forward buttons on horizontal rows | ✅ | Unit and component tests (lyrics-display, LyricsPage, ScrollRow) |
+| Spotify playlists into folders: a folder choice on the Spotify list (none, existing, new, or by name: "December 2026 Playlist" → "2026 Playlist"), multi-select Import/Monitor, a folder field on New subscription and Create playlist; `folder_id`/`folder_name` on Spotify import, apply and subscription create | ✅ | `test_spotify.py` (folders test), vitest `folders.test.ts`, `spotify-playlists.test.tsx` |
 | Resume: the position in the current track survives closing the browser; Play on the album or playlist being listened to resumes it (Resume/Pause) | ✅ | Unit tests (player store rehydration, CollectionActions) |
 | The web player names WAV and Ogg Vorbis as playable, so they aren't transcoded | ✅ | Unit test; e2e compilations and Spectrum play WAV on a server without FFmpeg |
 | `server/scripts/demo_library.py`: a library of made-up music for demos, screenshots and real-audio tests | ✅ | e2e Spectrum checks the visualizer's frequency bands with its album "Saltwater" |

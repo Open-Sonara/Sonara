@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import time
+import uuid
 from collections.abc import Iterator
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
@@ -228,6 +229,58 @@ def test_import_by_link_matches_by_isrc(connected: ApiClient, setup: dict[str, A
     )
     assert refused.status_code == 422
     assert "own or collaborate" in refused.json()["error"]["message"]
+
+
+def test_imported_and_monitored_playlists_go_into_folders(connected: ApiClient, db: Session) -> None:
+    link = f"https://open.spotify.com/playlist/{OWNED}"
+    year = connected.post("/api/v1/playlist-folders", json={"name": "2026 Playlist"}).json()
+
+    def folders() -> dict[str, str]:
+        return {f["name"]: f["id"] for f in connected.get("/api/v1/playlists").json()["folders"]}
+
+    def imported(**folder: Any) -> dict[str, Any]:
+        r = connected.post("/api/v1/imports/spotify", json={"url": link, **folder})
+        assert r.status_code == 201, r.text
+        db.expire_all()
+        for batch_id in list(db.scalars(select(ImportBatch.id).where(ImportBatch.state == "queued"))):
+            import_service.run_matching(batch_id)
+        return r.json()
+
+    def apply(batch: dict[str, Any], **body: Any) -> str | None:
+        r = connected.post(f"/api/v1/imports/{batch['id']}/apply", json=body)
+        assert r.status_code == 200, r.text
+        return r.json()["playlist"]["folder_id"]
+
+    # An existing folder, remembered on the import until its playlist is created.
+    chosen = imported(folder_id=year["id"])
+    assert (chosen["folder_id"], chosen["folder_name"]) == (year["id"], None)
+    assert apply(chosen) == year["id"]
+    # A folder by name: the existing one regardless of case, otherwise made when the playlist is created.
+    assert apply(imported(folder_name="2026 playlist")) == year["id"]
+    later = imported(folder_name="2025 Playlist")
+    assert later["folder_name"] == "2025 Playlist"
+    assert "2025 Playlist" not in folders()
+    assert apply(later) == folders()["2025 Playlist"]
+    # Applying can change the choice, or clear it.
+    assert apply(imported(folder_name="2025 Playlist"), folder_id=None) is None
+    assert apply(imported(), folder_name="2024 Playlist") == folders()["2024 Playlist"]
+    # Someone else's (or a missing) folder, and both at once, are refused.
+    missing = connected.post("/api/v1/imports/spotify", json={"url": link, "folder_id": str(uuid.uuid4())})
+    assert missing.status_code == 422
+    both = connected.post(
+        "/api/v1/imports/spotify", json={"url": link, "folder_id": year["id"], "folder_name": "x"}
+    )
+    assert both.status_code == 422
+
+    # A monitored playlist is created right away, in the folder.
+    sub = connected.post("/api/v1/subscriptions", json={"url": link, "folder_name": "2026 PLAYLIST"})
+    assert sub.status_code == 201, sub.text
+    playlist = connected.get(f"/api/v1/playlists/{sub.json()['playlist_id']}").json()
+    assert playlist["folder_id"] == year["id"]
+    refused = connected.post("/api/v1/subscriptions", json={"url": f"https://open.spotify.com/playlist/{FOLLOWED}",
+                                                            "folder_id": str(uuid.uuid4())})  # fmt: skip
+    assert refused.status_code == 422
+    assert list(folders()) == ["2026 Playlist", "2025 Playlist", "2024 Playlist"]
 
 
 def test_import_by_link_requires_connection(setup: dict[str, Any], fake_spotify: FakeSpotify) -> None:

@@ -143,6 +143,8 @@ def create(
     max_entries: int,
     authorize_source: bool = False,
     ip_address: str | None = None,
+    folder_id: uuid.UUID | None = None,
+    folder_name: str | None = None,
 ) -> SourceSubscription:
     ref = _parse_source(db, user, url)
     if authorize_source and ref.provider == "spotify":
@@ -174,8 +176,9 @@ def create(
     display = (name or "").strip()[:200] or (
         _feed_title(ref) if ref.provider == "feeds" else f"{label} {ref.kind} {ref.id}"
     )
+    folder = playlist_service.folder_for(db, user, folder_id=folder_id, folder_name=folder_name)
     playlist = playlist_service.create_playlist(
-        db, user, name=display, description=f"Synchronized from {label}."
+        db, user, name=display, description=f"Synchronized from {label}.", folder_id=folder
     )
     playlist.kind = "source_managed"
     sub = SourceSubscription(

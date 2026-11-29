@@ -84,6 +84,9 @@ class SubscriptionIn(Schema):
     max_duration_s: int | None = Field(default=None, ge=1, le=6 * 3600)
     max_entries: int = Field(default=500, ge=1, le=5000)
     authorize_source: bool = False
+    # Where the mirrored playlist goes: one of the user's folders, or a top-level folder by name (made if missing).
+    folder_id: uuid.UUID | None = None
+    folder_name: str | None = Field(default=None, max_length=100)
 
 
 class SubscriptionUpdateIn(Schema):
@@ -186,7 +189,7 @@ def create_subscription(body: SubscriptionIn, db: DB, user: Subscriber, ip: Clie
         db, user, url=body.url, name=body.name, mode=body.mode, acquisition_mode=body.acquisition_mode,
         schedule=body.schedule, cron=body.cron, removal_policy=body.removal_policy,
         min_duration_s=body.min_duration_s, max_duration_s=body.max_duration_s, max_entries=body.max_entries,
-        authorize_source=body.authorize_source, ip_address=ip,
+        authorize_source=body.authorize_source, ip_address=ip, folder_id=body.folder_id, folder_name=body.folder_name,
     )  # fmt: skip
     return SubscriptionOut.build(db, sub)
 

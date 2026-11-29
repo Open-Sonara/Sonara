@@ -32,7 +32,9 @@ import type { AcquireResult, ImportDecisionAction, ImportEntry, ImportEntryStatu
 import { useCurrentUser } from "@/lib/auth/auth-provider";
 import { hasPermission } from "@/lib/auth/permissions";
 import { importPollInterval, isImportActive, sourceLabel, type MatchThresholds } from "@/lib/imports/match-explain";
-import { invalidatePlaylist } from "@/lib/library/use-playlists";
+import { invalidatePlaylist, usePlaylistsIndex } from "@/lib/library/use-playlists";
+import { FolderPicker } from "@/components/playlists/folder-picker";
+import { folderFields, savedTarget, targetFor, type FolderChoice } from "@/lib/playlists/folders";
 import { formatDateTime } from "@/lib/utils/format";
 
 type Filter = "all" | ImportEntryStatus;
@@ -103,8 +105,14 @@ function ApproveDialog({ item, thresholds, open, onOpenChange }: { item: Playlis
 function ApplyDialog({ item, open, onOpenChange }: { item: PlaylistImport; open: boolean; onOpenChange: (o: boolean) => void }) {
   const queryClient = useQueryClient();
   const [name, setName] = useState(item.name);
+  const folders = usePlaylistsIndex().data?.folders ?? [];
+  // The folder chosen at import (e.g. from Spotify), until changed here.
+  const [folder, setFolder] = useState<FolderChoice | null>(null);
+  const shown = folder ?? savedTarget(item, folders);
   const apply = useMutation({
-    mutationFn: () => importsApi.apply(item.id, name.trim() || undefined),
+    mutationFn: () =>
+      // Untouched, the server uses the folder chosen at import; a change replaces it (null = the top level).
+      importsApi.apply(item.id, name.trim() || undefined, folder ? { folder_id: null, ...folderFields(targetFor(folder, "", folders)) } : undefined),
     onSuccess: ({ import: updated, playlist }) => {
       queryClient.setQueryData(queryKeys.importDetail(item.id), updated);
       invalidatePlaylist(queryClient, playlist.id);
@@ -136,6 +144,9 @@ function ApplyDialog({ item, open, onOpenChange }: { item: PlaylistImport; open:
           </DialogHeader>
           <FormField label="Playlist name">
             {(control) => <Input {...control} value={name} onChange={(e) => setName(e.target.value)} />}
+          </FormField>
+          <FormField label="Folder" optional>
+            {(control) => <FolderPicker {...control} value={shown} onChange={setFolder} folders={folders} />}
           </FormField>
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>

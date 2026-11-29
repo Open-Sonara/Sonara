@@ -188,6 +188,7 @@ import type {
   ExportFormat,
   FavoriteTrackItem,
   FavoriteType,
+  FolderFields,
   HistoryItem,
   Integration,
   Invite,
@@ -924,13 +925,14 @@ export const importsApi = {
   text: (body: { name: string; text: string; after_match?: ImportAfterMatch }) => api.post<PlaylistImport>("/imports/text", body),
   youtube: (body: { url: string; name?: string; limit?: number; after_match?: ImportAfterMatch }) => api.post<PlaylistImport>("/imports/youtube", body),
   /** Import a Spotify playlist by link through the user’s Spotify connection. */
-  spotify: (body: { url: string; name?: string; after_match?: ImportAfterMatch }) => api.post<PlaylistImport>("/imports/spotify", body),
+  spotify: (body: { url: string; name?: string; after_match?: ImportAfterMatch } & FolderFields) => api.post<PlaylistImport>("/imports/spotify", body),
   decide: (id: string, entryId: string, body: { action: ImportDecisionAction; track_id?: string }) =>
     api.post<ImportEntry>(`/imports/${enc(id)}/entries/${enc(entryId)}/decision`, body),
   approve: (id: string, minScore?: number) =>
     api.post<PlaylistImport>(`/imports/${enc(id)}/approve`, minScore === undefined ? {} : { min_score: minScore }),
-  apply: (id: string, name?: string) =>
-    api.post<{ import: PlaylistImport; playlist: Playlist }>(`/imports/${enc(id)}/apply`, name ? { name } : {}),
+  /** Creates the playlist. Folder fields, when given, replace the folder chosen at import (`folder_id: null` = top level). */
+  apply: (id: string, name?: string, folder?: FolderFields) =>
+    api.post<{ import: PlaylistImport; playlist: Playlist }>(`/imports/${enc(id)}/apply`, { ...(name ? { name } : {}), ...folder }),
   retry: (id: string) => api.post<PlaylistImport>(`/imports/${enc(id)}/retry`),
   cancel: (id: string) => api.post<PlaylistImport>(`/imports/${enc(id)}/cancel`),
   /** Deletes the import and its entries; a playlist created from it is kept. */

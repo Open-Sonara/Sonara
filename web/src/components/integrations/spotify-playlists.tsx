@@ -1,29 +1,42 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ExternalLink, FileDown, ListMusic, RefreshCw, Rss } from "lucide-react";
+import { ExternalLink, FileDown, Folder, ListMusic, RefreshCw, Rss, X } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
-import { NewSubscriptionDialog } from "@/components/subscriptions/new-subscription-dialog";
+import { FolderPicker } from "@/components/playlists/folder-picker";
+import { NewSubscriptionDialog, type SubscriptionSource } from "@/components/subscriptions/new-subscription-dialog";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { FormField } from "@/components/ui/form-field";
 import { EmptyState, ErrorState, ListSkeleton } from "@/components/ui/states";
 import { importsApi, spotifyApi } from "@/lib/api/endpoints";
 import { queryKeys } from "@/lib/api/query-keys";
-import type { SpotifyPlaylist } from "@/lib/api/types";
+import type { PlaylistFolder, SpotifyPlaylist } from "@/lib/api/types";
 import { MONITOR_RESTRICTION, playlistOwnerLabel, spotifyErrorMessage } from "@/lib/integrations/spotify";
+import { usePlaylistsIndex } from "@/lib/library/use-playlists";
+import { NO_FOLDER, folderFields, folderLabel, targetFor, type FolderChoice, type FolderTarget } from "@/lib/playlists/folders";
 import { cn } from "@/lib/utils";
 
 const RESTRICTION_ID = "spotify-playlist-restriction";
 
 function PlaylistRow({
   playlist,
+  folder,
+  folders,
+  selected,
+  onSelect,
   importing,
   busy,
   onImport,
   onMonitor,
 }: {
   playlist: SpotifyPlaylist;
+  folder: FolderTarget;
+  folders: PlaylistFolder[];
+  selected: boolean;
+  onSelect: (selected: boolean) => void;
   importing: boolean;
   busy: boolean;
   onImport: () => void;
@@ -36,12 +49,24 @@ function PlaylistRow({
   ]
     .filter(Boolean)
     .join(" · ");
+  const folderName = blocked ? null : folderLabel(folder, folders);
   return (
     <li
-      className={cn("flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border bg-background/40 px-3 py-2.5", blocked && "bg-muted/30")}
+      className={cn(
+        "flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border bg-background/40 px-3 py-2.5",
+        blocked && "bg-muted/30",
+        selected && "border-brand/60 bg-brand/5",
+      )}
       data-testid="spotify-playlist"
       data-restricted={blocked || undefined}
     >
+      <Checkbox
+        checked={selected}
+        onCheckedChange={(v) => onSelect(v === true)}
+        disabled={blocked}
+        aria-label={`Select “${playlist.name}”`}
+        aria-describedby={blocked ? RESTRICTION_ID : undefined}
+      />
       {/* Cover art is not shown: the gateway's CSP only allows images from Sonara itself. */}
       <span className={cn("grid size-10 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground", blocked && "opacity-60")} aria-hidden>
         <ListMusic className="size-5" />
@@ -65,6 +90,15 @@ function PlaylistRow({
           {meta}
           {blocked && " · followed, can’t be read"}
         </span>
+        {folderName && (
+          <span className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground" data-testid="spotify-playlist-folder">
+            <Folder className="size-3.5 shrink-0" aria-hidden />
+            <span className="truncate">
+              Goes into {folderName}
+              {folder.kind === "new" && " (new folder)"}
+            </span>
+          </span>
+        )}
       </div>
       <div className="flex shrink-0 gap-2">
         <Button
@@ -77,7 +111,7 @@ function PlaylistRow({
         >
           <FileDown aria-hidden /> {importing ? "Importing…" : "Import"}
         </Button>
-        <Button type="button" size="sm" variant="outline" disabled={blocked} aria-describedby={blocked ? RESTRICTION_ID : undefined} onClick={onMonitor}>
+        <Button type="button" size="sm" variant="outline" disabled={blocked || busy} aria-describedby={blocked ? RESTRICTION_ID : undefined} onClick={onMonitor}>
           <Rss aria-hidden /> Monitor
         </Button>
       </div>
@@ -85,11 +119,15 @@ function PlaylistRow({
   );
 }
 
-/** The signed-in user's Spotify playlists, with one-time import and monitoring. */
+/** The signed-in user's Spotify playlists, with one-time import and monitoring, one at a time or several at once. */
 export function SpotifyPlaylists() {
   const router = useRouter();
   const queryClient = useQueryClient();
-  const [monitor, setMonitor] = useState<SpotifyPlaylist | null>(null);
+  const folders = usePlaylistsIndex().data?.folders ?? [];
+  const [choice, setChoice] = useState<FolderChoice>(NO_FOLDER);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [monitor, setMonitor] = useState<SubscriptionSource[] | null>(null);
+  const [progress, setProgress] = useState(0);
   const playlists = useQuery({
     queryKey: queryKeys.spotifyPlaylists,
     queryFn: async () => {
@@ -103,8 +141,16 @@ export function SpotifyPlaylists() {
     },
     retry: false,
   });
+  const target = (playlist: SpotifyPlaylist) => targetFor(choice, playlist.name, folders);
+  const folderReady = () => {
+    if (choice.kind === "new" && !choice.name.trim()) {
+      toast.error("Name the new folder first, or choose another.");
+      return false;
+    }
+    return true;
+  };
   const importPlaylist = useMutation({
-    mutationFn: (playlist: SpotifyPlaylist) => importsApi.spotify({ url: playlist.url }),
+    mutationFn: (playlist: SpotifyPlaylist) => importsApi.spotify({ url: playlist.url, ...folderFields(target(playlist)) }),
     onSuccess: (created) => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.imports });
       toast.success(`Importing “${created.name}”`);
@@ -112,6 +158,31 @@ export function SpotifyPlaylists() {
     },
     onError: (error) => toast.error(spotifyErrorMessage(error, "Couldn’t import that playlist.")),
   });
+  // Several at once, one after another; each import's page then creates its playlist in the chosen folder.
+  const importMany = useMutation({
+    mutationFn: async (list: SpotifyPlaylist[]) => {
+      const failed: string[] = [];
+      for (const [i, playlist] of list.entries()) {
+        setProgress(i + 1);
+        try {
+          await importsApi.spotify({ url: playlist.url, ...folderFields(target(playlist)) });
+        } catch (error) {
+          failed.push(`${playlist.name}: ${spotifyErrorMessage(error, "couldn’t import")}`);
+        }
+      }
+      return { started: list.length - failed.length, failed };
+    },
+    onSuccess: ({ started, failed }) => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.imports });
+      setSelected(new Set());
+      if (failed.length) toast.error(`Couldn’t import ${failed.length}: ${failed.join(" · ")}`);
+      if (started) {
+        toast.success(`Importing ${started} playlist${started === 1 ? "" : "s"}`);
+        router.push("/imports");
+      }
+    },
+  });
+  const busy = importPlaylist.isPending || importMany.isPending;
 
   if (playlists.isPending) return <ListSkeleton rows={4} />;
   if (playlists.isError) {
@@ -125,8 +196,21 @@ export function SpotifyPlaylists() {
   }
 
   const items = [...playlists.data.items].sort((a, b) => Number(b.can_monitor) - Number(a.can_monitor));
-  const readable = items.filter((p) => p.can_monitor).length;
-  const blocked = items.length - readable;
+  const readable = items.filter((p) => p.can_monitor);
+  const blocked = items.length - readable.length;
+  const chosen = readable.filter((p) => selected.has(p.id));
+  const toggle = (id: string, on: boolean) =>
+    setSelected((current) => {
+      const next = new Set(current);
+      if (on) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  const sorted = choice.kind === "auto" ? readable.filter((p) => target(p).kind !== "none") : [];
+  const autoFolders = new Set(sorted.map((p) => folderLabel(target(p), folders)?.toLocaleLowerCase()));
+  const monitorPlaylists = (list: SpotifyPlaylist[]) => {
+    if (folderReady()) setMonitor(list.map((p) => ({ url: p.url, name: p.name, folder: target(p) })));
+  };
 
   if (items.length === 0) {
     return <EmptyState icon={ListMusic} title="No playlists on this Spotify account" description="Playlists you create or follow on Spotify appear here." />;
@@ -136,34 +220,78 @@ export function SpotifyPlaylists() {
     <div className="grid min-w-0 gap-3" data-testid="spotify-playlists">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-sm text-muted-foreground">
-          {items.length.toLocaleString()} playlist{items.length === 1 ? "" : "s"} · {readable.toLocaleString()} can be imported or monitored
+          {items.length.toLocaleString()} playlist{items.length === 1 ? "" : "s"} · {readable.length.toLocaleString()} can be imported or monitored
         </p>
         <Button type="button" size="sm" variant="ghost" onClick={() => void playlists.refetch()} disabled={playlists.isFetching}>
           <RefreshCw className={cn(playlists.isFetching && "animate-spin")} aria-hidden /> Refresh
         </Button>
       </div>
+      <FormField
+        label="Put new playlists in"
+        hint={
+          choice.kind === "auto"
+            ? sorted.length > 0
+              ? `${sorted.length.toLocaleString()} playlist${sorted.length === 1 ? "" : "s"} named after a month go into ${autoFolders.size.toLocaleString()} folder${autoFolders.size === 1 ? "" : "s"}; the rest go to the top level. A folder that doesn’t exist yet is made with its first playlist.`
+              : "None of these playlist names has a month and a year, so they go to the top level."
+            : "Applies to Import and Monitor below. A new folder is made with the first playlist that goes in it."
+        }
+        className="max-w-xl"
+      >
+        {(control) => <FolderPicker {...control} value={choice} onChange={setChoice} folders={folders} allowAuto />}
+      </FormField>
       {blocked > 0 && (
         <p id={RESTRICTION_ID} className="rounded-lg border bg-background/40 px-3 py-2 text-xs text-muted-foreground">
           {MONITOR_RESTRICTION}
         </p>
+      )}
+      {readable.length > 0 && (
+        <div className="flex min-h-9 flex-wrap items-center gap-x-3 gap-y-2 px-3" data-testid="spotify-selection">
+          <Checkbox
+            checked={chosen.length === 0 ? false : chosen.length === readable.length ? true : "indeterminate"}
+            onCheckedChange={(v) => setSelected(v === true ? new Set(readable.map((p) => p.id)) : new Set())}
+            aria-label="Select every playlist that can be imported"
+          />
+          <span className="text-sm text-muted-foreground" aria-live="polite">
+            {chosen.length > 0 ? `${chosen.length.toLocaleString()} selected` : "Select playlists to import or monitor several at once"}
+          </span>
+          {chosen.length > 0 && (
+            <div className="ml-auto flex flex-wrap gap-2">
+              <Button type="button" size="sm" disabled={busy} onClick={() => folderReady() && importMany.mutate(chosen)}>
+                <FileDown aria-hidden /> {importMany.isPending ? `Importing ${progress} of ${chosen.length}…` : `Import ${chosen.length}`}
+              </Button>
+              <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => monitorPlaylists(chosen)}>
+                <Rss aria-hidden /> Monitor {chosen.length}
+              </Button>
+              <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => setSelected(new Set())}>
+                <X aria-hidden /> Clear
+              </Button>
+            </div>
+          )}
+        </div>
       )}
       <ul className="grid gap-2">
         {items.map((playlist) => (
           <PlaylistRow
             key={playlist.id}
             playlist={playlist}
+            folder={target(playlist)}
+            folders={folders}
+            selected={selected.has(playlist.id)}
+            onSelect={(on) => toggle(playlist.id, on)}
             importing={importPlaylist.isPending && importPlaylist.variables?.id === playlist.id}
-            busy={importPlaylist.isPending}
-            onImport={() => importPlaylist.mutate(playlist)}
-            onMonitor={() => setMonitor(playlist)}
+            busy={busy}
+            onImport={() => folderReady() && importPlaylist.mutate(playlist)}
+            onMonitor={() => monitorPlaylists([playlist])}
           />
         ))}
       </ul>
       <NewSubscriptionDialog
         open={monitor !== null}
         onOpenChange={(open) => !open && setMonitor(null)}
-        initialUrl={monitor?.url}
-        initialName={monitor?.name}
+        initialUrl={monitor?.[0]?.url}
+        initialName={monitor?.length === 1 ? monitor[0].name : undefined}
+        initialFolder={monitor?.length === 1 ? monitor[0].folder : undefined}
+        sources={monitor ?? undefined}
       />
     </div>
   );

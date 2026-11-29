@@ -847,6 +847,15 @@ export interface PlaylistImport {
   after_match?: ImportAfterMatch;
   /** Downloads requested by "download" on a YouTube playlist import (its own videos). */
   after_match_result?: { queued: number; already_present: number; not_authorized: number } | null;
+  /** The folder the playlist goes into when it's created: one of yours, or a name found or made then. */
+  folder_id?: UUID | null;
+  folder_name?: string | null;
+}
+
+/** Where a new playlist goes: one of your folders, or a top-level folder by name (made if there's none yet). */
+export interface FolderFields {
+  folder_id?: UUID | null;
+  folder_name?: string | null;
 }
 
 /** One-time imports: match only, then look for the missing tracks, or download them too. */
@@ -1126,7 +1135,7 @@ export interface SubscriptionSettingsBody {
   max_entries?: number | null;
 }
 
-export interface CreateSubscriptionRequest extends SubscriptionSettingsBody {
+export interface CreateSubscriptionRequest extends SubscriptionSettingsBody, FolderFields {
   url: string;
   /** Authorize the playlist/channel for downloads in the same step (`acquisition.manage`). */
   authorize_source?: boolean;

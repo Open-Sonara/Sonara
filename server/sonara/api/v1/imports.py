@@ -43,6 +43,9 @@ class ImportOut(Schema):
     # What was chosen to happen after matching: match only, look for sources, or download (see after_match.py).
     after_match: Literal["match", "find", "download"] = "match"
     after_match_result: dict[str, int] | None = None
+    # The folder the playlist goes into when it's created: one of the user's folders, or a name to find or make.
+    folder_id: uuid.UUID | None = None
+    folder_name: str | None = None
 
     @classmethod
     def from_batch(cls, b: ImportBatch) -> ImportOut:
@@ -65,6 +68,8 @@ class ImportOut(Schema):
             find={k: v for k, v in (b.options or {}).get("find", {}).items() if k != "entry_ids"} or None,
             after_match=(b.options or {}).get("after_match", "match"),
             after_match_result=(b.options or {}).get("after_match_result"),
+            folder_id=(b.options or {}).get("folder_id"),
+            folder_name=(b.options or {}).get("folder_name"),
         )
 
 
@@ -135,7 +140,13 @@ class ApproveIn(Schema):
     min_score: int | None = Field(default=None, ge=0, le=100)
 
 
-class ApplyIn(Schema):
+class FolderChoiceIn(Schema):
+    # One of the user's playlist folders, or the name of a top-level folder to use (made if there's none yet).
+    folder_id: uuid.UUID | None = None
+    folder_name: str | None = Field(default=None, max_length=100)
+
+
+class ApplyIn(FolderChoiceIn):
     name: str | None = Field(default=None, min_length=1, max_length=200)
 
 
@@ -170,7 +181,7 @@ def import_text(body: TextImportIn, db: DB, user: Importer) -> ImportOut:
     return ImportOut.from_batch(batch)
 
 
-class SpotifyImportIn(Schema):
+class SpotifyImportIn(FolderChoiceIn):
     url: str = Field(min_length=1, max_length=2048)
     name: str | None = Field(default=None, max_length=200)
     after_match: AfterMatchIn = "match"
@@ -220,6 +231,7 @@ def import_spotify_url(body: SpotifyImportIn, db: DB, user: Importer) -> ImportO
         ],
     )
     batch = svc.create_batch(db, user, imported, source_ref=remote.url)
+    svc.set_folder(db, batch, user, folder_id=body.folder_id, folder_name=body.folder_name)
     next_step.plan(db, batch, user, body.after_match)
     return ImportOut.from_batch(batch)
 
@@ -308,6 +320,8 @@ def apply(batch_id: uuid.UUID, body: ApplyIn, db: DB, user: Importer) -> ApplyOu
     from sonara.api.v1._playlists import playlist_out
 
     batch = svc.get_batch(db, user, batch_id)
+    if body.model_fields_set & {"folder_id", "folder_name"}:  # sent: replaces the folder chosen at import
+        svc.set_folder(db, batch, user, folder_id=body.folder_id, folder_name=body.folder_name)
     playlist = svc.apply(db, batch, user, name=body.name)
     return ApplyOut(import_=ImportOut.from_batch(batch), playlist=playlist_out(db, user, playlist))
 

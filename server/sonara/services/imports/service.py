@@ -25,6 +25,7 @@ from sonara.models import (
     LibraryRoot,
     Playlist,
     PlaylistEntry,
+    PlaylistFolder,
     Track,
     User,
 )
@@ -79,6 +80,51 @@ def create_batch(
     db.flush()
     dispatch.enqueue_after_commit(db, "imports.match", queue="interactive", batch_id=str(batch.id))
     return batch
+
+
+def set_folder(
+    db: Session, batch: ImportBatch, user: User, *, folder_id: uuid.UUID | None, folder_name: str | None
+) -> None:
+    """Remember the folder the playlist goes into when it's created (a folder named here is made only then).
+
+    Neither given clears an earlier choice (the playlist goes to the top level).
+    """
+    name = (folder_name or "").strip()
+    if folder_id is not None and name:
+        raise ValidationFailed({"folder_name": ["choose a folder or name a new one, not both"]})
+    if folder_id is not None:
+        playlist_service.folder_for(db, user, folder_id=folder_id)  # checks it's the user's own
+    options = {k: v for k, v in (batch.options or {}).items() if k not in ("folder_id", "folder_name")}
+    if folder_id is not None:
+        options["folder_id"] = str(folder_id)
+    elif name:
+        options["folder_name"] = name[:100]
+    batch.options = options
+    db.flush()
+
+
+def folder_of(db: Session, batch: ImportBatch) -> tuple[uuid.UUID | None, str | None]:
+    """The folder chosen for the playlist: an existing one (id, name), or (None, a name to find or make on apply)."""
+    options = batch.options or {}
+    raw = options.get("folder_id")
+    if raw:
+        try:
+            folder = db.get(PlaylistFolder, uuid.UUID(str(raw)))
+        except ValueError:
+            folder = None
+        # A folder deleted since is forgotten: the playlist goes to the top level.
+        return (
+            (folder.id, folder.name)
+            if folder is not None and folder.owner_id == batch.owner_id
+            else (None, None)
+        )
+    name = options.get("folder_name")
+    return None, (name if isinstance(name, str) and name.strip() else None)
+
+
+def _folder_on_apply(db: Session, batch: ImportBatch, user: User) -> uuid.UUID | None:
+    folder_id, name = folder_of(db, batch)
+    return folder_id if folder_id is not None else playlist_service.folder_for(db, user, folder_name=name)
 
 
 def get_batch(db: Session, user: User, batch_id: uuid.UUID) -> ImportBatch:
@@ -413,7 +459,11 @@ def apply(
             _sync_playlist(db, batch)
             return playlist
     playlist = playlist_service.create_playlist(
-        db, user, name=name or batch.name, description=batch.description
+        db,
+        user,
+        name=name or batch.name,
+        description=batch.description,
+        folder_id=_folder_on_apply(db, batch, user),
     )
     playlist.kind = "imported"
     entries = list(

@@ -272,6 +272,35 @@ def _own_folder(db: Session, folder_id: uuid.UUID | None, user: User) -> Playlis
     return folder
 
 
+def folder_for(
+    db: Session, user: User, *, folder_id: uuid.UUID | None = None, folder_name: str | None = None
+) -> uuid.UUID | None:
+    """The folder a new playlist goes into: one of the user's folders, or a top-level one found or made by name.
+
+    A name matches an existing top-level folder regardless of case, so importing "November 2026 Playlist" and
+    "December 2026 Playlist" into "2026 Playlist" one after the other fills one folder.
+    """
+    if folder_id is not None and folder_name:
+        raise ValidationFailed({"folder_name": ["choose a folder or name a new one, not both"]})
+    if folder_id is not None:
+        _own_folder(db, folder_id, user)
+        return folder_id
+    name = (folder_name or "").strip()
+    if not name:
+        return None
+    existing = db.scalar(
+        select(PlaylistFolder.id)
+        .where(
+            PlaylistFolder.owner_id == user.id,
+            PlaylistFolder.parent_id.is_(None),
+            func.lower(PlaylistFolder.name) == name.lower(),
+        )
+        .order_by(PlaylistFolder.position, PlaylistFolder.id)
+        .limit(1)
+    )
+    return existing if existing is not None else create_folder(db, user, name=name, parent_id=None).id
+
+
 def _last_playlist_position(db: Session, user: User, folder_id: uuid.UUID | None) -> str | None:
     cond = Playlist.folder_id.is_(None) if folder_id is None else Playlist.folder_id == folder_id
     return db.scalar(select(func.max(Playlist.position)).where(Playlist.owner_id == user.id, cond))
