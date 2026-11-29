@@ -20,6 +20,9 @@ services:
       # The same path inside and outside the container, so folders jobs mount into containers exist on the host.
       RUNNER_WORKDIR: /srv/sonara-ci/work
       CONFIGURED_ACTIONS_RUNNER_FILES_DIR: /srv/sonara-ci/config
+      # Required with a kept registration (the image refuses to start without it): the runner stays registered
+      # when the container stops. To remove it, delete it on GitHub and empty /srv/sonara-ci/config.
+      DISABLE_AUTOMATIC_DEREGISTRATION: "true"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - /srv/sonara-ci/work:/srv/sonara-ci/work

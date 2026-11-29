@@ -56,7 +56,7 @@ No dedicated machine? [docker-compose.yml](docker-compose.yml) runs the runner a
 3. Once the runner shows as Idle, set `CI_RUNNER` to `self-hosted`, as in step 4 above.
 
 How it differs from setup.sh:
-- The token is only needed the first time. The registration is kept in `/srv/sonara-ci/config` on the host.
+- The token is only needed the first time. The registration is kept in `/srv/sonara-ci/config` on the host, and the runner stays registered when the container stops. To remove it, delete it under Settings → Actions → Runners and empty that folder.
 - The runner runs jobs as root. Jobs install Chromium's libraries themselves, and the end-to-end stack runs Sonara as user 1000.
 - The runner uses the host's network, so jobs reach their containers on `localhost`. Its work folder has the same path, `/srv/sonara-ci/work`, inside and outside the container.
 - It runs one job at a time. For two at once, add a second service with another `RUNNER_NAME` and its own work folder.
