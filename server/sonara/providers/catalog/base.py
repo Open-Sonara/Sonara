@@ -166,7 +166,10 @@ class Provider:
     def get_recommendations(self, seed: str, *, limit: int = 20) -> list[ExternalTrack]:
         raise self._unsupported("get_recommendations")
 
-    def get_music_videos(self, track: ExternalTrack) -> list[dict[str, Any]]:
+    def get_music_videos(
+        self, track: ExternalTrack, *, recording_id: str | None = None, limit: int = 5
+    ) -> list[dict[str, Any]]:
+        """Videos of a track (``music_videos``); module providers answer this (see the video matcher)."""
         raise self._unsupported("get_music_videos")
 
     def get_preview(self, track_id: str) -> str | None:

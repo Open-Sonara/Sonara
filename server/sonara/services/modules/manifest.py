@@ -29,22 +29,23 @@ CAPABILITIES: dict[str, str] = {
     "discovery_provider": "catalog provider interface (search, lookups, recommendations)",
     "metadata_provider": "catalog provider interface (lookups) and events",
     "external_service": "catalog provider interface",
-    "music_video_provider": "catalog provider interface (music videos)",
+    "music_video_provider": "catalog provider interface (get_music_videos: YouTube, Vimeo or Dailymotion videos of a "
+    "track, suggested for review like Sonara's own matches)",
     "recognition_provider": "recognition interface (identify fingerprints; audio clips with recognition:audio)",
-    "acquisition_provider": "events and the Inbox: authorized files are handed over through the inbox folder",
-    "library_scanner": "events and the REST API (imports, library)",
-    "filesystem_integration": "events and the Inbox",
-    "storage_integration": "events and the REST API",
-    "notification_integration": "events",
+    "acquisition_provider": "events and the Inbox: authorized files are uploaded to the Inbox (inbox:upload)",
+    "library_scanner": "events and the REST API (library scans with library:scan, files to the Inbox with inbox:upload)",
+    "filesystem_integration": "events and the Inbox: files are uploaded to the Inbox (inbox:upload)",
+    "storage_integration": "not available: Sonara has no storage backend interface; libraries are local folders",
+    "notification_integration": "events (notification.created, with notifications:read)",
     "automation_integration": "events and the REST API",
     "ui_extension": "declarative user-interface extensions, slots and (with ui:custom_code) sandboxed components",
-    "audio_analysis": "events and the REST API",
+    "audio_analysis": "events and the REST API (analysis results, with analysis:write)",
     "recommendation_engine": "catalog provider interface (recommendations) and discovery sections",
     "export_provider": "events, the REST API and context actions",
     "theme": "declarative theme colors",
     "authentication_integration": "not available: modules can't sign people in",
 }
-UNSUPPORTED_CAPABILITIES = {"authentication_integration"}
+UNSUPPORTED_CAPABILITIES = {"authentication_integration", "storage_integration"}
 
 # What a module may be granted. Each maps to Sonara permissions of its service account and API key scopes.
 PERMISSIONS: dict[str, tuple[str, tuple[str, ...], tuple[str, ...]]] = {
@@ -70,7 +71,18 @@ PERMISSIONS: dict[str, tuple[str, tuple[str, ...], tuple[str, ...]]] = {
     "ui:custom_code": ("Show its own interface code (custom components) in people's browsers, in a sandbox without "
                        "network access or access to Sonara; only the files listed in its manifest, checked by checksum.",
                        (), ()),
+    "library:scan": ("Start library scans and see their progress.", ("library.view", "library.scan"),
+                     ("library:scan",)),
+    "inbox:upload": ("Hand audio files to the Inbox, which checks them and sorts them into the library like any "
+                     "other file.", ("inbox.upload",), ("inbox:write",)),
+    "analysis:write": ("Store audio analysis results for tracks (tempo, key, energy…). Sonara keeps them apart from "
+                       "its own analysis and never replaces its own values with them.", ("library.view",),
+                       ("analysis:write",)),
+    "notifications:read": ("Receive the notifications of people who share their activity with modules (not account "
+                           "and security notifications), to pass them on elsewhere.", (), ()),
 }  # fmt: skip
+# Scopes only modules' service keys get (personal API keys can't use the endpoints behind them).
+MODULE_ONLY_SCOPES = ("analysis:write",)
 
 # Events modules (and event webhooks) can receive. scope: system events, or user events (one person's activity).
 HOOK_EVENTS: dict[str, tuple[str, str]] = {
@@ -93,6 +105,7 @@ HOOK_EVENTS: dict[str, tuple[str, str]] = {
     "rewind.generated": ("user", "statistics:read"),
     "user.created": ("system", "users:read"),
     "system.started": ("system", "events:subscribe"),
+    "notification.created": ("user", "notifications:read"),
 }
 
 THEME_COLORS = frozenset({"background", "surface", "surface_alt", "text", "text_muted", "accent", "accent_text",
@@ -146,6 +159,10 @@ REFRESH_S = (30, 86400, 300)  # minimum, maximum, default
 ASSET_PATH = r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,80}(/[A-Za-z0-9][A-Za-z0-9_.-]{0,80}){0,3}$"
 PROVIDER_CAPABILITIES = ("track_search", "album_search", "artist_search", "playlist_import", "catalog_metadata",
                          "artwork", "music_videos", "audio_previews", "recommendations")  # fmt: skip
+CONFIG_KEY = r"^[a-z][a-z0-9_]{0,39}$"
+MAX_CONFIG_FIELDS = 40
+NETWORK_NOTE = ("Sonara can't enforce this: it doesn't run modules. Limit the module's network access where it runs "
+                "(for example, an internal-only Docker network).")  # fmt: skip
 SONARA_PERMISSIONS = ("library.view", "library.stream", "library.manage", "library.scan", "metadata.edit",
                       "playlists.create", "imports.create", "acquisition.request", "acquisition.approve",
                       "system.view", "system.manage")  # fmt: skip
@@ -316,9 +333,17 @@ class Theme(_Strict):
         return {k: v.lower() for k, v in value.items()}
 
 
+class SettingsPanel(_Item):
+    """A panel in Settings. With a ``source``: the module's blocks, for each person (Settings → Module settings; its
+    ``input`` and ``button`` blocks run page actions, so a module keeps per-person settings itself). Without one: the
+    module's own settings form (``config_schema``), for administrators."""
+
+    source: str | None = Field(default=None, pattern=SOURCE)
+
+
 class Frontend(_Strict):
     sidebar: list[SidebarItem] = Field(default_factory=list, max_length=10)
-    settings_panels: list[_Item] = Field(default_factory=list, max_length=5)
+    settings_panels: list[SettingsPanel] = Field(default_factory=list, max_length=5)
     dashboard_cards: list[Card] = Field(default_factory=list, max_length=10)
     context_actions: list[Action] = Field(default_factory=list, max_length=20)
     page_actions: list[PageAction] = Field(default_factory=list, max_length=20)
@@ -406,7 +431,7 @@ class Manifest(_Strict):
     network: Network = Field(default_factory=Network)
     entrypoint: str | None = Field(default=None, max_length=300)  # required unless runtime is static
     hooks: Hooks = Field(default_factory=Hooks)
-    config_schema: dict[str, ConfigField] = Field(default_factory=dict, max_length=40)
+    config_schema: dict[str, ConfigField] = Field(default_factory=dict, max_length=MAX_CONFIG_FIELDS)
     provider: ProviderSpec | None = None
     frontend: Frontend = Field(default_factory=Frontend)
     assets: Assets | None = None
@@ -462,7 +487,7 @@ class Manifest(_Strict):
     @classmethod
     def _config_keys(cls, value: dict[str, ConfigField]) -> dict[str, ConfigField]:
         for key in value:
-            if not re.fullmatch(r"[a-z][a-z0-9_]{0,39}", key):
+            if not re.fullmatch(CONFIG_KEY, key):
                 raise ValueError(f"config key {key!r}: lower case letters, digits and _")
         return value
 
@@ -603,6 +628,20 @@ def warnings(manifest: Manifest) -> list[str]:
     if manifest.entrypoint and manifest.entrypoint.startswith("http://") and manifest.runtime == "remote":
         out.append("Its address is not encrypted (http) and it runs outside this server.")
     return out
+
+
+def network(manifest: Manifest) -> dict[str, Any]:
+    """What the manifest says about network access, and that Sonara can't enforce it."""
+    if manifest.runtime == "static":
+        return {
+            "required": False,
+            "enforced": False,
+            "note": "Static modules have no service, so no network access.",
+        }
+    if manifest.network.required:
+        return {"required": True, "enforced": False, "note": f"It needs network access. {NETWORK_NOTE}"}
+    return {"required": False, "enforced": False,
+            "note": f"It says it doesn't need network access beyond Sonara. {NETWORK_NOTE}"}  # fmt: skip
 
 
 def checksum(data: dict[str, Any]) -> str:

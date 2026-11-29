@@ -5,6 +5,11 @@ its manifest here. Enabling creates the module's **service account** — a user 
 listed — with a role holding only the Sonara permissions behind the granted module permissions, and an API key
 limited to the matching scopes. Its connection details (API key, signing secret, configuration) are pushed to the
 module (``POST /sonara/v1/activate``) and can be shown again to copy into the module's environment.
+
+Every request to a module, ``activate`` included, is signed with the module's secret, and the SDKs refuse an
+activation they can't verify. So the secret is shared before the first activation, in either direction: the
+administrator copies Sonara's secret into the module (``SONARA_MODULE_SECRET``, from the connection details), or
+gives Sonara the secret the module was started with (when registering, or with ``set_secret``).
 """
 
 from __future__ import annotations
@@ -13,6 +18,7 @@ import contextlib
 import hashlib
 import json
 import logging
+import re
 import secrets
 import uuid
 from typing import Any
@@ -31,7 +37,6 @@ from sonara.models import (
     Module,
     ModuleConfiguration,
     ModuleEventSubscription,
-    ModuleFieldValue,
     ModuleHealthRecord,
     ModulePermission,
     ModuleVersion,
@@ -45,6 +50,11 @@ from sonara.services.modules import client
 from sonara.services.modules import manifest as mf
 
 logger = logging.getLogger(__name__)
+# A module secret given by an administrator (the one the module was started with): long and random enough.
+SECRET = re.compile(r"^[A-Za-z0-9_\-+/=.~]{32,200}$")
+SECRET_HINT = (
+    "at least 32 characters: letters, digits and - _ + / = . ~ (for example from `openssl rand -base64 32`)"  # noqa: S105
+)
 
 
 # --- manifests ------------------------------------------------------------------------------------------------
@@ -82,6 +92,7 @@ def report(data: dict[str, Any]) -> dict[str, Any]:
         "permissions": [{"id": p, "description": mf.PERMISSIONS[p][0]} for p in manifest.permissions],
         "capabilities": [{"id": c, "interface": mf.CAPABILITIES[c]} for c in manifest.capabilities],
         "events": manifest.events,
+        "network": mf.network(manifest),
     }
 
 
@@ -134,17 +145,28 @@ def _apply_manifest(db: Session, module: Module, manifest: mf.Manifest, raw: dic
     registry.forget_modules()
 
 
+def _checked_secret(value: str) -> str:
+    value = value.strip()
+    if not SECRET.fullmatch(value):
+        raise ValidationFailed({"secret": [SECRET_HINT]})
+    return value
+
+
 def register(db: Session, user: User, data: dict[str, Any], *, manifest_url: str | None = None,
-             source: str = "manual") -> Module:  # fmt: skip
+             source: str = "manual", secret: str | None = None) -> Module:  # fmt: skip
+    """Register a module (switched off). ``secret``: the one the module was started with (SONARA_MODULE_SECRET);
+    without it Sonara makes one, to copy into the module before enabling it."""
     manifest = mf.validate(data)
     if db.get(Module, manifest.id) is not None:
         raise Conflict("A module with this id is already registered; update it instead.")
+    if secret is not None:
+        secret = _checked_secret(secret)
     problems = mf.compatibility(manifest)
     module = Module(id=manifest.id, name=manifest.name, version=manifest.version, manifest={},
                     sonara_api_version=manifest.sonara_api_version, minimum_sonara_version=manifest.minimum_sonara_version,
                     runtime=manifest.runtime, entrypoint=manifest.entrypoint, manifest_url=manifest_url,
                     status="incompatible" if problems else "registered", last_error="; ".join(problems) or None,
-                    secret_encrypted=encrypt_secret(secrets.token_urlsafe(32)), registered_by_id=user.id)  # fmt: skip
+                    secret_encrypted=encrypt_secret(secret or secrets.token_urlsafe(32)), registered_by_id=user.id)  # fmt: skip
     db.add(module)
     db.flush()
     _apply_manifest(db, module, manifest, data)
@@ -197,7 +219,8 @@ def _sync_account(db: Session, module: Module) -> str:
 
     allowed = granted(db, module.id)
     sonara_permissions = sorted({p for name in allowed for p in mf.PERMISSIONS[name][1]})
-    scopes = sorted({s for name in allowed for s in mf.PERMISSIONS[name][2]} & set(API_SCOPES))
+    known = (*API_SCOPES, *mf.MODULE_ONLY_SCOPES)
+    scopes = sorted({s for name in allowed for s in mf.PERMISSIONS[name][2]} & set(known))
     code = _code(module.id)
     role = db.scalar(select(Role).where(Role.code == code))
     if role is None:
@@ -222,7 +245,7 @@ def _sync_account(db: Session, module: Module) -> str:
         module.credentials_encrypted = None
         return ""
     _, token = api_keys.create(
-        db, user, name=f"{module.name} service key", scopes=scopes, expires_in_days=None
+        db, user, name=f"{module.name} service key", scopes=scopes, expires_in_days=None, allowed=known
     )
     module.credentials_encrypted = encrypt_secret(token)
     db.flush()
@@ -265,7 +288,20 @@ def _push(db: Session, module: Module) -> str | None:
         client.call(db, module, "POST", "/activate", body, kind="lifecycle", timeout=10.0)
         return None
     except client.ModuleCallError as exc:
+        if exc.status == 401:
+            return (f"{module.name} refused the activation: it doesn't know this module's secret yet. Start it with "
+                    "SONARA_MODULE_SECRET set to the secret in the connection details, or enter the secret it was "
+                    "started with (Module secret), then reload it.")  # fmt: skip
         return f"{exc.message} Copy the connection details into the module, or reload it when it is running."
+
+
+def set_secret(db: Session, user: User, module: Module, secret: str) -> str | None:
+    """Use the secret the module was started with (pre-shared), then activate it again when it's enabled."""
+    module.secret_encrypted = encrypt_secret(_checked_secret(secret))
+    db.flush()
+    client.record(db, module, "lifecycle", "ok", "module secret replaced")
+    audit.record(db, "module.secret", actor=user, target_type="module", details={"module": module.id})
+    return _push(db, module) if module.status == "enabled" else None
 
 
 def enable(db: Session, user: User, module: Module) -> str | None:
@@ -463,10 +499,13 @@ def unregister(db: Session, user: User, module: Module, *, remove_data: bool) ->
             db.delete(account)
             db.flush()
     db.execute(delete(Role).where(Role.code == _code(module.id)))
+    removed: dict[str, int] = {}
     if remove_data:
-        db.execute(delete(ModuleFieldValue).where(ModuleFieldValue.module_id == module.id))
+        from sonara.services.modules import data
+
+        removed = data.remove(db, module.id)
     audit.record(db, "module.unregister", actor=user, target_type="module",
-                 details={"module": module.id, "removed_data": remove_data})  # fmt: skip
+                 details={"module": module.id, "removed_data": remove_data, "removed": removed})  # fmt: skip
     db.delete(module)
     db.flush()
     hooks.forget_targets()

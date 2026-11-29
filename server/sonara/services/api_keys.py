@@ -24,13 +24,18 @@ from sonara.models.developer import API_SCOPES
 PREFIX = "snr_"
 MAX_KEYS = 25
 _SAFE = ("GET", "HEAD", "OPTIONS")
+# The real-time event stream: any key with a channel's scope may open it; each channel then needs its own scope.
+EVENT_STREAM = "events"
 # (path pattern, read scope, write scope); first match wins. Paths are under /api/v1.
 SCOPE_RULES: tuple[tuple[re.Pattern[str], str, str | None], ...] = tuple(
     (re.compile(pattern), read, write)
     for pattern, read, write in (
         (r"^/me/(now-playing|recently-played|playback)$", "playback:read", None),
         (r"^/(devices|playback)(/|$)", "playback:read", "playback:write"),
-        (r"^/(ws|events)$", "playback:read", None),
+        (r"^/(ws|events)$", EVENT_STREAM, None),
+        (r"^/library/scans?(/|$)", "library:scan", "library:scan"),
+        (r"^/inbox/uploads$", "inbox:write", "inbox:write"),
+        (r"^/tracks/[^/]+/analysis/modules?$", "library:read", "analysis:write"),
         (r"^/me/history$", "statistics:read", None),
         (r"^/(statistics|rewind)(/|$)", "statistics:read", None),
         (r"^/(playlists|playlist-folders|smart-playlists|people)(/|$)", "playlists:read", "playlists:write"),
@@ -52,9 +57,16 @@ def is_key(token: str) -> bool:
 
 
 def create(
-    db: Session, user: User, *, name: str, scopes: list[str], expires_in_days: int | None
+    db: Session,
+    user: User,
+    *,
+    name: str,
+    scopes: list[str],
+    expires_in_days: int | None,
+    allowed: tuple[str, ...] = API_SCOPES,
 ) -> tuple[ApiKey, str]:
-    unknown = [s for s in scopes if s not in API_SCOPES]
+    """A new key; ``allowed`` widens the scopes for modules' service keys (``MODULE_ONLY_SCOPES``)."""
+    unknown = [s for s in scopes if s not in allowed]
     if unknown or not scopes:
         raise ValidationFailed({"scopes": [f"choose from {', '.join(API_SCOPES)}"]})
     active = db.scalars(select(ApiKey).where(ApiKey.user_id == user.id, ApiKey.revoked_at.is_(None))).all()
@@ -111,11 +123,26 @@ def needed_scope(method: str, path: str) -> str | None:
     return None
 
 
+def _legacy(scope: str, method: str) -> set[str]:
+    """Scopes that also reach endpoints that got their own scope later (keys made before keep working)."""
+    if scope == "library:scan":  # library scans were under library:read / library:write before library:scan
+        return {"library:read"} if method.upper() in _SAFE else {"library:write"}
+    return set()
+
+
 def check(key: ApiKey, method: str, path: str) -> None:
     scope = needed_scope(method, path)
     if scope is None:
         raise Forbidden("API keys can't be used for this. Sign in instead.", details={"api_key": True})
-    if scope not in key.scopes:
+    if scope == EVENT_STREAM:
+        from sonara.services.events import CHANNEL_SCOPES
+
+        if not set(key.scopes) & set(CHANNEL_SCOPES.values()):
+            raise Forbidden(
+                "This API key can't read any event channel.", details={"missing_scope": "playback:read"}
+            )
+        return
+    if scope not in key.scopes and not set(key.scopes) & _legacy(scope, method):
         raise Forbidden(f"This API key doesn't have the {scope} scope.", details={"missing_scope": scope})
 
 

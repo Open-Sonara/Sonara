@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import uuid
 from datetime import timedelta
 from pathlib import Path
@@ -261,4 +262,78 @@ def test_playback_events_and_replay(setup: dict[str, Any]) -> None:
         .get("/api/v1/events", headers={"Authorization": f"Bearer {stats_only}"})
         .status_code
         == 403
+    )
+
+
+def test_public_widget_updates_without_polling(setup: dict[str, Any]) -> None:
+    """Acceptance #2: the public widget stream sends Now Playing when playback changes (no polling), and Sonara's
+    own widget page listens to it, polling only while the stream is down."""
+    import asyncio
+
+    admin: ApiClient = setup["admin"]
+    client: TestClient = setup["client"]
+    user_id = setup["user_id"]
+    song = setup["tracks"]["Midnight <Reverie>"]["id"]
+    token = admin.post("/api/v1/me/widgets", json={"name": "Site"}).json()["token"]
+    admin.put("/api/v1/me/public-profile", json={"handle": "listener2", "now_playing": True})
+    page = TestClient(client.app).get(f"/api/v1/public/widgets/{token}.html").text
+    assert f"/public/widgets/{token}/events" in page and "new EventSource(C.events)" in page
+    assert "setInterval(refresh,15000)" in page and "poll(false)" in page  # polling only as the fallback
+
+    async def run() -> list[tuple[str, dict[str, Any]]]:
+        sent: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+        gone = asyncio.Event()
+        started = False
+
+        async def receive() -> dict[str, Any]:
+            nonlocal started
+            if not started:
+                started = True
+                return {"type": "http.request", "body": b"", "more_body": False}
+            await gone.wait()
+            return {"type": "http.disconnect"}
+
+        async def send(message: dict[str, Any]) -> None:
+            await sent.put(message)
+
+        path = f"/api/v1/public/widgets/{token}/events"
+        scope = {"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": "GET", "scheme": "http",
+                 "path": path, "raw_path": path.encode(), "query_string": b"", "root_path": "",
+                 "headers": [(b"host", b"testserver"), (b"origin", b"https://site.example")],
+                 "client": ("127.0.0.1", 50000), "server": ("testserver", 80)}  # fmt: skip
+        task = asyncio.create_task(client.app(scope, receive, send))
+        start = await asyncio.wait_for(sent.get(), 15)
+        assert start["type"] == "http.response.start" and start["status"] == 200
+        headers = {k.decode(): v.decode() for k, v in start["headers"]}
+        assert (
+            headers["content-type"].startswith("text/event-stream") and headers["cache-control"] == "no-store"
+        )
+        assert headers["access-control-allow-origin"] == "*"
+        buffer = b""
+        frames: list[tuple[str, dict[str, Any]]] = []
+
+        async def next_frame() -> tuple[str, dict[str, Any]]:
+            nonlocal buffer
+            while True:
+                while b"\n\n" in buffer:
+                    raw, buffer = buffer.split(b"\n\n", 1)
+                    lines = dict(line.split(": ", 1) for line in raw.decode().splitlines() if ": " in line)
+                    if "event" in lines:
+                        return lines["event"], json.loads(lines["data"])
+                message = await asyncio.wait_for(sent.get(), 15)
+                buffer += message.get("body", b"")
+
+        frames.append(await next_frame())  # what is playing right now
+        play(user_id, song)  # playback changes …
+        events.bus.deliver(user_id, {"type": "playback.started", "seq": 1, "payload": {"track_id": song}})
+        frames.append(await next_frame())  # … and the stream says so at once
+        gone.set()
+        await asyncio.wait_for(task, 15)
+        return frames
+
+    frames = asyncio.run(run())
+    assert frames[0][0] == "snapshot" and frames[0][1]["now_playing"]["playing"] is False
+    assert (
+        frames[1][0] == "now_playing"
+        and frames[1][1]["now_playing"]["track"]["title"] == "Midnight <Reverie>"
     )

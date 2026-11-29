@@ -117,6 +117,39 @@
       "description": "Show its own interface code (custom components) in people's browsers, in a sandbox without network access or access to Sonara; only the files listed in its manifest, checked by checksum.",
       "sonara_permissions": [],
       "scopes": []
+    },
+    "library:scan": {
+      "description": "Start library scans and see their progress.",
+      "sonara_permissions": [
+        "library.view",
+        "library.scan"
+      ],
+      "scopes": [
+        "library:scan"
+      ]
+    },
+    "inbox:upload": {
+      "description": "Hand audio files to the Inbox, which checks them and sorts them into the library like any other file.",
+      "sonara_permissions": [
+        "inbox.upload"
+      ],
+      "scopes": [
+        "inbox:write"
+      ]
+    },
+    "analysis:write": {
+      "description": "Store audio analysis results for tracks (tempo, key, energy…). Sonara keeps them apart from its own analysis and never replaces its own values with them.",
+      "sonara_permissions": [
+        "library.view"
+      ],
+      "scopes": [
+        "analysis:write"
+      ]
+    },
+    "notifications:read": {
+      "description": "Receive the notifications of people who share their activity with modules (not account and security notifications), to pass them on elsewhere.",
+      "sonara_permissions": [],
+      "scopes": []
     }
   },
   "events": {
@@ -195,6 +228,10 @@
     "system.started": {
       "scope": "system",
       "needs": "events:subscribe"
+    },
+    "notification.created": {
+      "scope": "user",
+      "needs": "notifications:read"
     }
   },
   "capabilities": {
@@ -211,7 +248,7 @@
       "supported": true
     },
     "music_video_provider": {
-      "interface": "catalog provider interface (music videos)",
+      "interface": "catalog provider interface (get_music_videos: YouTube, Vimeo or Dailymotion videos of a track, suggested for review like Sonara's own matches)",
       "supported": true
     },
     "recognition_provider": {
@@ -219,23 +256,23 @@
       "supported": true
     },
     "acquisition_provider": {
-      "interface": "events and the Inbox: authorized files are handed over through the inbox folder",
+      "interface": "events and the Inbox: authorized files are uploaded to the Inbox (inbox:upload)",
       "supported": true
     },
     "library_scanner": {
-      "interface": "events and the REST API (imports, library)",
+      "interface": "events and the REST API (library scans with library:scan, files to the Inbox with inbox:upload)",
       "supported": true
     },
     "filesystem_integration": {
-      "interface": "events and the Inbox",
+      "interface": "events and the Inbox: files are uploaded to the Inbox (inbox:upload)",
       "supported": true
     },
     "storage_integration": {
-      "interface": "events and the REST API",
-      "supported": true
+      "interface": "not available: Sonara has no storage backend interface; libraries are local folders",
+      "supported": false
     },
     "notification_integration": {
-      "interface": "events",
+      "interface": "events (notification.created, with notifications:read)",
       "supported": true
     },
     "automation_integration": {
@@ -247,7 +284,7 @@
       "supported": true
     },
     "audio_analysis": {
-      "interface": "events and the REST API",
+      "interface": "events and the REST API (analysis results, with analysis:write)",
       "supported": true
     },
     "recommendation_engine": {
@@ -287,8 +324,49 @@
     "get_artist",
     "get_playlist",
     "get_recommendations",
-    "get_preview"
+    "get_preview",
+    "get_music_videos"
   ],
+  "music_videos": {
+    "operation": "get_music_videos",
+    "capability": "music_videos",
+    "request_fields": [
+      "track",
+      "limit"
+    ],
+    "track_fields": [
+      "title",
+      "artists",
+      "album",
+      "duration_ms",
+      "isrc",
+      "musicbrainz_recording_id"
+    ],
+    "video_fields": [
+      "url",
+      "title",
+      "channel",
+      "duration_ms",
+      "official",
+      "kind",
+      "confidence"
+    ],
+    "hosts": [
+      "youtube",
+      "vimeo",
+      "dailymotion"
+    ],
+    "kinds": [
+      "official",
+      "lyric",
+      "live",
+      "acoustic",
+      "visualizer",
+      "user",
+      "alternate"
+    ],
+    "max_videos": 10
+  },
   "sonara_permissions": [
     "library.view",
     "library.stream",
@@ -512,6 +590,114 @@
     "number",
     "boolean"
   ],
+  "config_schema": {
+    "key_pattern": "^[a-z][a-z0-9_]{0,39}$",
+    "max_fields": 40,
+    "fields": [
+      "type",
+      "title",
+      "description",
+      "default",
+      "enum",
+      "minimum",
+      "maximum",
+      "max_length",
+      "pattern",
+      "secret",
+      "required"
+    ],
+    "required_fields": [
+      "type",
+      "title"
+    ],
+    "title_max": 80,
+    "description_max": 300,
+    "enum_max": 50,
+    "max_length": {
+      "minimum": 1,
+      "maximum": 10000
+    },
+    "pattern_max": 200
+  },
+  "settings_panels": {
+    "source": "optional",
+    "component": false,
+    "without_source": "config_schema"
+  },
+  "module_only_scopes": [
+    "analysis:write"
+  ],
+  "activation": {
+    "path": "/activate",
+    "signed": true,
+    "pre_shared_secret": "SONARA_MODULE_SECRET",
+    "insecure_flag": "SONARA_INSECURE_ACTIVATION",
+    "set_secret": "PUT /api/v1/modules/{id}/secret"
+  },
+  "inbox_upload": {
+    "path": "/api/v1/inbox/uploads",
+    "needs": "inbox:upload",
+    "fields": [
+      "file",
+      "batch",
+      "complete"
+    ],
+    "max_bytes": 2147483648,
+    "extensions": [
+      ".aac",
+      ".aif",
+      ".aiff",
+      ".alac",
+      ".ape",
+      ".dsf",
+      ".flac",
+      ".m4a",
+      ".m4b",
+      ".mp3",
+      ".mp4",
+      ".mpc",
+      ".oga",
+      ".ogg",
+      ".opus",
+      ".wav",
+      ".wma",
+      ".wv"
+    ]
+  },
+  "analysis": {
+    "path": "/api/v1/tracks/{track_id}/analysis/module",
+    "needs": "analysis:write",
+    "fields": [
+      "bpm",
+      "key",
+      "mode",
+      "energy",
+      "danceability",
+      "valence",
+      "acousticness",
+      "instrumentalness",
+      "speechiness",
+      "loudness_lufs",
+      "confidence",
+      "labels",
+      "extra"
+    ]
+  },
+  "realtime": {
+    "websocket": "/api/v1/ws",
+    "sse": "/api/v1/events",
+    "channels": {
+      "playback": "playback:read",
+      "library": "library:read",
+      "playlist": "playlists:read",
+      "download": "downloads:read",
+      "workspace": "library:read"
+    },
+    "module_channels": {
+      "playback": "playback:read",
+      "playlist": "playlists:read"
+    }
+  },
   "action_kinds": [
     "context_action",
     "page_action",

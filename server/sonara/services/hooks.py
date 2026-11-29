@@ -59,7 +59,7 @@ _lock = threading.Lock()
 USER_PERMISSIONS = {"library:read": "library.view", "downloads:read": "acquisition.request",
                     "users:read": "users.manage", "events:subscribe": "system.manage",
                     "playlists:read": "library.view", "playback:read": "library.stream",
-                    "statistics:read": "library.stream"}  # fmt: skip
+                    "statistics:read": "library.stream", "notifications:read": "library.view"}  # fmt: skip
 
 
 def forget_targets() -> None:
@@ -67,6 +67,9 @@ def forget_targets() -> None:
     global _cache
     with _lock:
         _cache = None
+    from sonara.services import events
+
+    events.forget_module_listeners()  # which modules' service accounts receive people's events
 
 
 def _subscribed_types(db: Session) -> set[str]:
@@ -101,6 +104,9 @@ def set_sharing(db: Session, user: User, share: bool) -> bool:
     data["modules"] = {**(data.get("modules") or {}), "share_activity": bool(share)}
     prefs.preferences = data
     db.flush()
+    from sonara.services import events
+
+    events.forget_module_listeners()
     return bool(share)
 
 

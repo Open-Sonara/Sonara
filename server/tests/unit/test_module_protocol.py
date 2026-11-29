@@ -26,3 +26,19 @@ def test_protocol_description_contents() -> None:
     assert data["signature"]["vector"]["signature"].startswith("sha256=c7282057")
     assert data["events"]["playback.completed"] == {"scope": "user", "needs": "playback:read"}
     assert data["capabilities"]["authentication_integration"]["supported"] is False
+
+
+def test_protocol_phase27_additions() -> None:
+    data = protocol.describe()
+    assert "get_music_videos" in data["provider_operations"] and data["music_videos"]["hosts"] == [
+        "youtube", "vimeo", "dailymotion"]  # fmt: skip
+    assert data["capabilities"]["storage_integration"]["supported"] is False
+    for permission in ("library:scan", "inbox:upload", "analysis:write", "notifications:read"):
+        assert permission in data["permissions"]
+    assert data["permissions"]["inbox:upload"]["scopes"] == ["inbox:write"]
+    assert data["events"]["notification.created"] == {"scope": "user", "needs": "notifications:read"}
+    assert data["settings_panels"]["source"] == "optional" and data["module_only_scopes"] == [
+        "analysis:write"
+    ]
+    assert data["config_schema"]["max_fields"] == 40 and data["activation"]["signed"] is True
+    assert data["realtime"]["module_channels"] == {"playback": "playback:read", "playlist": "playlists:read"}

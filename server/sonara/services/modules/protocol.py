@@ -11,7 +11,10 @@ from __future__ import annotations
 import json
 from typing import Any, get_args
 
-from sonara.services.modules import client
+from sonara.providers.catalog import module as catalog_module
+from sonara.services import events
+from sonara.services.library.tags import SUPPORTED_EXTENSIONS
+from sonara.services.modules import analysis, client, uploads
 from sonara.services.modules import extensions as ext
 from sonara.services.modules import manifest as mf
 
@@ -47,7 +50,18 @@ def describe() -> dict[str, Any]:
             "get_playlist",
             "get_recommendations",
             "get_preview",
+            "get_music_videos",
         ],
+        "music_videos": {
+            "operation": "get_music_videos",
+            "capability": "music_videos",
+            "request_fields": ["track", "limit"],
+            "track_fields": ["title", "artists", "album", "duration_ms", "isrc", "musicbrainz_recording_id"],
+            "video_fields": ["url", "title", "channel", "duration_ms", "official", "kind", "confidence"],
+            "hosts": ["youtube", "vimeo", "dailymotion"],
+            "kinds": list(catalog_module.VIDEO_KINDS),
+            "max_videos": catalog_module.MAX_VIDEOS,
+        },
         "sonara_permissions": list(mf.SONARA_PERMISSIONS),
         "frontend_keys": list(mf.Frontend.model_fields),
         "runtimes": _literal(mf.Manifest, "runtime"),
@@ -87,6 +101,46 @@ def describe() -> dict[str, Any]:
             "max_total_bytes": mf.MAX_ASSETS_TOTAL,
         },
         "config_field_types": _literal(mf.ConfigField, "type"),
+        "config_schema": {
+            "key_pattern": mf.CONFIG_KEY,
+            "max_fields": mf.MAX_CONFIG_FIELDS,
+            "fields": list(mf.ConfigField.model_fields),
+            "required_fields": ["type", "title"],
+            "title_max": 80,
+            "description_max": 300,
+            "enum_max": 50,
+            "max_length": {"minimum": 1, "maximum": 10_000},
+            "pattern_max": 200,
+        },
+        # settings panels: blocks from the module for each person (source), or without one the module's settings
+        # form (config_schema) for administrators
+        "settings_panels": {"source": "optional", "component": False, "without_source": "config_schema"},
+        "module_only_scopes": list(mf.MODULE_ONLY_SCOPES),
+        "activation": {
+            "path": "/activate",
+            "signed": True,
+            "pre_shared_secret": "SONARA_MODULE_SECRET",
+            "insecure_flag": "SONARA_INSECURE_ACTIVATION",
+            "set_secret": "PUT /api/v1/modules/{id}/secret",
+        },
+        "inbox_upload": {
+            "path": "/api/v1/inbox/uploads",
+            "needs": "inbox:upload",
+            "fields": ["file", "batch", "complete"],
+            "max_bytes": uploads.MAX_BYTES,
+            "extensions": sorted(SUPPORTED_EXTENSIONS),
+        },
+        "analysis": {
+            "path": "/api/v1/tracks/{track_id}/analysis/module",
+            "needs": "analysis:write",
+            "fields": list(analysis.AnalysisValues.model_fields),
+        },
+        "realtime": {
+            "websocket": "/api/v1/ws",
+            "sse": "/api/v1/events",
+            "channels": dict(events.CHANNEL_SCOPES),
+            "module_channels": dict(events.MODULE_CHANNELS),
+        },
         "action_kinds": ["context_action", "page_action", "import_provider"],
         "recognition": {
             "path": "/recognition/identify",

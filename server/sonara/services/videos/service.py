@@ -248,6 +248,15 @@ def _store_thumbnail(db: Session, video: MusicVideo, url: Any) -> None:
             video.thumbnail_artwork_id = artwork_service.store_image(db, response.content, source="video").id
 
 
+def embed_source(url: str) -> tuple[str, str] | None:
+    """``("vimeo" | "dailymotion", id)`` for a Vimeo or Dailymotion video address (YouTube: its provider parses it)."""
+    text = url.strip()
+    for name, pattern in (("vimeo", _VIMEO), ("dailymotion", _DAILYMOTION)):
+        if m := pattern.match(text):
+            return name, m[1]
+    return None
+
+
 def add_link(
     db: Session, user: User, track: Track, url: str, *, kind: str | None, title: str | None
 ) -> TrackVideoLink:
@@ -405,23 +414,80 @@ def _listed(db: Session, track: Track, artists: list[str]) -> list[TrackVideoLin
 
 
 def match_track(db: Session, track: Track) -> list[TrackVideoLink]:
-    """Suggest the track's videos: those MusicBrainz lists for the recording first, then a YouTube search (the
-    official one confirmed when it is clear)."""
-    from sonara.providers.acquisition import registry
-    from sonara.providers.acquisition.base import AcquisitionError
+    """Suggest the track's videos: those MusicBrainz lists for the recording first, then a YouTube search, then
+    what music video modules know (the official one confirmed when it is clear; everything else waits for review)."""
     from sonara.services import providers
 
-    if "youtube" in providers.disabled(db):
-        return []
+    disabled = providers.disabled(db)
     artists = _artists(db, track)
-    listed = _listed(db, track, artists)
     album = db.get(Album, track.album_id) if track.album_id else None
+    out = _youtube_matches(db, track, artists, album) if "youtube" not in disabled else []
+    return out + module_matches(db, track, artists, album, disabled, out)
+
+
+def module_matches(db: Session, track: Track, artists: list[str], album: Album | None, disabled: set[str],
+                   existing: list[TrackVideoLink]) -> list[TrackVideoLink]:  # fmt: skip
+    """Videos from modules with the ``music_videos`` provider capability, scored like YouTube's results: Sonara's
+    own score (title, artist, channel, version, duration, album), never above the module's confidence. A module
+    that fails is skipped."""
+    from sonara.providers.catalog.base import Capability, ExternalTrack, ProviderError
+    from sonara.providers.catalog.registry import module_providers
+
+    found = [p for p in module_providers() if p.id not in disabled and p.supports(Capability.MUSIC_VIDEOS)]
+    if not found:
+        return []
+    wanted = ExternalTrack(provider="local", id=str(track.id), title=track.title, artists=artists,
+                           album=album.title if album else None, duration_ms=track.duration_ms, isrc=track.isrc)  # fmt: skip
+    recording = str(track.musicbrainz_recording_id) if track.musicbrainz_recording_id else None
+    confirmed = any(row.status == "confirmed" for row in existing)
+    known = {row.video_id for row in existing}
+    out: list[TrackVideoLink] = []
+    for provider in found:
+        try:
+            videos = provider.get_music_videos(wanted, recording_id=recording, limit=5)
+        except ProviderError as exc:
+            logger.info("module video lookup failed", extra={"provider": provider.id, "reason": str(exc)})
+            continue
+        for item in videos:
+            if item["source_kind"] in disabled:
+                continue  # that video service is switched off here
+            duration_s = int(item["duration_ms"] / 1000) if item["duration_ms"] else None
+            confidence, kind, official = score(track, artists, item["title"], item["channel"], duration_s,
+                                               album.title if album else None)  # fmt: skip
+            if item["confidence"] is not None:
+                confidence = round(min(confidence, item["confidence"]), 3)
+            kind = item["kind"] or kind
+            if confidence < SUGGEST:
+                continue
+            video = _video_for(db, source_kind=item["source_kind"], source_ref=item["source_ref"], title=item["title"],
+                               artist=", ".join(artists) or None, kind=kind, official=official, channel=item["channel"],
+                               duration_ms=item["duration_ms"])  # fmt: skip
+            if video.id in known:
+                continue
+            sure = confidence >= AUTO_CONFIRM and official and kind == "official" and not confirmed
+            same = bool(item["duration_ms"] and track.duration_ms
+                        and abs(item["duration_ms"] - track.duration_ms) <= 2000)  # fmt: skip
+            row = link(db, track.id, video, status="confirmed" if sure else "suggested", confidence=confidence,
+                       same_recording=same)  # fmt: skip
+            confirmed = confirmed or row.status == "confirmed"
+            known.add(video.id)
+            out.append(row)
+    return out
+
+
+def _youtube_matches(
+    db: Session, track: Track, artists: list[str], album: Album | None
+) -> list[TrackVideoLink]:
+    from sonara.providers.acquisition import registry
+    from sonara.providers.acquisition.base import AcquisitionError
+
+    listed = _listed(db, track, artists)
     query = f"{artists[0] if artists else ''} {track.title} official video".strip()
     try:
         found = registry.get("youtube").search(query, limit=10)
     except (AcquisitionError, OSError) as exc:
         logger.info("video search failed", extra={"track_id": str(track.id), "reason": str(exc)})
-        return []
+        return listed
     scored = []
     known = {row.video_id for row in listed}
     for item in found:

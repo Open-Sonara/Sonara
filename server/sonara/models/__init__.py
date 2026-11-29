@@ -71,6 +71,7 @@ from sonara.models.metadata import (
 )
 from sonara.models.modules import (
     Module,
+    ModuleAnalysisResult,
     ModuleAsset,
     ModuleConfiguration,
     ModuleEventSubscription,
@@ -166,6 +167,7 @@ __all__ = [
     "MetadataHistory",
     "MetadataLock",
     "Module",
+    "ModuleAnalysisResult",
     "ModuleAsset",
     "ModuleConfiguration",
     "ModuleEventSubscription",

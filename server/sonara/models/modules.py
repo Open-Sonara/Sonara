@@ -178,6 +178,25 @@ class ModuleFieldValue(Base):
     __table_args__ = (Index("ix_module_field_values_entity", "entity_type", "entity_id"),)
 
 
+class ModuleAnalysisResult(Base):
+    """Audio analysis results a module stored for a track (``analysis:write``), kept apart from Sonara's own
+    analysis (``audio_features``) and never written into it. One row per module and track; like custom field values,
+    rows stay when a module is unregistered unless its data is removed too (no foreign key to modules on purpose)."""
+
+    __tablename__ = "module_analysis_results"
+
+    module_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    track_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tracks.id", ondelete="CASCADE"), primary_key=True)
+    module_version: Mapped[str] = mapped_column(String(32), nullable=False)
+    values: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+    __table_args__ = (Index("ix_module_analysis_results_track", "track_id"),)
+
+
 class WebhookSubscription(UUIDPrimaryKey, Timestamps, Base):
     """A user's event webhook: chosen event types are POSTed, signed, to an address."""
 
