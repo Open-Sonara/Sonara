@@ -26,3 +26,14 @@ def test_protocol_description_contents() -> None:
     assert data["signature"]["vector"]["signature"].startswith("sha256=c7282057")
     assert data["events"]["playback.completed"] == {"scope": "user", "needs": "playback:read"}
     assert data["capabilities"]["authentication_integration"]["supported"] is False
+
+
+def test_tracklist_provider_operation() -> None:
+    """Modules can supply tracklists for the compilation importer (capability, operation and fields)."""
+    from sonara.services.modules import manifest as mf
+
+    data = protocol.describe()
+    assert "tracklists" in data["provider_capabilities"] and "get_tracklist" in data["provider_operations"]
+    assert data["tracklists"]["request_fields"] == ["url", "title", "duration_ms", "artist"]
+    spec = mf.ProviderSpec.model_validate({"name": "Tracklists", "capabilities": ["tracklists"]})
+    assert spec.capabilities == ["tracklists"]

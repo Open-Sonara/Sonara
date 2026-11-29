@@ -664,7 +664,7 @@ export function CompilationEditor({ id }: { id: string }) {
         </div>
       )}
 
-      <DetailsForm key={`${c.name}|${c.album}|${c.album_artist}`} imp={c} editable={editable} />
+      <DetailsForm key={`${c.name}|${c.album}|${c.album_artist}|${c.same_artist}`} imp={c} editable={editable} />
 
       {editable && providers.length > 0 && (
         <div className="flex flex-wrap items-center gap-2 text-sm" data-testid="tracklist-providers">
