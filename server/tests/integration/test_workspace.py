@@ -270,7 +270,9 @@ def test_followed_artists_album_details_and_liking(lib: dict[str, Any]) -> None:
     album = road["album"]["id"]
     assert admin.put("/api/v1/me/library/items", params={"key": f"album:{album}"}).status_code == 204
     entry = items(admin)[f"album:{album}"]
-    assert entry["track_count"] == 1 and entry["duration_ms"] == road["duration_ms"] and entry["saved"] is True
+    assert (
+        entry["track_count"] == 1 and entry["duration_ms"] == road["duration_ms"] and entry["saved"] is True
+    )
     assert "year" in entry
 
     # Dropping tracks or an album on Liked Songs likes them.
@@ -295,17 +297,33 @@ def test_every_entry_reorders_and_drags_into_and_out_of_pins(lib: dict[str, Any]
     assert keys(admin) == ["liked", gym, f"album:{album}", "page:imports"]
     # Albums and shortcuts have no folder to go into, but they reorder like any entry in custom order.
     assert "move" not in items(admin)[f"album:{album}"]["actions"]
-    assert admin.post("/api/v1/me/library/move", json={"key": "page:imports", "before": "liked"}).status_code == 204
-    assert admin.post("/api/v1/me/library/move", json={"key": f"album:{album}", "after": "page:imports"}).status_code == 204
+    assert (
+        admin.post("/api/v1/me/library/move", json={"key": "page:imports", "before": "liked"}).status_code
+        == 204
+    )
+    assert (
+        admin.post(
+            "/api/v1/me/library/move", json={"key": f"album:{album}", "after": "page:imports"}
+        ).status_code
+        == 204
+    )
     assert keys(admin) == ["page:imports", f"album:{album}", "liked", gym]
     # ... but they can't go into folders.
     folder = admin.post("/api/v1/playlist-folders", json={"name": "Moods"}).json()["id"]
-    assert admin.post("/api/v1/me/library/move", json={"key": f"album:{album}", "folder_id": folder}).status_code == 422
+    assert (
+        admin.post("/api/v1/me/library/move", json={"key": f"album:{album}", "folder_id": folder}).status_code
+        == 422
+    )
 
     # Dragging into the pinned area pins (next to a pinned entry); dragging out unpins next to unpinned ones.
     assert admin.post("/api/v1/me/library/move", json={"key": gym, "pinned": True}).status_code == 204
     assert items(admin)[gym]["pinned"] is True and keys(admin)[0] == gym
-    assert admin.post("/api/v1/me/library/move", json={"key": "liked", "pinned": True, "before": gym}).status_code == 204
+    assert (
+        admin.post(
+            "/api/v1/me/library/move", json={"key": "liked", "pinned": True, "before": gym}
+        ).status_code
+        == 204
+    )
     assert keys(admin)[:2] == ["liked", gym]
     out = admin.post("/api/v1/me/library/move", json={"key": gym, "pinned": False, "after": f"album:{album}"})
     assert out.status_code == 204
