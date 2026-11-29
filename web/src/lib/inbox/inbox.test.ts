@@ -1,20 +1,31 @@
 import { describe, expect, it } from "vitest";
-import type { InboxRule, LibraryRoot } from "@/lib/api/types";
+import type { InboxRule, InboxUsageDestination, LibraryRoot } from "@/lib/api/types";
 import {
   canRollBack,
+  candidateLabel,
   changeRows,
+  folderPathProblem,
   groupItems,
   inboxDestinations,
   inboxReasonLabel,
   insertPlaceholder,
+  MODES,
   moveRule,
   newRule,
+  OPERATIONS,
+  pickableCandidates,
+  QUARANTINE_REASONS,
   reportGroup,
   reportGroupLabel,
+  RULE_FIELDS,
   runActive,
   runCountsText,
   sortRules,
+  TEMPLATE_KINDS,
   templateProblem,
+  usageNote,
+  usageWarnings,
+  watchLabel,
 } from "./inbox";
 
 const rule = (name: string, priority: number): InboxRule => ({ name, priority, field: "codec", operator: "equals", value: "flac", root_id: "r".repeat(36) });
@@ -123,5 +134,75 @@ describe("routing rules", () => {
     expect(r.priority).toBe(1000);
     expect(r.name).toBe("Rule 3");
     expect(newRule([], "x").priority).toBe(10);
+  });
+});
+
+describe("phase 27: the inbox, completed", () => {
+  it("doesn’t offer “no library” as a quarantine reason (those files wait in the inbox)", () => {
+    expect(QUARANTINE_REASONS).toContain("uncertain_metadata");
+    expect(QUARANTINE_REASONS).toContain("unsupported");
+    expect(QUARANTINE_REASONS).not.toContain("no_library");
+  });
+
+  it("describes reflinks and continuous watching truthfully", () => {
+    const reflink = OPERATIONS.find((o) => o.value === "reflink")!.description;
+    expect(reflink).not.toMatch(/APFS/);
+    expect(reflink).toMatch(/Linux only/);
+    expect(MODES.find((m) => m.value === "continuous")!.description).toMatch(/filesystem events/);
+    expect(RULE_FIELDS.find((f) => f.value === "album_type")!.hint).toMatch(/release type/);
+  });
+
+  it("has an album template kind", () => {
+    expect(TEMPLATE_KINDS.map((t) => t.kind)).toContain("album");
+  });
+
+  it("labels how folders are watched", () => {
+    expect(watchLabel({ state: "events" })).toBe("Watching for changes");
+    expect(watchLabel({ state: "polling" })).toBe("Checked every minute");
+    expect(watchLabel({ state: "off" })).toBe("");
+    expect(watchLabel(null)).toBe("");
+  });
+
+  it("checks watched folder paths while typing", () => {
+    expect(folderPathProblem("")).toBe("Enter the folder’s path.");
+    expect(folderPathProblem("downloads/music")).toMatch(/absolute/);
+    expect(folderPathProblem("/data/../etc")).toMatch(/\.\./);
+    expect(folderPathProblem("/data/downloads/music")).toBeNull();
+    expect(folderPathProblem("D:\\Music\\Drop")).toBeNull();
+  });
+
+  it("offers recognition candidates with a key for unknown or uncertain files", () => {
+    const details = { candidates: [{ key: "song:a|b", title: "A", artist: "B", album: "C", score: 0.7 }, { title: "No key" }] };
+    expect(pickableCandidates({ reason: "uncertain_metadata", details }).map((c) => c.key)).toEqual(["song:a|b"]);
+    expect(pickableCandidates({ reason: "duplicate", details })).toEqual([]);
+    expect(candidateLabel(details.candidates[0])).toBe("A · B · C");
+    expect(candidateLabel({})).toBe("Unknown title");
+  });
+
+  it("warns when a destination lacks the space a run needs", () => {
+    const dest = (over: Partial<InboxUsageDestination>): InboxUsageDestination => ({
+      key: "k",
+      kind: "library",
+      root_id: "k",
+      name: "Main",
+      files: 1,
+      bytes: 2048,
+      additional_bytes: 0,
+      maybe_bytes: 0,
+      free_bytes: 10_000_000,
+      same_device: true,
+      fits: "yes",
+      ...over,
+    });
+    expect(usageWarnings({ destinations: [dest({})] })).toEqual([]);
+    const [no] = usageWarnings({ destinations: [dest({ additional_bytes: 2048, free_bytes: 1024, fits: "no", same_device: false })] });
+    expect(no.level).toBe("no");
+    expect(no.text).toMatch(/^Not enough space for Main/);
+    const [maybe] = usageWarnings({ destinations: [dest({ maybe_bytes: 2048, free_bytes: 1024, fits: "maybe" })] });
+    expect(maybe.level).toBe("maybe");
+    expect(maybe.text).toMatch(/reflinks/);
+    expect(usageWarnings(undefined)).toEqual([]);
+    expect(usageNote(dest({}))).toMatch(/Same disk/);
+    expect(usageNote(dest({ additional_bytes: 2048, same_device: false }))).toMatch(/another disk/);
   });
 });

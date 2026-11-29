@@ -1,7 +1,7 @@
 "use client";
 
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, FileSearch, Loader2, Trash2, Undo2 } from "lucide-react";
+import { AlertTriangle, ArrowLeft, FileSearch, Loader2, Trash2, Undo2 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
@@ -15,7 +15,20 @@ import { inboxApi } from "@/lib/api/endpoints";
 import { errorMessage } from "@/lib/api/errors";
 import { queryKeys } from "@/lib/api/query-keys";
 import type { InboxItem, InboxRun, LibraryRoot } from "@/lib/api/types";
-import { canRollBack, groupItems, itemStatusLabel, REPORT_GROUPS, reportGroupLabel, runActive, runCountsText, RUN_STATUS_LABELS, RUN_TRIGGER_LABELS } from "@/lib/inbox/inbox";
+import {
+  canRollBack,
+  groupItems,
+  itemStatusLabel,
+  REPORT_GROUPS,
+  reportGroupLabel,
+  runActive,
+  runCountsText,
+  RUN_STATUS_LABELS,
+  RUN_TRIGGER_LABELS,
+  usageDestinations,
+  usageNote,
+  usageWarnings,
+} from "@/lib/inbox/inbox";
 import { formatBytes, formatDateTime } from "@/lib/utils/format";
 import { ItemFacts, LibraryTrackLink, rootName, useLibraryRoots } from "./inbox-shared";
 
@@ -24,11 +37,23 @@ const POLL_MS = 2_000;
 
 function Usage({ run, roots }: { run: InboxRun; roots: LibraryRoot[] | undefined }) {
   const u = run.usage ?? {};
-  const free = Object.entries(u.free_bytes ?? {});
-  if (u.planned_bytes === undefined && u.additional_bytes === undefined && free.length === 0) return null;
+  const destinations = usageDestinations(u);
+  const warnings = usageWarnings(u);
+  const legacyFree = destinations.length === 0 ? Object.entries(u.free_bytes ?? {}) : [];
+  if (u.planned_bytes === undefined && u.additional_bytes === undefined && destinations.length === 0 && legacyFree.length === 0) return null;
   return (
-    <section aria-label="Disk usage" className="grid min-w-0 gap-2 rounded-2xl border bg-card p-4" data-testid="inbox-usage">
+    <section aria-label="Disk usage" className="grid min-w-0 gap-3 rounded-2xl border bg-card p-4" data-testid="inbox-usage">
       <h2 className="text-sm font-semibold">Disk usage</h2>
+      {warnings.length > 0 && (
+        <ul role="alert" className="grid gap-1 rounded-xl border border-warning/40 bg-warning/10 p-3 text-sm" data-testid="inbox-usage-warnings">
+          {warnings.map((w) => (
+            <li key={w.key} className="flex items-start gap-2">
+              <AlertTriangle className={w.level === "no" ? "mt-0.5 size-4 shrink-0 text-destructive" : "mt-0.5 size-4 shrink-0 text-warning"} aria-hidden />
+              <span>{w.text}</span>
+            </li>
+          ))}
+        </ul>
+      )}
       <dl className="grid gap-x-6 gap-y-1 text-sm sm:grid-cols-[auto_1fr]">
         {u.planned_bytes !== undefined && (
           <>
@@ -39,16 +64,35 @@ function Usage({ run, roots }: { run: InboxRun; roots: LibraryRoot[] | undefined
         {u.additional_bytes !== undefined && (
           <>
             <dt className="text-muted-foreground">Extra space needed</dt>
-            <dd className="font-medium">{formatBytes(u.additional_bytes)} (moves and links on the same disk take none)</dd>
+            <dd className="font-medium">
+              {formatBytes(u.additional_bytes)}
+              {u.maybe_bytes ? `, up to ${formatBytes(u.maybe_bytes)} more if reflinks aren’t possible` : ""}
+            </dd>
           </>
         )}
-        {free.map(([id, bytes]) => (
+        {legacyFree.map(([id, bytes]) => (
           <div key={id} className="contents">
             <dt className="text-muted-foreground">Free in {rootName(roots, id)}</dt>
             <dd className="font-medium">{bytes === null ? "Unknown" : formatBytes(bytes)}</dd>
           </div>
         ))}
       </dl>
+      {destinations.length > 0 && (
+        <ul className="grid gap-2" aria-label="Space per destination">
+          {destinations.map((d) => (
+            <li key={d.key} className="grid min-w-0 gap-0.5 rounded-xl border bg-background/40 px-3 py-2 text-sm" data-testid="inbox-usage-destination">
+              <p className="flex flex-wrap items-baseline gap-x-2">
+                <span className="font-medium break-words">{d.name}</span>
+                <span className="text-xs text-muted-foreground">
+                  {d.files.toLocaleString()} file{d.files === 1 ? "" : "s"} · {formatBytes(d.bytes)}
+                </span>
+                <span className="ml-auto text-xs text-muted-foreground">{d.free_bytes === null ? "Free space unknown" : `${formatBytes(d.free_bytes)} free`}</span>
+              </p>
+              <p className="text-xs text-muted-foreground">{usageNote(d)}</p>
+            </li>
+          ))}
+        </ul>
+      )}
     </section>
   );
 }

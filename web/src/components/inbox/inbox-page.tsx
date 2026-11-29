@@ -1,7 +1,7 @@
 "use client";
 
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, CheckCircle2, Eye, FolderInput, Play, Settings2, XCircle } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Eye, FolderInput, Play, Radar, Settings2, Timer, XCircle } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
@@ -14,8 +14,8 @@ import { formatTileCount } from "@/lib/admin/admin";
 import { inboxApi } from "@/lib/api/endpoints";
 import { errorMessage } from "@/lib/api/errors";
 import { queryKeys } from "@/lib/api/query-keys";
-import type { InboxStatus } from "@/lib/api/types";
-import { modeLabel, runActive, runCountsText, RUN_STATUS_LABELS, RUN_TRIGGER_LABELS } from "@/lib/inbox/inbox";
+import type { InboxFolderStatus, InboxRunTarget, InboxStatus } from "@/lib/api/types";
+import { modeLabel, runActive, runCountsText, RUN_STATUS_LABELS, RUN_TRIGGER_LABELS, watchLabel } from "@/lib/inbox/inbox";
 import { cn } from "@/lib/utils";
 import { formatBytes, formatDateTime, formatRelativeTime } from "@/lib/utils/format";
 import { PathLine } from "./inbox-shared";
@@ -31,13 +31,80 @@ function Tile({ label, value, detail, testId }: { label: string; value: string; 
   );
 }
 
-function StatusOverview({ status }: { status: InboxStatus }) {
+function WatchLine({ folder }: { folder: InboxFolderStatus }) {
+  const label = watchLabel(folder.watch);
+  if (!label) return null;
+  const Icon = folder.watch.state === "events" ? Radar : folder.watch.state === "polling" ? Timer : AlertTriangle;
+  return (
+    <p className="flex min-w-0 items-start gap-1.5 text-xs" data-testid="inbox-watch">
+      <Icon className={cn("mt-px size-3.5 shrink-0", folder.watch.state === "events" ? "text-success" : "text-warning")} aria-hidden />
+      <span className="min-w-0">
+        <span className="font-medium">{label}.</span> {folder.watch.detail && <span className="text-muted-foreground">{folder.watch.detail}</span>}
+      </span>
+    </p>
+  );
+}
+
+function FolderCard({ folder, onStart, busy, several }: { folder: InboxFolderStatus; onStart: (target: InboxRunTarget, preview: boolean) => void; busy: boolean; several: boolean }) {
+  const target: InboxRunTarget = folder.id ?? "main";
+  const blocked = folder.problems.length > 0;
+  return (
+    <section aria-label={folder.main ? "Inbox folder" : `Watched folder ${folder.name}`} className="grid min-w-0 gap-2 rounded-2xl border bg-card p-4" data-testid="inbox-folder">
+      <div className="flex min-w-0 flex-wrap items-center gap-2 text-sm">
+        <span className="font-semibold">{folder.main ? "Inbox" : folder.name}</span>
+        <span className="text-muted-foreground">{folder.enabled ? `Automatic: ${modeLabel(folder.mode).toLowerCase()}` : "Automatic processing is off"}</span>
+        {!folder.enabled && <span className="text-muted-foreground">“Process now” still works.</span>}
+        {several && (
+          <span className="ml-auto flex gap-1">
+            <Button size="xs" variant="ghost" onClick={() => onStart(target, true)} disabled={busy || blocked} aria-label={`Preview ${folder.main ? "the inbox" : folder.name}`}>
+              <Eye aria-hidden /> Preview
+            </Button>
+            <Button size="xs" variant="ghost" onClick={() => onStart(target, false)} disabled={busy || blocked} aria-label={`Process ${folder.main ? "the inbox" : folder.name} now`}>
+              <Play aria-hidden /> Process
+            </Button>
+          </span>
+        )}
+      </div>
+      <PathLine label={folder.main ? "Inbox folder:" : "Folder:"} path={folder.path} />
+      <p className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
+        <span className="flex items-center gap-1">
+          {folder.exists ? <CheckCircle2 className="size-3.5 text-success" aria-hidden /> : <XCircle className="size-3.5 text-destructive" aria-hidden />}
+          {folder.exists ? "Exists" : "Doesn’t exist"}
+        </span>
+        <span className="flex items-center gap-1">
+          {folder.writable ? <CheckCircle2 className="size-3.5 text-success" aria-hidden /> : <XCircle className="size-3.5 text-destructive" aria-hidden />}
+          {folder.writable ? "Writable" : "Not writable"}
+        </span>
+        {several && (
+          <span className="text-muted-foreground">
+            {formatTileCount(folder.pending.ready)} ready · {formatTileCount(folder.pending.waiting)} still arriving
+          </span>
+        )}
+      </p>
+      <WatchLine folder={folder} />
+      {blocked && (
+        <ul className="grid list-disc gap-0.5 pl-5 text-xs text-destructive">
+          {folder.problems.map((p) => (
+            <li key={p} className="break-words">
+              {p}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function StatusOverview({ status, onStart, busy }: { status: InboxStatus; onStart: (target: InboxRunTarget, preview: boolean) => void; busy: boolean }) {
+  const folders = status.folders ?? [];
+  const several = folders.length > 1;
   return (
     <div className="grid min-w-0 gap-4" data-testid="inbox-status">
       {status.problems.length > 0 && (
         <div role="alert" className="grid gap-1 rounded-xl border border-destructive/40 bg-destructive/10 p-3 text-sm" data-testid="inbox-problems">
           <p className="flex items-center gap-2 font-medium">
-            <XCircle className="size-4 shrink-0 text-destructive" aria-hidden /> The inbox can’t run until this is fixed
+            <XCircle className="size-4 shrink-0 text-destructive" aria-hidden />{" "}
+            {status.runnable ? "Some folders are skipped until this is fixed" : "The inbox can’t run until this is fixed"}
           </p>
           <ul className="grid list-disc gap-0.5 pl-9">
             {status.problems.map((p) => (
@@ -48,24 +115,25 @@ function StatusOverview({ status }: { status: InboxStatus }) {
           </ul>
         </div>
       )}
-      <section aria-label="Inbox folder" className="grid min-w-0 gap-2 rounded-2xl border bg-card p-4">
-        <div className="flex flex-wrap items-center gap-2 text-sm">
-          <span className="font-medium">{status.enabled ? `Automatic: ${modeLabel(status.mode).toLowerCase()}` : "Automatic processing is off"}</span>
-          {!status.enabled && <span className="text-muted-foreground">“Process now” still works.</span>}
-        </div>
-        <PathLine label="Inbox folder:" path={status.path} />
-        <p className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
-          <span className="flex items-center gap-1">
-            {status.exists ? <CheckCircle2 className="size-3.5 text-success" aria-hidden /> : <XCircle className="size-3.5 text-destructive" aria-hidden />}
-            {status.exists ? "Exists" : "Doesn’t exist"}
-          </span>
-          <span className="flex items-center gap-1">
-            {status.writable ? <CheckCircle2 className="size-3.5 text-success" aria-hidden /> : <XCircle className="size-3.5 text-destructive" aria-hidden />}
-            {status.writable ? "Writable" : "Not writable"}
+      {status.waiting_for_library > 0 && (
+        <p role="note" className="flex items-start gap-2 rounded-xl border border-warning/40 bg-warning/10 p-3 text-sm" data-testid="inbox-waiting-for-library">
+          <AlertTriangle className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden />
+          <span>
+            {status.waiting_for_library.toLocaleString()} file{status.waiting_for_library === 1 ? "" : "s"} of the last run couldn’t be imported because no library can receive them.
+            They wait in the inbox and are tried again; check the{" "}
+            <Link href="/settings/inbox" className="font-medium underline underline-offset-4">
+              destination libraries
+            </Link>
+            .
           </span>
         </p>
+      )}
+      <div className="grid min-w-0 gap-3">
+        {folders.map((folder) => (
+          <FolderCard key={folder.id ?? "main"} folder={folder} onStart={onStart} busy={busy} several={several} />
+        ))}
         <PathLine label="Quarantine:" path={status.quarantine_path} className="text-muted-foreground" />
-      </section>
+      </div>
       <section aria-label="Waiting in the inbox" className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <Tile label="Ready" value={formatTileCount(status.pending.ready)} detail="Complete and not handled yet." testId="inbox-ready" />
         <Tile label="Still arriving" value={formatTileCount(status.pending.waiting)} detail="Changed recently, or waiting for the ready marker." testId="inbox-waiting" />
@@ -145,10 +213,10 @@ export function InboxPage() {
   const queryClient = useQueryClient();
   const tab = params.get("tab") === "quarantine" ? "quarantine" : "overview";
   const status = useQuery({ queryKey: queryKeys.inboxStatus, queryFn: inboxApi.status, refetchInterval: 15_000 });
-  const blocked = (status.data?.problems.length ?? 0) > 0;
+  const blocked = status.data ? !status.data.runnable : false;
   const start = useMutation({
-    mutationFn: (preview: boolean) => (preview ? inboxApi.preview() : inboxApi.run()),
-    onSuccess: ({ run_id }, preview) => {
+    mutationFn: ({ preview, target }: { preview: boolean; target: InboxRunTarget }) => (preview ? inboxApi.preview(target) : inboxApi.run(target)),
+    onSuccess: ({ run_id }, { preview }) => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.inboxAll });
       toast.success(preview ? "Preview started. Nothing is moved; the report shows what would happen." : "Processing the inbox. The report fills in as files are handled.");
       router.push(`/library/inbox/runs/${run_id}`);
@@ -159,7 +227,7 @@ export function InboxPage() {
     <div className="grid min-w-0 gap-5 pt-4">
       <PageHeader
         title="Inbox"
-        description="Drop music into the inbox folder and Sonara identifies it, files it into your libraries and keeps a report of everything it did. Files it can’t place safely go to quarantine."
+        description="Drop music into the inbox folder (or a watched folder) and Sonara identifies it, files it into your libraries and keeps a report of everything it did. Files it can’t place safely go to quarantine."
         className="pb-0"
         actions={
           <>
@@ -168,10 +236,10 @@ export function InboxPage() {
                 <Settings2 aria-hidden /> Settings
               </Link>
             </Button>
-            <Button variant="outline" onClick={() => start.mutate(true)} disabled={start.isPending || blocked || !status.data} data-testid="inbox-preview">
+            <Button variant="outline" onClick={() => start.mutate({ preview: true, target: "all" })} disabled={start.isPending || blocked || !status.data} data-testid="inbox-preview">
               <Eye aria-hidden /> Preview
             </Button>
-            <Button onClick={() => start.mutate(false)} disabled={start.isPending || blocked || !status.data} data-testid="inbox-run">
+            <Button onClick={() => start.mutate({ preview: false, target: "all" })} disabled={start.isPending || blocked || !status.data} data-testid="inbox-run">
               <Play aria-hidden /> Process now
             </Button>
           </>
@@ -193,7 +261,7 @@ export function InboxPage() {
           ) : status.isError ? (
             <ErrorState error={status.error} title="Couldn’t load the inbox status" onRetry={() => void status.refetch()} />
           ) : (
-            <StatusOverview status={status.data} />
+            <StatusOverview status={status.data} onStart={(target, preview) => start.mutate({ preview, target })} busy={start.isPending} />
           )}
           <RunsList />
         </TabsContent>

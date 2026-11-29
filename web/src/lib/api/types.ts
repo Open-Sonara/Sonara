@@ -2344,6 +2344,37 @@ export type InboxReason = "unknown_recording" | "corrupt" | "unsupported" | "unc
 export type InboxItemStatus = "planned" | "importing" | "imported" | "quarantined" | "skipped" | "failed" | "restored" | "deleted" | "rolled_back";
 export type InboxRunStatus = "queued" | "running" | "completed" | "failed" | "rolled_back";
 
+export interface InboxPending {
+  ready: number;
+  waiting: number;
+  other_files: number;
+  bytes: number;
+}
+
+/** How a folder is watched: filesystem events, the minute check (network filesystems, or chosen), not at all. */
+export interface InboxWatch {
+  state: "off" | "events" | "polling" | "inactive" | (string & {});
+  detail: string | null;
+}
+
+/** The main inbox (`id` null, `main` true) or a watched folder, as the status endpoint reports it. */
+export interface InboxFolderStatus {
+  id: UUID | null;
+  name: string;
+  path: string;
+  main: boolean;
+  enabled: boolean;
+  mode: InboxMode;
+  operation: InboxOperation;
+  default_root_id: string | null;
+  exists: boolean;
+  writable: boolean;
+  pending: InboxPending;
+  /** This folder is skipped while any are listed. */
+  problems: string[];
+  watch: InboxWatch;
+}
+
 export interface InboxStatus {
   enabled: boolean;
   mode: InboxMode;
@@ -2351,12 +2382,70 @@ export interface InboxStatus {
   exists: boolean;
   writable: boolean;
   quarantine_path: string;
-  pending: { ready: number; waiting: number; other_files: number; bytes: number };
+  /** Totals over every folder. */
+  pending: InboxPending;
   quarantined: number;
-  /** Runs refuse to start while any are listed. */
+  /** Every folder's problems; a folder with problems is skipped. */
   problems: string[];
+  /** At least one folder can be processed. */
+  runnable: boolean;
+  /** Files of the latest run waiting in the inbox because no library could receive them. */
+  waiting_for_library: number;
+  folders: InboxFolderStatus[];
+  watch: InboxWatch;
   last_run_id: UUID | null;
   last_run_at: ISODateTime | null;
+}
+
+/** An extra watched folder (`/inbox/folders`). */
+export interface InboxFolder {
+  id: UUID;
+  name: string;
+  path: string;
+  enabled: boolean;
+  mode: InboxMode;
+  operation: InboxOperation;
+  /** null: the inbox's default library. */
+  default_root_id: UUID | null;
+  created_at: ISODateTime;
+  updated_at: ISODateTime;
+}
+
+export interface InboxFolderBody {
+  name?: string;
+  path?: string;
+  enabled?: boolean;
+  mode?: InboxMode;
+  operation?: InboxOperation;
+  default_root_id?: string | null;
+  create?: boolean;
+}
+
+/** Disk space a run needs at one destination (a library, the music videos folder or quarantine). */
+export interface InboxUsageDestination {
+  key: string;
+  kind: "library" | "videos" | "quarantine" | (string & {});
+  root_id: string | null;
+  name: string;
+  files: number;
+  bytes: number;
+  additional_bytes: number;
+  /** Needed only if the filesystem can't make reflinks. */
+  maybe_bytes: number;
+  free_bytes: number | null;
+  /** null: unknown, or files from several filesystems. */
+  same_device: boolean | null;
+  fits: "yes" | "maybe" | "no" | "unknown" | (string & {});
+  /** What every destination on this filesystem needs together. */
+  filesystem_needed_bytes?: number;
+}
+
+export interface InboxUsage {
+  planned_bytes?: number;
+  additional_bytes?: number;
+  maybe_bytes?: number;
+  free_bytes?: Record<string, number | null>;
+  destinations?: InboxUsageDestination[];
 }
 
 export interface InboxRun {
@@ -2364,20 +2453,40 @@ export interface InboxRun {
   trigger: "schedule" | "manual" | "preview" | (string & {});
   dry_run: boolean;
   status: InboxRunStatus | (string & {});
+  /** all folders, the main inbox, or one watched folder (`folder_id`). */
+  scope: "all" | "main" | "folder" | (string & {});
+  folder_id: UUID | null;
   counts: Partial<Record<"imported" | "quarantined" | "skipped" | "failed" | "planned" | "waiting" | "other_files" | "deferred", number>>;
-  usage: { planned_bytes?: number; additional_bytes?: number; free_bytes?: Record<string, number | null> };
+  usage: InboxUsage;
   error: string | null;
   started_at: ISODateTime | null;
   finished_at: ISODateTime | null;
   created_at: ISODateTime;
 }
 
+export interface InboxCandidate {
+  key?: string;
+  title?: string | null;
+  artist?: string | null;
+  album?: string | null;
+  score?: number;
+  recording_id?: string | null;
+  track_id?: string | null;
+  provider?: string;
+  provider_name?: string | null;
+}
+
 export interface InboxItemDetails {
   tags?: Record<string, unknown>;
-  source?: "tags" | "recognition" | "person" | (string & {});
+  source?: "tags" | "recognition" | "review" | "person" | (string & {});
   changes?: Record<string, [unknown, unknown]>;
-  candidates?: { title?: string | null; artist?: string | null; album?: string | null; score?: number; recording_id?: string | null; track_id?: string | null }[];
+  candidates?: InboxCandidate[];
   recognized?: unknown;
+  musicbrainz?: { method?: string | null; recording_id?: string; release_id?: string | null; filled?: string[]; error?: string };
+  album_group?: { files: number; album_artist: string | null; various: boolean; compilation: boolean; discs: number | null; year: number | null; genre: string | null };
+  skipped_destinations?: { rule: string | null; root_id: string; problem: string }[];
+  same_device?: boolean | null;
+  quarantine_operation?: string;
   duplicate_tier?: number | null;
   template?: string | null;
   rule?: string | null;
@@ -2390,8 +2499,11 @@ export interface InboxItemDetails {
 export interface InboxItem {
   id: UUID;
   run_id: UUID;
+  /** null: the main inbox. */
+  folder_id: UUID | null;
   source_path: string;
   batch: string;
+  kind: "audio" | "video" | "other" | (string & {});
   size_bytes: number;
   status: InboxItemStatus | (string & {});
   reason: InboxReason | (string & {}) | null;
@@ -2403,6 +2515,7 @@ export interface InboxItem {
   score: number | null;
   duplicate_of_track_id: UUID | null;
   track_id: UUID | null;
+  video_file_id: UUID | null;
   error: string | null;
   created_at: ISODateTime;
   updated_at: ISODateTime;
@@ -2420,22 +2533,27 @@ export interface InboxRule {
   root_id: string;
 }
 
-export type InboxTemplateKind = "default" | "single" | "compilation" | "various_artists" | "soundtrack" | "multi_disc" | "unidentified";
+export type InboxTemplateKind = "default" | "single" | "album" | "compilation" | "various_artists" | "soundtrack" | "multi_disc" | "unidentified" | "music_video";
 
 export interface InboxTemplates {
   default: string;
   single: string | null;
+  album: string | null;
   compilation: string | null;
   various_artists: string | null;
   soundtrack: string | null;
   multi_disc: string | null;
   unidentified: string | null;
+  /** Music videos, inside the music videos folder (required). */
+  music_video: string;
 }
 
 /** Settings group `inbox` (`library.manage`); off by default. */
 export interface InboxSettings {
   enabled: boolean;
   mode: InboxMode;
+  /** auto: filesystem events where they work; polling: always the minute check. */
+  watch_method: "auto" | "polling";
   readiness: "stable" | "marker";
   stable_seconds: number;
   marker_name: string;
@@ -2446,6 +2564,9 @@ export interface InboxSettings {
   identify: boolean;
   unidentified: "quarantine" | "import";
   duplicates: "quarantine" | "skip" | "import";
+  unsupported: "leave" | "quarantine";
+  /** Ask MusicBrainz (by recording id or ISRC) before routing, when enrichment uses it. */
+  lookup_metadata: boolean;
   quarantine_operation: "move" | "copy";
   remove_empty_folders: boolean;
 }
@@ -2458,6 +2579,16 @@ export interface InboxRetryBody {
   allow_duplicate?: boolean;
   allow_unidentified?: boolean;
 }
+
+export interface InboxReviewBody {
+  /** A candidate's `key` from `details.candidates`. */
+  candidate: string;
+  root_id?: string;
+  allow_duplicate?: boolean;
+}
+
+/** Which folders a run or preview covers: all, the main inbox, or a watched folder's id. */
+export type InboxRunTarget = "all" | "main" | (string & {});
 
 // ---------------------------------------------------------------------------
 // Phase 13: Sonara Rewind (`library.stream`); replaces Wrapped
