@@ -183,6 +183,15 @@ People can change nearly anything without touching Sonara's code, in three layer
 - With an administrator's approval (`ui:custom_code`), modules ship their own interface code as custom components: a different seek bar, a visualizer, artwork, an animated background, embedded pages. They run in a sandbox without network access or access to Sonara, from files checked against the manifest, and talk to Sonara through a small bridge.
 - Themes can require modules and be installed together with them; static modules need no service of their own.
 
+## Phase 27 — Completing §40–47
+An audit of §40–47 found parts that hadn't been built, settings that did nothing, and two ways a compilation import could lose a file. This phase fixes them:
+- Rewind (§40): quizzes that never reveal the answer and always have exactly one, server-timed challenges where only the first attempt counts, frozen playlists of finished periods, more question variants, a hideable personality, a time zone setting.
+- Inbox (§41): several watched folders, filesystem watching, music videos, album-level decisions, MusicBrainz lookups before routing, picking a match for uncertain files, disk space per destination.
+- Discovery (§42): feedback that changes the ranking, reasons that are always true, languages and release periods, the remaining sections, ListenBrainz and MusicBrainz relationships, sources found only where downloading is authorized, a storage quota, creator-catalog rules, references to outside songs in playlists.
+- Modules (§43): settings panels, music video modules, activation with a shared secret, library scans, file handover into the Inbox, analysis results, live events for modules.
+- Compilations (§44) and Your Library (§45): safe handling of the original, recognition of unknown songs, album lengths, transitions, tracklist modules; followed artists, recently played, reordering and pinning every entry, bottom sheets on phones.
+- Acceptance (§47): tests that preferences survive a restart, that public pages update without polling, and that a failing module can't stop playback.
+
 ## Demo mode
 `SONARA_DEMO_MODE` runs a public demo with temporary guest accounts that can't bring content in, take files out or change what other people see.
 

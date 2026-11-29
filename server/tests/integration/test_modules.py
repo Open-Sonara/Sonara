@@ -757,7 +757,7 @@ def test_modules_start_scans_and_hand_files_to_the_inbox(lib: dict[str, Any], ne
     assert upload("song.mp3", data, batch="../outside").status_code == 422
     assert not list(root.glob(".sonara-uploads/*"))  # no partial files left behind
     # The Inbox finds them like any file dropped into its folder.
-    found = inbox.scan(inbox.settings(db), record_sizes=False)
+    found = inbox.scan(inbox.settings(db))
     assert {f.relative for f in found.ready + found.waiting} == {
         stored["path"],
         second["path"],

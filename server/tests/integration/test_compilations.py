@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 import uuid
 from pathlib import Path
 from typing import Any
@@ -186,9 +187,19 @@ def test_virtual_tracks(lib: dict[str, Any], db: Session, dispatched: list[Any])
         select(Album).where(Album.title == "Night Drive Mix", Album.id == uuid.UUID(second["album"]["id"]))
     )
     assert album is not None and album.album_artist.name == "DJ Someone"  # all parts stay one album
-    # Playing a part cuts it with FFmpeg (not on this machine: players use the original with offsets instead).
+    # Playing a part as its own stream cuts it with FFmpeg; without FFmpeg players use the original with offsets.
     stream = admin.get(f"/api/v1/tracks/{second['id']}/stream")
-    assert stream.status_code == 503 and "FFmpeg" in stream.json()["error"]["message"]
+    if compilations.ffmpeg() is None:
+        assert stream.status_code == 503 and "FFmpeg" in stream.json()["error"]["message"]
+    else:
+        assert (
+            stream.status_code == 200
+            and stream.headers["content-type"].startswith("audio/")
+            and stream.content
+        )
+        from sonara.services.library import transcode
+
+        shutil.rmtree(transcode.cache_dir() / "segments", ignore_errors=True)  # other tests count the cache
     assert admin.get(f"/api/v1/tracks/{second['id']}/stream-info").json()["reason"] == "segment"
     # Deleting the import record keeps the tracks unless asked to remove the virtual ones (they own no file).
     other = admin.post("/api/v1/compilations", json={"track_id": mix["id"]}).json()

@@ -2,7 +2,7 @@
 
 Legend: ✅ done (tested) · 🚧 in progress · ⬜ not started · ⏸️ deferred
 
-_Last updated: 2026-11-28_
+_Last updated: 2026-11-29_
 
 ## Phase 1 — Project foundation
 
@@ -200,6 +200,20 @@ An audit of §36–39 against the code found parts that weren't built. This phas
 | 26e: Official content: Nocturne 1.1.0 with components; the Spectrum module (a neon seek bar and a visualizer, static); SDK bridge helper | ✅ | Published and signed; verified end to end from the registry |
 | 26f: Web: theme components, overrides, slots, markers, new blocks, sandboxed components and the bridge, requirements in the admin pages | ✅ | 571 unit tests; e2e customize, module-components, theme-registry, demo |
 | 26g: Player bar redesign (a Spotify-like line seek bar by default, a quiet quality label, grouped controls, more room at the edges) | ✅ | e2e `player-bar.spec`; README screenshots retaken |
+
+## Phase 27 — Completing §40–47
+An audit of §40–47 against the code (five reviewers, one per area) found parts that weren't built, settings that did nothing and two data-safety bugs. Five builders fixed them in parallel worktrees; merged and tested together.
+
+| Item | Status | Notes |
+|------|--------|-------|
+| 27a: §40 Rewind: leak-free quiz payloads and clip/cover endpoints, one right answer per question, timeline songs, reverse-rewind artists and statistics, similar-artist distractors, server timing and first-attempt leaderboards, frozen playlists, hideable personality, busiest day for any length, older weeks, time zone setting, native share | ✅ | Migration 0041; `test_rewind.py` (payload leak checks for every type, 30 seeds × 4 difficulties uniqueness) |
+| 27b: §41 Inbox: watched folders, filesystem watching with polling fallback, music videos, album decisions, MusicBrainz lookups, review of uncertain recognitions, unsupported files, disk usage per destination, four bug fixes | ✅ | Migration 0039; `test_inbox.py` (27 tests); watchfiles added (MIT) |
+| 27c: §42 Discovery: feedback that changes ranking, truthful reasons, periods and languages, discovery-capable sources only, background authorized source finding, storage quota, four new sections, ListenBrainz and MusicBrainz relationships, external-reference playlist entries, remote videos, creator-catalog rules, wishlist resolves on import | ✅ | Migration 0040; `test_external_discovery.py` |
+| 27d: §43 Modules and SDK: settings panels, music video modules, shared-secret activation, library scans and Inbox uploads, analysis results, WebSockets and notifications for modules, network shown, storage labelled unavailable, data removal, Deprecation headers; SDK WebSocket clients and mock events | ✅ | Migration 0043; Sonara-SDK and Sonara-Docs updated |
+| 27e: §44 Compilations: original handled only after a complete verified split, only the import's own download removable, materializing replaces virtual tracks, settings enforced, recognition of unknown songs, tracklists with lengths, transition detection, tracklist modules | ✅ | Migration 0042; `test_compilations.py`, `test_compilation_chapters.py` |
+| 27f: §45 Your Library: Edit details for albums/artists, Liked Songs and wishlist back, drops on Liked Songs, collapsed menus, followed artists, Recently played, drag every entry and into the pins, phone bottom sheets, album details | ✅ | `test_workspace.py`, vitest |
+| 27g: §47 acceptance: preferences survive a restart (fresh app, engine and caches), public updates through the widget event stream, streaming keeps working while a module fails or times out | ✅ | `test_preferences_restart.py`, `test_developer.py`, `test_modules.py` |
+| Not built | — | "Recognition of samples at intervals" for compilation boundaries (transitions and silence are used); a storage backend interface for modules (labelled unavailable); reorganizing already managed files when classification changes (the spec's default, "don't", holds) |
 
 ## Demo mode
 | Item | Status | Notes |
