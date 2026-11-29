@@ -242,7 +242,7 @@ test.describe("recognition and duplicates", () => {
       await page.getByRole("switch", { name: "Move the other copies out of the library" }).click();
       await page.getByLabel("Backup folder").fill("backups");
       await page.getByRole("button", { name: "Save changes" }).click();
-      await expect(page.getByText(/Use an absolute path/)).toBeVisible();
+      await expect(page.getByTestId("duplicate-settings").getByText(/Use an absolute path/)).toBeVisible(); // the field, not the toast
       await page.getByLabel("Backup folder").fill("");
       await page.getByRole("button", { name: "Save changes" }).click();
       await expect(page.getByText("Duplicate settings saved")).toBeVisible();
