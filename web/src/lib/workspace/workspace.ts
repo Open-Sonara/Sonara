@@ -257,6 +257,10 @@ export const DESTINATION_ROUTES: Record<string, string> = {
   "admin-themes": "/settings/themes",
   templates: "/templates",
   "settings-event-webhooks": "/settings/developer#event-webhooks",
+  // Phase 29 (Sonara Flow), when the server lists them
+  flow: "/flow",
+  "flow-approvals": "/flow/approvals",
+  "admin-flow": "/settings/flow",
 };
 
 export function destinationRoute(id: string | null | undefined): string | null {

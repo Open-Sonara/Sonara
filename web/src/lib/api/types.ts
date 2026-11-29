@@ -3,6 +3,8 @@
  * JSON wire format exactly.
  */
 
+import type { FlowSettings } from "@/lib/flow/types";
+
 export type ISODateTime = string;
 export type UUID = string;
 
@@ -46,6 +48,9 @@ export const PERMISSIONS = [
   "system.view",
   "system.manage",
   "audit.view",
+  // Phase 29 (Sonara Flow): personal workflows; system workflows, everyone's runs and the flow settings.
+  "flow.use",
+  "flow.manage",
 ] as const;
 
 export type Permission = (typeof PERMISSIONS)[number];
@@ -1078,6 +1083,8 @@ export interface SettingsGroups extends AllSettings {
   versions: VersionsSettings;
   compilations: CompilationsSettings;
   discovery: DiscoverySettings;
+  /** Phase 29: Sonara Flow limits and the emergency stop. */
+  flow: FlowSettings;
 }
 
 export type AnySettingsGroup = keyof SettingsGroups;

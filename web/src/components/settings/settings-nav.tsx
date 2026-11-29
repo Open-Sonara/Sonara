@@ -38,13 +38,14 @@ import {
   Tags,
   UserRound,
   Users,
+  Workflow,
   Wrench,
   type LucideIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
 import type { Permission } from "@/lib/api/types";
 import { useCurrentUser } from "@/lib/auth/auth-provider";
-import { hasPermission } from "@/lib/auth/permissions";
+import { hasAnyPermission, hasPermission } from "@/lib/auth/permissions";
 import { cn } from "@/lib/utils";
 import { EmptyState } from "@/components/ui/states";
 import { useModuleItems } from "@/components/modules/use-extensions";
@@ -54,6 +55,8 @@ export interface SettingsSection {
   label: string;
   icon: LucideIcon;
   permission?: Permission;
+  /** Listed for people with any of these (instead of one `permission`). */
+  anyPermission?: Permission[];
 }
 
 export const ACCOUNT_SECTIONS: SettingsSection[] = [
@@ -92,6 +95,7 @@ export const ADMIN_SECTIONS: SettingsSection[] = [
   { href: "/settings/versions", label: "Versions", icon: GitBranch, permission: "metadata.edit" },
   { href: "/settings/lyrics", label: "Lyrics", icon: MicVocal, permission: "metadata.edit" },
   { href: "/settings/acquisition", label: "Acquisition", icon: ShieldCheck, permission: "acquisition.manage" },
+  { href: "/settings/flow", label: "Flow", icon: Workflow, anyPermission: ["flow.manage", "system.manage"] },
   { href: "/settings/server", label: "Server settings", icon: Server, permission: "system.manage" },
   { href: "/settings/modules", label: "Modules", icon: Puzzle, permission: "system.manage" },
   { href: "/settings/themes", label: "Themes", icon: Paintbrush, permission: "system.manage" },
@@ -122,7 +126,7 @@ function NavLink({ section, active }: { section: SettingsSection; active: boolea
 export function SettingsNav() {
   const pathname = usePathname();
   const user = useCurrentUser();
-  const admin = ADMIN_SECTIONS.filter((s) => !s.permission || hasPermission(user, s.permission));
+  const admin = ADMIN_SECTIONS.filter((s) => (!s.permission || hasPermission(user, s.permission)) && (!s.anyPermission || hasAnyPermission(user, s.anyPermission)));
   const modulePanels = useModuleItems("settings_panels").length > 0;
   const account = modulePanels ? [...ACCOUNT_SECTIONS, MODULE_SETTINGS_SECTION] : ACCOUNT_SECTIONS;
   const isActive = (href: string) => pathname === href || pathname.startsWith(`${href}/`);
@@ -166,10 +170,10 @@ export function SettingsNav() {
   );
 }
 
-/** Renders children only when the user holds `permission`; otherwise an honest message. */
-export function RequirePermission({ permission, children }: { permission: Permission; children: ReactNode }) {
+/** Renders children only when the user holds `permission` (or any of several); otherwise an honest message. */
+export function RequirePermission({ permission, children }: { permission: Permission | Permission[]; children: ReactNode }) {
   const user = useCurrentUser();
-  if (hasPermission(user, permission)) return <>{children}</>;
+  if (Array.isArray(permission) ? hasAnyPermission(user, permission) : hasPermission(user, permission)) return <>{children}</>;
   return (
     <EmptyState
       icon={KeyRound}

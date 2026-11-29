@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { ChevronRight, LayoutTemplate, Pin, type LucideIcon } from "lucide-react";
+import { ChevronRight, LayoutTemplate, Pin, Workflow, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { toast } from "sonner";
 import { useQueryClient } from "@tanstack/react-query";
@@ -16,6 +16,7 @@ import { useCurrentUser } from "@/lib/auth/auth-provider";
 import { hasPermission } from "@/lib/auth/permissions";
 import { LIBRARY_KEY } from "@/lib/workspace/use-workspace";
 import { routableDestinations } from "@/lib/workspace/workspace";
+import { canSeeFlow } from "@/lib/flow/flow-access";
 import { ModuleDashboardCards } from "@/components/modules/extension-surfaces";
 
 const DESTINATIONS_KEY = ["me", "library", "destinations"] as const;
@@ -124,6 +125,10 @@ function DestinationsPage({ group, title, description, testId, counts, children 
 
 export function ManagementCenter() {
   const counts = useManagementCounts();
+  const user = useCurrentUser();
+  // Phase 29: Flow is listed here unless the server already offers it as a destination (then it comes with the others).
+  const destinations = useQuery({ queryKey: DESTINATIONS_KEY, queryFn: workspaceApi.destinations });
+  const flowDestination = Boolean(destinations.data?.items.some((d) => d.id === "flow"));
   return (
     <DestinationsPage
       group="management"
@@ -134,6 +139,9 @@ export function ManagementCenter() {
     >
       <div className="grid gap-2 sm:grid-cols-2">
         <ExtraPage href="/templates" title="Templates" description="Ready-made layouts, smart playlists, widgets, folder templates and Inbox rules from the Sonara registry." icon={LayoutTemplate} testId="templates-entry" />
+        {canSeeFlow(user) && !flowDestination && (
+          <ExtraPage href="/flow" title="Flow" description="Workflows that act when something happens, on a schedule or when you start them, with their run history and approvals." icon={Workflow} testId="flow-entry" />
+        )}
       </div>
       <ModuleDashboardCards />
     </DestinationsPage>
