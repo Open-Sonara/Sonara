@@ -51,6 +51,16 @@ def describe() -> dict[str, Any]:
         "sonara_permissions": list(mf.SONARA_PERMISSIONS),
         "frontend_keys": list(mf.Frontend.model_fields),
         "runtimes": _literal(mf.Manifest, "runtime"),
+        # items in these groups show content: blocks (source) or an embed component; source-only groups take blocks
+        "content_groups": list(mf.CONTENT_GROUPS),
+        "source_only_groups": list(mf.SOURCE_ONLY_GROUPS),
+        "refresh_s": {"minimum": mf.REFRESH_S[0], "maximum": mf.REFRESH_S[1], "default": mf.REFRESH_S[2]},
+        "static": {
+            "forbidden": list(mf.STATIC_FORBIDDEN),
+            "no_source_items": True,
+            "permissions": list(mf.STATIC_PERMISSIONS),
+            "assets_base_url_required": True,
+        },
         "slots": {slot: {"context": context, "needs": needs} for slot, (context, needs) in mf.SLOTS.items()},
         "markers": {
             "needs": "playback:read",
@@ -65,6 +75,13 @@ def describe() -> dict[str, Any]:
             "listening_capabilities": sorted(mf.LISTENING_CAPABILITIES),
             "bridge_protocol": 1,
             "asset_types": sorted(mf.ASSET_TYPES),
+            "asset_content_types": dict(sorted(mf.ASSET_TYPES.items())),
+            "asset_path_pattern": mf.ASSET_PATH,
+            "height": {
+                "minimum": mf.COMPONENT_HEIGHT[0],
+                "maximum": mf.COMPONENT_HEIGHT[1],
+                "default": mf.COMPONENT_HEIGHT[2],
+            },
             "max_files": mf.MAX_ASSET_FILES,
             "max_file_bytes": mf.MAX_ASSET_BYTES,
             "max_total_bytes": mf.MAX_ASSETS_TOTAL,

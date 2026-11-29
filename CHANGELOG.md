@@ -4,6 +4,13 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Added
+- `server/scripts/demo_library.py` makes a library of made-up music (synthesized tracks, covers, fictional artists, synchronized lyrics) for demo servers, screenshots and tests that need real audio.
+- The module protocol description (`docs/module-protocol-v1.json`) states more of the manifest rules, and the SDKs check them: which groups show content and which take blocks only (Rewind cards), refresh and component height limits, what a static module can't have, and the asset content types and path pattern.
+
+### Fixed
+- The web player says it can play WAV and Ogg Vorbis, so those files stream as they are instead of being transcoded (which failed on servers without FFmpeg).
+
 ## [1.0.1] - 2026-11-28
 
 ### Fixed

@@ -138,6 +138,8 @@ export const FORMAT_PROBES: { codec: string; mime: string }[] = [
   { codec: "opus", mime: 'audio/ogg; codecs="opus"' },
   { codec: "aac", mime: 'audio/mp4; codecs="mp4a.40.2"' },
   { codec: "mp3", mime: "audio/mpeg" },
+  { codec: "vorbis", mime: 'audio/ogg; codecs="vorbis"' },
+  { codec: "pcm", mime: 'audio/wav; codecs="1"' },
   { codec: "alac", mime: 'audio/mp4; codecs="alac"' },
 ];
 

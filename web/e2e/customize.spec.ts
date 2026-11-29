@@ -255,6 +255,31 @@ test.describe("customize everything", () => {
         await bar.getByRole("button", { name: "Pause" }).click().catch(() => undefined);
       }
 
+      // With real audio (an album made by server/scripts/demo_library.py), the visualizer gets real frequency bands.
+      const albums = ((await (await page.request.get("/api/v1/albums?limit=100")).json()) as { items: { id: string; title: string }[] }).items;
+      const real = albums.find((a) => a.title === "Saltwater");
+      if (real) {
+        await page.goto(`/albums/${real.id}`);
+        await page.getByTestId("collection-play").click();
+        await expect(bar.getByRole("button", { name: "Pause" })).toBeVisible();
+        // The reload may have come before the open panel was saved (layout changes are saved after a short pause).
+        const npToggle = bar.getByTestId("player-now-playing-toggle");
+        if ((await npToggle.getAttribute("aria-pressed")) !== "true") await npToggle.click();
+        await expect(page.getByTestId("right-panel").getByTestId("visualizer").getByTestId("component-frame")).toBeAttached();
+        await expect.poll(() => page.frames().some((f) => f.url().includes("spectrum.html")), { timeout: 15_000 }).toBe(true);
+        const visualizer = page.frames().find((f) => f.url().includes("spectrum.html"))!;
+        await visualizer.evaluate(() => {
+          const w = window as unknown as { __peak: number };
+          w.__peak = 0;
+          window.addEventListener("message", (event) => {
+            const data = event.data as { sonara?: number; type?: string; bins?: number[] } | null;
+            if (data?.sonara === 1 && data.type === "spectrum" && data.bins) w.__peak = Math.max(w.__peak, ...data.bins);
+          });
+        });
+        await expect.poll(() => visualizer.evaluate(() => (window as unknown as { __peak: number }).__peak), { timeout: 15_000 }).toBeGreaterThan(0);
+        await bar.getByRole("button", { name: "Pause" }).click().catch(() => undefined);
+      }
+
       // "Custom components from modules" off: no frames, the built-in look.
       await page.goto("/settings/appearance");
       await page.getByRole("switch", { name: "Custom components from modules" }).click();

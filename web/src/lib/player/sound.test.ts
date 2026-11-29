@@ -74,6 +74,9 @@ describe("formats and quality", () => {
   it("detects codecs and adds them to stream URLs", () => {
     const can = (mime: string) => (mime.includes("flac") || mime.includes("mpeg") || mime.includes("opus") ? "maybe" : "");
     expect(playableFormats(can)).toEqual(["flac", "opus", "mp3"]);
+    // WAV (PCM) and Vorbis are named too, so a browser that plays them gets the original instead of a transcode.
+    const wav = (mime: string) => (mime.startsWith("audio/wav") || mime.includes("vorbis") ? "probably" : "");
+    expect(playableFormats(wav)).toEqual(["vorbis", "pcm"]);
     expect(streamUrlWith("/api/v1/tracks/t/stream", { formats: ["opus", "mp3"] })).toBe("/api/v1/tracks/t/stream?formats=opus%2Cmp3");
     expect(streamUrlWith("/s?quality=high", { formats: ["mp3"] })).toBe("/s?quality=high&formats=mp3");
     expect(streamUrlWith("/s", {})).toBe("/s");

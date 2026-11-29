@@ -209,6 +209,13 @@ An audit of §36–39 against the code found parts that weren't built. This phas
 | Web: "Try the demo" on the sign-in page, a banner with the time left, labels on restricted controls | ✅ | e2e `demo.spec` |
 | The demo playlist (`SONARA_DEMO_PLAYLIST`): subscribed with automatic downloads from that playlist only, shown to every guest, setup problems shown to administrators; subscriptions follow Jamendo, Internet Archive and SoundCloud playlists | ✅ | Checked by the guest cleanup every ten minutes |
 
+## After 1.0.0 (Unreleased)
+| Item | Status | Notes |
+|------|--------|-------|
+| The web player names WAV and Ogg Vorbis as playable, so they aren't transcoded | ✅ | Unit test; e2e compilations and Spectrum play WAV on a server without FFmpeg |
+| `server/scripts/demo_library.py`: a library of made-up music for demos, screenshots and real-audio tests | ✅ | e2e Spectrum checks the visualizer's frequency bands with its album "Saltwater" |
+| More manifest rules in `docs/module-protocol-v1.json` (content groups, limits, static modules, asset types); the SDKs check them | ✅ | `test_module_protocol.py`; SDK protocol tests |
+
 ## Known gaps / decisions pending
 - GitHub Actions: Publish images runs when a version tag is pushed (images, then the GitHub release with that version's CHANGELOG section) and by hand on main (`:edge`). CI runs by hand (`workflow_dispatch`); the maintainer switches automatic CI on pushes to main back on. Jobs use GitHub-hosted runners unless the repository variable `CI_RUNNER` is `self-hosted` (`.github/runner/`: setup script and notes for our own machines). Docker is not available on the primary development machine; container builds are checked by Publish images (multi-arch builds passed on 2026-11-28).
 - New container packages on ghcr.io start private: `sonara-server`, `sonara-web` and `sonara-gateway` are made public by the maintainer in each package's settings (no API for it).

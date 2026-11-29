@@ -132,6 +132,17 @@ ASSET_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; cha
                ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif", ".woff2": "font/woff2",
                ".wasm": "application/wasm", ".txt": "text/plain; charset=utf-8"}  # fmt: skip
 MAX_ASSET_FILES, MAX_ASSET_BYTES, MAX_ASSETS_TOTAL = 30, 2 * 1024 * 1024, 5 * 1024 * 1024
+# frontend groups whose items show content: blocks from the module (source) or an embed component; Rewind cards are
+# declarative only (source)
+CONTENT_GROUPS = ("sidebar", "dashboard_cards", "discovery_sections", "right_panels", "slots")
+SOURCE_ONLY_GROUPS = ("rewind_cards",)
+# what a static module (no service) can't have: these manifest fields, and any item with a source
+STATIC_FORBIDDEN = ("entrypoint", "events", "provider", "config_schema", "frontend.context_actions",
+                    "frontend.page_actions", "frontend.import_providers", "frontend.seek_bar_markers",
+                    "frontend.settings_panels")  # fmt: skip
+STATIC_PERMISSIONS = ("ui:custom_code",)
+COMPONENT_HEIGHT = (40, 1200, 160)  # minimum, maximum, default (embeds)
+REFRESH_S = (30, 86400, 300)  # minimum, maximum, default
 ASSET_PATH = r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,80}(/[A-Za-z0-9][A-Za-z0-9_.-]{0,80}){0,3}$"
 PROVIDER_CAPABILITIES = ("track_search", "album_search", "artist_search", "playlist_import", "catalog_metadata",
                          "artwork", "music_videos", "audio_previews", "recommendations")  # fmt: skip
@@ -176,7 +187,7 @@ class SidebarItem(_Content):
 
 
 class Card(_Content):
-    refresh_s: int = Field(default=300, ge=30, le=86400)
+    refresh_s: int = Field(default=REFRESH_S[2], ge=REFRESH_S[0], le=REFRESH_S[1])
 
 
 class Slot(Card):
@@ -208,7 +219,7 @@ class Component(_Strict):
     entry: str = Field(pattern=ASSET_PATH)  # an .html file of manifest.assets
     capabilities: list[str] = Field(default_factory=list, max_length=len(COMPONENT_CAPABILITIES))
     height: int = Field(
-        default=160, ge=40, le=1200
+        default=COMPONENT_HEIGHT[2], ge=COMPONENT_HEIGHT[0], le=COMPONENT_HEIGHT[1]
     )  # embeds: starting height (the component may resize itself)
     permission: str | None = None
 
@@ -473,19 +484,21 @@ class Manifest(_Strict):
     def _static(self) -> None:
         """A static module has no service: nothing may need Sonara to call it."""
         f = self.frontend
-        needs_service = [name for name, used in (
-            ("entrypoint", self.entrypoint is not None), ("events", bool(self.events)), ("provider", self.provider),
-            ("config_schema", bool(self.config_schema)), ("frontend.context_actions", bool(f.context_actions)),
-            ("frontend.page_actions", bool(f.page_actions)), ("frontend.import_providers", bool(f.import_providers)),
-            ("frontend.seek_bar_markers", bool(f.seek_bar_markers)), ("frontend.settings_panels", bool(f.settings_panels)),
-        ) if used]  # fmt: skip
-        sources = [i.id for group in (f.sidebar, f.dashboard_cards, f.discovery_sections, f.rewind_cards, f.right_panels,
-                                      f.slots) for i in group if i.source]  # fmt: skip
+
+        def present(name: str) -> bool:
+            owner, _, field = name.rpartition(".")
+            value = getattr(f if owner == "frontend" else self, field)
+            return value is not None and value != [] and value != {}
+
+        needs_service = [name for name in STATIC_FORBIDDEN if present(name)]
+        sources = [
+            i.id for group in (*CONTENT_GROUPS, *SOURCE_ONLY_GROUPS) for i in getattr(f, group) if i.source
+        ]
         if needs_service or sources:
             detail = ", ".join(needs_service + [f"{s} (source)" for s in sources])
             raise ValueError(f"a static module has no service, so it can't have: {detail}")
-        if set(self.permissions) - {"ui:custom_code"}:
-            raise ValueError("a static module can only ask for ui:custom_code")
+        if set(self.permissions) - set(STATIC_PERMISSIONS):
+            raise ValueError(f"a static module can only ask for {', '.join(STATIC_PERMISSIONS)}")
         if self.assets is not None and self.assets.base_url is None:
             raise ValueError("assets.base_url: a static module's files are downloaded from an https address")
 
@@ -508,14 +521,7 @@ class Manifest(_Strict):
                 raise ValueError(
                     f"frontend.components.{component.id}: module.actions needs frontend.page_actions"
                 )
-        for group in (
-            "sidebar",
-            "dashboard_cards",
-            "discovery_sections",
-            "rewind_cards",
-            "right_panels",
-            "slots",
-        ):
+        for group in (*CONTENT_GROUPS, *SOURCE_ONLY_GROUPS):
             for item in getattr(f, group):
                 if item.component is None:
                     continue

@@ -53,6 +53,16 @@ pnpm lint && pnpm typecheck && pnpm test && pnpm build
 
 The test database is **dropped and recreated** by the test suite — never point `SONARA_TEST_DATABASE_URL` at real data.
 
+### A library to test with
+
+`server/scripts/demo_library.py` writes a library of made-up music to a folder you then add as a library root: synthesized tracks, generated covers, fictional artists and two synchronized lyrics, all free to share. Tracks are FLAC or MP3 when FFmpeg is available, WAV otherwise. The README screenshots use it, and the e2e Spectrum check plays its album "Saltwater" when the server has it:
+
+```bash
+cd server
+uv run python scripts/demo_library.py ~/Music/Demo                           # 8 albums, about 35 tracks
+uv run python scripts/demo_library.py ~/Music/Demo --only Saltwater --seconds 30
+```
+
 ## Workflow
 
 - Branch from `main`; keep changes focused; one logical change per commit.
