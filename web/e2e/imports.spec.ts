@@ -132,7 +132,7 @@ test.describe("playlist imports", () => {
     // The e2e stack has no connected Spotify account: no link field, a pointer to Settings → Integrations instead.
     const notConnected = dialog.getByTestId("spotify-not-connected");
     await expect(notConnected).toBeVisible();
-    await expect(notConnected.getByRole("link")).toHaveAttribute("href", "/settings/integrations");
+    await expect(notConnected.getByRole("link")).toHaveAttribute("href", "/settings/integrations?settings=spotify"); // opens Spotify's settings
     await expect(dialog.getByLabel("Spotify playlist link")).toHaveCount(0);
     await expect(dialog.getByText("spotify.com/account/privacy")).toBeVisible();
     await expect(dialog.getByText("Playlist1.json")).toBeVisible();
