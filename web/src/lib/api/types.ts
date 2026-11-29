@@ -2537,6 +2537,8 @@ export interface RewindReport {
   available: boolean;
   cards: RewindCard[];
   personality: RewindPersonality | null;
+  /** Phase 27: the listener hid the personality (`preferences.rewind.show_personality = false`); it stays stored. */
+  personality_hidden?: boolean;
   metrics?: Record<string, unknown>;
   finalized: boolean;
   stored: boolean;
@@ -2546,6 +2548,16 @@ export interface RewindReport {
 export interface RewindPeriods {
   tz: string;
   years: { year: number; plays: number; quarters: { quarter: number; plays: number }[]; months: { month: number; plays: number }[] }[];
+  /** Phase 27: ISO weeks with listening, newest first (`year` is the ISO week-numbering year). */
+  weeks?: RewindWeek[];
+}
+
+export interface RewindWeek {
+  key: string;
+  year: number;
+  week: number;
+  first_day: string;
+  plays: number;
 }
 
 export interface RewindArchiveItem {
@@ -2571,19 +2583,27 @@ export interface RewindPlaylist {
   track_count: number;
 }
 
+/** Phase 27: `frozen` = the tracks were stored with the finalized report (they change only on regeneration). */
+export interface RewindPlaylists {
+  items: RewindPlaylist[];
+  frozen?: boolean;
+}
+
 export type QuizDifficulty = "easy" | "normal" | "hard" | "expert";
 
+/** Phase 27: a quiz-scoped URL that sends just the clip (cut on the server, without tags); it never names the track. */
 export interface QuizClip {
-  track_id: string;
-  start_s: number;
+  url: string;
   duration_s: number;
 }
 
+/** Phase 27: questions come one at a time (GET /rewind/quizzes/{id}/questions/{n}) and reveal nothing of the answer. */
 export interface QuizQuestion {
+  index: number;
   type: string;
   prompt: string;
-  media: { clip?: QuizClip; artwork_id?: string };
-  choices: { label: string; track_id?: string; artist_id?: string; album_id?: string }[];
+  media: { clip?: QuizClip; cover?: { url: string } };
+  choices: { label: string }[];
 }
 
 export interface QuizAnswerRecord {
@@ -2600,7 +2620,11 @@ export interface RewindQuiz {
   difficulty: QuizDifficulty;
   challenge_id: string | null;
   time_bonus: boolean;
-  questions: QuizQuestion[];
+  /** Phase 27: a retake of a challenge; it never reaches the leaderboard. */
+  practice: boolean;
+  question_count: number;
+  /** The first question not answered yet (`question_count` when every one is). */
+  next_question: number;
   answers: QuizAnswerRecord[];
   score: number;
   correct: number;
@@ -2615,6 +2639,8 @@ export interface QuizAnswerResult {
   points: number;
   score: number;
   streak: number;
+  /** Phase 27: measured by the server from when the question was first served (null if it never was). */
+  elapsed_ms?: number | null;
 }
 
 export interface QuizFinishResult {
@@ -2626,6 +2652,9 @@ export interface QuizFinishResult {
   high_score: number;
   new_high_score: boolean;
   achievements: { code: string; name: string }[];
+  /** Phase 27: a practice retake earns no achievements or high score and never reaches the leaderboard. */
+  practice?: boolean;
+  on_leaderboard?: boolean;
 }
 
 export interface RewindAchievements {
@@ -2639,6 +2668,8 @@ export interface RewindChallenge {
   difficulty: QuizDifficulty;
   questions: number;
   expires_at: string | null;
+  /** Phase 27: your first (ranked) attempt, null before you take it. */
+  attempt?: { quiz_id: string; finished: boolean; score: number; correct: number; on_leaderboard: boolean; practice_attempts: number } | null;
 }
 
 // ---------------------------------------------------------------------------

@@ -8,6 +8,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/layout/page-header";
 import { Artwork } from "@/components/player/artwork";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { NumberInput, SelectField } from "@/components/ui/fields";
@@ -22,23 +23,12 @@ import { errorMessage, isApiError } from "@/lib/api/errors";
 import { queryKeys } from "@/lib/api/query-keys";
 import type { QuizAnswerResult, QuizClip, QuizDifficulty, QuizFinishResult, RewindQuiz } from "@/lib/api/types";
 import { streamUrlWith } from "@/lib/player/sound";
-import { accuracyText, answerSummary, artworkSrc, clipEnd, DIFFICULTIES, difficultyLabel, monthKey, nextQuestion, periodTitle, quarterKey, weekKey, yearKey } from "@/lib/rewind/rewind";
+import { accuracyText, answerSummary, DIFFICULTIES, difficultyLabel, nextQuestion, periodTitle, quizPeriodOptions, TIME_BONUS_TEXT } from "@/lib/rewind/rewind";
 import { cn } from "@/lib/utils";
 import { usePlaybackSettings } from "@/stores/playback-settings-store";
 import { usePlayerStore } from "@/stores/player-store";
 
 // --- start --------------------------------------------------------------------------------------------------------
-
-function periodOptions(extra: string | null, years: { year: number; quarters: { quarter: number }[]; months: { month: number }[] }[]) {
-  const keys = new Set<string>(["all", weekKey(new Date())]);
-  for (const y of years) {
-    keys.add(yearKey(y.year));
-    for (const q of y.quarters) keys.add(quarterKey(y.year, q.quarter));
-    for (const m of y.months) keys.add(monthKey(y.year, m.month));
-  }
-  if (extra) keys.add(extra);
-  return [...keys].map((k) => ({ value: k, label: periodTitle(k) }));
-}
 
 export function QuizStart({ initialPeriod }: { initialPeriod: string | null }) {
   const router = useRouter();
@@ -73,8 +63,8 @@ export function QuizStart({ initialPeriod }: { initialPeriod: string | null }) {
       </div>
       <PageHeader title="Quiz" description="Questions made from your own listening. Every question has exactly one right answer." className="pb-0" />
       <form onSubmit={submit} noValidate className="grid max-w-2xl min-w-0 gap-5 rounded-3xl border bg-card p-5 md:p-6" data-testid="quiz-start">
-        <FormField label="About">
-          {(control) => <SelectField {...control} value={period} onValueChange={setPeriod} options={periodOptions(initialPeriod, periods.data?.years ?? [])} />}
+        <FormField label="About" hint="Any week, month, quarter or year you listened in, or all time.">
+          {(control) => <SelectField {...control} value={period} onValueChange={setPeriod} options={quizPeriodOptions(initialPeriod, periods.data)} />}
         </FormField>
         <fieldset className="grid gap-2">
           <legend className="mb-1 text-sm font-medium">Difficulty</legend>
@@ -95,11 +85,7 @@ export function QuizStart({ initialPeriod }: { initialPeriod: string | null }) {
         <FormField label="Questions" error={countError} hint="3–20.">
           {(control) => <NumberInput {...control} className="max-w-32" value={count} onValueChange={setCount} />}
         </FormField>
-        <SwitchRow
-          title="Time bonus"
-          description="Up to 50% more points for answering within 10 seconds."
-          control={(p) => <Switch {...p} checked={timeBonus} onCheckedChange={setTimeBonus} />}
-        />
+        <SwitchRow title="Time bonus" description={TIME_BONUS_TEXT} control={(p) => <Switch {...p} checked={timeBonus} onCheckedChange={setTimeBonus} />} />
         {problem && (
           <p role="alert" className="rounded-xl border border-warning/40 bg-warning/10 p-3 text-sm" data-testid="quiz-not-enough">
             {problem}
@@ -117,12 +103,15 @@ export function QuizStart({ initialPeriod }: { initialPeriod: string | null }) {
 
 // --- clips --------------------------------------------------------------------------------------------------------
 
-/** Plays a clip of a track without saying what it is: no title, no media session, stops on its own. */
+/**
+ * Plays a question's clip without saying what it is: the server cuts just those seconds (no tags) and serves them
+ * through the quiz, so nothing here names the track. No media session; it stops on its own.
+ */
 function ClipPlayer({ clip, label }: { clip: QuizClip; label: string }) {
   const audio = useRef<HTMLAudioElement>(null);
   const [playing, setPlaying] = useState(false);
   const [progress, setProgress] = useState(0);
-  const src = streamUrlWith(`/api/v1/tracks/${encodeURIComponent(clip.track_id)}/stream`, { formats: usePlaybackSettings.getState().formats });
+  const src = streamUrlWith(clip.url, { formats: usePlaybackSettings.getState().formats });
 
   useEffect(() => {
     const el = audio.current;
@@ -147,7 +136,7 @@ function ClipPlayer({ clip, label }: { clip: QuizClip; label: string }) {
           el.addEventListener("error", () => reject(new Error("load")), { once: true });
         });
       }
-      el.currentTime = clip.start_s;
+      el.currentTime = 0;
       await el.play();
       setPlaying(true);
     } catch {
@@ -163,8 +152,8 @@ function ClipPlayer({ clip, label }: { clip: QuizClip; label: string }) {
         preload="none"
         onTimeUpdate={(e) => {
           const t = e.currentTarget.currentTime;
-          setProgress(Math.max(0, Math.min(1, (t - clip.start_s) / clip.duration_s)));
-          if (t >= clipEnd(clip)) stop();
+          setProgress(Math.max(0, Math.min(1, t / clip.duration_s)));
+          if (t >= clip.duration_s) stop();
         }}
         onPause={() => setPlaying(false)}
         onEnded={() => setPlaying(false)}
@@ -183,11 +172,19 @@ function ClipPlayer({ clip, label }: { clip: QuizClip; label: string }) {
 
 // --- runner -------------------------------------------------------------------------------------------------------
 
+function PracticeNote() {
+  return (
+    <p className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground" data-testid="quiz-practice">
+      <Badge variant="secondary">Practice</Badge> You’ve taken this challenge before, so this round doesn’t go on the leaderboard and earns no achievements or high score.
+    </p>
+  );
+}
+
 function Results({ result, quiz }: { result: QuizFinishResult; quiz: RewindQuiz }) {
   return (
     <section aria-labelledby="quiz-results-title" className="grid min-w-0 gap-4 rounded-3xl border bg-card p-5 md:p-6" data-testid="quiz-results">
       <h2 id="quiz-results-title" className="text-xl font-semibold tracking-tight">
-        {result.new_high_score ? "A new high score!" : "Quiz finished"}
+        {result.practice ? "Practice round finished" : result.new_high_score ? "A new high score!" : "Quiz finished"}
       </h2>
       <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         {(
@@ -204,9 +201,13 @@ function Results({ result, quiz }: { result: QuizFinishResult; quiz: RewindQuiz 
           </div>
         ))}
       </dl>
-      <p className="text-sm text-muted-foreground">
-        High score on {difficultyLabel(quiz.difficulty)}: <span className="font-medium text-foreground">{result.high_score.toLocaleString("en-US")}</span>
-      </p>
+      {result.practice ? (
+        <PracticeNote />
+      ) : (
+        <p className="text-sm text-muted-foreground">
+          High score on {difficultyLabel(quiz.difficulty)}: <span className="font-medium text-foreground">{result.high_score.toLocaleString("en-US")}</span>
+        </p>
+      )}
       {result.achievements.length > 0 && (
         <div className="grid gap-1.5">
           <p className="text-sm font-medium">New achievements</p>
@@ -237,37 +238,55 @@ export function QuizRunner({ quizId }: { quizId: string }) {
   const [feedback, setFeedback] = useState<{ question: number; choice: number; result: QuizAnswerResult } | null>(null);
   const [finished, setFinished] = useState<QuizFinishResult | null>(null);
   const [leaderboard, setLeaderboard] = useState(false);
-  const shownAt = useRef<number>(0);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const challengeCode = useSearchParams().get("challenge");
   const firstFocus = useRef(true);
 
   const data = quiz.data;
-  const index = data ? (feedback ? feedback.question : nextQuestion(data)) : null;
+  const index = data && !data.finished_at ? (feedback ? feedback.question : nextQuestion(data)) : null;
+  // Questions come one at a time: the server starts a question's clock the first time it is fetched, so the next
+  // one is only asked for when it is shown.
+  const question = useQuery({
+    queryKey: [...queryKeys.rewindQuiz(quizId), "question", index],
+    queryFn: () => rewindApi.question(quizId, index ?? 0),
+    enabled: index !== null,
+    staleTime: Infinity,
+    retry: false,
+  });
 
   useEffect(() => {
-    shownAt.current = Date.now();
     // Keyboard and screen-reader users land on each new question (not on the first, which the page heading leads to).
+    if (!question.data) return;
     if (firstFocus.current) firstFocus.current = false;
     else headingRef.current?.focus();
-  }, [index]);
+  }, [question.data]);
 
   const answer = useMutation({
-    mutationFn: ({ question, choice }: { question: number; choice: number }) => rewindApi.answer(quizId, { question, choice, elapsed_ms: Math.max(0, Date.now() - shownAt.current) }),
+    mutationFn: ({ question: q, choice }: { question: number; choice: number }) => rewindApi.answer(quizId, { question: q, choice }),
     onSuccess: (result, vars) => {
       setFeedback({ ...vars, result });
       queryClient.setQueryData<RewindQuiz>(queryKeys.rewindQuiz(quizId), (q) =>
-        q ? { ...q, score: result.score, streak: result.streak, answers: [...q.answers, { question: vars.question, choice: vars.choice, correct: result.correct, points: result.points, elapsed_ms: null }] } : q,
+        q
+          ? {
+              ...q,
+              score: result.score,
+              streak: result.streak,
+              answers: [...q.answers, { question: vars.question, choice: vars.choice, correct: result.correct, points: result.points, elapsed_ms: result.elapsed_ms ?? null }],
+            }
+          : q,
       );
     },
     onError: (error) => toast.error(errorMessage(error, "Couldn’t save that answer.")),
   });
   const finish = useMutation({
-    mutationFn: () => rewindApi.finish(quizId, Boolean(data?.challenge_id) && leaderboard),
+    mutationFn: () => rewindApi.finish(quizId, Boolean(data?.challenge_id) && !data?.practice && leaderboard),
     onSuccess: (result) => {
       setFinished(result);
       void queryClient.invalidateQueries({ queryKey: queryKeys.rewindAchievements });
-      if (challengeCode) void queryClient.invalidateQueries({ queryKey: queryKeys.rewindLeaderboard(challengeCode) });
+      if (challengeCode) {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.rewindLeaderboard(challengeCode) });
+        void queryClient.invalidateQueries({ queryKey: queryKeys.rewindChallenge(challengeCode) });
+      }
     },
     onError: (error) => toast.error(errorMessage(error, "Couldn’t finish the quiz.")),
   });
@@ -281,7 +300,7 @@ export function QuizRunner({ quizId }: { quizId: string }) {
     );
   }
   const q = quiz.data;
-  const total = q.questions.length;
+  const total = q.question_count;
   const back = (
     <div>
       <Button asChild variant="ghost" size="sm">
@@ -293,7 +312,7 @@ export function QuizRunner({ quizId }: { quizId: string }) {
   );
   const header = (
     <PageHeader
-      title={q.challenge_id ? "Challenge" : "Quiz"}
+      title={q.challenge_id ? (q.practice ? "Challenge (practice)" : "Challenge") : "Quiz"}
       description={`${difficultyLabel(q.difficulty)} · ${q.period ? periodTitle(q.period) : q.challenge_id ? "about the library" : "all time"}${q.time_bonus ? " · time bonus on" : ""}`}
       className="pb-0"
     />
@@ -324,7 +343,7 @@ export function QuizRunner({ quizId }: { quizId: string }) {
   }
 
   if (index === null) {
-    // Every question answered: finish (with the leaderboard choice for challenges).
+    // Every question answered: finish (with the leaderboard choice for a challenge's first attempt).
     return (
       <div className="grid min-w-0 gap-5 pt-4">
         {back}
@@ -334,12 +353,13 @@ export function QuizRunner({ quizId }: { quizId: string }) {
             All {total} questions answered
           </h2>
           <p className="text-sm text-muted-foreground">Score so far: {q.score.toLocaleString("en-US")}.</p>
-          {q.challenge_id && (
+          {q.challenge_id && q.practice && <PracticeNote />}
+          {q.challenge_id && !q.practice && (
             <div className="flex items-start gap-2">
               <Checkbox id="leaderboard" checked={leaderboard} onCheckedChange={(v) => setLeaderboard(v === true)} className="mt-0.5" />
               <Label htmlFor="leaderboard" className="grid gap-0.5 font-normal">
                 <span className="text-sm font-medium">Show my score on this challenge’s leaderboard</span>
-                <span className="text-xs text-muted-foreground">With your display name, visible to people who took the challenge. Off unless you tick it.</span>
+                <span className="text-xs text-muted-foreground">With your display name, visible to people who took the challenge. Off unless you tick it. Only your first attempt can be listed.</span>
               </Label>
             </div>
           )}
@@ -353,13 +373,32 @@ export function QuizRunner({ quizId }: { quizId: string }) {
     );
   }
 
-  const question = q.questions[index];
+  if (question.isPending) {
+    return (
+      <div className="grid min-w-0 gap-5 pt-4">
+        {back}
+        {header}
+        <Skeleton className="h-80 max-w-2xl" />
+      </div>
+    );
+  }
+  if (question.isError) {
+    return (
+      <div className="grid min-w-0 gap-5 pt-4">
+        {back}
+        {header}
+        <ErrorState error={question.error} title="Couldn’t load the question" onRetry={() => void question.refetch()} />
+      </div>
+    );
+  }
+  const current = question.data;
   const answered = feedback?.question === index ? feedback : null;
   return (
     <div className="grid min-w-0 gap-5 pt-4">
       {back}
       {header}
       <section className="grid max-w-2xl min-w-0 gap-5 rounded-3xl border bg-card p-5 md:p-6" aria-labelledby="quiz-question" data-testid="quiz-question">
+        {q.challenge_id && q.practice && <PracticeNote />}
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted-foreground">
           <span>
             Question {index + 1} of {total}
@@ -372,12 +411,12 @@ export function QuizRunner({ quizId }: { quizId: string }) {
           )}
         </div>
         <h2 id="quiz-question" ref={headingRef} tabIndex={-1} className="text-2xl font-semibold tracking-tight text-balance outline-none">
-          {question.prompt}
+          {current.prompt}
         </h2>
-        {question.media.clip && <ClipPlayer key={index} clip={question.media.clip} label="Play the clip" />}
-        {question.media.artwork_id && <Artwork src={artworkSrc(question.media.artwork_id, 512)} alt="The cover in question" rounded="rounded-2xl" sizes="240px" className="aspect-square w-48 sm:w-60" />}
+        {current.media.clip && <ClipPlayer key={index} clip={current.media.clip} label="Play the clip" />}
+        {current.media.cover && <Artwork src={`${current.media.cover.url}?size=512`} alt="The cover in question" rounded="rounded-2xl" sizes="240px" className="aspect-square w-48 sm:w-60" />}
         <ul className="grid gap-2" aria-label="Choices">
-          {question.choices.map((c, i) => {
+          {current.choices.map((c, i) => {
             const isCorrect = answered?.result.correct_choice === i;
             const isChosen = answered?.choice === i;
             return (

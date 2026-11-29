@@ -1,4 +1,4 @@
-import type { QuizClip, QuizDifficulty, RewindCard, RewindCardType, RewindKind, RewindPersonality, RewindQuiz, RewindReport } from "@/lib/api/types";
+import type { Preferences, QuizDifficulty, RewindCard, RewindCardType, RewindKind, RewindPeriods, RewindPersonality, RewindQuiz, RewindReport, RewindWeek } from "@/lib/api/types";
 
 // --- periods ------------------------------------------------------------------------------------------------------
 
@@ -28,6 +28,36 @@ export function weekKey(date: Date): string {
 
 export function customKey(from: string, to: string): string {
   return `${from}..${to}`;
+}
+
+/** The ISO week a day (YYYY-MM-DD) belongs to, or null for an invalid day: "2026-11-29" → "2026-W48". */
+export function weekKeyOfDay(day: string): string | null {
+  if (!validDate(day)) return null;
+  const [y, m, d] = day.split("-").map(Number);
+  return weekKey(new Date(y, m - 1, d));
+}
+
+/** "May 19 – 25" or "Dec 29 – Jan 4, 2026" for the week starting on `firstDay` (a Monday, YYYY-MM-DD). */
+export function weekRange(firstDay: string): string {
+  const [y, m, d] = firstDay.split("-").map(Number);
+  const start = new Date(Date.UTC(y, m - 1, d));
+  const end = new Date(Date.UTC(y, m - 1, d + 6));
+  const sameMonth = start.getUTCMonth() === end.getUTCMonth();
+  const sameYear = start.getUTCFullYear() === end.getUTCFullYear();
+  const startText = `${SHORT_MONTHS[start.getUTCMonth()]} ${start.getUTCDate()}`;
+  const endText = sameMonth ? String(end.getUTCDate()) : `${SHORT_MONTHS[end.getUTCMonth()]} ${end.getUTCDate()}`;
+  return sameYear ? `${startText} – ${endText}` : `${startText} – ${endText}, ${end.getUTCFullYear()}`;
+}
+
+/** Weeks with listening grouped by ISO week-numbering year, newest first. */
+export function weeksByYear(weeks: RewindWeek[]): { year: number; weeks: RewindWeek[] }[] {
+  const groups = new Map<number, RewindWeek[]>();
+  for (const w of [...weeks].sort((a, b) => b.year - a.year || b.week - a.week)) {
+    const list = groups.get(w.year) ?? [];
+    list.push(w);
+    groups.set(w.year, list);
+  }
+  return [...groups.entries()].map(([year, list]) => ({ year, weeks: list }));
 }
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -115,6 +145,30 @@ export function spanWords(kind: RewindKind): string {
 
 export function monthName(month: number): string {
   return MONTHS[month - 1] ?? String(month);
+}
+
+/** Every IANA zone name this browser knows, UTC first; empty when it can't list them (then any name can be typed). */
+export function timeZones(): string[] {
+  try {
+    const supported = (Intl as unknown as { supportedValuesOf?: (key: "timeZone") => string[] }).supportedValuesOf;
+    const zones = supported ? supported("timeZone") : [];
+    if (zones.length === 0) return [];
+    return ["UTC", ...zones.filter((z) => z !== "UTC")];
+  } catch {
+    return [];
+  }
+}
+
+/** Whether a name has the shape of an IANA zone ("Europe/Berlin", "UTC", "America/Argentina/Buenos_Aires"); the server checks it for real. */
+export function looksLikeTimeZone(value: string): boolean {
+  return value.length > 0 && value.length <= 64 && /^[A-Za-z][A-Za-z0-9_+-]*(\/[A-Za-z0-9_+-]+)*$/.test(value);
+}
+
+/** The Rewind choices kept in `preferences.rewind`: whether to show the listening personality (on by default). */
+export function rewindPreferences(prefs: Pick<Preferences, "preferences"> | null | undefined): { showPersonality: boolean } {
+  const raw = prefs?.preferences?.rewind;
+  const showPersonality = !(raw && typeof raw === "object" && (raw as { show_personality?: unknown }).show_personality === false);
+  return { showPersonality };
 }
 
 /** The browser's IANA time zone, if it reports one. */
@@ -256,22 +310,50 @@ export function artworkSrc(id: string | null | undefined, size: 128 | 256 | 512 
 
 // --- quizzes ------------------------------------------------------------------------------------------------------
 
+/** Personal quizzes: what each difficulty changes (questions come from your own listening). */
 export const DIFFICULTIES: { value: QuizDifficulty; label: string; description: string; multiplier: number }[] = [
   { value: "easy", label: "Easy", description: "Your most played music, 15-second clips.", multiplier: 1 },
   { value: "normal", label: "Normal", description: "Everything you played, 10-second clips.", multiplier: 1.5 },
-  { value: "hard", label: "Hard", description: "Less played music, 5-second clips and closer choices.", multiplier: 2 },
-  { value: "expert", label: "Expert", description: "Rarely played music and 3-second clips.", multiplier: 3 },
+  { value: "hard", label: "Hard", description: "Less played music, 5-second clips and closer choices: similar songs, nearby years and play counts.", multiplier: 2 },
+  { value: "expert", label: "Expert", description: "Rarely played music, 3-second clips, and choices from the most similar artists and sound.", multiplier: 3 },
 ];
+
+/** Challenges are about the library, not anyone's listening: songs are picked at random, so only the clips and choices change. */
+export const CHALLENGE_DIFFICULTIES: Record<QuizDifficulty, string> = {
+  easy: "Random songs from the library, 15-second clips and release years far apart.",
+  normal: "Random songs from the library and 10-second clips.",
+  hard: "Random songs from the library, 5-second clips, and choices from similar songs with closer release years.",
+  expert: "Random songs from the library, 3-second clips, choices from the most similar artists and sound, and release years one apart.",
+};
+
+/** What the time bonus does, as the server scores it. */
+export const TIME_BONUS_TEXT = "Up to 50% more points for answering within 10 seconds of a question appearing (an audio question’s clip doesn’t count). The server keeps the time.";
 
 export function difficultyLabel(d: string): string {
   return DIFFICULTIES.find((x) => x.value === d)?.label ?? d;
 }
 
+/** All time, this week, every year with its quarters and months, and every week with listening (newest first). */
+export function quizPeriodOptions(extra: string | null, periods: Pick<RewindPeriods, "years" | "weeks"> | undefined, now: Date = new Date()) {
+  const options = new Map<string, string>([
+    ["all", periodTitle("all")],
+    [weekKey(now), `This week (${periodTitle(weekKey(now))})`],
+  ]);
+  for (const y of periods?.years ?? []) {
+    options.set(yearKey(y.year), periodTitle(yearKey(y.year)));
+    for (const q of y.quarters) options.set(quarterKey(y.year, q.quarter), periodTitle(quarterKey(y.year, q.quarter)));
+    for (const m of y.months) options.set(monthKey(y.year, m.month), periodTitle(monthKey(y.year, m.month)));
+  }
+  for (const w of periods?.weeks ?? []) if (!options.has(w.key)) options.set(w.key, `${periodTitle(w.key)} (${weekRange(w.first_day)})`);
+  if (extra && !options.has(extra)) options.set(extra, periodTitle(extra));
+  return [...options.entries()].map(([value, label]) => ({ value, label }));
+}
+
 /** The first question not answered yet, or null when every one is. */
-export function nextQuestion(quiz: Pick<RewindQuiz, "questions" | "answers">): number | null {
+export function nextQuestion(quiz: Pick<RewindQuiz, "question_count" | "answers">): number | null {
   const answered = new Set(quiz.answers.map((a) => a.question));
-  const index = quiz.questions.findIndex((_, i) => !answered.has(i));
-  return index === -1 ? null : index;
+  for (let i = 0; i < quiz.question_count; i++) if (!answered.has(i)) return i;
+  return null;
 }
 
 export function accuracyText(accuracy: number): string {
@@ -282,11 +364,6 @@ export function accuracyText(accuracy: number): string {
 export function answerSummary(result: { correct: boolean; points: number; streak: number }): string {
   if (!result.correct) return "No points this time; the streak starts over.";
   return `+${result.points.toLocaleString("en-US")} points${result.streak > 1 ? ` · streak ${result.streak}` : ""}`;
-}
-
-/** Where a clip stops (seconds into the track). */
-export function clipEnd(clip: QuizClip): number {
-  return clip.start_s + clip.duration_s;
 }
 
 /** Questions whose answer would be given away by showing the media's metadata. */

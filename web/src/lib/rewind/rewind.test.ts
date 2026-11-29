@@ -4,22 +4,32 @@ import {
   accuracyText,
   answerSummary,
   artworkSrc,
+  CHALLENGE_DIFFICULTIES,
   challengeLink,
   changeText,
   customKey,
+  DIFFICULTIES,
   isoWeek,
+  looksLikeTimeZone,
   monthKey,
   nextQuestion,
   parsePeriodKey,
   periodTitle,
   quarterKey,
+  quizPeriodOptions,
+  rewindPreferences,
   sharePercent,
   slideTitle,
   storySlides,
+  TIME_BONUS_TEXT,
+  timeZones,
   withModuleSlides,
   weekKey,
+  weekKeyOfDay,
+  weekRange,
+  weeksByYear,
 } from "./rewind";
-import { composeShare, shareFileName, shareStrings, SHARE_FORMATS } from "./share-card";
+import { composeShare, shareData, shareFileName, shareStrings, shareSupport, SHARE_FORMATS } from "./share-card";
 
 const snap = (title: string) => ({ id: title, title, artists: ["Nova Lines"], album: "Night Signals", album_id: "al", artwork_id: "art-1", year: 2021 });
 
@@ -113,11 +123,86 @@ describe("the story", () => {
   });
 });
 
+describe("weeks", () => {
+  it("finds the ISO week of any day", () => {
+    expect(weekKeyOfDay("2026-11-29")).toBe("2026-W48");
+    expect(weekKeyOfDay("2025-05-20")).toBe("2025-W21");
+    expect(weekKeyOfDay("2024-12-30")).toBe("2025-W01"); // belongs to the next ISO year
+    expect(weekKeyOfDay("2021-01-03")).toBe("2020-W53");
+    expect(weekKeyOfDay("2026-02-30")).toBeNull();
+    expect(weekKeyOfDay("")).toBeNull();
+  });
+
+  it("names a week's days", () => {
+    expect(weekRange("2025-05-19")).toBe("May 19 – 25");
+    expect(weekRange("2025-03-31")).toBe("Mar 31 – Apr 6");
+    expect(weekRange("2024-12-30")).toBe("Dec 30 – Jan 5, 2025");
+  });
+
+  it("groups weeks with listening by ISO year, newest first", () => {
+    const w = (year: number, week: number) => ({ key: `${year}-W${String(week).padStart(2, "0")}`, year, week, first_day: "2025-01-06", plays: 1 });
+    expect(weeksByYear([w(2024, 3), w(2025, 2), w(2025, 21)]).map((g) => [g.year, g.weeks.map((x) => x.week)])).toEqual([
+      [2025, [21, 2]],
+      [2024, [3]],
+    ]);
+  });
+
+  it("lets a quiz be about any week with listening, not just this one", () => {
+    const now = new Date(2026, 10, 29);
+    const options = quizPeriodOptions("2025-W10", {
+      years: [{ year: 2025, plays: 9, quarters: [{ quarter: 2, plays: 9 }], months: [{ month: 5, plays: 9 }] }],
+      weeks: [
+        { key: "2025-W21", year: 2025, week: 21, first_day: "2025-05-19", plays: 6 },
+        { key: "2025-W10", year: 2025, week: 10, first_day: "2025-03-03", plays: 3 },
+      ],
+    }, now);
+    const values = options.map((o) => o.value);
+    expect(values.slice(0, 2)).toEqual(["all", "2026-W48"]);
+    expect(values).toEqual(expect.arrayContaining(["2025", "2025-Q2", "2025-05", "2025-W21", "2025-W10"]));
+    expect(new Set(values).size).toBe(values.length);
+    expect(options.find((o) => o.value === "2025-W21")?.label).toBe("Week 21, 2025 (May 19 – 25)");
+    expect(options[1].label).toBe("This week (Week 48, 2026)");
+  });
+});
+
+describe("time zones and Rewind preferences", () => {
+  it("lists the browser's zones with UTC first", () => {
+    const zones = timeZones();
+    if (zones.length > 0) {
+      expect(zones[0]).toBe("UTC");
+      expect(zones).toContain("Europe/Berlin");
+      expect(zones.filter((z) => z === "UTC")).toHaveLength(1);
+    }
+  });
+
+  it("accepts zone-shaped names only", () => {
+    for (const ok of ["UTC", "Europe/Berlin", "America/Argentina/Buenos_Aires", "Etc/GMT+5"]) expect(looksLikeTimeZone(ok)).toBe(true);
+    for (const bad of ["", "Europe/", "/Berlin", "Europe Berlin", "a".repeat(65), "../etc"]) expect(looksLikeTimeZone(bad)).toBe(false);
+  });
+
+  it("shows the personality unless it was turned off", () => {
+    expect(rewindPreferences(null).showPersonality).toBe(true);
+    expect(rewindPreferences({ preferences: {} }).showPersonality).toBe(true);
+    expect(rewindPreferences({ preferences: { rewind: { show_personality: true } } }).showPersonality).toBe(true);
+    expect(rewindPreferences({ preferences: { rewind: { show_personality: false } } }).showPersonality).toBe(false);
+    expect(rewindPreferences({ preferences: { rewind: "nonsense" } }).showPersonality).toBe(true);
+  });
+});
+
 describe("quizzes", () => {
   it("resumes at the first unanswered question", () => {
-    const q = { questions: [{}, {}, {}] as never[], answers: [{ question: 0 }, { question: 2 }] as never[] };
+    const q = { question_count: 3, answers: [{ question: 0 }, { question: 2 }] as never[] };
     expect(nextQuestion(q)).toBe(1);
     expect(nextQuestion({ ...q, answers: [{ question: 0 }, { question: 1 }, { question: 2 }] as never[] })).toBeNull();
+  });
+
+  it("describes difficulties as they behave", () => {
+    // Challenges use random library songs: their hints never talk about how often you played something.
+    for (const text of Object.values(CHALLENGE_DIFFICULTIES)) expect(text).not.toMatch(/played|your/i);
+    expect(CHALLENGE_DIFFICULTIES.easy).toMatch(/Random songs/);
+    expect(DIFFICULTIES.find((d) => d.value === "hard")?.description).toMatch(/closer choices/);
+    expect(DIFFICULTIES.find((d) => d.value === "expert")?.description).toMatch(/similar artists/);
+    expect(TIME_BONUS_TEXT).toMatch(/server/);
   });
 
   it("describes scores", () => {
@@ -157,6 +242,25 @@ describe("share cards", () => {
     expect(SHARE_FORMATS.wide).toMatchObject({ width: 1200, height: 630 });
     expect(shareFileName("2026-Q4", "story")).toBe("sonara-rewind-2026-Q4-story.png");
     expect(shareFileName("2026-01-15..2026-03-31", "wide")).toBe("sonara-rewind-2026-01-15-to-2026-03-31-wide.png");
+  });
+
+  it("can go to the system share sheet or the clipboard where the browser supports it", () => {
+    const file = new File([new Uint8Array([137, 80, 78, 71])], "sonara-rewind-2026-story.png", { type: "image/png" });
+    const share = () => Promise.resolve();
+    expect(shareSupport({ navigator: { share, canShare: () => true, clipboard: { write: () => Promise.resolve() } }, ClipboardItem: class {} }, file)).toEqual({ share: true, copy: true });
+    expect(shareSupport({ navigator: { share, canShare: () => false } }, file)).toEqual({ share: false, copy: false }); // can't share files
+    expect(shareSupport({ navigator: { share } }, file).share).toBe(false); // no canShare: files unsupported
+    expect(shareSupport({ navigator: { clipboard: { write: () => Promise.resolve() } } }, file).copy).toBe(false); // no ClipboardItem
+    expect(shareSupport({ navigator: { share, canShare: () => { throw new Error("nope"); } } }, file).share).toBe(false);
+    expect(shareSupport({}, null)).toEqual({ share: false, copy: false });
+  });
+
+  it("share only the image and a title: no link, address, username or path", () => {
+    const file = new File([new Uint8Array([1])], "card.png", { type: "image/png" });
+    const data = shareData(file, "2026");
+    expect(data).toEqual({ files: [file], title: "My Sonara Rewind: 2026" });
+    expect("url" in data).toBe(false);
+    expect(JSON.stringify({ title: data.title, text: data.text })).not.toMatch(/https?:|localhost|\/api\/|@|e2e-admin/);
   });
 
   it("fall back to the totals when there is no listening-time card", () => {

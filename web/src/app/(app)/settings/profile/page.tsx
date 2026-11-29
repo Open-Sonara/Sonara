@@ -6,6 +6,7 @@ import { useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import { DemoReason } from "@/components/demo/demo-reason";
 import { SettingsSection } from "@/components/settings/settings-section";
+import { TimeZoneSettings } from "@/components/settings/time-zone-settings";
 import { Button } from "@/components/ui/button";
 import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
@@ -115,11 +116,12 @@ function ProfileDetails({ user }: { user: User }) {
 
 export default function ProfileSettingsPage() {
   const user = useCurrentUser();
-  const { signOut } = useAuth();
+  const { signOut, preferences } = useAuth();
   return (
     <div className="grid gap-6">
       {/* Remount when the user record changes so the form resets to saved values. */}
       <ProfileDetails key={`${user.display_name}|${user.email}`} user={user} />
+      <TimeZoneSettings key={preferences?.timezone ?? "utc"} />
       <div className="md:hidden">
         <Button variant="outline" className="w-full" onClick={() => void signOut()}>
           <LogOut aria-hidden /> Sign out

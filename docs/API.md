@@ -294,7 +294,7 @@ Matches confirmed in a guest's imports aren't remembered as library-wide service
 Body (all optional): `{ "display_name", "email", "history_enabled" }` → `200 User`.
 
 ### `GET /me/preferences` ✅ · `PUT /me/preferences` ✅
-Full `Preferences` object in and out. `timezone` (an IANA name such as `Europe/Berlin`, or `null` for UTC) is used for Rewind periods computed on the server; it is left unchanged when the field isn't sent. `422` for an unknown zone. Inside `preferences`, the keys other endpoints manage (`modules`, set by `PUT /me/module-sharing`, and `recent_searches`) are kept as they are and ignored when sent, so a save from an older copy can't undo them.
+Full `Preferences` object in and out. `timezone` (an IANA name such as `Europe/Berlin`, or `null` for UTC) is used for Rewind periods computed on the server; it is left unchanged when the field isn't sent. `422` for an unknown zone. `preferences.rewind.show_personality: false` hides the Rewind listening personality (see [Rewind](#sonara-rewind--librarystream)). Inside `preferences`, the keys other endpoints manage (`modules`, set by `PUT /me/module-sharing`, and `recent_searches`) are kept as they are and ignored when sent, so a save from an older copy can't undo them.
 
 ---
 
@@ -980,11 +980,11 @@ The guide for integrations (authentication, scopes, events protocol, examples, w
 
 Your listening, told as a story: for a week, month, quarter, year, all time or any date range, from your own history on this server only. Cards appear only when there is enough data (a period needs at least 5 plays; most cards have their own minimum); nothing is estimated and nobody is compared with anyone. Rewind replaces Wrapped.
 
-**Periods** (`{period}` in paths): `2026` · `2026-Q4` · `2026-11` · `2026-W47` (ISO week) · `all` · `2026-01-15..2026-03-31` (custom, up to ten years). Days follow the user's time zone (`timezone` in `PUT /me/preferences`, or `?tz=`; UTC when neither is set).
+**Periods** (`{period}` in paths): `2026` · `2026-Q4` · `2026-11` · `2026-W47` (ISO week) · `all` · `2026-01-15..2026-03-31` (custom, up to ten years). Days follow the user's time zone (`timezone` in `PUT /me/preferences`, set in Settings → Profile, or `?tz=`; UTC when neither is set).
 
-**Archive.** Finished weeks, months, quarters and years are stored the first time they are built (and every six hours by the `rewind.finalize` schedule, which also notifies the user, category `rewind`, when their year or month is ready). Stored reports stay exactly as they were, even when metadata or history change later, until the user regenerates them. Running periods, all-time and custom ranges are computed live.
+**Archive.** Finished weeks, months, quarters and years are stored the first time they are built (and every six hours by the `rewind.finalize` schedule, which also notifies the user, category `rewind`, when their year or month is ready). Stored reports, and the track lists of their playlists, stay exactly as they were, even when metadata or history change later, until the user regenerates them. Running periods, all-time and custom ranges are computed live.
 
-**Report** = `{ version, kind (week | month | quarter | year | lifetime | custom), period: { key, start, end, first_day, last_day, days, tz }, totals: { listening_ms, plays, completed, skips, tracks, artists, albums, active_days }, available, cards: [Card], personality, metrics, finalized, stored, generated_at }`. Cards, each `{ type, … }`, in this order when present:
+**Report** = `{ version, kind (week | month | quarter | year | lifetime | custom), period: { key, start, end, first_day, last_day, days, tz }, totals: { listening_ms, plays, completed, skips, tracks, artists, albums, active_days }, available, cards: [Card], personality, personality_hidden, metrics, finalized, stored, generated_at }`. Cards, each `{ type, … }`, in this order when present:
 
 | `type` | Fields |
 |--------|--------|
@@ -995,7 +995,7 @@ Your listening, told as a story: for a week, month, quarter, year, all time or a
 | `top_genre` | `genre`, `share`, `others` |
 | `top_decade` | `decade` (`1980s`), `share` (of plays of dated tracks) |
 | `longest_streak` | `days`, `start`, `end` (2+ days) |
-| `busiest_day` | `date`, `minutes`, `plays` |
+| `busiest_day` | `date`, `minutes`, `plays` (the day with the most listening time; any period length, lifetime included) |
 | `top_hour` | `hour` (0–23) |
 | `first_track` / `last_track` | `track`, `played_at` |
 | `repeat_day` | the most repeated track in a single day: `track`, `date`, `plays` (3+) |
@@ -1005,33 +1005,50 @@ Your listening, told as a story: for a week, month, quarter, year, all time or a
 
 Tracks, artists and albums in cards are snapshots `{ id, title/name, artists, album, album_id, artwork_id, year }`.
 
-**Personality** (optional, entertainment only) = `{ code, name, summary, reasons: [text], runner_up, note }` or `null` when no pattern stands out (and below 20 plays): The Night Owl (35%+ of plays between 10 pm and 4 am), The Genre Explorer (12+ genres, evenly spread), The Nostalgic Listener (40%+ of plays of music 20+ years old), The Repeat Button (one track is 10%+ of plays, or 10+ plays in a day), The Soundtrack Collector (25%+ soundtracks), The Electronic Dreamer (40%+ electronic), The Album Completionist (80%+ of 3+ albums), The Musical Time Traveler (4+ decades with 10%+ each). The strongest pattern relative to its threshold wins; `reasons` explain it.
+**Personality** (optional, entertainment only) = `{ code, name, summary, reasons: [text], runner_up, note }` or `null` when no pattern stands out (and below 20 plays): The Night Owl (35%+ of plays between 10 pm and 4 am), The Genre Explorer (12+ genres and an evenness of 0.75+), The Nostalgic Listener (40%+ of plays of dated music were of songs 20+ years old), The Repeat Button (one track is 10%+ of plays, or 10+ plays of one song in a day), The Soundtrack Collector (25%+ of plays are of soundtracks and scores), The Electronic Dreamer (40%+ of plays are electronic music), The Album Completionist (80%+ of the tracks of 3+ albums with five or more tracks), The Musical Time Traveler (4+ decades with 10%+ each). Genre shares count each play once, whatever number of matching genres its track has. The strongest pattern relative to its threshold wins. `reasons` name only the patterns that met their thresholds, with the threshold, and `summary` matches the value (“Most of your listening…” only above 50%). Reports made before version 2 keep the wording they were stored with until regenerated. Users can hide it: `preferences.rewind.show_personality = false` (`PUT /me/preferences`) returns `personality: null` and `personality_hidden: true` from every report (stored ones keep it, so turning it back on shows it again) and `personality: null` in the archive.
 
 - `GET /rewind/{period}?tz=` → `Report`.
-- `POST /rewind/{period}/regenerate` → `Report` — rebuild and replace a stored report.
-- `GET /rewind/periods?tz=` → `{ tz, years: [{ year, plays, quarters: [{ quarter, plays }], months: [{ month, plays }] }] }`.
+- `POST /rewind/{period}/regenerate` → `Report` — rebuild and replace a stored report and its frozen playlists.
+- `GET /rewind/periods?tz=` → `{ tz, years: [{ year, plays, quarters: [{ quarter, plays }], months: [{ month, plays }] }], weeks: [{ key, year, week, first_day, plays }] }` — `weeks` lists every ISO week with listening, newest first (`year` is the ISO week-numbering year).
 - `GET /rewind/archive` → `{ items: [{ period_key, kind, first_day, last_day, available, minutes, plays, artists, top_track, top_artist, personality, generated_at }] }` — stored reports, newest first, for revisiting and comparing.
-- `GET /rewind/{period}/playlists` → `{ items: [{ key, name, description, track_ids, track_count }] }` — generated collections with at least 5 available tracks: `top_100`, `favorite_artists` (three songs from each of your top ten artists), `discovered_genre`, `forgotten_favorites` (loved before, not played in the last three months of the period), `year_in_music` (top eight of each month), `late_night`, `discoveries` (first heard in the period), `most_repeated`.
-- `POST /rewind/{period}/playlists/{key}` body `{ name? }` (`playlists.create`) → `201 { playlist_id, name }` — save a collection as a normal, private playlist.
+- `GET /rewind/{period}/playlists` → `{ items: [{ key, name, description, track_ids, track_count }], frozen }` — collections with at least 5 available tracks: `top_100`, `favorite_artists` (three songs from each of your top ten artists), `discovered_genre`, `forgotten_favorites` (loved before, not played in the last three months of the period), `year_in_music` (top eight of each month), `late_night`, `discoveries` (first heard in the period), `most_repeated`. For a finished week, month, quarter or year (`frozen: true`) the track ids were stored with the report when it was finalized (a finished period is finalized the first time its report or playlists are asked for); tracks that no longer exist or can't be played are left out, and the lists are rebuilt only by `POST …/regenerate`. Running periods, all time and custom ranges are built from the history as it is now (`frozen: false`).
+- `POST /rewind/{period}/playlists/{key}` body `{ name? }` (`playlists.create`) → `201 { playlist_id, name }` — save a collection (the same tracks as listed) as a normal, private playlist.
 
-**Quizzes.** Personal quizzes are made from your listening in a period (all time by default); every question has exactly one right answer, checked when it is generated (distractors never share the answer's title, artist, album, year, genre family or play count). Types: `guess_song` (a clip), `guess_artist`, `album_cover`, `most_played`, `listening_time`, `timeline` (which artist you discovered first), `release_year`, `genre_challenge` (a clip of a track that belongs to one genre family only), `reverse_rewind` (a play count → which track). Difficulty: `easy` (your most played tracks, 15 s clips), `normal` (all you played, 10 s), `hard` (less played, 5 s, closer distractors), `expert` (rarely played, 3 s). Clips are `{ track_id, start_s, duration_s }` played through the normal stream. Correct answers stay on the server and are revealed one at a time.
+**Quizzes.** Personal quizzes are made from your listening in a period (all time by default); challenges from the library. Every question has exactly one right answer, checked when it is generated: choices are compared by their folded labels (songs as “title — artists”, also by core title and artists, so two versions of one song are never both offered; artists by folded name), the statistic or date a question names is held by one choice only, and album covers never come with an album that has the same (content-addressed) artwork or core title. Types:
 
-Scoring: 100 points × difficulty (1, 1.5, 2, 3) × (1 + 10% per streak step, up to +50%) × an optional time bonus of up to +50% for answering within 10 seconds. Achievements: `first_quiz`, `perfect_round`, `streak_5`, `expert_clear`, `regular` (ten quizzes), `challenger`.
+- `guess_song` — a clip; which song?
+- `guess_artist` — a title (and a clip); who performs it?
+- `album_cover` — a cover; which album?
+- `most_played` — which of four songs you played most (distinct counts; copies of one song are counted together).
+- `listening_time` — your hours to the nearest hour, in four adjacent ranges that share no boundary (“10 to 12 hours”, “13 to 15 hours”).
+- `timeline` — which artist *or song* (of those played in the period) you discovered first, ever; the four were first played on different days.
+- `release_year` — when a recording came out (songs released again under another year are skipped).
+- `genre_challenge` — a clip of a track that belongs to one genre family only.
+- `reverse_rewind` — a real statistic of the period (plays, minutes listened, days listened or peak month) → which song *or artist*.
 
-**Quiz** = `{ id, period, difficulty, challenge_id, time_bonus, questions: [{ type, prompt, media: { clip? | artwork_id? }, choices: [{ label, track_id? | artist_id? | album_id? }] }], answers: [{ question, choice, correct, points, elapsed_ms }], score, correct, streak, finished_at }`.
+Difficulty, for personal quizzes: `easy` (your most played music, 15 s clips), `normal` (all you played, 10 s), `hard` (less played music, 5 s, closer choices: distractors drawn from the tracks most similar to the answer, neighbouring play counts, discovery dates and statistics, closer release years), `expert` (rarely played music, 3 s, the most similar tracks first: similar artists and sound by the library similarity used for radio, release years one apart). Challenges pick songs at random from the library, so there difficulty changes only the clips, how close the distractors are and the release-year spread. Questions with a clip are made only when FFmpeg is installed.
+
+**What a client sees of a question** reveals nothing that identifies the answer: `{ index, type, prompt, media: { clip?: { url, duration_s }, cover?: { url } }, choices: [{ label }] }`. There are no track, album, artist or artwork ids; clips and covers come from quiz-scoped URLs (below) that check the quiz is yours. Correct answers stay on the server and are revealed one at a time, after each answer. Questions are served one at a time and in order; the server records when each one was first served and measures the time bonus from then (the client's clock is never used).
+
+Scoring: points = 100 × difficulty (1, 1.5, 2, 3) × (1 + streak bonus + time bonus), where the streak bonus is +10% per right answer in a row after the first (up to +50%) and the optional time bonus is up to +50% for answering at once, shrinking to nothing over ten seconds from when the question was first served (an audio question's clip length is not counted). Achievements: `first_quiz`, `perfect_round`, `streak_5`, `expert_clear`, `regular` (ten quizzes), `challenger`. Practice rounds (below) earn none and set no high score.
+
+**Quiz** = `{ id, period, difficulty, challenge_id, time_bonus, practice, question_count, next_question, answers: [{ question, choice, correct, points, elapsed_ms }], score, correct, streak, finished_at }`.
 
 - `POST /rewind/quizzes` body `{ period?, difficulty, count (3–20), time_bonus }` → `201 Quiz`. `422` when there isn't enough listening or music yet.
 - `GET /rewind/quizzes/{id}` → `Quiz` (your own only).
-- `POST /rewind/quizzes/{id}/answers` body `{ question, choice, elapsed_ms? }` → `{ correct, correct_choice, explanation, points, score, streak }`. `409` when answered before or finished.
-- `POST /rewind/quizzes/{id}/finish` body `{ leaderboard? }` → `{ score, correct, questions, accuracy, best_streak, high_score, new_high_score, achievements: [{ code, name }] }`.
-- `GET /rewind/achievements` → `{ items: [{ code, name, earned_at }], high_scores: { difficulty: score } }`.
+- `GET /rewind/quizzes/{id}/questions/{n}` → the question as above. The next unanswered question starts its clock the first time it is fetched (fetching it again doesn't restart it); answered ones can be fetched again; a later one is `409`.
+- `GET /rewind/quizzes/{id}/questions/{n}/clip?formats=&quality=&bitrate=&device_id=` → audio: only the question's seconds, cut on the server with every tag and picture removed, encoded with the same format negotiation as `/tracks/{id}/stream` (the transcode it would make, or else the server's transcoding codec, or the first of `formats` it can make, at up to the high-quality bitrate). Cached with the transcodes. `404` for a question that wasn't served yet or has no clip, `503` without FFmpeg. Challenge attempts are quizzes, so this covers challenges too.
+- `GET /rewind/quizzes/{id}/questions/{n}/cover?size=` → the question's cover image (`404` before the question is served).
+- `POST /rewind/quizzes/{id}/answers` body `{ question, choice }` → `{ correct, correct_choice, explanation, points, score, streak, elapsed_ms }`. Questions are answered in order; `409` when answered before, out of order or finished. `elapsed_ms` is measured by the server (null if the question was never served); an `elapsed_ms` sent by older clients is ignored.
+- `POST /rewind/quizzes/{id}/finish` body `{ leaderboard? }` → `{ score, correct, questions, accuracy, best_streak, high_score, new_high_score, achievements: [{ code, name }], practice, on_leaderboard }`.
+- `GET /rewind/achievements` → `{ items: [{ code, name, earned_at }], high_scores: { difficulty: score } }` (practice rounds left out).
 
-**Challenges** are shared quizzes about the library (not anyone's history): guess the song, artist, cover, year or genre.
-- `POST /rewind/challenges` body `{ name, difficulty, count, days (1–90) }` → `201 { code, name, difficulty, questions, expires_at }` — share the code.
-- `GET /rewind/challenges/{code}` → the same summary. `POST /rewind/challenges/{code}/quiz` → `201 Quiz` (`409` after it expired).
-- `GET /rewind/challenges/{code}/leaderboard` → `{ items: [{ rank, name, score, correct, questions }] }` — only participants who finished with `leaderboard: true` (opt-in), shown by display name; visible only to people who took the challenge (and its creator).
+**Challenges** are shared quizzes about the library (not anyone's history): guess the song, artist, cover, year or genre. Only a person's first attempt counts: `POST …/quiz` resumes an unfinished attempt (its clock keeps running), and once the first attempt is finished every new attempt is `practice: true`, which never reaches the leaderboard.
+- `POST /rewind/challenges` body `{ name, difficulty, count, days (1–90) }` → `201 { code, name, difficulty, questions, expires_at, attempt }` — share the code.
+- `GET /rewind/challenges/{code}` → the same summary; `attempt` is your first attempt `{ quiz_id, finished, score, correct, on_leaderboard, practice_attempts }` or `null`. `POST /rewind/challenges/{code}/quiz` → `201 Quiz` (`409` after it expired).
+- `GET /rewind/challenges/{code}/leaderboard` → `{ items: [{ rank, name, score, correct, questions }] }` — participants who finished their first attempt with `leaderboard: true` (opt-in), shown by display name, with score and right answers from that one attempt; visible only to people who took the challenge (and its creator).
 
-**Sharing.** Share cards (story, square, wide) are drawn by the client from report data. They show only the listener's own figures, artwork and (if they choose) display name — never the server's address, usernames, file paths or keys.
+**Sharing.** Share cards (story, square, wide) are drawn by the client from report data and can be downloaded as PNG, sent to the system share sheet (Web Share with the image file, where the browser supports it) or copied to the clipboard as an image (for posts, chats and personal websites). They show only the listener's own figures, artwork and (if they choose) display name — never the server's address, usernames, file paths or keys; the share sheet gets only the image and a title, no link.
 
 ## Playlist imports ✅ (`imports.create`)
 

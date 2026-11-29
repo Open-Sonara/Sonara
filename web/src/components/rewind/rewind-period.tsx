@@ -74,9 +74,16 @@ function Playlists({ period }: { period: string }) {
   const list = useQuery({ queryKey: queryKeys.rewindPlaylists(period), queryFn: () => rewindApi.playlists(period) });
   return (
     <section aria-labelledby="rewind-playlists-title" className="grid min-w-0 gap-3" data-testid="rewind-playlists">
-      <h2 id="rewind-playlists-title" className="text-base font-semibold tracking-tight">
-        Playlists from this period
-      </h2>
+      <header className="grid gap-1">
+        <h2 id="rewind-playlists-title" className="text-base font-semibold tracking-tight">
+          Playlists from this period
+        </h2>
+        {list.data?.frozen && (
+          <p className="text-sm text-muted-foreground text-pretty" data-testid="rewind-playlists-frozen">
+            Saved with this Rewind: they stay the same until you regenerate it. Tracks that are no longer in the library are left out.
+          </p>
+        )}
+      </header>
       {list.isPending ? (
         <ListSkeleton rows={2} />
       ) : list.isError ? (
@@ -195,6 +202,14 @@ export function RewindPeriodView({ period }: { period: string }) {
       ) : (
         <>
           <Story slides={slides} report={r} title={`Your Rewind: ${title}`} />
+          {r.personality_hidden && (
+            <p className="-mt-3 text-sm text-muted-foreground" data-testid="rewind-personality-hidden">
+              Your listening personality is hidden.{" "}
+              <Link href="/rewind#rewind-settings-title" className="underline underline-offset-2">
+                Show it again
+              </Link>
+            </p>
+          )}
           <Playlists period={r.period.key} />
           <SharePanel report={r} periodTitle={title} />
         </>
