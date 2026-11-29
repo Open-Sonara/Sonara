@@ -96,3 +96,13 @@ class TestIn(_In):
 class DecisionIn(_In):
     decision: Literal["approve", "reject"]
     note: str | None = Field(default=None, max_length=2000)
+
+
+class ImportIn(_In):
+    file: dict[str, Any]  # a portable workflow file (services/flow/portable.py)
+    name: str | None = Field(default=None, min_length=1, max_length=200)  # instead of the file's name
+
+
+class TemplateUseIn(_In):
+    version: str | None = Field(default=None, max_length=32)  # default: the latest release that runs here
+    name: str | None = Field(default=None, min_length=1, max_length=200)

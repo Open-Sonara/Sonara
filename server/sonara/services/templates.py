@@ -8,7 +8,9 @@ as Sonara's own forms and creates something you then own and can change:
   ``description``); needs ``playlists.create``;
 * ``widget`` — a Now Playing widget (``options``, ``allowed_domains``); needs ``library.stream``;
 * ``organization`` — the library's folder template (``template``); administrators only;
-* ``inbox_rules`` — Sonara Inbox rules added to the existing ones (``rules``); administrators only.
+* ``inbox_rules`` — Sonara Inbox rules added to the existing ones (``rules``); administrators only;
+* ``workflow`` — a Sonara Flow workflow (``content`` is a portable workflow file, ``services/flow/portable.py``),
+  created switched off and unpublished, with the same review as an import; needs ``flow.use``.
 
 Nothing in a template runs code, and nothing is applied without a person asking.
 """
@@ -24,9 +26,9 @@ from sonara.core.errors import Forbidden, ValidationFailed
 from sonara.models import User
 from sonara.services.modules import manifest as mf
 
-KINDS = ("layout", "smart_playlist", "widget", "organization", "inbox_rules")
+KINDS = ("layout", "smart_playlist", "widget", "organization", "inbox_rules", "workflow")
 PERMISSIONS = {"layout": None, "smart_playlist": "playlists.create", "widget": "library.stream",
-               "organization": "system.manage", "inbox_rules": "system.manage"}  # fmt: skip
+               "organization": "system.manage", "inbox_rules": "system.manage", "workflow": "flow.use"}  # fmt: skip
 
 
 class TemplateManifest(BaseModel):
@@ -34,7 +36,7 @@ class TemplateManifest(BaseModel):
 
     id: str = Field(max_length=64)
     type: Literal["template"] = "template"
-    kind: Literal["layout", "smart_playlist", "widget", "organization", "inbox_rules"]
+    kind: Literal["layout", "smart_playlist", "widget", "organization", "inbox_rules", "workflow"]
     name: str = Field(min_length=1, max_length=100)
     version: str = Field(max_length=32)
     author: str = Field(default="", max_length=200)
@@ -43,7 +45,15 @@ class TemplateManifest(BaseModel):
     sonara_api_version: str = "1"
     minimum_sonara_version: str = "1.0.0"
     maximum_sonara_version: str | None = None
+    tags: list[str] = Field(default_factory=list, max_length=10)  # the registry lists them as categories
     content: dict[str, Any]
+
+    @field_validator("tags")
+    @classmethod
+    def _tags(cls, value: list[str]) -> list[str]:
+        if any(not tag.strip() or len(tag) > 40 for tag in value):
+            raise ValueError("tags of 1 to 40 characters")
+        return value
 
     @field_validator("id")
     @classmethod
@@ -74,6 +84,10 @@ def validate(data: Any) -> TemplateManifest:
                                manifest.maximum_sonara_version)  # fmt: skip
     if problems:
         raise ValidationFailed({"template.minimum_sonara_version": problems})
+    if manifest.kind == "workflow":
+        from sonara.services.flow import portable
+
+        portable.parse_file(manifest.content)  # a portable workflow file this server reads
     return manifest
 
 
@@ -89,6 +103,13 @@ def apply(db: Session, user: User, manifest: TemplateManifest, *, name: str | No
             f"Applying {manifest.kind.replace('_', ' ')} templates needs {PERMISSIONS[manifest.kind]}."
         )
     content, title = manifest.content, (name or manifest.name).strip()[:100] or manifest.name
+    if manifest.kind == "workflow":
+        from sonara.services import demo
+        from sonara.services.flow import portable
+
+        demo.refuse(user, "automations")
+        workflow, review = portable.import_file(db, user, content, origin="template", name=title)
+        return {"kind": "workflow", "workflow_id": str(workflow.id), "name": workflow.name, "review": review}
     if manifest.kind == "layout":
         from sonara.services import workspace
 

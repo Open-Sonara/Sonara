@@ -110,6 +110,8 @@ def receives(
     from sonara.services.modules.manifest import HOOK_EVENTS
 
     scope, permission = HOOK_EVENTS.get(event_type, ("system", "library:read"))
+    if event_type.startswith("module."):  # a module's trigger: about one person when it names one
+        scope = "user" if event_user_id is not None else "system"
     if scope == "user":
         return event_user_id is not None and event_user_id == owner.id
     return owner.has_permission(USER_PERMISSIONS.get(permission, "library.view"))

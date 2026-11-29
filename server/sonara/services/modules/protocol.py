@@ -13,8 +13,9 @@ from typing import Any, get_args
 
 from sonara.providers.catalog import module as catalog_module
 from sonara.services import events
+from sonara.services.flow.nodes import modules as module_nodes
 from sonara.services.library.tags import SUPPORTED_EXTENSIONS
-from sonara.services.modules import analysis, client, uploads
+from sonara.services.modules import analysis, automation, client, uploads
 from sonara.services.modules import extensions as ext
 from sonara.services.modules import manifest as mf
 
@@ -171,6 +172,67 @@ def describe() -> dict[str, Any]:
             "request_fields": ["url", "title", "duration_ms", "artist"],
             "chapter_fields": ["start_ms", "end_ms", "start", "end", "title", "artist"],
             "max_chapters": 1000,
+        },
+        # Sonara Flow (Phase 29): workflow triggers modules fire and actions workflows call (manifest "automation")
+        "automation": {
+            "permissions": {"triggers": "automation:triggers", "actions": "automation:actions"},
+            "node_types": {
+                "action": "module.<module_id>.<action_id>",
+                "trigger": "trigger.module.<module_id>.<trigger_id>",
+            },
+            "id_pattern": mf.AUTOMATION_ID,
+            "trigger_keys": list(mf.AutomationTrigger.model_fields),
+            "action_keys": list(mf.AutomationAction.model_fields),
+            "field_keys": list(mf.AutomationField.model_fields),
+            "field_types": list(mf.AUTOMATION_FIELD_TYPES),
+            "field_key_pattern": mf.CONFIG_KEY,
+            "reserved_field_keys": list(mf.AUTOMATION_RESERVED_KEYS),
+            "value_types": list(mf.AUTOMATION_VALUE_TYPES),
+            "produced_path_pattern": mf.AUTOMATION_PATH,
+            "scopes": ["personal", "shared", "system"],
+            "max_triggers": mf.MAX_AUTOMATION_TRIGGERS,
+            "max_actions": mf.MAX_AUTOMATION_ACTIONS,
+            "max_fields": mf.MAX_AUTOMATION_FIELDS,
+            "timeout_ms": {
+                "minimum": mf.AUTOMATION_TIMEOUT_MS[0],
+                "maximum": mf.AUTOMATION_TIMEOUT_MS[1],
+                "default": mf.AUTOMATION_TIMEOUT_MS[2],
+            },
+            "actions": {
+                "path": module_nodes.ACTIONS_PATH,
+                "signed": True,
+                "request_fields": ["action", "config", "context"],
+                "context_fields": [
+                    "execution_id",
+                    "workflow_id",
+                    "node_id",
+                    "step_id",
+                    "attempt",
+                    "test",
+                    "dry_run",
+                    "scope",
+                    "user_id",
+                ],
+                "response_fields": ["outputs", "would", "error"],
+                "error_fields": ["code", "message", "retry"],
+                "max_response_bytes": module_nodes.MAX_RESPONSE,
+                # retried by the node's retry policy; anything else fails the step at once
+                "retried": ["timeout", "unreachable", "http_429", "http_5xx", "error_retry_true"],
+                # dry_run false: Sonara skips the action in test runs; true: it's called with context.dry_run
+                "dry_run": "declared",
+            },
+            "events": {
+                "path": automation.EVENTS_PATH,
+                "scope": "automation:events",
+                "fields": ["trigger", "payload", "user_id", "execution_id"],
+                "response_fields": ["accepted", "event_id", "listening", "trigger"],
+                "event_type": "module.<module_id>.<trigger_id>",
+                "max_payload_bytes": automation.MAX_PAYLOAD,
+                "reserved_payload_keys": list(automation.RESERVED_KEYS),
+                "rate": {"events": automation.FIRE_RATE[0], "window_s": automation.FIRE_RATE[1]},
+                # events naming a person reach only their workflows, and only when they share activity with modules
+                "user_events_need": "share_activity",
+            },
         },
         "block_types": [_literal(b, "type")[0] for b in blocks],
         "badge_tones": _literal(ext.Badge, "tone"),

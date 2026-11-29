@@ -129,6 +129,27 @@ def _module(db: DB, module: Module, *, detail: bool = False) -> ModuleOut:
                            assets=module_assets.status(db, module))  # fmt: skip
 
 
+# --- what modules call ----------------------------------------------------------------------------------------
+
+
+class AutomationEventIn(Schema):
+    trigger: str = Field(min_length=1, max_length=40)
+    payload: dict[str, Any] = Field(default_factory=dict)
+    user_id: uuid.UUID | None = None
+    # when the event results from one of the module's workflow actions: that call's context.execution_id
+    execution_id: uuid.UUID | None = None
+
+
+@router.post("/modules/self/automation/events", status_code=status.HTTP_202_ACCEPTED)
+def fire_automation_trigger(body: AutomationEventIn, db: DB, user: CurrentUser) -> dict[str, Any]:
+    """Start workflows with one of the calling module's triggers (Sonara Flow; modules granted automation:triggers,
+    with their service key). Rate-limited per module. See ``services/modules/automation.py``."""
+    from sonara.services.modules import automation
+
+    return automation.fire(db, user, trigger=body.trigger, payload=body.payload, user_id=body.user_id,
+                           execution_id=body.execution_id)  # fmt: skip
+
+
 # --- administration -------------------------------------------------------------------------------------------
 
 

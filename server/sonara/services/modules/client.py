@@ -74,8 +74,9 @@ def record(db: Session, module: Module, kind: str, status: str, detail: str | No
 
 def call(db: Session, module: Module, method: str, path: str, body: dict[str, Any] | None = None, *,
          kind: str = "call", timeout: float = 5.0, user_id: uuid.UUID | None = None,
-         require_enabled: bool = True) -> dict[str, Any]:  # fmt: skip
-    """Call ``<entrypoint>/sonara/v1<path>`` and return its JSON object, or raise :class:`ModuleCallError`."""
+         require_enabled: bool = True, max_bytes: int = MAX_BYTES) -> dict[str, Any]:  # fmt: skip
+    """Call ``<entrypoint>/sonara/v1<path>`` and return its JSON object, or raise :class:`ModuleCallError`.
+    ``max_bytes`` caps the answer (never above :data:`MAX_BYTES`)."""
     if require_enabled and module.status != "enabled":
         raise ModuleCallError("disabled", f"{module.name} is not enabled.")
     if not module.entrypoint:
@@ -98,12 +99,14 @@ def call(db: Session, module: Module, method: str, path: str, body: dict[str, An
     try:
         response = outbound.send(method, str(module.entrypoint) + full_path, content=payload if body is not None else None,
                                  headers=headers, allow_private=True, allow_http=True, timeout=timeout,
-                                 max_bytes=MAX_BYTES)  # fmt: skip
+                                 max_bytes=min(max_bytes, MAX_BYTES))  # fmt: skip
     except httpx.TimeoutException as exc:
         _failed(db, module, kind, "timeout", f"{method} {path}: no answer within {timeout:g} s", started)
         raise ModuleCallError("timeout", f"{module.name} did not answer in time.") from exc
     except (httpx.HTTPError, outbound.UnsafeDestination) as exc:
         _failed(db, module, kind, "error", f"{method} {path}: {exc}", started)
+        if isinstance(exc, outbound.UnsafeDestination) and "larger than" in str(exc):
+            raise ModuleCallError("too_large", f"{module.name} sent an answer that is too large.") from exc
         raise ModuleCallError("unreachable", f"{module.name} can't be reached.") from exc
     elapsed = int((time.monotonic() - started) * 1000)
     if response.status_code >= 400:

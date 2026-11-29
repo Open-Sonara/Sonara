@@ -139,8 +139,27 @@ class ThemeEntry(Entry):
         return [c[:40] for c in dict.fromkeys(value) if isinstance(c, str)][:20]
 
 
+class TemplateRequires(_Open):
+    """What a workflow template needs (from its file), shown before anyone uses it."""
+
+    permissions: list[str] = Field(default_factory=list, max_length=100)
+    modules: list[dict[str, str]] = Field(default_factory=list, max_length=50)
+
+    @field_validator("permissions")
+    @classmethod
+    def _permissions(cls, value: list[str]) -> list[str]:
+        return [p[:64] for p in value if isinstance(p, str)]
+
+    @field_validator("modules")
+    @classmethod
+    def _modules(cls, value: list[dict[str, str]]) -> list[dict[str, str]]:
+        return [{"id": str(m.get("id"))[:64], "version": str(m.get("version") or "")[:40]} for m in value
+                if mf.ID.fullmatch(str(m.get("id")))]  # fmt: skip
+
+
 class TemplateEntry(ThemeEntry):
-    kind: Literal["layout", "smart_playlist", "widget", "organization", "inbox_rules"]
+    kind: Literal["layout", "smart_playlist", "widget", "organization", "inbox_rules", "workflow"]
+    requires: TemplateRequires | None = None  # workflow templates
 
 
 MODELS: dict[str, type[Entry]] = {"module": Entry, "theme": ThemeEntry, "template": TemplateEntry}
