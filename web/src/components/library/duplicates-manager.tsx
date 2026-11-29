@@ -277,7 +277,7 @@ function BackupRow({ backup }: { backup: DuplicateBackup }) {
         )}
       </dl>
       <div className="flex flex-wrap gap-2">
-        <Button size="sm" variant="outline" onClick={() => restore.mutate()} disabled={restore.isPending} aria-label={`Put back ${backup.title} (${backup.relative_path})`}>
+        <Button size="sm" variant="outline" onClick={() => restore.mutate()} disabled={restore.isPending} aria-label={restore.isPending ? undefined : `Put back in the library: ${backup.title} (${backup.relative_path})`}>
           <ArchiveRestore aria-hidden /> {restore.isPending ? "Putting back…" : "Put back in the library"}
         </Button>
       </div>

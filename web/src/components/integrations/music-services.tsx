@@ -80,14 +80,22 @@ function ProviderRow({ provider, isAdmin, onSettings }: { provider: MusicProvide
         {(settingsId || adminControls) && (
           <div className="flex flex-wrap items-center gap-2">
             {settingsId && (
-              <Button size="sm" variant="outline" onClick={() => onSettings?.(settingsId)} aria-label={`${provider.name} settings`} data-testid="provider-settings">
-                <Settings2 aria-hidden /> Settings
+              <Button size="sm" variant="outline" onClick={() => onSettings?.(settingsId)} data-testid="provider-settings">
+                {/* The service's name is read out, not shown: an aria-label must contain the visible text. */}
+                <Settings2 aria-hidden /> <span className="sr-only">{provider.name} </span>Settings
               </Button>
             )}
             {adminControls && (
               <>
-                <Button size="sm" variant="ghost" onClick={() => check.mutate()} disabled={check.isPending || !provider.enabled || !provider.available} aria-label={`Check ${provider.name} now`}>
-                  <Activity aria-hidden /> {check.isPending ? "Checking…" : "Check now"}
+                <Button size="sm" variant="ghost" onClick={() => check.mutate()} disabled={check.isPending || !provider.enabled || !provider.available}>
+                  <Activity aria-hidden />{" "}
+                  {check.isPending ? (
+                    "Checking…"
+                  ) : (
+                    <>
+                      Check <span className="sr-only">{provider.name} </span>now
+                    </>
+                  )}
                 </Button>
                 <label htmlFor={switchId} className="sr-only">
                   {`Use ${provider.name}`}
