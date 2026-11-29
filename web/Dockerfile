@@ -3,9 +3,13 @@
 
 ARG NODE_VERSION=24
 
+# The dependencies and the build run on the machine doing the build ($BUILDPLATFORM), not under emulation: Next.js'
+# build workers crash with "Illegal instruction" in QEMU's arm64. The standalone output is plain JavaScript (images
+# are served unoptimized, so no native image library is needed at runtime), and only the runner stage is per platform.
+
 # ---------------------------------------------------------------------------
 # deps: install dependencies from the lockfile only
-FROM node:${NODE_VERSION}-alpine AS deps
+FROM --platform=$BUILDPLATFORM node:${NODE_VERSION}-alpine AS deps
 WORKDIR /app
 RUN apk add --no-cache libc6-compat \
  && corepack enable
@@ -15,7 +19,7 @@ RUN --mount=type=cache,id=pnpm-store,target=/root/.local/share/pnpm/store \
 
 # ---------------------------------------------------------------------------
 # build: compile the standalone server
-FROM node:${NODE_VERSION}-alpine AS build
+FROM --platform=$BUILDPLATFORM node:${NODE_VERSION}-alpine AS build
 WORKDIR /app
 ENV NEXT_TELEMETRY_DISABLED=1
 RUN corepack enable
