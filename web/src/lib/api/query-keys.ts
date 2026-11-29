@@ -95,6 +95,7 @@ export const queryKeys = {
   /** Every stream-info query (refetched when a quality preference or override changes). */
   streamInfoAll: ["stream-info"] as const,
   lyrics: (id: string) => ["lyrics", id] as const,
+  lyricsContributions: (id: string) => ["lyrics", id, "contributions"] as const,
   devices: ["devices"] as const,
   // Phase 9
   playlistMembers: (id: string) => ["playlists", "members", id] as const,

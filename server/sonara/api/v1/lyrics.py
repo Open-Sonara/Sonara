@@ -10,15 +10,16 @@ from pydantic import Field
 
 from sonara.api.deps import DB, ClientIP, no_demo, require
 from sonara.core.errors import Forbidden, ServiceUnavailable
-from sonara.models import Track, TrackLyrics, User
+from sonara.models import LyricsContribution, Track, TrackLyrics, User
 from sonara.schemas.common import Schema, UTCDateTime
 from sonara.services import audit
-from sonara.services.library import browse
+from sonara.services.library import browse, lyrics_sharing
 from sonara.services.library import lyrics as service
 
 router = APIRouter(tags=["lyrics"])
 Viewer = Annotated[User, Depends(require("library.view"))]
 Editor = Annotated[User, Depends(require("metadata.edit"))]
+Sharer = Annotated[User, Depends(require("lyrics.share"))]
 
 
 class LyricWord(Schema):
@@ -49,9 +50,27 @@ class LyricsOut(Schema):
     next_retry_at: UTCDateTime | None
     error: str | None
     lookup: str  # available | disabled | not_needed | later
+    # Sharing with LRCLIB, for the person asking: available | unavailable (see share_reason) | not_allowed | disabled
+    share: str = "disabled"
+    share_reason: str | None = None
+    can_report: bool = False  # these lyrics came from LRCLIB and can be reported there
 
     @classmethod
-    def build(cls, db: DB, track: Track, row: TrackLyrics | None) -> LyricsOut:
+    def build(cls, db: DB, track: Track, row: TrackLyrics | None, user: User | None = None) -> LyricsOut:
+        out = cls._build(db, track, row)
+        if user is not None:
+            if not lyrics_sharing.enabled(db):
+                out.share = "disabled"
+            elif not user.has_permission("lyrics.share"):
+                out.share = "not_allowed"
+            else:
+                reason = lyrics_sharing.unshareable_reason(db, track, row)
+                out.share, out.share_reason = ("unavailable", reason) if reason else ("available", None)
+                out.can_report = bool(row and row.source == "lrclib" and (row.provider_id or "").isdigit())
+        return out
+
+    @classmethod
+    def _build(cls, db: DB, track: Track, row: TrackLyrics | None) -> LyricsOut:
         lookup = service.lookup_state(db, row)
         if row is None:
             return cls(track_id=track.id, status="unknown", source=None, synced=False, word_synced=False, lines=[],
@@ -82,10 +101,35 @@ class OffsetIn(Schema):
     offset_ms: int = Field(ge=-60_000, le=60_000)
 
 
+class ReportIn(Schema):
+    reason: str | None = Field(default=None, max_length=500)
+
+
+class ContributionOut(Schema):
+    id: uuid.UUID
+    kind: str  # publish | report
+    status: str  # queued | working | sent | failed
+    title: str
+    artist: str
+    word_synced: bool
+    message: str | None
+    created_at: UTCDateTime
+    finished_at: UTCDateTime | None
+
+    @classmethod
+    def of(cls, c: LyricsContribution) -> ContributionOut:
+        return cls(id=c.id, kind=c.kind, status=c.status, title=c.title, artist=c.artist, word_synced=c.word_synced,
+                   message=c.message, created_at=c.created_at, finished_at=c.finished_at)  # fmt: skip
+
+
+class ContributionsOut(Schema):
+    items: list[ContributionOut]
+
+
 @router.get("/tracks/{track_id}/lyrics", response_model=LyricsOut)
-def get_lyrics(track_id: uuid.UUID, db: DB, _: Viewer) -> LyricsOut:
+def get_lyrics(track_id: uuid.UUID, db: DB, user: Viewer) -> LyricsOut:
     track = browse.get_track(db, track_id)
-    return LyricsOut.build(db, track, db.get(TrackLyrics, track.id))
+    return LyricsOut.build(db, track, db.get(TrackLyrics, track.id), user)
 
 
 @router.post(
@@ -108,7 +152,7 @@ def fetch_lyrics(
         service.fetch(db, track)
         db.flush()
         row = db.get(TrackLyrics, track.id)
-    return LyricsOut.build(db, track, row)
+    return LyricsOut.build(db, track, row, user)
 
 
 @router.put("/tracks/{track_id}/lyrics", response_model=LyricsOut)
@@ -119,7 +163,7 @@ def put_lyrics(track_id: uuid.UUID, body: LyricsIn, db: DB, user: Editor, ip: Cl
     audit.record(db, "lyrics.update", actor=user, target_type="track", target_id=track.id, ip_address=ip,
                  details={"instrumental": body.instrumental, "synced": bool(row.synced_lrc)})  # fmt: skip
     db.flush()
-    return LyricsOut.build(db, track, row)
+    return LyricsOut.build(db, track, row, user)
 
 
 @router.delete("/tracks/{track_id}/lyrics", response_model=LyricsOut)
@@ -129,13 +173,42 @@ def reset_lyrics(track_id: uuid.UUID, db: DB, user: Editor, ip: ClientIP) -> Lyr
     row = service.reset(db, track)
     audit.record(db, "lyrics.reset", actor=user, target_type="track", target_id=track.id, ip_address=ip)
     db.flush()
-    return LyricsOut.build(db, track, row)
+    return LyricsOut.build(db, track, row, user)
 
 
 @router.put("/tracks/{track_id}/lyrics/offset", response_model=LyricsOut)
-def put_offset(track_id: uuid.UUID, body: OffsetIn, db: DB, _: Editor) -> LyricsOut:
+def put_offset(track_id: uuid.UUID, body: OffsetIn, db: DB, user: Editor) -> LyricsOut:
     """Shift synced lyrics for everyone: a positive offset shows each line later."""
     track = browse.get_track(db, track_id)
     row = service.set_offset(db, track, body.offset_ms)
     db.flush()
-    return LyricsOut.build(db, track, row)
+    return LyricsOut.build(db, track, row, user)
+
+
+@router.post("/tracks/{track_id}/lyrics/share", response_model=ContributionOut, status_code=202,
+             dependencies=[Depends(no_demo("public_sharing"))])  # fmt: skip
+def share_lyrics(track_id: uuid.UUID, db: DB, user: Sharer, ip: ClientIP) -> ContributionOut:
+    """Publish the track's lyrics to LRCLIB (public and permanent; sent in the background)."""
+    track = browse.get_track(db, track_id)
+    contribution = lyrics_sharing.share(db, user, track)
+    audit.record(db, "lyrics.share", actor=user, target_type="track", target_id=track.id, ip_address=ip,
+                 details={"word_synced": contribution.word_synced})  # fmt: skip
+    return ContributionOut.of(contribution)
+
+
+@router.post("/tracks/{track_id}/lyrics/report", response_model=ContributionOut, status_code=202,
+             dependencies=[Depends(no_demo("public_sharing"))])  # fmt: skip
+def report_lyrics(track_id: uuid.UUID, body: ReportIn, db: DB, user: Sharer, ip: ClientIP) -> ContributionOut:
+    """Report the LRCLIB lyrics this track got as wrong (sent in the background)."""
+    track = browse.get_track(db, track_id)
+    contribution = lyrics_sharing.report(db, user, track, body.reason)
+    audit.record(db, "lyrics.report", actor=user, target_type="track", target_id=track.id, ip_address=ip,
+                 details={"lrclib_id": contribution.lrclib_id})  # fmt: skip
+    return ContributionOut.of(contribution)
+
+
+@router.get("/tracks/{track_id}/lyrics/contributions", response_model=ContributionsOut)
+def list_contributions(track_id: uuid.UUID, db: DB, _: Sharer) -> ContributionsOut:
+    """What was shared with or reported to LRCLIB for this track, newest first."""
+    track = browse.get_track(db, track_id)
+    return ContributionsOut(items=[ContributionOut.of(c) for c in lyrics_sharing.for_track(db, track.id)])

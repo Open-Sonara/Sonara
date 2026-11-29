@@ -200,3 +200,57 @@ def to_lrc(document: Document) -> str | None:
         body = _words_lrc(line.words) if line.words else ""
         rows.append(stamp(line.start_ms) + (body or _clean(line.text).strip()))
     return "\n".join(rows) or None
+
+
+# --- from Sonara's lyrics ---------------------------------------------------------------------------------------
+
+
+class _Dumper(yaml.SafeDumper):
+    """Block style; text with line breaks as literal blocks (``|``), as the draft asks for ``plain``."""
+
+
+def _text_representer(dumper: yaml.SafeDumper, value: str) -> yaml.ScalarNode:
+    style = "|" if "\n" in value else None
+    return dumper.represent_scalar("tag:yaml.org,2002:str", value, style=style)
+
+
+_Dumper.add_representer(str, _text_representer)
+
+
+def document(lines: list[Line], *, title: str, artist: str, album: str | None, duration_ms: int | None,
+             language: str | None, plain: str | None) -> dict[str, Any]:  # fmt: skip
+    """A Lyricsfile document (as data) from timed lines."""
+    metadata: dict[str, Any] = {"title": title, "artist": artist}
+    if album:
+        metadata["album"] = album
+    if duration_ms:
+        metadata["duration_ms"] = int(duration_ms)
+    if language and re.fullmatch(r"[a-z]{2}", language.strip().lower()):
+        metadata["language"] = language.strip().lower()
+    items: list[dict[str, Any]] = []
+    for line in sorted(lines, key=lambda x: x.start_ms):
+        item: dict[str, Any] = {"text": line.text, "start_ms": int(line.start_ms)}
+        if line.end_ms is not None:
+            item["end_ms"] = int(line.end_ms)
+        if line.words:
+            words = []
+            for word in line.words:
+                entry: dict[str, Any] = {"text": word.text, "start_ms": int(word.start_ms)}
+                if word.end_ms is not None and word.end_ms >= word.start_ms:
+                    entry["end_ms"] = int(word.end_ms)
+                words.append(entry)
+            item["words"] = words
+        items.append(item)
+    out: dict[str, Any] = {"version": VERSION, "metadata": metadata}
+    if items:
+        out["lines"] = items
+    if plain and plain.strip():
+        out["plain"] = plain.strip() + "\n"
+    return out
+
+
+def dump(data: dict[str, Any]) -> str:
+    """Lyricsfile YAML text (UTF-8, block style, keys in the draft's order)."""
+    return yaml.dump(
+        data, Dumper=_Dumper, sort_keys=False, allow_unicode=True, default_flow_style=False, width=4096
+    )

@@ -268,12 +268,16 @@ class LyricsSettings(_Group):
     """Lyrics come from tags and ``.lrc`` files first; LRCLIB fills the gaps. Everything is stored locally.
 
     ``prefetch`` looks lyrics up in the background, not only when someone opens them. ``write_sidecar`` also
-    saves fetched synced lyrics as a ``.lrc`` next to the audio, in managed library roots only.
+    saves fetched synced lyrics as a ``.lrc`` next to the audio, in managed library roots only. ``sharing`` lets
+    people with ``lyrics.share`` publish lyrics to LRCLIB and report wrong ones (off by default: it's public and
+    permanent).
     """
 
     lrclib_enabled: bool = True
     prefetch: bool = True
     write_sidecar: bool = False
+    # People with ``lyrics.share`` may publish lyrics to LRCLIB (public, permanent) and report wrong ones.
+    sharing: bool = False
 
 
 class NotificationSettings(_Group):

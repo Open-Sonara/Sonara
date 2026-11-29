@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { FormAlert } from "@/components/auth/form-alert";
 import { DemoReason } from "@/components/demo/demo-reason";
+import { LyricsSharing } from "@/components/lyrics/lyrics-sharing";
 import { LyricsSyncEditor } from "@/components/lyrics/lyrics-sync-editor";
 import { useCanEditMetadata } from "@/components/metadata/use-metadata-actions";
 import { useDemoRestriction } from "@/lib/auth/use-demo";
@@ -288,6 +289,7 @@ export function LyricsPanel({ large = false }: { large?: boolean }) {
           )}
         </div>
       )}
+      {view !== "looking" && <LyricsSharing key={`share-${trackId}`} trackId={trackId} lyrics={data} />}
       {canEdit && editing && <LyricsEditor key={trackId} trackId={trackId} lyrics={data} open onOpenChange={setEditing} />}
       {canEdit && syncing && shown && (
         <LyricsSyncEditor key={trackId} trackId={trackId} trackTitle={`${shown.title} · ${shown.artists.map((a) => a.name).join(", ")}`} lyrics={data} open onOpenChange={setSyncing} />

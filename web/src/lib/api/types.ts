@@ -1972,12 +1972,32 @@ export interface Lyrics {
   next_retry_at: ISODateTime | null;
   error: string | null;
   lookup: LyricsLookup;
+  /** Sharing with LRCLIB for the person asking (Phase 28c). */
+  share: "available" | "unavailable" | "not_allowed" | "disabled";
+  /** Why the lyrics can't be shared, when `share` is "unavailable". */
+  share_reason: string | null;
+  /** The lyrics came from LRCLIB and can be reported there as wrong. */
+  can_report: boolean;
+}
+
+export interface LyricsContribution {
+  id: UUID;
+  kind: "publish" | "report";
+  status: "queued" | "working" | "sent" | "failed";
+  title: string;
+  artist: string;
+  word_synced: boolean;
+  message: string | null;
+  created_at: ISODateTime;
+  finished_at: ISODateTime | null;
 }
 
 export interface LyricsSettings {
   lrclib_enabled: boolean;
   prefetch: boolean;
   write_sidecar: boolean;
+  /** People with lyrics.share may publish lyrics to LRCLIB and report wrong ones. */
+  sharing: boolean;
 }
 
 // ---------------------------------------------------------------------------

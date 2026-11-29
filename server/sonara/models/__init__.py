@@ -21,7 +21,14 @@ from sonara.models.compilations import (
     VirtualTrack,
 )
 from sonara.models.developer import ApiKey, PublicProfile, WidgetToken
-from sonara.models.discovery import RecommendationHide, SmartPlaylist, Tag, TrackLyrics, TrackTag
+from sonara.models.discovery import (
+    LyricsContribution,
+    RecommendationHide,
+    SmartPlaylist,
+    Tag,
+    TrackLyrics,
+    TrackTag,
+)
 from sonara.models.external_discovery import (
     DiscoveryAcquisitionRule,
     DiscoveryCandidate,
@@ -163,6 +170,7 @@ __all__ = [
     "LibraryRoot",
     "LibraryScan",
     "ListeningEvent",
+    "LyricsContribution",
     "MetadataChangeSet",
     "MetadataHistory",
     "MetadataLock",

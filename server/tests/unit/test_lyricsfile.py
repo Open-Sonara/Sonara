@@ -146,3 +146,39 @@ def test_lrclib_records_fall_back_to_their_lrc() -> None:
         Record(**base, lyricsfile=EXAMPLE, word_synced=False)
     )  # hasWordSync is the signal
     assert unflagged is not None and unflagged.synced == "[00:01.00]a b"
+
+
+def test_writes_what_it_reads() -> None:
+    lines = [
+        lyricsfile.Line(
+            "Hello world",
+            1200,
+            2800,
+            (lyricsfile.Word("Hello ", 1200, 1900), lyricsfile.Word("world", 1900, 2800)),
+        ),
+        lyricsfile.Line("Yes: no", 4000, None, ()),
+    ]
+    data = lyricsfile.document(lines, title="Song: One", artist="Someone", album=None, duration_ms=245000,
+                               language="EN", plain="Hello world\nYes: no")  # fmt: skip
+    text = lyricsfile.dump(data)
+    assert text.startswith("version: '1.0'\nmetadata:\n  title: 'Song: One'\n")
+    assert "plain: |\n  Hello world\n  Yes: no\n" in text  # a literal block, as the draft asks
+    back = lyricsfile.parse(text)
+    assert back.lines == tuple(lines) and back.plain == "Hello world\nYes: no\n"
+    assert "album" not in data["metadata"] and data["metadata"]["language"] == "en"
+
+
+def test_solves_the_proof_of_work() -> None:
+    import hashlib
+
+    from sonara.providers.metadata import lrclib
+
+    target = "0" * 3 + "F" * 61
+    nonce = lrclib.solve_challenge("prefix", target)
+    assert hashlib.sha256(("prefix" + nonce).encode()).digest() <= bytes.fromhex(target)
+    # The smallest nonce: no smaller one works.
+    assert all(
+        hashlib.sha256(f"prefix{n}".encode()).digest() > bytes.fromhex(target) for n in range(int(nonce))
+    )
+    with pytest.raises(lrclib.LrclibError):
+        lrclib.solve_challenge("prefix", "zz")

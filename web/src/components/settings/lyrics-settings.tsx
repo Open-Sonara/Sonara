@@ -62,10 +62,18 @@ function LyricsForm() {
                 )}
               />
               <SwitchRow
-                className="pb-0"
                 title="Save .lrc files next to the audio"
                 description="Also write fetched synced lyrics as an .lrc file beside the track, in managed library folders only. Existing files are never overwritten."
                 control={(p) => <Switch {...p} checked={v.write_sidecar} onCheckedChange={(write_sidecar) => settings.setDraft((c) => ({ ...c, write_sidecar }))} />}
+              />
+              <SwitchRow
+                className="pb-0"
+                title="Let people share lyrics with LRCLIB"
+                description="People allowed to share lyrics (a role permission) can publish lyrics they synced or that came with their files to lrclib.net, and report wrong ones. LRCLIB is public and keeps everything published: it can’t be taken back. Only the song’s title, artist, album and length go with the lyrics, never who shared them."
+                disabled={!v.lrclib_enabled}
+                control={(p) => (
+                  <Switch {...p} checked={v.sharing} disabled={!v.lrclib_enabled} onCheckedChange={(sharing) => settings.setDraft((c) => ({ ...c, sharing }))} />
+                )}
               />
             </div>
           )

@@ -167,6 +167,8 @@ RESTRICTED_CALLS = [
     ("post", "/api/v1/imports/youtube", {"url": "https://www.youtube.com/playlist?list=x"}, "outbound"),
     ("post", "/api/v1/integrations/resolve", {"url": "https://example.org/feed.xml"}, "outbound"),
     ("post", f"/api/v1/tracks/{RANDOM}/lyrics/fetch", {}, "shared_changes"),
+    ("post", f"/api/v1/tracks/{RANDOM}/lyrics/share", {}, "public_sharing"),
+    ("post", f"/api/v1/tracks/{RANDOM}/lyrics/report", {"reason": "x"}, "public_sharing"),
     ("post", f"/api/v1/tracks/{RANDOM}/original/search", {}, "shared_changes"),
     ("post", f"/api/v1/compilations/{RANDOM}/process", {"mode": "virtual"}, "shared_changes"),
     ("post", f"/api/v1/imports/{RANDOM}/find", {}, "acquisition"),

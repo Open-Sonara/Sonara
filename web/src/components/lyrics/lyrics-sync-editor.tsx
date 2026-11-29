@@ -256,7 +256,9 @@ export function LyricsSyncEditor({
     mutationFn: () => tracksApi.saveLyrics(trackId, { lrc: toLrc(doc, mode), language: lyrics?.language ?? null }),
     onSuccess: (saved) => {
       queryClient.setQueryData(queryKeys.lyrics(trackId), saved);
-      toast.success(saved.word_synced ? "Saved: these lyrics now light up word by word" : "Synced lyrics saved");
+      toast.success(saved.word_synced ? "Saved: these lyrics now light up word by word" : "Synced lyrics saved", {
+        description: saved.share === "available" ? "You can share them with LRCLIB from the lyrics panel." : undefined,
+      });
       onSaved?.(saved);
       onOpenChange(false);
     },

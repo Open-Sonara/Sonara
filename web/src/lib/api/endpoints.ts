@@ -36,6 +36,7 @@ import type {
   DeviceCreateRequest,
   DeviceUpdateRequest,
   Lyrics,
+  LyricsContribution,
   StreamInfo,
   HiddenEntityType,
   HiddenItem,
@@ -473,6 +474,10 @@ export const tracksApi = {
     api.put<Lyrics>(`/tracks/${enc(id)}/lyrics`, body),
   resetLyrics: (id: string) => api.delete<Lyrics>(`/tracks/${enc(id)}/lyrics`),
   lyricsOffset: (id: string, offsetMs: number) => api.put<Lyrics>(`/tracks/${enc(id)}/lyrics/offset`, { offset_ms: offsetMs }),
+  /** Phase 28c: publish the lyrics to LRCLIB (public, permanent; sent in the background). */
+  shareLyrics: (id: string) => api.post<LyricsContribution>(`/tracks/${enc(id)}/lyrics/share`),
+  reportLyrics: (id: string, reason: string | null) => api.post<LyricsContribution>(`/tracks/${enc(id)}/lyrics/report`, { reason }),
+  lyricsContributions: (id: string) => api.get<{ items: LyricsContribution[] }>(`/tracks/${enc(id)}/lyrics/contributions`),
   analyze: (id: string) => api.post<TrackAnalysis>(`/tracks/${enc(id)}/analysis`),
   acceptMood: (id: string, moodId: string) => api.post<void>(`/tracks/${enc(id)}/moods/${enc(moodId)}/accept`),
   dismissMood: (id: string, moodId: string) => api.post<void>(`/tracks/${enc(id)}/moods/${enc(moodId)}/dismiss`),

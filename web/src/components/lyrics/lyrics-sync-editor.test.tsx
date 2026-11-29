@@ -25,6 +25,9 @@ const lyrics = {
   fetched_at: null,
   next_retry_at: null,
   error: null,
+  share: "disabled",
+  share_reason: null,
+  can_report: false,
 } as Lyrics;
 
 let position = 0;

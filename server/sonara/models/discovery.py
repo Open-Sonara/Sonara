@@ -90,3 +90,32 @@ class TrackLyrics(Base):
     )
 
     __table_args__ = (Index("ix_track_lyrics_retry", "status", "next_retry_at"),)
+
+
+class LyricsContribution(UUIDPrimaryKey, Base):
+    """Lyrics shared with LRCLIB (``publish``) or a report about LRCLIB's lyrics of a track (``report``), with a
+    copy of what was sent. Publishing needs a proof-of-work token, so it runs in the background."""
+
+    __tablename__ = "lyrics_contributions"
+
+    track_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("tracks.id", ondelete="SET NULL"))
+    user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    kind: Mapped[str] = mapped_column(String(8), nullable=False)  # publish | report
+    status: Mapped[str] = mapped_column(
+        String(8), nullable=False, server_default="queued"
+    )  # queued | working | sent | failed
+    title: Mapped[str] = mapped_column(String(500), nullable=False)
+    artist: Mapped[str] = mapped_column(String(500), nullable=False)
+    album: Mapped[str] = mapped_column(String(500), nullable=False)
+    duration_s: Mapped[int] = mapped_column(Integer, nullable=False)
+    word_synced: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    body: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)  # what is (or was) sent to LRCLIB
+    content_sha256: Mapped[str | None] = mapped_column(
+        String(64)
+    )  # the lyrics shared, to avoid sending them twice
+    lrclib_id: Mapped[str | None] = mapped_column(String(64))  # the LRCLIB record reported
+    message: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now(), nullable=False)
+    finished_at: Mapped[datetime | None]
+
+    __table_args__ = (Index("ix_lyrics_contributions_track", "track_id", "created_at"),)

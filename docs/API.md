@@ -394,9 +394,9 @@ Each category exactly once. Locked fields always win. Changing the order re-reso
 
 **LyricsSettings** (`lyrics`; editable with `metadata.edit`)
 ```json
-{ "lrclib_enabled": true, "prefetch": true, "write_sidecar": false }
+{ "lrclib_enabled": true, "prefetch": true, "write_sidecar": false, "sharing": false }
 ```
-`lrclib_enabled` allows LRCLIB lookups (free and keyless, so on by default). `prefetch` looks lyrics up in the background, not only when someone opens them. `write_sidecar` also saves fetched synced lyrics as `<audio name>.lrc` next to the file, in managed library roots only, never overwriting an existing file.
+`lrclib_enabled` allows LRCLIB lookups (free and keyless, so on by default). `prefetch` looks lyrics up in the background, not only when someone opens them. `write_sidecar` also saves fetched synced lyrics as `<audio name>.lrc` next to the file, in managed library roots only, never overwriting an existing file. `sharing` (off by default) lets people with `lyrics.share` publish lyrics to LRCLIB and report wrong ones (see Lyrics → Sharing with LRCLIB); it needs `lrclib_enabled`.
 
 **NotificationSettings** (`notifications`)
 ```json
@@ -768,6 +768,14 @@ Endpoints:
 - `PUT /tracks/{id}/lyrics` (`metadata.edit`) body `{ lrc?, plain?, instrumental?, language? }` → `Lyrics`. Saves a hand edit and locks it. `lrc` must have an LRC timestamp on most lines and may carry word timings; plain text is derived from it when `plain` is omitted. `instrumental: true` (with no text) marks the track as having no lyrics. Each field is limited to 100,000 characters. Audited as `lyrics.update`.
 - `DELETE /tracks/{id}/lyrics` (`metadata.edit`) → `Lyrics`. Forgets the stored lyrics, including a hand edit, then reads the file's tags and sidecar again; LRCLIB fills the gap later. Audited as `lyrics.reset`.
 - `PUT /tracks/{id}/lyrics/offset` (`metadata.edit`) body `{ offset_ms }` (−60000…60000) → `Lyrics`. Applies to synced lyrics only, for everyone. The offset resets when the timings change.
+
+**Sharing with LRCLIB** (Phase 28c; `lyrics.share`, and the `lyrics.sharing` setting on, which is off by default; demo guests never: `public_sharing`). LRCLIB is public and keeps every version of what is published, so the web app confirms first. Only the song's title, artist, album and length go with the lyrics, never who shared them.
+- `Lyrics` also carries, for the person asking: `share` ∈ `available` | `unavailable` (with `share_reason`: no lyrics, lyrics that came from LRCLIB, unknown length, no artist) | `not_allowed` (no `lyrics.share`) | `disabled` (setting off or LRCLIB off), and `can_report` (the lyrics came from LRCLIB and can be reported there).
+- `POST /tracks/{id}/lyrics/share` → `202 Contribution`. Lyrics from a hand edit (the sync editor saves one), the file's tags or a sidecar can be shared; lyrics from LRCLIB can't. LRCLIB receives `{ trackName, artistName (the primary artists, comma-separated), albumName (the album, or the title for a single), duration (s) }` with a Lyricsfile (draft 1.0: lines, word timings when there are some, the plain text; the track's `offset_ms` applied) for synced lyrics, or `plainLyrics`. `409` when the same lyrics were already shared (or are being shared), `422` when there's nothing shareable, `503` when sharing is off. Audited as `lyrics.share`.
+- `POST /tracks/{id}/lyrics/report` body `{ reason? }` (≤ 500 characters) → `202 Contribution`. Flags LRCLIB's current lyrics of the record this track got (`provider_id`). `422` for lyrics that didn't come from LRCLIB, `409` while a report about them is being sent. Audited as `lyrics.report`.
+- `GET /tracks/{id}/lyrics/contributions` → `{ items: [Contribution] }`, newest first (20).
+- **Contribution** = `{ id, kind (publish | report), status (queued | working | sent | failed), title, artist, word_synced, message (why it failed), created_at, finished_at }`.
+- Both are sent by a background task (`lyrics.contribute`): it asks LRCLIB for a challenge (`POST /api/request-challenge`), finds the nonce whose SHA-256 of prefix + nonce is at most the target (a few seconds of CPU; gives up after 240 s, before the challenge's 5 minutes run out), and sends `X-Publish-Token: {prefix}:{nonce}` with `POST /api/publish` or `POST /api/flag`.
 
 ## Playlists ✅
 

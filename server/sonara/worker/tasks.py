@@ -305,6 +305,13 @@ def lyrics_fetch(entity_id: str | None = None) -> dict[str, int]:
     return lyrics.run_pending()
 
 
+@celery_app.task(name="lyrics.contribute", queue="default")
+def lyrics_contribute(contribution_id: str) -> str:
+    from sonara.services.library import lyrics_sharing
+
+    return lyrics_sharing.run(uuid.UUID(contribution_id))
+
+
 @celery_app.task(name="library.duplicates", queue="default")
 def library_duplicates(entity_id: str | None = None) -> dict[str, int]:
     from sonara.db.session import get_sessionmaker

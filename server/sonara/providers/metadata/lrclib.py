@@ -9,6 +9,7 @@ across workers through Redis (LRCLIB allows roughly 90 requests a minute for an 
 
 from __future__ import annotations
 
+import hashlib
 import time
 from dataclasses import dataclass
 from typing import Any
@@ -143,3 +144,100 @@ def search(title: str, artist: str) -> list[Record]:
     if not isinstance(data, list):
         return []
     return [_record(item) for item in data if isinstance(item, dict) and item.get("id") is not None][:20]
+
+
+# --- publishing -------------------------------------------------------------------------------------------------
+#
+# Publishing and reporting are anonymous: each needs a fresh Publish Token, "{prefix}:{nonce}", where the nonce
+# solves a proof-of-work challenge (SHA-256 of prefix + nonce, as raw bytes, at most the target).
+
+SOLVE_BUDGET_S = 240.0  # a challenge expires after 5 minutes
+
+
+class PublishRejected(LrclibError):
+    """LRCLIB refused what was sent (a bad token, or a request it doesn't accept)."""
+
+
+def _post(path: str, body: dict[str, Any] | None, token: str | None = None) -> httpx.Response:
+    headers = {"User-Agent": user_agent(), "Accept": "application/json"}
+    if token:
+        headers["X-Publish-Token"] = token
+    timeout = httpx.Timeout(30.0, connect=10.0)
+    _throttle()
+    try:
+        with httpx.Client(transport=transport, timeout=timeout, headers=headers) as http:
+            return http.post(f"{API}/{path}", json=body) if body is not None else http.post(f"{API}/{path}")
+    except httpx.HTTPError as exc:
+        raise Unavailable(f"LRCLIB is unreachable ({type(exc).__name__})") from exc
+
+
+def request_challenge() -> tuple[str, str]:
+    """A fresh ``(prefix, target)`` pair."""
+    response = _post("request-challenge", None)
+    if response.status_code in (429, 500, 502, 503, 504):
+        raise Unavailable(f"LRCLIB is busy (HTTP {response.status_code})")
+    try:
+        data = response.json()
+    except ValueError as exc:
+        raise LrclibError("LRCLIB returned an unreadable challenge") from exc
+    prefix = data.get("prefix") if isinstance(data, dict) else None
+    target = data.get("target") if isinstance(data, dict) else None
+    if response.status_code >= 400 or not isinstance(prefix, str) or not isinstance(target, str):
+        raise LrclibError(f"LRCLIB didn't give a challenge (HTTP {response.status_code})")
+    return prefix, target
+
+
+def solve_challenge(prefix: str, target_hex: str, *, budget_s: float = SOLVE_BUDGET_S) -> str:
+    """The smallest nonce whose SHA-256(prefix + nonce) is at most the target (LRCGET's algorithm)."""
+    try:
+        target = bytes.fromhex(target_hex)
+    except ValueError as exc:
+        raise LrclibError("LRCLIB's challenge target isn't hexadecimal") from exc
+    if len(target) != 32:
+        raise LrclibError("LRCLIB's challenge target has the wrong length")
+    base = hashlib.sha256(prefix.encode())
+    deadline = time.monotonic() + budget_s
+    nonce = 0
+    while True:
+        for _ in range(50_000):
+            digest = base.copy()
+            digest.update(str(nonce).encode())
+            if digest.digest() <= target:
+                return str(nonce)
+            nonce += 1
+        if time.monotonic() > deadline:
+            raise Unavailable("Solving LRCLIB's challenge took too long; try again later")
+
+
+def publish_token() -> str:
+    prefix, target = request_challenge()
+    return f"{prefix}:{solve_challenge(prefix, target)}"
+
+
+def _sent(response: httpx.Response, what: str) -> None:
+    if response.status_code in (200, 201, 202):
+        return
+    if response.status_code in (429, 500, 502, 503, 504):
+        raise Unavailable(f"LRCLIB is busy (HTTP {response.status_code})")
+    message = ""
+    try:
+        data = response.json()
+        message = str(data.get("message") or "") if isinstance(data, dict) else ""
+    except ValueError:
+        pass
+    raise PublishRejected(
+        f"LRCLIB didn't accept the {what} (HTTP {response.status_code}{': ' + message if message else ''})"
+    )
+
+
+def publish(body: dict[str, Any]) -> None:
+    """Publish lyrics: ``{trackName, artistName, albumName, duration, plainLyrics?, syncedLyrics?, lyricsfile?}``."""
+    _sent(_post("publish", body, publish_token()), "lyrics")
+
+
+def flag(track_id: int, content: str | None) -> None:
+    """Report LRCLIB's current lyrics of one of its tracks (wrong lyrics, wrong details…)."""
+    body: dict[str, Any] = {"trackId": track_id}
+    if content:
+        body["content"] = content[:500]
+    _sent(_post("flag", body, publish_token()), "report")
