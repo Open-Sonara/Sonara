@@ -121,6 +121,25 @@ export function SubscriptionsPanel() {
   });
   const speedUp = () => setFastUntil(Date.now() + 30_000);
   const items = list.data ? [...list.data.items].sort((a, b) => a.name.localeCompare(b.name)) : [];
+  const queryClient = useQueryClient();
+  const [syncingAll, setSyncingAll] = useState(false);
+  const syncAll = async () => {
+    setSyncingAll(true);
+    try {
+      const { queued, running } = await subscriptionsApi.syncAll();
+      toast.success(
+        queued || running
+          ? `Checking ${queued.toLocaleString()} subscription${queued === 1 ? "" : "s"} now${running ? ` (${running.toLocaleString()} already being checked)` : ""}.`
+          : "Nothing to check: every subscription is turned off or a one-time snapshot.",
+      );
+      speedUp();
+      void queryClient.invalidateQueries({ queryKey: queryKeys.subscriptions });
+    } catch (error) {
+      toast.error(errorMessage(error, "Couldn’t start the checks."));
+    } finally {
+      setSyncingAll(false);
+    }
+  };
 
   return (
     <div className="grid min-w-0 gap-4">
@@ -131,15 +150,22 @@ export function SubscriptionsPanel() {
         </p>
         <DemoAware feature="outbound">
           {(demo) => (
-            <Button
-              onClick={() => {
-                setCreating(true);
-              }}
-              disabled={demo.disabled}
-              aria-describedby={demo["aria-describedby"]}
-            >
-              <Plus aria-hidden /> New subscription
-            </Button>
+            <div className="flex flex-wrap gap-2">
+              {items.length > 0 && (
+                <Button variant="outline" onClick={() => void syncAll()} disabled={demo.disabled || syncingAll} aria-describedby={demo["aria-describedby"]}>
+                  <RefreshCw className={syncingAll ? "animate-spin" : undefined} aria-hidden /> {syncingAll ? "Starting…" : "Sync all now"}
+                </Button>
+              )}
+              <Button
+                onClick={() => {
+                  setCreating(true);
+                }}
+                disabled={demo.disabled}
+                aria-describedby={demo["aria-describedby"]}
+              >
+                <Plus aria-hidden /> New subscription
+              </Button>
+            </div>
           )}
         </DemoAware>
       </div>

@@ -146,6 +146,13 @@ export function applyMove(items: LibraryEntry[], move: LibraryMove): LibraryEntr
   return [...rest.slice(0, index), moved, ...rest.slice(index)];
 }
 
+/** The Your Library entry a playback context is (what's playing came from it), or null: `playlist:<id>`, `liked`… */
+export function contextKey(context: { type: string; id: string | null } | null | undefined): string | null {
+  if (!context) return null;
+  if (context.type === "liked") return "liked";
+  return context.id && ["playlist", "album", "artist", "genre"].includes(context.type) ? `${context.type}:${context.id}` : null;
+}
+
 /** The move for dropping an unpinned entry on the "pin" area: pinned, first. */
 export function pinMove(source: LibraryEntry, items: LibraryEntry[]): LibraryMove | null {
   if (source.pinned) return null;

@@ -27,6 +27,7 @@ export const SETTINGS_GROUP_LABELS: Record<AnySettingsGroup, string> = {
   versions: "Version settings",
   compilations: "Compilation settings",
   discovery: "Discovery settings",
+  subscriptions: "Subscription settings",
   notifications: "Notification settings",
   backups: "Backup settings",
   maintenance: "Maintenance settings",

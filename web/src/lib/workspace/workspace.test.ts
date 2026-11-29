@@ -3,6 +3,7 @@ import type { LibraryEntry } from "@/lib/api/types";
 import {
   applyMove,
   buildTree,
+  contextKey,
   canNest,
   DEFAULT_LAYOUT,
   destinationRoute,
@@ -126,6 +127,17 @@ describe("drag and drop", () => {
     expect(pinMove(album, items)).toEqual({ key: "album:x", pinned: true, before: "liked" });
     expect(pinMove(album, [])).toEqual({ key: "album:x", pinned: true });
     expect(pinMove(liked, items)).toBeNull();
+  });
+});
+
+describe("what's playing", () => {
+  it("names the entry a playback context came from", () => {
+    expect(contextKey({ type: "playlist", id: "p1" })).toBe("playlist:p1");
+    expect(contextKey({ type: "album", id: "a1" })).toBe("album:a1");
+    expect(contextKey({ type: "liked", id: null })).toBe("liked");
+    expect(contextKey({ type: "search", id: null })).toBeNull();
+    expect(contextKey({ type: "playlist", id: null })).toBeNull();
+    expect(contextKey(null)).toBeNull();
   });
 });
 

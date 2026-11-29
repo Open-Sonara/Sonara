@@ -340,3 +340,55 @@ def test_syncing_links_the_entries_videos(setup: dict[str, Any], catalog: FakePr
     admin.post(f"/api/v1/subscriptions/{sub['id']}/sync")
     run_syncs(db)
     assert admin.get(f"/api/v1/subscriptions/{sub['id']}/history").json()["items"][0]["videos_linked"] == 0
+
+
+def test_default_schedule_apply_to_all_and_sync_all(
+    app: Any, setup: dict[str, Any], catalog: FakeProvider, db: Session
+) -> None:
+    admin: ApiClient = setup["admin"]
+    set_source(catalog, V1, V2)
+    assert admin.get("/api/v1/subscriptions/defaults").json() == {"schedule": "daily", "cron": None}
+    first = subscribe(admin)
+    assert first["schedule"] == "daily"
+    # A default for new subscriptions (Settings → Subscriptions); custom needs a cron expression.
+    cfg = admin.get("/api/v1/settings/subscriptions").json()
+    bad = admin.put("/api/v1/settings/subscriptions", json={**cfg, "default_schedule": "custom"})
+    assert bad.status_code == 422
+    assert (
+        admin.put("/api/v1/settings/subscriptions", json={**cfg, "default_schedule": "hourly"}).status_code
+        == 200
+    )
+    r = admin.post(
+        "/api/v1/subscriptions", json={"url": f"https://www.youtube.com/channel/{CHANNEL}", "name": "Chan"}
+    )
+    assert r.status_code == 201, r.text
+    second = r.json()
+    assert second["schedule"] == "hourly"
+    task = db.scalar(select(ScheduledTask).where(ScheduledTask.entity_id == uuid.UUID(second["id"])))
+    assert task is not None and task.interval_seconds == 3600
+    # Apply a schedule to every subscription.
+    applied = admin.post(
+        "/api/v1/subscriptions/apply-schedule", json={"schedule": "custom", "cron": "0 */6 * * *"}
+    )
+    assert applied.status_code == 200 and applied.json() == {"updated": 2}
+    db.expire_all()
+    for sub in admin.get("/api/v1/subscriptions").json()["items"]:
+        assert (sub["schedule"], sub["cron"]) == ("custom", "0 */6 * * *")
+    tasks = list(db.scalars(select(ScheduledTask).where(ScheduledTask.task_name == subscriptions.TASK_NAME)))
+    assert len(tasks) == 2 and all(t.cron == "0 */6 * * *" for t in tasks)
+    assert admin.post("/api/v1/subscriptions/apply-schedule", json={"schedule": "custom"}).status_code == 422
+    # Check them all now: the first syncs from creation are still queued, so nothing new is queued twice.
+    run_syncs(db)
+    synced = admin.post("/api/v1/subscriptions/sync-all")
+    assert synced.status_code == 202 and synced.json() == {"queued": 2, "running": 0}
+    assert admin.post("/api/v1/subscriptions/sync-all").json() == {"queued": 0, "running": 2}
+    # Only administrators apply a schedule to everyone's subscriptions.
+    admin.post(
+        "/api/v1/users", json={"username": "sub-user", "password": "sub-user-password", "roles": ["user"]}
+    )
+    with TestClient(app, base_url="http://testserver") as c:
+        user = login(c, "sub-user", "sub-user-password")
+        assert (
+            user.post("/api/v1/subscriptions/apply-schedule", json={"schedule": "daily"}).status_code == 403
+        )
+        assert user.get("/api/v1/subscriptions/defaults").json()["schedule"] == "hourly"

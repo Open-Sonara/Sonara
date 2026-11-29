@@ -26,6 +26,7 @@ import {
   BookmarkPlus,
   Bookmark,
   UserCheck,
+  Volume2,
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -66,6 +67,7 @@ import { LIBRARY_KEY, useLayout, useLibraryEntries, usePanels, useSavePanel } fr
 import {
   applyMove,
   buildTree,
+  contextKey,
   canNest,
   dropMove,
   entryDetails,
@@ -82,6 +84,7 @@ import {
   type DropWhere,
 } from "@/lib/workspace/workspace";
 import { useDialogStore } from "@/stores/dialog-store";
+import { usePlayerStore } from "@/stores/player-store";
 import { useLikesStore } from "@/stores/likes-store";
 import { useOfflineStore } from "@/stores/offline-store";
 import { AddShortcutDialog } from "./add-shortcut-dialog";
@@ -438,6 +441,9 @@ export function LibrarySidebar({ variant = "sidebar", className }: { variant?: "
   const canLike = hasPermission(user, "library.stream");
   const playlistsVersion = usePlaylistsIndex().dataUpdatedAt;
   const offline = useOfflineStore((s) => s.collections);
+  // What's playing came from this entry (like Spotify): its name is highlighted, with a speaker while it plays.
+  const playingKey = usePlayerStore((s) => (s.queue.length > 0 ? contextKey(s.context) : null));
+  const isPlaying = usePlayerStore((s) => s.isPlaying);
   const filter: LibraryFilter = panels.library?.filter ?? "all";
   const sort: LibrarySort = panels.library?.sort ?? "custom";
   const recentOpen = panels.library?.recent_open ?? true;
@@ -802,6 +808,7 @@ export function LibrarySidebar({ variant = "sidebar", className }: { variant?: "
               const shared = (entry.kind === "playlist" || entry.kind === "smart_playlist") && !entry.is_owner;
               const label = entry.title;
               const details = detailed && view !== "grid" ? entryDetails(entry) : [];
+              const nowPlaying = playingKey === entry.key;
               const drag = {
                 draggable,
                 onDragStart: (e: DragEvent) => onDragStart(e, entry),
@@ -884,11 +891,16 @@ export function LibrarySidebar({ variant = "sidebar", className }: { variant?: "
                     const content = (
                       <>
                         <EntryArt entry={entry} size={view === "grid" && !collapsed ? "lg" : detailed ? "md" : "sm"} />
+                        {collapsed && nowPlaying && isPlaying && (
+                          <span className="absolute right-1.5 bottom-1.5 grid size-4 place-items-center rounded-full bg-sidebar text-brand shadow-sm" data-testid="library-now-playing">
+                            <Volume2 className="size-3" aria-hidden />
+                          </span>
+                        )}
                         {!collapsed && (
                           <span className="grid min-w-0 flex-1">
                             <span className="flex min-w-0 items-center gap-1 truncate text-sm font-medium">
                               {entry.pinned && <Pin className="size-3 shrink-0 rotate-45 fill-current text-brand-text" aria-label="Pinned" />}
-                              <span className="truncate" data-testid={shared ? "sidebar-shared-playlist" : undefined}>
+                              <span className={cn("truncate", nowPlaying && "text-brand-text")} data-testid={shared ? "sidebar-shared-playlist" : undefined}>
                                 {label}
                               </span>
                               {entry.followed && <UserCheck className="size-3 shrink-0 text-brand-text" aria-label="Following" data-testid="library-following" />}
@@ -914,6 +926,11 @@ export function LibrarySidebar({ variant = "sidebar", className }: { variant?: "
                       </button>
                     );
                   })()}
+                  {!collapsed && nowPlaying && isPlaying && (
+                    <span role="img" aria-label="Now playing" className="shrink-0 px-1 text-brand" data-testid="library-now-playing">
+                      <Volume2 className="size-4" aria-hidden />
+                    </span>
+                  )}
                   {editOrder && canReorder && (
                     <span className="flex shrink-0 gap-0.5">
                       <Button size="icon-sm" variant="ghost" aria-label={`Move ${label} up`} disabled={!moveTarget(all, entry.key, -1)} onClick={() => void move(moveTarget(all, entry.key, -1)!)}>

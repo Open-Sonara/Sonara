@@ -283,6 +283,29 @@ class LyricsSettings(_Group):
     sharing: bool = False
 
 
+class SubscriptionSettings(_Group):
+    """How often subscriptions are checked unless one says otherwise: ``default_schedule`` (and ``default_cron`` for
+    ``custom``) is what new subscriptions start with; "apply to all" (``POST /subscriptions/apply-schedule``) gives it to
+    every existing one too."""
+
+    default_schedule: Literal[
+        "hourly", "every_6_hours", "every_12_hours", "daily", "weekly", "manual", "custom"
+    ] = "daily"
+    default_cron: str | None = Field(default=None, max_length=128)
+
+    @model_validator(mode="after")
+    def _cron(self) -> SubscriptionSettings:
+        if self.default_schedule != "custom":
+            self.default_cron = None
+            return self
+        from croniter import croniter
+
+        if not self.default_cron or not croniter.is_valid(self.default_cron):
+            raise ValueError("default_cron: enter a valid cron expression, e.g. '0 */6 * * *'")
+        self.default_cron = self.default_cron.strip()
+        return self
+
+
 class NotificationSettings(_Group):
     """Webhooks send notifications to Discord or other services. They only reach public internet addresses
     unless ``allow_private_networks`` is on (needed for services on your own network); this server's own
@@ -635,6 +658,7 @@ GROUPS: dict[str, type[_Group]] = {
     "compilations": CompilationSettings,
     "discovery": DiscoverySettings,
     "flow": FlowSettings,
+    "subscriptions": SubscriptionSettings,
 }
 _INTERNAL_GROUPS: dict[str, type[_Group]] = {"setup": SetupState, "update_state": UpdateState}
 

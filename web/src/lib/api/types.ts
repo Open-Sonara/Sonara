@@ -1085,6 +1085,14 @@ export interface SettingsGroups extends AllSettings {
   discovery: DiscoverySettings;
   /** Phase 29: Sonara Flow limits and the emergency stop. */
   flow: FlowSettings;
+  subscriptions: SubscriptionDefaults;
+}
+
+/** Settings group `subscriptions` (system.manage): the schedule new subscriptions start with. */
+export interface SubscriptionDefaults {
+  default_schedule: SubscriptionSchedule;
+  /** For `custom`. */
+  default_cron: string | null;
 }
 
 export type AnySettingsGroup = keyof SettingsGroups;
