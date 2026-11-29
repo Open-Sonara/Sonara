@@ -125,6 +125,8 @@ jobs:
           # Sonara writes ./data as the runner's user, so the next checkout can clean the workspace.
           PUID="$(id -u)"
           PGID="$(id -g)"
+          # Sonara refuses to run as root; a container runner runs jobs as root.
+          if [ "$PUID" = 0 ]; then PUID=1000 PGID=1000; fi
           export PUID PGID
           # A stack a cancelled run left behind.
           docker compose down -v --remove-orphans
@@ -143,7 +145,8 @@ jobs:
           node-version: 24
           cache: ${{ runner.environment == 'github-hosted' && 'pnpm' || '' }}
           cache-dependency-path: web/pnpm-lock.yaml
-      # Self-hosted runners get Chromium's system libraries once from .github/runner/setup.sh: jobs have no sudo.
+      # Chromium's system libraries: installed here where the job may (root, or sudo without a password: GitHub's
+      # runners and container runners); runners set up with .github/runner/setup.sh already have them.
       - name: Playwright
         working-directory: web
         env:
@@ -151,7 +154,9 @@ jobs:
           E2E_LIBRARY_PATH: /data/music/E2ELib
         run: |
           pnpm install --frozen-lockfile
-          pnpm exec playwright install ${{ runner.environment == 'github-hosted' && '--with-deps' || '' }} chromium
+          deps=()
+          if [ "$(id -u)" = 0 ] || sudo -n true 2> /dev/null; then deps=(--with-deps); fi
+          pnpm exec playwright install "${deps[@]}" chromium
           pnpm e2e
       - name: Stack logs
         if: failure()

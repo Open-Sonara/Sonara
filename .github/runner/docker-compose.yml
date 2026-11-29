@@ -1,0 +1,26 @@
+# A self-hosted runner for Sonara's CI as a container: a Portainer stack, or `docker compose up -d`, on any
+# Docker host. See README.md ("On a Docker host or Portainer"). One container runs one job at a time.
+name: sonara-ci-runner
+
+services:
+  runner:
+    image: myoung34/github-runner:ubuntu-noble
+    restart: unless-stopped
+    # Jobs start containers on this host's Docker (the test database, the end-to-end stack) and reach their
+    # ports on localhost, so the runner shares the host's network.
+    network_mode: host
+    environment:
+      RUNNER_SCOPE: repo
+      REPO_URL: https://github.com/Open-Sonara/Sonara
+      # A registration token (valid for an hour). Only the first start needs it: the registration is kept in
+      # the config folder below.
+      RUNNER_TOKEN: ${RUNNER_TOKEN:-}
+      RUNNER_NAME: ${RUNNER_NAME:-home-sonara}
+      LABELS: sonara
+      # The same path inside and outside the container, so folders jobs mount into containers exist on the host.
+      RUNNER_WORKDIR: /srv/sonara-ci/work
+      CONFIGURED_ACTIONS_RUNNER_FILES_DIR: /srv/sonara-ci/config
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /srv/sonara-ci/work:/srv/sonara-ci/work
+      - /srv/sonara-ci/config:/srv/sonara-ci/config

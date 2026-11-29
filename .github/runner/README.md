@@ -47,6 +47,21 @@ GitHub advises against self-hosted runners on public repositories because a pull
 
 Running the script again is safe. It updates the packages and adds runners up to `--count`, and registered runners stay as they are.
 
+## On a Docker host or Portainer
+
+No dedicated machine? [docker-compose.yml](docker-compose.yml) runs the runner as a container on a Docker host you already have.
+
+1. Get a registration token, as in step 1 above.
+2. In Portainer, go to **Stacks → Add stack** and name it `sonara-ci-runner`. Use the Web editor with the contents of `docker-compose.yml`, or the Repository method with compose path `.github/runner/docker-compose.yml`. Add the environment variable `RUNNER_TOKEN=<token>`, then deploy. Without Portainer, run `RUNNER_TOKEN=<token> docker compose up -d` in this folder.
+3. Once the runner shows as Idle, set `CI_RUNNER` to `self-hosted`, as in step 4 above.
+
+How it differs from setup.sh:
+- The token is only needed the first time. The registration is kept in `/srv/sonara-ci/config` on the host.
+- The runner runs jobs as root. Jobs install Chromium's libraries themselves, and the end-to-end stack runs Sonara as user 1000.
+- The runner uses the host's network, so jobs reach their containers on `localhost`. Its work folder has the same path, `/srv/sonara-ci/work`, inside and outside the container.
+- It runs one job at a time. For two at once, add a second service with another `RUNNER_NAME` and its own work folder.
+- The same caution applies as for setup.sh: the runner controls the host's Docker, and Docker access is root on that host. If the machine holds things you care about, such as family photos or a NAS, give CI a VM on it instead.
+
 ## What setup.sh does
 
 - Installs git, jq and build tools, plus FFmpeg and fpcalc so the server tests that need them run. It installs Docker with the compose and buildx plugins from download.docker.com, then Chromium's system libraries for Playwright, because jobs have no sudo.
