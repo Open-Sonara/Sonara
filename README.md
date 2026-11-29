@@ -1,26 +1,90 @@
-# Sonara
+<p align="center">
+  <img src="web/public/icons/icon.svg" width="88" alt="">
+</p>
 
-**Your music. Your server. Your rules.**
+<h1 align="center">Sonara</h1>
 
-Sonara is an open-source, self-hosted music streaming and library management platform. It aims to combine a modern streaming-app experience with self-hosted library management: scan and stream your own collection, migrate playlists from other services, keep imported playlists in sync, acquire tracks from sources you have authorized, and let the library organize, enrich and categorize itself.
+<p align="center">
+  <strong>Your music. Your server. Your rules.</strong><br>
+  A self-hosted music streaming and library platform: the feel of a modern streaming app, for the music you own.
+</p>
 
-No subscriptions, no ads, no mandatory cloud services.
+<p align="center">
+  <a href="LICENSE"><img alt="License: AGPL-3.0-or-later" src="https://img.shields.io/badge/license-AGPL--3.0--or--later-3b82f6"></a>
+  <img alt="Version 1.0.0" src="https://img.shields.io/badge/version-1.0.0-ff7a45">
+  <img alt="Docker images for amd64 and arm64" src="https://img.shields.io/badge/docker-amd64%20%7C%20arm64-2496ED?logo=docker&amp;logoColor=white">
+  <img alt="Installable web app" src="https://img.shields.io/badge/PWA-offline%20listening-5a0fc8">
+</p>
 
-> **Project status: 1.0.** Phases 1–10 are implemented and tested: library scanning and streaming, playlists, imports and synchronization, categorization, discovery, the advanced player, multi-user features with statistics, and release preparation (benchmarks, security and accessibility reviews, installable web app with offline listening, backups). The 1.x series adds recognition of unidentified music, the Sonara Inbox, Rewind, a public Now Playing API, more music services and music videos. See [ROADMAP.md](ROADMAP.md) and [docs/PROGRESS.md](docs/PROGRESS.md).
+<p align="center">
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#screenshots">Screenshots</a> ·
+  <a href="#features">Features</a> ·
+  <a href="https://github.com/Open-Sonara/Sonara-Docs">Documentation</a> ·
+  <a href="#tech-stack">Tech stack</a>
+</p>
 
-## Highlights
+<p align="center">
+  <img src="docs/images/home.png" alt="Sonara's Home page with the Nocturne theme: a simple sidebar, a violet glow, quick-access tiles, mixes made for you, Now Playing on the right and a waveform seek bar" width="100%">
+</p>
 
-- Spotify-style interface with a persistent player, dark and light themes and artwork-driven colors.
-- Library scanning for MP3, FLAC, AAC/M4A, ALAC, Opus, Ogg Vorbis, WAV and more, with read-only library support.
-- Playlist migration from Spotify (metadata only), CSV/JSON, M3U and plain text, with a version-aware matching engine (live vs. studio, remixes, sped-up, clean/explicit…).
-- YouTube playlist import and continuous synchronization, with acquisition only from sources the administrator authorizes.
-- Metadata enrichment (MusicBrainz, Cover Art Archive), automatic genre/mood/era/language categorization with confidence scores, and an editor with locks and undo.
-- Smart playlists, personalized mixes, artist/track radio — computed locally.
-- Gapless playback, crossfade, loudness normalization, an equalizer, on-demand transcoding, and Sonara Connect to move and control playback across your devices.
-- Lyrics: embedded, `.lrc`, and LRCLIB downloads stored for offline use.
-- Multi-user with roles, invitations, content restrictions, shared and collaborative playlists, listening statistics and "Wrapped" summaries.
-- A notification center that can also post to Discord or any webhook; optional two-factor sign-in and single sign-on (OpenID Connect).
-- One `docker compose up`, a single exposed port, AMD64 and ARM64 images.
+Scan and stream your own collection, bring your playlists over from other services and keep them in sync, let the library identify, enrich and sort itself, and share it with the people you live with. No subscriptions, no ads, no mandatory cloud services.
+
+> **1.0.** Everything below is implemented and tested. See [ROADMAP.md](ROADMAP.md) and [docs/PROGRESS.md](docs/PROGRESS.md).
+
+## Screenshots
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/album.png" alt="An album page with the track list, quality badges and Now Playing in the side panel"><br><sub><b>Albums</b>: lossless badges, likes and Now Playing beside the list.</sub></td>
+    <td width="50%"><img src="docs/images/lyrics.png" alt="The full-screen player with synchronized lyrics"><br><sub><b>Full-screen player</b> with synchronized lyrics from <code>.lrc</code> files or LRCLIB.</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/images/stats.png" alt="Listening statistics: listening time, streaks, most active hours and days"><br><sub><b>Listening statistics</b> and a yearly <b>Rewind</b>, private to each person.</sub></td>
+    <td><img src="docs/images/light.png" alt="A playlist in the Paper theme, light mode"><br><sub><b>Themes</b>: Paper in light mode; every theme is checked for contrast.</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/images/customize.png" alt="Settings, Appearance, Customize: a choice for every part of the interface"><br><sub><b>Customize</b> every part: seek bar, player, cards, sidebar, fonts and more.</sub></td>
+    <td><img src="docs/images/visualizer.png" alt="Now Playing with the Spectrum module's visualizer"><br><sub><b>Modules</b> add pages, panels and sandboxed components, like this visualizer.</sub></td>
+  </tr>
+</table>
+
+<p align="center">
+  <img src="docs/images/mobile-album.png" alt="An album on a phone" width="24%">
+  &nbsp;
+  <img src="docs/images/mobile-player.png" alt="The full-screen player on a phone" width="24%">
+</p>
+
+<p align="center"><sub>Screenshots use a generated demo library: fictional artists, synthesized music and generated cover art.</sub></p>
+
+## Features
+
+**Listen**
+- A persistent player with gapless playback, crossfade, loudness normalization, an equalizer and on-demand transcoding.
+- Synchronized lyrics, a queue you can reorder, a full-screen player and Sonara Connect to move playback between your devices.
+- Installable on phones and desktops, with downloads for offline listening.
+
+**Organize**
+- Scans MP3, FLAC, AAC/M4A, ALAC, Opus, Ogg Vorbis, WAV and more, including read-only libraries.
+- Identifies untagged music (fingerprints, AcoustID, optional paid services), enriches it from MusicBrainz and the Cover Art Archive, and sorts genres, moods, eras and languages with confidence scores.
+- The Sonara Inbox sorts new files into your folder structure; duplicates and alternative versions are found and grouped.
+
+**Bring your music in**
+- Imports playlists from Spotify (metadata only), TIDAL, Deezer, Apple Music, YouTube, CSV/JSON, M3U and plain text, with a version-aware matching engine (live, remixes, sped-up, clean or explicit…).
+- Keeps imported playlists and feeds in sync, and acquires tracks only from sources an administrator authorizes.
+
+**Discover and share**
+- Smart playlists, daily mixes and radio, computed on your server.
+- Multiple people with roles, invitations and content restrictions; shared and collaborative playlists; listening statistics and Rewind.
+- A public Now Playing API and widgets, notifications to Discord or webhooks, two-step sign-in and single sign-on.
+
+**Make it yours**
+- Themes as data: colors, fonts, backgrounds and a choice for every part of the interface, always checked for contrast.
+- Modules add music services, recognition, pages, panels, slots and sandboxed components; templates share layouts and smart playlists. All of it comes from the signed [Sonara registry](https://github.com/Open-Sonara/Sonara-Registry).
+
+**Run it anywhere**
+- One `docker compose up`, one exposed port, AMD64 and ARM64 images, ready-made files for Unraid, Synology, TrueNAS, Portainer and Raspberry Pi.
+- A demo mode for public showcases, with temporary guest accounts.
 
 ## Quick start
 
@@ -31,40 +95,33 @@ curl -fsSL  https://raw.githubusercontent.com/Open-Sonara/Sonara/main/.env.examp
 docker compose up -d
 ```
 
-Then open `http://<server>:8080`. Full instructions: [INSTALLATION.md](https://github.com/Open-Sonara/Sonara-Docs/blob/main/INSTALLATION.md).
+Then open `http://<server>:8080` and follow the setup wizard. Full instructions, NAS platforms and reverse proxies: [INSTALLATION.md](https://github.com/Open-Sonara/Sonara-Docs/blob/main/INSTALLATION.md).
 
 ## Documentation
 
-The guides live in [Open-Sonara/Sonara-Docs](https://github.com/Open-Sonara/Sonara-Docs):
-- [INSTALLATION.md](https://github.com/Open-Sonara/Sonara-Docs/blob/main/INSTALLATION.md): Docker, NAS platforms, reverse proxies, updates.
-- [CONFIGURATION.md](https://github.com/Open-Sonara/Sonara-Docs/blob/main/CONFIGURATION.md): environment variables and server settings.
-- [BACKUPS.md](https://github.com/Open-Sonara/Sonara-Docs/blob/main/BACKUPS.md) and [TROUBLESHOOTING.md](https://github.com/Open-Sonara/Sonara-Docs/blob/main/TROUBLESHOOTING.md).
-- [DEVELOPERS.md](https://github.com/Open-Sonara/Sonara-Docs/blob/main/DEVELOPERS.md): API keys, events, Now Playing widgets.
-- [MODULES.md](https://github.com/Open-Sonara/Sonara-Docs/blob/main/MODULES.md): writing modules, and the Sonara registry.
-- [THEMES.md](https://github.com/Open-Sonara/Sonara-Docs/blob/main/THEMES.md): the theme format and its contrast rules.
-- [SDK.md](https://github.com/Open-Sonara/Sonara-Docs/blob/main/SDK.md): the Python and TypeScript SDKs.
+| Guide | What's in it |
+|-------|--------------|
+| [Installation](https://github.com/Open-Sonara/Sonara-Docs/blob/main/INSTALLATION.md) | Docker, NAS platforms, reverse proxies, updates |
+| [Configuration](https://github.com/Open-Sonara/Sonara-Docs/blob/main/CONFIGURATION.md) | Environment variables and server settings |
+| [Backups](https://github.com/Open-Sonara/Sonara-Docs/blob/main/BACKUPS.md) · [Troubleshooting](https://github.com/Open-Sonara/Sonara-Docs/blob/main/TROUBLESHOOTING.md) | Keeping your server safe and healthy |
+| [Demo mode](https://github.com/Open-Sonara/Sonara-Docs/blob/main/DEMO.md) | Running a public demo |
+| [Developers](https://github.com/Open-Sonara/Sonara-Docs/blob/main/DEVELOPERS.md) | API keys, real-time events, Now Playing widgets |
+| [Modules](https://github.com/Open-Sonara/Sonara-Docs/blob/main/MODULES.md) · [Themes](https://github.com/Open-Sonara/Sonara-Docs/blob/main/THEMES.md) · [SDKs](https://github.com/Open-Sonara/Sonara-Docs/blob/main/SDK.md) | Extending Sonara |
 
-**Related repositories:**
-- [Sonara-Registry](https://github.com/Open-Sonara/Sonara-Registry): the registry of modules, themes and templates (official and community).
-- [Sonara-Modules](https://github.com/Open-Sonara/Sonara-Modules): official modules.
-- [Sonara-Themes](https://github.com/Open-Sonara/Sonara-Themes): official themes.
-- [Sonara-NAS](https://github.com/Open-Sonara/Sonara-NAS): deployment files for NAS systems and small servers.
-- [Sonara-SDK](https://github.com/Open-Sonara/Sonara-SDK): the SDKs.
+In this repository: [docs/API.md](docs/API.md) (REST API; OpenAPI at `/api/docs`), [docs/DATABASE.md](docs/DATABASE.md), [ARCHITECTURE.md](ARCHITECTURE.md), [SECURITY.md](SECURITY.md) and [CONTRIBUTING.md](CONTRIBUTING.md).
 
-References and project documents in this repository:
-
-| Document | Contents |
-|----------|----------|
-| [docs/API.md](docs/API.md) | REST API (OpenAPI served at `/api/docs`) |
-| [ARCHITECTURE.md](ARCHITECTURE.md) | System design and decisions |
-| [docs/DATABASE.md](docs/DATABASE.md) | Database schema |
-| [ROADMAP.md](ROADMAP.md) | Phased plan |
-| [SECURITY.md](SECURITY.md) | Threat model and vulnerability reporting |
-| [CONTRIBUTING.md](CONTRIBUTING.md) | Development setup and coding standards |
+**Related repositories:** [Sonara-Registry](https://github.com/Open-Sonara/Sonara-Registry) (modules, themes and templates) · [Sonara-Modules](https://github.com/Open-Sonara/Sonara-Modules) · [Sonara-Themes](https://github.com/Open-Sonara/Sonara-Themes) · [Sonara-NAS](https://github.com/Open-Sonara/Sonara-NAS) · [Sonara-SDK](https://github.com/Open-Sonara/Sonara-SDK) · [Sonara-Docs](https://github.com/Open-Sonara/Sonara-Docs)
 
 ## Tech stack
 
-Next.js · React · TypeScript · Tailwind CSS · TanStack Query · Zustand — FastAPI · SQLAlchemy · Alembic · PostgreSQL · Valkey/Redis · Celery — FFmpeg · Mutagen · Chromaprint · yt-dlp — Docker · Caddy · GitHub Actions.
+| Layer | Built with | What it does |
+|-------|------------|--------------|
+| **Web app** | <img alt="Next.js 16" src="https://img.shields.io/badge/Next.js-16-000000?logo=nextdotjs&amp;logoColor=white"> <img alt="React 19" src="https://img.shields.io/badge/React-19-149eca?logo=react&amp;logoColor=white"> <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-5-3178c6?logo=typescript&amp;logoColor=white"> <img alt="Tailwind CSS 4" src="https://img.shields.io/badge/Tailwind_CSS-4-06b6d4?logo=tailwindcss&amp;logoColor=white"> | The interface and the installable app. TanStack Query for server state, Zustand for the player, Radix UI for accessible controls. |
+| **API and workers** | <img alt="Python 3.12" src="https://img.shields.io/badge/Python-3.12-3776ab?logo=python&amp;logoColor=white"> <img alt="FastAPI" src="https://img.shields.io/badge/FastAPI-009688?logo=fastapi&amp;logoColor=white"> <img alt="SQLAlchemy 2" src="https://img.shields.io/badge/SQLAlchemy-2-d71f00?logo=sqlalchemy&amp;logoColor=white"> <img alt="Celery 5" src="https://img.shields.io/badge/Celery-5-37814a?logo=celery&amp;logoColor=white"> | The REST API, Pydantic validation and Alembic migrations; background workers and a durable scheduler for scans, imports and analysis. |
+| **Data** | <img alt="PostgreSQL 17" src="https://img.shields.io/badge/PostgreSQL-17-4169e1?logo=postgresql&amp;logoColor=white"> <img alt="Valkey 8" src="https://img.shields.io/badge/Valkey-8-6983ff"> | PostgreSQL is the source of truth, with trigram search; Valkey carries queues, caches and live events. |
+| **Audio** | <img alt="FFmpeg" src="https://img.shields.io/badge/FFmpeg-007808?logo=ffmpeg&amp;logoColor=white"> <img alt="Mutagen" src="https://img.shields.io/badge/Mutagen-tags-555555"> <img alt="Chromaprint" src="https://img.shields.io/badge/Chromaprint-fingerprints-555555"> <img alt="yt-dlp" src="https://img.shields.io/badge/yt--dlp-authorized_sources-555555"> | Tags and artwork, transcoding, waveforms, loudness and tempo, recognition by fingerprint. |
+| **Delivery** | <img alt="Docker" src="https://img.shields.io/badge/Docker-Compose-2496ed?logo=docker&amp;logoColor=white"> <img alt="Caddy 2" src="https://img.shields.io/badge/Caddy-2-1f88c0?logo=caddy&amp;logoColor=white"> | Multi-architecture images and one gateway in front of everything, with strict security headers. |
+| **Extending** | <img alt="Python SDK" src="https://img.shields.io/badge/SDK-Python-3776ab?logo=python&amp;logoColor=white"> <img alt="TypeScript SDK" src="https://img.shields.io/badge/SDK-TypeScript-3178c6?logo=typescript&amp;logoColor=white"> | Modules talk to Sonara through a signed, versioned protocol; themes and templates are plain, checked data. |
 
 ## Legal
 
