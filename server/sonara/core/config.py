@@ -98,6 +98,10 @@ class Settings(BaseSettings):
     demo_guest_hours: int = Field(default=3, ge=1, le=72)
     demo_max_guests: int = Field(default=100, ge=1, le=10_000)
     demo_guests_per_ip: int = Field(default=5, ge=1, le=1000)  # new guests per address per hour
+    # A playlist Sonara subscribes to for the demo (YouTube, Jamendo, the Internet Archive, SoundCloud or a feed):
+    # its tracks are downloaded into the library and the playlist is shown to every guest. Use music you may share.
+    demo_playlist: str | None = Field(default=None, max_length=2000)
+    demo_playlist_max_tracks: int = Field(default=50, ge=1, le=500)
 
     # --- Security ------------------------------------------------------------------------
     secret_key: SecretStr | None = None

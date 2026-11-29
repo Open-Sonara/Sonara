@@ -213,3 +213,62 @@ def test_signing_out_removes_the_guest(app: Any, demo_on: None) -> None:
     with session_scope() as db:
         assert db.scalar(select(User).where(User.username == body["user"]["username"])) is None
         assert db.scalar(select(Playlist).where(Playlist.name == "Gone soon")) is None
+
+
+def test_the_demo_playlist_is_subscribed_downloaded_and_shown_to_guests(
+    setup: dict[str, Any], fake: Any, demo_on: None, monkeypatch: pytest.MonkeyPatch, app: Any
+) -> None:
+    from sonara.models import AcquisitionSource, SourceSubscription
+    from sonara.providers.acquisition import youtube
+    from sonara.providers.acquisition.base import CollectionInfo
+    from sonara.services import subscriptions
+    from tests.integration.fakes import PLAYLIST, V2, V3, run_jobs
+
+    fake.add(V2, "Nova Lines - Afterglow", uploader="Nova Lines")
+    fake.add(V3, "Kestrel - Low Tide (Official Audio)", uploader="Kestrel")
+    fake.collection = CollectionInfo(ref=youtube.playlist(PLAYLIST), title="Open Sounds", uploader="Demo",
+                                     entries=[fake.media[V2], fake.media[V3]])  # fmt: skip
+    settings = get_settings()
+    with session_scope() as db:
+        assert demo.ensure_playlist(db)["state"] == "off"  # no playlist configured
+    monkeypatch.setattr(settings, "demo_playlist", f"https://www.youtube.com/playlist?list={PLAYLIST}")
+    monkeypatch.setattr(settings, "demo_playlist_max_tracks", 10)
+    with session_scope() as db:
+        state = demo.ensure_playlist(db)
+    assert state["state"] == "ready", state
+    with session_scope() as db:
+        sub = db.scalar(select(SourceSubscription))
+        assert sub is not None and sub.acquisition_mode == "automatic" and sub.max_entries == 10
+        grant = db.scalar(select(AcquisitionSource).where(AcquisitionSource.scope_value == PLAYLIST))
+        assert (
+            grant is not None and grant.scope_type == "playlist"
+        )  # downloads allowed from that playlist only
+    # the first sync downloads both tracks; the next check names the playlist after its source
+    from sonara.models import SourceSyncRun
+
+    with session_scope() as db:
+        for run_id in list(db.scalars(select(SourceSyncRun.id).where(SourceSyncRun.state == "queued"))):
+            subscriptions.run_sync(run_id)
+    with session_scope() as db:
+        assert run_jobs(db)
+    with session_scope() as db:
+        state = demo.ensure_playlist(db)
+        assert state["name"] == "Open Sounds"
+        assert demo.ensure_playlist(db)["playlist_id"] == state["playlist_id"]  # idempotent
+    c, api, body = guest(app)
+    with c:
+        info = body["features"]["demo"]
+        assert info["playlist"] == {"id": state["playlist_id"], "name": "Open Sounds"}
+        assert "playlist_status" not in info  # only the operator sees the setup status
+        entries = api.get(f"/api/v1/playlists/{state['playlist_id']}/entries").json()["items"]
+        assert [e["track"]["title"] for e in entries if e["track"]] == ["Afterglow", "Low Tide"]
+    me = setup["admin"].get("/api/v1/auth/me").json()
+    assert me["features"]["demo"]["playlist_status"]["state"] == "ready"
+
+
+def test_an_unusable_demo_playlist_is_explained(setup: dict[str, Any], demo_on: None,
+                                              monkeypatch: pytest.MonkeyPatch) -> None:  # fmt: skip
+    monkeypatch.setattr(get_settings(), "demo_playlist", "https://example.org/not-a-playlist")
+    with session_scope() as db:
+        state = demo.ensure_playlist(db)
+    assert state["state"] == "error" and "SONARA_DEMO_PLAYLIST" in state["message"]

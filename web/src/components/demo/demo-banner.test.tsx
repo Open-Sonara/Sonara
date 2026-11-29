@@ -46,6 +46,21 @@ describe("DemoBanner", () => {
     expect(screen.getByRole("region", { name: "Sonara demo" })).toBeInTheDocument();
   });
 
+  it("links to the demo playlist when there is one", () => {
+    asGuest(new Date(Date.now() + 2 * 3600_000).toISOString());
+    auth.features!.demo!.playlist = { id: "0190f5a4-0000-7000-8000-0000000000aa", name: "Open Sounds" };
+    render(<DemoBanner />);
+    const link = screen.getByRole("link", { name: "Start with Open Sounds" });
+    expect(link).toHaveAttribute("href", "/playlists/0190f5a4-0000-7000-8000-0000000000aa");
+  });
+
+  it("tells administrators why the demo playlist isn't set up", () => {
+    auth.features = { offline_downloads: true, webhooks: true, single_sign_on: false, demo: { guest: false, expires_at: null, guest_hours: 3, restricted: {},
+      playlist_status: { state: "error", message: "The demo playlist couldn't be set up: Acquisition is disabled in the server settings." } } };
+    render(<DemoBanner />);
+    expect(screen.getByTestId("demo-playlist-problem")).toHaveTextContent("Acquisition is disabled in the server settings.");
+  });
+
   it("lists what isn't available in a popover", async () => {
     asGuest(new Date(Date.now() + 2 * 3600_000).toISOString());
     const user = userEvent.setup();

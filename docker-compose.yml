@@ -35,6 +35,8 @@ x-server: &server
     SONARA_DEMO_GUEST_HOURS: ${SONARA_DEMO_GUEST_HOURS:-3}
     SONARA_DEMO_MAX_GUESTS: ${SONARA_DEMO_MAX_GUESTS:-100}
     SONARA_DEMO_GUESTS_PER_IP: ${SONARA_DEMO_GUESTS_PER_IP:-5}
+    SONARA_DEMO_PLAYLIST: ${SONARA_DEMO_PLAYLIST:-}
+    SONARA_DEMO_PLAYLIST_MAX_TRACKS: ${SONARA_DEMO_PLAYLIST_MAX_TRACKS:-50}
   volumes:
     # Sonara's data: config and secret key, artwork, cache, backups, downloads, inbox, quarantine.
     - ${SONARA_DATA_PATH:-./data}:/data

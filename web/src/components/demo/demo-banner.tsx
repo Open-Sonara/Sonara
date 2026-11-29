@@ -1,6 +1,7 @@
 "use client";
 
-import { FlaskConical } from "lucide-react";
+import { FlaskConical, ListMusic } from "lucide-react";
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -78,7 +79,7 @@ export function DemoBanner() {
     return () => window.clearTimeout(timer);
   }, [expiresAt, signOut]);
 
-  if (!demo) return null;
+  if (!demo) return <DemoPlaylistProblem />;
   const left = demoTimeLeft(expiresAt, now);
   return (
     <div
@@ -98,6 +99,16 @@ export function DemoBanner() {
           </>
         )}
       </span>
+      {demo.playlist && (
+        <Link
+          href={`/playlists/${demo.playlist.id}`}
+          className="inline-flex items-center gap-1 rounded-sm font-medium underline underline-offset-4 outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          data-testid="demo-playlist-link"
+        >
+          <ListMusic className="size-3.5" aria-hidden />
+          Start with {demo.playlist.name || "the demo playlist"}
+        </Link>
+      )}
       <RestrictedList restricted={demo.restricted} />
       <Button size="xs" variant="outline" onClick={() => setConfirming(true)} data-testid="demo-end">
         End demo
@@ -111,6 +122,23 @@ export function DemoBanner() {
         destructive
         onConfirm={() => signOut(DEMO_ENDED_PATH)}
       />
+    </div>
+  );
+}
+
+/** For administrators of a demo server: why the demo playlist (SONARA_DEMO_PLAYLIST) isn't set up yet. */
+function DemoPlaylistProblem() {
+  const { features } = useAuth();
+  const status = features?.demo?.playlist_status;
+  if (!status || (status.state !== "error" && status.state !== "waiting") || !status.message) return null;
+  return (
+    <div
+      className="flex flex-wrap items-center justify-center gap-x-2 border-b bg-warning/10 px-4 py-1.5 text-center text-sm"
+      role="status"
+      data-testid="demo-playlist-problem"
+    >
+      <ListMusic className="size-4 shrink-0" aria-hidden />
+      <span>Demo playlist: {status.message} Sonara tries again every ten minutes.</span>
     </div>
   );
 }

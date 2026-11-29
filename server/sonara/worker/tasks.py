@@ -39,6 +39,8 @@ def demo_purge(entity_id: str | None = None) -> int:
     try:
         with session_scope() as db:
             removed = demo.purge(db)
+        with session_scope() as db:
+            demo.ensure_playlist(db)
     except Exception as exc:
         _record("demo.purge", entity_id, f"{type(exc).__name__}: {exc}")
         raise

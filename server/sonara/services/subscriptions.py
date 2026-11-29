@@ -170,7 +170,7 @@ def create(
         raise Conflict(
             "You are already subscribed to this source.", details={"subscription_id": str(existing)}
         )
-    label = {"spotify": "Spotify", "feeds": "the feed"}.get(ref.provider, "YouTube")
+    label = {"spotify": "Spotify", "feeds": "the feed"}.get(ref.provider) or registry.get(ref.provider).name
     display = (name or "").strip()[:200] or (
         _feed_title(ref) if ref.provider == "feeds" else f"{label} {ref.kind} {ref.id}"
     )
@@ -206,8 +206,14 @@ def _feed_title(ref: SourceRef) -> str:
         return "Feed"
 
 
+def parse_link(db: Session, user: User, url: str) -> SourceRef:
+    """The source a subscription to ``url`` would follow (see ``_parse_source``)."""
+    return _parse_source(db, user, url)
+
+
 def _parse_source(db: Session, user: User, url: str) -> SourceRef:
-    """YouTube playlist/channel, a Spotify playlist (needs the user's Spotify connection), or an RSS/podcast feed."""
+    """A YouTube playlist/channel, a playlist or artist of another download source (Jamendo, the Internet Archive,
+    SoundCloud), a Spotify playlist (needs the user's Spotify connection), or an RSS/podcast feed."""
     try:
         ref = parse_source(url, prefer="playlist")
     except InvalidSource as youtube_error:
@@ -216,6 +222,12 @@ def _parse_source(db: Session, user: User, url: str) -> SourceRef:
         except ValueError:
             from sonara.providers.acquisition.direct import FeedProvider
 
+            try:
+                provider, other = registry.parse(url)
+                if provider.id not in ("youtube", "feeds") and other.kind in ("playlist", "channel"):
+                    return other
+            except InvalidSource:
+                pass
             try:
                 return FeedProvider.channel(url)
             except InvalidSource:
@@ -586,7 +598,7 @@ def _sync(db: Session, sub: SourceSubscription, run: SourceSyncRun) -> None:
     )
 
     refresh_acquisitions(db, sub)
-    via = sub.source_id if sub.provider == "youtube" and sub.source_kind == "playlist" else None
+    via = sub.source_id if sub.source_kind == "playlist" else None
     from sonara.services.versions import prefs as version_prefs
 
     listener = version_prefs.load(db, sub.owner_id)
@@ -657,7 +669,7 @@ def acquire_entry(
         raise ValidationFailed({"entry": ["this item is no longer in the source"]})
     if entry.status in ("matched", "acquiring", "awaiting_approval"):
         raise Conflict("This item is already in your library or being downloaded.")
-    via = sub.source_id if sub.provider == "youtube" and sub.source_kind == "playlist" else None
+    via = sub.source_id if sub.source_kind == "playlist" else None
     request = acquisition.request(
         db, user, url, via_playlist_id=via,
         title_hint=entry.title, artist_hint=entry.artists[0] if entry.artists else None,

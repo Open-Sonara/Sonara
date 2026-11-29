@@ -17,6 +17,7 @@ restricted. Public registration is closed while demo mode is on; invitations sti
 
 from __future__ import annotations
 
+import contextlib
 import secrets
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -96,8 +97,104 @@ def info_for(user: User) -> dict[str, Any] | None:
     if not enabled():
         return None
     guest = is_guest(user)
-    return {"guest": guest, "expires_at": expires_at(user) if guest else None, "guest_hours": guest_hours(),
-            "restricted": RESTRICTED if guest else {}}  # fmt: skip
+    state = playlist_state()
+    playlist = ({"id": state["playlist_id"], "name": state.get("name")}
+                if state.get("state") == "ready" and state.get("playlist_id") else None)  # fmt: skip
+    out = {"guest": guest, "expires_at": expires_at(user) if guest else None, "guest_hours": guest_hours(),
+           "restricted": RESTRICTED if guest else {}, "playlist": playlist}  # fmt: skip
+    if not guest and user.has_permission("system.manage"):
+        out["playlist_status"] = state  # the operator sees why the demo playlist isn't ready
+    return out
+
+
+# --- the demo playlist (SONARA_DEMO_PLAYLIST) ---------------------------------------------------------------------
+
+_PLAYLIST_KEY = "demo:playlist"
+DEMO_NAME = "Demo playlist"
+
+
+def playlist_state() -> dict[str, Any]:
+    import json
+
+    from sonara.core.redis import get_redis
+
+    try:
+        raw = get_redis().get(_PLAYLIST_KEY)
+    except Exception:  # the cache is only a convenience
+        return {"state": "unknown"}
+    return dict(json.loads(raw)) if raw else {"state": "unknown"}
+
+
+def _remember(state: dict[str, Any]) -> dict[str, Any]:
+    import json
+
+    from sonara.core.redis import get_redis
+
+    with contextlib.suppress(Exception):  # the cache is only a convenience
+        get_redis().set(_PLAYLIST_KEY, json.dumps(state), ex=24 * 3600)
+    return state
+
+
+def _operator(db: Session) -> User | None:
+    """The first active administrator: the person who set the demo up."""
+    return db.scalar(select(User).join(UserRole, UserRole.user_id == User.id).join(Role, Role.id == UserRole.role_id)
+                     .where(Role.code == "admin", User.kind == "person", User.is_active.is_(True))
+                     .order_by(User.created_at).limit(1))  # fmt: skip
+
+
+def ensure_playlist(db: Session) -> dict[str, Any]:
+    """Subscribe the operator to ``SONARA_DEMO_PLAYLIST`` once, with downloads allowed from that playlist, and keep the
+    playlist visible to every guest. Runs with the guest cleanup (every ten minutes); does nothing once it's set up
+    except naming the playlist after its source and keeping it visible."""
+    from sonara.core.errors import SonaraError
+    from sonara.models import Playlist, SourceSubscription, SourceSyncRun
+    from sonara.services import subscriptions
+
+    settings = get_settings()
+    url = (settings.demo_playlist or "").strip()
+    if not settings.demo_mode or not url:
+        return _remember({"state": "off"})
+    operator = _operator(db)
+    if operator is None:
+        return _remember(
+            {"state": "waiting", "message": "Create the first administrator in the setup wizard."}
+        )
+    try:
+        ref = subscriptions.parse_link(db, operator, url)
+    except SonaraError as exc:
+        return _remember({"state": "error", "message": f"SONARA_DEMO_PLAYLIST: {exc.message}"})
+    if ref.provider == "spotify":
+        return _remember({"state": "error", "message": "SONARA_DEMO_PLAYLIST: use a playlist Sonara can download "
+                          "from (YouTube, Jamendo, the Internet Archive, SoundCloud or a feed), not Spotify."})  # fmt: skip
+    sub = db.scalar(select(SourceSubscription).where(
+        SourceSubscription.owner_id == operator.id, SourceSubscription.provider == ref.provider,
+        SourceSubscription.source_kind == ref.kind, SourceSubscription.source_id == ref.id))  # fmt: skip
+    if sub is None:
+        try:
+            with db.begin_nested():
+                sub = subscriptions.create(
+                    db, operator, url=url, name=DEMO_NAME, mode="sync", acquisition_mode="automatic",
+                    schedule="daily", cron=None, removal_policy="keep", min_duration_s=None, max_duration_s=None,
+                    max_entries=settings.demo_playlist_max_tracks, authorize_source=True,
+                )  # fmt: skip
+        except SonaraError as exc:
+            return _remember(
+                {"state": "error", "message": f"The demo playlist couldn't be set up: {exc.message}"}
+            )
+    playlist = db.get(Playlist, sub.playlist_id) if sub.playlist_id else None
+    if playlist is None:
+        return _remember({"state": "error", "message": "The demo playlist's subscription has no playlist."})
+    if playlist.visibility != "authenticated":
+        playlist.visibility = "authenticated"  # every guest sees it
+    if playlist.name == DEMO_NAME:  # name it after its source once the first sync knows the title
+        title = next((str((r.report or {}).get("source_title") or "") for r in db.scalars(
+            select(SourceSyncRun).where(SourceSyncRun.subscription_id == sub.id).order_by(SourceSyncRun.started_at.desc())
+            .limit(5)) if (r.report or {}).get("source_title")), "")  # fmt: skip
+        if title:
+            playlist.name = sub.name = title[:200]
+    db.flush()
+    return _remember({"state": "ready", "playlist_id": str(playlist.id), "name": playlist.name,
+                      "subscription_id": str(sub.id)})  # fmt: skip
 
 
 def _role(db: Session) -> Role:

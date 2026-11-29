@@ -146,6 +146,10 @@ export interface DemoFeatures {
   guest_hours: number;
   /** Empty for the operator's own accounts. */
   restricted: DemoRestrictions;
+  /** The demo playlist (SONARA_DEMO_PLAYLIST), once it's set up and shown to everyone. */
+  playlist?: { id: UUID; name: string | null } | null;
+  /** Administrators only: whether the demo playlist could be set up, and why not. */
+  playlist_status?: { state: "off" | "waiting" | "error" | "ready" | "unknown"; message?: string; playlist_id?: UUID; name?: string };
 }
 
 export interface UserSession {
