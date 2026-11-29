@@ -280,9 +280,13 @@ def hooks_retry(entity_id: str | None = None) -> int:
 
 @celery_app.task(name="modules.health", queue="default")
 def modules_health(entity_id: str | None = None) -> dict[str, int]:
+    from sonara.services import providers
     from sonara.services.modules import service
 
-    return service.check_all()
+    counts = service.check_all()
+    with session_scope() as db:  # catalog providers whose requests started failing: integration.unavailable
+        counts["providers_failing"] = len(providers.check_availability(db))
+    return counts
 
 
 @celery_app.task(name="modules.registry", queue="default")

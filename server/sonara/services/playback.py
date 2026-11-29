@@ -15,6 +15,7 @@ Play-counting rules
 
 from __future__ import annotations
 
+import logging
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -42,6 +43,7 @@ from sonara.models import (
     UserTrackStatistics,
 )
 
+logger = logging.getLogger(__name__)
 PLAY_THRESHOLD_MS = 30_000
 COMPLETE_RATIO = 0.9
 MAX_QUEUE = 2000
@@ -59,11 +61,16 @@ def set_favorite(db: Session, user: User, entity_type: str, entity_id: uuid.UUID
         entity = db.get(model, entity_id)
         if entity is None or (isinstance(entity, Playlist) and not _can_open(db, entity, user)):
             raise NotFound(f"{entity_type.capitalize()} not found.")
-        db.execute(
+        added = db.execute(
             insert(Favorite)
             .values(user_id=user.id, entity_type=entity_type, entity_id=entity_id)
             .on_conflict_do_nothing()
-        )
+            .returning(Favorite.entity_id)
+        ).first()
+        if added is not None and entity_type == "track":
+            from sonara.services import hooks
+
+            hooks.emit(db, "track.liked", {"track_id": str(entity_id)}, user_id=user.id)
     else:
         db.execute(
             delete(Favorite).where(
@@ -399,6 +406,13 @@ def record_event(
         hooks.emit(db, "playback.completed", {"track_id": str(track_id), "event_id": client_event_id,
                                               "played_ms": event.played_ms, "counted": event.counted,
                                               "skipped": event.skipped}, user_id=user.id)  # fmt: skip
+        if event.skipped:
+            hooks.emit(db, "playback.skipped", {"track_id": str(track_id), "event_id": client_event_id,
+                                                "played_ms": event.played_ms}, user_id=user.id)  # fmt: skip
+        elif event.completed and hooks.wanted(db, "playback.queue_finished"):
+            finished = _queue_finished(db, user, track_id)
+            if finished is not None:
+                hooks.emit(db, "playback.queue_finished", finished, user_id=user.id)
 
     stmt = insert(UserTrackStatistics).values(
         user_id=user.id,
@@ -411,7 +425,7 @@ def record_event(
         last_played_at=started_at if newly_counted else None,
     )
     excluded = stmt.excluded
-    db.execute(
+    play_count = db.execute(
         stmt.on_conflict_do_update(
             index_elements=[UserTrackStatistics.user_id, UserTrackStatistics.track_id],
             set_={
@@ -422,11 +436,88 @@ def record_event(
                 "total_listened_ms": UserTrackStatistics.total_listened_ms + excluded.total_listened_ms,
                 "last_played_at": _greatest(UserTrackStatistics.last_played_at, excluded.last_played_at),
             },
-        )
-    )
+        ).returning(UserTrackStatistics.play_count)
+    ).scalar()
     db.flush()
+    if (newly_counted or delta) and hooks.wanted(db, "listening.milestone"):
+        _milestones(db, user, track_id, play_count if newly_counted else None, delta)
     _listening_changed(db, user)
     return EventOutcome(True, event.counted, event.completed, event.skipped)
+
+
+# A track's play count reaching one of these, and someone's total listening time reaching one of these (hours), is
+# a listening milestone (``listening.milestone``). Each fires once, when the count crosses it.
+TRACK_PLAY_MILESTONES = (10, 25, 50, 100, 250, 500, 1000)
+LISTENING_HOUR_MILESTONES = (1, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000)
+_MILESTONE_LOCK = 29  # advisory lock namespace: one milestone check per person at a time
+
+
+def _milestones(db: Session, user: User, track_id: uuid.UUID, play_count: int | None, delta_ms: int) -> None:
+    """Emit the milestones this report crossed. Only runs when something listens to ``listening.milestone``.
+
+    Crossing is exact: a track's count goes up by one per counted play (under the statistics row's lock), and
+    the person's total is summed under a per-person advisory lock after this report's own update, so two devices
+    reporting at once split the range between them instead of both (or neither) seeing a milestone."""
+    import zlib
+
+    from sqlalchemy import text
+
+    from sonara.services import hooks
+
+    if play_count in TRACK_PLAY_MILESTONES:
+        hooks.emit(db, "listening.milestone", {"kind": "track_plays", "value": play_count,
+                                               "track_id": str(track_id)}, user_id=user.id)  # fmt: skip
+    if delta_ms <= 0:
+        return
+    db.execute(text("SELECT pg_advisory_xact_lock(:ns, :key)"),
+               {"ns": _MILESTONE_LOCK, "key": zlib.crc32(user.id.bytes) & 0x7FFFFFFF})  # fmt: skip
+    total = int(db.scalar(select(func.coalesce(func.sum(UserTrackStatistics.total_listened_ms), 0))
+                          .where(UserTrackStatistics.user_id == user.id)) or 0)  # fmt: skip
+    before, after = (total - delta_ms) / 3_600_000, total / 3_600_000
+    for hours in LISTENING_HOUR_MILESTONES:
+        if before < hours <= after:
+            hooks.emit(db, "listening.milestone", {"kind": "listening_hours", "value": hours,
+                                                   "track_id": str(track_id)}, user_id=user.id)  # fmt: skip
+
+
+def _queue_finished(db: Session, user: User, track_id: uuid.UUID) -> dict[str, object] | None:
+    """The payload of ``playback.queue_finished`` when this finished track was the last of the saved queue (repeat
+    off), else ``None``. Only asked when something listens."""
+    queue = db.get(PlaybackQueue, user.id)
+    if queue is None or queue.repeat_mode != "off":
+        return None
+    ids = list(db.scalars(select(PlaybackQueueEntry.track_id).join(Track, Track.id == PlaybackQueueEntry.track_id)
+                          .where(PlaybackQueueEntry.user_id == user.id, Track.available.is_(True))
+                          .order_by(PlaybackQueueEntry.position)))  # fmt: skip
+    if not ids or ids[-1] != track_id or queue.current_index != len(ids) - 1:
+        return None
+    return {"track_id": str(track_id), "tracks": len(ids), "context_type": queue.context_type,
+            "context_id": str(queue.context_id) if queue.context_id else None}  # fmt: skip
+
+
+def announce_state_changes(
+    user_id: uuid.UUID, changes: Sequence[str], previous: dict[str, object] | None, current: dict[str, object]
+) -> None:
+    """Hook events for what a Sonara Connect state report changed: ``playback.paused`` and
+    ``playback.device_changed``. Called from the Connect socket; never raises. When nothing listens, the session
+    it opens never runs a query (both listener lookups are cached)."""
+    wanted = [c for c in changes if c in ("playback.paused", "playback.device_changed")]
+    if not wanted:
+        return
+    from sonara.db.session import session_scope
+    from sonara.services import hooks
+
+    try:
+        with session_scope() as db:
+            for event_type in wanted:
+                payload: dict[str, object] = {"track_id": current.get("track_id"),
+                                              "device_id": current.get("device_id"),
+                                              "position_ms": current.get("position_ms")}  # fmt: skip
+                if event_type == "playback.device_changed":
+                    payload["previous_device_id"] = (previous or {}).get("device_id")
+                hooks.emit(db, event_type, payload, user_id=user_id)
+    except Exception:
+        logger.warning("could not announce a playback change", exc_info=True)
 
 
 def _greatest(a: object, b: object) -> object:

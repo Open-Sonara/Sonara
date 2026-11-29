@@ -4,11 +4,15 @@
 Event triggers are generated from ``HOOK_EVENTS`` (``services/modules/manifest.py``). :data:`EVENTS` describes
 each one for the editor: label, group, payload keys and their types. An event without a description still gets a
 trigger (labelled from its name). Payload keys naming an entity (``track_id``) also produce the entity's fields
-(``track.title`` …), because ``trigger.track`` resolves from ``track_id``. To describe a new event::
+(``track.title`` …), because ``trigger.track`` resolves from ``track_id``; ``user`` events also produce ``user_id``
+and the person's fields. To describe a new event::
 
-    describe_event("track.removed", "Track removed", "Library", {"track_id": "text", "file": "text"})
+    describe_event("album.added", "New album added", "Library", {"album_id": "text", "title": "text"},
+                   "An album appeared in the library for the first time.")
 
-and add it to ``HOOK_EVENTS`` with an emission point (``hooks.emit(db, "track.removed", {...})``).
+and add it to ``HOOK_EVENTS`` with an emission point (``hooks.emit(db, "album.added", {...})``). Groups follow the
+specification: Library, Acquisition, Playback, User, System. ``resolves=False`` keeps entity fields out of
+``produces`` when the ids name something already gone (``track.removed``).
 """
 
 from __future__ import annotations
@@ -33,65 +37,215 @@ class EventInfo:
     group: str
     payload: dict[str, str]
     description: str = ""
+    resolves: bool = True  # False: the ids name things that are gone (a removed track), so no entity fields
 
 
 EVENTS: dict[str, EventInfo] = {}
 
-# Fields every entity's produces lists (the triggers builder extends this per kind).
+# The fields each entity offers for autocomplete (``trigger.<kind>.<path>``): (path, type, label).
 ENTITY_PRODUCES: dict[str, tuple[tuple[str, str, str], ...]] = {
     "track": (("id", "text", "id"), ("title", "text", "title"), ("artist", "text", "artist"),
-              ("artists", "list", "artists"), ("album", "text", "album"), ("genres", "list", "genres"),
-              ("genre", "text", "genre"), ("duration", "duration", "duration"), ("year", "number", "year"),
-              ("library.name", "text", "library")),
-    "user": (("id", "text", "id"), ("name", "text", "name"), ("username", "text", "username")),
-    "library": (("id", "text", "id"), ("name", "text", "name")),
+              ("artists", "list", "artists"), ("album", "text", "album"), ("album_id", "text", "album id"),
+              ("genres", "list", "genres"), ("genre", "text", "genre"), ("subgenres", "list", "subgenres"),
+              ("genre_family", "list", "genres and parent genres"), ("moods", "list", "moods"),
+              ("activities", "list", "activities"), ("languages", "list", "languages"), ("tags", "list", "tags"),
+              ("version_types", "list", "recording versions"), ("duration", "duration", "duration"),
+              ("year", "number", "year"), ("explicit", "boolean", "explicit"), ("bpm", "number", "BPM"),
+              ("key", "text", "musical key"), ("camelot", "text", "Camelot key"), ("codec", "text", "codec"),
+              ("bitrate", "number", "bitrate (kbps)"), ("sample_rate", "number", "sample rate (Hz)"),
+              ("bit_depth", "number", "bit depth"), ("file_size", "bytes", "file size"),
+              ("audio_quality", "text", "audio quality"), ("exists_locally", "boolean", "exists locally"),
+              ("is_version", "boolean", "is an alternative version"),
+              ("original_exists", "boolean", "original exists"), ("original_track_id", "text", "original's id"),
+              ("has_music_video", "boolean", "has a music video"), ("has_duplicates", "boolean", "has duplicates"),
+              ("album_complete", "boolean", "album complete"), ("playlist_ids", "list", "playlists"),
+              ("missing_metadata", "list", "missing metadata"),
+              ("fingerprint_confidence", "number", "fingerprint confidence (%)"),
+              ("metadata_confidence", "number", "metadata confidence (%)"), ("play_count", "number", "play count"),
+              ("skip_count", "number", "skip count"), ("last_played", "date", "last played"),
+              ("listened_time", "duration", "listening duration"), ("favorite", "boolean", "favorite"),
+              ("rating", "number", "rating"), ("top_artist", "boolean", "frequently played artist"),
+              ("library.name", "text", "library"), ("library_root_id", "text", "library id"),
+              ("added_at", "date", "added")),
+    "album": (("id", "text", "id"), ("title", "text", "title"), ("artist", "text", "artist"),
+              ("year", "number", "year"), ("album_type", "text", "type"), ("total_tracks", "number", "total tracks"),
+              ("track_count", "number", "tracks in the library"), ("complete", "boolean", "complete"),
+              ("genres", "list", "genres"), ("has_artwork", "boolean", "has artwork")),
+    "artist": (("id", "text", "id"), ("name", "text", "name"), ("track_count", "number", "tracks"),
+               ("album_count", "number", "albums"), ("followed", "boolean", "followed"),
+               ("play_count", "number", "play count")),
+    "playlist": (("id", "text", "id"), ("name", "text", "name"), ("owner.name", "text", "owner"),
+                 ("track_count", "number", "tracks"), ("smart", "boolean", "smart"),
+                 ("visibility", "text", "visibility"), ("duration", "duration", "duration")),
+    "download": (("id", "text", "id"), ("state", "text", "state"), ("provider", "text", "provider"),
+                 ("title", "text", "title"), ("artist", "text", "artist"), ("source_url", "text", "source"),
+                 ("failure_kind", "text", "failure"), ("message", "text", "message"),
+                 ("requested_by.name", "text", "requested by"), ("track_id", "text", "track id")),
+    "device": (("id", "text", "id"), ("name", "text", "name"), ("type", "text", "type"),
+               ("online", "boolean", "online"), ("active", "boolean", "active")),
+    "subscription": (("id", "text", "id"), ("name", "text", "name"), ("provider", "text", "provider"),
+                     ("source_url", "text", "source"), ("playlist_id", "text", "playlist id"),
+                     ("last_error", "text", "last error")),
+    "user": (("id", "text", "id"), ("name", "text", "name"), ("username", "text", "username"),
+             ("roles", "list", "roles"), ("permissions", "list", "permissions")),
+    "library": (("id", "text", "id"), ("name", "text", "name"), ("files", "number", "files"),
+                ("free_bytes", "bytes", "free space"), ("read_only", "boolean", "read-only")),
 }  # fmt: skip
 
 
 def describe_event(
-    event_type: str, label: str, group: str, payload: dict[str, str], description: str = ""
-) -> None:
+    event_type: str, label: str, group: str, payload: dict[str, str], description: str = "", *,
+    resolves: bool = True,
+) -> None:  # fmt: skip
     """Describe ``event_type`` for the editor (its trigger node is generated by :func:`register_event_triggers`)."""
-    EVENTS[event_type] = EventInfo(label, group, payload, description)
+    EVENTS[event_type] = EventInfo(label, group, payload, description, resolves)
 
 
-for _event, _label, _group, _payload in (
-    ("track.discovered", "Track discovered", "Library", {"track_id": "text", "file": "text"}),
-    ("track.imported", "Track imported", "Library", {"track_id": "text", "source": "text", "job_id": "text"}),
-    ("track.identification_requested", "Track identification requested", "Library",
-     {"track_id": "text", "reason": "text"}),
-    ("track.metadata_updated", "Metadata updated", "Library", {"track_id": "text", "source": "text",
-                                                              "fields": "list"}),
-    ("track.analysis_completed", "Audio analysis completed", "Library", {"track_id": "text", "bpm": "number",
-                                                                        "key": "text"}),
-    ("track.duplicate_detected", "Duplicate detected", "Library", {"group_id": "text", "kind": "text",
-                                                                  "tier": "text", "confidence": "number",
-                                                                  "track_ids": "list"}),
-    ("library.scan_requested", "Library scan started", "Library", {"scan_id": "text", "root_id": "text",
-                                                                  "kind": "text"}),
-    ("library.scan_completed", "Library scan completed", "Library", {"scan_id": "text", "added": "number",
-                                                                    "missing": "number"}),
-    ("download.requested", "Download requested", "Acquisition", {"job_id": "text", "provider": "text",
-                                                                "state": "text", "media": "text", "title": "text",
-                                                                "artist": "text"}),
-    ("download.completed", "Download completed", "Acquisition", {"job_id": "text", "track_id": "text"}),
-    ("playlist.created", "Playlist created", "Playlists", {"playlist_id": "text", "name": "text"}),
-    ("playlist.updated", "Playlist changed", "Playlists", {"playlist_id": "text", "version": "number",
-                                                          "entry_count": "number"}),
-    ("playlist.sync_completed", "Playlist synchronization completed", "Playlists",
-     {"subscription_id": "text", "added": "number", "removed": "number", "matched": "number", "queued": "number"}),
-    ("playback.started", "Track started", "Playback", {"track_id": "text", "started_at": "date"}),
-    ("playback.completed", "Track finished playing", "Playback", {"track_id": "text", "played_ms": "number",
-                                                                 "counted": "boolean", "skipped": "boolean"}),
-    ("discovery.requested", "Discovery mixes generated", "Discovery", {"mixes": "number"}),
-    ("rewind.generated", "Rewind generated", "Listening", {"period": "text"}),
-    ("user.created", "User registered", "Users", {"user_id": "text", "username": "text"}),
-    ("system.started", "Sonara started", "System", {"version": "text"}),
-    ("notification.created", "Notification created", "Notifications", {"notification_id": "text",
-                                                                       "category": "text", "title": "text",
-                                                                       "body": "text"}),
+T, N, B, D, L, BY = "text", "number", "boolean", "date", "list", "bytes"
+LIBRARY, ACQUISITION, PLAYBACK, USER, SYSTEM = "Library", "Acquisition", "Playback", "User", "System"
+
+for _event, _label, _group, _payload, _description in (
+    # Library
+    ("track.discovered", "Track discovered", LIBRARY, {"track_id": T, "file": T},
+     "A library scan found a new file and made a track for it."),
+    ("track.imported", "Track imported", LIBRARY, {"track_id": T, "source": T, "job_id": T},
+     "A track arrived through the Inbox (source inbox) or a download (source download)."),
+    ("track.removed", "Track removed", LIBRARY, {"track_id": T, "title": T, "reason": T, "merged_into": T},
+     "A track left the library: its files are gone (reason files_gone), its import was undone (import_undone) or "
+     "it was merged into another track (merged, with merged_into). It no longer exists: only its id and title are "
+     "known."),
+    ("track.identification_requested", "Track identification requested", LIBRARY, {"track_id": T, "reason": T},
+     "A track was queued for audio recognition."),
+    ("track.identified", "Track identified", LIBRARY,
+     {"track_id": T, "recording_id": T, "score": N, "providers": L, "automatic": B},
+     "Audio recognition identified a track and its details were applied (score 0-100; automatic is false when "
+     "someone chose the match)."),
+    ("track.identification_failed", "Track identification failed", LIBRARY,
+     {"track_id": T, "outcome": T, "best_score": N, "providers": L},
+     "Audio recognition found no match (outcome no_match) or couldn't be done (failed)."),
+    ("track.metadata_updated", "Metadata updated", LIBRARY, {"track_id": T, "source": T, "fields": L},
+     "A track's details changed: edited by someone (source user), undone (undo), filled in by MusicBrainz "
+     "(musicbrainz) or by recognition (recognition). An album or artist edit counts for each of its tracks."),
+    ("track.genre_assigned", "Genre assigned", LIBRARY, {"track_id": T, "genres": L, "genre_ids": L, "source": T},
+     "A track gained genres: from its tags or providers (source automatic) or chosen by someone (user)."),
+    ("track.analysis_completed", "Audio analysis completed", LIBRARY, {"track_id": T, "bpm": N, "key": T},
+     "Sonara's audio analysis measured a track (tempo, key, loudness…)."),
+    ("track.duplicate_detected", "Duplicate detected", LIBRARY,
+     {"group_id": T, "kind": T, "tier": T, "confidence": N, "track_ids": L},
+     "The duplicate finder grouped tracks that look like copies of each other."),
+    ("track.file_missing", "Missing file detected", LIBRARY,
+     {"track_id": T, "audio_file_id": T, "file": T, "root_id": T},
+     "A library scan no longer found a track's file (moved or deleted outside Sonara)."),
+    ("track.original_missing", "Original recording missing", LIBRARY,
+     {"track_id": T, "original_title": T, "original_artist": T, "version_types": L},
+     "A recording turned out to be an alternative version (cover, remix, nightcore…) whose original isn't in the "
+     "library."),
+    ("track.alternative_discovered", "Alternative recording discovered", LIBRARY,
+     {"track_id": T, "kind": T, "original_track_id": T, "composition_id": T, "status": T, "confidence": N,
+      "origin": T, "method": T},
+     "A recording was linked to another recording of the same song: made from it (kind derived_from, with "
+     "original_track_id) or performing the same composition (recording_of). Status suggested or confirmed."),
+    ("album.added", "New album added", LIBRARY, {"album_id": T, "title": T, "artist_id": T},
+     "An album appeared in the library for the first time."),
+    ("artist.added", "New artist added", LIBRARY, {"artist_id": T, "name": T},
+     "An artist appeared in the library for the first time."),
+    ("library.scan_requested", "Library scan started", LIBRARY, {"scan_id": T, "root_id": T, "kind": T},
+     "A library scan was requested."),
+    ("library.scan_completed", "Library scan completed", LIBRARY, {"scan_id": T, "added": N, "missing": N},
+     "A library scan finished."),
+    # Acquisition
+    ("download.requested", "Download requested", ACQUISITION,
+     {"job_id": T, "provider": T, "state": T, "media": T, "title": T, "artist": T},
+     "Someone (or something) asked for a download from an authorized source."),
+    ("download.started", "Download started", ACQUISITION,
+     {"job_id": T, "provider": T, "media": T, "title": T, "artist": T, "attempt": N},
+     "A worker started a download (again, after a retry: attempt counts)."),
+    ("download.completed", "Download completed", ACQUISITION, {"job_id": T, "track_id": T},
+     "A download finished and its track is in the library."),
+    ("download.failed", "Download failed", ACQUISITION,
+     {"job_id": T, "provider": T, "media": T, "title": T, "artist": T, "failure_kind": T, "message": T,
+      "attempts": N},
+     "A download failed for good (after its retries)."),
+    ("acquisition.approval_requested", "Acquisition approval requested", ACQUISITION,
+     {"job_id": T, "provider": T, "media": T, "title": T, "artist": T, "requested_by_id": T},
+     "A download waits for someone with acquisition.approve to approve it."),
+    ("playlist.sync_completed", "Playlist synchronization completed", ACQUISITION,
+     {"subscription_id": T, "added": N, "removed": N, "matched": N, "queued": N},
+     "A monitored external playlist or channel finished syncing."),
+    ("subscription.entry_added", "New external playlist entry", ACQUISITION,
+     {"subscription_id": T, "playlist_id": T, "title": T, "artists": L, "album": T, "status": T, "track_id": T,
+      "job_id": T, "url": T},
+     "A sync found a new entry in a monitored external playlist (status matched, with track_id, when it's in the "
+     "library; acquiring, with job_id, when it's being downloaded)."),
+    ("source.discovered", "New authorized source discovered", ACQUISITION,
+     {"wishlist_item_id": T, "title": T, "artists": L, "provider": T, "source_title": T, "channel": T, "url": T,
+      "score": N, "related_track_id": T},
+     "A search found an authorized source for something on your wishlist."),
+    # Playback
+    ("playback.started", "Track started", PLAYBACK, {"track_id": T, "event_id": T, "started_at": D},
+     "You started playing a track."),
+    ("playback.completed", "Track completed", PLAYBACK,
+     {"track_id": T, "event_id": T, "played_ms": N, "counted": B, "skipped": B},
+     "A track you were playing ended (played to the end, stopped or skipped: see counted and skipped)."),
+    ("playback.skipped", "Track skipped", PLAYBACK, {"track_id": T, "event_id": T, "played_ms": N},
+     "You skipped a track (it stopped before it counted as a play, within 30 seconds)."),
+    ("playback.paused", "Track paused", PLAYBACK, {"track_id": T, "device_id": T, "position_ms": N},
+     "You paused playback (reported by a Sonara Connect device)."),
+    ("playback.queue_finished", "Queue finished", PLAYBACK,
+     {"track_id": T, "tracks": N, "context_type": T, "context_id": T},
+     "The last track of your play queue played to the end (with repeat off)."),
+    ("playback.device_changed", "Playback device changed", PLAYBACK,
+     {"track_id": T, "device_id": T, "previous_device_id": T, "position_ms": N},
+     "Playback moved to another of your devices."),
+    ("listening.milestone", "Listening milestone reached", PLAYBACK, {"kind": T, "value": N, "track_id": T},
+     "A track's play count reached 10, 25, 50, 100, 250, 500 or 1000 (kind track_plays), or your total listening "
+     "time reached 1, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000 or 10000 hours (kind listening_hours). Each "
+     "fires once, when it's crossed."),
+    # User
+    ("track.liked", "Track liked", USER, {"track_id": T}, "You added a track to your Liked Songs."),
+    ("track.disliked", "Track disliked", USER, {"track_id": T, "via": T},
+     "You marked a track “Don't recommend” (Sonara's dislike: it stays in the library but leaves your "
+     "recommendations)."),
+    ("playlist.created", "Playlist created", USER, {"playlist_id": T, "name": T}, "You created a playlist."),
+    ("playlist.updated", "Playlist changed", USER, {"playlist_id": T, "version": N, "entry_count": N},
+     "One of your playlists changed."),
+    ("playlist.track_added", "Track added to playlist", USER,
+     {"playlist_id": T, "track_id": T, "entry_id": T, "added_by_id": T},
+     "A track was added to one of your playlists (by you or a collaborator: added_by_id)."),
+    ("artist.followed", "Artist followed", USER, {"artist_id": T, "name": T, "provider": T},
+     "You followed an artist for new releases."),
+    ("user.created", "User registered", USER, {"user_id": T, "username": T}, "A new account was created."),
+    ("user.preference_changed", "User preference changed", USER, {"area": T, "changed": L},
+     "You changed settings: area general (theme, quality, time zone…), account (listening history), discovery, "
+     "versions or videos; changed lists their names (never their values)."),
+    ("discovery.requested", "Discovery mixes generated", USER, {"mixes": N}, "Your discovery mixes were made."),
+    ("rewind.generated", "Rewind generated", USER, {"period": T}, "A Rewind of your listening was made."),
+    ("notification.created", "Notification created", USER,
+     {"notification_id": T, "category": T, "title": T, "body": T}, "You got a notification."),
+    # System
+    ("system.started", "Sonara started", SYSTEM, {"version": T}, "The Sonara server started."),
+    ("maintenance.completed", "Scheduled maintenance completed", SYSTEM, {"task": T, "status": T, "error": T},
+     "A scheduled maintenance task (backup, disk check, update check, session cleanup…) finished: status "
+     "succeeded or failed."),
+    ("storage.threshold_reached", "Storage threshold reached", SYSTEM,
+     {"location": T, "free_bytes": BY, "total_bytes": BY, "threshold_bytes": BY, "free_percent": N},
+     "A storage location (Data, Downloads, Music) fell below its low-space threshold (5 % free, or 5 GB). Fires "
+     "when it becomes low, not on every check."),
+    ("backup.completed", "Backup completed", SYSTEM, {"backup_id": T, "kind": T, "filename": T, "size_bytes": BY},
+     "A backup finished."),
+    ("integration.unavailable", "Integration unavailable", SYSTEM,
+     {"integration": T, "name": T, "kind": T, "detail": T},
+     "A module (kind module) stopped answering its health check, or a music service's requests started failing "
+     "(kind provider). Fires when it becomes unavailable, not on every check."),
+    ("module.installed", "Module installed", SYSTEM, {"module_id": T, "name": T, "version": T, "source": T,
+                                                      "status": T},
+     "A module was registered (it starts switched off)."),
+    ("module.updated", "Module updated", SYSTEM,
+     {"module_id": T, "name": T, "version": T, "previous_version": T, "source": T}, "A module moved to another version."),
+    ("job.failed", "Background job failed", SYSTEM, {"task": T, "error": T},
+     "A background task failed (at most once per task every ten minutes; Sonara Flow's own tasks never count)."),
 ):  # fmt: skip
-    describe_event(_event, _label, _group, _payload)
+    describe_event(_event, _label, _group, _payload, _description, resolves=_event != "track.removed")
 
 
 class EventTrigger(NodeType):
@@ -118,7 +272,12 @@ class EventTrigger(NodeType):
         self.description = info.description or (
             f"When this happens in your own activity: {info.label.lower()}." if scope == "user"
             else f"When this happens in Sonara: {info.label.lower()}.")  # fmt: skip
-        self.produces = tuple(_produces(info.payload))
+        payload = dict(info.payload)
+        if scope == "user":
+            payload.setdefault(
+                "user_id", "text"
+            )  # the person it's about (always the owner, for personal workflows)
+        self.produces = tuple(_produces(payload, resolves=info.resolves))
 
     def availability(self, db: Session, user: User | None) -> tuple[bool, str | None]:
         if user is None or user.has_permission("flow.manage"):
@@ -142,12 +301,12 @@ def _humanize(event_type: str) -> str:
     return event_type.replace(".", " ").replace("_", " ").capitalize()
 
 
-def _produces(payload: dict[str, str]) -> list[Produced]:
+def _produces(payload: dict[str, str], *, resolves: bool = True) -> list[Produced]:
     out: list[Produced] = []
     for key, kind in payload.items():
         out.append(Produced(key, kind, key.replace("_", " ").capitalize()))
         entity = KEYS.get(key)
-        if entity and entity in ENTITIES:
+        if resolves and entity and entity in ENTITIES:
             for path, value_type, label in ENTITY_PRODUCES.get(entity, (("id", "text", "id"),)):
                 out.append(Produced(f"{entity}.{path}", value_type, f"{ENTITIES[entity].label} {label}"))
     out.append(Produced("event.id", "text", "Event id"))

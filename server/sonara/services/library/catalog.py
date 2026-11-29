@@ -141,7 +141,10 @@ def get_or_create_artist(db: Session, name: str, mbid: uuid.UUID | None, cache: 
                     index_elements=[Artist.name_normalized], index_where=text("musicbrainz_id IS NULL")
                 )
             )
-        db.execute(stmt)
+        if db.execute(stmt.returning(Artist.id)).first() is not None:
+            from sonara.services import hooks
+
+            hooks.emit(db, "artist.added", {"artist_id": str(values["id"]), "name": name})
         condition = (
             Artist.musicbrainz_id == mbid
             if mbid
@@ -206,7 +209,11 @@ def get_or_create_album(
                     index_where=text("musicbrainz_release_id IS NULL"),
                 )
             )
-        db.execute(stmt)
+        if db.execute(stmt.returning(Album.id)).first() is not None:
+            from sonara.services import hooks
+
+            hooks.emit(db, "album.added", {"album_id": str(values["id"]), "title": title,
+                                           "artist_id": str(album_artist_id)})  # fmt: skip
         condition = (
             Album.musicbrainz_release_id == mbid if mbid else (base & Album.musicbrainz_release_id.is_(None))
         )
@@ -490,12 +497,19 @@ def refresh_availability(db: Session, track_ids: list[uuid.UUID]) -> None:
 
 def prune_orphans(db: Session) -> None:
     """Remove tracks without audio files, then albums and artists nothing references."""
-    db.execute(
+    removed = db.execute(
         text(
             "DELETE FROM tracks t WHERE NOT EXISTS (SELECT 1 FROM audio_files af WHERE af.track_id = t.id)"
-            " AND NOT EXISTS (SELECT 1 FROM virtual_tracks v WHERE v.track_id = t.id)"
+            " AND NOT EXISTS (SELECT 1 FROM virtual_tracks v WHERE v.track_id = t.id) RETURNING t.id, t.title"
         )  # parts of a compilation
-    )
+    ).all()
+    if removed:
+        from sonara.services import hooks
+
+        for track_id, title in removed:
+            hooks.emit(
+                db, "track.removed", {"track_id": str(track_id), "title": title, "reason": "files_gone"}
+            )
     db.execute(text("DELETE FROM albums a WHERE NOT EXISTS (SELECT 1 FROM tracks t WHERE t.album_id = a.id)"))
     db.execute(
         text(

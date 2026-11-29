@@ -176,6 +176,8 @@ def register(db: Session, user: User, data: dict[str, Any], *, manifest_url: str
     client.record(db, module, "lifecycle", "ok", f"registered version {manifest.version}")
     audit.record(db, "module.register", actor=user, target_type="module", details={"module": module.id,
                                                                                     "version": module.version})  # fmt: skip
+    hooks.emit(db, "module.installed", {"module_id": module.id, "name": module.name, "version": module.version,
+                                        "source": source, "status": module.status})  # fmt: skip
     return module
 
 
@@ -420,6 +422,7 @@ def _check(spec: dict[str, Any], value: Any) -> str | None:
 
 def check_health(db: Session, module: Module) -> str:
     """Ask the module how it is (``GET /sonara/v1/health``): healthy, degraded or unhealthy."""
+    previous = module.health
     if module.runtime == "static":
         module.health, module.health_checked_at = "healthy", utcnow()
         module.health_detail = ("Static module: no service to check." if not module.assets_error
@@ -440,6 +443,9 @@ def check_health(db: Session, module: Module) -> str:
         module.health, module.health_detail = "unhealthy", exc.message
     module.health_checked_at = utcnow()
     db.flush()
+    if module.health == "unhealthy" and previous != "unhealthy" and module.status == "enabled":
+        hooks.emit(db, "integration.unavailable", {"integration": module.id, "name": module.name, "kind": "module",
+                                                   "detail": (module.health_detail or "")[:300] or None})  # fmt: skip
     return module.health
 
 
@@ -485,6 +491,8 @@ def update(
     client.record(db, module, "lifecycle", "ok", f"updated {previous} → {manifest.version}")
     audit.record(db, "module.update", actor=user, target_type="module",
                  details={"module": module.id, "from": previous, "to": manifest.version})  # fmt: skip
+    hooks.emit(db, "module.updated", {"module_id": module.id, "name": module.name, "version": manifest.version,
+                                      "previous_version": previous, "source": source})  # fmt: skip
     return module
 
 

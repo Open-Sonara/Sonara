@@ -570,8 +570,13 @@ def merge_track_into(db: Session, source_id: uuid.UUID, target_id: uuid.UUID) ->
         delete(MetadataLock).where(MetadataLock.entity_type == "track", MetadataLock.entity_id == source_id)
     )
     db.execute(update(Track).where(Track.id == source_id).values(primary_audio_file_id=None))
-    db.execute(delete(Track).where(Track.id == source_id))
+    title = db.execute(delete(Track).where(Track.id == source_id).returning(Track.title)).scalar()
     refresh_availability(db, [target_id])
+    if title is not None:
+        from sonara.services import hooks
+
+        hooks.emit(db, "track.removed", {"track_id": str(source_id), "title": title, "reason": "merged",
+                                         "merged_into": str(target_id)})  # fmt: skip
 
 
 # --- the backup folder ----------------------------------------------------------------------------------------

@@ -219,6 +219,8 @@ def recognize(db: Session, job: TrackRecognition, cfg: RecognitionSettings) -> T
         job.status, job.error = "failed", str(exc)[:1000]
         job.next_attempt_at = utcnow() + timedelta(days=min(30, 2 ** min(job.attempts, 5)))
         db.flush()
+        hooks.emit(db, "track.identification_failed", {"track_id": str(track.id), "outcome": "failed",
+                                                        "best_score": None, "providers": []})  # fmt: skip
         return job
     found: list[Candidate] = []
     used: list[str] = []
@@ -255,6 +257,10 @@ def recognize(db: Session, job: TrackRecognition, cfg: RecognitionSettings) -> T
         job.status, job.next_attempt_at = outcome, None
     job.attempts = 0 if job.status != "failed" else job.attempts
     db.flush()
+    if job.status in ("failed", "no_match"):
+        hooks.emit(db, "track.identification_failed", {"track_id": str(track.id), "outcome": job.status,
+                                                        "best_score": _percent(job.best_score),
+                                                        "providers": list(used)})  # fmt: skip
     if job.status == "matched" and cfg.auto_apply:
         apply(db, job, None, actor=None)
     return job
@@ -321,7 +327,22 @@ def apply(db: Session, job: TrackRecognition, key: str | None, *, actor: User | 
             dispatch.enqueue_after_commit(db, "metadata.enrich", queue="default")
     mark_dirty(db)
     db.flush()
+    hooks.emit(db, "track.identified", {"track_id": str(track.id), "recording_id": str(recording) if recording else None,
+                                        "score": _percent(candidate.get("score")), "providers": list(job.providers or []),
+                                        "automatic": actor is None})  # fmt: skip
+    if changed:
+        hooks.emit(
+            db, "track.metadata_updated", {"track_id": str(track.id), "source": SOURCE, "fields": changed}
+        )
     return job
+
+
+def _percent(score: Any) -> int | None:
+    """A 0-1 match score as a whole percentage (what Flow conditions compare)."""
+    try:
+        return None if score is None else max(0, min(100, round(float(score) * 100)))
+    except (TypeError, ValueError):
+        return None
 
 
 def reject(db: Session, job: TrackRecognition, *, actor: User) -> TrackRecognition:

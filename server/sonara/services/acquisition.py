@@ -334,6 +334,11 @@ def request(
 
     hooks.emit(db, "download.requested", {"job_id": str(job.id), "provider": provider.id, "state": state,
                                           "media": media, "title": job.title, "artist": job.artist})  # fmt: skip
+    if state == "awaiting_approval":
+        hooks.emit(db, "acquisition.approval_requested", {
+            "job_id": str(job.id), "provider": provider.id, "media": media, "title": job.title,
+            "artist": job.artist, "requested_by_id": str(user.id) if user else None,
+        }, user_id=user.id if user else None)  # fmt: skip
     return RequestResult(job, created)
 
 
@@ -611,8 +616,21 @@ def run(job_id: uuid.UUID, worker_id: str | None = None) -> str:
                 failure_kind=None,
                 message=None,
             )
-            .returning(DownloadJob.id)
+            .returning(
+                DownloadJob.id,
+                DownloadJob.provider,
+                DownloadJob.media,
+                DownloadJob.title,
+                DownloadJob.artist,
+                DownloadJob.attempts,
+            )
         ).first()
+        if claimed is not None:
+            from sonara.services import hooks
+
+            hooks.emit(db, "download.started", {"job_id": str(job_id), "provider": claimed.provider,
+                                                "media": claimed.media, "title": claimed.title,
+                                                "artist": claimed.artist, "attempt": claimed.attempts})  # fmt: skip
         db.commit()
         if claimed is None:
             return "skipped"
@@ -694,6 +712,7 @@ def _finish(job_id: uuid.UUID, state: str, kind: str | None, message: str) -> No
         job = db.get(DownloadJob, job_id) if changed is not None else None
         if job is not None and state == "failed":
             _notify_failed(db, job)
+            _emit_failed(db, job)
         if job is not None and job.requested_by_id is not None and state in ("completed", "failed"):
             from sonara.services import events
 
@@ -701,6 +720,15 @@ def _finish(job_id: uuid.UUID, state: str, kind: str | None, message: str) -> No
                                 {"job_id": str(job.id), "message": job.message,
                                  "track_id": str(job.result_track_id) if job.result_track_id else None})  # fmt: skip
         db.commit()
+
+
+def _emit_failed(db: Session, job: DownloadJob) -> None:
+    from sonara.services import hooks
+
+    hooks.emit(db, "download.failed", {"job_id": str(job.id), "provider": job.provider, "media": job.media,
+                                       "title": job.title, "artist": job.artist, "failure_kind": job.failure_kind,
+                                       "message": (job.message or "")[:500], "attempts": job.attempts},
+               user_id=job.requested_by_id)  # fmt: skip
 
 
 def _notify_failed(db: Session, job: DownloadJob) -> None:
@@ -757,6 +785,7 @@ def _handle_provider_error(job_id: uuid.UUID, exc: AcquisitionError) -> str:
         )
         db.flush()
         _notify_failed(db, job)
+        _emit_failed(db, job)
         db.commit()
         return "failed"
 

@@ -68,7 +68,38 @@ def check_disk(db: Session) -> list[str]:
                 f"{free:.1f} GB free of {usage.total_bytes / 1024**3:.0f} GB. Downloads pause when space runs out.",
                 data={"location": usage.label}, group_key=f"low-disk:{usage.label}",
             )  # fmt: skip
+            if _became_low(usage.label, low=True):
+                from sonara.services import hooks
+
+                hooks.emit(db, "storage.threshold_reached", {
+                    "location": usage.label, "free_bytes": usage.free_bytes, "total_bytes": usage.total_bytes,
+                    "threshold_bytes": int(threshold), "free_percent": round(usage.free_bytes * 100 / usage.total_bytes, 1),
+                })  # fmt: skip
+        else:
+            _became_low(usage.label, low=False)
     return low
+
+
+_LOW_DISK_KEY = "maintenance:low-disk:"
+
+
+def _became_low(label: str, *, low: bool) -> bool:
+    """Remember which locations are low on space, so ``storage.threshold_reached`` fires when one *becomes* low
+    (not on every hourly check); recovering clears it. Kept in Redis: losing it costs at most one repeat."""
+    from sonara.core.redis import get_redis
+
+    try:
+        client = get_redis()
+        if not low:
+            client.delete(_LOW_DISK_KEY + label)
+            return False
+        created = client.set(_LOW_DISK_KEY + label, "1", nx=True, ex=30 * 86400)
+        if not created:
+            client.expire(_LOW_DISK_KEY + label, 30 * 86400)  # still low: keep remembering
+        return bool(created)
+    except Exception:
+        logger.warning("could not remember the low-disk state", exc_info=True)
+        return False
 
 
 # --- update check --------------------------------------------------------------------------------------------

@@ -133,10 +133,43 @@ def source_keys(values: Iterable[str]) -> list[str]:
     return [genre_key(v) for v in split_values(values)]
 
 
+def _effective_ids(db: Session, track_ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, set[uuid.UUID]]:
+    return {t: {g.id for g, _, _ in items} for t, items in track_genres(db, track_ids).items()}
+
+
+def _announce_genres(
+    db: Session, before: dict[uuid.UUID, set[uuid.UUID]], track_ids: Sequence[uuid.UUID], source: str
+) -> None:
+    """``track.genre_assigned`` for each track whose effective genres gained one (only when someone listens)."""
+    from sonara.services import hooks
+
+    after = _effective_ids(db, track_ids)
+    gained = {t: ids - before.get(t, set()) for t, ids in after.items()}
+    gained = {t: ids for t, ids in gained.items() if ids}
+    if not gained:
+        return
+    names = dict(
+        db.execute(select(Genre.id, Genre.name).where(Genre.id.in_(set().union(*gained.values())))).all()
+    )
+    for track_id, ids in gained.items():
+        ordered = sorted(ids, key=lambda g: names.get(g, ""))
+        hooks.emit(db, "track.genre_assigned", {"track_id": str(track_id), "genres": [names.get(g) for g in ordered],
+                                                "genre_ids": [str(g) for g in ordered], "source": source})  # fmt: skip
+
+
 def classify_tracks(db: Session, track_ids: Sequence[uuid.UUID], index: GenreIndex | None = None) -> None:
     """Recompute automatic ``track_genres`` rows for tracks from their sources' genre keys."""
     if not track_ids:
         return
+    from sonara.services import hooks
+
+    before = _effective_ids(db, track_ids) if hooks.wanted(db, "track.genre_assigned") else None
+    _classify(db, track_ids, index)
+    if before is not None:
+        _announce_genres(db, before, track_ids, "automatic")
+
+
+def _classify(db: Session, track_ids: Sequence[uuid.UUID], index: GenreIndex | None) -> None:
     index = index or GenreIndex.load(db)
     locked = set(
         db.scalars(
@@ -218,6 +251,15 @@ def track_genres(
 
 
 def set_user_genres(db: Session, track_id: uuid.UUID, genre_ids: Sequence[uuid.UUID]) -> None:
+    from sonara.services import hooks
+
+    before = _effective_ids(db, [track_id]) if hooks.wanted(db, "track.genre_assigned") else None
+    _set_user_genres(db, track_id, genre_ids)
+    if before is not None:
+        _announce_genres(db, before, [track_id], USER_SOURCE)
+
+
+def _set_user_genres(db: Session, track_id: uuid.UUID, genre_ids: Sequence[uuid.UUID]) -> None:
     db.execute(delete(TrackGenre).where(TrackGenre.track_id == track_id, TrackGenre.source == USER_SOURCE))
     if genre_ids:
         db.execute(

@@ -442,15 +442,19 @@ class ScanRunner:
                     .values(status="missing", missing_since=now)
                     .execution_options(synchronize_session=False)
                 )
-            track_ids = list(
-                db.scalars(
-                    select(AudioFile.track_id).where(
-                        in_values(AudioFile.id, ids), AudioFile.track_id.isnot(None)
-                    )
+            files = db.execute(
+                select(AudioFile.id, AudioFile.track_id, AudioFile.relative_path).where(
+                    in_values(AudioFile.id, ids), AudioFile.track_id.isnot(None)
                 )
-            )
+            ).all()
+            track_ids = [f.track_id for f in files]
             refresh_availability(db, [t for t in track_ids if t is not None])
             self.counters.missing += len(ids)
+            from sonara.services import hooks
+
+            for f in files:
+                hooks.emit(db, "track.file_missing", {"track_id": str(f.track_id), "audio_file_id": str(f.id),
+                                                      "file": f.relative_path[:300], "root_id": str(root_id)})  # fmt: skip
         db.execute(
             update(LibraryRoot).where(LibraryRoot.id == root_id).values(last_scan_completed_at=utcnow())
         )

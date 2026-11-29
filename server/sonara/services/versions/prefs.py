@@ -123,6 +123,9 @@ def save(db: Session, user: User, data: dict[str, Any]) -> Prefs:
     for key, value in values.items():
         setattr(row, key, value)
     db.flush()
+    from sonara.services import hooks
+
+    hooks.preference_changed(db, user.id, "versions", {k: getattr(current, k) for k in values}, values)
     from sonara.services.discovery import recommend
     from sonara.services.discovery.smart import mark_dirty
 

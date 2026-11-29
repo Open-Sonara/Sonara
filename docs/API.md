@@ -1649,11 +1649,13 @@ A Module is `{ id, name, description, author, license, homepage, repository, ver
 Your own webhooks for Sonara events. They are separate from notification webhooks (see Notifications). The event types and payloads are the hook events in [MODULES.md](https://github.com/Open-Sonara/Sonara-Docs/blob/main/MODULES.md#hooks).
 
 **Which events you can subscribe to:**
-- events about your own activity (playback, playlists, Rewind, discovery);
+- events about your own activity (playback, likes, playlists, preferences, Rewind, discovery);
 - library events with `library.view`;
 - downloads with `acquisition.request`;
 - `user.created` with `users.manage`;
-- `system.started` with `system.manage`.
+- system events (`system.started`, maintenance, storage, backups, integrations, modules, failed jobs) with `system.manage`.
+
+The full list, with each event's payload, is in the Sonara Flow section (Trigger events).
 
 **Endpoints:**
 - `GET /me/event-webhooks/events` → `{ items: [{ type, scope }] }`.
@@ -1907,7 +1909,7 @@ Visual automation (Phase 29): workflows are graphs of triggers, logic, transform
 
 - **NodeType** = `{ type, category, group, label, description, icon, inputs, outputs: [{ id, label, optional? }], fields: [{ key, label, type, required, expressions, help, default, options, min, max, placeholder, secret, show_if }], produces: [{ path, type, label }], permission, scopes, destructive, idempotent, emits, available, unavailable_reason, module, dry_run }`. Every node type is listed; those you can't use have `available: false` and a reason.
 - **Ports**: triggers have no input; other nodes have `in`. Actions also have an optional `error` output. `logic.switch` lists only `default` in the catalogue: its `case:<key>` outputs come from its `cases`, a list of `{ key, label?, value }` (chosen when `value` matches the node's `value` field by its `operator`) or `{ key, label?, condition }` (chosen when the condition holds); a list of keys or a `{ key: value }` mapping are accepted too. The first matching case wins. Per-node retry lives in `config.retry = { attempts, backoff_s }` on any node.
-- **Field** (conditions) = `{ id, label, group, type, operators, entity, options? }`; types `text`, `number`, `boolean`, `date`, `duration` (seconds), `bytes`, `list`, `enum`. Text comparisons ignore case.
+- **Field** (conditions) = `{ id, label, group, type, operators, entity, subject, options? }`; types `text`, `number`, `boolean`, `date`, `duration` (seconds), `bytes`, `list`, `enum`. Text comparisons ignore case. `entity` is the kind of item the field's values name, for a picker (`playlist`, `library_root`, `version_type`; `null` for plain values); `subject` is what the field reads (`track`, `library`, `user`; `null` for system values); `options` are the known values of enums and of some lists. The fields are listed under Condition fields below.
 - Node types shipped by the core: triggers `trigger.<event>` (one per hook event, with an optional `filter` condition evaluated before anything is recorded), `trigger.schedule`, `trigger.manual`, `trigger.webhook`; logic `logic.if`, `logic.switch`, `logic.filter`, `logic.foreach`, `logic.parallel`, `logic.merge`, `logic.wait`, `logic.wait_until`, `logic.approval`, `logic.stop`, `logic.subflow`; `variable.set`; transforms `transform.template`, `transform.pick`, `transform.list`, `transform.math`, `transform.date`; actions `action.notify.in_app`, `action.flow.run_workflow`.
 
 ### Graphs, expressions and conditions
@@ -1977,6 +1979,86 @@ A graph is `{ schema: 1, nodes: [{ id, type, label, position, config, group, dis
 - One execution per workflow, trigger node and event (`dedup_key`). Rate limits and cooldowns skip runs; 5 failed runs in a row, or hitting the hourly limit 3 hours running, suspends the workflow and notifies its owner (`flow.manage` for system workflows).
 - Per execution: `max_actions` action steps, `max_minutes` running time (waits excluded; then `timed_out`), `max_loop_items` items per For Each or Filter, 10,000 steps. Acquisition actions also count against `daily_acquisitions` per workflow.
 - Schedules (`trigger.schedule`: `interval`, `hourly`, `daily`, `weekly`, `monthly`, `once`, `cron`, with a time zone) are checked every minute; after downtime a schedule runs once for what it missed. Waits and approval expiry are also checked every minute, so a wait lasts at least about a minute.
+
+### Trigger events
+
+Each hook event is a trigger `trigger.<event>`, and the same events reach modules and event webhooks. **Scope** `user` events are about one person (`user_id`): personal workflows get only their owner's, modules only those of people who share their activity with modules. `system` events go to system workflows, and to personal workflows, webhooks and modules whose owner holds the permission behind the module permission shown (`library:read` → `library.view`, `downloads:read` → `acquisition.request`, `users:read` → `users.manage`, `events:subscribe` → `system.manage`). Keys named `<kind>_id` resolve entities (`trigger.track`, `trigger.album`, `trigger.download` from `job_id` …), except for `track.removed`, whose track is gone.
+
+| Event | Scope (permission) | Payload | When |
+|---|---|---|---|
+| `track.discovered` | system (`library:read`) | `track_id, file` | A scan found a new file. |
+| `track.imported` | system (`library:read`) | `track_id, source (inbox \| download), job_id?` | A track arrived through the Inbox or a download. |
+| `track.removed` | system (`library:read`) | `track_id, title, reason (files_gone \| import_undone \| merged), merged_into?` | A track left the library. |
+| `track.identification_requested` | system (`library:read`) | `track_id, reason` | Queued for recognition. |
+| `track.identified` | system (`library:read`) | `track_id, recording_id, score (0-100), providers, automatic` | Recognition's match was applied (automatically or by someone). |
+| `track.identification_failed` | system (`library:read`) | `track_id, outcome (no_match \| failed), best_score, providers` | Recognition found nothing or couldn't run. |
+| `track.metadata_updated` | system (`library:read`) | `track_id, source (user \| undo \| musicbrainz \| recognition), fields` | Any edit path: the editor, bulk edits, undo, album and artist edits (once per track), MusicBrainz, recognition. |
+| `track.genre_assigned` | system (`library:read`) | `track_id, genres, genre_ids, source (automatic \| user)` | A track's effective genres gained one. |
+| `track.analysis_completed` | system (`library:read`) | `track_id, bpm, key` | Audio analysis finished. |
+| `track.duplicate_detected` | system (`library:read`) | `group_id, kind, tier, confidence, track_ids` | Duplicates were grouped. |
+| `track.file_missing` | system (`library:read`) | `track_id, audio_file_id, file, root_id` | A scan no longer found a file. |
+| `track.original_missing` | system (`library:read`) | `track_id, original_title, original_artist, version_types` | A recording became a version whose original isn't in the library (once, when that becomes true). |
+| `track.alternative_discovered` | system (`library:read`) | `track_id, kind (derived_from \| recording_of), original_track_id, composition_id, status, confidence, origin, method` | A new link between recordings of the same song (detected or made by hand). |
+| `album.added` · `artist.added` | system (`library:read`) | `album_id, title, artist_id` · `artist_id, name` | First appearance in the library. |
+| `library.scan_requested` · `library.scan_completed` | system (`library:read`) | `scan_id, root_id, kind` · `scan_id, added, missing` | |
+| `download.requested` | system (`downloads:read`) | `job_id, provider, state, media, title, artist` | |
+| `download.started` | system (`downloads:read`) | `job_id, provider, media, title, artist, attempt` | A worker started (or retried) it. |
+| `download.completed` | system (`downloads:read`) | `job_id, track_id` | |
+| `download.failed` | system (`downloads:read`) | `job_id, provider, media, title, artist, failure_kind, message, attempts` | Failed for good (after retries); `user_id` is the requester. |
+| `acquisition.approval_requested` | system (`downloads:read`) | `job_id, provider, media, title, artist, requested_by_id` | A download waits for approval. |
+| `playlist.sync_completed` | user (`playlists:read`) | `subscription_id, added, removed, matched, queued` | |
+| `subscription.entry_added` | user (`playlists:read`) | `subscription_id, playlist_id, title, artists, album, status, track_id?, job_id?, url` | A sync found a new (or returning) entry. |
+| `source.discovered` | user (`downloads:read`) | `wishlist_item_id, title, artists, provider, source_title, channel, url, score, related_track_id` | A search found a new authorized source for a wishlist entry. |
+| `playback.started` · `playback.completed` | user (`playback:read`) | `track_id, event_id, started_at` · `track_id, event_id, played_ms, counted, skipped` | |
+| `playback.skipped` | user (`playback:read`) | `track_id, event_id, played_ms` | The final report of a play under 30 s that didn't count. |
+| `playback.paused` | user (`playback:read`) | `track_id, device_id, position_ms` | A Connect device reported a pause. |
+| `playback.queue_finished` | user (`playback:read`) | `track_id, tracks, context_type, context_id` | The last track of the saved queue played to the end, repeat off. |
+| `playback.device_changed` | user (`playback:read`) | `track_id, device_id, previous_device_id, position_ms` | Playback moved to another device (Connect state reports). |
+| `listening.milestone` | user (`statistics:read`) | `kind (track_plays \| listening_hours), value, track_id` | A track's play count reached 10, 25, 50, 100, 250, 500, 1000; total listening reached 1, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000 hours. Each fires when it's crossed (again only if history was deleted and it's reached again). |
+| `track.liked` | user (`library:read`) | `track_id` | Added to Liked Songs. |
+| `track.disliked` | user (`library:read`) | `track_id, via (not_recommended)` | "Don't recommend" on a track (`POST /recommendations/hidden`): Sonara's dislike. |
+| `playlist.created` · `playlist.updated` | user (`playlists:read`) | `playlist_id, name` · `playlist_id, version, entry_count` | |
+| `playlist.track_added` | user (`playlists:read`) | `playlist_id, track_id, entry_id, added_by_id` | One per added track; `user_id` is the playlist's owner. |
+| `artist.followed` | user (`library:read`) | `artist_id?, name, provider` | |
+| `user.preference_changed` | user (`library:read`) | `area (general \| account \| discovery \| versions \| videos), changed` | Settings changed: their names only, never their values. |
+| `discovery.requested` | user (`library:read`) | `mixes` | Discovery mixes were made. |
+| `rewind.generated` | user (`statistics:read`) | `period` | |
+| `notification.created` | user (`notifications:read`) | `notification_id, category, title, body` | |
+| `user.created` | system (`users:read`) | `user_id, username` | |
+| `system.started` | system (`events:subscribe`) | `version` | |
+| `maintenance.completed` | system (`events:subscribe`) | `task, status (succeeded \| failed), error` | A scheduled `maintenance.*` task finished. |
+| `storage.threshold_reached` | system (`events:subscribe`) | `location, free_bytes, total_bytes, threshold_bytes, free_percent` | A storage location became low (the hourly disk check; fires on the change, again after it recovered). |
+| `backup.completed` | system (`events:subscribe`) | `backup_id, kind, filename, size_bytes` | |
+| `integration.unavailable` | system (`events:subscribe`) | `integration, name, kind (module \| provider), detail` | A module turned unhealthy, or a music service's last request failed (checked every 5 minutes; fires on the change). |
+| `module.installed` · `module.updated` | system (`events:subscribe`) | `module_id, name, version, source, status` · `+ previous_version` | |
+| `job.failed` | system (`events:subscribe`) | `task, error` | A background task raised; once per task per 10 minutes; Flow's own `flow.*` tasks never count. |
+
+Trigger nodes' `produces` lists the payload keys, `user_id` for `user` events, the resolved entities' fields and `event.id`, `event.at`.
+
+### Condition fields
+
+The catalogue (`fields` in `GET /flow/nodes`). Track fields read the trigger's track (or the item a Filter tests) as the owner sees it; listening fields are the owner's, or server totals for system workflows (rating: the average; favorite: liked by anyone). Missing values are `null`, so only `exists` / `not_exists` match them.
+
+- **Music metadata**: `track.title`, `track.artist`, `track.album` (text); `track.genre` (list), `track.genre_family` (the genres and their parent genres), `track.subgenre` (the track's genres that sit under a parent genre), `track.mood`, `track.activity`, `track.language` (codes), `track.tags` (custom tags), `track.version_types` ("Recording version", slugs; picker `version_type`); `track.release_year` (number); `track.explicit` (boolean).
+- **Audio characteristics**: `track.bpm`, `track.bitrate` (kbps), `track.sample_rate` (Hz), `track.bit_depth`, `track.fingerprint_confidence` and `track.metadata_confidence` (0-100: the applied recognition match, else the latest attempt's best; the MusicBrainz match score) (numbers); `track.key` ("A minor"), `track.codec` (text); `track.duration` (duration); `track.file_size` (bytes); `track.audio_quality` (enum): `hires_lossless` (lossless above 16 bits or 48 kHz), `lossless`, `high_lossy` (256 kbps or more; 192 for AAC, Opus and Vorbis), `low_lossy` (below; `null` when a lossy file's bitrate is unknown).
+- **Library information**: `track.exists_locally`, `track.is_version`, `track.original_exists` (`null` for recordings that aren't versions), `track.has_music_video` (a confirmed video), `track.has_duplicates` (an open duplicate group), `track.album_complete` (as many numbered tracks in the library as the album's track total; `null` without a total) (booleans); `track.playlist_ids` (list of playlist ids the owner can open; picker `playlist`); `track.library_root_id` (text; picker `library_root`); `track.missing_metadata` (list of `title`, `artist`, `album`, `year`, `genre`, `artwork`; a title only from the file name and "Unknown Artist" count as missing).
+- **Listening behavior**: `listening.play_count`, `listening.skip_count`, `listening.rating` (1-5) (numbers); `listening.last_played` (date); `listening.listened_time` (duration); `listening.favorite`, `listening.top_artist` (the track's artist is among the owner's 20 most played over 90 days; the server's for system workflows) (booleans).
+- **System information**: `system.free_bytes` (the least free space among the data folder, downloads and music folder bases), `system.data_free_bytes`, `library.free_bytes` (where the trigger's library folder, or its track's, lives) (bytes); `system.download_queue` (queued, awaiting approval or running downloads), `system.workers_online` (workers with a heartbeat in the last 90 s) (numbers); `system.worker_available` (boolean); `system.available_providers` (list: set up, switched on, last request didn't fail); `system.time_of_day` ("HH:MM", the owner's time zone), `system.day_of_week` (enum `mon`…`sun`); `user.permissions` (list: the owner's; for system workflows the event's person's).
+
+Not offered, because Sonara doesn't store them: a dislike count or state (the dislike exists only as the `track.disliked` event).
+
+**Expressions** see the same values: `system.free_bytes`, `system.data_free_bytes`, `system.download_queue`, `system.workers_online`, `system.available_providers`, `system.time_of_day`, `system.day_of_week` (computed once per step), and on entities:
+- `trigger.track`: `id, title, artist, artists, album, album_id, genres, genre, subgenres, genre_family, moods, activities, languages, tags, version_types, duration, year, release_year, track_number, disc_number, explicit, composer, isrc, musicbrainz_recording_id, added_at, version_tags, bpm, key, camelot, energy, danceability, codec, bitrate, sample_rate, bit_depth, file_size, lossless, audio_quality, available, exists_locally, library {id, name}, library_root_id, is_version, original_exists, original_track_id, has_music_video, has_duplicates, album_complete, playlist_ids, missing_metadata, fingerprint_confidence, metadata_confidence, play_count, skip_count, last_played, listened_time, favorite, rating, top_artist`;
+- `trigger.album`: `id, title, artist, artist_id, year, release_date, album_type, label, compilation, total_tracks, track_count, complete, has_artwork, genres, favorite`;
+- `trigger.artist`: `id, name, sort_name, musicbrainz_id, has_artwork, track_count, album_count, followed, favorite, play_count`;
+- `trigger.playlist`: `id, name, description, owner {id, name}, kind, smart, track_count, duration, visibility, collaborative, folder_id, created_at, updated_at` (only playlists the owner can open);
+- `trigger.download` (`job_id`): `id, state, provider, media, title, artist, uploader, source_url, failure_kind, message, attempts, max_attempts, priority, progress, requested_by {id, name}, track_id, created_at, started_at, finished_at` (owners with `acquisition.request`);
+- `trigger.device`: `id, name, type, client, client_version, last_active_at, online, active` (the owner's own devices);
+- `trigger.subscription`: `id, name, provider, source_kind, source_url, mode, acquisition_mode, schedule, enabled, playlist_id, last_sync_at, last_success_at, last_error, entries` (the owner's own);
+- `trigger.user`: `id, name, username`, plus `roles, permissions, active, created_at` for themselves, `users.manage` and system workflows;
+- `trigger.library` (`root_id`): `id, name, read_only, managed, enabled, files, last_scan_completed_at, free_bytes, total_bytes`, plus `path` for system workflows and `library.manage`.
+
+Entity values are read when first used and kept for the step. Entities never carry secrets (tokens, passwords, webhook addresses) or email addresses.
 
 ### Notifications
 

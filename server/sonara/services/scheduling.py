@@ -169,6 +169,11 @@ def record_result(db: Session, task_name: str, entity_id: uuid.UUID | None, *, e
         row.last_status = "failed" if error else "succeeded"
         row.last_error = error[:2000] if error else None
         db.flush()
+        if task_name.startswith("maintenance."):
+            from sonara.services import hooks
+
+            hooks.emit(db, "maintenance.completed", {"task": task_name, "status": row.last_status,
+                                                     "error": (error or "")[:500] or None})  # fmt: skip
         if error and failed_before:
             # Twice in a row is worth telling an administrator about; repeats merge while unread.
             from sonara.services import notifications
@@ -176,3 +181,33 @@ def record_result(db: Session, task_name: str, entity_id: uuid.UUID | None, *, e
             notifications.notify_permission(db, "system.view", "system",
                                             f"Background task \u201c{task_name}\u201d keeps failing", error[:500],
                                             data={"task": task_name}, group_key=f"task-failing:{task_name}")  # fmt: skip
+
+
+# --- background job failures (``job.failed``) -------------------------------------------------------------------
+
+JOB_FAILED_QUIET_S = 600  # one job.failed per task name per ten minutes
+_JOB_FAILED_KEY = "jobs:failed:"
+
+
+def report_task_failure(task_name: str, error: str) -> bool:
+    """Emit ``job.failed`` for a background task that raised (called from the worker's failure signal).
+
+    Sonara Flow's own tasks are left out (a workflow reacting to its own failures could loop), and repeats of the
+    same task are quiet for ten minutes. Never raises; returns whether the event was emitted."""
+    import logging
+
+    if not task_name or task_name.startswith("flow."):
+        return False
+    try:
+        from sonara.core.redis import get_redis
+        from sonara.db.session import session_scope
+        from sonara.services import hooks
+
+        if not get_redis().set(_JOB_FAILED_KEY + task_name, "1", nx=True, ex=JOB_FAILED_QUIET_S):
+            return False
+        with session_scope() as db:
+            hooks.emit(db, "job.failed", {"task": task_name, "error": error[:500]})
+        return True
+    except Exception:
+        logging.getLogger(__name__).warning("could not report a failed task", exc_info=True)
+        return False

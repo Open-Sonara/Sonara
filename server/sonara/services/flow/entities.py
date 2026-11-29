@@ -13,19 +13,86 @@ Adding a kind::
 
 Return ``None`` when the entity doesn't exist *or the viewer may not see it* (a restricted user's hidden tracks,
 someone else's private playlist). ``viewer`` is ``None`` for system workflows (they see everything).
+
+Values that cost a query of their own (a track's moods, its playlists, the owner's play count …) go in a
+:class:`LazyDict`: a plain ``dict`` whose costlier keys are computed the first time they're read, then kept. The
+kinds and their keys:
+
+* ``track`` (``track_id``): id, title, artist, artists, album, album_id, genres, genre, duration (s), year /
+  release_year, track_number, disc_number, explicit, composer, isrc, musicbrainz_recording_id, added_at,
+  version_tags, available / exists_locally, library {id, name}, library_root_id, codec, bitrate (kbps),
+  sample_rate (Hz), bit_depth, file_size (bytes), lossless, audio_quality (:func:`audio_quality`); lazily: bpm,
+  key ("A minor"), camelot, energy, danceability, moods, activities, languages, tags, version_types, subgenres,
+  genre_family, is_version, original_exists, original_track_id, has_music_video, has_duplicates, album_complete,
+  playlist_ids, missing_metadata, fingerprint_confidence, metadata_confidence (0-100), and the owner's listening:
+  play_count, skip_count, last_played, listened_time (s), favorite, rating, top_artist. For system workflows the
+  listening values are server totals (rating: the average; favorite: liked by anyone).
+* ``album`` (``album_id``): id, title, artist, artist_id, year, release_date, album_type, label, compilation,
+  total_tracks, track_count (tracks in the library), complete, has_artwork; lazily: genres, favorite.
+* ``artist`` (``artist_id``): id, name, sort_name, musicbrainz_id, has_artwork; lazily: track_count, album_count,
+  followed, favorite, play_count.
+* ``playlist`` (``playlist_id``): id, name, description, owner {id, name}, kind, smart, track_count, duration
+  (s), visibility, collaborative, folder_id, created_at, updated_at.
+* ``download`` (``job_id``, ``download_id``): id, state, provider, media, title, artist, uploader, source_url,
+  failure_kind, message, attempts, max_attempts, priority, progress, requested_by {id, name}, track_id,
+  created_at, started_at, finished_at.
+* ``device`` (``device_id``): id, name, type, client, client_version, last_active_at; lazily: online, active.
+* ``subscription`` (``subscription_id``): id, name, provider, source_kind, source_url, mode, acquisition_mode,
+  schedule, enabled, playlist_id, last_sync_at, last_success_at, last_error; lazily: entries.
+* ``user`` (``user_id``): id, name, username, and for themselves, people with users.manage and system
+  workflows: roles, permissions, active, created_at.
+* ``library`` (``root_id``, ``library_id``, ``library_root_id``): a library folder — id, name, read_only,
+  managed, enabled, files, last_scan_completed_at; lazily: free_bytes, total_bytes, and its path for system
+  workflows and people with library.manage.
+
+Secrets are never part of an entity: no tokens, passwords, webhook addresses or email addresses.
 """
 
 from __future__ import annotations
 
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
+from datetime import timedelta
+from pathlib import Path
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import exists, func, select
 from sqlalchemy.orm import Session
 
-from sonara.models import AudioFile, Genre, LibraryRoot, Track, TrackGenre, User
+from sonara.core.timeutil import utcnow
+from sonara.models import (
+    Album,
+    Artist,
+    AudioFeatures,
+    AudioFile,
+    Device,
+    DownloadJob,
+    DuplicateGroup,
+    DuplicateMember,
+    Favorite,
+    FollowedArtist,
+    Genre,
+    LibraryRoot,
+    ListeningEvent,
+    Mood,
+    Playlist,
+    PlaylistEntry,
+    RecordingVersionAssignment,
+    SourceSubscription,
+    SubscriptionEntry,
+    Tag,
+    Track,
+    TrackArtist,
+    TrackEnrichment,
+    TrackGenre,
+    TrackRecognition,
+    TrackTag,
+    TrackVideoLink,
+    User,
+    UserRating,
+    UserTrackStatistics,
+)
 from sonara.services import restrictions
 
 Loader = Callable[[Session, uuid.UUID, User | None], dict[str, Any] | None]
@@ -89,7 +156,126 @@ class Entities:
         return self._cache[cache_key]
 
 
-# --- starter loaders (the triggers builder adds album, artist, playlist, download, device …) -----------------
+class LazyDict(dict[str, Any]):
+    """A plain ``dict`` whose costlier keys are computed on first read and then kept.
+
+    Reading one key (``get``, ``[]``) computes only that key. Anything that looks at the whole dict (iterating,
+    ``keys()``, ``items()``, ``len``, copying, JSON) computes the rest first, so it always sees every key."""
+
+    __slots__ = ("_pending",)
+
+    def __init__(self, base: dict[str, Any], lazy: dict[str, Callable[[], Any]]) -> None:
+        super().__init__(base)
+        self._pending = {key: loader for key, loader in lazy.items() if key not in base}
+
+    def _load(self, key: object) -> None:
+        if not isinstance(key, str):
+            return
+        loader = self._pending.pop(key, None)
+        if loader is not None:
+            dict.__setitem__(self, key, loader())
+
+    def materialize(self) -> dict[str, Any]:
+        for key in list(self._pending):
+            self._load(key)
+        return dict(dict.items(self))
+
+    def __getitem__(self, key: str) -> Any:
+        self._load(key)
+        return dict.__getitem__(self, key)
+
+    def get(self, key: str, default: Any = None) -> Any:
+        self._load(key)
+        return dict.get(self, key, default)
+
+    def __contains__(self, key: object) -> bool:
+        return key in self._pending or dict.__contains__(self, key)
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self.materialize())
+
+    def __len__(self) -> int:
+        return dict.__len__(self) + len(self._pending)
+
+    def keys(self) -> Any:
+        return self.materialize().keys()
+
+    def items(self) -> Any:
+        return self.materialize().items()
+
+    def values(self) -> Any:
+        return self.materialize().values()
+
+    def copy(self) -> dict[str, Any]:
+        return self.materialize()
+
+    def __eq__(self, other: object) -> bool:
+        return self.materialize() == (other.materialize() if isinstance(other, LazyDict) else other)
+
+    __hash__ = None
+
+    def __repr__(self) -> str:
+        return f"LazyDict({dict.__repr__(self)}, pending={sorted(self._pending)})"
+
+
+def _once(compute: Callable[[], Any]) -> Callable[[], Any]:
+    """``compute`` run at most once (several lazy keys sharing one query)."""
+    box: list[Any] = []
+
+    def run() -> Any:
+        if not box:
+            box.append(compute())
+        return box[0]
+
+    return run
+
+
+def _iso(value: Any) -> str | None:
+    return value.isoformat() if value is not None else None
+
+
+def _ref(value: Any) -> str | None:
+    return str(value) if value is not None else None
+
+
+def _memo(db: Session, key: tuple[Any, ...], compute: Callable[[], Any]) -> Any:
+    """Values shared by every entity in a session (the genre tree, the owner's top artists)."""
+    memo: dict[tuple[Any, ...], Any] = db.info.setdefault("flow_entity_memo", {})
+    if key not in memo:
+        memo[key] = compute()
+    return memo[key]
+
+
+# --- audio quality -------------------------------------------------------------------------------------------
+
+AUDIO_QUALITIES = (("hires_lossless", "Hi-res lossless"), ("lossless", "Lossless"), ("high_lossy", "High-quality lossy"),
+                   ("low_lossy", "Low-quality lossy"))  # fmt: skip
+EFFICIENT_CODECS = frozenset({"aac", "opus", "vorbis"})
+
+
+def audio_quality(audio: AudioFile | None) -> str | None:
+    """The quality class of a file, from its codec, bit depth, sample rate and bitrate:
+
+    * ``hires_lossless`` — lossless with more than 16 bits or a sample rate above 48 kHz;
+    * ``lossless`` — other lossless files (CD quality);
+    * ``high_lossy`` — lossy at 256 kbps or more (192 kbps or more for AAC, Opus and Vorbis, which sound as good
+      at lower bitrates);
+    * ``low_lossy`` — lossy below that.
+
+    ``None`` when there's no file, or a lossy file's bitrate isn't known."""
+    if audio is None:
+        return None
+    if audio.lossless:
+        if (audio.bit_depth or 0) > 16 or (audio.sample_rate_hz or 0) > 48000:
+            return "hires_lossless"
+        return "lossless"
+    if not audio.bitrate_kbps:
+        return None
+    high = 192 if (audio.codec or "").lower() in EFFICIENT_CODECS else 256
+    return "high_lossy" if audio.bitrate_kbps >= high else "low_lossy"
+
+
+# --- track -----------------------------------------------------------------------------------------------------
 
 
 def _visible_track(track: Track, viewer: User | None) -> bool:
@@ -106,6 +292,24 @@ def _visible_track(track: Track, viewer: User | None) -> bool:
     return True
 
 
+def _genre_tree(db: Session) -> dict[uuid.UUID, tuple[str, uuid.UUID | None]]:
+    """Every genre's name and parent (the table is small; read once per session)."""
+    query = select(Genre.id, Genre.name, Genre.parent_id)
+    tree: dict[uuid.UUID, tuple[str, uuid.UUID | None]] = _memo(
+        db, ("genres",), lambda: {g: (n, p) for g, n, p in db.execute(query)}
+    )
+    return tree
+
+
+def _ancestors(tree: dict[uuid.UUID, tuple[str, uuid.UUID | None]], genre_id: uuid.UUID) -> list[uuid.UUID]:
+    out: list[uuid.UUID] = []
+    parent = tree.get(genre_id, ("", None))[1]
+    while parent is not None and parent not in out and len(out) < 16:
+        out.append(parent)
+        parent = tree.get(parent, ("", None))[1]
+    return out
+
+
 @entity("track", keys=("track_id",))
 def _track(db: Session, track_id: uuid.UUID, viewer: User | None) -> dict[str, Any] | None:
     track = db.get(Track, track_id)
@@ -113,15 +317,15 @@ def _track(db: Session, track_id: uuid.UUID, viewer: User | None) -> dict[str, A
         return None
     primary = [a.name for a in track.primary_artists]
     artists = [a.name for a in track.display_artists]
-    genres = list(
-        db.scalars(
-            select(Genre.name)
-            .join(TrackGenre, TrackGenre.genre_id == Genre.id)
-            .where(TrackGenre.track_id == track.id)
-            .group_by(Genre.name)
-            .order_by(func.max(TrackGenre.confidence).desc(), Genre.name)
-        )
-    )
+    genre_rows = db.execute(
+        select(Genre.id, Genre.name)
+        .join(TrackGenre, TrackGenre.genre_id == Genre.id)
+        .where(TrackGenre.track_id == track.id)
+        .group_by(Genre.id, Genre.name)
+        .order_by(func.max(TrackGenre.confidence).desc(), Genre.name)
+    ).all()
+    genres = [name for _, name in genre_rows]
+    genre_ids = [gid for gid, _ in genre_rows]
     audio = track.primary_audio_file
     library = None
     if audio is not None:
@@ -129,7 +333,7 @@ def _track(db: Session, track_id: uuid.UUID, viewer: User | None) -> dict[str, A
         if root is not None:
             library = {"id": str(root.id), "name": root.name}
     album = track.album
-    return {
+    base: dict[str, Any] = {
         "id": str(track.id),
         "title": track.title,
         "artist": ", ".join(primary or artists),
@@ -142,7 +346,9 @@ def _track(db: Session, track_id: uuid.UUID, viewer: User | None) -> dict[str, A
         "track_number": track.track_number,
         "disc_number": track.disc_number,
         "year": track.release_year,
+        "release_year": track.release_year,
         "explicit": track.explicit,
+        "composer": track.composer,
         "version_tags": list(track.version_tags or []),
         "isrc": track.isrc,
         "musicbrainz_recording_id": str(track.musicbrainz_recording_id)
@@ -150,9 +356,408 @@ def _track(db: Session, track_id: uuid.UUID, viewer: User | None) -> dict[str, A
         else None,
         "added_at": track.added_at.isoformat() if track.added_at else None,
         "codec": audio.codec if audio else None,
+        "bitrate": audio.bitrate_kbps if audio else None,
+        "sample_rate": audio.sample_rate_hz if audio else None,
+        "bit_depth": audio.bit_depth if audio else None,
+        "file_size": audio.size_bytes if audio else None,
+        "lossless": audio.lossless if audio else None,
+        "audio_quality": audio_quality(audio),
         "library": library,
+        "library_root_id": str(audio.library_root_id) if audio else None,
         "available": track.available,
+        "exists_locally": bool(track.available and audio is not None and audio.status == "present"),
     }
+    return LazyDict(base, _track_lazy(db, track, audio, genre_ids, viewer))
+
+
+def _track_lazy(db: Session, track: Track, audio: AudioFile | None, genre_ids: list[uuid.UUID],
+                viewer: User | None) -> dict[str, Callable[[], Any]]:  # fmt: skip
+    tid = track.id
+    features = _once(lambda: db.scalar(select(AudioFeatures).where(
+        AudioFeatures.audio_file_id == audio.id, AudioFeatures.status == "ok")) if audio is not None else None)  # fmt: skip
+
+    def feature(name: str, digits: int | None = None) -> Callable[[], Any]:
+        def get() -> Any:
+            row = features()
+            value = getattr(row, name) if row is not None else None
+            return round(value, digits) if isinstance(value, float) and digits is not None else value
+
+        return get
+
+    def key() -> str | None:
+        row = features()
+        if row is None or not row.musical_key:
+            return None
+        return f"{row.musical_key} {row.mode}" if row.mode else row.musical_key
+
+    moods = _once(lambda: _moods(db, tid))
+    versions = _once(lambda: _version_info(db, track))
+    stats = _once(lambda: _listening(db, tid, viewer))
+
+    def genre_family() -> list[str]:
+        tree = _genre_tree(db)
+        ids = list(dict.fromkeys([g for gid in genre_ids for g in (gid, *_ancestors(tree, gid))]))
+        return [tree[g][0] for g in ids if g in tree]
+
+    def subgenres() -> list[str]:
+        tree = _genre_tree(db)
+        return [tree[g][0] for g in genre_ids if g in tree and tree[g][1] is not None]
+
+    def tags() -> list[str]:
+        query = select(Tag.name).join(TrackTag, TrackTag.tag_id == Tag.id).where(TrackTag.track_id == tid)
+        return list(db.scalars(query.order_by(Tag.name)))
+
+    def version_types() -> list[str]:
+        query = select(RecordingVersionAssignment.version_slug).where(
+            RecordingVersionAssignment.track_id == tid, RecordingVersionAssignment.status != "rejected"
+        )
+        return list(db.scalars(query.order_by(RecordingVersionAssignment.version_slug)))
+
+    def has_music_video() -> bool:
+        found = exists().where(TrackVideoLink.track_id == tid, TrackVideoLink.status == "confirmed")
+        return bool(db.scalar(select(found)))
+
+    def has_duplicates() -> bool:
+        found = exists().where(DuplicateMember.track_id == tid, DuplicateMember.group_id == DuplicateGroup.id,
+                               DuplicateGroup.status == "open")  # fmt: skip
+        return bool(db.scalar(select(found)))
+
+    return {
+        "bpm": feature("bpm", 1),
+        "key": key,
+        "camelot": feature("camelot"),
+        "energy": feature("energy", 3),
+        "danceability": feature("danceability", 3),
+        "moods": lambda: moods()[0],
+        "activities": lambda: moods()[1],
+        "languages": lambda: _languages(db, tid),
+        "tags": tags,
+        "version_types": version_types,
+        "subgenres": subgenres,
+        "genre_family": genre_family,
+        "is_version": lambda: versions()[0],
+        "original_exists": lambda: versions()[1],
+        "original_track_id": lambda: versions()[2],
+        "has_music_video": has_music_video,
+        "has_duplicates": has_duplicates,
+        "album_complete": lambda: _album_complete(db, track.album),
+        "playlist_ids": lambda: _playlists_with(db, tid, viewer),
+        "missing_metadata": lambda: _missing_metadata(db, track, audio, genre_ids),
+        "fingerprint_confidence": lambda: _fingerprint_confidence(db, tid),
+        "metadata_confidence": lambda: _metadata_confidence(db, tid),
+        "play_count": lambda: stats()["play_count"],
+        "skip_count": lambda: stats()["skip_count"],
+        "last_played": lambda: stats()["last_played"],
+        "listened_time": lambda: stats()["listened_time"],
+        "favorite": lambda: _favorite(db, "track", tid, viewer),
+        "rating": lambda: _rating(db, tid, viewer),
+        "top_artist": lambda: _top_artist(db, track, viewer),
+    }
+
+
+def _moods(db: Session, track_id: uuid.UUID) -> tuple[list[str], list[str]]:
+    from sonara.services.metadata import categories
+
+    ids = categories.effective_moods(db, [track_id]).get(track_id, [])
+    if not ids:
+        return [], []
+    rows = db.execute(
+        select(Mood.name, Mood.kind).where(Mood.id.in_(ids)).order_by(Mood.position, Mood.name)
+    ).all()
+    return [n for n, k in rows if k == "mood"], [n for n, k in rows if k == "activity"]
+
+
+def _languages(db: Session, track_id: uuid.UUID) -> list[str]:
+    from sonara.services.metadata import categories
+
+    return [code for code, _, _ in categories.effective_languages(db, [track_id]).get(track_id, [])]
+
+
+def _version_info(db: Session, track: Track) -> tuple[bool, bool | None, str | None]:
+    """(is a version, its original is in the library — ``None`` for originals, the original's id)."""
+    from sonara.services.versions import views
+
+    info = views.track_versions(db, track)
+    mine = {a.version_slug for a in info.types if a.status != "rejected"}
+    from sonara.services.versions.service import types_map
+
+    known = types_map(db)
+    is_version = bool(mine) and not all(known[s].category == "original" for s in mine if s in known)
+    if not is_version:
+        return False, None, None
+    original = info.original
+    return True, not info.original_missing, str(original.id) if original is not None else None
+
+
+def _album_complete(db: Session, album: Album | None) -> bool | None:
+    if album is None or not album.total_tracks:
+        return None
+    present = db.scalar(select(func.count(func.distinct(func.coalesce(Track.disc_number, 1) * 1000 + Track.track_number)))
+                        .where(Track.album_id == album.id, Track.available.is_(True), Track.track_number.isnot(None)))  # fmt: skip
+    return int(present or 0) >= album.total_tracks
+
+
+def _playlists_with(db: Session, track_id: uuid.UUID, viewer: User | None) -> list[str]:
+    query = (select(Playlist.id).join(PlaylistEntry, PlaylistEntry.playlist_id == Playlist.id)
+             .where(PlaylistEntry.track_id == track_id).distinct())  # fmt: skip
+    if viewer is not None:
+        from sonara.services.playlists import visible_clause
+
+        query = query.where(visible_clause(viewer))
+    return [str(p) for p in db.scalars(query.limit(500))]
+
+
+MISSING_FIELDS = (("title", "Title"), ("artist", "Artist"), ("album", "Album"), ("year", "Year"),
+                  ("genre", "Genre"), ("artwork", "Artwork"))  # fmt: skip
+
+
+def _missing_metadata(
+    db: Session, track: Track, audio: AudioFile | None, genre_ids: list[uuid.UUID]
+) -> list[str]:
+    """Which of title, artist, album, year, genre and artwork a track lacks. A title only taken from the file name
+    and the placeholder "Unknown Artist" count as missing."""
+    from sonara.services.library.catalog import UNKNOWN_ARTIST
+
+    out = []
+    if not track.title or (track.field_sources or {}).get("title") in (None, "filename"):
+        out.append("title")
+    names = [a.name for a in track.primary_artists]
+    if not names or all(n == UNKNOWN_ARTIST for n in names):
+        out.append("artist")
+    if track.album_id is None:
+        out.append("album")
+    if track.release_year is None:
+        out.append("year")
+    if not genre_ids:
+        out.append("genre")
+    album = track.album
+    if not ((album is not None and album.artwork_id) or (audio is not None and audio.artwork_id)):
+        out.append("artwork")
+    return out
+
+
+def _fingerprint_confidence(db: Session, track_id: uuid.UUID) -> int | None:
+    """How sure audio recognition was (0-100): the applied match, else the best candidate of the latest attempt."""
+    row = db.scalar(select(TrackRecognition).where(TrackRecognition.track_id == track_id)
+                    .order_by(TrackRecognition.updated_at.desc()).limit(1))  # fmt: skip
+    if row is None:
+        return None
+    score = row.best_score
+    if row.status == "applied" and row.applied_recording_id is not None:
+        applied = next(
+            (c for c in row.candidates or [] if str(c.get("recording_id")) == str(row.applied_recording_id)),
+            None,
+        )
+        if applied is not None and applied.get("score") is not None:
+            score = float(applied["score"])
+    return None if score is None else max(0, min(100, round(score * 100)))
+
+
+def _metadata_confidence(db: Session, track_id: uuid.UUID) -> int | None:
+    """How well the track matched its metadata provider (MusicBrainz match score, 0-100), when it was looked up."""
+    score = db.scalar(select(func.max(TrackEnrichment.score)).where(TrackEnrichment.track_id == track_id,
+                                                                    TrackEnrichment.status.in_(("matched", "review"))))  # fmt: skip
+    return int(score) if score is not None else None
+
+
+def _listening(db: Session, track_id: uuid.UUID, viewer: User | None) -> dict[str, Any]:
+    """The owner's counts for a track (server totals for system workflows)."""
+    query = select(func.coalesce(func.sum(UserTrackStatistics.play_count), 0),
+                   func.coalesce(func.sum(UserTrackStatistics.skip_count), 0),
+                   func.coalesce(func.sum(UserTrackStatistics.total_listened_ms), 0),
+                   func.max(UserTrackStatistics.last_played_at)).where(UserTrackStatistics.track_id == track_id)  # fmt: skip
+    if viewer is not None:
+        query = query.where(UserTrackStatistics.user_id == viewer.id)
+    plays, skips, listened_ms, last = db.execute(query).one()
+    return {"play_count": int(plays), "skip_count": int(skips), "listened_time": round(int(listened_ms) / 1000),
+            "last_played": _iso(last)}  # fmt: skip
+
+
+def _favorite(db: Session, entity_type: str, entity_id: uuid.UUID, viewer: User | None) -> bool:
+    query = select(exists().where(Favorite.entity_type == entity_type, Favorite.entity_id == entity_id,
+                                  *((Favorite.user_id == viewer.id,) if viewer is not None else ())))  # fmt: skip
+    return bool(db.scalar(query))
+
+
+def _rating(db: Session, track_id: uuid.UUID, viewer: User | None) -> float | None:
+    if viewer is not None:
+        rating = db.scalar(select(UserRating.rating).where(UserRating.user_id == viewer.id,
+                                                           UserRating.track_id == track_id))  # fmt: skip
+        return int(rating) if rating is not None else None
+    average = db.scalar(select(func.avg(UserRating.rating)).where(UserRating.track_id == track_id))
+    return round(float(average), 1) if average is not None else None
+
+
+TOP_ARTISTS = 20
+TOP_ARTIST_DAYS = 90
+
+
+def top_artists(db: Session, viewer: User | None) -> set[uuid.UUID]:
+    """The owner's 20 most played artists over 90 days (the whole server's for system workflows)."""
+
+    def compute() -> set[uuid.UUID]:
+        since = utcnow() - timedelta(days=TOP_ARTIST_DAYS)
+        query = (select(TrackArtist.artist_id).join(ListeningEvent, ListeningEvent.track_id == TrackArtist.track_id)
+                 .where(TrackArtist.role == "primary", ListeningEvent.counted.is_(True), ListeningEvent.started_at >= since)
+                 .group_by(TrackArtist.artist_id).order_by(func.count().desc(), TrackArtist.artist_id).limit(TOP_ARTISTS))  # fmt: skip
+        if viewer is not None:
+            query = query.where(ListeningEvent.user_id == viewer.id)
+        return set(db.scalars(query))
+
+    return set(_memo(db, ("top_artists", viewer.id if viewer is not None else None), compute))
+
+
+def _top_artist(db: Session, track: Track, viewer: User | None) -> bool:
+    top = top_artists(db, viewer)
+    return any(a.id in top for a in track.primary_artists)
+
+
+# --- album and artist ------------------------------------------------------------------------------------------
+
+
+def _visible_album(db: Session, album_id: uuid.UUID, viewer: User | None) -> bool:
+    if viewer is None or not restrictions.of(viewer).active:
+        return True
+    tracks = db.scalars(select(Track).where(Track.album_id == album_id).limit(200))
+    return any(_visible_track(t, viewer) for t in tracks)
+
+
+@entity("album", keys=("album_id",))
+def _album(db: Session, album_id: uuid.UUID, viewer: User | None) -> dict[str, Any] | None:
+    album = db.get(Album, album_id)
+    if album is None or not _visible_album(db, album.id, viewer):
+        return None
+    count = int(db.scalar(select(func.count()).select_from(Track).where(Track.album_id == album.id,
+                                                                        Track.available.is_(True))) or 0)  # fmt: skip
+    base = {
+        "id": str(album.id), "title": album.title, "artist": album.album_artist.name if album.album_artist else None,
+        "artist_id": str(album.album_artist_id), "year": album.release_year, "release_date": _iso(album.release_date),
+        "album_type": album.album_type, "label": album.label, "compilation": album.compilation,
+        "total_tracks": album.total_tracks, "track_count": count, "complete": _album_complete(db, album),
+        "has_artwork": album.artwork_id is not None,
+    }  # fmt: skip
+    return LazyDict(base, {
+        "genres": lambda: list(db.scalars(select(Genre.name).join(TrackGenre, TrackGenre.genre_id == Genre.id)
+                                          .join(Track, Track.id == TrackGenre.track_id).where(Track.album_id == album.id)
+                                          .group_by(Genre.name).order_by(func.count().desc(), Genre.name).limit(20))),
+        "favorite": lambda: _favorite(db, "album", album.id, viewer),
+    })  # fmt: skip
+
+
+@entity("artist", keys=("artist_id",))
+def _artist(db: Session, artist_id: uuid.UUID, viewer: User | None) -> dict[str, Any] | None:
+    artist = db.get(Artist, artist_id)
+    if artist is None:
+        return None
+    base = {"id": str(artist.id), "name": artist.name, "sort_name": artist.sort_name,
+            "musicbrainz_id": _ref(artist.musicbrainz_id), "has_artwork": artist.artwork_id is not None}  # fmt: skip
+
+    def play_count() -> int:
+        query = (select(func.coalesce(func.sum(UserTrackStatistics.play_count), 0))
+                 .join(TrackArtist, TrackArtist.track_id == UserTrackStatistics.track_id)
+                 .where(TrackArtist.artist_id == artist.id, TrackArtist.role == "primary"))  # fmt: skip
+        if viewer is not None:
+            query = query.where(UserTrackStatistics.user_id == viewer.id)
+        return int(db.scalar(query) or 0)
+
+    def followed() -> bool:
+        query = select(exists().where(FollowedArtist.artist_id == artist.id,
+                                      *((FollowedArtist.user_id == viewer.id,) if viewer is not None else ())))  # fmt: skip
+        return bool(db.scalar(query))
+
+    return LazyDict(base, {
+        "track_count": lambda: int(db.scalar(select(func.count(func.distinct(TrackArtist.track_id)))
+                                             .join(Track, Track.id == TrackArtist.track_id)
+                                             .where(TrackArtist.artist_id == artist.id, Track.available.is_(True))) or 0),
+        "album_count": lambda: int(db.scalar(select(func.count()).select_from(Album)
+                                             .where(Album.album_artist_id == artist.id)) or 0),
+        "followed": followed,
+        "favorite": lambda: _favorite(db, "artist", artist.id, viewer),
+        "play_count": play_count,
+    })  # fmt: skip
+
+
+# --- playlist, download, device, subscription ------------------------------------------------------------------
+
+
+@entity("playlist", keys=("playlist_id",))
+def _playlist(db: Session, playlist_id: uuid.UUID, viewer: User | None) -> dict[str, Any] | None:
+    from sonara.services.playlists import can_view
+
+    playlist = db.get(Playlist, playlist_id)
+    if playlist is None or (viewer is not None and not can_view(db, playlist, viewer)):
+        return None
+    owner = playlist.owner
+    return {
+        "id": str(playlist.id), "name": playlist.name, "description": playlist.description,
+        "owner": {"id": str(owner.id), "name": owner.display_name} if owner is not None else None,
+        "kind": playlist.kind, "smart": playlist.kind == "smart", "track_count": playlist.entry_count,
+        "duration": round(playlist.duration_ms / 1000), "visibility": playlist.visibility,
+        "collaborative": playlist.collaborative, "folder_id": _ref(playlist.folder_id),
+        "created_at": _iso(playlist.created_at), "updated_at": _iso(playlist.updated_at),
+    }  # fmt: skip
+
+
+def _person(db: Session, user_id: uuid.UUID | None) -> dict[str, Any] | None:
+    user = db.get(User, user_id) if user_id is not None else None
+    return {"id": str(user.id), "name": user.display_name} if user is not None else None
+
+
+@entity("download", keys=("job_id", "download_id"))
+def _download(db: Session, job_id: uuid.UUID, viewer: User | None) -> dict[str, Any] | None:
+    job = db.get(DownloadJob, job_id)
+    if job is None or (viewer is not None and not viewer.has_permission("acquisition.request")):
+        return None
+    return {
+        "id": str(job.id), "state": job.state, "provider": job.provider, "media": job.media, "title": job.title,
+        "artist": job.artist, "uploader": job.uploader, "source_url": job.source_url, "failure_kind": job.failure_kind,
+        "message": job.message, "attempts": job.attempts, "max_attempts": job.max_attempts, "priority": job.priority,
+        "progress": job.progress, "requested_by": _person(db, job.requested_by_id), "track_id": _ref(job.result_track_id),
+        "created_at": _iso(job.created_at), "started_at": _iso(job.started_at), "finished_at": _iso(job.finished_at),
+    }  # fmt: skip
+
+
+@entity("device", keys=("device_id",))
+def _device(db: Session, device_id: uuid.UUID, viewer: User | None) -> dict[str, Any] | None:
+    device = db.get(Device, device_id)
+    if device is None or (viewer is not None and device.user_id != viewer.id):
+        return None
+    base = {"id": str(device.id), "name": device.name, "type": device.device_type, "client": device.client_name,
+            "client_version": device.client_version, "last_active_at": _iso(device.last_active_at)}  # fmt: skip
+
+    def online() -> bool:
+        from sonara.services import connect
+
+        try:
+            return device.id in connect.online_ids(device.user_id, [device.id])
+        except Exception:
+            return False
+
+    def active() -> bool:
+        from sonara.services import connect
+
+        return connect.active_device(device.user_id) == device.id
+
+    return LazyDict(base, {"online": online, "active": active})
+
+
+@entity("subscription", keys=("subscription_id",))
+def _subscription(db: Session, subscription_id: uuid.UUID, viewer: User | None) -> dict[str, Any] | None:
+    sub = db.get(SourceSubscription, subscription_id)
+    if sub is None or (viewer is not None and sub.owner_id != viewer.id):
+        return None
+    base = {
+        "id": str(sub.id), "name": sub.name, "provider": sub.provider, "source_kind": sub.source_kind,
+        "source_url": sub.source_url, "mode": sub.mode, "acquisition_mode": sub.acquisition_mode,
+        "schedule": sub.schedule, "enabled": sub.enabled, "playlist_id": _ref(sub.playlist_id),
+        "last_sync_at": _iso(sub.last_sync_at), "last_success_at": _iso(sub.last_success_at),
+        "last_error": sub.last_error,
+    }  # fmt: skip
+    return LazyDict(base, {"entries": lambda: int(db.scalar(select(func.count()).select_from(SubscriptionEntry).where(
+        SubscriptionEntry.subscription_id == sub.id, SubscriptionEntry.removed_at.is_(None))) or 0)})  # fmt: skip
+
+
+# --- user and library folder -----------------------------------------------------------------------------------
 
 
 @entity("user", keys=("user_id",))
@@ -163,7 +768,9 @@ def _user(db: Session, user_id: uuid.UUID, viewer: User | None) -> dict[str, Any
     out: dict[str, Any] = {"id": str(user.id), "name": user.display_name, "username": user.username}
     if viewer is None or viewer.id == user.id or viewer.has_permission("users.manage"):
         out["roles"] = user.role_codes
+        out["permissions"] = sorted(user.permission_codes)
         out["active"] = user.is_active
+        out["created_at"] = _iso(user.created_at)
     return out
 
 
@@ -177,5 +784,17 @@ def _library(db: Session, root_id: uuid.UUID, viewer: User | None) -> dict[str, 
         if rules.library_root_ids and root.id not in rules.library_root_ids:
             return None
     files = db.scalar(select(func.count()).select_from(AudioFile).where(AudioFile.library_root_id == root.id))
-    return {"id": str(root.id), "name": root.name, "read_only": root.read_only, "managed": root.managed,
-            "files": int(files or 0)}  # fmt: skip
+    base: dict[str, Any] = {"id": str(root.id), "name": root.name, "read_only": root.read_only, "managed": root.managed,
+                            "enabled": root.enabled, "files": int(files or 0),
+                            "last_scan_completed_at": _iso(root.last_scan_completed_at)}  # fmt: skip
+    if viewer is None or viewer.has_permission("library.manage"):
+        base["path"] = root.path
+    usage = _once(lambda: _disk(root.path))
+    return LazyDict(base, {"free_bytes": lambda: usage()[0], "total_bytes": lambda: usage()[1]})
+
+
+def _disk(path: str) -> tuple[int | None, int | None]:
+    from sonara.core.paths import directory_health
+
+    health = directory_health(Path(path))
+    return health.free_bytes, health.total_bytes

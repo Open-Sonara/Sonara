@@ -576,6 +576,12 @@ def add_tracks(
         sample = [{"title": snapshots[i][0], "artist": snapshots[i][1]} for i in ids[:5] if i in snapshots]
         record_activity(db, playlist, user, "tracks_added", {"count": len(ids), "tracks": sample}, merge=True)
         _tell_owner(db, playlist, user, "added", len(ids))
+        from sonara.services import hooks
+
+        for track_id, entry_id in zip(ids, entry_ids, strict=True):
+            hooks.emit(db, "playlist.track_added", {"playlist_id": str(playlist.id), "track_id": str(track_id),
+                                                    "entry_id": str(entry_id), "added_by_id": str(user.id)},
+                       user_id=playlist.owner_id)  # fmt: skip
     return AddResult(len(ids), skipped, entry_ids)
 
 
