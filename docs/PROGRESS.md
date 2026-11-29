@@ -219,5 +219,5 @@ An audit of §36–39 against the code found parts that weren't built. This phas
 
 ## Known gaps / decisions pending
 - GitHub Actions: Publish images runs when a version tag is pushed (images, then the GitHub release with that version's CHANGELOG section) and by hand on main (`:edge`). CI runs by hand (`workflow_dispatch`); the maintainer switches automatic CI on pushes to main back on. Jobs use GitHub-hosted runners unless the repository variable `CI_RUNNER` is `self-hosted` (`.github/runner/`: setup script and notes for our own machines). Docker is not available on the primary development machine; container builds are checked by Publish images (multi-arch builds passed on 2026-11-28).
-- New container packages on ghcr.io start private: `sonara-server`, `sonara-web` and `sonara-gateway` are made public by the maintainer in each package's settings (no API for it).
+- The container packages on ghcr.io (`sonara-server`, `sonara-web`, `sonara-gateway`) are public since 2026-11-28. New packages start private: a new image needs the same switch in its package settings (organization owners only; no API for it).
 - Symlink-escape unit test is skipped on Windows (symlinks need elevated rights); it runs in CI on Linux.
