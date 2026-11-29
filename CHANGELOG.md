@@ -4,6 +4,8 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-11-29
+
 ### Added
 - Duplicates: the copies a merge doesn't keep can move to a **backup folder** Sonara doesn't scan, for merges you make (the dialog asks) and automatic decisions (Settings → Duplicates → "Move the other copies out of the library", with any rule, not only "keep the best"). The duplicates page lists them under **Backed up**, with where each one was, and **Put back in the library** returns a file to its place and scans the library. The folder is Sonara's quarantine folder unless you choose one (Settings → Duplicates → Backup folder); it must be outside every library, inbox folder and the downloads folder, and Sonara checks again before each move. `GET /library/duplicates/backups`, `POST /library/duplicates/backups/{id}/restore`, settings `move_files` and `backup_folder` (migration 0046).
 - Nightcore, sped up, slowed and daycore versions get synced lyrics even when LRCLIB has none for them: the original's lyrics (word timings too) are retimed by how much faster or slower the version plays, worked out from the two lengths. The lyrics panel says so; nudge the timing or sync it yourself if it drifts, and the version's own lyrics replace them once LRCLIB has some.
