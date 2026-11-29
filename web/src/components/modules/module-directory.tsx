@@ -131,6 +131,11 @@ function DirectoryCard({ dir }: { dir: ModuleDirectory }) {
           </ul>
         </details>
       )}
+      {(dir.newer ?? 0) > 0 && (
+        <p className="text-xs text-muted-foreground" data-testid="directory-newer">
+          {dir.newer} entr{dir.newer === 1 ? "y needs" : "ies need"} a newer version of Sonara
+        </p>
+      )}
     </li>
   );
 }

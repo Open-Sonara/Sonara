@@ -4111,6 +4111,8 @@ export interface ModuleDirectory {
   theme_count?: number;
   template_count?: number;
   skipped: { position: number; id: string | null; problems: string[] }[];
+  /** Entries of a type or template kind this version of Sonara doesn't know (from a newer Sonara); left out. Older servers leave it out. */
+  newer?: number;
 }
 
 export interface DirectoryRelease {

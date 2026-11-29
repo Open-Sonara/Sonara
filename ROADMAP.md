@@ -199,6 +199,14 @@ Lyrics that light up word by word, and a way for people to sync them themselves 
 - Sharing to LRCLIB from Sonara (off by default, administrator switch and permission, never for demo guests): publish a Lyricsfile through LRCLIB's anonymous proof-of-work API, report wrong lyrics. Publishing is permanent, and Sonara says so first.
 - An optional automatic sync module (Sonara-Modules, off by default): vocal separation and forced alignment on the server, with a new module permission to hand word timings back. Its drafts go through the editor before they can be shared.
 
+## Phase 29 — Sonara Flow (§49)
+A visual automation engine: people build workflows from triggers, conditions, logic, data steps and actions, and Sonara runs them in the background, safely and durably:
+- A drag-and-drop editor (canvas, palette, settings built from each step's fields, groups, notes, variables, undo, autosave, validation, test runs that simulate destructive steps) and a simpler rule builder (When → Only if → Then) that saves the same kind of workflow.
+- Triggers for every Sonara event (library, acquisition, playback, your own actions, system), schedules, manual runs from track, album, artist and playlist menus, and signed webhooks. Conditions on metadata, audio, files, listening history and context, with nested and/or/not.
+- Actions that call Sonara's own services with the same permission checks as doing it by hand: library, discovery, acquisition (authorized sources only), playlists, playback, notifications and system maintenance.
+- A durable engine: every step stored, waits and approvals that hold no worker, retries, For Each, Parallel and Merge, sub-workflows, and protection against loops (depth, origin tracking, rate limits, cooldowns, automatic suspension) plus an emergency stop.
+- Sharing, run history, approvals, export and import with a review, workflow templates from Open-Sonara/Sonara-Templates through the registry, and module-provided triggers and actions.
+
 ## Demo mode
 `SONARA_DEMO_MODE` runs a public demo with temporary guest accounts that can't bring content in, take files out or change what other people see.
 

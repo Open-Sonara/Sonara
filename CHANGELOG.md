@@ -42,6 +42,7 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 - Your Library: right-clicking the list outside an entry offers what + does: create a playlist, smart playlist, folder or divider, import, subscribe, add a shortcut.
 
 ### Changed
+- Settings → Modules: registry entries of a type or template kind this version doesn't know (a newer Sonara's, such as Sonara Flow's workflow templates on older servers) are counted as "need a newer version of Sonara" instead of being listed as entries that couldn't be read.
 - Duplicates: "Merge…" is now "Resolve…", and its dialog asks which copy to keep ("Keep this copy").
 - Administrators can download from any source they ask for (songs, music videos, wishlist and original requests, their imports and subscriptions) without authorizing it first. Settings → Acquisition → "Administrators can download from any source" turns it off. Everyone else, and automatic downloads, still need an authorized source.
 - Rows that scroll sideways, Your Library's filters and tab strips too wide for the window, scroll with the mouse wheel.

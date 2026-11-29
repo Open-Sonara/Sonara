@@ -32,7 +32,7 @@ import logging
 import re
 import time
 from datetime import UTC, datetime
-from typing import Any, Literal
+from typing import Any, Literal, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 from sqlalchemy import select
@@ -163,6 +163,23 @@ class TemplateEntry(ThemeEntry):
 
 
 MODELS: dict[str, type[Entry]] = {"module": Entry, "theme": ThemeEntry, "template": TemplateEntry}
+TEMPLATE_KINDS = frozenset(get_args(TemplateEntry.model_fields["kind"].annotation))
+# An entry type or template kind that looks like a name but isn't one this version knows comes from a newer Sonara:
+# it is counted (``newer``), not reported as unreadable.
+_NAME = re.compile(r"[a-z][a-z0-9_-]{0,39}")
+
+
+def _newer(item: dict[str, Any]) -> bool:
+    kind = item.get("type", "module")
+    if isinstance(kind, str) and kind not in MODELS:
+        return bool(_NAME.fullmatch(kind))
+    sub = item.get("kind")
+    return (
+        kind == "template"
+        and isinstance(sub, str)
+        and sub not in TEMPLATE_KINDS
+        and bool(_NAME.fullmatch(sub))
+    )
 
 
 # --- configuration and signatures -----------------------------------------------------------------------------
@@ -292,7 +309,11 @@ def parse_registry(data: Any) -> dict[str, Any]:
     out: dict[str, list[dict[str, Any]]] = {"modules": [], "themes": [], "templates": []}
     skipped: list[dict[str, Any]] = []
     seen: set[tuple[str, str]] = set()
+    newer = 0
     for position, item in enumerate(data["entries"][:3000]):
+        if isinstance(item, dict) and _newer(item):
+            newer += 1
+            continue
         kind = item.get("type", "module") if isinstance(item, dict) else None
         model = MODELS.get(str(kind))
         if model is None:
@@ -317,7 +338,7 @@ def parse_registry(data: Any) -> dict[str, Any]:
         dumped["directory"] = "registry"
         out[TYPES[str(kind)]].append(dumped)
     return {"name": str(data.get("name") or "Sonara registry")[:100], "updated_at": data.get("updated_at"), **out,
-            "skipped": skipped}  # fmt: skip
+            "skipped": skipped, "newer": newer}  # fmt: skip
 
 
 def _empty(kind: Kind, url: str | None, *, error: str | None = None) -> dict[str, Any]:
@@ -416,7 +437,8 @@ def listing(db: Session, states: dict[Kind, dict[str, Any]]) -> dict[str, Any]:
                 )
             else:
                 earlier[e["id"]] = kind
-        directories.append({**public, "skipped": skipped, "module_count": len(states[kind]["modules"]),
+        directories.append({**public, "skipped": skipped, "newer": int(public.get("newer") or 0),
+                            "module_count": len(states[kind]["modules"]),
                             "theme_count": len(states[kind].get("themes") or []),
                             "template_count": len(states[kind].get("templates") or [])})  # fmt: skip
     modules = []

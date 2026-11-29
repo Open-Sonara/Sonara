@@ -212,13 +212,19 @@ def test_one_registry_for_modules_themes_and_templates(admin: ApiClient, client:
     reg.add({"type": "theme", "id": forged["id"], "name": "Totally Official", **common,
              "releases": [reg.release("forged.json", forged)]}, official=False, forged=True)  # fmt: skip
     reg.add({"type": "widget-thing", "id": "x.y.z", "name": "?", "releases": []}, official=False)
+    reg.add({"type": "template", "kind": "future_kind", "id": "x.y.future", "name": "Later", **common,
+             "releases": []}, official=False)  # fmt: skip
+    reg.add({"type": "template", "kind": "Not a kind!", "id": "x.y.broken", "name": "Broken", **common,
+             "releases": []}, official=False)  # fmt: skip
     reg.publish()
 
     # Modules from the registry show up with the other directories; official by the entry's signature.
     modules = admin.get("/api/v1/modules/registry").json()
     directory = next(d for d in modules["directories"] if d["kind"] == "registry")
     assert directory["verified"] and directory["theme_count"] == 2 and directory["template_count"] == 3
-    assert any("unknown type" in p for s in directory["skipped"] for p in s["problems"])
+    # A type or template kind from a newer Sonara is counted, not reported as unreadable; a broken one is.
+    assert directory["newer"] == 2
+    assert [s["id"] for s in directory["skipped"]] == ["x.y.broken"]
     [hello] = modules["modules"]
     assert hello["official"] and hello["directory"] == "registry"
 
