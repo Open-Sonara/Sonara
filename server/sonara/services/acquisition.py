@@ -437,6 +437,45 @@ def clear_finished(db: Session) -> int:
     return int(getattr(result, "rowcount", 0) or 0)
 
 
+def bulk(db: Session, action: str, *, ids: list[uuid.UUID] | None, states: list[str] | None) -> int:
+    """Apply ``action`` to the picked jobs (``ids``) or to every job in ``states``; returns how many it changed.
+
+    ``cancel`` stops queued, waiting and running downloads; ``retry`` requeues failed and cancelled ones (one per
+    source); ``remove`` takes them off the list (running ones are cancelled instead, and go with the next removal);
+    ``approve`` starts downloads waiting for approval.
+    """
+    stmt = select(DownloadJob)
+    stmt = (
+        stmt.where(DownloadJob.id.in_(ids))
+        if ids is not None
+        else stmt.where(DownloadJob.state.in_(states or []))
+    )
+    jobs = list(
+        db.scalars(stmt.order_by(DownloadJob.created_at, DownloadJob.id).with_for_update(skip_locked=True))
+    )
+    changed = 0
+    for job in jobs:
+        if action == "cancel" and job.state in ACTIVE_JOB_STATES:
+            cancel(db, job)
+        elif action == "retry" and job.state in ("failed", "cancelled"):
+            try:
+                retry(db, job)
+            except Conflict:  # another job for this source is already queued
+                continue
+        elif action == "approve" and job.state == "awaiting_approval":
+            approve(db, job)
+        elif action == "remove":
+            if job.state in RUNNING_STATES:
+                cancel(db, job)  # its worker stops at the next progress report
+            else:
+                db.delete(job)
+        else:
+            continue
+        changed += 1
+    db.flush()
+    return changed
+
+
 def clear_all(db: Session) -> int:
     """Empty the download list: running downloads are cancelled (they stop at their next progress report and
     disappear with the next clear), everything else is removed. Files already in the library stay."""

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Download, Eraser, Pause, Play, Plus, RotateCw, Trash2 } from "lucide-react";
+import { Ban, Check, Download, Eraser, Pause, Play, Plus, RotateCw, Trash2, X } from "lucide-react";
 import { useState, useEffect } from "react";
 import { toast } from "sonner";
 import { AddDownloadDialog } from "@/components/downloads/add-download-dialog";
@@ -10,6 +10,7 @@ import { DownloadRow } from "@/components/downloads/download-row";
 import { PageHeader } from "@/components/layout/page-header";
 import { RequirePermission } from "@/components/settings/settings-nav";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { EmptyState, ErrorState, ListSkeleton } from "@/components/ui/states";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -19,7 +20,10 @@ import { queryKeys } from "@/lib/api/query-keys";
 import type { Download as DownloadJob, DownloadState } from "@/lib/api/types";
 import { useCurrentUser } from "@/lib/auth/auth-provider";
 import { hasPermission } from "@/lib/auth/permissions";
-import { ACTIVE_DOWNLOAD_STATES, FINISHED_DOWNLOAD_STATES, downloadsPollInterval } from "@/lib/downloads/format";
+import { ACTIVE_DOWNLOAD_STATES, DOWNLOAD_STATE_LABELS, FINISHED_DOWNLOAD_STATES, downloadsPollInterval } from "@/lib/downloads/format";
+
+type BulkAction = "cancel" | "retry" | "remove" | "approve";
+const BULK_DONE: Record<BulkAction, string> = { cancel: "cancelled", retry: "queued again", remove: "removed", approve: "approved" };
 
 type Filter = "all" | "active" | "approval" | "failed" | "finished";
 
@@ -46,6 +50,14 @@ function DownloadManager() {
   }, []);
   const [busy, setBusy] = useState<string | null>(null);
   const [clearing, setClearing] = useState(false);
+  // Picked downloads, or (allInTab) every download in the current tab, including those not loaded on this page.
+  const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
+  const [allInTab, setAllInTab] = useState(false);
+  const changeFilter = (next: Filter) => {
+    setFilter(next);
+    setPicked(new Set());
+    setAllInTab(false);
+  };
 
   const current = FILTERS.find((f) => f.value === filter)!;
   const downloads = useQuery({
@@ -78,6 +90,37 @@ function DownloadManager() {
   const finished = total([...FINISHED_DOWNLOAD_STATES]);
   const everything = total(undefined);
   const paused = downloads.data?.paused ?? false;
+  const inTab = total(current.states);
+  const visiblePicked = shown.filter((d) => picked.has(d.id)).length;
+  const selectedCount = allInTab ? inTab : visiblePicked;
+  const allShownPicked = shown.length > 0 && visiblePicked === shown.length;
+  const togglePick = (id: string, on: boolean) => {
+    setAllInTab(false);
+    setPicked((previous) => {
+      const next = new Set(previous);
+      if (on) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  };
+  const clearSelection = () => {
+    setPicked(new Set());
+    setAllInTab(false);
+  };
+  const runBulk = (action: BulkAction) =>
+    bulk(
+      `bulk-${action}`,
+      `${action} the selected downloads`,
+      async () => {
+        const target = allInTab
+          ? { states: [...(current.states ?? (Object.keys(DOWNLOAD_STATE_LABELS) as DownloadState[]))] }
+          : { ids: shown.filter((d) => picked.has(d.id)).map((d) => d.id) };
+        const { affected } = await downloadsApi.bulk({ action, ...target });
+        clearSelection();
+        return affected;
+      },
+      `Selected downloads ${BULK_DONE[action]}`,
+    );
 
   return (
     <div className="grid min-w-0 gap-4 pt-4">
@@ -105,7 +148,7 @@ function DownloadManager() {
 
       {everything > 0 && (
         <div className="flex flex-wrap items-center gap-2">
-          <Tabs value={filter} onValueChange={(v) => setFilter(v as Filter)} className="min-w-0">
+          <Tabs value={filter} onValueChange={(v) => changeFilter(v as Filter)} className="min-w-0">
             <TabsList className="scrollbar-thin h-9 w-full justify-start overflow-x-auto overflow-y-hidden sm:w-fit">
               {FILTERS.map((f) => (
                 <TabsTrigger key={f.value} value={f.value} className="flex-none">
@@ -166,11 +209,55 @@ function DownloadManager() {
       ) : shown.length === 0 ? (
         <EmptyState icon={Download} title={`No ${current.label.toLowerCase()} downloads`} />
       ) : (
-        <ul className="divide-y rounded-2xl border bg-card" aria-label="Downloads">
-          {shown.map((job) => (
-            <DownloadRow key={job.id} job={job} canApprove={canApprove} />
-          ))}
-        </ul>
+        <div className="grid gap-2">
+          <div className="flex min-h-9 flex-wrap items-center gap-x-3 gap-y-2 px-1 text-sm" data-testid="downloads-selection">
+            <label className="flex items-center gap-2">
+              <Checkbox
+                checked={allInTab || allShownPicked ? true : visiblePicked > 0 ? "indeterminate" : false}
+                onCheckedChange={(on) => (on === true ? setPicked(new Set(shown.map((d) => d.id))) : clearSelection())}
+                aria-label="Select all shown downloads"
+              />
+              <span className="text-muted-foreground">{selectedCount > 0 ? `${selectedCount} selected` : "Select"}</span>
+            </label>
+            {allShownPicked && !allInTab && inTab > shown.length && (
+              <Button variant="link" size="sm" className="h-auto p-0" onClick={() => setAllInTab(true)}>
+                Select all {inTab} in “{current.label}”
+              </Button>
+            )}
+            {selectedCount > 0 && (
+              <div className="ml-auto flex flex-wrap gap-2">
+                <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => void runBulk("retry")}>
+                  <RotateCw aria-hidden /> Retry
+                </Button>
+                {canApprove && (
+                  <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => void runBulk("approve")}>
+                    <Check aria-hidden /> Approve
+                  </Button>
+                )}
+                <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => void runBulk("cancel")}>
+                  <Ban aria-hidden /> Cancel
+                </Button>
+                <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => void runBulk("remove")}>
+                  <Trash2 aria-hidden /> Remove
+                </Button>
+                <Button size="sm" variant="ghost" onClick={clearSelection} aria-label="Clear selection">
+                  <X aria-hidden />
+                </Button>
+              </div>
+            )}
+          </div>
+          <ul className="divide-y rounded-2xl border bg-card" aria-label="Downloads">
+            {shown.map((job) => (
+              <DownloadRow
+                key={job.id}
+                job={job}
+                canApprove={canApprove}
+                selected={allInTab || picked.has(job.id)}
+                onSelectedChange={(on) => togglePick(job.id, on)}
+              />
+            ))}
+          </ul>
+        </div>
       )}
       <AddDownloadDialog open={adding} onOpenChange={setAdding} />
       <ConfirmDialog

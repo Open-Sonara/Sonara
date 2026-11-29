@@ -936,6 +936,8 @@ export const downloadsApi = {
   retryFailed: () => api.post<unknown>("/downloads/retry-failed"),
   clear: () => api.post<unknown>("/downloads/clear"),
   clearAll: () => api.post<unknown>("/downloads/clear-all"),
+  bulk: (body: { action: "cancel" | "retry" | "remove" | "approve"; ids?: string[]; states?: DownloadState[] }) =>
+    api.post<{ affected: number }>("/downloads/bulk", body),
   pause: () => api.post<unknown>("/downloads/pause"),
   resume: () => api.post<unknown>("/downloads/resume"),
 };

@@ -4,6 +4,14 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [1.0.6] - 2026-11-29
+
+### Added
+- Downloads: pick several (or a whole tab, even beyond the loaded page) and retry, approve, cancel or remove them at once (`POST /downloads/bulk`).
+
+### Fixed
+- Playback no longer replays the same track forever with repeat off. Chrome reports position 0 when an Ogg/Opus file ends (the format Sonara transcodes WAV and other formats the browser can't play to), so the player took a finished track for one it couldn't decode, reloaded it and played it again from the start. It now judges by how far the track got.
+
 ## [1.0.5] - 2026-11-29
 
 ### Added
