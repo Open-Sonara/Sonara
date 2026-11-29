@@ -92,7 +92,11 @@ test.describe("administration", () => {
       expect(theirs.items.length).toBe(all.items.length - explicitCount);
       await asUser.dispose();
     } finally {
-      await page.request.delete(`/api/v1/users/${user.id}`, { headers });
+      // Cleanup only: a slow moment of the shared stack shouldn't fail the test, so allow time and try twice.
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const removed = await page.request.delete(`/api/v1/users/${user.id}`, { headers, timeout: 60_000 }).catch(() => null);
+        if (removed && (removed.ok() || removed.status() === 404)) break;
+      }
     }
   });
 

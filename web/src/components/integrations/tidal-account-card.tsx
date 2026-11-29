@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import { FormAlert } from "@/components/auth/form-alert";
 import { DemoAware } from "@/components/demo/demo-reason";
 import { SettingsSection } from "@/components/settings/settings-section";
+import { useSettingsGroup } from "@/components/settings/use-settings-group";
 import { useDemoRestriction } from "@/lib/auth/use-demo";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -20,12 +21,13 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { EmptyState, ErrorState, ListSkeleton } from "@/components/ui/states";
 import { servicesApi, tidalApi } from "@/lib/api/endpoints";
 import { queryKeys } from "@/lib/api/query-keys";
-import type { TidalPlaylist, TidalStatus } from "@/lib/api/types";
+import type { IntegrationSettings, TidalPlaylist, TidalStatus } from "@/lib/api/types";
 import { useCurrentUser } from "@/lib/auth/auth-provider";
 import { hasPermission } from "@/lib/auth/permissions";
-import { TIDAL_KEYS, tidalAccountState, tidalErrorMessage, tidalPlaylistMeta, validateTidalCallback } from "@/lib/integrations/tidal";
+import { TIDAL_CALLBACK_PATH, TIDAL_KEYS, tidalAccountState, tidalErrorMessage, tidalPlaylistMeta, validateTidalCallback, validateTidalRedirect } from "@/lib/integrations/tidal";
 import { linkError } from "@/lib/services/services";
 import { cn } from "@/lib/utils";
+import type { FieldErrors } from "@/lib/utils/validation";
 
 function useRefreshTidal() {
   const queryClient = useQueryClient();
@@ -36,21 +38,73 @@ function useRefreshTidal() {
   };
 }
 
-/** The address the TIDAL app must list, for administrators to register. */
+/** The address the TIDAL app must list, for administrators to register, and an override for it. */
 function RedirectAddress({ uri }: { uri: string }) {
+  const queryClient = useQueryClient();
+  const settings = useSettingsGroup("integrations", (value: IntegrationSettings): FieldErrors => {
+    const problem = validateTidalRedirect(value.tidal_redirect_uri ?? "");
+    const errors: FieldErrors = {};
+    if (problem) errors.tidal_redirect_uri = problem;
+    return errors;
+  });
+  const save = async (event: FormEvent) => {
+    event.preventDefault();
+    if (await settings.save()) void queryClient.invalidateQueries({ queryKey: queryKeys.tidalStatus });
+  };
   return (
-    <div className="grid gap-1.5 rounded-xl border bg-background/40 p-3" data-testid="tidal-redirect">
-      <p className="text-sm font-medium">Redirect address for the TIDAL app</p>
-      <div className="flex min-w-0 items-center gap-2">
-        <code className="min-w-0 flex-1 break-all font-mono text-xs">{uri}</code>
-        <CopyButton value={uri} label="Copy the redirect address" />
+    <form noValidate onSubmit={(e) => void save(e)} className="grid gap-3 rounded-xl border bg-background/40 p-3" data-testid="tidal-redirect">
+      <div className="grid gap-1.5">
+        <p className="text-sm font-medium">Redirect address for the TIDAL app</p>
+        <div className="flex min-w-0 items-center gap-2">
+          <code className="min-w-0 flex-1 break-all font-mono text-xs">{uri}</code>
+          <CopyButton value={uri} label="Copy the redirect address" />
+        </div>
+        <p className="text-xs text-muted-foreground">
+          Add it to your app at developer.tidal.com. By default it is SONARA_PUBLIC_URL followed by {TIDAL_CALLBACK_PATH} when the public address uses https,
+          otherwise a 127.0.0.1 address.
+        </p>
       </div>
-      <p className="text-xs text-muted-foreground">
-        Add it to your app at developer.tidal.com. It is SONARA_PUBLIC_URL followed by /api/v1/integrations/tidal/callback when the public address uses https, otherwise a 127.0.0.1 address.
-      </p>
-    </div>
+      {settings.value && (
+        <>
+          <FormField
+            label="Redirect address override"
+            optional
+            error={settings.errors.tidal_redirect_uri}
+            hint="Leave empty to use the address above. Set it if Sonara is reached at another address or port. It must start with https:// or be a loopback address (http://127.0.0.1 or http://[::1])."
+          >
+            {(control) => (
+              <Input
+                {...control}
+                className="font-mono"
+                value={settings.value?.tidal_redirect_uri ?? ""}
+                onChange={(e) => {
+                  const next = e.target.value.trim() ? e.target.value.trim() : null;
+                  settings.setDraft((c) => ({ ...c, tidal_redirect_uri: next }));
+                }}
+                placeholder={`https://music.example.com${TIDAL_CALLBACK_PATH}`}
+                inputMode="url"
+                autoComplete="off"
+                spellCheck={false}
+                data-testid="tidal-redirect-override"
+              />
+            )}
+          </FormField>
+          <div className="flex justify-end gap-2">
+            {settings.dirty && (
+              <Button type="button" variant="ghost" size="sm" onClick={settings.reset}>
+                Discard changes
+              </Button>
+            )}
+            <Button type="submit" size="sm" disabled={!settings.dirty || settings.saving} data-testid="tidal-redirect-save">
+              {settings.saving ? "Saving…" : "Save"}
+            </Button>
+          </div>
+        </>
+      )}
+    </form>
   );
 }
+
 
 /** Fallback for when the browser can't open the redirect address after signing in on TIDAL. */
 function PasteCallback({ redirectUri }: { redirectUri: string }) {
@@ -279,7 +333,6 @@ export function TidalAccountCard({ callbackError, isAdmin }: { callbackError: st
               ? `TIDAL isn’t set up on this server. It needs ${TIDAL_KEYS.join(" and ")} from an app you register at developer.tidal.com; then everyone can connect here.`
               : `TIDAL isn’t set up on this server yet. An administrator needs to add ${TIDAL_KEYS.join(" and ")}.`}
           </p>
-          {isAdmin && <RedirectAddress uri={data.redirect_uri} />}
         </div>
       );
     } else if (state === "connected") {
@@ -347,6 +400,7 @@ export function TidalAccountCard({ callbackError, isAdmin }: { callbackError: st
     >
       {callbackError && <FormAlert>TIDAL didn’t connect: {callbackError}</FormAlert>}
       {body}
+      {isAdmin && status.data && <RedirectAddress uri={status.data.redirect_uri} />}
     </SettingsSection>
   );
 }

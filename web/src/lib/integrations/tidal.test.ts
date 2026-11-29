@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ApiError } from "@/lib/api/errors";
-import { tidalAccountState, tidalCallbackResult, tidalErrorMessage, tidalPlaylistMeta, validateTidalCallback } from "./tidal";
+import { tidalAccountState, tidalCallbackResult, tidalErrorMessage, tidalPlaylistMeta, validateTidalCallback, validateTidalRedirect } from "./tidal";
 
 const params = (query: string) => new URLSearchParams(query);
 
@@ -37,5 +37,18 @@ describe("TIDAL connection", () => {
     expect(tidalPlaylistMeta({ track_count: 12, description: "Road trip songs" })).toBe("12 tracks · Road trip songs");
     expect(tidalPlaylistMeta({ track_count: 1, description: " " })).toBe("1 track");
     expect(tidalPlaylistMeta({ track_count: null, description: "" })).toBe("");
+  });
+});
+
+describe("validateTidalRedirect", () => {
+  it("accepts empty (the default), https and loopback addresses, like the server", () => {
+    expect(validateTidalRedirect("")).toBeNull();
+    expect(validateTidalRedirect("https://music.example.com/api/v1/integrations/tidal/callback")).toBeNull();
+    expect(validateTidalRedirect("http://127.0.0.1:8080/api/v1/integrations/tidal/callback")).toBeNull();
+    expect(validateTidalRedirect("http://[::1]:8080/cb")).toBeNull();
+  });
+  it("refuses plain http elsewhere and things that aren't addresses", () => {
+    expect(validateTidalRedirect("http://music.example.com/cb")).toMatch(/https/);
+    expect(validateTidalRedirect("music.example.com")).toMatch(/full address/);
   });
 });

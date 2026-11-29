@@ -106,9 +106,11 @@ test.describe("compilations", () => {
           { timeout: 15_000 },
         )
         .toBeGreaterThanOrEqual(10.9);
-      await expect(page.getByTestId("player-bar")).toContainText("0:11");
+      // Pause first: the part is only 11 seconds long, and once it ends the player moves on to the next track.
       const pause = page.getByTestId("player-bar").getByRole("button", { name: "Pause" });
       if (await pause.isVisible()) await pause.click();
+      await expect(page.getByTestId("player-bar")).toContainText("Second part");
+      await expect(page.getByTestId("player-bar")).toContainText("0:11");
 
       // The part's page names the original and its span.
       await page.goto(`/tracks/${second.track_id}`);

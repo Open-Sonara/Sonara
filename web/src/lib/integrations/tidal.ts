@@ -61,3 +61,20 @@ export function tidalPlaylistMeta(playlist: { track_count: number | null; descri
     .filter(Boolean)
     .join(" · ");
 }
+
+export const TIDAL_CALLBACK_PATH = "/api/v1/integrations/tidal/callback";
+
+/** Same rules as the server: https://, or a loopback address over http. */
+export function validateTidalRedirect(value: string): string | null {
+  const text = value.trim();
+  if (!text) return null;
+  let url: URL;
+  try {
+    url = new URL(text);
+  } catch {
+    return `Enter a full address, e.g. https://music.example.com${TIDAL_CALLBACK_PATH}.`;
+  }
+  if (url.protocol === "https:") return null;
+  if (url.protocol === "http:" && (url.hostname === "127.0.0.1" || url.hostname === "[::1]")) return null;
+  return "TIDAL only accepts https:// addresses or a loopback address such as http://127.0.0.1:8080/….";
+}
