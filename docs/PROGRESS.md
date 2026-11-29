@@ -197,9 +197,9 @@ An audit of §36–39 against the code found parts that weren't built. This phas
 | 26b: Module slots (18 places, with context and permission rules), seek bar markers, new blocks (chips, properties, progress, callout, albums, artists, input, columns), components in pages/cards/panels/slots, a module page as Home | ✅ | |
 | 26c: Custom components (`ui:custom_code`): files listed with checksums, downloaded once and served by Sonara in a sandbox (opaque origin, no network); daily-rotating addresses; capabilities with the listening rule; static modules | ✅ | Migration 0038 (`module_assets`, `modules.assets_version`/`assets_error`, runtime `static`, nullable entrypoint) |
 | 26d: Themes that require modules: statuses, registry preview, installing requirements with the theme | ✅ | |
-| 26e: Official content: Nocturne 1.1.0 with components; the Spectrum module (a neon seek bar and a visualizer, static); SDK bridge helper | 🚧 | |
+| 26e: Official content: Nocturne 1.1.0 with components; the Spectrum module (a neon seek bar and a visualizer, static); SDK bridge helper | ✅ | Published and signed; verified end to end from the registry |
 | 26f: Web: theme components, overrides, slots, markers, new blocks, sandboxed components and the bridge, requirements in the admin pages | ✅ | 571 unit tests; e2e customize, module-components, theme-registry, demo |
-| 26g: Player bar redesign (a Spotify-like line seek bar by default, a quiet quality label, grouped controls) | 🚧 | Maintainer feedback |
+| 26g: Player bar redesign (a Spotify-like line seek bar by default, a quiet quality label, grouped controls, more room at the edges) | ✅ | e2e `player-bar.spec`; README screenshots retaken |
 
 ## Demo mode
 | Item | Status | Notes |
