@@ -74,6 +74,20 @@ export function LyricsDisplayFields({ compact = false }: { compact?: boolean }) 
           description="Keep the current line in view. Scrolling by hand pauses it for a few seconds."
           control={(p) => <Switch {...p} checked={prefs.auto_scroll} onCheckedChange={(auto_scroll) => update({ auto_scroll })} />}
         />
+        <SwitchRow
+          className="border-t"
+          title="Light up word by word"
+          description="Each word fills in as it’s sung, when the lyrics have word timings."
+          control={(p) => <Switch {...p} checked={prefs.word_highlight} onCheckedChange={(word_highlight) => update({ word_highlight })} />}
+        />
+        <SwitchRow
+          className="border-t"
+          title="Estimate words for lyrics timed by line"
+          description="Sweeps across each line at a steady pace. It’s a guess, so it can run ahead of or behind the singer."
+          control={(p) => (
+            <Switch {...p} checked={prefs.estimate_words} disabled={!prefs.word_highlight} onCheckedChange={(estimate_words) => update({ estimate_words })} />
+          )}
+        />
       </div>
     </div>
   );

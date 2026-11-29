@@ -30,8 +30,9 @@ Sonara is licensed **AGPL-3.0-or-later**. All dependencies must be compatible. T
 | segno | QR codes (SVG) for authenticator-app setup | BSD-3-Clause | 9 |
 | defusedxml | Parsing RSS/Atom/podcast feeds safely (no external entities or entity expansion) | PSF-2.0 | 23 |
 | watchfiles | Filesystem events (inotify, FSEvents, ReadDirectoryChangesW) for the inbox's continuous mode, in the scheduler process | MIT | 27 |
+| PyYAML | Reading LRCLIB's Lyricsfile (word-timed lyrics) with a restricted safe loader; already installed through `uvicorn[standard]` | MIT | 28 |
 
-Development only: pytest (MIT), pytest-cov (MIT), fakeredis (BSD-3-Clause), ruff (MIT), mypy (MIT), types-defusedxml (Apache-2.0).
+Development only: pytest (MIT), pytest-cov (MIT), fakeredis (BSD-3-Clause), ruff (MIT), mypy (MIT), types-defusedxml (Apache-2.0), types-PyYAML (Apache-2.0).
 
 ## Web (TypeScript)
 

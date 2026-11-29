@@ -97,9 +97,9 @@ describe("formats and quality", () => {
 
 describe("lyrics", () => {
   const lines = [
-    { time_ms: 500, text: "a" },
-    { time_ms: 2000, text: "b" },
-    { time_ms: 4000, text: "c" },
+    { time_ms: 500, text: "a", words: [] },
+    { time_ms: 2000, text: "b", words: [] },
+    { time_ms: 4000, text: "c", words: [] },
   ];
   it("finds the current line with the offset", () => {
     expect(activeLineIndex(lines, 0)).toBe(-1);

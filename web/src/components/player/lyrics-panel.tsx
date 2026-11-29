@@ -24,8 +24,10 @@ import { queryKeys } from "@/lib/api/query-keys";
 import type { Lyrics } from "@/lib/api/types";
 import { LYRICS_SOURCE_LABELS, OFFSET_STEP_MS, activeLineIndex, looksLikeLrc, lyricsView, nudgeOffset, offsetLabel, seekTimeForLine } from "@/lib/player/lyrics";
 import { cn } from "@/lib/utils";
-import { sendRemoteCommand, useDisplayedTrack, useRemoteDevice, useRemotePosition } from "@/components/connect/use-remote";
+import { sendRemoteCommand, useDisplayedTrack, useRemoteDevice, useRemotePosition, useRemoteState } from "@/components/connect/use-remote";
+import { useLyricsPrefsStore } from "@/stores/lyrics-prefs-store";
 import { usePlayerStore } from "@/stores/player-store";
+import { LyricLineText, useLyricsClock } from "./lyric-line-text";
 
 function LyricsEditor({ trackId, lyrics, open, onOpenChange }: { trackId: string; lyrics: Lyrics; open: boolean; onOpenChange: (open: boolean) => void }) {
   const queryClient = useQueryClient();
@@ -93,14 +95,19 @@ function LyricsEditor({ trackId, lyrics, open, onOpenChange }: { trackId: string
 
 function SyncedLines({ lyrics, large }: { lyrics: Lyrics; large: boolean }) {
   const localTime = usePlayerStore((s) => s.currentTime);
+  const localPlaying = usePlayerStore((s) => s.isPlaying);
   const localSeek = usePlayerStore((s) => s.seek);
   const remote = useRemoteDevice();
   const remotePosition = useRemotePosition();
+  const remoteState = useRemoteState();
   const currentTime = remote ? remotePosition : localTime;
+  const playing = remote ? Boolean(remoteState?.playing) : localPlaying;
   const seek = remote ? (seconds: number) => sendRemoteCommand("seek", Math.max(0, Math.round(seconds * 1000))) : localSeek;
+  const prefs = useLyricsPrefsStore((s) => s.prefs);
   const containerRef = useRef<HTMLOListElement>(null);
   const userScrollUntil = useRef(0);
   const active = activeLineIndex(lyrics.lines, currentTime * 1000, lyrics.offset_ms);
+  useLyricsClock(containerRef, currentTime, playing, lyrics.offset_ms, prefs.word_highlight && (lyrics.word_synced || prefs.estimate_words));
 
   useEffect(() => {
     if (active < 0 || Date.now() < userScrollUntil.current) return;
@@ -127,7 +134,7 @@ function SyncedLines({ lyrics, large }: { lyrics: Lyrics; large: boolean }) {
               i === active ? "text-foreground" : i < active ? "text-muted-foreground/70 hover:text-foreground" : "text-muted-foreground hover:text-foreground",
             )}
           >
-            {line.text || "♪"}
+            <LyricLineText line={line} nextMs={lyrics.lines[i + 1]?.time_ms ?? null} active={i === active} prefs={prefs} />
           </button>
         </li>
       ))}
@@ -232,6 +239,7 @@ export function LyricsPanel({ large = false }: { large?: boolean }) {
       {(view === "synced" || view === "plain") && data.source && (
         <p className="text-xs text-muted-foreground">
           {LYRICS_SOURCE_LABELS[data.source] ?? data.source}
+          {view === "synced" && data.word_synced ? " · Word by word" : ""}
           {data.language ? ` · ${data.language}` : ""}
         </p>
       )}

@@ -40,6 +40,7 @@ class FakeLrclib:
         self.calls: list[tuple[str, dict[str, str]]] = []
         self.user_agents: set[str] = set()
         self.down = False
+        self.lyricsfile: str | None = None  # served (with hasWordSync) for Northern Lights when set
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         assert request.url.host == "lrclib.net"
@@ -52,8 +53,11 @@ class FakeLrclib:
         if request.url.path == "/api/get":
             if (title, artist) == ("Northern Lights", "Aurora Band"):
                 assert params.get("duration") == "4" and params.get("album_name") == "Sky"
-                return httpx.Response(200, json=record(11, title, artist, album="Sky", synced=NORTH_LRC,
-                                                       plain="Over the ridge\nThe sky turns green"))  # fmt: skip
+                body = record(11, title, artist, album="Sky", synced=NORTH_LRC,
+                              plain="Over the ridge\nThe sky turns green")  # fmt: skip
+                if self.lyricsfile is not None:
+                    body |= {"lyricsfile": self.lyricsfile, "hasWordSync": True}
+                return httpx.Response(200, json=body)
             if title == "Quiet Room":
                 return httpx.Response(200, json=record(12, title, artist, instrumental=True))
             return httpx.Response(404, json={"message": "Failed to find specified track", "name": "TrackNotFound",
@@ -133,12 +137,14 @@ def test_local_lyrics_from_scan(lib: ApiClient, db: Session) -> None:
     boats = get(lib, by["Paper Boats"])
     assert (boats["status"], boats["source"], boats["synced"]) == ("found", "embedded", True)
     assert boats["lines"] == [
-        {"time_ms": 1000, "text": "Fold the page"},
-        {"time_ms": 2500, "text": "Set it free"},
+        {"time_ms": 1000, "text": "Fold the page", "words": []},
+        {"time_ms": 2500, "text": "Set it free", "words": []},
     ]
+    assert boats["word_synced"] is False
     assert boats["plain"] == "Fold the page\nSet it free" and boats["lookup"] == "not_needed"
     side = get(lib, by["Sidecar Tune"])  # sidecar synced beats embedded plain
-    assert (side["source"], side["lines"][0]) == ("sidecar", {"time_ms": 400, "text": "From the sidecar"})
+    assert (side["source"], side["lines"][0]) == (
+        "sidecar", {"time_ms": 400, "text": "From the sidecar", "words": []})  # fmt: skip
     timed = get(lib, by["Timed Frames"])  # ID3 SYLT converted to LRC
     assert timed["lrc"] == "[00:00.50]First\n[01:01.25]Second" and timed["source"] == "embedded"
     harbor = get(lib, by["Harbor Song"])
@@ -166,8 +172,11 @@ def test_lrclib_prefetch(lib: ApiClient, db: Session, fake_lrclib: FakeLrclib) -
         ua.startswith("Sonara/") and "github.com/Open-Sonara/Sonara" in ua for ua in fake_lrclib.user_agents
     )
     north = get(lib, by["Northern Lights"])
-    assert (north["status"], north["source"], north["lookup"]) == ("found", "lrclib", "not_needed")
-    assert north["lines"][0] == {"time_ms": 500, "text": "Over the ridge"}
+    # Timed by line: LRCLIB is asked again in 30 days in case someone has synced it word by word.
+    assert (north["status"], north["source"], north["lookup"]) == ("found", "lrclib", "later")
+    assert north["lines"][0] == {"time_ms": 500, "text": "Over the ridge", "words": []}
+    retry = utcnow() + timedelta(days=30) - datetime.fromisoformat(north["next_retry_at"])
+    assert abs(retry.total_seconds()) < 120
     harbor = get(
         lib, by["Harbor Song"]
     )  # LRCLIB synced beats embedded plain; the live and long ones are skipped
@@ -316,3 +325,78 @@ def test_incremental_scans_pick_up_unrecorded_lyrics(lib: ApiClient, db: Session
         True,
     )
     assert incremental(lib, db).files_unchanged == 7  # settled: skipped again
+
+
+NORTH_WORDS = """version: '1.0'
+metadata: {title: Northern Lights, artist: Aurora Band, duration_ms: 4000}
+lines:
+  - text: Over the ridge
+    start_ms: 500
+    words:
+      - {text: 'Over ', start_ms: 500, end_ms: 900}
+      - {text: 'the ', start_ms: 900, end_ms: 1100}
+      - {text: ridge, start_ms: 1100, end_ms: 1600}
+  - text: The sky turns green
+    start_ms: 2000
+plain: |
+  Over the ridge
+  The sky turns green
+"""
+
+
+def test_word_timings_from_lrclib(
+    lib: ApiClient, db: Session, fake_lrclib: FakeLrclib, music_dir: Path
+) -> None:
+    by = ids(db)
+    north = by["Northern Lights"].id
+    assert lyrics.run_pending()["found"] == 2  # timed by line for now
+    assert get(lib, by["Northern Lights"])["word_synced"] is False
+    # Someone syncs it word by word on LRCLIB: Sonara notices at the next check, not before.
+    fake_lrclib.lyricsfile = NORTH_WORDS
+    assert lyrics.run_pending() == {}
+    settings = lib.get("/api/v1/settings/lyrics").json()
+    assert lib.put("/api/v1/settings/lyrics", json={**settings, "write_sidecar": True}).status_code == 200
+    root = db.scalar(select(LibraryRoot))
+    assert root is not None
+    root.managed = True
+    row = db.get(TrackLyrics, north)
+    assert row is not None
+    row.next_retry_at = utcnow() - timedelta(minutes=1)
+    db.commit()
+    assert lyrics.run_pending() == {"found": 1}
+    body = get(lib, by["Northern Lights"])
+    assert (body["word_synced"], body["lookup"], body["next_retry_at"]) == (True, "not_needed", None)
+    assert body["lines"][0] == {
+        "time_ms": 500,
+        "text": "Over the ridge",
+        "words": [
+            {"time_ms": 500, "end_ms": 900, "text": "Over "},
+            {"time_ms": 900, "end_ms": 1100, "text": "the "},
+            {"time_ms": 1100, "end_ms": 1600, "text": "ridge"},
+        ],
+    }
+    assert body["lines"][1] == {"time_ms": 2000, "text": "The sky turns green", "words": []}
+    assert body["plain"] == "Over the ridge\nThe sky turns green"
+    # The .lrc written next to the audio leaves the word timings out (not every player reads them)...
+    sidecar = (music_dir / "north.lrc").read_text(encoding="utf-8")
+    assert sidecar == "[00:00.500]Over the ridge\n[00:02.000]The sky turns green\n"
+    # ...and rereading the file doesn't trade LRCLIB's word timings for that copy.
+    db.expire_all()
+    track = db.get(Track, north)
+    assert track is not None
+    audio = db.get(AudioFile, track.primary_audio_file_id)
+    assert audio is not None
+    lyrics.record_local(db, track, audio, read_metadata(music_dir / "north.flac"))
+    db.commit()
+    assert get(lib, by["Northern Lights"])["word_synced"] is True
+    # A forced lookup that only finds lyrics timed by line keeps the word timings.
+    fake_lrclib.lyricsfile = None
+    forced = lib.post(f"/api/v1/tracks/{north}/lyrics/fetch", params={"force": "true"}).json()
+    assert forced["word_synced"] is True
+    # Hand-edited enhanced LRC keeps its word timings too.
+    nothing = by["Nothing Here"].id
+    edited = lib.put(
+        f"/api/v1/tracks/{nothing}/lyrics", json={"lrc": "[00:01.00]<00:01.00>My <00:01.40>words"}
+    )
+    assert edited.status_code == 200, edited.text
+    assert edited.json()["word_synced"] is True and edited.json()["plain"] == "My words"

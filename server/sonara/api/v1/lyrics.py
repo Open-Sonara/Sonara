@@ -21,9 +21,16 @@ Viewer = Annotated[User, Depends(require("library.view"))]
 Editor = Annotated[User, Depends(require("metadata.edit"))]
 
 
+class LyricWord(Schema):
+    time_ms: int
+    end_ms: int | None  # null when nothing marks the end (the line's last word, without a closing time)
+    text: str  # with the space that follows it: a line's words join into its text
+
+
 class LyricLine(Schema):
     time_ms: int
     text: str
+    words: list[LyricWord]  # empty when the line is timed as a whole
 
 
 class LyricsOut(Schema):
@@ -31,6 +38,7 @@ class LyricsOut(Schema):
     status: str  # unknown | found | none | instrumental | error
     source: str | None  # user | embedded | sidecar | lrclib
     synced: bool
+    word_synced: bool
     lines: list[LyricLine]
     plain: str | None
     lrc: str | None
@@ -46,13 +54,18 @@ class LyricsOut(Schema):
     def build(cls, db: DB, track: Track, row: TrackLyrics | None) -> LyricsOut:
         lookup = service.lookup_state(db, row)
         if row is None:
-            return cls(track_id=track.id, status="unknown", source=None, synced=False, lines=[], plain=None,
-                       lrc=None, language=None, offset_ms=0, locked=False, fetched_at=None, next_retry_at=None,
-                       error=None, lookup=lookup)  # fmt: skip
+            return cls(track_id=track.id, status="unknown", source=None, synced=False, word_synced=False, lines=[],
+                       plain=None, lrc=None, language=None, offset_ms=0, locked=False, fetched_at=None,
+                       next_retry_at=None, error=None, lookup=lookup)  # fmt: skip
         lines = service.parse_lrc(row.synced_lrc) if row.synced_lrc else []
+        out = [
+            LyricLine(time_ms=line.time_ms, text=line.text,
+                      words=[LyricWord(time_ms=w.time_ms, end_ms=w.end_ms, text=w.text) for w in line.words])
+            for line in lines
+        ]  # fmt: skip
         return cls(
             track_id=track.id, status=row.status, source=row.source, synced=bool(lines),
-            lines=[LyricLine(time_ms=line.time_ms, text=line.text) for line in lines], plain=row.plain_text,
+            word_synced=any(line.words for line in lines), lines=out, plain=row.plain_text,
             lrc=row.synced_lrc, language=row.language, offset_ms=row.offset_ms, locked=row.locked,
             fetched_at=row.fetched_at, next_retry_at=row.next_retry_at, error=row.error, lookup=lookup,
         )  # fmt: skip

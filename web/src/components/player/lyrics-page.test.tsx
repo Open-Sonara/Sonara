@@ -17,6 +17,7 @@ vi.mock("@/components/connect/use-remote", () => ({
   useDisplayedTrack: () => ({ track: { id: "t1", title: "Night Drive", artists: [{ id: "a1", name: "The Owls" }], artwork_url: null }, remote: null }),
   useRemoteDevice: () => null,
   useRemotePosition: () => 0,
+  useRemoteState: () => null,
   sendRemoteCommand: vi.fn(),
 }));
 
@@ -24,12 +25,21 @@ const lyrics: Lyrics = {
   track_id: "t1",
   status: "found",
   synced: true,
+  word_synced: true,
   source: "lrclib",
   language: "en",
   lines: [
-    { time_ms: 0, text: "Headlights on the water" },
-    { time_ms: 5000, text: "Counting every mile" },
-    { time_ms: 10000, text: "Home before the morning" },
+    { time_ms: 0, text: "Headlights on the water", words: [] },
+    {
+      time_ms: 5000,
+      text: "Counting every mile",
+      words: [
+        { time_ms: 5000, end_ms: 5600, text: "Counting " },
+        { time_ms: 5600, end_ms: 6100, text: "every " },
+        { time_ms: 6100, end_ms: null, text: "mile" },
+      ],
+    },
+    { time_ms: 10000, text: "Home before the morning", words: [] },
   ],
   plain: null,
   lrc: null,
@@ -68,6 +78,39 @@ describe("LyricsPage", () => {
     expect(screen.getByRole("button", { name: "Headlights on the water" }).className).toContain("opacity-35");
     await userEvent.setup().click(screen.getByRole("button", { name: "Home before the morning" }));
     expect(seek).toHaveBeenCalledWith(seekTimeForLine(lyrics.lines[2]));
+  });
+
+  it("lights the current line up word by word, from the lyrics' own word timings", async () => {
+    prefs.current = { ...DEFAULT_LYRICS_PREFS };
+    usePlayerStore.setState({ isPlaying: false });
+    renderPage();
+    const current = await screen.findByRole("button", { name: "Counting every mile" });
+    expect(current.querySelector("[data-words]")).toHaveAttribute("data-words", "exact");
+    const words = [...current.querySelectorAll(".lyric-word")];
+    expect(words.map((w) => [w.getAttribute("data-start"), w.getAttribute("data-end")])).toEqual([
+      ["5000", "5600"],
+      ["5600", "6100"],
+      ["6100", "7600"], // the last word has no end: at most 1.5 s, or until the next line if sooner
+    ]);
+    // Paused at 6 s: the clock sits on the list for the words to read.
+    expect(screen.getByTestId("lyrics-page-lines").style.getPropertyValue("--lyrics-t")).toBe("6000");
+    // Other lines are plain text.
+    expect(screen.getByRole("button", { name: "Home before the morning" }).querySelector(".lyric-word")).toBeNull();
+  });
+
+  it("estimates words for a line timed as a whole only when asked, and can turn words off", async () => {
+    usePlayerStore.setState({ currentTime: 11 });
+    prefs.current = { ...DEFAULT_LYRICS_PREFS, estimate_words: true };
+    const { unmount } = renderPage();
+    const line = await screen.findByRole("button", { name: "Home before the morning" });
+    expect(line.querySelector("[data-words]")).toHaveAttribute("data-words", "estimated");
+    expect(line.querySelectorAll(".lyric-word")).toHaveLength(4);
+    unmount();
+    prefs.current = { ...DEFAULT_LYRICS_PREFS, word_highlight: false };
+    usePlayerStore.setState({ currentTime: 6 });
+    renderPage();
+    const plain = await screen.findByRole("button", { name: "Counting every mile" });
+    expect(plain.querySelector(".lyric-word")).toBeNull();
   });
 
   it("uses the listener's own colour with readable text, and leaves past lines undimmed if asked", async () => {

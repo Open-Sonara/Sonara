@@ -192,6 +192,13 @@ An audit of §40–47 found parts that hadn't been built, settings that did noth
 - Compilations (§44) and Your Library (§45): safe handling of the original, recognition of unknown songs, album lengths, transitions, tracklist modules; followed artists, recently played, reordering and pinning every entry, bottom sheets on phones.
 - Acceptance (§47): tests that preferences survive a restart, that public pages update without polling, and that a failing module can't stop playback.
 
+## Phase 28 — Word-by-word lyrics
+Lyrics that light up word by word, and a way for people to sync them themselves and share the result with everyone who uses LRCLIB (no separate service to run):
+- Word-by-word display: word timings from LRCLIB's Lyricsfile, from enhanced LRC in files and from hand edits; an optional, clearly labelled estimate for lyrics timed by line.
+- A sync editor in Sonara: hold a key of your choice (press when a word starts, let go when it ends) or tap, slow the song down, calibrate for your reaction time and Bluetooth delay, line pass then word pass, fix and nudge on a timeline. Saved on your server.
+- Sharing to LRCLIB from Sonara (off by default, administrator switch and permission, never for demo guests): publish a Lyricsfile through LRCLIB's anonymous proof-of-work API, report wrong lyrics. Publishing is permanent, and Sonara says so first.
+- An optional automatic sync module (Sonara-Modules, off by default): vocal separation and forced alignment on the server, with a new module permission to hand word timings back. Its drafts go through the editor before they can be shared.
+
 ## Demo mode
 `SONARA_DEMO_MODE` runs a public demo with temporary guest accounts that can't bring content in, take files out or change what other people see.
 

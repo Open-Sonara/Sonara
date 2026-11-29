@@ -1928,9 +1928,19 @@ export interface StreamInfo {
   reason: string;
 }
 
+export interface LyricsWord {
+  time_ms: number;
+  /** Null when nothing marks the end (a line's last word without a closing time). */
+  end_ms: number | null;
+  /** Includes the space that follows it: a line's words join into its text. */
+  text: string;
+}
+
 export interface LyricsLine {
   time_ms: number;
   text: string;
+  /** Empty when the line is timed as a whole. */
+  words: LyricsWord[];
 }
 
 export type LyricsStatus = "unknown" | "found" | "none" | "instrumental" | "error";
@@ -1941,6 +1951,8 @@ export interface Lyrics {
   status: LyricsStatus;
   source: "user" | "embedded" | "sidecar" | "lrclib" | null;
   synced: boolean;
+  /** At least one line has word timings. */
+  word_synced: boolean;
   lines: LyricsLine[];
   plain: string | null;
   lrc: string | null;

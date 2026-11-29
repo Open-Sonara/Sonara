@@ -732,32 +732,40 @@ The match becomes the track's `musicbrainz` source: verified matches rank as `au
 
 ## Lyrics ✅
 
-Lyrics are stored in the database, so they keep working offline. Sources, best first: a hand edit (locked) → synced lyrics in the file's tags (ID3 `SYLT`, or LRC text in `USLT` / Vorbis `LYRICS` / MP4 `©lyr`) → a sidecar `.lrc` next to the audio → LRCLIB synced → plain lyrics from the tags → LRCLIB plain. Tags and sidecar files are read during scans. Incremental scans also re-read an unchanged file when its tags or a new `.lrc` hold lyrics that aren't stored yet.
+Lyrics are stored in the database, so they keep working offline. Sources, best first: a hand edit (locked) → synced lyrics in the file's tags (ID3 `SYLT`, or LRC text in `USLT` / Vorbis `LYRICS` / MP4 `©lyr`) → a sidecar `.lrc` next to the audio → LRCLIB word-synced → LRCLIB synced → plain lyrics from the tags → a sidecar without timestamps → LRCLIB plain. Within the same kind of source, lyrics with word timings (enhanced LRC: `<mm:ss.xx>` before each word) beat lyrics timed by line. Tags and sidecar files are read during scans. Incremental scans also re-read an unchanged file when its tags or a new `.lrc` hold lyrics that aren't stored yet.
 
-**LRCLIB** (`lrclib.net`, free, no key) is asked about tracks without synced lyrics:
+**LRCLIB** (`lrclib.net`, free, no key) is asked about tracks without synced lyrics, and about tracks whose LRCLIB lyrics are timed by line (in case someone has since synced them word by word):
 - It runs in the background every 15 minutes when `lyrics.prefetch` is on, and on demand when someone opens a track's lyrics.
 - The exact-signature lookup comes first (title, primary artist, album, duration). Then search results are scored by the matching engine: at least 80, duration within 5 s, and version tags must agree, so live or remixed recordings never get studio lyrics.
 - Only the title, artist, album and duration are sent, with a descriptive User-Agent. Requests go one at a time, spaced across workers (about 85 a minute), and honor `Retry-After`.
-- When nothing is found, the track is retried after 30 days. A failed lookup is retried after a day. An instrumental result isn't retried automatically.
+- When nothing is found, the track is retried after 30 days. A failed lookup is retried after a day. An instrumental result isn't retried automatically. LRCLIB lyrics timed by line are checked again every 30 days until they have word timings; a newer LRCLIB record never replaces word timings with lyrics timed by line.
+- Word timings come from the record's Lyricsfile (LRCLIB's YAML format, read when `hasWordSync` is true; draft 1.0, read with size limits and without aliases, duplicate keys or custom tags). They are stored as enhanced LRC in `lrc`. An unreadable Lyricsfile falls back to the record's LRC. With `lyrics.write_sidecar`, the `.lrc` written next to the audio leaves word timings out, since not every player reads them.
 
 **Lyrics**
 ```json
 {
-  "track_id": "uuid", "status": "found", "source": "lrclib", "synced": true,
-  "lines": [ { "time_ms": 500, "text": "Over the ridge" }, { "time_ms": 2000, "text": "The sky turns green" } ],
-  "plain": "Over the ridge\nThe sky turns green", "lrc": "[00:00.50]Over the ridge\n[00:02.00]The sky turns green",
+  "track_id": "uuid", "status": "found", "source": "lrclib", "synced": true, "word_synced": true,
+  "lines": [
+    { "time_ms": 500, "text": "Over the ridge", "words": [
+      { "time_ms": 500, "end_ms": 900, "text": "Over " }, { "time_ms": 900, "end_ms": 1100, "text": "the " },
+      { "time_ms": 1100, "end_ms": 1600, "text": "ridge" } ] },
+    { "time_ms": 2000, "text": "The sky turns green", "words": [] }
+  ],
+  "plain": "Over the ridge\nThe sky turns green",
+  "lrc": "[00:00.500]<00:00.500>Over <00:00.900>the <00:01.100>ridge<00:01.600>\n[00:02.000]The sky turns green",
   "language": null, "offset_ms": 0, "locked": false,
   "fetched_at": "…", "next_retry_at": null, "error": null, "lookup": "not_needed"
 }
 ```
 - `status` ∈ `unknown` (nothing stored yet) | `found` | `none` | `instrumental` | `error`. `source` ∈ `user` | `embedded` | `sidecar` | `lrclib`.
-- `lines` are sorted, with the file's own `[offset:]` tag applied and word-level timings removed. A line with several timestamps appears once per timestamp. Clients add `offset_ms` (positive shows each line later).
-- `lookup` ∈ `available` (a lookup would run now) | `later` (waiting for the retry time) | `not_needed` (synced or hand-edited) | `disabled`.
+- `lines` are sorted, with the file's own `[offset:]` tag applied. A line with several timestamps appears once per timestamp. Clients add `offset_ms` (positive shows each line later), to words too.
+- `words` holds a line's word timings (empty when the line is timed as a whole); `word_synced` is true when any line has them. Each word's `text` includes the space after it, so a line's words join into its `text`. A word lasts until `end_ms`; `end_ms` is null when nothing marks the end (the line's last word without a closing timestamp). In enhanced LRC a timestamp with no text after it marks where the word before it ends, and on a repeated line the word timings belong to its first timestamp and move along for the others.
+- `lookup` ∈ `available` (a lookup would run now) | `later` (waiting for the retry time) | `not_needed` (hand-edited, synced from the file, or word-synced from LRCLIB) | `disabled`.
 
 Endpoints:
 - `GET /tracks/{id}/lyrics` (`library.view`) → `Lyrics`. Never contacts LRCLIB.
 - `POST /tracks/{id}/lyrics/fetch?force=` (`library.view`) → `Lyrics`. Looks the track up now when `lookup` is `available`; otherwise it returns what is stored. `force=true` (`metadata.edit`) ignores the retry schedule but never replaces hand-edited lyrics. Returns `503` when LRCLIB is turned off.
-- `PUT /tracks/{id}/lyrics` (`metadata.edit`) body `{ lrc?, plain?, instrumental?, language? }` → `Lyrics`. Saves a hand edit and locks it. `lrc` must have an LRC timestamp on most lines; plain text is derived from it when `plain` is omitted. `instrumental: true` (with no text) marks the track as having no lyrics. Each field is limited to 100,000 characters. Audited as `lyrics.update`.
+- `PUT /tracks/{id}/lyrics` (`metadata.edit`) body `{ lrc?, plain?, instrumental?, language? }` → `Lyrics`. Saves a hand edit and locks it. `lrc` must have an LRC timestamp on most lines and may carry word timings; plain text is derived from it when `plain` is omitted. `instrumental: true` (with no text) marks the track as having no lyrics. Each field is limited to 100,000 characters. Audited as `lyrics.update`.
 - `DELETE /tracks/{id}/lyrics` (`metadata.edit`) → `Lyrics`. Forgets the stored lyrics, including a hand edit, then reads the file's tags and sidecar again; LRCLIB fills the gap later. Audited as `lyrics.reset`.
 - `PUT /tracks/{id}/lyrics/offset` (`metadata.edit`) body `{ offset_ms }` (−60000…60000) → `Lyrics`. Applies to synced lyrics only, for everyone. The offset resets when the timings change.
 

@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ArrowDownToLine, Mic2, PanelRight, SlidersHorizontal, X } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
-import { sendRemoteCommand, useDisplayedTrack, useRemoteDevice, useRemotePosition } from "@/components/connect/use-remote";
+import { sendRemoteCommand, useDisplayedTrack, useRemoteDevice, useRemotePosition, useRemoteState } from "@/components/connect/use-remote";
 import { LyricsDisplayFields } from "@/components/settings/lyrics-display-fields";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -19,6 +19,7 @@ import { queryKeys } from "@/lib/api/query-keys";
 import { cn } from "@/lib/utils";
 import { usePlayerStore } from "@/stores/player-store";
 import { useUiStore } from "@/stores/ui-store";
+import { LyricLineText, useLyricsClock } from "./lyric-line-text";
 import { LyricsPanel } from "./lyrics-panel";
 import { useLyricsPrefs } from "./use-lyrics-prefs";
 
@@ -63,15 +64,19 @@ function useViewColors(prefs: LyricsPrefs, artwork: string | null): { background
 
 function PageLines({ lyrics, prefs }: { lyrics: Lyrics; prefs: LyricsPrefs }) {
   const localTime = usePlayerStore((s) => s.currentTime);
+  const localPlaying = usePlayerStore((s) => s.isPlaying);
   const localSeek = usePlayerStore((s) => s.seek);
   const remote = useRemoteDevice();
   const remotePosition = useRemotePosition();
+  const remoteState = useRemoteState();
   const currentTime = remote ? remotePosition : localTime;
+  const playing = remote ? Boolean(remoteState?.playing) : localPlaying;
   const seek = remote ? (seconds: number) => sendRemoteCommand("seek", Math.max(0, Math.round(seconds * 1000))) : localSeek;
   const listRef = useRef<HTMLOListElement>(null);
   const resumeTimer = useRef<number | null>(null);
   const [paused, setPaused] = useState(false);
   const active = activeLineIndex(lyrics.lines, currentTime * 1000, lyrics.offset_ms);
+  useLyricsClock(listRef, currentTime, playing, lyrics.offset_ms, prefs.word_highlight && (lyrics.word_synced || prefs.estimate_words));
   const following = prefs.auto_scroll && !paused;
 
   const scrollToActive = (index: number) => {
@@ -117,7 +122,7 @@ function PageLines({ lyrics, prefs }: { lyrics: Lyrics; prefs: LyricsPrefs }) {
                 i === active ? "opacity-100" : i < active && prefs.dim_past ? "opacity-35 hover:opacity-80" : "opacity-60 hover:opacity-90",
               )}
             >
-              {line.text || "♪"}
+              <LyricLineText line={line} nextMs={lyrics.lines[i + 1]?.time_ms ?? null} active={i === active} prefs={prefs} />
             </button>
           </li>
         ))}

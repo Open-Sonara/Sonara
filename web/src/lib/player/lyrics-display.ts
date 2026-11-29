@@ -18,6 +18,10 @@ export interface LyricsPrefs {
   dim_past: boolean;
   /** Keep the current line in view; scrolling by hand pauses it for a few seconds. */
   auto_scroll: boolean;
+  /** Light up each word as it's sung, where the lyrics have word timings. */
+  word_highlight: boolean;
+  /** For lyrics timed by line, sweep across each line at an estimated pace (a guess, not the song's timing). */
+  estimate_words: boolean;
 }
 
 export const DEFAULT_LYRICS_PREFS: LyricsPrefs = {
@@ -28,6 +32,8 @@ export const DEFAULT_LYRICS_PREFS: LyricsPrefs = {
   align: "left",
   dim_past: true,
   auto_scroll: true,
+  word_highlight: true,
+  estimate_words: false,
 };
 
 export const LYRICS_SIZES: { value: LyricsSize; label: string; className: string }[] = [
@@ -52,6 +58,8 @@ export function readLyricsPrefs(prefs: Record<string, unknown> | null | undefine
     align: pick(raw.align, ["left", "center"], DEFAULT_LYRICS_PREFS.align),
     dim_past: typeof raw.dim_past === "boolean" ? raw.dim_past : DEFAULT_LYRICS_PREFS.dim_past,
     auto_scroll: typeof raw.auto_scroll === "boolean" ? raw.auto_scroll : DEFAULT_LYRICS_PREFS.auto_scroll,
+    word_highlight: typeof raw.word_highlight === "boolean" ? raw.word_highlight : DEFAULT_LYRICS_PREFS.word_highlight,
+    estimate_words: typeof raw.estimate_words === "boolean" ? raw.estimate_words : DEFAULT_LYRICS_PREFS.estimate_words,
   };
 }
 

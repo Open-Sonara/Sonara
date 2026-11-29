@@ -8,8 +8,20 @@ describe("readLyricsPrefs", () => {
   });
 
   it("keeps the listener's choices", () => {
-    const prefs = readLyricsPrefs({ lyrics: { open_in: "page", background: "custom", color: "#AA3344", size: "xl", align: "center", dim_past: false, auto_scroll: false } });
-    expect(prefs).toEqual({ open_in: "page", background: "custom", color: "#aa3344", size: "xl", align: "center", dim_past: false, auto_scroll: false });
+    const prefs = readLyricsPrefs({
+      lyrics: { open_in: "page", background: "custom", color: "#AA3344", size: "xl", align: "center", dim_past: false, auto_scroll: false, word_highlight: false, estimate_words: true },
+    });
+    expect(prefs).toEqual({
+      open_in: "page",
+      background: "custom",
+      color: "#aa3344",
+      size: "xl",
+      align: "center",
+      dim_past: false,
+      auto_scroll: false,
+      word_highlight: false,
+      estimate_words: true,
+    });
   });
 });
 

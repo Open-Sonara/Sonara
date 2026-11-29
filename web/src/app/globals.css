@@ -221,3 +221,31 @@
 [data-density="compact"] [data-testid="library-item"] > button {
   padding-block: 0.125rem;
 }
+
+/*
+ * Word-by-word lyrics. The list of lines carries the playback position (--lyrics-t, in ms); each word of the current
+ * line carries when it's sung (--ws to --we). The word is drawn dim with a full-strength copy on top, revealed from
+ * the left as the position passes through it, so no colour is assumed: it works on any theme or lyrics background.
+ */
+.lyric-word {
+  --lyric-fill: clamp(0%, calc((var(--lyrics-t, 0) - var(--ws)) / max(1, var(--we) - var(--ws)) * 100%), 100%);
+  position: relative;
+  display: inline-block;
+  white-space: nowrap;
+}
+.lyric-word-dim {
+  opacity: 0.45;
+}
+.lyric-word-fill {
+  position: absolute;
+  inset: 0;
+  clip-path: inset(0 calc(100% - var(--lyric-fill)) 0 0);
+}
+@media (forced-colors: active) {
+  .lyric-word-dim {
+    opacity: 1;
+  }
+  .lyric-word-fill {
+    display: none;
+  }
+}

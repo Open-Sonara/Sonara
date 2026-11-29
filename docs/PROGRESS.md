@@ -215,6 +215,14 @@ An audit of §40–47 against the code (five reviewers, one per area) found part
 | 27g: §47 acceptance: preferences survive a restart (fresh app, engine and caches), public updates through the widget event stream, streaming keeps working while a module fails or times out | ✅ | `test_preferences_restart.py`, `test_developer.py`, `test_modules.py` |
 | Not built | — | "Recognition of samples at intervals" for compilation boundaries (transitions and silence are used); a storage backend interface for modules (labelled unavailable); reorganizing already managed files when classification changes (the spec's default, "don't", holds) |
 
+## Phase 28 — Word-by-word lyrics
+| Item | Status | Notes |
+|------|--------|-------|
+| 28a: Word-by-word display: word timings kept from enhanced LRC (tags, `.lrc`, hand edits) and read from LRCLIB's Lyricsfile (restricted YAML loader); word-synced beats line-synced within a source; LRCLIB lyrics timed by line rechecked every 30 days (migration 0044 schedules the stored ones); `lines[].words` and `word_synced` in the API; the current line fills in word by word (side panel, full view, full-screen player) with a smooth clock between player updates; optional estimate for lyrics timed by line; both personal choices | ✅ | `test_lyricsfile.py`, `test_lyrics_lrc.py`, `test_lyrics.py` (LRCLIB word sync, sidecar without word timings, no downgrade), vitest `lyrics.test.ts`, `LyricsPage` |
+| 28b: Sync editor in Sonara (hold or tap a chosen key, slow-down, latency calibration, line then word pass, timeline fixes) | ⬜ | |
+| 28c: Share to LRCLIB (Lyricsfile publish with proof of work, report wrong lyrics; off by default, permission, not for demo guests) | ⬜ | Read the Lyricsfile draft again first; LRCLIB marks its publish API experimental |
+| 28d: Automatic sync module (Sonara-Modules; module permission to write word timings, a module protocol change) | ⬜ | Model licenses must allow redistribution (Meta's MMS weights are non-commercial) |
+
 ## Demo mode
 | Item | Status | Notes |
 |------|--------|-------|

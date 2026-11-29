@@ -1,5 +1,7 @@
 """LRCLIB (lrclib.net): a free, open lyrics database that needs no API key.
 
+Records carry LRC (timed by line) and a Lyricsfile, which may also time each word (``hasWordSync``).
+
 Requests identify Sonara in the User-Agent (as LRCLIB requires), are made one at a time and spaced out
 across workers through Redis (LRCLIB allows roughly 90 requests a minute for an identified client), honor
 ``Retry-After`` on 429 and back off on 5xx.
@@ -44,6 +46,8 @@ class Record:
     instrumental: bool
     plain: str | None
     synced: str | None
+    lyricsfile: str | None = None  # LRCLIB's Lyricsfile YAML (sonara.services.library.lyricsfile)
+    word_synced: bool = False  # the Lyricsfile has word timings
 
 
 def user_agent() -> str:
@@ -80,6 +84,8 @@ def _record(item: dict[str, Any]) -> Record:
         instrumental=bool(item.get("instrumental")),
         plain=_text(item.get("plainLyrics")),
         synced=_text(item.get("syncedLyrics")),
+        lyricsfile=_text(item.get("lyricsfile")),
+        word_synced=item.get("hasWordSync") is True,
     )
 
 

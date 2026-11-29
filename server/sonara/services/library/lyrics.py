@@ -2,11 +2,14 @@
 
 Everything is stored in ``track_lyrics`` so lyrics keep working offline. Sources, best first:
 
-    embedded synced lyrics > a sidecar ``.lrc`` file > LRCLIB synced > embedded plain lyrics > LRCLIB plain
+    embedded synced lyrics > a sidecar ``.lrc`` file > LRCLIB word-synced > LRCLIB synced
+    > embedded plain lyrics > sidecar plain > LRCLIB plain
 
-A hand-edited entry is locked and always wins. Tags and sidecar files are read during scans; LRCLIB is
-asked in the background (when prefetch is on) or when someone opens the lyrics of a track that has none.
-Lookups that find nothing are retried after 30 days, failed lookups after a day.
+Within the same kind of source, lyrics with word timings (enhanced LRC, ``<mm:ss.xx>`` before each word) beat
+lyrics timed by line. A hand-edited entry is locked and always wins. Tags and sidecar files are read during
+scans; LRCLIB is asked in the background (when prefetch is on) or when someone opens the lyrics of a track that
+has none. Lookups that find nothing are retried after 30 days, failed lookups after a day, and LRCLIB lyrics
+timed by line are checked again every 30 days in case someone has since synced them word by word.
 """
 
 from __future__ import annotations
@@ -33,6 +36,7 @@ from sonara.db.session import get_sessionmaker
 from sonara.models import AudioFile, Track, TrackLyrics
 from sonara.providers.metadata import lrclib
 from sonara.services import matching
+from sonara.services.library import lyricsfile
 
 if TYPE_CHECKING:
     from sonara.services.library.tags import AudioMetadata
@@ -44,21 +48,27 @@ MAX_CHARS = 100_000
 SIDECAR_MAX_BYTES = 512 * 1024
 RETRY_NONE = timedelta(days=30)
 RETRY_ERROR = timedelta(days=1)
+RETRY_WORDS = timedelta(days=30)  # LRCLIB lyrics timed by line: has someone synced them word by word since?
 MIN_SCORE = 80
 MAX_DURATION_DELTA_S = 5
 LOCAL_SOURCES = ("embedded", "sidecar")
+# (source, level) where level is 2 for word timings, 1 for line timings and 0 for plain text.
 _RANK = {
-    ("embedded", True): 6,
-    ("sidecar", True): 5,
-    ("lrclib", True): 4,
-    ("embedded", False): 3,
-    ("sidecar", False): 2,
-    ("lrclib", False): 1,
+    ("embedded", 2): 9,
+    ("sidecar", 2): 8,
+    ("embedded", 1): 7,
+    ("sidecar", 1): 6,
+    ("lrclib", 2): 5,
+    ("lrclib", 1): 4,
+    ("embedded", 0): 3,
+    ("sidecar", 0): 2,
+    ("lrclib", 0): 1,
 }
 _RUNNER_LOCK = "lyrics:runner"
 _STAMP = re.compile(r"\[(\d{1,3}):(\d{1,2}(?:[.:]\d{1,3})?)\]")
 _META = re.compile(r"^\[([A-Za-z#][A-Za-z0-9#]*):(.*)\]$")
-_WORD = re.compile(r"<\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?>")
+_WORD = re.compile(r"<(\d{1,3}):(\d{1,2}(?:[.:]\d{1,3})?)>")
+_SPACE = re.compile(r"\s+")
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 
 
@@ -66,9 +76,17 @@ _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 
 
 @dataclass(frozen=True, slots=True)
+class Word:
+    time_ms: int
+    end_ms: int | None  # None when nothing marks the end (the last word of a line without a closing time)
+    text: str  # including the space that follows it, so a line's words join into its text
+
+
+@dataclass(frozen=True, slots=True)
 class Line:
     time_ms: int
     text: str
+    words: tuple[Word, ...] = ()
 
 
 def normalize(text: object) -> str | None:
@@ -84,10 +102,58 @@ def _ms(minutes: str, seconds: str) -> int:
     return int(minutes) * 60_000 + round(float(seconds.replace(":", ".")) * 1000)
 
 
+def _line_text(body: str) -> str:
+    return _SPACE.sub(" ", _WORD.sub("", body)).strip()
+
+
+def _words(body: str, line_ms: int) -> tuple[Word, ...]:
+    """Word timings from an enhanced LRC line body (``<00:12.00>Hello <00:12.50>world<00:13.10>``).
+
+    A word lasts until the next timestamp; a timestamp with no text after it only marks where the word before it
+    ends. Text before the first timestamp starts with the line. Spaces are kept with the word they follow, so the
+    words join into exactly the line's text.
+    """
+    parts = _WORD.split(body)
+    if len(parts) == 1:
+        return ()
+    segments: list[tuple[int, str]] = [(line_ms, parts[0])] if parts[0].strip() else []
+    segments += [(_ms(parts[i], parts[i + 1]), parts[i + 2]) for i in range(1, len(parts) - 2, 3)]
+    words: list[Word] = []
+    for i, (start, raw) in enumerate(segments):
+        following = segments[i + 1][0] if i + 1 < len(segments) else None
+        text = _SPACE.sub(" ", raw)
+        if words and text.startswith(" "):
+            if not words[-1].text.endswith(" "):
+                last = words[-1]
+                words[-1] = Word(last.time_ms, last.end_ms, last.text + " ")
+            text = text.lstrip()
+        elif not words:
+            text = text.lstrip()
+        if not text:
+            continue  # only marks the end of the word before it
+        end = following if following is not None and following >= start else None
+        words.append(Word(start, end, text))
+    if words and words[-1].text.endswith(" "):
+        last = words[-1]
+        words[-1] = Word(last.time_ms, last.end_ms, last.text.rstrip())
+    return tuple(words)
+
+
+def _shifted(line: Line, delta: int) -> Line:
+    if not delta:
+        return line
+    words = tuple(
+        Word(max(0, w.time_ms + delta), None if w.end_ms is None else max(0, w.end_ms + delta), w.text)
+        for w in line.words
+    )
+    return Line(max(0, line.time_ms + delta), line.text, words)
+
+
 def parse_lrc(text: str) -> list[Line]:
     """Timed lines from LRC text, in order, with the file's own ``[offset:]`` applied.
 
-    A line may carry several timestamps (a repeated chorus); word-level ``<mm:ss.xx>`` timings are dropped.
+    A line may carry several timestamps (a repeated chorus). Word timings (enhanced LRC) are kept with each line;
+    on a repeated line they're read as belonging to its first timestamp and moved along for the others.
     """
     offset = 0
     lines: list[Line] = []
@@ -99,15 +165,38 @@ def parse_lrc(text: str) -> list[Line]:
             stamps.append(_ms(match.group(1), match.group(2)))
             pos = match.end()
         if stamps:
-            body = _WORD.sub("", raw[pos:]).strip()
-            lines.extend(Line(stamp, body) for stamp in stamps)
+            body = raw[pos:]
+            first = Line(stamps[0], _line_text(body), _words(body, stamps[0]))
+            lines.extend(_shifted(first, stamp - stamps[0]) for stamp in stamps)
             continue
         meta = _META.match(raw)
         if meta and meta.group(1).lower() == "offset":
             with contextlib.suppress(ValueError):
                 offset = int(meta.group(2).strip())
     # A positive [offset:] makes lyrics appear sooner.
-    return sorted((Line(max(0, line.time_ms - offset), line.text) for line in lines), key=lambda x: x.time_ms)
+    return sorted((_shifted(line, -offset) for line in lines), key=lambda x: x.time_ms)
+
+
+def has_words(text: str | None) -> bool:
+    """True when LRC text carries word timings."""
+    return bool(text) and any(line.words for line in parse_lrc(text or ""))
+
+
+def strip_words(text: str) -> str:
+    """LRC text without word timings (what other players are sure to read), stamps and tags as they were."""
+    out: list[str] = []
+    for raw in text.splitlines():
+        stripped = raw.strip()
+        pos = 0
+        while match := _STAMP.match(stripped, pos):
+            pos = match.end()
+        out.append(stripped[:pos] + _line_text(stripped[pos:]) if pos else raw)
+    return "\n".join(out)
+
+
+def same_lines(a: str, b: str) -> bool:
+    """True when two LRC texts have the same timed lines (word timings aside)."""
+    return [(x.time_ms, x.text) for x in parse_lrc(a)] == [(x.time_ms, x.text) for x in parse_lrc(b)]
 
 
 def looks_synced(text: str) -> bool:
@@ -149,8 +238,12 @@ def _found(
     return Found(source, synced, plain, provider_id)
 
 
-def _rank(source: str | None, synced: bool) -> int:
-    return _RANK.get((source or "", synced), 0)
+def _level(synced: str | None) -> int:
+    return 2 if has_words(synced) else 1 if synced else 0
+
+
+def _rank(source: str | None, synced: str | None) -> int:
+    return _RANK.get((source or "", _level(synced)), 0)
 
 
 def sync_status(track: Track, row: TrackLyrics | None) -> None:
@@ -213,7 +306,7 @@ def record_local(db: Session, track: Track, audio: AudioFile, meta: AudioMetadat
         )
         if found is not None
     ]
-    best = max(candidates, key=lambda f: _rank(f.source, bool(f.synced)), default=None)
+    best = max(candidates, key=lambda f: _rank(f.source, f.synced), default=None)
     row = db.get(TrackLyrics, track.id)
     if row is not None and row.locked:
         sync_status(track, row)
@@ -235,11 +328,15 @@ def record_local(db: Session, track: Track, audio: AudioFile, meta: AudioMetadat
         if (best.source, best.synced, best.plain) != (row.source, row.synced_lrc, row.plain_text):
             _store(row, best)
     elif best is not None:
-        same_lyrics = best.synced is not None and best.synced == row.synced_lrc
-        better = row.status != "found" or _rank(best.source, bool(best.synced)) > _rank(
-            row.source, bool(row.synced_lrc)
+        # e.g. the sidecar is the copy Sonara wrote from LRCLIB (written without word timings): keep LRCLIB's
+        same_lyrics = (
+            best.synced is not None
+            and row.synced_lrc is not None
+            and same_lines(best.synced, row.synced_lrc)
+            and _level(best.synced) <= _level(row.synced_lrc)
         )
-        if better and not same_lyrics:  # e.g. not when the sidecar is the copy Sonara wrote from LRCLIB
+        better = row.status != "found" or _rank(best.source, best.synced) > _rank(row.source, row.synced_lrc)
+        if better and not same_lyrics:
             _store(row, best)
     sync_status(track, row)
     db.flush()
@@ -278,7 +375,7 @@ def lookup_state(db: Session, row: TrackLyrics | None, now: datetime | None = No
         return "disabled"
     if row is None:
         return "available"
-    if row.locked or row.synced_lrc:
+    if row.locked or (row.synced_lrc and (row.source != "lrclib" or has_words(row.synced_lrc))):
         return "not_needed"
     if row.fetched_at is None:
         return "available"
@@ -314,7 +411,12 @@ def find(ref: matching.TrackRef) -> lrclib.Record | None:
         delta = result.factors.get("duration_delta_s")
         if result.score < MIN_SCORE or (isinstance(delta, int | float) and delta > MAX_DURATION_DELTA_S):
             continue
-        value = result.score + (6 if record.synced else 0) + (0 if record.instrumental else 1)
+        value = (
+            result.score
+            + (6 if record.synced else 0)
+            + (3 if record.word_synced else 0)
+            + (0 if record.instrumental else 1)
+        )
         if value > best_value:
             best, best_value = record, value
     return best
@@ -339,7 +441,10 @@ def _failed(db: Session, track: Track, message: str, now: datetime) -> None:
 
 
 def _write_sidecar(db: Session, track: Track, synced: str) -> bool:
-    """Save fetched synced lyrics as ``<audio name>.lrc`` (opt-in; managed roots only; never overwrites)."""
+    """Save fetched synced lyrics as ``<audio name>.lrc`` (opt-in; managed roots only; never overwrites).
+
+    Callers pass the lyrics without word timings: not every player reads enhanced LRC.
+    """
     audio = db.get(AudioFile, track.primary_audio_file_id) if track.primary_audio_file_id else None
     if audio is None or not audio.library_root.managed or audio.library_root.read_only:
         return False
@@ -358,6 +463,23 @@ def _write_sidecar(db: Session, track: Track, synced: str) -> bool:
         target.unlink(missing_ok=True)
         return False
     return True
+
+
+def _from_record(record: lrclib.Record) -> Found | None:
+    """What an LRCLIB record holds: its Lyricsfile when that has word timings, else its LRC and plain text."""
+    synced, plain = record.synced, record.plain
+    if record.word_synced and record.lyricsfile:
+        try:
+            document = lyricsfile.parse(record.lyricsfile)
+        except lyricsfile.Invalid as exc:
+            logger.info(
+                "unreadable Lyricsfile from LRCLIB", extra={"lrclib_id": record.id, "reason": str(exc)}
+            )
+        else:
+            words = lyricsfile.to_lrc(document) if document.word_synced else None
+            if words:
+                synced, plain = words, document.plain or plain
+    return _found("lrclib", synced, plain, record.id)
 
 
 def fetch(db: Session, track: Track) -> str:
@@ -383,16 +505,20 @@ def fetch(db: Session, track: Track) -> str:
         return "error"
     row = _row(db, track)
     row.fetched_at = now
-    found = _found("lrclib", record.synced, record.plain, record.id) if record is not None else None
+    found = _from_record(record) if record is not None else None
     if found is not None:
         outcome = "found"
-        keep_current = row.status == "found" and row.source != "lrclib"
-        if not keep_current or _rank("lrclib", bool(found.synced)) > _rank(row.source, bool(row.synced_lrc)):
+        current = _rank(row.source, row.synced_lrc) if row.status == "found" else 0
+        new = _rank("lrclib", found.synced)
+        # Better lyrics replace what's stored; a newer LRCLIB record replaces an older one unless it has less
+        # (word timings aren't lost to a record timed by line).
+        if new > current or (new == current and row.source == "lrclib"):
             _store(row, found)
             if found.synced and settings(db).write_sidecar:
-                _write_sidecar(db, track, found.synced)
+                _write_sidecar(db, track, strip_words(found.synced))
         row.error = None
-        row.next_retry_at = None if found.synced else now + RETRY_NONE
+        level = _level(found.synced)
+        row.next_retry_at = None if level == 2 else now + (RETRY_WORDS if level == 1 else RETRY_NONE)
     elif record is not None and record.instrumental:
         outcome = "instrumental"
         if row.status != "found":
@@ -424,6 +550,12 @@ def due_track_ids(db: Session, limit: int) -> list[uuid.UUID]:
                     TrackLyrics.locked.is_(False),
                     TrackLyrics.synced_lrc.is_(None),
                     or_(TrackLyrics.fetched_at.is_(None), TrackLyrics.next_retry_at <= now),
+                ),
+                # LRCLIB lyrics timed by line, checked again for word timings (none is due once they have them)
+                and_(
+                    TrackLyrics.locked.is_(False),
+                    TrackLyrics.source == "lrclib",
+                    TrackLyrics.next_retry_at <= now,
                 ),
             ),
         )
