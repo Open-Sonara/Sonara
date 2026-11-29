@@ -3,23 +3,45 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useCallback } from "react";
 import { toast } from "sonner";
-import { metadataApi } from "@/lib/api/endpoints";
+import { metadataApi, tracksApi } from "@/lib/api/endpoints";
 import { errorMessage } from "@/lib/api/errors";
 import type { UndoResult } from "@/lib/api/types";
 import { useAuth } from "@/lib/auth/auth-provider";
 import { hasPermission } from "@/lib/auth/permissions";
+import { toPlayerTrack } from "@/lib/library/track-mapping";
 import { conflictMessage } from "@/lib/metadata/sources";
+import { usePlayerStore } from "@/stores/player-store";
 
 /** Query roots that show catalog metadata somewhere. */
-const CATALOG_ROOTS = new Set(["tracks", "albums", "artists", "genres", "eras", "search", "metadata", "favorites", "playlists", "history", "moods", "languages", "duplicates", "recognition", "tags", "smart"]);
+const CATALOG_ROOTS = new Set([
+  "tracks", "albums", "artists", "genres", "eras", "search", "metadata", "favorites", "playlists", "history", "moods", "languages", "duplicates",
+  "recognition", "tags", "smart", "recommendations", "statistics", "playback", "me",
+]); // prettier-ignore
 
-/** Refreshes everything that displays titles, artists, albums or genres after an edit. */
+/**
+ * The queue keeps its own copies of tracks: read them again (the current one first) so the player, the queue and the
+ * side panel show an edit at once. Playback isn't touched. A failure leaves the queue as it was.
+ */
+export async function refreshQueuedTracks(): Promise<void> {
+  const { queue, index } = usePlayerStore.getState();
+  const current = queue[index]?.track.id;
+  const ids = [...new Set([...(current ? [current] : []), ...queue.map((e) => e.track.id)])].slice(0, 200);
+  if (ids.length === 0) return;
+  try {
+    const { items } = await tracksApi.byIds(ids);
+    usePlayerStore.getState().updateTracks(items.map(toPlayerTrack));
+  } catch {
+    // Kept as it was; the next play reads the track again anyway.
+  }
+}
+
+/** Refreshes everything that displays titles, artists, albums or genres after an edit, the queue included. */
 export function useRefreshCatalog() {
   const queryClient = useQueryClient();
-  return useCallback(
-    () => queryClient.invalidateQueries({ predicate: (q) => typeof q.queryKey[0] === "string" && CATALOG_ROOTS.has(q.queryKey[0]) }),
-    [queryClient],
-  );
+  return useCallback(() => {
+    void refreshQueuedTracks();
+    return queryClient.invalidateQueries({ predicate: (q) => typeof q.queryKey[0] === "string" && CATALOG_ROOTS.has(q.queryKey[0]) });
+  }, [queryClient]);
 }
 
 export function useCanEditMetadata(): boolean {

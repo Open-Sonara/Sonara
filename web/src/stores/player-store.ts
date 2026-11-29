@@ -56,6 +56,8 @@ export interface PlayerActions {
   playNext: (tracks: Track | Track[]) => void;
   addToQueue: (tracks: Track | Track[]) => void;
   removeFromQueue: (uid: string) => void;
+  /** New details of tracks in the queue (after an edit): titles, artists, covers change; playback doesn't. */
+  updateTracks: (tracks: Track[]) => void;
   moveInQueue: (from: number, to: number) => void;
   clearQueue: () => void;
   jumpTo: (index: number) => void;
@@ -190,6 +192,19 @@ export const createPlayerStore = (random: () => number = Math.random) =>
             return;
           }
           set({ queue: [...queue, ...entries], baseOrder: [...baseOrder, ...uids] });
+        },
+
+        updateTracks: (tracks) => {
+          const byId = new Map(tracks.map((t) => [t.id, t]));
+          const { queue } = get();
+          if (!queue.some((e) => byId.has(e.track.id))) return;
+          set({
+            queue: queue.map((e) => {
+              const fresh = byId.get(e.track.id);
+              // The stream (and a compilation part's place in its file) stay as they are: the queue entry keeps playing.
+              return fresh ? { ...e, track: { ...e.track, ...fresh, stream_url: e.track.stream_url, segment: e.track.segment } } : e;
+            }),
+          });
         },
 
         removeFromQueue: (uid) => {

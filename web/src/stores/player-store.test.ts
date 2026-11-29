@@ -120,6 +120,23 @@ describe("queue basics", () => {
   });
 });
 
+describe("edited tracks", () => {
+  it("shows new details in every queue entry of the track, keeping its place and stream", () => {
+    state().setQueue(tracks("1", "2", "1"), 1);
+    state().play();
+    const uids = state().queue.map((e) => e.uid);
+    state().updateTracks([{ ...track("1"), title: "Alarm The Alarm", artists: [{ id: "w", name: "Write This Down" }], stream_url: "/elsewhere" }]);
+    expect(state().queue.map((e) => e.track.title)).toEqual(["Alarm The Alarm", "Track 2", "Alarm The Alarm"]);
+    expect(state().queue[0].track.artists[0].name).toBe("Write This Down");
+    expect(state().queue[0].track.stream_url).toBe("/api/v1/tracks/1/stream");
+    expect(state().queue.map((e) => e.uid)).toEqual(uids);
+    expect([state().index, state().isPlaying]).toEqual([1, true]);
+    const before = state().queue;
+    state().updateTracks([track("9")]);
+    expect(state().queue).toBe(before); // nothing queued changed
+  });
+});
+
 describe("next / previous / ended with repeat modes", () => {
   it("next advances and stops at the end when repeat is off", () => {
     state().setQueue(tracks("a", "b"), 0);

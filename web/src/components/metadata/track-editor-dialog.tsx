@@ -1,6 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { usePathname, useRouter } from "next/navigation";
 import { useMemo, useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import { FormAlert } from "@/components/auth/form-alert";
@@ -12,6 +13,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { ErrorState } from "@/components/ui/states";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { tagsApi, tracksApi } from "@/lib/api/endpoints";
+import { toPlayerTrack } from "@/lib/library/track-mapping";
+import { usePlayerStore } from "@/stores/player-store";
 import { errorMessage, isApiError } from "@/lib/api/errors";
 import { queryKeys } from "@/lib/api/query-keys";
 import type { MoodAssignment, MoodKind, PrecedenceCategory, TrackLanguageValue, TrackMetadata } from "@/lib/api/types";
@@ -53,8 +56,20 @@ function mapServerErrors(fields: Record<string, string>): Record<string, string>
   return out;
 }
 
+/**
+ * The page to go to after an edit: the track's own page when you were on the album or artist page it just left (an
+ * album or artist left empty is removed, so that page would no longer exist).
+ */
+export function pageAfterEdit(pathname: string, before: TrackMetadata["track"], after: TrackMetadata["track"]): string | null {
+  const leftAlbum = before.album !== null && before.album.id !== after.album?.id && pathname === `/albums/${before.album.id}`;
+  const leftArtist = before.artists.some((a) => pathname === `/artists/${a.id}` && !after.artists.some((b) => b.id === a.id));
+  return leftAlbum || leftArtist ? `/tracks/${after.id}` : null;
+}
+
 function DetailsForm({ meta, onDone }: { meta: TrackMetadata; onDone: () => void }) {
   const queryClient = useQueryClient();
+  const router = useRouter();
+  const pathname = usePathname();
   const refresh = useRefreshCatalog();
   const editToast = useEditToast();
   const initial = useMemo(() => trackFormFromMetadata(meta), [meta]);
@@ -77,10 +92,16 @@ function DetailsForm({ meta, onDone }: { meta: TrackMetadata; onDone: () => void
       return result;
     },
     onSuccess: (result) => {
-      if (result) queryClient.setQueryData(queryKeys.trackMetadata(meta.track.id), result);
+      if (result) {
+        queryClient.setQueryData(queryKeys.trackMetadata(meta.track.id), result);
+        // The player and queue show the new title, artists and cover right away.
+        usePlayerStore.getState().updateTracks([toPlayerTrack(result.track)]);
+      }
       void refresh();
       editToast(`Saved “${result?.track.title ?? meta.track.title}”`, result?.change_set_id ?? null);
       onDone();
+      const next = result ? pageAfterEdit(pathname, meta.track, result.track) : null;
+      if (next) router.push(next);
     },
     onError: (error) => {
       if (isApiError(error) && Object.keys(error.fields).length) setErrors(mapServerErrors(error.fieldErrors));

@@ -17,6 +17,7 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 - CI: the end-to-end tests start with the other checks instead of after them, and on GitHub's runners they run in four parts at once, each against its own stack (about 15 minutes for a run instead of 30). Self-hosted runners still run them as one job.
 
 ### Fixed
+- Editing a song's details shows at once in the player, the queue and the side panel (they kept the old title, artists and cover until the song played again), and in Your Library, Home's shelves and statistics. Saving on the album or artist page the song just left (which disappears when it's left empty) goes to the song's page instead of an error.
 - Track lists: the Play button stayed on a row after clicking it, until you clicked somewhere else (the row kept focus). Play, the like button, selection boxes and the queue's controls now show on hover or keyboard focus only.
 
 ## [1.1.0] - 2026-11-29
