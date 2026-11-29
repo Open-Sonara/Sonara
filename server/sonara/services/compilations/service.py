@@ -802,15 +802,10 @@ def extract(source: Path, target: Path, start_ms: int, end_ms: int, options: lis
 def _tag(
     path: Path, *, title: str, artist: str, album: str, album_artist: str, number: int, total: int
 ) -> None:
-    from mutagen import File as MutagenFile
+    from sonara.services.library.tags import write_tags
 
-    audio = MutagenFile(path, easy=True)
-    if audio is None:
-        return
-    audio["title"], audio["artist"], audio["album"] = title, artist, album
-    audio["albumartist"] = album_artist
-    audio["tracknumber"] = f"{number}/{total}"
-    audio.save()
+    write_tags(path, {"title": title, "artist": artist, "album": album, "albumartist": album_artist,
+                      "tracknumber": f"{number}/{total}"})  # fmt: skip
 
 
 def _split(db: Session, imp: CompilationImport) -> dict[str, Any]:

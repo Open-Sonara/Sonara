@@ -777,21 +777,14 @@ def _execute_video(job_id: uuid.UUID, workdir: Path) -> str:
 
 
 def _write_tags(path: Path, *, title: str, artist: str, album: str | None, url: str) -> None:
+    from sonara.services.library.tags import write_tags
+
+    values = {"title": title, "artist": artist, "website": url} | ({"album": album} if album else {})
     try:
-        audio = mutagen.File(path, easy=True)
-        if audio is None:
-            return
-        if audio.tags is None:
-            audio.add_tags()
-        audio["title"] = title
-        audio["artist"] = artist
-        if album:
-            audio["album"] = album
-        with contextlib.suppress(KeyError, ValueError, mutagen.MutagenError):
-            audio["website"] = url
-        audio.save()
-    except (mutagen.MutagenError, OSError, ValueError, KeyError):
-        logger.info("could not write tags", extra={"path": path.name})
+        write_tags(path, values)
+    except (mutagen.MutagenError, OSError, ValueError, KeyError, TypeError):
+        # Tags are a courtesy: the track is imported with Sonara's own metadata either way.
+        logger.info("could not write tags", extra={"path": path.name}, exc_info=True)
 
 
 def _atomic_move(source: Path, target: Path) -> None:
