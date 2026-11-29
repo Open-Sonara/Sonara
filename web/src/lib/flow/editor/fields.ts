@@ -18,6 +18,7 @@ export const ENTITY_FIELD_TYPES: ReadonlySet<FlowFieldType> = new Set([
   "event",
   "workflow",
   "notification_webhook",
+  "subscription",
 ]);
 
 /** Comparisons whose value is one item, so a picker fits (`is`, `is not`, a list that `contains` it). */

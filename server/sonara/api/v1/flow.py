@@ -28,6 +28,7 @@ from sonara.schemas.flow import (
 from sonara.services import audit
 from sonara.services.flow import graph as graphs
 from sonara.services.flow import nodes, service, views
+from sonara.services.flow.entities import as_uuid
 
 router = APIRouter(prefix="/flow", tags=["flow"])
 
@@ -318,6 +319,22 @@ def manual(db: DB, user: FlowUser,
     return {
         "items": [{"id": str(w.id), "name": w.name} for w in service.manual_workflows(db, user, entity_type)]
     }
+
+
+@router.get("/people")
+def people(
+    db: DB,
+    user: FlowUser,
+    q: Annotated[str, Query(max_length=64)] = "",
+    ids: Annotated[str | None, Query(max_length=2000)] = None,
+    limit: Annotated[int, Query(ge=1, le=50)] = 20,
+) -> dict[str, Any]:
+    """People to choose in step settings: active accounts (you included) matched by user name or display name, or
+    ``ids`` (comma-separated) to name people chosen earlier."""
+    chosen = None
+    if ids is not None:
+        chosen = [u for u in (as_uuid(part) for part in ids.split(",")[:50]) if u is not None]
+    return {"items": service.find_people(db, q, chosen, limit)}
 
 
 # --- executions -------------------------------------------------------------------------------------------------

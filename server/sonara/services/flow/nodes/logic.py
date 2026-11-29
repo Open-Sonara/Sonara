@@ -335,8 +335,8 @@ class Approval(_Logic):
         Field("approvers", "Who decides", "select", default="permission", options=APPROVERS, expressions=False),
         Field("permission", "Permission", "select", default="flow.manage", options=_permission_options(),
               expressions=False, show_if={"field": "approvers", "equals": "permission"}),
-        Field("users", "People", "list", show_if={"field": "approvers", "equals": "users"},
-              help="User ids (or templates that give one)."),
+        Field("users", "People", "users", show_if={"field": "approvers", "equals": "users"},
+              help="The people who may decide (or values from the workflow that give a person's id)."),
         Field("timeout", "Expires after", "duration", default=3 * 86400, min=60, max=MAX_WAIT_S),
     )  # fmt: skip
     produces = (Produced("decision", "text", "Decision"), Produced("decided_by", "text", "Decided by"),

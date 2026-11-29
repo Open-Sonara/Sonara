@@ -128,7 +128,18 @@ export type FlowFieldType =
   | "notification_webhook"
   | "variable_name"
   | "key_value"
-  | "list";
+  | "list"
+  /** A list of people (user ids, or templates that give one): a multi-person picker. */
+  | "users"
+  /** One of the person's external playlist subscriptions (Imports → Subscriptions). */
+  | "subscription";
+
+/** Someone to choose in step settings (`GET /flow/people`). */
+export interface FlowPerson {
+  id: string;
+  username: string;
+  display_name: string;
+}
 
 export interface FlowFieldOption {
   value: string;

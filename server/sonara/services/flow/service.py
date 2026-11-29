@@ -617,6 +617,28 @@ def manual_workflows(db: Session, user: User, entity_type: str) -> list[FlowWork
     return out
 
 
+def find_people(
+    db: Session, q: str = "", ids: list[uuid.UUID] | None = None, limit: int = 20
+) -> list[dict[str, Any]]:
+    """People to choose in step settings (an approval's deciders, whom a system workflow's step acts for): active
+    accounts of real people, the caller included (demo guests never), matched by user name or display name, or the
+    ones named by ``ids`` (to show the names of people chosen earlier)."""
+    stmt = select(User).where(User.is_active.is_(True), User.kind == "person")
+    if ids is not None:
+        if not ids:
+            return []
+        stmt = stmt.where(User.id.in_(ids[:50]))
+    needle = q.strip().lower()
+    if needle:
+        escaped = needle.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        stmt = stmt.where(or_(func.lower(User.username).like(f"%{escaped}%", escape="\\"),
+                              func.lower(User.display_name).like(f"%{escaped}%", escape="\\")))  # fmt: skip
+    rows = db.scalars(stmt.order_by(func.lower(User.display_name), User.username).limit(50 if ids else limit))
+    return [
+        {"id": str(u.id), "username": u.username, "display_name": u.display_name or u.username} for u in rows
+    ]
+
+
 # --- webhooks ---------------------------------------------------------------------------------------------------
 
 

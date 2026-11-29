@@ -14,7 +14,7 @@ import type { VariableSuggestion } from "@/lib/flow/editor/variables";
 import type { FlowCatalog, FlowCondition, FlowField, FlowVariable } from "@/lib/flow/types";
 import { cn } from "@/lib/utils";
 import { ConditionBuilder } from "./condition-builder";
-import { ENTITY_FIELD_TYPES, EntityPicker, type EntityLists } from "./entity-picker";
+import { ENTITY_FIELD_TYPES, EntityPicker, PeoplePicker, type EntityLists } from "./entity-picker";
 import { DurationInput, NumberField } from "./basic-inputs";
 import { TemplateInput } from "./template-input";
 import { useNowMinute } from "./use-now";
@@ -363,6 +363,23 @@ export function FieldInput({ field, value, onChange, env, control }: { field: Fl
       return <KeyValueRows value={value} onChange={onChange} expressions={field.expressions} env={env} label={field.label} />;
     case "list":
       return <StringRows value={value} onChange={onChange} expressions={field.expressions} env={env} label={field.label} />;
+    case "users":
+      return (
+        <PeoplePicker
+          value={value}
+          onChange={onChange}
+          label={field.label}
+          labels={env.labels}
+          onLabel={env.onLabel}
+          invalid={control["aria-invalid"]}
+          disabled={disabled}
+          renderTemplate={
+            field.expressions
+              ? (entry, i, set) => <TemplateInput value={entry} onChange={set} variables={env.variables} filters={env.catalog.filters} label={`${field.label} ${i + 1}`} disabled={disabled} />
+              : undefined
+          }
+        />
+      );
     default:
       if (ENTITY_FIELD_TYPES.has(field.type)) {
         return toggle(

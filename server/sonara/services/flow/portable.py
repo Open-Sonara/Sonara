@@ -12,10 +12,10 @@ for it again:
 
 * secrets (``secret: true`` fields) and anything stored encrypted;
 * stored things picked by id: fields of the types in :data:`STORED_FIELDS` (webhooks, devices, playlists, playlist
-  folders, people, library roots, workflows) and the settings in :data:`STORED_KEYS` (``as_user``, whom a system
-  workflow's action acts for; ``subscription_id``) unless they hold an expression, and any other literal id (a UUID,
-  or a list of them, anywhere in a node's settings or a workflow variable, such as an approval's people or a
-  condition on one playlist);
+  folders, people and lists of people, library roots, workflows, subscriptions) and the settings in
+  :data:`STORED_KEYS` (``as_user``, whom a system workflow's action acts for; ``subscription_id``) unless they hold
+  an expression (in a list, the entries that are expressions stay), and any other literal id (a UUID, or a list of
+  them, anywhere in a node's settings or a workflow variable, such as a condition on one playlist);
 * owner data (owner, shares, who edited it), node results and run history are never part of the file.
 
 ``requires`` lists the Sonara permissions the nodes need and the modules whose nodes it uses.
@@ -57,8 +57,8 @@ FORMAT = "sonara-flow"
 FORMAT_VERSION = 1
 MAX_FILE = 2 * 1024 * 1024
 # pickers whose values are ids of things stored on this server (or a person's): never exported
-STORED_FIELDS = frozenset({"notification_webhook", "device", "playlist", "playlist_folder", "user", "library_root",
-                           "workflow"})  # fmt: skip
+STORED_FIELDS = frozenset({"notification_webhook", "device", "playlist", "playlist_folder", "user", "users",
+                           "library_root", "workflow", "subscription"})  # fmt: skip
 # settings that hold such an id whatever their field type: whom a system workflow's action acts for, a subscription
 STORED_KEYS = frozenset({"as_user", "subscription_id"})
 _UUID = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
@@ -223,8 +223,14 @@ def strip(graph: dict[str, Any], db: Session | None = None) -> tuple[dict[str, A
             spec = specs.get(key)
             removed = False
             stored = key in STORED_KEYS or (spec is not None and spec.type in STORED_FIELDS)
-            if (spec is not None and spec.secret) or (stored and not _has_expression(value)):
+            if (spec is not None and spec.secret) or (
+                stored and not isinstance(value, list) and not _has_expression(value)
+            ):
                 config[key], removed = None, True
+            elif stored and isinstance(value, list):
+                # a list of people: the entries that are expressions stay
+                kept = [v for v in value if _has_expression(v)]
+                config[key], removed = kept, len(kept) != len(value)
             else:
                 config[key], removed = _scrub(value)
             if removed:

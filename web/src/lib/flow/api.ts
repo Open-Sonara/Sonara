@@ -13,6 +13,7 @@ import type {
   FlowManualEntity,
   FlowNodeResult,
   FlowOptions,
+  FlowPerson,
   FlowPublishResult,
   FlowScope,
   FlowShare,
@@ -77,6 +78,9 @@ export const flowApi = {
   run: (id: UUID, body: FlowRunRequest = {}) => api.post<FlowExecution>(`${base}/workflows/${enc(id)}/run`, body),
   test: (id: UUID, body: FlowTestRequest = {}) => api.post<FlowExecution>(`${base}/workflows/${enc(id)}/test`, body),
   manual: (entityType: FlowManualEntity) => api.get<{ items: { id: UUID; name: string }[] }>(`${base}/manual${query({ entity_type: entityType })}`),
+  /** People to choose in step settings (you included), by name; `ids` names people chosen earlier. */
+  people: (params: { q?: string; ids?: string[] }, signal?: AbortSignal) =>
+    api.get<{ items: FlowPerson[] }>(`${base}/people${query({ q: params.q, ids: params.ids?.join(",") })}`, { signal }),
 
   executions: (params: { workflow_id?: UUID; state?: FlowExecutionState; limit?: number; cursor?: string | null } = {}) =>
     api.get<{ items: FlowExecutionSummary[]; next_cursor: string | null }>(`${base}/executions${query(params)}`),
@@ -107,4 +111,6 @@ export const flowKeys = {
   approvals: (state: string) => ["flow", "approvals", state] as const,
   manual: (entityType: string) => ["flow", "manual", entityType] as const,
   templates: ["flow", "templates"] as const,
+  people: (q: string) => ["flow", "people", q] as const,
+  peopleByIds: (ids: string) => ["flow", "people", "ids", ids] as const,
 };

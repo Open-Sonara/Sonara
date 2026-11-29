@@ -18,6 +18,7 @@ from croniter import croniter
 
 from sonara.services.flow import conditions, expr
 from sonara.services.flow.nodes import ENTITY_FIELDS, Field, NodeType, get
+from sonara.services.flow.nodes.base import MAX_USERS
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
@@ -510,6 +511,13 @@ def _validate_value(node_id: str, spec: Field, value: Any, problems: _Problems) 
     elif kind == "list":
         if not isinstance(value, list) or len(value) > 1000:
             problems.error(f"“{spec.label}” must be a list.", node_id, spec.key)
+    elif kind == "users":
+        if (
+            not isinstance(value, list)
+            or len(value) > MAX_USERS
+            or any(not isinstance(v, str) or not v.strip() for v in value)
+        ):
+            problems.error(f"“{spec.label}” must be a list of people.", node_id, spec.key)
     elif kind == "variable_name":
         if not isinstance(value, str) or not VARIABLE_NAME.fullmatch(value):
             problems.error(f"“{spec.label}” must start with a letter and use letters, digits and _.", node_id,

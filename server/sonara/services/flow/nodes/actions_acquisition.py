@@ -410,9 +410,11 @@ class SyncSubscription(NodeType):
         Field(
             "subscription_id",
             "Subscription",
-            "text",
+            "subscription",
             required=True,
-            placeholder="Its id (Imports → Subscriptions)",
+            help="One of the subscriptions under Imports → Subscriptions. In a system workflow it must belong to the "
+            "person chosen in “For whom”: your own subscriptions are listed, another person's can be given as a value "
+            "from the workflow (its id).",
         ),
         AS_USER,
     )

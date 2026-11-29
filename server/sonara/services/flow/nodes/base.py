@@ -25,13 +25,17 @@ FieldType = Literal[
     "text", "textarea", "number", "boolean", "select", "multiselect", "duration", "cron", "datetime", "template",
     "condition", "track", "album", "artist", "playlist", "playlist_folder", "user", "role", "library_root", "device",
     "genre", "mood", "version_type", "event", "workflow", "notification_webhook", "variable_name", "key_value", "list",
+    "users", "subscription",
 ]  # fmt: skip
 Scope = Literal["personal", "shared", "system"]
 DryRun = Literal["simulated", "safe", "skipped"]
 ALL_SCOPES: tuple[Scope, ...] = ("personal", "shared", "system")
 # entity pickers: the value is an id (or a template that renders one)
 ENTITY_FIELDS = frozenset({"track", "album", "artist", "playlist", "playlist_folder", "user", "role", "library_root",
-                           "device", "genre", "mood", "version_type", "workflow", "notification_webhook"})  # fmt: skip
+                           "device", "genre", "mood", "version_type", "workflow", "notification_webhook",
+                           "subscription"})  # fmt: skip
+# a list of people (user ids, or templates that render one): the editor's multi-person picker
+MAX_USERS = 100
 
 
 @dataclass(frozen=True, slots=True)

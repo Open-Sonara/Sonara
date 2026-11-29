@@ -401,3 +401,42 @@ def test_executions_are_private(
     assert sam.get(f"{FLOW}/executions").json()["items"] == []
     assert sam.post(f"{FLOW}/executions/{ex['id']}/cancel").status_code == 404
     assert db.scalar(select(FlowExecution).where(FlowExecution.id == uuid.UUID(ex["id"]))) is not None
+
+
+def test_people_and_picker_field_types(admin: ApiClient, client: TestClient) -> None:
+    """Step settings that choose people use a picker fed by GET /flow/people (you included; ids name earlier picks),
+    an approval's deciders are a list of people, and a subscription is picked from your subscriptions."""
+    sam, sam_id = _user(admin, client, "sam")
+    _user(admin, client, "samantha")
+    me = admin.get("/api/v1/auth/me").json()
+    me = me.get("user", me)
+    found = sam.get(f"{FLOW}/people", params={"q": "SAM"}).json()["items"]
+    assert {p["username"] for p in found} == {"sam", "samantha"}  # the caller is listed too
+    assert set(found[0]) == {"id", "username", "display_name"}
+    named = admin.get(f"{FLOW}/people", params={"ids": f"{sam_id},{me['id']},not-an-id"}).json()["items"]
+    assert {p["id"] for p in named} == {sam_id, me["id"]}
+    assert admin.get(f"{FLOW}/people", params={"ids": ""}).json()["items"] == []
+    assert admin.get(f"{FLOW}/people", params={"q": "100%_"}).json()["items"] == []
+    restricted, _ = _user(admin, client, "rita", ["restricted"])
+    assert restricted.get(f"{FLOW}/people").status_code == 403
+    types = {n["type"]: n for n in admin.get(f"{FLOW}/nodes").json()["nodes"]}
+    approval = {f["key"]: f for f in types["logic.approval"]["fields"]}
+    assert approval["users"]["type"] == "users"
+    sync = {f["key"]: f for f in types["action.acquisition.sync_subscription"]["fields"]}
+    assert sync["subscription_id"]["type"] == "subscription" and sync["as_user"]["type"] == "user"
+    # A list of people validates as one: ids or templates, nothing else.
+    ok = graph([node("t", "trigger.manual"), node("a", "logic.approval", message="Go?", approvers="users",
+                                                  users=[sam_id, "{{trigger.input.who}}"])], [("t", "a")])  # fmt: skip
+    bad = graph([node("t", "trigger.manual"), node("a", "logic.approval", message="Go?", approvers="users",
+                                                   users=[sam_id, 7])], [("t", "a")])  # fmt: skip
+    workflow = create(admin, ok, name="People", enable=False)
+    assert (
+        admin.post(f"{FLOW}/workflows/{workflow['id']}/validate", json={"graph": ok}).json()["errors"] == []
+    )
+    errors = admin.post(f"{FLOW}/workflows/{workflow['id']}/validate", json={"graph": bad}).json()["errors"]
+    assert any(e["field"] == "users" for e in errors)
+    # Export keeps the people given by expressions and drops the literal ones.
+    exported = admin.get(f"{FLOW}/workflows/{workflow['id']}/export").json()
+    ask = next(n for n in exported["graph"]["nodes"] if n["id"] == "a")
+    assert ask["config"]["users"] == ["{{trigger.input.who}}"]
+    assert {"node_id": "a", "field": "users"} in exported["needs_setup"]

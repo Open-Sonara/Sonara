@@ -22,6 +22,8 @@ const ENTITY_TYPES = new Set([
   "event",
   "workflow",
   "notification_webhook",
+  "subscription",
+  "users",
 ]);
 
 function truncate(text: string, max = 42): string {
