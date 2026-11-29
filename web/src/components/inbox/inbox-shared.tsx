@@ -20,7 +20,8 @@ export function useLibraryRoots() {
   return useQuery({ queryKey: queryKeys.libraryRoots, queryFn: libraryApi.roots, staleTime: 60_000 });
 }
 
-export function rootName(roots: LibraryRoot[] | undefined, id: string | null | undefined): string {
+export function rootName(roots: LibraryRoot[] | undefined, id: string | null | undefined, kind?: string): string {
+  if (kind === "video") return "Music videos";
   if (!id) return "No library";
   return roots?.find((r) => r.id === id)?.name ?? "A library that no longer exists";
 }
@@ -72,15 +73,18 @@ export function ItemFacts({ item, roots }: { item: InboxItem; roots: LibraryRoot
   const facts: string[] = [];
   if (source) facts.push(item.score !== null && item.score !== undefined ? `${source} (${scorePercent(item.score)})` : source);
   if (tier) facts.push(`Duplicate: ${tier.label.toLowerCase()}`);
+  if (item.kind === "video") facts.push("Music video");
   if (d.template) facts.push(`Template: ${d.template.replace(/_/g, " ")}`);
   if (d.rule) facts.push(`Rule: ${d.rule}`);
+  if (d.musicbrainz?.method) facts.push(`MusicBrainz: by ${d.musicbrainz.method === "isrc" ? "ISRC" : "recording id"}`);
+  if (d.musicbrainz?.error) facts.push("MusicBrainz unreachable");
   if (item.operation) facts.push(`Operation: ${item.operation}`);
   if (d.codec) facts.push([d.codec.toUpperCase(), d.bitrate ? `${d.bitrate} kbps` : null, d.lossless ? "lossless" : null].filter(Boolean).join(" "));
   facts.push(formatBytes(item.size_bytes));
   return (
     <div className="grid min-w-0 gap-2">
       <PathLine label="From" path={item.source_path} />
-      {item.destination_path && <PathLine label={`To ${rootName(roots, item.destination_root_id)}:`} path={item.destination_path} />}
+      {item.destination_path && <PathLine label={`To ${rootName(roots, item.destination_root_id, item.kind)}:`} path={item.destination_path} />}
       {item.quarantine_path && <PathLine label="In quarantine:" path={item.quarantine_path} />}
       {item.reason && (
         <p className="text-xs">
@@ -89,6 +93,21 @@ export function ItemFacts({ item, roots }: { item: InboxItem; roots: LibraryRoot
         </p>
       )}
       {item.error && <p className="break-words rounded-md border border-destructive/40 bg-destructive/10 px-2 py-1 text-xs">{item.error}</p>}
+      {d.album_group && (
+        <p className="text-xs text-muted-foreground" data-testid="inbox-album-group">
+          Filed with {d.album_group.files - 1} other file{d.album_group.files === 2 ? "" : "s"} of the album
+          {d.album_group.album_artist ? ` by ${d.album_group.album_artist}` : ""}
+          {d.album_group.various ? " (various artists)" : d.album_group.compilation ? " (compilation)" : ""}
+          {d.album_group.discs && d.album_group.discs > 1 ? `, ${d.album_group.discs} discs` : ""}
+          {d.album_group.genre ? `, genre ${d.album_group.genre}` : ""}.
+        </p>
+      )}
+      {(d.skipped_destinations?.length ?? 0) > 0 && (
+        <p className="text-xs text-muted-foreground">
+          Skipped because they can’t receive files:{" "}
+          {d.skipped_destinations!.map((s) => `${rootName(roots, s.root_id)}${s.rule ? ` (rule “${s.rule}”)` : " (default)"}`).join(", ")}.
+        </p>
+      )}
       {changes.length > 0 && (
         <div className="min-w-0 overflow-hidden rounded-lg border">
           <table className="w-full table-fixed text-xs">

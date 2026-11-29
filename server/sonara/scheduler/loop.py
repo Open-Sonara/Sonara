@@ -1,4 +1,5 @@
-"""The scheduler process: enqueues due ``scheduled_tasks`` and (from Phase 4) reconciles stale jobs."""
+"""The scheduler process: enqueues due ``scheduled_tasks``, reconciles stale jobs, and watches the inbox folders
+that process continuously (a thread; see :mod:`sonara.services.inbox.watch`)."""
 
 from __future__ import annotations
 
@@ -60,10 +61,18 @@ class Scheduler:
                 logger.exception("failed to enqueue scheduled task", extra={"task": task.task_name})
         return len(due)
 
+    def start_inbox_watcher(self) -> threading.Thread:
+        from sonara.services.inbox.watch import InboxWatcher
+
+        thread = threading.Thread(target=InboxWatcher(self._stop).run, name="inbox-watch", daemon=True)
+        thread.start()
+        return thread
+
     def run(self) -> None:
         with session_scope() as db:
             scheduling.ensure_system_schedules(db)
         redis_client = get_redis()
+        self.start_inbox_watcher()
         logger.info("scheduler started", extra={"tick_s": self.tick_seconds})
         while not self._stop.is_set():
             write_heartbeat(redis_client, SCHEDULER_HEARTBEAT_KEY)

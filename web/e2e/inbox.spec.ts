@@ -16,6 +16,8 @@ interface Status {
   pending: { ready: number; waiting: number; other_files: number; bytes: number };
   quarantined: number;
   problems: string[];
+  runnable: boolean;
+  folders: { name: string; path: string; main: boolean; watch: { state: string; detail: string | null } }[];
 }
 
 async function get<T>(page: Page, p: string): Promise<T> {
@@ -57,12 +59,18 @@ test.describe("inbox", () => {
     await expect(overview).toContainText(status.enabled ? "Automatic:" : "Automatic processing is off");
     await expect(page.getByTestId("inbox-problems")).toHaveCount(status.problems.length > 0 ? 1 : 0);
     await expect(page.getByTestId("inbox-quarantined")).toContainText(status.quarantined.toLocaleString("en-US"));
-    if (status.problems.length > 0) {
+    // One card per folder (the inbox, then watched folders), each saying how it is watched when it's continuous.
+    await expect(page.getByTestId("inbox-folder")).toHaveCount(status.folders.length);
+    for (const folder of status.folders) await expect(overview).toContainText(folder.path);
+    const watched = status.folders.filter((f) => f.watch.state !== "off").length;
+    await expect(page.getByTestId("inbox-watch")).toHaveCount(watched);
+    if (!status.runnable) {
       await expect(page.getByTestId("inbox-preview")).toBeDisabled();
       return;
     }
 
-    // Drop a copy of a library file into the inbox (old timestamps, so it counts as complete).
+    // Drop a copy of a library file into the inbox. Even with old timestamps it isn't complete yet: Sonara must see it
+    // twice, unchanged, stable_seconds apart, so a preview right away reports it as still arriving and leaves it alone.
     const roots = await get<{ items: { path: string }[] }>(page, "/library/roots");
     const source = roots.items.map((r) => sampleAudio(r.path)).find(Boolean) ?? null;
     const canDrop = status.exists && status.writable && source !== null && fs.existsSync(status.path);
@@ -85,12 +93,11 @@ test.describe("inbox", () => {
       await expect(page.getByTestId("inbox-run-status")).toContainText(/Completed|Failed/, { timeout: 30_000 });
       if (canDrop) {
         const runId = page.url().split("/").pop()!;
-        const items = await get<{ items: { status: string; reason: string | null; source_path: string; error: string | null }[] }>(page, `/inbox/items?run_id=${runId}`);
-        expect(items.items).toHaveLength(1);
-        const item = page.getByTestId("inbox-item").first();
-        await expect(item).toContainText(items.items[0].source_path);
-        if (items.items[0].reason) await expect(item).toContainText(/No library to import into|Already in your library|Destination taken|Unknown recording|No write access|Unreadable file|Unsupported format|Uncertain details/);
-        if (items.items[0].error) await expect(item).toContainText(items.items[0].error);
+        const run = await get<{ counts: Record<string, number>; usage: { destinations?: unknown[] } }>(page, `/inbox/runs/${runId}`);
+        const items = await get<{ items: { source_path: string }[] }>(page, `/inbox/items?run_id=${runId}`);
+        expect(run.counts.waiting ?? 0).toBeGreaterThanOrEqual(1);
+        expect(items.items.some((i) => i.source_path.startsWith(path.basename(dir)))).toBe(false);
+        await expect(page.getByTestId("inbox-run-status")).toContainText("still arriving");
         // The preview left the file where it was.
         expect(fs.readdirSync(dir)).toHaveLength(1);
       } else {
@@ -118,6 +125,9 @@ test.describe("inbox", () => {
     await expect(page).toHaveURL(/\?tab=quarantine$/);
     await expect(page.getByTestId("quarantine")).toBeVisible();
     await page.getByRole("combobox", { name: "Reason" }).click();
+    await expect(page.getByRole("option", { name: "Uncertain details" })).toBeVisible();
+    // Files without a library to go to wait in the inbox, so they aren't a quarantine reason.
+    await expect(page.getByRole("option", { name: "No library to import into" })).toHaveCount(0);
     await page.getByRole("option", { name: "Unknown recording" }).click();
     if (status.quarantined === 0) await expect(page.getByText("Nothing quarantined as “Unknown recording”")).toBeVisible();
   });
@@ -133,6 +143,22 @@ test.describe("inbox", () => {
       await expect(page.getByRole("switch", { name: "Process the inbox automatically" })).toHaveAttribute("aria-checked", original.enabled ? "true" : "false");
       await expect(page.getByTestId("inbox-no-destination")).toHaveCount(destinations === 0 ? 1 : 0);
       if (destinations === 0) await expect(page.getByRole("button", { name: "Add rule" })).toBeDisabled();
+      await expect(page.getByRole("combobox", { name: "Continuous folders are watched with" })).toBeVisible();
+      await expect(page.getByTestId("template-music_video")).toHaveValue(String((original.templates as Record<string, string>).music_video));
+      await expect(page.getByTestId("template-album")).toBeVisible();
+
+      // Watched folders: the dialog checks the path before asking the server (nothing is created here).
+      const folders = await get<{ items: unknown[] }>(page, "/inbox/folders");
+      await expect(page.getByTestId("watched-folder")).toHaveCount(folders.items.length);
+      await page.getByTestId("watched-folder-add").click();
+      const dialog = page.getByTestId("watched-folder-dialog");
+      await dialog.getByLabel("Name").fill("E2E downloads");
+      await dialog.getByLabel("Folder").fill("relative/path");
+      await dialog.getByRole("button", { name: "Watch folder" }).click();
+      await expect(dialog).toContainText("Use an absolute path");
+      await dialog.getByRole("button", { name: "Cancel" }).click();
+      await expect(dialog).toHaveCount(0);
+      expect((await get<{ items: unknown[] }>(page, "/inbox/folders")).items).toHaveLength(folders.items.length);
 
       // Placeholder chips insert at the caret of the template being edited.
       const def = page.getByTestId("template-default");

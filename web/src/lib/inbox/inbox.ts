@@ -1,16 +1,39 @@
-import type { InboxItem, InboxMode, InboxOperation, InboxRule, InboxRuleField, InboxRun, InboxTemplateKind, LibraryRoot } from "@/lib/api/types";
+import type {
+  InboxCandidate,
+  InboxItem,
+  InboxMode,
+  InboxOperation,
+  InboxRule,
+  InboxRuleField,
+  InboxRun,
+  InboxTemplateKind,
+  InboxUsage,
+  InboxUsageDestination,
+  InboxWatch,
+  LibraryRoot,
+} from "@/lib/api/types";
+import { formatBytes } from "@/lib/utils/format";
 
 /** Why a file went to quarantine (or would, in a preview), in plain words. */
 export const INBOX_REASONS: Record<string, { label: string; description: string }> = {
   unknown_recording: { label: "Unknown recording", description: "The tags don’t say what it is, and recognition couldn’t tell either." },
   corrupt: { label: "Unreadable file", description: "The file couldn’t be read; it may be damaged or incomplete." },
-  unsupported: { label: "Unsupported format", description: "Sonara can’t catalog this kind of file." },
-  uncertain_metadata: { label: "Uncertain details", description: "The details found weren’t certain enough to file it automatically." },
+  unsupported: { label: "Unsupported format", description: "Sonara can’t catalog this kind of file (or it’s a music video while music videos are turned off)." },
+  uncertain_metadata: {
+    label: "Uncertain details",
+    description: "Recognition found possible matches, but none was certain enough to file it automatically. Pick the right one, or enter the details.",
+  },
   duplicate: { label: "Already in your library", description: "The same file or recording is already in a library." },
   conflict: { label: "Destination taken", description: "Another file already has its destination, or another file in this run claimed it." },
   permissions: { label: "No write access", description: "Sonara can’t write to the destination library." },
-  no_library: { label: "No library to import into", description: "No enabled, writable managed library is available as a destination." },
+  no_library: {
+    label: "No library to import into",
+    description: "No library that can receive files was left (missing, disabled, read-only or not managed). The file waits in the inbox and is tried again.",
+  },
 };
+
+/** Reasons a file in quarantine can have: “no library” files wait in the inbox instead (they’re failed, not quarantined). */
+export const QUARANTINE_REASONS: string[] = Object.keys(INBOX_REASONS).filter((r) => r !== "no_library");
 
 export function inboxReasonLabel(reason: string | null | undefined): string {
   if (!reason) return "";
@@ -113,7 +136,11 @@ export function canRollBack(run: Pick<InboxRun, "dry_run" | "status">): boolean 
 }
 
 export const MODES: { value: InboxMode; label: string; description: string }[] = [
-  { value: "continuous", label: "Continuously", description: "Checks the inbox every minute." },
+  {
+    value: "continuous",
+    label: "Continuously",
+    description: "Reacts to changes as they happen (filesystem events), with a check every minute as a safety net. On network shares, where events don’t arrive, it’s checked every minute instead.",
+  },
   { value: "every_5_minutes", label: "Every 5 minutes", description: "Checks the inbox every five minutes." },
   { value: "hourly", label: "Hourly", description: "Checks the inbox once an hour." },
   { value: "daily", label: "Daily", description: "Checks the inbox once a day." },
@@ -135,13 +162,15 @@ export const OPERATIONS: { value: InboxOperation; label: string; description: st
   {
     value: "reflink",
     label: "Reflink (copy-on-write)",
-    description: "A copy that shares its data until either side changes (Btrfs, XFS, APFS…). Falls back to a verified copy where the filesystem can’t.",
+    description:
+      "A copy that shares its data until either side changes. Linux only: Btrfs, XFS with reflink, bcachefs, ZFS with block cloning. Elsewhere, or where the filesystem can’t, a verified copy is made.",
   },
 ];
 
 export const SOURCE_LABELS: Record<string, string> = {
   tags: "From the file’s tags",
   recognition: "Recognized by sound",
+  review: "A match picked by a person",
   person: "Entered by a person",
 };
 
@@ -173,6 +202,7 @@ export const FIELD_LABELS: Record<string, string> = {
   year: "Year",
   genre: "Genre",
   genres: "Genres",
+  album_type: "Album type",
   recording_id: "MusicBrainz recording",
   musicbrainz_recording_id: "MusicBrainz recording",
 };
@@ -301,16 +331,24 @@ export const TEMPLATE_KINDS: { kind: InboxTemplateKind; label: string; descripti
   { kind: "compilation", label: "Compilation", description: "Compilations, including various-artists albums when that template is empty." },
   { kind: "multi_disc", label: "Multi-disc", description: "Albums with more than one disc." },
   { kind: "single", label: "Single", description: "Singles and loose tracks without an album." },
+  { kind: "album", label: "Album", description: "Tracks of an album that none of the templates above caught." },
 ];
+
+/** Music videos always use their own template, inside the music videos folder. */
+export const MUSIC_VIDEO_TEMPLATE = { kind: "music_video" as const, label: "Music video", description: "Files with a video stream, placed in the music videos folder." };
 
 // --- routing rules ------------------------------------------------------------------------------------------------
 
 export const RULE_FIELDS: { value: InboxRuleField; label: string; hint: string }[] = [
   { value: "codec", label: "Codec", hint: "e.g. flac, mp3, opus" },
   { value: "lossless", label: "Lossless", hint: "true or false" },
-  { value: "genre", label: "Genre", hint: "e.g. Classical" },
+  { value: "genre", label: "Genre", hint: "e.g. Classical. With “is” and “is one of”, any spelling counts and sub-genres match their parent genre (Hip-hop catches Trap)." },
   { value: "language", label: "Language", hint: "e.g. jpn" },
-  { value: "album_type", label: "Album type", hint: "e.g. album, single, soundtrack" },
+  {
+    value: "album_type",
+    label: "Album type",
+    hint: "album, single, ep, compilation, soundtrack, live, remix… From the release type tags (MusicBrainz Picard writes them) or a MusicBrainz lookup; without either, single or album.",
+  },
   { value: "artist", label: "Artist", hint: "an artist’s name" },
   { value: "album_artist", label: "Album artist", hint: "an artist’s name" },
   { value: "compilation", label: "Compilation", hint: "true or false" },
@@ -342,4 +380,82 @@ export function moveRule(rules: InboxRule[], index: number, delta: -1 | 1): Inbo
 export function newRule(rules: InboxRule[], rootId: string): InboxRule {
   const last = sortRules(rules).at(-1);
   return { name: `Rule ${rules.length + 1}`, priority: Math.min(1000, (last?.priority ?? 0) + 10), field: "codec", operator: "equals", value: "", root_id: rootId };
+}
+
+// --- watching and folders -----------------------------------------------------------------------------------------
+
+export const WATCH_LABELS: Record<string, string> = {
+  off: "",
+  events: "Watching for changes",
+  polling: "Checked every minute",
+  inactive: "Not watched right now",
+};
+
+/** A short label for how a folder is watched (empty when it isn't in the continuous mode). */
+export function watchLabel(watch: Pick<InboxWatch, "state"> | null | undefined): string {
+  if (!watch) return "";
+  return WATCH_LABELS[watch.state] ?? watch.state;
+}
+
+/** A quick check of a watched folder's path while typing (the server checks where it may be). */
+export function folderPathProblem(path: string): string | null {
+  const value = path.trim();
+  if (!value) return "Enter the folder’s path.";
+  if (value.length > 4096) return "That path is too long.";
+  if (!/^(\/|[A-Za-z]:[\\/])/.test(value)) return "Use an absolute path, as the server sees it (for example /data/downloads/music).";
+  if (value.split(/[\\/]/).some((seg) => seg === "..")) return "The path can’t contain “..”.";
+  return null;
+}
+
+// --- quarantine review --------------------------------------------------------------------------------------------
+
+/** Candidates a person can pick from: recognition's suggestions for unknown or uncertain files that have a key. */
+export function pickableCandidates(item: Pick<InboxItem, "reason" | "details">): (InboxCandidate & { key: string })[] {
+  if (item.reason !== "uncertain_metadata" && item.reason !== "unknown_recording") return [];
+  return (item.details?.candidates ?? []).filter((c): c is InboxCandidate & { key: string } => typeof c.key === "string" && c.key.length > 0);
+}
+
+/** “Real Song · Real Artist · Real Album”. */
+export function candidateLabel(c: InboxCandidate): string {
+  return [c.title ?? "Unknown title", c.artist, c.album].filter(Boolean).join(" · ");
+}
+
+// --- disk usage ---------------------------------------------------------------------------------------------------
+
+export interface UsageWarning {
+  key: string;
+  level: "no" | "maybe";
+  text: string;
+}
+
+/** Destinations of a run's usage, libraries first (older runs only had per-library free space). */
+export function usageDestinations(usage: InboxUsage | null | undefined): InboxUsageDestination[] {
+  return usage?.destinations ?? [];
+}
+
+/** Warnings for destinations whose filesystem lacks the space a run needs (or may need, for reflinks). */
+export function usageWarnings(usage: InboxUsage | null | undefined): UsageWarning[] {
+  const out: UsageWarning[] = [];
+  for (const d of usageDestinations(usage)) {
+    const needed = d.filesystem_needed_bytes ?? d.additional_bytes + d.maybe_bytes;
+    const free = d.free_bytes === null ? "an unknown amount" : formatBytes(d.free_bytes);
+    if (d.fits === "no") out.push({ key: d.key, level: "no", text: `Not enough space for ${d.name}: ${formatBytes(needed)} needed on its disk, ${free} free.` });
+    else if (d.fits === "maybe")
+      out.push({
+        key: d.key,
+        level: "maybe",
+        text: `${d.name} may run out of space: up to ${formatBytes(needed)} needed on its disk if the filesystem can’t make reflinks, ${free} free.`,
+      });
+  }
+  return out;
+}
+
+/** How a destination's space is described in the report. */
+export function usageNote(d: Pick<InboxUsageDestination, "same_device" | "additional_bytes" | "maybe_bytes" | "kind">): string {
+  if (d.additional_bytes === 0 && d.maybe_bytes === 0) return d.same_device ? "Same disk: renames and links take no extra space." : "No extra space.";
+  const parts: string[] = [];
+  if (d.additional_bytes > 0) parts.push(`${formatBytes(d.additional_bytes)} more`);
+  if (d.maybe_bytes > 0) parts.push(`up to ${formatBytes(d.maybe_bytes)} more if reflinks aren’t possible`);
+  const where = d.same_device === false ? " (another disk: moves and links become verified copies)" : "";
+  return `${parts.join(", ")}${where}.`;
 }

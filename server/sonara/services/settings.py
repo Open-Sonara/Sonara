@@ -486,24 +486,29 @@ class InboxRule(BaseModel):
 
 class InboxTemplates(BaseModel):
     """Folder templates; the first that applies wins (unidentified, soundtrack, various artists, compilation,
-    multi-disc, single), then ``default``. Empty templates fall through to the next."""
+    multi-disc, single, album), then ``default``. Empty templates fall through to the next. Music videos always
+    use ``music_video``, inside the music videos folder."""
 
     model_config = ConfigDict(extra="forbid")
 
     default: str = "{album_artist}/{album}/{disc_track} - {title}"
     single: str | None = None
+    album: str | None = None
     compilation: str | None = "Compilations/{album}/{disc_track} - {artist} - {title}"
     various_artists: str | None = None
     soundtrack: str | None = None
     multi_disc: str | None = None
     unidentified: str | None = "Unidentified/{title}"
+    music_video: str = "{artist}/{title}"
 
-    @field_validator("default")
+    @field_validator("default", "music_video")
     @classmethod
     def _default(cls, value: str) -> str:
         return validate_template(value)
 
-    @field_validator("single", "compilation", "various_artists", "soundtrack", "multi_disc", "unidentified")
+    @field_validator(
+        "single", "album", "compilation", "various_artists", "soundtrack", "multi_disc", "unidentified"
+    )
     @classmethod
     def _templates(cls, value: str | None) -> str | None:
         if value is None or not value.strip():
@@ -517,10 +522,17 @@ class InboxSettings(_Group):
     Off by default. Files are processed once they are complete: unchanged for ``stable_seconds`` (the whole
     folder), or when the folder contains ``marker_name``. ``operation`` copies, moves (copy-and-verify across
     filesystems; the original is removed only after the copy is verified), hard-links or reflinks into the
-    destination library. Files that can't be classified safely go to the quarantine folder for review."""
+    destination library. Files that can't be classified safely go to the quarantine folder for review.
+
+    ``enabled``, ``mode``, ``operation`` and ``default_root_id`` are the main inbox's (``SONARA_INBOX_DIR``); each
+    extra watched folder has its own. ``continuous`` watches for filesystem events (``watch_method: "auto"``) with
+    a check every minute as a safety net, or only checks every minute (``"polling"``, also used automatically on
+    network filesystems). ``unsupported`` decides about files Sonara can't catalog (left alone, or quarantined).
+    ``lookup_metadata`` asks MusicBrainz (when enrichment uses it) for the album details before routing."""
 
     enabled: bool = False
     mode: Literal["continuous", "every_5_minutes", "hourly", "daily", "manual"] = "every_5_minutes"
+    watch_method: Literal["auto", "polling"] = "auto"
     readiness: Literal["stable", "marker"] = "stable"
     stable_seconds: int = Field(default=120, ge=10, le=86400)
     marker_name: str = Field(default=".sonara-ready", min_length=1, max_length=100)
@@ -531,6 +543,8 @@ class InboxSettings(_Group):
     identify: bool = True
     unidentified: Literal["quarantine", "import"] = "quarantine"
     duplicates: Literal["quarantine", "skip", "import"] = "quarantine"
+    unsupported: Literal["leave", "quarantine"] = "leave"
+    lookup_metadata: bool = True
     quarantine_operation: Literal["move", "copy"] = "move"
     remove_empty_folders: bool = True
 

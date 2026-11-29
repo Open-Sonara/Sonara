@@ -1,7 +1,7 @@
 "use client";
 
 import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { RotateCcw, ShieldCheck, Trash2, Undo2 } from "lucide-react";
+import { Check, RotateCcw, ShieldCheck, Trash2, Undo2 } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -16,7 +16,7 @@ import { inboxApi } from "@/lib/api/endpoints";
 import { errorMessage } from "@/lib/api/errors";
 import { queryKeys } from "@/lib/api/query-keys";
 import type { InboxItem } from "@/lib/api/types";
-import { inboxDestinations, inboxReasonLabel, INBOX_REASONS } from "@/lib/inbox/inbox";
+import { candidateLabel, inboxDestinations, inboxReasonLabel, INBOX_REASONS, pickableCandidates, QUARANTINE_REASONS } from "@/lib/inbox/inbox";
 import { scorePercent } from "@/lib/library/recognition";
 import { formatRelativeTime } from "@/lib/utils/format";
 import { ItemFacts, LibraryTrackLink, useLibraryRoots } from "./inbox-shared";
@@ -170,7 +170,16 @@ function QuarantineItem({ item, onRetry, onDelete }: { item: InboxItem; onRetry:
     },
     onError: (error) => toast.error(errorMessage(error, "Couldn’t put the file back.")),
   });
-  const candidates = item.reason === "unknown_recording" ? (item.details?.candidates ?? []) : [];
+  const review = useMutation({
+    mutationFn: (key: string) => inboxApi.review(item.id, { candidate: key }),
+    onSuccess: (result) => {
+      refresh();
+      if (result.status === "imported") toast.success("Imported with the details of the match you picked.");
+      else toast.warning(`Still in quarantine: ${inboxReasonLabel(result.reason) || "it couldn’t be imported"}.`, { description: result.error ?? undefined });
+    },
+    onError: (error) => toast.error(errorMessage(error, "Couldn’t use that match.")),
+  });
+  const candidates = pickableCandidates(item);
   const name = item.source_path.split(/[/\\]/).pop() || item.source_path;
   return (
     <li className="grid min-w-0 gap-3 rounded-2xl border bg-card p-4" data-testid="quarantine-item">
@@ -188,13 +197,18 @@ function QuarantineItem({ item, onRetry, onDelete }: { item: InboxItem; onRetry:
       )}
       {candidates.length > 0 && (
         <div className="grid gap-1.5">
-          <p className="text-xs font-medium">Possible matches (not certain enough to use)</p>
-          <ul className="grid gap-1" aria-label="Possible matches">
-            {candidates.map((c, i) => (
-              <li key={`${c.recording_id ?? c.track_id ?? i}`} className="flex min-w-0 flex-wrap items-center gap-x-2 rounded-lg border bg-background/40 px-3 py-1.5 text-xs">
+          <p className="text-xs font-medium">Possible matches: pick the right one to import the file with its details</p>
+          <ul className="grid gap-1" aria-label="Possible matches" data-testid="quarantine-candidates">
+            {candidates.map((c) => (
+              <li key={c.key} className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border bg-background/40 px-3 py-1.5 text-xs">
                 <span className="font-medium break-words">{c.title ?? "Unknown title"}</span>
                 <span className="text-muted-foreground break-words">{[c.artist, c.album].filter(Boolean).join(" · ")}</span>
-                {typeof c.score === "number" && <span className="ml-auto font-mono tabular-nums">{scorePercent(c.score)}</span>}
+                <span className="ml-auto flex items-center gap-2">
+                  {typeof c.score === "number" && <span className="font-mono tabular-nums">{scorePercent(c.score)}</span>}
+                  <Button size="xs" variant="outline" onClick={() => review.mutate(c.key)} disabled={review.isPending} aria-label={`Use ${candidateLabel(c)}`}>
+                    <Check aria-hidden /> {review.isPending && review.variables === c.key ? "Importing…" : "Use this"}
+                  </Button>
+                </span>
               </li>
             ))}
           </ul>
@@ -233,7 +247,8 @@ export function QuarantineList() {
   return (
     <div className="grid min-w-0 gap-4" data-testid="quarantine">
       <p className="max-w-3xl text-sm text-muted-foreground text-pretty">
-        Files Sonara couldn’t file safely. Retry them with the right details, put them back in the inbox, or delete them. Nothing here is deleted unless you ask.
+        Files Sonara couldn’t file safely. Pick one of the suggested matches, retry them with the right details, put them back where they came from, or delete them. Nothing here is
+        deleted unless you ask. Files waiting for a library that can receive them stay in the inbox instead.
       </p>
       <FormField label="Reason" className="max-w-xs">
         {(control) => (
@@ -241,7 +256,7 @@ export function QuarantineList() {
             {...control}
             value={reason}
             onValueChange={setReason}
-            options={[{ value: "all", label: "All reasons" }, ...Object.entries(INBOX_REASONS).map(([value, r]) => ({ value, label: r.label }))]}
+            options={[{ value: "all", label: "All reasons" }, ...QUARANTINE_REASONS.map((value) => ({ value, label: INBOX_REASONS[value].label }))]}
           />
         )}
       </FormField>
@@ -253,7 +268,7 @@ export function QuarantineList() {
         <EmptyState
           icon={ShieldCheck}
           title={reason === "all" ? "Quarantine is empty" : `Nothing quarantined as “${inboxReasonLabel(reason)}”`}
-          description="Files that can’t be identified, are damaged, would be duplicates or have nowhere to go wait here for you."
+          description="Files that can’t be identified (or only uncertainly), are damaged or unsupported, or would be duplicates or conflicts wait here for you."
         />
       ) : (
         <>

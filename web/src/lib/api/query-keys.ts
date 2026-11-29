@@ -75,6 +75,7 @@ export const queryKeys = {
   inboxRun: (id: string) => ["inbox", "run", id] as const,
   inboxItems: (filter: string) => ["inbox", "items", filter] as const,
   inboxTemplate: (template: string) => ["inbox", "template", template] as const,
+  inboxFolders: ["inbox", "folders"] as const,
   // Phase 7a
   smartFields: ["smart", "fields"] as const,
   smartTemplates: ["smart", "templates"] as const,

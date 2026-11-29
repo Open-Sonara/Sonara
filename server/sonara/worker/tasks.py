@@ -188,9 +188,11 @@ def rewind_finalize(entity_id: str | None = None) -> int:
 
 @celery_app.task(name="inbox.run", queue="default")
 def inbox_run(entity_id: str | None = None, run_id: str | None = None) -> dict[str, int]:
+    """A queued run (``run_id``), or a scheduled pass over the main inbox or the watched folder ``entity_id``."""
     from sonara.services.inbox import service
 
-    return service.run_pending(uuid.UUID(run_id) if run_id else None)
+    return service.run_pending(uuid.UUID(run_id) if run_id else None,
+                               folder_id=uuid.UUID(entity_id) if entity_id else None)  # fmt: skip
 
 
 @celery_app.task(name="discovery.generate", queue="default")

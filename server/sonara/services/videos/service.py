@@ -536,8 +536,10 @@ def _guess(path: Path) -> tuple[str | None, str]:
 
 
 def process_file(db: Session, path: Path, *, uploaded_by: User | None = None, source_key: str | None = None,
-                 track_id: uuid.UUID | None = None, title: str | None = None) -> VideoFile:  # fmt: skip
-    """Catalog a video file inside the videos folder (details, thumbnail, links to matching tracks)."""
+                 track_id: uuid.UUID | None = None, title: str | None = None,
+                 artist: str | None = None) -> VideoFile:  # fmt: skip
+    """Catalog a video file inside the videos folder (details, thumbnail, links to matching tracks). ``title`` and
+    ``artist`` override what the file name says (the Sonara Inbox knows them from the tags)."""
     from sonara.services.imports.service import thresholds
     from sonara.services.library import artwork as artwork_service
 
@@ -564,7 +566,8 @@ def process_file(db: Session, path: Path, *, uploaded_by: User | None = None, so
     )
     db.flush()
     if row.video_id is None:
-        artist, guessed = _guess(path)
+        guessed_artist, guessed = _guess(path)
+        artist = artist or guessed_artist
         name = title or guessed
         video = MusicVideo(source_kind="upload" if uploaded_by else "local", source_ref=str(row.id), title=name[:500],
                            artist=artist, kind=kind_from_title(path.stem, official="official" in path.stem.lower()),

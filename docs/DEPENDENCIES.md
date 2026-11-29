@@ -29,6 +29,7 @@ Sonara is licensed **AGPL-3.0-or-later**. All dependencies must be compatible. T
 | PyJWT (with `cryptography`) | Verifying OpenID Connect ID tokens | MIT | 9 |
 | segno | QR codes (SVG) for authenticator-app setup | BSD-3-Clause | 9 |
 | defusedxml | Parsing RSS/Atom/podcast feeds safely (no external entities or entity expansion) | PSF-2.0 | 23 |
+| watchfiles | Filesystem events (inotify, FSEvents, ReadDirectoryChangesW) for the inbox's continuous mode, in the scheduler process | MIT | 27 |
 
 Development only: pytest (MIT), pytest-cov (MIT), fakeredis (BSD-3-Clause), ruff (MIT), mypy (MIT), types-defusedxml (Apache-2.0).
 

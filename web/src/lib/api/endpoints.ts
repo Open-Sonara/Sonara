@@ -99,7 +99,11 @@ import type {
   RewindPlaylists,
   RewindQuiz,
   RewindReport,
+  InboxFolder,
+  InboxFolderBody,
   InboxRetryBody,
+  InboxReviewBody,
+  InboxRunTarget,
   InboxRun,
   InboxStatus,
   RecognitionFilter,
@@ -551,20 +555,28 @@ export const recognitionApi = {
 /** Phase 12: the Sonara Inbox (`library.manage`). */
 export const inboxApi = {
   status: () => api.get<InboxStatus>("/inbox/status"),
-  run: () => api.post<{ run_id: string }>("/inbox/run"),
-  preview: () => api.post<{ run_id: string }>("/inbox/preview"),
+  run: (folder: InboxRunTarget = "all") => api.post<{ run_id: string }>("/inbox/run", { folder }),
+  preview: (folder: InboxRunTarget = "all") => api.post<{ run_id: string }>("/inbox/preview", { folder }),
   runs: (q: { limit?: number; offset?: number } = {}) => api.get<ReviewPage<InboxRun>>("/inbox/runs", { query: { ...q } }),
   getRun: (id: string) => api.get<InboxRun>(`/inbox/runs/${enc(id)}`),
-  items: (q: { run_id?: string; status?: string; reason?: string; limit?: number; offset?: number }) =>
+  items: (q: { run_id?: string; folder_id?: string; status?: string; reason?: string; limit?: number; offset?: number }) =>
     api.get<ReviewPage<InboxItem>>("/inbox/items", { query: { ...q } }),
   rollback: (id: string) => api.post<{ rolled_back: number; kept: number }>(`/inbox/runs/${enc(id)}/rollback`),
   /** Previews only (they also expire after 30 days). */
   deleteRun: (id: string) => api.delete<void>(`/inbox/runs/${enc(id)}`),
   retry: (id: string, body: InboxRetryBody) => api.post<InboxItem>(`/inbox/items/${enc(id)}/retry`, body),
+  /** Import a quarantined file as one of its recognition candidates. */
+  review: (id: string, body: InboxReviewBody) => api.post<InboxItem>(`/inbox/items/${enc(id)}/review`, body),
   restore: (id: string) => api.post<InboxItem>(`/inbox/items/${enc(id)}/restore`),
   deleteFile: (id: string) => api.delete<InboxItem>(`/inbox/items/${enc(id)}/file`),
   previewTemplate: (template: string, signal?: AbortSignal) =>
     api.post<{ examples: { track_id: string; title: string; path: string }[] }>("/inbox/templates/preview", { template }, { signal }),
+  reasons: () => api.get<{ reasons: string[]; quarantine_reasons: string[] }>("/inbox/reasons"),
+  folders: () => api.get<ItemList<InboxFolder>>("/inbox/folders"),
+  createFolder: (body: InboxFolderBody & { name: string; path: string }) => api.post<InboxFolder>("/inbox/folders", body),
+  updateFolder: (id: string, body: InboxFolderBody) => api.patch<InboxFolder>(`/inbox/folders/${enc(id)}`, body),
+  /** Stops watching; files and the journal are kept. */
+  deleteFolder: (id: string) => api.delete<void>(`/inbox/folders/${enc(id)}`),
 };
 
 /** Phase 13: Sonara Rewind (`library.stream`). Period keys are path-encoded (custom ranges contain “..”). */
