@@ -198,14 +198,15 @@ An audit of §36–39 against the code found parts that weren't built. This phas
 | 26c: Custom components (`ui:custom_code`): files listed with checksums, downloaded once and served by Sonara in a sandbox (opaque origin, no network); daily-rotating addresses; capabilities with the listening rule; static modules | ✅ | Migration 0038 (`module_assets`, `modules.assets_version`/`assets_error`, runtime `static`, nullable entrypoint) |
 | 26d: Themes that require modules: statuses, registry preview, installing requirements with the theme | ✅ | |
 | 26e: Official content: Nocturne 1.1.0 with components; the Spectrum module (a neon seek bar and a visualizer, static); SDK bridge helper | 🚧 | |
-| 26f: Web: theme components, overrides, slots, markers, new blocks, sandboxed components and the bridge, requirements in the admin pages | ⬜ | |
+| 26f: Web: theme components, overrides, slots, markers, new blocks, sandboxed components and the bridge, requirements in the admin pages | ✅ | 571 unit tests; e2e customize, module-components, theme-registry, demo |
+| 26g: Player bar redesign (a Spotify-like line seek bar by default, a quiet quality label, grouped controls) | 🚧 | Maintainer feedback |
 
 ## Demo mode
 | Item | Status | Notes |
 |------|--------|-------|
 | Demo mode (`SONARA_DEMO_MODE`): temporary guest accounts (`POST /auth/demo`), deleted with their data after `SONARA_DEMO_GUEST_HOURS` or on sign-out; guest limits per address and in total | ✅ | No migration: `users.kind = 'demo'`, role `demo` created on demand; `demo.purge` every 10 minutes |
 | Restricted features for guests (`403 demo_restricted` with `details.feature`): uploads, offline downloads and file paths, download sources, outbound addresses, sharing and public pages, account security, paid recognition, shared changes; guests and people invisible to each other; registration closed | ✅ | Inventory of every endpoint a guest could reach; the operator's accounts are unaffected |
-| Web: "Try the demo" on the sign-in page, a banner with the time left, labels on restricted controls | ⬜ | |
+| Web: "Try the demo" on the sign-in page, a banner with the time left, labels on restricted controls | ✅ | e2e `demo.spec` |
 
 ## Known gaps / decisions pending
 - GitHub Actions workflows are manual-only (`workflow_dispatch`). Automatic CI and image publishing on version tags are switched back on by the maintainer when 1.0.0 images should be published (run the workflow by hand until then). Docker is not available on the primary development machine, so container builds are verified once CI runs again.

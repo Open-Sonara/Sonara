@@ -5,6 +5,8 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 ## [Unreleased]
 
 ### Added
+- Web (Phase 26): every theme component variant with personal overrides (Settings → Appearance → Customize), module slots, seek bar markers, the new blocks, sandboxed custom components with the bridge, required modules in the theme administration, and demo mode (Try the demo, the guest banner, labelled restrictions).
+- Sonara's default seek bar is a slim line (`seek_bar.style` defaults to `plain`); waveforms are a theme's choice. Session responses carry `features`; `GET /albums?ids=` and `GET /artists?ids=` look up to 50 by id; registry releases may state their `runtime`; `typography.heading_weight` can be null (Sonara's own).
 - Web (Phase 25): installed themes in Settings → Appearance (applied before first paint, with Sonara's colors for a missing mode), a contrast check for custom accents that offers a readable shade, Administration → Themes (upload with the contrast report, the registry, switch off, remove), a Templates page with previews and Apply, theme background images, and the waveform progress bar (on by default, an accessible slider). "Templates" and "Themes" can be pinned to Your Library.
 - Phase 26, customize everything (backend):
   - Themes choose the variant of every part (`components`: seek bar, player bar, Now Playing, sidebar, cards, buttons, track rows, headers, page background, typography, effects, icons), add optional tokens (`sidebar`, `player`, `panel`, `glow`, `waveform_played`, `waveform_rest`, contrast-checked) and backgrounds for the page, sidebar, player, side panel and sign-in page (`fit`, `opacity`). `docs/theme-schema-v1.json` is the format as JSON Schema.

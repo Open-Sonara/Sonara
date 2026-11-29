@@ -186,7 +186,16 @@ def list_albums(
     era: Annotated[str | None, Query(max_length=16)] = None,
     limit: Limit = DEFAULT_LIMIT,
     cursor: Cursor = None,
+    ids: Annotated[list[uuid.UUID] | None, Query(max_length=50)] = None,
 ) -> Page[AlbumOut]:
+    """Albums, or with ``ids`` (up to 50) exactly those albums in the order given."""
+    if ids:
+        found, _rest = browse.list_albums(db, sort=sort, limit=len(ids), cursor=None, ids=ids)
+        by_id = {s.album.id: s for s in found}
+        return Page(
+            items=[AlbumOut.from_summary(by_id[i]) for i in dict.fromkeys(ids) if i in by_id],
+            next_cursor=None,
+        )
     items, next_cursor = browse.list_albums(
         db, sort=sort, limit=limit, cursor=cursor, artist_id=artist_id, genre_id=genre_id, era=era
     )
@@ -210,7 +219,18 @@ def get_album(album_id: uuid.UUID, db: DB, user: Viewer) -> AlbumDetail:
 
 
 @router.get("/artists", response_model=Page[ArtistOut])
-def list_artists(db: DB, _: Viewer, limit: Limit = DEFAULT_LIMIT, cursor: Cursor = None) -> Page[ArtistOut]:
+def list_artists(
+    db: DB, _: Viewer, limit: Limit = DEFAULT_LIMIT, cursor: Cursor = None,
+    ids: Annotated[list[uuid.UUID] | None, Query(max_length=50)] = None,
+) -> Page[ArtistOut]:  # fmt: skip
+    """Artists, or with ``ids`` (up to 50) exactly those artists in the order given."""
+    if ids:
+        found, _rest = browse.list_artists(db, limit=len(ids), cursor=None, ids=ids)
+        by_id = {s.artist.id: s for s in found}
+        return Page(
+            items=[ArtistOut.from_summary(by_id[i]) for i in dict.fromkeys(ids) if i in by_id],
+            next_cursor=None,
+        )
     items, next_cursor = browse.list_artists(db, limit=limit, cursor=cursor)
     return Page(items=[ArtistOut.from_summary(s) for s in items], next_cursor=next_cursor)
 

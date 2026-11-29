@@ -535,7 +535,7 @@
       "additionalProperties": false,
       "properties": {
         "style": {
-          "default": "waveform",
+          "default": "plain",
           "enum": [
             "plain",
             "thin",
@@ -820,16 +820,23 @@
           "type": "number"
         },
         "heading_weight": {
-          "default": 700,
-          "enum": [
-            400,
-            500,
-            600,
-            700,
-            800
+          "anyOf": [
+            {
+              "enum": [
+                400,
+                500,
+                600,
+                700,
+                800
+              ],
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
           ],
-          "title": "Heading Weight",
-          "type": "integer"
+          "default": null,
+          "title": "Heading Weight"
         },
         "letter_spacing": {
           "default": "normal",

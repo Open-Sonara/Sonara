@@ -48,7 +48,7 @@ def create_admin(
     issued = auth_service.create_session(
         db, user, user_agent=request.headers.get("user-agent"), ip_address=ip
     )
-    return session_response(request, response, user, issued, include_token=False)
+    return session_response(request, response, user, issued, include_token=False, db=db)
 
 
 def build_summary(db: DB) -> SetupSummary:

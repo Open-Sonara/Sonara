@@ -134,14 +134,6 @@ class SessionInfo(Schema):
     expires_at: UTCDateTime
 
 
-class SessionResponse(Schema):
-    user: UserOut
-    preferences: PreferencesOut
-    csrf_token: str
-    session: SessionInfo
-    token: str | None = None
-
-
 class ServerFeatures(Schema):
     """Server-wide switches the client needs to know about."""
 
@@ -151,6 +143,15 @@ class ServerFeatures(Schema):
     # Demo mode (SONARA_DEMO_MODE): whether this account is a temporary guest, when it's removed, and what
     # guests can't do (feature -> description). None when demo mode is off.
     demo: dict[str, Any] | None = None
+
+
+class SessionResponse(Schema):
+    user: UserOut
+    preferences: PreferencesOut
+    csrf_token: str
+    session: SessionInfo
+    token: str | None = None
+    features: ServerFeatures | None = None  # as in GET /auth/me (demo guests learn it at once)
 
 
 class MeResponse(Schema):

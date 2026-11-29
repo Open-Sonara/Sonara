@@ -179,6 +179,10 @@ def broken(change: Any) -> dict[str, Any]:
         ),
         (lambda d: d["assets"]["files"].append({"path": "../x.js", "sha256": "0" * 64}), "manifest.assets"),
         (lambda d: d.pop("entrypoint"), "entrypoint"),
+        (
+            lambda d: d["frontend"].update(rewind_cards=[{"id": "r", "title": "R", "component": "board"}]),
+            "declarative",
+        ),
     ],
 )
 def test_manifest_rules(change: Any, message: str) -> None:
@@ -368,7 +372,8 @@ def test_theme_components_and_extra_tokens(lib: dict[str, Any]) -> None:
     assert ("text", "sidebar") in checks and ("waveform_played", "player") in checks
     assert any("unplayed part of the waveform" in w for w in out["contrast"]["dark"]["warnings"])
     listing = admin.get("/api/v1/themes").json()
-    assert listing["defaults"]["seek_bar"]["style"] == "waveform"
+    assert listing["defaults"]["seek_bar"]["style"] == "plain"  # a slim line by default
+    assert listing["defaults"]["typography"]["heading_weight"] is None  # Sonara's own weight
 
     low = theme()
     low["modes"]["dark"]["sidebar"] = "#e0e0e0"
@@ -403,6 +408,17 @@ def test_themes_require_modules(lib: dict[str, Any], net: Net) -> None:
     got = admin.get("/api/v1/themes/community.example.neon").json()
     assert {q["id"]: q["status"] for q in got["requires"]} == {MODULE_ID: "enabled", STATIC_ID: "installed"}
     assert got["suggests"] == [{"type": "template", "id": "io.github.open-sonara.nocturne-layout"}]
+
+
+def test_albums_and_artists_by_ids(lib: dict[str, Any]) -> None:
+    admin: ApiClient = lib["admin"]
+    album, artist = lib["track"]["album"]["id"], lib["track"]["artists"][0]["id"]
+    missing = "0190f5a4-0000-7000-8000-00000000abcd"
+    r = admin.get("/api/v1/albums", params=[("ids", missing), ("ids", album)])
+    assert r.status_code == 200 and [a["id"] for a in r.json()["items"]] == [album]
+    r = admin.get("/api/v1/artists", params=[("ids", artist)])
+    assert [a["id"] for a in r.json()["items"]] == [artist]
+    assert admin.get("/api/v1/albums", params=[("ids", album)] * 51).status_code == 422
 
 
 def test_layout_home_can_be_a_module_page(lib: dict[str, Any], net: Net) -> None:

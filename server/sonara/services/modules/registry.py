@@ -77,6 +77,7 @@ class Release(_Open):
     maximum_sonara_version: str | None = None
     image: str | None = Field(default=None, max_length=300)
     image_digest: str | None = Field(default=None, pattern=r"^sha256:[0-9a-f]{64}$")
+    runtime: Literal["container", "remote", "static"] | None = None  # what the release's manifest says
 
     @field_validator("version", "minimum_sonara_version", "maximum_sonara_version")
     @classmethod

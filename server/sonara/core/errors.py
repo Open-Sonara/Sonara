@@ -115,9 +115,9 @@ class ValidationFailed(SonaraError):
 class RateLimited(SonaraError):
     status_code, code = 429, "rate_limited"
 
-    def __init__(self, retry_after_s: int) -> None:
+    def __init__(self, retry_after_s: int, *, message: str | None = None) -> None:
         super().__init__(
-            f"Too many attempts. Try again in {retry_after_s} seconds.",
+            message or f"Too many attempts. Try again in {retry_after_s} seconds.",
             details={"retry_after_s": retry_after_s},
             headers={"Retry-After": str(retry_after_s)},
         )

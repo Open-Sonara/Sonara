@@ -163,17 +163,18 @@ Marks setup complete. Requires an administrator (always true when called). Libra
 ## Authentication
 
 ### Session response
-Returned by login, register, refresh and setup-admin:
+Returned by login (and its second step), register, refresh, setup-admin and `POST /auth/demo`:
 ```json
 {
   "user": User,
   "preferences": Preferences,
   "csrf_token": "b64…",
   "session": { "id": "uuid", "expires_at": "2027-02-25T…Z" },
-  "token": null
+  "token": null,
+  "features": { "offline_downloads": true, "webhooks": true, "single_sign_on": false, "demo": null }
 }
 ```
-`token` is only populated when the request body included `"issue_token": true` (API clients).
+`token` is only populated when the request body included `"issue_token": true` (API clients). `features` is the same object as in `GET /auth/me`, so a client knows at once whether it's a demo guest.
 
 ### `User`
 ```json
@@ -277,7 +278,7 @@ What guests can't do answers `403 demo_restricted` with `details.feature`:
 | `acquisition` | `POST /imports/{id}/find`, `POST /me/wishlist/{id}/find-source` (download requests need `acquisition.request`, which guests don't have) |
 | `outbound` | `POST/PATCH /subscriptions`, `POST /subscriptions/{id}/sync`, `POST /imports/youtube`, feed links in `POST /integrations/resolve` and `/integrations/import`, `POST/PATCH /me/webhooks` and `…/test`, `POST/PATCH /me/event-webhooks` and `…/test` |
 | `public_sharing` | Playlists other than `private` (create, update, smart playlists), `PUT /playlists/{id}/members/{user}`, `POST/PATCH /me/widgets`, widget templates, `PUT /me/public-profile` |
-| `account` | `POST /auth/password`, two-step sign-in setup, `POST /auth/oidc/link`, email in `PATCH /me`, `POST /me/api-keys`, Spotify and TIDAL account linking (`…/authorize`, `…/complete`) |
+| `account` | `POST /auth/password`, two-step sign-in setup, `POST /auth/oidc/link`, changing the email in `PATCH /me`, `POST /me/api-keys`, Spotify and TIDAL account linking (`…/authorize`, `…/complete`) |
 | `paid_services` | `POST /recognition/listen` uses recognition modules only (refused when there are none) |
 | `shared_changes` | `POST /tracks/{id}/lyrics/fetch`, `POST /tracks/{id}/original/search`, `POST /compilations/{id}/process` |
 
@@ -506,9 +507,9 @@ Adding a library root automatically queues an incremental scan of it. Scheduled 
 
 - `GET /tracks?sort=title|added&album_id=&artist_id=&genre_id=&uncategorized=&era=&mood_id=&tag_id=&language=&limit=&cursor=` → paginated `Track`. With `ids=…` (repeatable, up to 200) it returns exactly those tracks in that order instead (unknown or hidden ids are left out). `genre_id` includes sub-genres; `uncategorized=true` lists tracks without any genre; `era` is `before-1950`, a decade such as `1990s`, or `unknown`; `mood_id` takes a mood or activity; `language` a BCP 47 code (`zxx` instrumental).
 - `GET /tracks/{id}` → `Track`.
-- `GET /albums?sort=title|added|year|artist&artist_id=&genre_id=&era=&limit=&cursor=` → paginated `Album` = `{ id, title, artist: {id, name}, year, album_type, compilation, track_count, duration_ms, artwork_url, added_at }`. `sort=artist` is not cursor-paginated.
+- `GET /albums?sort=title|added|year|artist&artist_id=&genre_id=&era=&limit=&cursor=` → paginated `Album` = `{ id, title, artist: {id, name}, year, album_type, compilation, track_count, duration_ms, artwork_url, added_at }`. `sort=artist` is not cursor-paginated. With `ids=…&ids=…` (up to 50) → exactly those albums, in the order given (unknown ids are left out), without paging.
 - `GET /albums/{id}` → `Album` + `{ release_date, label, total_discs, artwork_colors: { primary, vivid, palette[] } | null, tracks: [Track] }` (tracks in disc/track order).
-- `GET /artists?limit=&cursor=` → paginated `{ id, name, album_count, track_count, artwork_url }` sorted by sort name ("The Beatles" under B).
+- `GET /artists?limit=&cursor=` → paginated `{ id, name, album_count, track_count, artwork_url }` sorted by sort name ("The Beatles" under B). With `ids=…&ids=…` (up to 50) → exactly those artists, in the order given.
 - `GET /artists/{id}` → artist + `{ biography, albums: [Album], appears_on: [Album], tracks: [Track] }` (`tracks`: the 20 most recently added).
 - `GET /search?q=&limit=10` → `{ query, tracks: [Track], albums: [Album], artists: [Artist] }`. Prefix matching, accent- and case-insensitive, typo tolerant (trigram word similarity); matches titles, artists (including featured) and album names.
 - `GET /search/extras?q=&limit=50` → `{ query, interpretation: { chips: [{ label, words, condition }], text, matched, tracks: [Track] } | null, playlists: [{ id, name, kind, track_count }], genres: [{ id, name }], moods: [{ id, name, kind }], tags: [{ id, name }] }`. **Phrase understanding**: words such as genre, mood/activity and language names (and their aliases), decades ("2010s", "'90s", "nineties"), "from 1999", "under/over N minutes", "unplayed"/"never played", "favorite"/"liked", "recently added", "recently played", formats ("flac", "mp3"…, "lossless", "hi-res"), "fast"/"slow" and "by <artist>" become smart-playlist conditions (each reported as a chip, in typed order; `condition` uses the smart playlist rule format, so a client can turn a search into a smart playlist). Remaining words still match titles, artists and albums. `interpretation` is null when nothing was recognized. Playlists are yours and those shared with everyone.
@@ -1482,7 +1483,7 @@ A Module is `{ id, name, description, author, license, homepage, repository, ver
 
 **The module directories** (`GET /modules/registry`) → `{ configured, server_version, directories: [Directory], modules: [Entry] }`.
 - A Directory is `{ kind (registry | official | community), configured, url, name, verified, signature_required, fetched_at, error, module_count, theme_count, template_count, skipped: [{ position, id, problems }] }`: the Sonara registry (`SONARA_REGISTRY_URL`) first, then the older official and community directories. An id an earlier directory lists is reported in a later one's `skipped` and ignored.
-- An Entry is `{ id, name, description, author, license, official, directory, categories, repository, documentation, homepage, security_review: { status (reviewed | unreviewed | flagged), reviewed_at, reviewer, notes, report_url }, releases: [{ version, manifest_url, manifest_sha256, manifest_signature, released_at, notes, changelog_url, sonara_api_version, minimum_sonara_version, maximum_sonara_version, image, image_digest, problems }], latest, latest_compatible, compatible, installed_version, installed_status, update_available }`.
+- An Entry is `{ id, name, description, author, license, official, directory, categories, repository, documentation, homepage, security_review: { status (reviewed | unreviewed | flagged), reviewed_at, reviewer, notes, report_url }, releases: [{ version, manifest_url, manifest_sha256, manifest_signature, released_at, notes, changelog_url, sonara_api_version, minimum_sonara_version, maximum_sonara_version, image, image_digest, runtime (container | remote | static, when the registry says), problems }], latest, latest_compatible, compatible, installed_version, installed_status, update_available }`.
 - Releases come newest first. `problems` says why a release can't run on this server.
 - `official`: in the Sonara registry, true only when the entry carries an `official_signature` that the official key (`SONARA_OFFICIAL_PUBLIC_KEY`) verifies over its canonical JSON (the entry without `official` and `official_signature`, keys sorted, no spaces, UTF-8); an official entry's releases must be signed with the same key. In the older directories, true only for entries from the official directory whose signature was verified. The entry's own `official` field is always ignored.
 - When a download fails, the last good copy is returned with `error` set. Sonara never installs anything by itself. The index format is in [MODULES.md](https://github.com/Open-Sonara/Sonara-Docs/blob/main/MODULES.md#community-module-directory).
@@ -1495,7 +1496,7 @@ A Module is `{ id, name, description, author, license, homepage, repository, ver
 
 | Part | Fields |
 |------|--------|
-| `seek_bar` | `style` (plain \| thin \| waveform \| mirrored \| dots \| module; default waveform), `bars` 40–160, `gap` 0–4, `rounded`, `component` (with style module), `fallback` (when there's no waveform or the component isn't available) |
+| `seek_bar` | `style` (plain \| thin \| waveform \| mirrored \| dots \| module; default plain: a slim line), `bars` 40–160, `gap` 0–4, `rounded`, `component` (with style module), `fallback` (when there's no waveform or the component isn't available) |
 | `player_bar` | `layout` (standard \| centered \| compact \| floating), `artwork` (square \| rounded \| circle \| hidden), `background` (solid \| blur \| transparent) |
 | `now_playing` | `artwork` (square \| rounded \| circle \| vinyl), `chips` (format, quality and genre chips), `background` (none \| artwork_blur \| glow), `artwork_component`, `visualizer` |
 | `sidebar` | `style` (solid \| transparent \| glass), `active` (pill \| bar \| tint), `icons` |
@@ -1504,7 +1505,7 @@ A Module is `{ id, name, description, author, license, homepage, repository, ver
 | `track_rows` | `striped`, `artwork`, `numbers`, `hover` (tint \| outline) |
 | `headers` | `style` (plain \| gradient \| artwork_blur \| glow) |
 | `background` | `style` (solid \| gradient \| glow \| image; image needs `images.background`), `gradient_angle` 0–360, `component` |
-| `typography` | `heading_font` (a font, null = the theme's), `scale` 0.85–1.25, `heading_weight` (400–800), `letter_spacing` (tight \| normal \| wide), `uppercase_labels` |
+| `typography` | `heading_font` (a font, null = the theme's), `scale` 0.85–1.25, `heading_weight` (400–800, null = Sonara's own), `letter_spacing` (tight \| normal \| wide), `uppercase_labels` |
 | `effects` | `glow` (none \| soft \| strong), `blur`, `motion` (full \| reduced \| none; people's reduced-motion setting wins), `borders` (none \| subtle \| strong), `scrollbars` (thin \| default) |
 | `icons` | `stroke` (thin \| regular \| bold) |
 

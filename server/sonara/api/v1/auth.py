@@ -7,11 +7,12 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query, Request, Response, status
 from fastapi.responses import RedirectResponse
 from pydantic import Field
+from sqlalchemy.orm import Session
 
 from sonara.api.cookies import clear_session_cookies, cookie_secure, set_session_cookies
 from sonara.api.deps import DB, Auth, ClientIP, Limiter, OptionalAuth, no_demo
 from sonara.core.config import get_settings
-from sonara.core.errors import NotFound, ServiceUnavailable, TwoFactorRequired
+from sonara.core.errors import NotFound, RateLimited, ServiceUnavailable, TwoFactorRequired
 from sonara.core.qr import qr_svg
 from sonara.core.ratelimit import Limit
 from sonara.core.timeutil import utcnow
@@ -38,9 +39,22 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 logger = logging.getLogger(__name__)
 
 
+def server_features(db: Session, user: User) -> ServerFeatures:
+    """The server-wide switches the client needs, for ``GET /auth/me`` and every session response."""
+    from sonara.services.settings import AudioSettings, NotificationSettings, get_group
+
+    return ServerFeatures(
+        offline_downloads=get_group(db, "audio", AudioSettings).offline_downloads and not demo.is_guest(user),
+        webhooks=get_group(db, "notifications", NotificationSettings).webhooks_enabled,
+        single_sign_on=oidc.configured(oidc.config(db)),
+        demo=demo.info_for(user),
+    )
+
+
 def session_response(
-    request: Request, response: Response, user: User, issued: IssuedSession, *, include_token: bool
-) -> SessionResponse:
+    request: Request, response: Response, user: User, issued: IssuedSession, *, include_token: bool,
+    db: Session | None = None,
+) -> SessionResponse:  # fmt: skip
     set_session_cookies(request, response, issued)
     return SessionResponse(
         user=UserOut.from_user(user),
@@ -48,6 +62,7 @@ def session_response(
         csrf_token=issued.session.csrf_token,
         session=SessionInfo(id=issued.session.id, expires_at=issued.session.expires_at),
         token=issued.token if include_token else None,
+        features=server_features(db, user) if db is not None else None,
     )
 
 
@@ -66,7 +81,7 @@ def login(
         db, user, user_agent=request.headers.get("user-agent"), ip_address=ip, persistent=body.remember
     )
     auth_service.note_sign_in(db, user, issued.session)
-    return session_response(request, response, user, issued, include_token=body.issue_token)
+    return session_response(request, response, user, issued, include_token=body.issue_token, db=db)
 
 
 class SecondStepIn(Schema):
@@ -93,7 +108,7 @@ def login_second_step(
         left = len(two_factor.get(db, user).recovery_codes)  # type: ignore[union-attr]
         notifications.notify(db, user.id, "account", "A recovery code was used to sign in",
                              f"{left} recovery codes left. Create new ones in Settings \u2192 Account if you're running low.")  # fmt: skip
-    return session_response(request, response, user, issued, include_token=challenge.issue_token)
+    return session_response(request, response, user, issued, include_token=challenge.issue_token, db=db)
 
 
 # --- two-factor sign-in -------------------------------------------------------------------------------------
@@ -274,25 +289,17 @@ def refresh(request: Request, response: Response, db: DB, ctx: Auth, ip: ClientI
     issued = auth_service.rotate_session(
         db, ctx.require_session(), user_agent=request.headers.get("user-agent"), ip_address=ip
     )
-    return session_response(request, response, ctx.user, issued, include_token=not ctx.via_cookie)
+    return session_response(request, response, ctx.user, issued, include_token=not ctx.via_cookie, db=db)
 
 
 @router.get("/me", response_model=MeResponse)
 def me(ctx: Auth, db: DB) -> MeResponse:
-    from sonara.services.settings import AudioSettings, NotificationSettings, get_group
-
     return MeResponse(
         user=UserOut.from_user(ctx.user),
         preferences=PreferencesOut.from_model(ctx.user.preferences),
         csrf_token=ctx.require_session().csrf_token,
         session=SessionInfo(id=ctx.require_session().id, expires_at=ctx.require_session().expires_at),
-        features=ServerFeatures(
-            offline_downloads=get_group(db, "audio", AudioSettings).offline_downloads
-            and not demo.is_guest(ctx.user),
-            webhooks=get_group(db, "notifications", NotificationSettings).webhooks_enabled,
-            single_sign_on=oidc.configured(oidc.config(db)),
-            demo=demo.info_for(ctx.user),
-        ),
+        features=server_features(db, ctx.user),
     )
 
 
@@ -344,7 +351,15 @@ def start_demo(
     if not demo.enabled():
         raise NotFound("This server isn't a demo.")
     if ip:
-        limiter.consume(Limit(f"demo:ip:{ip}", get_settings().demo_guests_per_ip, 3600))
+        try:
+            limiter.consume(Limit(f"demo:ip:{ip}", get_settings().demo_guests_per_ip, 3600))
+        except RateLimited as exc:
+            wait = int((exc.details or {}).get("retry_after_s") or 3600)
+            raise RateLimited(
+                wait,
+                message=f"Too many new demo visits from your address. Try again in about "
+                f"{max(1, round(wait / 60))} minutes.",
+            ) from exc
     guest = demo.create_guest(db)
     issued = auth_service.create_session(db, guest.user, user_agent=request.headers.get("user-agent"),
                                          ip_address=ip, persistent=True)  # fmt: skip
@@ -353,7 +368,7 @@ def start_demo(
     db.flush()
     audit.record(db, "auth.demo_guest", actor=guest.user, target_type="user", target_id=guest.user.id,
                  ip_address=ip, details={"expires_at": guest.expires_at.isoformat()})  # fmt: skip
-    return session_response(request, response, guest.user, issued, include_token=False)
+    return session_response(request, response, guest.user, issued, include_token=False, db=db)
 
 
 @router.get("/invites/{token}", response_model=InviteValidation)
@@ -383,4 +398,4 @@ def register(
     issued = auth_service.create_session(
         db, user, user_agent=request.headers.get("user-agent"), ip_address=ip
     )
-    return session_response(request, response, user, issued, include_token=body.issue_token)
+    return session_response(request, response, user, issued, include_token=body.issue_token, db=db)

@@ -523,6 +523,11 @@ class Manifest(_Strict):
                 if target is None or target.target != "embed":
                     raise ValueError(f"frontend.{group}.{item.id}: component {item.component!r} isn't an embed "
                                      "component of this module")  # fmt: skip
+        for card in f.rewind_cards:
+            if card.component is not None:
+                raise ValueError(
+                    f"frontend.rewind_cards.{card.id}: Rewind cards are declarative (use source)"
+                )
         for slot in f.slots:
             needs = SLOTS[slot.slot][1]
             if needs and needs not in self.permissions:

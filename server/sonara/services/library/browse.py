@@ -153,11 +153,14 @@ def list_albums(
     artist_id: uuid.UUID | None = None,
     genre_id: uuid.UUID | None = None,
     era: str | None = None,
+    ids: list[uuid.UUID] | None = None,
 ) -> tuple[list[AlbumSummary], str | None]:
     from sonara.services.metadata import eras, genres
 
     track_count, duration, added_at, has_tracks = _album_stats()
     stmt = select(Album, track_count, duration, added_at).where(has_tracks)
+    if ids is not None:
+        stmt = stmt.where(Album.id.in_(ids))
     if genre_id is not None:
         stmt = stmt.where(
             Album.id.in_(
@@ -302,8 +305,12 @@ def _artist_summary(row: tuple[Artist, int, int, object]) -> ArtistSummary:
     return ArtistSummary(row[0], int(row[1]), int(row[2]), uuid.UUID(str(art)) if art else None)
 
 
-def list_artists(db: Session, *, limit: int, cursor: str | None) -> tuple[list[ArtistSummary], str | None]:
+def list_artists(
+    db: Session, *, limit: int, cursor: str | None, ids: list[uuid.UUID] | None = None
+) -> tuple[list[ArtistSummary], str | None]:
     stmt = _artist_stats_query().order_by(Artist.sort_name, Artist.id)
+    if ids is not None:
+        stmt = stmt.where(Artist.id.in_(ids))
     if cursor:
         name, last_id = decode_cursor(cursor, 2)
         stmt = stmt.where(

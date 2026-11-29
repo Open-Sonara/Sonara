@@ -55,6 +55,7 @@ def test_guest_session_permissions_and_info(app: Any, demo_on: None) -> None:
         assert c.get("/api/v1/auth/me").json()["features"]["demo"]["guest"] is False
     c, api, body = guest(app)
     with c:
+        assert body["features"]["demo"]["guest"] is True  # in the session response itself
         assert body["user"]["username"].startswith("guest-")
         assert sorted(body["user"]["permissions"]) == sorted(demo.GUEST_PERMISSIONS)
         me = api.get("/api/v1/auth/me").json()
@@ -143,7 +144,9 @@ def test_guest_limits(app: Any, demo_on: None, monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr(get_settings(), "demo_guests_per_ip", 3)
     with new_client(app) as c:
         # two attempts from this address already (one refused because the demo was full); three per hour
-        assert [c.post("/api/v1/auth/demo").status_code for _ in range(3)] == [201, 429, 429]
+        answers = [c.post("/api/v1/auth/demo") for _ in range(3)]
+        assert [r.status_code for r in answers] == [201, 429, 429]
+        assert "minutes" in answers[1].json()["error"]["message"]
 
 
 RANDOM = "0190f5a4-0000-7000-8000-000000000001"
@@ -181,6 +184,8 @@ def test_restricted_features_refuse_guests(app: Any, demo_on: None) -> None:
             assert r.status_code == 403, (url, r.status_code, r.text)
             error = r.json()["error"]
             assert error["code"] == "demo_restricted" and error["details"]["feature"] == feature, (url, error)
+        # an unchanged email (null) in the profile is fine
+        assert api.patch("/api/v1/me", json={"email": None, "display_name": "Explorer"}).status_code == 200
         # private playlists are fine; exports never show file locations
         playlist = api.post("/api/v1/playlists", json={"name": "Mine"}).json()
         r = api.get(f"/api/v1/playlists/{playlist['id']}/export", params={"format": "m3u8"})

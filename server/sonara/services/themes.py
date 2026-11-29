@@ -135,7 +135,8 @@ class _Part(BaseModel):
 
 
 class SeekBar(_Part):
-    style: Literal["plain", "thin", "waveform", "mirrored", "dots", "module"] = "waveform"
+    # plain: a slim line like most players (Sonara's default); waveform and the others are a theme's choice
+    style: Literal["plain", "thin", "waveform", "mirrored", "dots", "module"] = "plain"
     bars: int = Field(default=100, ge=40, le=160)  # waveform, mirrored and dots
     gap: int = Field(default=1, ge=0, le=4)  # pixels between bars
     rounded: bool = True
@@ -202,7 +203,7 @@ class Background(_Part):
 class Typography(_Part):
     heading_font: Literal["system", "serif", "mono", "rounded"] | None = None  # None: the theme's font
     scale: float = Field(default=1.0, ge=0.85, le=1.25)
-    heading_weight: Literal[400, 500, 600, 700, 800] = 700
+    heading_weight: Literal[400, 500, 600, 700, 800] | None = None  # None: Sonara's own weight
     letter_spacing: Literal["tight", "normal", "wide"] = "normal"
     uppercase_labels: bool = False
 
