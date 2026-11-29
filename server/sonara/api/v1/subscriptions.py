@@ -12,10 +12,12 @@ from pydantic import Field
 from sonara.api.deps import DB, ClientIP, no_demo, require
 from sonara.models import SourceSubscription, SourceSyncRun, SubscriptionEntry, User
 from sonara.schemas.common import Items, Schema, UTCDateTime
+from sonara.services import audit
 from sonara.services import subscriptions as svc
 
 router = APIRouter(prefix="/subscriptions", tags=["subscriptions"])
 Subscriber = Annotated[User, Depends(require("imports.create"))]
+Admin = Annotated[User, Depends(require("system.manage"))]
 
 Schedule = Literal["hourly", "every_6_hours", "every_12_hours", "daily", "weekly", "manual", "custom"]
 Mode = Literal["sync", "snapshot", "metadata_only"]
@@ -77,7 +79,8 @@ class SubscriptionIn(Schema):
     name: str | None = Field(default=None, max_length=200)
     mode: Mode = "sync"
     acquisition_mode: AcquisitionMode = "none"
-    schedule: Schedule = "daily"
+    # Left out: the server's default schedule (Settings → Subscriptions).
+    schedule: Schedule | None = None
     cron: str | None = Field(default=None, max_length=128)
     removal_policy: Literal["keep", "unlink"] = "unlink"
     min_duration_s: int | None = Field(default=None, ge=0, le=6 * 3600)
@@ -172,6 +175,21 @@ class SubscriptionEntryOut(Schema):
         )  # fmt: skip
 
 
+class DefaultsOut(Schema):
+    schedule: Schedule
+    cron: str | None
+
+
+class ApplyScheduleIn(Schema):
+    schedule: Schedule
+    cron: str | None = Field(default=None, max_length=128)
+
+
+class SyncAllOut(Schema):
+    queued: int
+    running: int = Field(description="Subscriptions already being checked.")
+
+
 class AcquireEntryIn(Schema):
     url: str = Field(min_length=1, max_length=2048)
 
@@ -181,6 +199,30 @@ def list_subscriptions(db: DB, user: Subscriber) -> Items[SubscriptionOut]:
     return Items(items=[SubscriptionOut.build(db, s) for s in svc.list_subscriptions(db, user)])
 
 
+@router.get("/defaults", response_model=DefaultsOut)
+def subscription_defaults(db: DB, _: Subscriber) -> DefaultsOut:
+    """The schedule new subscriptions start with (Settings → Subscriptions)."""
+    schedule, cron = svc.defaults(db)
+    return DefaultsOut(schedule=schedule, cron=cron)
+
+
+@router.post("/sync-all", response_model=SyncAllOut, status_code=status.HTTP_202_ACCEPTED,
+             dependencies=[Depends(no_demo("outbound"))])  # fmt: skip
+def sync_all(db: DB, user: Subscriber) -> SyncAllOut:
+    """Check every one of your subscriptions now (turned-off ones and snapshots excepted)."""
+    queued, running = svc.sync_all(db, user)
+    return SyncAllOut(queued=queued, running=running)
+
+
+@router.post("/apply-schedule", response_model=dict[str, int])
+def apply_schedule(body: ApplyScheduleIn, db: DB, admin: Admin, ip: ClientIP) -> dict[str, int]:
+    """Give every subscription on the server this schedule (each can still be changed on its own afterwards)."""
+    changed = svc.apply_schedule(db, body.schedule, body.cron)
+    audit.record(db, "subscriptions.apply_schedule", actor=admin, ip_address=ip,
+                 details={"schedule": body.schedule, "cron": body.cron or "", "changed": str(changed)})  # fmt: skip
+    return {"updated": changed}
+
+
 @router.post(
     "",
     response_model=SubscriptionOut,
@@ -188,9 +230,10 @@ def list_subscriptions(db: DB, user: Subscriber) -> Items[SubscriptionOut]:
     dependencies=[Depends(no_demo("outbound"))],
 )
 def create_subscription(body: SubscriptionIn, db: DB, user: Subscriber, ip: ClientIP) -> SubscriptionOut:
+    schedule, cron = (body.schedule, body.cron) if body.schedule is not None else svc.defaults(db)
     sub = svc.create(
         db, user, url=body.url, name=body.name, mode=body.mode, acquisition_mode=body.acquisition_mode,
-        schedule=body.schedule, cron=body.cron, removal_policy=body.removal_policy,
+        schedule=schedule, cron=cron, removal_policy=body.removal_policy,
         min_duration_s=body.min_duration_s, max_duration_s=body.max_duration_s, max_entries=body.max_entries,
         authorize_source=body.authorize_source, ip_address=ip, folder_id=body.folder_id, folder_name=body.folder_name,
     )  # fmt: skip

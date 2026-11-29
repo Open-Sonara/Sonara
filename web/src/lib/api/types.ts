@@ -1078,6 +1078,14 @@ export interface SettingsGroups extends AllSettings {
   versions: VersionsSettings;
   compilations: CompilationsSettings;
   discovery: DiscoverySettings;
+  subscriptions: SubscriptionDefaults;
+}
+
+/** Settings group `subscriptions` (system.manage): the schedule new subscriptions start with. */
+export interface SubscriptionDefaults {
+  default_schedule: SubscriptionSchedule;
+  /** For `custom`. */
+  default_cron: string | null;
 }
 
 export type AnySettingsGroup = keyof SettingsGroups;

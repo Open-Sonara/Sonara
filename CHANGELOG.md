@@ -5,6 +5,8 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 ## [Unreleased]
 
 ### Added
+- Subscriptions: a default schedule for new subscriptions (Settings → Subscriptions), which can also be applied to every existing one at once, and **Sync all now** on the Subscriptions page. Each subscription can still have its own schedule (`POST /subscriptions/sync-all`, `GET /subscriptions/defaults`, `POST /subscriptions/apply-schedule`).
+- Your Library shows where what's playing came from, as Spotify does: the playlist, album or artist has its name highlighted, with a speaker while it plays (on the cover when the sidebar shows icons only).
 - The queue: right-click a song (or press the menu key, or long-press) for Play now, Play next and Remove from queue, and the song's own actions: start radio, go to the artist or album, add to a playlist, like, rate, edit and more.
 - Duplicates: pick several groups (or every one shown) and resolve them at once: each keeps its suggested copy, the best quality, and the backup folder option applies to all of them; or keep both. Each group can still be resolved on its own. Every copy has a play button, in the list and when choosing which to keep, to hear which sounds better (`POST /library/duplicates/resolve`).
 - Your Library: **dividers**, lines to group your entries. Add one from + → "Add divider" (at the top), or from an entry's menu → "Add divider below", then drag it where you want it; its menu removes it. They show in your own order (`POST /me/library/dividers`).

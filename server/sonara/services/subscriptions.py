@@ -102,6 +102,43 @@ def schedule_task(db: Session, sub: SourceSubscription) -> None:
     db.flush()
 
 
+def defaults(db: Session) -> tuple[str, str | None]:
+    """The schedule new subscriptions start with (Settings → Subscriptions)."""
+    from sonara.services.settings import SubscriptionSettings, get_group
+
+    cfg = get_group(db, "subscriptions", SubscriptionSettings)
+    return cfg.default_schedule, cfg.default_cron
+
+
+def apply_schedule(db: Session, schedule: str, cron: str | None) -> int:
+    """Give every subscription (everyone's) this schedule. Returns how many changed."""
+    cron = _validate_schedule(schedule, cron)
+    changed = 0
+    for sub in db.scalars(select(SourceSubscription)):
+        if sub.schedule == schedule and sub.cron == cron:
+            continue
+        sub.schedule, sub.cron = schedule, cron
+        schedule_task(db, sub)
+        changed += 1
+    db.flush()
+    return changed
+
+
+def sync_all(db: Session, user: User) -> tuple[int, int]:
+    """Check every one of the user's subscriptions now (turned-off ones and one-time snapshots excepted). Returns
+    (queued, already running)."""
+    queued = running = 0
+    for sub in list_subscriptions(db, user):
+        if not sub.enabled or sub.mode == "snapshot":
+            continue
+        _run, created = request_sync(db, sub, trigger="manual")
+        if created:
+            queued += 1
+        else:
+            running += 1
+    return queued, running
+
+
 def next_run_at(db: Session, sub: SourceSubscription) -> object:
     return db.scalar(
         select(ScheduledTask.next_run_at).where(

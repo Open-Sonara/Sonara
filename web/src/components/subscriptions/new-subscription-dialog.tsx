@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Folder } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { toast } from "sonner";
@@ -80,11 +80,16 @@ function NewSubscriptionForm({
   const folders = usePlaylistsIndex().data?.folders ?? [];
   const canAcquire = hasPermission(user, "acquisition.request");
   const canAuthorize = hasPermission(user, "acquisition.manage");
-  const [state, setState] = useState<SubscriptionFormState>(() => ({
+  const [draft, setState] = useState<SubscriptionFormState>(() => ({
     ...initialFormState(canAcquire),
     url: sources?.[0]?.url ?? initialUrl ?? "",
     name: initialName ?? "",
   }));
+  // New subscriptions start with the server's default schedule (Settings → Subscriptions) unless changed here.
+  const defaults = useQuery({ queryKey: ["subscriptions", "defaults"], queryFn: subscriptionsApi.defaults, staleTime: 60_000 });
+  const [scheduleTouched, setScheduleTouched] = useState(false);
+  const state: SubscriptionFormState =
+    scheduleTouched || !defaults.data ? draft : { ...draft, schedule: defaults.data.schedule, cron: defaults.data.cron ?? draft.cron };
   const [folder, setFolder] = useState<FolderChoice>(initialFolder ?? NO_FOLDER);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [existingId, setExistingId] = useState<string | null>(null);
@@ -193,7 +198,11 @@ function NewSubscriptionForm({
       )}
       <SubscriptionFields
         state={state}
-        onChange={(patch) => setState((s) => ({ ...s, ...patch }))}
+        onChange={(patch) => {
+          if ("schedule" in patch || "cron" in patch) setScheduleTouched(true);
+          // The schedule shown (the default until changed) becomes the draft's once anything is changed.
+          setState({ ...state, ...patch });
+        }}
         errors={errors}
         mode="create"
         canAcquire={canAcquire}
