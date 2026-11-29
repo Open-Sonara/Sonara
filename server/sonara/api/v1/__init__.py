@@ -11,6 +11,7 @@ from sonara.api.v1 import (
     duplicates,
     enrichment,
     external_discovery,
+    flow,
     imports,
     inbox,
     integrations,
@@ -81,5 +82,6 @@ for module in (
     themes,
     compilations,
     external_discovery,
+    flow,
 ):
     router.include_router(module.router)

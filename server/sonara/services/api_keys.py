@@ -30,6 +30,7 @@ EVENT_STREAM = "events"
 SCOPE_RULES: tuple[tuple[re.Pattern[str], str, str | None], ...] = tuple(
     (re.compile(pattern), read, write)
     for pattern, read, write in (
+        (r"^/flow/workflows/[^/]+/run$", "flow:run", "flow:run"),
         (r"^/me/(now-playing|recently-played|playback)$", "playback:read", None),
         (r"^/(devices|playback)(/|$)", "playback:read", "playback:write"),
         (r"^/(ws|events)$", EVENT_STREAM, None),

@@ -25,6 +25,8 @@ PERMISSIONS: Final[dict[str, str]] = {
     "system.view": "View system health and background jobs.",
     "system.manage": "Change server settings, integrations and maintenance.",
     "audit.view": "View the audit log.",
+    "flow.use": "Create, edit and run personal automations (Sonara Flow).",
+    "flow.manage": "Manage system automations, anyone's workflows and runs, and the Flow settings.",
 }
 
 _ALL = tuple(PERMISSIONS)
@@ -41,8 +43,9 @@ _LIBRARY_MANAGER = (
     "acquisition.request",
     "acquisition.approve",
     "system.view",
+    "flow.use",
 )
-_USER = ("library.view", "library.stream", "playlists.create", "imports.create")
+_USER = ("library.view", "library.stream", "playlists.create", "imports.create", "flow.use")
 _RESTRICTED = ("library.view", "library.stream")
 
 # code -> (name, description, permissions)

@@ -151,11 +151,20 @@ def emit(db: Session, event_type: str, payload: dict[str, Any], *, user_id: uuid
     """Queue ``event_type`` for every subscriber (delivered after the transaction commits). Never raises."""
     if event_type not in HOOK_EVENTS:
         raise ValueError(f"unknown hook event {event_type}")
+    # Sonara Flow: an intake row when an enabled workflow listens (one cached set lookup otherwise; never raises).
+    from sonara.services.flow import intake
+    from sonara.services.flow.context import current_origin
+
+    intake.record(db, event_type, payload, user_id)
     try:
         if event_type not in _subscribed_types(db):
             return 0
         event = {"id": uuid.uuid4().hex, "type": event_type, "version": VERSION, "ts": utcnow().isoformat(),
                  "user_id": str(user_id) if user_id else None, "payload": payload}  # fmt: skip
+        origin = current_origin.get()
+        if origin is not None:  # caused by a Sonara Flow run
+            event["origin"] = {"execution_id": str(origin.execution_id), "workflow_id": str(origin.workflow_id),
+                               "correlation_id": str(origin.correlation_id), "depth": origin.depth}  # fmt: skip
         count = 0
         with db.begin_nested():
             for module_id in _module_targets(db, event_type, user_id):

@@ -46,6 +46,8 @@ def test_ensure_system_schedules_is_idempotent(db: Session) -> None:
         "discovery.originals",
         "discovery.refresh",
         "discovery.rules",
+        "flow.cleanup",
+        "flow.tick",
         "hooks.retry",
         "inbox.run",
         "library.scan_scheduled",

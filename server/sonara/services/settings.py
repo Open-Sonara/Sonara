@@ -583,6 +583,27 @@ class InboxSettings(_Group):
         return value
 
 
+class FlowSettings(_Group):
+    """Sonara Flow (Phase 29): server-wide switches and the limits every workflow runs within.
+
+    ``enabled`` off: no trigger fires and no run starts; waiting runs stay waiting. ``suspended`` is the emergency
+    stop: like off, shown as an alert, and running executions stop as ``cancelled`` (reason ``suspended``) after
+    the node they're on. Per-workflow ``options`` may lower or raise the per-workflow values within these limits.
+    """
+
+    enabled: bool = True
+    suspended: bool = False
+    max_concurrent: int = Field(default=4, ge=1, le=64)
+    max_depth: int = Field(default=3, ge=0, le=10)
+    max_actions: int = Field(default=200, ge=1, le=10000)
+    max_minutes: int = Field(default=60, ge=1, le=1440)
+    max_runs_per_hour: int = Field(default=60, ge=1, le=10000)
+    chain_events: bool = False
+    max_loop_items: int = Field(default=500, ge=1, le=10000)
+    daily_acquisitions: int = Field(default=25, ge=0, le=1000)
+    history_days: int = Field(default=30, ge=1, le=365)
+
+
 class SetupState(_Group):
     completed: bool = False
     completed_at: str | None = None
@@ -613,6 +634,7 @@ GROUPS: dict[str, type[_Group]] = {
     "versions": VersionSettings,
     "compilations": CompilationSettings,
     "discovery": DiscoverySettings,
+    "flow": FlowSettings,
 }
 _INTERNAL_GROUPS: dict[str, type[_Group]] = {"setup": SetupState, "update_state": UpdateState}
 

@@ -428,3 +428,54 @@ def maintenance_update_check(entity_id: str | None = None) -> str | None:
         status = maintenance.check_updates(db)
     _record("maintenance.update_check", entity_id, status.error)
     return status.latest
+
+
+# --- Sonara Flow (queue "flow"; ids only, the database is the source of truth) ----------------------------------
+
+
+@celery_app.task(name="flow.step", queue="flow")
+def flow_step(step_id: str) -> str:
+    from sonara.services.flow import engine
+
+    return engine.run_step(uuid.UUID(step_id))
+
+
+@celery_app.task(name="flow.match", queue="flow")
+def flow_match(event_id: str) -> int:
+    from sonara.services.flow import intake
+
+    return intake.match_event(uuid.UUID(event_id))
+
+
+@celery_app.task(name="flow.dispatch", queue="flow")
+def flow_dispatch() -> int:
+    from sonara.services.flow import engine
+
+    with session_scope() as db:
+        return engine.dispatch_pending(db)
+
+
+@celery_app.task(name="flow.tick", queue="flow")
+def flow_tick(entity_id: str | None = None) -> dict[str, int]:
+    from sonara.services.flow import maintenance
+
+    try:
+        counts = maintenance.tick()
+    except Exception as exc:
+        _record("flow.tick", entity_id, f"{type(exc).__name__}: {exc}")
+        raise
+    _record("flow.tick", entity_id, None)
+    return counts
+
+
+@celery_app.task(name="flow.cleanup", queue="flow")
+def flow_cleanup(entity_id: str | None = None) -> dict[str, int]:
+    from sonara.services.flow import maintenance
+
+    try:
+        counts = maintenance.cleanup()
+    except Exception as exc:
+        _record("flow.cleanup", entity_id, f"{type(exc).__name__}: {exc}")
+        raise
+    _record("flow.cleanup", entity_id, None)
+    return counts

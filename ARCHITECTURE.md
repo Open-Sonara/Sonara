@@ -175,7 +175,7 @@ Permissions are string codes (e.g. `library.scan`, `users.manage`, `acquisition.
 - **Heartbeats**: long jobs update `heartbeat_at` periodically.
 - **Reconciler** (in the scheduler, every minute): jobs in an active state with a stale heartbeat are returned to `queued` with an incremented attempt counter; queued jobs whose message may have been lost (e.g. Redis restarted) are re-enqueued. Celery runs with `acks_late` and `task_reject_on_worker_lost`.
 - **Retries**: transient failures back off exponentially with jitter (`next_attempt_at`); permanent failures (unavailable media, invalid input) fail immediately with a typed reason, so "unavailable" is never confused with "processing failed".
-- **Queues**: `interactive` (user-triggered, short), `default`, `acquisition` (concurrency = configured download concurrency), `analysis` (lowest priority, CPU-heavy, can be disabled).
+- **Queues**: `interactive` (user-triggered, short), `default`, `acquisition` (concurrency = configured download concurrency), `analysis` (lowest priority, CPU-heavy, can be disabled), `flow` (Sonara Flow automation steps and event matching, kept apart so playback and everything else never wait for automations).
 
 **Scheduler.** Instead of Celery beat (static schedules), Sonara runs its own small scheduler process. It reads `scheduled_tasks` (task name, interval or cron expression, `next_run_at`, enabled), claims due rows with `SELECT … FOR UPDATE SKIP LOCKED`, enqueues them and advances `next_run_at`. Because all state lives in PostgreSQL, schedules survive restarts and missed runs are detected. Per-subscription sync schedules (Phase 5) use the same mechanism. Watched inbox folders have their own schedules too, and the scheduler process also runs the inbox watcher (a thread using watchfiles) that queues a pass as soon as files in a `continuous` folder stop changing; folders on network filesystems, where filesystem events don't arrive, fall back to the schedule's minute check.
 
@@ -267,6 +267,15 @@ Lyrics are **downloaded once and stored locally** so they work offline.
 - **Storage:** a `track_lyrics` table (`synced_lrc`, `plain_text`, `source`, `provider_id`, `fetched_at`, `next_retry_at`, `offset_ms`, `locked`) is the offline store and is part of database backups. Sonara never writes into read-only library roots. Writing a sidecar `.lrc` beside the audio is an opt-in for managed roots only, and never overwrites a file.
 - **Fetching:** prefetched in the background (a scheduled runner, one request at a time) for tracks without synced lyrics, and on demand when lyrics are opened. "Not found" is retried after 30 days and errors after a day. Requests carry a descriptive `User-Agent`, are spaced out across workers and honor `Retry-After`.
 - **Control:** a single operator toggle (enabled by default because it is free and keyless), per-track refresh/remove, and manual editing with timing offsets.
+
+### 3.16 Sonara Flow (Phase 29)
+
+Visual automation runs inside the existing worker architecture, not a separate service (`services/flow/`, developer guide in its `__init__.py`).
+
+- **Workflows** are versioned graphs (draft + immutable published versions); an execution always runs the version it started on. Publishing rebuilds a **trigger index** (`flow_triggers`): event types, schedules (`next_run_at`), webhook token hashes, manual entities.
+- **Events**: `hooks.emit` writes a `flow_events` row in the emitting transaction only when an enabled workflow listens (a cached set of event types otherwise, so emitting stays cheap), and `flow.match` matches it after commit. Ownership mirrors event webhooks; events caused by a workflow carry its origin (a context variable set while a step runs) so chains are bounded by depth and ancestry, and ignored unless a workflow opts into chaining.
+- **Engine**: every node run is a `flow_steps` row; `flow.step` claims one with compare-and-set and a lease, runs the node and records its result in one transaction, then creates the successors whose inputs have all settled (skips propagate). Waits, approvals and sub-workflows park their step with no worker held; `flow.tick` (a system schedule, every minute) wakes due steps, fires schedules (`FOR UPDATE SKIP LOCKED`, missed periods run once), takes up steps whose lease expired and re-sends lost tasks. Limits (actions, minutes, loop items, depth, runs per hour, concurrency) and auto-suspension protect the server.
+- **Expressions** use a small parser of Sonara's own (no `eval`); runs act as the workflow's owner, whose permissions every node checks when it runs.
 
 ---
 

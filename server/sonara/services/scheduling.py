@@ -72,6 +72,8 @@ def system_schedules(db: Session) -> list[SystemSchedule]:
         SystemSchedule("acquisition.sources", 1800),  # YouTube downloads: videos, covers and credits catch up
         SystemSchedule("versions.detect", 900, enabled=versions.enabled),
         SystemSchedule("hooks.retry", 60),
+        SystemSchedule("flow.tick", 60),  # Sonara Flow: waits, schedules, recovery, queued runs
+        SystemSchedule("flow.cleanup", 86400),  # Sonara Flow: run history retention
         SystemSchedule("discovery.refresh", 3600),
         SystemSchedule("discovery.originals", 3600),
         SystemSchedule("discovery.rules", 86400),

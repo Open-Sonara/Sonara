@@ -285,6 +285,7 @@ What guests can't do answers `403 demo_restricted` with `details.feature`:
 | `account` | `POST /auth/password`, two-step sign-in setup, `POST /auth/oidc/link`, changing the email in `PATCH /me`, `POST /me/api-keys`, Spotify and TIDAL account linking (`…/authorize`, `…/complete`) |
 | `paid_services` | `POST /recognition/listen` uses recognition modules only (refused when there are none) |
 | `shared_changes` | `POST /tracks/{id}/lyrics/fetch`, `POST /tracks/{id}/original/search`, `POST /compilations/{id}/process`, `POST /compilations/{id}/materialize` |
+| `automations` | Sonara Flow: every write and run under `/flow` (guests also lack `flow.use`) |
 
 **The demo playlist** (`SONARA_DEMO_PLAYLIST`, at most `SONARA_DEMO_PLAYLIST_MAX_TRACKS` tracks): with the guest cleanup, every ten minutes, Sonara makes sure the first administrator is subscribed to that link (a YouTube playlist or channel, a Jamendo, Internet Archive or SoundCloud playlist, or a feed; not Spotify) with automatic downloads, that downloads are authorized from that playlist only, and that its playlist is visible to everyone. Once the first sync knows the source's title, the playlist is named after it. `features.demo.playlist` is then `{ id, name }` for everyone (the web app links to it from the guest banner); administrators also get `features.demo.playlist_status` (`{ state: off | waiting | error | ready, message?, playlist_id?, name? }`).
 
@@ -990,7 +991,7 @@ The guide for integrations (authentication, scopes, events protocol, examples, w
 
 **API keys** (signed-in sessions only; keys can't manage keys)
 - `GET /me/api-keys` → `{ items: [{ id, name, prefix, scopes, created_at, last_used_at, expires_at, revoked_at }], scopes }`.
-- `POST /me/api-keys` body `{ name, scopes, expires_in_days? }` → `201` with `token` (`snr_…`, shown once). Scopes: `playback:read`, `playback:write`, `library:read`, `library:write`, `playlists:read`, `playlists:write`, `statistics:read`, `downloads:read`, `downloads:write`, `imports:write`, `library:scan` (start and follow library scans), `inbox:write` (`POST /inbox/uploads`). `analysis:write` exists only on modules' service keys. At most 25 active keys.
+- `POST /me/api-keys` body `{ name, scopes, expires_in_days? }` → `201` with `token` (`snr_…`, shown once). Scopes: `playback:read`, `playback:write`, `library:read`, `library:write`, `playlists:read`, `playlists:write`, `statistics:read`, `downloads:read`, `downloads:write`, `imports:write`, `library:scan` (start and follow library scans), `inbox:write` (`POST /inbox/uploads`), `flow:run` (`POST /flow/workflows/{id}/run`: run a Sonara Flow workflow you can run). `analysis:write` exists only on modules' service keys. At most 25 active keys.
 - `DELETE /me/api-keys/{id}` → the revoked key; deleting a key that is already revoked removes it for good (`204`).
 - With `Authorization: Bearer snr_…` a request acts as the owner within the key's scopes, matched by method and path; outside them `403` (`details.missing_scope`, or `details.api_key` for things keys can never do: accounts, sessions, administration, settings, keys, widgets, privacy). Revoked or expired keys get `401`.
 
@@ -1664,7 +1665,7 @@ Your own webhooks for Sonara events. They are separate from notification webhook
 - `GET /me/event-webhooks/{id}/deliveries?limit` → `{ items: [{ id, event_id, event_type, status (pending | delivered | retrying | failed | skipped), attempts, response_status, error, duration_ms, next_attempt_at, created_at, delivered_at }] }`.
 
 **Delivery:**
-- The body is `{ id, type, version: 1, ts, user_id, payload }`.
+- The body is `{ id, type, version: 1, ts, user_id, payload }`, plus `origin: { execution_id, workflow_id, correlation_id, depth }` when a Sonara Flow run caused the event.
 - Headers: `X-Sonara-Event`, `X-Sonara-Delivery`, `X-Sonara-Timestamp`, and `X-Sonara-Signature: sha256=HMAC(secret, "<timestamp>.<body>")`.
 - Deliveries are retried on network errors, 429 and 5xx after 30 s, 2 min, 10 min and 1 h.
 - Five failed deliveries in a row turn the webhook off and notify you.
@@ -1879,6 +1880,111 @@ Rules run daily. They apply only to people who turned on `auto_acquire` and may 
 **Settings group `discovery`** (`acquisition.manage`): `{ "enabled": true, "refresh_hours": 24, "hidden_gem_fans": 50000, "new_release_days": 30, "originals_enabled": true, "originals_per_run": 100, "auto_acquire_quota_gb": 25 }`.
 
 ---
+
+## Sonara Flow ✅ (`flow.use`; system workflows and anyone's workflows: `flow.manage`)
+
+Visual automation (Phase 29): workflows are graphs of triggers, logic, transforms and actions that run in the background on the `flow` worker queue. Prefix `/flow`. Writes and runs are refused to demo guests (`demo_restricted`, feature `automations`). Errors use the usual envelope; Flow-specific codes:
+
+| Code | Status | When |
+|------|--------|------|
+| `flow_disabled` | 409 | Flow is turned off (`settings.flow.enabled`); `details.reason` is `flow_disabled`. |
+| `flow_suspended` | 409 | The emergency stop is on (`settings.flow.suspended`); `details.reason` is `flow_suspended`. |
+| `workflow_suspended` | 409 | This workflow is suspended; resume it first. |
+| `validation_error` | 422 | Publishing or testing an invalid graph: `details` is `{ errors, warnings }` (each `{ node_id, field, message, position }`). |
+| `payload_too_large` | 413 | A graph over 1 MB, a webhook body or test payload over 64 KB. |
+
+### Who may do what
+
+- **Personal and shared workflows** act as their owner. The owner (with `flow.use`) does everything. People and roles they're shared with get `view`, `run` or `edit` (and need `flow.use`). `flow.manage` sees, edits, suspends and cancels anyone's workflows and runs.
+- **System workflows** act as the system; only `flow.manage` sees, creates, edits or enables them.
+- Sharing, deleting, turning on and off, suspending and regenerating webhook addresses: the owner or `flow.manage`. Editing drafts, publishing, testing and options: `edit` access too.
+- **Every node declares the permission it needs** (`permission` in the catalogue). The acting user must hold it when the node runs, or the step fails with `permission_missing`. A manual, API or test run started by someone other than the owner also needs every permission the graph's nodes need (`403`, `details.missing`).
+- An owner who loses `flow.use` (or is deactivated) stops receiving events, and their workflows' steps fail with `permission_missing`.
+
+### Catalogue
+
+`GET /flow/nodes` → `{ nodes: [NodeType], fields: [Field], operators: { type: [op] }, filters: [name] }`.
+
+- **NodeType** = `{ type, category, group, label, description, icon, inputs, outputs: [{ id, label, optional? }], fields: [{ key, label, type, required, expressions, help, default, options, min, max, placeholder, secret, show_if }], produces: [{ path, type, label }], permission, scopes, destructive, idempotent, emits, available, unavailable_reason, module, dry_run }`. Every node type is listed; those you can't use have `available: false` and a reason.
+- **Ports**: triggers have no input; other nodes have `in`. Actions also have an optional `error` output. `logic.switch` lists only `default` in the catalogue: its `case:<key>` outputs come from its `cases`, a list of `{ key, label?, value }` (chosen when `value` matches the node's `value` field by its `operator`) or `{ key, label?, condition }` (chosen when the condition holds); a list of keys or a `{ key: value }` mapping are accepted too. The first matching case wins. Per-node retry lives in `config.retry = { attempts, backoff_s }` on any node.
+- **Field** (conditions) = `{ id, label, group, type, operators, entity, options? }`; types `text`, `number`, `boolean`, `date`, `duration` (seconds), `bytes`, `list`, `enum`. Text comparisons ignore case.
+- Node types shipped by the core: triggers `trigger.<event>` (one per hook event, with an optional `filter` condition evaluated before anything is recorded), `trigger.schedule`, `trigger.manual`, `trigger.webhook`; logic `logic.if`, `logic.switch`, `logic.filter`, `logic.foreach`, `logic.parallel`, `logic.merge`, `logic.wait`, `logic.wait_until`, `logic.approval`, `logic.stop`, `logic.subflow`; `variable.set`; transforms `transform.template`, `transform.pick`, `transform.list`, `transform.math`, `transform.date`; actions `action.notify.in_app`, `action.flow.run_workflow`.
+
+### Graphs, expressions and conditions
+
+A graph is `{ schema: 1, nodes: [{ id, type, label, position, config, group, disabled }], edges: [{ id, source, source_port, target, target_port }], groups, notes, variables: [{ name, type, value, description }] }`.
+
+**Validation** (draft saves report it; publishing and test runs require no errors): node ids 1–64 of `[A-Za-z0-9_-]`, unique; known node types (a missing module's node is an error on publish, a warning in drafts); the node type allowed in the workflow's scope; at least one trigger, nothing connected into a trigger; edges between existing nodes and ports; no cycles (repeat with For Each or Wait Until); nodes inside a For Each body only connected from inside it, loops nested at most 4 deep; fields checked against their declared type, choices and range; expression syntax errors with their `position`; at most 300 nodes, 600 edges, 64 KB of configuration per node and 1 MB per graph. Warnings: nodes nothing reaches, merges with fewer than two inputs, `nodes.<id>` references to missing nodes.
+
+**Secrets**: values of `secret: true` fields are stored encrypted and never returned: the API shows `"__set__"`. Send `"__set__"` back to keep the stored value.
+
+**Expressions** (`{{ … }}` in fields with `expressions: true`): our own small language, never Python or JavaScript.
+- Paths `a.b.c`, `a[0]`, `a["key"]`; literals (strings, numbers, `true`, `false`, `null`, lists `[1, 2]`); `== != < <= > >= and or not + - * / %` and parentheses; filters `value | name(args)`: `lower upper trim length default(x) join(sep) first last round(n) truncate(n) date(fmt) number text bool unique sort(key?) split(sep) replace(old, new) sum abs`. A filter applies to the value just before it (`(a + b) | round` rounds the sum); a leading minus binds tighter (`-3 | abs` is 3).
+- A value that is exactly one `{{ expr }}` keeps its type (a list stays a list); otherwise expressions are rendered into the text. Missing paths are `null` (empty in text) and never fail.
+- Names starting with `_` are refused. Limits: 1,000 characters per expression, brackets nested 32 deep, 10,000 evaluation steps, text of 100,000 characters, lists of 10,000 items, values nested 64 deep.
+- Roots: `trigger` (the trigger's data plus entities resolved from `<kind>_id` keys, as the owner sees them: `trigger.track.title`), `vars`, `nodes.<id>` (a node's output), `item` and `index` (inside For Each and Filter), `execution` (`id`, `started_at`, `workflow.{id,name}`, `test`, `correlation_id`), `user` (the owner's `id`, `name`, `username`; null for system workflows), `now`, `system`. Any other root reads `trigger.<root>`: `{{track.title}}`, `{{library.name}}`, `{{playlist.name}}`.
+
+**Conditions**: `{ all: [...] }`, `{ any: [...] }`, `{ not: {...} }` or `{ field, op, value }` where `field` is a catalogue field or `expr:<expression>`, and `value` may hold templates. Operators: `eq ne contains not_contains starts_with ends_with gt lt gte lte between exists not_exists empty not_empty matches in_last not_in_last`. `matches` is a case-insensitive **glob** (`*` any run of characters, `?` one character), never a regular expression. `in_last` / `not_in_last` take a duration (`90`, `45m`, `12h`, `7d`, `2w`, `1d12h`). At most 10 levels and 100 comparisons.
+
+### Workflows
+
+- `GET /flow/workflows?scope=personal|shared|system|all&q=` → `{ items: [WorkflowSummary] }`.
+- **WorkflowSummary** = `{ id, name, description, scope, owner: { id, name } | null, enabled, suspended, suspended_reason, has_draft_changes, version, trigger_summary, last_execution: { id, state, started_at } | null, runs_24h, failures_24h, can_edit, can_run, origin, warnings, skipped_total }`. In summaries `warnings` is the **number** of current warnings; `skipped_total` counts skipped runs.
+- `POST /flow/workflows { name, description?, scope (personal | shared | system), graph?, options? }` → `201` Workflow (disabled). At most 500 per owner.
+- `GET /flow/workflows/{id}` → **Workflow** = WorkflowSummary + `{ draft, draft_revision, draft_updated_at, draft_updated_by, published, options, shares: [{ user_id, role, access, name }], warnings: [Warning], webhooks: [{ node_id, configured, signed, created_at }], schedules: [{ node_id, next_run_at, last_run_at }], created_at, updated_at }`. Here `warnings` is the list.
+- `PATCH /flow/workflows/{id} { name?, description?, options?, enabled? }` → Workflow. Turning on needs a published version that still validates and a workflow that isn't suspended; `enabled` needs owner or `flow.manage`.
+- **Options** (all optional; `null` = the server's default): `cooldown_s` (0–604800), `max_runs_per_hour` (1–10000), `chain_events`, `timeout_minutes` (≤ `max_minutes`), `max_actions` (≤ the server's), `daily_acquisitions` (0–1000), `concurrency` (1–10, default 1: executions of this workflow running at once; more queue as `pending`), `retry: { attempts 0–5, backoff_s 1–3600 }` (default for actions), `on_failure: "stop" | "continue"` (default `stop`: an unhandled failure fails the run; `continue` lets other branches finish, ending `partial`). Raising `max_runs_per_hour` or `daily_acquisitions` above the server's defaults needs `flow.manage` (`403`, `details.fields`).
+- `PUT /flow/workflows/{id}/draft { graph, revision }` → `{ revision, validation: { errors, warnings } }`. Autosave: invalid graphs are saved; a stale `revision` is `409` with `details: { revision, draft }`.
+- `POST /flow/workflows/{id}/validate { graph }` → `{ errors, warnings }`.
+- `POST /flow/workflows/{id}/publish` → `{ version, workflow, webhooks: [{ node_id, token, url }] }`. Validates the draft (`422` with `details.errors`), stores it as the next immutable version and rebuilds the trigger index. `webhooks` lists new webhook triggers' addresses: **their tokens are shown only here**.
+- `GET /flow/workflows/{id}/versions` → `{ items: [{ number, created_at, created_by: { id, name } | null, checksum }] }`; `GET /flow/workflows/{id}/versions/{n}` → the same with `graph`.
+- `POST /flow/workflows/{id}/duplicate` → `201` Workflow, disabled, "… (copy)". A copy of someone else's workflow is your personal one, without its secrets.
+- `DELETE /flow/workflows/{id}` → `204`. Cancels its active runs, then deletes it with its versions, run history and approvals (owner or `flow.manage`; audited as `flow.workflow.delete`).
+- `PUT /flow/workflows/{id}/shares [{ user_id? | role?, access: view | run | edit }]` → Workflow. Replaces the shares; sharing a personal workflow makes it `shared`. System workflows can't be shared (`409`).
+- `POST /flow/workflows/{id}/suspend` · `POST /flow/workflows/{id}/resume` → Workflow. Suspending cancels queued runs; running ones stop after their current node; waiting ones stay until it's resumed. Resuming clears the failure counters.
+- `GET /flow/workflows/{id}/warnings` → `{ items: [{ kind, message, workflows: [{ id, name | null }] }] }`. Kinds: `cycle` (enabled workflows whose actions' `emits` start each other, or that run each other, with chaining on: loop prevention will stop the loop), `cycle_inactive` (the same, but chaining is off somewhere so it can't loop now), `loop_prevented` and `depth_exceeded` (events skipped for that reason in the last day). Other people's workflows are named only if you can see them.
+- `GET /flow/workflows/{id}/last-results` → `{ nodes: { node_id: { state, at, summary } } }`: each node's latest step over the last 25 runs (test runs included).
+- `POST /flow/workflows/{id}/webhooks/{node_id}/token` → `{ node_id, token, url }`: a new address for a published webhook trigger; the old one stops working.
+
+### Runs
+
+- `POST /flow/workflows/{id}/run { entity_type?, entity_id?, input? }` → Execution. Runs the **current version** from a manual trigger (the one whose `entity` matches `entity_type` when given; `409` if there's none). The item must exist and be visible to you; it becomes `trigger.<entity_type>` (plus `entity_type`, `entity_id`, `entity_name`), `input` becomes `trigger.input`, `started_by` is you. Works on disabled (but published, unsuspended) workflows. Also open to **API keys with the `flow:run` scope** (`trigger.kind` is then `api`). Rate limits and cooldowns apply: over them the Execution comes back `skipped`.
+- `POST /flow/workflows/{id}/test { graph? (default: the draft), sample?: { entity_type?, entity_id?, payload?, trigger_node_id? }, approvals?: "approved" | "rejected" }` → Execution (`test: true`, `version: 0`). A dry run: actions with `dry_run: "simulated"` change nothing and output `{ simulated: true, would }`, `safe` nodes really run, `skipped` ones don't; waits don't wait; approvals take the requested port (default `approved`); sub-workflows run as test runs too. `sample.payload` (≤ 64 KB) becomes the trigger's data. Test runs start at once, never count towards limits, and the events they cause never start workflows. Needs `edit` access.
+- `GET /flow/manual?entity_type=track|album|artist|playlist` → `{ items: [{ id, name }] }`: published, unsuspended workflows you can run on that kind of item (for context menus).
+
+### Executions
+
+- `GET /flow/executions?workflow_id=&state=&limit=&cursor=` → `{ items: [ExecutionSummary], next_cursor }`, newest first, for workflows you can see.
+- **ExecutionSummary** = `{ id, workflow: { id, name }, version, state, reason, test, dry_run, trigger: { kind, label }, started_at, finished_at, duration_ms, steps_total, steps_failed, depth, created_at, skip_count }`. States: `pending`, `running`, `waiting`, `awaiting_approval`, `completed`, `partial` (finished, but a branch failed into an `error` output or `on_failure: continue` let it), `failed`, `cancelled`, `timed_out`, `skipped` (didn't start: `rate_limited`, `cooldown`, `loop_prevented`, `depth_exceeded`, `filter_error: …`; one row per workflow per minute, `skip_count` counts them). Trigger kinds: `event`, `schedule`, `manual`, `api`, `webhook`, `test`, `subflow`, `retry`. Failure reasons are the failing step's error code or `limit_reached:actions | minutes | loop_items | steps | daily_acquisitions`, `stopped: …` for Stop, `suspended`.
+- `GET /flow/executions/{id}` → **Execution** = ExecutionSummary + `{ correlation_id, parent_execution_id, steps: [Step], variables, children: [{ id, workflow: { id, name }, state }], action_count, running_ms, started_by: { id, name } | null, event_id }`.
+- **Step** = `{ id, node_id, node_type, label, state, attempt, item_index, scope, port, started_at, finished_at, duration_ms, output, error: { code, message } | null, simulated, handled, wake_at, expires_at, approval_id, retrying }`. States `pending`, `running`, `waiting`, `completed`, `failed`, `skipped`, `cancelled`. `wake_at` is set while a wait, Wait Until check or retry is due; `expires_at` and `approval_id` for an Approval waiting for a decision; `scope` names the For Each iteration (`loop:3`). Outputs and variables are stored with secrets removed.
+- `POST /flow/executions/{id}/cancel` → Execution. Pending, waiting and approval steps stop at once; a running step finishes its node first. Needs `run` access.
+- `POST /flow/executions/{id}/retry` → Execution: a new execution with the same trigger data, on the current version (not for test runs: `409`).
+
+### Approvals (signed in)
+
+- `GET /flow/approvals?state=pending|all` → `{ items: [{ id, execution_id, workflow: { id, name }, node_label, message, requested_at, expires_at, can_decide, state (pending | approved | rejected | expired | cancelled), decided_by: { id, name } | null, decided_at, note, permission }] }`: approvals you can decide, decided, were asked for, or that belong to workflows you administer.
+- `POST /flow/approvals/{id} { decision: "approve" | "reject", note? }` → the approval. People holding the approval's permission (default `flow.manage`), the named people, and `flow.manage` may decide; `409` once decided, expired or cancelled. The run continues on `approved` or `rejected`; nobody deciding before `expires_at` takes `expired`.
+
+### Incoming webhooks (no sign-in)
+
+`POST /flow/hooks/{token}` with a JSON body (≤ 64 KB; it becomes `trigger.body`, with `trigger.headers.{content_type, user_agent, delivery}` and `trigger.received_at`) → `202 { execution_id }` or `202 { skipped: reason }` (`disabled`, `suspended`, `flow_disabled`, `flow_suspended`, `rate_limited`, `cooldown`, `duplicate`). Unknown tokens `404`. When the trigger has a signing secret, send `X-Sonara-Timestamp` (Unix seconds, within 5 minutes) and `X-Sonara-Signature: sha256=HMAC-SHA256(secret, "<timestamp>.<body>")` (the scheme of Sonara's outgoing webhooks), else `401`. `X-Sonara-Delivery` or `Idempotency-Key` (≤ 64 characters) makes retries of one delivery start one run. At most 60 requests a minute per webhook (`429`).
+
+### Events, recursion and limits
+
+- Every hook event (`hooks.emit`) is handed to Flow when an enabled workflow listens to its type (a cached check otherwise). Personal and shared workflows receive `user` events about their owner and `system` events their owner's permissions allow (the event-webhook rules); system workflows receive everything. The trigger's data is the event payload, plus `user_id` (the event's person) and `event: { id, type, at }`.
+- Events caused by a running workflow carry its origin (also as `origin: { execution_id, workflow_id, correlation_id, depth }` in event-webhook and module deliveries). They start other workflows only when those have `chain_events` on (default off: they're ignored silently); then a run deeper than `max_depth`, or of a workflow already in the chain, is recorded as `skipped` (`depth_exceeded`, `loop_prevented`). The same rules apply to sub-workflows (`logic.subflow`, `action.flow.run_workflow`).
+- One execution per workflow, trigger node and event (`dedup_key`). Rate limits and cooldowns skip runs; 5 failed runs in a row, or hitting the hourly limit 3 hours running, suspends the workflow and notifies its owner (`flow.manage` for system workflows).
+- Per execution: `max_actions` action steps, `max_minutes` running time (waits excluded; then `timed_out`), `max_loop_items` items per For Each or Filter, 10,000 steps. Acquisition actions also count against `daily_acquisitions` per workflow.
+- Schedules (`trigger.schedule`: `interval`, `hourly`, `daily`, `weekly`, `monthly`, `once`, `cron`, with a time zone) are checked every minute; after downtime a schedule runs once for what it missed. Waits and approval expiry are also checked every minute, so a wait lasts at least about a minute.
+
+### Notifications
+
+Flow notifications use the category `flow` ("Automations"). Their `data`: `kind` (`flow_approval` for approval requests, `flow` otherwise), `workflow_id`, `execution_id` (when about a run), `approval_id` (approvals), and `event: "suspended"` for suspensions.
+
+### Settings group `flow` (`flow.manage` or `system.manage`)
+
+`GET` / `PUT /settings/flow`: `{ "enabled": true, "suspended": false, "max_concurrent": 4, "max_depth": 3, "max_actions": 200, "max_minutes": 60, "max_runs_per_hour": 60, "chain_events": false, "max_loop_items": 500, "daily_acquisitions": 25, "history_days": 30 }`. `enabled` off: no trigger fires and no run starts (waiting runs stay waiting). `suspended` is the emergency stop: like off, and running executions stop as `cancelled` (reason `suspended`) after their current node; queued ones are cancelled. `max_concurrent` counts running executions (not waiting ones; test runs and sub-workflows aren't held back). `max_runs_per_hour`, `chain_events` and `daily_acquisitions` are per-workflow defaults; `max_actions`, `max_minutes`, `max_loop_items` and `max_depth` are limits. Finished runs are kept `history_days` days, failures twice as long.
 
 ## Planned endpoints
 

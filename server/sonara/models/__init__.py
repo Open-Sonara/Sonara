@@ -39,6 +39,16 @@ from sonara.models.external_discovery import (
     UserDiscoveryPreferences,
     WishlistItem,
 )
+from sonara.models.flow import (
+    FlowApproval,
+    FlowEvent,
+    FlowExecution,
+    FlowStep,
+    FlowTrigger,
+    FlowWorkflow,
+    FlowWorkflowShare,
+    FlowWorkflowVersion,
+)
 from sonara.models.imports import ImportBatch, ImportEntry
 from sonara.models.inbox import InboxItem, InboxRun, WatchedFolder
 from sonara.models.integrations import ProviderAccount
@@ -161,6 +171,14 @@ __all__ = [
     "ExternalRecording",
     "ExternalRecordingIdentifier",
     "Favorite",
+    "FlowApproval",
+    "FlowEvent",
+    "FlowExecution",
+    "FlowStep",
+    "FlowTrigger",
+    "FlowWorkflow",
+    "FlowWorkflowShare",
+    "FlowWorkflowVersion",
     "FollowedArtist",
     "Genre",
     "GenreAlias",

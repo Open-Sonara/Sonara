@@ -86,6 +86,14 @@ def _reset_redis() -> None:
 
 
 @pytest.fixture(autouse=True)
+def _forget_flow_listeners() -> None:
+    """Sonara Flow caches which event types workflows listen to (per process): start each test afresh."""
+    from sonara.services.flow import intake
+
+    intake.invalidate()
+
+
+@pytest.fixture(autouse=True)
 def _no_youtube_thumbnails(monkeypatch: pytest.MonkeyPatch) -> None:
     """Downloads from YouTube fetch their video's thumbnail as a cover: never from the network in tests."""
     from sonara.services.videos import sources

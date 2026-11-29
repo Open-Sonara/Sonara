@@ -22,7 +22,8 @@ from sonara.services.health import WORKER_HEARTBEAT_PREFIX, write_heartbeat
 
 logger = logging.getLogger("sonara.worker")
 
-QUEUES = ("interactive", "default", "acquisition", "analysis")
+# "flow": Sonara Flow steps and matching, apart from playback and everything else (see services/flow).
+QUEUES = ("interactive", "default", "acquisition", "analysis", "flow")
 
 
 def create_celery() -> Celery:
@@ -31,6 +32,8 @@ def create_celery() -> Celery:
     app.conf.update(
         task_default_queue="default",
         task_queues=[Queue(name) for name in QUEUES],
+        # by name, so tasks sent without a queue (the scheduler sends scheduled tasks by name) land on theirs
+        task_routes={"flow.*": {"queue": "flow"}},
         task_ignore_result=True,
         task_acks_late=True,
         task_reject_on_worker_lost=True,

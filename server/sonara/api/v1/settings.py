@@ -30,6 +30,7 @@ _GROUP_PERMISSIONS = {
     "versions": "metadata.edit",
     "compilations": "library.manage",
     "discovery": "acquisition.manage",
+    "flow": "flow.manage",
 }
 
 
@@ -112,6 +113,10 @@ def put_one(
         from sonara.services import maintenance
 
         maintenance.invalidate()
+    if group == "flow":
+        from sonara.services.flow import intake
+
+        intake.settings_changed(db)
     if group in _SETUP_STEP_FOR_GROUP:
         setup_service.mark_step(db, _SETUP_STEP_FOR_GROUP[group])
     audit.record(

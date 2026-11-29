@@ -64,6 +64,11 @@ CATEGORIES: dict[str, Category] = {
         Category("system", "System", "Background tasks that keep failing.", "system.view"),
         Category("rewind", "Rewind", "Your Rewind for a year or month is ready."),
         Category(
+            "flow",
+            "Automations",
+            "Approvals your workflows ask for, their messages, and workflows that were suspended.",
+        ),
+        Category(
             "account",
             "Account and security",
             "New sign-ins, password and two-factor changes, and webhooks that stopped working.",

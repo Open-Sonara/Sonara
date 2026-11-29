@@ -579,5 +579,56 @@ Removing a module's data (`DELETE /modules/{id}?remove_data=true`) deletes its r
 
 **`user_discovery_preferences`**: `user_id` PK, `enabled`, `interests jsonb`, `providers varchar[]`, `exclude_owned`, `auto_acquire`, `original_mode`, `original_overrides jsonb`, `reverse_enabled`, `reverse_types varchar[]`, `reverse_max_per_composition`, `auto_per_day`, `min_confidence`, `updated_at`.
 
+### Sonara Flow — Phase 29 (migration 0047)
+
+Workflows, their immutable versions, the trigger index, the event intake, executions, steps and approvals. The migration also adds the permissions `flow.use` (roles admin, library_manager, user) and `flow.manage` (admin). Celery messages on the `flow` queue carry ids only; these tables are the source of truth.
+
+**`flow_workflows`**
+- `id`; `owner_id` (FK users, cascade; null exactly for `scope = 'system'`), `created_by_id` (set null).
+- `scope` (`personal`, `shared`, `system`), `name`, `description`, `origin` (`user`, `template`, `import`, `registry`).
+- Draft: `draft jsonb` (the autosaved graph, schema 1; secret field values are stored encrypted as `enc:v1:…`), `draft_revision` (optimistic concurrency for autosave), `draft_updated_at`, `draft_updated_by_id`.
+- `current_version` (number of the published version, null until the first publish), `enabled`, `suspended`, `suspended_reason`, `suspended_at`, `options jsonb` (per-workflow options, contract §2, plus `on_failure`).
+- Protection counters: `consecutive_failures` (5 in a row suspends), `skipped_total` (skips counted rather than stored), `limit_hit_hour` + `limit_hit_streak` (3 consecutive hours at the hourly limit suspends), timestamps.
+- Indexes: `owner_id`; (`scope`, `name`).
+
+**`flow_workflow_shares`**: `id`, `workflow_id` (cascade), exactly one of `user_id` (FK users, cascade) or `role_code` (FK roles.code, cascade on delete and update), `access` (`view`, `run`, `edit`), `created_at`. Partial unique indexes per (workflow, user) and (workflow, role); index on `user_id`.
+
+**`flow_workflow_versions`**: `id`, `workflow_id` (cascade), `number` (unique per workflow), `graph jsonb` (immutable), `checksum` (SHA-256 of the canonical graph; compared with the draft for "unpublished changes"), `created_by_id` (set null), `created_at`.
+
+**`flow_triggers`**: the trigger index, rebuilt for a workflow on every publish (one row per enabled trigger node of the current version; rows of disabled workflows stay, matching checks the workflow).
+- `id`, `workflow_id` (cascade), `node_id` (unique per workflow), `kind` (`event`, `schedule`, `manual`, `webhook`, `module`).
+- `event_type` (events: the hook event; module triggers: `module.<module_id>.<trigger_id>`), `config jsonb` (the event trigger's `filter`, or the schedule's settings plus its `anchor`).
+- Schedules: `next_run_at`, `last_run_at` (kept across publishes while the schedule is unchanged).
+- Webhooks: `webhook_token_hash` (SHA-256 of the token, which is shown once; unique), `webhook_token_created_at`, `webhook_secret_encrypted` (the HMAC secret, as stored in the graph). Kept across publishes; regenerating replaces the hash.
+- Manual: `entity_type` (`none`, `track`, `album`, `artist`, `playlist`).
+- Indexes: `event_type` where `kind IN ('event', 'module')` (matching); `next_run_at` where not null (due schedules, claimed with `FOR UPDATE SKIP LOCKED`).
+
+**`flow_events`**: the intake. Written by `hooks.emit` in the emitting transaction, only while an enabled workflow listens to the type, and matched on the `flow` queue after commit.
+- `id`, `event_id` (unique, random hex), `event_type`, `payload jsonb`, `user_id` (the person a `user` event is about; no foreign key).
+- Origin when a workflow caused it: `origin_execution_id`, `origin_workflow_id`, `correlation_id`, `depth`, `ancestry uuid[]` (workflow ids up the chain).
+- `processed_at` (set when matched), `created_at`. Index on `created_at` where unprocessed (lost tasks are re-sent after two minutes). Matched rows are deleted after a day.
+
+**`flow_executions`**
+- `id`, `workflow_id` (cascade), `version_id` (FK versions, cascade) and `version_number` (0 for test runs of a draft), `graph jsonb` (the draft graph of a test run; null otherwise).
+- `state` (`pending`, `running`, `waiting`, `awaiting_approval`, `completed`, `partial`, `failed`, `cancelled`, `timed_out`, `skipped`), `reason` (`rate_limited`, `cooldown`, `loop_prevented`, `depth_exceeded`, `limit_reached:<which>`, `suspended`, an error code …).
+- `test`, `dry_run`; trigger: `trigger_kind` (`event`, `schedule`, `manual`, `api`, `webhook`, `test`, `subflow`, `retry`), `trigger_node_id`, `trigger_label`, `trigger_data jsonb` (what expressions see as `trigger`), `event_id`.
+- Lineage: `correlation_id`, `parent_execution_id` (FK, set null), `parent_step_id` (the parent's waiting step, for sub-workflows), `depth`, `ancestry uuid[]`.
+- `context jsonb` (`vars`, the test run's `approvals` choice, `stop`), `started_by_id` (set null), `created_at`, `started_at`, `finished_at`.
+- Accounting: `action_count`, `step_count`, `running_ms` + `running_since` (running time excluding waits), `heartbeat_at`.
+- `dedup_key` (unique where not null: one execution per workflow, trigger node and event), `skip_count` (skipped runs: one row per workflow per minute, counting the rest).
+- Indexes: (`workflow_id`, `created_at`) (history, rate-limit counts); `created_at` where `state = 'pending'` (the queue); (`workflow_id`, `state`) where active (per-workflow concurrency); `finished_at` (retention); `parent_execution_id`; `created_at` (the global list).
+- Retention (`flow.cleanup`, daily): finished executions older than `flow.history_days` are deleted, failed and timed-out ones after twice that.
+
+**`flow_steps`**: one row per node run, per For Each iteration.
+- `id`, `execution_id` (cascade), `node_id`, `node_type`, `scope_key` (empty at the top level, `loop:3` or `outer:1/inner:0` inside For Each iterations; unique with execution and node), `item_index`.
+- `state` (`pending`, `running`, `waiting`, `completed`, `failed`, `skipped`, `cancelled`), `attempt` (runs so far), `port` (the output taken).
+- `wake_at` (waits, Wait Until checks, approval expiry, retry backoff), `lease_until` (a running step's lease), `state_data jsonb` (a wait's data, a For Each's items and progress, a parallel gate, the retry flag, the resume reason).
+- `input jsonb` (which nodes delivered), `output jsonb` (redacted, at most 512 KB), `error jsonb` (`{code, message}`), `handled` (failed into a connected `error` port), `simulated`, `quota` (`acquisition` for actions counted against the daily limit), `started_at`, `finished_at`, `created_at`.
+- Indexes: `wake_at` where waiting (due wakes); `lease_until` where running (recovery); `created_at` where pending (lost tasks); (`quota`, `finished_at`) where a quota applies (daily counts).
+
+**`flow_approvals`**: `id`, `execution_id` (cascade), `step_id` (FK steps, cascade), `workflow_id` (cascade), `node_label`, `message`, `permission` (who may decide) or `user_ids uuid[]`, `state` (`pending`, `approved`, `rejected`, `expired`, `cancelled`), `requested_at`, `expires_at`, `decided_by_id` (set null), `decided_at`, `note`. Indexes: `requested_at` where pending; `execution_id`.
+
+`api_keys.scopes` gains `flow:run`; `system_settings` gains the group `flow`.
+
 ### `backup_records` — Phase 10 (implemented, migration 0020)
 `id`, `kind` (`manual`/`scheduled`), `status` (`queued`/`running`/`completed`/`failed`), `filename` (in `SONARA_BACKUP_DIR`; never a path), `size_bytes`, `details jsonb` (table and row counts, what was included, migration revision), `error`, `created_by_id` FK users null, `created_at`, `started_at`, `finished_at`. Runs interrupted by a worker restart are marked failed after six hours.
