@@ -337,8 +337,9 @@ def scan(cfg: InboxSettings, folder: Folder | None = None, *, limit: int = 50000
 
 
 def already_handled(db: Session, found: Found, folder: Folder | None = None) -> bool:
+    # by the folder's place, so a watched folder removed and added again doesn't handle its leftovers twice
     place = (
-        InboxItem.folder_id == folder.id
+        InboxItem.folder_path == folder.stored_path
         if folder is not None and folder.id is not None
         else (InboxItem.folder_id.is_(None) & InboxItem.folder_path.is_(None))
     )
@@ -726,6 +727,7 @@ class Analysis:
     forced_root: tuple[uuid.UUID, str | None] | None = None
     forced_template: str | None = None
     album_group: dict[str, Any] | None = None
+    skipped: list[dict[str, Any]] = field(default_factory=list)  # destinations the album decision passed over
 
 
 def _quarantine(ctx: Context, item: InboxItem, found: Found, reason: str, error: str | None, *,
@@ -930,8 +932,10 @@ def place(db: Session, ctx: Context, item: InboxItem, analysis: Analysis, *, ove
         if analysis.forced_root is not None and over.root_id is None:
             root = db.get(LibraryRoot, analysis.forced_root[0])
             rule = analysis.forced_root[1]
+            skipped = analysis.skipped
             if not _usable(root):
                 root, rule, skipped = choose_root(db, ctx.cfg, facts, ctx.folder)
+            if skipped:
                 details["skipped_destinations"] = skipped
         else:
             root, rule, skipped = choose_root(db, ctx.cfg, facts, ctx.folder, over.root_id)
@@ -1121,7 +1125,7 @@ def consolidate(db: Session, ctx: Context, analyses: list[Analysis]) -> None:
             f.refresh_album_type()
         choices: list[tuple[uuid.UUID, str | None]] = []
         for m in members:
-            root, rule, _skipped = choose_root(db, ctx.cfg, m.facts, ctx.folder)
+            root, rule, m.skipped = choose_root(db, ctx.cfg, m.facts, ctx.folder)
             if root is not None:
                 choices.append((root.id, rule))
         root_choice = _most_common(choices)

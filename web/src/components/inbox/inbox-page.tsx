@@ -136,7 +136,7 @@ function StatusOverview({ status, onStart, busy }: { status: InboxStatus; onStar
       </div>
       <section aria-label="Waiting in the inbox" className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <Tile label="Ready" value={formatTileCount(status.pending.ready)} detail="Complete and not handled yet." testId="inbox-ready" />
-        <Tile label="Still arriving" value={formatTileCount(status.pending.waiting)} detail="Changed recently, or waiting for the ready marker." testId="inbox-waiting" />
+        <Tile label="Still arriving" value={formatTileCount(status.pending.waiting)} detail="Not seen unchanged long enough yet (files must look the same twice), or waiting for the ready marker." testId="inbox-waiting" />
         <Tile label="Size" value={formatBytes(status.pending.bytes)} detail={`${formatTileCount(status.pending.other_files)} other files (left alone)`} testId="inbox-bytes" />
         <Tile
           label="In quarantine"
