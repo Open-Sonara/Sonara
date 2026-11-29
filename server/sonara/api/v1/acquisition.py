@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, Query, Response, status
 from pydantic import Field
 
 from sonara.api.deps import DB, ClientIP, no_demo, require
-from sonara.core.errors import ValidationFailed
+from sonara.core.errors import Forbidden, ValidationFailed
 from sonara.models import AcquisitionSource, DownloadJob, User
 from sonara.providers.acquisition import registry
 from sonara.providers.acquisition.base import AcquisitionError, InvalidSource
@@ -87,6 +87,18 @@ class DownloadRequestIn(Schema):
 
 class PriorityIn(Schema):
     priority: int = Field(ge=-10, le=10)
+
+
+class BulkIn(Schema):
+    """Act on the picked downloads (``ids``) or on every download in some states (``states``, a whole tab)."""
+
+    action: Literal["cancel", "retry", "remove", "approve"]
+    ids: list[uuid.UUID] | None = Field(default=None, max_length=1000)
+    states: list[JobState] | None = Field(default=None, max_length=11)
+
+
+class BulkOut(Schema):
+    affected: int
 
 
 class SourceOut(Schema):
@@ -204,6 +216,18 @@ def retry_failed(db: DB, _: Requester) -> Items[DownloadOut]:
 def clear_finished(db: DB, _: Requester) -> Response:
     svc.clear_finished(db)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/downloads/bulk", response_model=BulkOut)
+def bulk_downloads(body: BulkIn, db: DB, user: Requester) -> BulkOut:
+    """Cancel, retry, remove or approve many downloads at once; downloads an action doesn't apply to are left as
+    they are (``affected`` counts the rest)."""
+    if (body.ids is None) == (body.states is None):
+        raise ValidationFailed({"ids": ["give either ids or states"]})
+    if body.action == "approve" and not user.has_permission("acquisition.approve"):
+        raise Forbidden("You don't have permission to approve downloads.")
+    states: list[str] | None = [str(s) for s in body.states] if body.states is not None else None
+    return BulkOut(affected=svc.bulk(db, body.action, ids=body.ids, states=states))
 
 
 @router.post("/downloads/clear-all", status_code=status.HTTP_204_NO_CONTENT)

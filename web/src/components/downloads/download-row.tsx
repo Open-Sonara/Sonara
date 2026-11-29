@@ -6,6 +6,7 @@ import { ArrowDown, ArrowUp, Check, Disc3, Download as DownloadIcon, ExternalLin
 import { useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { downloadsApi, tracksApi } from "@/lib/api/endpoints";
 import { errorMessage } from "@/lib/api/errors";
@@ -45,7 +46,17 @@ export function DownloadStateChip({ state }: { state: Download["state"] }) {
   );
 }
 
-export function DownloadRow({ job, canApprove }: { job: Download; canApprove: boolean }) {
+export function DownloadRow({
+  job,
+  canApprove,
+  selected,
+  onSelectedChange,
+}: {
+  job: Download;
+  canApprove: boolean;
+  selected?: boolean;
+  onSelectedChange?: (selected: boolean) => void;
+}) {
   const router = useRouter();
   const queryClient = useQueryClient();
   const [busy, setBusy] = useState(false);
@@ -88,6 +99,9 @@ export function DownloadRow({ job, canApprove }: { job: Download; canApprove: bo
       </div>
       <div className="grid min-w-0 gap-1.5">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
+          {onSelectedChange && (
+            <Checkbox checked={selected ?? false} onCheckedChange={(on) => onSelectedChange(on === true)} aria-label={`Select ${title}`} />
+          )}
           <span className="min-w-0 truncate text-sm font-medium" title={title}>
             {title}
           </span>

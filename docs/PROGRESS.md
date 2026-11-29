@@ -230,6 +230,8 @@ An audit of §40–47 against the code (five reviewers, one per area) found part
 | `server/scripts/demo_library.py`: a library of made-up music for demos, screenshots and real-audio tests | ✅ | e2e Spectrum checks the visualizer's frequency bands with its album "Saltwater" |
 | More manifest rules in `docs/module-protocol-v1.json` (content groups, limits, static modules, asset types); the SDKs check them | ✅ | `test_module_protocol.py`; SDK protocol tests |
 | One-time imports ask what to do with missing tracks (check only, look for them, download confident matches); the Imports page explains "Import once" vs "Subscriptions"; link previews offer "Subscribe instead" | ✅ | `test_find_sources.py` (after-match tests), vitest `after-match.test.ts`, e2e `imports.spec`, `services.spec` |
+| Downloads: multi-select with bulk retry, approve, cancel and remove, for picked downloads or a whole tab | ✅ | Integration test |
+| Player: a finished Ogg/Opus transcode moves on (Chrome reports position 0 at its end, which looked like a decode failure and replayed the track) | ✅ | Unit test (endedWithoutPlaying); reproduced on the demo server in Chromium |
 | pnpm 12.23 (was 9.15): the lockfile pins pnpm itself; the web image copies pnpm from `ghcr.io/pnpm/pnpm` (no Corepack); CI on `pnpm/action-setup@v6` | ✅ | Lint, typecheck, 580 unit tests and the build pass locally with pnpm 12; no dependency needs a build script. The image build is first checked by the next Publish images run |
 
 ## Known gaps / decisions pending

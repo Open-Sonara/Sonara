@@ -306,3 +306,32 @@ def test_one_row_per_source_and_clear_all(setup: dict[str, Any], fake: FakeProvi
     db.commit()
     assert admin.post("/api/v1/downloads/clear-all").status_code == 204
     assert admin.get("/api/v1/downloads").json()["items"] == []
+
+
+def test_bulk_actions_on_picked_downloads_or_a_whole_tab(setup: dict[str, Any], fake: FakeProvider, db: Session,
+                                                         dispatched: list[Any]) -> None:  # fmt: skip
+    admin: ApiClient = setup["admin"]
+    grant(admin, "provider")
+    ids = []
+    for video in (V1, V2, V3):
+        fake.add(video, f"A - {video}")
+        fake.errors[video] = AcquisitionError("Unavailable: Private video", "unavailable")
+        ids.append(admin.post("/api/v1/downloads", json={"url": f"https://youtu.be/{video}"}).json()["id"])
+    assert run_jobs(db) == ["failed", "failed", "failed"]
+
+    def states() -> dict[str, str]:
+        return {j["id"]: j["state"] for j in admin.get("/api/v1/downloads").json()["items"]}
+
+    # Picked downloads: retry two of them, then cancel what's now queued.
+    r = admin.post("/api/v1/downloads/bulk", json={"action": "retry", "ids": ids[:2]})
+    assert r.json() == {"affected": 2}
+    assert states() == {ids[0]: "queued", ids[1]: "queued", ids[2]: "failed"}
+    assert admin.post("/api/v1/downloads/bulk", json={"action": "cancel", "states": ["queued"]}).json() == {
+        "affected": 2
+    }
+    # A whole tab: remove everything failed or cancelled (the action skips nothing it can't apply to here).
+    r = admin.post("/api/v1/downloads/bulk", json={"action": "remove", "states": ["failed", "cancelled"]})
+    assert r.json() == {"affected": 3} and states() == {}
+
+    bad = admin.post("/api/v1/downloads/bulk", json={"action": "remove"})
+    assert bad.status_code == 422  # either ids or states
