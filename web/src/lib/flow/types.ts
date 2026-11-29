@@ -483,6 +483,10 @@ export interface FlowTemplate {
   tags: string[];
   requires: { permissions: string[]; modules: { id: string; version: string }[] };
   signed: boolean;
+  author?: string | null;
+  version?: string | null;
+  /** False when no release works with this server's version. */
+  compatible?: boolean;
 }
 
 // --- settings ----------------------------------------------------------------------------------------------------

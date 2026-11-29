@@ -93,8 +93,10 @@ export const flowApi = {
 
   exportFile: (id: UUID) => api.get<FlowFile>(`${base}/workflows/${enc(id)}/export`),
   importFile: (file: FlowFile) => api.post<{ workflow: FlowWorkflow; review: FlowImportReview }>(`${base}/import`, { file }),
-  templates: () => api.get<{ items: FlowTemplate[] }>(`${base}/templates`),
-  useTemplate: (id: string) => api.post<FlowWorkflow>(`${base}/templates/${enc(id)}/use`),
+  /** `configured`: whether the server reads a registry at all (SONARA_REGISTRY_URL). */
+  templates: () => api.get<{ items: FlowTemplate[]; configured?: boolean }>(`${base}/templates`),
+  /** The new workflow (switched off, unpublished) with the same review as an import. */
+  useTemplate: (id: string) => api.post<FlowWorkflow & { review: FlowImportReview }>(`${base}/templates/${enc(id)}/use`),
 };
 
 export const flowKeys = {

@@ -1,14 +1,14 @@
 "use client";
 
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { BadgeCheck, KeyRound, LayoutTemplate, Puzzle, Search } from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
 import { DemoReason } from "@/components/demo/demo-reason";
 import { useModuleExtensions } from "@/components/modules/use-extensions";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { EmptyState, ErrorState, ListSkeleton } from "@/components/ui/states";
 import { ToneBadge } from "@/components/ui/tone-badge";
@@ -18,8 +18,10 @@ import { hasPermission } from "@/lib/auth/permissions";
 import { useGuestDemo } from "@/lib/auth/use-demo";
 import { flowApi, flowKeys } from "@/lib/flow/api";
 import { canUseFlow } from "@/lib/flow/flow-access";
-import type { FlowTemplate } from "@/lib/flow/types";
+import type { FlowImportReview, FlowTemplate, FlowWorkflow } from "@/lib/flow/types";
 import { FlowShell } from "./flow-shell";
+import { IMPORT_PROMISE } from "./import-dialog";
+import { ImportReview } from "./import-review";
 import { noteFlowError, useNoteFlowError } from "./flow-status";
 
 /** Filters templates by a search across name, description and tags. */
@@ -109,9 +111,41 @@ function TemplateCard({ template, enabledModules, onUse, using }: { template: Fl
   );
 }
 
+/** After "Use": the new copy's review (the same as an import's), then open it. */
+function TemplateReview({ result, onClose }: { result: (FlowWorkflow & { review: FlowImportReview }) | null; onClose: () => void }) {
+  const user = useCurrentUser();
+  return (
+    <Dialog open={result !== null} onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg" data-testid="flow-template-review">
+        {result && (
+          <>
+            <DialogHeader>
+              <DialogTitle>Review “{result.name}”</DialogTitle>
+              <DialogDescription>Your copy was made switched off. Here’s what to check before you turn it on.</DialogDescription>
+            </DialogHeader>
+            <p className="text-sm font-medium">{IMPORT_PROMISE}</p>
+            <ImportReview review={result.review} graph={result.draft} user={user} />
+            <DialogFooter>
+              <Button variant="outline" onClick={onClose}>
+                Close
+              </Button>
+              <Button asChild>
+                <Link href={`/flow/${result.id}`} onClick={onClose}>
+                  Open to review
+                </Link>
+              </Button>
+            </DialogFooter>
+          </>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 function Gallery() {
-  const router = useRouter();
   const [query, setQuery] = useState("");
+  const [created, setCreated] = useState<(FlowWorkflow & { review: FlowImportReview }) | null>(null);
+  const queryClient = useQueryClient();
   const templates = useQuery({ queryKey: flowKeys.templates, queryFn: flowApi.templates, staleTime: 5 * 60_000 });
   useNoteFlowError(templates.error);
   // Every enabled module, from the same list the rest of the app reads.
@@ -121,7 +155,8 @@ function Gallery() {
     mutationFn: (t: FlowTemplate) => flowApi.useTemplate(t.id),
     onSuccess: (workflow) => {
       toast.success(`Created “${workflow.name}”. It’s off until you publish and enable it.`);
-      router.push(`/flow/${workflow.id}`);
+      setCreated(workflow);
+      void queryClient.invalidateQueries({ queryKey: flowKeys.lists });
     },
     onError: (error) => {
       noteFlowError(error);
@@ -149,7 +184,13 @@ function Gallery() {
         <EmptyState
           icon={LayoutTemplate}
           title={query.trim() ? `No templates match “${query.trim()}”` : "No workflow templates available"}
-          description={query.trim() ? "Try another word or tag." : "Templates come from the Sonara project and the registry this server uses. None are available right now."}
+          description={
+            query.trim()
+              ? "Try another word or tag."
+              : templates.data?.configured === false
+                ? "Templates come from the Sonara registry, and this server doesn’t read one: an administrator sets SONARA_REGISTRY_URL to use it."
+                : "Templates come from the Sonara project and the registry this server uses. None are available right now."
+          }
         />
       ) : (
         <ul className="grid gap-3 sm:grid-cols-2" aria-label="Workflow templates" data-testid="flow-templates">
@@ -158,6 +199,7 @@ function Gallery() {
           ))}
         </ul>
       )}
+      <TemplateReview result={created} onClose={() => setCreated(null)} />
     </div>
   );
 }

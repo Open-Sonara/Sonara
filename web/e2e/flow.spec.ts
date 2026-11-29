@@ -163,9 +163,16 @@ test.describe("Sonara Flow", () => {
       await page.goto("/flow");
       const row = page.getByTestId("workflow-row").filter({ hasText: name });
       await expect(row).toContainText("1 run in 24 h");
+      // A menu reopened while the last one is still fading out can be closed again by that one (Radix), so wait for it
+      // to be gone, and open again if a click didn't stick.
       const actions = async (item: string | RegExp) => {
-        await row.getByTestId("workflow-actions").click();
-        await page.getByRole("menuitem", { name: item }).click();
+        const entry = page.getByRole("menuitem", { name: item });
+        await expect(page.getByRole("menu")).toHaveCount(0);
+        await expect(async () => {
+          if (!(await entry.isVisible())) await row.getByTestId("workflow-actions").click();
+          await expect(entry).toBeVisible({ timeout: 2_000 });
+        }).toPass({ timeout: 15_000 });
+        await entry.click();
       };
 
       // Settings: a cooldown, and other branches carry on when an action fails.

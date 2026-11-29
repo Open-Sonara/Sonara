@@ -249,7 +249,7 @@ export function WorkflowRow({ workflow, showOwner, showScope = false }: { workfl
       </div>
       {workflow.suspended && (
         <p className="text-xs text-destructive" data-testid="workflow-suspended-reason">
-          {reasonLabel(workflow.suspended_reason) ?? "Suspended"}. It won’t start until it’s resumed.
+          {(reasonLabel(workflow.suspended_reason) ?? "Suspended").replace(/[.!]+$/, "")}. It won’t start until it’s resumed.
         </p>
       )}
       <Warnings workflow={workflow} />
