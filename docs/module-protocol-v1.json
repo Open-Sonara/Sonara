@@ -150,6 +150,18 @@
       "description": "Receive the notifications of people who share their activity with modules (not account and security notifications), to pass them on elsewhere.",
       "sonara_permissions": [],
       "scopes": []
+    },
+    "automation:triggers": {
+      "description": "Start workflows (Sonara Flow) with its own events, the triggers in its manifest. Events about a person only reach that person's workflows, and only when they share their activity with modules.",
+      "sonara_permissions": [],
+      "scopes": [
+        "automation:events"
+      ]
+    },
+    "automation:actions": {
+      "description": "Be called by workflows (Sonara Flow) as a step, with the step's settings; Sonara signs every call, and only calls an action for workflows whose owner holds the permission it declares.",
+      "sonara_permissions": [],
+      "scopes": []
     }
   },
   "events": {
@@ -276,7 +288,7 @@
       "supported": true
     },
     "automation_integration": {
-      "interface": "events and the REST API",
+      "interface": "events, the REST API and Sonara Flow (workflow triggers and actions: the manifest's automation section)",
       "supported": true
     },
     "ui_extension": {
@@ -428,7 +440,8 @@
       "frontend.page_actions",
       "frontend.import_providers",
       "frontend.seek_bar_markers",
-      "frontend.settings_panels"
+      "frontend.settings_panels",
+      "automation"
     ],
     "no_source_items": true,
     "permissions": [
@@ -627,7 +640,8 @@
     "without_source": "config_schema"
   },
   "module_only_scopes": [
-    "analysis:write"
+    "analysis:write",
+    "automation:events"
   ],
   "activation": {
     "path": "/activate",
@@ -757,6 +771,164 @@
       "artist"
     ],
     "max_chapters": 1000
+  },
+  "automation": {
+    "permissions": {
+      "triggers": "automation:triggers",
+      "actions": "automation:actions"
+    },
+    "node_types": {
+      "action": "module.<module_id>.<action_id>",
+      "trigger": "trigger.module.<module_id>.<trigger_id>"
+    },
+    "id_pattern": "^[a-z0-9][a-z0-9_-]{0,39}$",
+    "trigger_keys": [
+      "id",
+      "label",
+      "description",
+      "produces"
+    ],
+    "action_keys": [
+      "id",
+      "label",
+      "description",
+      "fields",
+      "produces",
+      "destructive",
+      "idempotent",
+      "permission",
+      "scopes",
+      "dry_run",
+      "timeout_ms"
+    ],
+    "field_keys": [
+      "key",
+      "label",
+      "type",
+      "required",
+      "expressions",
+      "help",
+      "default",
+      "options",
+      "min",
+      "max",
+      "placeholder",
+      "secret",
+      "show_if"
+    ],
+    "field_types": [
+      "text",
+      "textarea",
+      "number",
+      "boolean",
+      "select",
+      "multiselect",
+      "duration",
+      "datetime",
+      "template",
+      "track",
+      "album",
+      "artist",
+      "playlist",
+      "genre",
+      "mood",
+      "key_value",
+      "list"
+    ],
+    "field_key_pattern": "^[a-z][a-z0-9_]{0,39}$",
+    "reserved_field_keys": [
+      "retry"
+    ],
+    "value_types": [
+      "text",
+      "number",
+      "boolean",
+      "date",
+      "duration",
+      "bytes",
+      "list",
+      "object"
+    ],
+    "produced_path_pattern": "^[a-z_][a-z0-9_]{0,39}(\\.[a-z_][a-z0-9_]{0,39}){0,3}$",
+    "scopes": [
+      "personal",
+      "shared",
+      "system"
+    ],
+    "max_triggers": 20,
+    "max_actions": 30,
+    "max_fields": 30,
+    "timeout_ms": {
+      "minimum": 1000,
+      "maximum": 60000,
+      "default": 10000
+    },
+    "actions": {
+      "path": "/automation/actions/{action_id}",
+      "signed": true,
+      "request_fields": [
+        "action",
+        "config",
+        "context"
+      ],
+      "context_fields": [
+        "execution_id",
+        "workflow_id",
+        "node_id",
+        "step_id",
+        "attempt",
+        "test",
+        "dry_run",
+        "scope",
+        "user_id"
+      ],
+      "response_fields": [
+        "outputs",
+        "would",
+        "error"
+      ],
+      "error_fields": [
+        "code",
+        "message",
+        "retry"
+      ],
+      "max_response_bytes": 262144,
+      "retried": [
+        "timeout",
+        "unreachable",
+        "http_429",
+        "http_5xx",
+        "error_retry_true"
+      ],
+      "dry_run": "declared"
+    },
+    "events": {
+      "path": "/api/v1/modules/self/automation/events",
+      "scope": "automation:events",
+      "fields": [
+        "trigger",
+        "payload",
+        "user_id",
+        "execution_id"
+      ],
+      "response_fields": [
+        "accepted",
+        "event_id",
+        "listening",
+        "trigger"
+      ],
+      "event_type": "module.<module_id>.<trigger_id>",
+      "max_payload_bytes": 65536,
+      "reserved_payload_keys": [
+        "user_id",
+        "event"
+      ],
+      "rate": {
+        "events": 120,
+        "window_s": 60
+      },
+      "user_events_need": "share_activity"
+    }
   },
   "block_types": [
     "heading",

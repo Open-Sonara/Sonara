@@ -87,10 +87,13 @@ def _reset_redis() -> None:
 
 @pytest.fixture(autouse=True)
 def _forget_flow_listeners() -> None:
-    """Sonara Flow caches which event types workflows listen to (per process): start each test afresh."""
+    """Sonara Flow caches which event types workflows listen to, and modules' automation (per process): start each
+    test afresh."""
     from sonara.services.flow import intake
+    from sonara.services.flow.nodes import modules as flow_modules
 
     intake.invalidate()
+    flow_modules.forget()
 
 
 @pytest.fixture(autouse=True)

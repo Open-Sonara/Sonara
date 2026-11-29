@@ -49,7 +49,30 @@ def test_protocol_phase27_additions() -> None:
     assert data["permissions"]["inbox:upload"]["scopes"] == ["inbox:write"]
     assert data["events"]["notification.created"] == {"scope": "user", "needs": "notifications:read"}
     assert data["settings_panels"]["source"] == "optional" and data["module_only_scopes"] == [
-        "analysis:write"
+        "analysis:write",
+        "automation:events",
     ]
     assert data["config_schema"]["max_fields"] == 40 and data["activation"]["signed"] is True
     assert data["realtime"]["module_channels"] == {"playback": "playback:read", "playlist": "playlists:read"}
+
+
+def test_protocol_automation() -> None:
+    """Phase 29: modules declare workflow triggers and actions (manifest automation) with two new permissions."""
+    data = protocol.describe()
+    automation = data["automation"]
+    assert data["permissions"]["automation:triggers"]["scopes"] == ["automation:events"]
+    assert data["permissions"]["automation:actions"]["scopes"] == []
+    assert "automation" in data["static"]["forbidden"]
+    assert automation["node_types"]["action"] == "module.<module_id>.<action_id>"
+    assert (
+        automation["actions"]["path"] == "/automation/actions/{action_id}" and automation["actions"]["signed"]
+    )
+    assert automation["actions"]["context_fields"][:4] == [
+        "execution_id",
+        "workflow_id",
+        "node_id",
+        "step_id",
+    ]
+    assert automation["events"]["path"] == "/api/v1/modules/self/automation/events"
+    assert {"key", "type", "secret", "show_if"} <= set(automation["field_keys"])
+    assert "condition" not in automation["field_types"] and "track" in automation["field_types"]

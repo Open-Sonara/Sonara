@@ -93,7 +93,13 @@ def report(data: dict[str, Any]) -> dict[str, Any]:
         "capabilities": [{"id": c, "interface": mf.CAPABILITIES[c]} for c in manifest.capabilities],
         "events": manifest.events,
         "network": mf.network(manifest),
-    }
+        # Sonara Flow: the workflow triggers it can fire and the actions workflows can call
+        "automation": {
+            "triggers": [{"id": t.id, "label": t.label} for t in manifest.automation.triggers],
+            "actions": [{"id": a.id, "label": a.label, "destructive": a.destructive, "permission": a.permission}
+                        for a in manifest.automation.actions],
+        } if manifest.automation is not None else {"triggers": [], "actions": []},
+    }  # fmt: skip
 
 
 # --- registry -------------------------------------------------------------------------------------------------

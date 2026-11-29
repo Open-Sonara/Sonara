@@ -37,7 +37,8 @@ CAPABILITIES: dict[str, str] = {
     "filesystem_integration": "events and the Inbox: files are uploaded to the Inbox (inbox:upload)",
     "storage_integration": "not available: Sonara has no storage backend interface; libraries are local folders",
     "notification_integration": "events (notification.created, with notifications:read)",
-    "automation_integration": "events and the REST API",
+    "automation_integration": "events, the REST API and Sonara Flow (workflow triggers and actions: the manifest's "
+    "automation section)",
     "ui_extension": "declarative user-interface extensions, slots and (with ui:custom_code) sandboxed components",
     "audio_analysis": "events and the REST API (analysis results, with analysis:write)",
     "recommendation_engine": "catalog provider interface (recommendations) and discovery sections",
@@ -80,9 +81,15 @@ PERMISSIONS: dict[str, tuple[str, tuple[str, ...], tuple[str, ...]]] = {
                        ("analysis:write",)),
     "notifications:read": ("Receive the notifications of people who share their activity with modules (not account "
                            "and security notifications), to pass them on elsewhere.", (), ()),
+    "automation:triggers": ("Start workflows (Sonara Flow) with its own events, the triggers in its manifest. Events "
+                            "about a person only reach that person's workflows, and only when they share their "
+                            "activity with modules.", (), ("automation:events",)),
+    "automation:actions": ("Be called by workflows (Sonara Flow) as a step, with the step's settings; Sonara signs every "
+                           "call, and only calls an action for workflows whose owner holds the permission it "
+                           "declares.", (), ()),
 }  # fmt: skip
 # Scopes only modules' service keys get (personal API keys can't use the endpoints behind them).
-MODULE_ONLY_SCOPES = ("analysis:write",)
+MODULE_ONLY_SCOPES = ("analysis:write", "automation:events")
 
 # Events modules (and event webhooks) can receive. scope: system events, or user events (one person's activity).
 HOOK_EVENTS: dict[str, tuple[str, str]] = {
@@ -152,7 +159,7 @@ SOURCE_ONLY_GROUPS = ("rewind_cards",)
 # what a static module (no service) can't have: these manifest fields, and any item with a source
 STATIC_FORBIDDEN = ("entrypoint", "events", "provider", "config_schema", "frontend.context_actions",
                     "frontend.page_actions", "frontend.import_providers", "frontend.seek_bar_markers",
-                    "frontend.settings_panels")  # fmt: skip
+                    "frontend.settings_panels", "automation")  # fmt: skip
 STATIC_PERMISSIONS = ("ui:custom_code",)
 COMPONENT_HEIGHT = (40, 1200, 160)  # minimum, maximum, default (embeds)
 REFRESH_S = (30, 86400, 300)  # minimum, maximum, default
@@ -166,6 +173,17 @@ NETWORK_NOTE = ("Sonara can't enforce this: it doesn't run modules. Limit the mo
 SONARA_PERMISSIONS = ("library.view", "library.stream", "library.manage", "library.scan", "metadata.edit",
                       "playlists.create", "imports.create", "acquisition.request", "acquisition.approve",
                       "system.view", "system.manage")  # fmt: skip
+# Sonara Flow (Phase 29): the manifest's "automation" section. Trigger and action ids have no dots, because node
+# types are module.<module id>.<action id> and trigger.module.<module id>.<trigger id>.
+AUTOMATION_ID = r"^[a-z0-9][a-z0-9_-]{0,39}$"
+AUTOMATION_FIELD_TYPES = ("text", "textarea", "number", "boolean", "select", "multiselect", "duration", "datetime",
+                          "template", "track", "album", "artist", "playlist", "genre", "mood", "key_value", "list")  # fmt: skip
+AUTOMATION_VALUE_TYPES = ("text", "number", "boolean", "date", "duration", "bytes", "list", "object")
+AUTOMATION_PATH = r"^[a-z_][a-z0-9_]{0,39}(\.[a-z_][a-z0-9_]{0,39}){0,3}$"
+AUTOMATION_TIMEOUT_MS = (1000, 60_000, 10_000)  # minimum, maximum, default
+MAX_AUTOMATION_ACTIONS, MAX_AUTOMATION_TRIGGERS, MAX_AUTOMATION_FIELDS = 30, 20, 30
+# config keys a module action can't use (the engine keeps a node's retry policy under "retry")
+AUTOMATION_RESERVED_KEYS = ("retry",)
 
 
 class _Strict(BaseModel):
@@ -411,6 +429,128 @@ class Network(_Strict):
     required: bool = True
 
 
+class AutomationOption(_Strict):
+    value: str = Field(min_length=1, max_length=100)
+    label: str = Field(min_length=1, max_length=100)
+
+
+class AutomationShowIf(_Strict):
+    field: str = Field(pattern=CONFIG_KEY)
+    equals: str | int | float | bool
+
+
+class AutomationField(_Strict):
+    """A setting of a module action, shown in the workflow editor (the shape of Flow's node fields, safe types)."""
+
+    key: str = Field(pattern=CONFIG_KEY)
+    label: str = Field(min_length=1, max_length=80)
+    type: Literal["text", "textarea", "number", "boolean", "select", "multiselect", "duration", "datetime", "template",
+                  "track", "album", "artist", "playlist", "genre", "mood", "key_value", "list"]  # fmt: skip
+    required: bool = False
+    expressions: bool = True  # the value may contain {{ expressions }}
+    help: str | None = Field(default=None, max_length=300)
+    default: str | int | float | bool | list[str] | None = None
+    options: list[AutomationOption] | None = Field(default=None, max_length=50)
+    min: float | None = None
+    max: float | None = None
+    placeholder: str | None = Field(default=None, max_length=200)
+    secret: bool = False  # stored encrypted, never shown again and never exported
+    show_if: AutomationShowIf | None = None
+
+    @field_validator("key")
+    @classmethod
+    def _reserved(cls, value: str) -> str:
+        if value in AUTOMATION_RESERVED_KEYS:
+            raise ValueError(f"{value!r} is reserved")
+        return value
+
+    @model_validator(mode="after")
+    def _shape(self) -> AutomationField:
+        if self.type in ("select", "multiselect") and not self.options:
+            raise ValueError(f"{self.key}: {self.type} fields need options")
+        if self.secret and self.type != "text":
+            raise ValueError(f"{self.key}: only text fields can be secret")
+        return self
+
+
+class AutomationProduced(_Strict):
+    """An output (actions) or payload value (triggers), offered for autocomplete as nodes.<id>.<path>/trigger.<path>."""
+
+    path: str = Field(pattern=AUTOMATION_PATH)
+    type: Literal["text", "number", "boolean", "date", "duration", "bytes", "list", "object"] = "text"
+    label: str = Field(min_length=1, max_length=80)
+
+
+AutomationScope = Literal["personal", "shared", "system"]
+
+
+def _all_scopes() -> list[AutomationScope]:
+    return ["personal", "shared", "system"]
+
+
+class AutomationTrigger(_Strict):
+    """A trigger the module fires (POST /api/v1/modules/self/automation/events): trigger.module.<module>.<id>."""
+
+    id: str = Field(pattern=AUTOMATION_ID)
+    label: str = Field(min_length=1, max_length=80)
+    description: str = Field(default="", max_length=500)
+    produces: list[AutomationProduced] = Field(default_factory=list, max_length=MAX_AUTOMATION_FIELDS)
+
+
+class AutomationAction(_Strict):
+    """An action workflows run (signed POST /sonara/v1/automation/actions/<id>): module.<module>.<id>. A condition
+    is an action whose output holds a boolean (followed by an If node)."""
+
+    id: str = Field(pattern=AUTOMATION_ID)
+    label: str = Field(min_length=1, max_length=80)
+    description: str = Field(default="", max_length=500)
+    fields: list[AutomationField] = Field(default_factory=list, max_length=MAX_AUTOMATION_FIELDS)
+    produces: list[AutomationProduced] = Field(default_factory=list, max_length=MAX_AUTOMATION_FIELDS)
+    destructive: bool = False
+    idempotent: bool = False  # safe to call again with the same step (retries, restarts)
+    permission: str | None = None  # a Sonara permission the workflow's owner must hold
+    scopes: list[AutomationScope] = Field(default_factory=_all_scopes, min_length=1, max_length=3)
+    dry_run: bool = False  # it handles test runs (dry_run: true) without changing anything; otherwise skipped
+    timeout_ms: int = Field(
+        default=AUTOMATION_TIMEOUT_MS[2], ge=AUTOMATION_TIMEOUT_MS[0], le=AUTOMATION_TIMEOUT_MS[1]
+    )
+
+    @field_validator("permission")
+    @classmethod
+    def _permission(cls, value: str | None) -> str | None:
+        if value is not None and value not in SONARA_PERMISSIONS:
+            raise ValueError(f"unknown Sonara permission {value!r}")
+        return value
+
+    @field_validator("scopes")
+    @classmethod
+    def _scopes(cls, value: list[AutomationScope]) -> list[AutomationScope]:
+        return [s for s in _all_scopes() if s in value]
+
+    @model_validator(mode="after")
+    def _fields(self) -> AutomationAction:
+        keys = [f.key for f in self.fields]
+        if len(keys) != len(set(keys)):
+            raise ValueError(f"{self.id}: a field key is used twice")
+        for spec in self.fields:
+            if spec.show_if is not None and spec.show_if.field not in keys:
+                raise ValueError(f"{self.id}.{spec.key}: show_if refers to an unknown field")
+        return self
+
+
+class Automation(_Strict):
+    triggers: list[AutomationTrigger] = Field(default_factory=list, max_length=MAX_AUTOMATION_TRIGGERS)
+    actions: list[AutomationAction] = Field(default_factory=list, max_length=MAX_AUTOMATION_ACTIONS)
+
+    @model_validator(mode="after")
+    def _unique(self) -> Automation:
+        for name, items in (("triggers", self.triggers), ("actions", self.actions)):
+            ids = [i.id for i in items]
+            if len(ids) != len(set(ids)):
+                raise ValueError(f"automation.{name}: an id is used twice")
+        return self
+
+
 class Manifest(_Strict):
     id: str = Field(max_length=64)
     name: str = Field(min_length=1, max_length=100)
@@ -435,6 +575,7 @@ class Manifest(_Strict):
     provider: ProviderSpec | None = None
     frontend: Frontend = Field(default_factory=Frontend)
     assets: Assets | None = None
+    automation: Automation | None = None  # Sonara Flow triggers and actions (Phase 29)
 
     @field_validator("id")
     @classmethod
@@ -504,6 +645,11 @@ class Manifest(_Strict):
         elif self.entrypoint is None:
             raise ValueError("entrypoint: the module's address (only static modules have none)")
         self._ui()
+        if self.automation is not None:
+            if self.automation.triggers and "automation:triggers" not in self.permissions:
+                raise ValueError("automation.triggers need the automation:triggers permission")
+            if self.automation.actions and "automation:actions" not in self.permissions:
+                raise ValueError("automation.actions need the automation:actions permission")
         return self
 
     def _static(self) -> None:
@@ -627,6 +773,12 @@ def warnings(manifest: Manifest) -> list[str]:
         )
     if manifest.entrypoint and manifest.entrypoint.startswith("http://") and manifest.runtime == "remote":
         out.append("Its address is not encrypted (http) and it runs outside this server.")
+    if manifest.automation is not None:
+        risky = [a.label for a in manifest.automation.actions if a.destructive]
+        if risky:
+            out.append(
+                f"Some of its workflow actions can make changes that can't be undone: {', '.join(risky)}."
+            )
     return out
 
 

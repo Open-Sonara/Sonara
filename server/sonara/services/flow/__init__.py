@@ -16,6 +16,7 @@ Map of the package
 ``intake.py``          Events from ``hooks.emit`` → ``flow_events`` → matched to workflows.
 ``schedule.py``        ``trigger.schedule`` next-run computation and firing.
 ``service.py``         Workflows, access rules, runs, webhooks, approvals (used by ``api/v1/flow.py``).
+``portable.py``        Export, import with review, and workflow templates from the registry.
 ``views.py``           The API's JSON shapes.  ``maintenance.py``: ``flow.tick`` and ``flow.cleanup``.
 =====================  ==================================================================================
 
@@ -165,4 +166,29 @@ How it runs:
 
 Logic, transform and trigger nodes follow the same interface (see ``nodes/logic.py``, ``nodes/transform.py``,
 ``nodes/triggers.py``). Module-provided nodes are registered at runtime with ``nodes.register_dynamic``.
+
+Destructive actions: give "permanently …" options a boolean field named ``confirm_…`` (or containing ``permanent``
+or ``delete``), default off, or list them in a ``confirm_fields`` class attribute. Imports and templates turn those
+off (``portable.force_off``), so a shared workflow never deletes anything until its new owner turns it on.
+
+
+5. Module-provided nodes
+========================
+
+``nodes/modules.py`` turns the ``automation`` section of enabled modules' manifests into node types:
+``module.<module id>.<action id>`` (Sonara calls the module, signed, at ``POST /sonara/v1/automation/actions/<id>``)
+and ``trigger.module.<module id>.<trigger id>`` (the module fires it with ``POST /api/v1/modules/self/automation/
+events``, ``services/modules/automation.py``; event type ``module.<module id>.<trigger id>``). A disabled module, or
+one without ``automation:actions`` / ``automation:triggers``, makes its nodes unavailable: the resolver returns
+``None`` (drafts warn, publishing fails) and the catalogue lists them with the reason.
+
+
+6. Portable files and templates
+===============================
+
+``portable.py``: ``export`` (secrets, this server's ids and owner data removed and listed in ``needs_setup``),
+``import_file`` (strict checks, a disabled unpublished workflow, destructive options off, the review) and workflow
+templates from the registry (``template_items``, ``use_template``; template kind ``workflow`` in
+``services/templates.py``). ``uv run python -m sonara.services.flow.portable FILE…`` checks files against the
+catalogue.
 """

@@ -501,7 +501,7 @@ Folder membership of a user's own playlists and folders stays in `playlists.fold
 
 **`module_event_subscriptions`**: (`module_id`, `event_type`) PK, `created_at`.
 
-**`module_health_records`**: the module's log. Columns: `id`, `module_id` (cascade), `kind`, `status`, `detail`, `duration_ms`, `created_at`. The last 500 entries per module are kept.
+**`module_health_records`**: the module's log. Columns: `id`, `module_id` (cascade), `kind` (`health`, `hook`, `call`, `action`, `ui`, `lifecycle`, `automation` for Sonara Flow action calls), `status`, `detail`, `duration_ms`, `created_at`. The last 500 entries per module are kept.
 
 **`module_field_values`**: (`module_id`, `field_id`, `entity_type`, `entity_id`) PK, `value`, `updated_by_id`, `updated_at`. There is no foreign key: values survive unregistering unless the module's data is removed.
 
@@ -585,7 +585,7 @@ Workflows, their immutable versions, the trigger index, the event intake, execut
 
 **`flow_workflows`**
 - `id`; `owner_id` (FK users, cascade; null exactly for `scope = 'system'`), `created_by_id` (set null).
-- `scope` (`personal`, `shared`, `system`), `name`, `description`, `origin` (`user`, `template`, `import`, `registry`).
+- `scope` (`personal`, `shared`, `system`), `name`, `description`, `origin` (`user`; `import` for an imported file; `template` for an official registry template, `registry` for a community one).
 - Draft: `draft jsonb` (the autosaved graph, schema 1; secret field values are stored encrypted as `enc:v1:…`), `draft_revision` (optimistic concurrency for autosave), `draft_updated_at`, `draft_updated_by_id`.
 - `current_version` (number of the published version, null until the first publish), `enabled`, `suspended`, `suspended_reason`, `suspended_at`, `options jsonb` (per-workflow options, contract §2, plus `on_failure`).
 - Protection counters: `consecutive_failures` (5 in a row suspends), `skipped_total` (skips counted rather than stored), `limit_hit_hour` + `limit_hit_streak` (3 consecutive hours at the hourly limit suspends), timestamps.
@@ -603,7 +603,7 @@ Workflows, their immutable versions, the trigger index, the event intake, execut
 - Manual: `entity_type` (`none`, `track`, `album`, `artist`, `playlist`).
 - Indexes: `event_type` where `kind IN ('event', 'module')` (matching); `next_run_at` where not null (due schedules, claimed with `FOR UPDATE SKIP LOCKED`).
 
-**`flow_events`**: the intake. Written by `hooks.emit` in the emitting transaction, only while an enabled workflow listens to the type, and matched on the `flow` queue after commit.
+**`flow_events`**: the intake. Written by `hooks.emit` (and, for module triggers, `POST /modules/self/automation/events`) in the emitting transaction, only while an enabled workflow listens to the type, and matched on the `flow` queue after commit.
 - `id`, `event_id` (unique, random hex), `event_type`, `payload jsonb`, `user_id` (the person a `user` event is about; no foreign key).
 - Origin when a workflow caused it: `origin_execution_id`, `origin_workflow_id`, `correlation_id`, `depth`, `ancestry uuid[]` (workflow ids up the chain).
 - `processed_at` (set when matched), `created_at`. Index on `created_at` where unprocessed (lost tasks are re-sent after two minutes). Matched rows are deleted after a day.

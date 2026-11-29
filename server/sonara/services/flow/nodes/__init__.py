@@ -58,6 +58,7 @@ BUILTIN_MODULES = [
     "sonara.services.flow.nodes.logic",
     "sonara.services.flow.nodes.transform",
     "sonara.services.flow.nodes.actions",
+    "sonara.services.flow.nodes.modules",  # module-provided triggers and actions (register_dynamic)
 ]
 
 NODES: dict[str, NodeType] = {}

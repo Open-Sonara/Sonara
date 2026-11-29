@@ -17,8 +17,10 @@ from sonara.schemas.flow import (
     DecisionIn,
     DraftIn,
     GraphIn,
+    ImportIn,
     RunIn,
     ShareIn,
+    TemplateUseIn,
     TestIn,
     WorkflowCreate,
     WorkflowUpdate,
@@ -217,6 +219,73 @@ def regenerate_webhook(workflow_id: WorkflowId, node_id: Annotated[str, Path(max
     """A new secret address for a published webhook trigger (the old one stops working; shown once)."""
     workflow, _level = service.get_workflow(db, user, workflow_id, "admin")
     return service.regenerate_webhook(db, workflow, node_id)
+
+
+# --- import, export and templates -------------------------------------------------------------------------------
+
+
+@router.get("/workflows/{workflow_id}/export")
+def export_workflow(workflow_id: WorkflowId, db: DB, user: FlowUser,
+                    version: Annotated[int | None, Query(ge=1)] = None) -> dict[str, Any]:  # fmt: skip
+    """The portable file (``<name>.sonara-flow.json``) of the draft, or of a published ``version``: without secrets,
+    this server's ids and owner data (``needs_setup`` lists what was removed)."""
+    from sqlalchemy import select
+
+    from sonara.services.flow import portable
+
+    workflow, _level = service.get_workflow(db, user, workflow_id)
+    graph = workflow.draft
+    if version is not None:
+        row = db.scalar(select(FlowWorkflowVersion).where(FlowWorkflowVersion.workflow_id == workflow.id,
+                                                          FlowWorkflowVersion.number == version))  # fmt: skip
+        if row is None:
+            raise NotFound("Version not found.")
+        graph = row.graph
+    return portable.export(db, workflow, graph)
+
+
+@router.post("/import", status_code=status.HTTP_201_CREATED)
+def import_workflow(request: Request, body: ImportIn, db: DB, user: FlowUser, _: Writer,
+                    ip: ClientIP) -> dict[str, Any]:  # fmt: skip
+    """Import a portable file as a new workflow: switched off and unpublished (it never runs before you review,
+    publish and enable it). Returns ``{workflow, review}``."""
+    from sonara.services.flow import portable
+
+    declared = request.headers.get("content-length")
+    if declared and declared.isdigit() and int(declared) > portable.MAX_FILE + 64 * 1024:
+        raise portable.FileTooLarge(
+            f"A workflow file can be at most {portable.MAX_FILE // (1024 * 1024)} MB."
+        )
+    workflow, review = portable.import_file(db, user, body.file, name=body.name)
+    audit.record(db, "flow.workflow.import", actor=user, target_type="flow_workflow", target_id=workflow.id,
+                 ip_address=ip, details={"name": workflow.name, "scope": workflow.scope})  # fmt: skip
+    return {"workflow": views.workflow_full(db, user, workflow), "review": review}
+
+
+@router.get("/templates")
+def list_templates(db: DB, user: FlowUser) -> dict[str, Any]:
+    """Workflow templates in the registry this server reads; official ones are signed with the official key."""
+    from sonara.services.flow import portable
+    from sonara.services.modules import registry
+
+    states = registry.fetch_all()
+    return {"items": portable.template_items(states),
+            "configured": any(s["configured"] for s in states.values())}  # fmt: skip
+
+
+@router.post("/templates/{template_id}/use", status_code=status.HTTP_201_CREATED)
+def use_template(template_id: Annotated[str, Path(max_length=64)], db: DB, user: FlowUser, _: Writer,
+                 ip: ClientIP, body: TemplateUseIn | None = None) -> dict[str, Any]:  # fmt: skip
+    """Create a workflow from a template (checksum and signature checked), switched off and unpublished, with the
+    same ``review`` as an import (in the answer, next to the workflow's fields)."""
+    from sonara.services.flow import portable
+
+    workflow, review, found = portable.use_template(db, user, template_id, version=body.version if body else None,
+                                                    name=body.name if body else None)  # fmt: skip
+    audit.record(db, "flow.template.use", actor=user, target_type="flow_workflow", target_id=workflow.id,
+                 ip_address=ip, details={"template": template_id, "version": found["release"]["version"],
+                                         "official": bool(found["entry"].get("official")), "sha256": found["digest"]})  # fmt: skip
+    return {**views.workflow_full(db, user, workflow), "review": review}
 
 
 # --- runs -------------------------------------------------------------------------------------------------------

@@ -68,8 +68,10 @@ def forget_targets() -> None:
     with _lock:
         _cache = None
     from sonara.services import events
+    from sonara.services.flow.nodes import modules as flow_modules
 
     events.forget_module_listeners()  # which modules' service accounts receive people's events
+    flow_modules.forget()  # the workflow triggers and actions modules provide (Sonara Flow)
 
 
 def _subscribed_types(db: Session) -> set[str]:

@@ -318,14 +318,17 @@ def validate(graph: Any, *, scope: str, publish: bool = False, db: Session | Non
     _validate_variables(graph.get("variables") or [], problems)
 
     triggers = [nid for nid, t in node_types.items() if t is not None and t.category == "trigger"]
-    if not triggers:
+    # a trigger of a missing module is still a trigger (its own problem says why it can't be used)
+    module_triggers = [nid for nid, t in node_types.items() if t is None
+                       and str(g.nodes.get(nid, {}).get("type", "")).startswith("trigger.module.")]  # fmt: skip
+    if not triggers and not module_triggers:
         problems.error("Add a trigger: every workflow starts with one.")
     cycle = g.cycle()
     if cycle:
         problems.error("These nodes form a loop: " + " → ".join([*cycle, cycle[0]]) +
                        ". Use For Each or Wait Until to repeat things.", cycle[0])  # fmt: skip
     else:
-        _validate_structure(g, node_types, triggers, problems)
+        _validate_structure(g, node_types, triggers + module_triggers, problems)
     return problems.out()
 
 
@@ -374,8 +377,13 @@ def _validate_nodes(
         node_type = get(type_name, db) if isinstance(type_name, str) else None
         seen[node_id] = node_type
         if node_type is None:
-            if isinstance(type_name, str) and type_name.startswith("module."):
-                message = f"The module that provides “{type_name}” isn't installed or enabled."
+            if isinstance(type_name, str) and type_name.startswith(("module.", "trigger.module.")):
+                from sonara.services.flow.nodes import modules as module_nodes
+
+                why = module_nodes.missing_module(db, type_name) if module_nodes.split(type_name) else None
+                message = f"The module that provides “{type_name}” isn't installed or enabled." + (
+                    f" {why}" if why else ""
+                )
                 (problems.error if publish else problems.warn)(message, node_id)
             else:
                 problems.error(f"Unknown node type “{type_name}”.", node_id)
