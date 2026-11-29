@@ -29,6 +29,8 @@ class RewindReport(UUIDPrimaryKey, Timestamps, Base):
     data: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
     finalized: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
     generated_at: Mapped[datetime] = mapped_column(nullable=False)
+    # The Rewind playlists' track ids ({key: [id, ...]}), frozen with the report; None until captured.
+    collections: Mapped[dict[str, list[str]] | None] = mapped_column(JSONB)
 
     __table_args__ = (
         Index("uq_rewind_reports_user_period", "user_id", "period_key", unique=True),
@@ -76,6 +78,12 @@ class RewindQuiz(UUIDPrimaryKey, Timestamps, Base):
     best_streak: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default="0")
     finished_at: Mapped[datetime | None]
     on_leaderboard: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    # When each question was first served ({"0": iso time}); the time bonus is measured from it.
+    served_at: Mapped[dict[str, str]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'{}'::jsonb")
+    )
+    # A retake of a challenge: allowed, but it never reaches the leaderboard (nor high scores or achievements).
+    practice: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
 
     __table_args__ = (
         Index("ix_rewind_quizzes_user", "user_id", "difficulty"),

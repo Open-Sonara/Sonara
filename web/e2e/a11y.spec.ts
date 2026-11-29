@@ -260,6 +260,7 @@ for (const theme of ["dark", "light"] as const) {
           await visit("/rewind/quiz", "rewind: quiz start", async () => void (await expect(page.getByTestId("quiz-start")).toBeVisible()));
           await visit("/rewind/challenge", "rewind: challenges", async () => void (await expect(page.getByTestId("challenge-create")).toBeVisible()));
           const quizRoute = /\/api\/v1\/rewind\/quizzes\/a11y-quiz$/;
+          const questionRoute = /\/api\/v1\/rewind\/quizzes\/a11y-quiz\/questions\/0$/;
           await page.route(quizRoute, (route) =>
             route.fulfill({
               json: {
@@ -268,7 +269,9 @@ for (const theme of ["dark", "light"] as const) {
                 difficulty: "normal",
                 challenge_id: null,
                 time_bonus: true,
-                questions: [{ type: "most_played", prompt: "Which of these did you play most?", media: {}, choices: [{ label: "Song A" }, { label: "Song B" }, { label: "Song C" }, { label: "Song D" }] }],
+                practice: false,
+                question_count: 1,
+                next_question: 0,
                 answers: [],
                 score: 0,
                 correct: 0,
@@ -277,8 +280,12 @@ for (const theme of ["dark", "light"] as const) {
               },
             }),
           );
+          await page.route(questionRoute, (route) =>
+            route.fulfill({ json: { index: 0, type: "most_played", prompt: "Which of these did you play most?", media: {}, choices: [{ label: "Song A" }, { label: "Song B" }, { label: "Song C" }, { label: "Song D" }] } }),
+          );
           await visit("/rewind/quiz/a11y-quiz", "rewind: quiz question", async () => void (await expect(page.getByTestId("quiz-question")).toBeVisible()));
           await page.unroute(quizRoute);
+          await page.unroute(questionRoute);
 
           // Dialogs.
           await page.goto(`/playlists/${playlist.id}`);

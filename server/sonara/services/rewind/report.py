@@ -14,8 +14,8 @@ from datetime import date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import Date, cast, distinct, extract, func, select
-from sqlalchemy.orm import Session
+from sqlalchemy import Date, cast, distinct, extract, func, or_, select
+from sqlalchemy.orm import Session, aliased
 
 from sonara.core.errors import NotFound, ValidationFailed
 from sonara.core.timeutil import utcnow
@@ -25,12 +25,12 @@ from sonara.services.library.catalog import role_ids
 
 KINDS = ("week", "month", "quarter", "year", "lifetime", "custom")
 STORED_KINDS = ("week", "month", "quarter", "year")
-REPORT_VERSION = 1
+REPORT_VERSION = 2  # 2: personality reasons list only the patterns that met their thresholds
 MIN_PLAYS = 5  # below this a period has no Rewind at all
 MAX_CUSTOM_DAYS = 3660
 NIGHT_HOURS = (22, 23, 0, 1, 2, 3)
 ELECTRONIC = ("electronic", "house", "techno", "trance", "edm", "drum and bass", "dubstep", "ambient", "synth",
-              "electro", "idm", "breakbeat", "garage", "downtempo")  # fmt: skip
+              "electro", "idm", "breakbeat", "uk garage", "downtempo")  # fmt: skip
 SOUNDTRACK = ("soundtrack", "score", "film", "video game", "anime", "musical")
 _UTC = ZoneInfo("UTC")
 _WEEK = re.compile(r"^(\d{4})-W(\d{2})$")
@@ -237,101 +237,138 @@ def _completed_albums(db: Session, user: User, p: stats.Period) -> int:
     ) or 0)  # fmt: skip
 
 
-def _share(items: list[dict[str, Any]], words: tuple[str, ...]) -> float:
-    total = sum(float(g["share"]) for g in items if any(w in g["genre"].name.lower() for w in words))
-    return round(total, 4)
+def _genre_play_share(db: Session, user: User, p: stats.Period, words: tuple[str, ...], plays: int) -> float:
+    """The share of the period's plays whose track has an (effective) genre whose name contains one of ``words``."""
+    from sonara.models import Genre, TrackGenre
+    from sonara.services.metadata.genres import USER_SOURCE
+
+    if not plays:
+        return 0.0
+    chosen = aliased(TrackGenre)
+    override = (
+        select(chosen.track_id)
+        .where(chosen.track_id == TrackGenre.track_id, chosen.source == USER_SOURCE)
+        .exists()
+    )
+    matching = (
+        select(TrackGenre.track_id)
+        .join(Genre, Genre.id == TrackGenre.genre_id)
+        .where(or_(*[func.lower(Genre.name).contains(w, autoescape=True) for w in words]),
+               (TrackGenre.source == USER_SOURCE) | ~override)
+    )  # fmt: skip
+    n = db.scalar(select(func.count()).where(*_counted(user, p), ListeningEvent.track_id.in_(matching))) or 0
+    return round(n / plays, 4)
 
 
 # --- personality --------------------------------------------------------------------------------------------------
 
 PERSONALITIES = {
-    "night_owl": ("The Night Owl", "Most of your listening happens late at night."),
-    "genre_explorer": ("The Genre Explorer", "You spread your listening over many genres."),
-    "nostalgic_listener": ("The Nostalgic Listener", "You keep coming back to music from decades ago."),
-    "repeat_button": ("The Repeat Button", "When you love a song, you play it again. And again."),
-    "soundtrack_collector": ("The Soundtrack Collector", "Film, game and show music fills your playlists."),
-    "electronic_dreamer": ("The Electronic Dreamer", "Electronic music is your home."),
-    "album_completionist": ("The Album Completionist", "You listen to albums from start to finish."),
-    "time_traveler": ("The Musical Time Traveler", "Your listening spans many decades."),
+    "night_owl": "The Night Owl",
+    "genre_explorer": "The Genre Explorer",
+    "nostalgic_listener": "The Nostalgic Listener",
+    "repeat_button": "The Repeat Button",
+    "soundtrack_collector": "The Soundtrack Collector",
+    "electronic_dreamer": "The Electronic Dreamer",
+    "album_completionist": "The Album Completionist",
+    "time_traveler": "The Musical Time Traveler",
 }
+# What makes each one: a pattern counts when its value reaches the threshold.
+NIGHT_SHARE = 0.35
+GENRE_COUNT, GENRE_BALANCE = 12, 0.75
+NOSTALGIA_SHARE, NOSTALGIA_YEARS = 0.4, 20
+TOP_TRACK_SHARE, DAY_REPEATS = 0.1, 10
+SOUNDTRACK_SHARE = 0.25
+ELECTRONIC_SHARE = 0.4
+COMPLETED_ALBUMS = 3
+DECADES_10PCT = 4
+MIN_PERSONALITY_PLAYS = 20
+
+
+def _pct(value: float) -> str:
+    return f"{round(value * 100)}%"
 
 
 def personality(metrics: dict[str, Any]) -> dict[str, Any] | None:
-    """An entertainment label for the strongest listening pattern, with the patterns that led to it.
-    Not a psychological assessment; None when no pattern stands out."""
-    candidates: list[tuple[float, str, list[str]]] = []
-
-    def consider(code: str, value: float, threshold: float, reasons: list[str]) -> None:
-        if threshold > 0 and value >= threshold:
-            candidates.append((value / threshold, code, reasons))
-
-    plays = metrics["plays"]
-    consider(
-        "night_owl",
-        metrics["night_share"],
-        0.35,
-        [f"{round(metrics['night_share'] * 100)}% of your plays were between 10 pm and 4 am."],
-    )
-    if metrics["genre_diversity"] is not None:
-        consider(
-            "genre_explorer",
-            min(metrics["genre_count"] / 12, metrics["genre_diversity"] / 0.75),
-            1.0,
-            [
-                f"You listened to {metrics['genre_count']} genres, fairly evenly "
-                f"(diversity {metrics['genre_diversity']:.2f} of 1)."
-            ],
-        )
-    consider(
-        "nostalgic_listener",
-        metrics["nostalgia_share"],
-        0.4,
-        [
-            f"{round(metrics['nostalgia_share'] * 100)}% of your plays were of music released 20 or more years earlier."
-        ],
-    )
-    consider(
-        "repeat_button",
-        max(metrics["top_track_share"] / 0.1, metrics["max_day_repeats"] / 10),
-        1.0,
-        [
-            f"Your top track made up {round(metrics['top_track_share'] * 100)}% of your plays.",
-            f"You played one song {metrics['max_day_repeats']} times in a single day.",
-        ],
-    )
-    consider(
-        "soundtrack_collector",
-        metrics["soundtrack_share"],
-        0.25,
-        [f"{round(metrics['soundtrack_share'] * 100)}% of your plays were soundtracks and scores."],
-    )
-    consider(
-        "electronic_dreamer",
-        metrics["electronic_share"],
-        0.4,
-        [f"{round(metrics['electronic_share'] * 100)}% of your plays were electronic music."],
-    )
-    consider(
-        "album_completionist",
-        metrics["completed_albums"],
-        3,
-        [f"You played at least 80% of {metrics['completed_albums']} albums."],
-    )
-    consider(
-        "time_traveler",
-        metrics["decades_10pct"],
-        4,
-        [f"{metrics['decades_10pct']} different decades each made up at least 10% of your plays."],
-    )
-    if plays < 20 or not candidates:
+    """An entertainment label for the strongest listening pattern, explained by the patterns that actually met
+    their thresholds (and only those). Not a psychological assessment; None when no pattern stands out."""
+    if metrics["plays"] < MIN_PERSONALITY_PLAYS:
+        return None
+    candidates: list[tuple[float, str, str, list[str]]] = []  # (strength, code, summary, reasons)
+    night = float(metrics["night_share"])
+    if night >= NIGHT_SHARE:
+        summary = ("Most of your listening happens late at night." if night > 0.5
+                   else "More than a third of your plays happen late at night.")  # fmt: skip
+        candidates.append((night / NIGHT_SHARE, "night_owl", summary, [
+            f"{_pct(night)} of your plays were between 10 pm and 4 am (35% or more makes a Night Owl)."]))  # fmt: skip
+    count, balance = int(metrics["genre_count"]), metrics["genre_diversity"]
+    if balance is not None and count >= GENRE_COUNT and balance >= GENRE_BALANCE:
+        candidates.append((min(count / GENRE_COUNT, balance / GENRE_BALANCE), "genre_explorer",
+                           "You spread your listening over many genres.", [
+            f"You listened to {count} genres (12 or more counts).",
+            f"Your plays were spread evenly across them: a balance of {balance:.2f} out of 1 (0.75 or more counts).",
+        ]))  # fmt: skip
+    nostalgia = float(metrics["nostalgia_share"])
+    if nostalgia >= NOSTALGIA_SHARE:
+        cutoff = metrics.get("nostalgia_cutoff")
+        older = f"released in {cutoff} or earlier" if cutoff else f"{NOSTALGIA_YEARS} or more years old"
+        candidates.append((nostalgia / NOSTALGIA_SHARE, "nostalgic_listener",
+                           "You keep coming back to music from decades ago.", [
+            f"{_pct(nostalgia)} of your plays of music with a known release year were of songs {older} "
+            "(40% or more counts)."]))  # fmt: skip
+    top_share, day_repeats = float(metrics["top_track_share"]), int(metrics["max_day_repeats"])
+    repeat_reasons = []
+    if top_share >= TOP_TRACK_SHARE:
+        repeat_reasons.append(f"Your top track made up {_pct(top_share)} of your plays (10% or more counts).")
+    if day_repeats >= DAY_REPEATS:
+        repeat_reasons.append(f"You played one song {day_repeats} times in a single day (10 or more counts).")
+    if repeat_reasons:
+        candidates.append((max(top_share / TOP_TRACK_SHARE, day_repeats / DAY_REPEATS), "repeat_button",
+                           "When you love a song, you play it again. And again.", repeat_reasons))  # fmt: skip
+    soundtrack = float(metrics["soundtrack_share"])
+    if soundtrack >= SOUNDTRACK_SHARE:
+        summary = ("Most of your listening is film, game and show music." if soundtrack > 0.5
+                   else "Film, game and show music is a big part of your listening.")  # fmt: skip
+        candidates.append((soundtrack / SOUNDTRACK_SHARE, "soundtrack_collector", summary, [
+            f"{_pct(soundtrack)} of your plays were soundtracks and scores (25% or more counts)."]))  # fmt: skip
+    electronic = float(metrics["electronic_share"])
+    if electronic >= ELECTRONIC_SHARE:
+        summary = ("Most of your listening is electronic music." if electronic > 0.5
+                   else "Electronic music is a big part of your listening.")  # fmt: skip
+        candidates.append((electronic / ELECTRONIC_SHARE, "electronic_dreamer", summary, [
+            f"{_pct(electronic)} of your plays were electronic music (40% or more counts)."]))  # fmt: skip
+    albums = int(metrics["completed_albums"])
+    if albums >= COMPLETED_ALBUMS:
+        candidates.append((albums / COMPLETED_ALBUMS, "album_completionist",
+                           "You play whole albums, not just the singles.", [
+            f"You played at least 80% of the tracks of {albums} albums with five or more tracks "
+            "(3 or more counts)."]))  # fmt: skip
+    decades = int(metrics["decades_10pct"])
+    if decades >= DECADES_10PCT:
+        candidates.append((decades / DECADES_10PCT, "time_traveler", "Your listening spans many decades.", [
+            f"{decades} different decades each made up at least 10% of your plays of music with a known release "
+            "year (4 or more counts)."]))  # fmt: skip
+    if not candidates:
         return None
     candidates.sort(key=lambda c: (-c[0], c[1]))
-    _score, code, reasons = candidates[0]
-    name, summary = PERSONALITIES[code]
+    _strength, code, summary, reasons = candidates[0]
     runner = candidates[1][1] if len(candidates) > 1 else None
-    return {"code": code, "name": name, "summary": summary, "reasons": reasons,
-            "runner_up": {"code": runner, "name": PERSONALITIES[runner][0]} if runner else None,
+    return {"code": code, "name": PERSONALITIES[code], "summary": summary, "reasons": reasons,
+            "runner_up": {"code": runner, "name": PERSONALITIES[runner]} if runner else None,
             "note": "Just for fun: based only on your listening patterns, not a personality test."}  # fmt: skip
+
+
+def show_personality(user: User) -> bool:
+    """False when the user chose to hide the listening personality (``preferences.rewind.show_personality``)."""
+    prefs = user.preferences
+    rewind = (prefs.preferences or {}).get("rewind") if prefs is not None else None
+    return not (isinstance(rewind, dict) and rewind.get("show_personality") is False)
+
+
+def _present(user: User, data: dict[str, Any]) -> dict[str, Any]:
+    """A report as the user sees it: without the personality when they hid it (it stays stored)."""
+    if show_personality(user):
+        return {**data, "personality_hidden": False}
+    return {**data, "personality": None, "personality_hidden": True}
 
 
 # --- the report ---------------------------------------------------------------------------------------------------
@@ -387,9 +424,8 @@ def build(db: Session, user: User, kind: str, p: stats.Period) -> dict[str, Any]
     streak = stats.streaks(db, user, p)["longest_streak"]
     if streak["days"] >= 2:
         cards.append({"type": "longest_streak", **streak})
-    days = stats.history(db, user, p, "day") if p.days <= stats.MAX_DAY_BUCKETS else []
-    busiest = max(days, key=lambda b: (b["listening_ms"], b["plays"]), default=None)
-    if busiest and busiest["listening_ms"] > 0 and p.days > 1:
+    busiest = stats.busiest_day(db, user, p)  # any length: lifetime and long custom ranges too
+    if busiest and p.days > 1:
         cards.append({"type": "busiest_day", "date": busiest["key"], "minutes": busiest["listening_ms"] // 60_000,
                       "plays": busiest["plays"]})  # fmt: skip
     hours = stats.history(db, user, p, "hour")
@@ -531,10 +567,10 @@ def _metrics(db: Session, user: User, p: stats.Period, t: dict[str, int], top: l
              genre_stats: dict[str, Any], decades: list[tuple[int, int]],
              repeat: tuple[uuid.UUID, date, int] | None) -> dict[str, Any]:  # fmt: skip
     plays = t["plays"]
-    year = p.last_day.year
+    cutoff = p.last_day.year - NOSTALGIA_YEARS
     old_plays = db.scalar(
         select(func.count()).select_from(ListeningEvent).join(Track, Track.id == ListeningEvent.track_id)
-        .where(*_counted(user, p), Track.release_year.is_not(None), Track.release_year <= year - 20)
+        .where(*_counted(user, p), Track.release_year.is_not(None), Track.release_year <= cutoff)
     ) or 0  # fmt: skip
     dated = sum(n for _, n in decades)
     return {
@@ -543,10 +579,12 @@ def _metrics(db: Session, user: User, p: stats.Period, t: dict[str, int], top: l
         "genre_count": genre_stats["genre_count"],
         "genre_diversity": genre_stats["diversity"],
         "nostalgia_share": round(old_plays / dated, 4) if dated else 0.0,
+        "nostalgia_cutoff": cutoff,
         "top_track_share": round(top[0].plays / plays, 4) if top and plays else 0.0,
         "max_day_repeats": repeat[2] if repeat else 0,
-        "soundtrack_share": _share(genre_stats["items"], SOUNDTRACK),
-        "electronic_share": _share(genre_stats["items"], ELECTRONIC),
+        # shares of plays (not of genre tags): a play counts once however many matching genres its track has
+        "soundtrack_share": _genre_play_share(db, user, p, SOUNDTRACK, plays),
+        "electronic_share": _genre_play_share(db, user, p, ELECTRONIC, plays),
         "completed_albums": _completed_albums(db, user, p),
         "decades_10pct": sum(1 for _, n in decades if dated and n / dated >= 0.1),
     }
@@ -563,7 +601,10 @@ def _period_json(p: stats.Period) -> dict[str, Any]:
 def get(
     db: Session, user: User, key: str, *, tz: str | None = None, regenerate: bool = False
 ) -> dict[str, Any]:
-    """The Rewind for a period: stored (and unchanged) once the period is over, live while it is running."""
+    """The Rewind for a period: stored (and unchanged) once the period is over, live while it is running.
+    Storing a report also freezes its playlists; regenerating rebuilds both."""
+    from sonara.services.rewind import collections
+
     zone_info = user_zone(user, tz)
     kind, p = parse(db, user, key, zone_info)
     done = kind in STORED_KINDS and finished(p)
@@ -572,31 +613,43 @@ def get(
             select(RewindReport).where(RewindReport.user_id == user.id, RewindReport.period_key == key)
         )
         if stored is not None and not regenerate:
-            return {
-                **stored.data,
-                "finalized": True,
-                "generated_at": stored.generated_at.isoformat(),
-                "stored": True,
-            }
+            return _present(user, {**stored.data, "finalized": True, "generated_at": stored.generated_at.isoformat(),
+                                   "stored": True})  # fmt: skip
         data = build(db, user, kind, p)
         if not data["available"]:
-            return {**data, "finalized": True, "generated_at": utcnow().isoformat(), "stored": False}
+            return _present(
+                user, {**data, "finalized": True, "generated_at": utcnow().isoformat(), "stored": False}
+            )
+        frozen = collections.snapshot(db, user, kind, p)
         if stored is None:
             stored = RewindReport(user_id=user.id, period_key=key, kind=kind, tz=zone_info.key, first_day=p.first_day,
-                                  last_day=p.last_day, data=data, finalized=True, generated_at=utcnow())  # fmt: skip
+                                  last_day=p.last_day, data=data, finalized=True, generated_at=utcnow(),
+                                  collections=frozen)  # fmt: skip
             db.add(stored)
         else:
             stored.data, stored.tz, stored.generated_at = data, zone_info.key, utcnow()
+            stored.collections = frozen
         db.flush()
-        return {**data, "finalized": True, "generated_at": stored.generated_at.isoformat(), "stored": True}
+        return _present(user, {**data, "finalized": True, "generated_at": stored.generated_at.isoformat(),
+                               "stored": True})  # fmt: skip
     data = build(db, user, kind, p)
-    return {**data, "finalized": False, "generated_at": utcnow().isoformat(), "stored": False}
+    return _present(user, {**data, "finalized": False, "generated_at": utcnow().isoformat(), "stored": False})
+
+
+def stored_report(db: Session, user: User, kind: str, p: stats.Period) -> RewindReport | None:
+    """The stored report of a finished week, month, quarter or year, if there is one."""
+    if kind not in STORED_KINDS or not finished(p):
+        return None
+    return db.scalar(
+        select(RewindReport).where(RewindReport.user_id == user.id, RewindReport.period_key == p.key)
+    )
 
 
 def archive(db: Session, user: User) -> list[dict[str, Any]]:
     """Stored reports, newest first, with headline numbers for comparing periods."""
     rows = db.scalars(select(RewindReport).where(RewindReport.user_id == user.id)
                       .order_by(RewindReport.first_day.desc(), RewindReport.kind))  # fmt: skip
+    show = show_personality(user)
     out = []
     for r in rows:
         totals = r.data.get("totals") or {}
@@ -607,18 +660,19 @@ def archive(db: Session, user: User) -> list[dict[str, Any]]:
                     "minutes": int(totals.get("listening_ms", 0)) // 60_000, "plays": int(totals.get("plays", 0)),
                     "artists": int(totals.get("artists", 0)),
                     "top_track": (top_track or {}).get("track"), "top_artist": (top_artist or {}).get("artist"),
-                    "personality": (r.data.get("personality") or {}).get("name"),
+                    "personality": (r.data.get("personality") or {}).get("name") if show else None,
                     "generated_at": r.generated_at.isoformat()})  # fmt: skip
     return out
 
 
 def periods(db: Session, user: User, tz: str | None = None) -> dict[str, Any]:
-    """Which periods have listening: years with their quarters and months (for choosing a Rewind)."""
+    """Which periods have listening: years with their quarters and months, and ISO weeks (for choosing a Rewind)."""
     zone_info = user_zone(user, tz)
     local = func.timezone(zone_info.key, ListeningEvent.started_at)
+    counted = (ListeningEvent.user_id == user.id, ListeningEvent.counted.is_(True))
     rows = db.execute(
         select(extract("year", local), extract("month", local), func.count())
-        .where(ListeningEvent.user_id == user.id, ListeningEvent.counted.is_(True))
+        .where(*counted)
         .group_by(extract("year", local), extract("month", local))
     ).all()
     years: dict[int, dict[int, int]] = defaultdict(dict)
@@ -632,7 +686,16 @@ def periods(db: Session, user: User, tz: str | None = None) -> dict[str, Any]:
         out.append({"year": year, "plays": sum(months.values()),
                     "quarters": [{"quarter": q, "plays": quarters[q]} for q in sorted(quarters, reverse=True)],
                     "months": [{"month": m, "plays": months[m]} for m in sorted(months, reverse=True)]})  # fmt: skip
-    return {"tz": zone_info.key, "years": out}
+    iso_year, iso_week = extract("isoyear", local), extract("week", local)
+    week_rows = db.execute(
+        select(iso_year, iso_week, func.count()).where(*counted).group_by(iso_year, iso_week)
+    ).all()
+    weeks = []
+    for year, week, plays in sorted(week_rows, key=lambda r: (int(r[0]), int(r[1])), reverse=True):
+        y, w = int(year), int(week)
+        weeks.append({"key": f"{y}-W{w:02d}", "year": y, "week": w,
+                      "first_day": date.fromisocalendar(y, w, 1).isoformat(), "plays": int(plays)})  # fmt: skip
+    return {"tz": zone_info.key, "years": out, "weeks": weeks}
 
 
 def finalize_due(db: Session, *, now: datetime | None = None) -> int:

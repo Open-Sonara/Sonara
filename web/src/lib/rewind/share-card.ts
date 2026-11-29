@@ -249,6 +249,33 @@ export async function drawShare(canvas: HTMLCanvasElement, c: ShareContent, form
   text(p, c.footer, pad, H - pad, { size: 30, color: "#a9b1bc", max: inner });
 }
 
+// --- sharing -------------------------------------------------------------------------------------------------------
+
+interface ShareEnvironment {
+  navigator?: { share?: unknown; canShare?: (data: ShareData) => boolean; clipboard?: { write?: unknown } };
+  ClipboardItem?: unknown;
+}
+
+/** What this browser can do with the card besides downloading it: the system share sheet (with the image file) and copying the image. */
+export function shareSupport(env: ShareEnvironment, file: File | null): { share: boolean; copy: boolean } {
+  const nav = env.navigator;
+  let share = false;
+  if (file && typeof nav?.share === "function" && typeof nav.canShare === "function") {
+    try {
+      share = nav.canShare({ files: [file] });
+    } catch {
+      share = false;
+    }
+  }
+  const copy = typeof nav?.clipboard?.write === "function" && typeof env.ClipboardItem === "function";
+  return { share, copy };
+}
+
+/** What the share sheet gets: the image and a title. No link, server address, username, path or key. */
+export function shareData(file: File, periodTitle: string): ShareData {
+  return { files: [file], title: `My Sonara Rewind: ${periodTitle}` };
+}
+
 export function canvasToBlob(canvas: HTMLCanvasElement): Promise<Blob | null> {
   return new Promise((resolve) => canvas.toBlob((b) => resolve(b), "image/png"));
 }

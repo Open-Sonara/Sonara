@@ -18,7 +18,7 @@ import { rewindApi } from "@/lib/api/endpoints";
 import { errorMessage, isApiError } from "@/lib/api/errors";
 import { queryKeys } from "@/lib/api/query-keys";
 import type { QuizDifficulty, RewindChallenge } from "@/lib/api/types";
-import { challengeLink, DIFFICULTIES, difficultyLabel } from "@/lib/rewind/rewind";
+import { CHALLENGE_DIFFICULTIES, challengeLink, DIFFICULTIES, difficultyLabel } from "@/lib/rewind/rewind";
 import { formatDateTime } from "@/lib/utils/format";
 
 function Back({ href, label }: { href: string; label: string }) {
@@ -102,7 +102,7 @@ export function ChallengeHub() {
         <form onSubmit={submit} noValidate className="grid content-start gap-3 rounded-3xl border bg-card p-5 md:p-6" data-testid="challenge-create">
           <h2 className="text-base font-semibold tracking-tight">Create a challenge</h2>
           <FormField label="Name">{(control) => <Input {...control} value={name} onChange={(e) => setName(e.target.value)} maxLength={100} />}</FormField>
-          <FormField label="Difficulty" hint={DIFFICULTIES.find((d) => d.value === difficulty)?.description}>
+          <FormField label="Difficulty" hint={CHALLENGE_DIFFICULTIES[difficulty]}>
             {(control) => <SelectField {...control} value={difficulty} onValueChange={setDifficulty} options={DIFFICULTIES.map((d) => ({ value: d.value, label: d.label }))} />}
           </FormField>
           <div className="grid gap-3 sm:grid-cols-2">
@@ -163,7 +163,7 @@ function Leaderboard({ code }: { code: string }) {
           ))}
         </ol>
       )}
-      <p className="text-xs text-muted-foreground">Only people who finished the challenge and chose to be listed appear, by display name.</p>
+      <p className="text-xs text-muted-foreground">Only people who finished the challenge and chose to be listed appear, by display name, each with their first attempt. Retakes are practice and never change it.</p>
     </section>
   );
 }
@@ -197,6 +197,8 @@ export function ChallengeView({ code }: { code: string }) {
   }
   const c = challenge.data;
   const expired = ended || (c.expires_at !== null && Date.parse(c.expires_at) < openedAt);
+  const attempt = c.attempt ?? null;
+  const takeLabel = !attempt ? "Take the challenge" : !attempt.finished ? "Continue your attempt" : "Practice again";
   return (
     <div className="grid min-w-0 gap-5 pt-4" data-testid="challenge-view">
       <Back href="/rewind/challenge" label="Challenges" />
@@ -208,7 +210,7 @@ export function ChallengeView({ code }: { code: string }) {
           <>
             <CopyButton value={challengeLink(typeof window === "undefined" ? "" : window.location.origin, c.code)} label="Copy link" />
             <Button onClick={() => take.mutate()} disabled={take.isPending || expired} data-testid="challenge-take">
-              <Swords aria-hidden /> {take.isPending ? "Starting…" : "Take the challenge"}
+              <Swords aria-hidden /> {take.isPending ? "Starting…" : takeLabel}
             </Button>
           </>
         }
@@ -216,6 +218,19 @@ export function ChallengeView({ code }: { code: string }) {
       {expired && (
         <p role="status" className="rounded-xl border border-warning/40 bg-warning/10 p-3 text-sm">
           This challenge has ended. Its leaderboard stays visible to people who took it.
+        </p>
+      )}
+      <p className="text-sm text-muted-foreground">{CHALLENGE_DIFFICULTIES[c.difficulty]}</p>
+      {attempt?.finished && (
+        <p className="rounded-xl border p-3 text-sm" data-testid="challenge-attempt">
+          Your attempt: <span className="font-medium tabular-nums">{attempt.score.toLocaleString("en-US")}</span> points, {attempt.correct} of {c.questions} right
+          {attempt.on_leaderboard ? ", shown on the leaderboard" : ", not on the leaderboard"}. You can take it again as practice; practice rounds never change the
+          leaderboard{attempt.practice_attempts > 0 ? ` (practice rounds so far: ${attempt.practice_attempts})` : ""}.
+        </p>
+      )}
+      {attempt && !attempt.finished && (
+        <p className="rounded-xl border p-3 text-sm" data-testid="challenge-attempt">
+          You’ve started this challenge. Continuing picks up where you left off; the time on a question you already saw keeps counting.
         </p>
       )}
       <Leaderboard code={c.code} />

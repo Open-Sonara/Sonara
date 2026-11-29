@@ -6,17 +6,22 @@ import uuid
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Query, status
+from fastapi import Path as PathParam
+from fastapi.responses import FileResponse
 from pydantic import Field
 
 from sonara.api.deps import DB, require
-from sonara.models import RewindQuiz, User
+from sonara.models import RewindChallenge, RewindQuiz, User
 from sonara.schemas.common import Schema
-from sonara.services.rewind import collections, quiz, report
+from sonara.services.rewind import clips, collections, quiz, report
 
 router = APIRouter(prefix="/rewind", tags=["rewind"])
 Listener = Annotated[User, Depends(require("library.stream"))]
 Tz = Annotated[str | None, Query(max_length=64)]
 Difficulty = Literal["easy", "normal", "hard", "expert"]
+Quality = Annotated[Literal["original", "high", "standard", "data_saver", "custom"] | None, Query()]
+Formats = Annotated[str | None, Query(max_length=100, pattern=r"^[a-z0-9_,]+$")]
+QuestionIndex = Annotated[int, PathParam(ge=0, le=50)]
 
 
 class QuizIn(Schema):
@@ -31,7 +36,9 @@ class QuizIn(Schema):
 class AnswerIn(Schema):
     question: int = Field(ge=0, le=50)
     choice: int = Field(ge=0, le=10)
-    elapsed_ms: int | None = Field(default=None, ge=0, le=3_600_000)
+    elapsed_ms: int | None = Field(
+        default=None, ge=0, le=3_600_000, description="Ignored: the server times each question itself."
+    )
 
 
 class FinishIn(Schema):
@@ -50,9 +57,16 @@ class SaveIn(Schema):
 
 
 def _quiz_out(q: RewindQuiz) -> dict[str, Any]:
+    """A quiz without its questions: they are fetched one at a time (``GET …/questions/{n}``)."""
     return {"id": q.id, "period": q.period_key, "difficulty": q.difficulty, "challenge_id": q.challenge_id,
-            "time_bonus": q.time_bonus, "questions": [quiz.public(x) for x in q.questions], "answers": q.answers,
-            "score": q.score, "correct": q.correct, "streak": q.streak, "finished_at": q.finished_at}  # fmt: skip
+            "time_bonus": q.time_bonus, "practice": q.practice, "question_count": len(q.questions),
+            "next_question": quiz.next_index(q), "answers": q.answers, "score": q.score, "correct": q.correct,
+            "streak": q.streak, "finished_at": q.finished_at}  # fmt: skip
+
+
+def _challenge_out(db: DB, user: User, c: RewindChallenge) -> dict[str, Any]:
+    return {"code": c.code, "name": c.name, "difficulty": c.difficulty, "questions": len(c.questions),
+            "expires_at": c.expires_at, "attempt": quiz.my_attempt(db, user, c)}  # fmt: skip
 
 
 @router.get("/periods")
@@ -84,9 +98,51 @@ def get_quiz(quiz_id: uuid.UUID, db: DB, user: Listener) -> dict[str, Any]:
     return _quiz_out(quiz.get_quiz(db, user, quiz_id))
 
 
+@router.get("/quizzes/{quiz_id}/questions/{index}")
+def get_question(quiz_id: uuid.UUID, index: QuestionIndex, db: DB, user: Listener) -> dict[str, Any]:
+    """One question (the next one starts its clock the first time it is served); never a later one."""
+    return quiz.serve(db, quiz.get_quiz(db, user, quiz_id), index)
+
+
+@router.get(
+    "/quizzes/{quiz_id}/questions/{index}/clip",
+    response_class=FileResponse,
+    responses={200: {"content": {"audio/*": {}}}, 206: {"description": "Partial content"}},
+)
+def question_clip(
+    quiz_id: uuid.UUID,
+    index: QuestionIndex,
+    db: DB,
+    user: Listener,
+    quality: Quality = None,
+    bitrate: Annotated[int | None, Query(ge=32, le=512)] = None,
+    formats: Formats = None,
+    device_id: uuid.UUID | None = None,
+) -> FileResponse:
+    """The question's clip: only its seconds, without tags, in a codec the client can play (``formats``)."""
+    accept = {f.strip().lower() for f in formats.split(",") if f.strip()} if formats else None
+    path, media_type = clips.clip_file(db, user, quiz.get_quiz(db, user, quiz_id), index, quality=quality,
+                                       bitrate=bitrate, accept=accept, device_id=device_id)  # fmt: skip
+    return FileResponse(path, media_type=media_type, content_disposition_type="inline",
+                        headers={"Cache-Control": "private, max-age=3600", "Accept-Ranges": "bytes"})  # fmt: skip
+
+
+@router.get("/quizzes/{quiz_id}/questions/{index}/cover", response_class=FileResponse)
+def question_cover(
+    quiz_id: uuid.UUID,
+    index: QuestionIndex,
+    db: DB,
+    user: Listener,
+    size: Annotated[int | None, Query(ge=16, le=1024)] = None,
+) -> FileResponse:
+    path, media_type = clips.cover_file(db, quiz.get_quiz(db, user, quiz_id), index, size)
+    return FileResponse(path, media_type=media_type, content_disposition_type="inline",
+                        headers={"Cache-Control": "private, max-age=3600"})  # fmt: skip
+
+
 @router.post("/quizzes/{quiz_id}/answers")
 def answer(quiz_id: uuid.UUID, body: AnswerIn, db: DB, user: Listener) -> dict[str, Any]:
-    return quiz.answer(db, quiz.get_quiz(db, user, quiz_id), body.question, body.choice, body.elapsed_ms)
+    return quiz.answer(db, quiz.get_quiz(db, user, quiz_id), body.question, body.choice)
 
 
 @router.post("/quizzes/{quiz_id}/finish")
@@ -99,28 +155,18 @@ def create_challenge(body: ChallengeIn, db: DB, user: Listener) -> dict[str, Any
     c = quiz.create_challenge(
         db, user, name=body.name, difficulty=body.difficulty, count=body.count, days=body.days
     )
-    return {"code": c.code, "name": c.name, "difficulty": c.difficulty, "questions": len(c.questions),
-            "expires_at": c.expires_at}  # fmt: skip
+    return _challenge_out(db, user, c)
 
 
 @router.get("/challenges/{code}")
-def get_challenge(code: str, db: DB, _: Listener) -> dict[str, Any]:
-    c = quiz.get_challenge(db, code)
-    return {"code": c.code, "name": c.name, "difficulty": c.difficulty, "questions": len(c.questions),
-            "expires_at": c.expires_at}  # fmt: skip
+def get_challenge(code: str, db: DB, user: Listener) -> dict[str, Any]:
+    return _challenge_out(db, user, quiz.get_challenge(db, code))
 
 
 @router.post("/challenges/{code}/quiz", status_code=status.HTTP_201_CREATED)
 def take_challenge(code: str, db: DB, user: Listener) -> dict[str, Any]:
-    from sonara.core.errors import Conflict
-    from sonara.core.timeutil import utcnow
-
-    c = quiz.get_challenge(db, code)
-    if c.expires_at is not None and c.expires_at < utcnow():
-        raise Conflict("This challenge has ended.")
-    q = quiz.start(db, user, p=None, period_key=None, difficulty=c.difficulty, count=len(c.questions),
-                   time_bonus=True, challenge=c)  # fmt: skip
-    return _quiz_out(q)
+    """Your attempt: an unfinished one is resumed; after your first attempt, new ones are practice."""
+    return _quiz_out(quiz.take_challenge(db, user, quiz.get_challenge(db, code)))
 
 
 @router.get("/challenges/{code}/leaderboard")
@@ -136,13 +182,15 @@ def get_rewind(period: str, db: DB, user: Listener, tz: Tz = None) -> dict[str, 
 
 @router.post("/{period}/regenerate")
 def regenerate(period: str, db: DB, user: Listener, tz: Tz = None) -> dict[str, Any]:
+    """Rebuild a stored report (and its frozen playlists) from the history and library as they are now."""
     return report.get(db, user, period, tz=tz, regenerate=True)
 
 
 @router.get("/{period}/playlists")
 def playlists(period: str, db: DB, user: Listener, tz: Tz = None) -> dict[str, Any]:
+    """Frozen with a stored report (minus tracks that are gone); built live for running periods."""
     kind, p = report.parse(db, user, period, report.user_zone(user, tz))
-    return {"items": collections.listing(db, user, kind, p)}
+    return collections.listing(db, user, kind, p)
 
 
 @router.post("/{period}/playlists/{key}", status_code=status.HTTP_201_CREATED)

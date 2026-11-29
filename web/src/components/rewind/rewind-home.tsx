@@ -1,21 +1,22 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
-import { Brain, Clock, Globe2, Swords, Trophy } from "lucide-react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Brain, CalendarDays, Clock, Globe2, Settings2, Swords, Trophy } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, useState, type FormEvent } from "react";
 import { PageHeader } from "@/components/layout/page-header";
 import { useSavePreferences } from "@/components/settings/use-preferences";
 import { Button } from "@/components/ui/button";
-import { FormField } from "@/components/ui/form-field";
+import { FormField, SwitchRow } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ErrorState } from "@/components/ui/states";
+import { Switch } from "@/components/ui/switch";
 import { rewindApi } from "@/lib/api/endpoints";
 import { queryKeys } from "@/lib/api/query-keys";
-import type { RewindArchiveItem } from "@/lib/api/types";
-import { browserTimeZone, customKey, difficultyLabel, monthKey, monthName, periodTitle, plural, quarterKey, weekKey, yearKey } from "@/lib/rewind/rewind";
+import type { RewindArchiveItem, RewindWeek } from "@/lib/api/types";
+import { browserTimeZone, customKey, difficultyLabel, monthKey, monthName, periodTitle, plural, quarterKey, rewindPreferences, weekKey, weekKeyOfDay, weekRange, weeksByYear, yearKey } from "@/lib/rewind/rewind";
 import { cn } from "@/lib/utils";
 import { formatDateTime } from "@/lib/utils/format";
 
@@ -39,7 +40,11 @@ function TimeZoneOffer() {
     <div className="flex flex-wrap items-center gap-3 rounded-2xl border bg-card p-4 text-sm" role="note" data-testid="rewind-timezone">
       <Globe2 className="size-4 shrink-0 text-muted-foreground" aria-hidden />
       <p className="min-w-0 flex-1 text-pretty">
-        Rewind counts days in UTC because no time zone is set for you. Use <span className="font-medium">{zone}</span> so days start at your midnight?
+        Rewind counts days in UTC because no time zone is set for you. Use <span className="font-medium">{zone}</span> so days start at your midnight? You can choose any zone in{" "}
+        <Link href="/settings/profile#time-zone" className="underline underline-offset-2">
+          Settings → Profile
+        </Link>
+        .
       </p>
       <div className="flex gap-2">
         <Button size="sm" disabled={mutation.isPending} onClick={() => void save({ timezone: zone }, { successMessage: `Rewind now uses ${zone}.` })}>
@@ -104,6 +109,54 @@ function CustomRange() {
   );
 }
 
+/** Any week: pick a day and go to the ISO week it belongs to. */
+function WeekPicker() {
+  const router = useRouter();
+  const [day, setDay] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const picked = weekKeyOfDay(day);
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    if (!picked) return setError("Choose a day.");
+    setError(null);
+    router.push(`/rewind/${picked}`);
+  };
+  return (
+    <form onSubmit={submit} noValidate className="grid gap-3 sm:grid-cols-[minmax(0,16rem)_auto] sm:items-end" data-testid="rewind-week-picker">
+      <FormField label="The week of" error={error} hint={picked ? periodTitle(picked) : "Weeks run from Monday to Sunday."}>
+        {(control) => <Input {...control} type="date" value={day} onChange={(e) => setDay(e.target.value)} />}
+      </FormField>
+      <Button type="submit" variant="outline">
+        Show
+      </Button>
+    </form>
+  );
+}
+
+/** Weeks with listening, per (ISO) year, folded away so the page stays short. */
+function WeekList({ weeks }: { weeks: RewindWeek[] }) {
+  const groups = weeksByYear(weeks);
+  if (groups.length === 0) return null;
+  return (
+    <div className="grid gap-2" data-testid="rewind-weeks">
+      {groups.map((g, i) => (
+        <details key={g.year} open={i === 0} className="min-w-0 rounded-xl border px-3 py-2">
+          <summary className="cursor-pointer rounded-sm text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring">
+            Weeks of {g.year} <span className="font-normal text-muted-foreground">({g.weeks.length})</span>
+          </summary>
+          <ul className="mt-2 flex flex-wrap gap-1.5" aria-label={`Weeks of ${g.year} with listening`}>
+            {g.weeks.map((w) => (
+              <li key={w.key}>
+                <Chip href={`/rewind/${w.key}`} label={`W${w.week}`} detail={weekRange(w.first_day)} />
+              </li>
+            ))}
+          </ul>
+        </details>
+      ))}
+    </div>
+  );
+}
+
 function PeriodPicker() {
   const periods = useQuery({ queryKey: queryKeys.rewindPeriods, queryFn: () => rewindApi.periods() });
   const now = new Date();
@@ -151,10 +204,24 @@ function PeriodPicker() {
         </ul>
       )}
       <div className="grid gap-2 border-t pt-4">
+        <h3 className="flex items-center gap-2 text-sm font-semibold">
+          <CalendarDays className="size-4 text-muted-foreground" aria-hidden /> Any week
+        </h3>
+        <WeekPicker />
+        {periods.data?.weeks && <WeekList weeks={periods.data.weeks} />}
+      </div>
+      <div className="grid gap-2 border-t pt-4">
         <h3 className="text-sm font-semibold">Any range</h3>
         <CustomRange />
       </div>
-      {periods.data && <p className="text-xs text-muted-foreground">Days are counted in {periods.data.tz}.</p>}
+      {periods.data && (
+        <p className="text-xs text-muted-foreground">
+          Days are counted in {periods.data.tz}.{" "}
+          <Link href="/settings/profile#time-zone" className="underline underline-offset-2">
+            Change the time zone
+          </Link>
+        </p>
+      )}
     </section>
   );
 }
@@ -308,6 +375,45 @@ function Games() {
   );
 }
 
+/** The listener's Rewind choices: the personality (on by default) and where the time zone is set. */
+function RewindSettings() {
+  const queryClient = useQueryClient();
+  const { preferences, save, mutation } = useSavePreferences();
+  const { showPersonality } = rewindPreferences(preferences);
+  const pending = mutation.isPending && mutation.variables?.preferences ? rewindPreferences({ preferences: mutation.variables.preferences }).showPersonality : null;
+  const toggle = async (show: boolean) => {
+    if (!preferences) return;
+    const current = (preferences.preferences.rewind ?? {}) as Record<string, unknown>;
+    const ok = await save(
+      { preferences: { ...preferences.preferences, rewind: { ...current, show_personality: show } } },
+      { successMessage: show ? "Your listening personality is shown again." : "Your listening personality is hidden." },
+    );
+    if (ok) void queryClient.invalidateQueries({ queryKey: queryKeys.rewindAll });
+  };
+  return (
+    <section aria-labelledby="rewind-settings-title" className="grid min-w-0 gap-3 rounded-3xl border bg-card p-5 md:p-6" data-testid="rewind-settings">
+      <h2 id="rewind-settings-title" className="flex items-center gap-2 text-base font-semibold tracking-tight">
+        <Settings2 className="size-4 text-muted-foreground" aria-hidden /> Your Rewind
+      </h2>
+      <SwitchRow
+        className="py-0"
+        title="Show my listening personality"
+        description="A just-for-fun label like The Night Owl, explained by the patterns that earned it. When off, it’s left out of your stories, the archive and share cards. Saved Rewinds keep it, so turning this back on shows it again."
+        control={(p) => (
+          <Switch {...p} checked={pending ?? showPersonality} disabled={!preferences || mutation.isPending} onCheckedChange={(v) => void toggle(v)} data-testid="rewind-show-personality" />
+        )}
+      />
+      <p className="text-sm text-muted-foreground">
+        Time zone: <span className="font-medium text-foreground">{preferences?.timezone ?? "UTC (not set)"}</span>.{" "}
+        <Link href="/settings/profile#time-zone" className="underline underline-offset-2">
+          Change it in Settings
+        </Link>
+        . Saved Rewinds keep the zone they were made in until you regenerate them.
+      </p>
+    </section>
+  );
+}
+
 export function RewindHome() {
   return (
     <div className="grid min-w-0 gap-6 pt-4" data-testid="rewind-home">
@@ -320,6 +426,7 @@ export function RewindHome() {
       <PeriodPicker />
       <Archive />
       <Games />
+      <RewindSettings />
     </div>
   );
 }

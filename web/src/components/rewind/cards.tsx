@@ -317,7 +317,7 @@ function PersonalityBody({ personality }: { personality: RewindPersonality }) {
           ))}
         </ul>
       )}
-      {personality.runner_up && <Line muted>A close second: {personality.runner_up.name}.</Line>}
+      {personality.runner_up && <Line muted>Your listening also fits {personality.runner_up.name}.</Line>}
       <p className="text-xs text-muted-foreground">{personality.note}</p>
     </>
   );

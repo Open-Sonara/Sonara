@@ -1,6 +1,6 @@
 "use client";
 
-import { Download } from "lucide-react";
+import { Copy, Download, Share2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -9,42 +9,79 @@ import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import type { RewindReport } from "@/lib/api/types";
 import { useCurrentUser } from "@/lib/auth/auth-provider";
-import { canvasToBlob, composeShare, drawShare, SHARE_FORMATS, shareFileName, shareStrings, type ShareFormat } from "@/lib/rewind/share-card";
+import { canvasToBlob, composeShare, drawShare, SHARE_FORMATS, shareData, shareFileName, shareStrings, shareSupport, type ShareFormat } from "@/lib/rewind/share-card";
 
-/** Draws a share card in the browser (nothing is uploaded) and offers it as a PNG. */
+/**
+ * Draws a share card in the browser (nothing is uploaded) and offers it as a PNG to download, to the system share
+ * sheet (Web Share with the image file, where the browser supports it) or to the clipboard, for posts, chats and
+ * personal websites alike.
+ */
 export function SharePanel({ report, periodTitle }: { report: RewindReport; periodTitle: string }) {
   const user = useCurrentUser();
   const canvas = useRef<HTMLCanvasElement>(null);
   const [format, setFormat] = useState<ShareFormat>("story");
   const [withName, setWithName] = useState(false);
+  // The finished image, ready before a button is pressed: share sheets and the clipboard need it within the click.
+  const [png, setPng] = useState<{ blob: Blob; file: File } | null>(null);
   const content = useMemo(() => composeShare(report, { periodTitle, displayName: withName ? user.display_name : null }), [report, periodTitle, withName, user.display_name]);
   const description = shareStrings(content).join(". ");
+  const fileName = shareFileName(report.period.key, format);
 
   useEffect(() => {
     const el = canvas.current;
     if (!el) return;
+    let cancelled = false;
     const styles = getComputedStyle(document.documentElement);
     const accent = styles.getPropertyValue("--brand").trim() || "#ff7a45";
     const fontFamily = getComputedStyle(document.body).fontFamily;
-    void drawShare(el, content, format, { accent, fontFamily });
-  }, [content, format]);
+    void drawShare(el, content, format, { accent, fontFamily })
+      .then(() => canvasToBlob(el))
+      .then((blob) => {
+        if (!cancelled) setPng(blob ? { blob, file: new File([blob], fileName, { type: "image/png" }) } : null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [content, format, fileName]);
 
-  const download = async () => {
-    const el = canvas.current;
-    if (!el) return;
-    const blob = await canvasToBlob(el);
-    if (!blob) {
-      toast.error("Couldn’t create the image.");
+  const support = useMemo(
+    () => (typeof window === "undefined" ? { share: false, copy: false } : shareSupport({ navigator: window.navigator, ClipboardItem: (window as unknown as { ClipboardItem?: unknown }).ClipboardItem }, png?.file ?? null)),
+    [png],
+  );
+
+  const download = () => {
+    if (!png) {
+      toast.error("The image isn’t ready yet.");
       return;
     }
-    const url = URL.createObjectURL(blob);
+    const url = URL.createObjectURL(png.blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = shareFileName(report.period.key, format);
+    a.download = fileName;
     document.body.append(a);
     a.click();
     a.remove();
     window.setTimeout(() => URL.revokeObjectURL(url), 2000);
+  };
+
+  const share = async () => {
+    if (!png) return;
+    try {
+      await navigator.share(shareData(png.file, periodTitle));
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") return; // closed the share sheet
+      toast.error("Couldn’t open the share sheet. Download the image instead.");
+    }
+  };
+
+  const copy = async () => {
+    if (!png) return;
+    try {
+      await navigator.clipboard.write([new ClipboardItem({ [png.blob.type]: png.blob })]);
+      toast.success("Image copied. Paste it into a post, a chat or your website editor.");
+    } catch {
+      toast.error("Couldn’t copy the image. Download it instead.");
+    }
   };
 
   const { width, height } = SHARE_FORMATS[format];
@@ -93,9 +130,23 @@ export function SharePanel({ report, periodTitle }: { report: RewindReport; peri
               <span className="text-xs text-muted-foreground">As “{user.display_name}”. Off by default.</span>
             </Label>
           </div>
-          <Button onClick={() => void download()} data-testid="rewind-share-download">
-            <Download aria-hidden /> Download PNG
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            {support.share && (
+              <Button onClick={() => void share()} disabled={!png} data-testid="rewind-share-native">
+                <Share2 aria-hidden /> Share…
+              </Button>
+            )}
+            {support.copy && (
+              <Button variant={support.share ? "outline" : "default"} onClick={() => void copy()} disabled={!png} data-testid="rewind-share-copy">
+                <Copy aria-hidden /> Copy image
+              </Button>
+            )}
+            <Button variant={support.share || support.copy ? "outline" : "default"} onClick={download} disabled={!png} data-testid="rewind-share-download">
+              <Download aria-hidden /> Download PNG
+            </Button>
+          </div>
+          {!support.share && !support.copy && png && <p className="text-xs text-muted-foreground">This browser can’t share or copy images directly, so download the PNG and post it from there.</p>}
+          <p className="text-xs text-muted-foreground">For a personal website, the Wide format fits link previews and page headers; upload the PNG or paste the copied image into your site’s editor.</p>
         </div>
       </div>
     </section>
