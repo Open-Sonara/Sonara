@@ -37,8 +37,15 @@ x-server: &server
     SONARA_DEMO_GUESTS_PER_IP: ${SONARA_DEMO_GUESTS_PER_IP:-5}
     SONARA_DEMO_PLAYLIST: ${SONARA_DEMO_PLAYLIST:-}
     SONARA_DEMO_PLAYLIST_MAX_TRACKS: ${SONARA_DEMO_PLAYLIST_MAX_TRACKS:-50}
+    # Single folders can live on other disks: set the container path here and mount it below (unset, each is a
+    # folder inside /data). For example an inbox on a download disk:
+    #   SONARA_INBOX_DIR: /inbox                      and under volumes:  - /mnt/downloads/sorted:/inbox
+    # The same works for SONARA_QUARANTINE_DIR, SONARA_VIDEOS_DIR, SONARA_DOWNLOADS_DIR, SONARA_ARTWORK_DIR,
+    # SONARA_CACHE_DIR and SONARA_BACKUP_DIR. Extra watched inbox folders (Settings → Inbox) must be inside
+    # SONARA_LIBRARY_BASES, /data or the downloads folder. On network shares (NFS, SMB) filesystem events don't
+    # arrive, so a "continuous" inbox there is checked every minute instead.
   volumes:
-    # Sonara's data: config and secret key, artwork, cache, backups, downloads, inbox, quarantine.
+    # Sonara's data: config and secret key, artwork, cache, backups, downloads, inbox, quarantine, videos.
     - ${SONARA_DATA_PATH:-./data}:/data
     # Your music, at /data/music. Append :ro to mount an existing collection read-only (Sonara also
     # enforces per-library read-only mode in the app).
