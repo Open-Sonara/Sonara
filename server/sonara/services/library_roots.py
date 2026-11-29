@@ -87,7 +87,16 @@ def create_root(
         if read_only:
             raise ValidationFailed({"create": ["cannot create a read-only library"]})
         # resolve_within_bases already proved the target is inside a base; create only missing levels.
-        resolved.mkdir(parents=True, exist_ok=True)
+        try:
+            resolved.mkdir(parents=True, exist_ok=True)
+        except PermissionError:
+            message = (
+                "Sonara isn't allowed to create folders here. Make the music folder writable by the user "
+                "Sonara runs as (PUID/PGID), or create the folder yourself."
+            )
+            raise ValidationFailed({"path": [message]}) from None
+        except OSError as exc:
+            raise ValidationFailed({"path": [f"the folder couldn't be created ({exc.strerror})"]}) from None
         resolved, _base = resolve_within_bases(str(resolved), bases)
     if not resolved.is_dir():
         raise ValidationFailed({"path": ["directory does not exist"]})

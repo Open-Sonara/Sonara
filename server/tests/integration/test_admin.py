@@ -180,6 +180,24 @@ def test_library_root_path_safety(client: TestClient, music_dir: Path, tmp_root:
     assert missing.status_code == 422
 
 
+def test_create_library_folder_without_permission(
+    client: TestClient, music_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A music folder Docker created as root: Sonara (PUID/PGID) can't make folders in it.
+    admin = complete_setup(client)
+
+    def denied(self: Path, *args: Any, **kwargs: Any) -> None:
+        raise PermissionError(13, "Permission denied", str(self))
+
+    monkeypatch.setattr(Path, "mkdir", denied)
+    r = admin.post(
+        "/api/v1/library/roots",
+        json={"name": "Music", "path": str(music_dir / "Music"), "managed": True, "create": True},
+    )
+    assert r.status_code == 422, r.text
+    assert "PUID/PGID" in r.json()["error"]["details"]["fields"]["path"][0]
+
+
 def test_create_empty_managed_library(client: TestClient, music_dir: Path) -> None:
     admin = complete_setup(client)
     target = music_dir / "Managed" / "Library"

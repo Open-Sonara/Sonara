@@ -128,3 +128,19 @@ def test_purge_sessions_task(db: Session, client: Any) -> None:
     db.commit()
     assert purge_sessions.run() == 1
     assert db.scalar(select(AuthSession)) is None
+
+
+def test_worker_processes_open_their_own_database_connections(db: Session) -> None:
+    # Prefork pool processes must not reuse connections inherited from the parent: one socket shared by several
+    # processes interleaves their queries ("connection in transaction status INTRANS").
+    from sonara.db.session import get_engine
+    from sonara.worker.app import _own_database_connections
+
+    engine = get_engine()
+    with engine.connect() as conn:
+        conn.execute(text("SELECT 1"))
+    assert engine.pool.checkedin() >= 1  # type: ignore[attr-defined]
+    _own_database_connections()
+    assert engine.pool.checkedin() == 0  # type: ignore[attr-defined]
+    with engine.connect() as conn:  # and the engine still works, with a new connection
+        assert conn.execute(text("SELECT 1")).scalar() == 1

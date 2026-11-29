@@ -153,7 +153,7 @@ async def events_socket(websocket: WebSocket, widget: str | None = None) -> None
         pass
     finally:
         events.bus.remove(sub)
-        with contextlib.suppress(RuntimeError):
+        with contextlib.suppress(RuntimeError, WebSocketDisconnect):  # the client may already be gone
             await websocket.close()
 
 

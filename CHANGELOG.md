@@ -4,6 +4,14 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [1.0.2] - 2026-11-28
+
+### Fixed
+- Worker processes open their own database connections. They used to inherit the parent's, so tasks running side by side could share one connection and fail ("connection in transaction status INTRANS", "server closed the connection unexpectedly").
+- A failing music service or module answers `424` instead of `502`, so the reason reaches the browser behind proxies such as Cloudflare, which replace `502` answers with their own page. The web app showed "The Sonara server is not reachable right now" instead of, for example, why YouTube refused a playlist.
+- Creating a library folder Sonara isn't allowed to write to says so and points at PUID/PGID, instead of failing with a server error.
+- A live-updates connection that the browser or a proxy already closed no longer logs an error.
+
 ## [1.0.1] - 2026-11-28
 
 ### Fixed

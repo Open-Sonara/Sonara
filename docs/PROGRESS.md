@@ -138,7 +138,7 @@ _Last updated: 2026-11-28_
 | 10c: Security review (independent) and fixes | ✅ | No critical/high findings; 2 medium and 7 low fixed, 2 documented (SECURITY.md) |
 | 10d: Web: accessibility (WCAG 2.2 AA), PWA (manifest, service worker, offline tracks), backups and maintenance UI | ✅ | axe checks (no serious/critical findings) with known gaps in web/docs/ACCESSIBILITY.md; offline limits in web/docs/OFFLINE.md |
 | 10e: Deployment guides (Portainer, Unraid, Synology, TrueNAS, Raspberry Pi), ARM64 CI smoke test, CI e2e library, documentation pass | ✅ | Guides and CI jobs done; no single-container Unraid template (multi-container app, documented); images publish when CI runs |
-| 10f: Version 1.0.0 (server, web, changelog) | ✅ | Released from main with Phases 1–26 and demo mode (tag `v1.0.0`, 2026-11-28); 1.0.1 fixes the Compose deployment with a blank `SONARA_SECRET_KEY` |
+| 10f: Version 1.0.0 (server, web, changelog) | ✅ | Released from main with Phases 1–26 and demo mode (tag `v1.0.0`, 2026-11-28); 1.0.1 fixes the Compose deployment with a blank `SONARA_SECRET_KEY`; 1.0.2: workers open their own database connections, service failures answer 424 (not 502, hidden by Cloudflare), a clear PUID/PGID message for library folders |
 
 ## Phases 11–16 (extended specification, 1.x)
 | Phase | Theme | Status |
