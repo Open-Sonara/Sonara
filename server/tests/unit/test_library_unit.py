@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from sonara.services.library.scanner import Exclusions, compile_glob, walk_root
-from sonara.services.library.tags import UnreadableAudio, read_metadata
+from sonara.services.library.tags import UnreadableAudio, read_metadata, write_tags
 from sonara.services.library.text import (
     featured_from_title,
     fold,
@@ -171,3 +171,20 @@ def test_unreadable_file(tmp_path: Path) -> None:
     path.write_bytes(b"this is not audio at all" * 10)
     with pytest.raises(UnreadableAudio):
         read_metadata(path)
+
+
+@pytest.mark.parametrize("maker", [make_wav, make_flac, make_mp3])
+def test_write_tags_in_each_format(tmp_path: Path, maker: object) -> None:
+    # WAV carries ID3 tags without mutagen's easy interface: downloads of the Internet Archive's WAV originals
+    # failed with "not a Frame instance" until frames were written directly.
+    path = maker(tmp_path / f"track.{maker.__name__.removeprefix('make_')}")  # type: ignore[operator, attr-defined]
+    assert write_tags(path, {"title": "Anthem Spin (Funk House)", "artist": "Nver Avetyan",
+                             "album": "Royalty Free Music", "albumartist": "Nver Avetyan", "tracknumber": "3/12",
+                             "website": "https://archive.org/details/royalty-free-music"})  # fmt: skip
+    meta = read_metadata(path)
+    assert (meta.title, meta.artists, meta.album) == (
+        "Anthem Spin (Funk House)",
+        ["Nver Avetyan"],
+        "Royalty Free Music",
+    )
+    assert (meta.album_artists, meta.track_number, meta.track_total) == (["Nver Avetyan"], 3, 12)

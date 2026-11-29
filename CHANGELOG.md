@@ -14,6 +14,7 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 - The web app uses pnpm 12.23 (was 9.15). The web image copies pnpm from pnpm's own image, because pnpm 12 is a native program that Corepack can't install, and CI uses `pnpm/action-setup@v6`. Contributors need pnpm 12: `npm install -g pnpm@12`.
 
 ### Fixed
+- Downloads of WAV and AIFF files, such as the Internet Archive's WAV originals, no longer fail with "Unexpected error: TypeError" when Sonara tags them: their ID3 tags are written directly. A tag that can't be written never fails a download. Splitting compilations into WAV tracks had the same problem.
 - The web player says it can play WAV and Ogg Vorbis, so those files stream as they are instead of being transcoded (which failed on servers without FFmpeg).
 
 ## [1.0.3] - 2026-11-29

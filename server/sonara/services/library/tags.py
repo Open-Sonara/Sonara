@@ -18,7 +18,7 @@ from typing import Any
 
 import mutagen
 from mutagen.flac import Picture
-from mutagen.id3 import ID3
+from mutagen.id3 import ID3, TALB, TIT2, TPE1, TPE2, TRCK, WOAR
 from mutagen.mp4 import MP4Tags
 
 from sonara.services.library.text import clean, split_artists
@@ -482,3 +482,38 @@ def read_metadata(path: Path) -> AudioMetadata:
     if not meta.duration_ms:
         _ffprobe(path, meta)
     return meta
+
+
+_ID3_TEXT = {"title": TIT2, "artist": TPE1, "album": TALB, "albumartist": TPE2, "tracknumber": TRCK}
+WRITABLE_TAGS = frozenset({*_ID3_TEXT, "website"})
+
+
+def write_tags(path: Path, values: dict[str, str]) -> bool:
+    """Write basic tags (``WRITABLE_TAGS``) in the file's own format; False when the format has no tags.
+
+    mutagen's easy interface covers MP3, FLAC, Ogg, Opus and MP4. WAV and AIFF files carry ID3 tags without it
+    (setting ``audio["title"]`` raises ``TypeError`` there), so their frames are written directly.
+    """
+    audio = mutagen.File(path, easy=True)
+    if audio is None:
+        return False
+    if audio.tags is None:
+        audio.add_tags()
+    if isinstance(audio.tags, ID3):
+        for key, value in values.items():
+            if key == "website":
+                audio.tags.setall("WOAR", [WOAR(url=value)])  # type: ignore[no-untyped-call]
+            elif key in _ID3_TEXT:
+                frame = _ID3_TEXT[key]
+                audio.tags.setall(frame.__name__, [frame(encoding=3, text=[value])])  # type: ignore[no-untyped-call]
+    else:
+        for key, value in values.items():
+            try:
+                audio[key] = value
+            except (
+                KeyError,
+                ValueError,
+            ):  # a key this format's easy interface doesn't map (e.g. MP4 website)
+                logger.debug("tag not supported", extra={"path": path.name, "tag": key})
+    audio.save()
+    return True

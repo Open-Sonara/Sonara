@@ -216,6 +216,7 @@ An audit of §36–39 against the code found parts that weren't built. This phas
 | `server/scripts/demo_library.py`: a library of made-up music for demos, screenshots and real-audio tests | ✅ | e2e Spectrum checks the visualizer's frequency bands with its album "Saltwater" |
 | More manifest rules in `docs/module-protocol-v1.json` (content groups, limits, static modules, asset types); the SDKs check them | ✅ | `test_module_protocol.py`; SDK protocol tests |
 | One-time imports ask what to do with missing tracks (check only, look for them, download confident matches); the Imports page explains "Import once" vs "Subscriptions"; link previews offer "Subscribe instead" | ✅ | `test_find_sources.py` (after-match tests), vitest `after-match.test.ts`, e2e `imports.spec`, `services.spec` |
+| WAV and AIFF downloads and compilation splits: tags written as ID3 frames (mutagen's easy interface rejected them); a tag failure never fails a download | ✅ | Unit test writes and reads WAV, FLAC and MP3 tags |
 | pnpm 12.23 (was 9.15): the lockfile pins pnpm itself; the web image copies pnpm from `ghcr.io/pnpm/pnpm` (no Corepack); CI on `pnpm/action-setup@v6` | ✅ | Lint, typecheck, 580 unit tests and the build pass locally with pnpm 12; no dependency needs a build script. The image build is first checked by the next Publish images run |
 
 ## Known gaps / decisions pending
