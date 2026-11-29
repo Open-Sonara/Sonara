@@ -1294,20 +1294,23 @@ publish a `workspace.updated` event (`{ what: "library" | "layout" | "panels" }`
 
 **Your Library.** Entries have keys: `liked`, `playlist:<id>`, `folder:<id>`, `album:<id>`, `artist:<id>`,
 `genre:<id>`, `page:<destination>` (later also `module:<module>:<destination>` and `wishlist`).
-- `GET /me/library?filter&sort&q&include_hidden` → `{ filter, sort, items: [{ key, kind (liked | playlist | smart_playlist | folder | album | artist | genre | page), id, title, subtitle, description, artwork_url, cover_urls, folder_id, position, pinned, creator, is_owner, track_count, duration_ms, added_at, last_played_at, play_count, hidden, actions, destination }] }`.
-  - Lists Liked Songs, your playlists and folders, playlists shared with you or saved, saved albums, followed (favorite) artists, and the genres and pages you added.
+- `GET /me/library?filter&sort&q&include_hidden` → `{ filter, sort, items: [{ key, kind (liked | playlist | smart_playlist | folder | album | artist | genre | page), id, title, subtitle, description, artwork_url, cover_urls, folder_id, position, pinned, creator, is_owner, track_count, duration_ms, added_at, last_played_at, play_count, hidden, actions, destination, year, followed, saved }] }`.
+  - Lists Liked Songs, your playlists and folders, playlists shared with you or saved, saved albums, saved artists and artists you follow for new releases (`POST /me/following`; one entry when both, `followed: true`, subtitle `Artist · Following`), and the genres and pages you added.
+  - Albums carry `year` (release year), `track_count` (tracks the library has) and `duration_ms` (their total length). `saved` marks saved albums, artists and playlists.
   - Pinned entries come first (in pin order), then the rest. Entries in folders carry `folder_id`: build the tree by walking the list.
   - `filter`: `all`, `playlists`, `albums`, `artists`, `genres`, `folders`, `smart`, `downloads`. "Downloads" returns what can be kept offline; each device filters it by what it has stored.
   - `sort`: `custom` (default), `recent_played`, `recent_added`, `alphabetical`, `creator`, `most_played`. Play counts come from listening with a context (playlists, Liked Songs) and from track statistics (albums, artists).
   - `actions` lists what the UI may offer (`play`, `shuffle`, `pin`/`unpin`, `rename`, `edit`, `move`, `share`, `duplicate`, `remove`, `delete`, `open`), already filtered by ownership and permissions. The backend still checks each action.
-- `POST /me/library/move { key, before?, after?, folder_id? }` → 204.
-  - Puts the entry before or after a sibling; with no neighbour it goes to the end. Pinned entries reorder among the pins.
+- `POST /me/library/move { key, before?, after?, folder_id?, pinned? }` → 204.
+  - Puts any entry (albums, artists, genres, shortcuts, Liked Songs, the wishlist and shared playlists too) before or after a sibling; with no neighbour it goes to the end. Pinned entries reorder among the pins.
   - Sending `folder_id` (null for the top level) moves your own playlist or folder into that folder. A folder can't go inside itself, and nesting is limited to 4 levels.
+  - `pinned: true` pins the entry next to `before`/`after` (pinned entries; none: the end of the pins); `pinned: false` unpins it next to unpinned siblings. Dragging into or out of the pinned area uses this.
   - Drag-and-drop and keyboard "move up/down/to folder" both use this.
+- `POST /me/library/liked { track_ids? | album_id? }` (`library.stream`) → `{ added }`: adds tracks, or an album's tracks, to Liked Songs (dropping them on Liked Songs).
 - `PUT /me/library/pins?key=` pins an entry (newest first; at most 50). `DELETE /me/library/pins?key=` unpins it.
 - `PUT /me/library/items?key=` adds an entry: a genre or page shortcut, or a saved album, artist or playlist. It also shows a hidden entry again.
-- `DELETE /me/library/items?key=` removes an entry. Shortcuts are removed; saved albums, artists and playlists are unsaved; shared playlists and Liked Songs are hidden. Your own playlists and folders return 409: move or delete them instead. Nothing deletes music.
-- `GET /me/library/recent?limit=` → recently played collections (playlists, albums, artists, Liked Songs).
+- `DELETE /me/library/items?key=` removes an entry. Shortcuts are removed; saved albums, artists and playlists are unsaved (an artist is unfollowed too); shared playlists, Liked Songs and the wishlist are hidden, and `PUT /me/library/items?key=liked` (or `wishlist`) brings them back. Your own playlists and folders return 409: move or delete them instead. Nothing deletes music.
+- `GET /me/library/recent?limit=` → recently played collections (playlists, albums, artists, Liked Songs). The sidebar shows them in its "Recently played" section.
 - `GET /me/library/destinations` → `{ items: [{ id, key, title, group (library | management | settings | administration), description, added }] }`. Only the pages your permissions allow are listed. The web app maps `id` to its routes.
 - Page entries (`kind: page`) carry the same object as `destination`: `{ id, key, title, group, description, added }`.
 
@@ -1330,7 +1333,7 @@ The **live layout** (what is on screen) is kept apart from **saved layouts** (na
 - Unknown keys and out-of-range values are refused with field errors (`config.left.width`).
 
 **Panels.** `PUT /me/workspace/panels/{panel}` merges and validates. Panels:
-- `library`: `{ filter, sort, expanded_folders }`. `expanded_folders` holds sidebar folder ids (UUIDs).
+- `library`: `{ filter, sort, expanded_folders, recent_open }`. `expanded_folders` holds sidebar folder ids (UUIDs); `recent_open` (default true) keeps the sidebar's "Recently played" section open.
 - `mobile_nav`: `{ tabs }`, 2–5 of `home`, `search`, `discover`, `library`, `now_playing`, `rewind`, `statistics`, `history`, `management`.
 - `top_nav`: `{ show_device_indicator }`.
 

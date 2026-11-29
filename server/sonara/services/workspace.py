@@ -1,7 +1,8 @@
 """Workspace customization (Phase 17): the "Your Library" sidebar, pins, shortcuts, layouts and panel state.
 
 The library sidebar lists what belongs to someone: Liked Songs, their playlists and folders, playlists shared
-with them or saved, saved albums, followed artists, and the genres, pages and module destinations they added.
+with them or saved, saved albums, saved and followed artists (one entry when both), and the genres, pages and
+module destinations they added. Recently played collections come from :func:`recent`.
 Every entry has a stable key (see :class:`sonara.models.UserSidebarItem`). Custom order is stored per key and
 relative to the entry's siblings (the top level, or one folder); entries that never moved keep a default order
 after the ordered ones. Folder membership of the user's own playlists and folders is the playlist's or folder's
@@ -26,6 +27,7 @@ from sonara.models import (
     Album,
     Artist,
     Favorite,
+    FollowedArtist,
     Genre,
     ListeningEvent,
     Playlist,
@@ -248,6 +250,7 @@ class LibraryPanel(_Strict):
         "custom"
     )
     expanded_folders: list[uuid.UUID] = Field(default_factory=list, max_length=200)
+    recent_open: bool = True  # the "Recently played" section of the sidebar is open
 
 
 MOBILE_TABS = ("home", "search", "discover", "library", "now_playing", "rewind", "statistics", "history",
@@ -512,6 +515,9 @@ class Item:
     hidden: bool = False
     actions: list[str] = field(default_factory=list)
     destination: Destination | None = None
+    year: int | None = None  # albums: release year
+    followed: bool = False  # artists: followed for new releases
+    saved: bool = False  # albums, artists and playlists: saved to the library (a favorite)
     _default: int = 0  # default order among siblings
 
 
@@ -553,6 +559,18 @@ def _album_stats(
         .group_by(Track.album_id)
     )  # fmt: skip
     return {aid: (last, int(count or 0)) for aid, last, count in rows if aid is not None}
+
+
+def _album_sizes(db: Session, ids: list[uuid.UUID]) -> dict[uuid.UUID, tuple[int, int | None]]:
+    """(tracks in the library, their total length in ms) per album."""
+    if not ids:
+        return {}
+    rows = db.execute(
+        select(Track.album_id, func.count(Track.id), func.sum(Track.duration_ms))
+        .where(Track.album_id.in_(ids))
+        .group_by(Track.album_id)
+    )
+    return {aid: (int(count), int(total) if total is not None else None) for aid, count, total in rows if aid}
 
 
 def _artist_stats(
@@ -618,36 +636,52 @@ def _collect(db: Session, user: User) -> list[Item]:
         if creator:
             actions.append("duplicate")
         added = None if own else favorites.get(("playlist", out.id))
+        saved_playlist = ("playlist", out.id) in favorites
         items.append(Item(key=f"playlist:{out.id}", kind="smart_playlist" if out.kind == "smart" else "playlist",
                           id=out.id, title=out.name, description=out.description or None,
                           subtitle=f"Playlist · {out.owner.display_name}", artwork_url=out.artwork_url,
                           cover_urls=out.cover_urls, folder_id=out.folder_id if own else None,
                           creator=out.owner.display_name, is_owner=own, track_count=out.entry_count,
                           duration_ms=out.duration_ms, added_at=added or out.created_at, actions=actions,
-                          _default=1000 + n))  # fmt: skip
+                          saved=saved_playlist, _default=1000 + n))  # fmt: skip
 
     album_ids = [eid for (etype, eid) in favorites if etype == "album"]
     album_stats = _album_stats(db, user, album_ids)
+    album_sizes = _album_sizes(db, album_ids)
     albums = list(db.scalars(select(Album).where(Album.id.in_(album_ids)))) if album_ids else []
     albums.sort(key=lambda a: favorites[("album", a.id)], reverse=True)
     for n, album in enumerate(albums):
         last, count = album_stats.get(album.id, (None, 0))
+        tracks, length = album_sizes.get(album.id, (album.total_tracks, None))
         items.append(Item(key=f"album:{album.id}", kind="album", id=album.id, title=album.title,
                           subtitle=f"Album · {album.album_artist.name}", creator=album.album_artist.name,
-                          artwork_url=artwork_url(album.artwork_id), track_count=album.total_tracks,
+                          artwork_url=artwork_url(album.artwork_id), track_count=tracks, duration_ms=length,
+                          year=album.release_year or album.original_year, saved=True,
                           added_at=favorites[("album", album.id)], last_played_at=last, play_count=count,
                           actions=["play", "shuffle", "pin", "remove", "open"] + (["edit"] if editor else []),
                           _default=5000 + n))  # fmt: skip
 
-    artist_ids = [eid for (etype, eid) in favorites if etype == "artist"]
+    # Artists saved to the library and artists followed for new releases (the artist page's Follow): one entry each,
+    # marked as followed when they are.
+    followed = {f.artist_id: f.created_at for f in db.scalars(
+        select(FollowedArtist).where(FollowedArtist.user_id == user.id, FollowedArtist.artist_id.is_not(None)))
+        if f.artist_id is not None}  # fmt: skip
+    saved_artists = {eid: when for (etype, eid), when in favorites.items() if etype == "artist"}
+    artist_ids = list(dict.fromkeys([*saved_artists, *followed]))
     artist_stats = _artist_stats(db, user, artist_ids)
     artists = list(db.scalars(select(Artist).where(Artist.id.in_(artist_ids)))) if artist_ids else []
-    artists.sort(key=lambda a: favorites[("artist", a.id)], reverse=True)
+
+    def artist_added(a: Artist) -> datetime:
+        return min(d for d in (saved_artists.get(a.id), followed.get(a.id)) if d is not None)
+
+    artists.sort(key=lambda a: (a.id not in saved_artists, -artist_added(a).timestamp()))
     for n, artist in enumerate(artists):
         last, count = artist_stats.get(artist.id, (None, 0))
+        follows = artist.id in followed
         items.append(Item(key=f"artist:{artist.id}", kind="artist", id=artist.id, title=artist.name,
-                          subtitle="Artist", creator=artist.name, artwork_url=artwork_url(artist.artwork_id),
-                          added_at=favorites[("artist", artist.id)], last_played_at=last, play_count=count,
+                          subtitle="Artist · Following" if follows else "Artist", creator=artist.name,
+                          artwork_url=artwork_url(artist.artwork_id), added_at=artist_added(artist), last_played_at=last,
+                          play_count=count, followed=follows, saved=artist.id in saved_artists,
                           actions=["play", "shuffle", "pin", "remove", "open"] + (["edit"] if editor else []),
                           _default=6000 + n))  # fmt: skip
 
@@ -825,13 +859,24 @@ def _move_into(db: Session, user: User, item: Item, folder_id: uuid.UUID | None)
 
 
 def move(db: Session, user: User, key: str, *, before: str | None = None, after: str | None = None,
-         folder_id: uuid.UUID | None = None, change_folder: bool = False) -> None:  # fmt: skip
+         folder_id: uuid.UUID | None = None, change_folder: bool = False, pinned: bool | None = None) -> None:  # fmt: skip
     """Put an entry before or after a sibling (no neighbour: at the end), optionally into another folder.
 
-    Pinned entries move within the pinned group. Neighbours that never had a custom position get one first, in
+    Every entry can be reordered in custom order; only your own playlists and folders go into folders. Pinned
+    entries move within the pinned group. ``pinned`` moves an entry into the pinned group (pinning it next to
+    ``before``/``after``, which are then pinned entries) or out of it (unpinning it next to unpinned siblings),
+    as dragging into or out of the pinned area does. Neighbours that never had a custom position get one first, in
     the order they are shown now.
     """
     item = _resolve(db, user, check_key(key))
+    if pinned is True and not item.pinned:
+        _pin_row(db, user, key)
+        item.pinned = True
+    elif pinned is False and item.pinned:
+        db.execute(delete(UserPinnedCollection).where(UserPinnedCollection.user_id == user.id,
+                                                      UserPinnedCollection.item_key == key))  # fmt: skip
+        db.flush()
+        item = _resolve(db, user, key)
     if item.pinned:
         _move_pin(db, user, key, before=before, after=after)
         _changed(db, user, "library")
@@ -890,17 +935,21 @@ def _move_pin(db: Session, user: User, key: str, *, before: str | None, after: s
     db.flush()
 
 
-def pin(db: Session, user: User, key: str) -> None:
-    """Pin an entry to the top of the library (newest pin first)."""
-    item = _resolve(db, user, check_key(key))
-    if item.pinned:
-        return
+def _pin_row(db: Session, user: User, key: str) -> None:
     pins = _pins(db, user)
     if len(pins) >= MAX_PINS:
         raise Conflict(f"You can pin at most {MAX_PINS} items.")
     db.add(UserPinnedCollection(user_id=user.id, item_key=key,
                                 position=key_between(None, pins[0].position if pins else None)))  # fmt: skip
     db.flush()
+
+
+def pin(db: Session, user: User, key: str) -> None:
+    """Pin an entry to the top of the library (newest pin first)."""
+    item = _resolve(db, user, check_key(key))
+    if item.pinned:
+        return
+    _pin_row(db, user, key)
     _changed(db, user, "library")
 
 
@@ -962,8 +1011,9 @@ def _unhide(db: Session, user: User, key: str) -> None:
 def remove(db: Session, user: User, key: str) -> None:
     """Take an entry out of the library sidebar. Never deletes music or playlists.
 
-    Shortcuts are removed; saved albums, artists and playlists are unsaved; playlists shared with you and Liked
-    Songs are hidden (add them back any time). Your own playlists and folders are deleted or moved instead.
+    Shortcuts are removed; saved albums, artists and playlists are unsaved (artists are unfollowed too);
+    playlists shared with you, Liked Songs and the wishlist are hidden (add them back any time from "Add library
+    shortcut"). Your own playlists and folders are deleted or moved instead.
     """
     from sonara.services import playback
 
@@ -974,6 +1024,9 @@ def remove(db: Session, user: User, key: str) -> None:
     if kind in ("album", "artist") or (kind == "playlist" and ("playlist", item.id) in _saved(db, user)):
         assert item.id is not None
         playback.set_favorite(db, user, kind, item.id, False)
+        if kind == "artist":
+            db.execute(delete(FollowedArtist).where(FollowedArtist.user_id == user.id,
+                                                    FollowedArtist.artist_id == item.id))  # fmt: skip
         db.execute(
             delete(UserSidebarItem).where(UserSidebarItem.user_id == user.id, UserSidebarItem.item_key == key)
         )
@@ -987,6 +1040,34 @@ def remove(db: Session, user: User, key: str) -> None:
                                                   UserPinnedCollection.item_key == key))  # fmt: skip
     db.flush()
     _changed(db, user, "library")
+
+
+def like_tracks(
+    db: Session, user: User, *, track_ids: list[uuid.UUID] | None = None, album_id: uuid.UUID | None = None
+) -> int:
+    """Add tracks (or an album's tracks) to Liked Songs, as dropping them on Liked Songs does. Returns how many
+    weren't liked yet."""
+    from sonara.services import playback
+
+    if album_id is not None:
+        if db.get(Album, album_id) is None:
+            raise NotFound("Album not found.")
+        ids = list(db.scalars(select(Track.id).where(Track.album_id == album_id)
+                              .order_by(Track.disc_number.nulls_first(), Track.track_number.nulls_last())))  # fmt: skip
+    else:
+        ids = list(dict.fromkeys(track_ids or []))
+    if not ids:
+        raise ValidationFailed({"track_ids": ["send tracks or an album"]})
+    known = set(db.scalars(select(Track.id).where(Track.id.in_(ids))))
+    if album_id is None and len(known) != len(ids):
+        raise NotFound("Track not found.")
+    liked = set(db.scalars(select(Favorite.entity_id).where(Favorite.user_id == user.id, Favorite.entity_type == "track",
+                                                           Favorite.entity_id.in_(ids))))  # fmt: skip
+    added = [i for i in ids if i in known and i not in liked]
+    for track_id in added:
+        playback.set_favorite(db, user, "track", track_id, True)
+    db.flush()
+    return len(added)
 
 
 def _saved(db: Session, user: User) -> set[tuple[str, uuid.UUID]]:
