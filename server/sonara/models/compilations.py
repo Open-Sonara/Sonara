@@ -53,6 +53,11 @@ class CompilationSource(UUIDPrimaryKey, Timestamps, Base):
         String(16), nullable=False, server_default="ready"
     )  # downloading|ready|failed
     error: Mapped[str | None] = mapped_column(Text)
+    # A link source's download was started by this import, and the file it created: only that file may be removed.
+    own_download: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    downloaded_file_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("audio_files.id", ondelete="SET NULL")
+    )
     created_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
 
     __table_args__ = (CheckConstraint("kind IN ('track', 'url')", name="kind"),)
@@ -68,6 +73,8 @@ class CompilationImport(UUIDPrimaryKey, Timestamps, Base):
     name: Mapped[str] = mapped_column(String(300), nullable=False)
     album: Mapped[str | None] = mapped_column(String(500))  # album name given to the tracks
     album_artist: Mapped[str | None] = mapped_column(String(500))
+    # chapters without an artist of their own are by the album artist (only when someone says so)
+    same_artist: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
     chapter_origin: Mapped[str | None] = mapped_column(String(16))  # where the current chapters came from
     mode: Mapped[str | None] = mapped_column(String(16))  # split | virtual (chosen when processing)
     # draft | processing | completed | failed | cancelled

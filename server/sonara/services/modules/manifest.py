@@ -145,7 +145,7 @@ COMPONENT_HEIGHT = (40, 1200, 160)  # minimum, maximum, default (embeds)
 REFRESH_S = (30, 86400, 300)  # minimum, maximum, default
 ASSET_PATH = r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,80}(/[A-Za-z0-9][A-Za-z0-9_.-]{0,80}){0,3}$"
 PROVIDER_CAPABILITIES = ("track_search", "album_search", "artist_search", "playlist_import", "catalog_metadata",
-                         "artwork", "music_videos", "audio_previews", "recommendations")  # fmt: skip
+                         "artwork", "music_videos", "audio_previews", "recommendations", "tracklists")  # fmt: skip
 SONARA_PERMISSIONS = ("library.view", "library.stream", "library.manage", "library.scan", "metadata.edit",
                       "playlists.create", "imports.create", "acquisition.request", "acquisition.approve",
                       "system.view", "system.manage")  # fmt: skip

@@ -29,6 +29,7 @@ class Capability(StrEnum):
     LIBRARY_IMPORT = "library_import"
     HISTORY_IMPORT = "history_import"
     OAUTH = "oauth"
+    TRACKLISTS = "tracklists"  # tracklists (chapters) of long recordings, for the compilation importer
 
 
 class ProviderError(Exception):
@@ -171,6 +172,11 @@ class Provider:
 
     def get_preview(self, track_id: str) -> str | None:
         raise self._unsupported("get_preview")
+
+    def get_tracklist(self, *, url: str | None, title: str, duration_ms: int | None,
+                      artist: str | None) -> list[dict[str, Any]]:  # fmt: skip
+        """Chapters (start, end, title, artist) of a long recording, from a link or its title."""
+        raise self._unsupported("get_tracklist")
 
     def resolve_playback(self, track_id: str) -> str:
         raise self._unsupported("resolve_playback")

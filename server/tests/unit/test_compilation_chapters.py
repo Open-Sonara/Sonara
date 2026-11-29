@@ -88,3 +88,60 @@ def test_durations() -> None:
     parsed = c.from_durations([180_000, 200_000], ["A", "B"], ["X", None])
     assert [(x.start_ms, x.end_ms, x.title, x.artist) for x in parsed.chapters] == [
         (0, 180_000, "A", "X"), (180_000, 380_000, "B", None)]  # fmt: skip
+
+
+def test_durations_are_uncertain() -> None:
+    parsed = c.from_durations([180_000, 200_000])
+    assert all(x.uncertain for x in parsed.chapters) and parsed.times == "lengths"
+    checked = c.normalize(parsed.chapters, 380_000)
+    assert all(x["uncertain"] for x in checked.chapters)
+
+
+ALBUM = """1. Opening 3:42
+2. Artist Two - Second Song 4:05
+3. Third Song (2:58)
+"""
+
+
+def test_album_tracklist_with_lengths() -> None:
+    # Times that don't increase are lengths: each track starts where the previous one ends.
+    parsed = c.parse_tracklist(ALBUM)
+    assert parsed.times == "lengths" and "don't increase" in parsed.warnings[0]
+    assert [(x.start_ms, x.end_ms, x.title, x.artist, x.uncertain) for x in parsed.chapters] == [
+        (0, 222_000, "Opening", None, True), (222_000, 467_000, "Second Song", "Artist Two", True),
+        (467_000, 645_000, "Third Song", None, True)]  # fmt: skip
+    checked = c.normalize(parsed.chapters, 645_000)
+    assert [x["end_ms"] for x in checked.chapters] == [222_000, 467_000, 645_000] and not checked.errors
+
+    # Increasing trailing times that add up to about the recording's length are lengths too ...
+    rising = "1. A 2:00\n2. B 3:00\n3. C 4:00"
+    assert c.parse_tracklist(rising, duration_ms=545_000).times == "lengths"
+    # ... but not without the length, or when they don't add up: then they are start times.
+    assert c.parse_tracklist(rising).times == "starts"
+    assert c.parse_tracklist(rising, duration_ms=3_600_000).times == "starts"
+    # 0:00 is never a length; leading increasing times are starts (the spec's formats keep working).
+    assert c.parse_tracklist("0:00 A\n3:00 B\n2:00 C").times == "starts"
+    assert c.parse_tracklist(SPEC).times == "starts"
+    # Asking explicitly wins either way.
+    assert c.parse_tracklist(ALBUM, times="starts").times == "starts"
+    forced = c.parse_tracklist(rising, times="lengths")
+    assert [x.start_ms for x in forced.chapters] == [0, 120_000, 300_000] and not forced.warnings
+    # Bare lengths, one per line.
+    bare = c.parse_tracklist("3:42\n4:05\n2:58")
+    assert bare.times == "lengths" and [x.title for x in bare.chapters] == ["Track 1", "Track 2", "Track 3"]
+    assert c.detect(ALBUM).times == "lengths"
+
+
+def test_looks_like_lengths() -> None:
+    assert (
+        c.looks_like_lengths([222_000, 245_000, 178_000], trailing=False, duration_ms=None)
+        == "they don't increase"
+    )
+    assert (
+        c.looks_like_lengths([1000, 2000], trailing=True, duration_ms=3000)
+        == "they add up to the recording's length"
+    )
+    assert c.looks_like_lengths([1000, 2000], trailing=False, duration_ms=3000) is None
+    assert c.looks_like_lengths([0, 2000, 1000], trailing=True, duration_ms=None) is None
+    assert c.looks_like_lengths([5_000_000, 1000], trailing=True, duration_ms=None) is None  # over an hour
+    assert c.looks_like_lengths([1000], trailing=True, duration_ms=1000) is None

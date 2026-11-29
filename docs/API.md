@@ -280,7 +280,7 @@ What guests can't do answers `403 demo_restricted` with `details.feature`:
 | `public_sharing` | Playlists other than `private` (create, update, smart playlists), `PUT /playlists/{id}/members/{user}`, `POST/PATCH /me/widgets`, widget templates, `PUT /me/public-profile` |
 | `account` | `POST /auth/password`, two-step sign-in setup, `POST /auth/oidc/link`, changing the email in `PATCH /me`, `POST /me/api-keys`, Spotify and TIDAL account linking (`…/authorize`, `…/complete`) |
 | `paid_services` | `POST /recognition/listen` uses recognition modules only (refused when there are none) |
-| `shared_changes` | `POST /tracks/{id}/lyrics/fetch`, `POST /tracks/{id}/original/search`, `POST /compilations/{id}/process` |
+| `shared_changes` | `POST /tracks/{id}/lyrics/fetch`, `POST /tracks/{id}/original/search`, `POST /compilations/{id}/process`, `POST /compilations/{id}/materialize` |
 
 **The demo playlist** (`SONARA_DEMO_PLAYLIST`, at most `SONARA_DEMO_PLAYLIST_MAX_TRACKS` tracks): with the guest cleanup, every ten minutes, Sonara makes sure the first administrator is subscribed to that link (a YouTube playlist or channel, a Jamendo, Internet Archive or SoundCloud playlist, or a feed; not Spotify) with automatic downloads, that downloads are authorized from that playlist only, and that its playlist is visible to everyone. Once the first sync knows the source's title, the playlist is named after it. `features.demo.playlist` is then `{ id, name }` for everyone (the web app links to it from the guest banner); administrators also get `features.demo.playlist_status` (`{ state: off | waiting | error | ready, message?, playlist_id?, name? }`).
 
@@ -1595,11 +1595,16 @@ Phase 20. Turns long recordings into tracks: album compilations, continuous DJ m
 **Sources:**
 - A track already in the library. Its embedded chapters (read with ffprobe) or a `.cue` file next to it are used when present.
 - An authorized link. Its video chapters, or timestamps in its description, are read first. The audio is downloaded through the acquisition engine, where authorized sources and approvals apply (`acquisition.request`). It becomes the source when it arrives in the library.
+  - The link's uploader is never taken for the artist; only an artist the service itself names becomes the album artist.
+  - When the library already has the link's audio (the download job is `skipped`) or another request's download is reused, the file isn't this import's own: `source.removable` stays `false`.
+- With the setting `enabled` off, new imports, processing and `materialize` answer 403 `{ details: { reason: "disabled" } }`. Existing imports stay readable and can be deleted.
 
 **Chapters:**
 - Each chapter is `{ start_ms, end_ms, title, artist, album, excluded, uncertain }`. Exclude intros, adverts or outros.
 - When a source only gives starts, each chapter ends at the next start, and the last at the recording's end.
-- Detected boundaries (silence) are marked `uncertain`. Continuous mixes rarely have clean gaps, so check them.
+- Album tracklists that give lengths (`1. Title 3:42`) are read as lengths: each track starts where the previous one ends. `times: auto` picks lengths when the times don't increase, or when times after the titles add up to about the recording's length (within 15 s or 3 %); `starts` and `lengths` choose explicitly. The response's `times` says which was used.
+- Boundaries that were worked out rather than given are marked `uncertain`: silences, transitions, album or pasted lengths. Continuous mixes rarely have clean gaps, so check them.
+- A chapter's artist is the one its tracklist, CUE sheet or chapter data names. Without one it is the album artist only when `same_artist` is set ("every song is by the album artist"); otherwise the track is `Unknown Artist`. All tracks of an import share one album artist: the import's, the artist every chapter shares, or `Various Artists`.
 
 **Processing** happens in the background and makes a playlist in the original order and a report. There are two modes:
 - **`virtual`:** each chapter becomes a track that plays its span of the original. Nothing is copied, and the original keeps its continuous listening.
@@ -1609,34 +1614,40 @@ Phase 20. Turns long recordings into tracks: album compilations, continuous DJ m
 - **`split`:** each chapter is cut into its own file with FFmpeg, tagged and checked for duplicates against the library (checksum and fingerprint), then stored in a writable library with its folder template. Needs FFmpeg and `library.manage`.
   - Copy mode keeps the original codec. `accurate` re-encodes lossy sources for exact boundaries; lossless sources always become FLAC.
   - Duplicates are not stored again; the playlist uses the existing track.
-  - Songs without a named artist are queued for recognition, and new tracks for MusicBrainz enrichment.
+  - Songs without a confident artist are queued for recognition, and new tracks for MusicBrainz enrichment. Virtual parts own no file to listen to, so they are identified once they become files.
+- `materialize` makes a split import (`options.materialize_of`) of the parts that are still virtual, without a second playlist. When a part becomes a file, its virtual track is folded into it: playlist entries, likes, ratings, statistics and history move, and the virtual track is deleted. Parts that couldn't be made stay virtual. The virtual import's report gets `materialized_into`.
 
 **The original:**
 - It is kept by default.
 - `archive` moves it out of the library to `<data>/compilations/archive` (writable libraries only).
-- `remove` deletes it, only when Sonara downloaded it for this import. A file you already owned is never deleted.
+- `remove` deletes only the file this import's own download created (`source.removable`). A file the library already had is never deleted, even when a link points to it.
+- Either happens only after every chapter that isn't excluded was made (or found as a duplicate) and its file is still there, and only when the run wasn't cancelled. Otherwise the original is kept and the report says why (`original: "kept, because 1 of 3 chapters weren't made"`, `original_requested`, `verified: false`).
 
 **Endpoints:**
 
 | Endpoint | What it does |
 |----------|--------------|
 | `GET /compilations` | Your imports (all of them with `library.manage`) |
+| `GET /compilations/options` | `{ enabled, default_mode: virtual \| split, ffmpeg, min_segment_s, tracklist_providers: [{ id, name }] }`: what the importer can do here. The process dialog starts on `default_mode`. |
 | `POST /compilations { track_id \| url, name? }` | Start an import (201) |
 | `GET /compilations/{id}` | The import, see below |
-| `PATCH /compilations/{id} { name?, album?, album_artist? }` | Edit the import |
+| `PATCH /compilations/{id} { name?, album?, album_artist?, same_artist? }` | Edit the import. `same_artist`: chapters without an artist are by the album artist. |
 | `PUT /compilations/{id}/chapters { chapters }` | Save the edited chapters all at once. Overlaps (`chapters.N.start_ms`) and spans past the end are refused; fields a GET returned may be sent back. → `{ compilation, warnings, errors }` |
-| `POST /compilations/{id}/parse { text, format: auto \| timestamps \| cue \| json }` | Chapters from a pasted tracklist, CUE sheet or JSON chapter file. → `{ compilation, warnings, errors }` |
+| `POST /compilations/{id}/parse { text, format: auto \| timestamps \| cue \| json, times: auto \| starts \| lengths }` | Chapters from a pasted tracklist, CUE sheet or JSON chapter file. → `{ compilation, warnings, errors, times: starts \| lengths }` |
 | `POST /compilations/{id}/from-source { kind: chapters \| cue \| description }` | Use the chapter information found with the source again |
-| `POST /compilations/{id}/detect { method: silence \| album \| durations, album_id?, durations_ms?, noise_db?, min_silence_ms? }` | Boundaries from silences (FFmpeg `silencedetect`; uncertain), from an album's track lengths, or from given lengths |
+| `POST /compilations/{id}/detect { method: silence \| transitions \| album \| durations, album_id?, durations_ms?, noise_db?, min_silence_ms?, min_length_s? }` | Boundaries from silences (FFmpeg `silencedetect`), from transitions and acoustic changes in the sound (`transitions`, see below), from an album's track lengths, or from given lengths. All uncertain. 503 without FFmpeg for `silence` and `transitions`. |
+| `POST /compilations/{id}/from-provider { provider }` | Chapters from a module that supplies tracklists (`tracklists` provider capability, `get_tracklist` operation). 404 for an unknown provider or no tracklist, 424 when the module fails. `chapter_origin` becomes `provider`. |
 | `POST /compilations/{id}/process { mode: virtual \| split, root_id?, original: keep \| archive \| remove, create_playlist, accurate, skip_duplicates }` | → 202, status `processing`. Errors: 409 while the link is still downloading; 503 for `split` without FFmpeg. |
-| `POST /compilations/{id}/materialize { root_id? }` | Turn a finished virtual import into files (a new split import) |
+| `POST /compilations/{id}/materialize { root_id? }` | Turn a finished virtual import's remaining parts into files (a new split import; 202). 409 while one is running or when every part is already a file. Not for demo guests. |
 | `POST /compilations/{id}/cancel` | Cancel processing |
 | `DELETE /compilations/{id}?remove_virtual_tracks=` | Delete the import record. Files and playlists stay; with `remove_virtual_tracks` its virtual tracks (which own no file) go too, with the album and artists made for them once nothing else uses them. |
 
 `GET /compilations/{id}` returns:
 - `{ id, name, album, album_artist, chapter_origin, mode, status (draft | processing | completed | failed | cancelled), options, playlist_id, report, error, source, chapters, … }`.
-- `chapter_origin` says where the current chapters came from: `chapters` (embedded or video chapters), `cue`, `description`, `tracklist` (pasted timestamps), `json`, `album` (an album's track lengths), `durations` (pasted lengths), `silence`, or `manual` (saved from the editor).
-- `source` is `{ kind, track_id, url, provider, download_job_id, title, duration_ms, status (downloading | ready | failed), error, stream_url, has: { chapters, cue, description }, description }`.
+- `chapter_origin` says where the current chapters came from: `chapters` (embedded or video chapters), `cue`, `description`, `tracklist` (pasted timestamps), `json`, `album` (an album's track lengths), `durations` (pasted lengths), `silence`, `transitions`, `provider` (a tracklist module), or `manual` (saved from the editor).
+- `same_artist`: chapters without an artist are by the album artist.
+- `source` is `{ kind, track_id, url, provider, download_job_id, title, duration_ms, status (downloading | ready | failed), error, stream_url, has: { chapters, cue, description }, description, removable }`. `removable`: the file was downloaded by this import itself.
+- `report` (after processing): `{ mode, created, duplicates, failed, excluded, playlist_id, original, original_requested?, verified?, root?, unidentified, recognition_queued, retired_virtual?, cancelled? }`.
 - Each chapter also has `id`, `position`, `status` (pending, done, duplicate, failed, skipped), `track_id` and `error`.
 
 **Tracklist formats:**
@@ -1649,9 +1660,11 @@ Phase 20. Turns long recordings into tracks: album compilations, continuous DJ m
 - brackets, en and em dashes, `|` and bullets
 - fractions such as `00:01:02.500`
 
+**Transitions** (`method: transitions`): the recording is decoded with FFmpeg to 8 kHz mono PCM and cut into half-second frames (loudness and a 16-band spectral shape, computed with numpy). Boundaries are the strongest peaks of a novelty curve (how different the 10 s before and after a moment sound) plus loudness dips, at least `min_length_s` apart (default 60 s, never below `min_segment_s`). They are guesses: when fewer than half sit at a pause, a warning says the recording sounds like a continuous mix whose songs blend together.
+
 CUE sheets use `TRACK`/`TITLE`/`PERFORMER`/`INDEX 01`. JSON chapter files can be a list of `{start, end?, title, artist?}` (seconds or `hh:mm:ss`), ffprobe's `{"chapters": [{start_time, end_time, tags.title}]}`, yt-dlp chapters, or `start_ms`/`end_ms`.
 
-**Settings group `compilations`** (`library.manage`): `{ "enabled": true, "default_mode": "virtual", "min_segment_s": 10, "silence_noise_db": -40, "silence_min_ms": 1500 }`.
+**Settings group `compilations`** (`library.manage`): `{ "enabled": true, "default_mode": "virtual", "min_segment_s": 10, "silence_noise_db": -40, "silence_min_ms": 1500 }`. `enabled` off refuses new imports, processing and `materialize` (403); `default_mode` is where the process dialog starts.
 
 ## External discovery, wishlist and original recordings ✅ (`library.stream`)
 
