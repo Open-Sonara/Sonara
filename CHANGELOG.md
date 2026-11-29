@@ -5,6 +5,7 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 ## [Unreleased]
 
 ### Added
+- Downloads: pick several (or a whole tab, even beyond the loaded page) and retry, approve, cancel or remove them at once (`POST /downloads/bulk`).
 - `server/scripts/demo_library.py` makes a library of made-up music (synthesized tracks, covers, fictional artists, synchronized lyrics) for demo servers, screenshots and tests that need real audio.
 - One-time imports ask what to do with the tracks you don't have: only check your library, look for them (you review what was found), or download the confident matches from authorized sources (YouTube playlist imports download their own missing videos). It runs once when matching finishes, and the notification says what was found and queued. API: `after_match` on every import route; link previews say whether the link can also be followed as a subscription (`subscribable`), and the page offers "Subscribe instead".
 - The module protocol description (`docs/module-protocol-v1.json`) states more of the manifest rules, and the SDKs check them: which groups show content and which take blocks only (Rewind cards), refresh and component height limits, what a static module can't have, and the asset content types and path pattern.
