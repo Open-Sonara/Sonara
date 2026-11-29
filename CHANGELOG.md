@@ -6,6 +6,7 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 
 ### Added
 - Your Library: **dividers**, lines to group your entries. Add one from + → "Add divider" (at the top), or from an entry's menu → "Add divider below", then drag it where you want it; its menu removes it. They show in your own order (`POST /me/library/dividers`).
+- YouTube subscriptions link each entry's video to its track whenever they sync, so **Sync now** links the videos of entries from before: the songs downloaded from them play their video in sync, and songs the subscription matched in your library get it as their music video. The sync history says how many were linked.
 - Your Library: right-clicking the list outside an entry offers what + does: create a playlist, smart playlist, folder or divider, import, subscribe, add a shortcut.
 
 ### Changed

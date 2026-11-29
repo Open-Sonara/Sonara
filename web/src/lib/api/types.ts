@@ -1155,6 +1155,8 @@ export interface SyncRun {
   matched: number;
   queued: number;
   unavailable: number;
+  /** YouTube subscriptions: videos linked to their tracks by this sync. */
+  videos_linked?: number;
   error: string | null;
   created_at: ISODateTime;
   started_at: ISODateTime | null;

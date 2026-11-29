@@ -54,8 +54,11 @@ def is_art_track(uploader: str | None) -> bool:
 
 
 def link_source_video(db: Session, track: Track, video_id: str, *, title: str | None, uploader: str | None,
-                      channel_id: str | None = None, duration_s: int | None = None) -> TrackVideoLink | None:  # fmt: skip
-    """Link the YouTube video a track was downloaded from (None when videos are off or it's an art track)."""
+                      channel_id: str | None = None, duration_s: int | None = None,
+                      same_recording: bool = True) -> TrackVideoLink | None:  # fmt: skip
+    """Link the YouTube video a track was downloaded from (None when videos are off or it's an art track), confirmed.
+    ``same_recording`` (the audio came from it, so it plays in sync) is left off for a video only known to be the
+    same song, such as a subscription's video matched to a file you already had."""
     from sonara.services.videos import service
 
     if not _VIDEO_ID.match(video_id) or not service.settings(db).enabled or is_art_track(uploader):
@@ -67,10 +70,46 @@ def link_source_video(db: Session, track: Track, video_id: str, *, title: str | 
                                artist=", ".join(artists) or None, kind=service.kind_from_title(video_title, official=official),
                                official=official, channel=(uploader or "")[:200] or None, channel_id=channel_id,
                                duration_ms=duration_s * 1000 if duration_s else None)  # fmt: skip
-    row = service.link(db, track.id, video, status="confirmed", confidence=1.0, same_recording=True)
-    if row.status != "rejected":
+    row = service.link(db, track.id, video, status="confirmed", confidence=1.0, same_recording=same_recording)
+    if row.status != "rejected" and same_recording:
         row.same_recording = True  # the audio came from this video: it plays in sync
     return row
+
+
+def link_subscription_videos(
+    db: Session, entries: list[tuple[uuid.UUID, str, str, str | None, str | None]]
+) -> int:
+    """Link the YouTube videos of a subscription's entries to their tracks: ``(track_id, video_id, title, uploader,
+    channel_id)`` each. A track whose audio came from its video plays it in sync; a track the entry matched in the
+    library gets it as its video (a different recording, maybe). Already linked or rejected ones are left alone.
+    Returns how many were linked."""
+    from sonara.services.videos import service
+
+    todo = [e for e in entries if _VIDEO_ID.match(e[1])]
+    if not todo or not service.settings(db).enabled:
+        return 0
+    ids = list({e[1] for e in todo})
+    known: set[tuple[uuid.UUID, str]] = {(t, r) for t, r in db.execute(
+        select(TrackVideoLink.track_id, MusicVideo.source_ref).join(MusicVideo, MusicVideo.id == TrackVideoLink.video_id)
+        .where(MusicVideo.source_kind == "youtube", MusicVideo.source_ref.in_(ids))
+    ).all()}  # fmt: skip
+    downloaded = {(t, k) for t, k in db.execute(
+        select(AudioFile.track_id, AudioFile.source_key)
+        .where(AudioFile.source_key.in_([SOURCE_PREFIX + i for i in ids]), AudioFile.status == "present")
+    ).all()}  # fmt: skip
+    linked = 0
+    for track_id, video_id, title, uploader, channel_id in todo:
+        if (track_id, video_id) in known:
+            continue
+        track = db.get(Track, track_id)
+        if track is None:
+            continue
+        same = (track_id, SOURCE_PREFIX + video_id) in downloaded
+        if link_source_video(db, track, video_id, title=title, uploader=uploader, channel_id=channel_id,
+                             same_recording=same) is not None:  # fmt: skip
+            linked += 1
+            known.add((track_id, video_id))
+    return linked
 
 
 # --- the cover ------------------------------------------------------------------------------------------------

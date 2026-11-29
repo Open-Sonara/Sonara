@@ -265,6 +265,8 @@ class _Item:
     isrc: str | None = None
     explicit: bool | None = None
     unavailable: bool = False
+    uploader: str | None = None
+    channel_id: str | None = None
 
 
 def _enumerate(db: Session, sub: SourceSubscription) -> tuple[str, list[_Item]]:
@@ -287,7 +289,8 @@ def _enumerate(db: Session, sub: SourceSubscription) -> tuple[str, list[_Item]]:
         title, artists = _metadata(media)
         items.append(
             _Item(media.ref.id, media.ref.canonical_url, title, artists, media.album,
-                  media.duration_s * 1000 if media.duration_s else None, unavailable=_is_unavailable(media))
+                  media.duration_s * 1000 if media.duration_s else None, unavailable=_is_unavailable(media),
+                  uploader=media.uploader, channel_id=media.channel_id)
         )  # fmt: skip
     return collection.title, items
 
@@ -646,8 +649,19 @@ def _sync(db: Session, sub: SourceSubscription, run: SourceSyncRun) -> None:
         if _link_job(entry, request.job) == "acquiring":
             run.queued += 1
     db.flush()
+    videos = 0
+    if sub.provider == "youtube":
+        # Every sync (so syncing again catches up older entries): each entry's video becomes its track's video.
+        from sonara.services.videos import sources as video_sources
+
+        by_id = {i.item_id: i for i in items}
+        videos = video_sources.link_subscription_videos(db, [
+            (e.track_id, e.item_id, e.title, by_id[e.item_id].uploader if e.item_id in by_id else None,
+             by_id[e.item_id].channel_id if e.item_id in by_id else None)
+            for e in existing.values() if e.track_id is not None and e.removed_at is None
+        ])  # fmt: skip
     rebuild_playlist(db, sub)
-    run.report = {"source_title": source_title, "entries": len(seen)}
+    run.report = {"source_title": source_title, "entries": len(seen), "videos_linked": videos}
     run.heartbeat_at = utcnow()
 
 

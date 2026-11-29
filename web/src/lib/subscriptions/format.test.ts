@@ -83,6 +83,7 @@ describe("statuses and sync runs", () => {
     expect(countsSummary({})).toBeNull();
     expect(syncRunSummary(run({ added: 3, removed: 1, queued: 2 }))).toBe("3 added · 1 removed · 2 queued for download");
     expect(syncRunSummary(run())).toBe("No changes");
+    expect(syncRunSummary(run({ matched: 2, videos_linked: 12 }))).toBe("2 matched · 12 videos linked");
     expect(syncRunSummary(run({ state: "failed" }))).toBe("—");
     expect(syncRunSummary(run({ state: "running" }))).toBe("Checking the source…");
   });

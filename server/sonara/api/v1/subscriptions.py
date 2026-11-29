@@ -112,6 +112,7 @@ class SyncRunOut(Schema):
     matched: int
     queued: int
     unavailable: int
+    videos_linked: int = 0
     error: str | None
     created_at: UTCDateTime
     started_at: UTCDateTime | None
@@ -119,9 +120,11 @@ class SyncRunOut(Schema):
 
     @classmethod
     def from_run(cls, r: SourceSyncRun) -> SyncRunOut:
+        report = r.report if isinstance(r.report, dict) else {}
         return cls(
             id=r.id, trigger=r.trigger, state=r.state, added=r.added, removed=r.removed,
-            reordered=r.reordered, matched=r.matched, queued=r.queued, unavailable=r.unavailable, error=r.error,
+            reordered=r.reordered, matched=r.matched, queued=r.queued, unavailable=r.unavailable,
+            videos_linked=int(report.get("videos_linked") or 0), error=r.error,
             created_at=r.created_at, started_at=r.started_at, finished_at=r.finished_at,
         )  # fmt: skip
 

@@ -236,6 +236,7 @@ export function syncRunSummary(run: SyncRun): string {
       ["matched", run.matched],
       ["queued for download", run.queued],
       ["unavailable", run.unavailable],
+      [run.videos_linked === 1 ? "video linked" : "videos linked", run.videos_linked ?? 0],
     ] as const
   )
     .filter(([, n]) => n > 0)

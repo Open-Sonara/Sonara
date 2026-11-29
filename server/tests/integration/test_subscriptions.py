@@ -307,3 +307,36 @@ def test_playlist_can_hide_tracks_not_in_the_library(
         assert titles(available=True, sort=sort) == ["Midnight City"]
     assert run_jobs(db) == ["completed", "completed"]
     assert titles(available=True) == ["Midnight City", "Afterglow", "Low Tide"]
+
+
+def test_syncing_links_the_entries_videos(setup: dict[str, Any], catalog: FakeProvider, db: Session) -> None:
+    from sonara.models import MusicVideo, Track, TrackVideoLink
+
+    admin: ApiClient = setup["admin"]
+    grant(admin, "playlist", URL)
+    catalog.add(V1, "Midnight City", uploader="M83", artist="M83", track="Midnight City", duration_s=200)
+    set_source(catalog, V1, V2)
+    sub = subscribe(admin, acquisition_mode="automatic")
+    run_syncs(db)
+    assert run_jobs(db) == ["completed"]
+    # Downloaded before Sonara linked videos, as older subscriptions were.
+    db.execute(TrackVideoLink.__table__.delete())
+    db.commit()
+    assert admin.post(f"/api/v1/subscriptions/{sub['id']}/sync").status_code == 202
+    assert run_syncs(db) == ["completed"]
+    history = admin.get(f"/api/v1/subscriptions/{sub['id']}/history").json()["items"]
+    assert history[0]["videos_linked"] == 2
+    db.expire_all()
+    rows = db.execute(
+        select(Track.title, MusicVideo.source_ref, TrackVideoLink.status, TrackVideoLink.same_recording)
+        .join(TrackVideoLink, TrackVideoLink.track_id == Track.id)
+        .join(MusicVideo, MusicVideo.id == TrackVideoLink.video_id)
+    ).all()
+    # The download plays its video in sync; the song matched in the library gets its video as another recording.
+    assert sorted(tuple(r) for r in rows) == [
+        ("Afterglow", V2, "confirmed", True),
+        ("Midnight City", V1, "confirmed", False),
+    ]
+    admin.post(f"/api/v1/subscriptions/{sub['id']}/sync")
+    run_syncs(db)
+    assert admin.get(f"/api/v1/subscriptions/{sub['id']}/history").json()["items"][0]["videos_linked"] == 0
