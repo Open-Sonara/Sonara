@@ -700,6 +700,8 @@ export interface PlaylistEntry {
   track: ApiTrack | null;
   unavailable_title: string | null;
   unavailable_artist: string | null;
+  /** Phase 27: a slot naming a recording found outside the library; it fills in once the music is imported. */
+  external?: { recording_id: UUID; title: string; artists: string[]; album: string | null; artwork_url: string | null; preview_url: string | null; links: ExternalLink[] } | null;
 }
 
 export type PlaylistEntrySort = "position" | "title" | "artist" | "album" | "duration" | "added";
@@ -3559,6 +3561,8 @@ export interface ExternalRecording {
   genres: string[];
   links: ExternalLink[];
   local_track_id: UUID | null;
+  /** Phase 27: MusicBrainz can be asked for its music video (it has an ISRC or a MusicBrainz id). */
+  can_find_video?: boolean;
 }
 
 export interface DiscoveryCandidate {
@@ -3622,6 +3626,20 @@ export interface ExternalDiscoveryPreferences {
 
 export type WishlistStatus = "interested" | "searching" | "source_available" | "awaiting_approval" | "queued" | "processing" | "added" | "unavailable" | "dismissed";
 
+/** Phase 27: a source the last search found for a wishlist entry; only `authorized` ones can be requested. */
+export interface WishlistSourceCandidate {
+  url: string;
+  provider: string;
+  provider_name: string;
+  title: string;
+  artist: string | null;
+  channel: string | null;
+  duration_s: number | null;
+  score: number;
+  authorized: boolean;
+  note: string | null;
+}
+
 export interface WishlistEntry {
   id: UUID;
   title: string;
@@ -3639,6 +3657,29 @@ export interface WishlistEntry {
   related_track_id: UUID | null;
   created_at: ISODateTime;
   resolved_at: ISODateTime | null;
+  source_candidates?: WishlistSourceCandidate[];
+  searched_at?: ISODateTime | null;
+  automatic?: boolean;
+}
+
+/** Phase 27: what each music service can supply to Discover, or why it can't. */
+export interface DiscoverySourceInfo {
+  id: string;
+  name: string;
+  discovery: boolean;
+  enabled: boolean;
+  offers: string[];
+  reason: string | null;
+}
+
+export interface DiscoverySources {
+  items: DiscoverySourceInfo[];
+  signals: { languages: boolean; eras: boolean; similar_songs: boolean; moods: boolean; periods: boolean };
+}
+
+export interface RecordingVideos {
+  items: { source: string; video_id: string; url: string; embed_url: string }[];
+  reason: string | null;
 }
 
 export interface FollowedArtist {
@@ -3661,13 +3702,13 @@ export interface OriginalInfo {
   wishlist: WishlistEntry | null;
 }
 
-export type AcquisitionRuleKind = "recommendations" | "followed_releases" | "genres" | "originals";
+export type AcquisitionRuleKind = "recommendations" | "followed_releases" | "genres" | "originals" | "creator_catalogs";
 
 export interface AcquisitionRule {
   id: UUID;
   name: string;
   kind: AcquisitionRuleKind | string;
-  config: { limit_per_week?: number; genres?: string[]; min_score?: number };
+  config: { limit_per_week?: number; genres?: string[]; min_score?: number; catalogs?: string[] };
   enabled: boolean;
   last_run_at: ISODateTime | null;
   last_result: Record<string, number>;
@@ -3680,6 +3721,8 @@ export interface DiscoverySettings {
   new_release_days: number;
   originals_enabled: boolean;
   originals_per_run: number;
+  /** Phase 27: storage (GB) automatic acquisitions may use; 0 turns them off. */
+  auto_acquire_quota_gb: number;
 }
 
 // --- Phase 22: module directories --------------------------------------------------------------------------------------

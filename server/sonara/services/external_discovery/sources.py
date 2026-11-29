@@ -482,7 +482,16 @@ def lastfm_key(db: Any) -> str | None:
 
 
 def available(db: Any, allowed: list[str] | None = None) -> list[Source]:
-    """The sources this server can use (enabled integrations, configured keys, enabled modules)."""
+    """The sources this server can use (enabled integrations, configured keys, enabled modules). ``allowed`` (a
+    listener's choice) only counts when it names a source that can suggest music; otherwise every source is used."""
+    if allowed:
+        chosen = _available(db, allowed)
+        if any(discovery_capable(s) for s in chosen):
+            return chosen
+    return _available(db, None)
+
+
+def _available(db: Any, allowed: list[str] | None) -> list[Source]:
     from sonara.providers.catalog import registry
     from sonara.services.providers import disabled
 

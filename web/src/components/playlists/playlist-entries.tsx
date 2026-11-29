@@ -324,10 +324,25 @@ export function PlaylistEntryList({ entries, count, onNeedMore, affordances, meI
                 >
                   <span className="w-4" />
                   <span className="text-center font-mono text-xs">{item.index + 1}</span>
-                  <div className="min-w-0">
-                    <p className="truncate text-sm line-through decoration-muted-foreground/50">{entry.unavailable_title ?? "Unknown track"}</p>
-                    <p className="truncate text-xs">{entry.unavailable_artist ?? "Unknown artist"} · no longer in the library</p>
-                  </div>
+                  {entry.external ? (
+                    // Phase 27: a recording found outside the library; it fills in when the music is imported.
+                    <div className="min-w-0" data-testid="playlist-external-entry">
+                      <p className="truncate text-sm text-foreground">{entry.external.title}</p>
+                      <p className="flex min-w-0 flex-wrap gap-x-2 text-xs">
+                        <span className="truncate">{entry.external.artists.join(", ") || "Unknown artist"} · not in your library</span>
+                        {entry.external.links.map((l) => (
+                          <a key={l.url} href={l.url} target="_blank" rel="noopener noreferrer" className="underline-offset-4 hover:underline">
+                            Open in {l.name}
+                          </a>
+                        ))}
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="min-w-0">
+                      <p className="truncate text-sm line-through decoration-muted-foreground/50">{entry.unavailable_title ?? "Unknown track"}</p>
+                      <p className="truncate text-xs">{entry.unavailable_artist ?? "Unknown artist"} · no longer in the library</p>
+                    </div>
+                  )}
                   {removable(entry) && (
                     <Button variant="ghost" size="icon-sm" aria-label={`Remove ${entry.unavailable_title ?? "unavailable track"}`} onClick={() => onRemove([entry.id])}>
                       <ListX aria-hidden />

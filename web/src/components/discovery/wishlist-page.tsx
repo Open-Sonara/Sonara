@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { BookmarkPlus, Download, ExternalLink, Link2, Pencil, RotateCcw, Search, Trash2, X } from "lucide-react";
+import { BookmarkPlus, Download, ExternalLink, Link2, Loader2, Pencil, RotateCcw, Search, Trash2, X } from "lucide-react";
 import Link from "next/link";
 import { useState, type FormEvent } from "react";
 import { toast } from "sonner";
@@ -19,10 +19,10 @@ import { EmptyState, ErrorState } from "@/components/ui/states";
 import { Textarea } from "@/components/ui/textarea";
 import { discoveryApi } from "@/lib/api/endpoints";
 import { errorMessage, isApiError } from "@/lib/api/errors";
-import type { WishlistEntry } from "@/lib/api/types";
+import type { WishlistEntry, WishlistSourceCandidate } from "@/lib/api/types";
 import { useCurrentUser } from "@/lib/auth/auth-provider";
 import { hasPermission } from "@/lib/auth/permissions";
-import { WISHLIST_ORIGINS, WISHLIST_STATUS, wishlistActions, wishlistBusy } from "@/lib/discovery/external";
+import { matchWords, WISHLIST_ORIGINS, WISHLIST_STATUS, wishlistActions, wishlistBusy } from "@/lib/discovery/external";
 import { formatDateTime } from "@/lib/utils/format";
 
 export const WISHLIST_KEY = ["me", "wishlist"] as const;
@@ -90,7 +90,7 @@ function AcquireDialog({ entry, onClose }: { entry: WishlistEntry; onClose: () =
       <DialogContent className="sm:max-w-md" data-testid="wishlist-acquire">
         <DialogHeader>
           <DialogTitle>Request “{entry.title}”</DialogTitle>
-          <DialogDescription>It goes through your download settings: authorized sources, approvals, quotas and duplicate checks apply.</DialogDescription>
+          <DialogDescription>It goes through your download settings: authorized sources, approvals and duplicate checks apply.</DialogDescription>
         </DialogHeader>
         {entry.source_url && (
           <p className="text-sm break-all">
@@ -153,6 +153,48 @@ function NoteDialog({ entry, onClose }: { entry: WishlistEntry; onClose: () => v
   );
 }
 
+/** Every source the last search found: authorized ones can be requested, the others say why not. */
+function SourceList({ entry, canAcquire }: { entry: WishlistEntry; canAcquire: boolean }) {
+  const queryClient = useQueryClient();
+  const request = useMutation({
+    mutationFn: (c: WishlistSourceCandidate) => discoveryApi.acquire(entry.id, c.url),
+    onSuccess: (done) => {
+      void queryClient.invalidateQueries({ queryKey: WISHLIST_KEY });
+      toast.success(`${WISHLIST_STATUS[done.status]?.label ?? done.status}${done.message ? `: ${done.message}` : "."}`);
+    },
+    onError: (e) => toast.error(errorMessage(e, "Couldn’t request it.")),
+  });
+  const found = entry.source_candidates ?? [];
+  if (found.length === 0) return null;
+  const open = ["source_available", "unavailable", "interested"].includes(entry.status);
+  return (
+    <details className="text-xs" data-testid="wishlist-sources">
+      <summary className="cursor-pointer text-muted-foreground">
+        Sources found ({found.length}){entry.searched_at ? ` · ${formatDateTime(entry.searched_at)}` : ""}
+      </summary>
+      <ul className="mt-1 grid gap-1">
+        {found.map((c) => (
+          <li key={c.url} className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border px-2 py-1.5" data-testid="wishlist-source">
+            <span className="min-w-0 flex-1 basis-48 truncate">
+              <span className="font-medium">{c.title}</span>
+              <span className="text-muted-foreground"> · {[c.channel, c.provider_name].filter(Boolean).join(" · ")} · {matchWords(c.score)}</span>
+            </span>
+            {c.authorized ? <ToneBadge tone="good">Authorized</ToneBadge> : <ToneBadge tone="neutral">{c.note ?? "Not authorized"}</ToneBadge>}
+            <a href={c.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 underline-offset-4 hover:underline">
+              <ExternalLink className="size-3" aria-hidden /> Open
+            </a>
+            {c.authorized && canAcquire && open && (
+              <Button size="xs" variant="outline" onClick={() => request.mutate(c)} disabled={request.isPending}>
+                <Download aria-hidden /> Request this one
+              </Button>
+            )}
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
 function EntryRow({ entry }: { entry: WishlistEntry }) {
   const queryClient = useQueryClient();
   const user = useCurrentUser();
@@ -163,7 +205,8 @@ function EntryRow({ entry }: { entry: WishlistEntry }) {
     mutationFn: () => discoveryApi.findSource(entry.id),
     onSuccess: (done) => {
       refresh();
-      if (done.status === "source_available") toast.success("Found a source. Request it when you’re ready.");
+      if (done.status === "searching") toast.info("Searching authorized sources. The result shows here in a moment.");
+      else if (done.status === "source_available") toast.success("Found a source. Request it when you’re ready.");
       else toast.info(done.message || WISHLIST_STATUS[done.status]?.label || done.status);
     },
     onError: (e) => toast.error(errorMessage(e, "Couldn’t look for sources.")),
@@ -205,7 +248,14 @@ function EntryRow({ entry }: { entry: WishlistEntry }) {
             · {formatDateTime(entry.created_at)}
           </span>
         </div>
-        {entry.message && <p className="text-xs text-muted-foreground" data-testid="wishlist-message">{entry.message}</p>}
+        {entry.status === "searching" ? (
+          <p role="status" className="flex items-center gap-1.5 text-xs text-muted-foreground" data-testid="wishlist-searching">
+            <Loader2 className="size-3 animate-spin motion-reduce:animate-none" aria-hidden /> Searching sources…
+          </p>
+        ) : (
+          entry.message && <p className="text-xs text-muted-foreground" data-testid="wishlist-message">{entry.message}</p>
+        )}
+        <SourceList entry={entry} canAcquire={hasPermission(user, "acquisition.request")} />
         {entry.note && <p className="text-xs italic">“{entry.note}”</p>}
         {(entry.source_url || (entry.recording?.links.length ?? 0) > 0) && (
           <p className="flex flex-wrap gap-x-3 text-xs">

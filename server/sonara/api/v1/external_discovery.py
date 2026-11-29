@@ -131,7 +131,8 @@ def discover(db: DB, user: Listener) -> DiscoverOut:
     prefs = engine.preferences(db, user)
     groups = engine.sections(db, user)
     return DiscoverOut(generated_at=engine.generated_at(user), enabled=engine.config(db).enabled and prefs.enabled,
-                       sources=[{"id": s.id, "name": s.name} for s in src.available(db, prefs.providers or None)],
+                       sources=[{"id": s.id, "name": s.name} for s in src.available(db, prefs.providers or None)
+                                if src.discovery_capable(s)],
                        sections=[SectionOut(id=g["id"], section=g["section"], seed=g["seed"], title=g["title"],
                                             subtitle=g["subtitle"], items=_candidates(db, user, g["items"]))
                                  for g in groups])  # fmt: skip

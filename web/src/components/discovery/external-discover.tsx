@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Globe, RefreshCw } from "lucide-react";
+import { EyeOff, Globe, RefreshCw } from "lucide-react";
 import Link from "next/link";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -10,7 +10,7 @@ import { EmptyState, ErrorState } from "@/components/ui/states";
 import { discoveryApi } from "@/lib/api/endpoints";
 import { errorMessage } from "@/lib/api/errors";
 import type { DiscoveryCandidate, ExternalDiscover as ExternalDiscoverData } from "@/lib/api/types";
-import { sectionHeading, sourceNames } from "@/lib/discovery/external";
+import { GENRE_SECTIONS, missingSections, sectionHeading, sourceNames } from "@/lib/discovery/external";
 import { formatRelativeTime } from "@/lib/utils/format";
 import { CandidateCard, useCandidateActions, usePreview } from "./external-items";
 
@@ -31,6 +31,17 @@ export function ExternalDiscover() {
       old ? { ...old, sections: old.sections.map((s) => ({ ...s, items: s.items.filter((i) => i.recording.id !== gone.recording.id) })) } : old,
     ),
   );
+  const sources = useQuery({ queryKey: ["discover", "sources"], queryFn: discoveryApi.sources, staleTime: 300_000 });
+  const hideGenre = useMutation({
+    mutationFn: (genre: string) => discoveryApi.feedback({ subject: "genre", key: genre, action: "hide", label: genre }),
+    onSuccess: (_, genre) => {
+      toast.success(`Music in ${genre} won’t be suggested again. Undo it in Settings → Discovery.`);
+      void queryClient.invalidateQueries({ queryKey: EXTERNAL_KEY });
+      void queryClient.invalidateQueries({ queryKey: ["discover", "feedback"] });
+    },
+    onError: (e) => toast.error(errorMessage(e, "Couldn’t hide the genre.")),
+  });
+  const missing = missingSections(sources.data?.signals);
   const refresh = useMutation({
     mutationFn: discoveryApi.refresh,
     onSuccess: (r) => {
@@ -52,6 +63,11 @@ export function ExternalDiscover() {
             Music that isn’t in your library, from the services you enabled. Your taste is read from your own listening; nothing is sent to them.
             {d?.generated_at ? ` Updated ${formatRelativeTime(d.generated_at)}.` : ""}
           </p>
+          {d?.enabled && missing.length > 0 && (
+            <p className="text-xs text-muted-foreground text-pretty" data-testid="external-missing-sections">
+              Not available here: {missing.join(", ")}. They need Last.fm, which an administrator turns on with its API key.
+            </p>
+          )}
         </div>
         {d?.enabled && d.sources.length > 0 && (
           <Button variant="outline" size="sm" onClick={() => refresh.mutate()} disabled={refresh.isPending}>
@@ -96,11 +112,18 @@ export function ExternalDiscover() {
           .filter((s) => s.items.length > 0)
           .map((s) => (
             <section key={s.id} aria-labelledby={`ext-${s.id}`} className="grid min-w-0 gap-3" data-testid="external-section">
-              <div className="grid gap-0.5">
-                <h3 id={`ext-${s.id}`} className="text-lg font-semibold tracking-tight">
-                  {sectionHeading(s)}
-                </h3>
-                {s.subtitle && <p className="text-sm text-muted-foreground">{s.subtitle}</p>}
+              <div className="flex flex-wrap items-end justify-between gap-2">
+                <div className="grid gap-0.5">
+                  <h3 id={`ext-${s.id}`} className="text-lg font-semibold tracking-tight">
+                    {sectionHeading(s)}
+                  </h3>
+                  {s.subtitle && <p className="text-sm text-muted-foreground">{s.subtitle}</p>}
+                </div>
+                {GENRE_SECTIONS.has(s.section) && s.seed && (
+                  <Button variant="ghost" size="sm" onClick={() => hideGenre.mutate(s.seed!)} disabled={hideGenre.isPending}>
+                    <EyeOff aria-hidden /> Hide {s.seed}
+                  </Button>
+                )}
               </div>
               <div className="grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
                 {s.items.map((c) => (

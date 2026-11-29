@@ -428,7 +428,8 @@ def taste(db: Session, user: User) -> Taste:
             continue
         _add_seed(out, seen, name, weight, "played" if artist_id in played_artists else "liked_tracks")
     for artist_id, _ in sounds:
-        _add_seed(out, seen, names.get(artist_id), 0.6, "sounds_like")
+        if artist_id not in skipped_ids:
+            _add_seed(out, seen, names.get(artist_id), 0.6, "sounds_like")
     out.seeds.sort(key=lambda s: SEED_ORDER.index(s.why))
 
     # Genres: their interests first, then what they play.

@@ -1666,22 +1666,29 @@ Phase 21. Discover now separates three things:
 
 | Source | What it supplies |
 |--------|------------------|
-| Deezer (public API) | Similar artists, top tracks, recent releases, genre charts |
-| Last.fm (with `SONARA_LASTFM_API_KEY`) | Similar artists, top tracks, tag charts |
+| Deezer (public API) | Similar artists, top tracks, recent releases, albums, genre charts, previews, release years |
+| Last.fm (with `SONARA_LASTFM_API_KEY`) | Similar artists, top tracks, similar tracks (`track.getSimilar`), tag charts: genres, decades ("80s"), languages ("japanese"), moods ("chill") |
+| ListenBrainz (public API, no account; one call a second) | Similar artists from listening data (`/1/lb-radio/artist/{mbid}`), an artist's most listened recordings (`/1/popularity/top-recordings-for-artist/{mbid}`) |
+| MusicBrainz (public API; one call a second) | Artist relationships: members, bands, collaborations, other names. Their tracks come from a source with top tracks (Deezer). Also search, for originals and versions |
 | Modules with `recommendations` | Their own recommendations |
-| Apple Music, MusicBrainz | Search, for originals and versions |
+| Apple Music | Search, for originals and versions |
 
-Spotify's recommendation endpoint is not needed or used. Sources without public APIs are listed as unavailable (see Music services).
+Spotify's recommendation endpoint is not needed or used. YouTube, Spotify, SoundCloud, Apple Music, TIDAL, Jamendo and the Internet Archive offer no recommendations Sonara may use; `GET /discover/external/sources` says so for each.
 
 **Pipeline:**
-1. Your taste is read from local data only: most played and liked artists, preferred genres, followed artists, and the interests you set.
+1. Your taste is read from local data only:
+   - artists you play most, hearted artists, artists you discovered in the last 30 days, artists whose songs in your library sound like your favorites (tempo, energy, danceability and key from local analysis), and artists of recordings you liked in Discover;
+   - preferred genres and moods, songs you like, the decade you play most;
+   - repeated skips (an artist skipped at least three times in 30 days, more often than played, ranks lower);
+   - your interests (artists, genres, languages, periods), followed artists and feedback.
+   Each seed keeps the signal it came from, and reasons name only that signal ("an artist you said you like", "an artist you hearted", "an artist you discovered recently"…).
 2. Each source is asked a bounded number of questions.
 3. Results are normalized into **external recordings**, merged across providers by ISRC, else by title and artist.
 4. Each recording is matched against the library. Owned music is left out when you ask for new music only (the default).
 5. Anything you dismissed, hid or excluded through version preferences is dropped.
-6. What remains is ranked.
+6. What remains is ranked: "more" and "less" (on a recording or an artist) move the recording and its artist, skips count against an artist, and a release year inside a preferred period counts for it (its reason says so).
 
-Every item lists its real reasons and the providers it came from. No models are trained on third-party data.
+Every item lists its real reasons and the providers it came from. No models are trained on third-party data. Moods feed Discover only through Last.fm mood tags; otherwise they shape library mixes only.
 
 ### Endpoints
 
@@ -1697,28 +1704,47 @@ Every item lists its real reasons and the providers it came from. No models are 
     - `hidden_gems` (artists with fewer than 50,000 fans)
     - `trending_genres` (per genre)
     - `explore_genre` (a genre you rarely play, a different one each day)
+    - `unheard_albums` (albums and EPs by artists you like that aren't in the library; Deezer)
+    - `similar_songs` (tracks similar to songs you like or liked in Discover; Last.fm)
+    - `favorite_era` (per decade: the one you play most, or one you chose as a period; Last.fm decade tags)
+    - `languages` (per language you chose; Last.fm language tags)
     - `discovery_mix`
     - `alternative_versions`
-  - "Similar to your favorite songs", "Albums you haven't heard" and "Rediscover your favorite era" need a source that offers them. None in this build does, so they aren't shown.
+  - A section whose source isn't enabled is simply absent; `GET /discover/external/sources` (`signals`) tells which ones the server can make, and Discover says which need Last.fm.
   - A Candidate is `{ id, section, seed, score, confidence, reasons: [{ code, text }], providers, status, recording, related_track_id, local_track, wishlisted }`. `status` is `new`, `wishlisted`, `dismissed` or `owned`.
-  - A Recording is `{ id, title, artists, album, duration_ms, release_year, explicit, artwork_url, preview_url, genres, links: [{ provider, name, url }], local_track_id }`. Previews are the services' own 30-second previews.
+  - A Recording is `{ id, title, artists, album, duration_ms, release_year, explicit, artwork_url, preview_url, genres, links: [{ provider, name, url }], local_track_id, can_find_video }`. Previews are the services' own 30-second previews. `can_find_video` is true for remote recordings MusicBrainz can be asked about (an ISRC or a MusicBrainz id) while MusicBrainz is enabled.
+  - `wishlisted` is true while the recording is on your wishlist and not dismissed.
+- `GET /discover/external/sources` → `{ items: [{ id, name, discovery, enabled, offers, reason }], signals: { languages, eras, similar_songs, moods, periods } }`. Every music service: whether it can suggest music, what it offers, or why it can't (or why it is off). `signals` says what the enabled sources can do with your interests.
+- `GET /discover/external/recordings/{id}/videos` → `{ items: [{ source: "youtube", video_id, url, embed_url }], reason }`. The YouTube videos MusicBrainz editors link to the recording (by its MusicBrainz id, else its ISRC), played in YouTube's embedded player; `reason` says why there are none.
 - `POST /discover/external/refresh` → `{ queued }`. Rebuilds your suggestions in the background, at most once every ten minutes. They are also refreshed every `refresh_hours` for people who listened in the last three weeks.
 
 **Feedback** (kept in Sonara, never sent to services):
 - `POST /discover/external/feedback { subject: recording | artist | genre, key, action, label? }`. Actions: `like`, `dislike`, `heard`, `own`, `not_interested`, `hide`, `more`, `less`.
+  - On a recording: `dislike`, `heard`, `own` and `not_interested` dismiss it; `like` and `more` rank it and its artist higher and make the artist a seed ("an artist you liked in Discover") and the song a seed for similar tracks; `less` ranks it and its artist lower.
+  - On an artist: `hide` and `dislike` hide all of them; `more`/`like` and `less` rank them.
+  - On a genre: `hide`, `dislike` and `less` drop it from every section, using the genres or tags known for each recording (and the genre a section is about); current suggestions in it are dismissed right away.
 - `GET /discover/external/feedback` lists what you said; `DELETE /discover/external/feedback/{id}` undoes it.
 
 **Preferences:**
 - `GET /me/discovery-preferences` and `PUT /me/discovery-preferences` take `{ enabled, interests: { genres, artists, languages, periods }, providers, exclude_owned, auto_acquire, original_mode, original_overrides, reverse_enabled, reverse_types, reverse_max_per_composition, auto_per_day, min_confidence }`.
+  - `languages` are names or codes ("Japanese", "jpn", "fr"); they need Last.fm (language tags). `periods` are "1980s", "80s", "1994" or "1985-1995": they rank by release year where a service gives one, and whole decades get a `favorite_era` section with Last.fm.
+  - `providers` should name discovery-capable sources (see `GET /discover/external/sources`); empty means all of them.
 
 **Wishlist:**
 - `GET /me/wishlist?status` lists entries. `POST /me/wishlist { recording_id | (title, artists, album?), note? }` adds one; there are no duplicates: adding something already on the list returns the existing entry (restored to `interested` if it was dismissed), so acquire or find-source can follow either way.
 - `PATCH /me/wishlist/{id} { note?, status: interested | dismissed }` and `DELETE /me/wishlist/{id}`.
-- `POST /me/wishlist/{id}/find-source` looks among authorized sources (YouTube, matched like imports).
-- `POST /me/wishlist/{id}/acquire { url? }` (`acquisition.request`) goes through the acquisition engine: authorized sources, approvals, quotas and duplicate checks apply.
-- An entry is `{ id, title, artists, album, duration_ms, status, origin (discovery | original | manual | rule), source_url, message, note, download_job_id, recording, track, related_track_id, created_at, resolved_at }`.
+- `POST /me/wishlist/{id}/find-source` starts a search in the background (task `wishlist.find_source`) and answers with the entry in `searching`; poll the list for the result.
+  - It searches YouTube (through the acquisition provider), and Jamendo (with a client ID), SoundCloud (with app credentials) and the Internet Archive once an administrator authorized something there. Hits are scored like imports; close ones (50+) are kept, best first, in `source_candidates`.
+  - A candidate is `authorized` only when acquiring it would be allowed: a grant covers it (the provider, its channel or creator, or the item) and the service allows the download (Jamendo download allowed, an archive item with an open license, a SoundCloud track made downloadable).
+  - The entry becomes `source_available` (with `source_url`) only for an authorized candidate scoring 80 or more; otherwise `unavailable`, and `message` says whether unauthorized hits were found.
+- `POST /me/wishlist/{id}/acquire { url? }` (`acquisition.request`) goes through the acquisition engine: authorized sources, approvals and duplicate checks apply (and, for automatic requests, the storage quota). Pass `url` to request one of the authorized alternatives.
+- An entry is `{ id, title, artists, album, duration_ms, status, origin (discovery | original | manual | rule), source_url, message, note, download_job_id, recording, track, related_track_id, created_at, resolved_at, source_candidates: [{ url, provider, provider_name, title, artist, channel, duration_s, score, authorized, note }], searched_at, automatic }`.
 - States: `interested`, `searching`, `source_available`, `awaiting_approval`, `queued`, `processing`, `added`, `unavailable`, `dismissed`.
-- Entries resolve on their own when matching music reaches the library, however it arrives (every ten minutes, and while the list is open).
+- Entries resolve on their own when matching music reaches the library, however it arrives: right away when a download or the inbox imports a track, after a scan that added tracks (it queues `wishlist.reconcile`), every ten minutes, and while the list is open.
+
+**External-reference playlist entries:**
+- `POST /playlists/{id}/external-entries { recording_id, before_entry_id?, after_entry_id? }` → 201 `{ entry_id, in_library, playlist_id }` (`library.stream` and the right to add to the playlist). Adds a recording found outside the library; 409 when it is already in the playlist. When the library has it already, the slot links the track.
+- `GET /playlists/{id}/entries` shows such a slot with `track: null` and `external: { recording_id, title, artists, album, artwork_url, preview_url, links }` until a matching track is imported; then `track` is filled (on import, after scans and every ten minutes).
 - Your Library shows a `wishlist` entry while entries are open.
 
 **Following:** `GET /me/following`, `POST /me/following { name | artist_id, provider?, external_id? }` and `DELETE /me/following/{id}`. Followed artists feed "New releases".
@@ -1747,12 +1773,15 @@ These endpoints cover §48.14.
 ### Automatic acquisition rules (`acquisition.manage`)
 
 - `GET /discover/acquisition-rules`.
-- `POST /discover/acquisition-rules { name, kind: recommendations | followed_releases | genres | originals, config: { limit_per_week, genres?, min_score? }, enabled }`.
+- `POST /discover/acquisition-rules { name, kind: recommendations | followed_releases | genres | originals | creator_catalogs, config: { limit_per_week, genres?, min_score?, catalogs? }, enabled }`.
+  - `creator_catalogs` takes `catalogs`: 1-20 links to a Jamendo artist, an Internet Archive item or a SoundCloud user, each authorized under Settings → Acquisition (422 otherwise). It acquires their tracks, newest first, for the administrator who made the rule (they appear on that person's wishlist as `automatic`). A track already in the library (or a likely match), already requested or already on the wishlist is skipped; a catalog whose grant was revoked is skipped (`not_authorized` in the result).
 - `PATCH /discover/acquisition-rules/{id}`, `DELETE /discover/acquisition-rules/{id}`, and `POST /discover/acquisition-rules/{id}/run`.
 
-Rules run daily. They apply only to people who turned on `auto_acquire` and may request downloads, and only within the weekly limit. Every request goes through authorized sources, approvals, the storage quota and duplicate checks. Nothing a person already owns, wishlisted or dismissed is requested again.
+Rules run daily. They apply only to people who turned on `auto_acquire` and may request downloads (creator catalogs: the rule's administrator), and only within the weekly limit. Every request goes through authorized sources, approvals, the storage quota and duplicate checks. Nothing a person already owns, wishlisted or dismissed is requested again.
 
-**Settings group `discovery`** (`acquisition.manage`): `{ "enabled": true, "refresh_hours": 24, "hidden_gem_fans": 50000, "new_release_days": 30, "originals_enabled": true, "originals_per_run": 100 }`.
+**Storage quota for automatic acquisitions:** `auto_acquire_quota_gb` caps what automatic requests (rules and automatic originals, marked `automatic` on the wishlist) put in the library, counted from their imported audio files. A rule stops when it is full (`quota_full: 1` in the result), automatic requests are refused, and the acquisition engine fails a rule-made download that would go over it (checked before downloading and again with the real file size). 0 turns automatic acquisition off.
+
+**Settings group `discovery`** (`acquisition.manage`): `{ "enabled": true, "refresh_hours": 24, "hidden_gem_fans": 50000, "new_release_days": 30, "originals_enabled": true, "originals_per_run": 100, "auto_acquire_quota_gb": 25 }`.
 
 ---
 

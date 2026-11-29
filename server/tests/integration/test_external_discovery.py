@@ -172,7 +172,11 @@ class FakeLastfm:
                 for t, a in items]}})  # fmt: skip
 
         if method == "tag.gettoptracks":
-            by_tag = {"2020s": [("Now Song", "Modern Act")], "japanese": [("Sakura", "Tokyo Bloom")]}
+            by_tag = {
+                "2020s": [("Now Song", "Modern Act")],
+                "japanese": [("Sakura", "Tokyo Bloom")],
+                "happy": [("Sunny Day", "Bright Band")],
+            }
             return tracks("tracks", by_tag.get(params.get("tag", ""), []))
         if method == "track.getsimilar" and params.get("track") == "Open Road":
             return tracks("similartracks", [("Long Highway", "Wide Roads")])
@@ -560,11 +564,34 @@ def test_unheard_albums_dismissed_wishlist_and_sources(lib: dict[str, Any], db: 
         "moods": False,
         "periods": True,
     }
+    # Choosing only a service that can't suggest music no longer leaves Discover without sources.
+    prefs = admin.get("/api/v1/me/discovery-preferences").json()
+    admin.put("/api/v1/me/discovery-preferences", json={**prefs, "providers": ["spotify"]})
+    names = [s["id"] for s in admin.get("/api/v1/discover/external").json()["sources"]]
+    assert "deezer" in names and "apple_music" not in names  # search-only sources aren't listed as suggesting
+    admin.put("/api/v1/me/discovery-preferences", json={**prefs, "providers": ["deezer"]})
+    assert [s["id"] for s in admin.get("/api/v1/discover/external").json()["sources"]] == ["deezer"]
 
 
 def test_lastfm_similar_songs_era_languages_and_periods(
     lib: dict[str, Any], db: Session, lastfm_fake: FakeLastfm
 ) -> None:
+    from sonara.models import Mood, TrackMood
+    from sonara.services.discovery import library_index
+
+    # Open Road is a happy song, and the listener plays it a lot: "happy" is a mood they play often.
+    happy = db.scalar(select(Mood.id).where(Mood.name == "Happy"))
+    assert happy is not None
+    db.add(
+        TrackMood(
+            track_id=uuid.UUID(lib["tracks"]["Open Road"]["id"]),
+            mood_id=happy,
+            source="accepted",
+            confidence=1.0,
+        )
+    )
+    db.commit()
+    library_index.clear_cache()
     admin: ApiClient = lib["admin"]
     admin.post("/api/v1/me/following", json={"name": "Desert Lights"})
     prefs = admin.get("/api/v1/me/discovery-preferences").json()
@@ -595,6 +622,9 @@ def test_lastfm_similar_songs_era_languages_and_periods(
         c for c in lastfm_fake.calls if c.get("tag") == "japanese"
     ).items()
     assert admin.get("/api/v1/discover/external/sources").json()["signals"]["languages"] is True
+    # Preferred moods reach Discover through Last.fm mood tags.
+    sunny = next(i for i in by["new_for_you"]["items"] if i["recording"]["title"] == "Sunny Day")
+    assert sunny["reasons"][0]["text"] == "Tagged “happy” on Last.fm, a mood you play often."
 
 
 def test_listenbrainz_musicbrainz_relationships_and_videos(
