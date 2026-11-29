@@ -47,6 +47,7 @@ import { useCurrentUser } from "@/lib/auth/auth-provider";
 import { hasPermission } from "@/lib/auth/permissions";
 import { cn } from "@/lib/utils";
 import { EmptyState } from "@/components/ui/states";
+import { useModuleItems } from "@/components/modules/use-extensions";
 
 export interface SettingsSection {
   href: string;
@@ -71,6 +72,9 @@ export const ACCOUNT_SECTIONS: SettingsSection[] = [
   { href: "/settings/videos", label: "Videos", icon: Clapperboard, permission: "library.stream" },
   { href: "/settings/developer", label: "Developer", icon: Code2 },
 ];
+
+/** Phase 27: listed only when an enabled module has settings panels you may see. */
+export const MODULE_SETTINGS_SECTION: SettingsSection = { href: "/settings/module-settings", label: "Module settings", icon: Puzzle };
 
 export const ADMIN_SECTIONS: SettingsSection[] = [
   { href: "/settings/overview", label: "Overview", icon: Gauge, permission: "system.view" },
@@ -119,13 +123,15 @@ export function SettingsNav() {
   const pathname = usePathname();
   const user = useCurrentUser();
   const admin = ADMIN_SECTIONS.filter((s) => !s.permission || hasPermission(user, s.permission));
+  const modulePanels = useModuleItems("settings_panels").length > 0;
+  const account = modulePanels ? [...ACCOUNT_SECTIONS, MODULE_SETTINGS_SECTION] : ACCOUNT_SECTIONS;
   const isActive = (href: string) => pathname === href || pathname.startsWith(`${href}/`);
 
   return (
     <nav aria-label="Settings" className="min-w-0">
       {/* Phones: horizontally scrolling chips */}
       <ul className="scrollbar-thin -mx-4 flex gap-1 overflow-x-auto px-4 pb-2 md:hidden">
-        {[...ACCOUNT_SECTIONS, ...admin].map((section) => (
+        {[...account, ...admin].map((section) => (
           <li key={section.href}>
             <NavLink section={section} active={isActive(section.href)} />
           </li>
@@ -136,7 +142,7 @@ export function SettingsNav() {
         <div className="grid gap-1">
           <p className="px-3 text-[0.7rem] font-semibold uppercase tracking-[0.08em] text-muted-foreground">Account</p>
           <ul className="grid gap-0.5">
-            {ACCOUNT_SECTIONS.map((section) => (
+            {account.map((section) => (
               <li key={section.href}>
                 <NavLink section={section} active={isActive(section.href)} />
               </li>

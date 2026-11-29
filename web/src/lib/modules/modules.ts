@@ -335,3 +335,20 @@ export function eventLabel(type: string): string {
 export function groupEvents(items: EventTypeInfo[]): { user: string[]; system: string[] } {
   return { user: items.filter((i) => i.scope === "user").map((i) => i.type), system: items.filter((i) => i.scope !== "user").map((i) => i.type) };
 }
+
+/** Phase 27: a module secret an administrator enters (the one the module was started with), checked like the server. */
+export function secretProblem(value: string): string | null {
+  const v = value.trim();
+  if (!v) return null;
+  if (v.length < 32) return "Use at least 32 characters (for example from `openssl rand -base64 32`).";
+  if (v.length > 200) return "Use at most 200 characters.";
+  if (!/^[A-Za-z0-9_\-+/=.~]+$/.test(v)) return "Use letters, digits and - _ + / = . ~ only.";
+  return null;
+}
+
+/** Phase 27: the manifest's network field in a few words ("Needs network access"), or null when the server didn't say. */
+export function networkLabel(network: { required: boolean } | null | undefined, runtime?: string | null): string | null {
+  if (!network) return null;
+  if (runtime === "static") return "No service, so no network access";
+  return network.required ? "Needs network access" : "Says it doesn’t need network access";
+}

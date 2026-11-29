@@ -11,6 +11,9 @@ export const SCOPES: { value: string; label: string; description: string }[] = [
   { value: "statistics:read", label: "Read statistics", description: "Statistics, Rewind and listening history." },
   { value: "downloads:read", label: "Read downloads", description: "Acquisition jobs and their progress." },
   { value: "downloads:write", label: "Request downloads", description: "Request and manage acquisition jobs (your role’s permissions still apply)." },
+  { value: "imports:write", label: "Start imports", description: "Playlist imports, synchronized sources and link imports." },
+  { value: "library:scan", label: "Scan the library", description: "Start library scans and follow their progress (needs a role that may scan)." },
+  { value: "inbox:write", label: "Upload to the Inbox", description: "Hand audio files to the Inbox, which sorts them into the library (needs a role that may upload)." },
 ];
 
 export function scopeLabel(scope: string): string {

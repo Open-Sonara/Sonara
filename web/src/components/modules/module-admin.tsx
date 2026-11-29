@@ -14,7 +14,9 @@ import { EmptyState, ErrorState } from "@/components/ui/states";
 import { modulesApi } from "@/lib/api/endpoints";
 import { errorMessage, isApiError } from "@/lib/api/errors";
 import type { ManifestReport, ManifestSource, ModuleSummary } from "@/lib/api/types";
-import { eventLabel, HEALTH_LABELS, healthTone, isStaticModule, STATUS_LABELS, statusTone } from "@/lib/modules/modules";
+import { eventLabel, HEALTH_LABELS, healthTone, isStaticModule, networkLabel, secretProblem, STATUS_LABELS, statusTone } from "@/lib/modules/modules";
+import { FormField } from "@/components/ui/form-field";
+import { Input } from "@/components/ui/input";
 import { ToneBadge } from "@/components/ui/tone-badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ModuleDirectoryView, useRegistry } from "./module-directory";
@@ -110,6 +112,15 @@ export function ManifestReview({ report }: { report: ManifestReport }) {
           ))}
         </ul>
       </section>
+      {report.network && (
+        <section className="grid gap-1" aria-labelledby="review-network" data-testid="manifest-network">
+          <h3 id="review-network" className="text-sm font-semibold">
+            Network
+          </h3>
+          <p className="text-sm">{networkLabel(report.network, m.runtime)}</p>
+          {!isStaticModule(m) && <p className="text-xs text-muted-foreground">Sonara can’t enforce this: it doesn’t run modules. Limit the module’s network where it runs, for example with an internal-only Docker network.</p>}
+        </section>
+      )}
       {report.events.length > 0 && (
         <section className="grid gap-1.5" aria-labelledby="review-events">
           <h3 id="review-events" className="text-sm font-semibold">
@@ -135,6 +146,8 @@ function AddModuleDialog({ onClose }: { onClose: () => void }) {
   const [problem, setProblem] = useState<string | null>(null);
   const [errors, setErrors] = useState<{ path: string; message: string }[]>([]);
   const [checked, setChecked] = useState<{ source: ManifestSource; report: ManifestReport } | null>(null);
+  const [secret, setSecret] = useState("");
+  const secretError = secretProblem(secret);
   const fail = (error: unknown, fallback: string) => {
     const list = manifestErrors(error);
     setErrors(list);
@@ -146,7 +159,7 @@ function AddModuleDialog({ onClose }: { onClose: () => void }) {
     onError: (e) => fail(e, "Couldn’t check the manifest."),
   });
   const register = useMutation({
-    mutationFn: () => modulesApi.register(checked!.source),
+    mutationFn: () => modulesApi.register(checked!.source, secret.trim() || undefined),
     onSuccess: (module) => {
       void queryClient.invalidateQueries({ queryKey: ["modules"] });
       toast.success(`${module.name} is registered. Review its permissions, then enable it.`);
@@ -171,7 +184,19 @@ function AddModuleDialog({ onClose }: { onClose: () => void }) {
           <DialogDescription>Start the module next to Sonara first, then give Sonara its manifest. Sonara checks it before anything is registered.</DialogDescription>
         </DialogHeader>
         {checked ? (
-          <ManifestReview report={checked.report} />
+          <>
+            <ManifestReview report={checked.report} />
+            {!isStaticModule(checked.report.manifest) && (
+              <FormField
+                label="The module’s secret"
+                optional
+                error={secretError}
+                hint="If you started the module with SONARA_MODULE_SECRET, enter the same value so Sonara can activate it. Otherwise leave this empty: Sonara makes a secret, which you copy into the module (Connection tab) before enabling it."
+              >
+                {(control) => <Input {...control} type="password" autoComplete="off" value={secret} onChange={(e) => setSecret(e.target.value)} data-testid="module-secret" />}
+              </FormField>
+            )}
+          </>
         ) : (
           <ManifestInput
             value={draft}
@@ -193,7 +218,7 @@ function AddModuleDialog({ onClose }: { onClose: () => void }) {
               <Button variant="outline" onClick={() => setChecked(null)}>
                 Back
               </Button>
-              <Button onClick={() => register.mutate()} disabled={register.isPending}>
+              <Button onClick={() => register.mutate()} disabled={register.isPending || Boolean(secretError)}>
                 {register.isPending ? "Registering…" : "Register"}
               </Button>
             </>

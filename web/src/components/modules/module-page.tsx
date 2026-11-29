@@ -36,8 +36,10 @@ import {
   HEALTH_LABELS,
   healthTone,
   isStaticModule,
+  networkLabel,
   outcomeTone,
   permissionExplanation,
+  secretProblem,
   undecidedPermissions,
   type ConfigDraft,
 } from "@/lib/modules/modules";
@@ -261,6 +263,15 @@ function Overview({ module }: { module: ModuleDetail }) {
             <dd>{module.events.map(eventLabel).join(", ")}</dd>
           </>
         )}
+        {module.network && (
+          <>
+            <dt className="text-muted-foreground">Network</dt>
+            <dd data-testid="module-network">
+              {networkLabel(module.network, module.runtime)}
+              {!isStaticModule(module) && <span className="block text-xs text-muted-foreground">Sonara can’t enforce this: it doesn’t run modules. Limit the module’s network where it runs, for example with an internal-only Docker network.</span>}
+            </dd>
+          </>
+        )}
         {module.enabled_at && (
           <>
             <dt className="text-muted-foreground">Enabled</dt>
@@ -413,6 +424,15 @@ function ConfigForm({ module, warning, onWarning }: { module: ModuleDetail; warn
   );
 }
 
+/** A module's own settings form outside its page (Settings → Module settings, for administrators). */
+export function ModuleSettingsForm({ moduleId }: { moduleId: string }) {
+  const detail = useQuery({ queryKey: detailKey(moduleId), queryFn: () => modulesApi.get(moduleId), retry: false });
+  const [warning, setWarning] = useState<string | null>(null);
+  if (detail.isPending) return <Skeleton className="h-24" />;
+  if (detail.isError) return <ErrorState error={detail.error} title="Couldn’t load the module’s settings" onRetry={() => void detail.refetch()} />;
+  return <ConfigForm key={JSON.stringify(detail.data.config)} module={detail.data} warning={warning} onWarning={setWarning} />;
+}
+
 function Health({ module }: { module: ModuleDetail }) {
   const refresh = useRefresh(module.id);
   const [reloaded, setReloaded] = useState<{ health: string; warning: string | null; update_available: string | null } | null>(null);
@@ -550,6 +570,7 @@ function ConnectionDetails({ module }: { module: ModuleDetail }) {
           </Button>
         </div>
       )}
+      <OwnSecret module={module} />
       <ConfirmDialog
         open={asking}
         onOpenChange={setAsking}
@@ -566,6 +587,53 @@ function ConnectionDetails({ module }: { module: ModuleDetail }) {
         }}
       />
     </div>
+  );
+}
+
+/**
+ * The module checks every request's signature, the activation too. When it was started with its own secret
+ * (SONARA_MODULE_SECRET), enter that secret here so Sonara signs with it; otherwise copy the signing secret above
+ * into the module's environment.
+ */
+function OwnSecret({ module }: { module: ModuleDetail }) {
+  const refresh = useRefresh(module.id);
+  const [value, setValue] = useState("");
+  const [warning, setWarning] = useState<string | null>(null);
+  const problem = secretProblem(value);
+  const save = useMutation({
+    mutationFn: () => modulesApi.setSecret(module.id, value.trim()),
+    onSuccess: (r) => {
+      setValue("");
+      setWarning(r.warning);
+      toast.success(r.warning ? "Saved, but the module refused the activation." : "Sonara now signs its requests with the module’s secret.");
+      refresh();
+    },
+    onError: (e) => toast.error(isApiError(e) && e.fields.secret?.[0] ? e.fields.secret[0] : errorMessage(e, "Couldn’t save the secret.")),
+  });
+  return (
+    <form
+      className="grid gap-2 border-t pt-4"
+      onSubmit={(e: FormEvent) => {
+        e.preventDefault();
+        if (value.trim() && !problem) save.mutate();
+      }}
+      data-testid="module-own-secret"
+    >
+      <FormField
+        label="The module’s own secret"
+        optional
+        error={problem}
+        hint="Modules refuse activations they can’t verify. If this module was started with SONARA_MODULE_SECRET, enter the same value here; it replaces the signing secret above, and an enabled module is activated again."
+      >
+        {(control) => <Input {...control} type="password" autoComplete="off" className="max-w-md" value={value} onChange={(e) => setValue(e.target.value)} />}
+      </FormField>
+      {warning && <Notice tone="warning">{warning}</Notice>}
+      <div>
+        <Button type="submit" variant="outline" disabled={!value.trim() || Boolean(problem) || save.isPending}>
+          {save.isPending ? "Saving…" : "Use this secret"}
+        </Button>
+      </div>
+    </form>
   );
 }
 
@@ -638,7 +706,7 @@ function RemoveDialog({ module, onClose }: { module: ModuleDetail; onClose: () =
         <div className="flex items-start gap-2">
           <Checkbox id="remove-data" checked={removeData} onCheckedChange={(v) => setRemoveData(v === true)} className="mt-0.5" />
           <Label htmlFor="remove-data" className="font-normal">
-            Also remove the data Sonara kept for it (custom field values)
+            Also remove the data Sonara kept for it: custom field values, analysis results, links to its music service and its recognition suggestions. People’s followed artists and playlist subscriptions are kept but unlinked.
           </Label>
         </div>
         <DialogFooter>

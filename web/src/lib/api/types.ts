@@ -35,6 +35,7 @@ export const PERMISSIONS = [
   "library.stream",
   "library.manage",
   "library.scan",
+  "inbox.upload",
   "metadata.edit",
   "playlists.create",
   "imports.create",
@@ -2676,7 +2677,7 @@ export interface PublicProfile {
 
 export type PublicProfileUpdate = Partial<Omit<PublicProfile, "private_until" | "private_session">> & { private_minutes?: number };
 
-export type ApiScope = "playback:read" | "playback:write" | "library:read" | "library:write" | "playlists:read" | "playlists:write" | "statistics:read" | "downloads:read" | "downloads:write";
+export type ApiScope = "playback:read" | "playback:write" | "library:read" | "library:write" | "playlists:read" | "playlists:write" | "statistics:read" | "downloads:read" | "downloads:write" | "imports:write" | "library:scan" | "inbox:write";
 
 export interface ApiKey {
   id: string;
@@ -3099,8 +3100,50 @@ export interface ModuleSummary {
   events: string[];
   warnings: string[];
   problems: string[];
+  /** Phase 27: what the manifest says about network access (Sonara can't enforce it). Older servers leave it out. */
+  network?: ModuleNetwork;
   enabled_at: ISODateTime | null;
   created_at: ISODateTime;
+  updated_at: ISODateTime;
+}
+
+/** Phase 27: the manifest's `network` field as Sonara reports it; `enforced` is always false (Sonara doesn't run modules). */
+export interface ModuleNetwork {
+  required: boolean;
+  enforced: boolean;
+  note: string;
+}
+
+/**
+ * Phase 27: a settings panel. With `source`: the module's blocks for each person (Settings → Module settings).
+ * Without: the module's own settings form (`config_schema`), listed to administrators only.
+ */
+export interface ModuleSettingsPanel extends ModuleExtensionItem {
+  source?: string | null;
+}
+
+/** Phase 27: an audio analysis result a module stored for a track (`GET /tracks/{id}/analysis/modules`). */
+export interface ModuleAnalysisResult {
+  module_id: string;
+  module: string;
+  module_version: string;
+  values: {
+    bpm?: number;
+    key?: string;
+    mode?: "major" | "minor";
+    energy?: number;
+    danceability?: number;
+    valence?: number;
+    acousticness?: number;
+    instrumentalness?: number;
+    speechiness?: number;
+    loudness_lufs?: number;
+    confidence?: number;
+    labels?: string[];
+    extra?: Record<string, string | number | boolean>;
+  };
+  /** Where Sonara's own analysis has a different value (Sonara's is the one used). */
+  conflicts: { field: string; module: string | number; sonara: string | number }[];
   updated_at: ISODateTime;
 }
 
@@ -3270,7 +3313,7 @@ export interface ModuleTheme {
 
 export interface ModuleFrontend {
   sidebar?: ModuleSidebarItem[];
-  settings_panels?: ModuleExtensionItem[];
+  settings_panels?: ModuleSettingsPanel[];
   dashboard_cards?: ModuleCard[];
   context_actions?: ModuleContextAction[];
   import_providers?: ModuleImportProvider[];
@@ -3304,6 +3347,8 @@ export interface ManifestReport {
   permissions: { id: string; description: string }[];
   capabilities: ModuleCapability[];
   events: string[];
+  /** Phase 27 (older servers leave it out). */
+  network?: ModuleNetwork;
 }
 
 export type ManifestSource = { manifest: Record<string, unknown> } | { manifest_url: string };
@@ -3321,7 +3366,7 @@ export interface RegistryModulePreview extends ManifestReport {
 export interface ModuleExtensions {
   module: { id: string; name: string; version: string; health: ModuleHealth; runtime?: string };
   sidebar: ModuleSidebarItem[];
-  settings_panels: ModuleExtensionItem[];
+  settings_panels: ModuleSettingsPanel[];
   dashboard_cards: ModuleCard[];
   context_actions: ModuleContextAction[];
   import_providers: ModuleImportProvider[];
