@@ -22,6 +22,24 @@ import { errorMessage, isApiError } from "@/lib/api/errors";
 import type { CompilationImport } from "@/lib/api/types";
 import { formatTime, STATUS_LABELS } from "@/lib/compilations/compilations";
 import { formatDateTime } from "@/lib/utils/format";
+import { useCurrentUser } from "@/lib/auth/auth-provider";
+import { hasPermission } from "@/lib/auth/permissions";
+import { IMPORTER_OFF, useCompilationOptions } from "./use-compilation-options";
+
+/** Shown while Settings → Compilations has the importer turned off. */
+export function ImporterOff() {
+  const canConfigure = hasPermission(useCurrentUser(), "library.manage");
+  return (
+    <p role="status" className="rounded-xl border border-warning/40 bg-warning/10 p-3 text-sm" data-testid="compilations-off">
+      {IMPORTER_OFF} Existing imports stay here, but new ones can’t be started or processed.{" "}
+      {canConfigure && (
+        <Link href="/settings/compilations" className="font-medium text-brand-text underline-offset-4 hover:underline">
+          Settings → Compilations
+        </Link>
+      )}
+    </p>
+  );
+}
 
 export const COMPILATIONS_KEY = ["compilations", "list"] as const;
 
@@ -162,6 +180,8 @@ export function CompilationsPage() {
     queryFn: compilationsApi.list,
     refetchInterval: (q) => (q.state.data?.items.some((i) => i.status === "processing" || i.source.status === "downloading") ? 5000 : false),
   });
+  const options = useCompilationOptions();
+  const off = options.data?.enabled === false;
   const [adding, setAdding] = useState(params.get("new") === "1");
   const [deleting, setDeleting] = useState<CompilationImport | null>(null);
   const items = list.data?.items ?? [];
@@ -176,11 +196,16 @@ export function CompilationsPage() {
         description="Long recordings turned into tracks: albums in one file, DJ mixes, soundtracks, concerts and videos with several songs."
         className="pb-0"
         actions={
-          <Button onClick={() => setAdding(true)} data-testid="new-compilation-button">
+          <Button onClick={() => setAdding(true)} disabled={off} aria-describedby={off ? "compilations-off" : undefined} data-testid="new-compilation-button">
             <Plus aria-hidden /> New
           </Button>
         }
       />
+      {off && (
+        <div id="compilations-off">
+          <ImporterOff />
+        </div>
+      )}
       {list.isPending ? (
         <Skeleton className="h-40" />
       ) : list.isError ? (
@@ -191,7 +216,7 @@ export function CompilationsPage() {
           title="No compilation imports yet"
           description="Start from a long track in your library or a link. Chapters, CUE sheets and timestamps are read for you; you can adjust every boundary."
           action={
-            <Button onClick={() => setAdding(true)}>
+            <Button onClick={() => setAdding(true)} disabled={off}>
               <Plus aria-hidden /> New import
             </Button>
           }
@@ -220,7 +245,7 @@ export function CompilationsPage() {
           ))}
         </ul>
       )}
-      {adding && <NewImportDialog onClose={closeNew} />}
+      {adding && !off && <NewImportDialog onClose={closeNew} />}
       {deleting && <DeleteDialog imp={deleting} onClose={() => setDeleting(null)} />}
     </div>
   );

@@ -58,8 +58,8 @@ export function CompilationSettingsPage() {
           ) : (
             v && (
               <div className="grid gap-3" data-testid="compilation-settings">
-                <SwitchRow className="pt-0" title="Allow compilation imports" description="People who can import playlists can also split long recordings." control={(c) => <Switch {...c} checked={v.enabled} onCheckedChange={(x) => set({ enabled: x })} />} />
-                <FormField label="Default way to make tracks" hint="Virtual tracks keep one file; splitting makes a file per chapter (needs FFmpeg).">
+                <SwitchRow className="pt-0" title="Allow compilation imports" description="People who can import playlists can also split long recordings. When off, new imports and processing are refused; existing imports stay readable." control={(c) => <Switch {...c} checked={v.enabled} onCheckedChange={(x) => set({ enabled: x })} />} />
+                <FormField label="Default way to make tracks" hint="Where “Make the tracks” starts. Virtual tracks keep one file; splitting makes a file per chapter (needs FFmpeg and library management).">
                   {(c) => (
                     <SelectField
                       {...c}

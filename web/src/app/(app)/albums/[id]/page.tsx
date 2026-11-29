@@ -6,6 +6,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Disc3, ImageOff, ImageUp, Merge, Mic2, PencilLine } from "lucide-react";
 import { useMemo, useState } from "react";
 import { CollectionActions } from "@/components/library/collection-actions";
+import type { MenuKit } from "@/components/library/menu-kit";
 import { OfflineToggle } from "@/components/offline/offline";
 import { QualityBadge, paletteStyle, usePageTint } from "@/components/library/quality-badge";
 import { headerArt } from "@/lib/theme/header-art";
@@ -19,7 +20,6 @@ import { MergeDialog } from "@/components/metadata/merge-dialog";
 import { useCanEditMetadata } from "@/components/metadata/use-metadata-actions";
 import { Button } from "@/components/ui/button";
 import { Artwork } from "@/components/player/artwork";
-import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ErrorState } from "@/components/ui/states";
 import { albumsApi } from "@/lib/api/endpoints";
@@ -138,28 +138,28 @@ function AlbumBody({ album }: { album: AlbumDetail }) {
             ) : undefined
           }
           extraMenu={
-            album.artist || canEdit ? (
+            album.artist || canEdit ? (kit: MenuKit) => (
               <>
                 {album.artist && (
-                  <DropdownMenuItem asChild>
+                  <kit.Item asChild>
                     <Link href={`/artists/${album.artist.id}`}>
                       <Mic2 aria-hidden /> Go to artist
                     </Link>
-                  </DropdownMenuItem>
+                  </kit.Item>
                 )}
                 {canEdit && (
                   <>
-                    <DropdownMenuItem disabled={artwork.busy} onSelect={() => artwork.choose()}>
+                    <kit.Item disabled={artwork.busy} onSelect={() => artwork.choose()}>
                       <ImageUp aria-hidden /> Change cover…
-                    </DropdownMenuItem>
+                    </kit.Item>
                     {artwork.custom && (
-                      <DropdownMenuItem disabled={artwork.busy} onSelect={() => artwork.reset()}>
+                      <kit.Item disabled={artwork.busy} onSelect={() => artwork.reset()}>
                         <ImageOff aria-hidden /> Use cover from files
-                      </DropdownMenuItem>
+                      </kit.Item>
                     )}
-                    <DropdownMenuItem onSelect={() => setMerging(true)}>
+                    <kit.Item onSelect={() => setMerging(true)}>
                       <Merge aria-hidden /> Merge albums…
-                    </DropdownMenuItem>
+                    </kit.Item>
                   </>
                 )}
               </>

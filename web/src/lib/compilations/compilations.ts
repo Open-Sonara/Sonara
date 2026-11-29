@@ -217,12 +217,19 @@ export type OriginalChoice = "keep" | "archive" | "remove";
 
 export interface ProcessContext {
   canManageLibrary: boolean;
-  sourceKind: string;
+  /** The source's file was downloaded by this import itself (`source.removable`): only then may it be removed. */
+  removable: boolean;
+  /** FFmpeg is installed on the server (unknown: assume it is; the server says so when it isn't). */
+  ffmpeg?: boolean;
 }
 
 /** Which choices the process dialog offers, and why the others are off. */
 export function processRules(mode: ProcessMode, ctx: ProcessContext) {
-  const split = ctx.canManageLibrary ? { allowed: true, reason: null } : { allowed: false, reason: "Needs permission to manage the library." };
+  const split = !ctx.canManageLibrary
+    ? { allowed: false, reason: "Needs permission to manage the library." }
+    : ctx.ffmpeg === false
+      ? { allowed: false, reason: "FFmpeg isn’t installed on the server." }
+      : { allowed: true, reason: null };
   const original: Record<OriginalChoice, { allowed: boolean; reason: string | null }> = {
     keep: { allowed: true, reason: null },
     archive:
@@ -234,8 +241,8 @@ export function processRules(mode: ProcessMode, ctx: ProcessContext) {
     remove:
       mode === "virtual"
         ? { allowed: false, reason: "Virtual tracks play the original, so it’s kept." }
-        : ctx.sourceKind !== "url"
-          ? { allowed: false, reason: "Only a recording downloaded for this import can be removed." }
+        : !ctx.removable
+          ? { allowed: false, reason: "Only a recording downloaded for this import can be removed; this one was already in your library." }
           : { allowed: true, reason: null },
   };
   return { split, original };
@@ -243,9 +250,32 @@ export function processRules(mode: ProcessMode, ctx: ProcessContext) {
 
 /** Puts the choices back within the rules (switching to virtual keeps the original; split without permission isn't possible). */
 export function fixChoices(mode: ProcessMode, original: OriginalChoice, ctx: ProcessContext): { mode: ProcessMode; original: OriginalChoice } {
-  const m: ProcessMode = mode === "split" && !ctx.canManageLibrary ? "virtual" : mode;
+  const m: ProcessMode = mode === "split" && !processRules("split", ctx).split.allowed ? "virtual" : mode;
   const rules = processRules(m, ctx);
   return { mode: m, original: rules.original[original].allowed ? original : "keep" };
+}
+
+/** Where the process dialog starts: the server's default way to make tracks, when this person can use it. */
+export function initialMode(defaultMode: ProcessMode | undefined, ctx: ProcessContext): ProcessMode {
+  return fixChoices(defaultMode ?? "virtual", "keep", ctx).mode;
+}
+
+/** Lines that are only lengths ("3:42", or "3:42, 4:05"): sent as durations. Anything else is a tracklist. */
+export function bareLengths(text: string): number[] | null {
+  const parts = text
+    .split(/\n|,/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (parts.length === 0) return null;
+  const values = parts.map(parseTime);
+  return values.every((v): v is number => v !== null && v > 0) ? values : null;
+}
+
+/** What the report says happened to the original, and whether it differs from what was asked. */
+export function originalOutcome(report: { original?: string; original_requested?: string; verified?: boolean }): { text: string | null; kept: boolean } {
+  if (!report.original) return { text: null, kept: false };
+  const kept = Boolean(report.original_requested && report.original_requested !== "keep" && report.original.startsWith("kept"));
+  return { text: report.original, kept };
 }
 
 export const STATUS_LABELS: Record<string, string> = { draft: "Draft", processing: "Processing", completed: "Completed", failed: "Failed", cancelled: "Cancelled" };
@@ -258,6 +288,8 @@ export const ORIGIN_LABELS: Record<string, string> = {
   tracklist: "a pasted tracklist",
   json: "a JSON chapter file",
   silence: "detected silences",
+  transitions: "changes in the sound",
+  provider: "a tracklist provider",
   album: "an album’s track lengths",
   durations: "pasted lengths",
 };

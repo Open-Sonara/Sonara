@@ -3,7 +3,7 @@
 import { Heart, ListEnd, ListStart, MoreHorizontal, Play, Shuffle } from "lucide-react";
 import type { ReactNode } from "react";
 import { Button } from "@/components/ui/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuSeparator, DropdownMenuTrigger, DropdownMenuItem } from "@/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import type { ApiTrack, FavoriteType, ModuleTargetType } from "@/lib/api/types";
 import { ModuleActionItems } from "@/components/modules/module-action-items";
 import { addTracksToQueue, playNextTracks, playTracks } from "@/lib/library/play";
@@ -12,7 +12,9 @@ import { useFavoriteIds, useToggleFavorite } from "@/lib/library/use-likes";
 import type { AddPayload } from "@/lib/library/use-playlists";
 import type { PlaybackContext } from "@/lib/player/types";
 import { cn } from "@/lib/utils";
-import { dropdownKit } from "./menu-kit";
+import { useState } from "react";
+import { dropdownKit, type MenuKit } from "./menu-kit";
+import { MenuSheet, sheetKit, usePhone } from "./menu-sheet";
 import { AddToPlaylistSub } from "./track-menu";
 
 /**
@@ -35,7 +37,8 @@ export function CollectionActions({
   label: string;
   favorite?: { type: Exclude<FavoriteType, "track">; id: string };
   addPayload?: AddPayload;
-  extraMenu?: ReactNode;
+  /** More rows for the menu, built with the kit it's shown in (a dropdown, or a bottom sheet on phones). */
+  extraMenu?: ReactNode | ((kit: MenuKit) => ReactNode);
   extraButtons?: ReactNode;
   disabled?: boolean;
   /** Overrides Play/Shuffle (e.g. to load a long playlist first). */
@@ -49,6 +52,23 @@ export function CollectionActions({
   const toggleFavorite = useToggleFavorite((favorite?.type ?? "album") as Exclude<FavoriteType, "track">, ids);
   const liked = favorite ? Boolean(favorites.data?.has(favorite.id)) : false;
   const cannotPlay = disabled || !playable;
+  const phone = usePhone();
+  const [sheet, setSheet] = useState(false);
+  const extra = (kit: MenuKit) => (typeof extraMenu === "function" ? extraMenu(kit) : extraMenu);
+  const rows = (kit: MenuKit) => (
+    <>
+      <kit.Item disabled={cannotPlay} onSelect={() => playNextTracks(tracks)}>
+        <ListStart aria-hidden /> Play next
+      </kit.Item>
+      <kit.Item disabled={cannotPlay} onSelect={() => addTracksToQueue(tracks)}>
+        <ListEnd aria-hidden /> Add to queue
+      </kit.Item>
+      {addPayload && <AddToPlaylistSub kit={kit} payload={addPayload} label={label} disabled={tracks.length === 0} />}
+      {extraMenu && <kit.Separator />}
+      {extra(kit)}
+      {moduleTarget && <ModuleActionItems kit={kit} targetType={moduleTarget.type} ids={[moduleTarget.id]} />}
+    </>
+  );
 
   return (
     <div className="flex flex-wrap items-center gap-2">
@@ -87,25 +107,27 @@ export function CollectionActions({
         </Button>
       )}
       {extraButtons}
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button variant="ghost" size="icon-lg" className="size-11 rounded-full" aria-label={`More actions for ${label}`}>
+      {phone && (typeof extraMenu === "function" || !extraMenu) ? (
+        <>
+          <Button variant="ghost" size="icon-lg" className="size-11 rounded-full" aria-label={`More actions for ${label}`} aria-haspopup="dialog" onClick={() => setSheet(true)}>
             <MoreHorizontal className="size-5" aria-hidden />
           </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" className="w-56">
-          <DropdownMenuItem disabled={cannotPlay} onSelect={() => playNextTracks(tracks)}>
-            <ListStart aria-hidden /> Play next
-          </DropdownMenuItem>
-          <DropdownMenuItem disabled={cannotPlay} onSelect={() => addTracksToQueue(tracks)}>
-            <ListEnd aria-hidden /> Add to queue
-          </DropdownMenuItem>
-          {addPayload && <AddToPlaylistSub kit={dropdownKit} payload={addPayload} label={label} disabled={tracks.length === 0} />}
-          {extraMenu && <DropdownMenuSeparator />}
-          {extraMenu}
-          {moduleTarget && <ModuleActionItems kit={dropdownKit} targetType={moduleTarget.type} ids={[moduleTarget.id]} />}
-        </DropdownMenuContent>
-      </DropdownMenu>
+          <MenuSheet open={sheet} onOpenChange={setSheet} title={label} testId="collection-sheet">
+            {rows(sheetKit)}
+          </MenuSheet>
+        </>
+      ) : (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button variant="ghost" size="icon-lg" className="size-11 rounded-full" aria-label={`More actions for ${label}`}>
+              <MoreHorizontal className="size-5" aria-hidden />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start" className="w-56">
+            {rows(dropdownKit)}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
     </div>
   );
 }

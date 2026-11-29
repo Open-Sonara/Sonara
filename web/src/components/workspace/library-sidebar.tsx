@@ -1,6 +1,6 @@
 "use client";
 
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowDown,
   ArrowUp,
@@ -9,6 +9,7 @@ import {
   FolderInput,
   FolderPlus,
   Heart,
+  History,
   Import,
   Library,
   ListMusic,
@@ -23,6 +24,7 @@ import {
   Puzzle,
   BookmarkPlus,
   Bookmark,
+  UserCheck,
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -30,6 +32,7 @@ import { useCurrentUser } from "@/lib/auth/auth-provider";
 import { hasPermission } from "@/lib/auth/permissions";
 import { useEffect, useMemo, useState, type DragEvent, type KeyboardEvent } from "react";
 import { toast } from "sonner";
+import { AlbumEditorDialog, ArtistEditorDialog } from "@/components/metadata/entity-editors";
 import { Artwork } from "@/components/player/artwork";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -50,14 +53,32 @@ import { ErrorState } from "@/components/ui/states";
 import { playlistsApi, workspaceApi } from "@/lib/api/endpoints";
 import { errorMessage } from "@/lib/api/errors";
 import { queryKeys } from "@/lib/api/query-keys";
-import type { LibraryEntry, LibraryFilter, LibrarySort } from "@/lib/api/types";
+import type { LibraryEntry, LibraryFilter, LibraryMove, LibrarySort } from "@/lib/api/types";
 import { useCanCreatePlaylists, usePlaylistsIndex } from "@/lib/library/use-playlists";
 import { cn } from "@/lib/utils";
+import { formatRelativeTime } from "@/lib/utils/format";
 import { useMediaQuery } from "@/lib/utils/use-media-query";
 import { playEntry } from "@/lib/workspace/play";
 import { LIBRARY_KEY, useLayout, useLibraryEntries, usePanels, useSavePanel } from "@/lib/workspace/use-workspace";
-import { buildTree, entryHref, filterDownloads, FILTERS, folderChoices, folderPanelId, moveTarget, SORTS, visibleRows } from "@/lib/workspace/workspace";
+import {
+  buildTree,
+  canNest,
+  dropMove,
+  entryDetails,
+  entryHref,
+  entrySubtitle,
+  filterDownloads,
+  FILTERS,
+  folderChoices,
+  folderPanelId,
+  moveTarget,
+  pinMove,
+  SORTS,
+  visibleRows,
+  type DropWhere,
+} from "@/lib/workspace/workspace";
 import { useDialogStore } from "@/stores/dialog-store";
+import { useLikesStore } from "@/stores/likes-store";
 import { useOfflineStore } from "@/stores/offline-store";
 import { AddShortcutDialog } from "./add-shortcut-dialog";
 import { SidebarResizeHandle, useSidebarResize } from "./sidebar-resize";
@@ -66,18 +87,25 @@ import { ThemeAreaBackground } from "@/components/layout/theme-bridge";
 const DRAG_ENTRY = "application/x-sonara-library";
 export const DRAG_TRACKS = "application/x-sonara-tracks";
 export const DRAG_ALBUM = "application/x-sonara-album";
+export const RECENT_KEY = [...LIBRARY_KEY, "recent"] as const;
 
 const KIND_ICON = { liked: Heart, folder: FolderInput, page: Bookmark, genre: Sparkles, module: Puzzle, wishlist: BookmarkPlus } as const;
 
 const REMOVE_TEXT: Record<string, string> = {
   liked: "Liked Songs is hidden from Your Library. Your liked songs stay liked; add it back with + → Add library shortcut.",
+  wishlist: "The wishlist is hidden from Your Library. Its items stay; add it back with + → Add library shortcut.",
   playlist: "This playlist is removed from Your Library (hidden if it’s shared with you). The playlist itself isn’t deleted.",
   smart_playlist: "This playlist is removed from Your Library. It isn’t deleted.",
   album: "The album is unsaved. Its music stays in the library.",
-  artist: "You stop following this artist. Their music stays in the library.",
+  artist: "The artist is unsaved. Their music stays in the library.",
   genre: "The genre shortcut is removed.",
   page: "The shortcut is removed. The page stays where it was.",
 };
+
+function removeText(entry: LibraryEntry): string {
+  if (entry.kind === "artist" && entry.followed) return "You stop following this artist (no more new-release alerts in Discover) and it’s unsaved. Their music stays in the library.";
+  return REMOVE_TEXT[entry.kind] ?? "It’s removed from Your Library. Nothing is deleted.";
+}
 
 export function useInvalidateLibrary() {
   const queryClient = useQueryClient();
@@ -109,23 +137,17 @@ function EntryArt({ entry, size }: { entry: LibraryEntry; size: "sm" | "md" | "l
   return <Artwork src={entry.artwork_url ?? entry.cover_urls[0] ?? null} size={size === "lg" ? 256 : 64} className={box} rounded={entry.kind === "artist" ? "rounded-full" : "rounded-md"} sizes={size === "lg" ? "160px" : "48px"} />;
 }
 
-function subtitleOf(e: LibraryEntry): string {
-  const kinds: Record<string, string> = { liked: "Playlist", playlist: "Playlist", smart_playlist: "Smart playlist", folder: "Folder", album: "Album", artist: "Artist", genre: "Genre", page: "Shortcut" };
-  const kind = kinds[e.kind] ?? "";
-  return [kind, e.subtitle ?? e.creator].filter(Boolean).join(" · ");
-}
-
 interface MenuProps {
   entry: LibraryEntry;
   items: LibraryEntry[];
   canReorder: boolean;
-  onMove: (body: { key: string; before?: string; after?: string; folder_id?: string | null }) => void;
+  onMove: (body: LibraryMove) => void;
   onRemove: (entry: LibraryEntry) => void;
   onMoveToFolder: (entry: LibraryEntry) => void;
 }
 
 /** The actions an entry allows (from the server's `actions`), as menu rows. */
-function useEntryActions({ entry, items, canReorder, onMove, onRemove, onMoveToFolder }: MenuProps) {
+function useEntryActions({ entry, items, canReorder, onMove, onRemove, onMoveToFolder, onEdit }: MenuProps & { onEdit: () => void }) {
   const router = useRouter();
   const open = useDialogStore((s) => s.open);
   const invalidate = useInvalidateLibrary();
@@ -147,6 +169,7 @@ function useEntryActions({ entry, items, canReorder, onMove, onRemove, onMoveToF
     }
   };
   const href = entryHref(entry);
+  // Every entry can be moved in custom order (the keyboard and menu alternatives to dragging).
   const up = canReorder ? moveTarget(items, entry.key, -1) : null;
   const down = canReorder ? moveTarget(items, entry.key, 1) : null;
   const rows: { id: string; label: string; onSelect: () => void; destructive?: boolean; separator?: boolean }[] = [];
@@ -155,10 +178,10 @@ function useEntryActions({ entry, items, canReorder, onMove, onRemove, onMoveToF
   if (has("open") && href) rows.push({ id: "open", label: "Open", onSelect: () => router.push(href) });
   if (has("pin")) rows.push({ id: "pin", label: "Pin to the top", separator: true, onSelect: () => void run(() => workspaceApi.pin(entry.key), `Pinned “${entry.title}”.`) });
   if (has("unpin")) rows.push({ id: "unpin", label: "Unpin", separator: true, onSelect: () => void run(() => workspaceApi.unpin(entry.key)) });
-  if (canReorder && has("move")) {
+  if (canReorder) {
     if (up) rows.push({ id: "up", label: "Move up", onSelect: () => onMove(up) });
     if (down) rows.push({ id: "down", label: "Move down", onSelect: () => onMove(down) });
-    if ((entry.kind === "playlist" || entry.kind === "smart_playlist" || entry.kind === "folder") && entry.is_owner) rows.push({ id: "folder", label: "Move to folder…", onSelect: () => onMoveToFolder(entry) });
+    if (has("move") && canNest(entry)) rows.push({ id: "folder", label: "Move to folder…", onSelect: () => onMoveToFolder(entry) });
   }
   if (has("rename")) {
     rows.push({
@@ -168,7 +191,11 @@ function useEntryActions({ entry, items, canReorder, onMove, onRemove, onMoveToF
       onSelect: () => (entry.kind === "folder" ? open({ kind: "rename-folder", id: entry.id!, name: entry.title }) : void withPlaylist((p) => open({ kind: "edit-playlist", playlist: p }))),
     });
   }
-  if (has("edit") && entry.kind !== "folder") rows.push({ id: "edit", label: "Edit details…", onSelect: () => void withPlaylist((p) => open({ kind: "edit-playlist", playlist: p })) });
+  if (has("edit") && entry.kind !== "folder") {
+    // Albums and artists open their metadata editor; playlists their details dialog.
+    const edit = entry.kind === "album" || entry.kind === "artist" ? onEdit : () => void withPlaylist((p) => open({ kind: "edit-playlist", playlist: p }));
+    rows.push({ id: "edit", label: "Edit details…", onSelect: edit });
+  }
   if (has("share")) rows.push({ id: "share", label: "Share…", onSelect: () => void withPlaylist((p) => open({ kind: "share-playlist", playlist: p })) });
   if (has("duplicate")) rows.push({ id: "duplicate", label: "Duplicate", onSelect: () => void run(() => playlistsApi.duplicate(entry.id!), `Duplicated “${entry.title}”.`) });
   if (has("remove")) rows.push({ id: "remove", label: "Remove from Your Library", separator: true, onSelect: () => onRemove(entry) });
@@ -183,21 +210,35 @@ function useEntryActions({ entry, items, canReorder, onMove, onRemove, onMoveToF
   return rows;
 }
 
-/** An entry's actions: a dropdown (a bottom sheet on phones). Also used by the simple sidebar. */
-export function EntryMenu(props: MenuProps & { open: boolean; onOpenChange: (o: boolean) => void; narrow: boolean }) {
-  const rows = useEntryActions(props);
-  const { entry, open, onOpenChange, narrow } = props;
+/**
+ * An entry's actions: a dropdown (a bottom sheet on phones). Also used by the simple sidebar. With `hiddenTrigger`
+ * (the collapsed sidebar) there is no visible button: right-click or the context-menu key opens it on the row.
+ */
+export function EntryMenu(props: MenuProps & { open: boolean; onOpenChange: (o: boolean) => void; narrow: boolean; hiddenTrigger?: boolean }) {
+  const [editing, setEditing] = useState(false);
+  const rows = useEntryActions({ ...props, onEdit: () => setEditing(true) });
+  const { entry, open, onOpenChange, narrow, hiddenTrigger } = props;
+  const editor =
+    editing && entry.id ? (
+      entry.kind === "album" ? (
+        <AlbumEditorDialog album={{ id: entry.id, title: entry.title }} open onOpenChange={setEditing} />
+      ) : entry.kind === "artist" ? (
+        <ArtistEditorDialog artist={{ id: entry.id, name: entry.title }} open onOpenChange={setEditing} />
+      ) : null
+    ) : null;
   if (narrow) {
     return (
       <>
-        <Button size="icon-sm" variant="ghost" aria-label={`Actions for ${entry.title}`} onClick={() => onOpenChange(true)} className="shrink-0">
-          <MoreHorizontal aria-hidden />
-        </Button>
+        {!hiddenTrigger && (
+          <Button size="icon-sm" variant="ghost" aria-label={`Actions for ${entry.title}`} onClick={() => onOpenChange(true)} className="shrink-0">
+            <MoreHorizontal aria-hidden />
+          </Button>
+        )}
         <Sheet open={open} onOpenChange={onOpenChange}>
           <SheetContent side="bottom" className="max-h-[80dvh] gap-1 overflow-y-auto rounded-t-2xl p-3 pb-safe" data-testid="library-sheet">
             <SheetHeader className="p-2">
               <SheetTitle className="truncate">{entry.title}</SheetTitle>
-              <SheetDescription>{subtitleOf(entry)}</SheetDescription>
+              <SheetDescription>{entrySubtitle(entry)}</SheetDescription>
             </SheetHeader>
             <ul className="grid">
               {rows.map((r) => (
@@ -217,27 +258,36 @@ export function EntryMenu(props: MenuProps & { open: boolean; onOpenChange: (o: 
             </ul>
           </SheetContent>
         </Sheet>
+        {editor}
       </>
     );
   }
   return (
-    <DropdownMenu open={open} onOpenChange={onOpenChange}>
-      <DropdownMenuTrigger asChild>
-        <Button size="icon-xs" variant="ghost" aria-label={`Actions for ${entry.title}`} className="shrink-0 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 data-[state=open]:opacity-100">
-          <MoreHorizontal aria-hidden />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="w-56">
-        {rows.map((r, i) => (
-          <div key={r.id}>
-            {r.separator && i > 0 && <DropdownMenuSeparator />}
-            <DropdownMenuItem variant={r.destructive ? "destructive" : "default"} onSelect={r.onSelect}>
-              {r.label}
-            </DropdownMenuItem>
-          </div>
-        ))}
-      </DropdownMenuContent>
-    </DropdownMenu>
+    <>
+      <DropdownMenu open={open} onOpenChange={onOpenChange}>
+        <DropdownMenuTrigger asChild>
+          {hiddenTrigger ? (
+            <span aria-hidden className="pointer-events-none absolute inset-0" data-testid="library-menu-anchor" />
+          ) : (
+            <Button size="icon-xs" variant="ghost" aria-label={`Actions for ${entry.title}`} className="shrink-0 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 data-[state=open]:opacity-100">
+              <MoreHorizontal aria-hidden />
+            </Button>
+          )}
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="start" side={hiddenTrigger ? "right" : undefined} className="w-56">
+          {hiddenTrigger && <DropdownMenuLabel className="truncate">{entry.title}</DropdownMenuLabel>}
+          {rows.map((r, i) => (
+            <div key={r.id}>
+              {r.separator && i > 0 && <DropdownMenuSeparator />}
+              <DropdownMenuItem variant={r.destructive ? "destructive" : "default"} onSelect={r.onSelect}>
+                {r.label}
+              </DropdownMenuItem>
+            </div>
+          ))}
+        </DropdownMenuContent>
+      </DropdownMenu>
+      {editor}
+    </>
   );
 }
 
@@ -249,7 +299,7 @@ export function RemoveEntryDialog({ entry, onClose }: { entry: LibraryEntry | nu
       open={Boolean(entry)}
       onOpenChange={(o) => !o && onClose()}
       title={`Remove “${entry?.title ?? ""}” from Your Library?`}
-      description={entry ? (REMOVE_TEXT[entry.kind] ?? "It’s removed from Your Library. Nothing is deleted.") : ""}
+      description={entry ? removeText(entry) : ""}
       confirmLabel="Remove"
       onConfirm={async () => {
         if (!entry) return;
@@ -297,6 +347,70 @@ function MoveToFolderDialog({ entry, items, onClose, onMove }: { entry: LibraryE
   );
 }
 
+/** Recently played collections (playlists, albums, artists, Liked Songs), in a section that opens and closes. */
+function RecentlyPlayed({ open, onToggle, narrow }: { open: boolean; onToggle: () => void; narrow: boolean }) {
+  const pathname = usePathname();
+  const recent = useQuery({ queryKey: RECENT_KEY, queryFn: () => workspaceApi.recent(6), staleTime: 60_000 });
+  const [menuKey, setMenuKey] = useState<string | null>(null);
+  const items = recent.data?.items ?? [];
+  if (recent.isPending || recent.isError || items.length === 0) return null;
+  return (
+    <section aria-labelledby="library-recent-title" className="mt-3 border-t border-sidebar-border pt-2" data-testid="library-recent">
+      <h3 id="library-recent-title" className="px-1">
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-controls="library-recent-list"
+          onClick={onToggle}
+          className="flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-xs font-semibold text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <ChevronRight className={cn("size-3.5 transition-transform motion-reduce:transition-none", open && "rotate-90")} aria-hidden />
+          <History className="size-3.5" aria-hidden /> Recently played
+        </button>
+      </h3>
+      {open && (
+        <ul id="library-recent-list" className="grid gap-px pt-1">
+          {items.map((entry) => {
+            const href = entryHref(entry);
+            const key = `recent:${entry.key}`;
+            return (
+              <li
+                key={entry.key}
+                className={cn("group relative flex min-w-0 items-center gap-1 rounded-lg pr-1 hover:bg-accent/60", href !== null && pathname === href && "bg-accent")}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  setMenuKey(key);
+                }}
+                data-testid="library-recent-item"
+              >
+                {href && (
+                  <Link
+                    href={href}
+                    className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg p-1.5 outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    onKeyDown={(e) => {
+                      if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
+                        e.preventDefault();
+                        setMenuKey(key);
+                      }
+                    }}
+                  >
+                    <EntryArt entry={entry} size="sm" />
+                    <span className="grid min-w-0 flex-1">
+                      <span className="truncate text-sm font-medium">{entry.title}</span>
+                      <span className="truncate text-xs text-muted-foreground">{[entrySubtitle(entry), entry.last_played_at ? formatRelativeTime(entry.last_played_at) : null].filter(Boolean).join(" · ")}</span>
+                    </span>
+                  </Link>
+                )}
+                <EntryMenu entry={entry} items={[]} canReorder={false} onMove={() => undefined} onRemove={() => undefined} onMoveToFolder={() => undefined} open={menuKey === key} onOpenChange={(o) => setMenuKey(o ? key : null)} narrow={narrow} />
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
+  );
+}
+
 /** "Your Library": pinned first, folders that open, custom order by drag-and-drop or the keyboard. */
 export function LibrarySidebar({ variant = "sidebar", className }: { variant?: "sidebar" | "page"; className?: string }) {
   const router = useRouter();
@@ -308,11 +422,14 @@ export function LibrarySidebar({ variant = "sidebar", className }: { variant?: "
   const narrow = useMediaQuery("(max-width: 767px)");
   const openDialog = useDialogStore((s) => s.open);
   const canCreate = useCanCreatePlaylists();
-  const canImport = hasPermission(useCurrentUser(), "imports.create");
+  const user = useCurrentUser();
+  const canImport = hasPermission(user, "imports.create");
+  const canLike = hasPermission(user, "library.stream");
   const playlistsVersion = usePlaylistsIndex().dataUpdatedAt;
   const offline = useOfflineStore((s) => s.collections);
   const filter: LibraryFilter = panels.library?.filter ?? "all";
   const sort: LibrarySort = panels.library?.sort ?? "custom";
+  const recentOpen = panels.library?.recent_open ?? true;
   const expanded = useMemo(() => new Set(panels.library?.expanded_folders ?? []), [panels.library?.expanded_folders]);
   const [q, setQ] = useState("");
   const [debounced, setDebounced] = useState("");
@@ -322,7 +439,9 @@ export function LibrarySidebar({ variant = "sidebar", className }: { variant?: "
   const [moving, setMoving] = useState<LibraryEntry | null>(null);
   const [shortcut, setShortcut] = useState(false);
   const [editOrder, setEditOrder] = useState(false);
-  const [dropHint, setDropHint] = useState<{ key: string; where: "before" | "after" | "inside" } | null>(null);
+  const [dragKey, setDragKey] = useState<string | null>(null);
+  const [dropHint, setDropHint] = useState<{ key: string; where: DropWhere } | null>(null);
+  const [pinHint, setPinHint] = useState(false);
   const resize = useSidebarResize();
   const invalidate = useInvalidateLibrary();
   useEffect(() => {
@@ -344,9 +463,10 @@ export function LibrarySidebar({ variant = "sidebar", className }: { variant?: "
   const view = page ? (layout.left.view === "grid" ? "grid" : "detailed") : layout.left.view;
   const collapsed = mode === "collapsed";
   const detailed = view === "detailed" || mode === "expanded";
+  const dragged = dragKey ? (all.find((x) => x.key === dragKey) ?? null) : null;
 
-  const setPanel = (body: { filter?: LibraryFilter; sort?: LibrarySort; expanded_folders?: string[] }) => savePanel.mutate({ panel: "library", body });
-  const move = async (body: { key: string; before?: string; after?: string; folder_id?: string | null }) => {
+  const setPanel = (body: { filter?: LibraryFilter; sort?: LibrarySort; expanded_folders?: string[]; recent_open?: boolean }) => savePanel.mutate({ panel: "library", body });
+  const move = async (body: LibraryMove) => {
     try {
       await workspaceApi.move(body);
       invalidate();
@@ -367,40 +487,60 @@ export function LibrarySidebar({ variant = "sidebar", className }: { variant?: "
   const onDragStart = (e: DragEvent, entry: LibraryEntry) => {
     e.dataTransfer.setData(DRAG_ENTRY, entry.key);
     e.dataTransfer.effectAllowed = "move";
+    setDragKey(entry.key);
   };
-  const dropWhere = (e: DragEvent, entry: LibraryEntry): "before" | "after" | "inside" => {
+  const endDrag = () => {
+    setDragKey(null);
+    setDropHint(null);
+    setPinHint(false);
+  };
+  const dropWhere = (e: DragEvent, entry: LibraryEntry): DropWhere => {
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
     const y = (e.clientY - rect.top) / rect.height;
-    if (entry.kind === "folder" && entry.is_owner && y > 0.25 && y < 0.75) return "inside";
+    if (entry.kind === "folder" && entry.is_owner && dragged && canNest(dragged) && y > 0.25 && y < 0.75) return "inside";
     return y < 0.5 ? "before" : "after";
   };
+  const takesTracks = (entry: LibraryEntry) => (entry.kind === "playlist" && entry.id !== null) || (entry.kind === "liked" && canLike);
   const onDragOver = (e: DragEvent, entry: LibraryEntry) => {
     const types = e.dataTransfer.types;
-    if (types.includes(DRAG_ENTRY) && canReorder) {
-      e.preventDefault();
-      setDropHint({ key: entry.key, where: dropWhere(e, entry) });
-    } else if ((types.includes(DRAG_TRACKS) || types.includes(DRAG_ALBUM)) && (entry.kind === "playlist" || entry.kind === "liked")) {
+    if (types.includes(DRAG_ENTRY)) {
+      if (!canReorder || !dragged) return;
+      const where = dropWhere(e, entry);
+      if (dropMove(dragged, entry, where)) {
+        e.preventDefault();
+        setDropHint({ key: entry.key, where });
+      } else setDropHint(null);
+    } else if ((types.includes(DRAG_TRACKS) || types.includes(DRAG_ALBUM)) && takesTracks(entry)) {
       e.preventDefault();
       setDropHint({ key: entry.key, where: "inside" });
     }
   };
+  const addToLiked = async (tracks: string[] | null, album: string | null) => {
+    try {
+      const result = await workspaceApi.like(tracks ? { track_ids: tracks } : { album_id: album! });
+      if (tracks) for (const id of tracks) useLikesStore.getState().setTrack(id, true);
+      toast.success(result.added ? `Added ${result.added} to Liked Songs.` : "Already in Liked Songs.");
+      void queryClient.invalidateQueries({ queryKey: queryKeys.likedTracks });
+      invalidate();
+    } catch (error) {
+      toast.error(errorMessage(error, "Couldn’t add to Liked Songs."));
+    }
+  };
   const onDrop = async (e: DragEvent, entry: LibraryEntry) => {
     e.preventDefault();
-    setDropHint(null);
-    const dragged = e.dataTransfer.getData(DRAG_ENTRY);
-    if (dragged && dragged !== entry.key) {
-      const where = dropWhere(e, entry);
-      const source = all.find((x) => x.key === dragged);
-      if (where === "inside" && entry.id) return void move({ key: dragged, folder_id: entry.id });
-      // Dropped next to an entry in another folder: move into that folder first (own playlists and folders only).
-      if (source && (source.folder_id ?? null) !== (entry.folder_id ?? null) && source.is_owner && ["playlist", "smart_playlist", "folder"].includes(source.kind)) {
-        await move({ key: dragged, folder_id: entry.folder_id ?? null });
-      }
-      return void move(where === "before" ? { key: dragged, before: entry.key } : { key: dragged, after: entry.key });
+    const where = dropWhere(e, entry);
+    const source = dragged;
+    endDrag();
+    if (e.dataTransfer.getData(DRAG_ENTRY)) {
+      const body = source ? dropMove(source, entry, where) : null;
+      if (body) void move(body);
+      return;
     }
     const tracks = e.dataTransfer.getData(DRAG_TRACKS);
     const album = e.dataTransfer.getData(DRAG_ALBUM);
-    if ((tracks || album) && entry.kind === "playlist" && entry.id) {
+    if (!tracks && !album) return;
+    if (entry.kind === "liked" && canLike) return void addToLiked(tracks ? (JSON.parse(tracks) as string[]) : null, album || null);
+    if (entry.kind === "playlist" && entry.id) {
       try {
         const result = await playlistsApi.addTracks(entry.id, tracks ? { track_ids: JSON.parse(tracks) as string[] } : { album_id: album });
         toast.success(`Added ${result.added ?? ""} to “${entry.title}”.`.replace("Added  to", "Added to"));
@@ -489,6 +629,7 @@ export function LibrarySidebar({ variant = "sidebar", className }: { variant?: "
   );
 
   const shownWidth = resize.width;
+  const showPinZone = Boolean(dragged && !dragged.pinned && canReorder);
   return (
     <aside
       aria-label="Your Library"
@@ -580,6 +721,27 @@ export function LibrarySidebar({ variant = "sidebar", className }: { variant?: "
         </>
       )}
       <nav aria-label="Your Library items" className="scrollbar-thin min-h-0 flex-1 overflow-y-auto px-2 pb-3" data-testid="sidebar-playlists">
+        {showPinZone && (
+          <div
+            className={cn("mx-1 mb-1 grid place-items-center rounded-lg border border-dashed px-2 py-2 text-xs text-muted-foreground", pinHint && "border-brand bg-brand/10 text-foreground")}
+            onDragOver={(e) => {
+              e.preventDefault();
+              setPinHint(true);
+            }}
+            onDragLeave={() => setPinHint(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              const body = dragged ? pinMove(dragged, all) : null;
+              endDrag();
+              if (body) void move(body);
+            }}
+            data-testid="library-pin-zone"
+          >
+            <span className="flex items-center gap-1.5">
+              <Pin className="size-3.5 rotate-45" aria-hidden /> {collapsed ? "Pin" : "Drop here to pin"}
+            </span>
+          </div>
+        )}
         {library.isPending ? (
           <div className="grid gap-2 p-1">
             {[0, 1, 2, 3].map((i) => (
@@ -602,9 +764,11 @@ export function LibrarySidebar({ variant = "sidebar", className }: { variant?: "
               const folder = entry.kind === "folder";
               const isOpen = expanded.has(folderPanelId(entry));
               const hint = dropHint?.key === entry.key ? dropHint.where : null;
-              const draggable = canReorder && (entry.actions.includes("move") || entry.pinned) && !narrow;
+              // Every entry can be dragged in custom order; folders take only your own playlists and folders.
+              const draggable = canReorder && !narrow;
               const shared = (entry.kind === "playlist" || entry.kind === "smart_playlist") && !entry.is_owner;
               const label = entry.title;
+              const details = detailed && view !== "grid" ? entryDetails(entry) : [];
               return (
                 <li
                   key={entry.key}
@@ -613,10 +777,12 @@ export function LibrarySidebar({ variant = "sidebar", className }: { variant?: "
                     view === "grid" && !collapsed ? "flex-col items-stretch p-1.5 hover:bg-accent/60" : "pr-1 hover:bg-accent/60",
                     active && "bg-accent",
                     hint === "inside" && "ring-2 ring-brand",
+                    dragKey === entry.key && "opacity-50",
                   )}
                   style={view !== "grid" && !collapsed ? { paddingLeft: depth * 14 } : undefined}
                   draggable={draggable}
                   onDragStart={(e) => onDragStart(e, entry)}
+                  onDragEnd={endDrag}
                   onDragOver={(e) => onDragOver(e, entry)}
                   onDragLeave={() => setDropHint(null)}
                   onDrop={(e) => void onDrop(e, entry)}
@@ -652,13 +818,12 @@ export function LibrarySidebar({ variant = "sidebar", className }: { variant?: "
                               <span className="truncate" data-testid={shared ? "sidebar-shared-playlist" : undefined}>
                                 {label}
                               </span>
+                              {entry.followed && <UserCheck className="size-3 shrink-0 text-brand-text" aria-label="Following" data-testid="library-following" />}
                             </span>
-                            <span className="truncate text-xs text-muted-foreground">{subtitleOf(entry)}</span>
-                            {detailed && view !== "grid" && (
-                              <span className="truncate text-xs text-muted-foreground">
-                                {[entry.track_count !== null ? `${entry.track_count.toLocaleString("en-US")} track${entry.track_count === 1 ? "" : "s"}` : null, entry.description, entry.last_played_at ? `played ${new Date(entry.last_played_at).toLocaleDateString()}` : null]
-                                  .filter(Boolean)
-                                  .join(" · ")}
+                            <span className="truncate text-xs text-muted-foreground">{entrySubtitle(entry)}</span>
+                            {details.length > 0 && (
+                              <span className="truncate text-xs text-muted-foreground" data-testid="library-item-details">
+                                {details.join(" · ")}
                               </span>
                             )}
                           </span>
@@ -686,7 +851,7 @@ export function LibrarySidebar({ variant = "sidebar", className }: { variant?: "
                       </Button>
                     </span>
                   )}
-                  {!collapsed && entry.actions.length > 0 && (
+                  {entry.actions.length > 0 && (
                     <EntryMenu
                       entry={entry}
                       items={all}
@@ -697,6 +862,7 @@ export function LibrarySidebar({ variant = "sidebar", className }: { variant?: "
                       open={menuKey === entry.key}
                       onOpenChange={(o) => setMenuKey(o ? entry.key : null)}
                       narrow={narrow}
+                      hiddenTrigger={collapsed}
                     />
                   )}
                 </li>
@@ -704,6 +870,7 @@ export function LibrarySidebar({ variant = "sidebar", className }: { variant?: "
             })}
           </ul>
         )}
+        {!collapsed && filter === "all" && !debounced && <RecentlyPlayed open={recentOpen} onToggle={() => setPanel({ recent_open: !recentOpen })} narrow={narrow} />}
       </nav>
       {!page && !narrow && <SidebarResizeHandle label="Resize Your Library" width={shownWidth} handlers={resize.handlers} testId="library-resize" />}
       <RemoveEntryDialog entry={removing} onClose={() => setRemoving(null)} />

@@ -14,12 +14,13 @@ import { errorMessage, isApiError } from "@/lib/api/errors";
 import type { CompilationImport } from "@/lib/api/types";
 import { useCurrentUser } from "@/lib/auth/auth-provider";
 import { hasPermission } from "@/lib/auth/permissions";
-import { fixChoices, processRules, type OriginalChoice, type ProcessMode } from "@/lib/compilations/compilations";
+import { fixChoices, initialMode, processRules, type OriginalChoice, type ProcessMode } from "@/lib/compilations/compilations";
+import { useCompilationOptions } from "./use-compilation-options";
 
 const ORIGINAL_HELP: Record<OriginalChoice, string> = {
   keep: "The long recording stays in your library as it is.",
-  archive: "It’s moved out of the library into Sonara’s archive folder (not deleted).",
-  remove: "It’s deleted after the tracks are made. Only for a recording downloaded for this import.",
+  archive: "It’s moved out of the library into Sonara’s archive folder (not deleted), once every track is made.",
+  remove: "It’s deleted once every track is made and checked. Only for a recording downloaded for this import.",
 };
 
 /** Writable, enabled libraries for split files. */
@@ -30,8 +31,10 @@ export function useWritableRoots(enabled: boolean) {
 
 export function ProcessDialog({ imp, onClose, onStarted }: { imp: CompilationImport; onClose: () => void; onStarted: (imp: CompilationImport) => void }) {
   const user = useCurrentUser();
-  const ctx = { canManageLibrary: hasPermission(user, "library.manage"), sourceKind: imp.source.kind };
-  const [mode, setMode] = useState<ProcessMode>("virtual");
+  const options = useCompilationOptions().data;
+  const ctx = { canManageLibrary: hasPermission(user, "library.manage"), removable: imp.source.removable, ffmpeg: options?.ffmpeg };
+  // Starts on Settings → Compilations' default way to make tracks (when this person can use it).
+  const [mode, setMode] = useState<ProcessMode>(() => initialMode(options?.default_mode, ctx));
   const [original, setOriginal] = useState<OriginalChoice>("keep");
   const [rootId, setRootId] = useState<string>("");
   const [playlist, setPlaylist] = useState(true);

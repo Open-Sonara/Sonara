@@ -21,6 +21,7 @@ export function FollowButton({ artistId, name }: { artistId: string; name: strin
     mutationFn: async (): Promise<unknown> => (entry ? discoveryApi.unfollow(entry.id) : discoveryApi.follow({ artist_id: artistId })),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: FOLLOWING_KEY });
+      void queryClient.invalidateQueries({ queryKey: ["me", "library"] }); // followed artists are listed in Your Library
       toast.success(entry ? `You no longer follow ${name}.` : `Following ${name}. New releases appear in Discover.`);
     },
     onError: (e) => toast.error(errorMessage(e, "Couldn’t change that.")),

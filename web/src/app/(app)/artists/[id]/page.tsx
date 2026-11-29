@@ -13,13 +13,13 @@ import { headerArt } from "@/lib/theme/header-art";
 import { useState } from "react";
 import { AlbumCard, CARD_GRID } from "@/components/library/cards";
 import { CollectionActions } from "@/components/library/collection-actions";
+import type { MenuKit } from "@/components/library/menu-kit";
 import { TrackList } from "@/components/library/track-list";
 import { ArtistEditorDialog, useArtworkActions } from "@/components/metadata/entity-editors";
 import { MergeDialog } from "@/components/metadata/merge-dialog";
 import { useCanEditMetadata } from "@/components/metadata/use-metadata-actions";
 import { Artwork } from "@/components/player/artwork";
 import { Button } from "@/components/ui/button";
-import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
 import { EmptyState, ErrorState } from "@/components/ui/states";
 import { artistsApi } from "@/lib/api/endpoints";
@@ -121,19 +121,19 @@ function ArtistBody({ artist }: { artist: ArtistDetail }) {
             </>
           }
           extraMenu={
-            canEdit ? (
+            canEdit ? (kit: MenuKit) => (
               <>
-                <DropdownMenuItem disabled={artwork.busy} onSelect={() => artwork.choose()}>
+                <kit.Item disabled={artwork.busy} onSelect={() => artwork.choose()}>
                   <ImageUp aria-hidden /> Change picture…
-                </DropdownMenuItem>
+                </kit.Item>
                 {artwork.custom && (
-                  <DropdownMenuItem disabled={artwork.busy} onSelect={() => artwork.reset()}>
+                  <kit.Item disabled={artwork.busy} onSelect={() => artwork.reset()}>
                     <ImageOff aria-hidden /> Use picture from files
-                  </DropdownMenuItem>
+                  </kit.Item>
                 )}
-                <DropdownMenuItem onSelect={() => setMerging(true)}>
+                <kit.Item onSelect={() => setMerging(true)}>
                   <Merge aria-hidden /> Merge artists…
-                </DropdownMenuItem>
+                </kit.Item>
               </>
             ) : undefined
           }

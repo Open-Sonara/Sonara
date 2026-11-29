@@ -147,6 +147,116 @@ test.describe("workspace", () => {
     }
   });
 
+  test("Liked Songs comes back from + → Add library shortcut after removing it", async ({ page }) => {
+    const headers = { "X-CSRF-Token": await csrf(page) };
+    try {
+      expect((await page.request.delete("/api/v1/me/library/items?key=liked", { headers })).status()).toBe(204);
+      await page.goto("/");
+      const sidebar = page.getByTestId("library-sidebar");
+      const liked = sidebar.getByTestId("library-item").filter({ hasText: "Liked Songs" });
+      await expect(liked).toHaveCount(0);
+      await sidebar.getByRole("button", { name: "Create or add to Your Library" }).click();
+      await page.getByRole("menuitem", { name: "Add library shortcut…" }).click();
+      const own = page.getByTestId("add-shortcut").getByTestId("shortcut-own");
+      await own.getByRole("button", { name: "Add Liked Songs" }).click();
+      await expect(own).toContainText("Added");
+      await page.keyboard.press("Escape");
+      await expect(liked).toBeVisible();
+    } finally {
+      await page.request.put("/api/v1/me/library/items?key=liked", { headers });
+    }
+  });
+
+  test("albums: details when expanded, Edit details… opens the album editor, dragging into the pins, and menus when collapsed", async ({ page }) => {
+    test.setTimeout(90_000);
+    const headers = { "X-CSRF-Token": await csrf(page) };
+    const album = await findAlbum(page.request, 1);
+    test.skip(!album, "needs an album");
+    const key = `album:${album!.id}`;
+    await page.request.put(`/api/v1/me/library/items?key=${key}`, { headers });
+    await page.request.patch("/api/v1/me/workspace/layout", { data: { left: { style: "library", mode: "expanded", view: "list", width: 440 } }, headers });
+    try {
+      await page.goto("/");
+      const sidebar = page.getByTestId("library-sidebar");
+      const row = sidebar.getByTestId("library-item").filter({ hasText: album!.title }).first();
+      // Expanded rows show the album's tracks and length (and its year when it has one).
+      await expect(row.getByTestId("library-item-details")).toContainText(/\d+ tracks?/);
+      await expect(row.getByTestId("library-item-details")).toContainText(/\d+ (min|s)\b/);
+
+      // "Edit details…" opens the album's editor (not a playlist lookup that fails).
+      await row.hover();
+      await row.getByRole("button", { name: `Actions for ${album!.title}` }).click();
+      await page.getByRole("menuitem", { name: "Edit details…" }).click();
+      await expect(page.getByRole("dialog", { name: "Edit album" })).toBeVisible();
+      await page.keyboard.press("Escape");
+
+      // Dragging it onto "Drop here to pin" pins it; the menu unpins it again.
+      await row.hover();
+      await page.mouse.down();
+      await page.mouse.move(40, 300, { steps: 5 });
+      const zone = sidebar.getByTestId("library-pin-zone");
+      await expect(zone).toBeVisible();
+      await zone.hover();
+      await page.mouse.up();
+      await expect.poll(async () => (await library(page)).find((e) => e.key === key)?.pinned).toBe(true);
+      await expect(row.getByLabel("Pinned")).toBeVisible();
+
+      // Collapsed to icons: right-click still opens the entry's menu.
+      await sidebar.getByTestId("library-collapse").click();
+      await expect(sidebar).toHaveAttribute("data-mode", "collapsed");
+      await sidebar.locator(`[data-key="${key}"]`).click({ button: "right" });
+      await expect(page.getByRole("menuitem", { name: "Unpin" })).toBeVisible();
+      await page.getByRole("menuitem", { name: "Unpin" }).click();
+      await expect.poll(async () => (await library(page)).find((e) => e.key === key)?.pinned).toBe(false);
+    } finally {
+      await page.request.delete(`/api/v1/me/library/pins?key=${key}`, { headers });
+      await page.request.delete(`/api/v1/me/library/items?key=${key}`, { headers });
+    }
+  });
+
+  test("an artist followed from its page is listed in Your Library, marked as followed", async ({ page }) => {
+    const headers = { "X-CSRF-Token": await csrf(page) };
+    const album = await findAlbum(page.request, 1);
+    test.skip(!album, "needs an album");
+    const detail = (await (await page.request.get(`/api/v1/albums/${album!.id}`)).json()) as { artist: { id: string; name: string } | null };
+    test.skip(!detail.artist, "needs an album with an artist");
+    const artist = detail.artist!;
+    const before = ((await (await page.request.get("/api/v1/me/following")).json()) as { items: { id: string; artist_id: string | null }[] }).items;
+    const already = before.find((f) => f.artist_id === artist.id);
+    let followId: string | null = null;
+    try {
+      await page.goto(`/artists/${artist.id}`);
+      const follow = page.getByTestId("follow-artist");
+      if (!already) {
+        await follow.click();
+        await expect(follow).toHaveAttribute("aria-pressed", "true");
+      }
+      const row = page.getByTestId("library-sidebar").locator(`[data-key="artist:${artist.id}"]`);
+      await expect(row).toBeVisible();
+      await expect(row.getByTestId("library-following")).toBeVisible();
+      await expect(row).toContainText("Following");
+      followId = already ? null : (((await (await page.request.get("/api/v1/me/following")).json()) as { items: { id: string; artist_id: string | null }[] }).items.find((f) => f.artist_id === artist.id)?.id ?? null);
+    } finally {
+      if (followId) await page.request.delete(`/api/v1/me/following/${followId}`, { headers });
+    }
+  });
+
+  test("recently played collections have their own section, which stays open or closed", async ({ page }) => {
+    const recent = ((await (await page.request.get("/api/v1/me/library/recent")).json()) as { items: { key: string }[] }).items;
+    test.skip(recent.length === 0, "needs something played from a playlist, album, artist or Liked Songs");
+    await page.goto("/");
+    const section = page.getByTestId("library-sidebar").getByTestId("library-recent");
+    await expect(section).toBeVisible();
+    const toggle = section.getByRole("button", { name: "Recently played" });
+    const wasOpen = (await toggle.getAttribute("aria-expanded")) === "true";
+    if (!wasOpen) await toggle.click();
+    await expect(section.getByTestId("library-recent-item").first()).toBeVisible();
+    await toggle.click();
+    await expect(section.getByTestId("library-recent-item")).toHaveCount(0);
+    await page.reload();
+    await expect(page.getByTestId("library-recent").getByRole("button", { name: "Recently played" })).toHaveAttribute("aria-expanded", "false");
+  });
+
   test("resizing and switching modes is kept across reloads; presets and saved layouts apply right away", async ({ page }) => {
     await page.goto("/");
     const sidebar = page.getByTestId("library-sidebar");
@@ -290,5 +400,23 @@ test.describe("workspace", () => {
     await expect(page.getByTestId("library-sheet").getByRole("button", { name: "Play" })).toBeVisible();
     await page.keyboard.press("Escape");
     expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+
+    // Track and collection menus are bottom sheets too.
+    const album = await findAlbum(page.request, 1);
+    if (album) {
+      await page.goto(`/albums/${album.id}`);
+      const firstRow = page.getByTestId("track-row").first();
+      const title = await firstRow.getAttribute("aria-label");
+      await firstRow.getByRole("button", { name: /^More actions for / }).click();
+      const sheet = page.getByTestId("track-sheet");
+      await expect(sheet).toBeVisible();
+      await expect(sheet.getByRole("button", { name: /Play next/ })).toBeVisible();
+      expect(title).toBeTruthy();
+      await page.keyboard.press("Escape");
+      await page.getByRole("button", { name: `More actions for ${album.title}` }).click();
+      await expect(page.getByTestId("collection-sheet")).toBeVisible();
+      await expect(page.getByTestId("collection-sheet").getByRole("button", { name: /Add to queue/ })).toBeVisible();
+      await page.keyboard.press("Escape");
+    }
   });
 });
