@@ -13,7 +13,6 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
   - Your Library: followed artists, a Recently played section, album year and length, Edit details for albums and artists, Liked Songs and the wishlist can be added back, tracks and albums can be dropped on Liked Songs, every entry can be reordered and dragged into or out of the pins, menus work when the sidebar is collapsed. On phones, track and collection menus are bottom sheets.
   - Modules: settings panels (Settings → Module settings), music video modules used in video matching (`get_music_videos`), permissions `library:scan`, `inbox:upload` (`POST /inbox/uploads`), `analysis:write` (kept next to Sonara's own analysis, conflicts shown) and `notifications:read` (`notification.created`); service accounts receive the events their grants cover over `/api/v1/ws` and `/api/v1/events`; the manifest's `network` field is shown; "Remove module data" also removes identifiers, suggestions, recognition candidates and analysis results. Deprecated API endpoints will carry `Deprecation`, `Sunset` and `Link` headers.
   - Widgets: the embeddable page follows the event stream and polls only as a fallback.
-- Downloads: pick several (or a whole tab, even beyond the loaded page) and retry, approve, cancel or remove them at once (`POST /downloads/bulk`).
 - `server/scripts/demo_library.py` makes a library of made-up music (synthesized tracks, covers, fictional artists, synchronized lyrics) for demo servers, screenshots and tests that need real audio.
 - One-time imports ask what to do with the tracks you don't have: only check your library, look for them (you review what was found), or download the confident matches from authorized sources (YouTube playlist imports download their own missing videos). It runs once when matching finishes, and the notification says what was found and queued. API: `after_match` on every import route; link previews say whether the link can also be followed as a subscription (`subscribable`), and the page offers "Subscribe instead".
 - The module protocol description (`docs/module-protocol-v1.json`) states more of the manifest rules, and the SDKs check them: which groups show content and which take blocks only (Rewind cards), refresh and component height limits, what a static module can't have, and the asset content types and path pattern.
@@ -31,8 +30,15 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 - Discover: settings that did nothing (Languages, Periods, More/Less like this, sources that can't suggest music) now work or are explained; a dismissed wishlist entry no longer shows "On your wishlist"; "Find source" no longer reports unauthorized hits as available.
 - Your Library: "Edit details…" on albums and artists opened nothing.
 - Modules: `settings_panels` and the `music_videos` capability were accepted but did nothing; the Python SDK's mock server didn't send events.
-- Playback no longer replays the same track forever with repeat off. Chrome reports position 0 when an Ogg/Opus file ends (the format Sonara transcodes WAV and other formats the browser can't play to), so the player took a finished track for one it couldn't decode, reloaded it and played it again from the start. It now judges by how far the track got.
 - The web player says it can play WAV and Ogg Vorbis, so those files stream as they are instead of being transcoded (which failed on servers without FFmpeg).
+
+## [1.0.6] - 2026-11-29
+
+### Added
+- Downloads: pick several (or a whole tab, even beyond the loaded page) and retry, approve, cancel or remove them at once (`POST /downloads/bulk`).
+
+### Fixed
+- Playback no longer replays the same track forever with repeat off. Chrome reports position 0 when an Ogg/Opus file ends (the format Sonara transcodes WAV and other formats the browser can't play to), so the player took a finished track for one it couldn't decode, reloaded it and played it again from the start. It now judges by how far the track got.
 
 ## [1.0.5] - 2026-11-29
 
