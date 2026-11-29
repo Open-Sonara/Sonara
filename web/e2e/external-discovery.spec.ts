@@ -44,11 +44,21 @@ function candidate(id: string, section: string, title: string, artist: string, e
   };
 }
 
+const NO_LASTFM = {
+  items: [
+    { id: "deezer", name: "Deezer", discovery: true, enabled: true, offers: ["similar artists", "top tracks"], reason: null },
+    { id: "lastfm", name: "Last.fm", discovery: true, enabled: false, offers: ["tag charts"], reason: "Needs the operator's key (SONARA_LASTFM_API_KEY)." },
+    { id: "spotify", name: "Spotify", discovery: false, enabled: true, offers: [], reason: "Spotify is used for playlists and metadata only." },
+  ],
+  signals: { languages: false, eras: false, similar_songs: false, moods: false, periods: true },
+};
+
 test.describe("external discovery", () => {
   test("Discover tells library shelves from service suggestions, with reasons, sources, previews and feedback", async ({ page }) => {
     await login(page);
     const local = ((await (await page.request.get("/api/v1/tracks?limit=1&sort=title")).json()) as { items: Record<string, unknown>[] }).items[0];
     const feedback: unknown[] = [];
+    const hidden = new Set<string>(); // artists hidden through feedback, left out like the server does
     await page.route("**/api/v1/discover/external", (route) =>
       route.fulfill({
         json: {
@@ -59,7 +69,7 @@ test.describe("external discovery", () => {
             { id: "lastfm", name: "Last.fm" },
           ],
           sections: [
-            { id: "because:nova", section: "because", seed: "Nova Lines", title: "Because you play Nova Lines", subtitle: "From artists like the ones you play.", items: [candidate("c1", "because", "Mock Horizon", "Mock Band")] },
+            { id: "because:nova", section: "because", seed: "Nova Lines", title: "Because you play Nova Lines", subtitle: "From artists like the ones you play.", items: [candidate("c1", "because", "Mock Horizon", "Mock Band")].filter((i) => !hidden.has(i.recording.artists[0])) },
             {
               id: "artists_like",
               section: "artists_like",
@@ -74,12 +84,17 @@ test.describe("external discovery", () => {
     );
     await page.route("**/api/v1/discover/external/feedback", (route) => {
       if (route.request().method() !== "POST") return route.fallback();
-      feedback.push(route.request().postDataJSON());
+      const body = route.request().postDataJSON() as { subject: string; key: string; action: string };
+      feedback.push(body);
+      if (body.subject === "artist" && body.action === "hide") hidden.add(body.key);
       return route.fulfill({ status: 204, body: "" });
     });
     await page.route("**/api/v1/discover/external/refresh", (route) => route.fulfill({ status: 202, json: { queued: false } }));
+    await page.route("**/api/v1/discover/external/sources", (route) => route.fulfill({ json: NO_LASTFM }));
 
     await page.goto("/discover");
+    // Sections this server can't make say why.
+    await expect(page.getByTestId("external-missing-sections")).toContainText("They need Last.fm");
     await expect(page.getByRole("heading", { level: 2, name: "In your library" })).toBeVisible();
     await expect(page.getByRole("heading", { level: 2, name: "New to you · from Deezer, Last.fm" })).toBeVisible();
     await expect(page.getByRole("heading", { level: 3, name: "Because you play Nova Lines" })).toBeVisible();
@@ -107,20 +122,68 @@ test.describe("external discovery", () => {
     await remote.getByRole("button", { name: "Preview Mock Horizon" }).click();
     await expect(page.locator("audio[data-testid=preview-audio]")).toHaveAttribute("src", PREVIEW);
 
-    // Feedback is sent (and the card goes away when it should).
+    // Feedback is sent (and the card goes away when it should): like, more, hide genre, hide artist.
+    await remote.getByRole("button", { name: "More for Mock Horizon" }).click();
+    await page.getByRole("menuitem", { name: "Like", exact: true }).click();
+    await expect.poll(() => feedback.length).toBe(1);
+    expect(feedback[0]).toMatchObject({ subject: "recording", key: "rec-c1", action: "like" });
     await remote.getByRole("button", { name: "More for Mock Horizon" }).click();
     await page.getByRole("menuitem", { name: "More like this" }).click();
-    await expect.poll(() => feedback.length).toBe(1);
-    expect(feedback[0]).toMatchObject({ subject: "recording", key: "rec-c1", action: "more" });
+    await expect.poll(() => feedback.length).toBe(2);
+    expect(feedback[1]).toMatchObject({ subject: "recording", key: "rec-c1", action: "more" });
+    await remote.getByRole("button", { name: "More for Mock Horizon" }).click();
+    await page.getByRole("menuitem", { name: "Hide the genre Synthwave" }).click();
+    await expect.poll(() => feedback.length).toBe(3);
+    expect(feedback[2]).toMatchObject({ subject: "genre", key: "Synthwave", action: "hide" });
     await remote.getByRole("button", { name: "More for Mock Horizon" }).click();
     await page.getByRole("menuitem", { name: "Hide Mock Band" }).click();
-    await expect.poll(() => feedback.length).toBe(2);
-    expect(feedback[1]).toMatchObject({ subject: "artist", key: "Mock Band", action: "hide" });
+    await expect.poll(() => feedback.length).toBe(4);
+    expect(feedback[3]).toMatchObject({ subject: "artist", key: "Mock Band", action: "hide" });
     await expect(remote).toHaveCount(0);
 
     // Refreshing too soon says so.
     await page.getByRole("button", { name: "Refresh" }).last().click();
     await expect(page.getByText("They were refreshed a few minutes ago")).toBeVisible();
+  });
+
+  test("a suggestion goes into a playlist as a reference, and a remote recording's music video plays embedded", async ({ page }) => {
+    await login(page);
+    const headers = { "X-CSRF-Token": await csrf(page) };
+    const name = unique("E2E refs");
+    const playlist = (await (await page.request.post("/api/v1/playlists", { data: { name }, headers })).json()) as { id: string };
+    const added: unknown[] = [];
+    try {
+      await page.route("**/api/v1/discover/external", (route) =>
+        route.fulfill({
+          json: {
+            generated_at: new Date().toISOString(),
+            enabled: true,
+            sources: [{ id: "deezer", name: "Deezer" }],
+            sections: [{ id: "new_for_you", section: "new_for_you", seed: null, title: "New Music for You", subtitle: "", items: [candidate("v1", "new_for_you", "Mock Video Song", "Mock Band", {})] }],
+          },
+        }),
+      );
+      await page.route("**/api/v1/discover/external/recordings/rec-v1/videos", (route) =>
+        route.fulfill({ json: { items: [{ source: "youtube", video_id: "aaaaaaaaaaa", url: "https://www.youtube.com/watch?v=aaaaaaaaaaa", embed_url: "https://www.youtube-nocookie.com/embed/aaaaaaaaaaa" }], reason: null } }),
+      );
+      await page.route(`**/api/v1/playlists/${playlist.id}/external-entries`, (route) => {
+        added.push(route.request().postDataJSON());
+        return route.fulfill({ status: 201, json: { entry_id: "e1", in_library: false, playlist_id: playlist.id } });
+      });
+      await page.goto("/discover");
+      const card = page.getByTestId("candidate-card").filter({ hasText: "Mock Video Song" });
+      await card.getByRole("button", { name: "More for Mock Video Song" }).click();
+      await page.getByRole("menuitem", { name: "Add to playlist" }).click();
+      await page.getByRole("menuitem", { name }).click();
+      await expect.poll(() => added.length).toBe(1);
+      expect(added[0]).toMatchObject({ recording_id: "rec-v1" });
+      await expect(page.getByText(`Added to “${name}”. It shows as not in your library until the music arrives.`)).toBeVisible();
+      await card.getByRole("button", { name: "More for Mock Video Song" }).click();
+      await page.getByRole("menuitem", { name: "Find the music video" }).click();
+      await expect(page.getByTestId("recording-video-embed")).toHaveAttribute("src", /youtube-nocookie\.com\/embed\/aaaaaaaaaaa/);
+    } finally {
+      await page.request.delete(`/api/v1/playlists/${playlist.id}`, { headers });
+    }
   });
 
   test("wishlist: add by hand, find a source (unavailable offline), dismiss, restore and delete", async ({ page }) => {
@@ -137,6 +200,8 @@ test.describe("external discovery", () => {
       await expect(entry).toContainText("Interested");
       await expect(entry).toContainText("Added by you");
       await entry.getByRole("button", { name: "Find source" }).click();
+      // The search runs in the background: the entry says it is searching until the worker is done.
+      await expect(entry).toContainText(/Searching|Unavailable/);
       await expect(entry).toContainText("Unavailable", { timeout: 45_000 });
       await entry.getByRole("button", { name: `Dismiss ${title}` }).click();
       const dismissed = page.getByRole("list", { name: "Dismissed" }).getByTestId("wishlist-entry").filter({ hasText: title });
@@ -205,9 +270,17 @@ test.describe("external discovery", () => {
     await login(page);
     const headers = { "X-CSRF-Token": await csrf(page) };
     const before = await (await page.request.get("/api/v1/me/discovery-preferences")).json();
+    await page.route("**/api/v1/discover/external/sources", (route) => route.fulfill({ json: NO_LASTFM }));
     try {
       await page.goto("/settings/discovery");
       const form = page.getByTestId("discovery-preferences");
+      // Only services that can suggest music are offered; languages are off without a source for them.
+      await expect(form.getByRole("checkbox", { name: /Deezer/ })).toBeVisible();
+      await expect(form.getByRole("checkbox", { name: /Spotify/ })).toHaveCount(0);
+      await form.getByText("Why other services aren’t listed").click();
+      await expect(form.getByTestId("discovery-sources-unavailable")).toContainText("metadata only");
+      await expect(form.getByLabel("Add to languages")).toBeDisabled();
+      await expect(form).toContainText("Not available: no enabled source can find music by language.");
       await form.getByRole("switch", { name: "Only show music I don’t have" }).click();
       await form.getByLabel("Add to genres").fill("Synthwave");
       await form.getByLabel("Add to genres").press("Enter");

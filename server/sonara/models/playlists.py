@@ -85,12 +85,21 @@ class PlaylistEntry(UUIDPrimaryKey, Base):
     # Snapshot used when the track disappears (or for unmatched imported entries in Phase 4).
     title_snapshot: Mapped[str | None] = mapped_column(String(500))
     artist_snapshot: Mapped[str | None] = mapped_column(String(500))
+    # Phase 27: a recording found outside the library (Discover); the slot fills in when it is imported.
+    external_recording_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("external_recordings.id", ondelete="SET NULL")
+    )
 
     track: Mapped[Track | None] = relationship(lazy="joined")
 
     __table_args__ = (
         Index("uq_playlist_entries_position", "playlist_id", "position", unique=True),
         Index("ix_playlist_entries_track", "track_id"),
+        Index(
+            "ix_playlist_entries_external_recording",
+            "external_recording_id",
+            postgresql_where=text("external_recording_id IS NOT NULL"),
+        ),
     )
 
 

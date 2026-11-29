@@ -98,6 +98,18 @@ class PlaylistOut(Schema):
         )
 
 
+class ExternalEntryOut(Schema):
+    """Phase 27: a slot naming a recording found outside the library (filled in once it is imported)."""
+
+    recording_id: uuid.UUID
+    title: str
+    artists: list[str]
+    album: str | None
+    artwork_url: str | None
+    preview_url: str | None
+    links: list[dict[str, str]]
+
+
 class PlaylistEntryOut(Schema):
     id: uuid.UUID
     position: str
@@ -107,10 +119,15 @@ class PlaylistEntryOut(Schema):
     track: TrackOut | None
     unavailable_title: str | None = None
     unavailable_artist: str | None = None
+    external: ExternalEntryOut | None = None
 
     @classmethod
     def from_entry(
-        cls, entry: PlaylistEntry, track: TrackOut | None, added_by: User | None = None
+        cls,
+        entry: PlaylistEntry,
+        track: TrackOut | None,
+        added_by: User | None = None,
+        external: dict[str, Any] | None = None,
     ) -> PlaylistEntryOut:
         return cls(
             id=entry.id,
@@ -121,6 +138,7 @@ class PlaylistEntryOut(Schema):
             track=track,
             unavailable_title=entry.title_snapshot if track is None else None,
             unavailable_artist=entry.artist_snapshot if track is None else None,
+            external=ExternalEntryOut(**external) if external and track is None else None,
         )
 
 

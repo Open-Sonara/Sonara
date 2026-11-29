@@ -262,7 +262,7 @@ One recording's identifier at a music service: (`provider`, `external_id`) PK, `
 | created_at / updated_at | timestamptz | |
 
 ### `playlist_entries` — Phase 3
-`id` (entries are first-class so the same track can appear twice), `playlist_id` FK (cascade), `track_id` FK → tracks null (set null — keeps the slot if a track is removed), `position` fractional order key (`varchar(64) COLLATE "C"`, unique per playlist), `added_by_id` FK users null, `added_at`, `title_snapshot` / `artist_snapshot` (shown when the track is gone; also used for unmatched imported entries in Phase 4, which will add `external_entry_id`). Playlists also store `position` (sidebar order), denormalized `entry_count` / `duration_ms`, and `version` for optimistic concurrency.
+`id` (entries are first-class so the same track can appear twice), `playlist_id` FK (cascade), `track_id` FK → tracks null (set null — keeps the slot if a track is removed), `position` fractional order key (`varchar(64) COLLATE "C"`, unique per playlist), `added_by_id` FK users null, `added_at`, `title_snapshot` / `artist_snapshot` (shown when the track is gone; also used for unmatched imported entries in Phase 4, which will add `external_entry_id`), `external_recording_id` FK → external_recordings null (set null; Phase 27, migration 0040: a slot naming a recording found outside the library, partial index where set; `track_id` is filled once a matching track is imported). Playlists also store `position` (sidebar order), denormalized `entry_count` / `duration_ms`, and `version` for optimistic concurrency.
 
 ### `playlist_folders` — Phase 3
 `id`, `owner_id` FK (cascade), `parent_id` FK → playlist_folders null (cascade), `name`, `position`, `depth` (check ≤ configured maximum), timestamps.
@@ -559,10 +559,11 @@ Folder membership of a user's own playlists and folders stays in `playlists.fold
 - `status`, `origin`, `source_url`.
 - `download_job_id`, `track_id`, `related_track_id` (all set null).
 - `note`, `message`, `resolved_at`, timestamps.
+- Phase 27 (migration 0040): `source_candidates jsonb` (every source the last search found: `url`, `provider`, `provider_name`, `title`, `artist`, `channel`, `duration_s`, `score`, `authorized`, `note`), `searched_at`, `automatic` (requested by a rule or automatic originals; these count toward the storage quota for automatic acquisitions).
 
 **`followed_artists`**: `id`, `user_id`, `name`, `name_key` (unique per user), `artist_id` (set null), `provider`, `external_id`, `artwork_url`, `notify`, `last_checked_at`, `created_at`.
 
-**`discovery_acquisition_rules`**: `id`, `name`, `kind` (`recommendations`, `followed_releases`, `genres`, `originals`), `config jsonb`, `enabled`, `created_by_id`, `last_run_at`, `last_result`, timestamps.
+**`discovery_acquisition_rules`**: `id`, `name`, `kind` (`recommendations`, `followed_releases`, `genres`, `originals`, and since migration 0040 `creator_catalogs`), `config jsonb` (`limit_per_week`, `min_score`, `genres`, `catalogs`), `enabled`, `created_by_id`, `last_run_at`, `last_result`, timestamps.
 
 **`user_discovery_preferences`**: `user_id` PK, `enabled`, `interests jsonb`, `providers varchar[]`, `exclude_owned`, `auto_acquire`, `original_mode`, `original_overrides jsonb`, `reverse_enabled`, `reverse_types varchar[]`, `reverse_max_per_composition`, `auto_per_day`, `min_confidence`, `updated_at`.
 

@@ -1,4 +1,4 @@
-import type { DiscoveryCandidate, DiscoverySection, ExternalDiscoveryPreferences, OriginalMode } from "@/lib/api/types";
+import type { DiscoveryCandidate, DiscoveryFeedbackAction, DiscoverySection, DiscoverySourceInfo, DiscoverySources, ExternalDiscoveryPreferences, OriginalMode, WishlistEntry, WishlistSourceCandidate } from "@/lib/api/types";
 
 // --- sections ---------------------------------------------------------------------------------------------------------
 
@@ -13,7 +13,24 @@ const SECTION_FALLBACKS: Record<string, (seed: string | null) => string> = {
   explore_genre: (seed) => (seed ? `Explore ${seed}` : "Explore a new genre"),
   discovery_mix: () => "Discovery mix",
   alternative_versions: (seed) => (seed ? `Other versions of ${seed}` : "Other versions of songs you play"),
+  similar_songs: () => "Similar to your favorite songs",
+  unheard_albums: () => "Albums you haven’t heard",
+  favorite_era: (seed) => (seed ? `Rediscover your favorite era: the ${seed}` : "Rediscover your favorite era"),
+  languages: (seed) => (seed ? `Music in ${seed}` : "Music in your languages"),
 };
+
+/** Sections whose genre (the seed) can be hidden from the section itself. */
+export const GENRE_SECTIONS = new Set(["trending_genres", "explore_genre"]);
+
+/** Sections that need a source this server may not have, with the reason when it's missing. */
+export function missingSections(signals: DiscoverySources["signals"] | undefined): string[] {
+  if (!signals) return [];
+  const out: string[] = [];
+  if (!signals.similar_songs) out.push("“Similar to your favorite songs”");
+  if (!signals.eras) out.push("“Rediscover your favorite era”");
+  if (!signals.languages) out.push("music in your languages");
+  return out;
+}
 
 /** The server's title (it already names the seed artist or genre); a readable fallback when it has none. */
 export function sectionHeading(section: Pick<DiscoverySection, "title" | "section" | "seed">): string {
@@ -33,34 +50,102 @@ export type CandidateAction =
   | "open_local"
   | "video"
   | "wishlist"
+  | "add_to_playlist"
   | "acquire"
   | "find_source"
   | "follow_artist"
+  | "like"
+  | "dislike"
   | "not_interested"
   | "hide_artist"
+  | "hide_genre"
   | "more"
   | "less"
   | "heard"
   | "own";
 
+/** The genres a suggestion is known to be in: its recording's tags, and the genre its section is about. */
+export function candidateGenres(c: Pick<DiscoveryCandidate, "recording" | "section" | "seed">): string[] {
+  const out: string[] = [];
+  const add = (g: string | null | undefined) => {
+    const v = g?.trim();
+    if (v && !out.some((x) => x.toLowerCase() === v.toLowerCase())) out.push(v);
+  };
+  if (GENRE_SECTIONS.has(c.section)) add(c.seed);
+  for (const g of c.recording.genres) add(g);
+  return out.slice(0, 3);
+}
+
 /** What can be done with a suggestion, in display order: only what applies (local vs remote, permissions). */
-export function candidateActions(c: Pick<DiscoveryCandidate, "recording" | "local_track" | "wishlisted" | "section">, perms: { canAcquire: boolean }): CandidateAction[] {
+export function candidateActions(c: Pick<DiscoveryCandidate, "recording" | "local_track" | "wishlisted" | "section" | "seed">, perms: { canAcquire: boolean }): CandidateAction[] {
   const out: CandidateAction[] = [];
   const local = Boolean(c.local_track);
   if (c.recording.preview_url) out.push("preview");
   if (local) out.push("open_local");
   if (c.recording.links.length > 0) out.push("open_service");
-  if (local && c.local_track?.has_video) out.push("video");
+  // A local copy's video, or (for remote recordings) the video MusicBrainz links to it.
+  if (local ? c.local_track?.has_video : c.recording.can_find_video) out.push("video");
   if (!local) {
     if (!c.wishlisted) out.push("wishlist");
     if (perms.canAcquire) out.push("acquire");
     out.push("find_source");
   }
+  out.push("add_to_playlist");
   if (c.section === "artists_like" && c.recording.artists.length > 0) out.push("follow_artist");
   if (!local) out.push("heard", "own");
-  out.push("more", "less", "not_interested");
+  out.push("like", "dislike", "more", "less", "not_interested");
   if (c.recording.artists.length > 0) out.push("hide_artist");
+  if (candidateGenres(c).length > 0) out.push("hide_genre");
   return out;
+}
+
+/** Actions that take the suggestion off Discover right away. */
+export const DISMISSING_FEEDBACK: DiscoveryFeedbackAction[] = ["not_interested", "dislike", "heard", "own", "hide"];
+
+/** The confirmation after feedback, naming what it applies to. */
+export function feedbackMessage(action: DiscoveryFeedbackAction, label: string, subject: "recording" | "artist" | "genre" = "recording"): string {
+  if (action === "hide") return subject === "genre" ? `Music in ${label} won’t be suggested again.` : `${label} won’t be suggested again.`;
+  switch (action) {
+    case "like":
+      return "Liked. Discover will suggest more like it.";
+    case "dislike":
+      return "Disliked. It won’t be suggested again.";
+    case "not_interested":
+      return "Got it, not for you.";
+    case "more":
+      return "More like this: its artist and similar music rank higher.";
+    case "less":
+      return "Less like this: its artist ranks lower.";
+    case "heard":
+      return "Marked as heard.";
+    default:
+      return "Marked as owned.";
+  }
+}
+
+// --- sources -------------------------------------------------------------------------------------------------------------
+
+/** Services that can feed Discover (to choose from), those turned off, and those that can't, with the reasons. */
+export function discoverySourceGroups(items: DiscoverySourceInfo[]): { usable: DiscoverySourceInfo[]; off: DiscoverySourceInfo[]; unable: DiscoverySourceInfo[] } {
+  return {
+    usable: items.filter((s) => s.discovery && s.enabled),
+    off: items.filter((s) => s.discovery && !s.enabled),
+    unable: items.filter((s) => !s.discovery && s.id !== "local"),
+  };
+}
+
+/** Whether an interest list does something on this server, and what to say when it doesn't. */
+export function interestSupport(key: (typeof INTEREST_KEYS)[number], signals: DiscoverySources["signals"] | undefined): { enabled: boolean; note: string | null } {
+  if (key === "languages") {
+    return signals?.languages
+      ? { enabled: true, note: "Found through Last.fm language tags (for example “japanese”, “french”)." }
+      : { enabled: false, note: "Not available: no enabled source can find music by language. Last.fm can, once an administrator adds its key." };
+  }
+  if (key === "periods") {
+    const eras = signals?.eras ? " Whole decades (“1980s”) also get a Last.fm era section." : "";
+    return { enabled: true, note: `Ranks suggestions by release year where a service gives one (Deezer). Use “1980s”, “1994” or “1985-1995”.${eras}` };
+  }
+  return { enabled: true, note: null };
 }
 
 /** Words for a match: how sure Sonara is that a candidate is the recording it's after. */
@@ -142,9 +227,26 @@ export function wishlistActions(status: string, perms: { canAcquire: boolean }):
   }
 }
 
+/** Sources found for an entry that may really be acquired, best first. */
+export function authorizedSources(entry: Pick<WishlistEntry, "source_candidates">): WishlistSourceCandidate[] {
+  return (entry.source_candidates ?? []).filter((c) => c.authorized);
+}
+
+/** "92% match" for a source's score. */
+export function matchWords(score: number): string {
+  return `${Math.max(0, Math.min(100, Math.round(score)))}% match`;
+}
+
 /** Still moving: poll while any entry is in one of these. */
 export function wishlistBusy(statuses: string[]): boolean {
   return statuses.some((s) => s === "searching" || s === "queued" || s === "processing" || s === "awaiting_approval");
+}
+
+/** What a rule run did, in words. */
+export function ruleResultText(r: Record<string, number>): string {
+  const base = `Ran: ${r.requested ?? 0} requested for ${r.people ?? 0} ${r.people === 1 ? "person" : "people"}, ${r.skipped ?? 0} skipped.`;
+  const notes = [r.quota_full ? "The storage quota for automatic acquisitions is full (or 0 GB)." : "", r.not_authorized ? `${r.not_authorized} catalog(s) are no longer authorized.` : ""];
+  return [base, ...notes].filter(Boolean).join(" ");
 }
 
 // --- preferences -------------------------------------------------------------------------------------------------------

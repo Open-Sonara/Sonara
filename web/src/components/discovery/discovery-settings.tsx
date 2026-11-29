@@ -16,13 +16,14 @@ import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ErrorState } from "@/components/ui/states";
 import { Switch } from "@/components/ui/switch";
+import { Textarea } from "@/components/ui/textarea";
 import { useVersionTypes } from "@/components/versions/versions";
-import { discoveryApi, servicesApi } from "@/lib/api/endpoints";
+import { discoveryApi } from "@/lib/api/endpoints";
 import { errorMessage, isApiError } from "@/lib/api/errors";
 import type { AcquisitionRuleKind, DiscoverySettings, ExternalDiscoveryPreferences, OriginalMode } from "@/lib/api/types";
 import { useCurrentUser } from "@/lib/auth/auth-provider";
 import { hasPermission } from "@/lib/auth/permissions";
-import { DEFAULT_DISCOVERY_PREFERENCES, INTEREST_KEYS, ORIGINAL_MODES, preferenceProblems } from "@/lib/discovery/external";
+import { DEFAULT_DISCOVERY_PREFERENCES, discoverySourceGroups, INTEREST_KEYS, interestSupport, ORIGINAL_MODES, preferenceProblems, ruleResultText } from "@/lib/discovery/external";
 import { formatDateTime } from "@/lib/utils/format";
 import type { FieldErrors } from "@/lib/utils/validation";
 import { FOLLOWING_KEY } from "./follow-button";
@@ -34,11 +35,11 @@ const RULES_KEY = ["discover", "acquisition-rules"] as const;
 const INTEREST_LABELS: Record<(typeof INTEREST_KEYS)[number], { label: string; placeholder: string }> = {
   genres: { label: "Genres", placeholder: "e.g. Synthwave" },
   artists: { label: "Artists", placeholder: "e.g. Nova Lines" },
-  languages: { label: "Languages", placeholder: "e.g. jpn" },
+  languages: { label: "Languages", placeholder: "e.g. Japanese" },
   periods: { label: "Periods", placeholder: "e.g. 1980s" },
 };
 
-function Chips({ label, placeholder, values, onChange, error }: { label: string; placeholder: string; values: string[]; onChange: (v: string[]) => void; error?: string }) {
+function Chips({ label, placeholder, values, onChange, error, disabled = false, note }: { label: string; placeholder: string; values: string[]; onChange: (v: string[]) => void; error?: string; disabled?: boolean; note?: string | null }) {
   const [text, setText] = useState("");
   const add = () => {
     const v = text.trim();
@@ -73,13 +74,20 @@ function Chips({ label, placeholder, values, onChange, error }: { label: string;
           }}
           placeholder={placeholder}
           aria-label={`Add to ${label.toLowerCase()}`}
+          aria-describedby={note ? `chips-${label}-note` : undefined}
           maxLength={100}
           className="h-8"
+          disabled={disabled}
         />
-        <Button type="button" size="sm" variant="outline" onClick={add} disabled={!text.trim()}>
+        <Button type="button" size="sm" variant="outline" onClick={add} disabled={disabled || !text.trim()}>
           <Plus aria-hidden /> Add
         </Button>
       </div>
+      {note && (
+        <p id={`chips-${label}-note`} className="text-xs text-muted-foreground text-pretty">
+          {note}
+        </p>
+      )}
       {error && <p className="text-xs text-destructive">{error}</p>}
     </div>
   );
@@ -88,11 +96,13 @@ function Chips({ label, placeholder, values, onChange, error }: { label: string;
 function PreferencesForm({ initial }: { initial: ExternalDiscoveryPreferences }) {
   const queryClient = useQueryClient();
   const types = useVersionTypes();
-  const providers = useQuery({ queryKey: ["integrations", "providers"], queryFn: servicesApi.providers, staleTime: 60_000 });
+  const sourceInfo = useQuery({ queryKey: ["discover", "sources"], queryFn: discoveryApi.sources, staleTime: 60_000 });
   const [p, setP] = useState(initial);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const catalog = (types.data?.items ?? []).filter((t) => t.category !== "original");
-  const sources = (providers.data?.items ?? []).filter((x) => x.enabled && x.available);
+  const groups = discoverySourceGroups(sourceInfo.data?.items ?? []);
+  const sources = groups.usable;
+  const signals = sourceInfo.data?.signals;
   const save = useMutation({
     mutationFn: (body: ExternalDiscoveryPreferences) => discoveryApi.savePreferences(body),
     onSuccess: (saved) => {
@@ -120,30 +130,57 @@ function PreferencesForm({ initial }: { initial: ExternalDiscoveryPreferences })
         <SwitchRow title="Only show music I don’t have" description="Music already in the library is left out of the suggestions." control={(c) => <Switch {...c} checked={p.exclude_owned} onCheckedChange={(v) => set({ exclude_owned: v })} />} />
         <fieldset className="grid gap-1.5">
           <legend className="pb-1 text-sm font-medium">Sources</legend>
-          <p className="text-xs text-muted-foreground">Leave all unticked to use every enabled source.</p>
-          {sources.length === 0 ? (
-            <p className="text-sm text-muted-foreground">No music service is enabled. An administrator turns them on in Settings → Integrations.</p>
+          <p className="text-xs text-muted-foreground">Services that can suggest music. Leave all unticked to use every one of them.</p>
+          {sourceInfo.isPending ? (
+            <Skeleton className="h-8" />
+          ) : sources.length === 0 ? (
+            <p className="text-sm text-muted-foreground">No service that can suggest music is enabled. An administrator turns them on in Settings → Integrations.</p>
           ) : (
             <div className="grid gap-x-3 gap-y-3 sm:grid-cols-3">
               {sources.map((s) => (
                 <div key={s.id} className="flex items-center gap-2">
                   <Checkbox id={`src-${s.id}`} checked={p.providers.includes(s.id)} onCheckedChange={(v) => set({ providers: v === true ? [...p.providers, s.id] : p.providers.filter((x) => x !== s.id) })} />
-                  <Label htmlFor={`src-${s.id}`} className="font-normal">
-                    {s.name}
+                  <Label htmlFor={`src-${s.id}`} className="grid gap-0 font-normal">
+                    <span>{s.name}</span>
+                    <span className="text-xs text-muted-foreground">{s.offers.join(", ")}</span>
                   </Label>
                 </div>
               ))}
             </div>
           )}
+          {(groups.off.length > 0 || groups.unable.length > 0) && (
+            <details className="text-xs text-muted-foreground" data-testid="discovery-sources-unavailable">
+              <summary className="cursor-pointer">Why other services aren’t listed</summary>
+              <ul className="mt-1 grid list-disc gap-0.5 pl-4">
+                {[...groups.off, ...groups.unable].map((s) => (
+                  <li key={s.id}>
+                    <span className="font-medium">{s.name}</span>: {s.reason}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
         </fieldset>
         <div className="grid gap-4 sm:grid-cols-2">
-          {INTEREST_KEYS.map((k) => (
-            <Chips key={k} label={INTEREST_LABELS[k].label} placeholder={INTEREST_LABELS[k].placeholder} values={p.interests[k] ?? []} onChange={(v) => set({ interests: { ...p.interests, [k]: v } })} error={errors[`interests.${k}`]} />
-          ))}
+          {INTEREST_KEYS.map((k) => {
+            const support = interestSupport(k, signals);
+            return (
+              <Chips
+                key={k}
+                label={INTEREST_LABELS[k].label}
+                placeholder={INTEREST_LABELS[k].placeholder}
+                values={p.interests[k] ?? []}
+                onChange={(v) => set({ interests: { ...p.interests, [k]: v } })}
+                error={errors[`interests.${k}`]}
+                disabled={!support.enabled}
+                note={support.note}
+              />
+            );
+          })}
         </div>
         <SwitchRow
           title="Acquire suggestions automatically"
-          description="Only applies when an administrator has set up a rule, and only from authorized sources within its limits. Approvals and quotas still apply."
+          description="Only when an administrator has set up a rule: from authorized sources, within the rule’s weekly limit and the server’s storage quota for automatic acquisitions. Approvals and duplicate checks still apply."
           control={(c) => <Switch {...c} checked={p.auto_acquire} onCheckedChange={(v) => set({ auto_acquire: v })} />}
         />
       </SettingsSection>
@@ -320,6 +357,7 @@ function validateGroup(v: DiscoverySettings): FieldErrors {
   if (!Number.isInteger(v.hidden_gem_fans) || v.hidden_gem_fans < 0 || v.hidden_gem_fans > 10_000_000) e.hidden_gem_fans = "From 0 to 10,000,000.";
   if (!Number.isInteger(v.new_release_days) || v.new_release_days < 1 || v.new_release_days > 365) e.new_release_days = "From 1 to 365 days.";
   if (!Number.isInteger(v.originals_per_run) || v.originals_per_run < 1 || v.originals_per_run > 1000) e.originals_per_run = "From 1 to 1000.";
+  if (!Number.isInteger(v.auto_acquire_quota_gb) || v.auto_acquire_quota_gb < 0 || v.auto_acquire_quota_gb > 100_000) e.auto_acquire_quota_gb = "From 0 to 100,000 GB.";
   return e;
 }
 
@@ -375,6 +413,9 @@ function ServerSettings() {
                 <FormField label="Originals searched per pass" error={s.errors.originals_per_run}>
                   {(c) => <NumberInput {...c} className="max-w-32" value={v.originals_per_run} onValueChange={(x) => set({ originals_per_run: x })} />}
                 </FormField>
+                <FormField label="Storage for automatic acquisitions (GB)" hint="Rules and automatic originals stop when their downloads fill it. 0 turns automatic acquisition off." error={s.errors.auto_acquire_quota_gb}>
+                  {(c) => <NumberInput {...c} className="max-w-32" value={v.auto_acquire_quota_gb} onValueChange={(x) => set({ auto_acquire_quota_gb: x })} />}
+                </FormField>
               </div>
             </div>
           )
@@ -389,6 +430,7 @@ const RULE_KINDS: { value: AcquisitionRuleKind; label: string }[] = [
   { value: "followed_releases", label: "New releases of followed artists" },
   { value: "genres", label: "Suggestions in genres" },
   { value: "originals", label: "Missing originals" },
+  { value: "creator_catalogs", label: "Authorized creator catalogs" },
 ];
 
 function AcquisitionRules() {
@@ -398,16 +440,28 @@ function AcquisitionRules() {
   const [kind, setKind] = useState<AcquisitionRuleKind>("recommendations");
   const [limit, setLimit] = useState(10);
   const [genres, setGenres] = useState("");
+  const [catalogs, setCatalogs] = useState("");
   const [minScore, setMinScore] = useState(0);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [deleting, setDeleting] = useState<{ id: string; name: string } | null>(null);
   const refresh = () => void queryClient.invalidateQueries({ queryKey: RULES_KEY });
   const create = useMutation({
     mutationFn: () =>
-      discoveryApi.createRule({ name: name.trim(), kind, enabled: true, config: { limit_per_week: limit, min_score: minScore, ...(kind === "genres" ? { genres: genres.split(",").map((g) => g.trim()).filter(Boolean) } : {}) } }),
+      discoveryApi.createRule({
+        name: name.trim(),
+        kind,
+        enabled: true,
+        config: {
+          limit_per_week: limit,
+          min_score: minScore,
+          ...(kind === "genres" ? { genres: genres.split(",").map((g) => g.trim()).filter(Boolean) } : {}),
+          ...(kind === "creator_catalogs" ? { catalogs: catalogs.split(/\s+/).map((u) => u.trim()).filter(Boolean) } : {}),
+        },
+      }),
     onSuccess: () => {
       setName("");
       setGenres("");
+      setCatalogs("");
       setErrors({});
       toast.success("Rule created.");
       refresh();
@@ -421,7 +475,7 @@ function AcquisitionRules() {
   const run = useMutation({
     mutationFn: (id: string) => discoveryApi.runRule(id),
     onSuccess: (r) => {
-      toast.success(`Ran: ${r.requested ?? 0} requested for ${r.people ?? 0} people, ${r.skipped ?? 0} skipped.`);
+      toast[r.quota_full ? "info" : "success"](ruleResultText(r));
       refresh();
     },
     onError: (e) => toast.error(errorMessage(e, "Couldn’t run the rule.")),
@@ -432,12 +486,13 @@ function AcquisitionRules() {
     if (!name.trim()) found.name = "Give it a name.";
     if (!Number.isInteger(limit) || limit < 1 || limit > 100) found.limit_per_week = "From 1 to 100.";
     if (kind === "genres" && !genres.trim()) found.genres = "Choose at least one genre.";
+    if (kind === "creator_catalogs" && !catalogs.trim()) found.catalogs = "Add at least one authorized catalog.";
     setErrors(found);
     if (Object.keys(found).length === 0) create.mutate();
   };
   const items = rules.data?.items ?? [];
   return (
-    <SettingsSection title="Automatic acquisition rules" description="Run daily for people who turned on automatic acquisition and may request downloads, within each rule’s weekly limit. Authorized sources, approvals, quotas and duplicate checks always apply.">
+    <SettingsSection title="Automatic acquisition rules" description="Run daily for people who turned on automatic acquisition and may request downloads, within each rule’s weekly limit. Creator catalog rules acquire for the administrator who made them. Authorized sources, approvals, the storage quota and duplicate checks always apply.">
       {rules.isPending ? (
         <Skeleton className="h-16" />
       ) : items.length === 0 ? (
@@ -451,6 +506,7 @@ function AcquisitionRules() {
                 <span className="text-xs text-muted-foreground">
                   {RULE_KINDS.find((k) => k.value === r.kind)?.label ?? r.kind} · {r.config.limit_per_week ?? 10} a week
                   {r.config.genres?.length ? ` · ${r.config.genres.join(", ")}` : ""}
+                  {r.config.catalogs?.length ? ` · ${r.config.catalogs.length === 1 ? "1 catalog" : `${r.config.catalogs.length} catalogs`}` : ""}
                   {r.last_run_at ? ` · last run ${formatDateTime(r.last_run_at)}: ${r.last_result.requested ?? 0} requested` : " · not run yet"}
                 </span>
               </div>
@@ -479,6 +535,16 @@ function AcquisitionRules() {
         {kind === "genres" && (
           <FormField label="Genres" hint="Separate several with commas." error={errors.genres} className="sm:col-span-2">
             {(c) => <Input {...c} value={genres} onChange={(e) => setGenres(e.target.value)} />}
+          </FormField>
+        )}
+        {kind === "creator_catalogs" && (
+          <FormField
+            label="Catalogs"
+            hint="One link per line: a Jamendo artist, an Internet Archive item or a SoundCloud user you authorized under Settings → Acquisition. Their newest tracks are acquired first."
+            error={errors.catalogs}
+            className="sm:col-span-2"
+          >
+            {(c) => <Textarea {...c} rows={3} value={catalogs} onChange={(e) => setCatalogs(e.target.value)} placeholder="https://www.jamendo.com/artist/…" />}
           </FormField>
         )}
         <div className="sm:col-span-2">

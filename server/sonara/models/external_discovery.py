@@ -163,6 +163,14 @@ class WishlistItem(UUIDPrimaryKey, Timestamps, Base):
     note: Mapped[str | None] = mapped_column(Text)
     message: Mapped[str | None] = mapped_column(Text)
     resolved_at: Mapped[datetime | None]
+    # Every source the last search found: [{url, provider, title, artist, channel, duration_s, score, authorized}]
+    source_candidates: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'[]'::jsonb")
+    )
+    searched_at: Mapped[datetime | None]
+    automatic: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("false")
+    )  # requested by a rule or automatic originals (counts toward the storage quota)
 
     __table_args__ = (
         Index("ix_discovery_wishlist_user", "user_id", "status"),
@@ -203,7 +211,7 @@ class DiscoveryAcquisitionRule(UUIDPrimaryKey, Timestamps, Base):
     name: Mapped[str] = mapped_column(String(100), nullable=False)
     kind: Mapped[str] = mapped_column(
         String(24), nullable=False
-    )  # recommendations | followed_releases | genres
+    )  # recommendations | followed_releases | genres | originals | creator_catalogs
     config: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
     created_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
@@ -214,7 +222,8 @@ class DiscoveryAcquisitionRule(UUIDPrimaryKey, Timestamps, Base):
 
     __table_args__ = (
         CheckConstraint(
-            "kind IN ('recommendations', 'followed_releases', 'genres', 'originals')", name="kind"
+            "kind IN ('recommendations', 'followed_releases', 'genres', 'originals', 'creator_catalogs')",
+            name="kind",
         ),
     )
 

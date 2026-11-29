@@ -258,6 +258,8 @@ import type {
   DiscoveryCandidate,
   AcquisitionRule,
   AcquisitionRuleKind,
+  DiscoverySources,
+  RecordingVideos,
   ModuleRegistry,
 } from "./types";
 
@@ -1089,8 +1091,13 @@ export const discoveryApi = {
   originalAction: (trackId: string, action: "wishlist" | "acquire" | "dismiss" | "always", candidateId?: string) =>
     api.post<OriginalInfo>(`/tracks/${enc(trackId)}/original/action`, { action, candidate_id: candidateId ?? null }),
   externalVersions: (trackId: string) => api.get<ItemList<DiscoveryCandidate>>(`/tracks/${enc(trackId)}/versions/external`),
+  /** Phase 27: which services can feed Discover, and which signals (languages, eras…) an enabled one supplies. */
+  sources: () => api.get<DiscoverySources>("/discover/external/sources"),
+  recordingVideos: (recordingId: string) => api.get<RecordingVideos>(`/discover/external/recordings/${enc(recordingId)}/videos`),
+  addExternalEntry: (playlistId: string, recordingId: string) =>
+    api.post<{ entry_id: string; in_library: boolean; playlist_id: string }>(`/playlists/${enc(playlistId)}/external-entries`, { recording_id: recordingId }),
   rules: () => api.get<ItemList<AcquisitionRule>>("/discover/acquisition-rules"),
-  createRule: (body: { name: string; kind: AcquisitionRuleKind; config: { limit_per_week: number; genres?: string[]; min_score?: number }; enabled: boolean }) =>
+  createRule: (body: { name: string; kind: AcquisitionRuleKind; config: { limit_per_week: number; genres?: string[]; min_score?: number; catalogs?: string[] }; enabled: boolean }) =>
     api.post<AcquisitionRule>("/discover/acquisition-rules", body),
   updateRule: (id: string, body: { name?: string; config?: Record<string, unknown>; enabled?: boolean }) => api.patch<AcquisitionRule>(`/discover/acquisition-rules/${enc(id)}`, body),
   deleteRule: (id: string) => api.delete<void>(`/discover/acquisition-rules/${enc(id)}`),

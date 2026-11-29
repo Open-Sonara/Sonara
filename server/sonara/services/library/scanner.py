@@ -276,6 +276,8 @@ class ScanRunner:
                     mark_dirty(db)
                 if self.counters.added or self.counters.updated:
                     dispatch.enqueue_after_commit(db, "library.duplicates", queue="default")
+                if self.counters.added:  # wishlist entries and playlist slots waiting for new music
+                    dispatch.enqueue_after_commit(db, "wishlist.reconcile", queue="default")
                 if self.counters.added or self.counters.missing or self.counters.errors:
                     self._notify("Library scan finished", self._summary())
                 if self.counters.added or self.counters.missing:

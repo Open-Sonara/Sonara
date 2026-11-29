@@ -236,6 +236,13 @@ def wishlist_reconcile(entity_id: str | None = None) -> dict[str, int]:
     return wishlist.reconcile()
 
 
+@celery_app.task(name="wishlist.find_source", queue="default")
+def wishlist_find_source(item_id: str) -> str:
+    from sonara.services.external_discovery import wishlist
+
+    return wishlist.run_find(uuid.UUID(item_id))
+
+
 @celery_app.task(name="compilations.process", queue="default")
 def compilations_process(import_id: str) -> str:
     from sonara.services.compilations import service
