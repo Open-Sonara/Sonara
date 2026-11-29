@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Mic2 } from "lucide-react";
 import Link from "next/link";
 import { Artwork } from "@/components/player/artwork";
+import { ScrollRow } from "@/components/ui/scroll-row";
 import { artistsApi } from "@/lib/api/endpoints";
 import { queryKeys } from "@/lib/api/query-keys";
 
@@ -16,7 +17,7 @@ export function RelatedArtists({ artistId }: { artistId: string }) {
       <h2 id="related-title" className="text-lg font-semibold tracking-tight">
         Fans also like
       </h2>
-      <ul className="scrollbar-thin -mx-1 flex min-w-0 snap-x gap-4 overflow-x-auto px-1 pb-2" aria-label="Related artists">
+      <ScrollRow label="Related artists" buttonsAt="top-16 sm:top-18">
         {related.data.items.map((artist) => (
           <li key={artist.id} className="relative grid w-32 shrink-0 snap-start content-start justify-items-center gap-2 text-center sm:w-36">
             {artist.artwork_url ? (
@@ -35,7 +36,7 @@ export function RelatedArtists({ artistId }: { artistId: string }) {
             {artist.reasons.length > 0 && <span className="line-clamp-2 text-[0.7rem] text-muted-foreground">{artist.reasons.join(" · ")}</span>}
           </li>
         ))}
-      </ul>
+      </ScrollRow>
     </section>
   );
 }

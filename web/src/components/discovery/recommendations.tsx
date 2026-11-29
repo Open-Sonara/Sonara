@@ -14,6 +14,7 @@ import { errorMessage } from "@/lib/api/errors";
 import { queryKeys } from "@/lib/api/query-keys";
 import type { HomeSection } from "@/lib/api/types";
 import { tzOffsetMinutes } from "@/lib/discovery/discovery";
+import { ScrollRow } from "@/components/ui/scroll-row";
 import { MixCard } from "./mix-card";
 
 /** Today's recommendations for this listener and time zone. */
@@ -51,13 +52,13 @@ function Shelf({ section }: { section: HomeSection }) {
         {section.subtitle && <p className="text-sm text-muted-foreground">{section.subtitle}</p>}
       </div>
       {section.mixes.length > 0 && (
-        <ul className="scrollbar-thin -mx-1 flex min-w-0 snap-x gap-4 overflow-x-auto px-1 pb-2" aria-label={`${section.title} mixes`}>
+        <ScrollRow label={`${section.title} mixes`} buttonsAt="top-18 sm:top-22">
           {section.mixes.map((mix) => (
             <li key={mix.id} className="w-36 shrink-0 snap-start sm:w-44">
               <MixCard mix={mix} />
             </li>
           ))}
-        </ul>
+        </ScrollRow>
       )}
       {section.tracks.length > 0 && (
         <TrackList tracks={section.tracks.slice(0, 5)} context={{ type: "mix", id: section.id }} label={`${section.title} tracks`} showArtwork showAlbum numbering="index" selectable={false} />

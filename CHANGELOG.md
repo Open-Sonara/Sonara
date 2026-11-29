@@ -18,6 +18,7 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 - The module protocol description (`docs/module-protocol-v1.json`) states more of the manifest rules, and the SDKs check them: which groups show content and which take blocks only (Rewind cards), refresh and component height limits, what a static module can't have, and the asset content types and path pattern.
 
 ### Changed
+- Horizontal rows ("Fans also like", Home's mix shelves) have back and forward buttons at their ends instead of a scrollbar; touch, trackpads and the keyboard still scroll them.
 - **Modules need a shared secret to be activated** (Phase 27). The SDKs refuse unsigned activations, which anyone reaching a fresh module first could send. Give Sonara the module's `SONARA_MODULE_SECRET` when registering it (or later on its Connection tab, `PUT /modules/{id}/secret`), or copy Sonara's secret into the module. `SONARA_INSECURE_ACTIVATION=1` restores the old behaviour for local development only.
 - Rewind quiz questions are served one at a time and timed by the server; a challenge's leaderboard counts each person's first attempt, and retakes are practice. Rewind playlists of a finished period stay as they were until the report is regenerated.
 - The Imports page explains its two kinds: "Import once" (copies a playlist as it is today) and "Subscriptions" (keep following a playlist, channel or feed on a schedule).
