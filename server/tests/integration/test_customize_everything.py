@@ -17,6 +17,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from sonara.core import outbound
+from sonara.db.session import session_scope
 from sonara.models import LibraryScan, Module, ModuleAsset
 from sonara.services import hooks, themes
 from sonara.services.modules import assets, extensions
@@ -367,6 +368,11 @@ def test_theme_components_and_extra_tokens(lib: dict[str, Any]) -> None:
     assert out["components"]["seek_bar"] == {"style": "mirrored", "bars": 120, "gap": 1, "rounded": True,
                                              "component": None, "fallback": "plain"}  # fmt: skip
     assert out["components"]["player_bar"]["layout"] == "standard"  # defaults fill in
+    from sonara.models import Theme
+
+    with session_scope() as db:
+        stored = db.get(Theme, "community.example.neon")
+        assert stored is not None and stored.components["seek_bar"] == {"style": "mirrored", "bars": 120}
     assert out["modes"]["dark"]["glow"] == "#7c3aed"
     checks = {(c["foreground"], c["background"]) for c in out["contrast"]["dark"]["checks"]}
     assert ("text", "sidebar") in checks and ("waveform_played", "player") in checks

@@ -449,7 +449,8 @@ def install(db: Session, user: User | None, data: Any, *, source: str, official:
         uuid.UUID(backgrounds["main"]["artwork_id"]) if "main" in backgrounds else None
     )
     theme.backgrounds = backgrounds
-    theme.components = manifest.components.model_dump(mode="json", exclude_defaults=True)
+    # exactly what the theme declares, so a later change of Sonara's defaults doesn't change the theme
+    theme.components = manifest.components.model_dump(mode="json", exclude_unset=True)
     theme.requires = [r.model_dump(mode="json") for r in manifest.requires]
     theme.suggests = [r.model_dump(mode="json") for r in manifest.suggests]
     theme.installed_by_id = user.id if user else None
