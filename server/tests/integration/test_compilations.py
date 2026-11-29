@@ -353,6 +353,21 @@ def test_original_only_handled_after_a_complete_verified_split(
     assert cancelled["report"]["original"] == "kept, because the import was cancelled"
     assert (lib["mixes"] / "concert.mp3").is_file()
 
+    # Complete and verified, but virtual tracks of another import play the recording: it stays.
+    virtual = admin.post("/api/v1/compilations", json={"track_id": mix["id"]}).json()
+    admin.post(f"/api/v1/compilations/{virtual['id']}/parse", json={"text": TRACKLIST})
+    admin.post(f"/api/v1/compilations/{virtual['id']}/process", json={"mode": "virtual"})
+    assert compilations.run(uuid.UUID(virtual["id"])) == "completed"
+    again = admin.post("/api/v1/compilations", json={"track_id": mix["id"]}).json()
+    admin.post(f"/api/v1/compilations/{again['id']}/parse", json={"text": TRACKLIST})
+    _fake_ffmpeg(monkeypatch)
+    assert admin.post(f"/api/v1/compilations/{again['id']}/process",
+                      json={"mode": "split", "original": "archive"}).status_code == 202  # fmt: skip
+    assert compilations.run(uuid.UUID(again["id"])) == "completed"
+    report = admin.get(f"/api/v1/compilations/{again['id']}").json()["report"]
+    assert report["original"] == "kept, because virtual tracks of another import play it"
+    assert (lib["mixes"] / "mix.mp3").is_file()
+
 
 def test_link_downloads_and_removal(
     lib: dict[str, Any], db: Session, fake: FakeProvider, monkeypatch: pytest.MonkeyPatch

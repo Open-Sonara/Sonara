@@ -1624,7 +1624,7 @@ Phase 20. Turns long recordings into tracks: album compilations, continuous DJ m
 - It is kept by default.
 - `archive` moves it out of the library to `<data>/compilations/archive` (writable libraries only).
 - `remove` deletes only the file this import's own download created (`source.removable`). A file the library already had is never deleted, even when a link points to it.
-- Either happens only after every chapter that isn't excluded was made (or found as a duplicate) and its file is still there, and only when the run wasn't cancelled. Otherwise the original is kept and the report says why (`original: "kept, because 1 of 3 chapters weren't made"`, `original_requested`, `verified: false`).
+- Either happens only after every chapter that isn't excluded was made (or found as a duplicate) and its file is still there, only when the run wasn't cancelled, and never while virtual tracks of another import play the recording. Otherwise the original is kept and the report says why (`original: "kept, because 1 of 3 chapters weren't made"`, `original_requested`, `verified: false`).
 
 **Endpoints:**
 

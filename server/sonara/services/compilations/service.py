@@ -1004,6 +1004,8 @@ def _original(db: Session, imp: CompilationImport, source: CompilationSource, or
     from sonara.core.paths import safe_join
     from sonara.services.library.catalog import refresh_availability
 
+    if db.scalar(select(VirtualTrack.track_id).where(VirtualTrack.source_track_id == original.id).limit(1)):
+        return "kept, because virtual tracks of another import play it"
     if action == "remove":
         audio = downloaded_file(db, source)
         if audio is None:
