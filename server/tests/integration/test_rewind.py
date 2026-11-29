@@ -8,8 +8,10 @@ import itertools
 import json
 import random
 import re
+import shutil
 import subprocess
 import uuid
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -109,8 +111,9 @@ def add_play(db: Session, user_id: uuid.UUID, track_id: str, at: datetime, clien
 
 
 @pytest.fixture
-def fake_ffmpeg(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
-    """Pretend FFmpeg is installed and ran: write a small file where the command says the output goes."""
+def fake_ffmpeg(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[list[str]]]:
+    """Pretend FFmpeg is installed and ran: write a small file where the command says the output goes. The clips
+    it makes are removed afterwards (the transcoding cache is shared by the whole test session)."""
     calls: list[list[str]] = []
 
     def run(args: list[str], **_: Any) -> subprocess.CompletedProcess[bytes]:
@@ -120,7 +123,8 @@ def fake_ffmpeg(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
 
     monkeypatch.setattr(transcode, "ffmpeg_binary", lambda: "ffmpeg")
     monkeypatch.setattr(transcode.subprocess, "run", run)
-    return calls
+    yield calls
+    shutil.rmtree(transcode.cache_dir() / "quiz-clips", ignore_errors=True)
 
 
 def card(data: dict[str, Any], kind: str) -> dict[str, Any] | None:
