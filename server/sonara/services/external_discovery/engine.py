@@ -1,14 +1,18 @@
 """Hybrid Discover: new music from outside the library, for one person.
 
 The pipeline:
-1. Read the listener's taste from local data only: their most played and liked artists, preferred genres,
-   recently discovered artists, followed artists, and the interests they set.
-2. Ask the enabled sources (Deezer, Last.fm with a key, modules) for similar artists, top tracks, recent
-   releases, genre charts and recommendations — a bounded number of calls per source.
+1. Read the listener's taste from local data only: the artists they play most, hearted artists, artists they
+   discovered recently, artists whose songs in the library sound like their favorites, followed artists, preferred
+   genres, moods, their favorite era, skips, the interests they set (artists, genres, languages, periods) and what
+   they told Discover (like, more, less, hide).
+2. Ask the enabled sources (Deezer, Last.fm with a key, ListenBrainz, MusicBrainz relationships, modules) for similar
+   artists, top tracks, recent releases, albums, similar tracks, genre and tag charts and recommendations, a bounded
+   number of calls per source.
 3. Normalize what comes back into external recordings, merged across providers (ISRC, else title and artist).
 4. Match each against the library; owned music is left out when the listener asks for new music only.
 5. Drop what the listener dismissed, hid (artists, genres) or excluded by version preferences.
-6. Rank and group into sections, each item with its real reasons and the providers it came from.
+6. Rank (feedback, skips, preferred periods) and group into sections, each item with its real reasons and the
+   providers it came from. A reason only ever names a signal that was really used.
 
 Nothing here trains models on third-party data, and feedback stays in Sonara.
 """
@@ -16,6 +20,7 @@ Nothing here trains models on third-party data, and feedback stays in Sonara.
 from __future__ import annotations
 
 import logging
+import re
 import time
 import uuid
 from collections import defaultdict
@@ -23,11 +28,12 @@ from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Any
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from sonara.core.timeutil import utcnow
 from sonara.models import (
+    Album,
     Artist,
     DiscoveryCandidate,
     DiscoveryFeedback,
@@ -52,16 +58,58 @@ SECTIONS: dict[str, tuple[str, str]] = {
     "because": ("Because You Listen To {seed}", "Artists alike."),
     "new_releases": ("New Releases From Artists You Follow", "Released in the last 30 days."),
     "this_week": ("New Music This Week", "Released in the last 7 days by artists you follow or like."),
-    "similar_songs": ("Similar to Your Favorite Songs", "Recommended for songs you like."),
+    "similar_songs": ("Similar to Your Favorite Songs", "Tracks Last.fm finds similar to songs you like."),
     "unheard_albums": ("Albums You Haven't Heard", "By artists you like, not in your library."),
     "explore_genre": ("Explore a New Genre: {seed}", "Popular in a genre you rarely play."),
     "hidden_gems": ("Hidden Gems", "Less-known artists close to your taste."),
+    "favorite_era": (
+        "Rediscover Your Favorite Era: the {seed}",
+        "Popular music from the decade you play most.",
+    ),
+    "languages": ("Music in {seed}", "Tagged with a language you chose."),
     "trending_genres": ("Trending in {seed}", "Popular now in a genre you like."),
     "discovery_mix": ("Your Discovery Mix", "A bit of everything above."),
     "original_recordings": ("Original Recordings", "Originals of covers and edits in your library."),
     "alternative_versions": ("Other Versions", "Covers, remixes and edits of songs you love."),
 }
+SEEDED = ("because", "explore_genre", "trending_genres", "favorite_era", "languages")  # one section per seed
 FEEDBACK_ACTIONS = ("like", "dislike", "heard", "own", "not_interested", "hide", "more", "less")
+DISMISSING = ("dislike", "heard", "own", "not_interested")
+
+# Why an artist is a seed, in words that are true for that signal.
+WHY: dict[str, str] = {
+    "interest": "an artist you said you like",
+    "liked_here": "an artist you liked in Discover",
+    "hearted": "an artist you hearted",
+    "played": "an artist you play often",
+    "recent": "an artist you discovered recently",
+    "liked_tracks": "an artist whose songs you like",
+    "sounds_like": "whose songs in your library sound like your favorites",
+}
+SEED_ORDER = ("interest", "liked_here", "hearted", "played", "recent", "sounds_like", "liked_tracks")
+# Last.fm language tags for the codes and names people type (anything else is used as typed).
+LANGUAGE_TAGS: dict[str, str] = {}
+for _tag, _names in {
+    "japanese": ("ja", "jpn", "japanese"), "french": ("fr", "fra", "fre", "french"), "german": ("de", "deu", "ger", "german"),
+    "spanish": ("es", "spa", "spanish"), "italian": ("it", "ita", "italian"), "portuguese": ("pt", "por", "portuguese"),
+    "korean": ("ko", "kor", "korean"), "chinese": ("zh", "zho", "chi", "chinese", "mandarin"),
+    "russian": ("ru", "rus", "russian"), "swedish": ("sv", "swe", "swedish"), "finnish": ("fi", "fin", "finnish"),
+    "polish": ("pl", "pol", "polish"), "turkish": ("tr", "tur", "turkish"), "arabic": ("ar", "ara", "arabic"),
+    "hindi": ("hi", "hin", "hindi"), "dutch": ("nl", "nld", "dut", "dutch"), "greek": ("el", "ell", "gre", "greek"),
+    "english": ("en", "eng", "english"),
+}.items():  # fmt: skip
+    for _name in _names:
+        LANGUAGE_TAGS[_name] = _tag
+DECADE_TAGS = {
+    1950: "50s",
+    1960: "60s",
+    1970: "70s",
+    1980: "80s",
+    1990: "90s",
+    2000: "00s",
+    2010: "2010s",
+    2020: "2020s",
+}
 
 
 def preferences(db: Session, user: User | uuid.UUID) -> UserDiscoveryPreferences:
@@ -144,8 +192,12 @@ def links(db: Session, recording_ids: list[uuid.UUID]) -> dict[uuid.UUID, list[d
             )
         ):
             provider = registry.get(ident.provider)
-            out[ident.recording_id].append({"provider": ident.provider, "name": provider.name if provider else ident.provider.title(),
-                                            "url": ident.url or ""})  # fmt: skip
+            name = (
+                provider.name
+                if provider
+                else ("Last.fm" if ident.provider == "lastfm" else ident.provider.title())
+            )
+            out[ident.recording_id].append({"provider": ident.provider, "name": name, "url": ident.url or ""})
     return dict(out)
 
 
@@ -153,68 +205,281 @@ def links(db: Session, recording_ids: list[uuid.UUID]) -> dict[uuid.UUID, list[d
 
 
 @dataclass(slots=True)
+class Seed:
+    name: str
+    weight: float
+    why: str  # a key of WHY
+
+    @property
+    def because(self) -> str:
+        return WHY[self.why]
+
+
+@dataclass(slots=True)
 class Taste:
-    artists: list[tuple[str, float]] = field(default_factory=list)  # (name, weight), most liked first
-    genres: list[str] = field(default_factory=list)
+    seeds: list[Seed] = field(default_factory=list)  # unique by folded name, in SEED_ORDER
+    genres: list[tuple[str, bool]] = field(default_factory=list)  # (name, chosen as an interest)
     rare_genres: list[str] = field(default_factory=list)
     followed: list[FollowedArtist] = field(default_factory=list)
     hidden_artists: set[str] = field(default_factory=set)
     hidden_genres: set[str] = field(default_factory=set)
-    more: set[str] = field(default_factory=set)
+    more: set[str] = field(default_factory=set)  # folded artists
     less: set[str] = field(default_factory=set)
+    more_recordings: set[str] = field(default_factory=set)  # external recording ids (like, more)
+    less_recordings: set[str] = field(default_factory=set)
     dismissed: set[str] = field(default_factory=set)  # external recording ids
+    skipped_artists: dict[str, float] = field(default_factory=dict)  # folded artist -> penalty
     library_artists: set[str] = field(default_factory=set)
+    favorite_songs: list[tuple[str, str, str]] = field(default_factory=list)  # (artist, title, why)
+    periods: list[tuple[int, int]] = field(default_factory=list)  # preferred release years (inclusive)
+    eras: list[tuple[int, str]] = field(default_factory=list)  # (decade, "listening" | "interest")
+    languages: list[str] = field(default_factory=list)  # Last.fm language tags
+    moods: list[str] = field(default_factory=list)  # names of moods the listener plays most
+
+    @property
+    def artists(self) -> list[tuple[str, float]]:
+        return [(s.name, s.weight) for s in self.seeds]
+
+    def pick(self, n: int, kinds: tuple[str, ...] = SEED_ORDER) -> list[Seed]:
+        """Up to ``n`` seeds, taking turns between the kinds of signal so every input gets a say."""
+        groups = [[s for s in self.seeds if s.why == kind] for kind in kinds]
+        out: list[Seed] = []
+        while len(out) < n and any(groups):
+            for group in groups:
+                if group and len(out) < n:
+                    out.append(group.pop(0))
+        return out
+
+    def in_period(self, year: int | None) -> bool:
+        return year is not None and any(a <= year <= b for a, b in self.periods)
+
+
+_PERIOD = re.compile(r"^(?:(\d{4})\s*(?:-|\u2013|to)\s*(\d{4})|(\d{2,4})\s*'?s|(\d{4}))$")
+
+
+def parse_period(text: str) -> tuple[int, int] | None:
+    """ "1980s", "80s", "80's", "1994", "1985-1995" -> inclusive years; anything else -> None."""
+    m = _PERIOD.match(text.strip().lower())
+    if not m:
+        return None
+    if m[1] and m[2]:
+        a, b = int(m[1]), int(m[2])
+        return (min(a, b), max(a, b)) if min(a, b) >= 1900 and max(a, b) <= 2100 else None
+    if m[3]:
+        value = int(m[3])
+        if value < 100:  # "80s" -> 1980s, "00s"/"10s"/"20s" -> 2000s
+            value += 2000 if value < 30 else 1900
+        decade = value - value % 10
+        return (decade, decade + 9) if 1900 <= decade <= 2100 else None
+    year = int(m[4])
+    return (year, year) if 1900 <= year <= 2100 else None
+
+
+def language_tag(text: str) -> str | None:
+    value = fold(text)
+    if not value or len(value) > 40:
+        return None
+    return LANGUAGE_TAGS.get(value, value)
+
+
+def _add_seed(out: Taste, seen: set[str], name: str | None, weight: float, why: str) -> None:
+    if not name or not name.strip():
+        return
+    key = fold(name)
+    if key in seen or key in out.hidden_artists:
+        return
+    seen.add(key)
+    out.seeds.append(Seed(name.strip()[:300], weight, why))
+
+
+def _sounds_like(
+    index: Any, profile: Any, exclude: set[uuid.UUID], limit: int = 2
+) -> list[tuple[uuid.UUID, float]]:
+    """Artists in the library whose songs sound like the listener's favorites (tempo, energy, danceability and key,
+    from local audio analysis), other than the artists already in play."""
+    from sonara.services.discovery import library_index
+
+    favorites = [index.tracks[t] for t, _ in sorted(profile.track_scores.items(), key=lambda kv: -kv[1])
+                 if t in index.tracks and index.tracks[t].bpm][:5]  # fmt: skip
+    if not favorites:
+        return []
+    mine = {a for f in favorites for a in f.artists} | exclude
+    scores: dict[uuid.UUID, float] = defaultdict(float)
+    checked = 0
+    for info in index.tracks.values():
+        if not info.bpm or set(info.artists) & mine:
+            continue
+        checked += 1
+        if checked > 5000:
+            break
+        best = 0.0
+        for fav in favorites:
+            sound = library_index.sound_similarity(fav, info)
+            if sound is not None and sound >= 0.8 and library_index.similarity(fav, info) >= 0.55:
+                best = max(best, sound)
+        if best and info.artists:
+            scores[info.artists[0]] += best
+    return sorted(scores.items(), key=lambda kv: -kv[1])[:limit]
 
 
 def taste(db: Session, user: User) -> Taste:
-    from sonara.models import RecommendationHide
+    from sonara.models import Favorite, ListeningEvent, Mood, RecommendationHide, TrackArtist
     from sonara.services.discovery import library_index
     from sonara.services.discovery import profile as profiles
 
     prefs = preferences(db, user)
+    interests = prefs.interests or {}
     index = library_index.load(db)
     profile = profiles.build(db, user, index)
     out = Taste()
-    ranked = sorted(profile.artist_affinity.items(), key=lambda kv: -kv[1])[:15]
-    names: dict[uuid.UUID, str] = {}
-    if ranked:
-        names = {
-            r[0]: r[1]
-            for r in db.execute(select(Artist.id, Artist.name).where(Artist.id.in_([a for a, _ in ranked])))
-        }
-    out.artists = [(names[a], w) for a, w in ranked if a in names]
-    for name in (prefs.interests or {}).get("artists") or []:
-        if isinstance(name, str) and name.strip():
-            out.artists.insert(0, (name.strip()[:300], 1.0))
-    genres = sorted(profile.genre_affinity.items(), key=lambda kv: -kv[1])
-    genre_rows = list(db.execute(select(Genre.id, Genre.name, Genre.is_system)))
-    genre_names = {g: n for g, n, _ in genre_rows}
-    out.genres = [genre_names[g] for g, _ in genres[:6] if g in genre_names]
-    out.genres = [
-        *[g for g in (prefs.interests or {}).get("genres") or [] if isinstance(g, str)],
-        *out.genres,
-    ]
-    liked = {g for g, _ in genres[:12]}
-    out.rare_genres = [n for g, n, system in genre_rows if g not in liked and system][:40]
-    out.followed = list(db.scalars(select(FollowedArtist).where(FollowedArtist.user_id == user.id)))
+    now = utcnow()
+
+    # What they told Discover.
+    liked_recordings: list[uuid.UUID] = []
     for fb in db.scalars(select(DiscoveryFeedback).where(DiscoveryFeedback.user_id == user.id)):
         if fb.subject == "artist" and fb.action in ("hide", "dislike"):
             out.hidden_artists.add(fb.subject_key)
         elif fb.subject == "genre" and fb.action in ("hide", "dislike", "less"):
             out.hidden_genres.add(fb.subject_key)
-        elif fb.subject == "artist" and fb.action == "more":
+        elif fb.subject == "artist" and fb.action in ("more", "like"):
             out.more.add(fb.subject_key)
         elif fb.subject == "artist" and fb.action == "less":
             out.less.add(fb.subject_key)
-        elif fb.subject == "recording" and fb.action in ("dislike", "heard", "own", "not_interested"):
+        elif fb.subject == "recording" and fb.action in DISMISSING:
             out.dismissed.add(fb.subject_key)
+        elif fb.subject == "recording" and fb.action in ("like", "more", "less"):
+            (out.less_recordings if fb.action == "less" else out.more_recordings).add(fb.subject_key)
+            if fb.action != "less":
+                try:
+                    liked_recordings.append(uuid.UUID(fb.subject_key))
+                except ValueError:
+                    continue
+    for rid in [*out.more_recordings, *out.less_recordings]:
+        try:
+            rec = db.get(ExternalRecording, uuid.UUID(rid))
+        except ValueError:
+            continue
+        if rec is not None and rec.artists:
+            # A recording's "more" or "less" also counts for its artist.
+            (out.less if rid in out.less_recordings else out.more).add(fold(rec.artists[0])[:300])
     hidden_ids = list(db.scalars(select(RecommendationHide.entity_id).where(RecommendationHide.user_id == user.id,
                                                                             RecommendationHide.entity_type == "artist")))  # fmt: skip
     if hidden_ids:
         out.hidden_artists |= {
             fold(n) for n in db.scalars(select(Artist.name).where(Artist.id.in_(hidden_ids)))
         }
+
+    # Skips: artists skipped again and again lately count against their music.
+    since = now - timedelta(days=30)
+    skip_rows = db.execute(
+        select(TrackArtist.artist_id, func.count().filter(ListeningEvent.skipped.is_(True)),
+               func.count().filter(ListeningEvent.counted.is_(True)))
+        .select_from(ListeningEvent)
+        .join(TrackArtist, TrackArtist.track_id == ListeningEvent.track_id)
+        .where(ListeningEvent.user_id == user.id, ListeningEvent.started_at >= since)
+        .group_by(TrackArtist.artist_id)
+    ).all()  # fmt: skip
+    skipped_ids = {a: (s, p) for a, s, p in skip_rows if s >= 3 and s > p}
+
+    names: dict[uuid.UUID, str] = {}
+    hearted = list(db.scalars(select(Favorite.entity_id).where(Favorite.user_id == user.id, Favorite.entity_type == "artist")
+                              .order_by(Favorite.created_at.desc()).limit(10)))  # fmt: skip
+    recent_rows = db.execute(
+        select(TrackArtist.artist_id, func.count())
+        .select_from(ListeningEvent)
+        .join(TrackArtist, TrackArtist.track_id == ListeningEvent.track_id)
+        .where(ListeningEvent.user_id == user.id, ListeningEvent.counted.is_(True))
+        .group_by(TrackArtist.artist_id)
+        .having(func.min(ListeningEvent.started_at) >= since, func.count() >= 2)
+        .order_by(func.count().desc()).limit(5)
+    ).all()  # fmt: skip
+    ranked = sorted(profile.artist_affinity.items(), key=lambda kv: -kv[1])[:15]
+    sounds = _sounds_like(index, profile, {a for a, _ in ranked[:5]} | set(hearted))
+    wanted = (
+        {a for a, _ in ranked}
+        | set(hearted)
+        | {a for a, _ in recent_rows}
+        | set(skipped_ids)
+        | {a for a, _ in sounds}
+    )
+    if wanted:
+        names = {r[0]: r[1] for r in db.execute(select(Artist.id, Artist.name).where(Artist.id.in_(wanted)))}
+    out.skipped_artists = {fold(names[a]): 0.3 for a in skipped_ids if a in names}
+
+    seen: set[str] = set()
+    for name in interests.get("artists") or []:
+        if isinstance(name, str):
+            _add_seed(out, seen, name, 1.0, "interest")
+    for liked_id in liked_recordings:
+        rec = db.get(ExternalRecording, liked_id)
+        if rec is not None and rec.artists:
+            _add_seed(out, seen, rec.artists[0], 0.95, "liked_here")
+    for artist_id in hearted:
+        _add_seed(out, seen, names.get(artist_id), 0.95, "hearted")
+    played_artists = {a for t in profile.played if t in index.tracks for a in index.tracks[t].artists}
+    # Discovered lately (first played in the last 30 days), unless it is already their most played artist.
+    top_count = max((count for _, count in recent_rows), default=0)
+    for artist_id, count in recent_rows:
+        if artist_id not in skipped_ids and count < top_count:
+            _add_seed(out, seen, names.get(artist_id), 0.7, "recent")
+    for artist_id, weight in ranked:
+        name = names.get(artist_id)
+        if name is None or (artist_id in skipped_ids and weight < 0.5):
+            continue
+        _add_seed(out, seen, name, weight, "played" if artist_id in played_artists else "liked_tracks")
+    for artist_id, _ in sounds:
+        _add_seed(out, seen, names.get(artist_id), 0.6, "sounds_like")
+    out.seeds.sort(key=lambda s: SEED_ORDER.index(s.why))
+
+    # Genres: their interests first, then what they play.
+    genre_rows = list(db.execute(select(Genre.id, Genre.name, Genre.is_system)))
+    genre_names = {g: n for g, n, _ in genre_rows}
+    ranked_genres = sorted(profile.genre_affinity.items(), key=lambda kv: -kv[1])
+    chosen = [g.strip() for g in interests.get("genres") or [] if isinstance(g, str) and g.strip()]
+    out.genres = [(g, True) for g in chosen] + [(genre_names[g], False) for g, _ in ranked_genres[:6] if g in genre_names
+                                                and genre_names[g] not in chosen]  # fmt: skip
+    liked = {g for g, _ in ranked_genres[:12]}
+    out.rare_genres = [n for g, n, system in genre_rows if g not in liked and system][:40]
+    out.followed = list(db.scalars(select(FollowedArtist).where(FollowedArtist.user_id == user.id)))
     out.library_artists = {fold(n) for n in db.scalars(select(Artist.name).limit(50_000))}
+
+    # Songs they like (for similar tracks): hearted and most played tracks, and recordings liked in Discover.
+    favorite_ids = list(db.scalars(select(Favorite.entity_id).where(Favorite.user_id == user.id, Favorite.entity_type == "track")
+                                   .order_by(Favorite.created_at.desc()).limit(5)))  # fmt: skip
+    top_ids = [t for t, _ in sorted(profile.track_scores.items(), key=lambda kv: -kv[1])[:5]]
+    for track_id in list(dict.fromkeys([*favorite_ids, *top_ids]))[:5]:
+        track = db.get(Track, track_id)
+        if track is not None and track.display_artists:
+            out.favorite_songs.append((track.display_artists[0].name, track.title, "a song you like"))
+    for liked_id in liked_recordings[:3]:
+        rec = db.get(ExternalRecording, liked_id)
+        if rec is not None and rec.artists:
+            out.favorite_songs.insert(0, (rec.artists[0], rec.title, "which you liked in Discover"))
+
+    # Periods: the ones they chose, and the decade they play most.
+    for text in interests.get("periods") or []:
+        period = parse_period(text) if isinstance(text, str) else None
+        if period:
+            out.periods.append(period)
+            decade = period[0]
+            if period[1] == decade + 9 and decade in DECADE_TAGS and all(d != decade for d, _ in out.eras):
+                out.eras.append((decade, "interest"))  # a whole decade ("1980s")
+    decades: dict[int, float] = defaultdict(float)
+    for track_id, score in profile.track_scores.items():
+        info = index.tracks.get(track_id)
+        if info is not None and info.year:
+            decades[info.year - info.year % 10] += score
+    total = sum(decades.values())
+    if total >= 3:
+        decade, weight = max(decades.items(), key=lambda kv: kv[1])
+        if weight / total >= 0.3 and decade in DECADE_TAGS and all(d != decade for d, _ in out.eras):
+            out.eras.append((decade, "listening"))
+
+    out.languages = list(dict.fromkeys(t for t in (language_tag(v) for v in interests.get("languages") or []
+                                                   if isinstance(v, str)) if t))  # fmt: skip
+    top_moods = [m for m, w in sorted(profile.mood_affinity.items(), key=lambda kv: -kv[1]) if w >= 0.5][:2]
+    if top_moods:
+        out.moods = list(db.scalars(select(Mood.name).where(Mood.id.in_(top_moods), Mood.kind == "mood")))
     return out
 
 
@@ -229,35 +494,59 @@ class Found:
     score: float
     seed: str | None = None
     genres: list[str] = field(default_factory=list)
+    via: str | None = None  # the source that suggested it, when another one supplied the track
+
+
+def _tracks_for(
+    artist: src.ExtArtist, source: src.Source, others: list[src.Source], limit: int
+) -> list[ExternalTrack]:
+    """The artist's top tracks from the source that named it, else from a source that has top tracks."""
+    if type(source).top_tracks is not src.Source.top_tracks:
+        return source.top_tracks(artist, limit=limit)
+    for other in others:  # e.g. MusicBrainz names related artists but has no popularity data
+        if other is not source and type(other).top_tracks is not src.Source.top_tracks:
+            tracks = other.top_tracks(src.ExtArtist(name=artist.name, provider=other.id), limit=limit)
+            if tracks:
+                return tracks
+    return []
 
 
 def _collect(db: Session, user: User, t: Taste, sources: list[src.Source], cfg: Any) -> list[Found]:
     found: list[Found] = []
-    seeds = [name for name, _ in t.artists[:6]]
+    picked = t.pick(6)
+    library_seeds = [s for s in t.pick(8, ("hearted", "played", "recent", "liked_tracks", "sounds_like"))
+                     if fold(s.name) in t.library_artists][:3]  # fmt: skip
     for source in sources:
-        for rank, seed in enumerate(seeds[:4]):
+        for rank, seed in enumerate(picked[:4]):
             similar = [
-                a for a in source.similar_artists(seed, limit=8) if fold(a.name) not in t.hidden_artists
+                a for a in source.similar_artists(seed.name, limit=8) if fold(a.name) not in t.hidden_artists
             ]
             for n, artist in enumerate(similar[:5]):
                 new_artist = fold(artist.name) not in t.library_artists
-                weight = (1.0 - rank * 0.12) * (1.0 - n * 0.08)
-                for m, track in enumerate(source.top_tracks(artist, limit=2)):
-                    reason = {
-                        "code": "similar_artist",
-                        "text": f"Similar to {seed}, an artist you play often.",
-                    }
-                    found.append(Found(track, "because", reason, weight - m * 0.1, seed=seed))
+                weight = (1.0 - rank * 0.12) * (1.0 - n * 0.08) * (0.7 + 0.3 * min(1.0, seed.weight))
+                for m, track in enumerate(_tracks_for(artist, source, sources, 2)):
+                    via = source.id if track.provider != source.id else None
+                    reason = {"code": "similar_artist" if artist.relation is None else "related_artist",
+                              "text": f"{artist.relation or 'Similar to'} {seed.name}, {seed.because}."}  # fmt: skip
+                    found.append(Found(track, "because", reason, weight - m * 0.1, seed=seed.name, via=via))
                     if new_artist:
-                        found.append(Found(track, "new_for_you", reason, weight - m * 0.1))
+                        found.append(Found(track, "new_for_you", reason, weight - m * 0.1, via=via))
                         if m == 0:
-                            found.append(Found(track, "artists_like", {"code": "similar_artist",
-                                                                      "text": f"Fans of {seed} also listen to {artist.name}."},
-                                               weight))  # fmt: skip
+                            line = (f"Fans of {seed.name} also listen to {artist.name}." if artist.relation is None
+                                    else f"{artist.relation} {seed.name}, per MusicBrainz.")  # fmt: skip
+                            found.append(
+                                Found(
+                                    track,
+                                    "artists_like",
+                                    {"code": reason["code"], "text": line},
+                                    weight,
+                                    via=via,
+                                )
+                            )
                         if artist.fans is not None and artist.fans < cfg.hidden_gem_fans and m == 0:
                             found.append(Found(track, "hidden_gems", {"code": "hidden_gem",
-                                                                     "text": f"{artist.name} is less known and close to {seed}."},
-                                               weight))  # fmt: skip
+                                                                     "text": f"{artist.name} is less known and close to {seed.name}."},
+                                               weight, via=via))  # fmt: skip
         for followed in t.followed[:10]:
             ext = src.ExtArtist(name=followed.name, provider=followed.provider or source.id,
                                 external_id=followed.external_id if followed.provider == source.id else None)  # fmt: skip
@@ -267,14 +556,26 @@ def _collect(db: Session, user: User, t: Taste, sources: list[src.Source], cfg: 
                     "text": f"A new release from {followed.name}, an artist you follow.",
                 }
                 found.append(Found(track, "new_releases", reason, 1.0))
-        for name, _ in t.artists[:3]:
-            ext = src.ExtArtist(name=name, provider=source.id)
+        for seed in picked[:3]:
+            ext = src.ExtArtist(name=seed.name, provider=source.id)
             for track in source.new_releases(ext, days=7):
                 found.append(Found(track, "this_week", {"code": "new_release",
-                                                        "text": f"Just released by {name}, an artist you play often."}, 1.0))  # fmt: skip
-        for genre in [g for g in t.genres if fold(g) not in t.hidden_genres][:2]:
+                                                        "text": f"Just released by {seed.name}, {seed.because}."}, 1.0))  # fmt: skip
+        for seed in library_seeds:
+            ext = src.ExtArtist(name=seed.name, provider=source.id)
+            owned = _owned_albums(db, seed.name)
+            for n, (album, track) in enumerate(source.albums(ext, limit=3, skip=owned)):
+                title = str(album.get("title") or track.album or "")
+                year = str(album.get("release_date") or "")[:4]
+                when = f" ({year})" if year.isdigit() else ""
+                text = f"From “{title}”{when} by {seed.name}, {seed.because}; it isn't in your library."
+                found.append(
+                    Found(track, "unheard_albums", {"code": "unheard_album", "text": text}, 0.9 - n * 0.05)
+                )
+        for genre, chosen in [(g, c) for g, c in t.genres if fold(g) not in t.hidden_genres][:2]:
+            why = "a genre you said you like" if chosen else "a genre you like"
             for n, track in enumerate(source.genre_tracks(genre, limit=12)):
-                found.append(Found(track, "trending_genres", {"code": "genre", "text": f"Popular in {genre}, a genre you like."},
+                found.append(Found(track, "trending_genres", {"code": "genre", "text": f"Popular in {genre}, {why}."},
                                    1.0 - n * 0.03, seed=genre, genres=[genre]))  # fmt: skip
         explore = [g for g in t.rare_genres if fold(g) not in t.hidden_genres]
         if explore:
@@ -282,11 +583,62 @@ def _collect(db: Session, user: User, t: Taste, sources: list[src.Source], cfg: 
             for n, track in enumerate(source.genre_tracks(genre, limit=10)):
                 found.append(Found(track, "explore_genre", {"code": "explore", "text": f"Popular in {genre}, which you rarely play."},
                                    0.8 - n * 0.03, seed=genre, genres=[genre]))  # fmt: skip
-        for seed in seeds[:3]:
-            for n, track in enumerate(source.recommendations(f"artist:{seed}", limit=10)):
-                found.append(Found(track, "new_for_you", {"code": "provider", "text": f"Recommended by {source.name} for fans of {seed}."},
+        for seed in picked[:3]:
+            for n, track in enumerate(source.recommendations(f"artist:{seed.name}", limit=10)):
+                found.append(Found(track, "new_for_you", {"code": "provider", "text": f"Recommended by {source.name} for fans of {seed.name}."},
                                    0.9 - n * 0.04))  # fmt: skip
+        for by, title, why in t.favorite_songs[:4]:
+            for n, track in enumerate(source.similar_tracks(by, title, limit=8)):
+                found.append(Found(track, "similar_songs", {"code": "similar_track",
+                                                            "text": f"Similar to “{title}” by {by}, {why}, on {source.name}."},
+                                   0.95 - n * 0.05))  # fmt: skip
+        for decade, origin in t.eras[:2]:
+            label = f"{decade}s"
+            why = "a period you chose" if origin == "interest" else "the decade you play most"
+            for n, track in enumerate(source.tag_tracks(DECADE_TAGS[decade], limit=12)):
+                found.append(Found(track, "favorite_era", {"code": "era",
+                                                           "text": f"Popular {label} music on {source.name}; the {label} are {why}."},
+                                   0.85 - n * 0.03, seed=label))  # fmt: skip
+        for tag in t.languages[:3]:
+            label = tag.title()
+            for n, track in enumerate(source.tag_tracks(tag, limit=12)):
+                found.append(Found(track, "languages", {"code": "language",
+                                                        "text": f"Tagged “{tag}” on {source.name}, a language you chose."},
+                                   0.85 - n * 0.03, seed=label))  # fmt: skip
+        for mood in t.moods[:1]:
+            for n, track in enumerate(source.tag_tracks(mood.lower(), limit=8)):
+                found.append(Found(track, "new_for_you", {"code": "mood",
+                                                          "text": f"Tagged “{mood.lower()}” on {source.name}, a mood you play often."},
+                                   0.75 - n * 0.03))  # fmt: skip
     return found
+
+
+def _owned_albums(db: Session, artist: str) -> set[str]:
+    """Folded titles of the artist's albums in the library."""
+    return {fold(title) for title in db.scalars(select(Album.title).join(Artist, Artist.id == Album.album_artist_id)
+                                                .where(Artist.name_normalized == fold(artist)))}  # fmt: skip
+
+
+def rank(item_score: float, row: ExternalRecording, t: Taste) -> float:
+    """A candidate's score after feedback, skips and preferred periods."""
+    artist = fold(row.artists[0]) if row.artists else ""
+    rid = str(row.id)
+    score = item_score
+    score += 0.2 if artist in t.more else 0.0
+    score -= 0.3 if artist in t.less else 0.0
+    score += 0.3 if rid in t.more_recordings else 0.0
+    score -= 0.5 if rid in t.less_recordings else 0.0
+    score -= t.skipped_artists.get(artist, 0.0)
+    if t.periods and t.in_period(row.release_year):
+        score += 0.15
+    return score
+
+
+def hidden_by_genre(t: Taste, item: Found, row: ExternalRecording) -> bool:
+    if not t.hidden_genres:
+        return False
+    tags = {fold(g) for g in [*item.genres, *(row.genres or [])]}
+    return bool(tags & t.hidden_genres)
 
 
 def generate(db: Session, user: User) -> dict[str, int]:
@@ -304,7 +656,8 @@ def generate(db: Session, user: User) -> dict[str, int]:
     found = _collect(db, user, t, sources, cfg)
     versions = version_prefs.load(db, user)
     wishlisted = set(db.scalars(select(WishlistItem.recording_id).where(WishlistItem.user_id == user.id,
-                                                                       WishlistItem.recording_id.is_not(None))))  # fmt: skip
+                                                                       WishlistItem.recording_id.is_not(None),
+                                                                       WishlistItem.status != "dismissed")))  # fmt: skip
     db.execute(delete(DiscoveryCandidate).where(DiscoveryCandidate.user_id == user.id,
                                                 DiscoveryCandidate.section.notin_(("original_recordings", "alternative_versions"))))  # fmt: skip
     best: dict[tuple[str, uuid.UUID, str | None], DiscoveryCandidate] = {}
@@ -316,40 +669,46 @@ def generate(db: Session, user: User) -> dict[str, int]:
         if fold(track.artists[0]) in t.hidden_artists or versions.excluded(parse(track.title).slugs):
             continue
         row = upsert_recording(db, track, item.genres)
-        if str(row.id) in t.dismissed:
+        if str(row.id) in t.dismissed or hidden_by_genre(t, item, row):
             continue
         if row.id not in owned_cache:
             owned_cache[row.id] = match_local(db, row)
             row.local_track_id, row.matched_at = owned_cache[row.id], utcnow()
         if owned_cache[row.id] is not None and prefs.exclude_owned:
             continue
-        score = (
-            item.score
-            + (0.2 if fold(track.artists[0]) in t.more else 0)
-            - (0.3 if fold(track.artists[0]) in t.less else 0)
-        )
-        key = (
-            item.section,
-            row.id,
-            item.seed if item.section in ("because", "explore_genre", "trending_genres") else None,
-        )
+        score = rank(item.score, row, t)
+        reasons = [item.reason]
+        if t.periods and t.in_period(row.release_year):
+            reasons.append(
+                {"code": "period", "text": f"Released in {row.release_year}, in a period you chose."}
+            )
+        providers = list(dict.fromkeys(p for p in (item.via, track.provider) if p))
+        key = (item.section, row.id, item.seed if item.section in SEEDED else None)
         current = best.get(key)
         if current is None:
             current = DiscoveryCandidate(user_id=user.id, recording_id=row.id, section=item.section, score=score,
-                                         reasons=[item.reason], providers=[track.provider], seed=item.seed,
+                                         reasons=reasons, providers=providers, seed=item.seed,
                                          status="wishlisted" if row.id in wishlisted else "new")  # fmt: skip
             best[key] = current
         else:
             current.score = max(current.score, score) + 0.05  # several providers agree
-            if track.provider not in current.providers:
-                current.providers = [*current.providers, track.provider]
-            if item.reason not in current.reasons:
-                current.reasons = [*current.reasons, item.reason][:3]
+            current.providers = list(dict.fromkeys([*current.providers, *providers]))
+            for reason in reasons:
+                if reason not in current.reasons:
+                    current.reasons = [*current.reasons, reason][:3]
     mix = sorted(
-        (c for c in best.values() if c.section in ("new_for_you", "hidden_gems", "this_week")),
+        (
+            c
+            for c in best.values()
+            if c.section in ("new_for_you", "hidden_gems", "this_week", "similar_songs")
+        ),
         key=lambda c: -c.score,
-    )[:25]
+    )
+    seen_mix: set[uuid.UUID] = set()
     for c in mix:
+        if len(seen_mix) >= 25 or c.recording_id in seen_mix:
+            continue
+        seen_mix.add(c.recording_id)
         best[("discovery_mix", c.recording_id, None)] = DiscoveryCandidate(
             user_id=user.id, recording_id=c.recording_id, section="discovery_mix", score=c.score, reasons=c.reasons,
             providers=c.providers, status=c.status)  # fmt: skip
@@ -412,12 +771,7 @@ def sections(db: Session, user: User) -> list[dict[str, Any]]:
                            .order_by(DiscoveryCandidate.section, DiscoveryCandidate.score.desc())))  # fmt: skip
     groups: dict[tuple[str, str | None], list[DiscoveryCandidate]] = defaultdict(list)
     for row in rows:
-        groups[
-            (
-                row.section,
-                row.seed if row.section in ("because", "explore_genre", "trending_genres") else None,
-            )
-        ].append(row)
+        groups[(row.section, row.seed if row.section in SEEDED else None)].append(row)
     order = list(SECTIONS)
     out = []
     for (section, seed), items in sorted(
@@ -441,13 +795,24 @@ def feedback(
     key = fold(key)[:300] if subject in ("artist", "genre") else key
     db.execute(insert(DiscoveryFeedback).values(user_id=user.id, subject=subject, subject_key=key, action=action,
                                                 label=(label or None) and label[:300]).on_conflict_do_nothing())  # fmt: skip
-    if subject == "recording" and action in ("dislike", "heard", "own", "not_interested"):
-        db.execute(DiscoveryCandidate.__table__.update().where(  # type: ignore[attr-defined]
+    table = DiscoveryCandidate.__table__
+    if subject == "recording" and action in DISMISSING:
+        db.execute(table.update().where(  # type: ignore[attr-defined]
             DiscoveryCandidate.user_id == user.id, DiscoveryCandidate.recording_id == uuid.UUID(key)).values(status="dismissed"))  # fmt: skip
     if subject == "artist" and action in ("hide", "dislike"):
         ids = select(ExternalRecording.id).where(ExternalRecording.artist_key == search_key(key))
-        db.execute(DiscoveryCandidate.__table__.update().where(  # type: ignore[attr-defined]
+        db.execute(table.update().where(  # type: ignore[attr-defined]
             DiscoveryCandidate.user_id == user.id, DiscoveryCandidate.recording_id.in_(ids)).values(status="dismissed"))  # fmt: skip
+    if subject == "genre" and action in ("hide", "dislike", "less"):
+        # Everything known to be in the genre goes: genre sections about it and recordings tagged with it.
+        rows = db.execute(select(DiscoveryCandidate.id, DiscoveryCandidate.seed, ExternalRecording.genres)
+                          .join(ExternalRecording, ExternalRecording.id == DiscoveryCandidate.recording_id)
+                          .where(DiscoveryCandidate.user_id == user.id, DiscoveryCandidate.status != "dismissed")).all()  # fmt: skip
+        gone = [
+            cid for cid, seed, genres in rows if fold(seed) == key or key in {fold(g) for g in genres or []}
+        ]
+        if gone:
+            db.execute(table.update().where(DiscoveryCandidate.id.in_(gone)).values(status="dismissed"))  # type: ignore[attr-defined]
     db.flush()
 
 

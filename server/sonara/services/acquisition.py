@@ -633,6 +633,9 @@ def _execute(job_id: uuid.UUID, workdir: Path) -> str:
             )
             db.commit()
             return "skipped"
+        over = _automatic_quota_problem(db, job_id)
+        if over:
+            raise _Stop("failed", "policy", over)
         free = shutil.disk_usage(root_path).free
         if free < cfg.min_free_space_gb * 1024**3:
             job.state, job.failure_kind = "queued", "disk_full"
@@ -665,6 +668,10 @@ def _execute(job_id: uuid.UUID, workdir: Path) -> str:
         return state != "cancelled"
 
     downloaded = provider.acquire(ref, workdir, on_progress, max_bytes=cfg.max_file_size_mb * 1024 * 1024)
+    with session_factory() as db:
+        over = _automatic_quota_problem(db, job_id, downloaded.stat().st_size)
+    if over:
+        raise _Stop("failed", "policy", over)
     if _update(job_id, state="verifying", progress=1.0, speed_bps=None, eta_s=None) == "cancelled":
         return "cancelled"
     try:
@@ -713,8 +720,20 @@ def _execute(job_id: uuid.UUID, workdir: Path) -> str:
             db, "track.imported", {"track_id": str(track_id), "source": "download", "job_id": str(job.id)}
         )
         hooks.emit(db, "download.completed", {"job_id": str(job.id), "track_id": str(track_id)})
+        from sonara.services.external_discovery import wishlist
+
+        wishlist.on_track_imported(
+            db, track_id
+        )  # entries and playlist slots waiting for it resolve right away
         db.commit()
     return "completed"
+
+
+def _automatic_quota_problem(db: Session, job_id: uuid.UUID, extra_bytes: int = 0) -> str | None:
+    """Phase 27: a download an automatic discovery rule requested must stay within its storage quota."""
+    from sonara.services.external_discovery import quota
+
+    return quota.job_problem(db, job_id, extra_bytes)
 
 
 def _execute_video(job_id: uuid.UUID, workdir: Path) -> str:

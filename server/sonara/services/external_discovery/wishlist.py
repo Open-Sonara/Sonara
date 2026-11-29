@@ -1,16 +1,25 @@
 """The discovery wishlist: music someone wants in their library, followed until it arrives.
 
 States: ``interested`` → (``searching`` →) ``source_available`` → ``awaiting_approval`` / ``queued`` →
-``processing`` → ``added``; or ``unavailable`` (no authorized source) or ``dismissed``. Sources are found among
-authorized providers only (YouTube through the acquisition provider, matched like imports) and acquiring goes
-through the acquisition engine, so authorized sources, approvals, quotas and duplicate checks apply. Entries resolve
-on their own when matching music reaches the library, however it arrives.
+``processing`` → ``added``; or ``unavailable`` (no authorized source) or ``dismissed``.
+
+Finding a source runs in the background (``searching`` is real: the worker searches, the list polls). It looks
+among the acquisition providers (see :mod:`finding`), keeps every close hit as an alternative, and the entry becomes
+``source_available`` only when one of them may really be acquired (an administrator's grant covers it and the
+service allows the download). Acquiring goes through the acquisition engine, so authorized sources, approvals,
+duplicate checks and, for automatic requests, the storage quota apply.
+
+Entries resolve on their own when matching music reaches the library: right away when a download or the inbox
+imports a track, after a scan that added tracks, and every ten minutes. Playlist slots that name an external
+recording fill in the same way.
 """
 
 from __future__ import annotations
 
 import logging
 import uuid
+from collections.abc import Iterable
+from datetime import timedelta
 from typing import Any
 
 from sqlalchemy import select
@@ -18,7 +27,7 @@ from sqlalchemy.orm import Session
 
 from sonara.core.errors import Conflict, Forbidden, NotFound, ValidationFailed
 from sonara.core.timeutil import utcnow
-from sonara.models import DownloadJob, ExternalRecording, Track, User, WishlistItem
+from sonara.models import DownloadJob, ExternalRecording, PlaylistEntry, Track, User, WishlistItem
 
 logger = logging.getLogger(__name__)
 OPEN = (
@@ -31,7 +40,9 @@ OPEN = (
     "unavailable",
 )
 JOB_STATES = {"queued": "queued", "awaiting_approval": "awaiting_approval", "running": "processing",
-              "downloading": "processing", "importing": "processing", "retrying": "queued"}  # fmt: skip
+              "downloading": "processing", "importing": "processing", "retrying": "queued",
+              "resolving": "processing", "verifying": "processing"}  # fmt: skip
+SEARCH_STALE = timedelta(minutes=15)
 
 
 def get(db: Session, user: User, item_id: uuid.UUID) -> WishlistItem:
@@ -64,6 +75,9 @@ def add(db: Session, user: User, *, recording_id: uuid.UUID | None = None, title
         if existing is not None:
             if existing.status == "dismissed":
                 existing.status = "interested"
+                db.execute(DiscoveryCandidate.__table__.update().where(  # type: ignore[attr-defined]
+                    DiscoveryCandidate.user_id == user.id, DiscoveryCandidate.recording_id == rec.id,
+                    DiscoveryCandidate.status == "new").values(status="wishlisted"))  # fmt: skip
             return existing
         item = WishlistItem(user_id=user.id, recording_id=rec.id, title=rec.title, artists=list(rec.artists),
                             album=rec.album, duration_ms=rec.duration_ms, isrc=rec.isrc, origin=origin,
@@ -74,7 +88,8 @@ def add(db: Session, user: User, *, recording_id: uuid.UUID | None = None, title
         if not title or not title.strip() or not artists or not any(a.strip() for a in artists):
             raise ValidationFailed({"title": ["a title and an artist"]})
         item = WishlistItem(user_id=user.id, title=title.strip()[:500], artists=[a.strip()[:300] for a in artists if a.strip()][:10],
-                            album=(album or None) and album.strip()[:500], origin="manual", note=note)  # fmt: skip
+                            album=(album or None) and album.strip()[:500], origin="manual" if origin == "discovery" else origin,
+                            note=note)  # fmt: skip
     db.add(item)
     db.flush()
     resolve(db, item)
@@ -82,15 +97,29 @@ def add(db: Session, user: User, *, recording_id: uuid.UUID | None = None, title
 
 
 def update(db: Session, item: WishlistItem, fields: dict[str, Any]) -> WishlistItem:
+    from sonara.models import DiscoveryCandidate
+
     if "note" in fields:
         item.note = (fields["note"] or None) and str(fields["note"])[:2000]
     if fields.get("status") in ("dismissed", "interested"):
         item.status = fields["status"]
+        if item.recording_id is not None:
+            # Discover's "On your wishlist" follows the entry.
+            before, after = ("wishlisted", "new") if item.status == "dismissed" else ("new", "wishlisted")
+            db.execute(DiscoveryCandidate.__table__.update().where(  # type: ignore[attr-defined]
+                DiscoveryCandidate.user_id == item.user_id, DiscoveryCandidate.recording_id == item.recording_id,
+                DiscoveryCandidate.status == before).values(status=after))  # fmt: skip
     db.flush()
     return item
 
 
 def remove(db: Session, item: WishlistItem) -> None:
+    from sonara.models import DiscoveryCandidate
+
+    if item.recording_id is not None:
+        db.execute(DiscoveryCandidate.__table__.update().where(  # type: ignore[attr-defined]
+            DiscoveryCandidate.user_id == item.user_id, DiscoveryCandidate.recording_id == item.recording_id,
+            DiscoveryCandidate.status == "wishlisted").values(status="new"))  # fmt: skip
     db.delete(item)
     db.flush()
 
@@ -129,33 +158,81 @@ def resolve(db: Session, item: WishlistItem) -> bool:
     return True
 
 
+# --- finding sources ------------------------------------------------------------------------------------------
+
+
 def find_source(db: Session, user: User, item: WishlistItem) -> WishlistItem:
-    """Look for the recording among authorized sources (YouTube through the acquisition provider)."""
-    from sonara.services.imports.find import search_candidates
+    """Start looking for the recording among the acquisition providers (in the background)."""
+    from sonara.worker import dispatch
 
     if item.status in ("added", "dismissed"):
         raise Conflict("This entry is closed.")
-    item.status = "searching"
-    db.flush()
-    try:
-        found = [c for c in search_candidates(title=item.title, artists=list(item.artists), album=item.album,
-                                              duration_ms=item.duration_ms) if int(str(c["score"])) >= 80]  # fmt: skip
-    except Exception as exc:
-        item.status, item.message = "unavailable", f"Searching failed: {exc}"[:500]
-        db.flush()
-        return item
-    if not found:
-        item.status, item.message = "unavailable", "No authorized source was found."
-    else:
-        item.status, item.source_url = "source_available", str(found[0]["url"])
-        item.message = f"{found[0].get('title')} ({found[0].get('channel') or 'unknown channel'})"[:500]
+    if item.status in ("awaiting_approval", "queued", "processing"):
+        raise Conflict("It is already on its way.")
+    if item.status != "searching":
+        item.status, item.message = "searching", None
+        dispatch.enqueue_after_commit(db, "wishlist.find_source", queue="default", item_id=str(item.id))
     db.flush()
     return item
 
 
-def acquire(db: Session, user: User, item: WishlistItem, url: str | None = None) -> WishlistItem:
-    """Request the recording from an authorized source (approvals and limits apply)."""
+def search_now(db: Session, item: WishlistItem) -> WishlistItem:
+    """Search the providers and record what was found (the worker's half of ``find_source``)."""
+    from sonara.services.external_discovery import finding
+
+    try:
+        candidates, problems = finding.find(db, title=item.title, artists=list(item.artists), album=item.album,
+                                            duration_ms=item.duration_ms)  # fmt: skip
+    except Exception as exc:  # a provider bug must not leave the entry "searching"
+        logger.exception("wishlist source search failed", extra={"item": str(item.id)})
+        item.status, item.message, item.searched_at = (
+            "unavailable",
+            f"Searching failed: {type(exc).__name__}",
+            utcnow(),
+        )
+        db.flush()
+        return item
+    item.source_candidates, item.searched_at = candidates, utcnow()
+    best = finding.best_authorized(candidates)
+    if best is not None:
+        item.status, item.source_url = "source_available", str(best["url"])
+        item.message = f"{best.get('title')} ({best.get('channel') or best.get('provider_name')}, {best.get('provider_name')})"[
+            :500
+        ]
+    else:
+        item.status, item.source_url = "unavailable", None
+        if candidates:
+            names = ", ".join(dict.fromkeys(str(c["provider_name"]) for c in candidates))
+            item.message = (f"Found on {names}, but no authorized source has it. An administrator can authorize "
+                            "sources under Settings → Acquisition.")[:500]  # fmt: skip
+        elif problems:
+            item.message = (
+                f"No source was found; some services couldn't be searched ({'; '.join(problems)})."[:500]
+            )
+        else:
+            item.message = "No source was found."
+    db.flush()
+    return item
+
+
+def run_find(item_id: uuid.UUID) -> str:
+    """Worker: search for one entry that is still waiting for it."""
+    from sonara.db.session import session_scope
+
+    with session_scope() as db:
+        item = db.get(WishlistItem, item_id)
+        if item is None or item.status != "searching":
+            return "skipped"
+        return search_now(db, item).status
+
+
+def acquire(
+    db: Session, user: User, item: WishlistItem, url: str | None = None, *, automatic: bool = False
+) -> WishlistItem:
+    """Request the recording from an authorized source (approvals and limits apply; for automatic requests also the
+    storage quota)."""
     from sonara.services import acquisition
+    from sonara.services.external_discovery import finding, quota
 
     if not user.has_permission("acquisition.request"):
         raise Forbidden(
@@ -163,16 +240,21 @@ def acquire(db: Session, user: User, item: WishlistItem, url: str | None = None)
         )
     if item.status in ("added", "dismissed"):
         raise Conflict("This entry is closed.")
+    if automatic:
+        problem = quota.problem(db)
+        if problem:
+            raise Conflict(problem, details={"reason": "quota"})
     if url is None:
-        if item.source_url is None:
-            find_source(db, user, item)
+        if item.source_url is None or finding.best_authorized(item.source_candidates or []) is None:
+            search_now(db, item)
         url = item.source_url
     if not url:
-        raise Conflict("No authorized source was found for it.")
+        raise Conflict(item.message or "No authorized source was found for it.")
     result = acquisition.request(
         db, user, url, title_hint=item.title, artist_hint=item.artists[0] if item.artists else None
     )
     item.download_job_id, item.source_url = result.job.id, url
+    item.automatic = item.automatic or automatic
     follow(db, item)
     return item
 
@@ -205,11 +287,86 @@ def follow(db: Session, item: WishlistItem) -> None:
     db.flush()
 
 
+# --- resolving on import --------------------------------------------------------------------------------------
+
+
+def _title_key(title: str | None) -> str:
+    from sonara.services.versions.detect import title_key
+
+    return title_key(title)
+
+
+def resolve_references(db: Session, entries: Iterable[PlaylistEntry] | None = None) -> int:
+    """Fill playlist slots that name an external recording once the library has it."""
+    from sonara.services import playlists as playlist_service
+    from sonara.services.external_discovery import engine
+
+    if entries is None:
+        entries = db.scalars(select(PlaylistEntry).where(PlaylistEntry.external_recording_id.is_not(None),
+                                                         PlaylistEntry.track_id.is_(None)).limit(2000))  # fmt: skip
+    filled = 0
+    touched: set[uuid.UUID] = set()
+    for entry in list(entries):
+        rec = db.get(ExternalRecording, entry.external_recording_id) if entry.external_recording_id else None
+        if rec is None or entry.track_id is not None:
+            continue
+        found = engine.match_local(db, rec)
+        if found is None:
+            continue
+        entry.track_id, rec.local_track_id, rec.matched_at = found, found, utcnow()
+        touched.add(entry.playlist_id)
+        filled += 1
+    if touched:
+        from sonara.models import Playlist
+
+        for playlist_id in touched:
+            playlist = db.get(Playlist, playlist_id)
+            if playlist is not None:
+                playlist_service._touch(db, playlist)
+    db.flush()
+    return filled
+
+
+def on_tracks_added(db: Session, track_ids: list[uuid.UUID]) -> int:
+    """Right after tracks were imported: resolve the wishlist entries and playlist slots they could be."""
+    tracks = list(db.scalars(select(Track).where(Track.id.in_(track_ids)))) if track_ids else []
+    if not tracks:
+        return 0
+    keys = {k for k in (_title_key(t.title) for t in tracks) if k}
+    isrcs = {t.isrc for t in tracks if t.isrc}
+    resolved = 0
+    for item in db.scalars(select(WishlistItem).where(WishlistItem.status.in_(OPEN)).limit(5000)):
+        if (item.isrc and item.isrc in isrcs) or _title_key(item.title) in keys:
+            resolved += resolve(db, item)
+    candidates = [
+        entry
+        for entry, rec in db.execute(
+            select(PlaylistEntry, ExternalRecording)
+            .join(ExternalRecording, ExternalRecording.id == PlaylistEntry.external_recording_id)
+            .where(PlaylistEntry.track_id.is_(None))
+            .limit(5000)
+        ).all()
+        if (rec.isrc and rec.isrc in isrcs) or rec.title_key in keys
+    ]
+    resolve_references(db, candidates)
+    return resolved
+
+
+def on_track_imported(db: Session, track_id: uuid.UUID) -> None:
+    """Called where a track is imported (downloads, the inbox). Never fails the import: problems are logged."""
+    try:
+        with db.begin_nested():
+            on_tracks_added(db, [track_id])
+    except Exception:
+        logger.warning("could not resolve wishlist entries", extra={"track_id": str(track_id)}, exc_info=True)
+
+
 def reconcile() -> dict[str, int]:
-    """Scheduled: follow downloads and resolve entries whose music arrived."""
+    """Scheduled: follow downloads, resolve entries whose music arrived, fill playlist slots, and search again for
+    entries whose search was lost (a worker restarted)."""
     from sonara.db.session import session_scope
 
-    counts = {"added": 0}
+    counts = {"added": 0, "references": 0, "searched": 0}
     with session_scope() as db:
         for item in db.scalars(select(WishlistItem).where(WishlistItem.status.in_(OPEN)).limit(2000)):
             before = item.status
@@ -219,4 +376,12 @@ def reconcile() -> dict[str, int]:
                 resolve(db, item)
             if item.status == "added" and before != "added":
                 counts["added"] += 1
+            elif (
+                item.status == "searching"
+                and item.updated_at < utcnow() - SEARCH_STALE
+                and counts["searched"] < 20
+            ):
+                search_now(db, item)
+                counts["searched"] += 1
+        counts["references"] = resolve_references(db)
     return counts

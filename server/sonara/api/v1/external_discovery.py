@@ -1,4 +1,5 @@
-"""External discovery, the wishlist, followed artists, original recordings and acquisition rules (Phase 21)."""
+"""External discovery, the wishlist, followed artists, original recordings and acquisition rules (Phase 21), plus
+discovery sources, external-reference playlist entries and music videos of external recordings (Phase 27)."""
 
 from __future__ import annotations
 
@@ -15,7 +16,7 @@ from sonara.core.errors import NotFound
 from sonara.models import DiscoveryCandidate, ExternalRecording, FollowedArtist, Track, User, WishlistItem
 from sonara.schemas.common import Items, Schema, UTCDateTime
 from sonara.schemas.library import TrackOut
-from sonara.services.external_discovery import engine, following, originals, wishlist
+from sonara.services.external_discovery import engine, following, originals, references, wishlist
 
 router = APIRouter(tags=["discovery"])
 Listener = Annotated[User, Depends(require("library.stream"))]
@@ -41,6 +42,7 @@ class RecordingOut(Schema):
     genres: list[str]
     links: list[LinkOut]
     local_track_id: uuid.UUID | None
+    can_find_video: bool = Field(default=False, description="MusicBrainz can be asked for its music video.")
 
 
 class CandidateOut(Schema):
@@ -59,17 +61,22 @@ class CandidateOut(Schema):
 
 
 def _recordings(db: DB, ids: list[uuid.UUID]) -> dict[uuid.UUID, RecordingOut]:
+    from sonara.services.providers import disabled
+
     rows = (
         {r.id: r for r in db.scalars(select(ExternalRecording).where(ExternalRecording.id.in_(ids)))}
         if ids
         else {}
     )
     found = engine.links(db, list(rows))
+    mb_off = "musicbrainz" in disabled(db)
     return {i: RecordingOut(id=r.id, title=r.title, artists=r.artists, album=r.album, duration_ms=r.duration_ms,
                             release_year=r.release_year, explicit=r.explicit, artwork_url=r.artwork_url,
                             preview_url=r.preview_url, genres=r.genres or [],
                             links=[LinkOut(**link) for link in found.get(r.id, []) if link["url"]],
-                            local_track_id=r.local_track_id) for i, r in rows.items()}  # fmt: skip
+                            local_track_id=r.local_track_id,
+                            can_find_video=r.local_track_id is None and references.can_find_video(db, r, mb_off))
+            for i, r in rows.items()}  # fmt: skip
 
 
 def _local(tracks: dict[uuid.UUID, TrackOut], track_id: uuid.UUID | None) -> TrackOut | None:
@@ -87,7 +94,7 @@ def _candidates(db: DB, user: User, rows: list[DiscoveryCandidate]) -> list[Cand
         if local_ids
         else {}
     )
-    wished = set(db.scalars(select(WishlistItem.recording_id).where(WishlistItem.user_id == user.id,
+    wished = set(db.scalars(select(WishlistItem.recording_id).where(WishlistItem.user_id == user.id, WishlistItem.status != "dismissed",
                                                                    WishlistItem.recording_id.in_([r.recording_id for r in rows])))) if rows else set()  # fmt: skip
     return [CandidateOut(id=r.id, section=r.section, seed=r.seed, score=round(r.score, 3), confidence=r.confidence,
                          reasons=r.reasons or [], providers=r.providers or [], status=r.status,
@@ -128,6 +135,91 @@ def discover(db: DB, user: Listener) -> DiscoverOut:
                        sections=[SectionOut(id=g["id"], section=g["section"], seed=g["seed"], title=g["title"],
                                             subtitle=g["subtitle"], items=_candidates(db, user, g["items"]))
                                  for g in groups])  # fmt: skip
+
+
+class SourceInfo(Schema):
+    id: str
+    name: str
+    discovery: bool = Field(description="It can suggest music for Discover.")
+    enabled: bool
+    offers: list[str]
+    reason: str | None = Field(description="Why it can't suggest music, or why it is off.")
+
+
+class SignalsOut(Schema):
+    languages: bool = Field(description="An enabled source can find music by language (Last.fm tags).")
+    eras: bool = Field(description="An enabled source has decade charts (Last.fm tags).")
+    similar_songs: bool = Field(description="An enabled source finds tracks similar to a track (Last.fm).")
+    moods: bool = Field(description="An enabled source has mood charts (Last.fm tags).")
+    periods: bool = Field(description="Release years are known for ranking by period (Deezer).")
+
+
+class SourcesOut(Schema):
+    items: list[SourceInfo]
+    signals: SignalsOut
+
+
+@router.get("/discover/external/sources", response_model=SourcesOut)
+def discovery_sources(db: DB, _: Listener) -> SourcesOut:
+    """Every music service and whether it can feed Discover: what it offers, or why it can't."""
+    from sonara.services.external_discovery import sources as src
+
+    items = [SourceInfo(**row) for row in src.catalog(db)]
+    on = {i.id for i in items if i.discovery and i.enabled}
+    tags = "lastfm" in on
+    return SourcesOut(items=items, signals=SignalsOut(languages=tags, eras=tags, similar_songs=tags, moods=tags,
+                                                      periods="deezer" in on))  # fmt: skip
+
+
+class VideoOut(Schema):
+    source: str
+    video_id: str
+    url: str
+    embed_url: str
+
+
+class VideosOut(Schema):
+    items: list[VideoOut]
+    reason: str | None
+
+
+@router.get("/discover/external/recordings/{recording_id}/videos", response_model=VideosOut)
+def recording_videos(recording_id: uuid.UUID, db: DB, _: Listener) -> VideosOut:
+    """Music videos MusicBrainz links to a recording found outside the library (YouTube, played embedded)."""
+    rec = db.get(ExternalRecording, recording_id)
+    if rec is None:
+        raise NotFound("Recording not found.")
+    found, reason = references.videos(db, rec)
+    return VideosOut(items=[VideoOut(**v) for v in found], reason=reason)
+
+
+class ExternalEntryIn(Schema):
+    recording_id: uuid.UUID
+    before_entry_id: uuid.UUID | None = None
+    after_entry_id: uuid.UUID | None = None
+
+
+class ExternalEntryAdded(Schema):
+    entry_id: uuid.UUID
+    in_library: bool
+    playlist_id: uuid.UUID
+
+
+@router.post("/playlists/{playlist_id}/external-entries", response_model=ExternalEntryAdded,
+             status_code=status.HTTP_201_CREATED)  # fmt: skip
+def add_external_entry(
+    playlist_id: uuid.UUID, body: ExternalEntryIn, db: DB, user: Listener
+) -> ExternalEntryAdded:
+    """Add a recording found outside the library to a playlist. It shows as not in your library and fills in when
+    matching music is imported."""
+    from sonara.services import playlists as playlist_service
+
+    playlist, _ = playlist_service.get_for_entries(db, playlist_id, user, "add")
+    entry = references.add(db, playlist, user, body.recording_id, before_entry_id=body.before_entry_id,
+                           after_entry_id=body.after_entry_id)  # fmt: skip
+    return ExternalEntryAdded(
+        entry_id=entry.id, in_library=entry.track_id is not None, playlist_id=playlist.id
+    )
 
 
 @router.post("/discover/external/refresh", status_code=status.HTTP_202_ACCEPTED)
@@ -240,6 +332,21 @@ def set_prefs(body: DiscoveryPrefs, db: DB, user: CurrentUser) -> DiscoveryPrefs
 # --- wishlist -------------------------------------------------------------------------------------------------
 
 
+class SourceCandidateOut(Schema):
+    url: str
+    provider: str
+    provider_name: str
+    title: str
+    artist: str | None
+    channel: str | None
+    duration_s: int | None
+    score: int
+    authorized: bool = Field(
+        description="Acquiring it would be allowed (a grant covers it and the service allows it)."
+    )
+    note: str | None
+
+
 class WishlistOut(Schema):
     id: uuid.UUID
     title: str
@@ -257,6 +364,9 @@ class WishlistOut(Schema):
     related_track_id: uuid.UUID | None
     created_at: UTCDateTime
     resolved_at: UTCDateTime | None
+    source_candidates: list[SourceCandidateOut] = Field(default_factory=list)
+    searched_at: UTCDateTime | None = None
+    automatic: bool = False
 
 
 def _wishlist(db: DB, user: User, items: list[WishlistItem]) -> list[WishlistOut]:
@@ -274,7 +384,9 @@ def _wishlist(db: DB, user: User, items: list[WishlistItem]) -> list[WishlistOut
                         origin=i.origin, source_url=i.source_url, message=i.message, note=i.note,
                         download_job_id=i.download_job_id, recording=recs.get(i.recording_id) if i.recording_id else None,
                         track=tracks.get(i.track_id) if i.track_id else None, related_track_id=i.related_track_id,
-                        created_at=i.created_at, resolved_at=i.resolved_at) for i in items]  # fmt: skip
+                        created_at=i.created_at, resolved_at=i.resolved_at,
+                        source_candidates=[SourceCandidateOut(**c) for c in i.source_candidates or [] if isinstance(c, dict)],
+                        searched_at=i.searched_at, automatic=i.automatic) for i in items]  # fmt: skip
 
 
 class WishlistIn(Schema):
@@ -325,7 +437,9 @@ def delete_wishlist(item_id: uuid.UUID, db: DB, user: Listener) -> Response:
     dependencies=[Depends(no_demo("acquisition"))],
 )
 def find_source(item_id: uuid.UUID, db: DB, user: Listener) -> WishlistOut:
-    """Look for it among authorized sources (no download yet)."""
+    """Start looking for it among the acquisition providers, in the background (no download yet). The entry is
+    ``searching`` until the result is in: ``source_available`` when an authorized source has it, else ``unavailable``,
+    with every close hit in ``source_candidates``."""
     return _wishlist(db, user, [wishlist.find_source(db, user, wishlist.get(db, user, item_id))])[0]
 
 
@@ -495,7 +609,7 @@ def external_versions(track_id: uuid.UUID, db: DB, user: Listener) -> Items[Cand
 
 class RuleIn(Schema):
     name: str = Field(min_length=1, max_length=100)
-    kind: Literal["recommendations", "followed_releases", "genres", "originals"]
+    kind: Literal["recommendations", "followed_releases", "genres", "originals", "creator_catalogs"]
     config: dict[str, Any] = Field(default_factory=dict)
     enabled: bool = True
 
@@ -528,8 +642,9 @@ def list_rules(db: DB, _: RuleAdmin) -> Items[RuleOut]:
 
 @router.post("/discover/acquisition-rules", response_model=RuleOut, status_code=status.HTTP_201_CREATED)
 def create_rule(body: RuleIn, db: DB, user: RuleAdmin) -> RuleOut:
-    """Automatic acquisition of discovered music, for people who allow it, within a weekly limit, from authorized
-    sources only."""
+    """Automatic acquisition of discovered music, for people who allow it, within a weekly limit and the storage quota,
+    from authorized sources only. ``creator_catalogs`` takes ``config.catalogs`` (authorized Jamendo artists, Internet
+    Archive items, SoundCloud users) and acquires for the administrator who made the rule."""
     return _rule(
         following.create_rule(
             db, user, name=body.name, kind=body.kind, config=body.config, enabled=body.enabled

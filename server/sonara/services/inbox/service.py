@@ -529,6 +529,10 @@ def _catalog(db: Session, item: InboxItem, root: LibraryRoot, target: Path, raw:
     from sonara.services import hooks
 
     hooks.emit(db, "track.imported", {"track_id": str(audio.track_id), "source": "inbox"})
+    if audio.track_id is not None:  # wishlist entries and playlist slots waiting for it resolve right away
+        from sonara.services.external_discovery import wishlist
+
+        wishlist.on_track_imported(db, audio.track_id)
     candidate = recognized.to_json() if recognized else None
     if candidate is None and (over.title or over.artist or over.album):
         values = {k: v for k, v in {"title": over.title, "artists": [over.artist] if over.artist else None,

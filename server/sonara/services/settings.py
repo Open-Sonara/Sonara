@@ -424,7 +424,9 @@ class DiscoverySettings(_Group):
     """External discovery: music from enabled providers that isn't in the library yet. Suggestions are refreshed
     every ``refresh_hours`` for people who listened recently (and on request). ``hidden_gem_fans`` is the fan count
     under which an artist counts as a hidden gem; ``new_release_days`` how recent a release must be. With
-    ``originals_enabled``, missing originals of alternative versions are searched (``originals_per_run`` at a time)."""
+    ``originals_enabled``, missing originals of alternative versions are searched (``originals_per_run`` at a time).
+    ``auto_acquire_quota_gb`` caps the storage that automatic acquisitions (rules and automatic originals) may use
+    in the library; 0 turns automatic acquisition off."""
 
     enabled: bool = True
     refresh_hours: int = Field(default=24, ge=1, le=24 * 14)
@@ -432,6 +434,7 @@ class DiscoverySettings(_Group):
     new_release_days: int = Field(default=30, ge=1, le=365)
     originals_enabled: bool = True
     originals_per_run: int = Field(default=100, ge=1, le=1000)
+    auto_acquire_quota_gb: int = Field(default=25, ge=0, le=100_000)  # Phase 27
 
 
 class CompilationSettings(_Group):

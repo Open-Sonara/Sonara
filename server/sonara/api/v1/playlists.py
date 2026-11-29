@@ -154,12 +154,16 @@ def list_entries(
     tracks = [e.track for e in entries if e.track is not None and e.track.available]
     outs = {t.id: t for t in track_outs(db, user, tracks)}
     people = svc.users_by_id(db, [e.added_by_id for e in entries])
+    from sonara.services.external_discovery import references
+
+    external = references.outs(db, entries)
     return Page(
         items=[
             PlaylistEntryOut.from_entry(
                 e,
                 outs.get(e.track_id) if e.track_id else None,
                 people.get(e.added_by_id) if e.added_by_id else None,
+                external.get(e.external_recording_id) if e.external_recording_id else None,
             )
             for e in entries
         ],

@@ -1,4 +1,12 @@
-"""Followed artists (for new releases) and administrators' automatic acquisition rules."""
+"""Followed artists (for new releases) and administrators' automatic acquisition rules.
+
+Rules acquire, within a weekly limit, for people who turned on automatic acquisition and may request downloads:
+recommendations, new releases of followed artists, suggestions in genres, missing originals. A **creator catalog**
+rule follows authorized catalogs (a Jamendo artist, an Internet Archive item, a SoundCloud user an administrator
+granted) and acquires their tracks for the administrator who made the rule. Every request goes through the
+acquisition engine (authorized sources, approvals, duplicate checks) and counts toward the storage quota for
+automatic acquisitions; a rule stops when the quota is full.
+"""
 
 from __future__ import annotations
 
@@ -10,7 +18,7 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from sonara.core.errors import Conflict, NotFound, ValidationFailed
+from sonara.core.errors import Conflict, Forbidden, NotFound, ValidationFailed
 from sonara.core.timeutil import utcnow
 from sonara.models import (
     Artist,
@@ -24,9 +32,13 @@ from sonara.services.library.text import fold
 
 logger = logging.getLogger(__name__)
 MAX_FOLLOWED = 500
-RULE_KINDS = ("recommendations", "followed_releases", "genres", "originals")
-RULE_SECTIONS = {"recommendations": ("new_for_you", "discovery_mix", "hidden_gems"),
+RULE_KINDS = ("recommendations", "followed_releases", "genres", "originals", "creator_catalogs")
+RULE_SECTIONS = {"recommendations": ("new_for_you", "discovery_mix", "hidden_gems", "similar_songs"),
                  "followed_releases": ("new_releases", "this_week"), "genres": ("trending_genres",)}  # fmt: skip
+# Creator catalogs a rule may follow: a Jamendo artist, an Internet Archive item, a SoundCloud user.
+CATALOG_PROVIDERS = {"jamendo": "a Jamendo artist", "internet_archive": "an Internet Archive item",
+                     "soundcloud": "a SoundCloud user"}  # fmt: skip
+CATALOG_ENTRIES = 50
 
 
 def following(db: Session, user: User) -> list[FollowedArtist]:
@@ -79,7 +91,32 @@ def rules(db: Session) -> list[DiscoveryAcquisitionRule]:
     return list(db.scalars(select(DiscoveryAcquisitionRule).order_by(DiscoveryAcquisitionRule.created_at)))
 
 
-def _config(kind: str, config: dict[str, Any]) -> dict[str, Any]:
+def _catalog_ref(db: Session, url: str) -> Any:
+    """The authorized creator catalog behind ``url`` (ValidationFailed otherwise)."""
+    from sonara.providers.acquisition import registry
+    from sonara.providers.acquisition.base import InvalidSource
+    from sonara.services import acquisition
+
+    try:
+        provider, ref = registry.parse(url)
+    except InvalidSource as exc:
+        raise ValidationFailed({"config.catalogs": [f"{url[:100]}: {exc}"]}) from exc
+    if provider.id not in CATALOG_PROVIDERS or ref.kind != "channel":
+        raise ValidationFailed(
+            {"config.catalogs": [f"{url[:100]}: link {', '.join(CATALOG_PROVIDERS.values())}"]}
+        )
+    if acquisition.authorization(db, ref, channel_id=ref.id) is None:
+        raise ValidationFailed(
+            {
+                "config.catalogs": [
+                    f"{url[:100]}: not authorized; authorize it under Settings → Acquisition first"
+                ]
+            }
+        )
+    return provider, ref
+
+
+def _config(db: Session, kind: str, config: dict[str, Any]) -> dict[str, Any]:
     limit = config.get("limit_per_week", 10)
     if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
         raise ValidationFailed({"config.limit_per_week": ["1-100"]})
@@ -89,6 +126,11 @@ def _config(kind: str, config: dict[str, Any]) -> dict[str, Any]:
         if not genres:
             raise ValidationFailed({"config.genres": ["choose at least one genre"]})
         out["genres"] = genres[:20]
+    if kind == "creator_catalogs":
+        urls = [u.strip() for u in config.get("catalogs") or [] if isinstance(u, str) and u.strip()]
+        if not urls or len(urls) > 20:
+            raise ValidationFailed({"config.catalogs": ["add one to 20 authorized catalogs"]})
+        out["catalogs"] = list(dict.fromkeys(_catalog_ref(db, u)[1].canonical_url for u in urls))
     min_score = config.get("min_score", 0.0)
     if isinstance(min_score, int | float) and not isinstance(min_score, bool):
         out["min_score"] = float(min_score)
@@ -100,7 +142,7 @@ def create_rule(
 ) -> DiscoveryAcquisitionRule:
     if kind not in RULE_KINDS:
         raise ValidationFailed({"kind": [f"one of {', '.join(RULE_KINDS)}"]})
-    row = DiscoveryAcquisitionRule(name=(name.strip() or kind)[:100], kind=kind, config=_config(kind, config),
+    row = DiscoveryAcquisitionRule(name=(name.strip() or kind)[:100], kind=kind, config=_config(db, kind, config),
                                    enabled=enabled, created_by_id=user.id)  # fmt: skip
     db.add(row)
     db.flush()
@@ -113,7 +155,7 @@ def update_rule(
     if fields.get("name"):
         rule.name = str(fields["name"]).strip()[:100]
     if fields.get("config") is not None:
-        rule.config = _config(rule.kind, fields["config"])
+        rule.config = _config(db, rule.kind, fields["config"])
     if fields.get("enabled") is not None:
         rule.enabled = bool(fields["enabled"])
     db.flush()
@@ -127,60 +169,147 @@ def get_rule(db: Session, rule_id: uuid.UUID) -> DiscoveryAcquisitionRule:
     return row
 
 
-def run_rule(db: Session, rule: DiscoveryAcquisitionRule) -> dict[str, int]:
-    """Acquire eligible discoveries for people who allow automatic acquisition (within the weekly limit,
-    authorized sources only, never what they already own or dismissed)."""
-    from sonara.services.external_discovery import engine, originals, wishlist
+def _done_this_week(db: Session, rule: DiscoveryAcquisitionRule, user: User | None) -> int:
+    query = select(func.count()).where(WishlistItem.origin == "rule", WishlistItem.note == f"rule:{rule.id}",
+                                       WishlistItem.created_at >= utcnow() - timedelta(days=7))  # fmt: skip
+    if user is not None:
+        query = query.where(WishlistItem.user_id == user.id)
+    return db.scalar(query) or 0
 
-    result = {"people": 0, "requested": 0, "skipped": 0}
-    week = utcnow() - timedelta(days=7)
-    for user in db.scalars(select(User).where(User.is_active.is_(True), User.kind == "person")):
-        prefs = engine.preferences(db, user)
-        if not prefs.auto_acquire or not user.has_permission("acquisition.request"):
+
+def _duplicate(db: Session, user: User, media: Any) -> str | None:
+    """Why a catalog track must not be requested: already in the library, on its way, or on the wishlist."""
+    from sonara.models import DownloadJob
+    from sonara.models.acquisition import ACTIVE_JOB_STATES
+    from sonara.services import acquisition, matching
+
+    ref = media.ref
+    if acquisition.existing_audio(db, f"{ref.provider}:{ref.kind}:{ref.id}") is not None:
+        return "in the library"
+    if db.scalar(select(DownloadJob.id).where(DownloadJob.job_key == f"acquire:{ref.key}",
+                                              DownloadJob.state.in_(ACTIVE_JOB_STATES)).limit(1)):  # fmt: skip
+        return "already requested"
+    if db.scalar(select(WishlistItem.id).where(WishlistItem.user_id == user.id,
+                                               WishlistItem.source_url == ref.canonical_url).limit(1)):  # fmt: skip
+        return "on the wishlist"
+    artist = media.artist or media.uploader
+    wanted = matching.TrackRef(title=media.track or media.title, artists=(artist,) if artist else (), album=media.album,
+                               duration_ms=media.duration_s * 1000 if media.duration_s else None)  # fmt: skip
+    # Automatic requests are careful: a likely match (review or better) counts as already in the library.
+    decision = matching.match(db, wanted, matching.Thresholds()).decision
+    return "in the library" if decision in ("auto", "review") else None
+
+
+def _run_catalogs(db: Session, rule: DiscoveryAcquisitionRule, result: dict[str, int]) -> None:
+    """Acquire tracks of the rule's authorized creator catalogs for the administrator who made it."""
+    from sonara.providers.acquisition.base import AcquisitionError, InvalidSource
+    from sonara.services.external_discovery import quota, wishlist
+
+    user = db.get(User, rule.created_by_id) if rule.created_by_id else None
+    if user is None or not user.is_active or not user.has_permission("acquisition.request"):
+        result["skipped"] += 1
+        return
+    result["people"] = 1
+    room = rule.config.get("limit_per_week", 10) - _done_this_week(db, rule, None)
+    for url in rule.config.get("catalogs") or []:
+        if room <= 0 or result.get("quota_full"):
+            break
+        try:
+            provider, ref = _catalog_ref(db, url)
+            entries = provider.enumerate(ref, limit=CATALOG_ENTRIES).entries
+        except ValidationFailed:
+            result["not_authorized"] = result.get("not_authorized", 0) + 1  # the grant was revoked since
             continue
-        result["people"] += 1
-        done = db.scalar(select(func.count()).where(WishlistItem.user_id == user.id, WishlistItem.origin == "rule",
-                                                    WishlistItem.note == f"rule:{rule.id}", WishlistItem.created_at >= week)) or 0  # fmt: skip
-        room = rule.config.get("limit_per_week", 10) - done
-        if room <= 0:
+        except (AcquisitionError, InvalidSource) as exc:
+            logger.info("catalog unavailable", extra={"rule": str(rule.id), "reason": str(exc)})
+            result["skipped"] += 1
             continue
-        if rule.kind == "originals":
-            rows = list(db.scalars(select(DiscoveryCandidate).where(DiscoveryCandidate.user_id.is_(None),
-                                                                    DiscoveryCandidate.section == "original_recordings",
-                                                                    DiscoveryCandidate.related_track_id.in_(originals._users_tracks(db, user)))
-                                   .order_by(DiscoveryCandidate.confidence.desc())))  # fmt: skip
-        else:
-            query = select(DiscoveryCandidate).where(DiscoveryCandidate.user_id == user.id, DiscoveryCandidate.status == "new",
-                                                     DiscoveryCandidate.section.in_(RULE_SECTIONS[rule.kind]),
-                                                     DiscoveryCandidate.score >= rule.config.get("min_score", 0.0))  # fmt: skip
-            if rule.kind == "genres":
-                query = query.where(
-                    func.lower(DiscoveryCandidate.seed).in_(
-                        [g.lower() for g in rule.config.get("genres", [])]
-                    )
-                )
-            rows = list(db.scalars(query.order_by(DiscoveryCandidate.score.desc())))
-        for row in rows:
+        for media in sorted(entries, key=lambda m: -(m.release_year or 0)):  # newest first
             if room <= 0:
                 break
-            if db.scalar(
-                select(WishlistItem.id).where(
-                    WishlistItem.user_id == user.id, WishlistItem.recording_id == row.recording_id
-                )
-            ):
+            if quota.problem(db):
+                result["quota_full"] = 1
+                break
+            if _duplicate(db, user, media):
                 result["skipped"] += 1
                 continue
-            item = wishlist.add(db, user, recording_id=row.recording_id, origin="rule", related_track_id=row.related_track_id,
-                                note=f"rule:{rule.id}")  # fmt: skip
-            if item.status == "added":
-                continue
+            artist = media.artist or media.uploader or ""
+            item = WishlistItem(user_id=user.id, title=(media.track or media.title or "")[:500] or "Untitled",
+                                artists=[artist[:300]] if artist else [], album=(media.album or None) and media.album[:500],
+                                duration_ms=media.duration_s * 1000 if media.duration_s else None, origin="rule",
+                                note=f"rule:{rule.id}", source_url=media.ref.canonical_url, automatic=True)  # fmt: skip
+            db.add(item)
+            db.flush()
             try:
-                wishlist.acquire(db, user, item)
+                wishlist.acquire(db, user, item, media.ref.canonical_url, automatic=True)
                 result["requested"] += 1
-            except Exception as exc:
-                item.message = str(exc)[:500]
+            except (Conflict, ValidationFailed, Forbidden) as exc:
+                item.status, item.message = "unavailable", str(exc)[:500]
                 result["skipped"] += 1
             room -= 1
+
+
+def run_rule(db: Session, rule: DiscoveryAcquisitionRule) -> dict[str, int]:
+    """Acquire eligible discoveries for people who allow automatic acquisition (within the weekly limit and the
+    storage quota, authorized sources only, never what they already own, wishlisted or dismissed)."""
+    from sonara.services.external_discovery import engine, originals, quota, wishlist
+
+    result = {"people": 0, "requested": 0, "skipped": 0}
+    if quota.problem(db):
+        result["quota_full"] = 1
+    elif rule.kind == "creator_catalogs":
+        _run_catalogs(db, rule, result)
+    else:
+        for user in db.scalars(select(User).where(User.is_active.is_(True), User.kind == "person")):
+            prefs = engine.preferences(db, user)
+            if not prefs.auto_acquire or not user.has_permission("acquisition.request"):
+                continue
+            result["people"] += 1
+            room = rule.config.get("limit_per_week", 10) - _done_this_week(db, rule, user)
+            if room <= 0:
+                continue
+            if rule.kind == "originals":
+                rows = list(db.scalars(select(DiscoveryCandidate).where(DiscoveryCandidate.user_id.is_(None),
+                                                                        DiscoveryCandidate.section == "original_recordings",
+                                                                        DiscoveryCandidate.related_track_id.in_(originals._users_tracks(db, user)))
+                                       .order_by(DiscoveryCandidate.confidence.desc())))  # fmt: skip
+            else:
+                query = select(DiscoveryCandidate).where(DiscoveryCandidate.user_id == user.id, DiscoveryCandidate.status == "new",
+                                                         DiscoveryCandidate.section.in_(RULE_SECTIONS[rule.kind]),
+                                                         DiscoveryCandidate.score >= rule.config.get("min_score", 0.0))  # fmt: skip
+                if rule.kind == "genres":
+                    query = query.where(
+                        func.lower(DiscoveryCandidate.seed).in_(
+                            [g.lower() for g in rule.config.get("genres", [])]
+                        )
+                    )
+                rows = list(db.scalars(query.order_by(DiscoveryCandidate.score.desc())))
+            for row in rows:
+                if room <= 0:
+                    break
+                if quota.problem(db):
+                    result["quota_full"] = 1
+                    break
+                if db.scalar(
+                    select(WishlistItem.id).where(
+                        WishlistItem.user_id == user.id, WishlistItem.recording_id == row.recording_id
+                    )
+                ):
+                    result["skipped"] += 1
+                    continue
+                item = wishlist.add(db, user, recording_id=row.recording_id, origin="rule", related_track_id=row.related_track_id,
+                                    note=f"rule:{rule.id}")  # fmt: skip
+                if item.status == "added":
+                    continue
+                try:
+                    wishlist.acquire(db, user, item, automatic=True)
+                    result["requested"] += 1
+                except Exception as exc:
+                    item.message = str(exc)[:500]
+                    result["skipped"] += 1
+                room -= 1
+            if result.get("quota_full"):
+                break
     rule.last_run_at, rule.last_result = utcnow(), result
     db.flush()
     return result

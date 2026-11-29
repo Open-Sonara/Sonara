@@ -186,7 +186,7 @@ def apply(db: Session, user: User, track: Track, found: list[DiscoveryCandidate]
     if mode == "auto" and (best.confidence or 0) >= prefs.min_confidence and user.has_permission("acquisition.request") \
             and _today_auto(db, user) < prefs.auto_per_day and item.status != "added":  # fmt: skip
         try:
-            wishlist.acquire(db, user, item)
+            wishlist.acquire(db, user, item, automatic=True)
             return "acquiring"
         except Exception as exc:
             item.message = str(exc)[:500]
