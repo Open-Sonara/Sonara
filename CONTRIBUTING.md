@@ -76,7 +76,9 @@ uv run python scripts/demo_library.py ~/Music/Demo --only Saltwater --seconds 30
 1. Move the entries under `[Unreleased]` in `CHANGELOG.md` into a new `## [X.Y.Z] - YYYY-MM-DD` section. Set the version in `server/pyproject.toml`, `server/sonara/__init__.py` and `web/package.json`, then run `uv lock` in `server/`.
 2. Commit, then `git tag vX.Y.Z && git push origin main vX.Y.Z`.
 
-The Publish images workflow builds the multi-arch images (`:X.Y.Z`, `:X.Y`, `:latest`), then creates the GitHub release with that CHANGELOG section as its notes. A suffix (`v1.1.0-rc.1`) makes a pre-release and leaves `:latest` alone. CI and image builds can also run on our own machines: see [.github/runner/README.md](.github/runner/README.md).
+The Publish images workflow builds the multi-arch images (`:X.Y.Z`, `:X.Y`), then creates the GitHub release with that CHANGELOG section as its notes. The highest version also gets `:latest` and is marked as the latest release; a suffix (`v1.1.0-rc.1`) makes a pre-release. Every push to main publishes `:edge`.
+
+Patch releases of a line that main has moved past are cut from `release/X.Y` (for example `release/1.0`): apply the fixes there, give them their own CHANGELOG section and version, tag that commit, and bring the same section and version to main. CI and image builds can also run on our own machines: see [.github/runner/README.md](.github/runner/README.md).
 
 ## Coding standards
 
