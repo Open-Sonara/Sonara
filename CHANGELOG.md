@@ -30,8 +30,23 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 - Discover: settings that did nothing (Languages, Periods, More/Less like this, sources that can't suggest music) now work or are explained; a dismissed wishlist entry no longer shows "On your wishlist"; "Find source" no longer reports unauthorized hits as available.
 - Your Library: "Edit details…" on albums and artists opened nothing.
 - Modules: `settings_panels` and the `music_videos` capability were accepted but did nothing; the Python SDK's mock server didn't send events.
-- Downloads of WAV and AIFF files, such as the Internet Archive's WAV originals, no longer fail with "Unexpected error: TypeError" when Sonara tags them: their ID3 tags are written directly. A tag that can't be written never fails a download. Splitting compilations into WAV tracks had the same problem.
 - The web player says it can play WAV and Ogg Vorbis, so those files stream as they are instead of being transcoded (which failed on servers without FFmpeg).
+
+## [1.0.5] - 2026-11-29
+
+### Added
+- Downloads → **Clear all** (`acquisition.manage`): stops running downloads and empties the list. Files in the library stay, and subscriptions with automatic downloads queue what they still miss at their next sync.
+- Playlists → **Hide unavailable**: leaves out tracks that aren't in the library, such as a subscription's tracks still waiting for their download (`GET /playlists/{id}/entries?available=true`). Those rows now say "not in the library" instead of "no longer in the library".
+
+### Fixed
+- Downloads: one entry per source. Asking for something that already failed or finished brings that entry back instead of adding a copy, so a subscription syncing again (or "Retry failed") no longer piles up the same download many times.
+- The Downloads list keeps a steady order: downloads queued together (a playlist's) no longer swap places on every refresh. Each tab asks the server for its own downloads and shows the server's totals, so a playlist of hundreds of tracks no longer hides most of them from "Finished".
+- A finished download starts the next queued one at once instead of waiting up to a minute, and the background check only sends as many downloads as can start (the worker log no longer fills with "deferred").
+
+## [1.0.4] - 2026-11-29
+
+### Fixed
+- Downloads of WAV and AIFF files, such as the Internet Archive's WAV originals, no longer fail with "Unexpected error: TypeError" when Sonara tags them: their ID3 tags are written directly. A tag that can't be written never fails a download. Splitting compilations into WAV tracks had the same problem.
 
 ## [1.0.3] - 2026-11-29
 

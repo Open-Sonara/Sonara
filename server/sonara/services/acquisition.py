@@ -270,6 +270,78 @@ def request(
             state = "skipped"
     if have is not None:
         state = "skipped"
+    # One row per source: an earlier attempt (finished, failed or cancelled) is brought back instead of adding
+    # another, so subscriptions and retries never pile up copies of the same download.
+    earlier = list(db.scalars(
+        select(DownloadJob).where(DownloadJob.job_key == job_key)
+        .order_by(DownloadJob.created_at.desc(), DownloadJob.id.desc())
+    ))  # fmt: skip
+    if earlier:
+        job = earlier[0]
+        for duplicate in earlier[1:]:
+            db.delete(duplicate)
+        now = utcnow()
+        values: dict[str, object] = {
+            "state": state, "failure_kind": None, "provider": provider.id, "source_kind": ref.kind,
+            "source_id": ref.id, "source_url": ref.canonical_url, "via_playlist_id": via_playlist_id,
+            "requested_by_id": user.id if user else None, "import_entry_id": import_entry_id,
+            "target_playlist_id": target_playlist_id, "subscription_entry_id": subscription_entry_id,
+            "media": media, "priority": max(-10, min(10, priority)), "progress": None, "bytes_done": None,
+            "bytes_total": None, "speed_bps": None, "eta_s": None, "attempts": 0, "next_attempt_at": None,
+            "worker_id": None, "heartbeat_at": now, "created_at": now, "started_at": None,
+            "message": "Already in your library." if state == "skipped" else None,
+            "result_track_id": have.track_id if have is not None else None,
+            "finished_at": now if state == "skipped" else None,
+        }  # fmt: skip
+        if title_hint:
+            values["title"] = title_hint[:500]
+        if artist_hint:
+            values["artist"] = artist_hint[:500]
+        for key, value in values.items():
+            setattr(job, key, value)
+        db.flush()
+        created = True
+    else:
+        job, created = _insert_job(
+            db, job_key=job_key, state=state, provider_id=provider.id, ref=ref, title_hint=title_hint,
+            artist_hint=artist_hint, via_playlist_id=via_playlist_id, user=user, import_entry_id=import_entry_id,
+            target_playlist_id=target_playlist_id, subscription_entry_id=subscription_entry_id, media=media,
+            priority=priority, have=have,
+        )  # fmt: skip
+        if not created:  # lost a race with an identical request
+            return RequestResult(job, False)
+    if have is not None and have.track_id:
+        _link_result(db, job, have.track_id)
+    if state == "queued":
+        dispatch.enqueue_after_commit(db, "acquisition.run", queue="acquisition", job_id=str(job.id))
+    elif state == "awaiting_approval":
+        notify_awaiting_approval(db)
+    from sonara.services import hooks
+
+    hooks.emit(db, "download.requested", {"job_id": str(job.id), "provider": provider.id, "state": state,
+                                          "media": media, "title": job.title, "artist": job.artist})  # fmt: skip
+    return RequestResult(job, created)
+
+
+def _insert_job(
+    db: Session,
+    *,
+    job_key: str,
+    state: str,
+    provider_id: str,
+    ref: SourceRef,
+    title_hint: str | None,
+    artist_hint: str | None,
+    via_playlist_id: str | None,
+    user: User | None,
+    import_entry_id: uuid.UUID | None,
+    target_playlist_id: uuid.UUID | None,
+    subscription_entry_id: uuid.UUID | None,
+    media: str,
+    priority: int,
+    have: AudioFile | None,
+) -> tuple[DownloadJob, bool]:
+    """Insert a new job; ``(the active job with this key, False)`` when an identical request won the race."""
     job_id = uuid7()
     db.execute(
         insert(DownloadJob)
@@ -277,7 +349,7 @@ def request(
             id=job_id,
             job_key=job_key,
             state=state,
-            provider=provider.id,
+            provider=provider_id,
             source_kind=ref.kind,
             source_id=ref.id,
             source_url=ref.canonical_url,
@@ -298,25 +370,13 @@ def request(
         .on_conflict_do_nothing()
     )
     job = db.get(DownloadJob, job_id)
-    if job is None:  # lost a race with an identical request
-        job = db.scalar(
-            select(DownloadJob).where(
-                DownloadJob.job_key == job_key, DownloadJob.state.in_(ACTIVE_JOB_STATES)
-            )
-        )
-        assert job is not None
-        return RequestResult(job, False)
-    if have is not None and have.track_id:
-        _link_result(db, job, have.track_id)
-    if state == "queued":
-        dispatch.enqueue_after_commit(db, "acquisition.run", queue="acquisition", job_id=str(job.id))
-    elif state == "awaiting_approval":
-        notify_awaiting_approval(db)
-    from sonara.services import hooks
-
-    hooks.emit(db, "download.requested", {"job_id": str(job.id), "provider": provider.id, "state": state,
-                                          "media": media, "title": job.title, "artist": job.artist})  # fmt: skip
-    return RequestResult(job, True)
+    if job is not None:
+        return job, True
+    existing = db.scalar(
+        select(DownloadJob).where(DownloadJob.job_key == job_key, DownloadJob.state.in_(ACTIVE_JOB_STATES))
+    )
+    assert existing is not None
+    return existing, False
 
 
 def get_job(db: Session, job_id: uuid.UUID) -> DownloadJob:
@@ -377,6 +437,32 @@ def clear_finished(db: Session) -> int:
     return int(getattr(result, "rowcount", 0) or 0)
 
 
+def clear_all(db: Session) -> int:
+    """Empty the download list: running downloads are cancelled (they stop at their next progress report and
+    disappear with the next clear), everything else is removed. Files already in the library stay."""
+    now = utcnow()
+    running = db.execute(
+        update(DownloadJob)
+        .where(DownloadJob.state.in_(RUNNING_STATES))
+        .values(
+            state="cancelled",
+            message="Cancelled when the list was cleared.",
+            finished_at=now,
+            heartbeat_at=now,
+            speed_bps=None,
+            eta_s=None,
+        )
+    )
+    removed = db.execute(delete(DownloadJob).where(DownloadJob.state.not_in((*RUNNING_STATES, "cancelled"))))
+    db.execute(
+        delete(DownloadJob).where(
+            DownloadJob.state == "cancelled",
+            DownloadJob.finished_at.is_(None) | (DownloadJob.finished_at < now),
+        )
+    )  # cancelled earlier; the ones just cancelled stay until their worker has noticed
+    return int(getattr(running, "rowcount", 0) or 0) + int(getattr(removed, "rowcount", 0) or 0)
+
+
 def set_paused(db: Session, actor: User, paused: bool) -> AcquisitionSettings:
     from sonara.services.settings import put_group
 
@@ -389,10 +475,13 @@ def set_paused(db: Session, actor: User, paused: bool) -> AcquisitionSettings:
 
 
 def list_jobs(db: Session, *, states: list[str] | None, limit: int) -> list[DownloadJob]:
+    # Jobs queued together share created_at (the transaction's time): the id (time-ordered) keeps their order
+    # stable, so the list doesn't reshuffle every time it refreshes.
     stmt = select(DownloadJob).order_by(
         (DownloadJob.state.in_(RUNNING_STATES)).desc(),
         DownloadJob.priority.desc(),
         DownloadJob.created_at.desc(),
+        DownloadJob.id.desc(),
     )
     if states:
         stmt = stmt.where(DownloadJob.state.in_(states))
@@ -489,7 +578,48 @@ def run(job_id: uuid.UUID, worker_id: str | None = None) -> str:
         outcome = "failed"
     finally:
         shutil.rmtree(workdir, ignore_errors=True)
+    _start_next()
     return outcome
+
+
+def _free_slots(db: Session) -> int:
+    limit = get_group(db, "background", BackgroundSettings).download_concurrency
+    running = db.scalar(
+        select(func.count()).select_from(DownloadJob).where(DownloadJob.state.in_(RUNNING_STATES))
+    )
+    return max(0, limit - int(running or 0))
+
+
+def _dispatch_queued(db: Session, *, slots: int, idle_for: timedelta | None) -> int:
+    """Send up to ``slots`` due queued jobs to the workers, highest priority first, then oldest.
+
+    ``idle_for`` skips jobs sent more recently than that (their message may still be on its way).
+    """
+    if slots <= 0:
+        return 0
+    now = utcnow()
+    stmt = select(DownloadJob).where(
+        DownloadJob.state == "queued",
+        (DownloadJob.next_attempt_at.is_(None)) | (DownloadJob.next_attempt_at <= now),
+    )
+    if idle_for is not None:
+        stmt = stmt.where(DownloadJob.heartbeat_at < now - idle_for)
+    jobs = list(db.scalars(
+        stmt.order_by(DownloadJob.priority.desc(), DownloadJob.created_at, DownloadJob.id)
+        .limit(slots).with_for_update(skip_locked=True)
+    ))  # fmt: skip
+    for job in jobs:
+        job.heartbeat_at = now
+        dispatch.enqueue_after_commit(db, "acquisition.run", queue="acquisition", job_id=str(job.id))
+    return len(jobs)
+
+
+def _start_next() -> None:
+    """A download ended: start the next queued ones now rather than at the next reconciliation."""
+    with get_sessionmaker()() as db:
+        if not settings(db).paused:
+            _dispatch_queued(db, slots=_free_slots(db), idle_for=None)
+        db.commit()
 
 
 def _finish(job_id: uuid.UUID, state: str, kind: str | None, message: str) -> None:
@@ -882,19 +1012,9 @@ def reconcile(db: Session) -> int:
             job.message = "Requeued after the worker stopped responding."
             dispatch.enqueue_after_commit(db, "acquisition.run", queue="acquisition", job_id=str(job.id))
     if not settings(db).paused:
-        for job in db.scalars(
-            select(DownloadJob)
-            .where(
-                DownloadJob.state == "queued",
-                DownloadJob.heartbeat_at < now - REENQUEUE_AFTER,
-                (DownloadJob.next_attempt_at.is_(None)) | (DownloadJob.next_attempt_at <= now),
-            )
-            .order_by(DownloadJob.priority.desc(), DownloadJob.created_at)
-            .limit(50)
-            .with_for_update(skip_locked=True)
-        ):
-            actions += 1
-            job.heartbeat_at = now
-            dispatch.enqueue_after_commit(db, "acquisition.run", queue="acquisition", job_id=str(job.id))
+        # Only as many as can start: sending every queued job just to have it wait for a slot again flooded the
+        # worker log with "deferred". A finished download starts the next one itself (_start_next).
+        db.flush()
+        actions += _dispatch_queued(db, slots=min(50, _free_slots(db)), idle_for=REENQUEUE_AFTER)
     db.flush()
     return actions

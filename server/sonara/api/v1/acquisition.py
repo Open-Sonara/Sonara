@@ -206,6 +206,13 @@ def clear_finished(db: DB, _: Requester) -> Response:
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
+@router.post("/downloads/clear-all", status_code=status.HTTP_204_NO_CONTENT)
+def clear_all(db: DB, _: Manager) -> Response:
+    """Cancel running downloads and remove every other one from the list (files in the library stay)."""
+    svc.clear_all(db)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
 @router.post("/downloads/pause", response_model=StatusOut)
 def pause(db: DB, user: Manager) -> StatusOut:
     svc.set_paused(db, user, True)

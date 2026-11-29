@@ -30,6 +30,8 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { SelectField } from "@/components/ui/fields";
+import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { EmptyState, ErrorState } from "@/components/ui/states";
@@ -123,14 +125,23 @@ export default function PlaylistPage() {
   const [sort, setSort] = useState<PlaylistEntrySort>("position");
   const [direction, setDirection] = useState<"asc" | "desc">("asc");
   const [filter, setFilter] = useState("");
+  const [availableOnly, setAvailableOnly] = useState(false);
   const q = useDebouncedValue(filter.trim(), 300);
 
   const playlistQuery = useQuery({ queryKey: queryKeys.playlist(id), queryFn: () => playlistsApi.get(id) });
-  const entriesKey = queryKeys.playlistEntries(id, sort, direction, q, genreId);
+  const entriesKey = queryKeys.playlistEntries(id, sort, direction, q, genreId, availableOnly);
   const entriesQuery = useInfiniteQuery({
     queryKey: entriesKey,
     queryFn: ({ pageParam }) =>
-      playlistsApi.entries(id, { sort, direction, q: q || undefined, genre_id: genreId || undefined, limit: PAGE_SIZE, cursor: pageParam }),
+      playlistsApi.entries(id, {
+        sort,
+        direction,
+        q: q || undefined,
+        genre_id: genreId || undefined,
+        available: availableOnly || undefined,
+        limit: PAGE_SIZE,
+        cursor: pageParam,
+      }),
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.next_cursor,
     enabled: playlistQuery.isSuccess,
@@ -146,7 +157,7 @@ export default function PlaylistPage() {
     void loadAllTracksRef.current?.().then((all) => syncCollection("playlist", id, playlist.name, playlist.artwork_url, all)).catch(() => undefined);
   }, [offlineCollection, playlist, id]);
   const entries = useMemo(() => entriesQuery.data?.pages.flatMap((p) => p.items) ?? [], [entriesQuery.data]);
-  const positional = sort === "position" && direction === "asc" && !q && !genreId;
+  const positional = sort === "position" && direction === "asc" && !q && !genreId && !availableOnly;
   // Source-managed playlists mirror a subscription; the API refuses edits.
   const managed = playlist?.kind === "source_managed";
   // Smart playlists take their entries from rules; the API refuses manual adds, removals and reordering.
@@ -162,7 +173,7 @@ export default function PlaylistPage() {
   const subscription = subscriptions.data?.items.find((s) => s.playlist_id === id);
   const reorderable = a.canReorder && positional;
   const count = entriesQuery.hasNextPage
-    ? (positional || (!q && !genreId)) && playlist
+    ? (positional || (!q && !genreId && !availableOnly)) && playlist
       ? Math.max(playlist.entry_count, entries.length + 1)
       : entries.length + 1
     : entries.length;
@@ -431,13 +442,20 @@ export default function PlaylistPage() {
             ...[...(genres.data?.items ?? [])].filter((g) => g.track_count > 0).sort((x, y) => x.name.localeCompare(y.name)).map((g) => ({ value: g.id, label: g.name })),
           ]}
         />
-        {(filter || genreId) && (
+        <div className="flex items-center gap-2">
+          <Switch id="playlist-available-only" checked={availableOnly} onCheckedChange={setAvailableOnly} />
+          <Label htmlFor="playlist-available-only" className="text-sm font-normal text-muted-foreground">
+            Hide unavailable
+          </Label>
+        </div>
+        {(filter || genreId || availableOnly) && (
           <Button
             variant="ghost"
             className="h-9"
             onClick={() => {
               setFilter("");
               setGenre("all");
+              setAvailableOnly(false);
             }}
           >
             Clear filters

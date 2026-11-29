@@ -135,9 +135,9 @@ describe("download formatting", () => {
   });
 
   it("polls fast only while jobs are moving", () => {
-    expect(downloadsPollInterval([{ state: "downloading" }, { state: "completed" }])).toBe(2000);
-    expect(downloadsPollInterval([{ state: "awaiting_approval" }, { state: "failed" }])).toBe(15_000);
-    expect(downloadsPollInterval([])).toBe(15_000);
+    expect(downloadsPollInterval({ downloading: 1, completed: 3 })).toBe(2000);
+    expect(downloadsPollInterval({ awaiting_approval: 1, failed: 2, queued: 0 })).toBe(15_000);
+    expect(downloadsPollInterval({})).toBe(15_000);
   });
 
   it("knows which actions apply", () => {
