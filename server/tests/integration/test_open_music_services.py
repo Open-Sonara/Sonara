@@ -261,6 +261,13 @@ def test_internet_archive_needs_an_open_license(setup: dict[str, Any], net: Fake
         "Owl Call",
         "Moth",
     ]
+    # The item's file list (what "Download options" links to) and a file inside it name the same item.
+    for link in (
+        "https://archive.org/download/night_tapes",
+        "https://archive.org/download/night_tapes/02%20Moth.mp3",
+    ):
+        same = admin.post("/api/v1/integrations/resolve", json={"url": link})
+        assert same.status_code == 200 and same.json()["id"] == "night_tapes", (link, same.text)
     moth = body["items"][1]["track"]
     assert moth["url"] == "https://archive.org/download/night_tapes/02%20Moth.mp3" and moth["artists"] == [
         "The Owls"

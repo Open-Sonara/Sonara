@@ -14,6 +14,7 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 ### Fixed
 - The web player says it can play WAV and Ogg Vorbis, so those files stream as they are instead of being transcoded (which failed on servers without FFmpeg).
 - When YouTube refuses the server ("Sign in to confirm you're not a bot", common for servers in data centres), downloads and link previews say so plainly and are marked "Not available from the source" instead of an unexpected error. yt-dlp's advice to pass browser cookies isn't shown: Sonara doesn't sign in to YouTube.
+- Internet Archive links to an item's file list (`archive.org/download/<item>`, where "Download options" leads) are recognized, like its `archive.org/details/<item>` page.
 
 ## [1.0.2] - 2026-11-28
 

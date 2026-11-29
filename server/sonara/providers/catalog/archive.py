@@ -29,8 +29,10 @@ from sonara.providers.catalog.base import (
 
 SEARCH = "https://archive.org/advancedsearch.php"
 METADATA = "https://archive.org/metadata/"
+# An item's page, its file list (/download/<item>, what the archive's "Download options" link to) or its player.
 DETAILS = re.compile(
-    r"^https?://(?:www\.)?archive\.org/details/([A-Za-z0-9][A-Za-z0-9._-]{0,99})(?:[/?#]|$)", re.I
+    r"^https?://(?:www\.)?archive\.org/(?:details|download|embed)/([A-Za-z0-9][A-Za-z0-9._-]{0,99})(?:[/?#]|$)",
+    re.I,
 )
 IDENTIFIER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
 ORIGINAL_AUDIO = {"flac", "24bit flac", "vbr mp3", "mp3", "128kbps mp3", "64kbps mp3", "ogg vorbis", "wave",
@@ -156,7 +158,7 @@ class InternetArchive(Provider):
 
     def parse_url(self, url: str) -> Ref | None:
         m = DETAILS.match(url.strip())
-        return Ref(self.id, "album", m[1], url.strip()) if m else None
+        return Ref(self.id, "album", m[1], f"https://archive.org/details/{m[1]}") if m else None
 
     def search_albums(self, query: str, *, limit: int = 20) -> list[ExternalCollection]:
         params = {"q": f"({query}) AND mediatype:(audio)", "fl[]": ["identifier", "title", "creator", "date"],

@@ -1061,7 +1061,7 @@ Acquisition only works for sources an administrator has authorized, and only int
 - `POST /acquisition/sources` body `{ scope_type: "video" | "track" | "playlist" | "channel" | "provider", url?, provider? (youtube | jamendo | internet_archive | soundcloud | feeds; for `provider` scope), label?, notes?, confirm_all? }` — `provider` (everything from that service) requires `confirm_all: true`. Channel grants are checked after resolving an item's channel. Per service:
   - YouTube: `video`, `playlist`, `channel` links.
   - Jamendo: `track` (a track link) or `channel` (an artist link). Tracks whose artist doesn't allow downloads always fail with `failure_kind: "policy"`.
-  - Internet Archive: `track` (an `archive.org/download/<item>/<file>` link) or `channel` (an `archive.org/details/<item>` item). Items without a Creative Commons or public-domain `licenseurl`, and access-restricted items, are never downloaded.
+  - Internet Archive: `track` (an `archive.org/download/<item>/<file>` link) or `channel` (an item: `archive.org/details/<item>`, or its file list `archive.org/download/<item>`). Items without a Creative Commons or public-domain `licenseurl`, and access-restricted items, are never downloaded.
   - Feeds: `channel` with the feed's address (it is fetched to check it is a feed); `track` for one item.
   - SoundCloud (needs app credentials): `track` (a track link, resolved through the API) or `channel` (an artist link). Only tracks whose artist made them downloadable are downloaded (`failure_kind: "policy"` otherwise); the API token goes only to `api.soundcloud.com`, never to the file host it redirects to.
 - `DELETE /acquisition/sources/{id}` (revoke).
