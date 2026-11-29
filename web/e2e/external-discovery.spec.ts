@@ -172,8 +172,15 @@ test.describe("external discovery", () => {
       });
       await page.goto("/discover");
       const card = page.getByTestId("candidate-card").filter({ hasText: "Mock Video Song" });
-      await card.getByRole("button", { name: "More for Mock Video Song" }).click();
-      await page.getByRole("menuitem", { name: "Add to playlist" }).click();
+      // The library shelves above load after the suggestions and push the card down; a menu opened before that
+      // follows its button below the fold. Open it once the page has settled.
+      await page.waitForLoadState("networkidle").catch(() => undefined);
+      await expect(async () => {
+        await page.keyboard.press("Escape");
+        await card.scrollIntoViewIfNeeded();
+        await card.getByRole("button", { name: "More for Mock Video Song" }).click();
+        await page.getByRole("menuitem", { name: "Add to playlist" }).click({ timeout: 3_000 });
+      }).toPass({ timeout: 20_000 });
       await page.getByRole("menuitem", { name }).click();
       await expect.poll(() => added.length).toBe(1);
       expect(added[0]).toMatchObject({ recording_id: "rec-v1" });

@@ -143,7 +143,7 @@ test.describe("modules", () => {
       // Remove, with the data Sonara kept.
       await page.getByRole("button", { name: "Remove", exact: true }).click();
       const remove = page.getByTestId("remove-module");
-      await remove.getByLabel("Also remove the data Sonara kept for it (custom field values)").check();
+      await remove.getByLabel(/^Also remove the data Sonara kept for it/).check();
       await remove.getByRole("button", { name: "Remove module" }).click();
       await expect(page).toHaveURL(/\/settings\/modules$/);
       await expect(page.getByTestId("modules-page")).not.toContainText(name);

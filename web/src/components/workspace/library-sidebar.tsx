@@ -721,27 +721,6 @@ export function LibrarySidebar({ variant = "sidebar", className }: { variant?: "
         </>
       )}
       <nav aria-label="Your Library items" className="scrollbar-thin min-h-0 flex-1 overflow-y-auto px-2 pb-3" data-testid="sidebar-playlists">
-        {showPinZone && (
-          <div
-            className={cn("mx-1 mb-1 grid place-items-center rounded-lg border border-dashed px-2 py-2 text-xs text-muted-foreground", pinHint && "border-brand bg-brand/10 text-foreground")}
-            onDragOver={(e) => {
-              e.preventDefault();
-              setPinHint(true);
-            }}
-            onDragLeave={() => setPinHint(false)}
-            onDrop={(e) => {
-              e.preventDefault();
-              const body = dragged ? pinMove(dragged, all) : null;
-              endDrag();
-              if (body) void move(body);
-            }}
-            data-testid="library-pin-zone"
-          >
-            <span className="flex items-center gap-1.5">
-              <Pin className="size-3.5 rotate-45" aria-hidden /> {collapsed ? "Pin" : "Drop here to pin"}
-            </span>
-          </div>
-        )}
         {library.isPending ? (
           <div className="grid gap-2 p-1">
             {[0, 1, 2, 3].map((i) => (
@@ -871,6 +850,28 @@ export function LibrarySidebar({ variant = "sidebar", className }: { variant?: "
           </ul>
         )}
         {!collapsed && filter === "all" && !debounced && <RecentlyPlayed open={recentOpen} onToggle={() => setPanel({ recent_open: !recentOpen })} narrow={narrow} />}
+        {/* After the list and sticky: showing it never moves the rows under the pointer while dragging. */}
+        {showPinZone && (
+          <div
+            className={cn("sticky bottom-0 z-10 mx-1 mt-1 grid place-items-center rounded-lg border border-dashed bg-sidebar/95 px-2 py-2 text-xs text-muted-foreground shadow-sm backdrop-blur", pinHint && "border-brand bg-brand/10 text-foreground")}
+            onDragOver={(e) => {
+              e.preventDefault();
+              setPinHint(true);
+            }}
+            onDragLeave={() => setPinHint(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              const body = dragged ? pinMove(dragged, all) : null;
+              endDrag();
+              if (body) void move(body);
+            }}
+            data-testid="library-pin-zone"
+          >
+            <span className="flex items-center gap-1.5">
+              <Pin className="size-3.5 rotate-45" aria-hidden /> {collapsed ? "Pin" : "Drop here to pin"}
+            </span>
+          </div>
+        )}
       </nav>
       {!page && !narrow && <SidebarResizeHandle label="Resize Your Library" width={shownWidth} handlers={resize.handlers} testId="library-resize" />}
       <RemoveEntryDialog entry={removing} onClose={() => setRemoving(null)} />

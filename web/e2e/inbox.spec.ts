@@ -153,7 +153,7 @@ test.describe("inbox", () => {
       await page.getByTestId("watched-folder-add").click();
       const dialog = page.getByTestId("watched-folder-dialog");
       await dialog.getByLabel("Name").fill("E2E downloads");
-      await dialog.getByLabel("Folder").fill("relative/path");
+      await dialog.getByLabel("Folder", { exact: true }).fill("relative/path");
       await dialog.getByRole("button", { name: "Watch folder" }).click();
       await expect(dialog).toContainText("Use an absolute path");
       await dialog.getByRole("button", { name: "Cancel" }).click();

@@ -320,8 +320,10 @@ test.describe("rewind", () => {
       await expect(toggle).toBeChecked();
       await toggle.click();
       await expect(toggle).not.toBeChecked();
-      const saved = await get<{ preferences: { rewind?: { show_personality?: boolean } } }>(page, "/me/preferences");
-      expect(saved.preferences.rewind?.show_personality).toBe(false);
+      // The switch changes at once; the preference is saved right after.
+      await expect
+        .poll(async () => (await get<{ preferences: { rewind?: { show_personality?: boolean } } }>(page, "/me/preferences")).preferences.rewind?.show_personality)
+        .toBe(false);
     } finally {
       expect((await page.request.put("/api/v1/me/preferences", { data: prefs, headers: { "X-CSRF-Token": csrf } })).ok()).toBeTruthy();
     }
