@@ -33,7 +33,7 @@ from sonara.models.external_discovery import (
     WishlistItem,
 )
 from sonara.models.imports import ImportBatch, ImportEntry
-from sonara.models.inbox import InboxItem, InboxRun
+from sonara.models.inbox import InboxItem, InboxRun, WatchedFolder
 from sonara.models.integrations import ProviderAccount
 from sonara.models.library import (
     Album,
@@ -238,6 +238,7 @@ __all__ = [
     "VideoFile",
     "VideoPreferences",
     "VirtualTrack",
+    "WatchedFolder",
     "Webhook",
     "WebhookDelivery",
     "WebhookSubscription",

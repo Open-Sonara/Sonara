@@ -1,19 +1,28 @@
 """The Sonara Inbox runner: find complete files, identify, route, organize, import, report, and undo.
 
-For every audio file in the inbox that is complete (its folder unchanged for ``stable_seconds``, or marked
-with ``marker_name``) and not handled before:
+Sonara watches the main inbox (``SONARA_INBOX_DIR``) and any extra watched folders. For every file in them that
+is complete and not handled before:
 
-1. read its tags and technical details (unreadable files go to quarantine as ``corrupt``),
-2. compute its SHA-256 checksum and Chromaprint fingerprint,
-3. look for the same file or recording in the library (tier 1 and 2 duplicates),
-4. identify it by fingerprint when its tags don't say what it is (recognition providers),
-5. choose the destination library (routing rules, then the default) and render the folder template,
-6. refuse unsafe or conflicting destinations, check permissions,
-7. record the plan in the journal (``inbox_items``), then copy/move/link with verification,
-8. catalog the file, apply the recognized identity, and report.
+1. wait until it is complete: seen twice with the same size and modification time, ``stable_seconds`` apart (and
+   unchanged by its own clock for as long), or its folder has ``marker_name``,
+2. tell its kind: audio, a music video (it has a video stream), a sidecar left alone, or unsupported,
+3. read its tags and technical details (unreadable files go to quarantine as ``corrupt``),
+4. compute its SHA-256 checksum and Chromaprint fingerprint,
+5. look for the same file or recording in the library (tier 1 and 2 duplicates),
+6. identify it by fingerprint when its tags don't say what it is (uncertain matches go to quarantine as
+   ``uncertain_metadata`` with their candidates),
+7. look it up on MusicBrainz by recording id or ISRC, for the album, album artist, release type and year,
+8. give files of one album (same folder, or its disc folders) the same album artist, compilation, disc count,
+   year, genre (by the genre taxonomy), destination library and template,
+9. choose the destination library (routing rules, then the folder's and the inbox's default; a library that
+   can't receive files is skipped) and render the folder template,
+10. refuse unsafe or conflicting destinations, check permissions,
+11. record the plan in the journal (``inbox_items``), then copy/move/link with verification,
+12. catalog the file (music videos through the videos service), apply the identity, and report.
 
-Files that can't be classified safely go to the quarantine folder with a reason. A preview runs steps 1 to 6
-without touching anything. Every imported file can be rolled back from the journal.
+Files that can't be classified safely go to the quarantine folder with a reason. A preview runs the decisions
+without touching anything, including the disk space every destination needs. Every imported file can be rolled
+back from the journal.
 """
 
 from __future__ import annotations
@@ -21,10 +30,13 @@ from __future__ import annotations
 import contextlib
 import logging
 import os
+import re
 import shutil
+import sys
 import time
 import uuid
-from dataclasses import dataclass
+from collections import Counter
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
@@ -34,22 +46,25 @@ from sqlalchemy.orm import Session
 
 from sonara.core.config import get_settings
 from sonara.core.errors import Conflict, NotFound, PathNotAllowed, ValidationFailed
-from sonara.core.paths import paths_overlap, safe_join
+from sonara.core.paths import paths_overlap, safe_join, sanitize_component
 from sonara.core.redis import get_redis
 from sonara.core.timeutil import utcnow
 from sonara.db.session import get_sessionmaker
 from sonara.models import (
     AudioFile,
+    Genre,
     InboxItem,
     InboxRun,
     LibraryRoot,
     RecordingFingerprint,
+    ScheduledTask,
     Track,
     TrackRecognition,
     User,
+    WatchedFolder,
 )
 from sonara.services.analysis import fingerprint as fp
-from sonara.services.inbox import fileops, routing
+from sonara.services.inbox import fileops, kinds, routing
 from sonara.services.inbox.routing import Facts
 from sonara.services.library import organize
 from sonara.services.library.catalog import (
@@ -58,7 +73,7 @@ from sonara.services.library.catalog import (
     role_ids,
     title_from_filename,
 )
-from sonara.services.library.tags import SUPPORTED_EXTENSIONS, AudioMetadata, UnreadableAudio, read_metadata
+from sonara.services.library.tags import AudioMetadata, UnreadableAudio, read_metadata
 from sonara.services.library.text import fold
 from sonara.services.recognition.base import (
     UNKNOWN_ARTISTS,
@@ -70,6 +85,7 @@ from sonara.services.recognition.base import (
 )
 
 if TYPE_CHECKING:
+    from sonara.services.metadata.genres import GenreIndex
     from sonara.services.settings import InboxSettings, RecognitionSettings
 
 logger = logging.getLogger(__name__)
@@ -91,9 +107,15 @@ DONE = ("imported", "skipped", "quarantined", "rolled_back", "deleted")
 DUPLICATE_SIMILARITY = 0.95
 REASONS = ("unknown_recording", "corrupt", "unsupported", "uncertain_metadata", "duplicate", "conflict",
            "permissions", "no_library")  # fmt: skip
+# Reasons a quarantined file can have. ``no_library`` items stay "failed" in the inbox (nothing is wrong with the
+# file; it is tried again once a library can receive it), so the quarantine dashboard doesn't offer it.
+QUARANTINE_REASONS = tuple(r for r in REASONS if r != "no_library")
+# continuous: filesystem events (see watch.py) plus this check every minute as the safety net
 INTERVALS = {"continuous": 60, "every_5_minutes": 300, "hourly": 3600, "daily": 86400}
 _LOCK = "inbox:runner"
-_SIZES = "inbox:sizes"
+_SEEN = "inbox:seen:"  # + folder key: relative path -> "size:mtime_ns:first seen (epoch s)"
+_DISC_FOLDER = re.compile(r"^(?:cd|disc|disk|dvd|side)\s*[-_.]?\s*\d{1,2}\b", re.IGNORECASE)
+_clock = time.time  # tests move it forward
 
 
 def settings(db: Session) -> InboxSettings:
@@ -110,6 +132,68 @@ def quarantine_dir() -> Path:
     return get_settings().resolved_quarantine_dir / "inbox"
 
 
+# --- folders ----------------------------------------------------------------------------------------------------
+
+
+@dataclass(slots=True, frozen=True)
+class Folder:
+    """A folder Sonara watches: the main inbox (``id`` None) or a watched folder."""
+
+    id: uuid.UUID | None
+    name: str
+    path: Path
+    enabled: bool
+    mode: str
+    operation: str
+    default_root_id: str | None
+
+    @property
+    def key(self) -> str:
+        return "main" if self.id is None else str(self.id)
+
+    @property
+    def stored_path(self) -> str | None:
+        """What journal items remember (the main inbox follows ``SONARA_INBOX_DIR`` instead)."""
+        return None if self.id is None else str(self.path)
+
+
+def main_folder(cfg: InboxSettings) -> Folder:
+    return Folder(None, "Inbox", inbox_dir(), cfg.enabled, cfg.mode, cfg.operation, cfg.default_root_id)
+
+
+def _folder(row: WatchedFolder) -> Folder:
+    return Folder(row.id, row.name, Path(row.path), row.enabled, row.mode, row.operation,
+                  str(row.default_root_id) if row.default_root_id else None)  # fmt: skip
+
+
+def folders(db: Session, cfg: InboxSettings) -> list[Folder]:
+    """The main inbox, then the watched folders by name."""
+    rows = db.scalars(select(WatchedFolder).order_by(WatchedFolder.name, WatchedFolder.id))
+    return [main_folder(cfg), *(_folder(r) for r in rows)]
+
+
+def folder_for(db: Session, cfg: InboxSettings, folder_id: uuid.UUID | None) -> Folder:
+    if folder_id is None:
+        return main_folder(cfg)
+    row = db.get(WatchedFolder, folder_id)
+    if row is None:
+        raise NotFound("Watched folder not found.")
+    return _folder(row)
+
+
+def source_root(item: InboxItem) -> Path:
+    """The inbox folder an item's file came from."""
+    return Path(item.folder_path) if item.folder_path else inbox_dir()
+
+
+def _item_folder(db: Session, cfg: InboxSettings, item: InboxItem) -> Folder:
+    if item.folder_id is not None and (row := db.get(WatchedFolder, item.folder_id)) is not None:
+        return _folder(row)
+    if item.folder_path:  # its watched folder was removed: use its place with the inbox's settings
+        return Folder(None, "Removed folder", Path(item.folder_path), False, "manual", cfg.operation, None)
+    return main_folder(cfg)
+
+
 # --- finding files ----------------------------------------------------------------------------------------------
 
 
@@ -120,6 +204,7 @@ class Found:
     batch: str
     size: int
     mtime: datetime
+    kind: str = "media"  # media (audio or video, decided while processing) | unsupported
 
 
 @dataclass(slots=True)
@@ -127,27 +212,76 @@ class Scan:
     ready: list[Found]
     waiting: list[Found]
     images: dict[str, list[Path]]  # source folder (relative) -> cover images
-    other: int  # files that aren't audio (left in place)
+    other: int  # files that are left in place (sidecars, and unsupported files unless they're quarantined)
+    next_check: float | None = None  # when a waiting batch could be complete (epoch seconds)
 
 
 def _mtime(value: float) -> datetime:
     return datetime.fromtimestamp(value, UTC).replace(microsecond=0)
 
 
-def scan(cfg: InboxSettings, *, record_sizes: bool = True, limit: int = 50000) -> Scan:
-    """Every audio file in the inbox, split into complete (``ready``) and still arriving (``waiting``)."""
-    root = inbox_dir()
+def _observe(key: str, current: dict[str, str], *, complete: bool,
+             now: float) -> dict[str, tuple[float, bool]]:  # fmt: skip
+    """Remember what a scan saw (size and modification time per file) and say, per file, since when it has
+    looked exactly like this and whether it changed since the last look. Without Redis every file is new."""
+    stored: dict[str, str] = {}
+    redis = None
+    try:
+        redis = get_redis()
+        raw = redis.hgetall(_SEEN + key)
+        stored = {(k.decode() if isinstance(k, bytes) else str(k)): (v.decode() if isinstance(v, bytes) else str(v))
+                  for k, v in raw.items()}  # fmt: skip
+    except Exception:
+        logger.debug("could not read inbox observations", exc_info=True)
+    out: dict[str, tuple[float, bool]] = {}
+    changed: dict[str, str] = {}
+    for relative, signature in current.items():
+        previous = stored.get(relative)
+        if previous is not None and previous.rsplit(":", 1)[0] == signature:
+            try:
+                out[relative] = (float(previous.rsplit(":", 1)[1]), False)
+                continue
+            except ValueError:
+                pass
+        out[relative] = (now, previous is not None)
+        changed[relative] = f"{signature}:{now:.0f}"
+    gone = [k for k in stored if k not in current] if complete else []
+    if redis is not None and (changed or gone):
+        try:
+            pipe = redis.pipeline()
+            if changed:
+                pipe.hset(_SEEN + key, mapping=changed)  # type: ignore[arg-type]
+            if gone:
+                pipe.hdel(_SEEN + key, *gone)
+            pipe.expire(_SEEN + key, 7 * 86400)
+            pipe.execute()
+        except Exception:
+            logger.debug("could not remember inbox observations", exc_info=True)
+    return out
+
+
+def scan(cfg: InboxSettings, folder: Folder | None = None, *, limit: int = 50000) -> Scan:
+    """Every file to handle in a folder, split into complete (``ready``) and still arriving (``waiting``).
+
+    A file is complete when it was seen with the same size and modification time ``stable_seconds`` ago and its
+    whole top-level folder is unchanged for as long (files copied with their old times can't fool that), or —
+    with ``readiness: "marker"`` — when its top-level folder has the marker and it didn't change since the last
+    look."""
+    folder = folder or main_folder(cfg)
+    root = folder.path
     result = Scan([], [], {}, 0)
     if not root.is_dir():
         return result
-    now = time.time()
-    batches: dict[str, list[tuple[Found, bool]]] = {}
+    now = _clock()
+    batches: dict[str, list[Found]] = {}
     marked: set[str] = set()
     newest: dict[str, float] = {}
+    current: dict[str, str] = {}
     count = 0
-    for directory, folders, files in os.walk(root, followlinks=False):
-        folders[:] = sorted(
-            f for f in folders if not f.startswith(".") and not os.path.islink(os.path.join(directory, f))
+    complete = True
+    for directory, subfolders, files in os.walk(root, followlinks=False):
+        subfolders[:] = sorted(
+            f for f in subfolders if not f.startswith(".") and not os.path.islink(os.path.join(directory, f))
         )
         base = Path(directory)
         rel_dir = base.relative_to(root).as_posix()
@@ -167,78 +301,85 @@ def scan(cfg: InboxSettings, *, record_sizes: bool = True, limit: int = 50000) -
             key = batch if rel_dir else f"/{name}"  # loose files are their own batch
             newest[key] = max(newest.get(key, 0.0), st.st_mtime)
             suffix = path.suffix.lower()
-            if suffix in SUPPORTED_EXTENSIONS:
+            kind = kinds.by_name(name)
+            if kind == "media" or (kind == "unsupported" and cfg.unsupported == "quarantine"):
                 relative = f"{rel_dir}/{name}" if rel_dir else name
-                found = Found(path, relative, batch, st.st_size, _mtime(st.st_mtime))
-                batches.setdefault(key, []).append((found, True))
+                batches.setdefault(key, []).append(
+                    Found(path, relative, batch, st.st_size, _mtime(st.st_mtime), kind)
+                )
+                current[relative] = f"{st.st_size}:{st.st_mtime_ns}"
                 count += 1
             elif suffix in IMAGE_SUFFIXES and path.stem.lower() in COVER_NAMES:
                 result.images.setdefault(rel_dir, []).append(path)
             else:
                 result.other += 1
             if count >= limit:
+                complete = False
                 break
         if count >= limit:
+            complete = False
             break
-    sizes = _previous_sizes()
-    current: dict[str, str] = {}
+    seen = _observe(folder.key, current, complete=complete, now=now)
+    wait = cfg.stable_seconds
     for key, entries in batches.items():
+        changed = any(seen[f.relative][1] for f in entries)
         if cfg.readiness == "marker":
-            batch = key if not key.startswith("/") else ""
-            ready = batch in marked
+            ready = (key if not key.startswith("/") else "") in marked and not changed
+            due = None
         else:
-            ready = now - newest.get(key, now) >= cfg.stable_seconds
-        for found, _ in entries:
-            current[found.relative] = str(found.size)
-            if ready and sizes.get(found.relative, str(found.size)) != str(found.size):
-                ready = False  # still growing since the last look
-        (result.ready if ready else result.waiting).extend(found for found, _ in entries)
-    if record_sizes:
-        _remember_sizes(current)
+            settled = max([seen[f.relative][0] for f in entries] + [newest.get(key, now)])
+            ready = now - settled >= wait
+            due = settled + wait
+        (result.ready if ready else result.waiting).extend(entries)
+        if not ready and due is not None:
+            result.next_check = due if result.next_check is None else min(result.next_check, due)
     return result
 
 
-def _previous_sizes() -> dict[str, str]:
-    try:
-        raw = get_redis().hgetall(_SIZES)
-    except Exception:
-        return {}
-    return {(k.decode() if isinstance(k, bytes) else str(k)): (v.decode() if isinstance(v, bytes) else str(v))
-            for k, v in raw.items()}  # fmt: skip
-
-
-def _remember_sizes(sizes: dict[str, str]) -> None:
-    try:
-        redis = get_redis()
-        redis.delete(_SIZES)
-        if sizes:
-            redis.hset(_SIZES, mapping=dict(sizes))  # type: ignore[arg-type]
-            redis.expire(_SIZES, 7 * 86400)
-    except Exception:
-        logger.debug("could not remember inbox file sizes", exc_info=True)
-
-
-def already_handled(db: Session, found: Found) -> bool:
+def already_handled(db: Session, found: Found, folder: Folder | None = None) -> bool:
+    place = (
+        InboxItem.folder_id == folder.id
+        if folder is not None and folder.id is not None
+        else (InboxItem.folder_id.is_(None) & InboxItem.folder_path.is_(None))
+    )
     count = db.scalar(
         select(func.count())
         .select_from(InboxItem)
         .join(InboxRun, InboxRun.id == InboxItem.run_id)
-        .where(InboxRun.dry_run.is_(False), InboxItem.source_path == found.relative,
+        .where(InboxRun.dry_run.is_(False), place, InboxItem.source_path == found.relative,
                InboxItem.size_bytes == found.size, InboxItem.mtime == found.mtime, InboxItem.status.in_(DONE))
     )  # fmt: skip
     return bool(count)
 
 
-def problems(db: Session) -> list[str]:
-    """Reasons the inbox can't run safely (it must stay separate from every library)."""
-    root = inbox_dir()
+def _internal_dirs() -> list[tuple[str, Path]]:
+    s = get_settings()
+    return [("the quarantine folder", s.resolved_quarantine_dir), ("the music videos folder", s.resolved_videos_dir),
+            ("Sonara's configuration", s.resolved_config_dir), ("the artwork folder", s.resolved_artwork_dir),
+            ("the cache", s.resolved_cache_dir), ("the backups folder", s.resolved_backup_dir)]  # fmt: skip
+
+
+def folder_problems(db: Session, folder: Folder, others: list[Folder]) -> list[str]:
+    """Reasons a folder can't be processed safely (it must stay separate from libraries and Sonara's folders)."""
     found = []
+    label = "The inbox" if folder.id is None else f"The watched folder '{folder.name}'"
     for library in db.scalars(select(LibraryRoot)):
-        if paths_overlap(root, Path(library.path)):
-            found.append(f"The inbox ({root}) overlaps the library '{library.name}' ({library.path}).")
-    if paths_overlap(root, get_settings().resolved_quarantine_dir):
-        found.append("The inbox and the quarantine folder overlap.")
+        if paths_overlap(folder.path, Path(library.path)):
+            found.append(f"{label} ({folder.path}) overlaps the library '{library.name}' ({library.path}).")
+    for name, path in _internal_dirs():
+        if paths_overlap(folder.path, path):
+            found.append(f"{label} ({folder.path}) and {name} ({path}) overlap.")
+    for other in others:
+        if other.id != folder.id and paths_overlap(folder.path, other.path):
+            found.append(f"{label} overlaps the inbox folder '{other.name}' ({other.path}).")
     return found
+
+
+def problems(db: Session, folder: Folder | None = None) -> list[str]:
+    """Reasons the main inbox (or ``folder``) can't run safely."""
+    cfg = settings(db)
+    every = folders(db, cfg)
+    return folder_problems(db, folder or every[0], every)
 
 
 # --- deciding ---------------------------------------------------------------------------------------------------
@@ -254,14 +395,16 @@ def poor_tags(meta: AudioMetadata) -> bool:
 
 
 def facts_from(meta: AudioMetadata, filename: str) -> Facts:
-    return Facts(
+    facts = Facts(
         title=meta.title or title_from_filename(filename), artists=list(meta.artists),
         album_artists=list(meta.album_artists), album=meta.album, track=meta.track_number,
         track_total=meta.track_total, disc=meta.disc_number, disc_total=meta.disc_total, year=meta.year,
         genres=list(meta.genres), language=meta.languages[0] if meta.languages else None, codec=meta.codec,
         bitrate=meta.bitrate_kbps, lossless=meta.lossless, compilation=meta.compilation,
-        recording_id=meta.mb_recording_id,
+        release_types=list(meta.release_types), recording_id=meta.mb_recording_id,
     )  # fmt: skip
+    facts.refresh_album_type()
+    return facts
 
 
 def _apply_values(facts: Facts, values: dict[str, Any]) -> None:
@@ -279,6 +422,17 @@ def _apply_values(facts: Facts, values: dict[str, Any]) -> None:
         facts.genres = [str(g) for g in values["genres"]]
     if values.get("mb_recording_id"):
         facts.recording_id = str(values["mb_recording_id"])
+
+
+def _candidate_values(candidate: dict[str, Any]) -> dict[str, Any]:
+    """What applying a candidate writes: its values, or at least its title, artist and album."""
+    values = {k: v for k, v in dict(candidate.get("values") or {}).items() if v not in (None, "", [])}
+    if not values:
+        values = {k: v for k, v in {"title": candidate.get("title"),
+                                    "artists": [candidate["artist"]] if candidate.get("artist") else None,
+                                    "album": candidate.get("album"),
+                                    "mb_recording_id": candidate.get("recording_id")}.items() if v}  # fmt: skip
+    return values
 
 
 def _checksum_same_size(db: Session, size: int, digest: bytes) -> uuid.UUID | None:
@@ -332,7 +486,8 @@ class _Retry(Exception):
 
 
 def identify(db: Session, rcfg: RecognitionSettings, path: Path, digest: bytes, raw: Any,
-             duration: float) -> tuple[Candidate | None, list[Candidate]]:  # fmt: skip
+             duration: float) -> tuple[Candidate | None, list[Candidate], str]:  # fmt: skip
+    """(the match to use, every candidate, the decision: matched | review | no_match)."""
     from sonara.services.recognition import service as recognition
 
     sample = Sample(track_id=uuid.UUID(int=0), audio_file_id=uuid.UUID(int=0), path=path, duration_s=duration,
@@ -350,18 +505,36 @@ def identify(db: Session, rcfg: RecognitionSettings, path: Path, digest: bytes, 
         except RecognitionError:
             continue
     candidates = recognition.merge_candidates(found)[:5]
-    best = candidates[0] if candidates and recognition.decide(candidates, rcfg) == "matched" else None
-    return best, candidates
+    decision = recognition.decide(candidates, rcfg)
+    best = candidates[0] if candidates and decision == "matched" else None
+    return best, candidates, decision
 
 
-def _root(db: Session, cfg: InboxSettings, root_id: uuid.UUID | None) -> LibraryRoot | None:
-    root = db.get(LibraryRoot, root_id) if root_id else None
-    if root is None and not cfg.default_root_id:
+def _usable(root: LibraryRoot | None) -> bool:
+    return root is not None and root.managed and not root.read_only and root.enabled
+
+
+def choose_root(db: Session, cfg: InboxSettings, facts: Facts, folder: Folder,
+                override: uuid.UUID | None = None) -> tuple[LibraryRoot | None, str | None, list[dict[str, Any]]]:  # fmt: skip
+    """(library, rule name, skipped destinations). Matching rules by priority, then the folder's default library,
+    then the inbox's; a library that can't receive files (missing, disabled, read-only, not managed) is skipped.
+    Without any default configured, the first writable managed library is used."""
+    skipped: list[dict[str, Any]] = []
+    if override is not None:
+        root = db.get(LibraryRoot, override)
+        return (root if _usable(root) else None), None, skipped
+    for root_id, rule in routing.destinations(cfg, facts, folder_default=folder.default_root_id):
+        root = db.get(LibraryRoot, root_id)
+        if _usable(root):
+            return root, rule, skipped
+        skipped.append({"rule": rule, "root_id": str(root_id),
+                        "problem": "missing" if root is None else "can't receive files"})  # fmt: skip
+    if not folder.default_root_id and not cfg.default_root_id:
         root = db.scalar(select(LibraryRoot).where(LibraryRoot.managed.is_(True), LibraryRoot.enabled.is_(True),
                                                    LibraryRoot.read_only.is_(False)).order_by(LibraryRoot.name).limit(1))  # fmt: skip
-    if root is None or not root.managed or root.read_only or not root.enabled:
-        return None
-    return root
+        if root is not None:
+            return root, None, skipped
+    return None, None, skipped
 
 
 def _writable(path: Path) -> bool:
@@ -369,6 +542,126 @@ def _writable(path: Path) -> bool:
     while not probe.exists() and probe != probe.parent:
         probe = probe.parent
     return os.access(probe, os.W_OK)
+
+
+def _device(path: Path) -> int | None:
+    probe = path
+    while not probe.exists() and probe != probe.parent:
+        probe = probe.parent
+    try:
+        return os.stat(probe).st_dev
+    except OSError:
+        return None
+
+
+def _same_device(source: Path, target: Path) -> bool | None:
+    a, b = _device(source), _device(target)
+    return None if a is None or b is None else a == b
+
+
+# --- MusicBrainz and the genre taxonomy -------------------------------------------------------------------------
+
+
+def lookup_musicbrainz(db: Session, meta: AudioMetadata | None, facts: Facts,
+                       recognized: dict[str, Any] | None) -> dict[str, Any] | None:  # fmt: skip
+    """Look the file up on MusicBrainz by recording id (its tags or the recognized recording) or ISRC, when the
+    library's enrichment uses MusicBrainz. Fills what the tags lack (album, album artist, release type, year,
+    track and disc numbers, genres); returns what was looked up for the journal."""
+    from sonara.providers.metadata import musicbrainz as mb
+    from sonara.services import matching
+    from sonara.services.metadata import enrichment
+
+    cfg = enrichment.config(db)
+    if not cfg.musicbrainz:
+        return None
+    recording_id = (recognized or {}).get("recording_id") or facts.recording_id
+    isrc = meta.isrc if meta else None
+    rec = None
+    method = None
+    try:
+        if recording_id and routing._uuid(str(recording_id)) is not None:
+            rec, method = mb.lookup_recording(str(recording_id), contact=cfg.contact), "recording_id"
+        if rec is None and isrc:
+            title = fold(matching.core_title(facts.title) or facts.title)
+            found = mb.lookup_isrc(isrc, contact=cfg.contact)
+            rec = next((r for r in found if fold(matching.core_title(r.title) or r.title) == title),
+                       found[0] if len(found) == 1 else None)  # fmt: skip
+            method = "isrc"
+        if rec is None:
+            return None
+        release = enrichment.pick_release(rec, facts.album, prefer_id=meta.mb_release_id if meta else None,
+                                          track_total=facts.track_total)  # fmt: skip
+        info = mb.lookup_release(release.id, contact=cfg.contact) if release else None
+    except mb.MusicBrainzError as exc:
+        return {"error": str(exc)[:300]}
+    values = enrichment.values_from(rec, release, info, isrc)
+    filled: list[str] = []
+
+    def fill(name: str, current: Any, new: Any) -> Any:
+        if new in (None, "", []) or current not in (None, "", []):
+            return current
+        filled.append(name)
+        return new
+
+    facts.album = fill("album", facts.album, values.get("album"))
+    facts.album_artists = fill("album_artists", facts.album_artists, values.get("album_artists") or [])
+    facts.year = fill("year", facts.year, values.get("year"))
+    facts.track = fill("track", facts.track, values.get("track_number"))
+    facts.track_total = fill("track_total", facts.track_total, values.get("track_total"))
+    facts.disc = fill("disc", facts.disc, values.get("disc_number"))
+    facts.disc_total = fill("disc_total", facts.disc_total, values.get("disc_total"))
+    facts.genres = fill("genres", facts.genres, values.get("genres") or [])
+    facts.language = fill("language", facts.language, values.get("language"))
+    facts.recording_id = fill("recording_id", facts.recording_id, values.get("mb_recording_id"))
+    if values.get("compilation") and not facts.compilation:
+        facts.compilation = True
+        filled.append("compilation")
+    if release is not None and not facts.release_types:
+        primary = (info.primary_type if info else None) or release.primary_type
+        secondary = info.secondary_types if info else release.secondary_types
+        facts.release_types = [t.lower() for t in [primary, *secondary] if t]
+        if facts.release_types:
+            filled.append("release_types")
+    facts.refresh_album_type()
+    return {"method": method, "recording_id": rec.id, "release_id": release.id if release else None,
+            "filled": filled}  # fmt: skip
+
+
+@dataclass(slots=True)
+class Taxonomy:
+    """The genre taxonomy: spelling keys and aliases to genres, and their names."""
+
+    index: GenreIndex
+    names: dict[uuid.UUID, str]
+
+    @classmethod
+    def load(cls, db: Session) -> Taxonomy:
+        from sonara.services.metadata.genres import GenreIndex
+
+        names = {gid: str(name) for gid, name in db.execute(select(Genre.id, Genre.name)).all()}
+        return cls(GenreIndex.load(db), names)
+
+
+def canonical_genres(taxonomy: Taxonomy | None, values: list[str]) -> list[str]:
+    """Genre spellings as the taxonomy names them ("hip hop" -> "Hip-Hop", aliases to their genre); ignored
+    spellings are dropped and unknown ones kept as written."""
+    from sonara.services.metadata.genres import display_name, genre_key, split_values
+
+    if taxonomy is None:
+        return values
+    out: list[str] = []
+    for value in split_values(values):
+        key = genre_key(value)
+        if key in taxonomy.index.keys:
+            genre_id = taxonomy.index.keys[key]
+            if genre_id is None:
+                continue  # a spelling the taxonomy ignores
+            value = taxonomy.names.get(genre_id, value)
+        else:
+            value = display_name(value)
+        if value not in out:
+            out.append(value)
+    return out
 
 
 # --- processing one file ----------------------------------------------------------------------------------------
@@ -382,40 +675,132 @@ class Overrides:
     root_id: uuid.UUID | None = None
     allow_duplicate: bool = False
     allow_unidentified: bool = False
+    candidate: dict[str, Any] | None = None  # a recognition candidate a person picked (quarantine review)
 
 
-def _quarantine(cfg: InboxSettings, run: InboxRun, item: InboxItem, found: Found, reason: str, error: str | None,
-                *, dry_run: bool, in_quarantine: bool) -> InboxItem:  # fmt: skip
+@dataclass(slots=True)
+class Context:
+    """What one run (or one retry) works with."""
+
+    cfg: InboxSettings
+    rcfg: RecognitionSettings
+    run: InboxRun
+    folder: Folder
+    dry_run: bool
+    claimed: set[tuple[str, str]] = field(default_factory=set)
+    genres: Taxonomy | None = None
+    videos_enabled: bool = True
+
+
+@dataclass(slots=True)
+class Analysis:
+    """A file whose kind, identity and duplicates are known, waiting for its destination."""
+
+    item_id: uuid.UUID
+    found: Found
+    kind: str  # audio | video
+    facts: Facts
+    raw: Any = None
+    duration: float = 0.0
+    recognized: dict[str, Any] | None = None
+    album_key: tuple[str, str] | None = None
+    forced_root: tuple[uuid.UUID, str | None] | None = None
+    forced_template: str | None = None
+    album_group: dict[str, Any] | None = None
+
+
+def _quarantine(ctx: Context, item: InboxItem, found: Found, reason: str, error: str | None, *,
+                in_quarantine: bool) -> InboxItem:  # fmt: skip
     item.reason, item.error = reason, (error or None) and error[:1000]
-    if not dry_run and not in_quarantine:
-        stamp = (run.started_at or utcnow()).strftime("%Y%m%d")
-        relative = organize.unique_path(quarantine_dir(), f"{stamp}/{found.relative}")
+    details = dict(item.details or {})
+    if not in_quarantine:
+        details["quarantine_operation"] = ctx.cfg.quarantine_operation
+        details["same_device"] = _same_device(found.path, quarantine_dir())
+    if not ctx.dry_run and not in_quarantine:
+        stamp = (ctx.run.started_at or utcnow()).strftime("%Y%m%d")
+        prefix = f"{stamp}/" if ctx.folder.id is None else f"{stamp}/{sanitize_component(ctx.folder.name)}/"
+        relative = organize.unique_path(quarantine_dir(), prefix + found.relative)
         destination = safe_join(quarantine_dir(), relative)
         try:
-            fileops.transfer(found.path, destination, cfg.quarantine_operation, expected=item.sha256)
+            details["quarantine_operation"] = fileops.transfer(
+                found.path, destination, ctx.cfg.quarantine_operation, expected=item.sha256
+            )
         except (OSError, fileops.TransferError) as exc:
+            item.details = details
             item.status, item.error = "failed", f"Could not move the file to quarantine: {exc}"[:1000]
             return item
         item.quarantine_path = relative
+    item.details = details
     item.status = "quarantined"
     return item
 
 
-def process_file(db: Session, cfg: InboxSettings, rcfg: RecognitionSettings, run: InboxRun, item: InboxItem,
-                 found: Found, claimed: set[tuple[uuid.UUID, str]], *, dry_run: bool,
-                 overrides: Overrides | None = None, in_quarantine: bool = False) -> InboxItem:  # fmt: skip
-    """Decide what happens to one file and, unless previewing, do it. The item is the journal entry."""
+def _unsupported(
+    ctx: Context, item: InboxItem, found: Found, error: str, *, in_quarantine: bool
+) -> InboxItem:
+    item.kind = "other"
+    if ctx.cfg.unsupported == "quarantine" or in_quarantine:
+        return _quarantine(ctx, item, found, "unsupported", error, in_quarantine=in_quarantine)
+    item.status, item.reason, item.error = "skipped", "unsupported", error[:1000]
+    return item
 
-    def quarantine(reason: str, error: str | None = None) -> InboxItem:
-        return _quarantine(cfg, run, item, found, reason, error, dry_run=dry_run, in_quarantine=in_quarantine)
 
+def _video_facts(path: Path) -> Facts:
+    from sonara.services.videos.service import _guess
+
+    meta = None
+    with contextlib.suppress(Exception):  # a container Mutagen can't read: the file name says enough
+        meta = read_metadata(path)
+    artist, title = _guess(path)
+    return Facts(title=(meta.title if meta and meta.title else title) or path.stem,
+                  artists=list(meta.artists) if meta and meta.artists else ([artist] if artist else []),
+                  year=meta.year if meta else None, genres=list(meta.genres) if meta else [],
+                  codec=meta.codec if meta else "", kind="video")  # fmt: skip
+
+
+def analyze(db: Session, ctx: Context, item: InboxItem, found: Found, *, overrides: Overrides | None = None,
+            in_quarantine: bool = False) -> Analysis | None:  # fmt: skip
+    """Steps up to the destination. Returns None when the file's fate is already decided (quarantine, skipped,
+    failed); otherwise the item stays "planned" and :func:`place` finishes it."""
     over = overrides or Overrides()
+
+    def quarantine(reason: str, error: str | None = None) -> None:
+        _quarantine(ctx, item, found, reason, error, in_quarantine=in_quarantine)
+
+    if found.kind == "unsupported":
+        _unsupported(ctx, item, found, f"Sonara can't catalog “{found.path.suffix or found.path.name}” files.",
+                     in_quarantine=in_quarantine)  # fmt: skip
+        return None
+    kind = kinds.media_kind(found.path)
+    if kind == "unsupported":
+        _unsupported(ctx, item, found, "This file has no stream Sonara can catalog as audio or video.",
+                     in_quarantine=in_quarantine)  # fmt: skip
+        return None
+    if kind == "video":
+        item.kind = "video"
+        if not ctx.videos_enabled:
+            _unsupported(ctx, item, found, "Music videos are turned off in the server settings.",
+                         in_quarantine=in_quarantine)  # fmt: skip
+            return None
+        item.sha256 = fileops.checksum(found.path)
+        facts = _video_facts(found.path)
+        if over.title:
+            facts.title = over.title
+        if over.artist:
+            facts.artists = [over.artist]
+        item.details = {"source": "person" if over.title or over.artist else "tags", "kind": "video",
+                        "tags": {"title": facts.title, "artists": facts.artists}, "codec": facts.codec or None}  # fmt: skip
+        return Analysis(item.id, found, "video", facts)
+
+    item.kind = "audio"
     try:
         meta = read_metadata(found.path)
     except UnreadableAudio as exc:
-        return quarantine("corrupt", str(exc))
+        quarantine("corrupt", str(exc))
+        return None
     if not meta.duration_ms:
-        return quarantine("corrupt", "The file has no audio duration.")
+        quarantine("corrupt", "The file has no audio duration.")
+        return None
     item.sha256 = fileops.checksum(found.path)
     duration = meta.duration_ms / 1000
     raw = None
@@ -425,76 +810,156 @@ def process_file(db: Session, cfg: InboxSettings, rcfg: RecognitionSettings, run
             duration = duration_fp or duration
     facts = facts_from(meta, found.path.name)
     details: dict[str, Any] = {"tags": {"title": meta.title, "artists": meta.artists, "album": meta.album,
-                                        "year": meta.year}, "source": "tags", "codec": meta.codec,
-                               "bitrate": meta.bitrate_kbps, "lossless": meta.lossless}  # fmt: skip
+                                        "album_artists": meta.album_artists, "year": meta.year,
+                                        "release_types": meta.release_types},
+                               "source": "tags", "codec": meta.codec, "bitrate": meta.bitrate_kbps,
+                               "lossless": meta.lossless}  # fmt: skip
     duplicate = find_duplicate(db, item.sha256, raw, duration, found.size)
     if duplicate is not None:
         item.duplicate_of_track_id, details["duplicate_tier"] = duplicate
-    recognized: Candidate | None = None
+    recognized: dict[str, Any] | None = None
     poor = poor_tags(meta)
-    if over.title or over.artist or over.album:
+    uncertain = False
+    if over.candidate is not None:
+        recognized = {**over.candidate, "values": _candidate_values(over.candidate)}
+        _apply_values(facts, recognized["values"])
+        if recognized["values"].get("album"):
+            facts.album = str(recognized["values"]["album"])
+        details["source"], poor = "review", False
+        item.score = over.candidate.get("score")
+        details["candidates"] = (item.details or {}).get("candidates") or [over.candidate]
+    elif over.title or over.artist or over.album:
         _apply_values(facts, {"title": over.title, "artists": [over.artist] if over.artist else None,
                               "album": over.album})  # fmt: skip
         if over.album:
             facts.album = over.album
         details["source"], poor = "person", False
-    elif poor and cfg.identify and raw is not None:
+    elif poor and ctx.cfg.identify and raw is not None:
         try:
-            recognized, candidates = identify(db, rcfg, found.path, item.sha256, raw, duration)
+            best, candidates, decision = identify(db, ctx.rcfg, found.path, item.sha256, raw, duration)
         except _Retry as exc:
             item.status, item.error = "failed", f"Recognition is unavailable, will retry: {exc}"[:1000]
             item.details = details
-            return item
+            return None
         details["candidates"] = [c.to_json() for c in candidates]
-        if recognized is not None:
-            _apply_values(facts, recognized.values)
-            details["source"], item.score = "recognition", recognized.score
+        if best is not None:
+            recognized = best.to_json()
+            _apply_values(facts, best.values)
+            details["source"], item.score = "recognition", best.score
+        elif decision == "review":
+            uncertain = True
+            item.score = candidates[0].score
     facts.identified = not poor or recognized is not None
-    details["recognized"] = recognized.to_json() if recognized else None
-    details["changes"] = {name: [old, new] for name, old, new in (
-        ("title", meta.title, facts.title), ("artists", meta.artists, facts.artists),
-        ("album", meta.album, facts.album), ("year", meta.year, facts.year)) if old != new}  # fmt: skip
+    if facts.kind == "audio" and facts.identified and ctx.cfg.lookup_metadata:
+        looked_up = lookup_musicbrainz(db, meta, facts, recognized)
+        if looked_up is not None:
+            details["musicbrainz"] = looked_up
+    facts.genres = canonical_genres(ctx.genres, facts.genres)
+    facts.refresh_album_type()
+    details["recognized"] = recognized
+    details["changes"] = _changes(meta, facts)
     item.details = details
-    if not facts.identified and cfg.unidentified == "quarantine" and not over.allow_unidentified:
-        return quarantine(
-            "unknown_recording", "The file's tags don't say what it is and it wasn't recognized."
-        )
-    if duplicate is not None and cfg.duplicates != "import" and not over.allow_duplicate:
-        if cfg.duplicates == "skip" and not in_quarantine:
+    allow_unknown = over.allow_unidentified or ctx.cfg.unidentified == "import"
+    if uncertain and not allow_unknown:
+        quarantine("uncertain_metadata", "Recognition found possible matches, but none is certain enough to file "
+                                         "it automatically. Pick the right one, or enter the details.")  # fmt: skip
+        return None
+    if not facts.identified and not allow_unknown:
+        quarantine("unknown_recording", "The file's tags don't say what it is and it wasn't recognized.")
+        return None
+    if duplicate is not None and ctx.cfg.duplicates != "import" and not over.allow_duplicate:
+        if ctx.cfg.duplicates == "skip" and not in_quarantine:
             item.status, item.reason = "skipped", "duplicate"
+            return None
+        quarantine("duplicate", "This recording is already in the library.")
+        return None
+    return Analysis(item.id, found, "audio", facts, raw, duration, recognized)
+
+
+def _changes(meta: AudioMetadata, facts: Facts) -> dict[str, list[Any]]:
+    pairs = (("title", meta.title, facts.title), ("artists", meta.artists, facts.artists),
+             ("album", meta.album, facts.album), ("album_artists", meta.album_artists, facts.album_artists),
+             ("year", meta.year, facts.year), ("album_type", None, facts.album_type))  # fmt: skip
+    return {
+        name: [old, new]
+        for name, old, new in pairs
+        if old != new and not (old in (None, []) and new in (None, []))
+    }
+
+
+def place(db: Session, ctx: Context, item: InboxItem, analysis: Analysis, *, overrides: Overrides | None = None,
+          in_quarantine: bool = False) -> InboxItem:  # fmt: skip
+    """Choose the destination, render the template, refuse unsafe destinations and (unless previewing) place and
+    catalog the file."""
+    from sonara.services.videos.service import videos_dir
+
+    over = overrides or Overrides()
+    found, facts = analysis.found, analysis.facts
+    details = dict(item.details or {})
+
+    def quarantine(reason: str, error: str) -> InboxItem:
+        item.details = details
+        return _quarantine(ctx, item, found, reason, error, in_quarantine=in_quarantine)
+
+    root: LibraryRoot | None = None
+    if analysis.kind == "video":
+        base, rule = videos_dir(), None
+        kind, template = routing.template_for(ctx.cfg, facts)
+        claim_root = "videos"
+    else:
+        if analysis.forced_root is not None and over.root_id is None:
+            root = db.get(LibraryRoot, analysis.forced_root[0])
+            rule = analysis.forced_root[1]
+            if not _usable(root):
+                root, rule, skipped = choose_root(db, ctx.cfg, facts, ctx.folder)
+                details["skipped_destinations"] = skipped
+        else:
+            root, rule, skipped = choose_root(db, ctx.cfg, facts, ctx.folder, over.root_id)
+            if skipped:
+                details["skipped_destinations"] = skipped
+        if root is None:
+            item.details = details
+            item.status, item.reason = "failed", "no_library"
+            item.error = (
+                "The library you chose can't receive files." if over.root_id is not None else
+                "No library can receive this file: every matching rule's library and the default library are "
+                "missing, disabled, read-only or not managed. Choose an enabled, writable *managed* library."
+            )  # fmt: skip
             return item
-        return quarantine("duplicate", "This recording is already in the library.")
-    root_id, rule = routing.destination_root_id(cfg, facts)
-    root = _root(db, cfg, over.root_id or root_id)
-    if root is None:
-        item.status, item.reason = "failed", "no_library"
-        item.error = "Choose a writable, enabled *managed* library as the inbox destination."
-        return item
-    kind, template = routing.template_for(cfg, facts)
+        base, claim_root = Path(root.path), str(root.id)
+        kind, template = routing.template_for(ctx.cfg, facts)
+        if analysis.forced_template is not None and facts.identified:
+            kind = analysis.forced_template
+            template = getattr(ctx.cfg.templates, kind, None) or ctx.cfg.templates.default
     relative = routing.render(template, facts, found.path.suffix, added=utcnow().date().isoformat())
-    target = safe_join(Path(root.path), relative)
+    target = safe_join(base, relative)
     details.update(template=kind, rule=rule)
-    item.details = dict(details)
-    key = (root.id, relative.lower())
-    item.destination_root_id, item.destination_path = root.id, relative
-    if target.exists() or key in claimed:
+    if analysis.album_group:
+        details["album_group"] = analysis.album_group
+    item.destination_root_id = root.id if root is not None else None
+    item.destination_path = relative
+    key = (claim_root, relative.lower())
+    if target.exists() or key in ctx.claimed:
         same = (
             target.exists()
             and target.stat().st_size == found.size
             and fileops.checksum(target) == item.sha256
         )
-        if same and cfg.duplicates == "skip" and not in_quarantine:
+        if same and ctx.cfg.duplicates == "skip" and not in_quarantine:
+            item.details = details
             item.status, item.reason = "skipped", "duplicate"
             return item
         return quarantine("duplicate" if same else "conflict",
                           "The same file is already at the destination." if same
                           else f"Another file would be written to {relative}.")  # fmt: skip
-    claimed.add(key)
-    operation = "move" if in_quarantine else cfg.operation
+    ctx.claimed.add(key)
+    operation = "move" if in_quarantine else ctx.folder.operation
     if not _writable(target.parent) or (operation == "move" and not os.access(found.path.parent, os.W_OK)):
         return quarantine("permissions", "Sonara can't write to the destination or remove the original.")
+    details["same_device"] = _same_device(found.path, target)
+    item.details = details
     item.operation = operation
-    if dry_run:
+    if ctx.dry_run:
         item.status = "planned"
         return item
     item.status = "importing"
@@ -504,12 +969,33 @@ def process_file(db: Session, cfg: InboxSettings, rcfg: RecognitionSettings, run
     except (OSError, fileops.TransferError) as exc:
         item.status, item.error = "failed", f"Could not place the file: {exc}"[:1000]
         return item
-    _catalog(db, item, root, target, raw, duration, recognized, over)
+    if analysis.kind == "video":
+        _catalog_video(db, item, target, facts)
+    else:
+        assert root is not None
+        _catalog(db, item, root, target, analysis.raw, analysis.duration, analysis.recognized, over)
     return item
 
 
+def process_file(db: Session, ctx: Context, item: InboxItem, found: Found, *, overrides: Overrides | None = None,
+                 in_quarantine: bool = False) -> InboxItem:  # fmt: skip
+    """Decide what happens to one file and, unless previewing, do it. The item is the journal entry."""
+    analysis = analyze(db, ctx, item, found, overrides=overrides, in_quarantine=in_quarantine)
+    if analysis is None:
+        return item
+    return place(db, ctx, item, analysis, overrides=overrides, in_quarantine=in_quarantine)
+
+
+def _catalog_video(db: Session, item: InboxItem, target: Path, facts: Facts) -> None:
+    from sonara.services.videos import service as videos
+
+    row = videos.process_file(db, target, title=facts.title, artist=", ".join(facts.artists) or None)
+    item.status, item.video_file_id = "imported", row.id
+    db.flush()
+
+
 def _catalog(db: Session, item: InboxItem, root: LibraryRoot, target: Path, raw: Any, duration: float,
-             recognized: Candidate | None, over: Overrides) -> None:  # fmt: skip
+             recognized: dict[str, Any] | None, over: Overrides) -> None:  # fmt: skip
     from sonara.services.discovery.smart import mark_dirty
     from sonara.services.library.ingest import ingest_file
     from sonara.services.recognition import service as recognition
@@ -529,12 +1015,13 @@ def _catalog(db: Session, item: InboxItem, root: LibraryRoot, target: Path, raw:
     from sonara.services import hooks
 
     hooks.emit(db, "track.imported", {"track_id": str(audio.track_id), "source": "inbox"})
-    candidate = recognized.to_json() if recognized else None
+    candidate = dict(recognized) if recognized else None
     if candidate is None and (over.title or over.artist or over.album):
         values = {k: v for k, v in {"title": over.title, "artists": [over.artist] if over.artist else None,
                                     "album": over.album}.items() if v}  # fmt: skip
         candidate = {"key": "person", "provider": "person", "score": 1.0, "values": values}
-    if candidate is not None and audio.track_id is not None:
+    if candidate is not None and audio.track_id is not None and _candidate_values(candidate):
+        candidate["values"] = _candidate_values(candidate)
         job = TrackRecognition(track_id=audio.track_id, reason="inbox", status="matched", candidates=[candidate],
                                best_score=candidate.get("score"), providers=candidate.get("providers") or [])  # fmt: skip
         db.add(job)
@@ -544,28 +1031,116 @@ def _catalog(db: Session, item: InboxItem, root: LibraryRoot, target: Path, raw:
     db.flush()
 
 
+# --- albums -----------------------------------------------------------------------------------------------------
+
+
+def album_dir(relative: str) -> str:
+    """The folder that holds an album: a file's folder, or its parent for disc folders ("CD1", "Disc 2")."""
+    parent = str(PurePosixPath(relative).parent)
+    parent = "" if parent == "." else parent
+    if parent and _DISC_FOLDER.match(PurePosixPath(parent).name):
+        up = str(PurePosixPath(parent).parent)
+        return "" if up == "." else up
+    return parent
+
+
+def _most_common(values: list[Any]) -> Any:
+    present = [v for v in values if v not in (None, "", [], ())]
+    if not present:
+        return None
+    counts = Counter(present)
+    best = max(counts.values())
+    return next(v for v in present if counts[v] == best)  # the first of the most common
+
+
+def consolidate(db: Session, ctx: Context, analyses: list[Analysis]) -> None:
+    """Files of one album (same folder or its disc folders, same album name) share album-level decisions: album
+    artist (or Various Artists when the track artists differ), compilation, disc and track counts, year, release
+    type, primary genre, destination library and template. Only the destination and folder template use them; the
+    files' own tags are cataloged as they are."""
+    groups: dict[tuple[str, str], list[Analysis]] = {}
+    for a in analyses:
+        if a.kind != "audio" or not a.facts.album or not a.facts.identified:
+            continue
+        a.album_key = (album_dir(a.found.relative), fold(a.facts.album))
+        groups.setdefault(a.album_key, []).append(a)
+    for (directory, _album), members in groups.items():
+        if len(members) < 2:
+            continue
+        facts = [m.facts for m in members]
+        album_artists = _most_common([tuple(f.album_artists) for f in facts])
+        various = False
+        if album_artists:
+            shared = list(album_artists)
+        else:
+            firsts = {fold(f.artists[0]) for f in facts if f.artists}
+            if len(firsts) > 1 and not directory:
+                continue  # loose files in the inbox itself: only a shared album name doesn't make them one album
+            if len(firsts) > 1:
+                shared, various = ["Various Artists"], True
+            else:
+                shared = [next(f.artists[0] for f in facts if f.artists)] if firsts else []
+        compilation = various or any(f.compilation or f.various for f in facts)
+        discs = max([f.disc_total or 0 for f in facts] + [f.disc or 0 for f in facts])
+        totals = max([f.track_total or 0 for f in facts])
+        year = _most_common([f.year for f in facts])
+        release_types = _most_common([tuple(f.release_types) for f in facts])
+        genre = _most_common([f.genres[0] for f in facts if f.genres])
+        for f in facts:
+            f.album_artists = list(shared)
+            f.compilation = compilation
+            f.disc_total = discs or f.disc_total
+            f.track_total = totals or f.track_total
+            f.year = year if year is not None else f.year
+            if release_types:
+                f.release_types = list(release_types)
+            if genre:
+                f.genres = [genre, *(g for g in f.genres if g != genre)]
+            f.refresh_album_type()
+        choices: list[tuple[uuid.UUID, str | None]] = []
+        for m in members:
+            root, rule, _skipped = choose_root(db, ctx.cfg, m.facts, ctx.folder)
+            if root is not None:
+                choices.append((root.id, rule))
+        root_choice = _most_common(choices)
+        template_choice = _most_common([routing.template_for(ctx.cfg, m.facts)[0] for m in members])
+        summary = {"files": len(members), "album_artist": ", ".join(shared) or None, "various": various,
+                   "compilation": compilation, "discs": discs or None, "year": year, "genre": genre}  # fmt: skip
+        for m in members:
+            m.forced_root = root_choice
+            m.forced_template = template_choice
+            m.album_group = summary
+
+
 # --- runs ---------------------------------------------------------------------------------------------------------
 
 
-def create_run(db: Session, *, trigger: str, dry_run: bool, actor: User | None) -> InboxRun:
-    run = InboxRun(trigger=trigger, dry_run=dry_run, created_by_id=actor.id if actor else None)
+def create_run(db: Session, *, trigger: str, dry_run: bool, actor: User | None, scope: str = "all",
+               folder_id: uuid.UUID | None = None) -> InboxRun:  # fmt: skip
+    run = InboxRun(trigger=trigger, dry_run=dry_run, created_by_id=actor.id if actor else None, scope=scope,
+                   folder_id=folder_id)  # fmt: skip
     db.add(run)
     db.flush()
     return run
 
 
 def reconcile(db: Session) -> int:
-    """Repair items a crash left "importing": finish them if the file arrived, otherwise mark them failed."""
+    """Repair what a crash left behind: items left "importing" are finished if the file arrived, otherwise marked
+    failed; "planned" items and "running" runs of real runs are marked interrupted."""
+    from sonara.services.videos.service import videos_dir
+
     repaired = 0
     for item in db.scalars(select(InboxItem).where(InboxItem.status == "importing")):
         root = db.get(LibraryRoot, item.destination_root_id) if item.destination_root_id else None
-        source = safe_join(inbox_dir(), item.source_path)
-        target = safe_join(Path(root.path), item.destination_path) if root and item.destination_path else None
+        source = safe_join(source_root(item), item.source_path)
+        base = videos_dir() if item.kind == "video" else (Path(root.path) if root else None)
+        target = (
+            safe_join(base, item.destination_path) if base is not None and item.destination_path else None
+        )
         if target is not None:
             fileops.remove_partials(target)
         if (
-            root is not None
-            and target is not None
+            target is not None
             and target.exists()
             and (item.sha256 is None or fileops.checksum(target) == item.sha256)
         ):
@@ -576,36 +1151,56 @@ def reconcile(db: Session) -> int:
                 and fileops.checksum(source) == item.sha256
             ):
                 source.unlink()
-            _catalog(db, item, root, target, None, 0.0, None, Overrides())
+            if item.kind == "video":
+                _catalog_video(db, item, target, Facts(title=PurePosixPath(item.destination_path or "").stem))
+            elif root is not None:
+                _catalog(db, item, root, target, None, 0.0, None, Overrides())
         else:
             item.status, item.error = (
                 "failed",
                 "Interrupted before the file was placed; it will be tried again.",
             )
         repaired += 1
+    stale = (
+        select(InboxItem)
+        .join(InboxRun, InboxRun.id == InboxItem.run_id)
+        .where(InboxItem.status == "planned", InboxRun.dry_run.is_(False))
+    )
+    for item in db.scalars(stale):
+        item.status, item.error = "failed", "Interrupted before a decision was made; it will be tried again."
+        repaired += 1
+    for run in db.scalars(select(InboxRun).where(InboxRun.status == "running")):
+        run.status, run.finished_at = "failed", utcnow()
+        run.error = run.error or "Interrupted (the worker stopped); files not handled are tried again."
     db.flush()
     return repaired
 
 
-def _cleanup(cfg: InboxSettings, handled_dirs: set[str]) -> None:
-    """Remove the completion markers of fully handled folders, then empty folders (never the inbox itself)."""
-    root = inbox_dir()
+def _cleanup(cfg: InboxSettings, root: Path, handled_dirs: set[str], marker_dirs: set[str]) -> None:
+    """Remove the completion markers of fully handled folders, then the folders this run emptied (and their
+    parents once empty); never other folders, and never the inbox folder itself."""
     if cfg.readiness == "marker":
-        for rel_dir in handled_dirs:
-            with contextlib.suppress(OSError):
+        for rel_dir in marker_dirs:
+            with contextlib.suppress(OSError, PathNotAllowed):
                 safe_join(root, f"{rel_dir}/{cfg.marker_name}" if rel_dir else cfg.marker_name).unlink()
     if not cfg.remove_empty_folders:
         return
-    for directory, _folders, _files in os.walk(root, topdown=False, followlinks=False):
-        path = Path(directory)
-        if path == root:
-            continue
-        with contextlib.suppress(OSError):
-            path.rmdir()  # only succeeds when empty
+    for rel_dir in sorted(handled_dirs, key=lambda d: -d.count("/")):
+        parts = [p for p in rel_dir.split("/") if p]
+        while parts:
+            try:
+                safe_join(root, "/".join(parts)).rmdir()  # only succeeds when empty
+            except (OSError, PathNotAllowed):
+                break
+            parts.pop()
 
 
 def _copy_covers(
-    cfg: InboxSettings, scan_result: Scan, items: list[InboxItem], roots: dict[uuid.UUID, Path]
+    cfg: InboxSettings,
+    operation: str,
+    scan_result: Scan,
+    items: list[InboxItem],
+    roots: dict[uuid.UUID, Path],
 ) -> None:
     """Bring cover images along with the music from their folder (never overwriting)."""
     by_folder: dict[str, set[Path]] = {}
@@ -632,32 +1227,118 @@ def _copy_covers(
                             "could not copy a cover image", extra={"path": image.name}, exc_info=True
                         )
                         copied = False
-            if cfg.operation == "move" and copied:
+            if operation == "move" and copied:
                 with contextlib.suppress(OSError):
                     image.unlink()
 
 
-def _usage(db: Session, items: list[InboxItem]) -> dict[str, Any]:
-    planned = sum(i.size_bytes for i in items if i.status in ("planned", "imported"))
-    additional = sum(
-        i.size_bytes
-        for i in items
-        if i.status in ("planned", "imported") and i.operation in ("copy", "reflink")
-    )
-    free: dict[str, int] = {}
-    for root_id in {i.destination_root_id for i in items if i.destination_root_id}:
-        root = db.get(LibraryRoot, root_id)
-        if root is not None:
-            with contextlib.suppress(OSError):
-                free[str(root_id)] = shutil.disk_usage(root.path).free
-    return {"planned_bytes": planned, "additional_bytes": additional, "free_bytes": free}
+def _space(operation: str | None, same: bool | None, size: int, *, dry_run: bool) -> tuple[int, int]:
+    """(bytes certainly needed at the destination, bytes needed only if reflinks don't work there)."""
+    if operation in ("move", "hardlink"):
+        return (0, 0) if same else (size, 0)
+    if operation == "reflink":
+        if not dry_run:
+            return 0, 0  # done: it shares the original's blocks
+        return (0, size) if same and sys.platform.startswith("linux") else (size, 0)
+    return size, 0
 
 
-def run_pending(run_id: uuid.UUID | None = None, *, trigger: str = "schedule", dry_run: bool = False,
-                budget_s: float = 3300.0) -> dict[str, int]:  # fmt: skip
-    """One pass over the inbox (a queued run, or a scheduled pass that creates its run only if there is work)."""
+def _usage(db: Session, run: InboxRun, items: list[InboxItem]) -> dict[str, Any]:
+    """Disk space per destination (libraries, the music videos folder, quarantine): bytes filed, bytes needed
+    (moves and hard links on the same filesystem need none; across filesystems they're copies), free space, and
+    whether it fits — destinations on one filesystem share its free space."""
+    from sonara.services.videos.service import videos_dir
+
+    dests: dict[str, dict[str, Any]] = {}
+    paths: dict[str, Path] = {}
+    planned = additional = maybe = 0
+    for item in items:
+        details = item.details or {}
+        if item.status in ("planned", "imported", "importing") and item.destination_path:
+            if item.kind == "video":
+                key, kind, path, name = "videos", "videos", videos_dir(), "Music videos"
+            else:
+                root = db.get(LibraryRoot, item.destination_root_id) if item.destination_root_id else None
+                if root is None:
+                    continue
+                key, kind, path, name = str(root.id), "library", Path(root.path), root.name
+            operation = item.operation
+            planned += item.size_bytes
+        elif item.status == "quarantined" and (run.dry_run or item.quarantine_path):
+            key, kind, path, name = "quarantine", "quarantine", quarantine_dir(), "Quarantine"
+            operation = details.get("quarantine_operation")
+        else:
+            continue
+        need, could = _space(operation, details.get("same_device"), item.size_bytes, dry_run=run.dry_run)
+        entry = dests.setdefault(key, {"key": key, "kind": kind, "root_id": key if kind == "library" else None,
+                                       "name": name, "files": 0, "bytes": 0, "additional_bytes": 0,
+                                       "maybe_bytes": 0, "free_bytes": None, "same_device": details.get("same_device")})  # fmt: skip
+        entry["files"] += 1
+        entry["bytes"] += item.size_bytes
+        entry["additional_bytes"] += need
+        entry["maybe_bytes"] += could
+        if entry["same_device"] != details.get("same_device"):
+            entry["same_device"] = None  # mixed
+        additional += need
+        maybe += could
+        paths[key] = path
+    devices: dict[int, list[str]] = {}
+    for key, path in paths.items():
+        probe = path
+        while not probe.exists() and probe != probe.parent:
+            probe = probe.parent
+        with contextlib.suppress(OSError):
+            dests[key]["free_bytes"] = shutil.disk_usage(probe).free
+            devices.setdefault(os.stat(probe).st_dev, []).append(key)
+    for keys in devices.values():  # destinations on one filesystem share its free space
+        need = sum(dests[k]["additional_bytes"] for k in keys)
+        could = sum(dests[k]["maybe_bytes"] for k in keys)
+        for k in keys:
+            free = dests[k]["free_bytes"]
+            dests[k]["fits"] = "yes" if need + could <= free else "maybe" if need <= free else "no"
+            dests[k]["filesystem_needed_bytes"] = need + could
+    for entry in dests.values():
+        entry.setdefault("fits", "unknown")
+    free_by_root = {k: d["free_bytes"] for k, d in dests.items() if d["kind"] == "library"}
+    return {"planned_bytes": planned, "additional_bytes": additional, "maybe_bytes": maybe, "free_bytes": free_by_root,
+            "destinations": sorted(dests.values(), key=lambda d: (d["kind"] != "library", d["name"]))}  # fmt: skip
+
+
+def _nudge(db: Session, folder: Folder, when: float) -> None:
+    """Bring the folder's next scheduled pass forward to when waiting files could be complete."""
+    if not folder.enabled or folder.mode == "manual":
+        return
+    row = db.scalar(select(ScheduledTask).where(
+        ScheduledTask.task_name == "inbox.run",
+        ScheduledTask.entity_id.is_(None) if folder.id is None else ScheduledTask.entity_id == folder.id))  # fmt: skip
+    if row is None or not row.enabled:
+        return
+    at = datetime.fromtimestamp(when + 1, UTC)
+    if at < row.next_run_at:
+        row.next_run_at = max(at, utcnow())
+
+
+def _targets(db: Session, cfg: InboxSettings, run: InboxRun | None, folder_id: uuid.UUID | None,
+             scheduled_main: bool) -> list[Folder]:  # fmt: skip
+    every = folders(db, cfg)
+    if run is not None and run.scope == "folder":
+        return [f for f in every if f.id == run.folder_id]
+    if run is not None and run.scope == "main":
+        return every[:1]
+    if run is not None:
+        return every
+    if folder_id is not None:
+        return [f for f in every if f.id == folder_id and f.enabled]
+    return every[:1] if scheduled_main and every[0].enabled else []
+
+
+def run_pending(run_id: uuid.UUID | None = None, *, folder_id: uuid.UUID | None = None, trigger: str = "schedule",
+                dry_run: bool = False, budget_s: float = 3300.0) -> dict[str, int]:  # fmt: skip
+    """One pass: a queued run, or a scheduled pass over the main inbox or one watched folder (``folder_id``) that
+    creates its run only if there is work."""
     from sonara.services import notifications
     from sonara.services.recognition.service import settings as recognition_settings
+    from sonara.services.videos.service import settings as video_settings
 
     redis = get_redis()
     if not redis.set(_LOCK, "1", nx=True, ex=int(budget_s) + 300):
@@ -677,71 +1358,67 @@ def run_pending(run_id: uuid.UUID | None = None, *, trigger: str = "schedule", d
     try:
         with session_factory() as db:
             cfg, rcfg = settings(db), recognition_settings(db)
+            videos_enabled = video_settings(db).enabled
             run = db.get(InboxRun, run_id) if run_id else None
             dry_run = run.dry_run if run is not None else dry_run
-            if run is None and not cfg.enabled:
+            targets = _targets(db, cfg, run, folder_id, scheduled_main=run_id is None and folder_id is None)
+            if not targets:
+                if run is not None:
+                    run.status, run.error, run.finished_at = (
+                        "failed",
+                        "That folder no longer exists.",
+                        utcnow(),
+                    )
+                    db.commit()
                 return {"disabled": 1}
-            found_problems = problems(db)
-            if found_problems:
+            every = folders(db, cfg)
+            blocked = {f.key: folder_problems(db, f, every) for f in targets}
+            ready_folders = [f for f in targets if not blocked[f.key]]
+            found_problems = [p for f in targets for p in blocked[f.key]]
+            if not ready_folders:
                 if run is not None:
                     run.status, run.error, run.finished_at = "failed", " ".join(found_problems), utcnow()
                     db.commit()
                 return {"misconfigured": 1}
-            inbox_dir().mkdir(parents=True, exist_ok=True)
             if not dry_run:
                 reconcile(db)
                 expire_previews(db)
                 db.commit()
-            result = scan(cfg, record_sizes=not dry_run)
-            todo = [f for f in result.ready if not already_handled(db, f)]
+            plans: list[tuple[Folder, Scan, list[Found]]] = []
+            waiting = 0
+            for folder in ready_folders:
+                if folder.id is None:
+                    folder.path.mkdir(parents=True, exist_ok=True)
+                result = scan(cfg, folder)
+                plans.append(
+                    (folder, result, [f for f in result.ready if not already_handled(db, f, folder)])
+                )
+                waiting += sum(1 for f in result.waiting if not already_handled(db, f, folder))
+                if result.next_check is not None and not dry_run:
+                    _nudge(db, folder, result.next_check)
+            db.commit()
             if run is None:
-                if not todo:
+                if not any(todo for _, _, todo in plans):
                     return {"idle": 1}
-                run = create_run(db, trigger=trigger, dry_run=dry_run, actor=None)
+                one = ready_folders[0]
+                run = create_run(db, trigger=trigger, dry_run=dry_run, actor=None,
+                                 scope="main" if one.id is None else "folder", folder_id=one.id)  # fmt: skip
             run.status, run.started_at = "running", utcnow()
-            counts["waiting"] = len(result.waiting)
-            counts["other_files"] = result.other
+            if found_problems:
+                run.error = "Skipped: " + " ".join(found_problems)
+            counts["waiting"] = waiting
+            counts["other_files"] = sum(r.other for _, r, _ in plans)
             db.commit()
             current_run_id = run.id
-        claimed: set[tuple[uuid.UUID, str]] = set()
-        handled_dirs: set[str] = set()
-        unfinished: set[str] = set()
-        for found in todo:
-            if time.monotonic() - started > budget_s:
-                counts["deferred"] = counts.get("deferred", 0) + 1
-                continue
-            with session_factory() as db:
-                run = db.get(InboxRun, current_run_id)
-                assert run is not None
-                item = InboxItem(run_id=run.id, source_path=found.relative, batch=found.batch, size_bytes=found.size,
-                                 mtime=found.mtime)  # fmt: skip
-                db.add(item)
-                db.flush()
-                try:
-                    process_file(db, cfg, rcfg, run, item, found, claimed, dry_run=dry_run)
-                    db.commit()
-                except Exception as exc:
-                    logger.exception("inbox file failed", extra={"path": found.relative})
-                    db.rollback()
-                    failed = InboxItem(run_id=current_run_id, source_path=found.relative, batch=found.batch,
-                                       size_bytes=found.size, mtime=found.mtime, status="failed",
-                                       error=f"{type(exc).__name__}: {exc}"[:1000])  # fmt: skip
-                    db.add(failed)
-                    db.commit()
-                    item = failed
-                counts[item.status] = counts.get(item.status, 0) + 1
-                handled_dirs.add(found.batch)
-                if item.status in ("failed", "planned", "importing"):
-                    unfinished.add(found.batch)  # keep its marker so the folder is tried again
+            genre_index = Taxonomy.load(db)
+        for folder, result, todo in plans:
+            _run_folder(session_factory, cfg, rcfg, current_run_id, folder, result, todo, counts, started, budget_s,
+                        dry_run=dry_run, genres=genre_index, videos_enabled=videos_enabled)  # fmt: skip
         with session_factory() as db:
             run = db.get(InboxRun, current_run_id)
             assert run is not None
             items = list(db.scalars(select(InboxItem).where(InboxItem.run_id == run.id)))
-            if not dry_run:
-                roots = {r.id: Path(r.path) for r in db.scalars(select(LibraryRoot))}
-                _copy_covers(cfg, result, items, roots)
-                _cleanup(cfg, handled_dirs - unfinished)
-            run.usage = _usage(db, items)
+            run.usage = _usage(db, run, items)
             run.counts = counts
             run.status, run.finished_at = "completed", utcnow()
             imported, quarantined = counts.get("imported", 0), counts.get("quarantined", 0)
@@ -759,6 +1436,100 @@ def run_pending(run_id: uuid.UUID | None = None, *, trigger: str = "schedule", d
     if counts:
         logger.info("inbox run finished", extra=counts)
     return counts
+
+
+def _run_folder(session_factory: Any, cfg: InboxSettings, rcfg: RecognitionSettings, run_id: uuid.UUID,
+                folder: Folder, result: Scan, todo: list[Found], counts: dict[str, int], started: float,
+                budget_s: float, *, dry_run: bool, genres: Taxonomy | None, videos_enabled: bool) -> None:  # fmt: skip
+    """Analyze the folder's ready files album by album, give each album its shared decisions, then place them."""
+    claimed: set[tuple[str, str]] = set()
+    handled_dirs: set[str] = set()
+    handled_batches: set[str] = set()
+    unfinished: set[str] = set()
+    groups: dict[str, list[Found]] = {}
+    for found in todo:
+        groups.setdefault(album_dir(found.relative), []).append(found)
+
+    def count(item: InboxItem, found: Found) -> None:
+        counts[item.status] = counts.get(item.status, 0) + 1
+        parent = str(PurePosixPath(found.relative).parent)
+        handled_dirs.add("" if parent == "." else parent)
+        handled_batches.add(found.batch)
+        if item.status in ("failed", "planned", "importing"):
+            unfinished.add(found.batch)  # keep its marker so the folder is tried again
+
+    def failed(db: Session, found: Found, exc: Exception) -> InboxItem:
+        logger.exception("inbox file failed", extra={"path": found.relative})
+        db.rollback()
+        row = InboxItem(run_id=run_id, folder_id=folder.id, folder_path=folder.stored_path,
+                        source_path=found.relative, batch=found.batch, size_bytes=found.size, mtime=found.mtime,
+                        status="failed", error=f"{type(exc).__name__}: {exc}"[:1000])  # fmt: skip
+        db.add(row)
+        db.commit()
+        return row
+
+    def context(db: Session) -> Context:
+        run = db.get(InboxRun, run_id)
+        assert run is not None
+        return Context(cfg, rcfg, run, folder, dry_run, claimed, genres, videos_enabled)
+
+    for files in groups.values():
+        analyses: list[Analysis] = []
+        for found in files:
+            if time.monotonic() - started > budget_s:
+                counts["deferred"] = counts.get("deferred", 0) + 1
+                unfinished.add(found.batch)
+                continue
+            with session_factory() as db:
+                ctx = context(db)
+                item = InboxItem(run_id=run_id, folder_id=folder.id, folder_path=folder.stored_path,
+                                 source_path=found.relative, batch=found.batch, size_bytes=found.size,
+                                 mtime=found.mtime)  # fmt: skip
+                db.add(item)
+                db.flush()
+                try:
+                    analysis = analyze(db, ctx, item, found)
+                    db.commit()
+                except Exception as exc:
+                    count(failed(db, found, exc), found)
+                    continue
+                if analysis is None:
+                    count(item, found)
+                else:
+                    analyses.append(analysis)
+        if not analyses:
+            continue
+        with session_factory() as db:
+            try:
+                consolidate(db, context(db), analyses)
+            except Exception:
+                logger.exception("could not group an album's files", extra={"folder": folder.key})
+        for analysis in analyses:
+            with session_factory() as db:
+                ctx = context(db)
+                item = db.get(InboxItem, analysis.item_id)
+                assert item is not None
+                try:
+                    place(db, ctx, item, analysis)
+                    db.commit()
+                except Exception as exc:
+                    db.rollback()
+                    logger.exception("inbox file failed", extra={"path": analysis.found.relative})
+                    item = db.get(InboxItem, analysis.item_id)
+                    assert item is not None
+                    item.status, item.error = "failed", f"{type(exc).__name__}: {exc}"[:1000]
+                    db.commit()
+                count(item, analysis.found)
+    if not dry_run:
+        with session_factory() as db:
+            items = list(db.scalars(select(InboxItem).where(InboxItem.run_id == run_id,
+                                                            InboxItem.folder_id.is_(None) if folder.id is None
+                                                            else InboxItem.folder_id == folder.id)))  # fmt: skip
+            roots = {r.id: Path(r.path) for r in db.scalars(select(LibraryRoot))}
+            _copy_covers(cfg, folder.operation, result, items, roots)
+        finished = handled_batches - unfinished
+        _cleanup(cfg, folder.path, {d for d in handled_dirs if d.split("/", 1)[0] in finished or d == ""},
+                 set(finished))  # fmt: skip
 
 
 # --- reading ------------------------------------------------------------------------------------------------------
@@ -806,7 +1577,7 @@ def list_runs(db: Session, *, limit: int, offset: int) -> tuple[list[InboxRun], 
 
 
 def list_items(db: Session, *, run_id: uuid.UUID | None, status: str | None, reason: str | None, limit: int,
-               offset: int) -> tuple[list[InboxItem], int]:  # fmt: skip
+               offset: int, folder_id: uuid.UUID | None = None) -> tuple[list[InboxItem], int]:  # fmt: skip
     base = select(InboxItem)
     if run_id is not None:
         base = base.where(InboxItem.run_id == run_id)
@@ -816,6 +1587,8 @@ def list_items(db: Session, *, run_id: uuid.UUID | None, status: str | None, rea
         base = base.where(InboxItem.status == status)
     if reason:
         base = base.where(InboxItem.reason == reason)
+    if folder_id is not None:
+        base = base.where(InboxItem.folder_id == folder_id)
     total = db.scalar(select(func.count()).select_from(base.subquery())) or 0
     rows = db.scalars(
         base.order_by(InboxItem.created_at.desc(), InboxItem.source_path).limit(limit).offset(offset)
@@ -823,11 +1596,43 @@ def list_items(db: Session, *, run_id: uuid.UUID | None, status: str | None, rea
     return list(rows), int(total)
 
 
+def _waiting_for_library(db: Session) -> int:
+    """Files of the latest real run that wait in the inbox because no library could receive them."""
+    last = db.scalar(
+        select(InboxRun.id).where(InboxRun.dry_run.is_(False)).order_by(InboxRun.created_at.desc()).limit(1)
+    )
+    if last is None:
+        return 0
+    return int(db.scalar(select(func.count()).select_from(InboxItem).where(
+        InboxItem.run_id == last, InboxItem.status == "failed", InboxItem.reason == "no_library")) or 0)  # fmt: skip
+
+
+def folder_status(db: Session, cfg: InboxSettings, folder: Folder, every: list[Folder]) -> dict[str, Any]:
+    from sonara.services.inbox import watch
+
+    root = folder.path
+    result = scan(cfg, folder, limit=10000) if root.is_dir() else Scan([], [], {}, 0)
+    pending = [f for f in result.ready if not already_handled(db, f, folder)]
+    waiting = [
+        f for f in result.waiting if not already_handled(db, f, folder)
+    ]  # copies left behind aren't news
+    return {
+        "id": folder.id, "name": folder.name, "path": str(root), "main": folder.id is None,
+        "enabled": folder.enabled, "mode": folder.mode, "operation": folder.operation,
+        "default_root_id": folder.default_root_id, "exists": root.is_dir(),
+        "writable": root.is_dir() and os.access(root, os.W_OK),
+        "pending": {"ready": len(pending), "waiting": len(waiting), "other_files": result.other,
+                    "bytes": sum(f.size for f in pending + waiting)},
+        "problems": folder_problems(db, folder, every),
+        "watch": watch.state_for(cfg, folder),
+    }  # fmt: skip
+
+
 def status(db: Session) -> dict[str, Any]:
     cfg = settings(db)
-    root = inbox_dir()
-    result = scan(cfg, record_sizes=False, limit=10000) if root.is_dir() else Scan([], [], {}, 0)
-    pending = [f for f in result.ready if not already_handled(db, f)]
+    every = folders(db, cfg)
+    per_folder = [folder_status(db, cfg, f, every) for f in every]
+    main = per_folder[0]
     last = db.scalar(
         select(InboxRun).where(InboxRun.dry_run.is_(False)).order_by(InboxRun.created_at.desc()).limit(1)
     )
@@ -835,12 +1640,15 @@ def status(db: Session) -> dict[str, Any]:
         select(func.count()).select_from(InboxItem).join(InboxRun, InboxRun.id == InboxItem.run_id)
         .where(InboxItem.status == "quarantined", InboxRun.dry_run.is_(False))
     ) or 0  # fmt: skip
+    totals = {
+        k: sum(f["pending"][k] for f in per_folder) for k in ("ready", "waiting", "other_files", "bytes")
+    }
     return {
-        "enabled": cfg.enabled, "mode": cfg.mode, "path": str(root), "exists": root.is_dir(),
-        "writable": root.is_dir() and os.access(root, os.W_OK), "quarantine_path": str(quarantine_dir()),
-        "pending": {"ready": len(pending), "waiting": len(result.waiting), "other_files": result.other,
-                    "bytes": sum(f.size for f in pending + result.waiting)},
-        "quarantined": int(quarantined), "problems": problems(db),
+        "enabled": cfg.enabled, "mode": cfg.mode, "path": main["path"], "exists": main["exists"],
+        "writable": main["writable"], "quarantine_path": str(quarantine_dir()), "pending": totals,
+        "quarantined": int(quarantined), "problems": [p for f in per_folder for p in f["problems"]],
+        "runnable": any(not f["problems"] for f in per_folder), "waiting_for_library": _waiting_for_library(db),
+        "folders": per_folder, "watch": main["watch"],
         "last_run_id": last.id if last else None, "last_run_at": last.finished_at if last else None,
     }  # fmt: skip
 
@@ -858,18 +1666,22 @@ def _quarantined_file(item: InboxItem) -> Path:
 
 
 def retry(db: Session, item: InboxItem, overrides: Overrides) -> InboxItem:
-    """Process a quarantined file again (optionally with corrected details or allowances)."""
+    """Process a quarantined file again (optionally with corrected details, a picked candidate or allowances)."""
     from sonara.services.recognition.service import settings as recognition_settings
+    from sonara.services.videos.service import settings as video_settings
 
     path = _quarantined_file(item)
     run = db.get(InboxRun, item.run_id)
     assert run is not None
     st = path.stat()
-    found = Found(path, item.source_path, item.batch, st.st_size, _mtime(st.st_mtime))
+    found = Found(path, item.source_path, item.batch, st.st_size, _mtime(st.st_mtime),
+                  "unsupported" if kinds.by_name(path.name) != "media" else "media")  # fmt: skip
     item.reason = item.error = None
     item.status = "planned"
-    process_file(db, settings(db), recognition_settings(db), run, item, found, set(), dry_run=False,
-                 overrides=overrides, in_quarantine=True)  # fmt: skip
+    cfg = settings(db)
+    ctx = Context(cfg, recognition_settings(db), run, _item_folder(db, cfg, item), False, set(), Taxonomy.load(db),
+                  video_settings(db).enabled)  # fmt: skip
+    process_file(db, ctx, item, found, overrides=overrides, in_quarantine=True)
     if item.status == "imported":
         item.quarantine_path = None
     elif item.status != "quarantined":
@@ -878,11 +1690,34 @@ def retry(db: Session, item: InboxItem, overrides: Overrides) -> InboxItem:
     return item
 
 
+def review(db: Session, item: InboxItem, key: str, *, root_id: uuid.UUID | None = None,
+           allow_duplicate: bool = False) -> InboxItem:  # fmt: skip
+    """Import a quarantined file as the recognition candidate a person picked (from its ``details.candidates``)."""
+    _quarantined_file(item)
+    candidates = list((item.details or {}).get("candidates") or [])
+    chosen = next((c for c in candidates if isinstance(c, dict) and c.get("key") == key), None)
+    if chosen is None:
+        raise ValidationFailed({"candidate": ["choose one of the suggested recordings"]})
+    if not _candidate_values(chosen):
+        raise ValidationFailed({"candidate": ["this suggestion has no details to use"]})
+    return retry(db, item, Overrides(root_id=root_id, allow_duplicate=allow_duplicate, candidate=chosen))
+
+
 def restore(db: Session, item: InboxItem) -> InboxItem:
-    """Put a quarantined file back where it was in the inbox."""
+    """Put a quarantined file back where it was in the inbox. When the quarantine holds a copy of a file that never
+    left the inbox (``quarantine_operation: "copy"``), the copy is removed instead of making a second file."""
     path = _quarantined_file(item)
-    relative = organize.unique_path(inbox_dir(), item.source_path)
-    fileops.transfer(path, safe_join(inbox_dir(), relative), "move", expected=item.sha256)
+    root = source_root(item)
+    source = safe_join(root, item.source_path)
+    if source.is_file():
+        digest = item.sha256 or fileops.checksum(path)
+        if fileops.checksum(path) == digest and fileops.checksum(source) == digest:
+            path.unlink()  # Sonara's quarantine copy; the original is still in the inbox
+            item.status, item.quarantine_path = "restored", None
+            db.flush()
+            return item
+    relative = organize.unique_path(root, item.source_path)
+    fileops.transfer(path, safe_join(root, relative), "move", expected=item.sha256)
     item.status, item.quarantine_path = "restored", None
     db.flush()
     return item
@@ -899,12 +1734,34 @@ def delete_file(db: Session, item: InboxItem) -> InboxItem:
 # --- rollback -----------------------------------------------------------------------------------------------------
 
 
+def _undo_video(db: Session, item: InboxItem) -> None:
+    from sonara.models import MusicVideo, VideoFile
+
+    row = db.get(VideoFile, item.video_file_id) if item.video_file_id else None
+    if row is None:
+        return
+    video = db.get(MusicVideo, row.video_id) if row.video_id else None
+    db.delete(row)
+    db.flush()
+    if video is not None and video.source_kind in ("local", "upload") and video.source_ref == str(row.id):
+        db.delete(video)
+        db.flush()
+
+
 def _undo_import(db: Session, item: InboxItem) -> None:
-    root = db.get(LibraryRoot, item.destination_root_id) if item.destination_root_id else None
-    if root is None or not item.destination_path:
-        raise Conflict("The destination library is gone.")
-    target = safe_join(Path(root.path), item.destination_path)
-    source = safe_join(inbox_dir(), item.source_path)
+    from sonara.services.videos.service import videos_dir
+
+    if item.kind == "video":
+        base = videos_dir()
+    else:
+        root = db.get(LibraryRoot, item.destination_root_id) if item.destination_root_id else None
+        if root is None:
+            raise Conflict("The destination library is gone.")
+        base = Path(root.path)
+    if not item.destination_path:
+        raise Conflict("The destination is unknown.")
+    target = safe_join(base, item.destination_path)
+    source = safe_join(source_root(item), item.source_path)
     if item.operation == "move":
         if source.exists():
             raise Conflict("A file is already back at the original place.")
@@ -914,6 +1771,10 @@ def _undo_import(db: Session, item: InboxItem) -> None:
         if item.sha256 and fileops.checksum(target) != item.sha256:
             raise Conflict("The imported file has changed since; it was left in place.")
         target.unlink()  # the copy Sonara made; the original never left the inbox
+    if item.kind == "video":
+        _undo_video(db, item)
+        item.status = "rolled_back"
+        return
     audio = db.get(AudioFile, item.audio_file_id) if item.audio_file_id else None
     if audio is not None:
         track_id = audio.track_id
@@ -940,7 +1801,7 @@ def _undo_quarantine(item: InboxItem) -> None:
         item.status = "rolled_back"
         return
     path = safe_join(quarantine_dir(), item.quarantine_path)
-    source = safe_join(inbox_dir(), item.source_path)
+    source = safe_join(source_root(item), item.source_path)
     if path.exists():
         if source.exists():
             if (
@@ -974,7 +1835,7 @@ def rollback(db: Session, run: InboxRun) -> dict[str, int]:
                 else:
                     _undo_quarantine(item)
             undone += 1
-        except (Conflict, OSError, fileops.TransferError) as exc:
+        except (Conflict, OSError, fileops.TransferError, PathNotAllowed) as exc:
             item.error = f"Not rolled back: {exc}"[:1000]
             kept += 1
     if not kept:
@@ -990,8 +1851,11 @@ def rollback(db: Session, run: InboxRun) -> dict[str, int]:
 
 
 def preview_template(db: Session, template: str) -> list[dict[str, str]]:
-    """Where a few library tracks would go under ``template`` (validated first)."""
+    """Where a few library tracks would go under ``template`` (validated first), with every variable filled in as
+    the inbox would fill it (genre and language included)."""
     from sonara.models import Album, Artist
+    from sonara.models.metadata import TrackLanguage
+    from sonara.services.metadata.genres import track_genres
     from sonara.services.settings import validate_template
 
     try:
@@ -999,9 +1863,10 @@ def preview_template(db: Session, template: str) -> list[dict[str, str]]:
     except ValueError as exc:
         raise ValidationFailed({"template": [str(exc)]}) from exc
     out = []
-    tracks = db.scalars(
-        select(Track).where(Track.available.is_(True)).order_by(Track.added_at.desc()).limit(6)
+    tracks = list(
+        db.scalars(select(Track).where(Track.available.is_(True)).order_by(Track.added_at.desc()).limit(6))
     )
+    genres = track_genres(db, [t.id for t in tracks])
     for track in tracks:
         names = dict(
             db.execute(select(Artist.id, Artist.name).where(Artist.id.in_(role_ids(track, "primary")))).all()
@@ -1009,10 +1874,13 @@ def preview_template(db: Session, template: str) -> list[dict[str, str]]:
         album = db.get(Album, track.album_id) if track.album_id else None
         album_artist = db.get(Artist, album.album_artist_id) if album else None
         audio = track.primary_audio_file
+        language = db.scalar(select(TrackLanguage.language).where(TrackLanguage.track_id == track.id)
+                             .order_by(TrackLanguage.confidence.desc(), TrackLanguage.language).limit(1))  # fmt: skip
         facts = Facts(
             title=track.title, artists=list(names.values()), album_artists=[album_artist.name] if album_artist else [],
             album=album.title if album else None, track=track.track_number, disc=track.disc_number,
             disc_total=album.total_discs if album else None, year=track.release_year,
+            genres=[genre.name for genre, _source, _confidence in genres.get(track.id, [])], language=language,
             codec=audio.codec if audio else "", bitrate=audio.bitrate_kbps if audio else None,
             lossless=bool(audio and audio.lossless),
             recording_id=str(track.musicbrainz_recording_id) if track.musicbrainz_recording_id else None,
@@ -1023,5 +1891,6 @@ def preview_template(db: Session, template: str) -> list[dict[str, str]]:
     return out
 
 
-def schedule_interval(cfg: InboxSettings) -> int:
-    return INTERVALS.get(cfg.mode, 300)
+def schedule_interval(cfg: InboxSettings | str) -> int:
+    mode = cfg if isinstance(cfg, str) else cfg.mode
+    return INTERVALS.get(mode, 300)

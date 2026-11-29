@@ -68,6 +68,8 @@ class AudioMetadata:
     composer: str | None = None
     label: str | None = None
     compilation: bool = False
+    # MusicBrainz release types ("album", "single", "ep", "soundtrack", "compilation", "live"…), lower-case
+    release_types: list[str] = field(default_factory=list)
     explicit: bool | None = None
     has_lyrics: bool = False
     lyrics: str | None = None  # plain text
@@ -156,6 +158,17 @@ def _advisory(value: object) -> bool | None:
     return None
 
 
+def _release_types(values: list[str]) -> list[str]:
+    """'album; soundtrack', 'Album/Live' or several values -> ['album', 'soundtrack']."""
+    out: list[str] = []
+    for value in values:
+        for part in re.split(r"[;/,]", value):
+            name = " ".join(part.split()).lower()
+            if name and len(name) <= 40 and name not in out:
+                out.append(name)
+    return out[:8]
+
+
 def _strings(values: object) -> list[str]:
     if values is None:
         return []
@@ -222,6 +235,7 @@ def _from_vorbis(tags: Any, meta: AudioMetadata) -> None:
     meta.composer = first("composer")
     meta.label = first("label", "organization", "publisher")
     meta.compilation = _bool(first("compilation") or "")
+    meta.release_types = _release_types(many("releasetype", "musicbrainz_albumtype"))
     meta.explicit = _advisory(first("itunesadvisory", "explicit") or "")
     meta.lyrics = _long(get.get("lyrics")) or _long(get.get("unsyncedlyrics"))
     meta.synced_lyrics = _long(get.get("syncedlyrics"))
@@ -262,6 +276,7 @@ def _from_id3(tags: Any, meta: AudioMetadata) -> None:
     meta.composer = _first(text("TCOM"))
     meta.label = _first(text("TPUB"))
     meta.compilation = _bool(_first(text("TCMP")) or "")
+    meta.release_types = _release_types(txxx("MusicBrainz Album Type") or txxx("RELEASETYPE"))
     meta.explicit = _advisory(_first(txxx("ITUNESADVISORY")) or "")
     uslt = tags.getall("USLT")
     meta.lyrics = clean(str(uslt[0].text), 100_000) if uslt else None
@@ -313,6 +328,7 @@ def _from_mp4(tags: Any, meta: AudioMetadata) -> None:
     meta.composer = _first(tags.get("\xa9wrt"))
     meta.label = _first(free("LABEL"))
     meta.compilation = bool(tags.get("cpil"))
+    meta.release_types = _release_types(free("MusicBrainz Album Type") or free("RELEASETYPE"))
     rtng = tags.get("rtng")
     meta.explicit = _advisory(rtng[0]) if rtng else None
     meta.lyrics = _long(tags.get("\xa9lyr"))
