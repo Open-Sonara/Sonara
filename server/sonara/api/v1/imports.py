@@ -15,6 +15,7 @@ from sonara.models import ImportBatch, ImportEntry, User
 from sonara.schemas.common import Items, Page, Schema, UTCDateTime
 from sonara.schemas.library import TrackOut
 from sonara.schemas.playlists import PlaylistOut
+from sonara.services.imports import after_match as next_step
 from sonara.services.imports import parsers
 from sonara.services.imports import service as svc
 
@@ -39,6 +40,9 @@ class ImportOut(Schema):
     created_at: UTCDateTime
     finished_at: UTCDateTime | None
     find: dict[str, Any] | None = None
+    # What was chosen to happen after matching: match only, look for sources, or download (see after_match.py).
+    after_match: Literal["match", "find", "download"] = "match"
+    after_match_result: dict[str, int] | None = None
 
     @classmethod
     def from_batch(cls, b: ImportBatch) -> ImportOut:
@@ -59,6 +63,8 @@ class ImportOut(Schema):
             created_at=b.created_at,
             finished_at=b.finished_at,
             find={k: v for k, v in (b.options or {}).get("find", {}).items() if k != "entry_ids"} or None,
+            after_match=(b.options or {}).get("after_match", "match"),
+            after_match_result=(b.options or {}).get("after_match_result"),
         )
 
 
@@ -111,9 +117,13 @@ class FindOut(Schema):
     model_config = {"populate_by_name": True}
 
 
+AfterMatchIn = Literal["match", "find", "download"]
+
+
 class TextImportIn(Schema):
     name: str = Field(min_length=1, max_length=200)
     text: str = Field(min_length=1, max_length=parsers.MAX_BYTES)
+    after_match: AfterMatchIn = "match"
 
 
 class DecisionIn(Schema):
@@ -142,22 +152,28 @@ def import_file(
     user: Importer,
     file: Annotated[UploadFile, File(description="Spotify export JSON, CSV, JSON, M3U/M3U8 or text")],
     name: Annotated[str | None, Form(max_length=200)] = None,
+    after_match: Annotated[AfterMatchIn, Form()] = "match",
 ) -> Items[ImportOut]:
     content = file.file.read(parsers.MAX_BYTES + 1)
     playlists = parsers.detect_and_parse(content, file.filename or "playlist.txt", name=name)
     batches = [svc.create_batch(db, user, pl, source_ref=file.filename) for pl in playlists]
+    for batch in batches:
+        next_step.plan(db, batch, user, after_match)
     return Items(items=[ImportOut.from_batch(b) for b in batches])
 
 
 @router.post("/text", response_model=ImportOut, status_code=status.HTTP_201_CREATED)
 def import_text(body: TextImportIn, db: DB, user: Importer) -> ImportOut:
     playlist = parsers.parse_text(body.text, name=body.name)
-    return ImportOut.from_batch(svc.create_batch(db, user, playlist, source_ref=None))
+    batch = svc.create_batch(db, user, playlist, source_ref=None)
+    next_step.plan(db, batch, user, body.after_match)
+    return ImportOut.from_batch(batch)
 
 
 class SpotifyImportIn(Schema):
     url: str = Field(min_length=1, max_length=2048)
     name: str | None = Field(default=None, max_length=200)
+    after_match: AfterMatchIn = "match"
 
 
 @router.post("/spotify", response_model=ImportOut, status_code=status.HTTP_201_CREATED)
@@ -203,7 +219,9 @@ def import_spotify_url(body: SpotifyImportIn, db: DB, user: Importer) -> ImportO
             for t in remote.tracks
         ],
     )
-    return ImportOut.from_batch(svc.create_batch(db, user, imported, source_ref=remote.url))
+    batch = svc.create_batch(db, user, imported, source_ref=remote.url)
+    next_step.plan(db, batch, user, body.after_match)
+    return ImportOut.from_batch(batch)
 
 
 @router.get("", response_model=Items[ImportOut])

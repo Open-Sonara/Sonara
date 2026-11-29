@@ -115,7 +115,7 @@ test.describe("music services", () => {
     await expect(row).toContainText("E2E Night Drive");
     await expect(row).toContainText("12 tracks · Private mix");
     await row.getByRole("button", { name: "Import E2E Night Drive" }).click();
-    await expect.poll(() => imported).toEqual({ url: "https://tidal.com/browse/playlist/0f1e2d3c-1111-2222-3333-444455556666" });
+    await expect.poll(() => imported).toEqual({ url: "https://tidal.com/browse/playlist/0f1e2d3c-1111-2222-3333-444455556666", after_match: "match" });
     await expect(page).toHaveURL(/\/imports\/e2e-tidal-batch$/);
 
     // The OAuth callback's return: connected, or an error with the reason.
@@ -171,10 +171,13 @@ test.describe("music services", () => {
     await expect(rows.nth(0).getByRole("button", { name: "Show" })).toBeVisible();
     await expect(rows.nth(1)).toContainText("Needs review");
     await expect(rows.nth(2).getByLabel("Preview of Elsewhere")).toHaveAttribute("preload", "none");
+    // A playlist a subscription can't follow is imported once, with the choice of what to do with missing tracks.
+    await expect(page.getByTestId("link-subscribe-offer")).toHaveCount(0);
+    await preview.getByRole("radio", { name: /Look for the missing tracks/ }).click();
     await preview.getByLabel("Import as").fill("E2E renamed");
     await page.getByTestId("link-import-start").click();
     await expect(page).toHaveURL(/\/imports\/e2e-batch$/);
-    expect(imported).toEqual({ url: "https://www.deezer.com/playlist/1", name: "E2E renamed" });
+    expect(imported).toEqual({ url: "https://www.deezer.com/playlist/1", name: "E2E renamed", after_match: "find" });
 
     await page.goto("/imports");
     await page.getByTestId("link-import-url").fill("https://open.spotify.com/playlist/abc");

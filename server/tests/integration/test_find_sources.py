@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import uuid
 from typing import Any
 
 import pytest
@@ -165,3 +166,98 @@ def test_find_permissions_and_busy_state(app: Any, spotify_import: dict[str, Any
         r = fan.post(f"/api/v1/imports/{own['id']}/find", json={"all_unmatched": True, "download": True})
         assert r.status_code == 403
         assert fan.post(f"/api/v1/imports/{own['id']}/find", json={"all_unmatched": True}).status_code == 202
+
+
+# --- choosing at creation what happens after matching ----------------------------------------------------------
+
+
+CSV_TWO_MISSING = ("Track Name,Artist Name(s),Album Name,Track Duration (ms)\n"
+                   "Neon Rain,Nova Lines,Night Signals,215000\nGlass Garden,Kestrel,Field Notes,198000\n")  # fmt: skip
+
+
+def _sources(fake: FakeProvider) -> None:
+    fake.add(OFFICIAL, "Neon Rain", uploader="Nova Lines - Topic", artist="Nova Lines", track="Neon Rain",
+             duration_s=215)  # fmt: skip
+    fake.add(CLIP, "Kestrel - Glass Garden (Official Video)", uploader="KestrelVEVO", duration_s=236)
+    fake.search_results = {"nova lines neon rain": [OFFICIAL], "kestrel glass garden": [CLIP]}
+
+
+def test_import_can_look_for_missing_tracks_after_matching(setup: dict[str, Any], fake: FakeProvider,
+                                                           db: Session) -> None:  # fmt: skip
+    admin: ApiClient = setup["admin"]
+    _sources(fake)
+    r = admin.post("/api/v1/imports/file", files={"file": ("mix.csv", CSV_TWO_MISSING.encode())},
+                   data={"after_match": "find"})  # fmt: skip
+    assert r.status_code == 201, r.text
+    batch = r.json()["items"][0]
+    assert batch["after_match"] == "find"
+    run_queued(db)  # matching, which queues the source search by itself
+    info = admin.get(f"/api/v1/imports/{batch['id']}").json()
+    assert info["state"] == "queued" and info["find"]["auto"] is True
+    run_queued(db)  # the search
+    info = admin.get(f"/api/v1/imports/{batch['id']}").json()
+    assert info["state"] == "ready"
+    assert info["find"]["found"] == 1 and info["find"]["queued"] == 0
+    assert fake.acquired == []
+    # It runs once: matching again (retry) doesn't search again.
+    assert admin.post(f"/api/v1/imports/{batch['id']}/retry").status_code == 200
+    searches = len(fake.searches)
+    assert import_service.run_matching(uuid.UUID(batch["id"])) == "ready"
+    assert len(fake.searches) == searches
+
+
+def test_import_can_download_missing_tracks_after_matching(setup: dict[str, Any], fake: FakeProvider,
+                                                           db: Session) -> None:  # fmt: skip
+    admin: ApiClient = setup["admin"]
+    _sources(fake)
+    grant(admin, "provider")
+    r = admin.post("/api/v1/imports/file", files={"file": ("wanted.csv", CSV_TWO_MISSING.encode())},
+                   data={"after_match": "download"})  # fmt: skip
+    batch = r.json()["items"][0]
+    assert batch["after_match"] == "download"
+    run_queued(db)
+    run_queued(db)
+    info = admin.get(f"/api/v1/imports/{batch['id']}").json()
+    assert info["find"]["queued"] == 1  # only the confident match; the music video waits for review
+    assert run_jobs(db) == ["completed"]
+    assert fake.acquired == [OFFICIAL]
+
+
+def test_youtube_import_downloads_its_own_missing_videos(setup: dict[str, Any], fake: FakeProvider,
+                                                         db: Session) -> None:  # fmt: skip
+    from sonara.providers.acquisition import youtube
+    from sonara.providers.acquisition.base import CollectionInfo
+    from tests.integration.fakes import PLAYLIST, V1, V2
+
+    admin: ApiClient = setup["admin"]
+    fake.add(V1, "Midnight City", uploader="M83 - Topic", artist="M83", track="Midnight City", duration_s=200)
+    fake.add(V2, "Nova Lines - Afterglow", uploader="Nova Lines")
+    fake.collection = CollectionInfo(ref=youtube.playlist(PLAYLIST), title="Fresh Finds", uploader="Me",
+                                     entries=[fake.media[V1], fake.media[V2]])  # fmt: skip
+    grant(admin, "playlist", f"https://www.youtube.com/playlist?list={PLAYLIST}")
+    r = admin.post("/api/v1/imports/youtube", json={"url": f"https://www.youtube.com/playlist?list={PLAYLIST}",
+                                                    "after_match": "download"})  # fmt: skip
+    assert r.status_code == 201, r.text
+    run_queued(db)
+    info = admin.get(f"/api/v1/imports/{r.json()['id']}").json()
+    assert info["state"] == "ready"
+    assert info["after_match_result"] == {"queued": 1, "already_present": 0, "not_authorized": 0}
+    assert fake.searches == []  # the playlist's own video, no search
+    assert run_jobs(db) == ["completed"]
+    assert fake.acquired == [V2]
+
+
+def test_after_match_choice_is_checked_up_front(app: Any, setup: dict[str, Any]) -> None:
+    admin: ApiClient = setup["admin"]
+    bad = admin.post("/api/v1/imports/text", json={"name": "X", "text": "A - B", "after_match": "everything"})
+    assert bad.status_code == 422
+    admin.post("/api/v1/users", json={"username": "fan", "password": "fan-password1", "roles": ["user"]})
+    with TestClient(app, base_url="http://testserver") as c:
+        fan = login(c, "fan", "fan-password1")
+        # Downloading needs the permission; looking for sources doesn't.
+        r = fan.post(
+            "/api/v1/imports/text", json={"name": "Mine", "text": "A - B", "after_match": "download"}
+        )
+        assert r.status_code == 403
+        r = fan.post("/api/v1/imports/text", json={"name": "Mine", "text": "A - B", "after_match": "find"})
+        assert r.status_code == 201

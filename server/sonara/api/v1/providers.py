@@ -46,9 +46,14 @@ class ProviderPatch(Schema):
     enabled: bool
 
 
+SUBSCRIBABLE_PROVIDERS = ("youtube", "spotify", "jamendo", "internet_archive", "soundcloud")
+
+
 class LinkIn(Schema):
     url: str = Field(min_length=8, max_length=2000)
     name: str | None = Field(default=None, max_length=200)
+    # Only for importing: what to do once matching is done (see services/imports/after_match.py).
+    after_match: Literal["match", "find", "download"] = "match"
 
 
 class HistoryImportIn(Schema):
@@ -97,14 +102,32 @@ def search(
 
 @router.post("/integrations/resolve")
 def resolve(body: LinkIn, db: DB, user: Importer) -> dict[str, Any]:
-    """What a music link contains and how it matches your library (nothing is changed)."""
-    return _run(providers.preview, db, user, body.url)
+    """What a music link contains and how it matches your library (nothing is changed).
+
+    ``subscribable`` says whether the link can also be followed as a subscription (a playlist, channel or feed
+    Sonara can check on a schedule), so the page can offer "Subscribe instead"."""
+    from sonara.core.errors import ValidationFailed
+    from sonara.services import subscriptions
+
+    out = _run(providers.preview, db, user, body.url)
+    out["subscribable"] = out.get("provider") == "feeds"
+    # Only collections of services a subscription can follow; checked without fetching anything else.
+    if out.get("kind") in ("playlist", "artist") and out.get("provider") in SUBSCRIBABLE_PROVIDERS:
+        try:
+            subscriptions.parse_link(db, user, body.url)
+            out["subscribable"] = True
+        except ValidationFailed:
+            pass
+    return out
 
 
 @router.post("/integrations/import", status_code=status.HTTP_201_CREATED)
 def import_link(body: LinkIn, db: DB, user: Importer, ip: ClientIP) -> dict[str, Any]:
     """Import a link as a playlist import (matching, review and apply work as for any import)."""
+    from sonara.services.imports import after_match
+
     batch = _run(providers.import_url, db, user, body.url, body.name)
+    after_match.plan(db, batch, user, body.after_match)
     audit.record(db, "imports.link", actor=user, target_type="import_batch", target_id=batch.id, ip_address=ip,
                  details={"source": batch.source_type})  # fmt: skip
     return {"batch_id": batch.id, "name": batch.name, "source_type": batch.source_type, "total": batch.total}

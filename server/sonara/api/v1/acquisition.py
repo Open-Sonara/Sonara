@@ -129,6 +129,7 @@ class YouTubeImportIn(Schema):
     url: str = Field(min_length=1, max_length=2048)
     name: str | None = Field(default=None, max_length=200)
     limit: int = Field(default=500, ge=1, le=5000)
+    after_match: Literal["match", "find", "download"] = "match"
 
 
 class AcquireEntriesIn(Schema):
@@ -314,6 +315,9 @@ def import_youtube(body: YouTubeImportIn, db: DB, user: Importer) -> dict[str, o
     batch = import_service.create_batch(db, user, playlist, source_ref=ref.canonical_url)
     batch.options = {"provider": provider.id, "kind": ref.kind, "id": ref.id}
     db.flush()
+    from sonara.services.imports import after_match
+
+    after_match.plan(db, batch, user, body.after_match)
     return ImportOut.from_batch(batch).model_dump(mode="json")
 
 
@@ -347,39 +351,10 @@ def acquire_entry(
 def acquire_entries(
     batch_id: uuid.UUID, body: AcquireEntriesIn, db: DB, user: Requester
 ) -> AcquireEntriesOut:
-    from sqlalchemy import select
-
-    from sonara.core.errors import Forbidden
-    from sonara.models import ImportEntry
+    from sonara.services.imports import after_match
 
     batch = import_service.get_batch(db, user, batch_id)
-    stmt = select(ImportEntry).where(
-        ImportEntry.batch_id == batch.id,
-        (ImportEntry.found_url.isnot(None)) | (ImportEntry.source_url.ilike("%youtu%")),
-    )
-    if body.all_unmatched:
-        stmt = stmt.where(ImportEntry.status.in_(("unmatched", "review")))
-    elif body.entry_ids:
-        stmt = stmt.where(ImportEntry.id.in_(body.entry_ids))
-    else:
-        raise ValidationFailed({"entry_ids": ["choose entries or set all_unmatched"]})
-    via = batch.options.get("id") if batch.options.get("kind") == "playlist" else None
-    queued = present = refused = 0
-    jobs = []
-    for entry in db.scalars(stmt.order_by(ImportEntry.position)):
-        try:
-            url = entry.found_url or entry.source_url or ""
-            result = svc.request(db, user, url, import_entry_id=entry.id, via_playlist_id=via,
-                                 title_hint=entry.title, artist_hint=entry.artists[0] if entry.artists else None)  # fmt: skip
-        except Forbidden:
-            refused += 1
-            continue
-        except ValidationFailed:
-            refused += 1
-            continue
-        if result.job.state == "skipped":
-            present += 1
-        elif result.created:
-            queued += 1
-        jobs.append(DownloadOut.from_job(result.job))
-    return AcquireEntriesOut(queued=queued, already_present=present, not_authorized=refused, jobs=jobs)
+    result = after_match.acquire_entries(db, batch, user, entry_ids=list(body.entry_ids),
+                                         all_unmatched=body.all_unmatched)  # fmt: skip
+    return AcquireEntriesOut(queued=result.queued, already_present=result.already_present,
+                             not_authorized=result.not_authorized, jobs=[DownloadOut.from_job(j) for j in result.jobs])  # fmt: skip

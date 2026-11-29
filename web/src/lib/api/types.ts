@@ -840,7 +840,14 @@ export interface PlaylistImport {
   finished_at: ISODateTime | null;
   /** Progress of the last "Find on YouTube" run, if any. */
   find?: ImportFindProgress | null;
+  /** What was chosen at creation to happen once matching is done. */
+  after_match?: ImportAfterMatch;
+  /** Downloads requested by "download" on a YouTube playlist import (its own videos). */
+  after_match_result?: { queued: number; already_present: number; not_authorized: number } | null;
 }
+
+/** One-time imports: match only, then look for the missing tracks, or download them too. */
+export type ImportAfterMatch = "match" | "find" | "download";
 
 export interface ImportFindProgress {
   total: number;
@@ -851,6 +858,8 @@ export interface ImportFindProgress {
   download: boolean;
   finished?: boolean;
   requested_by?: UUID;
+  /** Started by itself after matching (the import's after_match choice). */
+  auto?: boolean;
 }
 
 export interface FoundCandidate {
@@ -2764,6 +2773,8 @@ export interface LinkPreview {
   counts: { matched: number; review: number; unmatched: number };
   items: { track: ServiceTrack; match: { status: "matched" | "review" | "unmatched"; track_id: string | null; score: number | null; identifier: string | null } }[];
   importable: boolean;
+  /** The link can also be followed as a subscription (a playlist, channel or feed checked on a schedule). */
+  subscribable?: boolean;
 }
 
 export interface TrackIdentifiers {

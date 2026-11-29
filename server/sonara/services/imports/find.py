@@ -121,6 +121,7 @@ def request_find(
     entry_ids: Sequence[uuid.UUID],
     all_unmatched: bool,
     download: bool,
+    auto: bool = False,
 ) -> int:
     if batch.state in ("queued", "matching"):
         raise Conflict("This import is already being processed.")
@@ -137,12 +138,29 @@ def request_find(
     batch.options = {
         **(batch.options or {}),
         "find": {"entry_ids": ids, "download": download, "requested_by": str(user.id), "total": len(ids),
-                 "done": 0, "found": 0, "queued": 0, "not_authorized": 0},
+                 "done": 0, "found": 0, "queued": 0, "not_authorized": 0, "auto": auto},
     }  # fmt: skip
     batch.state, batch.heartbeat_at = "queued", utcnow()
     db.flush()
     dispatch.enqueue_after_commit(db, "imports.find_sources", queue="default", batch_id=str(batch.id))
     return len(ids)
+
+
+def _notify_found(db: Session, batch: ImportBatch, counters: dict[str, int], *, download: bool) -> None:
+    """The import's notification when matching was followed by a source search chosen at creation."""
+    from sonara.services import notifications
+
+    parts = [f"{batch.matched} in your library"]
+    if counters["found"]:
+        parts.append(f"sources found for {counters['found']}")
+    if download and counters["queued"]:
+        parts.append(f"{counters['queued']} downloading")
+    if download and counters["not_authorized"]:
+        parts.append(f"{counters['not_authorized']} not from an authorized source")
+    if batch.review:
+        parts.append(f"{batch.review} to review")
+    notifications.notify(db, batch.owner_id, "imports", f"Import “{batch.name}” is ready",
+                         ", ".join(parts) + ".", data={"import_id": str(batch.id)})  # fmt: skip
 
 
 def run_find(batch_id: uuid.UUID) -> str:
@@ -218,6 +236,8 @@ def run_find(batch_id: uuid.UUID) -> str:
             recount(db, batch)
             batch.state = "applied" if batch.playlist_id else "ready"
             batch.options = {**(batch.options or {}), "find": {**job, **counters, "finished": True}}
+            if job.get("auto"):
+                _notify_found(db, batch, counters, download=bool(job.get("download")))
             db.commit()
             return batch.state
         except Exception as exc:

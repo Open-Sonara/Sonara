@@ -7,6 +7,7 @@ import { ExternalLink, FileUp, Upload } from "lucide-react";
 import { useRef, useState, type DragEvent, type FormEvent } from "react";
 import { FormAlert } from "@/components/auth/form-alert";
 import { DemoAware } from "@/components/demo/demo-reason";
+import { AfterMatchField } from "@/components/imports/after-match-field";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { NumberInput } from "@/components/ui/fields";
@@ -18,7 +19,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { importsApi, spotifyApi } from "@/lib/api/endpoints";
 import { errorMessage, isApiError } from "@/lib/api/errors";
 import { queryKeys } from "@/lib/api/query-keys";
-import type { PlaylistImport } from "@/lib/api/types";
+import type { ImportAfterMatch, PlaylistImport } from "@/lib/api/types";
 import { isSpotifyPlaylistLink, spotifyAccountState, spotifyErrorMessage, type SpotifyAccountState } from "@/lib/integrations/spotify";
 import { formatBytes } from "@/lib/utils/format";
 import { cn } from "@/lib/utils";
@@ -28,6 +29,13 @@ export const MAX_IMPORT_TRACKS = 10_000;
 const ACCEPT = ".json,.csv,.tsv,.m3u,.m3u8,.txt";
 
 type Tab = "file" | "text" | "youtube" | "spotify";
+
+/** Every form asks the same question: what to do with the tracks that aren't in your library. */
+interface NextStep {
+  afterMatch: ImportAfterMatch;
+  onAfterMatch: (value: ImportAfterMatch) => void;
+}
+type FormProps = { onCreated: (items: PlaylistImport[]) => void } & NextStep;
 
 function Formats() {
   return (
@@ -48,14 +56,14 @@ function Formats() {
   );
 }
 
-function FileImport({ onCreated }: { onCreated: (items: PlaylistImport[]) => void }) {
+function FileImport({ onCreated, afterMatch, onAfterMatch }: FormProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<File | null>(null);
   const [name, setName] = useState("");
   const [dragging, setDragging] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const upload = useMutation({
-    mutationFn: () => importsApi.uploadFile(file!, name.trim() || undefined),
+    mutationFn: () => importsApi.uploadFile(file!, name.trim() || undefined, afterMatch),
     onSuccess: (result) => onCreated(result.items),
     onError: (err) => setError(isApiError(err) ? (err.fieldErrors.file ?? err.message) : errorMessage(err)),
   });
@@ -125,6 +133,7 @@ function FileImport({ onCreated }: { onCreated: (items: PlaylistImport[]) => voi
         {(control) => <Input {...control} value={name} onChange={(e) => setName(e.target.value)} />}
       </FormField>
       <Formats />
+      <AfterMatchField value={afterMatch} onChange={onAfterMatch} />
       <DialogFooter>
         <Button type="submit" disabled={upload.isPending || !file}>
           {upload.isPending ? "Uploading…" : "Import file"}
@@ -134,13 +143,13 @@ function FileImport({ onCreated }: { onCreated: (items: PlaylistImport[]) => voi
   );
 }
 
-function TextImport({ onCreated }: { onCreated: (items: PlaylistImport[]) => void }) {
+function TextImport({ onCreated, afterMatch, onAfterMatch }: FormProps) {
   const [name, setName] = useState("");
   const [text, setText] = useState("");
   const [errors, setErrors] = useState<Record<string, string>>({});
   const lines = text.split(/\r?\n/).filter((l) => l.trim()).length;
   const create = useMutation({
-    mutationFn: () => importsApi.text({ name: name.trim(), text }),
+    mutationFn: () => importsApi.text({ name: name.trim(), text, after_match: afterMatch }),
     onSuccess: (created) => onCreated([created]),
     onError: (err) => setErrors(isApiError(err) && Object.keys(err.fields).length ? err.fieldErrors : { form: errorMessage(err) }),
   });
@@ -178,6 +187,7 @@ function TextImport({ onCreated }: { onCreated: (items: PlaylistImport[]) => voi
           />
         )}
       </FormField>
+      <AfterMatchField value={afterMatch} onChange={onAfterMatch} />
       <DialogFooter>
         <Button type="submit" disabled={create.isPending}>
           {create.isPending ? "Importing…" : "Import list"}
@@ -187,13 +197,13 @@ function TextImport({ onCreated }: { onCreated: (items: PlaylistImport[]) => voi
   );
 }
 
-function YoutubeImport({ onCreated }: { onCreated: (items: PlaylistImport[]) => void }) {
+function YoutubeImport({ onCreated, afterMatch, onAfterMatch }: FormProps) {
   const [url, setUrl] = useState("");
   const [name, setName] = useState("");
   const [limit, setLimit] = useState<number>(Number.NaN);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const create = useMutation({
-    mutationFn: () => importsApi.youtube({ url: url.trim(), name: name.trim() || undefined, limit: Number.isFinite(limit) ? limit : undefined }),
+    mutationFn: () => importsApi.youtube({ url: url.trim(), name: name.trim() || undefined, limit: Number.isFinite(limit) ? limit : undefined, after_match: afterMatch }),
     onSuccess: (created) => onCreated([created]),
     onError: (err) => setErrors(isApiError(err) && Object.keys(err.fields).length ? err.fieldErrors : { form: errorMessage(err) }),
   });
@@ -225,6 +235,7 @@ function YoutubeImport({ onCreated }: { onCreated: (items: PlaylistImport[]) => 
       <p className="text-xs text-muted-foreground">
         Sonara reads only titles and artists to match against your library. Downloading anything that isn’t found requires an administrator to authorize the playlist or channel.
       </p>
+      <AfterMatchField value={afterMatch} onChange={onAfterMatch} youtube />
       <DialogFooter>
         <DemoAware feature="outbound" className="justify-end">
           {(demo) => (
@@ -278,12 +289,12 @@ function SpotifyExportSteps({ onUpload, connected }: { onUpload: () => void; con
   );
 }
 
-function SpotifyLinkImport({ onCreated }: { onCreated: (items: PlaylistImport[]) => void }) {
+function SpotifyLinkImport({ onCreated, afterMatch, onAfterMatch }: FormProps) {
   const [url, setUrl] = useState("");
   const [name, setName] = useState("");
   const [errors, setErrors] = useState<Record<string, string>>({});
   const create = useMutation({
-    mutationFn: () => importsApi.spotify({ url: url.trim(), name: name.trim() || undefined }),
+    mutationFn: () => importsApi.spotify({ url: url.trim(), name: name.trim() || undefined, after_match: afterMatch }),
     onSuccess: (created) => onCreated([created]),
     onError: (err) => {
       const fields = isApiError(err) ? err.fieldErrors : {};
@@ -316,6 +327,7 @@ function SpotifyLinkImport({ onCreated }: { onCreated: (items: PlaylistImport[])
       <FormField label="Name" optional hint="Defaults to the playlist’s name on Spotify.">
         {(control) => <Input {...control} value={name} onChange={(e) => setName(e.target.value)} />}
       </FormField>
+      <AfterMatchField value={afterMatch} onChange={onAfterMatch} />
       <DialogFooter>
         <Button type="submit" disabled={create.isPending}>
           {create.isPending ? "Reading playlist…" : "Import from Spotify"}
@@ -340,7 +352,7 @@ const CONNECT_NOTES: Record<Exclude<SpotifyAccountState, "connected">, { text: s
   },
 };
 
-function SpotifyImport({ onCreated, onUpload, onNavigate }: { onCreated: (items: PlaylistImport[]) => void; onUpload: () => void; onNavigate: () => void }) {
+function SpotifyImport({ onCreated, onUpload, onNavigate, afterMatch, onAfterMatch }: FormProps & { onUpload: () => void; onNavigate: () => void }) {
   const status = useQuery({ queryKey: queryKeys.spotifyStatus, queryFn: spotifyApi.status });
   const state: SpotifyAccountState | null = status.data ? spotifyAccountState(status.data) : null;
   const connected = state === "connected";
@@ -349,7 +361,7 @@ function SpotifyImport({ onCreated, onUpload, onNavigate }: { onCreated: (items:
       {status.isPending ? (
         <Skeleton className="h-24" />
       ) : connected ? (
-        <SpotifyLinkImport onCreated={onCreated} />
+        <SpotifyLinkImport onCreated={onCreated} afterMatch={afterMatch} onAfterMatch={onAfterMatch} />
       ) : (
         <div className="flex flex-wrap items-center gap-3 rounded-xl border bg-background/40 p-3" data-testid="spotify-not-connected">
           <p className="min-w-0 flex-1 basis-56">
@@ -380,6 +392,8 @@ function NewImportBody({ onDone }: { onDone: () => void }) {
   const queryClient = useQueryClient();
   const [tab, setTab] = useState<Tab>("file");
   const [created, setCreated] = useState<PlaylistImport[] | null>(null);
+  const [afterMatch, setAfterMatch] = useState<ImportAfterMatch>("match");
+  const next = { afterMatch, onAfterMatch: setAfterMatch };
 
   const onCreated = (items: PlaylistImport[]) => {
     void queryClient.invalidateQueries({ queryKey: queryKeys.imports });
@@ -419,7 +433,10 @@ function NewImportBody({ onDone }: { onDone: () => void }) {
     <>
       <DialogHeader>
         <DialogTitle>New import</DialogTitle>
-        <DialogDescription>Bring a playlist in and match it against your library. Nothing is downloaded unless you ask.</DialogDescription>
+        <DialogDescription>
+          Brings a playlist in once, as it is today: Sonara matches each track against your library, you review the uncertain ones, then it becomes a Sonara playlist.
+          Nothing is downloaded unless you choose it below.
+        </DialogDescription>
       </DialogHeader>
       <Tabs value={tab} onValueChange={(v) => setTab(v as Tab)} className="min-w-0 gap-4">
         <TabsList className="scrollbar-thin h-9 w-full justify-start overflow-x-auto overflow-y-hidden">
@@ -429,16 +446,16 @@ function NewImportBody({ onDone }: { onDone: () => void }) {
           <TabsTrigger value="spotify" className="flex-none">Spotify</TabsTrigger>
         </TabsList>
         <TabsContent value="file">
-          <FileImport onCreated={onCreated} />
+          <FileImport onCreated={onCreated} {...next} />
         </TabsContent>
         <TabsContent value="text">
-          <TextImport onCreated={onCreated} />
+          <TextImport onCreated={onCreated} {...next} />
         </TabsContent>
         <TabsContent value="youtube">
-          <YoutubeImport onCreated={onCreated} />
+          <YoutubeImport onCreated={onCreated} {...next} />
         </TabsContent>
         <TabsContent value="spotify">
-          <SpotifyImport onCreated={onCreated} onUpload={() => setTab("file")} onNavigate={onDone} />
+          <SpotifyImport onCreated={onCreated} onUpload={() => setTab("file")} onNavigate={onDone} {...next} />
         </TabsContent>
       </Tabs>
     </>

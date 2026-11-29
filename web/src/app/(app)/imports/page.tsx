@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
-import { Import, Plus } from "lucide-react";
+import { Import, Plus, Rss } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
 import { ImportStateBadge, MatchBar } from "@/components/imports/import-badges";
@@ -59,7 +59,8 @@ function ImportsList() {
     <div className="grid min-w-0 gap-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="max-w-2xl text-sm text-muted-foreground">
-          Bring a playlist in once from a Spotify export, CSV or M3U file, a pasted list or YouTube, and match it against your library.
+          Start from a Spotify export, a CSV or M3U file, a pasted list, or a YouTube or Spotify playlist. You choose whether Sonara looks for or downloads
+          the tracks you don’t have.
         </p>
         <Button onClick={() => setCreating(true)}>
           <Plus aria-hidden /> New import
@@ -73,7 +74,7 @@ function ImportsList() {
         <EmptyState
           icon={Import}
           title="No imports yet"
-          description="Import a playlist to see which tracks you already have. You review uncertain matches, then turn it into a playlist."
+          description="An import shows which of a playlist’s tracks you already have. You check the uncertain matches, then save it as a Sonara playlist."
           action={
             <Button onClick={() => setCreating(true)}>
               <Plus aria-hidden /> New import
@@ -102,13 +103,29 @@ function ImportsArea() {
   const tab: Tab = TABS.includes(requested as Tab) ? (requested as Tab) : "imports";
   return (
     <div className="grid min-w-0 gap-4 pt-4">
-      <PageHeader title="Imports" description="Playlists from elsewhere, matched against your library." className="pb-2" />
+      <PageHeader title="Imports" description="Bring playlists from other services and files into Sonara, once or on a schedule." className="pb-2" />
       <LinkImport />
       <ModuleImportProviders />
       <Tabs value={tab} onValueChange={(v) => router.replace(v === "imports" ? "/imports" : `/imports?tab=${v}`, { scroll: false })} className="min-w-0 gap-5">
-        <TabsList>
-          <TabsTrigger value="imports">One-time imports</TabsTrigger>
-          <TabsTrigger value="subscriptions">Subscriptions</TabsTrigger>
+        <TabsList className="grid h-auto w-full gap-1.5 p-1.5 group-data-horizontal/tabs:h-auto sm:grid-cols-2" aria-label="Kind of import">
+          <TabsTrigger value="imports" className="h-auto items-start justify-start gap-3 rounded-lg px-3 py-2.5 text-left whitespace-normal" data-testid="tab-imports">
+            <Import aria-hidden className="mt-0.5" />
+            <span className="grid gap-0.5">
+              <span>Import once</span>
+              <span className="text-xs font-normal text-muted-foreground">
+                Copies a playlist as it is today. Later changes to the original aren’t followed.
+              </span>
+            </span>
+          </TabsTrigger>
+          <TabsTrigger value="subscriptions" className="h-auto items-start justify-start gap-3 rounded-lg px-3 py-2.5 text-left whitespace-normal" data-testid="tab-subscriptions">
+            <Rss aria-hidden className="mt-0.5" />
+            <span className="grid gap-0.5">
+              <span>Subscriptions</span>
+              <span className="text-xs font-normal text-muted-foreground">
+                Keeps following a playlist, channel or feed, and adds what’s new on a schedule.
+              </span>
+            </span>
+          </TabsTrigger>
         </TabsList>
         <TabsContent value="imports" className="min-w-0">
           <ImportsList />

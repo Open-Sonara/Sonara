@@ -6,7 +6,10 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { toast } from "sonner";
+import { DemoAware } from "@/components/demo/demo-reason";
+import { AfterMatchField } from "@/components/imports/after-match-field";
 import { LibraryTrackLink } from "@/components/inbox/inbox-shared";
+import { NewSubscriptionDialog } from "@/components/subscriptions/new-subscription-dialog";
 import { Button } from "@/components/ui/button";
 import { SelectField } from "@/components/ui/fields";
 import { FormField } from "@/components/ui/form-field";
@@ -14,7 +17,7 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { servicesApi } from "@/lib/api/endpoints";
 import { errorMessage } from "@/lib/api/errors";
-import type { LinkPreview } from "@/lib/api/types";
+import type { ImportAfterMatch, LinkPreview } from "@/lib/api/types";
 import { linkError, MATCH_LABELS, previewSummary, providerName, searchableProviders } from "@/lib/services/services";
 import { cn } from "@/lib/utils";
 import { formatDuration } from "@/lib/utils/format";
@@ -29,8 +32,10 @@ function ExternalArt({ src, className }: { src: string | null; className?: strin
 function Preview({ preview }: { preview: LinkPreview }) {
   const router = useRouter();
   const [name, setName] = useState(preview.name);
+  const [afterMatch, setAfterMatch] = useState<ImportAfterMatch>("match");
+  const [subscribing, setSubscribing] = useState(false);
   const start = useMutation({
-    mutationFn: () => servicesApi.importLink(preview.url, name.trim() || undefined),
+    mutationFn: () => servicesApi.importLink(preview.url, name.trim() || undefined, afterMatch),
     onSuccess: (batch) => {
       toast.success(`Importing “${batch.name}”. Review the matches next.`);
       router.push(`/imports/${batch.batch_id}`);
@@ -78,22 +83,41 @@ function Preview({ preview }: { preview: LinkPreview }) {
       )}
       {preview.importable ? (
         <form
-          className="flex flex-wrap items-end gap-2"
+          className="grid gap-4"
           onSubmit={(e) => {
             e.preventDefault();
             start.mutate();
           }}
         >
-          <FormField label="Import as" className="min-w-56 flex-1">
-            {(control) => <Input {...control} value={name} onChange={(e) => setName(e.target.value)} maxLength={200} />}
-          </FormField>
-          <Button type="submit" disabled={start.isPending} data-testid="link-import-start">
-            {start.isPending ? "Starting…" : "Import"}
-          </Button>
+          <AfterMatchField value={afterMatch} onChange={setAfterMatch} youtube={preview.provider === "youtube"} />
+          <div className="flex flex-wrap items-end gap-2">
+            <FormField label="Import as" className="min-w-56 flex-1">
+              {(control) => <Input {...control} value={name} onChange={(e) => setName(e.target.value)} maxLength={200} />}
+            </FormField>
+            <Button type="submit" disabled={start.isPending} data-testid="link-import-start">
+              {start.isPending ? "Starting…" : "Import once"}
+            </Button>
+          </div>
+          {preview.subscribable && (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-dashed p-3 text-sm" data-testid="link-subscribe-offer">
+              <p className="min-w-0 flex-1 basis-64 text-muted-foreground">
+                Want Sonara to keep following it instead? A subscription checks this {preview.provider === "feeds" ? "feed" : preview.kind === "artist" ? "channel" : "playlist"} on a schedule and adds what’s new.
+              </p>
+              <DemoAware feature="outbound">
+                {(demo) => (
+                  <Button type="button" variant="outline" size="sm" onClick={() => setSubscribing(true)} disabled={demo.disabled} aria-describedby={demo["aria-describedby"]}>
+                    Subscribe instead
+                  </Button>
+                )}
+              </DemoAware>
+            </div>
+          )}
         </form>
       ) : (
         <p className="text-sm text-muted-foreground">This link can be looked at, but not imported as a playlist.</p>
       )}
+      {/* Outside the import form: the dialog's own form would otherwise submit this one too (React events bubble through portals). */}
+      <NewSubscriptionDialog open={subscribing} onOpenChange={setSubscribing} initialUrl={preview.url} initialName={name.trim() || preview.name} />
     </div>
   );
 }
@@ -168,7 +192,7 @@ export function LinkImport() {
         </h2>
         <p className="text-sm text-muted-foreground text-pretty" data-testid="link-import-hint">
           Paste a playlist, album, artist or track link from Spotify, YouTube, TIDAL, SoundCloud, Deezer, Apple Music, MusicBrainz, Jamendo or the Internet Archive, or any
-          feed address (RSS, Atom or podcast). Nothing changes until you import.
+          feed address (RSS, Atom or podcast). You see what it contains and what you already have before anything is imported.
         </p>
       </header>
       <form onSubmit={submit} className="flex flex-wrap items-end gap-2">

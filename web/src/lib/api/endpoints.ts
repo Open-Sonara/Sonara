@@ -159,6 +159,7 @@ import type {
   DownloadsResponse,
   ImportDecisionAction,
   ImportEntry,
+  ImportAfterMatch,
   ImportEntryStatus,
   PlaylistImport,
   SettingsGroups,
@@ -603,7 +604,8 @@ export const servicesApi = {
   search: (id: string, q: string, kind: "track" | "album" | "artist" = "track", signal?: AbortSignal) =>
     api.get<ItemList<ServiceTrack & Record<string, unknown>>>(`/integrations/providers/${enc(id)}/search`, { query: { q, kind, limit: 20 }, signal }),
   resolve: (url: string) => api.post<LinkPreview>("/integrations/resolve", { url }),
-  importLink: (url: string, name?: string) => api.post<{ batch_id: string; name: string; source_type: string; total: number }>("/integrations/import", name ? { url, name } : { url }),
+  importLink: (url: string, name?: string, afterMatch: ImportAfterMatch = "match") =>
+    api.post<{ batch_id: string; name: string; source_type: string; total: number }>("/integrations/import", { url, ...(name ? { name } : {}), after_match: afterMatch }),
   identifiers: (trackId: string) => api.get<TrackIdentifiers>(`/tracks/${enc(trackId)}/identifiers`),
   importHistory: (username: string) => api.post<void>("/me/history/import", { provider: "listenbrainz", username }),
   historyStatus: () => api.get<{ status: HistoryImportStatus | null }>("/me/history/import"),
@@ -888,16 +890,17 @@ export const importsApi = {
   get: (id: string) => api.get<PlaylistImport>(`/imports/${enc(id)}`),
   entries: (id: string, q: PageQuery & { status?: ImportEntryStatus | null } = {}) =>
     api.get<Paginated<ImportEntry>>(`/imports/${enc(id)}/entries`, { query: { ...q } }),
-  uploadFile: (file: File, name?: string) => {
+  uploadFile: (file: File, name?: string, afterMatch: ImportAfterMatch = "match") => {
     const form = new FormData();
     form.append("file", file, file.name);
     if (name) form.append("name", name);
+    form.append("after_match", afterMatch);
     return apiRequest<ItemList<PlaylistImport>>("/imports/file", { method: "POST", formData: form });
   },
-  text: (body: { name: string; text: string }) => api.post<PlaylistImport>("/imports/text", body),
-  youtube: (body: { url: string; name?: string; limit?: number }) => api.post<PlaylistImport>("/imports/youtube", body),
+  text: (body: { name: string; text: string; after_match?: ImportAfterMatch }) => api.post<PlaylistImport>("/imports/text", body),
+  youtube: (body: { url: string; name?: string; limit?: number; after_match?: ImportAfterMatch }) => api.post<PlaylistImport>("/imports/youtube", body),
   /** Import a Spotify playlist by link through the user’s Spotify connection. */
-  spotify: (body: { url: string; name?: string }) => api.post<PlaylistImport>("/imports/spotify", body),
+  spotify: (body: { url: string; name?: string; after_match?: ImportAfterMatch }) => api.post<PlaylistImport>("/imports/spotify", body),
   decide: (id: string, entryId: string, body: { action: ImportDecisionAction; track_id?: string }) =>
     api.post<ImportEntry>(`/imports/${enc(id)}/entries/${enc(entryId)}/decision`, body),
   approve: (id: string, minScore?: number) =>

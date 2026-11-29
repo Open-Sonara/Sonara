@@ -415,6 +415,31 @@ function ImportDetail() {
             )}
           </div>
         )}
+        {!active && item.after_match_result && (
+          <div className="grid gap-1 rounded-xl border bg-card p-3 text-sm" data-testid="after-match-summary">
+            <p>
+              {item.after_match_result.queued > 0
+                ? `${item.after_match_result.queued.toLocaleString()} missing video${item.after_match_result.queued === 1 ? " is" : "s are"} being downloaded, as you asked when importing.`
+                : "Nothing new was downloaded."}
+              {item.after_match_result.already_present > 0 && ` ${item.after_match_result.already_present.toLocaleString()} were already downloaded.`}{" "}
+              <Link href="/downloads" className="font-medium underline-offset-4 hover:underline">
+                Downloads
+              </Link>
+            </p>
+            {item.after_match_result.not_authorized > 0 && (
+              <p className="text-warning">
+                {item.after_match_result.not_authorized.toLocaleString()} weren’t downloaded because this playlist or channel isn’t an authorized source.{" "}
+                {canManageAcquisition ? (
+                  <Link href="/settings/acquisition" className="font-medium underline-offset-4 hover:underline">
+                    Authorize sources in Settings → Acquisition
+                  </Link>
+                ) : (
+                  "An administrator can authorize it."
+                )}
+              </p>
+            )}
+          </div>
+        )}
         {item.state === "failed" && (
           <ErrorState error={new Error(item.error ?? "Matching failed for an unknown reason.")} title="This import failed" />
         )}

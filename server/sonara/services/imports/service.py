@@ -233,10 +233,16 @@ def run_matching(batch_id: uuid.UUID, *, only_unmatched: bool = False) -> str:
             if batch.playlist_id:
                 _sync_playlist(db, batch)
             batch.finished_at = utcnow()
+            searching = False
             if batch.state == "ready":
-                _notify_ready(db, batch)
+                from sonara.services.imports import after_match
+
+                # What the import was asked to do next (look for or download the missing tracks); runs once.
+                searching = after_match.run(db, batch)
+                if not searching:
+                    _notify_ready(db, batch)
             db.commit()
-            return batch.state
+            return "queued" if searching else batch.state
         except Exception as exc:
             db.rollback()
             db.execute(
@@ -262,6 +268,11 @@ def _notify_ready(db: Session, batch: ImportBatch) -> None:
         parts.append(f"{batch.review} to review")
     if batch.unmatched:
         parts.append(f"{batch.unmatched} not found")
+    downloads = (batch.options or {}).get("after_match_result") or {}
+    if downloads.get("queued"):
+        parts.append(f"{downloads['queued']} downloading")
+    if downloads.get("not_authorized"):
+        parts.append(f"{downloads['not_authorized']} not from an authorized source")
     notifications.notify(db, batch.owner_id, "imports", f"Import \u201c{batch.name}\u201d is ready",
                          ", ".join(parts) + ".", data={"import_id": str(batch.id)})  # fmt: skip
 

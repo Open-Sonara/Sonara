@@ -41,11 +41,19 @@ test.describe("playlist imports", () => {
     const csv = ["title,artist,album,duration", ...rows].join("\n");
     const name = unique("E2E import");
 
-    // Upload through the New import dialog.
+    // The page says what each kind of import does.
     await page.goto("/imports");
+    await expect(page.getByTestId("tab-imports")).toContainText("Later changes to the original aren’t followed");
+    await expect(page.getByTestId("tab-subscriptions")).toContainText("adds what’s new on a schedule");
+
+    // Upload through the New import dialog. It asks what to do with missing tracks; matching only is the default.
     await page.getByRole("button", { name: "New import" }).first().click();
     const dialog = page.getByRole("dialog", { name: "New import" });
     await dialog.getByTestId("import-file-input").setInputFiles({ name: "e2e-import.csv", mimeType: "text/csv", buffer: Buffer.from(csv) });
+    const missing = dialog.getByRole("radiogroup", { name: "Tracks you don’t have yet" });
+    await expect(missing.getByRole("radio", { name: /Only check my library/ })).toBeChecked();
+    await expect(missing.getByRole("radio", { name: /Look for the missing tracks/ })).toBeVisible();
+    await expect(missing.getByRole("radio", { name: /Download the missing tracks/ })).toBeVisible();
     await dialog.getByRole("textbox", { name: /^Name/ }).fill(name);
     await dialog.getByRole("button", { name: "Import file" }).click();
 

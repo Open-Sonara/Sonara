@@ -214,6 +214,9 @@ def test_jamendo_import_find_and_download(
     body = preview.json()
     assert body["importable"] and body["name"] == "Paper Lanterns" and body["total"] == 2
     assert body["items"][0]["track"]["url"] == "https://www.jamendo.com/track/1"
+    assert (
+        body["subscribable"] is False
+    )  # an album is imported once; playlists, artists and feeds can be followed
 
     r = admin.post("/api/v1/integrations/import", json={"url": "https://www.jamendo.com/album/500"})
     assert r.status_code == 201 and r.json()["source_type"] == "jamendo"
@@ -305,6 +308,7 @@ def test_feeds_import_subscribe_and_download(setup: dict[str, Any], net: FakeNet
         True,
     )
     assert body["items"][0]["track"]["album"] == "Night Sessions"
+    assert body["subscribable"] is True
     r = admin.post("/api/v1/integrations/import", json={"url": "https://podcasts.example.org/show"})
     assert r.status_code == 201 and r.json()["source_type"] == "feed"
     net.feed = "<html>gone</html>"

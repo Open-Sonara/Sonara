@@ -126,8 +126,8 @@ export function SubscriptionsPanel() {
     <div className="grid min-w-0 gap-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="max-w-2xl text-sm text-muted-foreground">
-          Subscriptions follow a YouTube playlist or channel, a Spotify playlist or an RSS or podcast feed and keep a playlist that mirrors it,
-          checking on your schedule and downloading what’s new when you allow it.
+          A subscription follows a YouTube playlist or channel, a Spotify playlist, a Jamendo, Internet Archive or SoundCloud playlist or artist, or an
+          RSS or podcast feed. Sonara checks it on your schedule and keeps a Sonara playlist in step with it, downloading new tracks if you allow it.
         </p>
         <DemoAware feature="outbound">
           {(demo) => (
