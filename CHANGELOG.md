@@ -4,6 +4,11 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [1.0.4] - 2026-11-29
+
+### Fixed
+- Downloads of WAV and AIFF files, such as the Internet Archive's WAV originals, no longer fail with "Unexpected error: TypeError" when Sonara tags them: their ID3 tags are written directly. A tag that can't be written never fails a download. Splitting compilations into WAV tracks had the same problem.
+
 ## [1.0.3] - 2026-11-29
 
 ### Changed
