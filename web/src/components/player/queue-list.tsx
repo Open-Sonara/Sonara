@@ -51,7 +51,7 @@ function QueueRow({
         </span>
       </button>
       {!current && (
-        <div className="flex items-center opacity-100 transition-opacity duration-150 md:opacity-0 md:group-focus-within:opacity-100 md:group-hover:opacity-100">
+        <div className="flex items-center opacity-100 transition-opacity duration-150 md:opacity-0 md:group-focus-visible:opacity-100 md:group-has-[:focus-visible]:opacity-100 md:group-hover:opacity-100">
           <Button
             variant="ghost"
             size="icon-sm"

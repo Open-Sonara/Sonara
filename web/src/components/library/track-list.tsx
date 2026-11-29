@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { AudioLines, MoreHorizontal, Play } from "lucide-react";
+import { MoreHorizontal, Pause, Play } from "lucide-react";
 import { Fragment, useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useCanEditMetadata } from "@/components/metadata/use-metadata-actions";
 import { Artwork } from "@/components/player/artwork";
@@ -16,6 +16,7 @@ import type { PlaybackContext } from "@/lib/player/types";
 import { formatDuration } from "@/lib/utils/format";
 import { cn } from "@/lib/utils";
 import { useOfflineStore } from "@/stores/offline-store";
+import { NowPlayingBars } from "@/components/player/now-playing-bars";
 import { selectCurrentEntry, usePlayerStore } from "@/stores/player-store";
 import { LikeButton } from "./like-button";
 import { contextKit, dropdownKit, type MenuKit } from "./menu-kit";
@@ -94,6 +95,7 @@ export function TrackRow({
 }: TrackRowProps) {
   const isCurrent = usePlayerStore((s) => selectCurrentEntry(s)?.track.id === track.id);
   const isPlaying = usePlayerStore((s) => s.isPlaying);
+  const togglePlay = usePlayerStore((s) => s.togglePlay);
   const offlineBlocked = useOfflineStore((s) => !s.online && !s.sizes.has(track.id));
   const playable = isPlayable(track) && !offlineBlocked;
   const phone = usePhone();
@@ -142,32 +144,39 @@ export function TrackRow({
             )}
           >
             <div className="flex items-center">{leading}</div>
+            {/* The number, or the current track's bars (moving while it plays). Hovering the row, or reaching it with the
+                keyboard, shows Play (Pause on the track that's playing). Only keyboard focus counts: after a click the
+                row keeps focus, which used to leave the Play button showing. */}
             <div className="relative grid size-8 place-items-center">
               <span
                 data-row-number
                 className={cn(
                   "font-mono text-xs tabular-nums text-muted-foreground",
-                  playable && "group-hover:invisible group-focus-within:invisible",
+                  playable && "group-hover:invisible group-focus-visible:invisible group-has-[:focus-visible]:invisible",
                   isCurrent && "invisible",
                 )}
               >
                 {number}
               </span>
               {isCurrent && (
-                <AudioLines className={cn("absolute size-4 text-brand", playable && "group-hover:invisible", !isPlaying && "opacity-60")} aria-hidden />
+                <NowPlayingBars
+                  playing={isPlaying}
+                  className={cn("absolute text-brand", playable && "group-hover:invisible group-focus-visible:invisible group-has-[:focus-visible]:invisible", !isPlaying && "opacity-60")}
+                />
               )}
               {playable && (
                 <button
                   type="button"
                   onClick={(e) => {
                     e.stopPropagation();
-                    onPlay();
+                    if (isCurrent) togglePlay();
+                    else onPlay();
                   }}
-                  aria-label={`Play ${track.title}`}
+                  aria-label={isCurrent && isPlaying ? `Pause ${track.title}` : `Play ${track.title}`}
                   tabIndex={-1}
-                  className="absolute inset-0 hidden place-items-center rounded-md text-foreground outline-none group-hover:grid group-focus-within:grid"
+                  className="absolute inset-0 hidden place-items-center rounded-md text-foreground outline-none group-hover:grid group-focus-visible:grid group-has-[:focus-visible]:grid"
                 >
-                  <Play className="size-4" fill="currentColor" aria-hidden />
+                  {isCurrent && isPlaying ? <Pause className="size-4" fill="currentColor" aria-hidden /> : <Play className="size-4" fill="currentColor" aria-hidden />}
                 </button>
               )}
             </div>
@@ -207,7 +216,7 @@ export function TrackRow({
               <span className="hidden w-24 truncate text-right font-mono text-[0.7rem] text-muted-foreground lg:inline-block" title={formatLabel(track.format)}>
                 {formatLabel(track.format)}
               </span>
-              <LikeButton trackId={track.id} initial={track.liked ?? false} title={track.title} className="opacity-100 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 md:aria-pressed:opacity-100" />
+              <LikeButton trackId={track.id} initial={track.liked ?? false} title={track.title} className="opacity-100 md:opacity-0 md:group-hover:opacity-100 md:group-focus-visible:opacity-100 md:group-has-[:focus-visible]:opacity-100 md:aria-pressed:opacity-100" />
               <span className="w-11 text-right font-mono text-xs tabular-nums text-muted-foreground">{formatDuration(track.duration_ms / 1000)}</span>
               {phone ? (
                 <button

@@ -9,8 +9,12 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 - Your Library: right-clicking the list outside an entry offers what + does: create a playlist, smart playlist, folder or divider, import, subscribe, add a shortcut.
 
 ### Changed
+- Track lists: the playing track's bars move while it plays (and rest when paused, or with reduced motion), and its button pauses and resumes it instead of starting it over.
 - Your Library: dragging entries is quicker and steadier. A move shows at once instead of after the server answers and the list reloads, the drop marker no longer flickers as the pointer crosses a row, the list redraws only when the drop place changes, and the dragged row is dimmed a frame later so Chrome doesn't cancel the drag. The server builds the library once per move instead of three times.
 - CI: the end-to-end tests start with the other checks instead of after them, and on GitHub's runners they run in four parts at once, each against its own stack (about 15 minutes for a run instead of 30). Self-hosted runners still run them as one job.
+
+### Fixed
+- Track lists: the Play button stayed on a row after clicking it, until you clicked somewhere else (the row kept focus). Play, the like button, selection boxes and the queue's controls now show on hover or keyboard focus only.
 
 ## [1.1.0] - 2026-11-29
 

@@ -305,7 +305,7 @@ export function PlaylistEntryList({ entries, count, onNeedMore, affordances, meI
                           }}
                           onKeyDown={(e) => e.stopPropagation()}
                           onCheckedChange={() => undefined}
-                          className="opacity-100 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 data-[state=checked]:opacity-100"
+                          className="opacity-100 md:opacity-0 md:group-hover:opacity-100 md:group-focus-visible:opacity-100 md:group-has-[:focus-visible]:opacity-100 data-[state=checked]:opacity-100"
                         />
                       </div>
                     ) : affordances.canChangeEntries ? (
