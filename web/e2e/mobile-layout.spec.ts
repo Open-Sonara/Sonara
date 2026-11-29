@@ -36,7 +36,7 @@ test.describe("mobile layout (390px)", () => {
     expect(settingsOverflow).toBeLessThanOrEqual(0);
   });
 
-  test("track menus fit on a phone: Add to playlist opens as a dialog and the Rate submenu stays on screen", async ({ page }) => {
+  test("track menus are bottom sheets on a phone: Add to playlist opens as a dialog and Rate opens in place, on screen", async ({ page }) => {
     await login(page);
     const album = await findAlbum(page.request, 1);
     test.skip(!album, "Needs an album. Set E2E_LIBRARY_PATH when running the setup project.");
@@ -52,7 +52,10 @@ test.describe("mobile layout (390px)", () => {
     };
 
     await row.getByRole("button", { name: `More actions for ${title}` }).click();
-    await page.getByRole("menuitem", { name: "Add to playlist…" }).click();
+    const sheet = page.getByRole("dialog", { name: title });
+    await expect(sheet).toBeVisible();
+    await onScreen(sheet);
+    await sheet.getByRole("button", { name: "Add to playlist…" }).click();
     const dialog = page.getByTestId("add-to-playlist-dialog");
     await expect(dialog).toBeVisible();
     await onScreen(dialog);
@@ -60,8 +63,8 @@ test.describe("mobile layout (390px)", () => {
     await expect(dialog).toBeHidden();
 
     await row.getByRole("button", { name: `More actions for ${title}` }).click();
-    await page.getByRole("menuitem", { name: /^(Rate|Rated)/ }).click();
-    const star = page.getByRole("menuitem", { name: "5 stars" });
+    await sheet.getByRole("button", { name: /^(Rate|Rated)/ }).click();
+    const star = sheet.getByRole("button", { name: "5 stars" });
     await expect(star).toBeVisible();
     await onScreen(star);
     await page.keyboard.press("Escape");
