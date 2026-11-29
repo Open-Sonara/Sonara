@@ -197,6 +197,37 @@ def test_static_cycle_warning_is_inactive_without_chaining(admin: ApiClient) -> 
     assert listed[0]["warnings"] == 1
 
 
+def test_static_cycle_warnings_know_what_built_in_actions_cause(admin: ApiClient) -> None:
+    """The loop analysis uses the real actions' ``emits`` and the events triggers listen to: adding to a playlist
+    causes playlist.track_added, "don't recommend" feedback causes track.disliked, a backup causes backup.completed,
+    pausing playback causes playback.paused."""
+    playlist = admin.post("/api/v1/playlists", json={"name": "Loop target"}).json()
+    adder = create(admin, graph([node("t", "trigger.playlist.track_added"),
+                                 node("add", "action.playlist.add_track", playlist_id=playlist["id"])], [("t", "add")]),
+                   name="Adder", options={"chain_events": True})  # fmt: skip
+    warnings = admin.get(f"{FLOW}/workflows/{adder['id']}/warnings").json()["items"]
+    assert [w["kind"] for w in warnings] == ["cycle"]
+    assert "“Adder” can cause playlist.track_added" in warnings[0]["message"]
+    # Two workflows that start each other: a dislike pauses playback, a pause dislikes the track.
+    pauser = create(admin, graph([node("t", "trigger.track.disliked"), node("p", "action.playback.pause")],
+                                 [("t", "p")]), name="Pauser")  # fmt: skip
+    disliker = create(admin, graph([node("t", "trigger.playback.paused"),
+                                    node("f", "action.system.discovery_feedback", subject="track", feedback="hide")],
+                                   [("t", "f")]), name="Disliker")  # fmt: skip
+    warnings = admin.get(f"{FLOW}/workflows/{pauser['id']}/warnings").json()["items"]
+    assert [w["kind"] for w in warnings] == ["cycle_inactive"]
+    assert {w["id"] for w in warnings[0]["workflows"]} == {pauser["id"], disliker["id"]}
+    assert (
+        "can cause playback.paused" in warnings[0]["message"]
+        and "can cause track.disliked" in warnings[0]["message"]
+    )
+    backups = create(admin, graph([node("t", "trigger.backup.completed"), node("b", "action.system.backup")],
+                                  [("t", "b")]), name="Backups", scope="system")  # fmt: skip
+    warnings = admin.get(f"{FLOW}/workflows/{backups['id']}/warnings").json()["items"]
+    assert [w["kind"] for w in warnings] == ["cycle_inactive"]
+    assert "can cause backup.completed" in warnings[0]["message"]
+
+
 def test_dedup_rate_limit_and_cooldown(admin: ApiClient, dispatched: list[Any], db: Session) -> None:
     wf = create(admin, manual_graph([node("a", "transform.template", template="a")], [("start", "a")]),
                 options={"max_runs_per_hour": 2})  # fmt: skip

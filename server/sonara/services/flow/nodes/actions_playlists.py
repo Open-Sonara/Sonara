@@ -122,6 +122,7 @@ class CreatePlaylist(_PlaylistAction):
     description = "Creates a playlist (in a folder, optionally with tracks). Can reuse a playlist of yours with the " \
                   "same name instead of making another."  # fmt: skip
     icon = "list-plus"
+    emits = (*EMITS, "playlist.track_added")
     fields = (
         Field("name", "Name", "template", required=True, placeholder="Discoveries for {{user.name}}"),
         Field("description", "Description", "textarea"),
@@ -200,6 +201,7 @@ class AddToPlaylist(_PlaylistAction):
     description = "Adds the track (or a list of tracks) to a playlist, skipping tracks already in it unless you " \
                   "allow duplicates."  # fmt: skip
     icon = "list-plus"
+    emits = (*EMITS, "playlist.track_added")
     fields = (
         PLAYLIST,
         TRACKS,

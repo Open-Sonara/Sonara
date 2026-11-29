@@ -38,7 +38,10 @@ JOB = Field("job_id", "Download", "text", required=True, default="{{trigger.job_
             placeholder="{{nodes.queue.job_id}}")  # fmt: skip
 JOB_PRODUCES = (Produced("job_id", "text", "Download"), Produced("state", "text", "Its state"),
                 Produced("title", "text", "Title"))  # fmt: skip
-DOWNLOAD_EVENTS = ("download.requested", "download.completed", "track.imported")
+# what a requested download can cause: the request, its approval, the worker starting it, failing or finishing, and
+# the import of what it brought (with a new album or artist)
+DOWNLOAD_EVENTS = ("download.requested", "acquisition.approval_requested", "download.started", "download.failed",
+                   "download.completed", "track.imported", "album.added", "artist.added")  # fmt: skip
 
 
 def _optional_person(config: dict[str, Any], scope: str) -> list[tuple[str | None, str]]:
@@ -422,7 +425,7 @@ class SyncSubscription(NodeType):
                 Produced("state", "text", "Its state"), Produced("name", "text", "Subscription"))  # fmt: skip
     permission = "imports.create"
     idempotent = True  # the run is written in the step's transaction (an active run is reused)
-    emits = ("playlist.sync_completed", "playlist.updated", "download.requested")
+    emits = ("playlist.sync_completed", "playlist.updated", "subscription.entry_added", "download.requested")
 
     def check(self, config: dict[str, Any], scope: str) -> list[tuple[str | None, str]]:
         from sonara.services.flow.nodes._common import check_person

@@ -125,7 +125,9 @@ class ScanLibrary(NodeType):
     permission = "library.scan"
     scopes = ("system",)
     idempotent = True  # the scan request is written in the step's transaction; the scan runs after commit
-    emits = ("library.scan_requested", "library.scan_completed", "track.imported", "track.metadata_updated")
+    emits = ("library.scan_requested", "library.scan_completed", "track.discovered", "track.imported",
+             "track.metadata_updated", "track.genre_assigned", "track.file_missing", "track.removed", "album.added",
+             "artist.added")  # fmt: skip
 
     def describe(self, ctx: RunContext, config: dict[str, Any]) -> str:
         where = (
@@ -187,7 +189,8 @@ class IdentifyRecording(NodeType):
                 Produced("best_score", "number", "Best score (0-1)"), Produced("candidates", "number", "Candidates"),
                 Produced("recording_id", "text", "Applied MusicBrainz recording"))  # fmt: skip
     permission = "metadata.edit"
-    emits = ("track.identification_requested", "track.metadata_updated")
+    emits = ("track.identification_requested", "track.identified", "track.identification_failed",
+             "track.metadata_updated", "track.genre_assigned")  # fmt: skip
     lease_s = 900
 
     def describe(self, ctx: RunContext, config: dict[str, Any]) -> str:
@@ -321,7 +324,7 @@ class RefreshMetadata(NodeType):
     produces = (Produced("status", "text", "Result (matched, review, no_match, error, queued)"),
                 Produced("score", "number", "Match score"), Produced("recording_id", "text", "MusicBrainz recording"))  # fmt: skip
     permission = "metadata.edit"
-    emits = ("track.metadata_updated",)
+    emits = ("track.metadata_updated", "track.genre_assigned")
     lease_s = 900
 
     def describe(self, ctx: RunContext, config: dict[str, Any]) -> str:
@@ -392,7 +395,7 @@ class AssignGenre(NodeType):
                 Produced("skipped", "text", "Why nothing changed"))  # fmt: skip
     permission = "metadata.edit"
     idempotent = True
-    emits = ("track.metadata_updated",)
+    emits = ("track.metadata_updated", "track.genre_assigned")
 
     def _plan(
         self, ctx: RunContext, config: dict[str, Any]

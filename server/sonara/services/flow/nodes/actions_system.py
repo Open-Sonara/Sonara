@@ -394,6 +394,7 @@ class RefreshIntegration(NodeType):
     description = "Checks a music service's health again (as Settings → Integrations → Check does) and returns " \
                   "whether it works."  # fmt: skip
     icon = "refresh-cw"
+    emits = ("integration.unavailable",)
     fields = (
         Field("provider", "Service", "text", required=True, placeholder="musicbrainz",
               help="The service's id: musicbrainz, listenbrainz, deezer, spotify, youtube, jamendo, "
@@ -455,6 +456,7 @@ class DiscoveryFeedback(NodeType):
     description = "Less (or more) like this: hides a track from Sonara's own recommendations and mixes, or tunes " \
                   "Discover for an artist or genre, like the More/Less like this buttons."  # fmt: skip
     icon = "thumbs-down"
+    emits = ("track.disliked",)  # "hide" and "less" on a track are a dislike
     fields = (
         Field("subject", "About", "select", default="track", options=SUBJECTS, expressions=False),
         Field("feedback", "Feedback", "select", default="less", options=FEEDBACK, expressions=False,

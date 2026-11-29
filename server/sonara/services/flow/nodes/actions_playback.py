@@ -430,7 +430,7 @@ class TransferPlayback(_PlaybackAction):
         common.AS_USER,
     )
     produces = (Produced("device_id", "text", "Device"), Produced("device", "text", "Device name"))
-    emits = ("playback.started",)
+    emits = ("playback.started", "playback.device_changed")
 
     def describe(self, ctx: RunContext, config: dict[str, Any]) -> str:
         return f"Move playback to {_device_label(ctx, self.user(ctx, config), config)}"
