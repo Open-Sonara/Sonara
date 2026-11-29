@@ -74,7 +74,7 @@ jobs:
         working-directory: web
     steps:
       - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
         with:
           package_json_file: web/package.json
       # Self-hosted runners keep pnpm's store between runs; only GitHub-hosted runners need GitHub's cache.
@@ -135,7 +135,7 @@ jobs:
           done
           docker compose ps
           curl -fsS "http://localhost:${SONARA_PORT}/api/v1/health/ready"
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
         with:
           package_json_file: web/package.json
       - uses: actions/setup-node@v4

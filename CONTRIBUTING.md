@@ -13,7 +13,7 @@ docs/       API, installation, configuration, database, troubleshooting, progres
 
 ## Development setup
 
-Requirements: Python 3.12+, [uv](https://docs.astral.sh/uv/), Node.js 22+ with pnpm, PostgreSQL 15+ and Redis/Valkey (or Docker to run them).
+Requirements: Python 3.12+, [uv](https://docs.astral.sh/uv/), Node.js 24+ with pnpm 12 (`npm install -g pnpm@12`; the version is pinned in `web/package.json`), PostgreSQL 15+ and Redis/Valkey (or Docker to run them).
 
 ```bash
 # Services (Docker)
