@@ -561,6 +561,7 @@ def _sync(db: Session, sub: SourceSubscription, run: SourceSyncRun) -> None:
         e.item_id for e in sorted(existing.values(), key=lambda e: e.position) if e.removed_at is None
     ]
     seen: list[str] = []
+    added: list[SubscriptionEntry] = []
     for index, item in enumerate(items):
         if item.item_id in seen:
             continue  # a playlist may list the same item twice; keep the first occurrence
@@ -572,10 +573,12 @@ def _sync(db: Session, sub: SourceSubscription, run: SourceSyncRun) -> None:
             db.add(entry)
             existing[item.item_id] = entry
             run.added += 1
+            added.append(entry)
         elif entry.removed_at is not None:
             entry.removed_at = None
             entry.status = "matched" if entry.track_id else "pending"
             run.added += 1
+            added.append(entry)
         entry.position = index
         entry.last_seen_at = now
         entry.album = item.album
@@ -663,6 +666,15 @@ def _sync(db: Session, sub: SourceSubscription, run: SourceSyncRun) -> None:
     rebuild_playlist(db, sub)
     run.report = {"source_title": source_title, "entries": len(seen), "videos_linked": videos}
     run.heartbeat_at = utcnow()
+    from sonara.services import hooks
+
+    for entry in added:
+        hooks.emit(db, "subscription.entry_added", {
+            "subscription_id": str(sub.id), "playlist_id": str(sub.playlist_id) if sub.playlist_id else None,
+            "title": entry.title, "artists": list(entry.artists or []), "album": entry.album,
+            "status": entry.status, "track_id": str(entry.track_id) if entry.track_id else None,
+            "job_id": str(entry.download_job_id) if entry.download_job_id else None, "url": entry.source_url,
+        }, user_id=sub.owner_id)  # fmt: skip
 
 
 def _link_job(entry: SubscriptionEntry, job: DownloadJob) -> str:

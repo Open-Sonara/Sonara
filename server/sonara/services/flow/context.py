@@ -23,7 +23,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from sqlalchemy.orm import Session
 
 from sonara.models import User
-from sonara.services.flow.entities import ENTITIES, KEYS, Entities
+from sonara.services.flow.entities import ENTITIES, KEYS, Entities, LazyDict
 from sonara.services.flow.expr import LazyMapping
 
 
@@ -158,7 +158,7 @@ class EvalContext:
     def entity(self, kind: str) -> dict[str, Any] | None:
         if kind in self.overrides:
             value = self.overrides[kind]
-            if isinstance(value, dict) and set(value) - {"id"}:
+            if isinstance(value, LazyDict) or (isinstance(value, dict) and set(value) - {"id"}):
                 return value
             return self.entities.get(kind, value) if self.entities is not None else None
         value = self.roots.get(kind) if kind not in ROOTS else None

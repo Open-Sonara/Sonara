@@ -1,9 +1,11 @@
 """The condition field catalogue: fields conditions can test (``track.genre``, ``listening.play_count`` …).
 
-Each field has a value type (which decides its operators), a group for the editor, the entity it reads (if any)
-and a loader. Adding a field is one function::
+Each field has a value type (which decides its operators), a group for the editor, the entity it reads
+(``subject``: track, library … or none for system values), the kind of item its values name when the editor should
+offer a picker (``entity``: ``track.playlist_ids`` holds playlist ids, so ``entity="playlist"``), optional fixed
+choices (``options``) and a loader. Adding a field is one function::
 
-    @field("track.bpm", "BPM", group="Audio characteristics", type="number", entity="track")
+    @field("track.bpm", "BPM", group="Audio characteristics", type="number", subject="track")
     def _bpm(ctx: EvalContext) -> Any:
         track = ctx.entity("track")
         return track.get("bpm") if track else None
@@ -12,6 +14,13 @@ Loaders return plain JSON values (dates as ISO text, durations in seconds, sizes
 ``None`` when there's nothing to compare ("does not exist"). They see the run's :class:`EvalContext`:
 ``ctx.entity(kind)`` (the trigger's entity, or the item ``logic.filter`` is testing), ``ctx.owner`` (whose
 listening counts, ``None`` for system workflows), ``ctx.db``, ``ctx.now`` and ``ctx.local_now()``.
+
+Track fields read the ``track`` entity (``entities.py``), so a condition and ``{{trigger.track.<key>}}`` always
+agree. Listening fields are the workflow owner's; for system workflows they're server totals (rating: the
+average, favorite: liked by anyone). ``system.*`` fields are also expression values (``{{system.free_bytes}}``).
+
+Values Sonara doesn't store aren't offered: there is no field for a "dislike" count (Sonara's dislike is
+"don't recommend this track", which only exists as an event: ``trigger.track.disliked``).
 """
 
 from __future__ import annotations
@@ -20,8 +29,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from sonara.services.flow.context import EvalContext
-from sonara.services.flow.entities import as_uuid
+from sonara.services.flow.context import EvalContext, system_value
+from sonara.services.flow.entities import AUDIO_QUALITIES, MISSING_FIELDS, as_uuid
 
 ValueType = Literal["text", "number", "boolean", "date", "duration", "bytes", "list", "enum"]
 VALUE_TYPES: tuple[ValueType, ...] = (
@@ -72,8 +81,9 @@ class FieldSpec:
     group: str
     type: ValueType
     loader: FieldLoader
-    entity: str | None = None
-    options: tuple[tuple[str, str], ...] | None = None  # (value, label) for enums
+    entity: str | None = None  # the kind of item the values name (the editor offers a picker)
+    options: tuple[tuple[str, str], ...] | None = None  # (value, label): enums, and lists of known values
+    subject: str | None = None  # the entity the field reads (track, library …); None for system values
 
     @property
     def operators(self) -> tuple[str, ...]:
@@ -81,7 +91,7 @@ class FieldSpec:
 
     def out(self) -> dict[str, Any]:
         data: dict[str, Any] = {"id": self.id, "label": self.label, "group": self.group, "type": self.type,
-                                "operators": list(self.operators), "entity": self.entity}  # fmt: skip
+                                "operators": list(self.operators), "entity": self.entity, "subject": self.subject}  # fmt: skip
         if self.options is not None:
             data["options"] = [{"value": v, "label": label} for v, label in self.options]
         return data
@@ -98,13 +108,14 @@ def field(
     type: ValueType,
     entity: str | None = None,
     options: tuple[tuple[str, str], ...] | None = None,
+    subject: str | None = None,
 ) -> Callable[[FieldLoader], FieldLoader]:
     """Register a catalogue field (see the module docstring)."""
     if type not in OPERATORS:
         raise ValueError(f"unknown field type {type}")
 
     def decorator(loader: FieldLoader) -> FieldLoader:
-        FIELDS[field_id] = FieldSpec(field_id, label, group, type, loader, entity, options)
+        FIELDS[field_id] = FieldSpec(field_id, label, group, type, loader, entity, options, subject)
         return loader
 
     return decorator
@@ -114,7 +125,8 @@ def catalogue() -> list[dict[str, Any]]:
     return [spec.out() for spec in sorted(FIELDS.values(), key=lambda s: (s.group, s.label))]
 
 
-# --- starter fields (the triggers builder adds the rest of §49.5) ---------------------------------------------
+METADATA, AUDIO, LIBRARY, LISTENING, SYSTEM = ("Music metadata", "Audio characteristics", "Library information",
+                                               "Listening behavior", "System information")  # fmt: skip
 
 
 def _track_value(ctx: EvalContext, key: str) -> Any:
@@ -122,45 +134,179 @@ def _track_value(ctx: EvalContext, key: str) -> Any:
     return track.get(key) if track else None
 
 
-@field("track.title", "Title", group="Music metadata", type="text", entity="track")
-def _title(ctx: EvalContext) -> Any:
-    return _track_value(ctx, "title")
+def _track_field(field_id: str, label: str, group: str, type: ValueType, key: str, *,
+                 entity: str | None = None, options: tuple[tuple[str, str], ...] | None = None) -> None:  # fmt: skip
+    """A field that reads one key of the trigger's track (or the item a filter tests)."""
+    field(field_id, label, group=group, type=type, entity=entity, options=options, subject="track")(
+        lambda ctx: _track_value(ctx, key)
+    )
 
 
-@field("track.artist", "Artist", group="Music metadata", type="text", entity="track")
-def _artist(ctx: EvalContext) -> Any:
-    return _track_value(ctx, "artist")
+# --- music metadata ------------------------------------------------------------------------------------------
+
+for _id, _label, _type, _key in (
+    ("track.title", "Title", "text", "title"),
+    ("track.artist", "Artist", "text", "artist"),
+    ("track.album", "Album", "text", "album"),
+    ("track.genre", "Genre", "list", "genres"),
+    ("track.genre_family", "Genre or parent genre", "list", "genre_family"),
+    ("track.subgenre", "Subgenre", "list", "subgenres"),
+    ("track.mood", "Mood", "list", "moods"),
+    ("track.activity", "Activity", "list", "activities"),
+    ("track.language", "Language", "list", "languages"),
+    ("track.release_year", "Release year", "number", "release_year"),
+    ("track.explicit", "Explicit content", "boolean", "explicit"),
+    ("track.tags", "Custom tags", "list", "tags"),
+):
+    _track_field(_id, _label, METADATA, _type, _key)  # type: ignore[arg-type]
+_track_field(
+    "track.version_types", "Recording version", METADATA, "list", "version_types", entity="version_type"
+)
 
 
-@field("track.album", "Album", group="Music metadata", type="text", entity="track")
-def _album(ctx: EvalContext) -> Any:
-    return _track_value(ctx, "album")
+# --- audio characteristics -----------------------------------------------------------------------------------
+
+for _id, _label, _type, _key in (
+    ("track.bpm", "BPM", "number", "bpm"),
+    ("track.key", "Musical key", "text", "key"),
+    ("track.duration", "Duration", "duration", "duration"),
+    ("track.codec", "Codec", "text", "codec"),
+    ("track.bitrate", "Bitrate (kbps)", "number", "bitrate"),
+    ("track.sample_rate", "Sample rate (Hz)", "number", "sample_rate"),
+    ("track.bit_depth", "Bit depth", "number", "bit_depth"),
+    ("track.file_size", "File size", "bytes", "file_size"),
+    ("track.fingerprint_confidence", "Fingerprint confidence (%)", "number", "fingerprint_confidence"),
+    ("track.metadata_confidence", "Metadata confidence (%)", "number", "metadata_confidence"),
+):
+    _track_field(_id, _label, AUDIO, _type, _key)  # type: ignore[arg-type]
+_track_field("track.audio_quality", "Audio quality", AUDIO, "enum", "audio_quality", options=AUDIO_QUALITIES)
 
 
-@field("track.genre", "Genre", group="Music metadata", type="list", entity="track")
-def _genre(ctx: EvalContext) -> Any:
-    return _track_value(ctx, "genres")
+# --- library information -------------------------------------------------------------------------------------
+
+for _id, _label, _key in (
+    ("track.exists_locally", "Recording exists locally", "exists_locally"),
+    ("track.is_version", "Is an alternative version", "is_version"),
+    ("track.original_exists", "Original recording exists", "original_exists"),
+    ("track.has_music_video", "Music video exists", "has_music_video"),
+    ("track.has_duplicates", "Duplicate exists", "has_duplicates"),
+    ("track.album_complete", "Album is complete", "album_complete"),
+):
+    _track_field(_id, _label, LIBRARY, "boolean", _key)
+_track_field(
+    "track.playlist_ids", "Track belongs to playlist", LIBRARY, "list", "playlist_ids", entity="playlist"
+)
+_track_field(
+    "track.library_root_id",
+    "Track belongs to library",
+    LIBRARY,
+    "text",
+    "library_root_id",
+    entity="library_root",
+)
+_track_field(
+    "track.missing_metadata",
+    "Track has missing metadata",
+    LIBRARY,
+    "list",
+    "missing_metadata",
+    options=MISSING_FIELDS,
+)
 
 
-@field("track.duration", "Duration", group="Audio characteristics", type="duration", entity="track")
-def _duration(ctx: EvalContext) -> Any:
-    return _track_value(ctx, "duration")
+# --- listening behavior (the owner's; server totals for system workflows) ------------------------------------
+
+for _id, _label, _type, _key in (
+    ("listening.play_count", "Play count", "number", "play_count"),
+    ("listening.skip_count", "Skip count", "number", "skip_count"),
+    ("listening.last_played", "Last played", "date", "last_played"),
+    ("listening.favorite", "Favorite", "boolean", "favorite"),
+    ("listening.rating", "Rating (1-5)", "number", "rating"),
+    ("listening.listened_time", "Listening duration", "duration", "listened_time"),
+    ("listening.top_artist", "Frequently played artist", "boolean", "top_artist"),
+):
+    _track_field(_id, _label, LISTENING, _type, _key)  # type: ignore[arg-type]
 
 
-@field("listening.play_count", "Play count", group="Listening behavior", type="number", entity="track")
-def _play_count(ctx: EvalContext) -> Any:
-    from sonara.models import UserTrackStatistics
+# --- system information ---------------------------------------------------------------------------------------
 
-    track = ctx.entity("track")
-    track_id = as_uuid(track.get("id")) if track else None
-    if track_id is None or ctx.owner is None or ctx.db is None:
+
+def _system(ctx: EvalContext, name: str) -> Any:
+    """A ``system.*`` value through the run's lazy ``system`` root (computed once per step)."""
+    root = ctx.roots.get("system")
+    if root is not None and hasattr(root, "get"):
+        return root.get(name)
+    loader = _SYSTEM.get(name)
+    return loader(ctx) if loader is not None else None
+
+
+_SYSTEM: dict[str, Callable[[EvalContext], Any]] = {}
+
+
+def _system_value(name: str) -> Callable[[Callable[[EvalContext], Any]], Callable[[EvalContext], Any]]:
+    def decorator(loader: Callable[[EvalContext], Any]) -> Callable[[EvalContext], Any]:
+        _SYSTEM[name] = loader
+        return system_value(name)(loader)
+
+    return decorator
+
+
+@_system_value("free_bytes")
+def _free_bytes(ctx: EvalContext) -> Any:
+    """The least free space among Sonara's storage locations (data, downloads and every music folder base)."""
+    from sonara.services.health import storage_usage
+
+    free = [u.free_bytes for u in storage_usage() if u.free_bytes is not None]
+    return min(free) if free else None
+
+
+@_system_value("data_free_bytes")
+def _data_free_bytes(ctx: EvalContext) -> Any:
+    from sonara.services.health import storage_usage
+
+    return next((u.free_bytes for u in storage_usage() if u.label == "Data"), None)
+
+
+@_system_value("download_queue")
+def _download_queue(ctx: EvalContext) -> Any:
+    """Downloads waiting or running (queued, waiting for approval, resolving, downloading, verifying, importing)."""
+    if ctx.db is None:
         return None
-    stats = ctx.db.get(UserTrackStatistics, (ctx.owner.id, track_id))
-    return stats.play_count if stats else 0
+    from sqlalchemy import func, select
+
+    from sonara.models import DownloadJob
+    from sonara.services.acquisition import RUNNING_STATES
+
+    states = ("queued", "awaiting_approval", *RUNNING_STATES)
+    return int(
+        ctx.db.scalar(select(func.count()).select_from(DownloadJob).where(DownloadJob.state.in_(states))) or 0
+    )
 
 
-@field("system.time_of_day", "Time of day", group="System information", type="text")
-def _time_of_day(ctx: EvalContext) -> Any:
+@_system_value("workers_online")
+def _workers_online(ctx: EvalContext) -> Any:
+    """Background workers whose heartbeat is recent (they write one every 20 seconds; it expires after 90)."""
+    from sonara.core.redis import get_redis
+    from sonara.services.health import WORKER_HEARTBEAT_PREFIX
+
+    try:
+        return sum(1 for _ in get_redis().scan_iter(match=WORKER_HEARTBEAT_PREFIX + "*", count=100))
+    except Exception:
+        return 0
+
+
+@_system_value("available_providers")
+def _available_providers(ctx: EvalContext) -> Any:
+    """Music services that are set up, switched on and whose last request didn't fail."""
+    if ctx.db is None:
+        return None
+    from sonara.services import providers
+
+    return providers.usable(ctx.db)
+
+
+@_system_value("time_of_day")
+def _time_of_day_value(ctx: EvalContext) -> Any:
     return ctx.local_now().strftime("%H:%M")
 
 
@@ -168,6 +314,61 @@ DAYS = (("mon", "Monday"), ("tue", "Tuesday"), ("wed", "Wednesday"), ("thu", "Th
         ("sat", "Saturday"), ("sun", "Sunday"))  # fmt: skip
 
 
-@field("system.day_of_week", "Day of week", group="System information", type="enum", options=DAYS)
-def _day_of_week(ctx: EvalContext) -> Any:
+@_system_value("day_of_week")
+def _day_of_week_value(ctx: EvalContext) -> Any:
     return DAYS[ctx.local_now().weekday()][0]
+
+
+def _provider_options() -> tuple[tuple[str, str], ...]:
+    from sonara.providers.catalog.registry import PROVIDERS
+
+    return tuple((p.id, p.name) for p in PROVIDERS)
+
+
+def _permission_options() -> tuple[tuple[str, str], ...]:
+    from sonara.services.permissions import PERMISSIONS
+
+    return tuple((code, code) for code in PERMISSIONS)
+
+
+def _system_loader(name: str) -> FieldLoader:
+    return lambda ctx: _system(ctx, name)
+
+
+for _id, _label, _type, _name, _options in (
+    ("system.free_bytes", "Available disk space (lowest)", "bytes", "free_bytes", None),
+    ("system.data_free_bytes", "Available disk space: data folder", "bytes", "data_free_bytes", None),
+    ("system.download_queue", "Download queue size", "number", "download_queue", None),
+    ("system.workers_online", "Workers online", "number", "workers_online", None),
+    ("system.available_providers", "Available providers", "list", "available_providers", _provider_options()),
+    ("system.time_of_day", "Time of day", "text", "time_of_day", None),
+    ("system.day_of_week", "Day of week", "enum", "day_of_week", DAYS),
+):
+    field(_id, _label, group=SYSTEM, type=_type, options=_options)(_system_loader(_name))  # type: ignore[arg-type]
+
+
+@field("system.worker_available", "Worker available", group=SYSTEM, type="boolean")
+def _worker_available(ctx: EvalContext) -> Any:
+    online = _system(ctx, "workers_online")
+    return None if online is None else online > 0
+
+
+@field("library.free_bytes", "Available disk space: this library folder", group=SYSTEM, type="bytes",
+       subject="library")  # fmt: skip
+def _library_free_bytes(ctx: EvalContext) -> Any:
+    """Free space where the trigger's library folder lives (or the trigger's track's folder)."""
+    library = ctx.entity("library")
+    if library is None or "free_bytes" not in library:
+        root_id = as_uuid(_track_value(ctx, "library_root_id"))
+        library = ctx.entities.get("library", root_id) if ctx.entities is not None and root_id else None
+    return library.get("free_bytes") if library else None
+
+
+@field("user.permissions", "User permissions", group=SYSTEM, type="list", options=_permission_options(),
+       subject="user")  # fmt: skip
+def _permissions(ctx: EvalContext) -> Any:
+    """The owner's permissions; for system workflows, those of the person the event is about (if any)."""
+    if ctx.owner is not None:
+        return sorted(ctx.owner.permission_codes)
+    person = ctx.entity("user")
+    return person.get("permissions") if person else None

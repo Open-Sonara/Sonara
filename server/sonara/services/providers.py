@@ -96,6 +96,53 @@ def overview(db: Session) -> list[dict[str, Any]]:
     return out
 
 
+_DOWN_KEY = "integrations:down:"
+
+
+def failing(provider_id: str) -> bool:
+    """Whether a provider's most recent request failed (its last error is newer than its last success)."""
+    health = http.health(provider_id)
+    error, success = health.get("last_error_at"), health.get("last_success_at")
+    return bool(error) and (not success or str(error) > str(success))
+
+
+def usable(db: Session) -> list[str]:
+    """Providers that are set up, switched on and whose last request didn't fail."""
+    off = disabled(db)
+    return sorted(
+        p.id for p in registry.all_providers() if p.available() and p.id not in off and not failing(p.id)
+    )
+
+
+def check_availability(db: Session) -> list[str]:
+    """Emit ``integration.unavailable`` for providers whose requests started failing (scheduled with the module
+    health checks). Each provider is remembered while it fails, so the event fires on the change, not on every
+    check; a success clears it. Returns the failing providers."""
+    from sonara.services import hooks
+
+    off = disabled(db)
+    down: list[str] = []
+    client = get_redis()
+    for provider in registry.all_providers():
+        if provider.id in off or not provider.available():
+            continue
+        key = _DOWN_KEY + provider.id
+        try:
+            if not failing(provider.id):
+                client.delete(key)
+                continue
+            down.append(provider.id)
+            if not client.set(key, "1", nx=True, ex=30 * 86400):
+                continue
+        except Exception:
+            logger.warning("could not check a provider's availability", exc_info=True)
+            continue
+        error = http.health(provider.id).get("last_error")
+        hooks.emit(db, "integration.unavailable", {"integration": provider.id, "name": provider.name,
+                                                   "kind": "provider", "detail": error})  # fmt: skip
+    return down
+
+
 def check(db: Session, provider_id: str) -> dict[str, Any]:
     provider = _provider_for(db, provider_id)
     result = provider.check_health()

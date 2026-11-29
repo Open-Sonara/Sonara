@@ -321,12 +321,16 @@ def set_prefs(body: DiscoveryPrefs, db: DB, user: CurrentUser) -> DiscoveryPrefs
     if bad:
         raise ValidationFailed({"reverse_types": [f"unknown version types: {', '.join(sorted(set(bad)))}"]})
     row = db.get(UserDiscoveryPreferences, user.id)
+    before = _prefs_out(row).model_dump() if row is not None else {}
     if row is None:
         row = UserDiscoveryPreferences(user_id=user.id)
         db.add(row)
     for key, value in body.model_dump().items():
         setattr(row, key, value)
     db.flush()
+    from sonara.services import hooks
+
+    hooks.preference_changed(db, user.id, "discovery", before, _prefs_out(row).model_dump())
     return _prefs_out(row)
 
 

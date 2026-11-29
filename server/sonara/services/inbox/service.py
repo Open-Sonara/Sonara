@@ -1820,6 +1820,10 @@ def _undo_import(db: Session, item: InboxItem) -> None:
             else:
                 album_ids = [track.album_id] if track.album_id else []
                 artist_ids = list(set(role_ids(track, "primary")) | set(role_ids(track, "featured")))
+                from sonara.services import hooks
+
+                hooks.emit(db, "track.removed", {"track_id": str(track.id), "title": track.title,
+                                                 "reason": "import_undone"})  # fmt: skip
                 db.delete(track)
                 db.flush()
                 prune_entities(db, album_ids=album_ids, artist_ids=artist_ids)

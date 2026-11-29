@@ -19,6 +19,7 @@ from sonara.models import Artist, RecommendationHide, Track, User
 from sonara.schemas.common import Items, Schema
 from sonara.schemas.library import TrackOut, artwork_url
 from sonara.schemas.playlists import PlaylistOut
+from sonara.services import hooks
 from sonara.services import playlists as playlist_service
 from sonara.services.discovery import recommend
 
@@ -223,8 +224,13 @@ def hide(body: HideIn, db: DB, user: Listener) -> Response:
     model = Track if body.entity_type == "track" else Artist
     if db.get(model, body.entity_id) is None:
         raise NotFound(f"{body.entity_type.capitalize()} not found.")
-    db.execute(insert(RecommendationHide).values(user_id=user.id, entity_type=body.entity_type,
-                                                 entity_id=body.entity_id).on_conflict_do_nothing())  # fmt: skip
+    added = db.execute(insert(RecommendationHide).values(user_id=user.id, entity_type=body.entity_type,
+                                                         entity_id=body.entity_id).on_conflict_do_nothing()
+                       .returning(RecommendationHide.entity_id)).first()  # fmt: skip
+    if added is not None and body.entity_type == "track":
+        # "Not interested" / "don't recommend this" is Sonara's dislike of a track (Sonara Flow: track disliked).
+        hooks.emit(db, "track.disliked", {"track_id": str(body.entity_id), "via": "not_recommended"},
+                   user_id=user.id)  # fmt: skip
     recommend.forget(user)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 

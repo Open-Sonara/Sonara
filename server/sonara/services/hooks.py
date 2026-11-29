@@ -147,6 +147,31 @@ def _webhook_targets(db: Session, event_type: str, user_id: uuid.UUID | None) ->
     return out
 
 
+def wanted(db: Session, event_type: str) -> bool:
+    """Whether anything receives ``event_type`` (a Flow workflow, a module or an event webhook).
+
+    For events whose payload costs work to build (a milestone, the genres a track gained): skip that work when
+    nobody listens. Both lookups are cached, so this costs no query in the common case. Never raises."""
+    try:
+        from sonara.services.flow import intake
+
+        return event_type in intake.listened_types(db) or event_type in _subscribed_types(db)
+    except Exception:
+        logger.warning(
+            "could not tell whether an event has listeners", extra={"event": event_type}, exc_info=True
+        )
+        return False
+
+
+def preference_changed(
+    db: Session, user_id: uuid.UUID, area: str, before: dict[str, Any], after: dict[str, Any]
+) -> None:
+    """Emit ``user.preference_changed`` with the *names* of the settings that changed (never their values)."""
+    changed = sorted(k for k in set(before) | set(after) if before.get(k) != after.get(k))
+    if changed:
+        emit(db, "user.preference_changed", {"area": area, "changed": changed[:50]}, user_id=user_id)
+
+
 def emit(db: Session, event_type: str, payload: dict[str, Any], *, user_id: uuid.UUID | None = None) -> int:
     """Queue ``event_type`` for every subscriber (delivered after the transaction commits). Never raises."""
     if event_type not in HOOK_EVENTS:

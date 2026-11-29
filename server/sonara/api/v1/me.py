@@ -10,7 +10,7 @@ from sonara.core.errors import BadRequest, Conflict
 from sonara.models import UserPreferences
 from sonara.schemas.accounts import MeUpdateIn, PreferencesIn, PreferencesOut, UserOut
 from sonara.schemas.common import Items, Schema, UTCDateTime
-from sonara.services import accounts, demo
+from sonara.services import accounts, demo, hooks
 
 router = APIRouter(prefix="/me", tags=["me"])
 
@@ -28,6 +28,9 @@ def update_me(body: MeUpdateIn, db: DB, user: CurrentUser) -> UserOut:
             demo.refuse(user, "account")
             user.email, user.email_verified = email, False  # self-asserted until an administrator sets it
     if "history_enabled" in fields and body.history_enabled is not None:
+        if user.history_enabled != body.history_enabled:
+            hooks.preference_changed(db, user.id, "account", {"history_enabled": user.history_enabled},
+                                     {"history_enabled": body.history_enabled})  # fmt: skip
         user.history_enabled = body.history_enabled
     try:
         db.flush()
@@ -73,9 +76,22 @@ def get_preferences(user: CurrentUser) -> PreferencesOut:
     return PreferencesOut.from_model(user.preferences)
 
 
+def _preference_snapshot(prefs: UserPreferences | None) -> dict[str, object]:
+    """Setting name -> value, for telling which ones changed (``user.preference_changed`` carries names only)."""
+    if prefs is None:
+        return {}
+    out: dict[str, object] = {name: getattr(prefs, name) for name in ("theme", "accent_color", "streaming_quality",
+                                                                      "custom_bitrate_kbps", "timezone", "theme_id")}  # fmt: skip
+    out.update(
+        (f"preferences.{k}", v) for k, v in (prefs.preferences or {}).items() if k not in SERVER_MANAGED
+    )
+    return out
+
+
 @router.put("/preferences", response_model=PreferencesOut)
 def put_preferences(body: PreferencesIn, db: DB, user: CurrentUser) -> PreferencesOut:
     prefs = user.preferences
+    before = _preference_snapshot(prefs)
     if prefs is None:
         prefs = UserPreferences(user_id=user.id)
         user.preferences = prefs
@@ -94,4 +110,5 @@ def put_preferences(body: PreferencesIn, db: DB, user: CurrentUser) -> Preferenc
 
         prefs.theme_id = themes.usable(db, body.theme_id).id if body.theme_id else None
     db.flush()
+    hooks.preference_changed(db, user.id, "general", before, _preference_snapshot(prefs))
     return PreferencesOut.from_model(prefs)

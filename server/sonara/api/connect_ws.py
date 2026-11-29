@@ -29,7 +29,7 @@ from sonara.core.timeutil import utcnow
 from sonara.db.session import get_sessionmaker
 from sonara.models import Device
 from sonara.services import auth as auth_service
-from sonara.services import connect
+from sonara.services import connect, playback
 from sonara.services import devices as device_service
 
 logger = logging.getLogger(__name__)
@@ -121,8 +121,12 @@ def _report_state(user_id: uuid.UUID, device_id: uuid.UUID, state: dict[str, Any
     stored = connect.save_state(user_id, device_id, state)
     payload = {k: stored.get(k) for k in ("track_id", "position_ms", "duration_ms", "playing", "shuffle", "repeat",
                                           "updated_at", "device_id")}  # fmt: skip
-    for event_type in events.playback_changes(previous, stored):
+    changes = events.playback_changes(previous, stored)
+    for event_type in changes:
         events.publish(user_id, event_type, payload, session_id=str(device_id))
+    playback.announce_state_changes(
+        user_id, changes, previous, stored
+    )  # hook events (paused, device changed)
     if state.get("playing") and active != device_id:
         connect.set_active(user_id, device_id)  # starting playback on a device makes it the active one
         connect.hub.publish(user_id, {"type": "active", "device_id": str(device_id)})

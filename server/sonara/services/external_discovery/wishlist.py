@@ -197,10 +197,20 @@ def search_now(db: Session, item: WishlistItem) -> WishlistItem:
     item.source_candidates, item.searched_at = candidates, utcnow()
     best = finding.best_authorized(candidates)
     if best is not None:
+        previous = item.source_url
         item.status, item.source_url = "source_available", str(best["url"])
         item.message = f"{best.get('title')} ({best.get('channel') or best.get('provider_name')}, {best.get('provider_name')})"[
             :500
         ]
+        if previous != item.source_url:
+            from sonara.services import hooks
+
+            hooks.emit(db, "source.discovered", {
+                "wishlist_item_id": str(item.id), "title": item.title, "artists": list(item.artists or []),
+                "provider": best.get("provider"), "source_title": best.get("title"), "channel": best.get("channel"),
+                "url": item.source_url, "score": best.get("score"),
+                "related_track_id": str(item.related_track_id) if item.related_track_id else None,
+            }, user_id=item.user_id)  # fmt: skip
     else:
         item.status, item.source_url = "unavailable", None
         if candidates:

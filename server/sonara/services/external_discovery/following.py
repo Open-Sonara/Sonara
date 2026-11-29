@@ -74,6 +74,10 @@ def follow(db: Session, user: User, *, name: str | None = None, artist_id: uuid.
     db.add(row)
     db.flush()
     _library_changed(db, user)
+    from sonara.services import hooks
+
+    hooks.emit(db, "artist.followed", {"artist_id": str(artist_id) if artist_id else None, "name": row.name,
+                                       "provider": provider}, user_id=user.id)  # fmt: skip
     return row
 
 

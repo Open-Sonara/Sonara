@@ -12,7 +12,7 @@ import threading
 from typing import Any
 
 from celery import Celery
-from celery.signals import setup_logging, worker_process_init, worker_ready, worker_shutdown
+from celery.signals import setup_logging, task_failure, worker_process_init, worker_ready, worker_shutdown
 from kombu import Queue
 
 from sonara.core.config import get_settings
@@ -105,3 +105,13 @@ def _own_database_connections(**_: Any) -> None:
 @worker_shutdown.connect
 def _stop_heartbeat(**_: Any) -> None:
     _stop.set()
+
+
+@task_failure.connect
+def _report_failure(sender: Any = None, exception: BaseException | None = None, **_: Any) -> None:
+    """A task raised: ``job.failed`` for Sonara Flow, modules and event webhooks (not for Flow's own tasks)."""
+    from sonara.services.scheduling import report_task_failure
+
+    name = str(getattr(sender, "name", "") or "")
+    detail = f"{type(exception).__name__}: {exception}" if exception is not None else "failed"
+    report_task_failure(name, detail)

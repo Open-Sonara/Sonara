@@ -285,6 +285,8 @@ def detect_track(db: Session, track: Track, *, cfg: Any | None = None, network: 
     """Detect version types, credits and relationships of one track (local evidence; MusicBrainz with
     ``network``). Safe to run again: it only refreshes automatic results."""
     cfg = cfg or config(db)
+    watch = _watching_originals(db)
+    was_missing = watch and _original_missing(db, track) is not None
     found: list[detect.Detection] = []
     hints: list[detect.CreditHint] = []
     parsed = detect.parse(track.title, origin="title")
@@ -307,7 +309,56 @@ def detect_track(db: Session, track: Track, *, cfg: Any | None = None, network: 
     relationships = relate(db, track, cfg)
     track.versions_checked_at = utcnow()
     db.flush()
+    if watch and not was_missing:
+        _announce_original_missing(db, track)
     return Summary(types=sorted({d.slug for d in found}), credits=credits, relationships=relationships)
+
+
+# --- events for Sonara Flow (and modules) ----------------------------------------------------------------------
+
+
+def _watching_originals(db: Session) -> bool:
+    from sonara.services import hooks
+
+    return hooks.wanted(db, "track.original_missing")
+
+
+def _original_missing(db: Session, track: Track) -> dict[str, Any] | None:
+    """What's known about a version's original when it isn't in the library; ``None`` otherwise."""
+    from sonara.services.versions import views
+
+    info = views.track_versions(db, track)
+    if not info.original_missing:
+        return None
+    return {"original_title": info.original_title, "original_artist": info.original_artist,
+            "version_types": sorted(a.version_slug for a in info.types if a.status != "rejected")}  # fmt: skip
+
+
+def _announce_original_missing(db: Session, track: Track) -> None:
+    """``track.original_missing`` when a recording just became a version whose original isn't in the library."""
+    info = _original_missing(db, track)
+    if info is not None:
+        from sonara.services import hooks
+
+        hooks.emit(db, "track.original_missing", {"track_id": str(track.id), **info})
+
+
+def _announce_relationship(db: Session, row: RecordingRelationship) -> None:
+    """``track.alternative_discovered``: a recording was linked to another recording of the same song."""
+    from sonara.services import hooks
+
+    original = row.related_track_id
+    if original is None and row.composition_id is not None:
+        composition = db.get(Composition, row.composition_id)
+        original = composition.original_track_id if composition is not None else None
+        if original == row.track_id:
+            return  # the composition's own original recording: not an alternative of anything
+    hooks.emit(db, "track.alternative_discovered", {
+        "track_id": str(row.track_id), "kind": row.kind,
+        "original_track_id": str(original) if original else None,
+        "composition_id": str(row.composition_id) if row.composition_id else None, "status": row.status,
+        "confidence": row.confidence, "origin": row.origin, "method": row.method,
+    })  # fmt: skip
 
 
 @dataclass(slots=True)
@@ -460,6 +511,7 @@ def _link(db: Session, track_id: uuid.UUID, *, composition_id: uuid.UUID | None 
                                 confidence=round(confidence, 3), evidence=evidence)  # fmt: skip
     db.add(row)
     db.flush()
+    _announce_relationship(db, row)
     return row
 
 
@@ -802,6 +854,8 @@ def set_types(db: Session, user: User, track: Track, slugs: list[str]) -> list[s
     unknown = [s for s in slugs if s not in known]
     if unknown:
         raise ValidationFailed({"types": [f"unknown version types: {', '.join(unknown)}"]})
+    watch = _watching_originals(db)
+    was_missing = watch and _original_missing(db, track) is not None
     rows = {r.version_slug: r for r in db.scalars(select(RecordingVersionAssignment)
                                                   .where(RecordingVersionAssignment.track_id == track.id))}  # fmt: skip
     for slug in dict.fromkeys(slugs):
@@ -819,6 +873,8 @@ def set_types(db: Session, user: User, track: Track, slugs: list[str]) -> list[s
     )
     _touch(db, track.id)
     db.flush()
+    if watch and not was_missing:
+        _announce_original_missing(db, track)
     return list(dict.fromkeys(slugs))
 
 
@@ -894,6 +950,7 @@ def add_relationship(db: Session, user: User, track: Track, *, kind: str, compos
     query = (query.where(RecordingRelationship.composition_id == composition_id) if kind == "recording_of"
              else query.where(RecordingRelationship.related_track_id == related_track_id))  # fmt: skip
     row = db.scalar(query)
+    created = row is None
     if row is None:
         row = RecordingRelationship(track_id=track.id, kind=kind, composition_id=composition_id,
                                     related_track_id=related_track_id)  # fmt: skip
@@ -901,6 +958,8 @@ def add_relationship(db: Session, user: User, track: Track, *, kind: str, compos
     row.status, row.origin, row.method, row.confidence = "confirmed", "user", "manual", 1.0
     row.reviewed_by_id, row.reviewed_at = user.id, utcnow()
     db.flush()
+    if created:
+        _announce_relationship(db, row)
     _review(db, user, "relationship", "create", track_id=track.id, relationship_id=row.id,
             composition_id=composition_id, details={"kind": kind, "related_track_id": str(related_track_id) if related_track_id else None})  # fmt: skip
     _touch(db, track.id, related_track_id)

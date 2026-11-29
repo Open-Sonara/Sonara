@@ -773,6 +773,8 @@ def preferences(db: Session, user: User) -> VideoPreferences:
 
 def update_preferences(db: Session, user: User, values: dict[str, Any]) -> VideoPreferences:
     row = preferences(db, user)
+    names = ("prefer_video", "auto_acquire", "quality", "playlist_ids", "artist_ids")
+    before = {name: getattr(row, name) for name in names}
     for name in ("prefer_video", "auto_acquire", "quality"):
         if values.get(name) is not None:
             setattr(row, name, values[name])
@@ -781,6 +783,9 @@ def update_preferences(db: Session, user: User, values: dict[str, Any]) -> Video
             setattr(row, name, list(dict.fromkeys(values[name]))[:200])
     row.updated_at = utcnow()
     db.flush()
+    from sonara.services import hooks
+
+    hooks.preference_changed(db, user.id, "videos", before, {name: getattr(row, name) for name in names})
     return row
 
 

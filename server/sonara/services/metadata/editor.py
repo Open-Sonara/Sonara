@@ -509,8 +509,13 @@ def _restore_album_field(db: Session, album: Album, name: str, value: Any, cache
 
 
 def _refresh_album_tracks(db: Session, album_id: uuid.UUID) -> None:
+    from sonara.services import hooks
+
     for track in db.scalars(select(Track).where(Track.album_id == album_id)):
         refresh_search_text(db, track)
+        hooks.emit(
+            db, "track.metadata_updated", {"track_id": str(track.id), "fields": ["album"], "source": "user"}
+        )
 
 
 def edit_album(
@@ -620,12 +625,16 @@ def _apply_artist_change(db: Session, artist: Artist, name: str, value: Any, loc
 
 
 def _refresh_artist_tracks(db: Session, artist_id: uuid.UUID) -> None:
+    from sonara.services import hooks
+
     for track in db.scalars(
         select(Track).where(
             Track.id.in_(select(TrackArtist.track_id).where(TrackArtist.artist_id == artist_id))
         )
     ):
         refresh_search_text(db, track)
+        hooks.emit(db, "track.metadata_updated", {"track_id": str(track.id), "fields": ["artists"],
+                                                  "source": "user"})  # fmt: skip
 
 
 def edit_artist(
@@ -749,6 +758,14 @@ def _undo_track(
             unlocked = unlocked or not entry.old_locked
     _finish_track(db, user, track, revert, before, locks_before, cache, reresolve=unlocked,
                   old_album_id=old_album_id, old_artist_ids=old_artists)  # fmt: skip
+    after = track_snapshot(db, track)
+    changed = [name for name in TRACK_FIELDS if before[name] != after[name]]
+    if changed:
+        from sonara.services import hooks
+
+        hooks.emit(
+            db, "track.metadata_updated", {"track_id": str(track.id), "fields": changed, "source": "undo"}
+        )
 
 
 def _undo_entity(

@@ -63,13 +63,17 @@ event type ``module.<module_id>.<trigger_id>``: call ``intake.record(db, event_t
 
 One function in ``fields.py`` (or any module imported at startup, e.g. a ``fields_*.py`` next to it)::
 
-    @field("track.bpm", "BPM", group="Audio characteristics", type="number", entity="track")
+    @field("track.bpm", "BPM", group="Audio characteristics", type="number", subject="track")
     def _bpm(ctx: EvalContext) -> Any:
         track = ctx.entity("track")
         return track.get("bpm") if track else None
 
 * ``type`` is one of text, number, boolean, date, duration (seconds), bytes, list, enum; it decides the
-  operators (``fields.OPERATORS``). Enums take ``options=(("value", "Label"), ...)``.
+  operators (``fields.OPERATORS``). Enums (and lists of known values) take ``options=(("value", "Label"), ...)``.
+* ``subject`` is the entity the field reads (``track``, ``library``, ``user``; none for system values).
+  ``entity`` is the kind of item its *values* name, so the editor offers a picker: ``track.playlist_ids`` holds
+  playlist ids, so ``entity="playlist"``. Most track fields are one line: ``_track_field(id, label, group, type,
+  key)`` reads ``key`` of the track entity, so conditions and ``{{trigger.track.<key>}}`` always agree.
 * Return plain JSON (dates as ISO text) or ``None`` ("doesn't exist"). Never raise for missing data.
 * ``ctx.entity("track")`` is the trigger's track — or the item ``logic.filter`` is testing. ``ctx.owner`` is
   whose listening counts (``None`` for system workflows). ``ctx.db``, ``ctx.now``, ``ctx.local_now()`` (the
@@ -90,8 +94,12 @@ In ``entities.py`` style::
         return {"id": str(playlist.id), "name": playlist.name, "entry_count": playlist.entry_count}
 
 Return ``None`` when it's missing *or hidden from the viewer*; ``viewer`` is ``None`` for system workflows.
-Results are cached per step. Add the fields it exposes to ``nodes/triggers.ENTITY_PRODUCES[kind]`` for
-autocomplete.
+Results are cached per step. Values that need a query of their own go in a ``LazyDict(base, {key: loader})``: a
+plain dict whose lazy keys are computed on first read (whole-dict access, like JSON, computes them all). Never put
+secrets in an entity. Add the fields it exposes to ``nodes/triggers.ENTITY_PRODUCES[kind]`` for autocomplete.
+
+Events whose payload costs work to build (a milestone, the genres a track gained) check ``hooks.wanted(db, type)``
+first: it's ``False`` without a query when nothing listens.
 
 
 4. Adding an action

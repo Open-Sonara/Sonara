@@ -232,6 +232,130 @@
     "notification.created": {
       "scope": "user",
       "needs": "notifications:read"
+    },
+    "track.removed": {
+      "scope": "system",
+      "needs": "library:read"
+    },
+    "track.identified": {
+      "scope": "system",
+      "needs": "library:read"
+    },
+    "track.identification_failed": {
+      "scope": "system",
+      "needs": "library:read"
+    },
+    "track.genre_assigned": {
+      "scope": "system",
+      "needs": "library:read"
+    },
+    "track.file_missing": {
+      "scope": "system",
+      "needs": "library:read"
+    },
+    "track.original_missing": {
+      "scope": "system",
+      "needs": "library:read"
+    },
+    "track.alternative_discovered": {
+      "scope": "system",
+      "needs": "library:read"
+    },
+    "album.added": {
+      "scope": "system",
+      "needs": "library:read"
+    },
+    "artist.added": {
+      "scope": "system",
+      "needs": "library:read"
+    },
+    "download.started": {
+      "scope": "system",
+      "needs": "downloads:read"
+    },
+    "download.failed": {
+      "scope": "system",
+      "needs": "downloads:read"
+    },
+    "acquisition.approval_requested": {
+      "scope": "system",
+      "needs": "downloads:read"
+    },
+    "subscription.entry_added": {
+      "scope": "user",
+      "needs": "playlists:read"
+    },
+    "source.discovered": {
+      "scope": "user",
+      "needs": "downloads:read"
+    },
+    "playback.skipped": {
+      "scope": "user",
+      "needs": "playback:read"
+    },
+    "playback.paused": {
+      "scope": "user",
+      "needs": "playback:read"
+    },
+    "playback.queue_finished": {
+      "scope": "user",
+      "needs": "playback:read"
+    },
+    "playback.device_changed": {
+      "scope": "user",
+      "needs": "playback:read"
+    },
+    "listening.milestone": {
+      "scope": "user",
+      "needs": "statistics:read"
+    },
+    "track.liked": {
+      "scope": "user",
+      "needs": "library:read"
+    },
+    "track.disliked": {
+      "scope": "user",
+      "needs": "library:read"
+    },
+    "playlist.track_added": {
+      "scope": "user",
+      "needs": "playlists:read"
+    },
+    "artist.followed": {
+      "scope": "user",
+      "needs": "library:read"
+    },
+    "user.preference_changed": {
+      "scope": "user",
+      "needs": "library:read"
+    },
+    "maintenance.completed": {
+      "scope": "system",
+      "needs": "events:subscribe"
+    },
+    "storage.threshold_reached": {
+      "scope": "system",
+      "needs": "events:subscribe"
+    },
+    "backup.completed": {
+      "scope": "system",
+      "needs": "events:subscribe"
+    },
+    "integration.unavailable": {
+      "scope": "system",
+      "needs": "events:subscribe"
+    },
+    "module.installed": {
+      "scope": "system",
+      "needs": "events:subscribe"
+    },
+    "module.updated": {
+      "scope": "system",
+      "needs": "events:subscribe"
+    },
+    "job.failed": {
+      "scope": "system",
+      "needs": "events:subscribe"
     }
   },
   "capabilities": {

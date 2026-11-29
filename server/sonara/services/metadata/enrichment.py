@@ -348,7 +348,9 @@ def _apply(db: Session, track: Track, scored: Scored, *, verified: bool, cfg: Co
         fetch_cover(db, track, info, cfg)
     from sonara.services import hooks
 
-    hooks.emit(db, "track.metadata_updated", {"track_id": str(track.id), "source": "musicbrainz"})
+    hooks.emit(
+        db, "track.metadata_updated", {"track_id": str(track.id), "source": "musicbrainz", "fields": changed}
+    )
 
 
 def fetch_cover(db: Session, track: Track, info: mb.ReleaseInfo, cfg: Config) -> bool:

@@ -181,6 +181,10 @@ def run(db: Session, record: BackupRecord, options: Options) -> BackupRecord:
     record.filename, record.size_bytes = path.name, path.stat().st_size
     record.details = {"tables": len(manifest["tables"]), "rows": sum(t["rows"] for t in manifest["tables"].values()),
                       "includes": manifest["includes"], "alembic_revision": manifest["alembic_revision"]}  # fmt: skip
+    from sonara.services import hooks
+
+    hooks.emit(db, "backup.completed", {"backup_id": str(record.id), "kind": record.kind, "filename": record.filename,
+                                        "size_bytes": record.size_bytes})  # fmt: skip
     db.commit()
     _notify(db, record)
     return record
