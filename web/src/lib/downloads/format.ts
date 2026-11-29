@@ -116,9 +116,9 @@ export function retryCountdown(nextAttemptAt: string | null | undefined, now: nu
   return `retrying in ${Math.round(minutes / 60)} h`;
 }
 
-/** Fast polling while anything is moving; slow otherwise (approvals, retries). */
-export function downloadsPollInterval(items: Pick<Download, "state">[]): number {
-  return items.some((d) => ACTIVE_DOWNLOAD_STATES.has(d.state)) ? 2000 : 15_000;
+/** Fast polling while anything is moving; slow otherwise (approvals, retries). Takes the server's totals by state. */
+export function downloadsPollInterval(counts: Partial<Record<DownloadState, number>>): number {
+  return [...ACTIVE_DOWNLOAD_STATES].some((s) => (counts[s] ?? 0) > 0) ? 2000 : 15_000;
 }
 
 export function canCancel(state: DownloadState): boolean {

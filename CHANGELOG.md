@@ -4,6 +4,17 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [1.0.5] - 2026-11-29
+
+### Added
+- Downloads → **Clear all** (`acquisition.manage`): stops running downloads and empties the list. Files in the library stay, and subscriptions with automatic downloads queue what they still miss at their next sync.
+- Playlists → **Hide unavailable**: leaves out tracks that aren't in the library, such as a subscription's tracks still waiting for their download (`GET /playlists/{id}/entries?available=true`). Those rows now say "not in the library" instead of "no longer in the library".
+
+### Fixed
+- Downloads: one entry per source. Asking for something that already failed or finished brings that entry back instead of adding a copy, so a subscription syncing again (or "Retry failed") no longer piles up the same download many times.
+- The Downloads list keeps a steady order: downloads queued together (a playlist's) no longer swap places on every refresh. Each tab asks the server for its own downloads and shows the server's totals, so a playlist of hundreds of tracks no longer hides most of them from "Finished".
+- A finished download starts the next queued one at once instead of waiting up to a minute, and the background check only sends as many downloads as can start (the worker log no longer fills with "deferred").
+
 ## [1.0.4] - 2026-11-29
 
 ### Fixed

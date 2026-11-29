@@ -267,3 +267,43 @@ def test_subscribe_and_authorize_in_one_step(
             json={"url": "https://www.youtube.com/@Another", "authorize_source": True},
         )
         assert r.status_code == 403  # library managers cannot grant download authorization
+
+
+def test_clearing_the_download_list_requeues_missing_entries_once(
+    setup: dict[str, Any], catalog: FakeProvider, db: Session
+) -> None:
+    admin: ApiClient = setup["admin"]
+    grant(admin, "playlist", URL)
+    set_source(catalog, V1, V2, V3)
+    sub = subscribe(admin, acquisition_mode="automatic")
+    run_syncs(db)
+    assert len(admin.get("/api/v1/downloads").json()["items"]) == 2
+    assert admin.post("/api/v1/downloads/clear-all").status_code == 204
+    assert admin.get("/api/v1/downloads").json()["items"] == []
+    # The next sync asks again for what's still missing: one download per track, however often it syncs.
+    for _ in range(2):
+        admin.post(f"/api/v1/subscriptions/{sub['id']}/sync")
+        run_syncs(db)
+    assert len(admin.get("/api/v1/downloads").json()["items"]) == 2
+    assert run_jobs(db) == ["completed", "completed"]
+    assert slots(admin, sub["playlist_id"]) == ["Midnight City", "Afterglow", "Low Tide"]
+
+
+def test_playlist_can_hide_tracks_not_in_the_library(
+    setup: dict[str, Any], catalog: FakeProvider, db: Session
+) -> None:
+    admin: ApiClient = setup["admin"]
+    grant(admin, "playlist", URL)
+    set_source(catalog, V1, V2, V3)
+    sub = subscribe(admin, acquisition_mode="automatic")
+    run_syncs(db)
+
+    def titles(**params: Any) -> list[str | None]:
+        items = admin.get(f"/api/v1/playlists/{sub['playlist_id']}/entries", params=params).json()["items"]
+        return [(e["track"] or {}).get("title") or e["unavailable_title"] for e in items]
+
+    assert len(titles()) == 3  # two slots wait for their download
+    for sort in ("position", "title"):
+        assert titles(available=True, sort=sort) == ["Midnight City"]
+    assert run_jobs(db) == ["completed", "completed"]
+    assert titles(available=True) == ["Midnight City", "Afterglow", "Low Tide"]

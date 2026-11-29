@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Download, Eraser, Pause, Play, Plus, RotateCw } from "lucide-react";
+import { Download, Eraser, Pause, Play, Plus, RotateCw, Trash2 } from "lucide-react";
 import { useState, useEffect } from "react";
 import { toast } from "sonner";
 import { AddDownloadDialog } from "@/components/downloads/add-download-dialog";
@@ -10,6 +10,7 @@ import { DownloadRow } from "@/components/downloads/download-row";
 import { PageHeader } from "@/components/layout/page-header";
 import { RequirePermission } from "@/components/settings/settings-nav";
 import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { EmptyState, ErrorState, ListSkeleton } from "@/components/ui/states";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { downloadsApi } from "@/lib/api/endpoints";
@@ -22,12 +23,14 @@ import { ACTIVE_DOWNLOAD_STATES, FINISHED_DOWNLOAD_STATES, downloadsPollInterval
 
 type Filter = "all" | "active" | "approval" | "failed" | "finished";
 
-const FILTERS: { value: Filter; label: string; match: (s: DownloadState) => boolean }[] = [
-  { value: "all", label: "All", match: () => true },
-  { value: "active", label: "In progress", match: (s) => ACTIVE_DOWNLOAD_STATES.has(s) },
-  { value: "approval", label: "Needs approval", match: (s) => s === "awaiting_approval" },
-  { value: "failed", label: "Failed", match: (s) => s === "failed" },
-  { value: "finished", label: "Finished", match: (s) => FINISHED_DOWNLOAD_STATES.has(s) },
+// Each tab asks the server for its own states (a big playlist queues hundreds of downloads; filtering one page of
+// the list here left most finished ones out), and the tab counts come from the server's totals.
+const FILTERS: { value: Filter; label: string; states: readonly DownloadState[] | undefined }[] = [
+  { value: "all", label: "All", states: undefined },
+  { value: "active", label: "In progress", states: [...ACTIVE_DOWNLOAD_STATES] },
+  { value: "approval", label: "Needs approval", states: ["awaiting_approval"] },
+  { value: "failed", label: "Failed", states: ["failed"] },
+  { value: "finished", label: "Finished", states: [...FINISHED_DOWNLOAD_STATES] },
 ];
 
 function DownloadManager() {
@@ -42,11 +45,14 @@ function DownloadManager() {
     if (new URLSearchParams(window.location.search).get("filter") === "approval") queueMicrotask(() => setFilter("approval"));
   }, []);
   const [busy, setBusy] = useState<string | null>(null);
+  const [clearing, setClearing] = useState(false);
 
+  const current = FILTERS.find((f) => f.value === filter)!;
   const downloads = useQuery({
-    queryKey: queryKeys.downloads,
-    queryFn: () => downloadsApi.list(),
-    refetchInterval: (q) => downloadsPollInterval(q.state.data?.items ?? []),
+    queryKey: [...queryKeys.downloads, filter],
+    queryFn: () => downloadsApi.list(current.states),
+    placeholderData: (previous) => previous,
+    refetchInterval: (q) => downloadsPollInterval(q.state.data?.counts ?? {}),
   });
 
   const bulk = async (key: string, label: string, action: () => Promise<unknown>, success: string) => {
@@ -63,11 +69,14 @@ function DownloadManager() {
   };
 
   const items: DownloadJob[] = downloads.data?.items ?? [];
-  const current = FILTERS.find((f) => f.value === filter)!;
-  const shown = items.filter((d) => current.match(d.state));
-  const count = (f: (typeof FILTERS)[number]) => items.filter((d) => f.match(d.state)).length;
-  const failed = items.filter((d) => d.state === "failed").length;
-  const finished = items.filter((d) => FINISHED_DOWNLOAD_STATES.has(d.state)).length;
+  const totals = downloads.data?.counts ?? {};
+  const total = (states: readonly DownloadState[] | undefined) =>
+    states ? states.reduce((sum, s) => sum + (totals[s] ?? 0), 0) : Object.values(totals).reduce((sum, n) => sum + (n ?? 0), 0);
+  const shown = current.states ? items.filter((d) => current.states!.includes(d.state)) : items;
+  const count = (f: (typeof FILTERS)[number]) => total(f.states);
+  const failed = totals.failed ?? 0;
+  const finished = total([...FINISHED_DOWNLOAD_STATES]);
+  const everything = total(undefined);
   const paused = downloads.data?.paused ?? false;
 
   return (
@@ -94,7 +103,7 @@ function DownloadManager() {
         </div>
       )}
 
-      {items.length > 0 && (
+      {everything > 0 && (
         <div className="flex flex-wrap items-center gap-2">
           <Tabs value={filter} onValueChange={(v) => setFilter(v as Filter)} className="min-w-0">
             <TabsList className="scrollbar-thin h-9 w-full justify-start overflow-x-auto overflow-y-hidden sm:w-fit">
@@ -116,6 +125,11 @@ function DownloadManager() {
                 <Eraser aria-hidden /> Clear finished
               </Button>
             )}
+            {canManage && everything > 0 && (
+              <Button size="sm" variant="outline" disabled={busy === "clear-all"} onClick={() => setClearing(true)}>
+                <Trash2 aria-hidden /> Clear all
+              </Button>
+            )}
             {canManage && !paused && (
               <Button size="sm" variant="outline" disabled={busy === "pause"} onClick={() => void bulk("pause", "pause the queue", downloadsApi.pause, "Queue paused")}>
                 <Pause aria-hidden /> Pause queue
@@ -129,7 +143,7 @@ function DownloadManager() {
         <ListSkeleton rows={3} />
       ) : downloads.isError ? (
         <ErrorState error={downloads.error} title="Couldn’t load downloads" onRetry={() => void downloads.refetch()} />
-      ) : items.length === 0 ? (
+      ) : everything === 0 ? (
         <EmptyState
           icon={Download}
           title="No downloads yet"
@@ -159,6 +173,15 @@ function DownloadManager() {
         </ul>
       )}
       <AddDownloadDialog open={adding} onOpenChange={setAdding} />
+      <ConfirmDialog
+        open={clearing}
+        onOpenChange={setClearing}
+        title="Clear the whole download list?"
+        description="Running downloads stop, and everything else is removed from the list: queued, waiting for approval, failed and finished. Files already in your library stay. Subscriptions with automatic downloads queue what they still miss at their next sync."
+        confirmLabel="Clear all"
+        destructive
+        onConfirm={() => bulk("clear-all", "clear the download list", downloadsApi.clearAll, "Download list cleared")}
+      />
     </div>
   );
 }

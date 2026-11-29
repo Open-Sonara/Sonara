@@ -438,14 +438,16 @@ def refresh_acquisitions(db: Session, sub: SourceSubscription) -> bool:
     changed = False
     rows = db.execute(
         select(SubscriptionEntry, DownloadJob)
-        .join(DownloadJob, DownloadJob.id == SubscriptionEntry.download_job_id)
+        .outerjoin(DownloadJob, DownloadJob.id == SubscriptionEntry.download_job_id)
         .where(
             SubscriptionEntry.subscription_id == sub.id,
             SubscriptionEntry.status.in_(("acquiring", "awaiting_approval")),
         )
     ).all()
     for entry, job in rows:
-        if job.state in ("completed", "skipped") and job.result_track_id:
+        if job is None:  # the download was cleared from the list: ask again on this sync
+            entry.status, entry.message, entry.download_job_id = "unmatched", "Download was cleared.", None
+        elif job.state in ("completed", "skipped") and job.result_track_id:
             entry.status, entry.track_id, entry.message = "matched", job.result_track_id, None
             changed = True
         elif job.state == "failed":
