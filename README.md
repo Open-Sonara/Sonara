@@ -99,6 +99,10 @@ Then open `http://<server>:8080` and follow the setup wizard. Full instructions,
 
 ## Documentation
 
+### Guides
+
+The guides live in [Sonara-Docs](https://github.com/Open-Sonara/Sonara-Docs).
+
 | Guide | What's in it |
 |-------|--------------|
 | [Installation](https://github.com/Open-Sonara/Sonara-Docs/blob/main/INSTALLATION.md) | Docker, NAS platforms, reverse proxies, updates |
@@ -108,9 +112,49 @@ Then open `http://<server>:8080` and follow the setup wizard. Full instructions,
 | [Developers](https://github.com/Open-Sonara/Sonara-Docs/blob/main/DEVELOPERS.md) | API keys, real-time events, Now Playing widgets |
 | [Modules](https://github.com/Open-Sonara/Sonara-Docs/blob/main/MODULES.md) · [Themes](https://github.com/Open-Sonara/Sonara-Docs/blob/main/THEMES.md) · [SDKs](https://github.com/Open-Sonara/Sonara-Docs/blob/main/SDK.md) | Extending Sonara |
 
-In this repository: [docs/API.md](docs/API.md) (REST API; OpenAPI at `/api/docs`), [docs/DATABASE.md](docs/DATABASE.md), [ARCHITECTURE.md](ARCHITECTURE.md), [SECURITY.md](SECURITY.md) and [CONTRIBUTING.md](CONTRIBUTING.md).
+### In this repository
 
-**Related repositories:** [Sonara-Registry](https://github.com/Open-Sonara/Sonara-Registry) (modules, themes and templates) · [Sonara-Modules](https://github.com/Open-Sonara/Sonara-Modules) · [Sonara-Themes](https://github.com/Open-Sonara/Sonara-Themes) · [Sonara-NAS](https://github.com/Open-Sonara/Sonara-NAS) · [Sonara-SDK](https://github.com/Open-Sonara/Sonara-SDK) · [Sonara-Docs](https://github.com/Open-Sonara/Sonara-Docs)
+| Document | What's in it |
+|----------|--------------|
+| [docs/API.md](docs/API.md) | Every REST endpoint. Your server also serves the OpenAPI reference at `/api/docs`. |
+| [docs/DATABASE.md](docs/DATABASE.md) | The database schema, table by table, with the migration that added each part |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | How the services fit together, and the decisions behind them |
+| [SECURITY.md](SECURITY.md) | The threat model, and how to report a vulnerability |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Setting up a development environment, checks and coding standards |
+| [ROADMAP.md](ROADMAP.md) · [CHANGELOG.md](CHANGELOG.md) | Where Sonara is going, and what changed |
+
+### The Sonara project
+
+<table>
+  <tr>
+    <td width="33%" valign="top">
+      <a href="https://github.com/Open-Sonara/Sonara-Docs"><b>Sonara-Docs</b></a><br>
+      <sub>Guides for running and extending Sonara</sub>
+    </td>
+    <td width="33%" valign="top">
+      <a href="https://github.com/Open-Sonara/Sonara-Registry"><b>Sonara-Registry</b></a><br>
+      <sub>The signed index of modules, themes and templates, official and community</sub>
+    </td>
+    <td width="33%" valign="top">
+      <a href="https://github.com/Open-Sonara/Sonara-SDK"><b>Sonara-SDK</b></a><br>
+      <sub>Python and TypeScript SDKs for building modules</sub>
+    </td>
+  </tr>
+  <tr>
+    <td valign="top">
+      <a href="https://github.com/Open-Sonara/Sonara-Modules"><b>Sonara-Modules</b></a><br>
+      <sub>Official modules: Shazam recognition, the Spectrum visualizer, Listening Journal</sub>
+    </td>
+    <td valign="top">
+      <a href="https://github.com/Open-Sonara/Sonara-Themes"><b>Sonara-Themes</b></a><br>
+      <sub>Official themes: Midnight, Paper, Nocturne and Ultraviolet</sub>
+    </td>
+    <td valign="top">
+      <a href="https://github.com/Open-Sonara/Sonara-NAS"><b>Sonara-NAS</b></a><br>
+      <sub>Ready-made files for Unraid, Synology, TrueNAS, Portainer and Raspberry Pi</sub>
+    </td>
+  </tr>
+</table>
 
 ## Tech stack
 
