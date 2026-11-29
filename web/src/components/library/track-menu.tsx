@@ -24,6 +24,7 @@ import { useTrackLiked } from "@/stores/likes-store";
 import type { MenuKit } from "./menu-kit";
 import { ModuleActionItems } from "@/components/modules/module-action-items";
 import { useSplitTrack } from "@/components/compilations/use-split-track";
+import { useCompilationOptions } from "@/components/compilations/use-compilation-options";
 
 /** Menu items: "New playlist…" plus the user’s own playlists. */
 export function AddToPlaylistItems({ kit, payload, label }: { kit: MenuKit; payload: AddPayload; label?: string }) {
@@ -115,6 +116,8 @@ export function TrackMenuItems({ kit, track, extra }: { kit: MenuKit; track: Api
   const genres = track.genres ?? [];
   const canImport = hasPermission(user, "imports.create");
   const split = useSplitTrack();
+  // Settings → Compilations can turn the importer off; then the menu doesn’t offer it.
+  const compilationsOn = useCompilationOptions().data?.enabled !== false;
   return (
     <>
       <kit.Item disabled={!playable} onSelect={() => playNextTracks([track])}>
@@ -233,7 +236,7 @@ export function TrackMenuItems({ kit, track, extra }: { kit: MenuKit; track: Api
           <AudioLines aria-hidden /> Recognize
         </kit.Item>
       )}
-      {canImport && !track.segment && (
+      {canImport && compilationsOn && !track.segment && (
         <kit.Item disabled={split.isPending} onSelect={() => split.mutate(track.id)}>
           <Scissors aria-hidden /> Split into tracks…
         </kit.Item>

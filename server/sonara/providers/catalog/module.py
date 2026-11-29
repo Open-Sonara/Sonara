@@ -174,6 +174,18 @@ class ModuleProvider(Provider):
         self._need(Capability.AUDIO_PREVIEWS, "get_preview")
         return _url(self._call("get_preview", {"id": track_id}).get("url"))
 
+    def get_tracklist(self, *, url: str | None, title: str, duration_ms: int | None,
+                      artist: str | None) -> list[dict[str, Any]]:  # fmt: skip
+        """Chapters of a long recording (``tracklists``): ``{"chapters": [{start_ms | start, end_ms? | end?, title,
+        artist?}]}``. Times are milliseconds (``*_ms``), seconds or "h:mm:ss"; the importer checks every one."""
+        self._need(Capability.TRACKLISTS, "get_tracklist")
+        body = {"url": url if url and _HTTPS.fullmatch(url) else None, "title": title[:500],
+                "duration_ms": duration_ms, "artist": (artist or None) and artist[:300]}  # fmt: skip
+        chapters = self._call("get_tracklist", body).get("chapters")
+        if not isinstance(chapters, list):
+            raise NotFoundError(f"{self.name} has no tracklist for this recording.")
+        return [c for c in chapters[:1000] if isinstance(c, dict)]
+
     def check_health(self) -> dict[str, Any]:
         from sonara.db.session import session_scope
         from sonara.models import Module

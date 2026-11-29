@@ -18,6 +18,7 @@ export const CAPABILITY_LABELS: Record<string, string> = {
   library_import: "Library import",
   history_import: "History import",
   oauth: "Account sign-in",
+  tracklists: "Tracklists (compilations)",
 };
 
 export function capabilityLabel(c: string): string {

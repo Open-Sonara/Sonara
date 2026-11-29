@@ -276,7 +276,8 @@
     "artwork",
     "music_videos",
     "audio_previews",
-    "recommendations"
+    "recommendations",
+    "tracklists"
   ],
   "provider_operations": [
     "search_tracks",
@@ -287,7 +288,8 @@
     "get_artist",
     "get_playlist",
     "get_recommendations",
-    "get_preview"
+    "get_preview",
+    "get_tracklist"
   ],
   "sonara_permissions": [
     "library.view",
@@ -550,6 +552,25 @@
       "isrc",
       "link"
     ]
+  },
+  "tracklists": {
+    "capability": "tracklists",
+    "operation": "get_tracklist",
+    "request_fields": [
+      "url",
+      "title",
+      "duration_ms",
+      "artist"
+    ],
+    "chapter_fields": [
+      "start_ms",
+      "end_ms",
+      "start",
+      "end",
+      "title",
+      "artist"
+    ],
+    "max_chapters": 1000
   },
   "block_types": [
     "heading",

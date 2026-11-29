@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { AudioLines, MoreHorizontal, Play } from "lucide-react";
-import { Fragment, useMemo, type KeyboardEvent, type ReactNode } from "react";
+import { Fragment, useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useCanEditMetadata } from "@/components/metadata/use-metadata-actions";
 import { Artwork } from "@/components/player/artwork";
 import { ListVersionBadge } from "@/components/versions/versions";
@@ -19,6 +19,7 @@ import { useOfflineStore } from "@/stores/offline-store";
 import { selectCurrentEntry, usePlayerStore } from "@/stores/player-store";
 import { LikeButton } from "./like-button";
 import { contextKit, dropdownKit, type MenuKit } from "./menu-kit";
+import { MenuSheet, sheetKit, useLongPress, usePhone } from "./menu-sheet";
 import { TrackMenuItems } from "./track-menu";
 import { SelectCheckbox, SelectionToolbar, useTrackSelection } from "./track-selection";
 
@@ -75,7 +76,8 @@ export interface TrackRowProps {
 
 /**
  * One track row: double-click or Enter plays, right-click or the "More"
- * button opens the same actions menu.
+ * button opens the same actions menu. On phones that menu is a bottom sheet
+ * (the "More" button, or touch and hold).
  */
 export function TrackRow({
   track,
@@ -94,6 +96,9 @@ export function TrackRow({
   const isPlaying = usePlayerStore((s) => s.isPlaying);
   const offlineBlocked = useOfflineStore((s) => !s.online && !s.sizes.has(track.id));
   const playable = isPlayable(track) && !offlineBlocked;
+  const phone = usePhone();
+  const [sheet, setSheet] = useState(false);
+  const longPress = useLongPress(() => setSheet(true), phone);
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.target !== event.currentTarget) return;
@@ -105,125 +110,150 @@ export function TrackRow({
   };
 
   return (
-    <ContextMenu>
-      <ContextMenuTrigger asChild>
-        <div
-          // Drag onto a playlist in Your Library to add it (a playlist’s own reordering overrides this).
-          draggable
-          onDragStart={(e) => {
-            e.dataTransfer.setData("application/x-sonara-tracks", JSON.stringify([track.id]));
-            e.dataTransfer.effectAllowed = "copy";
-          }}
-          {...rowProps}
-          role="listitem"
-          tabIndex={0}
-          aria-label={`${track.title} by ${track.artists.map((a) => a.name).join(", ")}${offlineBlocked ? ", not available offline" : playable ? "" : ", needs transcoding"}`}
-          aria-current={isCurrent ? "true" : undefined}
-          data-selected={selected || undefined}
-          data-testid="track-row"
-          onDoubleClick={() => playable && onPlay()}
-          onKeyDown={onKeyDown}
-          className={cn(
-            "group grid min-w-0 items-center gap-3 rounded-lg px-2 py-1.5 outline-none transition-colors duration-150",
-            "grid-cols-[auto_2rem_minmax(0,1fr)_auto] md:grid-cols-[auto_2rem_minmax(0,1.5fr)_minmax(0,1fr)_auto]",
-            !showAlbum && "md:grid-cols-[auto_2rem_minmax(0,1fr)_auto]",
-            "hover:bg-accent/60 focus-visible:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring",
-            selected && "bg-brand/10 hover:bg-brand/15",
-            !playable && "text-muted-foreground",
-            className,
-            rowProps?.className,
-          )}
-        >
-          <div className="flex items-center">{leading}</div>
-          <div className="relative grid size-8 place-items-center">
-            <span
-              data-row-number
-              className={cn(
-                "font-mono text-xs tabular-nums text-muted-foreground",
-                playable && "group-hover:invisible group-focus-within:invisible",
-                isCurrent && "invisible",
-              )}
-            >
-              {number}
-            </span>
-            {isCurrent && (
-              <AudioLines className={cn("absolute size-4 text-brand", playable && "group-hover:invisible", !isPlaying && "opacity-60")} aria-hidden />
+    <>
+      <ContextMenu>
+        <ContextMenuTrigger asChild disabled={phone}>
+          <div
+            // Drag onto a playlist in Your Library to add it (a playlist’s own reordering overrides this).
+            draggable={!phone}
+            onDragStart={(e) => {
+              e.dataTransfer.setData("application/x-sonara-tracks", JSON.stringify([track.id]));
+              e.dataTransfer.effectAllowed = "copy";
+            }}
+            {...rowProps}
+            {...longPress}
+            role="listitem"
+            tabIndex={0}
+            aria-label={`${track.title} by ${track.artists.map((a) => a.name).join(", ")}${offlineBlocked ? ", not available offline" : playable ? "" : ", needs transcoding"}`}
+            aria-current={isCurrent ? "true" : undefined}
+            data-selected={selected || undefined}
+            data-testid="track-row"
+            onDoubleClick={() => playable && onPlay()}
+            onKeyDown={onKeyDown}
+            className={cn(
+              "group grid min-w-0 items-center gap-3 rounded-lg px-2 py-1.5 outline-none transition-colors duration-150",
+              "grid-cols-[auto_2rem_minmax(0,1fr)_auto] md:grid-cols-[auto_2rem_minmax(0,1.5fr)_minmax(0,1fr)_auto]",
+              !showAlbum && "md:grid-cols-[auto_2rem_minmax(0,1fr)_auto]",
+              "hover:bg-accent/60 focus-visible:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring",
+              selected && "bg-brand/10 hover:bg-brand/15",
+              !playable && "text-muted-foreground",
+              className,
+              rowProps?.className,
             )}
-            {playable && (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onPlay();
-                }}
-                aria-label={`Play ${track.title}`}
-                tabIndex={-1}
-                className="absolute inset-0 hidden place-items-center rounded-md text-foreground outline-none group-hover:grid group-focus-within:grid"
-              >
-                <Play className="size-4" fill="currentColor" aria-hidden />
-              </button>
-            )}
-          </div>
-          <div className="flex min-w-0 items-center gap-3">
-            {showArtwork && <Artwork src={track.artwork_url} size={64} className={cn("size-10", leading && "max-sm:hidden")} sizes="40px" dataAttrs={{ "data-row-artwork": "" }} />}
-            <div className="min-w-0">
-              <div className="flex min-w-0 items-center gap-2">
-                <span className={cn("truncate text-sm font-medium", isCurrent && "text-brand-text", !playable && "opacity-70")}>{track.title}</span>
-                {track.explicit && (
-                  <span className="shrink-0 rounded-sm bg-muted px-1 text-[0.6rem] font-semibold text-muted-foreground" aria-label="Explicit">
-                    E
-                  </span>
+          >
+            <div className="flex items-center">{leading}</div>
+            <div className="relative grid size-8 place-items-center">
+              <span
+                data-row-number
+                className={cn(
+                  "font-mono text-xs tabular-nums text-muted-foreground",
+                  playable && "group-hover:invisible group-focus-within:invisible",
+                  isCurrent && "invisible",
                 )}
-                <ListVersionBadge types={track.version_types} />
-                {needsTranscoding(track) && <UnplayableBadge />}
-              </div>
-              <ArtistLinks artists={track.artists} className="block text-xs text-muted-foreground" />
-            </div>
-          </div>
-          {showAlbum && (
-            <div className="hidden min-w-0 md:block">
-              {track.album ? (
-                <Link
-                  href={`/albums/${track.album.id}`}
-                  className="block truncate rounded-sm text-sm text-muted-foreground outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring"
-                  onDoubleClick={(e) => e.stopPropagation()}
+              >
+                {number}
+              </span>
+              {isCurrent && (
+                <AudioLines className={cn("absolute size-4 text-brand", playable && "group-hover:invisible", !isPlaying && "opacity-60")} aria-hidden />
+              )}
+              {playable && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onPlay();
+                  }}
+                  aria-label={`Play ${track.title}`}
+                  tabIndex={-1}
+                  className="absolute inset-0 hidden place-items-center rounded-md text-foreground outline-none group-hover:grid group-focus-within:grid"
                 >
-                  {track.album.title}
-                </Link>
-              ) : (
-                <span className="text-sm text-muted-foreground">—</span>
+                  <Play className="size-4" fill="currentColor" aria-hidden />
+                </button>
               )}
             </div>
-          )}
-          <div className="flex items-center gap-1">
-            {trailingMeta}
-            <span className="hidden w-24 truncate text-right font-mono text-[0.7rem] text-muted-foreground lg:inline-block" title={formatLabel(track.format)}>
-              {formatLabel(track.format)}
-            </span>
-            <LikeButton trackId={track.id} initial={track.liked ?? false} title={track.title} className="opacity-100 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 md:aria-pressed:opacity-100" />
-            <span className="w-11 text-right font-mono text-xs tabular-nums text-muted-foreground">{formatDuration(track.duration_ms / 1000)}</span>
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
+            <div className="flex min-w-0 items-center gap-3">
+              {showArtwork && <Artwork src={track.artwork_url} size={64} className={cn("size-10", leading && "max-sm:hidden")} sizes="40px" dataAttrs={{ "data-row-artwork": "" }} />}
+              <div className="min-w-0">
+                <div className="flex min-w-0 items-center gap-2">
+                  <span className={cn("truncate text-sm font-medium", isCurrent && "text-brand-text", !playable && "opacity-70")}>{track.title}</span>
+                  {track.explicit && (
+                    <span className="shrink-0 rounded-sm bg-muted px-1 text-[0.6rem] font-semibold text-muted-foreground" aria-label="Explicit">
+                      E
+                    </span>
+                  )}
+                  <ListVersionBadge types={track.version_types} />
+                  {needsTranscoding(track) && <UnplayableBadge />}
+                </div>
+                <ArtistLinks artists={track.artists} className="block text-xs text-muted-foreground" />
+              </div>
+            </div>
+            {showAlbum && (
+              <div className="hidden min-w-0 md:block">
+                {track.album ? (
+                  <Link
+                    href={`/albums/${track.album.id}`}
+                    className="block truncate rounded-sm text-sm text-muted-foreground outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+                    onDoubleClick={(e) => e.stopPropagation()}
+                  >
+                    {track.album.title}
+                  </Link>
+                ) : (
+                  <span className="text-sm text-muted-foreground">—</span>
+                )}
+              </div>
+            )}
+            <div className="flex items-center gap-1">
+              {trailingMeta}
+              <span className="hidden w-24 truncate text-right font-mono text-[0.7rem] text-muted-foreground lg:inline-block" title={formatLabel(track.format)}>
+                {formatLabel(track.format)}
+              </span>
+              <LikeButton trackId={track.id} initial={track.liked ?? false} title={track.title} className="opacity-100 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 md:aria-pressed:opacity-100" />
+              <span className="w-11 text-right font-mono text-xs tabular-nums text-muted-foreground">{formatDuration(track.duration_ms / 1000)}</span>
+              {phone ? (
                 <button
                   type="button"
                   aria-label={`More actions for ${track.title}`}
+                  aria-haspopup="dialog"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setSheet(true);
+                  }}
                   onDoubleClick={(e) => e.stopPropagation()}
-                  className="grid size-8 place-items-center rounded-full text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:bg-accent"
+                  className="grid size-8 place-items-center rounded-full text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   <MoreHorizontal className="size-4" aria-hidden />
                 </button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-56">
-                <TrackMenuItems kit={dropdownKit} track={track} extra={menuExtra?.(dropdownKit)} />
-              </DropdownMenuContent>
-            </DropdownMenu>
+              ) : (
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <button
+                      type="button"
+                      aria-label={`More actions for ${track.title}`}
+                      onDoubleClick={(e) => e.stopPropagation()}
+                      className="grid size-8 place-items-center rounded-full text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:bg-accent"
+                    >
+                      <MoreHorizontal className="size-4" aria-hidden />
+                    </button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" className="w-56">
+                    <TrackMenuItems kit={dropdownKit} track={track} extra={menuExtra?.(dropdownKit)} />
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              )}
+            </div>
           </div>
-        </div>
-      </ContextMenuTrigger>
-      <ContextMenuContent className="w-56">
-        <TrackMenuItems kit={contextKit} track={track} extra={menuExtra?.(contextKit)} />
-      </ContextMenuContent>
-    </ContextMenu>
+        </ContextMenuTrigger>
+        <ContextMenuContent className="w-56">
+          <TrackMenuItems kit={contextKit} track={track} extra={menuExtra?.(contextKit)} />
+        </ContextMenuContent>
+      </ContextMenu>
+      {/* Outside the row, so taps in the sheet don't reach the row's play and drag handlers. */}
+      {phone && (
+        <MenuSheet open={sheet} onOpenChange={setSheet} title={track.title} description={track.artists.map((a) => a.name).join(", ")} testId="track-sheet">
+          <TrackMenuItems kit={sheetKit} track={track} extra={menuExtra?.(sheetKit)} />
+        </MenuSheet>
+      )}
+    </>
   );
 }
 

@@ -20,17 +20,19 @@ import { ErrorState } from "@/components/ui/states";
 import { Textarea } from "@/components/ui/textarea";
 import { compilationsApi, searchApi } from "@/lib/api/endpoints";
 import { errorMessage, isApiError } from "@/lib/api/errors";
-import type { CompilationImport, CompilationResult } from "@/lib/api/types";
+import type { CompilationDetectMethod, CompilationImport, CompilationResult, TracklistTimes } from "@/lib/api/types";
 import { useCurrentUser } from "@/lib/auth/auth-provider";
 import { hasPermission } from "@/lib/auth/permissions";
 import {
   addMarkerAt,
+  bareLengths,
   CHAPTER_STATUS_LABELS,
   chapterFieldErrors,
   chapterProblems,
   formatTime,
   mergeWithNext,
   ORIGIN_LABELS,
+  originalOutcome,
   parseTime,
   setTime,
   splitAt,
@@ -47,6 +49,7 @@ import { ToneBadge } from "@/components/ui/tone-badge";
 import { useDemoRestriction } from "@/lib/auth/use-demo";
 import { ProcessDialog, useWritableRoots } from "./process-dialog";
 import { Timeline } from "./timeline";
+import { IMPORTER_OFF, useCompilationOptions } from "./use-compilation-options";
 
 export const compilationKey = (id: string) => ["compilations", id] as const;
 
@@ -122,16 +125,17 @@ function Messages({ warnings, errors }: { warnings: string[]; errors: string[] }
 
 function DetailsForm({ imp, editable }: { imp: CompilationImport; editable: boolean }) {
   const queryClient = useQueryClient();
-  const [form, setForm] = useState({ name: imp.name, album: imp.album ?? "", album_artist: imp.album_artist ?? "" });
+  const [form, setForm] = useState({ name: imp.name, album: imp.album ?? "", album_artist: imp.album_artist ?? "", same_artist: imp.same_artist });
   const save = useMutation({
-    mutationFn: () => compilationsApi.update(imp.id, { name: form.name.trim(), album: form.album.trim() || null, album_artist: form.album_artist.trim() || null }),
+    mutationFn: () =>
+      compilationsApi.update(imp.id, { name: form.name.trim(), album: form.album.trim() || null, album_artist: form.album_artist.trim() || null, same_artist: form.same_artist && Boolean(form.album_artist.trim()) }),
     onSuccess: (saved) => {
       queryClient.setQueryData(compilationKey(imp.id), saved);
       toast.success("Details saved.");
     },
     onError: (e) => toast.error(errorMessage(e, "Couldn’t save the details.")),
   });
-  const dirty = form.name !== imp.name || form.album !== (imp.album ?? "") || form.album_artist !== (imp.album_artist ?? "");
+  const dirty = form.name !== imp.name || form.album !== (imp.album ?? "") || form.album_artist !== (imp.album_artist ?? "") || form.same_artist !== imp.same_artist;
   return (
     <form
       className="grid gap-3 sm:grid-cols-[1fr_1fr_1fr_auto] sm:items-end"
@@ -151,6 +155,24 @@ function DetailsForm({ imp, editable }: { imp: CompilationImport; editable: bool
       <Button type="submit" variant="outline" disabled={!editable || !dirty || !form.name.trim() || save.isPending}>
         Save details
       </Button>
+      <div className="flex items-start gap-2 sm:col-span-4">
+        <Checkbox
+          id="same-artist"
+          checked={form.same_artist}
+          onCheckedChange={(v) => setForm((f) => ({ ...f, same_artist: v === true }))}
+          disabled={!editable || !form.album_artist.trim()}
+          className="mt-0.5"
+          aria-describedby="same-artist-hint"
+        />
+        <span className="grid gap-0.5">
+          <Label htmlFor="same-artist" className="font-normal">
+            Every song is by the album artist
+          </Label>
+          <span id="same-artist-hint" className="text-xs text-muted-foreground">
+            For an album or concert by one artist. Otherwise songs without an artist of their own become “Unknown Artist” and are identified by recognition when they’re split into files.
+          </span>
+        </span>
+      </div>
     </form>
   );
 }
@@ -158,8 +180,9 @@ function DetailsForm({ imp, editable }: { imp: CompilationImport; editable: bool
 function PasteTracklist({ imp, onResult, disabled }: { imp: CompilationImport; onResult: (r: CompilationResult) => void; disabled: boolean }) {
   const [text, setText] = useState("");
   const [format, setFormat] = useState<"auto" | "timestamps" | "cue" | "json">("auto");
+  const [times, setTimes] = useState<TracklistTimes>("auto");
   const parse = useMutation({
-    mutationFn: () => compilationsApi.parse(imp.id, text, format),
+    mutationFn: () => compilationsApi.parse(imp.id, text, format, times),
     onSuccess: (r) => {
       onResult(r);
       if (r.errors.length === 0) setText("");
@@ -195,19 +218,38 @@ function PasteTracklist({ imp, onResult, disabled }: { imp: CompilationImport; o
             />
           )}
         </FormField>
+        {(format === "auto" || format === "timestamps") && (
+          <FormField label="The times are" className="w-48">
+            {(c) => (
+              <SelectField
+                {...c}
+                value={times}
+                onValueChange={(v) => setTimes(v as TracklistTimes)}
+                options={[
+                  { value: "auto", label: "Work it out" },
+                  { value: "starts", label: "Start times" },
+                  { value: "lengths", label: "Track lengths" },
+                ]}
+              />
+            )}
+          </FormField>
+        )}
         <Button type="submit" variant="outline" disabled={disabled || !text.trim() || parse.isPending}>
           {parse.isPending ? "Reading…" : "Use this tracklist"}
         </Button>
       </div>
-      <p className="text-xs text-muted-foreground">Replaces the chapters below. Lines like “00:00 - Song”, “0:00 Artist - Title”, “1. Song 3:42” or ranges such as “00:00 - 03:42 Song” work.</p>
+      <p className="text-xs text-muted-foreground">
+        Replaces the chapters below. Lines like “00:00 - Song”, “0:00 Artist - Title” or ranges such as “00:00 - 03:42 Song” work. Album tracklists with lengths (“1. Song 3:42”) are read as lengths when the times don’t increase or add up to the recording’s length; choose explicitly when they’re not.
+      </p>
     </form>
   );
 }
 
-function DetectBoundaries({ imp, onResult, disabled }: { imp: CompilationImport; onResult: (r: CompilationResult) => void; disabled: boolean }) {
-  const [method, setMethod] = useState<"silence" | "album" | "durations">("silence");
+function DetectBoundaries({ imp, onResult, disabled, ffmpeg }: { imp: CompilationImport; onResult: (r: CompilationResult) => void; disabled: boolean; ffmpeg: boolean | undefined }) {
+  const [method, setMethod] = useState<CompilationDetectMethod>("silence");
   const [noise, setNoise] = useState("-40");
   const [minSilence, setMinSilence] = useState("1500");
+  const [minLength, setMinLength] = useState("60");
   const [albumQuery, setAlbumQuery] = useState("");
   const [lengths, setLengths] = useState("");
   const [problem, setProblem] = useState<string | null>(null);
@@ -219,7 +261,7 @@ function DetectBoundaries({ imp, onResult, disabled }: { imp: CompilationImport;
       onResult(r);
     },
     onError: (e) => {
-      if (isApiError(e) && e.status === 503) setProblem("FFmpeg isn’t installed on the server, so silences can’t be found. Paste a tracklist or use track lengths instead.");
+      if (isApiError(e) && e.status === 503) setProblem(e.message || "FFmpeg isn’t installed on the server, so the sound can’t be analysed. Paste a tracklist or use track lengths instead.");
       else if (isApiError(e) && Object.keys(e.fields).length) setProblem(Object.values(e.fields)[0]?.[0] ?? errorMessage(e, "Couldn’t detect boundaries."));
       else setProblem(errorMessage(e, "Couldn’t detect boundaries."));
     },
@@ -232,22 +274,36 @@ function DetectBoundaries({ imp, onResult, disabled }: { imp: CompilationImport;
     if (!Number.isInteger(m) || m < 200 || m > 30_000) return setProblem("Minimum silence: from 200 to 30000 ms.");
     detect.mutate({ method: "silence", noise_db: n, min_silence_ms: m });
   };
+  const lengthsAsList = useMutation({
+    mutationFn: () => compilationsApi.parse(imp.id, lengths, "timestamps", "lengths"),
+    onSuccess: (r) => {
+      setProblem(null);
+      onResult(r);
+    },
+    onError: (e) => setProblem(isApiError(e) && Object.keys(e.fields).length ? (Object.values(e.fields)[0]?.[0] ?? errorMessage(e)) : errorMessage(e, "Couldn’t read those lengths.")),
+  });
   const runLengths = (e: FormEvent) => {
     e.preventDefault();
-    const parsed = lengths
-      .split(/\n|,/)
-      .map((l) => l.trim())
-      .filter(Boolean)
-      .map(parseTime);
-    if (parsed.length === 0 || parsed.some((v) => v === null || v <= 0)) return setProblem("One length per line, like 3:42.");
-    detect.mutate({ method: "durations", durations_ms: parsed as number[] });
+    if (!lengths.trim()) return setProblem("One length per line, like 3:42 or “1. Song 3:42”.");
+    const bare = bareLengths(lengths);
+    // Bare lengths are durations; lines with titles ("1. Song 3:42") are an album tracklist read as lengths.
+    if (bare) detect.mutate({ method: "durations", durations_ms: bare });
+    else lengthsAsList.mutate();
   };
+  const runTransitions = (e: FormEvent) => {
+    e.preventDefault();
+    const m = Number(minLength);
+    if (!Number.isInteger(m) || m < 10 || m > 1800) return setProblem("Shortest song: from 10 to 1800 seconds.");
+    detect.mutate({ method: "transitions", min_length_s: m });
+  };
+  const needsFfmpeg = ffmpeg === false && (method === "silence" || method === "transitions");
   return (
     <div className="grid gap-3" data-testid="detect-boundaries">
       <RadioGroup value={method} onValueChange={(v) => setMethod(v as typeof method)} className="flex flex-wrap gap-4" aria-label="How to find the boundaries">
         {(
           [
             ["silence", "Silences"],
+            ["transitions", "Changes in the sound"],
             ["album", "An album’s track lengths"],
             ["durations", "Lengths I paste"],
           ] as const
@@ -260,7 +316,25 @@ function DetectBoundaries({ imp, onResult, disabled }: { imp: CompilationImport;
           </div>
         ))}
       </RadioGroup>
-      {method === "silence" && (
+      {needsFfmpeg && (
+        <p className="text-sm text-muted-foreground" data-testid="detect-needs-ffmpeg">
+          Not available: FFmpeg isn’t installed on the server, so the sound can’t be analysed. Paste a tracklist or use track lengths instead.
+        </p>
+      )}
+      {method === "transitions" && !needsFfmpeg && (
+        <form className="flex flex-wrap items-end gap-2" onSubmit={runTransitions}>
+          <FormField label="Shortest song (s)" hint="Boundaries are at least this far apart." className="w-44">
+            {(c) => <Input {...c} value={minLength} onChange={(e) => setMinLength(e.target.value)} inputMode="numeric" disabled={disabled} />}
+          </FormField>
+          <Button type="submit" variant="outline" disabled={disabled || detect.isPending}>
+            <Wand2 aria-hidden /> {detect.isPending ? "Listening…" : "Find transitions"}
+          </Button>
+          <p className="basis-full text-xs text-muted-foreground">
+            Analyses the sound on the server: where its character changes or it gets quiet. Every boundary is a guess and marked uncertain. In a continuous DJ mix songs blend into each other, so a cut always includes some of the neighbouring songs.
+          </p>
+        </form>
+      )}
+      {method === "silence" && !needsFfmpeg && (
         <form className="flex flex-wrap items-end gap-2" onSubmit={runSilence}>
           <FormField label="Noise level (dB)" hint="Quieter than this counts as silence." className="w-44">
             {(c) => <Input {...c} value={noise} onChange={(e) => setNoise(e.target.value)} inputMode="numeric" disabled={disabled} />}
@@ -297,13 +371,14 @@ function DetectBoundaries({ imp, onResult, disabled }: { imp: CompilationImport;
         <form className="grid gap-2" onSubmit={runLengths}>
           <div className="grid gap-1.5">
             <Label htmlFor="detect-lengths">Track lengths, one per line</Label>
-            <Textarea id="detect-lengths" value={lengths} onChange={(e) => setLengths(e.target.value)} rows={4} className="font-mono text-xs" placeholder={"3:42\n4:05\n2:58"} disabled={disabled} />
+            <Textarea id="detect-lengths" value={lengths} onChange={(e) => setLengths(e.target.value)} rows={4} className="font-mono text-xs" placeholder={"3:42\n1. Second song 4:05\nArtist - Third song 2:58"} disabled={disabled} />
           </div>
           <div>
-            <Button type="submit" variant="outline" disabled={disabled || detect.isPending || !lengths.trim()}>
+            <Button type="submit" variant="outline" disabled={disabled || detect.isPending || lengthsAsList.isPending || !lengths.trim()}>
               Use these lengths
             </Button>
           </div>
+          <p className="text-xs text-muted-foreground">Bare lengths or an album tracklist with lengths. Each track starts where the previous one ends; the boundaries are marked uncertain.</p>
         </form>
       )}
       {problem && (
@@ -333,7 +408,7 @@ function MaterializeDialog({ imp, onClose }: { imp: CompilationImport; onClose: 
       <DialogContent className="sm:max-w-md" data-testid="materialize-dialog">
         <DialogHeader>
           <DialogTitle>Turn into files</DialogTitle>
-          <DialogDescription>Cuts each part into its own file in a library (a new split import with the same chapters). Needs FFmpeg.</DialogDescription>
+          <DialogDescription>Cuts each part into its own file in a library (a new split import with the same chapters). Each part made into a file replaces its virtual track, so playlists, likes and history move to the file. Needs FFmpeg.</DialogDescription>
         </DialogHeader>
         <FormField label="Library for the files">
           {(c) => <SelectField {...c} value={rootId} placeholder="The default download library" onValueChange={setRootId} options={roots.writable.map((r) => ({ value: r.id, label: r.name }))} />}
@@ -355,6 +430,7 @@ function Report({ imp }: { imp: CompilationImport }) {
   const user = useCurrentUser();
   const [materializing, setMaterializing] = useState(false);
   const r = imp.report;
+  const original = originalOutcome(r);
   return (
     <section aria-labelledby="report-title" className="grid gap-3 rounded-2xl border bg-card p-4" data-testid="compilation-report">
       <h2 id="report-title" className="text-base font-semibold">
@@ -376,9 +452,38 @@ function Report({ imp }: { imp: CompilationImport }) {
           </div>
         ))}
       </dl>
-      <p className="text-sm text-muted-foreground">
-        {r.mode === "virtual" ? "Virtual tracks: they play their part of the original." : r.mode === "split" ? `Files in ${r.root ?? "the library"}.` : null} {r.original ? `The original: ${r.original}.` : ""}
-      </p>
+      <p className="text-sm text-muted-foreground">{r.mode === "virtual" ? "Virtual tracks: they play their part of the original." : r.mode === "split" ? `Files in ${r.root ?? "the library"}.` : null}</p>
+      {original.text && (
+        <p className={cn("text-sm", original.kept ? "rounded-xl border border-warning/40 bg-warning/10 p-3" : "text-muted-foreground")} data-testid="report-original">
+          The original: {original.text}.{original.kept ? " Nothing was archived or deleted; process the missing chapters again to finish." : ""}
+        </p>
+      )}
+      {(r.unidentified ?? 0) > 0 && (
+        <p className="text-sm text-muted-foreground" data-testid="report-unidentified">
+          {r.unidentified} track{r.unidentified === 1 ? " has" : "s have"} no artist yet (“Unknown Artist”).{" "}
+          {(r.recognition_queued ?? 0) > 0 ? (
+            <>
+              {r.recognition_queued} {r.recognition_queued === 1 ? "is" : "are"} queued for{" "}
+              <Link href="/library/recognition" className="text-brand-text underline-offset-4 hover:underline">
+                recognition
+              </Link>
+              .
+            </>
+          ) : r.mode === "virtual" ? (
+            "Recognition listens to files, so they’re identified once the parts are turned into files; or edit them."
+          ) : null}
+        </p>
+      )}
+      {(r.retired_virtual ?? 0) > 0 && <p className="text-sm text-muted-foreground">{r.retired_virtual} virtual track{r.retired_virtual === 1 ? " was" : "s were"} replaced by the new files; playlists, likes and history moved to them.</p>}
+      {r.materialized_into && (
+        <p className="text-sm text-muted-foreground">
+          The parts were turned into files by{" "}
+          <Link href={`/compilations/${r.materialized_into}`} className="text-brand-text underline-offset-4 hover:underline">
+            another import
+          </Link>
+          .
+        </p>
+      )}
       <div className="flex flex-wrap gap-2">
         {(imp.playlist_id || r.playlist_id) && (
           <Button asChild variant="outline">
@@ -387,7 +492,7 @@ function Report({ imp }: { imp: CompilationImport }) {
             </Link>
           </Button>
         )}
-        {imp.status === "completed" && imp.mode === "virtual" && hasPermission(user, "library.manage") && (
+        {imp.status === "completed" && imp.mode === "virtual" && !r.materialized_into && hasPermission(user, "library.manage") && (
           <Button variant="outline" onClick={() => setMaterializing(true)}>
             <FileAudio aria-hidden /> Turn into files…
           </Button>
@@ -404,6 +509,8 @@ export function CompilationEditor({ id }: { id: string }) {
   const formats = usePlaybackSettings((s) => s.formats);
   // Demo guests can edit chapters, not make tracks (they'd appear in everyone's library).
   const processDemo = useDemoRestriction("shared_changes");
+  const options = useCompilationOptions().data;
+  const providers = options?.tracklist_providers ?? [];
   const query = useQuery({
     queryKey: compilationKey(id),
     queryFn: () => compilationsApi.get(id),
@@ -489,6 +596,11 @@ export function CompilationEditor({ id }: { id: string }) {
     onSuccess: applyResult,
     onError: (e) => toast.error(errorMessage(e, "Couldn’t use that chapter information.")),
   });
+  const fromProvider = useMutation({
+    mutationFn: (provider: string) => compilationsApi.fromProvider(id, provider),
+    onSuccess: applyResult,
+    onError: (e) => toast.error(errorMessage(e, "That module couldn’t give a tracklist.")),
+  });
   const cancel = useMutation({
     mutationFn: () => compilationsApi.cancel(id),
     onSuccess: (saved) => queryClient.setQueryData(compilationKey(id), saved),
@@ -521,7 +633,7 @@ export function CompilationEditor({ id }: { id: string }) {
     if (a && preview) a.currentTime = ms / 1000;
   };
   const downloading = c.source.status === "downloading";
-  const processBlock = processDemo ? processDemo : downloading ? "The recording is still downloading." : dirty ? "Save the chapters first." : Object.keys(problems).length ? "Fix the chapters first." : chapters.filter((x) => !x.excluded).length === 0 ? "Add at least one chapter that isn’t excluded." : null;
+  const processBlock = processDemo ? processDemo : options?.enabled === false ? IMPORTER_OFF : downloading ? "The recording is still downloading." : dirty ? "Save the chapters first." : Object.keys(problems).length ? "Fix the chapters first." : chapters.filter((x) => !x.excluded).length === 0 ? "Add at least one chapter that isn’t excluded." : null;
 
   return (
     <div className="grid min-w-0 gap-5 pt-4" data-testid="compilation-editor">
@@ -552,7 +664,18 @@ export function CompilationEditor({ id }: { id: string }) {
         </div>
       )}
 
-      <DetailsForm key={`${c.name}|${c.album}|${c.album_artist}`} imp={c} editable={editable} />
+      <DetailsForm key={`${c.name}|${c.album}|${c.album_artist}|${c.same_artist}`} imp={c} editable={editable} />
+
+      {editable && providers.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 text-sm" data-testid="tracklist-providers">
+          <span className="text-muted-foreground">Tracklists from modules:</span>
+          {providers.map((p) => (
+            <Button key={p.id} size="sm" variant="outline" disabled={fromProvider.isPending} onClick={() => fromProvider.mutate(p.id)}>
+              Ask {p.name}
+            </Button>
+          ))}
+        </div>
+      )}
 
       {(c.source.has.chapters || c.source.has.cue || c.source.has.description) && editable && (
         <div className="flex flex-wrap items-center gap-2 text-sm" data-testid="source-chapters">
@@ -770,7 +893,7 @@ export function CompilationEditor({ id }: { id: string }) {
             <h2 id="detect-title" className="text-base font-semibold">
               Detect the boundaries
             </h2>
-            <DetectBoundaries imp={c} onResult={applyResult} disabled={!editable} />
+            <DetectBoundaries imp={c} onResult={applyResult} disabled={!editable} ffmpeg={options?.ffmpeg} />
           </section>
         </div>
       )}

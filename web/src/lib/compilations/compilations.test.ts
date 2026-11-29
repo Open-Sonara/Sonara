@@ -4,8 +4,11 @@ import {
   addMarkerAt,
   chapterFieldErrors,
   chapterProblems,
+  bareLengths,
   fixChoices,
   formatTime,
+  initialMode,
+  originalOutcome,
   markerBounds,
   markersOf,
   mergeWithNext,
@@ -136,15 +139,43 @@ describe("playing a part of a compilation", () => {
 });
 
 describe("the process dialog", () => {
-  it("needs permission to split, keeps the original for virtual tracks, and only removes downloaded links", () => {
-    const user = { canManageLibrary: false, sourceKind: "track" };
+  it("needs permission to split, keeps the original for virtual tracks, and only removes the import's own download", () => {
+    const user = { canManageLibrary: false, removable: false };
     expect(processRules("virtual", user).split.allowed).toBe(false);
     expect(processRules("virtual", { ...user, canManageLibrary: true }).original.archive.allowed).toBe(false);
-    expect(processRules("split", { canManageLibrary: true, sourceKind: "track" }).original.remove.allowed).toBe(false);
-    expect(processRules("split", { canManageLibrary: true, sourceKind: "url" }).original.remove.allowed).toBe(true);
-    expect(processRules("split", { canManageLibrary: true, sourceKind: "url" }).original.archive.allowed).toBe(true);
+    // A track source, or a link whose audio the library already had, is never removed.
+    expect(processRules("split", { canManageLibrary: true, removable: false }).original.remove.allowed).toBe(false);
+    expect(processRules("split", { canManageLibrary: true, removable: false }).original.remove.reason).toMatch(/already in your library/);
+    expect(processRules("split", { canManageLibrary: true, removable: true }).original.remove.allowed).toBe(true);
+    expect(processRules("split", { canManageLibrary: true, removable: true }).original.archive.allowed).toBe(true);
     expect(fixChoices("split", "remove", user)).toEqual({ mode: "virtual", original: "keep" });
-    expect(fixChoices("virtual", "archive", { canManageLibrary: true, sourceKind: "url" })).toEqual({ mode: "virtual", original: "keep" });
-    expect(fixChoices("split", "remove", { canManageLibrary: true, sourceKind: "url" })).toEqual({ mode: "split", original: "remove" });
+    expect(fixChoices("virtual", "archive", { canManageLibrary: true, removable: true })).toEqual({ mode: "virtual", original: "keep" });
+    expect(fixChoices("split", "remove", { canManageLibrary: true, removable: true })).toEqual({ mode: "split", original: "remove" });
+    expect(fixChoices("split", "remove", { canManageLibrary: true, removable: false })).toEqual({ mode: "split", original: "keep" });
+  });
+
+  it("starts on the server's default way to make tracks when it can be used", () => {
+    expect(initialMode("split", { canManageLibrary: true, removable: false })).toBe("split");
+    expect(initialMode("split", { canManageLibrary: false, removable: false })).toBe("virtual");
+    expect(initialMode("split", { canManageLibrary: true, removable: false, ffmpeg: false })).toBe("virtual");
+    expect(processRules("split", { canManageLibrary: true, removable: false, ffmpeg: false }).split.reason).toMatch(/FFmpeg/);
+    expect(initialMode("virtual", { canManageLibrary: true, removable: false })).toBe("virtual");
+    expect(initialMode(undefined, { canManageLibrary: true, removable: false })).toBe("virtual");
+  });
+
+  it("says when the original was kept although something else was asked", () => {
+    expect(originalOutcome({ original: "kept, because 1 of 3 chapters weren’t made", original_requested: "archive", verified: false })).toEqual({ text: "kept, because 1 of 3 chapters weren’t made", kept: true });
+    expect(originalOutcome({ original: "removed", original_requested: "remove", verified: true }).kept).toBe(false);
+    expect(originalOutcome({ original: "kept", original_requested: "keep" }).kept).toBe(false);
+    expect(originalOutcome({}).text).toBeNull();
+  });
+});
+
+describe("pasted lengths", () => {
+  it("sends bare lengths as durations and anything else as a tracklist", () => {
+    expect(bareLengths("3:42\n4:05, 2:58")).toEqual([222_000, 245_000, 178_000]);
+    expect(bareLengths("1. Intro 3:42\n2. Song 4:05")).toBeNull();
+    expect(bareLengths("0:00")).toBeNull();
+    expect(bareLengths("  ")).toBeNull();
   });
 });

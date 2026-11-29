@@ -5,9 +5,10 @@ from __future__ import annotations
 import uuid
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Body, Query, Response, status
+from fastapi import APIRouter, Body, Depends, Query, Response, status
 
-from sonara.api.deps import DB, CurrentUser
+from sonara.api.deps import DB, CurrentUser, require
+from sonara.models import User
 from sonara.schemas.common import Items
 from sonara.schemas.workspace import (
     DestinationOut,
@@ -16,6 +17,8 @@ from sonara.schemas.workspace import (
     LayoutUpdateIn,
     LibraryItemOut,
     LibraryOut,
+    LikedOut,
+    LikeIn,
     MoveIn,
     PresetOut,
     WorkspaceOut,
@@ -67,10 +70,17 @@ def list_destinations(db: DB, user: CurrentUser) -> Items[DestinationOut]:
 
 @router.post("/me/library/move", status_code=status.HTTP_204_NO_CONTENT)
 def move_item(body: MoveIn, db: DB, user: CurrentUser) -> Response:
-    """Reorder an entry among its siblings (custom order), or move your playlist or folder into a folder."""
+    """Reorder any entry among its siblings (custom order), move your playlist or folder into a folder, or pin
+    and unpin by moving into or out of the pinned group (``pinned``)."""
     svc.move(db, user, body.key, before=body.before, after=body.after, folder_id=body.folder_id,
-             change_folder="folder_id" in body.model_fields_set)  # fmt: skip
+             change_folder="folder_id" in body.model_fields_set, pinned=body.pinned)  # fmt: skip
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/me/library/liked", response_model=LikedOut)
+def like_tracks(body: LikeIn, db: DB, user: Annotated[User, Depends(require("library.stream"))]) -> LikedOut:
+    """Add tracks or an album's tracks to Liked Songs (dropping them on Liked Songs in the sidebar)."""
+    return LikedOut(added=svc.like_tracks(db, user, track_ids=body.track_ids, album_id=body.album_id))
 
 
 @router.put("/me/library/items", status_code=status.HTTP_204_NO_CONTENT)

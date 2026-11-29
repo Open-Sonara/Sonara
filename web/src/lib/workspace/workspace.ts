@@ -1,4 +1,4 @@
-import type { Destination, LibraryEntry, LibraryFilter, LibrarySort, WorkspaceLayout } from "@/lib/api/types";
+import type { Destination, LibraryEntry, LibraryFilter, LibraryMove, LibrarySort, WorkspaceLayout } from "@/lib/api/types";
 import { moduleKeyHref } from "@/lib/modules/modules";
 
 // --- the library tree ---------------------------------------------------------------------------------------------
@@ -87,6 +87,72 @@ export function folderChoices(items: LibraryEntry[], key: string): LibraryEntry[
     }
   }
   return items.filter((e) => e.kind === "folder" && e.is_owner && e.key !== key && e.id && !descendants.has(e.id));
+}
+
+/** Whether an entry can go into folders: your own playlists and folders. Every entry can be reordered. */
+export function canNest(e: Pick<LibraryEntry, "kind" | "is_owner">): boolean {
+  return e.is_owner && (e.kind === "playlist" || e.kind === "smart_playlist" || e.kind === "folder");
+}
+
+export type DropWhere = "before" | "after" | "inside";
+
+/**
+ * The move for dropping `source` on `target` in custom order, or null where it can't go.
+ * - Next to a pinned entry: among the pins (pinning it when it wasn't pinned).
+ * - Next to an unpinned entry: among its siblings (unpinning it when it was pinned); into that entry's folder when
+ *   the source can go into folders, while other entries only sit at the top level.
+ * - Inside a folder: your own playlists and folders only.
+ */
+export function dropMove(source: LibraryEntry, target: LibraryEntry, where: DropWhere): LibraryMove | null {
+  if (source.key === target.key) return null;
+  if (where === "inside") {
+    if (target.kind !== "folder" || !target.is_owner || !target.id || !canNest(source) || (source.folder_id ?? null) === target.id) return null;
+    if (source.kind === "folder" && folderChoices([source, target], source.key).length === 0) return null;
+    return { key: source.key, folder_id: target.id };
+  }
+  const rel = where === "before" ? { before: target.key } : { after: target.key };
+  if (target.pinned) return source.pinned ? { key: source.key, ...rel } : { key: source.key, pinned: true, ...rel };
+  const base: LibraryMove = { key: source.key, ...rel, ...(source.pinned ? { pinned: false } : {}) };
+  const targetFolder = target.folder_id ?? null;
+  if (targetFolder === (source.folder_id ?? null)) return base;
+  return canNest(source) ? { ...base, folder_id: targetFolder } : null;
+}
+
+/** The move for dropping an unpinned entry on the "pin" area: pinned, first. */
+export function pinMove(source: LibraryEntry, items: LibraryEntry[]): LibraryMove | null {
+  if (source.pinned) return null;
+  const first = items.find((e) => e.pinned && e.key !== source.key);
+  return first ? { key: source.key, pinned: true, before: first.key } : { key: source.key, pinned: true };
+}
+
+/** "48 min" or "1 h 12 min". */
+export function lengthLabel(ms: number): string {
+  const minutes = Math.round(ms / 60_000);
+  if (ms < 60_000) return `${Math.max(1, Math.round(ms / 1000))} s`;
+  const h = Math.floor(minutes / 60);
+  return h > 0 ? `${h} h ${minutes % 60} min` : `${minutes} min`;
+}
+
+const KIND_LABELS: Record<string, string> = { liked: "Playlist", playlist: "Playlist", smart_playlist: "Smart playlist", folder: "Folder", album: "Album", artist: "Artist", genre: "Genre", page: "Shortcut", wishlist: "Wishlist" };
+
+/** The second line of an entry: its kind, then the server's subtitle (without saying the kind twice). */
+export function entrySubtitle(e: Pick<LibraryEntry, "kind" | "subtitle" | "creator">): string {
+  const kind = KIND_LABELS[e.kind] ?? "";
+  const rest = e.subtitle ?? e.creator;
+  if (!rest) return kind;
+  if (!kind || rest === kind || rest.startsWith(`${kind} · `)) return rest;
+  return `${kind} · ${rest}`;
+}
+
+/** Expanded and detailed rows: year, track count, total length, description and last played. */
+export function entryDetails(e: LibraryEntry, formatDate: (iso: string) => string = (iso) => new Date(iso).toLocaleDateString()): string[] {
+  const parts: string[] = [];
+  if (e.kind === "album" && e.year) parts.push(String(e.year));
+  if (e.track_count !== null && e.track_count !== undefined) parts.push(`${e.track_count.toLocaleString("en-US")} track${e.track_count === 1 ? "" : "s"}`);
+  if ((e.kind === "album" || e.kind === "playlist" || e.kind === "smart_playlist") && e.duration_ms) parts.push(lengthLabel(e.duration_ms));
+  if (e.description) parts.push(e.description);
+  if (e.last_played_at) parts.push(`played ${formatDate(e.last_played_at)}`);
+  return parts;
 }
 
 /** Downloads: what this device has saved, among what the server says can be kept offline. */

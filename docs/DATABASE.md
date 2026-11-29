@@ -516,12 +516,16 @@ Folder membership of a user's own playlists and folders stays in `playlists.fold
 - `chapters jsonb`: embedded or video chapters.
 - `cue_sheet`: a CUE file found next to the recording.
 - `status` (`downloading`, `ready`, `failed`), `error`, `created_by_id`, timestamps.
+- `own_download` (migration 0042): the link's download job was started by this import (not an earlier request, and not "already in your library").
+- `downloaded_file_id` (FK audio_files, set null; migration 0042): the exact file that own download created. Only this file may be removed after a verified split; a file the library already had never is.
 
 **`compilation_imports`**
 - `id`, `source_id` (cascade), `user_id` (cascade), `name`, `album`, `album_artist`.
+- `same_artist` (migration 0042): chapters without an artist of their own are by the album artist. Off by default, so an uploader or a mix's DJ isn't taken for every song's artist.
 - `chapter_origin`, `mode` (`split`, `virtual`).
 - `status` (`draft`, `processing`, `completed`, `failed`, `cancelled`).
 - `options jsonb`, `playlist_id` (set null), `report jsonb`, `error`, `started_at`, `finished_at`, timestamps.
+- `options.materialize_of`: the virtual import whose parts this split turns into files; each part made replaces its virtual track (`report.materialized_into` on the virtual import).
 
 **`compilation_chapters`**: `id`, `import_id` (cascade), `position`, `start_ms`, `end_ms` (check `end_ms > start_ms`), `title`, `artist`, `album`, `excluded`, `uncertain`, `status`, `track_id` (set null), `error`.
 

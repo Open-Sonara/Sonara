@@ -137,4 +137,41 @@ test.describe("compilations", () => {
       if (playlistId) await page.request.delete(`/api/v1/playlists/${playlistId}`, { headers });
     }
   });
+
+  test("an album tracklist with lengths, uncertain boundaries, and who the songs are by", async ({ page }) => {
+    await login(page);
+    const headers = { "X-CSRF-Token": await csrf(page) };
+    const { items } = (await (await page.request.get("/api/v1/tracks?limit=200&sort=title")).json()) as { items: { id: string; duration_ms: number; segment: unknown }[] };
+    const source = items.filter((t) => !t.segment && t.duration_ms >= 30_000)[0];
+    test.skip(!source, "needs a track of at least 30 s");
+    const created = await page.request.post("/api/v1/compilations", { data: { track_id: source.id }, headers });
+    expect(created.status()).toBe(201);
+    const importId = ((await created.json()) as { id: string }).id;
+    try {
+      await page.goto(`/compilations/${importId}`);
+      // "1. Title 0:10" lines: the times don't increase, so they are lengths.
+      await page.getByLabel("Tracklist, CUE sheet or JSON chapters").fill("1. Intro 0:12\n2. Middle 0:10");
+      await page.getByRole("button", { name: "Use this tracklist" }).click();
+      await expect(page.getByTestId("chapter-row")).toHaveCount(2);
+      await expect(page.getByTestId("chapter-messages")).toContainText("track lengths");
+      await expect(page.getByLabel("Chapter 2 start")).toHaveValue("0:12");
+      await expect(page.getByTestId("chapter-row").first()).toContainText("Uncertain");
+      // Chosen explicitly, the same lines are start times.
+      await page.getByLabel("Tracklist, CUE sheet or JSON chapters").fill("1. Intro 0:12\n2. Middle 0:20");
+      await page.getByLabel("The times are").click();
+      await page.getByRole("option", { name: "Start times" }).click();
+      await page.getByRole("button", { name: "Use this tracklist" }).click();
+      await expect(page.getByLabel("Chapter 1 start")).toHaveValue("0:12");
+      // Songs without an artist are only the album artist's when that's ticked.
+      const same = page.getByLabel("Every song is by the album artist");
+      await expect(same).not.toBeChecked();
+      // Transition detection is offered; the stack has no FFmpeg, which it says.
+      await page.getByLabel("Changes in the sound").check();
+      const options = (await (await page.request.get("/api/v1/compilations/options")).json()) as { ffmpeg: boolean };
+      if (!options.ffmpeg) await expect(page.getByTestId("detect-needs-ffmpeg")).toBeVisible();
+      else await expect(page.getByRole("button", { name: "Find transitions" })).toBeVisible();
+    } finally {
+      await page.request.delete(`/api/v1/compilations/${importId}`, { headers });
+    }
+  });
 });

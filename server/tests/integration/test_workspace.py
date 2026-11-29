@@ -178,7 +178,8 @@ def test_layouts_presets_and_panels(lib: dict[str, Any]) -> None:
     assert workspace["active_layout_id"] is None and workspace["layout"]["left"]["mode"] == "standard"
     assert {p["id"] for p in workspace["presets"]} >= {"classic", "compact", "library_focus", "fullscreen_player",
                                                        "discovery_focus", "management"}  # fmt: skip
-    assert workspace["panels"]["library"] == {"filter": "all", "sort": "custom", "expanded_folders": []}
+    assert workspace["panels"]["library"] == {"filter": "all", "sort": "custom", "expanded_folders": [],
+                                              "recent_open": True}  # fmt: skip
 
     assert workspace["layout"]["right"]["open"] is False  # the right panel starts closed
 
@@ -229,7 +230,7 @@ def test_layouts_presets_and_panels(lib: dict[str, Any]) -> None:
 
     # Panels remember filter, sort, folders, mobile tabs and top bar options.
     panel = admin.put("/api/v1/me/workspace/panels/library", json={"sort": "recent_played"}).json()
-    assert panel == {"filter": "all", "sort": "recent_played", "expanded_folders": []}
+    assert panel == {"filter": "all", "sort": "recent_played", "expanded_folders": [], "recent_open": True}
     assert admin.put("/api/v1/me/workspace/panels/library", json={"sort": "sideways"}).status_code == 422
     tabs = admin.put("/api/v1/me/workspace/panels/mobile_nav", json={"tabs": ["home", "library", "rewind"]})
     assert tabs.json()["tabs"] == ["home", "library", "rewind"]
@@ -239,3 +240,95 @@ def test_layouts_presets_and_panels(lib: dict[str, Any]) -> None:
     )
     assert admin.put("/api/v1/me/workspace/panels/nowhere", json={}).status_code == 404
     assert admin.get("/api/v1/me/workspace").json()["panels"]["library"]["sort"] == "recent_played"
+
+
+def test_followed_artists_album_details_and_liking(lib: dict[str, Any]) -> None:
+    admin: ApiClient = lib["admin"]
+    road, night = lib["tracks"]["Open Road"], lib["tracks"]["Night Drive"]
+    highway, neon = road["artists"][0]["id"], night["artists"][0]["id"]
+    # Following an artist (the artist page's Follow) lists it in Your Library, marked as followed.
+    follow = admin.post("/api/v1/me/following", json={"artist_id": neon})
+    assert follow.status_code == 201, follow.text
+    library = items(admin)
+    assert library[f"artist:{neon}"]["followed"] is True and library[f"artist:{neon}"]["saved"] is False
+    assert library[f"artist:{neon}"]["subtitle"] == "Artist · Following"
+    assert keys(admin, filter="artists") == [f"artist:{neon}"]
+    # Saved and followed: still one entry.
+    assert admin.put(f"/api/v1/me/favorites/artist/{neon}").status_code == 204
+    assert admin.put(f"/api/v1/me/favorites/artist/{highway}").status_code == 204
+    artists = [i for i in admin.get("/api/v1/me/library").json()["items"] if i["kind"] == "artist"]
+    assert sorted(a["key"] for a in artists) == sorted([f"artist:{neon}", f"artist:{highway}"])
+    both = items(admin)[f"artist:{neon}"]
+    assert both["followed"] is True and both["saved"] is True
+    assert items(admin)[f"artist:{highway}"]["followed"] is False
+    # Removing the artist from Your Library unsaves and unfollows it.
+    assert admin.delete("/api/v1/me/library/items", params={"key": f"artist:{neon}"}).status_code == 204
+    assert f"artist:{neon}" not in keys(admin)
+    assert admin.get("/api/v1/me/following").json()["items"] == []
+
+    # Saved albums show their year, the tracks the library has and their total length.
+    album = road["album"]["id"]
+    assert admin.put("/api/v1/me/library/items", params={"key": f"album:{album}"}).status_code == 204
+    entry = items(admin)[f"album:{album}"]
+    assert (
+        entry["track_count"] == 1 and entry["duration_ms"] == road["duration_ms"] and entry["saved"] is True
+    )
+    assert "year" in entry
+
+    # Dropping tracks or an album on Liked Songs likes them.
+    liked = admin.post("/api/v1/me/library/liked", json={"album_id": album})
+    assert liked.status_code == 200 and liked.json() == {"added": 1}
+    assert admin.post("/api/v1/me/library/liked", json={"album_id": album}).json() == {"added": 0}
+    both_tracks = admin.post("/api/v1/me/library/liked", json={"track_ids": [road["id"], night["id"]]})
+    assert both_tracks.json() == {"added": 1}
+    assert items(admin)["liked"]["track_count"] == 2
+    missing = "00000000-0000-0000-0000-000000000000"
+    assert admin.post("/api/v1/me/library/liked", json={"track_ids": [missing]}).status_code == 404
+    assert admin.post("/api/v1/me/library/liked", json={"album_id": missing}).status_code == 404
+    assert admin.post("/api/v1/me/library/liked", json={}).status_code == 422
+
+
+def test_every_entry_reorders_and_drags_into_and_out_of_pins(lib: dict[str, Any]) -> None:
+    admin: ApiClient = lib["admin"]
+    album = lib["tracks"]["Open Road"]["album"]["id"]
+    gym = f"playlist:{admin.post('/api/v1/playlists', json={'name': 'Gym'}).json()['id']}"
+    assert admin.put("/api/v1/me/library/items", params={"key": f"album:{album}"}).status_code == 204
+    assert admin.put("/api/v1/me/library/items", params={"key": "page:imports"}).status_code == 204
+    assert keys(admin) == ["liked", gym, f"album:{album}", "page:imports"]
+    # Albums and shortcuts have no folder to go into, but they reorder like any entry in custom order.
+    assert "move" not in items(admin)[f"album:{album}"]["actions"]
+    assert (
+        admin.post("/api/v1/me/library/move", json={"key": "page:imports", "before": "liked"}).status_code
+        == 204
+    )
+    assert (
+        admin.post(
+            "/api/v1/me/library/move", json={"key": f"album:{album}", "after": "page:imports"}
+        ).status_code
+        == 204
+    )
+    assert keys(admin) == ["page:imports", f"album:{album}", "liked", gym]
+    # ... but they can't go into folders.
+    folder = admin.post("/api/v1/playlist-folders", json={"name": "Moods"}).json()["id"]
+    assert (
+        admin.post("/api/v1/me/library/move", json={"key": f"album:{album}", "folder_id": folder}).status_code
+        == 422
+    )
+
+    # Dragging into the pinned area pins (next to a pinned entry); dragging out unpins next to unpinned ones.
+    assert admin.post("/api/v1/me/library/move", json={"key": gym, "pinned": True}).status_code == 204
+    assert items(admin)[gym]["pinned"] is True and keys(admin)[0] == gym
+    assert (
+        admin.post(
+            "/api/v1/me/library/move", json={"key": "liked", "pinned": True, "before": gym}
+        ).status_code
+        == 204
+    )
+    assert keys(admin)[:2] == ["liked", gym]
+    out = admin.post("/api/v1/me/library/move", json={"key": gym, "pinned": False, "after": f"album:{album}"})
+    assert out.status_code == 204
+    assert items(admin)[gym]["pinned"] is False
+    assert keys(admin) == ["liked", "page:imports", f"album:{album}", gym, f"folder:{folder}"]
+    # Pinning next to an entry that isn't pinned is refused (and nothing changes).
+    bad = admin.post("/api/v1/me/library/move", json={"key": "page:imports", "pinned": True, "before": gym})
+    assert bad.status_code == 422 and items(admin)["page:imports"]["pinned"] is False

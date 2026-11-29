@@ -2916,6 +2916,21 @@ export interface LibraryEntry {
   actions: (LibraryAction | (string & {}))[];
   /** For page shortcuts: the destination it opens. */
   destination: Destination | null;
+  /** Albums: the release year. */
+  year?: number | null;
+  /** Artists: followed for new releases (the artist page's Follow). */
+  followed?: boolean;
+  /** Albums, artists and playlists saved to the library. */
+  saved?: boolean;
+}
+
+/** POST /me/library/move: reorder, move into a folder (`folder_id`), or pin/unpin by dragging (`pinned`). */
+export interface LibraryMove {
+  key: string;
+  before?: string;
+  after?: string;
+  folder_id?: string | null;
+  pinned?: boolean;
 }
 
 export interface Destination {
@@ -2942,7 +2957,7 @@ export interface WorkspaceLayout {
 }
 
 export interface WorkspacePanels {
-  library?: { filter?: LibraryFilter; sort?: LibrarySort; expanded_folders?: string[] };
+  library?: { filter?: LibraryFilter; sort?: LibrarySort; expanded_folders?: string[]; recent_open?: boolean };
   mobile_nav?: { tabs?: string[] };
   top_nav?: { show_device_indicator?: boolean };
 }
@@ -3494,6 +3509,8 @@ export interface CompilationSource {
   stream_url: string | null;
   has: { chapters: boolean; cue: boolean; description: boolean };
   description: string | null;
+  /** The file was downloaded by this import itself, so it may be removed after a verified split. */
+  removable: boolean;
 }
 
 export interface CompilationReport {
@@ -3504,8 +3521,18 @@ export interface CompilationReport {
   excluded?: number;
   playlist_id?: string | null;
   original?: string;
+  /** What was asked for the original (it is kept when the split wasn't complete and verified). */
+  original_requested?: "keep" | "archive" | "remove";
+  verified?: boolean;
   root?: string;
   cancelled?: boolean;
+  /** Tracks without a confident artist ("Unknown Artist"), and how many were queued for recognition. */
+  unidentified?: number;
+  recognition_queued?: number;
+  /** Virtual tracks replaced by the files made from them (a "turn into files" split). */
+  retired_virtual?: number;
+  /** On a virtual import whose parts were turned into files: that split import. */
+  materialized_into?: string;
 }
 
 export interface CompilationImport {
@@ -3513,10 +3540,12 @@ export interface CompilationImport {
   name: string;
   album: string | null;
   album_artist: string | null;
+  /** Chapters without an artist of their own are by the album artist. */
+  same_artist: boolean;
   chapter_origin: string | null;
   mode: "virtual" | "split" | null;
   status: CompilationStatus;
-  options: { root_id?: string | null; original?: string; create_playlist?: boolean; accurate?: boolean; skip_duplicates?: boolean };
+  options: { root_id?: string | null; original?: string; create_playlist?: boolean; accurate?: boolean; skip_duplicates?: boolean; materialize_of?: string };
   playlist_id: UUID | null;
   report: CompilationReport;
   error: string | null;
@@ -3531,7 +3560,21 @@ export interface CompilationResult {
   compilation: CompilationImport;
   warnings: string[];
   errors: string[];
+  /** How a pasted tracklist's times were read. */
+  times?: "starts" | "lengths" | null;
 }
+
+/** GET /compilations/options: what the importer can do on this server. */
+export interface CompilationOptions {
+  enabled: boolean;
+  default_mode: "virtual" | "split";
+  ffmpeg: boolean;
+  min_segment_s: number;
+  tracklist_providers: { id: string; name: string }[];
+}
+
+export type TracklistTimes = "auto" | "starts" | "lengths";
+export type CompilationDetectMethod = "silence" | "transitions" | "album" | "durations";
 
 export interface CompilationProcessBody {
   mode: "virtual" | "split";

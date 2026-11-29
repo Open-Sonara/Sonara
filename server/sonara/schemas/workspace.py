@@ -48,6 +48,9 @@ class LibraryItemOut(Schema):
     hidden: bool
     actions: list[str]
     destination: DestinationOut | None
+    year: int | None = Field(default=None, description="Albums: the release year.")
+    followed: bool = Field(default=False, description="Artists: followed for new releases.")
+    saved: bool = Field(default=False, description="Albums, artists and playlists: saved to the library.")
 
     @classmethod
     def from_item(cls, i: Item) -> LibraryItemOut:
@@ -58,6 +61,7 @@ class LibraryItemOut(Schema):
             duration_ms=i.duration_ms, added_at=i.added_at, last_played_at=i.last_played_at,
             play_count=i.play_count, hidden=i.hidden, actions=i.actions,
             destination=DestinationOut.from_destination(i.destination, True) if i.destination else None,
+            year=i.year, followed=i.followed, saved=i.saved,
         )  # fmt: skip
 
 
@@ -74,6 +78,20 @@ class MoveIn(Schema):
     folder_id: uuid.UUID | None = Field(
         default=None, description="Move into this folder (null: the top level). Only when sent."
     )
+    pinned: bool | None = Field(
+        default=None,
+        description="true: pin it (into the pinned group, next to before/after); false: unpin it (next to "
+        "unpinned siblings). Dragging into or out of the pinned area.",
+    )
+
+
+class LikeIn(Schema):
+    track_ids: list[uuid.UUID] | None = Field(default=None, max_length=1000)
+    album_id: uuid.UUID | None = None
+
+
+class LikedOut(Schema):
+    added: int
 
 
 class PresetOut(Schema):

@@ -243,6 +243,10 @@ import type {
   CompilationResult,
   CompilationChapterIn,
   CompilationProcessBody,
+  CompilationOptions,
+  CompilationDetectMethod,
+  TracklistTimes,
+  LibraryMove,
   ExternalDiscover,
   DiscoveryFeedback,
   DiscoveryFeedbackAction,
@@ -647,7 +651,9 @@ type DeepPartial<T> = { [K in keyof T]?: T[K] extends object ? DeepPartial<T[K]>
 export const workspaceApi = {
   library: (q: { filter?: LibraryFilter; sort?: LibrarySort; q?: string; include_hidden?: boolean } = {}) =>
     api.get<{ filter: LibraryFilter; sort: LibrarySort; items: LibraryEntry[] }>("/me/library", { query: { ...q } }),
-  move: (body: { key: string; before?: string; after?: string; folder_id?: string | null }) => api.post<void>("/me/library/move", body),
+  move: (body: LibraryMove) => api.post<void>("/me/library/move", body),
+  /** Add tracks, or an album's tracks, to Liked Songs (dropping them on Liked Songs). */
+  like: (body: { track_ids: string[] } | { album_id: string }) => api.post<{ added: number }>("/me/library/liked", body),
   pin: (key: string) => api.put<void>("/me/library/pins", undefined, { query: { key } }),
   unpin: (key: string) => api.delete<void>("/me/library/pins", { query: { key } }),
   addItem: (key: string) => api.put<void>("/me/library/items", undefined, { query: { key } }),
@@ -1043,11 +1049,13 @@ export const compilationsApi = {
   list: () => api.get<ItemList<CompilationImport>>("/compilations"),
   create: (body: { track_id: string } | { url: string }, name?: string) => api.post<CompilationImport>("/compilations", { ...body, ...(name ? { name } : {}) }),
   get: (id: string) => api.get<CompilationImport>(`/compilations/${enc(id)}`),
-  update: (id: string, body: { name?: string; album?: string | null; album_artist?: string | null }) => api.patch<CompilationImport>(`/compilations/${enc(id)}`, body),
+  options: () => api.get<CompilationOptions>("/compilations/options"),
+  update: (id: string, body: { name?: string; album?: string | null; album_artist?: string | null; same_artist?: boolean }) => api.patch<CompilationImport>(`/compilations/${enc(id)}`, body),
   saveChapters: (id: string, chapters: CompilationChapterIn[]) => api.put<CompilationResult>(`/compilations/${enc(id)}/chapters`, { chapters }),
-  parse: (id: string, text: string, format: "auto" | "timestamps" | "cue" | "json") => api.post<CompilationResult>(`/compilations/${enc(id)}/parse`, { text, format }),
+  parse: (id: string, text: string, format: "auto" | "timestamps" | "cue" | "json", times: TracklistTimes = "auto") => api.post<CompilationResult>(`/compilations/${enc(id)}/parse`, { text, format, times }),
+  fromProvider: (id: string, provider: string) => api.post<CompilationResult>(`/compilations/${enc(id)}/from-provider`, { provider }),
   fromSource: (id: string, kind: "chapters" | "cue" | "description") => api.post<CompilationResult>(`/compilations/${enc(id)}/from-source`, { kind }),
-  detect: (id: string, body: { method: "silence" | "album" | "durations"; album_id?: string; durations_ms?: number[]; noise_db?: number; min_silence_ms?: number }) =>
+  detect: (id: string, body: { method: CompilationDetectMethod; album_id?: string; durations_ms?: number[]; noise_db?: number; min_silence_ms?: number; min_length_s?: number }) =>
     api.post<CompilationResult>(`/compilations/${enc(id)}/detect`, body),
   process: (id: string, body: CompilationProcessBody) => api.post<CompilationImport>(`/compilations/${enc(id)}/process`, body),
   materialize: (id: string, root_id?: string | null) => api.post<CompilationImport>(`/compilations/${enc(id)}/materialize`, { root_id: root_id ?? null }),

@@ -439,9 +439,10 @@ class DiscoverySettings(_Group):
 
 class CompilationSettings(_Group):
     """The compilation importer: long recordings (album compilations, DJ mixes, concerts, CUE files) turned into
-    tracks. ``default_mode`` is what the importer suggests (``virtual`` keeps one file and needs no FFmpeg;
-    ``split`` makes files). Silence detection uses ``silence_noise_db`` and ``silence_min_ms``; segments shorter
-    than ``min_segment_s`` are not made."""
+    tracks. With ``enabled`` off, new imports, processing and turning parts into files are refused (existing
+    imports stay readable). ``default_mode`` is what the importer suggests (``virtual`` keeps one file and needs no
+    FFmpeg; ``split`` makes files). Silence detection uses ``silence_noise_db`` and ``silence_min_ms``; segments
+    shorter than ``min_segment_s`` are not made (and transition detection expects songs at least that long)."""
 
     enabled: bool = True
     default_mode: Literal["virtual", "split"] = "virtual"

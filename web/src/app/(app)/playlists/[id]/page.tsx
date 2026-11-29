@@ -7,6 +7,7 @@ import { ArrowDownWideNarrow, ArrowUpNarrowWide, Copy, Download, Globe, ImageUp,
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { CollectionActions } from "@/components/library/collection-actions";
+import type { MenuKit } from "@/components/library/menu-kit";
 import { PlaylistEntryList } from "@/components/playlists/playlist-entries";
 import { PlaylistCover } from "@/components/playlists/playlist-grid";
 import { ModuleSlot } from "@/components/modules/slots";
@@ -344,43 +345,43 @@ export default function PlaylistPage() {
               </Button>
             ) : undefined
           }
-          extraMenu={
+          extraMenu={(kit: MenuKit) => (
             <>
               {canManage && (
-                <DropdownMenuItem onSelect={() => setEditing(true)}>
+                <kit.Item onSelect={() => setEditing(true)}>
                   <Pencil aria-hidden /> Edit details
-                </DropdownMenuItem>
+                </kit.Item>
               )}
               {canManage && (
-                <DropdownMenuItem onSelect={() => setCovering(true)}>
+                <kit.Item onSelect={() => setCovering(true)}>
                   <ImageUp aria-hidden /> Change cover…
-                </DropdownMenuItem>
+                </kit.Item>
               )}
               {a.canAdd && (
-                <DropdownMenuItem onSelect={() => setMerging(true)}>
+                <kit.Item onSelect={() => setMerging(true)}>
                   <Merge aria-hidden /> Merge playlists into this…
-                </DropdownMenuItem>
+                </kit.Item>
               )}
               {a.canShare && (
-                <DropdownMenuItem onSelect={() => setSharing(true)}>
+                <kit.Item onSelect={() => setSharing(true)}>
                   <Share2 aria-hidden /> Share…
-                </DropdownMenuItem>
+                </kit.Item>
               )}
-              <DropdownMenuItem onSelect={() => void duplicate()}>
+              <kit.Item onSelect={() => void duplicate()}>
                 <Copy aria-hidden /> Duplicate
-              </DropdownMenuItem>
+              </kit.Item>
               {a.canLeave && (
-                <DropdownMenuItem onSelect={() => setTab("people")}>
+                <kit.Item onSelect={() => setTab("people")}>
                   <LogOut aria-hidden /> Leave playlist…
-                </DropdownMenuItem>
+                </kit.Item>
               )}
               {canManage && (
-                <DropdownMenuItem variant="destructive" onSelect={() => openDialog({ kind: "delete-playlist", id, name: playlist.name, navigateAway: true })}>
+                <kit.Item variant="destructive" onSelect={() => openDialog({ kind: "delete-playlist", id, name: playlist.name, navigateAway: true })}>
                   <Trash2 aria-hidden /> Delete
-                </DropdownMenuItem>
+                </kit.Item>
               )}
             </>
-          }
+          )}
         />
       </header>
       <ModuleSlot slot="playlist.header" context={{ playlist_id: playlist.id }} />

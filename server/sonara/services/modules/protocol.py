@@ -47,6 +47,7 @@ def describe() -> dict[str, Any]:
             "get_playlist",
             "get_recommendations",
             "get_preview",
+            "get_tracklist",
         ],
         "sonara_permissions": list(mf.SONARA_PERMISSIONS),
         "frontend_keys": list(mf.Frontend.model_fields),
@@ -108,6 +109,14 @@ def describe() -> dict[str, Any]:
                 "isrc",
                 "link",
             ],
+        },
+        # authorized tracklists for the compilation importer: POST /sonara/v1/provider/get_tracklist
+        "tracklists": {
+            "capability": "tracklists",
+            "operation": "get_tracklist",
+            "request_fields": ["url", "title", "duration_ms", "artist"],
+            "chapter_fields": ["start_ms", "end_ms", "start", "end", "title", "artist"],
+            "max_chapters": 1000,
         },
         "block_types": [_literal(b, "type")[0] for b in blocks],
         "badge_tones": _literal(ext.Badge, "tone"),

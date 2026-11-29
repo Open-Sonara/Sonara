@@ -61,7 +61,15 @@ def follow(db: Session, user: User, *, name: str | None = None, artist_id: uuid.
                          artwork_url=artwork_url if artwork_url and artwork_url.startswith("https://") else None)  # fmt: skip
     db.add(row)
     db.flush()
+    _library_changed(db, user)
     return row
+
+
+def _library_changed(db: Session, user: User) -> None:
+    """Followed artists are listed in Your Library: refresh it on the user's devices."""
+    from sonara.services import events
+
+    events.after_commit(db, [user.id], "workspace.updated", {"what": "library"})
 
 
 def unfollow(db: Session, user: User, followed_id: uuid.UUID) -> None:
@@ -70,6 +78,7 @@ def unfollow(db: Session, user: User, followed_id: uuid.UUID) -> None:
         raise NotFound("You don't follow this artist.")
     db.delete(row)
     db.flush()
+    _library_changed(db, user)
 
 
 # --- automatic acquisition rules ------------------------------------------------------------------------------

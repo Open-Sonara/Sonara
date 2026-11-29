@@ -2,9 +2,15 @@ import { describe, expect, it } from "vitest";
 import type { LibraryEntry } from "@/lib/api/types";
 import {
   buildTree,
+  canNest,
   DEFAULT_LAYOUT,
   destinationRoute,
+  dropMove,
+  entryDetails,
   entryHref,
+  entrySubtitle,
+  lengthLabel,
+  pinMove,
   filterDownloads,
   folderChoices,
   mergeLayout,
@@ -91,6 +97,49 @@ describe("moving", () => {
 
   it("filters downloads by what this device has", () => {
     expect(filterDownloads(items, new Set(["liked", "playlist:c"])).map((x) => x.key)).toEqual(["liked", "playlist:c"]);
+  });
+});
+
+describe("drag and drop", () => {
+  const album = e("album:x", { kind: "album", is_owner: false });
+  const shared = e("playlist:s", { is_owner: false });
+  it("reorders every entry, but only your playlists and folders go into folders", () => {
+    expect(canNest(e("playlist:a"))).toBe(true);
+    expect(canNest(album)).toBe(false);
+    expect(canNest(shared)).toBe(false);
+    expect(dropMove(album, e("playlist:a"), "before")).toEqual({ key: "album:x", before: "playlist:a" });
+    expect(dropMove(shared, e("playlist:d"), "after")).toEqual({ key: "playlist:s", after: "playlist:d" });
+    expect(dropMove(album, e("folder:f"), "inside")).toBeNull();
+    expect(dropMove(album, e("playlist:b", { folder_id: "f" }), "before")).toBeNull();
+    expect(dropMove(e("playlist:a"), e("folder:f"), "inside")).toEqual({ key: "playlist:a", folder_id: "f" });
+    expect(dropMove(e("playlist:a"), e("playlist:b", { folder_id: "f" }), "after")).toEqual({ key: "playlist:a", after: "playlist:b", folder_id: "f" });
+    expect(dropMove(e("playlist:b", { folder_id: "f" }), e("playlist:a"), "before")).toEqual({ key: "playlist:b", before: "playlist:a", folder_id: null });
+    expect(dropMove(e("playlist:a"), e("playlist:a"), "before")).toBeNull();
+    expect(dropMove(e("playlist:b", { folder_id: "f" }), e("folder:f"), "inside")).toBeNull(); // already there
+  });
+  it("pins by dropping among the pins and unpins by dropping out of them", () => {
+    const liked = e("liked", { kind: "liked", pinned: true });
+    expect(dropMove(album, liked, "before")).toEqual({ key: "album:x", pinned: true, before: "liked" });
+    expect(dropMove(e("playlist:p", { pinned: true }), liked, "after")).toEqual({ key: "playlist:p", after: "liked" });
+    expect(dropMove(liked, e("playlist:a"), "after")).toEqual({ key: "liked", after: "playlist:a", pinned: false });
+    expect(pinMove(album, items)).toEqual({ key: "album:x", pinned: true, before: "liked" });
+    expect(pinMove(album, [])).toEqual({ key: "album:x", pinned: true });
+    expect(pinMove(liked, items)).toBeNull();
+  });
+});
+
+describe("entry details", () => {
+  it("shows an album's year, tracks and length, and never says the kind twice", () => {
+    const album = e("album:x", { kind: "album", year: 2019, track_count: 12, duration_ms: 2_880_000, last_played_at: "2026-01-02T10:00:00Z", subtitle: "Album · Band" });
+    expect(entryDetails(album, () => "Jan 2")).toEqual(["2019", "12 tracks", "48 min", "played Jan 2"]);
+    expect(entryDetails(e("playlist:a", { track_count: 1, duration_ms: 4_500_000, description: "Mix" }))).toEqual(["1 track", "1 h 15 min", "Mix"]);
+    expect(entryDetails(e("artist:y", { kind: "artist" }))).toEqual([]);
+    expect(lengthLabel(30_000)).toBe("30 s");
+    expect(entrySubtitle(album)).toBe("Album · Band");
+    expect(entrySubtitle({ kind: "artist", subtitle: "Artist · Following", creator: "Y" })).toBe("Artist · Following");
+    expect(entrySubtitle({ kind: "artist", subtitle: "Artist", creator: "Y" })).toBe("Artist");
+    expect(entrySubtitle({ kind: "page", subtitle: "Management", creator: null })).toBe("Shortcut · Management");
+    expect(entrySubtitle({ kind: "folder", subtitle: null, creator: null })).toBe("Folder");
   });
 });
 

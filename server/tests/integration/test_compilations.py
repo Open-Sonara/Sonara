@@ -16,9 +16,11 @@ from sonara.models import (
     Album,
     AudioFile,
     CompilationImport,
+    CompilationSource,
     LibraryScan,
     RecordingFingerprint,
     Track,
+    TrackRecognition,
     VirtualTrack,
 )
 from sonara.services.compilations import service as compilations
@@ -98,6 +100,44 @@ def test_chapters_from_tracklists_cue_detection_and_editing(
     assert [c["end_ms"] for c in by_length["compilation"]["chapters"]] == [60_000, 120_000] or by_length[
         "warnings"
     ]
+    # Boundaries worked out from lengths are guesses too.
+    assert all(c["uncertain"] for c in by_length["compilation"]["chapters"])
+    assert by_length["compilation"]["chapter_origin"] == "durations"
+
+    # Transitions and acoustic changes (local analysis of the decoded audio): uncertain, and a continuous mix is
+    # reported as one whose songs blend together.
+    from sonara.services.compilations import transitions
+
+    monkeypatch.setattr(compilations, "ffmpeg", lambda: "ffmpeg")
+    monkeypatch.setattr(transitions, "analyze",
+                        lambda path, min_gap_s: transitions.Result([40_000, 80_000], at_pause=0, frames=240))  # fmt: skip
+    found = admin.post(f"/api/v1/compilations/{comp['id']}/detect", json={"method": "transitions",
+                                                                          "min_length_s": 30})  # fmt: skip
+    assert found.status_code == 200, found.text
+    body = found.json()
+    assert [c["start_ms"] for c in body["compilation"]["chapters"]] == [0, 40_000, 80_000]
+    assert all(c["uncertain"] for c in body["compilation"]["chapters"])
+    assert body["compilation"]["chapter_origin"] == "transitions"
+    assert any("continuous mix" in w for w in body["warnings"])
+    monkeypatch.setattr(transitions, "analyze", lambda path, min_gap_s: transitions.Result([], 0, 240))
+    nothing = admin.post(f"/api/v1/compilations/{comp['id']}/detect", json={"method": "transitions"}).json()
+    assert "No clear transitions" in nothing["warnings"][0]
+    monkeypatch.setattr(compilations, "ffmpeg", lambda: None)
+    assert admin.post(f"/api/v1/compilations/{comp['id']}/detect",
+                      json={"method": "transitions"}).status_code == 503  # fmt: skip
+
+    # An album tracklist with lengths ("1. Title 3:42"): worked out, or chosen explicitly.
+    lengths = admin.post(f"/api/v1/compilations/{comp['id']}/parse",
+                         json={"text": "1. Intro 0:30\n2. Neon Coast - Drive 0:50\n3. Outro 0:40"}).json()  # fmt: skip
+    assert lengths["times"] == "lengths" and any("track lengths" in w for w in lengths["warnings"])
+    assert [(c["start_ms"], c["end_ms"], c["artist"]) for c in lengths["compilation"]["chapters"]] == [
+        (0, 30_000, None), (30_000, 80_000, "Neon Coast"), (80_000, comp["source"]["duration_ms"], None)]  # fmt: skip
+    starts = admin.post(f"/api/v1/compilations/{comp['id']}/parse",
+                        json={"text": "1. Intro 0:30\n2. Drive 0:50", "times": "starts"}).json()  # fmt: skip
+    assert starts["times"] == "starts" and [c["start_ms"] for c in starts["compilation"]["chapters"]] == [
+        30_000,
+        50_000,
+    ]
 
     # A CUE sheet next to the file is read when the import starts.
     concert = admin.post(
@@ -136,24 +176,35 @@ def test_virtual_tracks(lib: dict[str, Any], db: Session, dispatched: list[Any])
     second = entries[1]["track"]
     assert second["segment"]["source_track_id"] == mix["id"] and second["segment"]["start_ms"] == 30_000
     assert second["segment"]["source_title"] == mix["title"] and second["format"] is None
-    assert (
-        second["artists"][0]["name"] == "Neon Coast"
-        and entries[0]["track"]["artists"][0]["name"] == "DJ Someone"
-    )
+    # A chapter's artist comes from its tracklist line; the mix's artist (the DJ) is the album artist, not the
+    # artist of songs nobody named.
+    assert second["artists"][0]["name"] == "Neon Coast"
+    assert entries[0]["track"]["artists"][0]["name"] == compilations.UNKNOWN_ARTIST
+    assert done["report"]["unidentified"] == 2
     assert second["duration_ms"] == 45_000 and second["album"]["title"] == "Night Drive Mix"
+    album = db.scalar(
+        select(Album).where(Album.title == "Night Drive Mix", Album.id == uuid.UUID(second["album"]["id"]))
+    )
+    assert album is not None and album.album_artist.name == "DJ Someone"  # all parts stay one album
     # Playing a part cuts it with FFmpeg (not on this machine: players use the original with offsets instead).
     stream = admin.get(f"/api/v1/tracks/{second['id']}/stream")
     assert stream.status_code == 503 and "FFmpeg" in stream.json()["error"]["message"]
     assert admin.get(f"/api/v1/tracks/{second['id']}/stream-info").json()["reason"] == "segment"
     # Deleting the import record keeps the tracks unless asked to remove the virtual ones (they own no file).
     other = admin.post("/api/v1/compilations", json={"track_id": mix["id"]}).json()
-    admin.patch(f"/api/v1/compilations/{other['id']}", json={"album": "Late Set"})
+    # "Every song is by the album artist" (an album in one file): songs without an artist are the DJ's.
+    patched = admin.patch(
+        f"/api/v1/compilations/{other['id']}", json={"album": "Late Set", "same_artist": True}
+    )
+    assert patched.json()["same_artist"] is True
     admin.post(f"/api/v1/compilations/{other['id']}/parse", json={"text": TRACKLIST})
     admin.post(
         f"/api/v1/compilations/{other['id']}/process", json={"mode": "virtual", "create_playlist": False}
     )
     compilations.run(uuid.UUID(other["id"]))
     made = [c["track_id"] for c in admin.get(f"/api/v1/compilations/{other['id']}").json()["chapters"]]
+    first = db.get(Track, uuid.UUID(made[0]))
+    assert first is not None and first.primary_artists[0].name == "DJ Someone"
     assert admin.delete(f"/api/v1/compilations/{comp['id']}").status_code == 204
     assert db.get(VirtualTrack, uuid.UUID(second["id"])) is not None
     assert (
@@ -239,6 +290,261 @@ def test_split_into_files(
     entries = admin.get(f"/api/v1/playlists/{done['playlist_id']}/entries").json()["items"]
     assert [e["track"]["title"] for e in entries] == ["Opening Track", "Second Track", "Live Concert"]
     assert (lib["mixes"] / "mix.mp3").is_file()  # the original is kept
+    # The song nobody named is "Unknown Artist" and queued for recognition (the duplicate is an existing track).
+    opening = db.scalar(select(Track).where(Track.title == "Opening Track"))
+    assert opening is not None and opening.primary_artists[0].name == compilations.UNKNOWN_ARTIST
+    assert done["report"]["unidentified"] == 1 and done["report"]["recognition_queued"] == 1
+    assert db.scalar(select(TrackRecognition).where(TrackRecognition.track_id == opening.id)) is not None
+
+
+def _fake_ffmpeg(
+    monkeypatch: pytest.MonkeyPatch, *, fail: set[int] | None = None, on_extract: Any = None
+) -> None:
+    """FFmpeg "cuts" parts as small MP3s; chapters whose position is in ``fail`` can't be cut."""
+    calls = {"n": 0}
+
+    def extract(source: Path, target: Path, start_ms: int, end_ms: int, options: list[str]) -> None:
+        calls["n"] += 1
+        if on_extract is not None:
+            on_extract(calls["n"])
+        if fail and int(target.stem) in fail:
+            raise RuntimeError("FFmpeg failed")
+        make_mp3(target, title=None, artist=None, album=None, track=None, year=None,
+                 seconds=max(1, (end_ms - start_ms) // 1000))  # fmt: skip
+
+    monkeypatch.setattr(compilations, "_fingerprint", lambda path: (None, 0.0))
+    monkeypatch.setattr(compilations, "ffmpeg", lambda: "ffmpeg")
+    monkeypatch.setattr(compilations, "extract", extract)
+
+
+def test_original_only_handled_after_a_complete_verified_split(
+    lib: dict[str, Any], db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Regression: archiving (or removing) the original after a cancelled or partly failed split."""
+    admin: ApiClient = lib["admin"]
+    mix = lib["tracks"]["Night Drive Mix"]
+    comp = admin.post("/api/v1/compilations", json={"track_id": mix["id"]}).json()
+    admin.post(f"/api/v1/compilations/{comp['id']}/parse", json={"text": TRACKLIST})
+    _fake_ffmpeg(monkeypatch, fail={2})
+    assert admin.post(f"/api/v1/compilations/{comp['id']}/process",
+                      json={"mode": "split", "original": "archive"}).status_code == 202  # fmt: skip
+    assert compilations.run(uuid.UUID(comp["id"])) == "completed"
+    done = admin.get(f"/api/v1/compilations/{comp['id']}").json()
+    assert [c["status"] for c in done["chapters"]] == ["done", "failed", "done"]
+    assert done["report"]["original"] == "kept, because 1 of 3 chapters weren't made"
+    assert done["report"]["verified"] is False and done["report"]["original_requested"] == "archive"
+    assert (lib["mixes"] / "mix.mp3").is_file()
+
+    # Cancelled half-way: the original stays too.
+    concert = lib["tracks"]["Live Concert"]
+    other = admin.post("/api/v1/compilations", json={"track_id": concert["id"]}).json()
+    assert len(other["chapters"]) == 2  # from the CUE sheet
+
+    def cancel_after_first(n: int) -> None:
+        if n == 1:
+            assert admin.post(f"/api/v1/compilations/{other['id']}/cancel").status_code == 200
+
+    _fake_ffmpeg(monkeypatch, on_extract=cancel_after_first)
+    assert admin.post(f"/api/v1/compilations/{other['id']}/process",
+                      json={"mode": "split", "original": "archive"}).status_code == 202  # fmt: skip
+    assert compilations.run(uuid.UUID(other["id"])) == "cancelled"
+    cancelled = admin.get(f"/api/v1/compilations/{other['id']}").json()
+    assert cancelled["report"]["cancelled"] is True
+    assert cancelled["report"]["original"] == "kept, because the import was cancelled"
+    assert (lib["mixes"] / "concert.mp3").is_file()
+
+    # Complete and verified, but virtual tracks of another import play the recording: it stays.
+    virtual = admin.post("/api/v1/compilations", json={"track_id": mix["id"]}).json()
+    admin.post(f"/api/v1/compilations/{virtual['id']}/parse", json={"text": TRACKLIST})
+    admin.post(f"/api/v1/compilations/{virtual['id']}/process", json={"mode": "virtual"})
+    assert compilations.run(uuid.UUID(virtual["id"])) == "completed"
+    again = admin.post("/api/v1/compilations", json={"track_id": mix["id"]}).json()
+    admin.post(f"/api/v1/compilations/{again['id']}/parse", json={"text": TRACKLIST})
+    _fake_ffmpeg(monkeypatch)
+    assert admin.post(f"/api/v1/compilations/{again['id']}/process",
+                      json={"mode": "split", "original": "archive"}).status_code == 202  # fmt: skip
+    assert compilations.run(uuid.UUID(again["id"])) == "completed"
+    report = admin.get(f"/api/v1/compilations/{again['id']}").json()["report"]
+    assert report["original"] == "kept, because virtual tracks of another import play it"
+    assert (lib["mixes"] / "mix.mp3").is_file()
+
+
+def test_link_downloads_and_removal(
+    lib: dict[str, Any], db: Session, fake: FakeProvider, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Regression: "remove" only ever deletes the file the import's own download created, never a file the library
+    already had (the acquisition job comes back "skipped" with the existing track)."""
+    admin: ApiClient = lib["admin"]
+    fake.add("mixVideo002", "Best of Night Drive", uploader="Some Channel", duration_s=120,
+             description="0:00 Opening\n0:40 Neon Coast - Middle\n1:20 Closing")  # fmt: skip
+    url = "https://www.youtube.com/watch?v=mixVideo002"
+    grant(admin, "video", url)
+    first = admin.post("/api/v1/compilations", json={"url": url}).json()
+    assert first["album_artist"] is None  # the uploader is not the artist
+    run_jobs(db)
+    first = admin.get(f"/api/v1/compilations/{first['id']}").json()
+    assert first["source"]["status"] == "ready" and first["source"]["removable"] is True
+    downloaded = db.scalar(
+        select(AudioFile).where(AudioFile.track_id == uuid.UUID(first["source"]["track_id"]))
+    )
+    assert downloaded is not None
+    path = Path(downloaded.library_root.path) / downloaded.relative_path
+    assert path.is_file()
+
+    # The same link again: its audio is already in the library, so this import didn't download anything.
+    second = admin.post("/api/v1/compilations", json={"url": url}).json()
+    second = admin.get(f"/api/v1/compilations/{second['id']}").json()
+    assert (
+        second["source"]["status"] == "ready" and second["source"]["track_id"] == first["source"]["track_id"]
+    )
+    assert second["source"]["removable"] is False
+    _fake_ffmpeg(monkeypatch)
+    refused = admin.post(
+        f"/api/v1/compilations/{second['id']}/process", json={"mode": "split", "original": "remove"}
+    )
+    assert refused.status_code == 422 and "already had it" in refused.text
+    # Even with the option forced, the processing step keeps a file that isn't the import's own.
+    imp = db.get(CompilationImport, uuid.UUID(second["id"]))
+    assert imp is not None
+    imp.options = {"original": "remove"}
+    source = db.get(CompilationSource, imp.source_id)
+    track = db.get(Track, uuid.UUID(second["source"]["track_id"]))
+    assert source is not None and track is not None
+    assert (
+        compilations._original(db, imp, source, track) == "kept, because it wasn't downloaded for this import"
+    )
+    db.rollback()
+    assert path.is_file()
+
+    # The import that did download it: a complete, verified split removes that file.
+    assert admin.post(f"/api/v1/compilations/{first['id']}/process",
+                      json={"mode": "split", "original": "remove"}).status_code == 202  # fmt: skip
+    assert compilations.run(uuid.UUID(first["id"])) == "completed"
+    done = admin.get(f"/api/v1/compilations/{first['id']}").json()
+    assert done["report"]["created"] == 3 and done["report"]["original"] == "removed"
+    assert not path.exists()
+    titles = {c["title"]: c for c in done["chapters"]}
+    middle = db.get(Track, uuid.UUID(titles["Middle"]["track_id"]))
+    assert middle is not None and middle.primary_artists[0].name == "Neon Coast"
+    opening = db.get(Track, uuid.UUID(titles["Opening"]["track_id"]))
+    assert opening is not None and opening.primary_artists[0].name == compilations.UNKNOWN_ARTIST
+
+
+def test_materialize_replaces_virtual_tracks(
+    lib: dict[str, Any], db: Session, monkeypatch: pytest.MonkeyPatch, app: Any
+) -> None:
+    admin: ApiClient = lib["admin"]
+    mix = lib["tracks"]["Night Drive Mix"]
+    comp = admin.post("/api/v1/compilations", json={"track_id": mix["id"], "name": "Night Drive"}).json()
+    admin.post(f"/api/v1/compilations/{comp['id']}/parse", json={"text": TRACKLIST})
+    admin.post(f"/api/v1/compilations/{comp['id']}/process", json={"mode": "virtual"})
+    assert compilations.run(uuid.UUID(comp["id"])) == "completed"
+    virtual = admin.get(f"/api/v1/compilations/{comp['id']}").json()
+    parts = [c["track_id"] for c in virtual["chapters"]]
+    assert admin.put(f"/api/v1/me/favorites/track/{parts[1]}").status_code == 204  # liked a part
+
+    # Guests of a demo can't turn parts into files (shared changes), like they can't process.
+    from sonara.api.v1.compilations import router
+
+    route = next(
+        r for r in router.routes if getattr(r, "path", "") == "/compilations/{import_id}/materialize"
+    )
+    assert any(
+        getattr(d.call, "__name__", "") == "no_demo_shared_changes" for d in route.dependant.dependencies
+    )  # type: ignore[attr-defined]
+
+    _fake_ffmpeg(monkeypatch)
+    started = admin.post(f"/api/v1/compilations/{comp['id']}/materialize", json={})
+    assert started.status_code == 202, started.text
+    copy = started.json()
+    assert admin.post(f"/api/v1/compilations/{comp['id']}/materialize", json={}).status_code == 409  # already
+    assert compilations.run(uuid.UUID(copy["id"])) == "completed"
+    made = admin.get(f"/api/v1/compilations/{copy['id']}").json()
+    assert made["report"]["created"] == 3 and made["report"]["retired_virtual"] == 3
+    assert made["playlist_id"] == virtual["playlist_id"]  # no second playlist
+    db.expire_all()
+    # The virtual tracks are gone; the playlist and the like moved to the files, so nothing is listed twice.
+    assert all(db.get(Track, uuid.UUID(t)) is None for t in parts)
+    entries = admin.get(f"/api/v1/playlists/{virtual['playlist_id']}/entries").json()["items"]
+    assert [e["track"]["title"] for e in entries] == ["Opening Track", "Second Track", "Third Track"]
+    assert all(e["track"]["segment"] is None for e in entries)
+    assert entries[1]["track"]["id"] in admin.get("/api/v1/me/favorites/track/ids",
+                                                   params={"ids": [e["track"]["id"] for e in entries]}).json()["items"]  # fmt: skip
+    titles = [t["title"] for t in admin.get("/api/v1/tracks", params={"limit": 50}).json()["items"]]
+    assert titles.count("Second Track") == 1
+    after = admin.get(f"/api/v1/compilations/{comp['id']}").json()
+    assert after["report"]["materialized_into"] == copy["id"]
+    assert (
+        admin.post(f"/api/v1/compilations/{comp['id']}/materialize", json={}).status_code == 409
+    )  # all files
+
+
+def test_settings_options_and_tracklist_providers(
+    lib: dict[str, Any], db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    admin: ApiClient = lib["admin"]
+    mix = lib["tracks"]["Night Drive Mix"]
+    comp = admin.post("/api/v1/compilations", json={"track_id": mix["id"]}).json()
+    admin.post(f"/api/v1/compilations/{comp['id']}/parse", json={"text": TRACKLIST})
+    options = admin.get("/api/v1/compilations/options").json()
+    assert (
+        options["enabled"] is True
+        and options["default_mode"] == "virtual"
+        and options["tracklist_providers"] == []
+    )
+
+    # A module that supplies tracklists (an authorized tracklist provider).
+    from sonara.providers.catalog.base import Capability, NotFoundError, Provider, Unavailable
+
+    class Tracklists(Provider):
+        id, name = "mod_tracklists", "Tracklist Module"
+        capabilities = frozenset({Capability.TRACKLISTS})
+        error: Exception | None = None
+
+        def get_tracklist(self, *, url: str | None, title: str, duration_ms: int | None,
+                          artist: str | None) -> list[dict[str, Any]]:  # fmt: skip
+            if self.error is not None:
+                raise self.error
+            assert title == "Night Drive Mix" and duration_ms
+            return [{"start": "0:00", "title": "Neon Coast - First"}, {"start_ms": 50_000, "title": "Second"}]
+
+    module = Tracklists()
+    monkeypatch.setattr(compilations, "tracklist_providers", lambda: [module])
+    assert admin.get("/api/v1/compilations/options").json()["tracklist_providers"] == [
+        {"id": "mod_tracklists", "name": "Tracklist Module"}]  # fmt: skip
+    used = admin.post(f"/api/v1/compilations/{comp['id']}/from-provider", json={"provider": "mod_tracklists"})
+    assert used.status_code == 200, used.text
+    chapters = used.json()["compilation"]["chapters"]
+    assert [(c["title"], c["artist"], c["start_ms"]) for c in chapters] == [("First", "Neon Coast", 0),
+                                                                            ("Second", None, 50_000)]  # fmt: skip
+    assert used.json()["compilation"]["chapter_origin"] == "provider"
+    assert (
+        admin.post(f"/api/v1/compilations/{comp['id']}/from-provider", json={"provider": "nope"}).status_code
+        == 404
+    )
+    module.error = Unavailable("down for maintenance")
+    failed = admin.post(
+        f"/api/v1/compilations/{comp['id']}/from-provider", json={"provider": "mod_tracklists"}
+    )
+    assert failed.status_code == 424 and "down for maintenance" in failed.json()["error"]["message"]
+    module.error = NotFoundError("no tracklist")
+    assert admin.post(f"/api/v1/compilations/{comp['id']}/from-provider",
+                      json={"provider": "mod_tracklists"}).status_code == 404  # fmt: skip
+
+    # Settings → Compilations: the suggested way to make tracks, and turning the importer off.
+    settings = admin.get("/api/v1/settings/compilations").json()
+    assert admin.put("/api/v1/settings/compilations",
+                     json={**settings, "default_mode": "split", "enabled": False}).status_code == 200  # fmt: skip
+    options = admin.get("/api/v1/compilations/options").json()
+    assert options["enabled"] is False and options["default_mode"] == "split"
+    off = admin.post("/api/v1/compilations", json={"track_id": mix["id"]})
+    assert off.status_code == 403 and off.json()["error"]["details"]["reason"] == "disabled"
+    assert (
+        admin.post(f"/api/v1/compilations/{comp['id']}/process", json={"mode": "virtual"}).status_code == 403
+    )
+    assert (
+        admin.get(f"/api/v1/compilations/{comp['id']}").status_code == 200
+    )  # existing imports stay readable
 
 
 def test_link_sources(lib: dict[str, Any], db: Session, fake: FakeProvider, dispatched: list[Any]) -> None:
