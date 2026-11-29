@@ -394,12 +394,31 @@ class RecognitionSettings(_Group):
 class DuplicateSettings(_Group):
     """What to do with duplicates. Automatic actions only ever apply to tier 1 (identical file contents) and
     tier 2 (the same recording by fingerprint) with at least ``min_confidence``; everything else waits for review.
-    Files are never deleted: ``quarantine`` moves the other files of writable libraries to the quarantine folder."""
+    Files are never deleted. With ``move_files``, an automatic merge moves the other copies out of writable libraries
+    into ``backup_folder`` (empty: the ``duplicates`` folder in the quarantine folder), a folder no library or inbox
+    folder scans, where they can be restored; ``quarantine`` is ``keep_best`` with ``move_files``. A merge on the
+    duplicates page asks each time (``move_files`` is its default)."""
 
     action: Literal["ask", "keep_both", "keep_best", "keep_original", "keep_smallest", "prefer_lossless",
                     "quarantine", "ignore"] = "ask"  # fmt: skip
     min_confidence: float = Field(default=0.97, ge=0.9, le=1.0)
     show_related: bool = True
+    move_files: bool = False
+    backup_folder: str | None = Field(default=None, max_length=1000)
+
+    @field_validator("backup_folder")
+    @classmethod
+    def _folder(cls, value: str | None) -> str | None:
+        from pathlib import Path
+
+        value = (value or "").strip()
+        if not value:
+            return None
+        if "\x00" in value or not (value.startswith("/") or Path(value).is_absolute()):
+            raise ValueError(
+                "Use an absolute path, as Sonara sees it (in Docker, a path inside the container)."
+            )
+        return value
 
 
 class VersionSettings(_Group):

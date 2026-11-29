@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { ApiTrack, TrackFormat } from "@/lib/api/types";
 import {
   DUPLICATE_ACTIONS,
+  duplicateChoice,
   DUPLICATE_TIERS,
   canMerge,
   compareQuality,
@@ -52,7 +53,10 @@ describe("duplicate wording", () => {
   it("describes merge results", () => {
     expect(mergeResultText({ merged: 1, files_moved_to_trash: 0, files_left_in_place: 0 }, false)).toMatch(/extra files of the kept track/);
     expect(mergeResultText({ merged: 2, files_moved_to_trash: 1, files_left_in_place: 1 }, true)).toBe(
-      "Merged 2 tracks into the one you kept. 1 file moved to the quarantine folder; 1 left in place (read-only library).",
+      "Merged 2 tracks into the one you kept. 1 file moved to the backup folder; 1 left in place (read-only library).",
+    );
+    expect(mergeResultText({ merged: 1, files_moved_to_trash: 0, files_left_in_place: 1, backup_problem: "It overlaps the library “Main”." }, true)).toMatch(
+      /stayed in the library .* can’t be used: It overlaps the library “Main”\.$/,
     );
   });
 });
@@ -94,9 +98,11 @@ describe("duplicate tiers", () => {
   });
 
   it("explains every automatic action the server accepts", () => {
-    expect(DUPLICATE_ACTIONS.map((a) => a.value)).toEqual(["ask", "keep_both", "keep_best", "keep_original", "keep_smallest", "prefer_lossless", "quarantine", "ignore"]);
+    expect(DUPLICATE_ACTIONS.map((a) => a.value)).toEqual(["ask", "keep_both", "keep_best", "keep_original", "keep_smallest", "prefer_lossless", "ignore"]);
     expect(DUPLICATE_ACTIONS.every((a) => a.description.length > 20)).toBe(true);
-    expect(DUPLICATE_ACTIONS.find((a) => a.value === "quarantine")?.description).toMatch(/quarantine folder/);
+    // Moving the other copies out is its own switch; the older "quarantine" rule reads as keep the best with it on.
+    expect(duplicateChoice({ action: "quarantine", move_files: false })).toEqual({ action: "keep_best", moveFiles: true });
+    expect(duplicateChoice({ action: "keep_original", move_files: true })).toEqual({ action: "keep_original", moveFiles: true });
   });
 });
 

@@ -53,6 +53,7 @@ export const queryKeys = {
   // Phase 6d
   duplicates: (status: string, tier: number | "all" = "all") => ["duplicates", status, tier] as const,
   duplicatesAll: ["duplicates"] as const,
+  duplicateBackups: (status: string) => ["duplicates", "backups", status] as const,
   // Phase 11
   recognitionAll: ["recognition"] as const,
   recognitionSummary: ["recognition", "summary"] as const,

@@ -11,7 +11,7 @@ from pydantic import Field
 from sonara.api.deps import DB, ClientIP, require
 from sonara.api.v1._tracks import track_outs
 from sonara.core.sql import in_values
-from sonara.models import AudioFile, DuplicateGroup, User
+from sonara.models import AudioFile, DuplicateBackup, DuplicateGroup, User
 from sonara.schemas.common import Schema, UTCDateTime
 from sonara.schemas.library import TrackOut
 from sonara.services import audit
@@ -52,7 +52,8 @@ class ResolveIn(Schema):
     action: Literal["keep_both", "merge"]
     keep_track_id: uuid.UUID | None = None
     remove_files: bool = Field(
-        default=False, description="Move the other files of writable libraries to the quarantine folder."
+        default=False,
+        description="Move the other files of writable libraries to the duplicates backup folder (restorable).",
     )
 
 
@@ -60,8 +61,44 @@ class ResolveOut(Schema):
     group: GroupOut
     kept_track_id: uuid.UUID | None = None
     merged: int = 0
-    files_moved_to_trash: int = 0
+    files_moved_to_trash: int = Field(default=0, description="Files moved to the backup folder.")
     files_left_in_place: int = 0
+    backup_problem: str | None = Field(
+        default=None, description="Why no file could be moved (the backup folder is unusable), if so."
+    )
+
+
+class BackupOut(Schema):
+    id: uuid.UUID
+    group_id: uuid.UUID | None
+    track_id: uuid.UUID | None
+    library_root_id: uuid.UUID | None
+    root_name: str
+    relative_path: str
+    backup_path: str
+    title: str
+    artist: str
+    size_bytes: int | None
+    status: str
+    automatic: bool
+    created_at: UTCDateTime
+    restored_at: UTCDateTime | None
+    restored_path: str | None
+
+    @classmethod
+    def from_row(cls, row: DuplicateBackup) -> BackupOut:
+        return cls(id=row.id, group_id=row.group_id, track_id=row.track_id, library_root_id=row.library_root_id,
+                   root_name=row.root_name, relative_path=row.relative_path, backup_path=row.backup_path,
+                   title=row.title, artist=row.artist, size_bytes=row.size_bytes, status=row.status,
+                   automatic=row.moved_by_id is None, created_at=row.created_at, restored_at=row.restored_at,
+                   restored_path=row.restored_path)  # fmt: skip
+
+
+class BackupsOut(Schema):
+    items: list[BackupOut]
+    total: int
+    folder: str = Field(description="Where merges move the other copies now.")
+    folder_problem: str | None = Field(description="Why that folder can't be used, if so.")
 
 
 def _group_out(db: DB, user: User, group: DuplicateGroup) -> GroupOut:
@@ -107,6 +144,30 @@ def scan(db: DB, _: Manager) -> dict[str, bool]:
     return {"queued": True}
 
 
+@router.get("/backups", response_model=BackupsOut)
+def list_backups(
+    db: DB,
+    _: Manager,
+    status_filter: Annotated[Literal["backed_up", "restored"] | None, Query(alias="status")] = "backed_up",
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    offset: Annotated[int, Query(ge=0, le=100000)] = 0,
+) -> BackupsOut:
+    """Copies merges moved out of their library, newest first, and the backup folder in use."""
+    rows, total = duplicates.list_backups(db, status=status_filter, limit=limit, offset=offset)
+    folder = duplicates.backup_base(duplicates.settings(db))
+    return BackupsOut(items=[BackupOut.from_row(r) for r in rows], total=total, folder=str(folder),
+                      folder_problem=duplicates.backup_folder_problem(db, str(folder)))  # fmt: skip
+
+
+@router.post("/backups/{backup_id}/restore", response_model=BackupOut)
+def restore_backup(backup_id: uuid.UUID, db: DB, user: Manager, ip: ClientIP) -> BackupOut:
+    """Put a backed-up copy back in its library (its place, or "name (2)" if taken); the library is scanned."""
+    backup = duplicates.restore(db, user, duplicates.get_backup(db, backup_id))
+    audit.record(db, "duplicates.restore", actor=user, target_type="duplicate_backup", target_id=backup.id,
+                 ip_address=ip, details={"path": backup.restored_path or ""})  # fmt: skip
+    return BackupOut.from_row(backup)
+
+
 @router.get("/{group_id}", response_model=GroupOut)
 def get_group(group_id: uuid.UUID, db: DB, user: Manager) -> GroupOut:
     return _group_out(db, user, duplicates.get_group(db, group_id))
@@ -131,4 +192,5 @@ def resolve(group_id: uuid.UUID, body: ResolveIn, db: DB, user: Manager, ip: Cli
         merged=int(str(summary["merged"])),
         files_moved_to_trash=int(str(summary["files_moved_to_trash"])),
         files_left_in_place=int(str(summary["files_left_in_place"])),
+        backup_problem=str(summary["backup_problem"]) if summary.get("backup_problem") else None,
     )

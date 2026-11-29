@@ -1,4 +1,4 @@
-import type { DuplicateAction, DuplicateGroup, DuplicateMember, DuplicateTier, TrackFormat } from "@/lib/api/types";
+import type { DuplicateAction, DuplicateGroup, DuplicateMember, DuplicateSettings, DuplicateTier, TrackFormat } from "@/lib/api/types";
 import { codecName } from "./track-mapping";
 
 export const DUPLICATE_KIND_LABELS: Record<string, string> = {
@@ -55,7 +55,8 @@ export interface DuplicateActionOption {
   description: string;
 }
 
-/** Choices for the `duplicates` settings group. Automatic ones only touch tier 1–2 groups. */
+/** Choices for the `duplicates` settings group. Automatic ones only touch tier 1–2 groups. Moving the other copies
+ * out is a switch of its own (`move_files`); the older `quarantine` action reads as "Keep the best quality" with it on. */
 export const DUPLICATE_ACTIONS: DuplicateActionOption[] = [
   { value: "ask", label: "Ask me", description: "Every duplicate waits on the duplicates page for a person to decide." },
   { value: "keep_both", label: "Keep both", description: "Mark exact copies and identical recordings as not duplicates, and keep every file." },
@@ -63,13 +64,13 @@ export const DUPLICATE_ACTIONS: DuplicateActionOption[] = [
   { value: "keep_original", label: "Keep the original", description: "Merge into the track that was added first." },
   { value: "keep_smallest", label: "Keep the smallest file", description: "Merge into the track with the smallest file, to save space." },
   { value: "prefer_lossless", label: "Prefer lossless", description: "Merge into a lossless track (the earliest added), if there is one." },
-  {
-    value: "quarantine",
-    label: "Keep the best and quarantine the rest",
-    description: "Like “Keep the best quality”, and the other files move to the quarantine folder, where they can be checked and moved back.",
-  },
   { value: "ignore", label: "Don’t look for duplicates", description: "No duplicate suggestions at all." },
 ];
+
+/** The rule and the move switch to show, reading `quarantine` as "Keep the best quality" with moving on. */
+export function duplicateChoice(s: Pick<DuplicateSettings, "action" | "move_files">): { action: DuplicateAction; moveFiles: boolean } {
+  return s.action === "quarantine" ? { action: "keep_best", moveFiles: true } : { action: s.action, moveFiles: s.move_files };
+}
 
 export function duplicateKindLabel(kind: string): string {
   return DUPLICATE_KIND_LABELS[kind] ?? kind.replace(/_/g, " ");
@@ -159,11 +160,15 @@ export function orderedMembers(group: Pick<DuplicateGroup, "members" | "suggeste
   return [...group.members].sort((a, b) => Number(b.track.id === group.suggested_keep_track_id) - Number(a.track.id === group.suggested_keep_track_id));
 }
 
-/** "Merged 1 track. 2 files moved to the quarantine folder; 1 left in place (read-only library)." */
-export function mergeResultText(result: { merged: number; files_moved_to_trash: number; files_left_in_place: number }, removeFiles: boolean): string {
+/** "Merged 1 track. 2 files moved to the backup folder; 1 left in place (read-only library)." */
+export function mergeResultText(
+  result: { merged: number; files_moved_to_trash: number; files_left_in_place: number; backup_problem?: string | null },
+  removeFiles: boolean,
+): string {
   const merged = `Merged ${result.merged} track${result.merged === 1 ? "" : "s"} into the one you kept.`;
   if (!removeFiles) return `${merged} Their files stay in the library as extra files of the kept track.`;
-  const moved = `${result.files_moved_to_trash} file${result.files_moved_to_trash === 1 ? "" : "s"} moved to the quarantine folder`;
+  if (result.backup_problem) return `${merged} Their files stayed in the library as extra files of it, because the backup folder can’t be used: ${result.backup_problem}`;
+  const moved = `${result.files_moved_to_trash} file${result.files_moved_to_trash === 1 ? "" : "s"} moved to the backup folder`;
   const left = result.files_left_in_place ? `; ${result.files_left_in_place} left in place (read-only library)` : "";
   return `${merged} ${moved}${left}.`;
 }

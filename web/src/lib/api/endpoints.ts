@@ -52,6 +52,8 @@ import type {
   SmartPreview,
   SmartTemplate,
   Tag,
+  DuplicateBackup,
+  DuplicateBackupsPage,
   DuplicateGroup,
   DuplicatesPage,
   DuplicateTier,
@@ -532,6 +534,10 @@ export const duplicatesApi = {
   get: (id: string) => api.get<DuplicateGroup>(`/library/duplicates/${enc(id)}`),
   scan: () => api.post<void>("/library/duplicates/scan"),
   resolve: (id: string, body: ResolveDuplicateBody) => api.post<ResolveDuplicateResult>(`/library/duplicates/${enc(id)}/resolve`, body),
+  /** Copies merges moved to the backup folder, and the folder in use. */
+  backups: (q: { status?: "backed_up" | "restored"; limit?: number; offset?: number }) =>
+    api.get<DuplicateBackupsPage>("/library/duplicates/backups", { query: { ...q } }),
+  restore: (id: string) => api.post<DuplicateBackup>(`/library/duplicates/backups/${enc(id)}/restore`),
 };
 
 /** Phase 11: recognizing unidentified music (`metadata.edit`; fingerprints need `system.manage`). */

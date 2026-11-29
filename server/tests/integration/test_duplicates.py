@@ -218,3 +218,72 @@ def test_read_only_libraries_are_never_touched(client: TestClient, music_dir: Pa
     )
     assert (r.json()["files_moved_to_trash"], r.json()["files_left_in_place"]) == (0, 1)
     assert (music_dir / "mp3" / "song.mp3").exists()
+
+
+def test_backup_folder_restore_and_checks(lib: ApiClient, db: Session, music_dir: Path, music_base: Path,
+                                          dispatched: list[Any]) -> None:  # fmt: skip
+    settings = lib.get("/api/v1/settings/duplicates").json()
+    assert (settings["move_files"], settings["backup_folder"]) == (False, None)
+    put = lambda **v: lib.put("/api/v1/settings/duplicates", json={**settings, **v})  # noqa: E731
+    # A folder Sonara scans (or one it can't reach) would bring the copies back: refused.
+    inside = put(backup_folder=str(music_dir / "backups"))
+    assert inside.status_code == 422 and "overlaps the library" in inside.text
+    assert put(backup_folder="backups").status_code == 422
+    assert put(backup_folder=str(Path(music_base).parent.parent / "elsewhere")).status_code == 422
+    folder = music_base / f"duplicate-backups-{music_dir.name}"
+    assert put(backup_folder=str(folder), move_files=True).status_code == 200
+
+    duplicates.detect(db)
+    db.commit()
+    group = next(g for g in groups(lib) if g["kind"] == "same_recording")
+    r = lib.post(
+        f"/api/v1/library/duplicates/{group['id']}/resolve", json={"action": "merge", "remove_files": True}
+    )
+    assert r.status_code == 200, r.text
+    assert (r.json()["files_moved_to_trash"], r.json()["backup_problem"]) == (1, None)
+    assert not (music_dir / "mp3" / "song.mp3").exists()
+    listed = lib.get("/api/v1/library/duplicates/backups").json()
+    assert listed["folder"] == str(folder) and listed["folder_problem"] is None and listed["total"] == 1
+    (backup,) = listed["items"]
+    assert (backup["title"], backup["artist"], backup["root_name"], backup["relative_path"]) == (
+        "Northern Light", "Aurora Field", "Main", "mp3/song.mp3")  # fmt: skip
+    assert backup["automatic"] is False and Path(backup["backup_path"]).is_file()
+    assert Path(backup["backup_path"]).is_relative_to(folder)
+
+    # Restoring puts it back where it was and scans the library: it's a track (and a duplicate) again.
+    restored = lib.post(f"/api/v1/library/duplicates/backups/{backup['id']}/restore")
+    assert restored.status_code == 200, restored.text
+    assert restored.json()["status"] == "restored" and restored.json()["restored_path"] == "mp3/song.mp3"
+    assert (music_dir / "mp3" / "song.mp3").is_file() and not Path(backup["backup_path"]).exists()
+    assert any(name == "library.scan" for name, _ in dispatched)
+    assert lib.post(f"/api/v1/library/duplicates/backups/{backup['id']}/restore").status_code == 409
+    assert lib.get("/api/v1/library/duplicates/backups").json()["total"] == 0
+    assert lib.get("/api/v1/library/duplicates/backups", params={"status": "restored"}).json()["total"] == 1
+    db.expire_all()
+    for scan_id in list(db.scalars(select(LibraryScan.id).where(LibraryScan.state == "queued"))):
+        assert scanner.run_scan(scan_id, "test-worker") == "completed"
+    duplicates.detect(db)
+    db.commit()
+    assert any(g["kind"] == "same_recording" for g in groups(lib))
+
+
+def test_automatic_merges_can_move_copies_out(lib: ApiClient, db: Session, music_dir: Path,
+                                              prints: dict[str, np.ndarray]) -> None:  # fmt: skip
+    analysis.run_pending()  # fingerprints: the untagged copy and the tagged one are identical (tier 2)
+    settings = lib.get("/api/v1/settings/duplicates").json()
+    r = lib.put("/api/v1/settings/duplicates",
+                json={**settings, "action": "keep_original", "move_files": True, "min_confidence": 0.9})  # fmt: skip
+    assert r.status_code == 200, r.text
+    counts = duplicates.detect(db)
+    db.commit()
+    assert counts["auto_resolved"] == 1
+    left = [
+        p.name
+        for p in (music_dir / "untagged" / "track01.mp3", music_dir / "tagged" / "real.mp3")
+        if p.exists()
+    ]
+    assert len(left) == 1  # the copy added first stays; the other is in the backup folder
+    (backup,) = lib.get("/api/v1/library/duplicates/backups").json()["items"]
+    assert backup["automatic"] is True and Path(backup["backup_path"]).is_file()
+    assert Path(backup["backup_path"]).is_relative_to(get_settings().resolved_quarantine_dir / "duplicates")
+    assert backup["relative_path"] in ("untagged/track01.mp3", "tagged/real.mp3")

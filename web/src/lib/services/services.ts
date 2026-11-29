@@ -45,32 +45,53 @@ export function previewSummary(p: Pick<LinkPreview, "counts" | "total" | "shown"
   return p.shown < p.total ? `${head} (first ${p.shown.toLocaleString("en-US")} of ${p.total.toLocaleString("en-US")} shown)` : head;
 }
 
-export type LinkError = { message: string; settingsLink: boolean };
+/** Services whose settings (the app, your account, your playlists) open from their row in Settings → Integrations. */
+export const SERVICE_SETTINGS = { spotify: "Spotify", tidal: "TIDAL" } as const;
+export type ServiceWithSettings = keyof typeof SERVICE_SETTINGS;
+
+export function hasServiceSettings(id: string): id is ServiceWithSettings {
+  return Object.hasOwn(SERVICE_SETTINGS, id);
+}
+
+/** The integrations page, with the service's settings open when it has any. */
+export function serviceSettingsHref(id: string | null | undefined): string {
+  return id && hasServiceSettings(id) ? `/settings/integrations?settings=${id}` : "/settings/integrations";
+}
+
+/** `?settings=spotify` → "spotify" (anything else → null). */
+export function serviceSettingsParam(value: string | null): ServiceWithSettings | null {
+  return value && hasServiceSettings(value) ? value : null;
+}
+
+export type LinkError = { message: string; settingsLink: boolean; settingsHref: string };
 
 /** What went wrong with a pasted link, by `error.code` (`integration_<reason>`). */
 export function linkError(error: unknown): LinkError {
   const code = isApiError(error) ? error.code : "";
-  const provider = isApiError(error) && error.details && typeof error.details.provider === "string" ? providerName(error.details.provider) : "That service";
+  const providerId = isApiError(error) && error.details && typeof error.details.provider === "string" ? error.details.provider : null;
+  const provider = providerId ? providerName(providerId) : "That service";
+  const settingsHref = serviceSettingsHref(providerId);
   switch (code) {
     case "integration_unrecognized":
       return {
         message: "That doesn’t look like a link Sonara knows, and it isn’t a feed. Paste a link to a playlist, album, artist or track on a supported service, or an RSS or podcast feed address.",
         settingsLink: false,
+        settingsHref,
       };
     case "integration_unsupported":
-      return { message: `${provider} links of this kind can’t be imported.`, settingsLink: false };
+      return { message: `${provider} links of this kind can’t be imported.`, settingsLink: false, settingsHref };
     case "integration_auth_required":
-      return { message: `${provider} needs your connected account first.`, settingsLink: true };
+      return { message: `${provider} needs your connected account first.`, settingsLink: true, settingsHref };
     case "integration_disabled":
-      return { message: `${provider} is turned off on this server. An administrator can turn it on in Settings → Integrations.`, settingsLink: false };
+      return { message: `${provider} is turned off on this server. An administrator can turn it on in Settings → Integrations.`, settingsLink: false, settingsHref };
     case "integration_unavailable":
-      return { message: `${provider} isn’t reachable right now. Try again later.`, settingsLink: false };
+      return { message: `${provider} isn’t reachable right now. Try again later.`, settingsLink: false, settingsHref };
     case "integration_not_found":
-      return { message: "Nothing was found at that link. It may be private or deleted.", settingsLink: false };
+      return { message: "Nothing was found at that link. It may be private or deleted.", settingsLink: false, settingsHref };
     case "integration_provider_error":
-      return { message: `${provider} answered with an error. Try again later.`, settingsLink: false };
+      return { message: `${provider} answered with an error. Try again later.`, settingsLink: false, settingsHref };
     default:
-      return { message: isApiError(error) && error.message ? error.message : "Couldn’t read that link.", settingsLink: false };
+      return { message: isApiError(error) && error.message ? error.message : "Couldn’t read that link.", settingsLink: false, settingsHref };
   }
 }
 

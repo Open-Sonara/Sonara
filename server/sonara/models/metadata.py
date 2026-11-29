@@ -408,6 +408,39 @@ class DuplicateMember(Base):
     __table_args__ = (Index("ix_duplicate_members_track_id", "track_id"),)
 
 
+class DuplicateBackup(UUIDPrimaryKey, Base):
+    """A duplicate's file moved out of its library by a merge that kept another copy, so it can be put back.
+
+    It sits in the duplicates backup folder, which no library or inbox folder scans."""
+
+    __tablename__ = "duplicate_backups"
+
+    group_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("duplicate_groups.id", ondelete="SET NULL"))
+    track_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("tracks.id", ondelete="SET NULL")
+    )  # the track kept by the merge
+    library_root_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("library_roots.id", ondelete="SET NULL")
+    )
+    root_name: Mapped[str] = mapped_column(String(200), nullable=False)
+    relative_path: Mapped[str] = mapped_column(Text, nullable=False)  # where it was, inside its library
+    backup_path: Mapped[str] = mapped_column(Text, nullable=False)  # where it is now
+    title: Mapped[str] = mapped_column(String(500), nullable=False)
+    artist: Mapped[str] = mapped_column(String(500), nullable=False, server_default="")
+    size_bytes: Mapped[int | None] = mapped_column(BigInteger)
+    status: Mapped[str] = mapped_column(
+        String(16), nullable=False, server_default="backed_up"
+    )  # backed_up | restored
+    moved_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL")
+    )  # None: an automatic decision
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now(), nullable=False)
+    restored_at: Mapped[datetime | None]
+    restored_path: Mapped[str | None] = mapped_column(Text)
+
+    __table_args__ = (Index("ix_duplicate_backups_status", "status", "created_at"),)
+
+
 class DuplicateIgnore(Base):
     """A pair of tracks a person said are not duplicates (or should both be kept). ``track_a < track_b``."""
 

@@ -1613,9 +1613,42 @@ export interface ResolveDuplicateResult {
   group: DuplicateGroup;
   kept_track_id: UUID | null;
   merged: number;
-  /** Files moved to the quarantine folder (the key predates the quarantine). */
+  /** Files moved to the duplicates backup folder (the key predates it). */
   files_moved_to_trash: number;
   files_left_in_place: number;
+  /** Why no file could be moved (the backup folder can't be used), if so. */
+  backup_problem?: string | null;
+}
+
+/** A copy a merge moved out of its library into the backup folder. */
+export interface DuplicateBackup {
+  id: UUID;
+  group_id: UUID | null;
+  /** The track the merge kept. */
+  track_id: UUID | null;
+  library_root_id: UUID | null;
+  root_name: string;
+  /** Where it was, inside its library. */
+  relative_path: string;
+  /** Where it is now. */
+  backup_path: string;
+  title: string;
+  artist: string;
+  size_bytes: number | null;
+  status: "backed_up" | "restored";
+  /** Moved by an automatic decision. */
+  automatic: boolean;
+  created_at: string;
+  restored_at: string | null;
+  restored_path: string | null;
+}
+
+export interface DuplicateBackupsPage {
+  items: DuplicateBackup[];
+  total: number;
+  /** The backup folder merges use now. */
+  folder: string;
+  folder_problem: string | null;
 }
 
 export type DuplicateAction = "ask" | "keep_both" | "keep_best" | "keep_original" | "keep_smallest" | "prefer_lossless" | "quarantine" | "ignore";
@@ -1626,6 +1659,10 @@ export interface DuplicateSettings {
   /** 0.9–1.0: automatic actions apply only to tier 1–2 groups at least this confident. */
   min_confidence: number;
   show_related: boolean;
+  /** Automatic merges move the other copies to the backup folder (and the merge dialog ticks it). */
+  move_files: boolean;
+  /** Absolute path as the server sees it; null: the quarantine folder's `duplicates`. */
+  backup_folder: string | null;
 }
 
 // ---------------------------------------------------------------------------

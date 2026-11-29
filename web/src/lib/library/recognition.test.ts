@@ -194,9 +194,9 @@ describe("recognition and duplicate settings", () => {
     expect(validateRecognitionSettings({ ...rec, auto_apply_score: 0.5 })).toEqual({});
     expect(validateRecognitionSettings({ ...rec, auto_apply_score: 0.49 })).toHaveProperty("auto_apply_score");
     expect(validateRecognitionSettings({ ...rec, auto_apply_score: Number.NaN })).toHaveProperty("auto_apply_score");
-    expect(validateDuplicateSettings({ action: "ask", show_related: true, min_confidence: 0.97 })).toEqual({});
-    expect(validateDuplicateSettings({ action: "ask", show_related: true, min_confidence: 0.89 })).toHaveProperty("min_confidence");
-    expect(validateDuplicateSettings({ action: "ask", show_related: true, min_confidence: 1.01 })).toHaveProperty("min_confidence");
+    expect(validateDuplicateSettings({ action: "ask", show_related: true, move_files: false, backup_folder: null, min_confidence: 0.97 })).toEqual({});
+    expect(validateDuplicateSettings({ action: "ask", show_related: true, move_files: false, backup_folder: null, min_confidence: 0.89 })).toHaveProperty("min_confidence");
+    expect(validateDuplicateSettings({ action: "ask", show_related: true, move_files: false, backup_folder: null, min_confidence: 1.01 })).toHaveProperty("min_confidence");
   });
 });
 

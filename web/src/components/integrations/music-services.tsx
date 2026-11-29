@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Activity, CheckCircle2, XCircle } from "lucide-react";
+import { Activity, CheckCircle2, Settings2, XCircle } from "lucide-react";
 import { toast } from "sonner";
 import { SettingsSection } from "@/components/settings/settings-section";
 import { Button } from "@/components/ui/button";
@@ -12,12 +12,21 @@ import { errorMessage } from "@/lib/api/errors";
 import type { MusicProvider } from "@/lib/api/types";
 import { useCurrentUser } from "@/lib/auth/auth-provider";
 import { hasPermission } from "@/lib/auth/permissions";
-import { capabilityLabel, isConfigurable, limitedNote, requiresText, setupReason, unavailableReason } from "@/lib/services/services";
+import {
+  capabilityLabel,
+  hasServiceSettings,
+  isConfigurable,
+  limitedNote,
+  requiresText,
+  setupReason,
+  unavailableReason,
+  type ServiceWithSettings,
+} from "@/lib/services/services";
 import { formatRelativeTime } from "@/lib/utils/format";
 
 const PROVIDERS = ["integrations", "providers"] as const;
 
-function ProviderRow({ provider, isAdmin }: { provider: MusicProvider; isAdmin: boolean }) {
+function ProviderRow({ provider, isAdmin, onSettings }: { provider: MusicProvider; isAdmin: boolean; onSettings?: (id: ServiceWithSettings) => void }) {
   const queryClient = useQueryClient();
   const toggle = useMutation({
     mutationFn: (enabled: boolean) => servicesApi.setEnabled(provider.id, enabled),
@@ -41,6 +50,9 @@ function ProviderRow({ provider, isAdmin }: { provider: MusicProvider; isAdmin: 
   // Jamendo without its client ID: say what it can do and what it needs, not just "not available".
   const configurable = isConfigurable(provider);
   const limited = limitedNote(provider);
+  // Spotify and TIDAL keep their app, account and playlists behind a Settings button (for everyone: accounts are personal).
+  const settingsId = onSettings && hasServiceSettings(provider.id) ? provider.id : null;
+  const adminControls = isAdmin && (provider.available || configurable) && provider.id !== "local";
   return (
     <li className="grid min-w-0 gap-2 border-t py-4 first:border-t-0 first:pt-0" data-testid="music-provider">
       <div className="flex min-w-0 flex-wrap items-start gap-3">
@@ -65,15 +77,24 @@ function ProviderRow({ provider, isAdmin }: { provider: MusicProvider; isAdmin: 
           </p>
           <p className="text-sm text-muted-foreground text-pretty">{provider.description}</p>
         </div>
-        {isAdmin && (provider.available || configurable) && provider.id !== "local" && (
-          <div className="flex items-center gap-2">
-            <Button size="sm" variant="ghost" onClick={() => check.mutate()} disabled={check.isPending || !provider.enabled || !provider.available} aria-label={`Check ${provider.name} now`}>
-              <Activity aria-hidden /> {check.isPending ? "Checking…" : "Check now"}
-            </Button>
-            <label htmlFor={switchId} className="sr-only">
-              {`Use ${provider.name}`}
-            </label>
-            <Switch id={switchId} checked={provider.enabled} disabled={toggle.isPending} onCheckedChange={(v) => toggle.mutate(v)} />
+        {(settingsId || adminControls) && (
+          <div className="flex flex-wrap items-center gap-2">
+            {settingsId && (
+              <Button size="sm" variant="outline" onClick={() => onSettings?.(settingsId)} aria-label={`${provider.name} settings`} data-testid="provider-settings">
+                <Settings2 aria-hidden /> Settings
+              </Button>
+            )}
+            {adminControls && (
+              <>
+                <Button size="sm" variant="ghost" onClick={() => check.mutate()} disabled={check.isPending || !provider.enabled || !provider.available} aria-label={`Check ${provider.name} now`}>
+                  <Activity aria-hidden /> {check.isPending ? "Checking…" : "Check now"}
+                </Button>
+                <label htmlFor={switchId} className="sr-only">
+                  {`Use ${provider.name}`}
+                </label>
+                <Switch id={switchId} checked={provider.enabled} disabled={toggle.isPending} onCheckedChange={(v) => toggle.mutate(v)} />
+              </>
+            )}
           </div>
         )}
       </div>
@@ -115,8 +136,9 @@ function ProviderRow({ provider, isAdmin }: { provider: MusicProvider; isAdmin: 
   );
 }
 
-/** Every music service Sonara knows, what it can do, and its health. Admins turn services on or off. */
-export function MusicServices() {
+/** Every music service Sonara knows, what it can do, and its health. Admins turn services on or off; Spotify's and
+ * TIDAL's settings open from their row (`onSettings`). */
+export function MusicServices({ onSettings }: { onSettings?: (id: ServiceWithSettings) => void }) {
   const user = useCurrentUser();
   const isAdmin = hasPermission(user, "system.manage");
   const providers = useQuery({ queryKey: PROVIDERS, queryFn: servicesApi.providers });
@@ -135,11 +157,19 @@ export function MusicServices() {
         <ErrorState error={providers.error} title="Couldn’t load the services" onRetry={() => void providers.refetch()} />
       ) : (
         <div className="grid gap-4" data-testid="music-services">
-          <ul className="grid">{available.map((p) => <ProviderRow key={p.id} provider={p} isAdmin={isAdmin} />)}</ul>
+          <ul className="grid">
+            {available.map((p) => (
+              <ProviderRow key={p.id} provider={p} isAdmin={isAdmin} onSettings={onSettings} />
+            ))}
+          </ul>
           {unavailable.length > 0 && (
             <div className="grid gap-2">
               <h3 className="text-sm font-semibold">Not available</h3>
-              <ul className="grid">{unavailable.map((p) => <ProviderRow key={p.id} provider={p} isAdmin={isAdmin} />)}</ul>
+              <ul className="grid">
+                {unavailable.map((p) => (
+                  <ProviderRow key={p.id} provider={p} isAdmin={isAdmin} onSettings={onSettings} />
+                ))}
+              </ul>
             </div>
           )}
         </div>

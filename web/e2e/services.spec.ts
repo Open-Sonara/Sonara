@@ -60,7 +60,7 @@ test.describe("music services", () => {
   test("TIDAL: without credentials the card says what the server needs, with no Connect button", async ({ page }) => {
     const status = (await (await page.request.get("/api/v1/integrations/tidal")).json()) as { configured: boolean; redirect_uri: string };
     test.skip(status.configured, "This server has TIDAL credentials.");
-    await page.goto("/settings/integrations");
+    await page.goto("/settings/integrations?settings=tidal");
     const card = page.locator("#tidal-account");
     await expect(card.getByTestId("tidal-account-state")).toContainText("SONARA_TIDAL_CLIENT_ID and SONARA_TIDAL_CLIENT_SECRET");
     await expect(card.getByRole("button", { name: /Connect TIDAL/ })).toHaveCount(0);
@@ -96,8 +96,9 @@ test.describe("music services", () => {
     });
     await page.route("**/api/v1/imports/e2e-tidal-batch**", (route) => json(route, { error: { code: "not_found", message: "Not found." } }, 404));
 
-    // Not connected yet: Connect, and the paste fallback for a callback that didn't load.
+    // Not connected yet: Connect, and the paste fallback for a callback that didn't load. TIDAL's settings open from its row.
     await page.goto("/settings/integrations");
+    await page.getByTestId("music-services").getByRole("button", { name: "TIDAL settings" }).click();
     const card = page.locator("#tidal-account");
     await expect(card.getByTestId("tidal-connect")).toHaveText(/Connect TIDAL/);
     await card.getByRole("button", { name: /TIDAL sent you to a page that didn’t load/ }).click();

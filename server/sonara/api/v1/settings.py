@@ -87,6 +87,12 @@ def put_one(
         validated = schema.model_validate(body)
     except ValidationError as exc:
         raise _validation_failed(exc) from exc
+    if group == "duplicates":
+        from sonara.services.library.duplicates import backup_folder_problem
+
+        problem = backup_folder_problem(db, getattr(validated, "backup_folder", None))
+        if problem:
+            raise ValidationFailed({"backup_folder": [problem]})
     previous = all_public_groups(db).get(group)
     put_group(db, group, validated, actor=admin)
     if group == "metadata" and previous is not None and previous != validated:

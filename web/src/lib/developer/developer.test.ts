@@ -77,6 +77,9 @@ describe("music services", () => {
   it("explains link errors by code and points to settings when an account is needed", () => {
     const err = (code: string, provider = "spotify") => new ApiError({ status: 409, code, message: "x", details: { provider, reason: code } });
     expect(linkError(err("integration_auth_required")).settingsLink).toBe(true);
+    // The link opens that service's settings on the integrations page.
+    expect(linkError(err("integration_auth_required")).settingsHref).toBe("/settings/integrations?settings=spotify");
+    expect(linkError(err("integration_auth_required", "deezer")).settingsHref).toBe("/settings/integrations");
     expect(linkError(err("integration_auth_required")).message).toMatch(/^Spotify needs your connected account/);
     expect(linkError(err("integration_disabled", "deezer")).message).toMatch(/^Deezer is turned off/);
     expect(linkError(err("integration_unrecognized")).message).toMatch(/doesn’t look like a link/);

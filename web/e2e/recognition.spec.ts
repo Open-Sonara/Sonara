@@ -202,6 +202,13 @@ test.describe("recognition and duplicates", () => {
     // The status tabs keep the tier.
     await page.getByRole("tab", { name: "Resolved" }).click();
     await expect(page).toHaveURL(/\?tab=resolved&tier=4$/);
+    // Copies merges moved out are listed with the folder they're in.
+    const backups = await get<{ total: number; folder: string }>(page, "/library/duplicates/backups?limit=1");
+    await page.getByRole("tab", { name: "Backed up" }).click();
+    await expect(page).toHaveURL(/\?tab=backups$/);
+    await expect(page.getByTestId("backup-folder")).toContainText(backups.folder);
+    if (backups.total === 0) await expect(page.getByText("No backed-up files")).toBeVisible();
+    else await expect(page.getByTestId("duplicate-backup").first().getByRole("button", { name: /^Put back / })).toBeVisible();
   });
 
   test("recognition and duplicate settings save through their groups and are put back", async ({ page }) => {
@@ -231,6 +238,15 @@ test.describe("recognition and duplicates", () => {
       await expect(page.getByText("Duplicate settings saved")).toBeVisible();
       const saved = await get<{ action: string; min_confidence: number }>(page, "/settings/duplicates");
       expect(saved).toMatchObject({ action: "keep_best", min_confidence: 0.95 });
+      // Moving the other copies out is a switch of its own; a backup folder must be an absolute path.
+      await page.getByRole("switch", { name: "Move the other copies out of the library" }).click();
+      await page.getByLabel("Backup folder").fill("backups");
+      await page.getByRole("button", { name: "Save changes" }).click();
+      await expect(page.getByText(/Use an absolute path/)).toBeVisible();
+      await page.getByLabel("Backup folder").fill("");
+      await page.getByRole("button", { name: "Save changes" }).click();
+      await expect(page.getByText("Duplicate settings saved")).toBeVisible();
+      expect(await get(page, "/settings/duplicates")).toMatchObject({ action: "keep_best", move_files: true, backup_folder: null });
     } finally {
       expect((await page.request.put("/api/v1/settings/recognition", { data: recognition, headers })).ok()).toBeTruthy();
       expect((await page.request.put("/api/v1/settings/duplicates", { data: duplicates, headers })).ok()).toBeTruthy();

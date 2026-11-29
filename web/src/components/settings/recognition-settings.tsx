@@ -10,16 +10,17 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { NumberInput, SelectField } from "@/components/ui/fields";
 import { FormField, SwitchRow } from "@/components/ui/form-field";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Input } from "@/components/ui/input";
 import { ErrorState } from "@/components/ui/states";
 import { Switch } from "@/components/ui/switch";
 import { formatTileCount } from "@/lib/admin/admin";
-import { recognitionApi } from "@/lib/api/endpoints";
+import { duplicatesApi, recognitionApi } from "@/lib/api/endpoints";
 import { errorMessage } from "@/lib/api/errors";
 import { queryKeys } from "@/lib/api/query-keys";
 import type { DuplicateAction, DuplicateSettings, RecognitionService, RecognitionSettings } from "@/lib/api/types";
 import { useCurrentUser } from "@/lib/auth/auth-provider";
 import { hasPermission } from "@/lib/auth/permissions";
-import { DUPLICATE_ACTIONS } from "@/lib/library/duplicates";
+import { DUPLICATE_ACTIONS, duplicateChoice } from "@/lib/library/duplicates";
 import { paidServiceState, paidUsageText } from "@/lib/library/recognition";
 import { fractionToPercent, percentToFraction, validateDuplicateSettings, validateRecognitionSettings } from "@/lib/library/recognition-settings";
 import { PageIntro, SettingsSection } from "./settings-section";
@@ -254,9 +255,18 @@ function DuplicateSettingsCard() {
   const settings = useSettingsGroup("duplicates", validateDuplicateSettings);
   const queryClient = useQueryClient();
   const value = settings.value;
-  const set = (patch: Partial<DuplicateSettings>) => settings.setDraft((c) => ({ ...c, ...patch }));
-  const action = DUPLICATE_ACTIONS.find((a) => a.value === value?.action);
-  const automatic = value ? value.action !== "ask" && value.action !== "ignore" : false;
+  // The folder in use now, to show what an empty field means.
+  const backups = useQuery({ queryKey: queryKeys.duplicateBackups("folder"), queryFn: () => duplicatesApi.backups({ limit: 1 }) });
+  // Changing either control writes both, so the older "quarantine" rule becomes "keep the best" with moving on.
+  const set = (patch: Partial<DuplicateSettings>) =>
+    settings.setDraft((c) => {
+      const choice = duplicateChoice(c);
+      return { ...c, action: choice.action, move_files: choice.moveFiles, ...patch };
+    });
+  const choice = value ? duplicateChoice(value) : null;
+  const action = DUPLICATE_ACTIONS.find((a) => a.value === choice?.action);
+  const automatic = choice ? choice.action !== "ask" && choice.action !== "ignore" : false;
+  const defaultFolder = value?.backup_folder ? null : backups.data?.folder;
   return (
     <form
       noValidate
@@ -275,19 +285,20 @@ function DuplicateSettingsCard() {
         ) : settings.query.isError ? (
           <ErrorState error={settings.query.error} title="Couldn’t load duplicate settings" onRetry={() => void settings.query.refetch()} />
         ) : (
-          value && (
+          value &&
+          choice && (
             <div className="grid gap-4" data-testid="duplicate-settings">
               <p className="rounded-xl border bg-background/40 p-3 text-sm text-pretty" role="note">
                 Automatic actions only ever apply to <span className="font-medium">exact copies</span> and <span className="font-medium">identical recordings</span> (tiers 1
                 and 2) that are at least as confident as the minimum below. Probable duplicates and related versions always wait for a person. Files are never deleted:
-                merged files stay as extra files of the kept track, or move to the quarantine folder.
+                merged files stay as extra files of the kept track, or move to the backup folder.
               </p>
               <FormField label="When duplicates are found" hint={action?.description}>
                 {(control) => (
                   <SelectField
                     {...control}
                     className="max-w-md"
-                    value={value.action}
+                    value={choice.action}
                     onValueChange={(v: DuplicateAction) => set({ action: v })}
                     options={DUPLICATE_ACTIONS.map((a) => ({ value: a.value, label: a.label }))}
                   />
@@ -305,6 +316,39 @@ function DuplicateSettingsCard() {
                     value={fractionToPercent(value.min_confidence)}
                     onValueChange={(v) => set({ min_confidence: percentToFraction(v) })}
                     suffix="%"
+                  />
+                )}
+              </FormField>
+              <SwitchRow
+                title="Move the other copies out of the library"
+                description="When Sonara merges duplicates on its own, the copies it doesn’t keep move to the backup folder below, which Sonara doesn’t scan. You can put them back from the duplicates page (Backed up). Files in read-only libraries stay where they are. Merging by hand asks each time, with this as the default."
+                control={(p) => <Switch {...p} checked={choice.moveFiles} onCheckedChange={(move_files) => set({ move_files })} />}
+              />
+              <FormField
+                label="Backup folder"
+                error={settings.errors.backup_folder}
+                hint={
+                  <>
+                    Where moved copies go, sorted by date and library. Leave it empty for Sonara’s own folder
+                    {defaultFolder ? (
+                      <>
+                        {" "}
+                        (<code className="break-all">{defaultFolder}</code>)
+                      </>
+                    ) : null}
+                    . Another folder must be outside your libraries and inbox folders; in Docker, mount it inside <code>/data</code> or your music location first.
+                  </>
+                }
+              >
+                {(control) => (
+                  <Input
+                    {...control}
+                    className="max-w-xl font-mono text-sm"
+                    value={value.backup_folder ?? ""}
+                    placeholder={defaultFolder ?? "/data/quarantine/duplicates"}
+                    onChange={(e) => set({ backup_folder: e.target.value.trim() ? e.target.value : null })}
+                    spellCheck={false}
+                    autoComplete="off"
                   />
                 )}
               </FormField>

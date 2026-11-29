@@ -14,8 +14,9 @@ verified copies of the same recording are.
 
 Resolving a group either keeps both (the pairs are remembered and not flagged again) or merges the tracks:
 one track stays, the others' files become additional files of it, and playlists, favorites, ratings, play
-statistics and history move to it. Files are never deleted; on request, the other files in writable libraries
-are moved to the quarantine folder, read-only libraries are left alone. The ``duplicates`` settings can resolve
+statistics and history move to it. Files are never deleted; on request (and for automatic merges with
+``move_files``), the other files in writable libraries move to the backup folder, which nothing scans, and each
+can be put back (:func:`restore`); read-only libraries are left alone. The ``duplicates`` settings can resolve
 tier 1 and tier 2 groups automatically when their confidence is high enough; nothing else is ever automatic.
 """
 
@@ -24,6 +25,7 @@ from __future__ import annotations
 import hashlib
 import itertools
 import logging
+import os
 import shutil
 import uuid
 from collections import defaultdict
@@ -38,13 +40,14 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from sonara.core.config import get_settings
-from sonara.core.errors import Conflict, NotFound, ValidationFailed
-from sonara.core.paths import safe_join
+from sonara.core.errors import Conflict, NotFound, PathNotAllowed, ValidationFailed
+from sonara.core.paths import paths_overlap, resolve_within_bases, safe_join, sanitize_component
 from sonara.core.timeutil import utcnow
 from sonara.models import (
     Artist,
     AudioFile,
     AudioFingerprint,
+    DuplicateBackup,
     DuplicateGroup,
     DuplicateIgnore,
     DuplicateMember,
@@ -367,6 +370,7 @@ def auto_resolve(db: Session, cfg: DuplicateSettings) -> int:
                                      DuplicateGroup.confidence >= cfg.min_confidence)
     ))  # fmt: skip
     done = moved = 0
+    problem: str | None = None
     for group in groups:
         try:
             with db.begin_nested():
@@ -374,9 +378,13 @@ def auto_resolve(db: Session, cfg: DuplicateSettings) -> int:
                     keep_both(db, None, group)
                 else:
                     ids = [m.track_id for m, _ in members(db, group)]
-                    summary = merge(db, None, group, keep_track_id=choose(db, ids, cfg.action),
-                                    remove_files=cfg.action == "quarantine")  # fmt: skip
+                    rule = "keep_best" if cfg.action == "quarantine" else cfg.action
+                    summary = merge(db, None, group, keep_track_id=choose(db, ids, rule),
+                                    remove_files=cfg.action == "quarantine" or cfg.move_files)  # fmt: skip
                     moved += int(str(summary.get("files_moved_to_trash", 0)))
+                    problem = problem or (
+                        str(summary["backup_problem"]) if summary.get("backup_problem") else None
+                    )
             done += 1
         except Conflict:
             continue
@@ -384,11 +392,12 @@ def auto_resolve(db: Session, cfg: DuplicateSettings) -> int:
         audit.record(
             db,
             "duplicates.auto_resolve",
-            details={"action": cfg.action, "groups": done, "files_quarantined": moved},
+            details={"action": cfg.action, "groups": done, "files_backed_up": moved},
         )
         notifications.notify_permission(
             db, "library.manage", "library", f"{done} duplicate {'group' if done == 1 else 'groups'} resolved automatically",
-            f"Rule: {cfg.action.replace('_', ' ')}." + (f" {moved} files moved to quarantine." if moved else ""),
+            f"Rule: {cfg.action.replace('_', ' ')}." + (f" {moved} files moved to the backup folder." if moved else "")
+            + (f" The other copies stayed in the library: {problem}" if problem else ""),
             data={"kind": "duplicates"}, group_key="duplicates:auto",
         )  # fmt: skip
     return done
@@ -500,20 +509,134 @@ def merge_track_into(db: Session, source_id: uuid.UUID, target_id: uuid.UUID) ->
     refresh_availability(db, [target_id])
 
 
-def _quarantine(audio: AudioFile, root: LibraryRoot) -> Path:
+# --- the backup folder ----------------------------------------------------------------------------------------
+
+
+def backup_base(cfg: DuplicateSettings) -> Path:
+    """Where merges move the other copies: the chosen folder, or ``duplicates`` in the quarantine folder."""
+    return (
+        Path(cfg.backup_folder)
+        if cfg.backup_folder
+        else get_settings().resolved_quarantine_dir / "duplicates"
+    )
+
+
+def _scanned_folders(db: Session) -> list[tuple[str, Path]]:
+    """Folders Sonara reads music from: the libraries, the inbox folders and the downloads folder."""
+    from sonara.services.inbox.service import folders as inbox_folders
+    from sonara.services.settings import InboxSettings, get_group
+
+    found = [(f"the library “{r.name}”", Path(r.path)) for r in db.scalars(select(LibraryRoot))]
+    found += [
+        (f"the inbox folder “{f.name}”", f.path)
+        for f in inbox_folders(db, get_group(db, "inbox", InboxSettings))
+    ]
+    found.append(("the downloads folder", get_settings().resolved_downloads_dir))
+    return found
+
+
+def backup_folder_problem(db: Session, folder: str | None) -> str | None:
+    """Why ``folder`` can't hold the copies merges move out (None when it can). It must be inside /data, a library
+    location (``SONARA_LIBRARY_BASES``) or the quarantine folder, outside every folder Sonara scans, and writable."""
+    if not folder:
+        return None
+    cfg = get_settings()
+    bases = [cfg.data_dir, *cfg.library_bases, cfg.resolved_quarantine_dir]
+    try:
+        resolved, _ = resolve_within_bases(folder, bases)
+    except PathNotAllowed:
+        allowed = ", ".join(str(b) for b in bases)
+        return f"Choose a folder inside {allowed} (in Docker, mount the folder there first)."
+    for name, path in _scanned_folders(db):
+        if paths_overlap(resolved, Path(os.path.realpath(path))):
+            return f"It overlaps {name} ({path}), which Sonara scans: the copies would come back as tracks."
+    existing = next((p for p in (resolved, *resolved.parents) if p.exists()), None)
+    if existing is None or not existing.is_dir():
+        return "That isn't a folder."
+    if not os.access(existing, os.W_OK | os.X_OK):
+        return f"Sonara can't write to {existing}. Check the folder's owner (PUID/PGID in Docker)."
+    return None
+
+
+def _back_up(db: Session, audio: AudioFile, root: LibraryRoot, base: Path, *, group: DuplicateGroup,
+             kept: Track, user: User | None) -> DuplicateBackup:  # fmt: skip
+    """Move a merged copy into the backup folder (``base/date/library/its path``) and remember where it was."""
     path = safe_join(Path(root.path), audio.relative_path)
     stamp = datetime.now().strftime("%Y%m%d")
-    destination = (
-        get_settings().resolved_quarantine_dir
-        / "duplicates"
-        / stamp
-        / (root.name or str(root.id))
-        / audio.relative_path
+    destination = safe_join(
+        base, f"{stamp}/{sanitize_component(root.name or str(root.id))}/{audio.relative_path}"
     )
     destination = destination.with_name(f"{destination.stem}.{audio.id.hex[:8]}{destination.suffix}")
     destination.parent.mkdir(parents=True, exist_ok=True)
     shutil.move(str(path), str(destination))
-    return destination
+    backup = DuplicateBackup(group_id=group.id, track_id=kept.id, library_root_id=root.id, root_name=root.name[:200],
+                             relative_path=audio.relative_path, backup_path=str(destination), title=kept.title[:500],
+                             artist=_artist_name(db, kept)[:500], size_bytes=audio.size_bytes,
+                             moved_by_id=user.id if user else None)  # fmt: skip
+    db.add(backup)
+    return backup
+
+
+def _artist_name(db: Session, track: Track) -> str:
+    name = db.scalar(select(Artist.name).join(TrackArtist, TrackArtist.artist_id == Artist.id)
+                     .where(TrackArtist.track_id == track.id, TrackArtist.role == "primary")
+                     .order_by(TrackArtist.position).limit(1))  # fmt: skip
+    return name or ""
+
+
+def list_backups(
+    db: Session, *, status: str | None, limit: int, offset: int
+) -> tuple[list[DuplicateBackup], int]:
+    from sqlalchemy import func
+
+    base = select(DuplicateBackup)
+    if status:
+        base = base.where(DuplicateBackup.status == status)
+    total = db.scalar(select(func.count()).select_from(base.subquery())) or 0
+    rows = db.scalars(
+        base.order_by(DuplicateBackup.created_at.desc(), DuplicateBackup.id).limit(limit).offset(offset)
+    )
+    return list(rows), int(total)
+
+
+def get_backup(db: Session, backup_id: uuid.UUID) -> DuplicateBackup:
+    backup = db.get(DuplicateBackup, backup_id)
+    if backup is None:
+        raise NotFound("Backed-up file not found.")
+    return backup
+
+
+def restore(db: Session, user: User | None, backup: DuplicateBackup) -> DuplicateBackup:
+    """Move a backed-up copy back to its place in its library (``name (2).ext`` if that's taken) and scan the
+    library, so it's a track again (and a duplicate again, until you decide otherwise)."""
+    from sonara.services.library import scanner
+    from sonara.services.library.organize import unique_path
+
+    if backup.status != "backed_up":
+        raise Conflict("This file was put back already.")
+    root = db.get(LibraryRoot, backup.library_root_id) if backup.library_root_id else None
+    if root is None:
+        raise Conflict(f"Its library was removed. The file is still at {backup.backup_path}.")
+    if root.read_only:
+        raise Conflict(
+            f"The library “{root.name}” is read-only now. The file is still at {backup.backup_path}."
+        )
+    source = Path(backup.backup_path)
+    if not source.is_file():
+        raise Conflict(f"The file is no longer in the backup folder ({source}).")
+    library = Path(os.path.realpath(root.path))
+    safe_join(library, backup.relative_path)  # still a path inside the library
+    relative = unique_path(library, backup.relative_path)
+    target = safe_join(library, relative)
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(source), str(target))
+    except OSError as exc:
+        raise Conflict(f"Could not move it back: {exc.strerror or exc}.") from exc
+    backup.status, backup.restored_at, backup.restored_path = "restored", utcnow(), relative
+    scanner.request_scan(db, root_id=root.id, kind="incremental", trigger="manual", requested_by=user)
+    db.flush()
+    return backup
 
 
 def merge(db: Session, user: User | None, group: DuplicateGroup, *, keep_track_id: uuid.UUID | None,
@@ -534,27 +657,31 @@ def merge(db: Session, user: User | None, group: DuplicateGroup, *, keep_track_i
         if track_id != keep:
             merge_track_into(db, track_id, keep)
     db.flush()
-    removed, skipped = 0, 0
+    removed, skipped, problem = 0, 0, None
     if remove_files:
         kept = db.get(Track, keep)
         assert kept is not None
+        cfg = settings(db)
+        base = backup_base(cfg)
+        # Checked again at every merge: a library or inbox folder added since must not get the copies back.
+        problem = backup_folder_problem(db, str(base))
         for audio in list(db.scalars(select(AudioFile).where(AudioFile.track_id == keep))):
             if audio.id == kept.primary_audio_file_id or audio.status != "present":
                 continue
             root = db.get(LibraryRoot, audio.library_root_id)
-            if root is None or root.read_only:
+            if problem or root is None or root.read_only:
                 skipped += 1
                 continue
             try:
-                destination = _quarantine(audio, root)
-            except OSError as exc:
-                logger.warning("could not move duplicate to quarantine", extra={"audio_file_id": str(audio.id),
-                                                                                "reason": str(exc)})  # fmt: skip
+                backup = _back_up(db, audio, root, base, group=group, kept=kept, user=user)
+            except (OSError, PathNotAllowed) as exc:
+                logger.warning("could not move duplicate to the backup folder",
+                               extra={"audio_file_id": str(audio.id), "reason": str(exc)})  # fmt: skip
                 skipped += 1
                 continue
             logger.info(
-                "duplicate moved to quarantine",
-                extra={"audio_file_id": str(audio.id), "to": str(destination)},
+                "duplicate moved to the backup folder",
+                extra={"audio_file_id": str(audio.id), "to": backup.backup_path},
             )
             db.delete(audio)
             removed += 1
@@ -566,4 +693,4 @@ def merge(db: Session, user: User | None, group: DuplicateGroup, *, keep_track_i
     mark_dirty(db)
     db.flush()
     return {"kept_track_id": keep, "merged": len(ids) - 1, "files_moved_to_trash": removed,
-            "files_left_in_place": skipped}  # fmt: skip
+            "files_left_in_place": skipped, "backup_problem": problem}  # fmt: skip

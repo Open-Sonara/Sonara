@@ -21,6 +21,7 @@ import { errorMessage, isApiError } from "@/lib/api/errors";
 import { queryKeys } from "@/lib/api/query-keys";
 import type { ImportAfterMatch, PlaylistImport } from "@/lib/api/types";
 import { isSpotifyPlaylistLink, spotifyAccountState, spotifyErrorMessage, type SpotifyAccountState } from "@/lib/integrations/spotify";
+import { serviceSettingsHref } from "@/lib/services/services";
 import { formatBytes } from "@/lib/utils/format";
 import { cn } from "@/lib/utils";
 
@@ -368,7 +369,7 @@ function SpotifyImport({ onCreated, onUpload, onNavigate, afterMatch, onAfterMat
             {state ? CONNECT_NOTES[state].text : "Couldn’t check your Spotify connection. You can manage it in Settings → Integrations."}
           </p>
           <Button asChild size="sm" variant="outline">
-            <Link href="/settings/integrations" onClick={onNavigate}>
+            <Link href={serviceSettingsHref("spotify")} onClick={onNavigate}>
               {state ? CONNECT_NOTES[state].action : "Open Settings → Integrations"}
             </Link>
           </Button>

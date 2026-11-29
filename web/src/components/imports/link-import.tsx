@@ -208,7 +208,7 @@ export function LinkImport() {
         <p role="alert" className="rounded-xl border border-warning/40 bg-warning/10 p-3 text-sm" data-testid="link-import-error">
           {err.message}{" "}
           {err.settingsLink && (
-            <Link href="/settings/integrations" className="font-medium underline underline-offset-4">
+            <Link href={err.settingsHref} className="font-medium underline underline-offset-4">
               Open Settings → Integrations
             </Link>
           )}

@@ -13,6 +13,12 @@ async function resetSpotifySettings(page: Page) {
   });
 }
 
+/** Spotify's settings (the app, your account, your playlists) open from its row under Music services. */
+async function openSpotifySettings(page: Page) {
+  await page.getByTestId("music-services").getByRole("button", { name: "Spotify settings" }).click();
+  await expect(page.getByTestId("service-settings").getByRole("heading", { name: "Spotify settings" })).toBeVisible();
+}
+
 test.describe("integrations", () => {
   test.afterEach(async ({ page }) => {
     await resetSpotifySettings(page);
@@ -24,14 +30,16 @@ test.describe("integrations", () => {
     await page.goto("/settings/integrations");
     await expect(page.getByRole("heading", { name: "Integrations", exact: true })).toBeVisible();
 
-    // Unconfigured: honest message, no Connect button; the other integrations show their real status
-    // (LRCLIB is free and keyless, so it is on by default).
-    const account = page.locator("#spotify-account");
-    await expect(account.getByTestId("spotify-account-state")).toContainText("Spotify isn’t set up yet");
-    await expect(account.getByRole("button", { name: /Connect Spotify/ })).toHaveCount(0);
+    // The other integrations show their real status (LRCLIB is free and keyless, so it is on by default).
     await expect(
       page.getByRole("listitem").filter({ hasText: "LRCLIB" }).getByText("Configured", { exact: true }),
     ).toBeVisible();
+    // Spotify's settings sit behind its row's Settings button. Unconfigured: honest message, no Connect button.
+    await expect(page.locator("#spotify-account")).toHaveCount(0);
+    await openSpotifySettings(page);
+    const account = page.locator("#spotify-account");
+    await expect(account.getByTestId("spotify-account-state")).toContainText("Spotify isn’t set up yet");
+    await expect(account.getByRole("button", { name: /Connect Spotify/ })).toHaveCount(0);
 
     // An invalid client ID is rejected.
     const app = page.locator("#spotify-app");
@@ -58,9 +66,13 @@ test.describe("integrations", () => {
     await account.getByRole("button", { name: "Finish connecting" }).click();
     await expect(account.getByRole("alert").filter({ hasText: /expired|unknown|Start again/i })).toBeVisible();
 
-    // The OAuth callback's error redirect is shown once and the query string is removed.
+    // The OAuth callback's error redirect opens Spotify's settings with the reason, once, and the query string is removed.
     await page.goto("/settings/integrations?spotify=error&message=access_denied");
     await expect(account.getByText("Spotify didn’t connect: access_denied")).toBeVisible();
+    await expect(page).toHaveURL(/\/settings\/integrations$/);
+    // Links from other pages open the settings too.
+    await page.goto("/settings/integrations?settings=spotify");
+    await expect(account.getByRole("button", { name: "Connect Spotify" })).toBeVisible();
     await expect(page).toHaveURL(/\/settings\/integrations$/);
 
     // A regular user sees Connect, but not the Spotify app settings.
@@ -79,6 +91,7 @@ test.describe("integrations", () => {
     await login(listenerPage, username, "listener password 123");
     await listenerPage.goto("/settings/integrations");
     await expect(listenerPage.getByRole("link", { name: "Integrations" }).first()).toBeVisible();
+    await openSpotifySettings(listenerPage);
     await expect(listenerPage.locator("#spotify-account").getByRole("button", { name: "Connect Spotify" })).toBeVisible();
     await expect(listenerPage.locator("#spotify-app")).toHaveCount(0);
     await listener.close();
