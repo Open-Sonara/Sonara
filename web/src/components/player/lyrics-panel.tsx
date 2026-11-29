@@ -1,12 +1,13 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Mic2, Minus, PencilLine, Plus, RefreshCw, RotateCcw } from "lucide-react";
+import { AudioLines, Mic2, Minus, PencilLine, Plus, RefreshCw, RotateCcw } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { FormAlert } from "@/components/auth/form-alert";
 import { DemoReason } from "@/components/demo/demo-reason";
+import { LyricsSyncEditor } from "@/components/lyrics/lyrics-sync-editor";
 import { useCanEditMetadata } from "@/components/metadata/use-metadata-actions";
 import { useDemoRestriction } from "@/lib/auth/use-demo";
 import { Button } from "@/components/ui/button";
@@ -144,12 +145,13 @@ function SyncedLines({ lyrics, large }: { lyrics: Lyrics; large: boolean }) {
 
 /** Lyrics for the current track: synced (highlighted, click to seek) or plain, with honest empty states. */
 export function LyricsPanel({ large = false }: { large?: boolean }) {
-  const { track: shown } = useDisplayedTrack();
+  const { track: shown, remote: remoteDevice } = useDisplayedTrack();
   const queryClient = useQueryClient();
   const canEdit = useCanEditMetadata();
   const trackId = shown?.id ?? "";
   const lyrics = useQuery({ queryKey: queryKeys.lyrics(trackId), queryFn: () => tracksApi.lyrics(trackId), enabled: Boolean(trackId) });
   const [editing, setEditing] = useState(false);
+  const [syncing, setSyncing] = useState(false);
   const [resetting, setResetting] = useState(false);
   const tried = useRef<string | null>(null);
   const apply = (data: Lyrics) => queryClient.setQueryData(queryKeys.lyrics(data.track_id), data);
@@ -262,6 +264,18 @@ export function LyricsPanel({ large = false }: { large?: boolean }) {
           <Button size="sm" variant="ghost" onClick={() => setEditing(true)}>
             <PencilLine aria-hidden /> {view === "synced" || view === "plain" ? "Edit" : "Add lyrics"}
           </Button>
+          {(view === "synced" || view === "plain") && (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => setSyncing(true)}
+              disabled={Boolean(remoteDevice)}
+              title={remoteDevice ? "Play the song in this browser to sync it" : undefined}
+              data-testid="lyrics-sync-open"
+            >
+              <AudioLines aria-hidden /> {data.word_synced ? "Sync again" : "Sync word by word"}
+            </Button>
+          )}
           {!data.locked && data.lookup !== "disabled" && (
             <Button size="sm" variant="ghost" onClick={() => fetchNow.mutate({ id: trackId, force: true })} disabled={fetchNow.isPending}>
               <RefreshCw aria-hidden /> {fetchNow.isPending ? "Looking…" : "Look up again"}
@@ -275,6 +289,9 @@ export function LyricsPanel({ large = false }: { large?: boolean }) {
         </div>
       )}
       {canEdit && editing && <LyricsEditor key={trackId} trackId={trackId} lyrics={data} open onOpenChange={setEditing} />}
+      {canEdit && syncing && shown && (
+        <LyricsSyncEditor key={trackId} trackId={trackId} trackTitle={`${shown.title} · ${shown.artists.map((a) => a.name).join(", ")}`} lyrics={data} open onOpenChange={setSyncing} />
+      )}
       <ConfirmDialog
         open={resetting}
         onOpenChange={setResetting}

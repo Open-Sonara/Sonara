@@ -27,6 +27,7 @@ import { displayTimes, spanEnded, spanOf, toSourceTime, type Span } from "@/lib/
 import { setSpectrumSource } from "@/lib/player/spectrum";
 import { useAuth } from "@/lib/auth/auth-provider";
 import { selectCurrentEntry, usePlayerStore, type PlayerData } from "@/stores/player-store";
+import { setPositionReader } from "@/lib/player/position";
 import { usePlaybackSettings } from "@/stores/playback-settings-store";
 import { useConnectStore } from "@/stores/connect-store";
 
@@ -140,12 +141,13 @@ export function AudioEngine() {
       });
     };
     const applySpeed = (prefs: PlaybackPrefs) => {
+      const speed = settings().speedOverride ?? prefs.speed;
       for (const d of decks) {
         const el = d.el as HTMLAudioElement & { preservesPitch?: boolean; webkitPreservesPitch?: boolean };
         el.preservesPitch = true;
         el.webkitPreservesPitch = true;
-        el.defaultPlaybackRate = prefs.speed;
-        el.playbackRate = prefs.speed;
+        el.defaultPlaybackRate = speed;
+        el.playbackRate = speed;
       }
     };
     const normFor = (entry: QueueEntry | null) => {
@@ -244,6 +246,7 @@ export function AudioEngine() {
       d.el.preload = "auto";
       d.el.load();
       applySpeed(settings().prefs);
+    setPositionReader(() => times(deck()).position);
       applyLevels();
     };
     const unload = (d: Deck) => {
@@ -552,7 +555,7 @@ export function AudioEngine() {
     const unsubscribe = usePlayerStore.subscribe((state, previous) => sync(state, previous));
     const unsubscribeSettings = usePlaybackSettings.subscribe((s, prev) => {
       if (s.prefs.eq_gains !== prev.prefs.eq_gains) applyEq(s.prefs);
-      if (s.prefs.speed !== prev.prefs.speed) applySpeed(s.prefs);
+      if (s.prefs.speed !== prev.prefs.speed || s.speedOverride !== prev.speedOverride) applySpeed(s.prefs);
       if (s.prefs.normalization !== prev.prefs.normalization || s.prefs.preamp_db !== prev.prefs.preamp_db) refreshNorms();
     });
     applySpeed(settings().prefs);
@@ -594,6 +597,7 @@ export function AudioEngine() {
       finishReport(true);
       unsubscribe();
       unsubscribeSettings();
+      setPositionReader(null);
       unregister();
       window.clearInterval(sleepTimer);
       window.clearInterval(spanTimer);

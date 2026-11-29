@@ -3,6 +3,7 @@
 import { Fragment, useEffect, useMemo, useRef, type CSSProperties, type RefObject } from "react";
 import type { LyricsLine } from "@/lib/api/types";
 import { lineWordTimings } from "@/lib/player/lyrics";
+import { effectiveSpeed } from "@/stores/playback-settings-store";
 
 /** Between two playback updates the clock runs on for at most this long (a stalled stream doesn't race ahead). */
 const MAX_EXTRAPOLATION_MS = 1000;
@@ -30,7 +31,7 @@ export function useLyricsClock(target: RefObject<HTMLElement | null>, seconds: n
     let frame = 0;
     const tick = () => {
       const { seconds: at, at: since } = anchor.current;
-      const ahead = Math.min(MAX_EXTRAPOLATION_MS, Math.max(0, performance.now() - since));
+      const ahead = Math.min(MAX_EXTRAPOLATION_MS, Math.max(0, performance.now() - since)) * effectiveSpeed();
       el.style.setProperty("--lyrics-t", String(Math.round(at * 1000 + ahead - offsetMs)));
       frame = requestAnimationFrame(tick);
     };
