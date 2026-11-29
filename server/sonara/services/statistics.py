@@ -327,6 +327,21 @@ def history(db: Session, user: User, p: Period, bucket: str) -> list[dict[str, A
     ]
 
 
+def busiest_day(db: Session, user: User, p: Period) -> dict[str, Any] | None:
+    """The local day with the most listening time (then plays; the earliest on a tie), for a period of any
+    length (no zero-filled day buckets, so lifetime and long ranges work too). None without listening time."""
+    day = cast(_local(p), Date)
+    listening = func.coalesce(func.sum(ListeningEvent.played_ms), 0)
+    plays = func.count().filter(ListeningEvent.counted.is_(True))
+    row = db.execute(
+        select(day, plays, listening).where(*_where(user, p)).group_by(day)
+        .order_by(listening.desc(), plays.desc(), day).limit(1)
+    ).first()  # fmt: skip
+    if row is None or row[0] is None or int(row[2]) <= 0:
+        return None
+    return {"key": row[0].isoformat(), "plays": int(row[1]), "listening_ms": int(row[2])}
+
+
 def _play_days(db: Session, user: User, p: Period | None, tz: ZoneInfo) -> list[date]:
     local = func.timezone(tz.key, ListeningEvent.started_at)
     stmt = (

@@ -47,6 +47,12 @@ def _available(db: Session, ids: list[uuid.UUID]) -> list[uuid.UUID]:
 
 
 def build(db: Session, user: User, kind: str, p: stats.Period, key: str) -> list[uuid.UUID]:
+    """The collection's tracks from the history as it is now, keeping only tracks that can be played."""
+    return _available(db, _build_raw(db, user, kind, p, key))
+
+
+def _build_raw(db: Session, user: User, kind: str, p: stats.Period, key: str) -> list[uuid.UUID]:
+    del kind
     if key == "top_100":
         ids = _top_ids(db, user, p, limit=100)
     elif key == "favorite_artists":
@@ -91,7 +97,7 @@ def build(db: Session, user: User, kind: str, p: stats.Period, key: str) -> list
         ids = [r[0] for r in repeated]
     else:
         raise NotFound("Unknown Rewind playlist.")
-    return _available(db, ids)
+    return list(dict.fromkeys(i for i in ids if i is not None))
 
 
 def _discovered_genre(db: Session, user: User, p: stats.Period) -> list[uuid.UUID]:
@@ -136,14 +142,54 @@ def _forgotten(db: Session, user: User, p: stats.Period) -> list[uuid.UUID]:
     return [t for t in loved if t not in played_recently][:50]
 
 
-def listing(db: Session, user: User, kind: str, p: stats.Period) -> list[dict[str, Any]]:
-    out = []
+def snapshot(db: Session, user: User, kind: str, p: stats.Period) -> dict[str, list[str]]:
+    """Every collection's track ids, frozen with a finalized report (tracks that can't be played right now are
+    kept, and left out when the playlist is served)."""
+    return {key: [str(i) for i in _build_raw(db, user, kind, p, key)] for key in COLLECTIONS}
+
+
+def track_lists(
+    db: Session, user: User, kind: str, p: stats.Period
+) -> tuple[dict[str, list[uuid.UUID]], bool]:
+    """(the collections' playable tracks, frozen?). A finished period with a stored report serves the tracks
+    frozen with it, minus tracks that no longer exist or can't be played; they change only when the report is
+    regenerated. Reports stored before playlists were frozen capture them the first time they are asked for.
+    Running periods, all time and custom ranges are built from the history as it is now."""
+    from sonara.services.rewind import report
+
+    stored = report.stored_report(db, user, kind, p)
+    if stored is None and kind in report.STORED_KINDS and report.finished(p):
+        report.get(
+            db, user, p.key, tz=p.tz.key
+        )  # a finished period is stored (with its playlists) when first built
+        stored = report.stored_report(db, user, kind, p)
+    if stored is None:
+        return {key: build(db, user, kind, p, key) for key in COLLECTIONS}, False
+    if stored.collections is None:
+        stored.collections = snapshot(db, user, kind, p)
+        db.flush()
+    frozen = stored.collections or {}
+    out: dict[str, list[uuid.UUID]] = {}
+    for key in COLLECTIONS:
+        ids = []
+        for value in frozen.get(key) or []:
+            try:
+                ids.append(uuid.UUID(str(value)))
+            except ValueError:
+                continue
+        out[key] = _available(db, ids)
+    return out, True
+
+
+def listing(db: Session, user: User, kind: str, p: stats.Period) -> dict[str, Any]:
+    lists, frozen = track_lists(db, user, kind, p)
+    items = []
     for key, (name, description) in COLLECTIONS.items():
-        ids = build(db, user, kind, p, key)
+        ids = lists[key]
         if len(ids) >= MIN_TRACKS:
-            out.append({"key": key, "name": name, "description": description, "track_ids": [str(i) for i in ids],
-                        "track_count": len(ids)})  # fmt: skip
-    return out
+            items.append({"key": key, "name": name, "description": description, "track_ids": [str(i) for i in ids],
+                          "track_count": len(ids)})  # fmt: skip
+    return {"items": items, "frozen": frozen}
 
 
 def save(db: Session, user: User, kind: str, p: stats.Period, key: str, name: str | None) -> Playlist:
@@ -151,7 +197,7 @@ def save(db: Session, user: User, kind: str, p: stats.Period, key: str, name: st
 
     if key not in COLLECTIONS:
         raise NotFound("Unknown Rewind playlist.")
-    ids = build(db, user, kind, p, key)
+    ids = track_lists(db, user, kind, p)[0][key]
     if len(ids) < MIN_TRACKS:
         raise ValidationFailed({"key": ["not enough listening for this playlist"]})
     title = (name or f"{COLLECTIONS[key][0]} · {p.key if p.key != 'all' else 'All time'}").strip()[:200]
