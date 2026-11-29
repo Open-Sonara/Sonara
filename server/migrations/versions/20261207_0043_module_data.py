@@ -1,7 +1,7 @@
 """modules: inbox uploads (permission inbox.upload) and audio analysis results from modules
 
 Revision ID: 0043
-Revises: 0038
+Revises: 0042
 Create Date: 2026-12-07 03:00:00.000000+00:00
 """
 
@@ -14,7 +14,7 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision: str = "0043"
-down_revision: str | None = "0038"
+down_revision: str | None = "0042"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

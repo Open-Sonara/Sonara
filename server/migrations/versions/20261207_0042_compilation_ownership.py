@@ -1,7 +1,7 @@
 """compilations: which download an import made itself, and whether every song is by the album artist
 
 Revision ID: 0042
-Revises: 0038
+Revises: 0041
 Create Date: 2026-12-07 03:00:00.000000+00:00
 """
 
@@ -13,7 +13,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "0042"
-down_revision: str | None = "0038"
+down_revision: str | None = "0041"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

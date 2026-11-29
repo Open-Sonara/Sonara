@@ -1,7 +1,7 @@
 """rewind integrity: frozen Rewind playlists, server-timed quiz questions, practice retakes of challenges
 
 Revision ID: 0041
-Revises: 0038
+Revises: 0040
 Create Date: 2026-12-07 03:00:00.000000+00:00
 """
 
@@ -14,7 +14,7 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision: str = "0041"
-down_revision: str | None = "0038"
+down_revision: str | None = "0040"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
