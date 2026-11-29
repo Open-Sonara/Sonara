@@ -584,7 +584,9 @@ def relate(db: Session, track: Track, cfg: Any) -> int:
             ratio_dur = (
                 (track.duration_ms / cand.duration_ms) if track.duration_ms and cand.duration_ms else None
             )
-            tempo = detect.tempo_relation(ratio_bpm, ratio_dur, _key_shift(key_a, key_b, mode_a, mode_b))
+            tempo = detect.tempo_relation(
+                ratio_bpm, ratio_dur, _key_shift(key_a, key_b, mode_a, mode_b), mine
+            )
             if tempo is not None:
                 score += 0.25 * tempo[1]
                 evidence["tempo"] = {"kind": tempo[0], "bpm_ratio": ratio_bpm, "duration_ratio": ratio_dur}

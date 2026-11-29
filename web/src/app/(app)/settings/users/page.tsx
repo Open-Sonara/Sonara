@@ -1,6 +1,6 @@
 "use client";
 
-import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { MoreHorizontal, Pencil, Search, ShieldOff, Trash2, UserPlus, Users } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
@@ -47,6 +47,8 @@ function UsersAdmin() {
     queryFn: ({ pageParam }) => usersApi.list({ q: q || undefined, cursor: pageParam, limit: PAGE_SIZE }),
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.next_cursor,
+    // While a search loads, the list stays (rows and their open menus) instead of flashing to a skeleton.
+    placeholderData: keepPreviousData,
   });
   const items = users.data?.pages.flatMap((p) => p.items) ?? [];
 

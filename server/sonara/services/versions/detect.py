@@ -10,6 +10,7 @@ artist. Titles themselves are never changed: the base title is only used to find
 from __future__ import annotations
 
 import re
+from collections.abc import Collection
 from dataclasses import dataclass, field
 
 from sonara.services.library.text import fold, search_key
@@ -253,28 +254,45 @@ MB_WORK_ATTRIBUTES = {"cover": "cover", "live": "live", "instrumental": "instrum
 MB_RECORDING_LINKS = {"remix": "remix", "edit": "radio_edit", "mashes up": "mashup", "DJ-mix": "remix"}
 
 
+FASTER_EDITS = frozenset({"nightcore", "sped_up"})
+SLOWER_EDITS = frozenset({"daycore", "slowed", "slowed_reverb"})
+
+
 def tempo_relation(
-    ratio_bpm: float | None, ratio_duration: float | None, key_shift: float | None
+    ratio_bpm: float | None,
+    ratio_duration: float | None,
+    key_shift: float | None,
+    declared: Collection[str] = (),
 ) -> tuple[str, float] | None:
     """Is recording A a speed-changed edit of B? Ratios are A/B. Nightcore raises tempo and pitch together
     (about 1.2-1.35 times, 3-5 semitones up); daycore lowers both; sped up/slowed may keep the pitch.
 
     Returns (slug, evidence strength 0-1) or None. A plain fingerprint comparison misses these edits, so this
-    uses the local analysis (BPM, key) and durations; it is evidence for review, never proof.
+    uses the local analysis (BPM, key) and durations; it is evidence for review, never proof. The measured tempo
+    is required: two songs nearly always differ in length, so the lengths only back the tempo up. ``declared`` is
+    what A says it is (its version types); a change the other way ("Nightcore" on a slower recording) is no
+    evidence.
     """
     import math
 
-    ratio = ratio_bpm or (1 / ratio_duration if ratio_duration else None)
-    if ratio is None or ratio <= 0:
+    if not ratio_bpm or ratio_bpm <= 0:
         return None
-    if ratio_bpm and ratio_duration and abs(ratio_bpm * ratio_duration - 1) > 0.08:
+    ratio = ratio_bpm
+    if ratio_duration and abs(ratio_bpm * ratio_duration - 1) > 0.08:
         return None  # tempo and length disagree: not a pure speed change
     if 0.95 <= ratio <= 1.05:
         return None
     expected_shift = 12 * math.log2(ratio)
     pitch_follows = key_shift is not None and min(abs(((key_shift - expected_shift) + 6) % 12 - 6), 12) <= 1.0
     if 1.08 <= ratio <= 1.5:
-        return ("nightcore", 0.8) if pitch_follows else ("sped_up", 0.6)
-    if 0.65 <= ratio <= 0.92:
-        return ("daycore", 0.75) if pitch_follows else ("slowed", 0.6)
-    return None
+        found = ("nightcore", 0.8) if pitch_follows else ("sped_up", 0.6)
+    elif 0.65 <= ratio <= 0.92:
+        found = ("daycore", 0.75) if pitch_follows else ("slowed", 0.6)
+    else:
+        return None
+    said = set(declared)
+    if (said & SLOWER_EDITS and not said & FASTER_EDITS and found[0] in FASTER_EDITS) or (
+        said & FASTER_EDITS and not said & SLOWER_EDITS and found[0] in SLOWER_EDITS
+    ):
+        return None  # it says it was sped up but it is slower, or the other way round
+    return found

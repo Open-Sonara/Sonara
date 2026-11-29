@@ -43,6 +43,9 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 - Your Library: "Edit details…" on albums and artists opened nothing.
 - Modules: `settings_panels` and the `music_videos` capability were accepted but did nothing; the Python SDK's mock server didn't send events.
 - The web player says it can play WAV and Ogg Vorbis, so those files stream as they are instead of being transcoded (which failed on servers without FFmpeg).
+- Recording versions: tempo evidence for a sped-up or slowed edit now needs the measured tempo (two songs of different lengths no longer count as one sped up from the other) and has to agree with the title ("Nightcore" on a slower recording is no evidence). Before, a "(Nightcore)" title next to a longer song by the same artist could be linked and confirmed automatically. Sped up and slowed edits are described as "The tempo changed", since only nightcore and daycore change the pitch too.
+- Users: the list stays on screen while a search loads, instead of flashing to a placeholder and closing a menu that was open.
+- Three end-to-end tests failed on CI: the users menu closed as the search finished, Uncategorized assumed some tracks had no genre (every track in CI's library has one), and the nightcore edit was confirmed by the tempo bug above.
 
 ## [1.0.6] - 2026-11-29
 

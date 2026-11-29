@@ -24,6 +24,7 @@ describe("evidence in words", () => {
       "Tempo and pitch changed together (+25%), like a nightcore edit",
       "The audio fingerprints match (91%)",
     ]);
+    expect(evidenceWords({ tempo: { kind: "slowed", bpm_ratio: 0.8 } }, "title")).toEqual(["The tempo changed (-20%), like a slowed edit"]);
     expect(evidenceWords({ title: "x" }, "title")).toEqual(["Only the title matches"]);
     expect(evidenceWords({ title: "afterglow", same_artist: true }, "title")).toEqual(["Same song title (“afterglow”)", "Same artist"]);
     expect(evidenceWords(null, "musicbrainz")).toEqual(["MusicBrainz links them"]);

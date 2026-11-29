@@ -68,6 +68,8 @@ test.describe("administration", () => {
     try {
       await page.goto("/settings/users");
       await page.getByRole("searchbox", { name: "Search users" }).fill(username);
+      // Wait for the search to finish (the name is unique): the list updating under an open menu would close it.
+      await expect(page.getByRole("list", { name: "Users" }).getByRole("listitem")).toHaveCount(1);
       const row = page.getByRole("list", { name: "Users" }).getByRole("listitem").filter({ hasText: username });
       await expect(row.getByTestId("restricted-badge")).toHaveCount(0);
       await row.getByRole("button", { name: `Actions for ${username}` }).click();

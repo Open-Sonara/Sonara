@@ -98,6 +98,16 @@ def test_tempo_relation() -> None:
     assert detect.tempo_relation(1.0, 1.0, 0.0) is None
     assert detect.tempo_relation(1.25, 1.0, 4.0) is None  # tempo and length disagree
     assert detect.tempo_relation(None, None, None) is None
+    # Lengths alone are no evidence: two songs by one artist nearly always differ in length.
+    assert detect.tempo_relation(None, 1.1, None) is None
+    assert detect.tempo_relation(None, 0.8, 4.0) is None
+    # What the title says has to agree with the direction of the change.
+    assert detect.tempo_relation(1.25, 0.8, 4.0, {"nightcore"}) == ("nightcore", 0.8)
+    assert detect.tempo_relation(0.8, 1.25, 0.0, {"slowed_reverb"}) == ("slowed", 0.6)
+    assert detect.tempo_relation(0.8, 1.25, 8.0, {"nightcore"}) is None  # "Nightcore", but slower
+    assert detect.tempo_relation(1.25, 0.8, 0.0, {"slowed"}) is None  # "Slowed", but faster
+    # A type that says nothing about speed.
+    assert detect.tempo_relation(1.25, 0.8, 0.0, {"remastered"}) == ("sped_up", 0.6)
 
 
 def test_musicbrainz_relations() -> None:

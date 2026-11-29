@@ -153,9 +153,13 @@ test.describe("metadata editing", () => {
   test("browses genres, uncategorized tracks and eras", async ({ page }) => {
     await page.goto("/genres");
     await expect(page.getByRole("heading", { level: 1, name: "Genres" })).toBeVisible();
+    // The library may tag every track (CI's does): then Uncategorized says so instead of listing tracks.
+    const { uncategorized_count: uncategorized } = (await (await page.request.get("/api/v1/genres")).json()) as { uncategorized_count: number };
+    await expect(page.getByTestId("uncategorized-tile")).toContainText(`${uncategorized.toLocaleString("en-US")} track`);
     await page.getByTestId("uncategorized-tile").getByRole("link", { name: "Uncategorized" }).click();
     await expect(page.getByTestId("browse-title")).toHaveText("Uncategorized");
-    await expect(page.getByRole("list", { name: "Tracks" }).getByTestId("track-row").first()).toBeVisible();
+    if (uncategorized > 0) await expect(page.getByRole("list", { name: "Tracks" }).getByTestId("track-row").first()).toBeVisible();
+    else await expect(page.getByText("Every track has a genre")).toBeVisible();
 
     await page.goto("/genres");
     const era = page.getByTestId("era-tile").first();

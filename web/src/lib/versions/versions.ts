@@ -29,7 +29,9 @@ export function evidenceWords(evidence: unknown, method?: string | null): string
   if (e.tempo && typeof e.tempo === "object") {
     const t = e.tempo as { kind?: string; bpm_ratio?: number };
     const pct = typeof t.bpm_ratio === "number" ? Math.round((t.bpm_ratio - 1) * 100) : null;
-    out.push(`Tempo and pitch changed together${pct !== null ? ` (${pct > 0 ? "+" : ""}${pct}%)` : ""}, like a ${(t.kind ?? "speed").replace(/_/g, " ")} edit`);
+    // Nightcore and daycore move the pitch with the tempo; sped up and slowed edits keep it.
+    const what = t.kind === "nightcore" || t.kind === "daycore" ? "Tempo and pitch changed together" : "The tempo changed";
+    out.push(`${what}${pct !== null ? ` (${pct > 0 ? "+" : ""}${pct}%)` : ""}, like a ${(t.kind ?? "speed").replace(/_/g, " ")} edit`);
   }
   if (typeof e.fingerprint === "number") out.push(`The audio fingerprints match (${Math.round(e.fingerprint * 100)}%)`);
   if (e.musicbrainz || e.musicbrainz_work_id || method === "musicbrainz") out.push("MusicBrainz links them");
