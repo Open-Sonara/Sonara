@@ -8,6 +8,9 @@ import type { Track } from "@/lib/player/types";
 import { initialPlayerData, usePlayerStore } from "@/stores/player-store";
 import { PlayerBar } from "./player-bar";
 
+// The lyrics button can open the full lyrics view (a route).
+vi.mock("next/navigation", () => ({ usePathname: () => "/", useRouter: () => ({ push: vi.fn(), back: vi.fn() }) }));
+
 // The sound menu reads saved preferences; none are loaded in this test.
 vi.mock("@/lib/auth/auth-provider", () => ({
   useAuth: () => ({ user: null, preferences: null, applyPreferences: () => undefined }),

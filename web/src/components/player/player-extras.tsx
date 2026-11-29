@@ -1,6 +1,7 @@
 "use client";
 
 import { Clapperboard, ListMusic, Maximize2, MicVocal, MonitorPlay, MoreHorizontal, Music2 } from "lucide-react";
+import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { DevicePanel, DevicePicker } from "@/components/connect/device-picker";
 import { useDisplayedTrack } from "@/components/connect/use-remote";
@@ -12,6 +13,7 @@ import { collapsedControls, type CollapsibleControl } from "@/lib/player/bar-lay
 import { closeVideo, openVideo } from "@/lib/videos/switch";
 import { cn } from "@/lib/utils";
 import { useConnectStore } from "@/stores/connect-store";
+import { useLyricsPrefsStore } from "@/stores/lyrics-prefs-store";
 import { selectHasQueue, usePlayerStore } from "@/stores/player-store";
 import { useUiStore, type RightPanelTab } from "@/stores/ui-store";
 import { useVideoStore } from "@/stores/video-store";
@@ -23,6 +25,17 @@ function usePanelToggle(tab: RightPanelTab) {
   const open = useUiStore((s) => s.rightPanelOpen && s.rightPanelTab === tab);
   const toggle = useUiStore((s) => s.toggleRightPanel);
   return { pressed: open, toggle: () => toggle(tab) };
+}
+
+/** The lyrics button: the side panel, or the full lyrics view (/lyrics), as the listener chose. */
+function useLyricsToggle() {
+  const panel = usePanelToggle("lyrics");
+  const openIn = useLyricsPrefsStore((s) => s.prefs.open_in);
+  const pathname = usePathname();
+  const router = useRouter();
+  if (openIn === "panel") return panel;
+  const onPage = pathname === "/lyrics";
+  return { pressed: onPage, toggle: () => (onPage ? router.back() : router.push("/lyrics")) };
 }
 
 function useBarState() {
@@ -170,7 +183,7 @@ export function PlayerExtras() {
   const devices = useConnectStore((s) => s.status) !== "off";
   const collapsed = collapsedControls(width, { video: Boolean(link), devices });
   const nowPlaying = usePanelToggle("now-playing");
-  const lyrics = usePanelToggle("lyrics");
+  const lyrics = useLyricsToggle();
   const queue = usePanelToggle("queue");
   const setFullScreen = useUiStore((s) => s.setFullScreenPlayerOpen);
 

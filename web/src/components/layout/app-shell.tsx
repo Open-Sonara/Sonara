@@ -9,6 +9,7 @@ import { QueueSync } from "@/components/player/queue-sync";
 import { ConnectBridge } from "@/components/connect/connect-bridge";
 import { usePlayerShortcuts } from "@/components/player/use-player-shortcuts";
 import { AutoplayContinuation, RadioContinuation } from "@/components/discovery/radio";
+import { LyricsPrefsSync } from "@/components/player/use-lyrics-prefs";
 import { MetadataDialogs } from "@/components/metadata/metadata-dialogs";
 import { PlaylistDialogs } from "@/components/playlists/playlist-dialogs";
 import { MobileTabBar } from "./mobile-tab-bar";
@@ -95,6 +96,7 @@ function Shell({ children }: { children: ReactNode }) {
       <MetadataDialogs />
       <RadioContinuation />
       <AutoplayContinuation />
+      <LyricsPrefsSync />
       <QueueSync />
       <ConnectBridge />
     </div>

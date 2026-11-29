@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { X } from "lucide-react";
+import { Maximize2, X } from "lucide-react";
 import Link from "next/link";
 import { useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { LyricsPanel } from "@/components/player/lyrics-panel";
@@ -165,7 +165,14 @@ function PanelBody() {
         ) : tab === "queue" ? (
           <QueueList />
         ) : tab === "lyrics" ? (
-          <LyricsPanel />
+          <div className="grid gap-2">
+            <Button asChild variant="ghost" size="sm" className="justify-self-end">
+              <Link href="/lyrics">
+                <Maximize2 aria-hidden /> Full view
+              </Link>
+            </Button>
+            <LyricsPanel />
+          </div>
         ) : tab === "video" ? (
           <VideoView />
         ) : tab === "details" ? (

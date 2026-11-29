@@ -226,6 +226,7 @@ An audit of §40–47 against the code (five reviewers, one per area) found part
 ## After 1.0.0 (Unreleased)
 | Item | Status | Notes |
 |------|--------|-------|
+| Full lyrics view (`/lyrics`) with personal display choices (preferences.lyrics: where the button opens lyrics, background from artwork, theme or own colour with readable text, size, alignment, dimming, following); "Full view" from the side panel; back and forward buttons on horizontal rows | ✅ | Unit and component tests (lyrics-display, LyricsPage, ScrollRow) |
 | The web player names WAV and Ogg Vorbis as playable, so they aren't transcoded | ✅ | Unit test; e2e compilations and Spectrum play WAV on a server without FFmpeg |
 | `server/scripts/demo_library.py`: a library of made-up music for demos, screenshots and real-audio tests | ✅ | e2e Spectrum checks the visualizer's frequency bands with its album "Saltwater" |
 | More manifest rules in `docs/module-protocol-v1.json` (content groups, limits, static modules, asset types); the SDKs check them | ✅ | `test_module_protocol.py`; SDK protocol tests |
