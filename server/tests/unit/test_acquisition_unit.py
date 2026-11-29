@@ -136,3 +136,43 @@ def test_demo_playlist_item_is_exempt_from_the_archive_license_rule(monkeypatch:
     monkeypatch.setattr(settings, "demo_playlist", "https://archive.org/details/night_tapes")
     monkeypatch.setattr(settings, "demo_mode", False)
     assert not _demo_playlist_item(moth)
+
+
+def test_search_completes_youtube_music_results(monkeypatch: pytest.MonkeyPatch) -> None:
+    """YouTube Music's search names neither artist nor length: its hits are completed (from the regular results or
+    one lookup each) and regular results follow, so a search can be scored at all."""
+    from sonara.providers.acquisition.base import AcquisitionError, MediaInfo, SourceRef
+    from sonara.providers.acquisition.youtube import video
+
+    music = [{"id": "aaaaaaaaaaa", "title": "Sweet but Psycho"}, {"id": "bbbbbbbbbbb", "title": "So Am I"},
+             {"id": "ccccccccccc", "title": "Sweet but Psycho (Originally Performed by Ava Max)"},
+             {"id": "ddddddddddd", "title": "Sweet but Psycho"}, {"id": "eeeeeeeeeee", "title": "Sweet but Psycho"}]  # fmt: skip
+    regular = [{"id": "ddddddddddd", "title": "Ava Max - Sweet but Psycho (Lyrics)", "channel": "Lyrics Channel",
+                "channel_id": "UC1", "duration": 188},
+               {"id": "fffffffffff", "title": "Ava Max - Sweet but Psycho [Official Music Video]", "channel": "Ava Max",
+                "channel_id": "UC2", "duration": 208}]  # fmt: skip
+    asked: list[str] = []
+
+    def run_json(self: YtDlpProvider, args: list[str], workdir: object) -> dict[str, object]:
+        source = args[-1]
+        asked.append(source)
+        return {"entries": music if source.startswith("https://music.youtube.com/search") else regular}
+
+    def describe(self: YtDlpProvider, ref: SourceRef) -> MediaInfo:
+        if ref.id == "eeeeeeeeeee":
+            raise AcquisitionError("Video unavailable", "unavailable")
+        return MediaInfo(ref=ref, title="Sweet but Psycho", uploader="Ava Max", duration_s=187, artist="Ava Max",
+                         track="Sweet but Psycho", album="Heaven & Hell")  # fmt: skip
+
+    looked_up: list[str] = []
+    monkeypatch.setattr(YtDlpProvider, "_run_json", run_json)
+    monkeypatch.setattr(
+        YtDlpProvider, "describe", lambda self, ref: looked_up.append(ref.id) or describe(self, ref)
+    )
+    found = YtDlpProvider().search("Ava Max Sweet but Psycho", limit=6)
+    assert len(asked) == 2 and "ytsearch6:Ava Max Sweet but Psycho" in asked
+    # Hits whose title isn't in the query aren't looked up; the one the regular results have needs no lookup.
+    assert sorted(looked_up) == ["aaaaaaaaaaa", "eeeeeeeeeee"]
+    assert [(m.ref.id, m.artist or m.uploader, m.duration_s) for m in found] == [
+        ("aaaaaaaaaaa", "Ava Max", 187), ("ddddddddddd", "Lyrics Channel", 188), ("fffffffffff", "Ava Max", 208)]  # fmt: skip
+    assert found[0].album == "Heaven & Hell" and found[0].ref == video("aaaaaaaaaaa")

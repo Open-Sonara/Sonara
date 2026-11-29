@@ -18,6 +18,7 @@ import signal
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote_plus
@@ -48,6 +49,15 @@ _TRANSIENT = re.compile(r"(timed out|temporar|connection|reset by peer|http erro
                         r"unable to download webpage|network|name resolution)", re.IGNORECASE)  # fmt: skip
 
 
+def _words(text: str) -> set[str]:
+    return set(re.findall(r"\w+", text.casefold()))
+
+
+def _complete(media: MediaInfo) -> bool:
+    """Says who made it and how long it is (YouTube Music's search results don't)."""
+    return media.duration_s is not None and bool(media.artist or media.uploader)
+
+
 def _env(workdir: Path) -> dict[str, str]:
     """Minimal environment: no SONARA_* variables (secrets) reach the subprocess."""
     keep = {
@@ -71,6 +81,7 @@ def _limits() -> None:  # pragma: no cover - runs in the child on POSIX only
 class YtDlpProvider:
     id = youtube.PROVIDER
     name = "YouTube (yt-dlp)"
+    LOOKUPS = 2  # YouTube Music results looked up one by one in a search
 
     def __init__(self, *, describe_timeout_s: int = 60, download_timeout_s: int = 1800) -> None:
         self.describe_timeout_s = describe_timeout_s
@@ -178,8 +189,29 @@ class YtDlpProvider:
         return CollectionInfo(ref=ref, title=str(data.get("title") or ref.id)[:200], uploader=data.get("uploader"),
                               entries=entries)  # fmt: skip
 
+    def _search_entries(self, source: str, limit: int, workdir: Path) -> list[MediaInfo]:
+        try:
+            data = self._run_json(
+                ["--flat-playlist", "--dump-single-json", "--playlist-end", str(limit), "--", source], workdir
+            )
+        except AcquisitionError:
+            return []
+        found = (self._media(e) for e in data.get("entries") or [] if isinstance(e, dict))
+        return [m for m in found if m is not None]
+
+    def _describe_quietly(self, media: MediaInfo) -> MediaInfo | None:
+        try:
+            return self.describe(media.ref)
+        except AcquisitionError:
+            return None
+
     def search(self, query: str, *, limit: int) -> list[MediaInfo]:
-        """Search YouTube Music songs (official "Artist - Topic" audio first), then regular YouTube.
+        """Search YouTube Music songs (official "Artist - Topic" audio first) and regular YouTube.
+
+        YouTube Music's results carry only a title: no artist, album or length, so they can't be compared with
+        what was asked for. Each is completed from the regular results when the same video is there; otherwise
+        the first ``LOOKUPS`` whose title is part of the query are looked up one by one, and the rest are left
+        out. Regular YouTube results always follow (they name the channel and the length).
 
         The query is URL-encoded into a URL Sonara builds itself and passed after ``--``, so it can never be
         interpreted as an option.
@@ -188,26 +220,31 @@ class YtDlpProvider:
         if not text:
             return []
         workdir = Path(os.environ.get("TMPDIR", "/tmp")) / "sonara-describe"  # noqa: S108 - scratch only
-        results: list[MediaInfo] = []
         sources = [
             f"https://music.youtube.com/search?q={quote_plus(text)}#songs",
             f"ytsearch{max(1, min(limit, 10))}:{text}",
         ]
-        for source in sources:
-            try:
-                data = self._run_json(
-                    ["--flat-playlist", "--dump-single-json", "--playlist-end", str(limit), "--", source],
-                    workdir,
-                )
-            except AcquisitionError:
-                continue
-            for entry in data.get("entries") or []:
-                if isinstance(entry, dict):
-                    media = self._media(entry)
-                    if media is not None and all(m.ref.id != media.ref.id for m in results):
-                        results.append(media)
-            if len(results) >= limit:
-                break
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            music, videos = pool.map(lambda source: self._search_entries(source, limit, workdir), sources)
+            regular = {m.ref.id: m for m in videos}
+            asked = _words(text)
+            lookups = [
+                m
+                for m in music
+                if not _complete(m)
+                and m.ref.id not in regular
+                and _words(m.title)
+                and _words(m.title) <= asked
+            ][: self.LOOKUPS]
+            described = {
+                m.ref.id: d for m, d in zip(lookups, pool.map(self._describe_quietly, lookups), strict=True)
+            }
+        results: list[MediaInfo] = []
+        for media in music:
+            full = media if _complete(media) else regular.get(media.ref.id) or described.get(media.ref.id)
+            if full is not None and all(r.ref.id != full.ref.id for r in results):
+                results.append(full)
+        results += [m for m in videos if all(r.ref.id != m.ref.id for r in results)]
         return results[:limit]
 
     def acquire(self, ref: SourceRef, workdir: Path, progress: ProgressSink, *, max_bytes: int) -> Path:
