@@ -125,9 +125,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const sameUser = previous?.user.id === session.user.id;
       if (!sameUser) clearUserQueries(queryClient);
       setCsrfToken(session.csrf_token);
-      // Session responses (login, register, demo, refresh) don't carry `features`: keep the known ones for the
-      // same user, and otherwise ask GET /auth/me for them (a demo guest's banner and restrictions need them).
-      const features = ("features" in session ? session.features : undefined) ?? (sameUser ? previous?.features : undefined);
+      // Session responses carry `features` (a demo guest's banner and restrictions need them). From an older server
+      // without them: keep the known ones for the same user, and otherwise ask GET /auth/me.
+      const features = session.features ?? (sameUser ? previous?.features : undefined);
       const data: MeResponse = {
         user: session.user,
         preferences: session.preferences,

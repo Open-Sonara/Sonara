@@ -86,7 +86,7 @@ export function FullScreenPlayer() {
                     <StreamQualityBadge />
                   </div>
                   <TransportControls />
-                  <VolumeControl className="justify-center" />
+                  <VolumeControl className="justify-center" sliderClassName="w-40" />
                   <RemoteBanner className="rounded-lg" />
                   <ModuleSlot slot="full_screen.bottom" context={{ track_id: track.id }} />
                 </div>

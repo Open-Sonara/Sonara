@@ -53,42 +53,26 @@ function useTransfer(onDone: () => void) {
   });
 }
 
+/** The trigger's look: the same icon button as the player's other controls, with the one active style. */
+function triggerClass(size: "sm" | "md", active: boolean) {
+  return cn(
+    "relative grid shrink-0 place-items-center rounded-full text-muted-foreground outline-none transition-colors duration-150 hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:bg-accent",
+    size === "sm" ? "size-8" : "size-9",
+    active && "text-brand-text hover:text-brand-text",
+  );
+}
+
 /** Lists this listener's devices; picking one moves playback there (Sonara Connect). */
 export function DevicePicker({ size = "sm" }: { size?: "sm" | "md" }) {
   const status = useConnectStore((s) => s.status);
-  const problem = useConnectStore((s) => s.problem);
-  const devices = useConnectStore((s) => s.devices);
-  const deviceId = useConnectStore((s) => s.deviceId);
-  const localPlaying = usePlayerStore((s) => s.isPlaying);
   const remote = useRemoteDevice();
-  const remoteState = useRemoteState();
   const [open, setOpen] = useState(false);
-  const transfer = useTransfer(() => setOpen(false));
   if (status === "off") return null;
-
-  const connected = status === "connected";
-  const self = devices.find((d) => d.id === deviceId) ?? null;
-  const others = devices
-    .filter((d) => d.id !== deviceId)
-    .sort((a, b) => Number(b.online) - Number(a.online) || (b.last_active_at ?? "").localeCompare(a.last_active_at ?? ""));
-  const message = linkMessage(status, problem);
   const label = remote ? `Playing on ${remote.name}. Choose a device` : "Choose a device to play on";
-
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <button
-          type="button"
-          aria-label={label}
-          title={remote ? `Playing on ${remote.name}` : "Devices"}
-          data-testid="device-picker"
-          data-status={status}
-          className={cn(
-            "relative grid shrink-0 place-items-center rounded-full text-muted-foreground outline-none transition-colors duration-150 hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:bg-accent",
-            size === "sm" ? "size-8" : "size-9",
-            remote && "text-brand-text hover:text-brand-text",
-          )}
-        >
+        <button type="button" aria-label={label} title={remote ? `Playing on ${remote.name}` : "Devices"} data-testid="device-picker" data-status={status} className={triggerClass(size, Boolean(remote))}>
           {status === "retrying" || status === "unavailable" ? <WifiOff className="size-4" aria-hidden /> : <MonitorSpeaker className="size-4" aria-hidden />}
           {remote && <span aria-hidden className="absolute bottom-0.5 left-1/2 size-1 -translate-x-1/2 rounded-full bg-brand" />}
         </button>
@@ -101,69 +85,95 @@ export function DevicePicker({ size = "sm" }: { size?: "sm" | "md" }) {
         className="flex max-h-(--radix-popover-content-available-height) w-[min(20rem,calc(100vw-2rem))] flex-col gap-2 overflow-y-auto overscroll-contain p-2"
         data-testid="device-popover"
       >
-        <p className="px-2 pt-1 text-sm font-semibold">Play on</p>
-        {message && (
-          <p className="px-2 text-xs text-muted-foreground" role="status">
-            {message}
-          </p>
-        )}
-        <ul className="grid gap-0.5" aria-label="Your devices">
-          <DeviceRow
-            key="self"
-            icon={self?.device_type ?? "browser"}
-            title="This browser"
-            subtitle={self?.name ?? "Registering…"}
-            state={remote ? "Available" : localPlaying ? "Playing" : "Ready"}
-            current={!remote}
-            selectable={Boolean(remote && connected && deviceId)}
-            pending={transfer.isPending && transfer.variables?.id === deviceId}
-            onSelect={() => self && transfer.mutate(self)}
-            testId="device-option-self"
-          />
-          {others.map((d) => {
-            const isActive = remote?.id === d.id;
-            const state = !d.online
-              ? d.last_active_at
-                ? `Offline · seen ${formatRelativeTime(d.last_active_at)}`
-                : "Offline"
-              : isActive
-                ? remoteState?.playing
-                  ? "Playing"
-                  : "Paused"
-                : "Available";
-            return (
-              <DeviceRow
-                key={d.id}
-                icon={d.device_type}
-                title={d.name}
-                subtitle={[d.client_name, d.client_version].filter(Boolean).join(" ") || null}
-                state={state}
-                current={isActive}
-                selectable={connected && d.online && !isActive}
-                offline={!d.online}
-                pending={transfer.isPending && transfer.variables?.id === d.id}
-                onSelect={() => transfer.mutate(d)}
-                testId="device-option"
-                deviceId={d.id}
-              />
-            );
-          })}
-        </ul>
-        {others.length === 0 && connected && (
-          <p className="px-2 text-xs text-muted-foreground">Open Sonara on another device, signed in as you, and it shows up here.</p>
-        )}
-        {others.some((d) => !d.online) && (
-          <p className="px-2 text-xs text-muted-foreground">Offline devices can’t play until Sonara is open on them.</p>
-        )}
-        <Link
-          href="/settings/devices"
-          onClick={() => setOpen(false)}
-          className="rounded-md px-2 py-1.5 text-xs font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          Manage devices
-        </Link>
+        <DevicePanel onDone={() => setOpen(false)} />
       </PopoverContent>
     </Popover>
+  );
+}
+
+/** The device list itself (also shown in the player bar's "More" when the Devices button doesn't fit). */
+export function DevicePanel({ onDone }: { onDone: () => void }) {
+  const status = useConnectStore((s) => s.status);
+  const problem = useConnectStore((s) => s.problem);
+  const devices = useConnectStore((s) => s.devices);
+  const deviceId = useConnectStore((s) => s.deviceId);
+  const localPlaying = usePlayerStore((s) => s.isPlaying);
+  const remote = useRemoteDevice();
+  const remoteState = useRemoteState();
+  const transfer = useTransfer(onDone);
+  if (status === "off") return null;
+
+  const connected = status === "connected";
+  const self = devices.find((d) => d.id === deviceId) ?? null;
+  const others = devices
+    .filter((d) => d.id !== deviceId)
+    .sort((a, b) => Number(b.online) - Number(a.online) || (b.last_active_at ?? "").localeCompare(a.last_active_at ?? ""));
+  const message = linkMessage(status, problem);
+
+  return (
+    <>
+      <p className="px-2 pt-1 text-sm font-semibold">Play on</p>
+      {message && (
+        <p className="px-2 text-xs text-muted-foreground" role="status">
+          {message}
+        </p>
+      )}
+      <ul className="grid gap-0.5" aria-label="Your devices">
+        <DeviceRow
+          key="self"
+          icon={self?.device_type ?? "browser"}
+          title="This browser"
+          subtitle={self?.name ?? "Registering…"}
+          state={remote ? "Available" : localPlaying ? "Playing" : "Ready"}
+          current={!remote}
+          selectable={Boolean(remote && connected && deviceId)}
+          pending={transfer.isPending && transfer.variables?.id === deviceId}
+          onSelect={() => self && transfer.mutate(self)}
+          testId="device-option-self"
+        />
+        {others.map((d) => {
+          const isActive = remote?.id === d.id;
+          const state = !d.online
+            ? d.last_active_at
+              ? `Offline · seen ${formatRelativeTime(d.last_active_at)}`
+              : "Offline"
+            : isActive
+              ? remoteState?.playing
+                ? "Playing"
+                : "Paused"
+              : "Available";
+          return (
+            <DeviceRow
+              key={d.id}
+              icon={d.device_type}
+              title={d.name}
+              subtitle={[d.client_name, d.client_version].filter(Boolean).join(" ") || null}
+              state={state}
+              current={isActive}
+              selectable={connected && d.online && !isActive}
+              offline={!d.online}
+              pending={transfer.isPending && transfer.variables?.id === d.id}
+              onSelect={() => transfer.mutate(d)}
+              testId="device-option"
+              deviceId={d.id}
+            />
+          );
+        })}
+      </ul>
+      {others.length === 0 && connected && (
+        <p className="px-2 text-xs text-muted-foreground">Open Sonara on another device, signed in as you, and it shows up here.</p>
+      )}
+      {others.some((d) => !d.online) && (
+        <p className="px-2 text-xs text-muted-foreground">Offline devices can’t play until Sonara is open on them.</p>
+      )}
+      <Link
+        href="/settings/devices"
+        onClick={onDone}
+        className="rounded-md px-2 py-1.5 text-xs font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        Manage devices
+      </Link>
+    </>
   );
 }
 

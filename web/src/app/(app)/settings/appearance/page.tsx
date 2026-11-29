@@ -100,8 +100,8 @@ function ThemePicker() {
 }
 
 /**
- * "Waveform progress bar" (Phase 25), now the seek bar override: off is the plain bar; on goes back to the theme's
- * waveform-style bar (or the waveform when the theme's own bar is plain or thin).
+ * "Waveform progress bar" (Phase 25), now the seek bar override: on is the waveform (or the theme's own waveform-style
+ * bar), off the line. Sonara's own bar is the line, so this is off unless you or the theme chose a waveform.
  */
 function PlayerAppearance() {
   const { preferences, save, mutation } = useSavePreferences();
@@ -111,7 +111,8 @@ function PlayerAppearance() {
   const toggle = (v: boolean) => {
     if (!preferences) return;
     const prefs = preferences.preferences ?? {};
-    const style = v ? (flat(base.seek_bar.style) ? "waveform" : undefined) : "plain";
+    // Only a real choice is stored: back to "Theme default" whenever the theme's own bar already looks that way.
+    const style = v ? (flat(base.seek_bar.style) ? "waveform" : undefined) : flat(base.seek_bar.style) ? undefined : "plain";
     void save({ preferences: withOverrides(prefs, "seek_bar", { style, component: undefined }) });
   };
   return (

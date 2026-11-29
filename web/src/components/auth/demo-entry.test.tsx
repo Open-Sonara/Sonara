@@ -66,7 +66,12 @@ describe("DemoEntry", () => {
 
 describe("demoStartError", () => {
   it("words each refusal", () => {
-    expect(demoStartError(new ApiError({ status: 429, code: "rate_limited", message: "x", retryAfterSeconds: 45 }))).toBe("Too many demos were started from this address. Try again in 45 seconds.");
+    // The server's own wording (in minutes) is used as it is…
+    expect(demoStartError(new ApiError({ status: 429, code: "rate_limited", message: "Too many demo visits from this address. Try again in about 25 minutes.", retryAfterSeconds: 1500 }))).toBe(
+      "Too many demo visits from this address. Try again in about 25 minutes.",
+    );
+    // …an older server's seconds are rephrased.
+    expect(demoStartError(new ApiError({ status: 429, code: "rate_limited", message: "Too many attempts. Try again in 45 seconds.", retryAfterSeconds: 45 }))).toBe("Too many demos were started from this address. Try again in 45 seconds.");
     expect(demoStartError(new ApiError({ status: 404, code: "not_found", message: "This server isn't a demo." }))).toBe("The demo isn’t available on this server any more.");
     expect(demoStartError(null)).toBe("Couldn’t start the demo.");
   });

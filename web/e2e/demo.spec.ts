@@ -7,6 +7,9 @@ import { ADMIN, login, unique } from "./helpers";
  * nothing a guest would create is left behind, and "End demo" is answered locally instead of signing the admin out).
  */
 
+/** A guest's `features` (as GET /auth/me and, since the backend follow-up, every session response give them). */
+const guestFeatures = (base: Record<string, unknown> | undefined, expiresAt: Date) => ({ ...base, offline_downloads: false, demo: { guest: true, expires_at: expiresAt.toISOString(), guest_hours: 3, restricted: RESTRICTED } });
+
 const RESTRICTED = {
   uploads: "Uploading files (playlist covers)",
   file_downloads: "Offline downloads (streaming works) and file locations in playlist exports",
@@ -30,7 +33,7 @@ async function asGuest(page: Page, expiresAt: Date) {
     const body = (await response.json()) as { features?: Record<string, unknown> };
     return route.fulfill({
       response,
-      json: { ...body, features: { ...body.features, offline_downloads: false, demo: { guest: true, expires_at: expiresAt.toISOString(), guest_hours: 3, restricted: RESTRICTED } } },
+      json: { ...body, features: guestFeatures(body.features, expiresAt) },
     });
   });
 }
@@ -38,12 +41,15 @@ async function asGuest(page: Page, expiresAt: Date) {
 test.describe("demo mode", () => {
   test("the sign-in page offers the demo, shows the server's refusal, and starts a guest session", async ({ page }) => {
     let full = true;
+    const expiresAt = new Date(Date.now() + (2 * 60 + 41) * 60_000 + 30_000);
     await page.route("**/api/v1/auth/demo", async (route) => {
       if (route.request().method() === "GET") return route.fulfill({ json: { enabled: true, guest_hours: 3, restricted: RESTRICTED } });
       if (full) return route.fulfill({ status: 503, json: { error: { code: "service_unavailable", message: "The demo is full right now. Try again in a few minutes.", details: null, request_id: "x" } } });
       // A "guest" session: the e2e admin's, signed in below (its cookies are already in this browser).
+      // The session response carries the guest's features, as POST /auth/demo's does.
       const login = await page.request.post("/api/v1/auth/login", { data: { username: ADMIN.username, password: ADMIN.password } });
-      return route.fulfill({ status: 201, json: await login.json() });
+      const session = (await login.json()) as { features?: Record<string, unknown> };
+      return route.fulfill({ status: 201, json: { ...session, features: guestFeatures(session.features, expiresAt) } });
     });
     await page.goto("/login?demo=ended");
     await expect(page.getByTestId("demo-ended")).toContainText("Your demo has ended. The temporary account and everything in it were removed.");
@@ -59,7 +65,7 @@ test.describe("demo mode", () => {
     await expect(entry.getByRole("alert")).toHaveText("The demo is full right now. Try again in a few minutes.");
 
     full = false;
-    await asGuest(page, new Date(Date.now() + (2 * 60 + 41) * 60_000 + 30_000));
+    await asGuest(page, expiresAt);
     await start.click();
     await expect(page).not.toHaveURL(/\/login/);
     const banner = page.getByTestId("demo-banner");

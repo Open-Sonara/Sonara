@@ -108,18 +108,25 @@ export interface SessionInfo {
   expires_at: ISODateTime;
 }
 
+/** Server-wide switches the client needs (GET /auth/me, and since Phase 26 every session response). */
+export interface SessionFeatures {
+  offline_downloads: boolean;
+  webhooks: boolean;
+  single_sign_on: boolean;
+  demo?: DemoFeatures | null;
+}
+
 export interface SessionResponse {
   user: User;
   preferences: Preferences;
   csrf_token: string;
   session: SessionInfo;
   token: string | null;
+  /** Older servers leave it out. */
+  features?: SessionFeatures;
 }
 
-export type MeResponse = Omit<SessionResponse, "token"> & {
-  /** Server-wide switches the client needs. */
-  features?: { offline_downloads: boolean; webhooks: boolean; single_sign_on: boolean; demo?: DemoFeatures | null };
-};
+export type MeResponse = Omit<SessionResponse, "token">;
 
 /** Phase 26: what a guest of a demo server can't do, keyed by feature (`uploads`, `account`…) → a description. */
 export type DemoRestrictions = Record<string, string>;
@@ -3702,6 +3709,8 @@ export interface DirectoryRelease {
   maximum_sonara_version: string | null;
   image: string | null;
   image_digest: string | null;
+  /** Phase 26: how the release runs, when the registry says (static: interface only, no service). */
+  runtime?: "container" | "remote" | "static" | null;
   problems: string[];
 }
 
@@ -3815,7 +3824,8 @@ export interface ThemeComponents {
     heading_font: ThemeFont | null;
     /** 0.85–1.25. */
     scale: number;
-    heading_weight: 400 | 500 | 600 | 700 | 800;
+    /** null: Sonara's own weight. */
+    heading_weight: 400 | 500 | 600 | 700 | 800 | null;
     letter_spacing: "tight" | "normal" | "wide";
     uppercase_labels: boolean;
   };

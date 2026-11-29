@@ -8,13 +8,13 @@ import { ModuleBlocks, ModuleSource } from "./blocks";
 const byIds = vi.fn();
 const ui = vi.fn();
 const action = vi.fn();
-const getAlbum = vi.fn();
-const getArtist = vi.fn();
+const albumsByIds = vi.fn();
+const artistsByIds = vi.fn();
 
 vi.mock("@/lib/api/endpoints", () => ({
   tracksApi: { byIds: (...a: unknown[]) => byIds(...a) },
-  albumsApi: { get: (...a: unknown[]) => getAlbum(...a) },
-  artistsApi: { get: (...a: unknown[]) => getArtist(...a) },
+  albumsApi: { byIds: (...a: unknown[]) => albumsByIds(...a) },
+  artistsApi: { byIds: (...a: unknown[]) => artistsByIds(...a) },
   modulesApi: { ui: (...a: unknown[]) => ui(...a), action: (...a: unknown[]) => action(...a) },
 }));
 vi.mock("@/components/library/cards", () => ({
@@ -52,8 +52,8 @@ beforeEach(() => {
   byIds.mockReset();
   ui.mockReset();
   action.mockReset();
-  getAlbum.mockReset();
-  getArtist.mockReset();
+  albumsByIds.mockReset();
+  artistsByIds.mockReset();
 });
 
 describe("the module block renderer", () => {
@@ -170,15 +170,17 @@ describe("Phase 26 blocks", () => {
     expect(notes[1]).toHaveAttribute("data-tone", "neutral");
   });
 
-  it("albums and artists load each id and show Sonara's cards, skipping ones that are gone", async () => {
-    getAlbum.mockImplementation((id: string) => (id === "gone" ? Promise.reject(new ApiError({ status: 404, code: "not_found", message: "No." })) : Promise.resolve({ id, title: `Album ${id}` })));
-    getArtist.mockImplementation((id: string) => Promise.resolve({ id, name: `Artist ${id}` }));
+  it("albums and artists load in one request each and show Sonara's cards, skipping ones that are gone", async () => {
+    // The batch lookups leave unknown ids out.
+    albumsByIds.mockImplementation((ids: string[]) => Promise.resolve({ items: ids.filter((id) => id !== "gone").map((id) => ({ id, title: `Album ${id}` })), next_cursor: null }));
+    artistsByIds.mockImplementation((ids: string[]) => Promise.resolve({ items: ids.map((id) => ({ id, name: `Artist ${id}` })), next_cursor: null }));
     wrap(<ModuleBlocks moduleId="m" moduleName="M" blocks={[{ type: "albums", album_ids: ["a1", "gone", "a2"] }, { type: "artists", artist_ids: ["r1"] }]} />);
     await waitFor(() => expect(screen.getAllByTestId("album-card")).toHaveLength(2));
     expect(screen.getAllByTestId("album-card").map((c) => c.textContent)).toEqual(["Album a1", "Album a2"]);
     expect(await screen.findByTestId("artist-card")).toHaveTextContent("Artist r1");
-    expect(getAlbum).toHaveBeenCalledTimes(3);
-    expect(getArtist).toHaveBeenCalledWith("r1");
+    expect(albumsByIds).toHaveBeenCalledTimes(1);
+    expect(albumsByIds).toHaveBeenCalledWith(["a1", "gone", "a2"]);
+    expect(artistsByIds).toHaveBeenCalledWith(["r1"]);
   });
 
   it("input runs the declared page action with what was typed and shows the answer", async () => {

@@ -30,7 +30,7 @@ import { LikeButton } from "@/components/library/like-button";
 import { dropdownKit } from "@/components/library/menu-kit";
 import { AddToPlaylistItems } from "@/components/library/track-menu";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { Slider } from "@/components/ui/slider";
+import { Slider as SliderPrimitive } from "radix-ui";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { formatDuration } from "@/lib/utils/format";
 import { cn } from "@/lib/utils";
@@ -253,7 +253,8 @@ export function SeekBar({ className }: { className?: string }) {
 
   return (
     <div className={cn("flex w-full items-center gap-2", className)}>
-      <span className="w-10 text-right font-mono text-[0.7rem] tabular-nums text-muted-foreground">
+      {/* Times in the UI font with tabular numerals, centred on the bar. */}
+      <span className="w-10 shrink-0 text-right text-[0.7rem] leading-none tabular-nums text-muted-foreground" data-testid="seek-elapsed">
         {formatDuration(value)}
       </span>
       <SeekSlider
@@ -275,7 +276,7 @@ export function SeekBar({ className }: { className?: string }) {
         frame={style === "module" && moduleEntry ? <ComponentFrame entry={moduleEntry} pointerMs={pointerMs} className="h-full" /> : undefined}
         onPointer={style === "module" ? setPointerMs : undefined}
       />
-      <span className="w-10 font-mono text-[0.7rem] tabular-nums text-muted-foreground">{formatDuration(duration)}</span>
+      <span className="w-10 shrink-0 text-[0.7rem] leading-none tabular-nums text-muted-foreground" data-testid="seek-duration">{formatDuration(duration)}</span>
       {!hasQueue && (
         <span id={hintId} className="sr-only">
           {remote ? remoteIdleReason(remote.name) : EMPTY_QUEUE_REASON}
@@ -285,7 +286,56 @@ export function SeekBar({ className }: { className?: string }) {
   );
 }
 
-export function VolumeControl({ className }: { className?: string }) {
+/**
+ * A slim 0–100 line in the seek bar's language: the text color on a muted track, the accent and a small round thumb
+ * on hover or keyboard focus. The same Radix slider underneath (arrow keys, Page Up/Down, Home/End).
+ */
+export function LineSlider({
+  value,
+  onValueChange,
+  onValueCommit,
+  disabled,
+  label,
+  valueText,
+  className,
+}: {
+  value: number;
+  onValueChange: (value: number) => void;
+  onValueCommit?: (value: number) => void;
+  disabled?: boolean;
+  label: string;
+  valueText: string;
+  className?: string;
+}) {
+  return (
+    <SliderPrimitive.Root
+      min={0}
+      max={100}
+      step={1}
+      value={[value]}
+      disabled={disabled}
+      onValueChange={([v]) => onValueChange(v)}
+      onValueCommit={([v]) => onValueCommit?.(v)}
+      className={cn("group/line relative flex h-4 shrink-0 cursor-pointer touch-none items-center select-none data-disabled:cursor-default data-disabled:opacity-50", className)}
+      data-testid="line-slider"
+    >
+      <SliderPrimitive.Track className="relative h-1 grow overflow-hidden rounded-full bg-[var(--seek-rest)]">
+        <SliderPrimitive.Range className="absolute h-full rounded-full bg-[var(--seek-played)] group-hover/line:bg-brand group-has-[:focus-visible]/line:bg-brand" />
+      </SliderPrimitive.Track>
+      <SliderPrimitive.Thumb
+        aria-label={label}
+        aria-valuetext={valueText}
+        className="relative block size-3 rounded-full bg-foreground opacity-0 shadow-sm outline-none ring-ring/50 transition-opacity group-hover/line:opacity-100 focus-visible:opacity-100 focus-visible:ring-3 motion-reduce:transition-none after:absolute after:-inset-2"
+      />
+    </SliderPrimitive.Root>
+  );
+}
+
+/**
+ * Mute and the volume, as a slim line like the seek bar (the thumb shows on hover or keyboard focus). `slider`
+ * false leaves only the mute button (the player bar moved the slider into "More"); `onlySlider` is that slider alone.
+ */
+export function VolumeControl({ className, slider = true, onlySlider = false, sliderClassName = "w-[72px]" }: { className?: string; slider?: boolean; onlySlider?: boolean; sliderClassName?: string }) {
   const volume = usePlayerStore((s) => s.volume);
   const localMuted = usePlayerStore((s) => s.muted);
   const { setVolume, toggleMute } = usePlayerStore.getState();
@@ -306,7 +356,8 @@ export function VolumeControl({ className }: { className?: string }) {
     }
   };
   return (
-    <div className={cn("flex items-center gap-1", className)}>
+    <div className={cn("flex items-center gap-1", className)} data-testid="volume-control">
+      {!onlySlider && (
       <PlayerButton
         label={muted ? "Unmute" : "Mute"}
         tooltip={muted ? "Unmute (M)" : "Mute (M)"}
@@ -317,21 +368,22 @@ export function VolumeControl({ className }: { className?: string }) {
       >
         <Icon className="size-4" aria-hidden />
       </PlayerButton>
-      <Slider
-        className="w-24"
-        min={0}
-        max={100}
-        step={1}
-        value={[Math.round(effective * 100)]}
+      )}
+      {(slider || onlySlider) && (
+      <LineSlider
+        className={sliderClassName}
+        value={Math.round(effective * 100)}
         disabled={Boolean(remote && !remoteState)}
-        onValueChange={([v]) => (remote ? onRemoteChange(v / 100) : setVolume(v / 100))}
-        onValueCommit={([v]) => {
+        onValueChange={(v) => (remote ? onRemoteChange(v / 100) : setVolume(v / 100))}
+        onValueCommit={(v) => {
           if (!remote) return;
           sendRemoteCommand("volume", v / 100);
           setDrag(null);
         }}
-        thumbProps={{ "aria-label": remote ? `Volume on ${remote.name}` : "Volume", "aria-valuetext": `${Math.round(effective * 100)}%` }}
+        label={remote ? `Volume on ${remote.name}` : "Volume"}
+        valueText={`${Math.round(effective * 100)}%`}
       />
+      )}
     </div>
   );
 }

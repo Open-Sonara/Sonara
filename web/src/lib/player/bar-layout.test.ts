@@ -1,0 +1,46 @@
+import { describe, expect, it } from "vitest";
+import { collapsedControls, controlsWidth, isHiRes, qualityShort } from "./bar-layout";
+
+const all = { video: false, devices: true };
+
+describe("the player bar's controls", () => {
+  it("need 342 px with everything in the row (and 36 more with a music video)", () => {
+    expect(controlsWidth(new Set(), all)).toBe(342);
+    expect(controlsWidth(new Set(), { video: true, devices: true })).toBe(378);
+    expect(controlsWidth(new Set(), { video: false, devices: false })).toBe(300);
+  });
+
+  it("move the less-used ones into More in a fixed order as the space shrinks", () => {
+    expect([...collapsedControls(400, all)]).toEqual([]);
+    expect([...collapsedControls(342, all)]).toEqual([]);
+    expect([...collapsedControls(330, all)]).toEqual(["fullscreen"]);
+    expect([...collapsedControls(290, all)]).toEqual(["fullscreen", "devices"]);
+    expect([...collapsedControls(220, all)]).toEqual(["fullscreen", "devices", "volume-slider"]);
+    expect([...collapsedControls(150, all)]).toEqual(["fullscreen", "devices", "volume-slider", "now-playing"]);
+    // Lyrics, Queue, Mute and More always stay.
+    expect(controlsWidth(collapsedControls(10, all), all)).toBe(4 * 32 + 4 + 2 * 10 + 0 + 0);
+  });
+
+  it("skip what isn't there, and collapse nothing before the width is known", () => {
+    expect([...collapsedControls(290, { video: false, devices: false })]).toEqual(["fullscreen"]);
+    expect([...collapsedControls(140, { video: true, devices: false })]).toEqual(["fullscreen", "volume-slider", "now-playing", "video"]);
+    expect(collapsedControls(Number.POSITIVE_INFINITY, all).size).toBe(0);
+    expect(collapsedControls(0, all).size).toBe(0);
+  });
+});
+
+describe("the quality chip", () => {
+  it("is the short form, never with units or notes", () => {
+    expect(qualityShort({ codec: "flac", lossless: true, transcoded: false, sample_rate_hz: 44_100, bitrate_kbps: 900, bit_depth: 16 })).toBe("FLAC 16/44.1");
+    expect(qualityShort({ codec: "flac", lossless: true, transcoded: false, sample_rate_hz: 96_000, bitrate_kbps: 2800, bit_depth: 24 })).toBe("FLAC 24/96");
+    expect(qualityShort({ codec: "flac", lossless: true, transcoded: false, sample_rate_hz: 48_000, bitrate_kbps: 900 })).toBe("FLAC 48");
+    expect(qualityShort({ codec: "mp3", lossless: false, transcoded: false, sample_rate_hz: 44_100, bitrate_kbps: 320 })).toBe("MP3 320");
+    expect(qualityShort({ codec: "opus", lossless: false, transcoded: true, sample_rate_hz: 48_000, bitrate_kbps: 160 })).toBe("Opus 160");
+  });
+
+  it("knows hi-res", () => {
+    expect(isHiRes({ lossless: true, transcoded: false, sample_rate_hz: 96_000, bit_depth: 24 })).toBe(true);
+    expect(isHiRes({ lossless: true, transcoded: false, sample_rate_hz: 44_100, bit_depth: 16 })).toBe(false);
+    expect(isHiRes({ lossless: true, transcoded: true, sample_rate_hz: 96_000, bit_depth: 24 })).toBe(false);
+  });
+});

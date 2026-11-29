@@ -16,7 +16,9 @@ export const DEMO_INFO_KEY = ["system", "demo"] as const;
 export function demoStartError(error: unknown): string {
   if (!isApiError(error)) return errorMessage(error, "Couldn’t start the demo.");
   if (error.status === 429) {
-    // The limit is per address and hour, so Retry-After can be long: say it in minutes.
+    // The server says it in minutes ("Try again in about 25 minutes"); older servers gave seconds, which can be
+    // thousands (the limit is per address and hour), so those are rephrased here.
+    if (error.message && !/\d+\s*seconds?/i.test(error.message)) return error.message;
     const wait = error.retryAfterSeconds;
     if (!wait) return error.message || rateLimitMessage(null);
     const minutes = Math.ceil(wait / 60);

@@ -468,6 +468,8 @@ export const tracksApi = {
 export const albumsApi = {
   list: (q: PageQuery & Omit<CatalogFilter, "uncategorized" | "mood_id" | "language" | "tag_id"> & { sort?: AlbumSort; artist_id?: string } = {}) =>
     api.get<Paginated<Album>>("/albums", { query: { ...q } }),
+  /** Exactly these albums (up to 50), in this order; unknown ids are left out. */
+  byIds: (ids: string[]) => api.get<Paginated<Album>>("/albums", { query: { ids } }),
   get: (id: string) => api.get<AlbumDetail>(`/albums/${enc(id)}`),
   metadata: (id: string) => api.get<EntityMetadata>(`/albums/${enc(id)}/metadata`),
   update: (id: string, body: AlbumEditBody) => api.patch<EntityMetadata>(`/albums/${enc(id)}`, body),
@@ -479,6 +481,8 @@ export const albumsApi = {
 
 export const artistsApi = {
   list: (q: PageQuery = {}) => api.get<Paginated<Artist>>("/artists", { query: { ...q } }),
+  /** Exactly these artists (up to 50), in this order. */
+  byIds: (ids: string[]) => api.get<Paginated<Artist>>("/artists", { query: { ids } }),
   get: (id: string) => api.get<ArtistDetail>(`/artists/${enc(id)}`),
   related: (id: string, limit = 12) => api.get<ItemList<RelatedArtist>>(`/artists/${enc(id)}/related`, { query: { limit } }),
   metadata: (id: string) => api.get<EntityMetadata>(`/artists/${enc(id)}/metadata`),

@@ -26,8 +26,9 @@ export function MiniPlayer({ className }: { className?: string }) {
       data-testid="mini-player"
       className={cn("relative border-t border-sidebar-border bg-surface-raised", className)}
     >
-      <div aria-hidden className="absolute inset-x-0 top-0 h-0.5 bg-border">
-        <div className="h-full bg-brand transition-[width] duration-200" style={{ width: `${progress * 100}%` }} />
+      {/* The seek line's colors: the text color on a muted track. */}
+      <div aria-hidden className="absolute inset-x-0 top-0 h-0.5 bg-[var(--seek-rest)]">
+        <div className="h-full bg-[var(--seek-played)] transition-[width] duration-200" style={{ width: `${progress * 100}%` }} />
       </div>
       <div className="flex h-14 items-center gap-2 px-3">
         {track ? (

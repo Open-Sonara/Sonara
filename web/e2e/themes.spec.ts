@@ -175,8 +175,11 @@ test.describe("waveform seek bar", () => {
   test("the player draws the track's loudness as an accessible slider, and falls back to the plain bar without a waveform", async ({ page }) => {
     const album = await findAlbum(page.request, 2);
     test.skip(!album, "Needs an album with two tracks.");
-    const prefs = (await (await page.request.get("/api/v1/me/preferences")).json()) as { preferences: Record<string, unknown> };
-    test.skip(prefs.preferences?.waveform_seek === false, "The waveform is switched off for this account.");
+    // Phase 26: Sonara's own bar is the line; the waveform is a choice (made here, and put back afterwards).
+    const headers = { "X-CSRF-Token": await csrf(page) };
+    const before = (await (await page.request.get("/api/v1/me/preferences")).json()) as Record<string, unknown> & { theme_id?: string | null; preferences: Record<string, unknown> };
+    await page.request.put("/api/v1/me/preferences", { data: { ...before, theme_id: before.theme_id ?? null, preferences: { ...before.preferences, waveform_seek: undefined, appearance: { overrides: { seek_bar: { style: "waveform" } } } } }, headers });
+    try {
     // Only the album's first track "has been analyzed"; the others answer 404 (also when fetched earlier for a queue restored at load).
     const tracks = ((await (await page.request.get(`/api/v1/albums/${album!.id}`)).json()) as { tracks: { id: string }[] }).tracks;
     await page.route(/\/api\/v1\/tracks\/([^/]+)\/waveform$/, (route) =>
@@ -202,6 +205,9 @@ test.describe("waveform seek bar", () => {
     await bar.getByRole("button", { name: "Next" }).click();
     await expect(bar.getByTestId("plain-seek")).toBeVisible();
     await expect(bar.getByTestId("waveform-seek")).toHaveCount(0);
+    } finally {
+      await page.request.put("/api/v1/me/preferences", { data: { ...before, theme_id: before.theme_id ?? null }, headers });
+    }
   });
 
   test("Appearance has the Waveform progress bar switch, saved in your preferences", async ({ page }) => {
@@ -210,14 +216,13 @@ test.describe("waveform seek bar", () => {
     try {
       await page.goto("/settings/appearance");
       const toggle = page.getByRole("switch", { name: "Waveform progress bar" });
-      // Phase 26: the switch is the seek bar override (off = plain), in preferences.appearance.
-      const seekStyle = (p: { preferences: Record<string, unknown> }) =>
-        (p.preferences?.appearance as { overrides?: { seek_bar?: { style?: string } } } | undefined)?.overrides?.seek_bar?.style ?? (p.preferences?.waveform_seek === false ? "plain" : undefined);
-      const on = !["plain", "thin"].includes(seekStyle(before) ?? "");
-      await expect(toggle).toHaveAttribute("aria-checked", String(on));
+      // Phase 26: the switch is the seek bar override in preferences.appearance (on: the waveform; off: the line,
+      // which is Sonara's own bar, so nothing is stored for it).
+      const seekStyle = (p: { preferences: Record<string, unknown> }) => (p.preferences?.appearance as { overrides?: { seek_bar?: { style?: string } } } | undefined)?.overrides?.seek_bar?.style;
+      const on = (await toggle.getAttribute("aria-checked")) === "true";
       await toggle.click();
       await expect(toggle).toHaveAttribute("aria-checked", String(!on));
-      await expect.poll(async () => seekStyle((await (await page.request.get("/api/v1/me/preferences")).json()) as { preferences: Record<string, unknown> }) === "plain").toBe(on);
+      await expect.poll(async () => ["waveform", "mirrored", "dots", "module"].includes(seekStyle((await (await page.request.get("/api/v1/me/preferences")).json()) as { preferences: Record<string, unknown> }) ?? "")).toBe(!on);
     } finally {
       const { theme_id: _themeId, ...rest } = before;
       void _themeId;

@@ -66,7 +66,8 @@ export function blockEntityIds(blocks: UiBlock[], kind: "albums" | "artists"): s
     if (kind === "albums" && b.type === "albums") out.push(...b.album_ids);
     if (kind === "artists" && b.type === "artists") out.push(...b.artist_ids);
   }
-  return [...new Set(out)].slice(0, 100);
+  // GET /albums?ids= and GET /artists?ids= take up to 50.
+  return [...new Set(out)].slice(0, 50);
 }
 
 /** A progress block's share as a whole percentage (0–100), for the bar and its accessible value. */

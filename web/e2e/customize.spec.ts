@@ -159,26 +159,35 @@ test.describe("customize everything", () => {
     }
   });
 
-  test("the waveform switch is the seek bar override (off = plain), kept for existing choices", async ({ page }) => {
+  test("Sonara's own seek bar is the line; the waveform switch is the seek bar override, and only a real choice is stored", async ({ page }) => {
     const headers = { "X-CSRF-Token": await csrf(page) };
     const before = await readPrefs(page);
     try {
-      // An existing Phase 25 choice: the waveform switched off.
-      await page.request.put("/api/v1/me/preferences", { data: { ...before, theme_id: before.theme_id ?? null, preferences: { ...before.preferences, waveform_seek: false, appearance: undefined } }, headers });
+      // Phase 25's default (the switch never touched): Theme default, which is now the line.
+      await page.request.put("/api/v1/me/preferences", { data: { ...before, theme_id: null, preferences: { ...before.preferences, waveform_seek: undefined, appearance: undefined } }, headers });
       await page.goto("/settings/appearance");
       const toggle = page.getByRole("switch", { name: "Waveform progress bar" });
       await expect(toggle).toHaveAttribute("aria-checked", "false");
       const seek = page.getByTestId("customize-part-seek_bar");
       await seek.getByRole("button", { name: /Seek bar/ }).click();
-      await expect(seek.getByTestId("customize-seek_bar-style")).toContainText("Plain bar");
-      // On: back to the theme's waveform; the old key is folded away.
+      await expect(seek.getByTestId("customize-seek_bar-style")).toContainText("Theme default (Plain bar)");
+      await expect(page.getByTestId("player-bar").getByTestId("plain-seek")).toBeVisible();
+      // On: an explicit waveform choice.
       await toggle.click();
       await expect(toggle).toHaveAttribute("aria-checked", "true");
-      await expect.poll(async () => (await readPrefs(page)).preferences.waveform_seek).toBeUndefined();
-      await expect(seek.getByTestId("customize-seek_bar-style")).toContainText("Theme default");
-      // Off again: the plain override.
+      await expect.poll(async () => ((await readPrefs(page)).preferences.appearance as { overrides?: unknown } | undefined)?.overrides).toEqual({ seek_bar: { style: "waveform" } });
+      await expect(seek.getByTestId("customize-seek_bar-style")).toContainText("Waveform");
+      // Off: back to Theme default (nothing stored), not a plain override.
       await toggle.click();
-      await expect.poll(async () => ((await readPrefs(page)).preferences.appearance as { overrides?: unknown } | undefined)?.overrides).toEqual({ seek_bar: { style: "plain" } });
+      await expect(toggle).toHaveAttribute("aria-checked", "false");
+      await expect.poll(async () => ((await readPrefs(page)).preferences.appearance as unknown) ?? null).toBeNull();
+
+      // An existing Phase 25 choice (switched off) stays the line, also under a theme with a waveform.
+      await page.request.put("/api/v1/me/preferences", { data: { ...before, theme_id: null, preferences: { ...before.preferences, waveform_seek: false, appearance: undefined } }, headers });
+      await page.reload();
+      await page.getByTestId("customize-part-seek_bar").getByRole("button", { name: /Seek bar/ }).click();
+      await expect(page.getByTestId("customize-seek_bar-style")).toContainText("Plain bar");
+      await expect(page.getByRole("switch", { name: "Waveform progress bar" })).toHaveAttribute("aria-checked", "false");
     } finally {
       await restorePrefs(page, before, headers);
     }

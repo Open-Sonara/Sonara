@@ -19,7 +19,7 @@ import {
 
 // What the server sends as GET /themes → defaults (services/themes.py → DEFAULT_COMPONENTS).
 const SERVER_DEFAULTS = {
-  seek_bar: { style: "waveform", bars: 100, gap: 1, rounded: true, component: null, fallback: "plain" },
+  seek_bar: { style: "plain", bars: 100, gap: 1, rounded: true, component: null, fallback: "plain" },
   player_bar: { layout: "standard", artwork: "rounded", background: "solid" },
   now_playing: { artwork: "rounded", chips: true, background: "none", artwork_component: null, visualizer: null },
   sidebar: { style: "solid", active: "tint", icons: true },
@@ -28,7 +28,7 @@ const SERVER_DEFAULTS = {
   track_rows: { striped: false, artwork: true, numbers: true, hover: "tint" },
   headers: { style: "plain" },
   background: { style: "solid", gradient_angle: 180, component: null },
-  typography: { heading_font: null, scale: 1, heading_weight: 700, letter_spacing: "normal", uppercase_labels: false },
+  typography: { heading_font: null, scale: 1, heading_weight: null, letter_spacing: "normal", uppercase_labels: false },
   effects: { glow: "none", blur: false, motion: "full", borders: "subtle", scrollbars: "default" },
   icons: { stroke: "regular" },
 };
@@ -90,7 +90,8 @@ describe("components → data attributes and CSS variables", () => {
     expect(vars["--bg-angle"]).toBe("135deg");
   });
 
-  it("leaves Sonara's own values without variables (and 700 as Sonara's heading weight)", () => {
+  it("leaves Sonara's own values without variables (a null heading weight is Sonara's own; 700 is a choice)", () => {
+    expect(componentAttributes(theme({ typography: { heading_weight: 700 } })).attrs["data-heading-weight"]).toBe("700");
     const { attrs, vars } = componentAttributes(SONARA_COMPONENTS);
     expect(attrs["data-heading-weight"]).toBe("theme");
     expect(attrs["data-heading-font"]).toBe("theme");

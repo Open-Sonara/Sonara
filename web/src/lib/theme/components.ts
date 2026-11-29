@@ -11,7 +11,7 @@ import { FONT_STACKS } from "./themes";
 
 /** Sonara's own look: the same values as `GET /themes` → `defaults` (used until, or without, that list). */
 export const SONARA_COMPONENTS: ThemeComponents = {
-  seek_bar: { style: "waveform", bars: 100, gap: 1, rounded: true, component: null, fallback: "plain" },
+  seek_bar: { style: "plain", bars: 100, gap: 1, rounded: true, component: null, fallback: "plain" },
   player_bar: { layout: "standard", artwork: "rounded", background: "solid" },
   now_playing: { artwork: "rounded", chips: true, background: "none", artwork_component: null, visualizer: null },
   sidebar: { style: "solid", active: "tint", icons: true },
@@ -20,7 +20,7 @@ export const SONARA_COMPONENTS: ThemeComponents = {
   track_rows: { striped: false, artwork: true, numbers: true, hover: "tint" },
   headers: { style: "plain" },
   background: { style: "solid", gradient_angle: 180, component: null },
-  typography: { heading_font: null, scale: 1, heading_weight: 700, letter_spacing: "normal", uppercase_labels: false },
+  typography: { heading_font: null, scale: 1, heading_weight: null, letter_spacing: "normal", uppercase_labels: false },
   effects: { glow: "none", blur: false, motion: "full", borders: "subtle", scrollbars: "default" },
   icons: { stroke: "regular" },
 };
@@ -116,7 +116,7 @@ export const PART_FIELDS: { [P in ThemeComponentPart]: { [F in keyof ThemeCompon
   typography: {
     heading_font: { kind: "font", label: "Heading font" },
     scale: { kind: "number", label: "Text size", min: 0.85, max: 1.25, options: n([0.85, "85%"], [0.9, "90%"], [1, "100%"], [1.1, "110%"], [1.25, "125%"]) },
-    heading_weight: { kind: "number", label: "Heading weight", min: 400, max: 800, options: n([400, "Regular"], [500, "Medium"], [600, "Semibold"], [700, "Bold"], [800, "Extra bold"]) },
+    heading_weight: { kind: "number", label: "Heading weight", min: 400, max: 800, nullable: "Sonara’s own", options: n([400, "Regular"], [500, "Medium"], [600, "Semibold"], [700, "Bold"], [800, "Extra bold"]) },
     letter_spacing: { kind: "choice", label: "Letter spacing", options: o(["tight", "Tight"], ["normal", "Normal"], ["wide", "Wide"]) },
     uppercase_labels: { kind: "boolean", label: "Labels", on: "Uppercase", off: "As written" },
   },
@@ -332,8 +332,8 @@ export function componentAttributes(c: ThemeComponents, { hasMainImage = false }
     "data-headers": c.headers.style,
     "data-bg": c.background.style === "image" && !hasMainImage ? "solid" : c.background.style,
     "data-heading-font": heading ?? "theme",
-    // 700 is Sonara's own heading weight (its headings are drawn semibold); anything else is a theme's choice.
-    "data-heading-weight": c.typography.heading_weight === 700 ? "theme" : String(c.typography.heading_weight),
+    // null: Sonara's own heading weights (its headings are drawn semibold); a number is a theme's or a person's choice.
+    "data-heading-weight": c.typography.heading_weight === null ? "theme" : String(c.typography.heading_weight),
     "data-letter-spacing": c.typography.letter_spacing,
     "data-uppercase-labels": onOff(c.typography.uppercase_labels),
     "data-ui-scale": c.typography.scale === 1 ? "default" : "custom",
@@ -352,7 +352,7 @@ export function componentAttributes(c: ThemeComponents, { hasMainImage = false }
   if (c.typography.scale !== 1) vars["--ui-scale"] = String(Math.min(1.25, Math.max(0.85, c.typography.scale)));
   if (heading && FONT_STACKS[heading]) vars["--heading-font"] = FONT_STACKS[heading] as string;
   if (heading === "system") vars["--heading-font"] = "var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif";
-  if (c.typography.heading_weight !== 700) vars["--heading-weight"] = String(c.typography.heading_weight);
+  if (c.typography.heading_weight !== null) vars["--heading-weight"] = String(c.typography.heading_weight);
   return { attrs, vars };
 }
 

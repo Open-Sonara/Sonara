@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ArtistLinks } from "@/components/library/track-list";
 import { artistNames } from "@/lib/player/types";
 import { cn } from "@/lib/utils";
@@ -14,11 +14,14 @@ export function NowPlayingInfo({
   className,
   artworkClassName,
   linked = true,
+  meta,
 }: {
   className?: string;
   artworkClassName?: string;
   /** Render title/artists as links (off inside another interactive element). */
   linked?: boolean;
+  /** A third line under the artists (the player bar: the stream quality and modules' player.extra content). */
+  meta?: ReactNode;
 }) {
   const { track, remote } = useDisplayedTrack();
   const localStatus = usePlayerStore((s) => s.status);
@@ -65,6 +68,7 @@ export function NowPlayingInfo({
         ) : (
           <p className="truncate text-xs text-muted-foreground">{artistNames(track)}</p>
         )}
+        {meta}
       </div>
     </div>
   );

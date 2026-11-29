@@ -199,7 +199,7 @@ export function SeekSlider({
       }}
       className={cn(
         "group/seek relative flex w-full cursor-pointer touch-none items-center select-none data-disabled:cursor-default data-disabled:opacity-50",
-        tall ? "h-8" : style === "thin" ? "h-4" : "h-5",
+        tall ? "h-8" : style === "thin" ? "h-3" : "h-4",
         className,
       )}
       data-testid={TEST_IDS[drawn || style === "module" || style === "plain" || style === "thin" ? style : "plain"]}
@@ -214,8 +214,12 @@ export function SeekSlider({
       ) : style === "module" ? (
         <SliderPrimitive.Track className="absolute inset-0 bg-transparent" />
       ) : (
-        <SliderPrimitive.Track className={cn("relative grow overflow-hidden rounded-full", style === "thin" ? "h-0.5" : "h-1")} style={{ background: "var(--waveform-rest)" }}>
-          <SliderPrimitive.Range className="absolute h-full" style={{ background: "var(--waveform-played)" }} data-seek-played />
+        // The line: the text color on a muted track; the accent while it's hovered or focused.
+        <SliderPrimitive.Track className={cn("relative grow overflow-hidden rounded-full bg-[var(--seek-rest)]", style === "thin" ? "h-0.5" : "h-1")}>
+          <SliderPrimitive.Range
+            className="absolute h-full rounded-full bg-[var(--seek-played)] group-hover/seek:bg-brand group-has-[:focus-visible]/seek:bg-brand group-data-disabled/seek:bg-[var(--seek-played)]"
+            data-seek-played
+          />
         </SliderPrimitive.Track>
       )}
       {hasMarkers && <MarkerLayer markers={markers!} durationMs={durationMs} labelAt={hoverMs ?? (focused ? value * 1000 : null)} />}
@@ -229,8 +233,9 @@ export function SeekSlider({
           drawn || style === "module"
             ? "h-6 w-1 rounded-full bg-foreground opacity-0 shadow-sm transition-opacity group-hover/seek:opacity-100 focus-visible:opacity-100 motion-reduce:transition-none"
             : style === "thin"
-              ? "size-2.5 rounded-full bg-foreground opacity-0 transition-opacity group-hover/seek:opacity-100 focus-visible:opacity-100 motion-reduce:transition-none after:absolute after:-inset-2"
-              : "size-3 rounded-full border border-ring bg-white transition-[box-shadow] after:absolute after:-inset-2 hover:ring-3",
+              ? "size-2.5 rounded-full bg-foreground opacity-0 shadow-sm transition-opacity group-hover/seek:opacity-100 focus-visible:opacity-100 motion-reduce:transition-none after:absolute after:-inset-2"
+              : // No thumb at rest; a small round one on hover or keyboard focus.
+                "size-3 rounded-full bg-foreground opacity-0 shadow-sm transition-opacity group-hover/seek:opacity-100 focus-visible:opacity-100 motion-reduce:transition-none after:absolute after:-inset-2",
         )}
       />
     </SliderPrimitive.Root>

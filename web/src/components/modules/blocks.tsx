@@ -1,6 +1,6 @@
 "use client";
 
-import { useMutation, useQueries, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { AlertTriangle, CheckCircle2, ExternalLink, Info, Play, Puzzle, XCircle } from "lucide-react";
 import Link from "next/link";
 import { useId, useState, type FormEvent, type ReactNode } from "react";
@@ -13,7 +13,6 @@ import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
 import { albumsApi, artistsApi, modulesApi, tracksApi } from "@/lib/api/endpoints";
 import { errorMessage, isApiError } from "@/lib/api/errors";
-import { queryKeys } from "@/lib/api/query-keys";
 import type { Album, ApiTrack, Artist, ModulePageAction, UiBlock, UiInnerBlock, UiTone } from "@/lib/api/types";
 import { playTracks } from "@/lib/library/play";
 import { blockEntityIds, blockTrackIds, knownBlocks, linkTarget, progressPercent } from "@/lib/modules/modules";
@@ -57,10 +56,13 @@ function useBlockTracks(blocks: UiBlock[]) {
 function useBlockEntities(blocks: UiBlock[]) {
   const albumIds = blockEntityIds(blocks, "albums");
   const artistIds = blockEntityIds(blocks, "artists");
-  const albums = useQueries({ queries: albumIds.map((id) => ({ queryKey: queryKeys.album(id), queryFn: () => albumsApi.get(id), staleTime: 60_000, retry: false })) });
-  const artists = useQueries({ queries: artistIds.map((id) => ({ queryKey: queryKeys.artist(id), queryFn: () => artistsApi.get(id), staleTime: 60_000, retry: false })) });
-  const albumById = new Map<string, { album: Album | null; pending: boolean }>(albumIds.map((id, i) => [id, { album: albums[i]?.data ?? null, pending: Boolean(albums[i]?.isPending) }]));
-  const artistById = new Map<string, { artist: Artist | null; pending: boolean }>(artistIds.map((id, i) => [id, { artist: artists[i]?.data ?? null, pending: Boolean(artists[i]?.isPending) }]));
+  // One request each (GET /albums?ids=, GET /artists?ids=: up to 50, in the given order; unknown ids left out).
+  const albums = useQuery({ queryKey: ["albums", "ids", albumIds], queryFn: () => albumsApi.byIds(albumIds), enabled: albumIds.length > 0, staleTime: 60_000, retry: false });
+  const artists = useQuery({ queryKey: ["artists", "ids", artistIds], queryFn: () => artistsApi.byIds(artistIds), enabled: artistIds.length > 0, staleTime: 60_000, retry: false });
+  const albumsFound = new Map((albums.data?.items ?? []).map((a) => [a.id, a]));
+  const artistsFound = new Map((artists.data?.items ?? []).map((a) => [a.id, a]));
+  const albumById = new Map<string, { album: Album | null; pending: boolean }>(albumIds.map((id) => [id, { album: albumsFound.get(id) ?? null, pending: albums.isPending && albumIds.length > 0 }]));
+  const artistById = new Map<string, { artist: Artist | null; pending: boolean }>(artistIds.map((id) => [id, { artist: artistsFound.get(id) ?? null, pending: artists.isPending && artistIds.length > 0 }]));
   return { albumById, artistById };
 }
 

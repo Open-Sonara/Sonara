@@ -24,8 +24,9 @@ export const THEME_VARIABLES: Record<string, string[]> = {
   player: ["--player-bg"],
   panel: ["--panel-bg"],
   glow: ["--glow"],
-  waveform_played: ["--waveform-played"],
-  waveform_rest: ["--waveform-rest"],
+  // A theme's waveform tones color the plain and thin bars too (which otherwise use the text color on a muted track).
+  waveform_played: ["--waveform-played", "--seek-played"],
+  waveform_rest: ["--waveform-rest", "--seek-rest"],
 };
 
 /** The optional tokens (Phase 26): areas' own backgrounds, the glow color and the waveform seek bar's tones. */

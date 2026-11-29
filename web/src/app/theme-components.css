@@ -13,8 +13,22 @@
   --glow: var(--brand);
   --player-bg: var(--sidebar);
   --panel-bg: var(--sidebar);
+  /*
+   * The line seek bar (plain, thin), the volume slider and the mini player's progress: the text color on a muted
+   * track. A theme's waveform_played / waveform_rest replace them (set inline on <html>).
+   */
+  --seek-played: var(--foreground);
+  --seek-rest: color-mix(in oklab, var(--foreground) 22%, var(--player-bg));
+  /*
+   * The waveform-style bars: the accent on a muted track, with real contrast between the two in light and dark
+   * (light mode darkens the accent, as accent-colored text does).
+   */
+  --waveform-played: color-mix(in oklab, var(--brand) 72%, black);
+  --waveform-rest: color-mix(in oklab, var(--muted-foreground) 30%, var(--player-bg));
+}
+.dark {
   --waveform-played: var(--brand);
-  --waveform-rest: color-mix(in oklab, var(--muted-foreground) 35%, transparent);
+  --waveform-rest: color-mix(in oklab, var(--muted-foreground) 32%, var(--player-bg));
 }
 
 /* --- typography ------------------------------------------------------------------------------------------------ */
@@ -198,6 +212,21 @@ html[data-player-artwork="hidden"] [data-player-art] {
 [data-pb-grid] {
   grid-template-areas: "info center extras";
 }
+/* The quality chip line under the artists: shown only when the track column has room for it, never clipped. */
+[data-pb-info] {
+  container: pb-info / inline-size;
+}
+[data-pb-meta] {
+  display: none;
+}
+@container pb-info (min-width: 15rem) {
+  [data-pb-meta] {
+    display: flex;
+  }
+}
+html[data-player-layout="compact"] [data-pb-meta] {
+  display: none;
+}
 [data-pb-info] {
   grid-area: info;
 }
@@ -229,7 +258,8 @@ html[data-player-layout="centered"] [data-pb-seek] > * {
 }
 html[data-player-layout="compact"] [data-pb-grid] {
   height: 3.5rem;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1.6fr) auto;
+  /* The controls' column has a size of its own (they measure it to decide what moves into "More"). */
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1.6fr) minmax(0, 1fr);
   grid-template-areas: "info transport seek extras";
 }
 html[data-player-layout="compact"] [data-pb-center] {

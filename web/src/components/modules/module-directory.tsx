@@ -151,7 +151,8 @@ function InstallDialog({ entry, release, onClose }: { entry: DirectoryEntry; rel
     retry: false,
     staleTime: 60_000,
   });
-  const interfaceOnly = preview.data ? isStaticModule(preview.data.manifest) : false;
+  // The release says how it runs (Phase 26 registries); otherwise the checked manifest does.
+  const interfaceOnly = target?.runtime === "static" || (preview.data ? isStaticModule(preview.data.manifest) : false);
   const install = useMutation({
     mutationFn: () => modulesApi.installFromRegistry(entry.id, { ...(release ? { version: release.version } : {}), ...(directory ? { directory } : {}) }),
     onSuccess: (r) => {
@@ -287,6 +288,11 @@ function Releases({ entry, onInstall }: { entry: DirectoryEntry; onInstall: (r: 
   );
 }
 
+/** The release an install would take: the newest compatible one, else the newest. */
+function latestRelease(entry: DirectoryEntry): DirectoryRelease | null {
+  return entry.releases.find((r) => r.version === entry.latest_compatible) ?? entry.releases[0] ?? null;
+}
+
 function EntryCard({ entry, open, onToggle }: { entry: DirectoryEntry; open: boolean; onToggle: () => void }) {
   const [installing, setInstalling] = useState<{ release: DirectoryRelease | null } | null>(null);
   const source = sourceBadge(entry);
@@ -325,6 +331,7 @@ function EntryCard({ entry, open, onToggle }: { entry: DirectoryEntry; open: boo
           </ToneBadge>
         )}
         {entry.update_available && <ToneBadge tone="warning">Update available: {entry.update_available}</ToneBadge>}
+        {latestRelease(entry)?.runtime === "static" && <ToneBadge tone="neutral">No service</ToneBadge>}
         {entry.categories.map((c) => (
           <span key={c} className="rounded-md bg-muted px-1.5 py-px text-[0.7rem] text-muted-foreground">
             {humanizeCategory(c)}

@@ -15,6 +15,7 @@ import { cn } from "@/lib/utils";
 import { selectCurrentEntry, usePlayerStore } from "@/stores/player-store";
 import { usePlaybackSettings } from "@/stores/playback-settings-store";
 import { selectRemoteDevice, useConnectStore } from "@/stores/connect-store";
+import { isHiRes, qualityShort } from "@/lib/player/bar-layout";
 import { usePlaybackPrefs } from "./use-playback-prefs";
 
 /** What is actually streamed for the current track ("FLAC 24/96", "Opus 160 kbps · transcoded"). */
@@ -31,23 +32,27 @@ export function StreamQualityBadge({ className }: { className?: string }) {
     retry: false,
   });
   if (!entry || !info.data || remote) return null;
-  const label = qualityBadge({ ...info.data, bit_depth: info.data.transcoded ? null : entry.track.bit_depth });
+  const quality = { ...info.data, bit_depth: info.data.transcoded ? null : entry.track.bit_depth };
+  // A quiet chip with the short form; never truncated (the player bar hides it when there's no room). The full
+  // description ("FLAC 24/96 · Hi-Res lossless · the original file") is in the tooltip and the accessible name.
+  const short = qualityShort(quality);
+  const details = [qualityBadge(quality), isHiRes(quality) ? "Hi-Res lossless" : null, info.data.reason].filter(Boolean).join(" · ");
   return (
     <Tooltip>
       <TooltipTrigger asChild>
         <span
           tabIndex={0}
+          aria-label={`Stream quality: ${details}`}
           className={cn(
-            "inline-flex h-5 max-w-full items-center truncate rounded-md border px-1.5 font-mono text-[0.65rem] outline-none focus-visible:ring-2 focus-visible:ring-ring",
-            info.data.lossless && !info.data.transcoded ? "border-brand/40 text-brand-text" : "text-muted-foreground",
+            "inline-flex h-[1.125rem] shrink-0 items-center whitespace-nowrap rounded-[0.3rem] bg-muted px-1.5 text-[0.66rem] font-medium leading-none tabular-nums text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring",
             className,
           )}
           data-testid="stream-quality"
         >
-          {label}
+          {short}
         </span>
       </TooltipTrigger>
-      <TooltipContent>{info.data.reason.charAt(0).toUpperCase() + info.data.reason.slice(1)}</TooltipContent>
+      <TooltipContent>{details.charAt(0).toUpperCase() + details.slice(1)}</TooltipContent>
     </Tooltip>
   );
 }
@@ -94,12 +99,16 @@ export function SleepTimerField({ id }: { id?: string }) {
   );
 }
 
+/** Whether the sound settings differ from the usual (a speed, a sleep timer or an EQ preset is on). */
+export function useSoundActive(): { active: boolean; sleeping: boolean } {
+  const { prefs } = usePlaybackPrefs();
+  const sleep = usePlaybackSettings((s) => s.sleep);
+  return { active: prefs.speed !== 1 || sleep !== null || prefs.eq_preset !== "flat", sleeping: sleep !== null };
+}
+
 /** Speed, sleep timer, normalization and EQ preset in the player. */
 export function SoundMenu({ size = "sm" }: { size?: "sm" | "md" }) {
-  const { prefs, update, ready } = usePlaybackPrefs();
-  const sleep = usePlaybackSettings((s) => s.sleep);
-  const presetOptions = [...Object.entries(EQ_PRESETS).map(([value, p]) => ({ value, label: p.label })), ...(prefs.eq_preset === "custom" ? [{ value: "custom", label: "Custom" }] : [])];
-  const active = prefs.speed !== 1 || sleep !== null || prefs.eq_preset !== "flat";
+  const { active, sleeping } = useSoundActive();
   return (
     <Popover>
       <PopoverTrigger asChild>
@@ -114,11 +123,23 @@ export function SoundMenu({ size = "sm" }: { size?: "sm" | "md" }) {
             active && "text-brand-text hover:text-brand-text",
           )}
         >
-          {sleep ? <Moon className="size-4" aria-hidden /> : <SlidersHorizontal className="size-4" aria-hidden />}
+          {sleeping ? <Moon className="size-4" aria-hidden /> : <SlidersHorizontal className="size-4" aria-hidden />}
           {active && <span aria-hidden className="absolute bottom-0.5 left-1/2 size-1 -translate-x-1/2 rounded-full bg-brand" />}
         </button>
       </PopoverTrigger>
       <PopoverContent align="end" className="grid w-[min(18rem,calc(100vw-2rem))] gap-3" data-testid="sound-popover">
+        <SoundSettings />
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+/** The sound settings themselves (the full-screen player's Sound popover, and the player bar's "More"). */
+export function SoundSettings() {
+  const { prefs, update, ready } = usePlaybackPrefs();
+  const presetOptions = [...Object.entries(EQ_PRESETS).map(([value, p]) => ({ value, label: p.label })), ...(prefs.eq_preset === "custom" ? [{ value: "custom", label: "Custom" }] : [])];
+  return (
+    <>
         <p className="text-sm font-semibold">Sound</p>
         <div className="grid gap-1">
           <Label htmlFor="sound-speed" className="text-xs text-muted-foreground">
@@ -153,7 +174,6 @@ export function SoundMenu({ size = "sm" }: { size?: "sm" | "md" }) {
         <Link href="/settings/playback" className="text-xs font-medium text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">
           Crossfade, preamp, 10-band EQ and more
         </Link>
-      </PopoverContent>
-    </Popover>
+    </>
   );
 }
