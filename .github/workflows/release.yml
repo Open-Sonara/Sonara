@@ -1,23 +1,26 @@
 name: Publish images
 
 # Multi-arch images (amd64 + arm64) on ghcr.io/open-sonara.
-#   - Pushing a version tag (git tag v1.2.3 && git push origin v1.2.3) publishes :1.2.3, :1.2 and :latest,
-#     then the GitHub release, with that version's section of CHANGELOG.md as its notes. A tag with a
-#     suffix (v1.2.3-rc.1) makes a pre-release and leaves :latest alone.
-#   - Running it by hand from the Actions tab on main publishes :edge.
+#   - Pushing a version tag (git tag v1.2.3 && git push origin v1.2.3) publishes :1.2.3 and :1.2, then the
+#     GitHub release, with that version's section of CHANGELOG.md as its notes. The highest version also
+#     gets :latest and is the "Latest" release, so a patch for an older line (1.0.4 after 1.1.0) doesn't take
+#     them over. A tag with a suffix (v1.2.3-rc.1) makes a pre-release.
+#   - Every push to main publishes :edge (documentation-only changes excepted; a newer push cancels an older
+#     :edge build). It can also be run by hand from the Actions tab.
 # Runs on GitHub-hosted runners unless the repository variable CI_RUNNER is "self-hosted" (see
 # .github/runner/README.md).
-#
-# Automatic runs on main are paused during initial development. To re-enable, add under push:
-#     branches: [main]
 on:
-  workflow_dispatch:
   push:
+    branches: [main]
     tags: ["v*.*.*"]
+    # Not evaluated for tags: every version tag is published.
+    paths-ignore: ["**/*.md", "LICENSE", ".github/runner/**"]
+  workflow_dispatch:
 
 concurrency:
   group: release-${{ github.ref }}
-  cancel-in-progress: false
+  # :edge builds give way to newer pushes; a version's build always finishes.
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 permissions:
   contents: read
@@ -39,6 +42,12 @@ jobs:
             context: deploy/gateway
     steps:
       - uses: actions/checkout@v4
+      - id: newest
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: &newest |
+          git fetch --quiet --tags origin
+          highest="$(git tag --list 'v*.*.*' | grep -v -- - | sort -V | tail -n 1)"
+          if [ "$GITHUB_REF_NAME" = "$highest" ]; then echo "latest=true"; else echo "latest=false"; fi >> "$GITHUB_OUTPUT"
       - id: present
         run: |
           if [ -f "${{ matrix.context }}/Dockerfile" ]; then echo "ok=true" >> "$GITHUB_OUTPUT"; else echo "ok=false" >> "$GITHUB_OUTPUT"; fi
@@ -61,7 +70,7 @@ jobs:
             type=edge,branch=main
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
-            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') && !contains(github.ref, '-') }}
+            type=raw,value=latest,enable=${{ steps.newest.outputs.latest == 'true' }}
             type=sha,format=short
           labels: |
             org.opencontainers.image.authors=Zoey Hart
@@ -88,6 +97,8 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
+      - id: newest
+        run: *newest
       - name: Release notes from CHANGELOG.md
         run: |
           version="${GITHUB_REF_NAME#v}"
@@ -112,6 +123,8 @@ jobs:
           } >> release-notes.md
       - name: Create or update the release
         uses: actions/github-script@v7
+        env:
+          LATEST: ${{ steps.newest.outputs.latest }}
         with:
           script: |
             const fs = require("fs");
@@ -123,6 +136,7 @@ jobs:
               name: `Sonara ${tag.slice(1)}`,
               body: fs.readFileSync("release-notes.md", "utf8"),
               prerelease: tag.includes("-"),
+              make_latest: process.env.LATEST === "true" ? "true" : "false",
             };
             try {
               const { data } = await github.rest.repos.getReleaseByTag({ owner: release.owner, repo: release.repo, tag });
