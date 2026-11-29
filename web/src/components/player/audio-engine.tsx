@@ -2,6 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import { playbackApi } from "@/lib/api/endpoints";
+import { endedWithoutPlaying } from "@/lib/player/ended";
 import { ListeningReporter } from "@/lib/player/listening-reporter";
 import {
   registerMediaSessionHandlers,
@@ -53,6 +54,9 @@ interface Deck {
   span: Span | null;
   /** Set when the engine pauses a deck at the end of a span, so the pause isn't taken as the listener's. */
   spanStop: boolean;
+  /** The furthest position (seconds) this deck reached while playing its current source. Some browsers report
+   *  currentTime 0 when an Ogg/Opus file ends, so "ended" can't be judged by currentTime alone. */
+  reached: number;
 }
 
 /** The entry that plays after the current one ends (null for repeat-one or the end of the queue). */
@@ -97,7 +101,7 @@ export function AudioEngine() {
 
   useEffect(() => {
     if (!aRef.current || !bRef.current) return;
-    const decks: [Deck, Deck] = [aRef.current, bRef.current].map((el) => ({ el, uid: null, source: null, gain: null, norm: 1, fade: 1, fadeTimer: null, span: null, spanStop: false })) as [Deck, Deck];
+    const decks: [Deck, Deck] = [aRef.current, bRef.current].map((el) => ({ el, uid: null, source: null, gain: null, norm: 1, fade: 1, fadeTimer: null, span: null, spanStop: false, reached: 0 })) as [Deck, Deck];
     let active = 0;
     const deck = () => decks[active];
     const idle = () => decks[1 - active];
@@ -233,6 +237,7 @@ export function AudioEngine() {
       d.uid = entry.uid;
       d.span = spanOf(entry.track.segment);
       d.spanStop = false;
+      d.reached = 0;
       d.norm = normFor(entry);
       d.fade = fade;
       d.el.src = urlFor(entry);
@@ -385,6 +390,7 @@ export function AudioEngine() {
     const onTime = (d: Deck) => () => {
       if (d !== deck()) return;
       const el = d.el;
+      if (el.currentTime > d.reached) d.reached = el.currentTime;
       const shown = times(d);
       store().setProgress(shown.position, Number.isFinite(shown.duration) ? shown.duration : undefined);
       setMediaPositionState(shown.duration, shown.position, el.playbackRate);
@@ -438,9 +444,9 @@ export function AudioEngine() {
     const onEnded = (d: Deck) => () => {
       if (d !== deck()) return;
       finishReport();
-      if (!d.span && Number.isFinite(d.el.duration) && d.el.duration >= 5 && d.el.currentTime < 1) {
-        // "Ended" at the start of a long track: the browser couldn't decode the audio. That's an error,
-        // not a finished track, so don't move on (or let autoplay take over) as if it had played.
+      if (endedWithoutPlaying(d.el.duration, d.el.currentTime, d.reached, Boolean(d.span))) {
+        // The browser couldn't decode the audio. That's an error, not a finished track, so don't move on (or let
+        // autoplay take over) as if it had played.
         store().setPlaying(false);
         store().setStatus("error", "This track could not be played.");
         return;

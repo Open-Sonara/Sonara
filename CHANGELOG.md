@@ -15,6 +15,7 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 - The web app uses pnpm 12.23 (was 9.15). The web image copies pnpm from pnpm's own image, because pnpm 12 is a native program that Corepack can't install, and CI uses `pnpm/action-setup@v6`. Contributors need pnpm 12: `npm install -g pnpm@12`.
 
 ### Fixed
+- Playback no longer replays the same track forever with repeat off. Chrome reports position 0 when an Ogg/Opus file ends (the format Sonara transcodes WAV and other formats the browser can't play to), so the player took a finished track for one it couldn't decode, reloaded it and played it again from the start. It now judges by how far the track got.
 - The web player says it can play WAV and Ogg Vorbis, so those files stream as they are instead of being transcoded (which failed on servers without FFmpeg).
 
 ## [1.0.5] - 2026-11-29
