@@ -35,7 +35,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import numpy as np
-from sqlalchemy import delete, select, text, update
+from sqlalchemy import delete, null, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -104,7 +104,9 @@ def _quality(info: _Info) -> tuple[int, int, int, int, int]:
     return (int(info.lossless), info.bit_depth, info.sample_rate, info.bitrate, info.size or 0)
 
 
-def _load(db: Session) -> list[_Info]:
+def _load(db: Session, track_ids: list[uuid.UUID] | None = None, *, fingerprints: bool = True) -> list[_Info]:
+    """What detection compares, for every available track or only ``track_ids``. Without ``fingerprints`` (choosing
+    which copy to keep only needs their quality) the fingerprints aren't read or unpacked."""
     primary_artist = (
         select(Artist.name_normalized)
         .join(TrackArtist, TrackArtist.artist_id == Artist.id)
@@ -113,15 +115,21 @@ def _load(db: Session) -> list[_Info]:
         .limit(1)
         .scalar_subquery()
     )
-    rows = db.execute(
+    fp_columns = (AudioFingerprint.fingerprint, AudioFingerprint.status) if fingerprints else (null(), null())
+    query = (
         select(Track.id, Track.isrc, Track.musicbrainz_recording_id, Track.title, primary_artist, Track.version_tags,
                Track.duration_ms, AudioFile.size_bytes, AudioFile.lossless, AudioFile.bitrate_kbps,
-               AudioFile.sample_rate_hz, AudioFile.bit_depth, AudioFingerprint.fingerprint, AudioFingerprint.status,
-               AudioFile.content_hash, Track.added_at)
+               AudioFile.sample_rate_hz, AudioFile.bit_depth, *fp_columns, AudioFile.content_hash, Track.added_at)
         .join(AudioFile, AudioFile.id == Track.primary_audio_file_id)
-        .outerjoin(AudioFingerprint, AudioFingerprint.audio_file_id == AudioFile.id)
         .where(Track.available.is_(True))
-    ).all()  # fmt: skip
+    )  # fmt: skip
+    if fingerprints:
+        query = query.outerjoin(AudioFingerprint, AudioFingerprint.audio_file_id == AudioFile.id)
+    if track_ids is not None:
+        if not track_ids:
+            return []
+        query = query.where(Track.id.in_(track_ids))
+    rows = db.execute(query).all()
     from sonara.services.versions.service import active_types
 
     assigned = active_types(db, [r[0] for r in rows])
@@ -349,7 +357,7 @@ def detect(db: Session) -> dict[str, int]:
 
 def choose(db: Session, track_ids: list[uuid.UUID], rule: str) -> uuid.UUID:
     """Which track a merge keeps under an automatic rule."""
-    infos = [i for i in _load(db) if i.id in set(track_ids)]
+    infos = _load(db, track_ids, fingerprints=False)
     if not infos:
         return track_ids[0]
     if rule == "keep_original":
@@ -424,11 +432,68 @@ def members(db: Session, group: DuplicateGroup) -> list[tuple[DuplicateMember, T
     ]
 
 
+def members_of(
+    db: Session, group_ids: list[uuid.UUID]
+) -> dict[uuid.UUID, list[tuple[DuplicateMember, Track]]]:
+    """The members of several groups in one query."""
+    out: dict[uuid.UUID, list[tuple[DuplicateMember, Track]]] = {g: [] for g in group_ids}
+    if not group_ids:
+        return out
+    for member, track in db.execute(
+        select(DuplicateMember, Track).join(Track, Track.id == DuplicateMember.track_id)
+        .where(DuplicateMember.group_id.in_(group_ids))
+    ).all():  # fmt: skip
+        out[member.group_id].append((member, track))
+    return out
+
+
+def best_of(infos: dict[uuid.UUID, _Info], track_ids: list[uuid.UUID]) -> uuid.UUID:
+    """The best-quality track among ``track_ids`` (from infos already loaded)."""
+    known = [infos[i] for i in track_ids if i in infos]
+    return max(known, key=_quality).id if known else track_ids[0]
+
+
+def qualities(db: Session, track_ids: list[uuid.UUID]) -> dict[uuid.UUID, _Info]:
+    return {i.id: i for i in _load(db, track_ids, fingerprints=False)}
+
+
+def resolve_many(db: Session, user: User, group_ids: list[uuid.UUID], *, action: str,
+                 remove_files: bool) -> dict[str, object]:  # fmt: skip
+    """Resolve several groups at once: ``keep_suggested`` merges each into its best-quality track (related versions
+    can't be merged and are skipped), ``keep_both`` keeps every track (for related versions: dismisses them). Groups
+    already resolved are skipped. Each group is its own step, so one that can't be resolved doesn't stop the rest."""
+    resolved = merged = moved = left = skipped = 0
+    problem: str | None = None
+    for group_id in group_ids:
+        group = db.get(DuplicateGroup, group_id)
+        if group is None or group.status != "open" or (action == "keep_suggested" and group.tier >= 4):
+            skipped += 1
+            continue
+        try:
+            with db.begin_nested():
+                if action == "keep_both":
+                    keep_both(db, user, group)
+                else:
+                    summary = merge(db, user, group, keep_track_id=None, remove_files=remove_files)
+                    merged += int(str(summary["merged"]))
+                    moved += int(str(summary["files_moved_to_trash"]))
+                    left += int(str(summary["files_left_in_place"]))
+                    problem = problem or (
+                        str(summary["backup_problem"]) if summary.get("backup_problem") else None
+                    )
+            resolved += 1
+        except Conflict:
+            skipped += 1
+    return {"resolved": resolved, "skipped": skipped, "merged": merged, "files_moved_to_trash": moved,
+            "files_left_in_place": left, "backup_problem": problem}  # fmt: skip
+
+
 def best_track(db: Session, track_ids: list[uuid.UUID]) -> uuid.UUID:
-    infos = {i.id: i for i in _load(db) if i.id in set(track_ids)}
+    # Only the group's tracks (this runs for every group a page shows; reading the whole library each time was slow).
+    infos = _load(db, track_ids, fingerprints=False)
     if not infos:
         return track_ids[0]
-    return max(infos.values(), key=_quality).id
+    return max(infos, key=_quality).id
 
 
 def list_groups(db: Session, *, status: str, limit: int, offset: int,

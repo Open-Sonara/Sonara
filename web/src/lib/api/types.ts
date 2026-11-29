@@ -1624,6 +1624,16 @@ export interface ResolveDuplicateResult {
   backup_problem?: string | null;
 }
 
+export interface BulkResolveResult {
+  resolved: number;
+  /** Already resolved, gone, or related versions (they can't be merged). */
+  skipped: number;
+  merged: number;
+  files_moved_to_trash: number;
+  files_left_in_place: number;
+  backup_problem: string | null;
+}
+
 /** A copy a merge moved out of its library into the backup folder. */
 export interface DuplicateBackup {
   id: UUID;

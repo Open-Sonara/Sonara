@@ -101,25 +101,56 @@ class BackupsOut(Schema):
     folder_problem: str | None = Field(description="Why that folder can't be used, if so.")
 
 
-def _group_out(db: DB, user: User, group: DuplicateGroup) -> GroupOut:
+def _groups_out(db: DB, user: User, groups: list[DuplicateGroup]) -> list[GroupOut]:
+    """Groups as the page shows them, read together: members, tracks, file counts and qualities in a few queries for
+    the whole page (one set per group made the page slow)."""
     from sqlalchemy import func, select
 
-    rows = duplicates.members(db, group)
-    ids = [t.id for _, t in rows]
-    outs = {o.id: o for o in track_outs(db, user, [t for _, t in rows])}
+    by_group = duplicates.members_of(db, [g.id for g in groups])
+    tracks = list({t.id: t for rows in by_group.values() for _, t in rows}.values())
+    ids = [t.id for t in tracks]
+    outs = {o.id: o for o in track_outs(db, user, tracks)}
     files = dict(
         db.execute(
             select(AudioFile.track_id, func.count()).where(in_values(AudioFile.track_id, ids)).group_by(AudioFile.track_id)
         ).all()
     ) if ids else {}  # fmt: skip
-    return GroupOut(
-        id=group.id, kind=group.kind, tier=group.tier, status=group.status, resolution=group.resolution,
-        confidence=group.confidence,
-        suggested_keep_track_id=duplicates.best_track(db, ids) if ids else group.id,
-        members=[MemberOut(track=outs[t.id], reasons=list(m.reasons or []), similarity=m.similarity,
-                           file_count=int(files.get(t.id, 0))) for m, t in rows if t.id in outs],
-        created_at=group.created_at, resolved_at=group.resolved_at,
-    )  # fmt: skip
+    infos = duplicates.qualities(db, ids)
+    result = []
+    for group in groups:
+        rows = by_group.get(group.id, [])
+        members = [t.id for _, t in rows]
+        result.append(GroupOut(
+            id=group.id, kind=group.kind, tier=group.tier, status=group.status, resolution=group.resolution,
+            confidence=group.confidence,
+            suggested_keep_track_id=duplicates.best_of(infos, members) if members else group.id,
+            members=[MemberOut(track=outs[t.id], reasons=list(m.reasons or []), similarity=m.similarity,
+                               file_count=int(files.get(t.id, 0))) for m, t in rows if t.id in outs],
+            created_at=group.created_at, resolved_at=group.resolved_at,
+        ))  # fmt: skip
+    return result
+
+
+def _group_out(db: DB, user: User, group: DuplicateGroup) -> GroupOut:
+    return _groups_out(db, user, [group])[0]
+
+
+class BulkResolveIn(Schema):
+    group_ids: list[uuid.UUID] = Field(min_length=1, max_length=100)
+    action: Literal["keep_suggested", "keep_both"]
+    remove_files: bool = Field(
+        default=False,
+        description="Move the other files of writable libraries to the duplicates backup folder.",
+    )
+
+
+class BulkResolveOut(Schema):
+    resolved: int
+    skipped: int = Field(description="Already resolved, gone, or related versions (they can't be merged).")
+    merged: int
+    files_moved_to_trash: int
+    files_left_in_place: int
+    backup_problem: str | None
 
 
 @router.get("", response_model=GroupsOut)
@@ -134,8 +165,19 @@ def list_groups(
     offset: Annotated[int, Query(ge=0, le=100000)] = 0,
 ) -> GroupsOut:
     groups, total = duplicates.list_groups(db, status=status_filter, tier=tier, limit=limit, offset=offset)
-    return GroupsOut(items=[_group_out(db, user, g) for g in groups], total=total,
+    return GroupsOut(items=_groups_out(db, user, groups), total=total,
                      tiers=duplicates.tier_counts(db, status=status_filter))  # fmt: skip
+
+
+@router.post("/resolve", response_model=BulkResolveOut)
+def resolve_many(body: BulkResolveIn, db: DB, user: Manager, ip: ClientIP) -> BulkResolveOut:
+    """Resolve several groups at once: keep each group's suggested (best-quality) track, or keep both."""
+    summary = duplicates.resolve_many(
+        db, user, body.group_ids, action=body.action, remove_files=body.remove_files
+    )
+    audit.record(db, "duplicates.resolve_many", actor=user, target_type="duplicate_group", ip_address=ip,
+                 details={"action": body.action, **{k: str(v) for k, v in summary.items()}})  # fmt: skip
+    return BulkResolveOut.model_validate(summary)
 
 
 @router.post("/scan", status_code=status.HTTP_202_ACCEPTED)

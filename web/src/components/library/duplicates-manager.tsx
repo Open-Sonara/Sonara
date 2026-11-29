@@ -1,7 +1,7 @@
 "use client";
 
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArchiveRestore, Copy, EyeOff, Merge, ScanSearch, Star, TriangleAlert, X } from "lucide-react";
+import { ArchiveRestore, CheckCheck, Copy, EyeOff, Pause, Play, ScanSearch, Star, TriangleAlert, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
@@ -19,11 +19,12 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { duplicatesApi, settingsApi } from "@/lib/api/endpoints";
 import { errorMessage } from "@/lib/api/errors";
 import { queryKeys } from "@/lib/api/query-keys";
-import type { DuplicateBackup, DuplicateGroup, DuplicateTier } from "@/lib/api/types";
+import type { ApiTrack, DuplicateBackup, DuplicateGroup, DuplicateTier } from "@/lib/api/types";
 import { useCurrentUser } from "@/lib/auth/auth-provider";
 import { hasPermission } from "@/lib/auth/permissions";
 import {
   DUPLICATE_TIERS,
+  bulkResultText,
   canMerge,
   compareQuality,
   confidenceText,
@@ -36,8 +37,10 @@ import {
   tierCount,
   tierInfo,
 } from "@/lib/library/duplicates";
+import { playTracks } from "@/lib/library/play";
 import { cn } from "@/lib/utils";
 import { formatBytes, formatDuration, formatRelativeTime } from "@/lib/utils/format";
+import { selectCurrentEntry, usePlayerStore } from "@/stores/player-store";
 
 const PAGE = 25;
 type Status = "open" | "resolved";
@@ -49,6 +52,38 @@ function useBackupFolder() {
   return useQuery({ queryKey: queryKeys.duplicateBackups("folder"), queryFn: () => duplicatesApi.backups({ limit: 1 }) });
 }
 const TIER_VALUES = ["all", "1", "2", "3", "4"] as const;
+
+/** Plays one copy (pauses it when it's playing), to hear which sounds better. */
+function PreviewButton({ track, label }: { track: ApiTrack; label: string }) {
+  const current = usePlayerStore((s) => selectCurrentEntry(s)?.track.id === track.id);
+  const playing = usePlayerStore((s) => s.isPlaying);
+  const togglePlay = usePlayerStore((s) => s.togglePlay);
+  const on = current && playing;
+  return (
+    <Button
+      type="button"
+      size="icon-sm"
+      variant={current ? "secondary" : "ghost"}
+      className="shrink-0"
+      aria-label={on ? `Pause ${label}` : `Play ${label}`}
+      onClick={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (current) togglePlay();
+        else playTracks([track], 0, { context: { type: "library", id: null } });
+      }}
+      data-testid="duplicate-preview"
+    >
+      {on ? <Pause aria-hidden /> : <Play aria-hidden />}
+    </Button>
+  );
+}
+
+/** "Northern Light (FLAC · 24-bit · 2 files)": tells copies apart for screen readers. */
+function copyLabel(m: DuplicateGroup["members"][number]): string {
+  const quality = m.track.format ? compareQuality([m.track.format])[0].map((f) => f.label).join(" · ") : "";
+  return `${m.track.title}${quality ? ` (${quality})` : ""}`;
+}
 
 function MergeDialog({ group, moveByDefault, onClose }: { group: DuplicateGroup; moveByDefault: boolean; onClose: (result?: string) => void }) {
   const refresh = useRefreshCatalog();
@@ -67,37 +102,37 @@ function MergeDialog({ group, moveByDefault, onClose }: { group: DuplicateGroup;
       toast.success(text, { duration: 10_000 });
       onClose(text);
     },
-    onError: (error) => toast.error(errorMessage(error, "Couldn’t merge the duplicates.")),
+    onError: (error) => toast.error(errorMessage(error, "Couldn’t resolve the duplicates.")),
   });
   return (
     <Dialog open onOpenChange={(o) => !o && !merge.isPending && onClose()}>
       <DialogContent className="max-h-[92dvh] overflow-y-auto sm:max-w-lg" data-testid="merge-duplicates">
         <DialogHeader>
-          <DialogTitle>Merge duplicates</DialogTitle>
-          <DialogDescription>Choose the track to keep. The suggested one has the best quality.</DialogDescription>
+          <DialogTitle>Resolve duplicates</DialogTitle>
+          <DialogDescription>Choose the copy to keep; play them to hear which sounds better. The suggested one has the best quality.</DialogDescription>
         </DialogHeader>
-        <RadioGroup value={keep} onValueChange={setKeep} className="grid gap-2" aria-label="Track to keep">
+        <RadioGroup value={keep} onValueChange={setKeep} className="grid gap-2" aria-label="Copy to keep">
           {members.map((m) => (
-            <Label
-              key={m.track.id}
-              htmlFor={`keep-${m.track.id}`}
-              className="flex cursor-pointer items-start gap-3 rounded-xl border p-3 font-normal has-[[data-state=checked]]:border-brand has-[[data-state=checked]]:bg-brand/5"
-            >
-              <RadioGroupItem id={`keep-${m.track.id}`} value={m.track.id} className="mt-0.5" />
-              <span className="grid min-w-0 gap-0.5">
-                <span className="flex flex-wrap items-center gap-1.5 text-sm font-medium">
-                  <span className="break-words">{m.track.title}</span>
-                  {m.track.id === group.suggested_keep_track_id && <Badge variant="secondary">Suggested</Badge>}
+            <div key={m.track.id} className="flex items-center gap-1 rounded-xl border pr-2 has-[[data-state=checked]]:border-brand has-[[data-state=checked]]:bg-brand/5">
+              <Label htmlFor={`keep-${m.track.id}`} className="flex min-w-0 flex-1 cursor-pointer items-start gap-3 p-3 font-normal">
+                <RadioGroupItem id={`keep-${m.track.id}`} value={m.track.id} className="mt-0.5" />
+                <span className="grid min-w-0 gap-0.5">
+                  <span className="flex flex-wrap items-center gap-1.5 text-sm font-medium">
+                    <span className="break-words">{m.track.title}</span>
+                    {m.track.id === group.suggested_keep_track_id && <Badge variant="secondary">Suggested</Badge>}
+                  </span>
+                  <span className="text-xs text-muted-foreground">
+                    {m.track.format ? compareQuality([m.track.format])[0].map((f) => f.label).join(" · ") : ""} · {m.file_count} file{m.file_count === 1 ? "" : "s"}
+                  </span>
                 </span>
-                <span className="text-xs text-muted-foreground">
-                  {m.track.format ? compareQuality([m.track.format])[0].map((f) => f.label).join(" · ") : ""} · {m.file_count} file{m.file_count === 1 ? "" : "s"}
-                </span>
-              </span>
-            </Label>
+              </Label>
+              <PreviewButton track={m.track} label={copyLabel(m)} />
+            </div>
           ))}
         </RadioGroup>
         <p className="text-sm text-muted-foreground text-pretty">
-          Playlists, likes, ratings, play counts and listening history move to “{keptTitle}”. The other files stay in your library as extra files of it, so nothing is deleted.
+          The others become part of “{keptTitle}”: their playlists, likes, ratings, play counts and listening history move to it, and their files stay in your library as
+          extra files of it, so nothing is deleted.
         </p>
         <div className="flex items-start gap-2 rounded-xl border bg-background/40 p-3">
           <Checkbox id="remove-files" checked={removeFiles} onCheckedChange={(v) => setRemoveFiles(v === true)} className="mt-0.5" />
@@ -127,7 +162,7 @@ function MergeDialog({ group, moveByDefault, onClose }: { group: DuplicateGroup;
             Cancel
           </Button>
           <Button type="button" onClick={() => merge.mutate()} disabled={merge.isPending}>
-            <Merge aria-hidden /> {merge.isPending ? "Merging…" : "Merge"}
+            <CheckCheck aria-hidden /> {merge.isPending ? "Resolving…" : "Keep this copy"}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -135,7 +170,7 @@ function MergeDialog({ group, moveByDefault, onClose }: { group: DuplicateGroup;
   );
 }
 
-function GroupCard({ group, onMerge }: { group: DuplicateGroup; onMerge: () => void }) {
+function GroupCard({ group, onMerge, selected, onSelect }: { group: DuplicateGroup; onMerge: () => void; selected?: boolean; onSelect?: (on: boolean) => void }) {
   const refresh = useRefreshCatalog();
   const related = group.tier === 4;
   const members = related ? group.members : orderedMembers(group);
@@ -151,10 +186,18 @@ function GroupCard({ group, onMerge }: { group: DuplicateGroup; onMerge: () => v
   return (
     <li className="grid min-w-0 gap-3 rounded-2xl border bg-card p-4" data-testid="duplicate-group">
       <header className="flex min-w-0 flex-wrap items-center gap-2">
+        {onSelect && (
+          <Checkbox
+            checked={Boolean(selected)}
+            onCheckedChange={(v) => onSelect(v === true)}
+            aria-label={`Select ${duplicateKindLabel(group.kind).toLowerCase()}: ${members[0]?.track.title ?? "group"}`}
+            data-testid="duplicate-select"
+          />
+        )}
         <h2 className="text-sm font-semibold">{duplicateKindLabel(group.kind)}</h2>
         {!related && <span className="text-xs text-muted-foreground">{confidenceText(group.confidence)}</span>}
         {group.status === "resolved" && (
-          <Badge variant="outline">{group.resolution === "merged" ? "Merged" : related ? "Dismissed" : "Kept both"}</Badge>
+          <Badge variant="outline">{group.resolution === "merged" ? "Kept one copy" : related ? "Dismissed" : "Kept both"}</Badge>
         )}
         <span className="ml-auto text-xs text-muted-foreground">
           {group.status === "resolved" && group.resolved_at ? `Resolved ${formatRelativeTime(group.resolved_at)}` : `Found ${formatRelativeTime(group.created_at)}`}
@@ -166,6 +209,7 @@ function GroupCard({ group, onMerge }: { group: DuplicateGroup; onMerge: () => v
           return (
             <li key={m.track.id} className={cn("grid min-w-0 gap-1.5 rounded-xl border bg-background/40 p-3", suggested && "border-brand/40")}>
               <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                <PreviewButton track={m.track} label={copyLabel(m)} />
                 <span className="min-w-0 truncate text-sm font-medium">{m.track.title}</span>
                 {suggested && group.status === "open" && (
                   <span className="inline-flex items-center gap-1 rounded-full border border-brand/40 bg-brand/10 px-1.5 py-px text-[0.65rem] font-medium text-brand-text">
@@ -211,8 +255,8 @@ function GroupCard({ group, onMerge }: { group: DuplicateGroup; onMerge: () => v
         <div className="flex flex-wrap gap-2">
           {canMerge(group) ? (
             <>
-              <Button size="sm" onClick={onMerge}>
-                <Merge aria-hidden /> Merge…
+              <Button size="sm" onClick={onMerge} title="Choose the copy to keep">
+                <CheckCheck aria-hidden /> Resolve…
               </Button>
               <Button size="sm" variant="outline" onClick={() => keepBoth.mutate()} disabled={keepBoth.isPending} title="They’re not duplicates; don’t flag them again">
                 <Copy aria-hidden /> Keep both
@@ -230,7 +274,7 @@ function GroupCard({ group, onMerge }: { group: DuplicateGroup; onMerge: () => v
 }
 
 function emptyText(status: Status, tier: DuplicateTier | null, relatedOff: boolean): { title: string; description: string } {
-  if (status === "resolved") return { title: "Nothing resolved yet", description: "Duplicates you merge, keep or dismiss appear here." };
+  if (status === "resolved") return { title: "Nothing resolved yet", description: "Duplicates you resolve, keep or dismiss appear here." };
   if (tier === 4)
     return relatedOff
       ? { title: "Related versions are turned off", description: "Turn on “Show related versions” in Settings → Duplicates to see other versions of the same song." }
@@ -240,6 +284,60 @@ function emptyText(status: Status, tier: DuplicateTier | null, relatedOff: boole
     title: info ? `No ${info.label.toLowerCase()} found` : "No duplicates found",
     description: "Detection runs after scans that change files and after fingerprinting. Different versions (live, remix…) are never treated as duplicates.",
   };
+}
+
+/** Resolve several groups at once: each keeps its suggested (best-quality) copy. */
+function BulkResolveDialog({ groups, skipped, moveByDefault, onClose, onDone }: { groups: DuplicateGroup[]; skipped: number; moveByDefault: boolean; onClose: () => void; onDone: (text: string, moved: boolean) => void }) {
+  const folder = useBackupFolder();
+  const [removeFiles, setRemoveFiles] = useState(moveByDefault);
+  const resolve = useMutation({
+    mutationFn: () => duplicatesApi.resolveMany({ group_ids: groups.map((g) => g.id), action: "keep_suggested", remove_files: removeFiles }),
+    onSuccess: (result) => {
+      const text = bulkResultText({ ...result, skipped: result.skipped + skipped }, "keep_suggested");
+      toast.success(text, { duration: 10_000 });
+      onDone(text, result.files_moved_to_trash > 0);
+      onClose();
+    },
+    onError: (error) => toast.error(errorMessage(error, "Couldn’t resolve the duplicates.")),
+  });
+  return (
+    <Dialog open onOpenChange={(o) => !o && !resolve.isPending && onClose()}>
+      <DialogContent className="sm:max-w-lg" data-testid="bulk-resolve">
+        <DialogHeader>
+          <DialogTitle>
+            Resolve {groups.length.toLocaleString()} group{groups.length === 1 ? "" : "s"}
+          </DialogTitle>
+          <DialogDescription>
+            Each keeps its suggested copy, the best quality. The others become part of it (playlists, likes, ratings and play counts move to it), and nothing is
+            deleted.{skipped > 0 && ` ${skipped} selected related version${skipped === 1 ? " is" : "s are"} left out: they can only be dismissed.`}
+          </DialogDescription>
+        </DialogHeader>
+        <div className="flex items-start gap-2 rounded-xl border bg-background/40 p-3">
+          <Checkbox id="bulk-remove-files" checked={removeFiles} onCheckedChange={(v) => setRemoveFiles(v === true)} className="mt-0.5" />
+          <Label htmlFor="bulk-remove-files" className="grid gap-0.5 font-normal">
+            <span className="text-sm font-medium">Move the other copies to the backup folder</span>
+            <span className="text-xs text-muted-foreground">
+              {folder.data ? <code className="break-all">{folder.data.folder}</code> : "The backup folder"}, which Sonara doesn’t scan. Put them back any time from Backed up.
+            </span>
+          </Label>
+        </div>
+        {removeFiles && folder.data?.folder_problem && (
+          <p role="alert" className="flex items-start gap-2 rounded-xl border border-warning/40 bg-warning/10 p-3 text-sm text-pretty">
+            <TriangleAlert className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden />
+            <span>The backup folder can’t be used: {folder.data.folder_problem} The files would stay in the library.</span>
+          </p>
+        )}
+        <DialogFooter>
+          <Button type="button" variant="outline" onClick={onClose} disabled={resolve.isPending}>
+            Cancel
+          </Button>
+          <Button type="button" onClick={() => resolve.mutate()} disabled={resolve.isPending}>
+            <CheckCheck aria-hidden /> {resolve.isPending ? "Resolving…" : "Keep suggested copies"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
 }
 
 function BackupRow({ backup }: { backup: DuplicateBackup }) {
@@ -349,6 +447,10 @@ function BackupList() {
 function GroupList({ status, tier, relatedOff, moveByDefault }: { status: Status; tier: DuplicateTier | null; relatedOff: boolean; moveByDefault: boolean }) {
   const [merging, setMerging] = useState<DuplicateGroup | null>(null);
   const [lastResult, setLastResult] = useState<string | null>(null);
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [bulk, setBulk] = useState(false);
+  const refresh = useRefreshCatalog();
+  const queryClient = useQueryClient();
   const groups = useInfiniteQuery({
     queryKey: queryKeys.duplicates(status, tier ?? "all"),
     queryFn: ({ pageParam }) => duplicatesApi.list({ status, tier: tier ?? undefined, limit: PAGE, offset: pageParam }),
@@ -360,6 +462,33 @@ function GroupList({ status, tier, relatedOff, moveByDefault }: { status: Status
   });
   const items = groups.data?.pages.flatMap((p) => p.items) ?? [];
   const total = groups.data?.pages[0]?.total ?? 0;
+  // Picks only count while their group is listed (resolved ones drop out).
+  const selected = items.filter((g) => picked.has(g.id));
+  const mergeable = selected.filter((g) => canMerge(g));
+  const pick = (id: string, on: boolean) =>
+    setPicked((s) => {
+      const next = new Set(s);
+      if (on) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  const keepAll = useMutation({
+    mutationFn: () => duplicatesApi.resolveMany({ group_ids: selected.map((g) => g.id), action: "keep_both" }),
+    onSuccess: (result) => {
+      void refresh();
+      setPicked(new Set());
+      const text = bulkResultText(result, "keep_both");
+      toast.success(text);
+      setLastResult(text);
+    },
+    onError: (error) => toast.error(errorMessage(error, "Couldn’t save that.")),
+  });
+  const done = (text: string, moved: boolean) => {
+    void refresh();
+    if (moved) void queryClient.invalidateQueries({ queryKey: queryKeys.duplicateBackups("backed_up") });
+    setPicked(new Set());
+    setLastResult(text);
+  };
   return (
     <div className="grid min-w-0 gap-4">
       {lastResult && (
@@ -378,12 +507,34 @@ function GroupList({ status, tier, relatedOff, moveByDefault }: { status: Status
         <EmptyState icon={Copy} {...emptyText(status, tier, relatedOff)} />
       ) : (
         <>
-          <p className="text-sm text-muted-foreground">
-            {total.toLocaleString()} group{total === 1 ? "" : "s"}
-          </p>
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <p className="text-sm text-muted-foreground">
+              {total.toLocaleString()} group{total === 1 ? "" : "s"}
+            </p>
+            {status === "open" && (
+              <Button size="sm" variant="ghost" onClick={() => setPicked(selected.length === items.length ? new Set() : new Set(items.map((g) => g.id)))}>
+                {selected.length === items.length ? "Clear selection" : `Select all ${items.length.toLocaleString()} shown`}
+              </Button>
+            )}
+          </div>
+          {status === "open" && selected.length > 0 && (
+            // Resolve many at once; each group can still be resolved on its own below.
+            <div role="region" aria-label="Selected groups" className="sticky top-2 z-10 flex min-w-0 flex-wrap items-center gap-2 rounded-xl border bg-card/95 p-2 shadow-sm backdrop-blur" data-testid="duplicate-selection">
+              <span className="px-1 text-sm font-medium">{selected.length.toLocaleString()} selected</span>
+              <Button size="sm" onClick={() => setBulk(true)} disabled={mergeable.length === 0}>
+                <CheckCheck aria-hidden /> Keep suggested copies…
+              </Button>
+              <Button size="sm" variant="outline" onClick={() => keepAll.mutate()} disabled={keepAll.isPending}>
+                <Copy aria-hidden /> {mergeable.length === selected.length ? "Keep both" : "Keep both / dismiss"}
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => setPicked(new Set())}>
+                Clear
+              </Button>
+            </div>
+          )}
           <ul className="grid gap-3" aria-label={`${status === "open" ? "Open" : "Resolved"} ${tier ? tierInfo(tier)!.label.toLowerCase() : "duplicates"}`}>
             {items.map((g) => (
-              <GroupCard key={g.id} group={g} onMerge={() => setMerging(g)} />
+              <GroupCard key={g.id} group={g} onMerge={() => setMerging(g)} selected={picked.has(g.id)} onSelect={status === "open" ? (on) => pick(g.id, on) : undefined} />
             ))}
           </ul>
           {groups.hasNextPage && (
@@ -393,6 +544,7 @@ function GroupList({ status, tier, relatedOff, moveByDefault }: { status: Status
           )}
         </>
       )}
+      {bulk && <BulkResolveDialog groups={mergeable} skipped={selected.length - mergeable.length} moveByDefault={moveByDefault} onClose={() => setBulk(false)} onDone={done} />}
       {merging && (
         <MergeDialog
           group={merging}

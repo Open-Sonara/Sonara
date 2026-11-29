@@ -155,17 +155,28 @@ export function compareQuality(formats: TrackFormat[]): QualityFact[][] {
   return facts;
 }
 
+/** What resolving several groups did, in one sentence or two. */
+export function bulkResultText(result: { resolved: number; skipped: number; merged: number; files_moved_to_trash: number; files_left_in_place: number; backup_problem: string | null }, action: "keep_suggested" | "keep_both"): string {
+  const groups = `${result.resolved} group${result.resolved === 1 ? "" : "s"}`;
+  const parts = [action === "keep_both" ? `Kept every track of ${groups}.` : `Resolved ${groups}: each kept its suggested copy.`];
+  if (action === "keep_suggested" && result.files_moved_to_trash) parts.push(`${result.files_moved_to_trash} file${result.files_moved_to_trash === 1 ? "" : "s"} moved to the backup folder.`);
+  if (result.files_left_in_place && !result.backup_problem) parts.push(`${result.files_left_in_place} left in place (read-only library).`);
+  if (result.backup_problem) parts.push(`The other files stayed in the library: ${result.backup_problem}`);
+  if (result.skipped) parts.push(`${result.skipped} skipped (already resolved, or related versions, which can only be dismissed).`);
+  return parts.join(" ");
+}
+
 /** Members with the suggested one first. */
 export function orderedMembers(group: Pick<DuplicateGroup, "members" | "suggested_keep_track_id">): DuplicateMember[] {
   return [...group.members].sort((a, b) => Number(b.track.id === group.suggested_keep_track_id) - Number(a.track.id === group.suggested_keep_track_id));
 }
 
-/** "Merged 1 track. 2 files moved to the backup folder; 1 left in place (read-only library)." */
+/** "Kept the copy you chose; 1 other is now part of it. 1 file moved to the backup folder; 1 left in place (read-only library)." */
 export function mergeResultText(
   result: { merged: number; files_moved_to_trash: number; files_left_in_place: number; backup_problem?: string | null },
   removeFiles: boolean,
 ): string {
-  const merged = `Merged ${result.merged} track${result.merged === 1 ? "" : "s"} into the one you kept.`;
+  const merged = `Kept the copy you chose; ${result.merged === 1 ? "1 other is" : `${result.merged} others are`} now part of it.`;
   if (!removeFiles) return `${merged} Their files stay in the library as extra files of the kept track.`;
   if (result.backup_problem) return `${merged} Their files stayed in the library as extra files of it, because the backup folder can’t be used: ${result.backup_problem}`;
   const moved = `${result.files_moved_to_trash} file${result.files_moved_to_trash === 1 ? "" : "s"} moved to the backup folder`;

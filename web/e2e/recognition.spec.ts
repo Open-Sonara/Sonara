@@ -195,7 +195,7 @@ test.describe("recognition and duplicates", () => {
     if ((open.tiers["4"] ?? 0) > 0) {
       const group = page.getByTestId("duplicate-group").first();
       await expect(group.getByRole("button", { name: "Dismiss" })).toBeVisible();
-      await expect(group.getByRole("button", { name: /Merge/ })).toHaveCount(0);
+      await expect(group.getByRole("button", { name: /Resolve/ })).toHaveCount(0);
     } else {
       await expect(page.getByText(/No related versions found|Related versions are turned off/)).toBeVisible();
     }

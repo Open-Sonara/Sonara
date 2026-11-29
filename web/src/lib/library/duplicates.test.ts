@@ -11,6 +11,7 @@ import {
   duplicateReasonLabel,
   memberReasons,
   mergeResultText,
+  bulkResultText,
   orderedMembers,
   parseTier,
   qualityFacts,
@@ -50,10 +51,19 @@ describe("duplicate wording", () => {
     expect(confidenceText(0.856)).toBe("86% confident");
   });
 
+  it("describes resolving several groups", () => {
+    const base = { resolved: 3, skipped: 0, merged: 4, files_moved_to_trash: 0, files_left_in_place: 0, backup_problem: null };
+    expect(bulkResultText(base, "keep_suggested")).toBe("Resolved 3 groups: each kept its suggested copy.");
+    expect(bulkResultText({ ...base, resolved: 1, files_moved_to_trash: 2, skipped: 1 }, "keep_suggested")).toBe(
+      "Resolved 1 group: each kept its suggested copy. 2 files moved to the backup folder. 1 skipped (already resolved, or related versions, which can only be dismissed).",
+    );
+    expect(bulkResultText(base, "keep_both")).toBe("Kept every track of 3 groups.");
+  });
+
   it("describes merge results", () => {
     expect(mergeResultText({ merged: 1, files_moved_to_trash: 0, files_left_in_place: 0 }, false)).toMatch(/extra files of the kept track/);
     expect(mergeResultText({ merged: 2, files_moved_to_trash: 1, files_left_in_place: 1 }, true)).toBe(
-      "Merged 2 tracks into the one you kept. 1 file moved to the backup folder; 1 left in place (read-only library).",
+      "Kept the copy you chose; 2 others are now part of it. 1 file moved to the backup folder; 1 left in place (read-only library).",
     );
     expect(mergeResultText({ merged: 1, files_moved_to_trash: 0, files_left_in_place: 1, backup_problem: "It overlaps the library “Main”." }, true)).toMatch(
       /stayed in the library .* can’t be used: It overlaps the library “Main”\.$/,

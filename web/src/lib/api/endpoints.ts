@@ -52,6 +52,7 @@ import type {
   SmartPreview,
   SmartTemplate,
   Tag,
+  BulkResolveResult,
   DuplicateBackup,
   DuplicateBackupsPage,
   DuplicateGroup,
@@ -534,6 +535,9 @@ export const duplicatesApi = {
   get: (id: string) => api.get<DuplicateGroup>(`/library/duplicates/${enc(id)}`),
   scan: () => api.post<void>("/library/duplicates/scan"),
   resolve: (id: string, body: ResolveDuplicateBody) => api.post<ResolveDuplicateResult>(`/library/duplicates/${enc(id)}/resolve`, body),
+  /** Several groups at once: each keeps its suggested copy, or every track is kept. */
+  resolveMany: (body: { group_ids: string[]; action: "keep_suggested" | "keep_both"; remove_files?: boolean }) =>
+    api.post<BulkResolveResult>("/library/duplicates/resolve", body),
   /** Copies merges moved to the backup folder, and the folder in use. */
   backups: (q: { status?: "backed_up" | "restored"; limit?: number; offset?: number }) =>
     api.get<DuplicateBackupsPage>("/library/duplicates/backups", { query: { ...q } }),

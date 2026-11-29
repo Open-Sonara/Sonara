@@ -287,3 +287,27 @@ def test_automatic_merges_can_move_copies_out(lib: ApiClient, db: Session, music
     assert backup["automatic"] is True and Path(backup["backup_path"]).is_file()
     assert Path(backup["backup_path"]).is_relative_to(get_settings().resolved_quarantine_dir / "duplicates")
     assert backup["relative_path"] in ("untagged/track01.mp3", "tagged/real.mp3")
+
+
+def test_resolving_several_groups_at_once(lib: ApiClient, db: Session, music_dir: Path) -> None:
+    duplicates.detect(db)
+    db.commit()
+    found = groups(lib)
+    assert sorted(g["kind"] for g in found) == ["possible", "same_recording"]
+    ids = [g["id"] for g in found]
+    r = lib.post("/api/v1/library/duplicates/resolve", json={"group_ids": ids, "action": "keep_suggested",
+                                                              "remove_files": True})  # fmt: skip
+    assert r.status_code == 200, r.text
+    assert r.json() | {"backup_problem": None} == {"resolved": 2, "skipped": 0, "merged": 2, "files_moved_to_trash": 2,
+                                                    "files_left_in_place": 0, "backup_problem": None}  # fmt: skip
+    assert groups(lib) == [] and len(groups(lib, "resolved")) == 2
+    # The lossless Northern Light stayed; what was resolved already is skipped.
+    assert (music_dir / "best" / "song.flac").exists() and not (music_dir / "mp3" / "song.mp3").exists()
+    again = lib.post("/api/v1/library/duplicates/resolve", json={"group_ids": ids, "action": "keep_both"})
+    assert again.json()["skipped"] == 2
+    assert (
+        lib.post(
+            "/api/v1/library/duplicates/resolve", json={"group_ids": [], "action": "keep_both"}
+        ).status_code
+        == 422
+    )
