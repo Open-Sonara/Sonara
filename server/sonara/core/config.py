@@ -24,7 +24,11 @@ def _split_csv(value: object) -> object:
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_prefix="SONARA_", env_file=".env", extra="ignore")
+    # An empty variable counts as unset: docker-compose.yml passes optional settings left blank in .env as
+    # empty strings (an empty SONARA_SECRET_KEY must mean "generate one", not a too-short key).
+    model_config = SettingsConfigDict(
+        env_prefix="SONARA_", env_file=".env", extra="ignore", env_ignore_empty=True
+    )
 
     # --- Runtime -------------------------------------------------------------------------
     environment: Literal["production", "development", "test"] = "production"

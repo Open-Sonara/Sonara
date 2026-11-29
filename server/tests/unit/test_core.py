@@ -218,6 +218,24 @@ def test_rate_limiter_blocks_after_limit() -> None:
     limiter.check(limit)
 
 
+# --- settings ----------------------------------------------------------------------------------
+
+
+def test_empty_environment_variables_count_as_unset(monkeypatch: pytest.MonkeyPatch) -> None:
+    # docker-compose.yml passes optional settings left blank in .env as empty strings.
+    from sonara.core.config import Settings
+
+    for name in ("SECRET_KEY", "SETUP_TOKEN", "PUBLIC_URL", "DEMO_PLAYLIST", "TIDAL_COUNTRY", "LOG_LEVEL"):
+        monkeypatch.setenv(f"SONARA_{name}", "")
+    settings = Settings(_env_file=None)
+    assert settings.secret_key is None  # a key is generated and kept in the data folder
+    assert settings.setup_token is None  # the setup wizard doesn't ask for a token
+    assert settings.public_url is None
+    assert settings.demo_playlist is None
+    assert settings.tidal_country == "US"
+    assert settings.log_level == "INFO"
+
+
 # --- secret key & credential encryption ------------------------------------------------------------------------
 
 

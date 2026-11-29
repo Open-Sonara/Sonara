@@ -4,6 +4,11 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-11-28
+
+### Fixed
+- The Compose deployment didn't start when `SONARA_SECRET_KEY` was left blank in `.env`, which is the default. Compose passes blank settings as empty strings, and the server refused the empty key as too short. Blank settings now count as unset. This also stops a blank `SONARA_SETUP_TOKEN` from making the setup wizard ask for a token.
+
 ## [1.0.0] - 2026-11-28
 
 The first release: everything below, from the server foundation (Phase 1) to customizing everything (Phase 26).

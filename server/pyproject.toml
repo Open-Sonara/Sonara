@@ -1,6 +1,6 @@
 [project]
 name = "sonara"
-version = "1.0.0"
+version = "1.0.1"
 description = "Sonara — a self-hosted music streaming and library management server."
 readme = "README.md"
 license = "AGPL-3.0-or-later"
