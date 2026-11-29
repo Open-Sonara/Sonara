@@ -35,6 +35,7 @@ import { ModuleFields } from "@/components/modules/extension-surfaces";
 import { useSplitTrack } from "@/components/compilations/use-split-track";
 import { ExternalVersions } from "@/components/discovery/original-card";
 import { formatTime } from "@/lib/compilations/compilations";
+import { ModuleSlot } from "@/components/modules/slots";
 
 // --- track page ---------------------------------------------------------------------------------------------------
 
@@ -109,6 +110,7 @@ export function TrackPage({ trackId }: { trackId: string }) {
       <TrackVersionsPanel trackId={t.id} title={t.title} track={t} />
       <ExternalVersions trackId={t.id} />
       <ModuleFields entityType="track" entityId={t.id} />
+      <ModuleSlot slot="track.details" context={{ track_id: t.id }} />
     </div>
   );
 }

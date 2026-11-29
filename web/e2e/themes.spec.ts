@@ -210,11 +210,14 @@ test.describe("waveform seek bar", () => {
     try {
       await page.goto("/settings/appearance");
       const toggle = page.getByRole("switch", { name: "Waveform progress bar" });
-      const on = before.preferences?.waveform_seek !== false;
+      // Phase 26: the switch is the seek bar override (off = plain), in preferences.appearance.
+      const seekStyle = (p: { preferences: Record<string, unknown> }) =>
+        (p.preferences?.appearance as { overrides?: { seek_bar?: { style?: string } } } | undefined)?.overrides?.seek_bar?.style ?? (p.preferences?.waveform_seek === false ? "plain" : undefined);
+      const on = !["plain", "thin"].includes(seekStyle(before) ?? "");
       await expect(toggle).toHaveAttribute("aria-checked", String(on));
       await toggle.click();
       await expect(toggle).toHaveAttribute("aria-checked", String(!on));
-      await expect.poll(async () => ((await (await page.request.get("/api/v1/me/preferences")).json()) as { preferences: Record<string, unknown> }).preferences.waveform_seek).toBe(!on);
+      await expect.poll(async () => seekStyle((await (await page.request.get("/api/v1/me/preferences")).json()) as { preferences: Record<string, unknown> }) === "plain").toBe(on);
     } finally {
       const { theme_id: _themeId, ...rest } = before;
       void _themeId;
@@ -284,6 +287,20 @@ test.describe("the Sonara registry (answered here)", () => {
       installed = { id, body: route.request().postDataJSON() };
       return json(route, { action: "installed", theme: { id, name: "Nocturne", version: "1.0.0" } });
     });
+    // Phase 26: the release is checked first (parts, contrast, required modules); this one needs no modules.
+    await page.route(/\/api\/v1\/registry\/themes\/([^/]+)\/preview/, (route) =>
+      json(route, {
+        id: "io.github.open-sonara.nocturne",
+        name: "Nocturne",
+        version: "1.0.0",
+        official: true,
+        manifest_sha256: "a".repeat(64),
+        components: null,
+        contrast: { dark: { ok: true, checks: [{ foreground: "text", background: "background", ratio: 15.2, minimum: 4.5, ok: true }], warnings: [] } },
+        requires: [],
+        suggests: [],
+      }),
+    );
     await page.goto("/settings/themes");
     const list = page.getByTestId("registry-themes");
     const nocturne = list.locator('[data-theme-id="io.github.open-sonara.nocturne"]');
@@ -293,7 +310,11 @@ test.describe("the Sonara registry (answered here)", () => {
     await nocturne.getByRole("button", { name: "Releases" }).click();
     await expect(nocturne.getByRole("list", { name: "Releases of Nocturne" })).toContainText("1.0.0");
     await nocturne.getByTestId("registry-theme-install").click();
+    const dialog = page.getByTestId("registry-theme-dialog");
+    await expect(dialog.getByTestId("contrast-report")).toContainText("Readable");
+    await dialog.getByTestId("registry-theme-confirm").click();
     await expect(page.getByText("Nocturne is installed.")).toBeVisible();
+    await expect(dialog).toHaveCount(0);
     expect(installed).toEqual({ id: "io.github.open-sonara.nocturne", body: {} });
   });
 

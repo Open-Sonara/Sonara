@@ -44,6 +44,7 @@ import { cn } from "@/lib/utils";
 import { usePlaybackSettings } from "@/stores/playback-settings-store";
 import { usePlayerStore } from "@/stores/player-store";
 import { ToneBadge } from "@/components/ui/tone-badge";
+import { useDemoRestriction } from "@/lib/auth/use-demo";
 import { ProcessDialog, useWritableRoots } from "./process-dialog";
 import { Timeline } from "./timeline";
 
@@ -401,6 +402,8 @@ function Report({ imp }: { imp: CompilationImport }) {
 export function CompilationEditor({ id }: { id: string }) {
   const queryClient = useQueryClient();
   const formats = usePlaybackSettings((s) => s.formats);
+  // Demo guests can edit chapters, not make tracks (they'd appear in everyone's library).
+  const processDemo = useDemoRestriction("shared_changes");
   const query = useQuery({
     queryKey: compilationKey(id),
     queryFn: () => compilationsApi.get(id),
@@ -518,7 +521,7 @@ export function CompilationEditor({ id }: { id: string }) {
     if (a && preview) a.currentTime = ms / 1000;
   };
   const downloading = c.source.status === "downloading";
-  const processBlock = downloading ? "The recording is still downloading." : dirty ? "Save the chapters first." : Object.keys(problems).length ? "Fix the chapters first." : chapters.filter((x) => !x.excluded).length === 0 ? "Add at least one chapter that isn’t excluded." : null;
+  const processBlock = processDemo ? processDemo : downloading ? "The recording is still downloading." : dirty ? "Save the chapters first." : Object.keys(problems).length ? "Fix the chapters first." : chapters.filter((x) => !x.excluded).length === 0 ? "Add at least one chapter that isn’t excluded." : null;
 
   return (
     <div className="grid min-w-0 gap-5 pt-4" data-testid="compilation-editor">

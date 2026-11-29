@@ -34,8 +34,10 @@ import {
   visibleEntries,
   type SourceFilter,
 } from "@/lib/modules/directory";
+import { isStaticModule } from "@/lib/modules/modules";
 import { cn } from "@/lib/utils";
 import { formatDate, formatDateTime } from "@/lib/utils/format";
+import { PermissionText } from "./permission-text";
 
 export const REGISTRY_KEY = ["modules", "registry"] as const;
 
@@ -140,10 +142,21 @@ function InstallDialog({ entry, release, onClose }: { entry: DirectoryEntry; rel
   const target = release ?? entry.releases.find((r) => r.version === entry.latest_compatible) ?? null;
   const updating = Boolean(entry.installed_version);
   const review = reviewBadge(entry.security_review);
+  const directory = installDirectory(entry.directory);
+  // What the release asks for, checked like an install (checksum, signature, compatibility); nothing is registered.
+  const preview = useQuery({
+    queryKey: [...REGISTRY_KEY, "preview", entry.id, target?.version ?? null, directory ?? null],
+    queryFn: () => modulesApi.previewFromRegistry(entry.id, { ...(target ? { version: target.version } : {}), ...(directory ? { directory } : {}) }),
+    enabled: Boolean(target),
+    retry: false,
+    staleTime: 60_000,
+  });
+  const interfaceOnly = preview.data ? isStaticModule(preview.data.manifest) : false;
   const install = useMutation({
-    mutationFn: () => modulesApi.installFromRegistry(entry.id, { ...(release ? { version: release.version } : {}), ...(installDirectory(entry.directory) ? { directory: installDirectory(entry.directory) } : {}) }),
+    mutationFn: () => modulesApi.installFromRegistry(entry.id, { ...(release ? { version: release.version } : {}), ...(directory ? { directory } : {}) }),
     onSuccess: (r) => {
-      void queryClient.invalidateQueries({ queryKey: ["modules"] });
+      // Not the release previews: each one makes the server download and check the manifest again.
+      void queryClient.invalidateQueries({ queryKey: ["modules"], predicate: (q) => !q.queryKey.includes("preview") });
       toast.success(r.action === "updated" ? `${r.module.name} is now on version ${r.module.version}. Review any new permissions.` : `${r.module.name} is registered, switched off. Review its permissions, then enable it.`);
       onClose();
       router.push(`/settings/modules/${encodeURIComponent(r.module.id)}`);
@@ -163,11 +176,43 @@ function InstallDialog({ entry, release, onClose }: { entry: DirectoryEntry; rel
           </DialogDescription>
         </DialogHeader>
         <div className="grid gap-2 text-sm">
-          <p>
-            Sonara doesn’t run containers: you run the module’s image yourself, next to Sonara.
-            {target?.image ? "" : " This release doesn’t name an image; see its documentation."}
-          </p>
-          {target?.image && (
+          {preview.isPending && target ? (
+            <p className="text-xs text-muted-foreground">Checking the release…</p>
+          ) : interfaceOnly ? (
+            <p data-testid="install-static">
+              {entry.name} is interface only: there’s no service to run. Its files come from the address in its manifest, and Sonara downloads and checks them when you enable it.
+            </p>
+          ) : (
+            <p>
+              Sonara doesn’t run containers: you run the module’s image yourself, next to Sonara.
+              {target?.image ? "" : " This release doesn’t name an image; see its documentation."}
+            </p>
+          )}
+          {preview.isError && (
+            <p className="text-xs text-muted-foreground" data-testid="install-preview-problem">
+              Couldn’t check the release first: {errorMessage(preview.error, "the directory didn’t answer.")}
+            </p>
+          )}
+          {preview.data && (
+            <section className="grid gap-1" aria-labelledby={`install-permissions-${entry.id}`} data-testid="install-permissions">
+              <h3 id={`install-permissions-${entry.id}`} className="text-sm font-semibold">
+                Permissions it asks for
+              </h3>
+              {preview.data.permissions.length === 0 ? (
+                <p className="text-sm text-muted-foreground">None.</p>
+              ) : (
+                <ul className="grid gap-1">
+                  {preview.data.permissions.map((p) => (
+                    <li key={p.id}>
+                      <PermissionText id={p.id} description={p.description} />
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {!preview.data.compatible && preview.data.problems.length > 0 && <p className="text-xs text-destructive">{preview.data.problems.join(" ")}</p>}
+            </section>
+          )}
+          {!interfaceOnly && target?.image && (
             <div className="flex min-w-0 flex-wrap items-center gap-2">
               <code className="min-w-0 flex-1 rounded-lg border bg-background/60 px-2 py-1 font-mono text-xs break-all">{target.image_digest ? `${target.image}@${target.image_digest}` : target.image}</code>
               <CopyButton value={target.image_digest ? `${target.image}@${target.image_digest}` : target.image} label="Copy the image" className="h-8" />

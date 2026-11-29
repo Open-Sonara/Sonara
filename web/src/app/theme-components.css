@@ -1,0 +1,453 @@
+/*
+ * Phase 26: theme components. A theme (and a person's overrides) picks a built-in variant for every part of the
+ * interface; ThemeBridge paints the choice as data attributes and variables on <html> (lib/theme/components.ts →
+ * componentAttributes), and the inline theme script restores them from the cache before the first paint. Only
+ * non-default values are styled here, so without attributes the interface is Sonara's own look.
+ *
+ * Rules that must beat Tailwind utilities are unlayered (unlayered CSS wins over every layer); rules that should
+ * yield to an element's own utility classes (explicitly colored borders) live in `@layer components`.
+ * People's reduced-motion setting always wins over `effects.motion`.
+ */
+
+:root {
+  --glow: var(--brand);
+  --player-bg: var(--sidebar);
+  --panel-bg: var(--sidebar);
+  --waveform-played: var(--brand);
+  --waveform-rest: color-mix(in oklab, var(--muted-foreground) 35%, transparent);
+}
+
+/* --- typography ------------------------------------------------------------------------------------------------ */
+
+html[data-ui-scale="custom"] {
+  font-size: calc(100% * var(--ui-scale, 1));
+}
+html[data-heading-font]:not([data-heading-font="theme"]) :is(h1, h2, h3) {
+  font-family: var(--heading-font);
+}
+html[data-heading-weight]:not([data-heading-weight="theme"]) :is(h1, h2) {
+  font-weight: var(--heading-weight);
+}
+html[data-letter-spacing="tight"] body {
+  letter-spacing: -0.012em;
+}
+html[data-letter-spacing="wide"] body {
+  letter-spacing: 0.02em;
+}
+html[data-uppercase-labels="on"] :is(label, [data-slot="label"], legend, [data-ui-label]) {
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+/* --- icons ----------------------------------------------------------------------------------------------------- */
+
+html:is([data-icons="thin"], [data-icons="bold"]) svg.lucide {
+  stroke-width: var(--icon-stroke);
+}
+
+/* --- buttons (the default, accent-colored variant carries the style; every variant the shape) --------------- */
+
+html[data-buttons-shape="pill"] [data-slot="button"]:not([data-variant="link"]) {
+  border-radius: 9999px;
+}
+html[data-buttons-shape="square"] [data-slot="button"]:not([data-variant="link"]):not([class*="rounded-full"]) {
+  border-radius: min(calc(var(--radius) * 0.3), 4px);
+}
+html[data-buttons-style="soft"] [data-slot="button"][data-variant="default"] {
+  background-color: color-mix(in oklab, var(--brand) 22%, var(--surface));
+  color: var(--foreground);
+}
+html[data-buttons-style="soft"] [data-slot="button"][data-variant="default"]:hover {
+  background-color: color-mix(in oklab, var(--brand) 32%, var(--surface));
+}
+html[data-buttons-style="outline"] [data-slot="button"][data-variant="default"] {
+  background-color: transparent;
+  border-color: var(--brand);
+  color: var(--foreground);
+}
+html[data-buttons-style="outline"] [data-slot="button"][data-variant="default"]:hover {
+  background-color: color-mix(in oklab, var(--brand) 14%, transparent);
+}
+
+/* --- effects --------------------------------------------------------------------------------------------------- */
+
+html[data-glow="soft"] :is([data-slot="button"][data-variant="default"], [data-card-play]) {
+  box-shadow: 0 0 16px -2px color-mix(in oklab, var(--glow) 50%, transparent);
+}
+html[data-glow="strong"] :is([data-slot="button"][data-variant="default"], [data-card-play]) {
+  box-shadow: 0 0 24px 0 color-mix(in oklab, var(--glow) 75%, transparent);
+}
+html[data-glow="soft"] [data-app-sidebar] a[aria-current="page"] {
+  box-shadow: 0 0 14px -4px color-mix(in oklab, var(--glow) 55%, transparent);
+}
+html[data-glow="strong"] [data-app-sidebar] a[aria-current="page"] {
+  box-shadow: 0 0 20px -2px color-mix(in oklab, var(--glow) 75%, transparent);
+}
+html[data-glow="soft"] [data-seek-played] {
+  filter: drop-shadow(0 0 3px color-mix(in oklab, var(--glow) 60%, transparent));
+}
+html[data-glow="strong"] [data-seek-played] {
+  filter: drop-shadow(0 0 5px var(--glow));
+}
+
+html[data-blur="on"]
+  :is(
+    [data-slot="popover-content"],
+    [data-slot="dropdown-menu-content"],
+    [data-slot="dropdown-menu-sub-content"],
+    [data-slot="context-menu-content"],
+    [data-slot="context-menu-sub-content"],
+    [data-slot="select-content"],
+    [data-slot="dialog-content"],
+    [data-slot="alert-dialog-content"],
+    [data-slot="sheet-content"]
+  ) {
+  background-color: color-mix(in oklab, var(--popover) 80%, transparent);
+  -webkit-backdrop-filter: blur(20px) saturate(1.4);
+  backdrop-filter: blur(20px) saturate(1.4);
+}
+html[data-blur="on"] [data-testid="right-panel"] {
+  background-color: color-mix(in oklab, var(--panel-bg) 82%, transparent);
+  -webkit-backdrop-filter: blur(20px) saturate(1.3);
+  backdrop-filter: blur(20px) saturate(1.3);
+}
+
+@layer components {
+  html[data-borders="strong"] *,
+  html[data-borders="strong"] ::before,
+  html[data-borders="strong"] ::after {
+    border-color: color-mix(in oklab, var(--foreground) 32%, var(--border));
+  }
+}
+html[data-borders="strong"] :is([data-app-sidebar], [data-testid="top-bar"], [data-testid="player-bar"], [data-testid="right-panel"], [data-testid="mobile-tab-bar"]) {
+  border-color: color-mix(in oklab, var(--foreground) 32%, var(--border));
+}
+html[data-borders="none"] :is([data-app-sidebar], [data-testid="top-bar"], [data-testid="player-bar"], [data-testid="right-panel"], [data-testid="mobile-tab-bar"], [data-slot="card"]) {
+  border-color: transparent;
+}
+
+html[data-scrollbars="thin"] * {
+  scrollbar-width: thin;
+}
+
+html[data-motion="none"] *,
+html[data-motion="none"] *::before,
+html[data-motion="none"] *::after {
+  animation: none !important;
+  transition: none !important;
+  scroll-behavior: auto !important;
+}
+
+/* --- the page background (behind the sidebar, the page and the panel) ------------------------------------------ */
+
+html[data-bg="gradient"] [data-app-body] {
+  /* Background → the glow color, blended so text keeps its contrast at the far end. */
+  background-image: linear-gradient(var(--bg-angle, 180deg), var(--background), color-mix(in oklab, var(--glow) 32%, var(--background)));
+}
+html[data-bg="glow"] [data-app-body] {
+  background-image: radial-gradient(ellipse 90% 60% at 50% -10%, color-mix(in oklab, var(--glow) 26%, transparent), transparent 70%);
+}
+
+/* --- sidebar --------------------------------------------------------------------------------------------------- */
+
+html[data-sidebar-style="transparent"] [data-app-sidebar] {
+  background-color: transparent;
+  border-color: transparent;
+}
+html[data-sidebar-style="glass"] [data-app-sidebar] {
+  background-color: color-mix(in oklab, var(--sidebar) 62%, transparent);
+  -webkit-backdrop-filter: blur(18px) saturate(1.3);
+  backdrop-filter: blur(18px) saturate(1.3);
+}
+html[data-sidebar-active="pill"] [data-app-sidebar] a[aria-current="page"] {
+  border-radius: 9999px;
+  background-color: color-mix(in oklab, var(--brand) 18%, transparent);
+}
+html[data-sidebar-active="bar"] [data-app-sidebar] a[aria-current="page"] {
+  background-color: transparent;
+  box-shadow: inset 3px 0 0 var(--brand);
+}
+html[data-sidebar-icons="off"] [data-app-sidebar] [data-nav-icon] {
+  display: none;
+}
+
+/* --- player bar ------------------------------------------------------------------------------------------------ */
+
+[data-testid="player-bar"] {
+  background-color: var(--player-bg);
+}
+html[data-player-bg="blur"] [data-testid="player-bar"] {
+  background-color: color-mix(in oklab, var(--player-bg) 72%, transparent);
+  -webkit-backdrop-filter: blur(20px) saturate(1.4);
+  backdrop-filter: blur(20px) saturate(1.4);
+}
+html[data-player-bg="transparent"] [data-testid="player-bar"] {
+  background-color: transparent;
+  border-color: transparent;
+}
+html[data-player-artwork="square"] [data-player-art] {
+  border-radius: min(calc(var(--radius) * 0.3), 3px);
+}
+html[data-player-artwork="circle"] [data-player-art] {
+  border-radius: 9999px;
+}
+html[data-player-artwork="hidden"] [data-player-art] {
+  display: none;
+}
+
+[data-pb-grid] {
+  grid-template-areas: "info center extras";
+}
+[data-pb-info] {
+  grid-area: info;
+}
+[data-pb-center] {
+  grid-area: center;
+}
+[data-pb-extras] {
+  grid-area: extras;
+}
+html[data-player-layout="centered"] [data-pb-grid] {
+  height: auto;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  grid-template-areas: "info transport extras" "seek seek seek";
+  row-gap: 0.25rem;
+  padding-block: 0.5rem;
+}
+html[data-player-layout="centered"] [data-pb-center] {
+  display: contents;
+}
+html[data-player-layout="centered"] [data-pb-transport] {
+  grid-area: transport;
+}
+html[data-player-layout="centered"] [data-pb-seek] {
+  grid-area: seek;
+  width: 100%;
+}
+html[data-player-layout="centered"] [data-pb-seek] > * {
+  max-width: none;
+}
+html[data-player-layout="compact"] [data-pb-grid] {
+  height: 3.5rem;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1.6fr) auto;
+  grid-template-areas: "info transport seek extras";
+}
+html[data-player-layout="compact"] [data-pb-center] {
+  display: contents;
+}
+html[data-player-layout="compact"] [data-pb-transport] {
+  grid-area: transport;
+}
+html[data-player-layout="compact"] [data-pb-seek] {
+  grid-area: seek;
+  width: 100%;
+}
+html[data-player-layout="compact"] [data-player-art] {
+  width: 2.5rem;
+  height: 2.5rem;
+}
+html[data-player-layout="floating"] [data-testid="player-bar"] {
+  margin: 0 0.75rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: calc(var(--radius) * 1.8);
+  box-shadow: 0 18px 40px -18px rgb(0 0 0 / 0.55), 0 4px 12px -4px rgb(0 0 0 / 0.25);
+  overflow: hidden;
+}
+
+/* --- now playing (the panel and the full-screen player) --------------------------------------------------------- */
+
+html[data-np-artwork="square"] [data-np-art] {
+  border-radius: min(calc(var(--radius) * 0.3), 4px);
+}
+html[data-np-artwork="circle"] [data-np-art],
+html[data-np-artwork="vinyl"] [data-np-art] {
+  border-radius: 9999px;
+}
+html[data-np-artwork="vinyl"] [data-np-art] {
+  box-shadow: 0 0 0 6px #0a0a0a, 0 14px 40px -12px rgb(0 0 0 / 0.6);
+}
+html[data-np-artwork="vinyl"] [data-np-art]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  pointer-events: none;
+  background:
+    radial-gradient(circle, var(--background) 0 3.2%, #0a0a0a 3.4% 9%, transparent 9.3%),
+    repeating-radial-gradient(circle, transparent 0 2px, rgb(0 0 0 / 0.16) 2.6px 3.2px);
+}
+html[data-np-artwork="vinyl"] [data-np-art][data-playing] {
+  animation: sonara-spin 14s linear infinite;
+}
+@keyframes sonara-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+[data-np-panel] {
+  position: relative;
+  isolation: isolate;
+}
+html:is([data-np-bg="artwork_blur"], [data-np-bg="glow"]) [data-np-panel]::before {
+  content: "";
+  position: absolute;
+  inset: -1rem;
+  z-index: -1;
+  pointer-events: none;
+}
+html[data-np-bg="artwork_blur"] [data-np-panel]::before {
+  background-image: var(--np-art, none);
+  background-size: cover;
+  background-position: center;
+  filter: blur(40px) saturate(1.3);
+  opacity: 0.4;
+}
+html[data-np-bg="artwork_blur"] [data-np-panel]::after {
+  content: "";
+  position: absolute;
+  inset: -1rem;
+  z-index: -1;
+  pointer-events: none;
+  background: linear-gradient(to bottom, color-mix(in oklab, var(--panel-bg) 35%, transparent), var(--panel-bg));
+}
+html[data-np-bg="glow"] [data-np-panel]::before {
+  background: radial-gradient(ellipse 80% 55% at 50% 20%, color-mix(in oklab, var(--glow) 30%, transparent), transparent 70%);
+}
+
+/* --- cards ----------------------------------------------------------------------------------------------------- */
+
+[data-card-media] {
+  transition: transform 200ms ease;
+}
+[data-card-art] {
+  transition: box-shadow 200ms ease;
+}
+html[data-cards-radius="custom"] :is([data-card="album"], [data-card="playlist"]) [data-card-art] {
+  border-radius: var(--card-art-radius);
+}
+html[data-cards-artists="rounded"] [data-card="artist"] [data-card-art] {
+  border-radius: calc(var(--radius) * 1.4);
+}
+html[data-cards-artists="square"] [data-card="artist"] [data-card-art] {
+  border-radius: min(calc(var(--radius) * 0.3), 4px);
+}
+html[data-cards-shadow="soft"] [data-card] [data-card-art] {
+  box-shadow: 0 12px 28px -14px rgb(0 0 0 / 0.5), 0 2px 6px -2px rgb(0 0 0 / 0.22);
+}
+html[data-cards-shadow="glow"] [data-card] [data-card-art] {
+  box-shadow: 0 0 26px -6px color-mix(in oklab, var(--glow) 60%, transparent);
+}
+html[data-cards-hover="lift"] [data-card]:is(:hover, :focus-within) [data-card-media] {
+  transform: translateY(-4px);
+}
+html[data-cards-hover="glow"] [data-card]:is(:hover, :focus-within) [data-card-art] {
+  box-shadow: 0 0 30px -2px color-mix(in oklab, var(--glow) 70%, transparent);
+}
+html[data-cards-hover="zoom"] [data-card] [data-card-art] img {
+  transition: transform 300ms ease;
+}
+html[data-cards-hover="zoom"] [data-card]:is(:hover, :focus-within) [data-card-art] img {
+  transform: scale(1.06);
+}
+/* Titles over the artwork: stacked in the card's grid (so the title link still covers the card), on a dark scrim. */
+html[data-cards-titles="overlay"] :is([data-card="album"], [data-card="playlist"]) {
+  grid-template-areas: "stack";
+}
+html[data-cards-titles="overlay"] :is([data-card="album"], [data-card="playlist"]) > * {
+  grid-area: stack;
+}
+html[data-cards-titles="overlay"] :is([data-card="album"], [data-card="playlist"]) [data-card-titles] {
+  align-self: end;
+  z-index: 1;
+  padding: 2.25rem 0.625rem 0.5rem;
+  color: #fff;
+  background: linear-gradient(to top, rgb(0 0 0 / 0.82), rgb(0 0 0 / 0.7) 55%, transparent);
+  border-radius: 0 0 var(--card-art-radius, var(--radius)) var(--card-art-radius, var(--radius));
+}
+html[data-cards-titles="overlay"] [data-card-titles] .text-muted-foreground {
+  color: rgb(255 255 255 / 0.86);
+}
+html[data-cards-titles="overlay"] [data-card-play] {
+  top: 0.5rem;
+  bottom: auto;
+}
+html[data-cards-hover="lift"][data-cards-titles="overlay"] [data-card]:is(:hover, :focus-within) [data-card-titles] {
+  transform: translateY(-4px);
+}
+
+/* --- track rows ------------------------------------------------------------------------------------------------ */
+
+html[data-rows-striped="on"] [data-testid="track-row"]:nth-child(even of [data-testid="track-row"]) {
+  background-color: color-mix(in oklab, var(--foreground) 4%, transparent);
+}
+html[data-rows-artwork="off"] [data-row-artwork] {
+  display: none;
+}
+html[data-rows-numbers="off"] [data-row-number] {
+  visibility: hidden;
+}
+html[data-rows-hover="outline"] [data-testid="track-row"]:is(:hover, :focus-visible) {
+  background-color: transparent;
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--foreground) 28%, var(--border));
+}
+
+/* --- page headers ---------------------------------------------------------------------------------------------- */
+
+[data-page-header] {
+  position: relative;
+  isolation: isolate;
+}
+html:is([data-headers="gradient"], [data-headers="glow"], [data-headers="artwork_blur"]) [data-page-header]::before {
+  content: "";
+  position: absolute;
+  inset: -0.5rem -1rem 0;
+  z-index: -1;
+  pointer-events: none;
+  border-radius: calc(var(--radius) * 1.8);
+}
+html[data-headers="gradient"] [data-page-header]::before,
+html[data-headers="artwork_blur"] [data-page-header]:not([data-has-art])::before {
+  background: linear-gradient(180deg, color-mix(in oklab, var(--glow) 22%, transparent), transparent);
+}
+html[data-headers="glow"] [data-page-header]::before {
+  background: radial-gradient(ellipse 70% 90% at 15% 0%, color-mix(in oklab, var(--glow) 30%, transparent), transparent 70%);
+}
+html[data-headers="glow"] [data-page-header] h1 {
+  text-shadow: 0 0 28px color-mix(in oklab, var(--glow) 45%, transparent);
+}
+html[data-headers="artwork_blur"] [data-page-header][data-has-art]::before {
+  background-image: var(--header-art);
+  background-size: cover;
+  background-position: center;
+  filter: blur(48px) saturate(1.3);
+  opacity: 0.45;
+  overflow: hidden;
+}
+html[data-headers="artwork_blur"] [data-page-header][data-has-art]::after {
+  content: "";
+  position: absolute;
+  inset: -0.5rem -1rem 0;
+  z-index: -1;
+  pointer-events: none;
+  border-radius: calc(var(--radius) * 1.8);
+  background: linear-gradient(to bottom, color-mix(in oklab, var(--background) 30%, transparent), var(--background));
+}
+
+/* --- reduced motion: people's setting wins, and the theme's "reduced" keeps colors but drops movement ---------- */
+
+html[data-motion="reduced"] :is([data-card-media], [data-card-art] img, [data-card-titles]),
+html[data-motion="reduced"] [data-card]:is(:hover, :focus-within) :is([data-card-media], [data-card-art] img, [data-card-titles]) {
+  transform: none !important;
+}
+html[data-motion="reduced"] [data-np-art] {
+  animation: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-card]:is(:hover, :focus-within) :is([data-card-media], [data-card-art] img, [data-card-titles]) {
+    transform: none !important;
+  }
+  [data-np-art] {
+    animation: none !important;
+  }
+}

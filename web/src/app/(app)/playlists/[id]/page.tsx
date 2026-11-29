@@ -9,6 +9,8 @@ import { toast } from "sonner";
 import { CollectionActions } from "@/components/library/collection-actions";
 import { PlaylistEntryList } from "@/components/playlists/playlist-entries";
 import { PlaylistCover } from "@/components/playlists/playlist-grid";
+import { ModuleSlot } from "@/components/modules/slots";
+import { headerArt } from "@/lib/theme/header-art";
 import { EditPlaylistDialog } from "@/components/playlists/playlist-dialogs";
 import { PlaylistActivityPanel, PlaylistMembersPanel } from "@/components/playlists/playlist-social";
 import { ShareDialog } from "@/components/playlists/share-dialog";
@@ -289,7 +291,7 @@ export default function PlaylistPage() {
 
   return (
     <div className="grid min-w-0 gap-6 pt-6">
-      <header className="grid gap-6">
+      <header className="grid gap-6" {...headerArt(playlist.artwork_url ?? playlist.cover_urls[0])}>
         <div className="flex min-w-0 flex-col gap-6 sm:flex-row sm:items-end">
           <PlaylistCover playlist={playlist} size={512} className="aspect-square w-48 shadow-2xl sm:w-56" />
           <div className="grid min-w-0 gap-2">
@@ -381,6 +383,7 @@ export default function PlaylistPage() {
           }
         />
       </header>
+      <ModuleSlot slot="playlist.header" context={{ playlist_id: playlist.id }} />
 
       {smart && <SmartPlaylistPanel id={id} isOwner={playlist.is_owner} />}
       {managed && (
@@ -525,6 +528,7 @@ export default function PlaylistPage() {
 
         </TabsContent>
       </Tabs>
+      <ModuleSlot slot="playlist.footer" context={{ playlist_id: playlist.id }} />
 
       {canManage && <EditPlaylistDialog playlist={playlist} open={editing} onOpenChange={setEditing} />}
       {a.canShare && <ShareDialog playlist={playlist} open={sharing} onOpenChange={setSharing} />}

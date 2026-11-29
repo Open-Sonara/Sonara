@@ -6,7 +6,9 @@ import { Suspense } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { KeyRound } from "lucide-react";
 import { AuthCard } from "@/components/auth/auth-card";
+import { DemoEndedNote, DemoEntry } from "@/components/auth/demo-entry";
 import { FormAlert } from "@/components/auth/form-alert";
+import { LoginBackground } from "@/components/auth/login-background";
 import { LoginForm } from "@/components/auth/login-form";
 import { Gate } from "@/components/layout/gate";
 import { CenteredCardSkeleton } from "@/components/layout/skeletons";
@@ -58,6 +60,7 @@ function LoginView() {
     <AuthCard
       title="Sign in to Sonara"
       description="Welcome back."
+      backdrop={<LoginBackground />}
       footer={
         info.data?.registration_open ? (
           <>
@@ -79,7 +82,9 @@ function LoginView() {
       {/* The gate redirects to ?next= (or home) as soon as the session is stored. */}
       <Suspense>
         <SingleSignOnError />
+        <DemoEndedNote />
       </Suspense>
+      <DemoEntry />
       <LoginForm />
       <Suspense>
         <SingleSignOn />

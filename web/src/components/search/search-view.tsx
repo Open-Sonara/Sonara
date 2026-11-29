@@ -18,6 +18,7 @@ import { queryWithoutChip, smartPlaylistHref } from "@/lib/discovery/discovery";
 import { useCanCreatePlaylists } from "@/lib/library/use-playlists";
 import { cn } from "@/lib/utils";
 import { useDebouncedValue } from "@/lib/utils/use-debounced-value";
+import { ModuleSlot } from "@/components/modules/slots";
 
 const RESULT_SELECTOR = "[data-testid=track-row], [data-testid=album-card] a[href], [data-testid=artist-card] a[href], [data-search-result]";
 
@@ -238,6 +239,7 @@ export function SearchView() {
   return (
     <div className="grid min-w-0 gap-6 pt-4">
       <h1 className="sr-only">Search</h1>
+      <ModuleSlot slot="search.top" />
       <div className="relative max-w-2xl" role="search">
         <Search className="pointer-events-none absolute left-3 top-1/2 z-10 size-5 -translate-y-1/2 text-muted-foreground" aria-hidden />
         <Input

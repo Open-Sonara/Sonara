@@ -28,7 +28,7 @@ export function NowPlayingInfo({
   if (!track) {
     return (
       <div className={cn("flex min-w-0 items-center gap-3", className)}>
-        <Artwork src={null} className={cn("size-12", artworkClassName)} />
+        <Artwork src={null} className={cn("size-12", artworkClassName)} dataAttrs={{ "data-player-art": "" }} />
         <div className="min-w-0">
           <p className="truncate text-sm font-medium">{remote ? `Nothing playing on ${remote.name}` : "Nothing playing"}</p>
           <p className="truncate text-xs text-muted-foreground">
@@ -41,7 +41,7 @@ export function NowPlayingInfo({
 
   return (
     <div className={cn("flex min-w-0 items-center gap-3", className)} data-testid="now-playing">
-      <Artwork src={track.artwork_url} size={128} className={cn("size-12", artworkClassName)} sizes="48px" />
+      <Artwork src={track.artwork_url} size={128} className={cn("size-12", artworkClassName)} sizes="48px" dataAttrs={{ "data-player-art": "" }} />
       <div className="min-w-0">
         {linked && track.album ? (
           <Link

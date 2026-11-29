@@ -6,7 +6,9 @@ import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import { FormAlert } from "@/components/auth/form-alert";
+import { DemoAware } from "@/components/demo/demo-reason";
 import { SettingsSection } from "@/components/settings/settings-section";
+import { useDemoRestriction } from "@/lib/auth/use-demo";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -126,14 +128,19 @@ function ConnectActions({ status, label }: { status: TidalStatus; label: string 
     },
     onError: (error) => toast.error(tidalErrorMessage(error, "Couldn’t start the TIDAL sign-in.")),
   });
+  const demo = useDemoRestriction("account");
   return (
     <div className="grid gap-4">
       <div>
-        <Button type="button" onClick={() => connect.mutate()} disabled={connect.isPending || connect.isSuccess} data-testid="tidal-connect">
-          <Plug aria-hidden /> {connect.isPending || connect.isSuccess ? "Opening TIDAL…" : label}
-        </Button>
+        <DemoAware feature="account">
+          {(demo) => (
+            <Button type="button" onClick={() => connect.mutate()} disabled={connect.isPending || connect.isSuccess || demo.disabled} aria-describedby={demo["aria-describedby"]} data-testid="tidal-connect">
+              <Plug aria-hidden /> {connect.isPending || connect.isSuccess ? "Opening TIDAL…" : label}
+            </Button>
+          )}
+        </DemoAware>
       </div>
-      <PasteCallback redirectUri={status.redirect_uri} />
+      {!demo && <PasteCallback redirectUri={status.redirect_uri} />}
     </div>
   );
 }

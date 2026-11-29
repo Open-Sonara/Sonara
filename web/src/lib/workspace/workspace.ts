@@ -159,6 +159,9 @@ export const DESTINATION_ROUTES: Record<string, string> = {
   "admin-backups": "/settings/backups",
   "admin-security": "/settings/sso",
   "admin-modules": "/settings/modules",
+  // Phase 26 destinations
+  "admin-themes": "/settings/themes",
+  templates: "/templates",
   "settings-event-webhooks": "/settings/developer#event-webhooks",
 };
 

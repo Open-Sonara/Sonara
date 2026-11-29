@@ -14,21 +14,27 @@ import { EmptyState, ErrorState } from "@/components/ui/states";
 import { modulesApi } from "@/lib/api/endpoints";
 import { errorMessage, isApiError } from "@/lib/api/errors";
 import type { ManifestReport, ManifestSource, ModuleSummary } from "@/lib/api/types";
-import { eventLabel, HEALTH_LABELS, healthTone, STATUS_LABELS, statusTone } from "@/lib/modules/modules";
+import { eventLabel, HEALTH_LABELS, healthTone, isStaticModule, STATUS_LABELS, statusTone } from "@/lib/modules/modules";
 import { ToneBadge } from "@/components/ui/tone-badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ModuleDirectoryView, useRegistry } from "./module-directory";
 import { EMPTY_MANIFEST, ManifestErrorList, manifestErrors, ManifestInput, manifestSource, type ManifestDraft } from "./manifest-input";
+import { PermissionText } from "./permission-text";
 
 export const MODULES_KEY = ["modules", "admin"] as const;
 export const MODULES_DOCS_URL = "https://github.com/Open-Sonara/Sonara-Docs/blob/main/MODULES.md";
 
-export function ModuleChips({ module }: { module: Pick<ModuleSummary, "status" | "health" | "official"> }) {
+export function ModuleChips({ module }: { module: Pick<ModuleSummary, "status" | "health" | "official"> & { runtime?: string | null } }) {
   return (
     <span className="flex flex-wrap items-center gap-1.5">
       <ToneBadge tone={statusTone(module.status)}>{STATUS_LABELS[module.status] ?? module.status}</ToneBadge>
       <ToneBadge tone={healthTone(module.health)}>{HEALTH_LABELS[module.health] ?? module.health}</ToneBadge>
       <ToneBadge tone="neutral">{module.official ? "Official" : "Community"}</ToneBadge>
+      {isStaticModule(module) && (
+        <span title="Interface only: it has no service to run" className="inline-flex">
+          <ToneBadge tone="neutral">No service</ToneBadge>
+        </span>
+      )}
     </span>
   );
 }
@@ -45,6 +51,11 @@ export function ManifestReview({ report }: { report: ManifestReport }) {
         <p className="font-mono text-xs text-muted-foreground">{m.id}</p>
         {m.description && <p className="text-sm text-pretty">{m.description}</p>}
         {(m.author || m.license) && <p className="text-xs text-muted-foreground">{[m.author && `By ${m.author}`, m.license && `License: ${m.license}`].filter(Boolean).join(" · ")}</p>}
+        {isStaticModule(m) && (
+          <p className="text-sm text-muted-foreground" data-testid="manifest-static">
+            Interface only: there’s no service to run. Its files are downloaded from the address in its manifest and checked when it’s enabled.
+          </p>
+        )}
       </div>
       {report.compatible ? (
         <p className="flex items-center gap-2 text-sm text-success" data-testid="manifest-compatible">
@@ -80,7 +91,7 @@ export function ManifestReview({ report }: { report: ManifestReport }) {
           <ul className="grid gap-1">
             {report.permissions.map((p) => (
               <li key={p.id} className="text-sm">
-                <code className="font-mono text-xs">{p.id}</code> <span className="text-muted-foreground">{p.description}</span>
+                <PermissionText id={p.id} description={p.description} />
               </li>
             ))}
           </ul>

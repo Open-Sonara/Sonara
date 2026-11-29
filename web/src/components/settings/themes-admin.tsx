@@ -1,13 +1,16 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { BookOpen, ChevronDown, Download, ExternalLink, FileJson, ShieldCheck, Trash2, Upload } from "lucide-react";
+import { AlertTriangle, BookOpen, ChevronDown, Download, ExternalLink, FileJson, ShieldCheck, Trash2, Upload } from "lucide-react";
+import Link from "next/link";
 import { useRef, useState } from "react";
 import { toast } from "sonner";
 import { THEMES_KEY } from "@/components/layout/theme-bridge";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { CopyButton } from "@/components/ui/copy-button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { EmptyState, ErrorState, ListSkeleton } from "@/components/ui/states";
@@ -16,8 +19,9 @@ import { Textarea } from "@/components/ui/textarea";
 import { ToneBadge } from "@/components/ui/tone-badge";
 import { registryApi, themesApi } from "@/lib/api/endpoints";
 import { errorMessage, isApiError } from "@/lib/api/errors";
-import type { ContrastReport, RegistryTheme, Theme, ThemeCheckResult } from "@/lib/api/types";
+import type { ContrastReport, RegistryTheme, RegistryThemeInstall, Theme, ThemeCheckResult, ThemeComponents, ThemeRequirement } from "@/lib/api/types";
 import { compatibilityText, PROJECT_REGISTRY, reviewBadge, safeLink, sourceBadge } from "@/lib/modules/directory";
+import { canInstallRequirements, componentsSummary, moduleResultText, requirementBadge, requirementHref, unmetRequirements } from "@/lib/registry/theme-admin";
 import { checkText, swatchColors, themeModesLabel, themeProblems } from "@/lib/theme/themes";
 import { cn } from "@/lib/utils";
 import { formatDate } from "@/lib/utils/format";
@@ -64,7 +68,63 @@ export function ContrastReportView({ contrast }: { contrast: Partial<Record<"dar
   );
 }
 
-function InstalledTheme({ theme }: { theme: Theme }) {
+/** What a theme changes from Sonara's own look ("Seek bar: mirrored"), or a note that it's colors only. */
+function PartsSummary({ components, defaults, quiet = false }: { components: Partial<ThemeComponents> | undefined; defaults: ThemeComponents | undefined; quiet?: boolean }) {
+  if (!components || !defaults) return null;
+  const parts = componentsSummary(components, defaults);
+  if (quiet && parts.length === 0) return null;
+  return (
+    <div className="grid gap-1" data-testid="theme-parts">
+      <p className="text-xs font-medium text-muted-foreground">Parts it changes</p>
+      {parts.length === 0 ? (
+        <p className="text-sm text-muted-foreground">None: every part keeps Sonara’s own look; it changes colors, radius and font.</p>
+      ) : (
+        <ul className="flex flex-wrap gap-x-3 gap-y-1 text-sm">
+          {parts.map((p) => (
+            <li key={p.part}>
+              <span className="font-medium">{p.label}:</span> {p.text}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+/** The modules a theme uses, with their status here and a link to each (its page, or the directory). */
+function ThemeRequirements({ theme, requires }: { theme: Pick<Theme, "name">; requires: ThemeRequirement[] }) {
+  if (requires.length === 0) return null;
+  const unmet = unmetRequirements(requires);
+  return (
+    <div className="grid gap-1.5" data-testid="theme-requires">
+      <p className="text-xs font-medium text-muted-foreground">Modules it uses</p>
+      <ul className="grid gap-1">
+        {requires.map((r) => {
+          const badge = requirementBadge(r);
+          return (
+            <li key={r.id} className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-sm" data-testid="theme-requirement" data-status={r.status}>
+              <Link href={requirementHref(r)} className="min-w-0 font-medium text-brand-text underline-offset-4 hover:underline">
+                {r.name ?? r.id}
+              </Link>
+              {r.version && <span className="text-xs text-muted-foreground">{r.version}</span>}
+              <ToneBadge tone={badge.tone}>{badge.label}</ToneBadge>
+              {r.minimum_version && r.status !== "outdated" && <span className="text-xs text-muted-foreground">needs {r.minimum_version} or newer</span>}
+            </li>
+          );
+        })}
+      </ul>
+      {unmet.length > 0 && (
+        <p role="status" className="flex items-start gap-2 text-xs text-warning text-pretty" data-testid="theme-requires-warning">
+          <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+          {theme.name} uses {unmet.length === 1 ? "a module that isn’t" : `${unmet.length} modules that aren’t`} enabled here. The parts that use {unmet.length === 1 ? "it" : "them"} show Sonara’s built-in look until {unmet.length === 1 ? "it’s" : "they’re"}{" "}
+          installed and enabled.
+        </p>
+      )}
+    </div>
+  );
+}
+
+function InstalledTheme({ theme, defaults }: { theme: Theme; defaults: ThemeComponents | undefined }) {
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
   const [removing, setRemoving] = useState(false);
@@ -83,6 +143,8 @@ function InstalledTheme({ theme }: { theme: Theme }) {
   const colors = swatchColors(theme.modes, "dark");
   const failing = Object.values(theme.contrast).some((r) => r && !r.ok);
   const warnings = Object.values(theme.contrast).reduce((n, r) => n + (r?.warnings.length ?? 0), 0);
+  const requires = theme.requires ?? [];
+  const unmet = unmetRequirements(requires);
   return (
     <li className={cn("grid min-w-0 gap-3 rounded-xl border bg-background/40 p-3", !theme.enabled && "border-dashed")} data-testid="installed-theme" data-theme-id={theme.id}>
       <div className="flex min-w-0 flex-wrap items-start gap-3">
@@ -108,6 +170,7 @@ function InstalledTheme({ theme }: { theme: Theme }) {
             {!theme.enabled && <ToneBadge tone="warning">Switched off</ToneBadge>}
             {failing && <ToneBadge tone="bad">Fails contrast</ToneBadge>}
             {!failing && warnings > 0 && <ToneBadge tone="warning">{warnings} warning{warnings === 1 ? "" : "s"}</ToneBadge>}
+            {unmet.length > 0 && <ToneBadge tone="warning">Needs modules</ToneBadge>}
           </p>
           {theme.description && <p className="text-sm text-pretty">{theme.description}</p>}
         </div>
@@ -121,6 +184,8 @@ function InstalledTheme({ theme }: { theme: Theme }) {
           </Button>
         </div>
       </div>
+      <PartsSummary components={theme.components} defaults={defaults} quiet />
+      <ThemeRequirements theme={theme} requires={requires} />
       <div>
         <Button size="sm" variant="ghost" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
           <ChevronDown className={cn("transition-transform motion-reduce:transition-none", open && "rotate-180")} aria-hidden /> Contrast report
@@ -319,20 +384,164 @@ export function RegistryNotConfigured() {
   );
 }
 
-function RegistryThemeRow({ entry }: { entry: RegistryTheme }) {
+/**
+ * Installing a registry theme: the release is checked first (its parts, contrast and the modules it needs), then
+ * installed, optionally with the modules it requires. Modules installed that way still wait for their permissions
+ * to be reviewed, and still have to be enabled.
+ */
+function RegistryThemeDialog({ entry, version, onClose }: { entry: RegistryTheme; version: string | null; onClose: () => void }) {
   const queryClient = useQueryClient();
-  const [open, setOpen] = useState(false);
+  const themes = useQuery({ queryKey: THEMES_KEY, queryFn: themesApi.list });
+  const preview = useQuery({
+    queryKey: ["registry", "theme-preview", entry.id, version],
+    queryFn: () => registryApi.previewTheme(entry.id, version ?? undefined),
+    retry: false,
+    staleTime: 60_000,
+  });
+  const [withRequirements, setWithRequirements] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  const [result, setResult] = useState<RegistryThemeInstall | null>(null);
+  const offer = preview.data ? canInstallRequirements(preview.data) : false;
   const install = useMutation({
-    mutationFn: (version?: string) => registryApi.installTheme(entry.id, version),
+    mutationFn: () => registryApi.installTheme(entry.id, { ...(version ? { version } : {}), ...(offer && withRequirements ? { with_requirements: true } : {}) }),
     onSuccess: (r) => {
       setProblem(null);
       toast.success(r.action === "updated" ? `${r.theme.name} is updated to ${r.theme.version}.` : `${r.theme.name} is installed. Everyone can choose it in Settings → Appearance.`);
       void queryClient.invalidateQueries({ queryKey: THEMES_KEY });
       void queryClient.invalidateQueries({ queryKey: REGISTRY_CATALOG_KEY });
+      if (r.modules && r.modules.length > 0) {
+        void queryClient.invalidateQueries({ queryKey: ["modules"] });
+        setResult(r);
+      } else onClose();
     },
     onError: (e) => setProblem(isApiError(e) && Object.keys(e.fields).length ? themeProblems(e.fields).map((p) => `${p.label}: ${p.messages.join("; ")}`).join(" ") : errorMessage(e, "Couldn’t install the theme.")),
   });
+  const target = version ?? entry.latest_compatible ?? entry.latest;
+  const updating = Boolean(entry.installed_version);
+  const requires = preview.data?.requires ?? [];
+  const unmet = unmetRequirements(requires);
+  return (
+    <Dialog open onOpenChange={(o) => !o && !install.isPending && onClose()}>
+      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg" data-testid="registry-theme-dialog">
+        <DialogHeader>
+          <DialogTitle>
+            {result ? `${result.theme.name} is installed` : `${updating ? "Update" : "Install"} ${entry.name}${target ? ` ${target}` : ""}?`}
+          </DialogTitle>
+          <DialogDescription>
+            {result
+              ? "The modules it needs are registered switched off. Review their permissions and enable them, and the theme’s parts that use them appear."
+              : `Sonara downloads the release, checks its checksum${entry.official ? " and signature" : ""} and installs it. Nobody’s look changes until they choose it.`}
+          </DialogDescription>
+        </DialogHeader>
+        {result ? (
+          <ul className="grid gap-2" data-testid="registry-theme-modules">
+            {(result.modules ?? []).map((m) => {
+              const outcome = moduleResultText(m);
+              const name = requires.find((r) => r.id === m.id)?.name ?? m.id;
+              const review = m.needs_review ?? [];
+              return (
+                <li key={m.id} className="grid min-w-0 gap-1 rounded-xl border bg-background/40 p-3 text-sm" data-testid="registry-theme-module" data-action={m.action}>
+                  <p className="flex min-w-0 flex-wrap items-center gap-2">
+                    <span className="font-medium break-words">{name}</span>
+                    <ToneBadge tone={outcome.tone}>{outcome.text}</ToneBadge>
+                  </p>
+                  {review.length > 0 ? (
+                    <Link href={`/settings/modules/${encodeURIComponent(m.id)}`} className="w-fit text-sm font-medium text-brand-text underline-offset-4 hover:underline">
+                      Review {review.length === 1 ? "its permission" : `its ${review.length} permissions`} ({review.join(", ")}), then enable it
+                    </Link>
+                  ) : m.action !== "not_in_registry" && m.status !== "enabled" ? (
+                    <Link href={`/settings/modules/${encodeURIComponent(m.id)}`} className="w-fit text-sm font-medium text-brand-text underline-offset-4 hover:underline">
+                      Enable it
+                    </Link>
+                  ) : null}
+                </li>
+              );
+            })}
+          </ul>
+        ) : preview.isPending ? (
+          <Skeleton className="h-40" />
+        ) : preview.isError ? (
+          <p role="alert" className="text-sm text-destructive" data-testid="registry-theme-preview-problem">
+            Couldn’t check this release first: {errorMessage(preview.error, "the registry didn’t answer.")}
+          </p>
+        ) : (
+          <div className="grid gap-4" data-testid="registry-theme-preview">
+            <PartsSummary components={preview.data.components} defaults={themes.data?.defaults} />
+            <ContrastReportView contrast={preview.data.contrast} />
+            {requires.length > 0 && (
+              <section className="grid gap-2" aria-labelledby="theme-preview-requires">
+                <h3 id="theme-preview-requires" className="text-sm font-semibold">
+                  Modules it uses
+                </h3>
+                <ul className="grid gap-1.5">
+                  {requires.map((r) => {
+                    const badge = requirementBadge(r);
+                    return (
+                      <li key={r.id} className="grid min-w-0 gap-0.5 text-sm" data-testid="theme-preview-requirement" data-status={r.status}>
+                        <p className="flex min-w-0 flex-wrap items-center gap-2">
+                          <span className="font-medium break-words">{r.name ?? r.id}</span>
+                          <ToneBadge tone={badge.tone}>{badge.label}</ToneBadge>
+                          {r.in_registry ? <ToneBadge tone={r.official ? "good" : "neutral"}>{r.official ? "Official" : "Community"}</ToneBadge> : <ToneBadge tone="bad">Not in the registry</ToneBadge>}
+                        </p>
+                        <p className="text-xs text-muted-foreground">
+                          {[
+                            r.installed_version && `installed ${r.installed_version}`,
+                            r.minimum_version && `needs ${r.minimum_version} or newer`,
+                            r.in_registry && r.registry_version && `the registry offers ${r.registry_version}`,
+                            r.id,
+                          ]
+                            .filter(Boolean)
+                            .join(" · ")}
+                        </p>
+                      </li>
+                    );
+                  })}
+                </ul>
+                {offer && (
+                  <div className="flex items-start gap-2">
+                    <Checkbox id={`with-requirements-${entry.id}`} checked={withRequirements} onCheckedChange={(v) => setWithRequirements(v === true)} className="mt-0.5" />
+                    <Label htmlFor={`with-requirements-${entry.id}`} className="grid gap-0.5 font-normal">
+                      <span>Also install the required modules</span>
+                      <span className="text-xs text-muted-foreground">From the registry, switched off: you review each module’s permissions and enable it yourself.</span>
+                    </Label>
+                  </div>
+                )}
+                {unmet.length > 0 && !(offer && withRequirements) && (
+                  <p role="status" className="flex items-start gap-2 text-xs text-warning text-pretty">
+                    <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden /> Until {unmet.length === 1 ? "this module is" : "these modules are"} installed and enabled, the parts that use {unmet.length === 1 ? "it" : "them"} show Sonara’s built-in look.
+                  </p>
+                )}
+              </section>
+            )}
+          </div>
+        )}
+        {problem && (
+          <p role="alert" className="text-sm text-destructive" data-testid="registry-theme-problem">
+            {problem}
+          </p>
+        )}
+        <DialogFooter>
+          {result ? (
+            <Button onClick={onClose}>Done</Button>
+          ) : (
+            <>
+              <Button variant="outline" onClick={onClose} disabled={install.isPending}>
+                Cancel
+              </Button>
+              <Button onClick={() => install.mutate()} disabled={install.isPending || preview.isPending} data-testid="registry-theme-confirm">
+                <Download aria-hidden /> {install.isPending ? "Installing…" : updating ? "Update" : "Install"}
+              </Button>
+            </>
+          )}
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function RegistryThemeRow({ entry }: { entry: RegistryTheme }) {
+  const [open, setOpen] = useState(false);
+  const [installing, setInstalling] = useState<{ version: string | null } | null>(null);
   const source = sourceBadge({ official: entry.official, directory: entry.directory === "official" ? "official" : "community" });
   const review = reviewBadge(entry.security_review);
   const incompatible = compatibilityText(entry);
@@ -349,8 +558,8 @@ function RegistryThemeRow({ entry }: { entry: RegistryTheme }) {
         </div>
         <div className="flex flex-wrap gap-1">
           {!incompatible && !upToDate && (
-            <Button size="sm" onClick={() => install.mutate(undefined)} disabled={install.isPending} data-testid="registry-theme-install">
-              <Download aria-hidden /> {install.isPending ? "Installing…" : entry.update_available ? `Update to ${entry.update_available}` : "Install"}
+            <Button size="sm" onClick={() => setInstalling({ version: null })} data-testid="registry-theme-install">
+              <Download aria-hidden /> {entry.update_available ? `Update to ${entry.update_available}` : "Install"}
             </Button>
           )}
           <Button size="sm" variant="ghost" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
@@ -366,11 +575,6 @@ function RegistryThemeRow({ entry }: { entry: RegistryTheme }) {
         {entry.update_available && <ToneBadge tone="warning">Update available: {entry.update_available}</ToneBadge>}
       </div>
       {incompatible && <p className="text-xs text-destructive">{incompatible}</p>}
-      {problem && (
-        <p role="alert" className="text-xs text-destructive">
-          {problem}
-        </p>
-      )}
       {safeLink(entry.repository) && (
         <a href={safeLink(entry.repository)!} target="_blank" rel="noopener noreferrer" className="inline-flex w-fit items-center gap-1 text-xs text-brand-text underline-offset-4 hover:underline">
           Repository <ExternalLink className="size-3" aria-hidden />
@@ -387,7 +591,7 @@ function RegistryThemeRow({ entry }: { entry: RegistryTheme }) {
                 {installed && <ToneBadge tone="good">Installed</ToneBadge>}
                 {r.problems.length > 0 && <span className="text-xs text-destructive">{r.problems.join(" ")}</span>}
                 {!installed && (
-                  <Button size="sm" variant="outline" className="ml-auto" disabled={r.problems.length > 0 || install.isPending} onClick={() => install.mutate(r.version)} aria-label={`Install ${r.version} of ${entry.name}`}>
+                  <Button size="sm" variant="outline" className="ml-auto" disabled={r.problems.length > 0} onClick={() => setInstalling({ version: r.version })} aria-label={`Install ${r.version} of ${entry.name}`}>
                     <Download aria-hidden /> {entry.installed_version ? "Switch to" : "Install"} {r.version}
                   </Button>
                 )}
@@ -396,6 +600,7 @@ function RegistryThemeRow({ entry }: { entry: RegistryTheme }) {
           })}
         </ol>
       )}
+      {installing && <RegistryThemeDialog entry={entry} version={installing.version} onClose={() => setInstalling(null)} />}
     </li>
   );
 }
@@ -442,7 +647,7 @@ export function ThemesAdminPage() {
         ) : (
           <ul className="grid gap-2" data-testid="installed-themes">
             {items.map((t) => (
-              <InstalledTheme key={t.id} theme={t} />
+              <InstalledTheme key={t.id} theme={t} defaults={themes.data?.defaults} />
             ))}
           </ul>
         )}

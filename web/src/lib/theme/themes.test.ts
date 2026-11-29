@@ -4,11 +4,16 @@ import {
   accentCheck,
   appearanceFromCache,
   buildThemeCache,
+  cachedAttributes,
+  cachedBackground,
   checkText,
   computeAppearance,
   fontStack,
   MANAGED_VARIABLES,
+  mixHex,
+  OPTIONAL_TOKENS,
   parseThemeCache,
+  themeTokens,
   radiusValue,
   readableShade,
   swatchColors,
@@ -151,8 +156,71 @@ describe("the cache applied before first paint", () => {
     expect(parseThemeCache(null)).toBeNull();
     expect(parseThemeCache("{nope")).toBeNull();
     expect(parseThemeCache(JSON.stringify({ v: 0, modes: {} }))).toBeNull();
-    const tampered = parseThemeCache(JSON.stringify({ v: 1, modes: { dark: { "--background": "red", "--evil": "#000000", "--brand": "#123456" } }, radius: null, font: null }))!;
+    // Phase 25's cache (v1) is read as missing: the theme is painted again once known, and cached as v2.
+    expect(parseThemeCache(JSON.stringify({ v: 1, modes: {}, radius: null, font: null }))).toBeNull();
+    const tampered = parseThemeCache(JSON.stringify({ v: 2, modes: { dark: { "--background": "red", "--evil": "#000000", "--brand": "#123456" } }, radius: null, font: null }))!;
     expect(appearanceFromCache(tampered, "dark").vars).toEqual({ "--brand": "#123456" });
+  });
+
+  it("v2 keeps the components' attributes and variables and the background images, and checks them on the way back", () => {
+    const cache = buildThemeCache(null, null, {
+      attrs: { "data-buttons-shape": "pill", "data-evil": "x y" },
+      cvars: { "--ui-scale": "1.1" },
+      backgrounds: { login: { url: "/api/v1/artwork/abc", fit: "cover", opacity: 0.6 }, main: { url: "https://elsewhere.example/x.png", fit: "top", opacity: 1 } },
+    });
+    expect(cache.v).toBe(2);
+    expect(cache.modes).toEqual({});
+    const parsed = parseThemeCache(JSON.stringify(cache))!;
+    expect(cachedAttributes(parsed)).toEqual({ "data-buttons-shape": "pill" });
+    expect(parsed.cvars).toEqual({ "--ui-scale": "1.1" });
+    expect(cachedBackground(parsed, "login")).toEqual({ url: "/api/v1/artwork/abc", fit: "cover", opacity: 0.6 });
+    // Only Sonara's own artwork addresses.
+    expect(cachedBackground(parsed, "main")).toBeNull();
+    expect(cachedBackground(parsed, "sidebar")).toBeNull();
+  });
+});
+
+describe("optional tokens and the tokens components receive", () => {
+  it("maps the optional tokens after the twelve, so a theme's sidebar color wins over its background", () => {
+    const vars = themeVariables({ sidebar: "#000001", ...(NOCTURNE as unknown as Record<string, string>), glow: "#7c3aed", waveform_played: "#a58df3", waveform_rest: "#3a3448", player: "#0d0b12", panel: "#141019" });
+    expect(vars["--background"]).toBe("#110e17");
+    expect(vars["--sidebar"]).toBe("#000001");
+    expect(vars["--player-bg"]).toBe("#0d0b12");
+    expect(vars["--panel-bg"]).toBe("#141019");
+    expect(vars["--glow"]).toBe("#7c3aed");
+    expect(vars["--waveform-played"]).toBe("#a58df3");
+    expect(vars["--waveform-rest"]).toBe("#3a3448");
+  });
+
+  it("keeps the player bar and panel on a theme's background unless it colors them", () => {
+    const look = computeAppearance({ modes: { dark: { ...NOCTURNE, sidebar: "#0a080f" } } }, "dark", null);
+    expect(look.vars["--sidebar"]).toBe("#0a080f");
+    expect(look.vars["--player-bg"]).toBe("#110e17");
+    expect(look.vars["--panel-bg"]).toBe("#110e17");
+  });
+
+  it("gives every token under the theme names, with fallbacks for the optional ones and Sonara's own for the built-in look", () => {
+    const themed = themeTokens(NOCTURNE, "dark");
+    expect(Object.keys(themed).sort()).toEqual([...Object.keys(NOCTURNE), ...OPTIONAL_TOKENS].sort());
+    expect(themed.sidebar).toBe("#110e17");
+    expect(themed.glow).toBe("#a58df3");
+    expect(themed.waveform_played).toBe("#a58df3");
+    expect(themed.waveform_rest).toBe(mixHex("#a8a3b3", "#110e17", 0.35));
+    const own = themeTokens(null, "light");
+    expect(own.background).toBe("#f6f7f9");
+    expect(own.sidebar).toBe("#eff1f4");
+    // What's painted: a custom accent applied over the theme.
+    const painted = themeTokens(NOCTURNE, "dark", { accent: "#AB01E9", accentText: "#ffffff" });
+    expect(painted.accent).toBe("#ab01e9");
+    expect(painted.accent_text).toBe("#ffffff");
+    expect(painted.glow).toBe("#ab01e9");
+    // A module color set with a few tokens: the rest are Sonara's.
+    expect(themeTokens({ background: "#101010", accent: "#22cc88" }, "dark").text).toBe("#e8ecf1");
+  });
+
+  it("mixes colors", () => {
+    expect(mixHex("#ffffff", "#000000", 0.5)).toBe("#808080");
+    expect(mixHex("#ff0000", "#0000ff", 1)).toBe("#ff0000");
   });
 });
 

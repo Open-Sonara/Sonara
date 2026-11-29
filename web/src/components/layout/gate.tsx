@@ -6,7 +6,7 @@ import { ServerUnavailable } from "@/components/layout/server-unavailable";
 import { OfflineBoot } from "@/components/offline/offline-boot";
 import { isApiError } from "@/lib/api/errors";
 import { decideGate, type GateArea } from "@/lib/auth/gate";
-import { useAuth, useSetupStatusQuery } from "@/lib/auth/auth-provider";
+import { takeSignOutDestination, useAuth, useSetupStatusQuery } from "@/lib/auth/auth-provider";
 
 interface GateProps {
   area: GateArea;
@@ -34,7 +34,10 @@ export function Gate({ area, children, fallback }: GateProps) {
     const location = window.location.pathname + window.location.search;
     const next = new URLSearchParams(window.location.search).get("next");
     const resolved = decideGate(area, { setup: setup.data, user, location, next });
-    if (resolved.status === "redirect") router.replace(resolved.to);
+    if (resolved.status !== "redirect") return;
+    // Signed out on purpose to a particular page (the demo's "ended" note): go there, not to the plain sign-in page.
+    const asked = area === "app" && user === null ? takeSignOutDestination() : null;
+    router.replace(asked ?? resolved.to);
   }, [area, decision.status, router, setup.data, user]);
 
   const error = (!setup.data && setup.error) || (user === undefined && meError);

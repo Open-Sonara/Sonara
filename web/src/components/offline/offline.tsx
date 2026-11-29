@@ -16,6 +16,8 @@ import { errorMessage } from "@/lib/api/errors";
 import type { ApiTrack } from "@/lib/api/types";
 import { useAuth, useMeQuery } from "@/lib/auth/auth-provider";
 import { hasPermission } from "@/lib/auth/permissions";
+import { useDemoRestriction } from "@/lib/auth/use-demo";
+import { DemoReason } from "@/components/demo/demo-reason";
 import { formatStorage } from "@/lib/admin/admin";
 import { OFFLINE_QUALITIES, collectionBytes, collectionKey, savedCount, totalBytes, type OfflineCollection, type OfflineKind, type OfflineQuality } from "@/lib/offline/bookkeeping";
 import {
@@ -153,6 +155,19 @@ export function OfflineToggle({ kind, id, name, artworkUrl, loadTracks }: { kind
   const sizes = useOfflineStore((s) => s.sizes);
   const progress = useOfflineStore((s) => s.progress[key]);
   const [busy, setBusy] = useState(false);
+  const demo = useDemoRestriction("file_downloads");
+  if (!enabled && demo)
+    // Demo guests see the control, switched off, with the reason.
+    return (
+      <div className="flex min-w-0 items-center gap-2 rounded-full border px-3 py-1.5" data-testid="offline-toggle">
+        <HardDriveDownload className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+        <label htmlFor={`offline-${key}`} className="grid min-w-0">
+          <span className="text-sm font-medium">Available offline</span>
+          <DemoReason id={`offline-${key}-demo`} />
+        </label>
+        <Switch id={`offline-${key}`} checked={false} disabled aria-describedby={`offline-${key}-demo`} aria-label={`Keep “${name}” available offline`} />
+      </div>
+    );
   if (!enabled) return null;
   const saved = Boolean(collection);
   const stored = new Set(sizes.keys());
@@ -314,7 +329,9 @@ export function OfflineSettingsSection() {
     },
     onError: (e) => toast.error(errorMessage(e, "Couldn’t remove the offline copy.")),
   });
+  const demo = useDemoRestriction("file_downloads");
   if (!enabled) {
+    if (demo) return <DemoReason className="text-sm" />;
     return <p className="text-sm text-muted-foreground">Offline listening is turned off on this server.</p>;
   }
   if (!supported) return <p className="text-sm text-muted-foreground">{unsupportedReason}</p>;

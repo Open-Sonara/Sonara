@@ -38,6 +38,7 @@ import {
 import { CompositionStats } from "@/components/versions/version-pages";
 import { BarChart } from "./bar-chart";
 import { RankedRow, StatSection, StatTile, chartData, playsAndTime, useStatPlayers } from "./stat-parts";
+import { ModuleSlot } from "@/components/modules/slots";
 
 function usePeriod() {
   const params = useSearchParams();
@@ -286,6 +287,7 @@ export function StatsView() {
           </div>
         }
       />
+      <ModuleSlot slot="stats.top" />
       {historyOff && (
         <div className="flex flex-wrap items-center gap-3 rounded-xl border bg-card p-3 text-sm" role="status" data-testid="history-off">
           <History className="size-4 shrink-0 text-muted-foreground" aria-hidden />
@@ -330,6 +332,7 @@ export function StatsView() {
           )}
         </>
       )}
+      <ModuleSlot slot="stats.bottom" />
     </div>
   );
 }

@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { FormAlert } from "@/components/auth/form-alert";
 import { ToneBadge } from "@/components/ui/tone-badge";
 import { Button } from "@/components/ui/button";
+import { DemoAware } from "@/components/demo/demo-reason";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -321,9 +322,13 @@ export function EventWebhooksSection() {
               </ul>
             )}
             <div>
-              <Button variant="outline" onClick={() => setEditing("new")} disabled={items.length >= 10} data-testid="event-webhook-add">
-                <Plus aria-hidden /> Add an event webhook
-              </Button>
+              <DemoAware feature="outbound">
+                {(demo) => (
+                  <Button variant="outline" onClick={() => setEditing("new")} disabled={items.length >= 10 || demo.disabled} aria-describedby={demo["aria-describedby"]} data-testid="event-webhook-add">
+                    <Plus aria-hidden /> Add an event webhook
+                  </Button>
+                )}
+              </DemoAware>
             </div>
           </div>
         )}

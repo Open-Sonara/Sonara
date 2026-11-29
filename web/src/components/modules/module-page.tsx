@@ -23,7 +23,25 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { modulesApi } from "@/lib/api/endpoints";
 import { errorMessage, isApiError } from "@/lib/api/errors";
 import type { ModuleConnection, ModuleDetail } from "@/lib/api/types";
-import { configBody, configControls, configDraft, enableState, eventLabel, HEALTH_LABELS, healthTone, outcomeTone, undecidedPermissions, type ConfigDraft } from "@/lib/modules/modules";
+import {
+  assetsState,
+  COMPONENT_CAPABILITY_LABELS,
+  COMPONENT_TARGET_LABELS,
+  configBody,
+  configControls,
+  configDraft,
+  CUSTOM_CODE_EXPLANATION,
+  enableState,
+  eventLabel,
+  HEALTH_LABELS,
+  healthTone,
+  isStaticModule,
+  outcomeTone,
+  permissionExplanation,
+  undecidedPermissions,
+  type ConfigDraft,
+} from "@/lib/modules/modules";
+import { spectrumSupport } from "@/lib/player/spectrum";
 import { cn } from "@/lib/utils";
 import { formatDateTime } from "@/lib/utils/format";
 import { ToneBadge } from "./blocks";
@@ -61,6 +79,102 @@ function External({ href, children }: { href: string; children: React.ReactNode 
   );
 }
 
+/** A module's custom components (ui:custom_code): what each is for, whether its files are here, and Reload. */
+function CustomComponents({ module }: { module: ModuleDetail }) {
+  const refresh = useRefresh(module.id);
+  const [reloaded, setReloaded] = useState<{ warning: string | null } | null>(null);
+  const reload = useMutation({
+    mutationFn: () => modulesApi.reload(module.id),
+    onSuccess: (r) => {
+      setReloaded({ warning: r.warning });
+      refresh();
+    },
+    onError: (e) => toast.error(errorMessage(e, "Couldn’t reload it.")),
+  });
+  const components = module.frontend.components ?? [];
+  const assets = module.assets;
+  if (components.length === 0 && (!assets || assets.declared === 0)) return null;
+  const state = assetsState(module);
+  const spectrum = components.some((c) => c.capabilities.includes("audio.spectrum")) ? spectrumSupport() : null;
+  const source = assets?.source ?? null;
+  return (
+    <section className="grid gap-3" aria-labelledby="module-components" data-testid="module-components">
+      <h3 id="module-components" className="text-sm font-semibold">
+        Custom components
+      </h3>
+      <p className="max-w-2xl text-sm text-muted-foreground text-pretty">{CUSTOM_CODE_EXPLANATION}</p>
+      {components.length > 0 && (
+        <ul className="grid gap-1.5">
+          {components.map((c) => (
+            <li key={c.id} className="grid min-w-0 gap-0.5 rounded-xl border bg-background/40 p-3 text-sm" data-testid="module-component">
+              <p className="flex min-w-0 flex-wrap items-baseline gap-2">
+                <span className="font-medium">{c.title}</span>
+                <span className="text-xs text-muted-foreground">{COMPONENT_TARGET_LABELS[c.target] ?? c.target}</span>
+              </p>
+              {c.description && <p className="text-xs text-pretty">{c.description}</p>}
+              <p className="text-xs text-muted-foreground">
+                {c.capabilities.length ? `May use: ${c.capabilities.map((cap) => COMPONENT_CAPABILITY_LABELS[cap] ?? cap).join(", ")}` : "Uses nothing from Sonara: it only draws."}
+              </p>
+            </li>
+          ))}
+        </ul>
+      )}
+      {assets && assets.declared > 0 && (
+        <dl className="grid gap-x-6 gap-y-1.5 text-sm sm:grid-cols-[auto_1fr]" data-testid="module-assets">
+          <dt className="text-muted-foreground">Files</dt>
+          <dd className="tabular-nums">
+            {assets.stored} of {assets.declared} here
+          </dd>
+          {assets.version && (
+            <>
+              <dt className="text-muted-foreground">Version</dt>
+              <dd>{assets.version}</dd>
+            </>
+          )}
+          {source && (
+            <>
+              <dt className="text-muted-foreground">From</dt>
+              <dd className="min-w-0">{source === "module" ? "The module itself (signed requests)" : <External href={source}>{source}</External>}</dd>
+            </>
+          )}
+        </dl>
+      )}
+      {state && (
+        <p className="flex flex-wrap items-center gap-2 text-sm" data-testid="module-assets-state">
+          <ToneBadge tone={state.tone}>{state.tone === "good" ? "Ready" : state.tone === "bad" ? "Download failed" : state.tone === "warning" ? "Incomplete" : "Not downloaded"}</ToneBadge>
+          <span>{state.text}</span>
+        </p>
+      )}
+      {assets?.error && <Notice tone="bad">{assets.error}</Notice>}
+      {spectrum?.state === "unavailable" && (
+        <Notice tone="warning" testId="module-spectrum-unavailable">
+          {spectrum.reason}
+        </Notice>
+      )}
+      {assets && assets.declared > 0 && (
+        <div className="grid gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="outline" size="sm" onClick={() => reload.mutate()} disabled={reload.isPending} data-testid="module-assets-reload">
+              <RefreshCw aria-hidden /> {reload.isPending ? "Reloading…" : "Reload"}
+            </Button>
+            <span className="text-xs text-muted-foreground">Downloads the files again and checks each checksum.</span>
+          </div>
+          {reloaded &&
+            (reloaded.warning ? (
+              <Notice tone="warning" testId="module-assets-warning">
+                {reloaded.warning}
+              </Notice>
+            ) : (
+              <p role="status" className="text-sm text-muted-foreground">
+                Reloaded.
+              </p>
+            ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
 function Overview({ module }: { module: ModuleDetail }) {
   return (
     <div className="grid gap-4">
@@ -81,6 +195,11 @@ function Overview({ module }: { module: ModuleDetail }) {
       ))}
       {module.last_error && <Notice tone="bad">Last error: {module.last_error}</Notice>}
       {module.description && <p className="max-w-2xl text-sm text-pretty">{module.description}</p>}
+      {isStaticModule(module) && (
+        <p className="max-w-2xl text-sm text-muted-foreground text-pretty" data-testid="module-static">
+          Interface only: there’s no service to run, so there are no connection details. Its health only says whether its files could be downloaded.
+        </p>
+      )}
       <dl className="grid gap-x-6 gap-y-1.5 text-sm sm:grid-cols-[auto_1fr]">
         <dt className="text-muted-foreground">Id</dt>
         <dd className="font-mono text-xs break-all">{module.id}</dd>
@@ -112,10 +231,14 @@ function Overview({ module }: { module: ModuleDetail }) {
             </dd>
           </>
         )}
-        <dt className="text-muted-foreground">Runs at</dt>
-        <dd className="font-mono text-xs break-all">
-          {module.entrypoint} <span className="font-sans text-muted-foreground">({module.runtime === "remote" ? "remote service" : "container"})</span>
-        </dd>
+        {!isStaticModule(module) && (
+          <>
+            <dt className="text-muted-foreground">Runs at</dt>
+            <dd className="font-mono text-xs break-all">
+              {module.entrypoint} <span className="font-sans text-muted-foreground">({module.runtime === "remote" ? "remote service" : "container"})</span>
+            </dd>
+          </>
+        )}
         {module.manifest_url && (
           <>
             <dt className="text-muted-foreground">Manifest</dt>
@@ -145,6 +268,7 @@ function Overview({ module }: { module: ModuleDetail }) {
           </>
         )}
       </dl>
+      <CustomComponents module={module} />
       {module.versions.length > 0 && (
         <section className="grid gap-2" aria-labelledby="module-versions">
           <h3 id="module-versions" className="text-sm font-semibold">
@@ -190,6 +314,11 @@ function Permissions({ module, highlight }: { module: ModuleDetail; highlight: s
                 {highlight.includes(p.id) && <ToneBadge tone="warning">New in this version</ToneBadge>}
               </p>
               <p className="text-sm text-muted-foreground">{p.description}</p>
+              {permissionExplanation(p.id) && (
+                <p className="rounded-lg border border-warning/40 bg-warning/10 px-2 py-1 text-xs text-pretty" data-testid="permission-explanation">
+                  {permissionExplanation(p.id)}
+                </p>
+              )}
             </div>
             <div className="flex gap-1">
               <Button size="sm" variant={p.status === "granted" ? "default" : "outline"} aria-pressed={p.status === "granted"} disabled={decide.isPending} onClick={() => decide.mutate({ id: p.id, grant: true })} aria-label={`Grant ${p.id}`}>
@@ -311,7 +440,11 @@ function Health({ module }: { module: ModuleDetail }) {
           <RefreshCw aria-hidden /> {reload.isPending ? "Reloading…" : "Reload"}
         </Button>
       </div>
-      <p className="text-xs text-muted-foreground">Reload sends the connection details again (when it’s enabled), checks health and looks for a newer manifest at its address.</p>
+      <p className="text-xs text-muted-foreground">
+        {isStaticModule(module)
+          ? "Reload downloads its component files again, checks health and looks for a newer manifest at its address."
+          : "Reload sends the connection details again (when it’s enabled), checks health and looks for a newer manifest at its address."}
+      </p>
       {reloaded && (
         <div className="grid gap-2" data-testid="module-reload-result">
           <p className="text-sm">
@@ -603,9 +736,10 @@ export function ModulePage({ id }: { id: string }) {
             ["settings", "Settings"],
             ["health", "Health"],
             ["update", "Update"],
-            ["connection", "Connection"],
+            // Static modules have no service: no connection details, and no hooks to deliver.
+            ...(isStaticModule(m) ? [] : [["connection", "Connection"]]),
             ["log", "Log"],
-            ["deliveries", "Deliveries"],
+            ...(isStaticModule(m) ? [] : [["deliveries", "Deliveries"]]),
           ].map(([value, label]) => (
             <TabsTrigger key={value} value={value} className="flex-none">
               {label}
@@ -634,15 +768,19 @@ export function ModulePage({ id }: { id: string }) {
               }}
             />
           </TabsContent>
-          <TabsContent value="connection">
-            <ConnectionDetails module={m} />
-          </TabsContent>
+          {!isStaticModule(m) && (
+            <TabsContent value="connection">
+              <ConnectionDetails module={m} />
+            </TabsContent>
+          )}
           <TabsContent value="log">
             <LogTable moduleId={m.id} />
           </TabsContent>
-          <TabsContent value="deliveries">
-            <Deliveries moduleId={m.id} />
-          </TabsContent>
+          {!isStaticModule(m) && (
+            <TabsContent value="deliveries">
+              <Deliveries moduleId={m.id} />
+            </TabsContent>
+          )}
         </div>
       </Tabs>
       <ConfirmDialog

@@ -8,6 +8,8 @@ import { useMemo, useState } from "react";
 import { CollectionActions } from "@/components/library/collection-actions";
 import { OfflineToggle } from "@/components/offline/offline";
 import { QualityBadge, paletteStyle, usePageTint } from "@/components/library/quality-badge";
+import { headerArt } from "@/lib/theme/header-art";
+import { ModuleSlot } from "@/components/modules/slots";
 import { TrackRow } from "@/components/library/track-list";
 import { SelectCheckbox, SelectionToolbar, useTrackSelection } from "@/components/library/track-selection";
 import { AlbumEditorDialog, ALBUM_TYPE_LABELS, useArtworkActions } from "@/components/metadata/entity-editors";
@@ -90,7 +92,7 @@ function AlbumBody({ album }: { album: AlbumDetail }) {
 
   return (
     <div className="grid min-w-0 gap-6" style={paletteStyle(album.artwork_colors)}>
-      <header className="grid gap-6 pb-2 pt-6">
+      <header className="grid gap-6 pb-2 pt-6" {...headerArt(album.artwork_url)}>
         <div className="flex min-w-0 flex-col gap-6 sm:flex-row sm:items-end">
           <Artwork src={album.artwork_url} size={512} className="aspect-square w-48 shadow-2xl sm:w-56" rounded="rounded-xl" sizes="224px" priority alt={`Cover of ${album.title}`} />
           <div className="grid min-w-0 gap-2">
@@ -166,6 +168,7 @@ function AlbumBody({ album }: { album: AlbumDetail }) {
         />
         {canEdit && artwork.input}
       </header>
+      <ModuleSlot slot="album.header" context={{ album_id: album.id }} />
 
       <section aria-label="Tracks" className="grid min-w-0 gap-4">
         {canEdit && <SelectionToolbar selection={selection} tracks={album.tracks} total={album.tracks.length} />}
@@ -195,6 +198,7 @@ function AlbumBody({ album }: { album: AlbumDetail }) {
         ))}
       </section>
       <ModuleFields entityType="album" entityId={album.id} />
+      <ModuleSlot slot="album.footer" context={{ album_id: album.id }} />
       {canEdit && <AlbumEditorDialog album={album} open={editing} onOpenChange={setEditing} />}
       {canEdit && merging && <MergeDialog kind="album" current={{ id: album.id, name: album.title }} open onOpenChange={setMerging} />}
     </div>

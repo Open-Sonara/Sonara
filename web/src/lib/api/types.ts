@@ -118,8 +118,28 @@ export interface SessionResponse {
 
 export type MeResponse = Omit<SessionResponse, "token"> & {
   /** Server-wide switches the client needs. */
-  features?: { offline_downloads: boolean; webhooks: boolean; single_sign_on: boolean };
+  features?: { offline_downloads: boolean; webhooks: boolean; single_sign_on: boolean; demo?: DemoFeatures | null };
 };
+
+/** Phase 26: what a guest of a demo server can't do, keyed by feature (`uploads`, `account`…) → a description. */
+export type DemoRestrictions = Record<string, string>;
+
+/** `GET /auth/demo` (public). */
+export interface DemoInfo {
+  enabled: boolean;
+  guest_hours: number | null;
+  restricted: DemoRestrictions;
+}
+
+/** `features.demo` of `GET /auth/me`: null unless demo mode is on. */
+export interface DemoFeatures {
+  /** True for temporary guest accounts; false for the operator's own accounts. */
+  guest: boolean;
+  expires_at: ISODateTime | null;
+  guest_hours: number;
+  /** Empty for the operator's own accounts. */
+  restricted: DemoRestrictions;
+}
 
 export interface UserSession {
   id: UUID;
@@ -2894,7 +2914,8 @@ export interface WorkspaceLayout {
   right: { open: boolean; view: RightView; module_panel: string | null; width: number };
   player: "bar" | "fullscreen";
   density: "comfortable" | "compact";
-  home: "default" | "discovery" | "library" | "management";
+  /** Phase 26: or a module page as Home (`module:<id>:<item>`, a sidebar item's key). */
+  home: "default" | "discovery" | "library" | "management" | `module:${string}`;
 }
 
 export interface WorkspacePanels {
@@ -3051,8 +3072,10 @@ export interface ModuleSummary {
   repository: string | null;
   version: string;
   update_available: string | null;
-  runtime: string;
-  entrypoint: string;
+  /** container | remote | static (Phase 26: interface only, no service). */
+  runtime: "container" | "remote" | "static" | (string & {});
+  /** Null for static modules. */
+  entrypoint: string | null;
   manifest_url: string | null;
   capabilities: ModuleCapability[];
   status: ModuleStatus;
@@ -3093,16 +3116,114 @@ export interface ModuleExtensionItem {
 
 export type ModuleTargetType = "track" | "album" | "artist" | "playlist";
 
-export interface ModuleSidebarItem extends ModuleExtensionItem {
+/**
+ * Phase 26: pages, cards, panels and slots have either `source` (declarative blocks fetched through Sonara) or
+ * `component` (the id of one of the same module's `embed` custom components).
+ */
+export interface ModuleContentItem extends ModuleExtensionItem {
+  source?: string | null;
+  component?: string | null;
+}
+
+export interface ModuleSidebarItem extends ModuleContentItem {
   icon?: string | null;
-  source: string;
   /** module:<module id>:<item id> (only in GET /modules/extensions). */
   key?: string;
 }
 
-export interface ModuleCard extends ModuleExtensionItem {
-  source: string;
+export interface ModuleCard extends ModuleContentItem {
   refresh_s?: number;
+}
+
+/** Phase 26: the web app's places a module can put content in (MODULES.md "Slots"). */
+export type ModuleSlotName =
+  | "home.top"
+  | "home.bottom"
+  | "library.top"
+  | "search.top"
+  | "stats.top"
+  | "stats.bottom"
+  | "queue.top"
+  | "album.header"
+  | "album.footer"
+  | "artist.header"
+  | "artist.footer"
+  | "playlist.header"
+  | "playlist.footer"
+  | "track.details"
+  | "now_playing.top"
+  | "now_playing.bottom"
+  | "player.extra"
+  | "full_screen.bottom";
+
+export type ModuleSlotContext = "track_id" | "album_id" | "artist_id" | "playlist_id";
+
+export interface ModuleSlot extends ModuleCard {
+  slot: ModuleSlotName;
+  /** The query parameter the slot's content is asked for with (null: none). Only in GET /modules/extensions. */
+  context?: ModuleSlotContext | null;
+}
+
+/** Phase 26: marks and ranges on the seek bar for the playing track. */
+export interface ModuleMarkersItem extends ModuleExtensionItem {
+  source: string;
+}
+
+export type ComponentTarget = "embed" | "seek_bar" | "visualizer" | "artwork" | "background";
+export type ComponentCapability =
+  | "playback.state"
+  | "playback.control"
+  | "track.waveform"
+  | "audio.spectrum"
+  | "navigate"
+  | "module.actions"
+  | "storage";
+
+/** Phase 26: a module's custom component (its own HTML/CSS/JS in a sandboxed frame; needs `ui:custom_code`). */
+export interface ModuleComponent {
+  id: string;
+  title: string;
+  description?: string | null;
+  target: ComponentTarget;
+  entry: string;
+  /** Only in GET /modules/extensions: the sandboxed entry page. Its token changes daily. */
+  url?: string;
+  /** In GET /modules/extensions: already filtered for this person. */
+  capabilities: ComponentCapability[];
+  /** Embeds: starting height (40–1200). */
+  height: number;
+  permission?: string | null;
+}
+
+/** `GET /modules/{id}/markers/{item}`. */
+export interface SeekBarMarker {
+  position_ms: number;
+  label: string;
+  kind: "chapter" | "cue" | "highlight";
+}
+
+export interface SeekBarRange {
+  start_ms: number;
+  end_ms: number;
+  label: string;
+  tone: UiTone;
+}
+
+export interface MarkerSet {
+  markers: SeekBarMarker[];
+  ranges: SeekBarRange[];
+}
+
+/** Phase 26 (administrators): whether a module's custom component files are here. */
+export interface ModuleAssets {
+  declared: number;
+  stored: number;
+  version: string | null;
+  error: string | null;
+  /** The `base_url` they come from, "module" (from the module itself) or null (no files declared). */
+  source: string | null;
+  /** Whether `ui:custom_code` is granted. */
+  allowed: boolean;
 }
 
 export interface ModuleContextAction extends ModuleExtensionItem {
@@ -3148,6 +3269,9 @@ export interface ModuleFrontend {
   rewind_cards?: ModuleCard[];
   right_panels?: ModuleCard[];
   themes?: ModuleTheme[];
+  slots?: ModuleSlot[];
+  seek_bar_markers?: ModuleMarkersItem[];
+  components?: ModuleComponent[];
 }
 
 export interface ModuleDetail extends ModuleSummary {
@@ -3157,6 +3281,8 @@ export interface ModuleDetail extends ModuleSummary {
   frontend: ModuleFrontend;
   provider: Record<string, unknown> | null;
   versions: { version: string; checksum: string; source: string; installed_at: ISODateTime }[];
+  /** Phase 26: custom component files. */
+  assets?: ModuleAssets;
 }
 
 export interface ManifestReport {
@@ -3171,8 +3297,18 @@ export interface ManifestReport {
 
 export type ManifestSource = { manifest: Record<string, unknown> } | { manifest_url: string };
 
+/** `GET /modules/registry/{id}/preview`: a release's manifest, downloaded and checked like an install (nothing is registered). */
+export interface RegistryModulePreview extends ManifestReport {
+  id: string;
+  version: string;
+  directory: string;
+  official: boolean;
+  manifest_sha256: string;
+  signature_checked: boolean;
+}
+
 export interface ModuleExtensions {
-  module: { id: string; name: string; version: string; health: ModuleHealth };
+  module: { id: string; name: string; version: string; health: ModuleHealth; runtime?: string };
   sidebar: ModuleSidebarItem[];
   settings_panels: ModuleExtensionItem[];
   dashboard_cards: ModuleCard[];
@@ -3184,20 +3320,37 @@ export interface ModuleExtensions {
   rewind_cards: ModuleCard[];
   right_panels: ModuleCard[];
   themes: ModuleTheme[];
+  /** Phase 26 (older servers leave these out). */
+  slots?: ModuleSlot[];
+  seek_bar_markers?: ModuleMarkersItem[];
+  components?: ModuleComponent[];
 }
 
-/** Declarative interface blocks sent by modules (never HTML). */
-export type UiBlock =
+export type UiTone = "neutral" | "good" | "warning" | "bad";
+
+/** Blocks allowed inside `columns` (no columns in columns). */
+export type UiInnerBlock =
   | { type: "heading"; text: string }
   | { type: "text"; text: string }
   | { type: "stats"; items: { label: string; value: string; hint?: string | null }[] }
   | { type: "list"; items: { title: string; subtitle?: string | null; href?: string | null; track_id?: string | null; badge?: string | null }[] }
   | { type: "table"; columns: string[]; rows: string[][] }
   | { type: "tracks"; track_ids: string[] }
-  | { type: "badge"; text: string; tone?: "neutral" | "good" | "warning" | "bad" }
+  | { type: "badge"; text: string; tone?: UiTone }
   | { type: "link"; text: string; href: string }
   | { type: "button"; text: string; action: string }
-  | { type: "divider" };
+  | { type: "divider" }
+  // Phase 26
+  | { type: "chips"; items: { text: string; href?: string | null }[] }
+  | { type: "properties"; items: { label: string; value: string; href?: string | null }[] }
+  | { type: "progress"; label: string; value: number; max: number; hint?: string | null }
+  | { type: "callout"; tone?: UiTone; title?: string | null; text: string }
+  | { type: "albums"; album_ids: string[] }
+  | { type: "artists"; artist_ids: string[] }
+  | { type: "input"; action: string; placeholder?: string; button: string; value?: string | null };
+
+/** Declarative interface blocks sent by modules (never HTML). */
+export type UiBlock = UiInnerBlock | { type: "columns"; columns: UiInnerBlock[][] };
 
 export interface UiPage {
   title?: string | null;
@@ -3604,9 +3757,141 @@ export interface ThemeColors {
   success: string;
   warning: string;
   focus: string;
+  /** Phase 26, optional: those areas' own backgrounds (fall back to background / surface). */
+  sidebar?: string | null;
+  player?: string | null;
+  panel?: string | null;
+  /** Glows and gradients. */
+  glow?: string | null;
+  /** The waveform-style seek bars' two tones (fall back to accent / muted). */
+  waveform_played?: string | null;
+  waveform_rest?: string | null;
 }
 
 export type ThemeFont = "system" | "serif" | "mono" | "rounded";
+
+// --- Phase 26: components (which built-in variant every part uses) ------------------------------------------------
+
+export type SeekBarStyle = "plain" | "thin" | "waveform" | "mirrored" | "dots" | "module";
+
+export interface ThemeComponents {
+  seek_bar: {
+    style: SeekBarStyle;
+    /** 40–160 (waveform, mirrored, dots). */
+    bars: number;
+    /** 0–4 px between bars. */
+    gap: number;
+    rounded: boolean;
+    /** "<module id>:<component id>" with style "module". */
+    component: string | null;
+    fallback: Exclude<SeekBarStyle, "module">;
+  };
+  player_bar: {
+    layout: "standard" | "centered" | "compact" | "floating";
+    artwork: "square" | "rounded" | "circle" | "hidden";
+    background: "solid" | "blur" | "transparent";
+  };
+  now_playing: {
+    artwork: "square" | "rounded" | "circle" | "vinyl";
+    chips: boolean;
+    background: "none" | "artwork_blur" | "glow";
+    artwork_component: string | null;
+    visualizer: string | null;
+  };
+  sidebar: { style: "solid" | "transparent" | "glass"; active: "pill" | "bar" | "tint"; icons: boolean };
+  cards: {
+    /** 0–48; null = the theme's radius. */
+    artwork_radius: number | null;
+    artists: "circle" | "rounded" | "square";
+    shadow: "none" | "soft" | "glow";
+    hover: "none" | "lift" | "glow" | "zoom";
+    titles: "below" | "overlay";
+  };
+  buttons: { shape: "pill" | "rounded" | "square"; style: "solid" | "soft" | "outline" };
+  track_rows: { striped: boolean; artwork: boolean; numbers: boolean; hover: "tint" | "outline" };
+  headers: { style: "plain" | "gradient" | "artwork_blur" | "glow" };
+  background: { style: "solid" | "gradient" | "glow" | "image"; gradient_angle: number; component: string | null };
+  typography: {
+    heading_font: ThemeFont | null;
+    /** 0.85–1.25. */
+    scale: number;
+    heading_weight: 400 | 500 | 600 | 700 | 800;
+    letter_spacing: "tight" | "normal" | "wide";
+    uppercase_labels: boolean;
+  };
+  effects: {
+    glow: "none" | "soft" | "strong";
+    blur: boolean;
+    motion: "full" | "reduced" | "none";
+    borders: "none" | "subtle" | "strong";
+    scrollbars: "thin" | "default";
+  };
+  icons: { stroke: "thin" | "regular" | "bold" };
+}
+
+export type ThemeComponentPart = keyof ThemeComponents;
+
+/** A partial components object: what a person changed (`preferences.appearance.overrides`). */
+export type ComponentOverrides = { [P in ThemeComponentPart]?: Partial<ThemeComponents[P]> };
+
+export type ThemeArea = "main" | "sidebar" | "player" | "panel" | "login";
+
+export interface ThemeBackground {
+  url: string;
+  fit: "cover" | "top" | "tile" | "contain";
+  /** 0.05–1, applies to the image only. */
+  opacity: number;
+}
+
+export interface ThemeRequirement {
+  id: string;
+  minimum_version: string | null;
+  status: "enabled" | "installed" | "outdated" | "missing";
+  name: string | null;
+  version: string | null;
+}
+
+export interface ThemeSuggestion {
+  type: "template";
+  id: string;
+}
+
+/** `GET /registry/themes/{id}/preview`: a release, downloaded and checked, not installed. */
+export interface RegistryThemePreview {
+  id: string;
+  name: string;
+  version: string;
+  official: boolean;
+  manifest_sha256: string;
+  components: ThemeComponents;
+  contrast: Partial<Record<"dark" | "light", ContrastReport>>;
+  requires: {
+    id: string;
+    minimum_version: string | null;
+    status: ThemeRequirement["status"];
+    installed_version: string | null;
+    in_registry: boolean;
+    name: string | null;
+    registry_version: string | null;
+    official: boolean;
+  }[];
+  suggests: ThemeSuggestion[];
+}
+
+/** `POST /registry/themes/{id}/install`. */
+export interface RegistryThemeInstall {
+  action: "installed" | "updated";
+  theme: Theme;
+  /** With `with_requirements`: what happened to each required module. */
+  modules?: {
+    id: string;
+    action: "installed" | "updated" | "already_installed" | "not_in_registry";
+    status: string;
+    version?: string;
+    /** Permissions still waiting for review. */
+    needs_review?: string[];
+  }[];
+}
 
 export interface ContrastCheck {
   foreground: string;
@@ -3638,6 +3923,12 @@ export interface Theme {
   font: ThemeFont | (string & {});
   preview_url: string | null;
   background_url: string | null;
+  /** Phase 26: every part, defaults filled in (older servers leave it out). */
+  components?: ThemeComponents;
+  /** Phase 26: background images per area. */
+  backgrounds?: Partial<Record<ThemeArea, ThemeBackground>>;
+  requires?: ThemeRequirement[];
+  suggests?: ThemeSuggestion[];
   contrast: Partial<Record<"dark" | "light", ContrastReport>>;
   installed_at: ISODateTime;
   updated_at: ISODateTime;
@@ -3647,6 +3938,8 @@ export interface ThemesResponse {
   items: Theme[];
   /** Your `theme_id`. */
   selected: string | null;
+  /** Phase 26: Sonara's own look (every part's built-in variant). */
+  defaults?: ThemeComponents;
 }
 
 export interface ThemeCheckResult {

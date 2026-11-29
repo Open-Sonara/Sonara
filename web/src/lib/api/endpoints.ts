@@ -1,6 +1,11 @@
 import { api, apiRequest } from "./client";
 import { clearCsrfToken } from "./csrf";
 import type {
+  DemoInfo,
+  MarkerSet,
+  ModuleSlotContext,
+  RegistryThemeInstall,
+  RegistryThemePreview,
   Backup,
   UpdateStatus,
   AdminOverview,
@@ -221,6 +226,7 @@ import type {
   ModuleSummary,
   ModuleDetail,
   ManifestReport,
+  RegistryModulePreview,
   ManifestSource,
   ModuleExtensions,
   UiPage,
@@ -292,6 +298,10 @@ export const authApi = {
   oidcLink: () => api.post<{ url: string }>("/auth/oidc/link"),
   identities: () => api.get<ItemList<LinkedIdentity>>("/me/identities"),
   removeIdentity: (id: string) => api.delete<void>(`/me/identities/${enc(id)}`),
+  /** Phase 26: demo mode (public). */
+  demo: () => api.get<DemoInfo>("/auth/demo", { skipAuthRedirect: true }),
+  /** Starts a temporary guest account → a session response like login. */
+  startDemo: () => api.post<SessionResponse>("/auth/demo", undefined, { skipAuthRedirect: true }),
 };
 
 /** A plain link target (not a form post: the CSP's form-action applies to redirects). */
@@ -986,6 +996,12 @@ export const modulesApi = {
   /** `source` starts with "/" (as declared in the manifest). */
   ui: (id: string, source: string, signal?: AbortSignal) =>
     api.get<UiPage>(`/modules/${enc(id)}/ui/${source.replace(/^\/+/, "").split("/").map(enc).join("/")}`, { signal }),
+  /** Phase 26: a slot item's blocks for its context (exactly the slot's own context parameter, or none). */
+  slot: (id: string, item: string, context: Partial<Record<ModuleSlotContext, string>>, signal?: AbortSignal) =>
+    api.get<UiPage>(`/modules/${enc(id)}/slots/${enc(item)}`, { query: context, signal }),
+  /** Phase 26: marks and ranges on the seek bar for the track being played. */
+  markers: (id: string, item: string, trackId: string, signal?: AbortSignal) =>
+    api.get<MarkerSet>(`/modules/${enc(id)}/markers/${enc(item)}`, { query: { track_id: trackId }, signal }),
   action: (id: string, action: string, body: { target_type?: ModuleTargetType; target_ids?: string[]; value?: string | null }) =>
     api.post<ModuleActionResult>(`/modules/${enc(id)}/actions/${enc(action)}`, body),
   fields: (entityType: "track" | "album" | "artist", id: string) => api.get<ItemList<ModuleFieldValue>>(`/modules/fields/${entityType}/${enc(id)}`),
@@ -994,8 +1010,11 @@ export const modulesApi = {
   /** Phase 22: the module directories (official and community). Nothing is ever installed by itself. */
   registry: () => api.get<ModuleRegistry>("/modules/registry"),
   refreshRegistry: () => api.post<ModuleRegistry>("/modules/registry/refresh"),
+  /** What a release asks for before installing it (downloaded and checked; nothing is registered). */
+  previewFromRegistry: (id: string, q: { version?: string; directory?: "registry" | "official" | "community" } = {}) =>
+    api.get<RegistryModulePreview>(`/modules/registry/${enc(id)}/preview`, { query: q }),
   /** Without `directory`, the first directory listing the module (the Sonara registry first). */
-  installFromRegistry: (id: string, body: { version?: string; directory?: "official" | "community" }) =>
+  installFromRegistry: (id: string, body: { version?: string; directory?: "registry" | "official" | "community" }) =>
     api.post<{ action: "installed" | "updated"; module: ModuleDetail }>(`/modules/registry/${enc(id)}/install`, body),
   sharing: () => api.get<{ share_activity: boolean }>("/me/module-sharing"),
   setSharing: (share_activity: boolean) => api.put<{ share_activity: boolean }>("/me/module-sharing", { share_activity }),
@@ -1073,7 +1092,10 @@ export const themesApi = {
 /** Phase 25: themes and templates from the Sonara registry. */
 export const registryApi = {
   catalog: () => api.get<RegistryCatalog>("/registry"),
-  installTheme: (id: string, version?: string) => api.post<{ action: "installed" | "updated"; theme: Theme }>(`/registry/themes/${enc(id)}/install`, version ? { version } : {}),
+  /** Phase 26: the release's parts, contrast and required modules, downloaded and checked (not installed). */
+  previewTheme: (id: string, version?: string) => api.get<RegistryThemePreview>(`/registry/themes/${enc(id)}/preview`, { query: { version } }),
+  installTheme: (id: string, body: { version?: string; with_requirements?: boolean } = {}) =>
+    api.post<RegistryThemeInstall>(`/registry/themes/${enc(id)}/install`, body),
   template: (id: string, version?: string) => api.get<TemplateDetail>(`/registry/templates/${enc(id)}`, { query: { version } }),
   applyTemplate: (id: string, body: { version?: string; name?: string } = {}) => api.post<TemplateApplyResult>(`/registry/templates/${enc(id)}/apply`, body),
 };

@@ -18,6 +18,7 @@ import { LIBRARY_KEY, useLayout, useLibraryEntries } from "@/lib/workspace/use-w
 import { entryHref, MODE_WIDTHS } from "@/lib/workspace/workspace";
 import { EntryMenu, RemoveEntryDialog } from "./library-sidebar";
 import { SidebarResizeHandle, useSidebarResize } from "./sidebar-resize";
+import { ThemeAreaBackground } from "@/components/layout/theme-bridge";
 
 /**
  * The simple sidebar style (`left.style: "simple"`): the logo, the main pages with icons, and then the playlists as
@@ -64,11 +65,13 @@ export function SimpleSidebar() {
       ref={aside}
       aria-label="Sidebar"
       onKeyDown={onKeyDown}
-      className="relative flex min-h-0 shrink-0 flex-col border-r border-sidebar-border bg-sidebar"
+      className="relative isolate flex min-h-0 shrink-0 flex-col border-r border-sidebar-border bg-sidebar"
       style={{ width: collapsed ? MODE_WIDTHS.collapsed : resize.width }}
       data-testid="simple-sidebar"
       data-mode={collapsed ? "collapsed" : "open"}
+      data-app-sidebar
     >
+      <ThemeAreaBackground area="sidebar" />
       <div className={cn("flex items-center gap-1 px-3 pt-4 pb-3", collapsed ? "flex-col gap-3" : "justify-between")}>
         <Link href="/" aria-label="Sonara home" className="rounded-md px-1 outline-none focus-visible:ring-2 focus-visible:ring-ring">
           {collapsed ? <SonaraMark className="size-6" /> : <SonaraLogo markClassName="size-6" className="[&>span]:text-lg" />}
@@ -99,7 +102,7 @@ export function SimpleSidebar() {
                   className={cn(itemClass(on), "h-10", collapsed && "justify-center px-0")}
                   data-sidebar-link
                 >
-                  <Icon aria-hidden className={cn("size-[1.15rem] shrink-0", on && "text-brand")} />
+                  <Icon aria-hidden className={cn("size-[1.15rem] shrink-0", on && "text-brand")} data-nav-icon={collapsed ? undefined : ""} />
                   {!collapsed && <span className="truncate">{item.label}</span>}
                 </Link>
               </li>

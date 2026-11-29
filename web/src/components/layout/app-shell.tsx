@@ -20,12 +20,14 @@ import { WorkspaceSync } from "@/components/workspace/workspace-sync";
 import { useLayout } from "@/lib/workspace/use-workspace";
 import { sidebarStyle } from "@/lib/workspace/workspace";
 import { MaintenanceBanner, MaintenanceGate } from "./maintenance";
+import { DemoBanner } from "@/components/demo/demo-banner";
 import { OfflineBanner, OfflineManager } from "@/components/offline/offline";
 import { NowPlayingAnnouncer } from "@/components/player/now-playing-info";
 import { RealtimeBridge } from "./realtime-bridge";
 import { VideoStage } from "@/components/videos/video-stage";
 import { VersionsBridge } from "@/components/versions/versions";
 import { ModuleActionHost } from "@/components/modules/module-actions";
+import { BackgroundComponent } from "@/components/modules/component-targets";
 import { ThemeBackdrop, ThemeBridge } from "./theme-bridge";
 
 /**
@@ -50,6 +52,7 @@ function Shell({ children }: { children: ReactNode }) {
   return (
     <div className="flex h-dvh flex-col overflow-hidden">
       <MaintenanceBanner />
+      <DemoBanner />
       <OfflineBanner />
       <OfflineManager />
       <RealtimeBridge />
@@ -66,16 +69,22 @@ function Shell({ children }: { children: ReactNode }) {
         Skip to content
       </a>
       <WorkspaceTopBar />
-      <div className="flex min-h-0 flex-1">
+      {/* data-app-body: the theme's page background (gradient, glow) spans the sidebar, the page and the panel. */}
+      <div className="flex min-h-0 flex-1" data-app-body>
         {desktop && (sidebarStyle(layout) === "simple" ? <SimpleSidebar /> : <LibrarySidebar />)}
-        <main
-          id="main"
-          tabIndex={-1}
-          className="scrollbar-thin relative min-w-0 flex-1 overflow-y-auto overflow-x-hidden bg-[radial-gradient(ellipse_110%_460px_at_40%_0%,color-mix(in_oklab,var(--page-tint,transparent)_30%,transparent),transparent)] bg-no-repeat outline-none [background-attachment:local]"
-        >
+        <div className="relative flex min-w-0 flex-1">
+          {/* Behind the page and fixed to it: a cover/contain/tile background image and a background component. */}
           <ThemeBackdrop />
-          <div className="relative mx-auto w-full max-w-6xl px-4 pb-10 pt-2 md:px-8">{children}</div>
-        </main>
+          <BackgroundComponent />
+          <main
+            id="main"
+            tabIndex={-1}
+            className="scrollbar-thin relative min-w-0 flex-1 overflow-y-auto overflow-x-hidden bg-[radial-gradient(ellipse_110%_460px_at_40%_0%,color-mix(in_oklab,var(--page-tint,transparent)_30%,transparent),transparent)] bg-no-repeat outline-none [background-attachment:local]"
+          >
+            <ThemeBackdrop scroller />
+            <div className="relative mx-auto w-full max-w-6xl px-4 pb-10 pt-2 md:px-8">{children}</div>
+          </main>
+        </div>
         <RightPanel />
       </div>
       <PlayerBar className="hidden md:block" />

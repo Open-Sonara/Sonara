@@ -6,8 +6,10 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { toast } from "sonner";
+import { DemoReason } from "@/components/demo/demo-reason";
 import { PageHeader } from "@/components/layout/page-header";
 import { RegistryNotConfigured, useRegistryCatalog } from "@/components/settings/themes-admin";
+import { useDemoRestriction } from "@/lib/auth/use-demo";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { SelectField } from "@/components/ui/fields";
@@ -137,6 +139,7 @@ function TemplateDialog({ entry, onClose }: { entry: RegistryTemplate; onClose: 
   const [name, setName] = useState("");
   const [result, setResult] = useState<TemplateApplyResult | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const shareDemo = useDemoRestriction("public_sharing");
   const apply = useMutation({
     mutationFn: () => registryApi.applyTemplate(entry.id, name.trim() ? { name: name.trim() } : {}),
     onSuccess: (r) => {
@@ -152,6 +155,8 @@ function TemplateDialog({ entry, onClose }: { entry: RegistryTemplate; onClose: 
     apply.mutate();
   };
   const needs = TEMPLATE_PERMISSIONS[entry.kind];
+  // Demo guests can't make widgets (they're public), so widget templates stay off for them.
+  const widgetDemo = entry.kind === "widget" && Boolean(shareDemo);
   return (
     <Dialog open onOpenChange={(o) => !o && !apply.isPending && onClose()}>
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg" data-testid="template-preview">
@@ -203,9 +208,12 @@ function TemplateDialog({ entry, onClose }: { entry: RegistryTemplate; onClose: 
             {result ? "Done" : "Close"}
           </Button>
           {!result && detail.data?.can_apply && (
-            <Button type="submit" form="apply-template" disabled={apply.isPending}>
-              {apply.isPending ? "Applying…" : "Apply"}
-            </Button>
+            <span className="inline-flex flex-wrap items-center justify-end gap-x-2 gap-y-1">
+              {widgetDemo && <DemoReason id="template-demo" />}
+              <Button type="submit" form="apply-template" disabled={apply.isPending || widgetDemo} aria-describedby={widgetDemo ? "template-demo" : undefined}>
+                {apply.isPending ? "Applying…" : "Apply"}
+              </Button>
+            </span>
           )}
         </DialogFooter>
       </DialogContent>

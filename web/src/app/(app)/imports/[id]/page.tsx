@@ -7,6 +7,7 @@ import { ArrowLeft, CheckCheck, Download, ListMusic, Loader2, RotateCw, Search, 
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { AcquireResultDialog } from "@/components/imports/acquire-result-dialog";
+import { DemoAware } from "@/components/demo/demo-reason";
 import { EntryRow } from "@/components/imports/entry-row";
 import { FindOnYoutubeDialog } from "@/components/imports/find-dialog";
 import { findProgressLabel, findSummary, hasOwnSources, isFindRunning } from "@/lib/imports/find";
@@ -337,9 +338,13 @@ function ImportDetail() {
             </Button>
           )}
           {settled && item.unmatched + item.review > 0 && (
-            <Button variant="outline" onClick={() => setFinding(true)} data-testid="find-on-youtube">
-              <Search aria-hidden /> {hasOwnSources(item.source_type) ? "Find sources" : "Find on YouTube"}
-            </Button>
+            <DemoAware feature="acquisition">
+              {(demo) => (
+                <Button variant="outline" onClick={() => setFinding(true)} disabled={demo.disabled} aria-describedby={demo["aria-describedby"]} data-testid="find-on-youtube">
+                  <Search aria-hidden /> {hasOwnSources(item.source_type) ? "Find sources" : "Find on YouTube"}
+                </Button>
+              )}
+            </DemoAware>
           )}
           {offerDownloads && (
             <Button variant="outline" onClick={() => acquire.mutate({ all_unmatched: true })} disabled={acquire.isPending}>

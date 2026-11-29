@@ -23,6 +23,7 @@ import {
 } from "@/lib/player/sound";
 import type { QueueEntry } from "@/lib/player/types";
 import { displayTimes, spanEnded, spanOf, toSourceTime, type Span } from "@/lib/player/segment";
+import { setSpectrumSource } from "@/lib/player/spectrum";
 import { useAuth } from "@/lib/auth/auth-provider";
 import { selectCurrentEntry, usePlayerStore, type PlayerData } from "@/stores/player-store";
 import { usePlaybackSettings } from "@/stores/playback-settings-store";
@@ -170,6 +171,18 @@ export function AudioEngine() {
         for (let i = 1; i < graph.eq.length; i += 1) graph.eq[i - 1].connect(graph.eq[i]);
         graph.eq[graph.eq.length - 1].connect(graph.master);
         graph.master.connect(ctx.destination);
+        // Custom components with audio.spectrum read the music after the EQ (before volume, so muting
+        // or a quiet volume doesn't flatten the bars). The analyser is a dead end: it doesn't feed the output.
+        let analyser: AnalyserNode | null = null;
+        try {
+          analyser = ctx.createAnalyser();
+          analyser.fftSize = 2048;
+          analyser.smoothingTimeConstant = 0.6;
+          graph.eq[graph.eq.length - 1].connect(analyser);
+        } catch {
+          analyser = null;
+          setSpectrumSource(null, "The audio engine couldn’t create an analyser in this browser, so components get no spectrum.");
+        }
         applyEq(settings().prefs);
         const attach = () => {
           if (graph.attached || ctx.state !== "running") return;
@@ -180,12 +193,15 @@ export function AudioEngine() {
             d.gain.connect(graph.eq[0]);
           }
           graph.attached = true;
+          // Only now does the music flow through the graph: until then the analyser would only hear silence.
+          if (analyser) setSpectrumSource(analyser);
           applyLevels();
         };
         if (ctx.state === "running") attach();
         else void ctx.resume().then(attach, () => undefined);
       } catch {
         graph.ctx = null; // Web Audio unavailable: plain playback still works.
+        setSpectrumSource(null, "Web Audio couldn’t start in this browser, so components get no spectrum.");
       }
     };
 
@@ -578,6 +594,7 @@ export function AudioEngine() {
       for (const d of decks) stopFade(d);
       for (const [d, event, fn] of listeners) d.el.removeEventListener(event, fn);
       window.removeEventListener("pagehide", onPageHide);
+      setSpectrumSource(null);
       void graph.ctx?.close();
     };
   }, []);

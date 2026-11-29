@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { ChevronRight, LayoutTemplate, Paintbrush, Pin, type LucideIcon } from "lucide-react";
+import { ChevronRight, LayoutTemplate, Pin, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { toast } from "sonner";
 import { useQueryClient } from "@tanstack/react-query";
@@ -140,16 +140,10 @@ export function ManagementCenter() {
   );
 }
 
+// Themes are a server destination (admin-themes) since Phase 26, listed with the others.
 export function AdministrationPage() {
-  const user = useCurrentUser();
   return (
-    <DestinationsPage group="administration" title="Administration" description="Users, storage, workers, library configuration, scheduling, logs, backups and security." testId="administration-center">
-      {hasPermission(user, "system.manage") && (
-        <div className="grid gap-2 sm:grid-cols-2">
-          <ExtraPage href="/settings/themes" title="Themes" description="Install color themes from the registry or a theme.json, switch them off, and check their contrast." icon={Paintbrush} testId="themes-entry" />
-        </div>
-      )}
-    </DestinationsPage>
+    <DestinationsPage group="administration" title="Administration" description="Users, storage, workers, library configuration, scheduling, logs, backups, security, modules and themes." testId="administration-center" />
   );
 }
 

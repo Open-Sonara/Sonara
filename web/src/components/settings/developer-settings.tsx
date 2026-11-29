@@ -5,6 +5,7 @@ import { BookOpen, Code2, KeyRound, LayoutTemplate, Pencil, Plus, Trash2 } from 
 import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
 import { toast } from "sonner";
+import { DemoAware } from "@/components/demo/demo-reason";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -171,9 +172,13 @@ function ApiKeys() {
         <div className="grid gap-3" data-testid="api-keys">
           {items.length === 0 ? <p className="text-sm text-muted-foreground">No keys yet.</p> : <ul className="grid gap-2">{items.map((k) => <KeyRow key={k.id} apiKey={k} onRevoke={() => setRevoking(k)} />)}</ul>}
           <div>
-            <Button variant="outline" onClick={() => setCreating(true)}>
-              <KeyRound aria-hidden /> New API key
-            </Button>
+            <DemoAware feature="account">
+              {(demo) => (
+                <Button variant="outline" onClick={() => setCreating(true)} disabled={demo.disabled} aria-describedby={demo["aria-describedby"]}>
+                  <KeyRound aria-hidden /> New API key
+                </Button>
+              )}
+            </DemoAware>
           </div>
         </div>
       )}
@@ -437,9 +442,13 @@ function Widgets() {
             </ul>
           )}
           <div>
-            <Button variant="outline" onClick={() => setEditing("new")}>
-              <Plus aria-hidden /> New widget
-            </Button>
+            <DemoAware feature="public_sharing">
+              {(demo) => (
+                <Button variant="outline" onClick={() => setEditing("new")} disabled={demo.disabled} aria-describedby={demo["aria-describedby"]}>
+                  <Plus aria-hidden /> New widget
+                </Button>
+              )}
+            </DemoAware>
           </div>
         </div>
       )}

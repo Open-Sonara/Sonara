@@ -5,6 +5,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, ExternalLink, Plus, RefreshCw, Rss } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
+import { DemoAware } from "@/components/demo/demo-reason";
 import { Button } from "@/components/ui/button";
 import { EmptyState, ErrorState, ListSkeleton } from "@/components/ui/states";
 import { Switch } from "@/components/ui/switch";
@@ -128,13 +129,19 @@ export function SubscriptionsPanel() {
           Subscriptions follow a YouTube playlist or channel, a Spotify playlist or an RSS or podcast feed and keep a playlist that mirrors it,
           checking on your schedule and downloading what’s new when you allow it.
         </p>
-        <Button
-          onClick={() => {
-            setCreating(true);
-          }}
-        >
-          <Plus aria-hidden /> New subscription
-        </Button>
+        <DemoAware feature="outbound">
+          {(demo) => (
+            <Button
+              onClick={() => {
+                setCreating(true);
+              }}
+              disabled={demo.disabled}
+              aria-describedby={demo["aria-describedby"]}
+            >
+              <Plus aria-hidden /> New subscription
+            </Button>
+          )}
+        </DemoAware>
       </div>
       {list.isPending ? (
         <ListSkeleton rows={2} />
@@ -146,9 +153,13 @@ export function SubscriptionsPanel() {
           title="No subscriptions yet"
           description="Subscribe to a playlist you follow and new tracks show up in Sonara on their own."
           action={
-            <Button onClick={() => setCreating(true)}>
-              <Plus aria-hidden /> New subscription
-            </Button>
+            <DemoAware feature="outbound" className="justify-center">
+              {(demo) => (
+                <Button onClick={() => setCreating(true)} disabled={demo.disabled} aria-describedby={demo["aria-describedby"]}>
+                  <Plus aria-hidden /> New subscription
+                </Button>
+              )}
+            </DemoAware>
           }
         />
       ) : (

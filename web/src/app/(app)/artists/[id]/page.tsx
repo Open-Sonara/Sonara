@@ -8,6 +8,8 @@ import { RelatedArtists } from "@/components/discovery/related-artists";
 import { ArtistVersions } from "@/components/versions/version-pages";
 import { FollowButton } from "@/components/discovery/follow-button";
 import { ModuleFields } from "@/components/modules/extension-surfaces";
+import { ModuleSlot } from "@/components/modules/slots";
+import { headerArt } from "@/lib/theme/header-art";
 import { useState } from "react";
 import { AlbumCard, CARD_GRID } from "@/components/library/cards";
 import { CollectionActions } from "@/components/library/collection-actions";
@@ -81,7 +83,7 @@ function ArtistBody({ artist }: { artist: ArtistDetail }) {
 
   return (
     <div className="grid min-w-0 gap-8 pt-6">
-      <header className="grid gap-6">
+      <header className="grid gap-6" {...headerArt(artist.artwork_url)}>
         <div className="flex min-w-0 flex-col gap-6 sm:flex-row sm:items-end">
           {artist.artwork_url ? (
             <Artwork src={artist.artwork_url} size={512} className="size-40 shadow-xl md:size-48" rounded="rounded-full" sizes="192px" priority />
@@ -148,6 +150,7 @@ function ArtistBody({ artist }: { artist: ArtistDetail }) {
           </div>
         )}
       </header>
+      <ModuleSlot slot="artist.header" context={{ artist_id: artist.id }} />
 
       {artist.tracks.length > 0 ? (
         <section aria-label="Latest tracks" className="grid min-w-0 gap-3">
@@ -162,6 +165,7 @@ function ArtistBody({ artist }: { artist: ArtistDetail }) {
       <ModuleFields entityType="artist" entityId={artist.id} />
       <RelatedArtists artistId={artist.id} />
       <AlbumSection title="Appears on" albums={artist.appears_on} />
+      <ModuleSlot slot="artist.footer" context={{ artist_id: artist.id }} />
       {canEdit && <ArtistEditorDialog artist={artist} open={editing} onOpenChange={setEditing} />}
       {canEdit && merging && <MergeDialog kind="artist" current={{ id: artist.id, name: artist.name }} open onOpenChange={setMerging} />}
     </div>

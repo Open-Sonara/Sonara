@@ -1,12 +1,24 @@
 "use client";
 
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check } from "lucide-react";
+import Link from "next/link";
+import { useState } from "react";
+import { toast } from "sonner";
 import { useActiveTheme, useThemes } from "@/components/layout/theme-bridge";
 import { useTheme } from "@/components/layout/theme-provider";
+import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ErrorState } from "@/components/ui/states";
 import { ToneBadge } from "@/components/ui/tone-badge";
-import type { Theme, ThemeColors } from "@/lib/api/types";
+import { registryApi } from "@/lib/api/endpoints";
+import { errorMessage } from "@/lib/api/errors";
+import { queryKeys } from "@/lib/api/query-keys";
+import type { TemplateApplyResult, Theme, ThemeColors } from "@/lib/api/types";
+import { useAuth } from "@/lib/auth/auth-provider";
+import { hasPermission } from "@/lib/auth/permissions";
+import { appliedLink, templateKindLabel } from "@/lib/templates/templates";
+import { WORKSPACE_KEY } from "@/lib/workspace/use-workspace";
 import { cn } from "@/lib/utils";
 import { SONARA_COLORS, swatchColors, themeModesLabel, type ColorMode } from "@/lib/theme/themes";
 import { SettingsSection } from "./settings-section";
@@ -42,6 +54,65 @@ function ThemePreview({ theme, mode }: { theme: Theme; mode: ColorMode }) {
   return colors ? <ThemeSwatch colors={colors} radius={theme.radius} /> : <div aria-hidden className="h-20 rounded-lg border bg-muted" />;
 }
 
+/** One suggested template: its name from the registry and an Apply button (left out when the registry lacks it). */
+function SuggestionRow({ theme, templateId, onDone }: { theme: Theme; templateId: string; onDone: () => void }) {
+  const queryClient = useQueryClient();
+  const template = useQuery({ queryKey: ["registry", "template", templateId], queryFn: () => registryApi.template(templateId), retry: false, staleTime: 10 * 60_000 });
+  const [result, setResult] = useState<TemplateApplyResult | null>(null);
+  const apply = useMutation({
+    mutationFn: () => registryApi.applyTemplate(templateId),
+    onSuccess: (r) => {
+      setResult(r);
+      if (r.kind === "layout") void queryClient.invalidateQueries({ queryKey: WORKSPACE_KEY });
+      if (r.kind === "smart_playlist") void queryClient.invalidateQueries({ queryKey: queryKeys.playlists });
+      onDone();
+    },
+    onError: (e) => toast.error(errorMessage(e, "Couldn’t apply the template.")),
+  });
+  if (!template.data) return null;
+  const t = template.data;
+  if (result) {
+    const link = appliedLink(result);
+    return (
+      <p className="text-sm" role="status" data-testid="theme-suggestion-applied">
+        {link.message}{" "}
+        <Link href={link.href} className="font-medium underline-offset-4 hover:underline">
+          {link.label}
+        </Link>
+      </p>
+    );
+  }
+  return (
+    <div className="flex flex-wrap items-center gap-3" data-testid="theme-suggestion">
+      <p className="min-w-0 flex-1 text-sm">
+        {theme.name} pairs with the {t.name} {templateKindLabel(t.kind).toLowerCase()}.
+      </p>
+      <Button size="sm" disabled={!t.can_apply || apply.isPending} onClick={() => apply.mutate()} aria-label={`Apply ${t.name}`}>
+        {apply.isPending ? "Applying…" : "Apply"}
+      </Button>
+      {!t.can_apply && <span className="w-full text-xs text-muted-foreground">Your role can’t apply this kind of template.</span>}
+    </div>
+  );
+}
+
+/** When the chosen theme suggests templates (a layout made for it…), offer them, if the registry has them. */
+function ThemeSuggestions({ theme }: { theme: Theme }) {
+  const { user } = useAuth();
+  const [dismissed, setDismissed] = useState(false);
+  const ids = (theme.suggests ?? []).filter((s) => s.type === "template").map((s) => s.id);
+  if (dismissed || ids.length === 0 || !hasPermission(user, "library.view")) return null;
+  return (
+    <div className="grid gap-2 rounded-xl border bg-muted/30 p-3" aria-label={`Goes with ${theme.name}`} role="group" data-testid="theme-suggestions">
+      {ids.map((id) => (
+        <SuggestionRow key={id} theme={theme} templateId={id} onDone={() => undefined} />
+      ))}
+      <Button size="sm" variant="ghost" className="justify-self-start" onClick={() => setDismissed(true)}>
+        Not now
+      </Button>
+    </div>
+  );
+}
+
 /**
  * Settings → Appearance: installed themes. "Sonara" (the built-in colors) comes first; a theme follows the
  * dark/light/system choice, and a theme without that mode uses Sonara's colors for it.
@@ -63,6 +134,7 @@ export function ThemesSection() {
     void save({ theme_id: id, ...extra }, { successMessage: `${name ?? "The theme"} is in use.` });
   };
 
+  const selectedTheme = current ? (items.find((t) => t.id === current) ?? null) : null;
   const options: { id: string | null; name: string; theme: Theme | null }[] = [{ id: null, name: "Sonara", theme: null }, ...items.map((t) => ({ id: t.id, name: t.name, theme: t }))];
   const sonara = { ...SONARA_COLORS[resolvedTheme], ...(accent ? { accent } : {}) };
 
@@ -126,12 +198,18 @@ export function ThemesSection() {
                       )}
                     </span>
                     {lacksMode && <span className="text-xs text-pretty text-muted-foreground">No {resolvedTheme} colors: Sonara’s are used in {resolvedTheme} mode.</span>}
+                    {o.theme?.requires?.some((r) => r.status !== "enabled") && (
+                      <span className="text-xs text-pretty text-muted-foreground" data-testid="theme-needs-modules">
+                        Uses modules that aren’t enabled here, so those parts keep the built-in look.
+                      </span>
+                    )}
                   </span>
                 </button>
               );
             })}
           </div>
           {items.length === 0 && <p className="text-sm text-muted-foreground">No other themes are installed. Administrators add them in Settings → Themes.</p>}
+          {selectedTheme && <ThemeSuggestions key={selectedTheme.id} theme={selectedTheme} />}
         </>
       )}
     </SettingsSection>

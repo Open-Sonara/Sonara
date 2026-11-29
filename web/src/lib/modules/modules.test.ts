@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { ConfigFieldSpec, ModuleExtensions, ModulePermission } from "@/lib/api/types";
 import {
+  assetsState,
+  blockEntityIds,
   blockTrackIds,
+  isStaticModule,
+  permissionExplanation,
+  progressPercent,
   configBody,
   configControls,
   configDraft,
@@ -39,6 +44,54 @@ describe("module blocks", () => {
         { type: "list", items: [{ title: "x", track_id: "c" }, { title: "y" }, { title: "z", track_id: "a" }] },
       ]),
     ).toEqual(["a", "b", "c"]);
+  });
+
+  it("keeps the Phase 26 blocks, and columns of two or three without nested columns", () => {
+    const blocks = knownBlocks([
+      { type: "chips", items: [] },
+      { type: "callout", text: "x" },
+      { type: "columns", columns: [[{ type: "text", text: "a" }, { type: "columns", columns: [[], []] }, { type: "nope" }], [{ type: "albums", album_ids: ["b"] }]] },
+      { type: "columns", columns: [[]] },
+      { type: "columns", columns: [[], [], [], []] },
+    ]);
+    expect(blocks.map((b) => b.type)).toEqual(["chips", "callout", "columns"]);
+    expect(blocks[2]).toEqual({ type: "columns", columns: [[{ type: "text", text: "a" }], [{ type: "albums", album_ids: ["b"] }]] });
+  });
+
+  it("collects track, album and artist ids from columns too", () => {
+    const blocks = knownBlocks([
+      { type: "albums", album_ids: ["a1", "a2"] },
+      { type: "columns", columns: [[{ type: "albums", album_ids: ["a2", "a3"] }, { type: "tracks", track_ids: ["t1"] }], [{ type: "artists", artist_ids: ["r1"] }]] },
+    ]);
+    expect(blockEntityIds(blocks, "albums")).toEqual(["a1", "a2", "a3"]);
+    expect(blockEntityIds(blocks, "artists")).toEqual(["r1"]);
+    expect(blockTrackIds(blocks)).toEqual(["t1"]);
+  });
+
+  it("turns progress into a capped whole percentage", () => {
+    expect(progressPercent(42, 100)).toBe(42);
+    expect(progressPercent(1, 3)).toBe(33);
+    expect(progressPercent(5, 4)).toBe(100);
+    expect(progressPercent(-1, 4)).toBe(0);
+    expect(progressPercent(1, 0)).toBe(0);
+  });
+
+  it("explains ui:custom_code plainly and recognizes static modules", () => {
+    expect(permissionExplanation("ui:custom_code")).toContain("sandbox without network access, from the files listed in its manifest");
+    expect(permissionExplanation("library:read")).toBeNull();
+    expect(isStaticModule({ runtime: "static" })).toBe(true);
+    expect(isStaticModule({ runtime: "container" })).toBe(false);
+  });
+
+  it("says whether a module's component files are here", () => {
+    const assets = (over: Record<string, unknown>) => ({ declared: 6, stored: 0, version: null, error: null, source: "https://x/assets/", allowed: true, ...over });
+    expect(assetsState({ status: "enabled", assets: assets({ declared: 0 }) })).toBeNull();
+    expect(assetsState({ status: "enabled" })).toBeNull();
+    expect(assetsState({ status: "registered", assets: assets({ allowed: false }) })?.text).toContain("isn’t granted");
+    expect(assetsState({ status: "enabled", assets: assets({ error: "HTTP 404" }) })?.tone).toBe("bad");
+    expect(assetsState({ status: "enabled", assets: assets({ stored: 6, version: "1.0.0" }) })).toEqual({ text: "All 6 files are here and checked.", tone: "good" });
+    expect(assetsState({ status: "registered", assets: assets({}) })?.text).toBe("The 6 files are downloaded and checked when the module is enabled.");
+    expect(assetsState({ status: "enabled", assets: assets({ stored: 2 }) })?.tone).toBe("warning");
   });
 
   it("routes module sidebar destinations", () => {

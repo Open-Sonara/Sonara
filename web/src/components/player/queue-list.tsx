@@ -8,6 +8,7 @@ import { formatDuration } from "@/lib/utils/format";
 import { cn } from "@/lib/utils";
 import { usePlayerStore } from "@/stores/player-store";
 import { Artwork } from "./artwork";
+import { ModuleSlot } from "@/components/modules/slots";
 
 function QueueRow({
   entry,
@@ -90,12 +91,10 @@ export function QueueList({ className }: { className?: string }) {
 
   if (queue.length === 0) {
     return (
-      <EmptyState
-        className={className}
-        icon={ListMusic}
-        title="Your queue is empty"
-        description="Tracks you play or add to the queue appear here."
-      />
+      <div className={cn("grid gap-5", className)}>
+        <ModuleSlot slot="queue.top" />
+        <EmptyState icon={ListMusic} title="Your queue is empty" description="Tracks you play or add to the queue appear here." />
+      </div>
     );
   }
 
@@ -104,6 +103,7 @@ export function QueueList({ className }: { className?: string }) {
 
   return (
     <div className={cn("grid gap-5", className)}>
+      <ModuleSlot slot="queue.top" />
       {current && (
         <section aria-labelledby="queue-now" className="grid gap-1">
           <h3 id="queue-now" className="px-2 text-xs font-semibold uppercase tracking-[0.08em] text-muted-foreground">

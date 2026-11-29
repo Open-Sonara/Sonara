@@ -13,7 +13,7 @@ export function PageHeader({
   className?: string;
 }) {
   return (
-    <div className={cn("flex flex-wrap items-end justify-between gap-4 pb-6 pt-2", className)}>
+    <div className={cn("flex flex-wrap items-end justify-between gap-4 pb-6 pt-2", className)} data-page-header>
       <div className="grid min-w-0 gap-1.5">
         <h1 className="text-2xl font-semibold tracking-[-0.02em] text-balance md:text-3xl">{title}</h1>
         {description && <p className="max-w-2xl text-sm text-muted-foreground text-pretty">{description}</p>}

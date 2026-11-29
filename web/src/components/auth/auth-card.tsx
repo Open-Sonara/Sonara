@@ -1,10 +1,11 @@
 import type { ReactNode } from "react";
 import { SonaraLogo } from "@/components/layout/logo";
 
-/** Centred card layout for sign-in, registration and setup sign-in. */
-export function AuthCard({ title, description, children, footer }: { title: string; description?: ReactNode; children: ReactNode; footer?: ReactNode }) {
+/** Centred card layout for sign-in, registration and setup sign-in. `backdrop` goes behind everything (the sign-in page's theme image). */
+export function AuthCard({ title, description, children, footer, backdrop }: { title: string; description?: ReactNode; children: ReactNode; footer?: ReactNode; backdrop?: ReactNode }) {
   return (
     <main className="relative grid min-h-dvh place-items-center overflow-hidden px-4 py-10">
+      {backdrop}
       <div
         aria-hidden
         className="pointer-events-none absolute inset-x-0 top-0 h-[480px] bg-[radial-gradient(ellipse_60%_60%_at_50%_0%,color-mix(in_oklab,var(--brand)_14%,transparent),transparent)]"

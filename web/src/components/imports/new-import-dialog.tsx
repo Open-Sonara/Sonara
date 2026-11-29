@@ -6,6 +6,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ExternalLink, FileUp, Upload } from "lucide-react";
 import { useRef, useState, type DragEvent, type FormEvent } from "react";
 import { FormAlert } from "@/components/auth/form-alert";
+import { DemoAware } from "@/components/demo/demo-reason";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { NumberInput } from "@/components/ui/fields";
@@ -225,9 +226,13 @@ function YoutubeImport({ onCreated }: { onCreated: (items: PlaylistImport[]) => 
         Sonara reads only titles and artists to match against your library. Downloading anything that isn’t found requires an administrator to authorize the playlist or channel.
       </p>
       <DialogFooter>
-        <Button type="submit" disabled={create.isPending}>
-          {create.isPending ? "Reading playlist…" : "Import from YouTube"}
-        </Button>
+        <DemoAware feature="outbound" className="justify-end">
+          {(demo) => (
+            <Button type="submit" disabled={create.isPending || demo.disabled} aria-describedby={demo["aria-describedby"]}>
+              {create.isPending ? "Reading playlist…" : "Import from YouTube"}
+            </Button>
+          )}
+        </DemoAware>
       </DialogFooter>
     </form>
   );

@@ -16,6 +16,7 @@ import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ErrorState } from "@/components/ui/states";
 import { Switch } from "@/components/ui/switch";
+import { useModuleItems } from "@/components/modules/use-extensions";
 import { workspaceApi } from "@/lib/api/endpoints";
 import { errorMessage, isApiError } from "@/lib/api/errors";
 import type { Workspace } from "@/lib/api/types";
@@ -193,6 +194,17 @@ function Options({ workspace }: { workspace: Workspace }) {
   const savePanel = useSavePanel();
   const tabs = mobileTabs(workspace.panels.mobile_nav?.tabs);
   const order = Object.keys(MOBILE_TABS);
+  // Phase 26: module pages (sidebar items) can be Home too.
+  const modulePages = useModuleItems("sidebar").flatMap(({ module, item }) => (item.key ? [{ value: item.key, label: `${item.title} (${module.name})` }] : []));
+  const homeOptions = [
+    { value: "default", label: "The usual mix" },
+    { value: "discovery", label: "Discovery" },
+    { value: "library", label: "Your library" },
+    { value: "management", label: "Music management" },
+    ...modulePages,
+    // A module page that isn't available any more stays listed, so the choice is visible.
+    ...(layout.home.startsWith("module:") && !modulePages.some((p) => p.value === layout.home) ? [{ value: layout.home, label: "A module page that isn’t available" }] : []),
+  ];
   const toggleTab = (id: string, on: boolean) => {
     const next = on ? order.filter((t) => tabs.includes(t) || t === id) : tabs.filter((t) => t !== id);
     if (next.length < 2 || next.length > 5) return;
@@ -215,19 +227,14 @@ function Options({ workspace }: { workspace: Workspace }) {
             />
           )}
         </FormField>
-        <FormField label="Home leads with" hint="Only real data: your recent collections, recommendations, or pending reviews, downloads and the inbox.">
+        <FormField label="Home leads with" hint="Only real data: your recent collections, recommendations, or pending reviews, downloads and the inbox. Pages from your modules can be Home too.">
           {(control) => (
             <SelectField
               {...control}
               className="max-w-xs"
               value={layout.home}
-              onValueChange={(v) => update({ home: v }, { delay: 0 })}
-              options={[
-                { value: "default", label: "The usual mix" },
-                { value: "discovery", label: "Discovery" },
-                { value: "library", label: "Your library" },
-                { value: "management", label: "Music management" },
-              ]}
+              onValueChange={(v) => update({ home: v as typeof layout.home }, { delay: 0 })}
+              options={homeOptions}
             />
           )}
         </FormField>

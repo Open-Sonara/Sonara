@@ -5,6 +5,7 @@ import { BookmarkPlus, Download, ExternalLink, ListPlus, Pause, Play, Search, Sp
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { toast } from "sonner";
+import { DemoAware } from "@/components/demo/demo-reason";
 import { ToneBadge } from "@/components/ui/tone-badge";
 import { Artwork } from "@/components/player/artwork";
 import { Button } from "@/components/ui/button";
@@ -152,9 +153,13 @@ export function OriginalRecordingCard({ track, versionType, fallback = null }: {
                       <Download aria-hidden /> Request
                     </Button>
                   )}
-                  <Button size="sm" variant="ghost" onClick={() => findSource.mutate(c.id)} disabled={findSource.isPending}>
-                    <Search aria-hidden /> Find a source
-                  </Button>
+                  <DemoAware feature="acquisition">
+                    {(demo) => (
+                      <Button size="sm" variant="ghost" onClick={() => findSource.mutate(c.id)} disabled={findSource.isPending || demo.disabled} aria-describedby={demo["aria-describedby"]}>
+                        <Search aria-hidden /> Find a source
+                      </Button>
+                    )}
+                  </DemoAware>
                   {r.links[0] && (
                     <Button asChild size="sm" variant="ghost">
                       <a href={r.links[0].url} target="_blank" rel="noopener noreferrer">
@@ -172,9 +177,13 @@ export function OriginalRecordingCard({ track, versionType, fallback = null }: {
         </ul>
       )}
       <div className="flex flex-wrap gap-2">
-        <Button size="sm" variant="outline" onClick={() => search.mutate()} disabled={search.isPending}>
-          <Search aria-hidden /> {search.isPending ? "Searching…" : "Search now"}
-        </Button>
+        <DemoAware feature="shared_changes">
+          {(demo) => (
+            <Button size="sm" variant="outline" onClick={() => search.mutate()} disabled={search.isPending || demo.disabled} aria-describedby={demo["aria-describedby"]}>
+              <Search aria-hidden /> {search.isPending ? "Searching…" : "Search now"}
+            </Button>
+          )}
+        </DemoAware>
         {versionType && d.mode !== "auto" && canAcquire && (
           <Button size="sm" variant="ghost" onClick={() => act.mutate({ action: "always" })} disabled={act.isPending}>
             <Sparkles aria-hidden /> Always acquire originals of {versionType.toLowerCase()}

@@ -61,6 +61,7 @@ import { useDialogStore } from "@/stores/dialog-store";
 import { useOfflineStore } from "@/stores/offline-store";
 import { AddShortcutDialog } from "./add-shortcut-dialog";
 import { SidebarResizeHandle, useSidebarResize } from "./sidebar-resize";
+import { ThemeAreaBackground } from "@/components/layout/theme-bridge";
 
 const DRAG_ENTRY = "application/x-sonara-library";
 export const DRAG_TRACKS = "application/x-sonara-tracks";
@@ -491,11 +492,13 @@ export function LibrarySidebar({ variant = "sidebar", className }: { variant?: "
   return (
     <aside
       aria-label="Your Library"
-      className={cn("relative flex min-h-0 shrink-0 flex-col bg-sidebar", !page && "border-r border-sidebar-border", className)}
+      className={cn("relative isolate flex min-h-0 shrink-0 flex-col bg-sidebar", !page && "border-r border-sidebar-border", className)}
       style={page ? undefined : { width: collapsed ? 72 : shownWidth }}
       data-testid="library-sidebar"
       data-mode={mode}
+      data-app-sidebar={page ? undefined : ""}
     >
+      {!page && <ThemeAreaBackground area="sidebar" />}
       <div className={cn("flex items-center gap-1 px-3 pt-3 pb-2", collapsed && "flex-col")}>
         {!page && (
           <Button

@@ -17,9 +17,9 @@ export const PROJECT_REGISTRY = {
 
 export const DIRECTORY_TITLES = { registry: "Sonara registry", official: "Official directory", community: "Community directory" } as const;
 
-/** The directory a module install should name: only the older official and community directories take one. */
-export function installDirectory(directory: string): "official" | "community" | undefined {
-  return directory === "official" || directory === "community" ? directory : undefined;
+/** The directory a module install (or preview) names: the entry's own (the Sonara registry, or an older directory). */
+export function installDirectory(directory: string): "registry" | "official" | "community" | undefined {
+  return directory === "registry" || directory === "official" || directory === "community" ? directory : undefined;
 }
 
 /** Where an entry comes from: Official only when the official directory's signature was verified. */

@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { FormAlert } from "@/components/auth/form-alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { DemoAware } from "@/components/demo/demo-reason";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -326,16 +327,21 @@ export function WebhooksSection({ categories }: { categories: NotificationCatego
       title="Webhooks"
       description="Send your notifications to a Discord channel or any service that accepts JSON, such as Home Assistant or ntfy."
       footer={
-        <Button
-          onClick={() => {
-            setEditing(null);
-            setOpen(true);
-          }}
-          disabled={items.length >= 10}
-          data-testid="webhook-add"
-        >
-          <Plus aria-hidden /> Add webhook
-        </Button>
+        <DemoAware feature="outbound">
+          {(demo) => (
+            <Button
+              onClick={() => {
+                setEditing(null);
+                setOpen(true);
+              }}
+              disabled={items.length >= 10 || demo.disabled}
+              aria-describedby={demo["aria-describedby"]}
+              data-testid="webhook-add"
+            >
+              <Plus aria-hidden /> Add webhook
+            </Button>
+          )}
+        </DemoAware>
       }
     >
       {hooks.isPending ? (

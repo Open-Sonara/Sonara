@@ -137,12 +137,13 @@ export function RewindPeriodView({ period }: { period: string }) {
   const [confirm, setConfirm] = useState(false);
   const report = useQuery({ queryKey: queryKeys.rewindReport(period), queryFn: () => rewindApi.report(period), enabled: valid, retry: (n, e) => !(isApiError(e) && e.status < 500) && n < 2 });
   // Phase 19: module cards join the story once their content loads; a card that fails is left out.
-  const moduleCards = useModuleItems("rewind_cards");
+  // Story slides are declarative: cards that name a custom component instead of a source aren't part of the story.
+  const moduleCards = useModuleItems("rewind_cards").flatMap(({ module, item }) => (item.source ? [{ module, item, source: item.source }] : []));
   const moduleContent = useQueries({
-    queries: moduleCards.map(({ module, item }) => ({ queryKey: ["modules", "ui", module.id, item.source], queryFn: ({ signal }: { signal: AbortSignal }) => modulesApi.ui(module.id, item.source, signal), retry: false })),
+    queries: moduleCards.map(({ module, source }) => ({ queryKey: ["modules", "ui", module.id, source], queryFn: ({ signal }: { signal: AbortSignal }) => modulesApi.ui(module.id, source, signal), retry: false })),
   });
-  const moduleSlides: StorySlide[] = moduleCards.flatMap(({ module, item }, i) =>
-    moduleContent[i]?.isSuccess ? [{ kind: "module" as const, moduleId: module.id, moduleName: module.name, title: item.title, source: item.source }] : [],
+  const moduleSlides: StorySlide[] = moduleCards.flatMap(({ module, item, source }, i) =>
+    moduleContent[i]?.isSuccess ? [{ kind: "module" as const, moduleId: module.id, moduleName: module.name, title: item.title, source }] : [],
   );
   const regenerate = useMutation({
     mutationFn: () => rewindApi.regenerate(period),

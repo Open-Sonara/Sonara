@@ -12,11 +12,12 @@ import { useCanCreatePlaylists, usePlaylistsIndex } from "@/lib/library/use-play
 import { groupPlaylists, personName } from "@/lib/playlists/sharing";
 import { useDialogStore } from "@/stores/dialog-store";
 
-export function PlaylistCover({ playlist, className, size = 256 }: { playlist: Pick<Playlist, "artwork_url" | "cover_urls">; className?: string; size?: 256 | 512 }) {
-  if (playlist.artwork_url) return <Artwork src={playlist.artwork_url} size={size} className={className} rounded="rounded-lg" sizes="256px" />;
-  if (playlist.cover_urls.length > 0) return <Mosaic urls={playlist.cover_urls} className={className} rounded="rounded-lg" size={size} />;
+export function PlaylistCover({ playlist, className, size = 256, card = false }: { playlist: Pick<Playlist, "artwork_url" | "cover_urls">; className?: string; size?: 256 | 512; /** On a card (theme components style its artwork). */ card?: boolean }) {
+  const dataAttrs = card ? { "data-card-art": "" } : undefined;
+  if (playlist.artwork_url) return <Artwork src={playlist.artwork_url} size={size} className={className} rounded="rounded-lg" sizes="256px" dataAttrs={dataAttrs} />;
+  if (playlist.cover_urls.length > 0) return <Mosaic urls={playlist.cover_urls} className={className} rounded="rounded-lg" size={size} dataAttrs={dataAttrs} />;
   return (
-    <div className={`grid place-items-center rounded-lg bg-muted text-muted-foreground ${className ?? ""}`} aria-hidden>
+    <div className={`grid place-items-center overflow-hidden rounded-lg bg-muted text-muted-foreground ${className ?? ""}`} aria-hidden {...dataAttrs}>
       <ListMusic className="size-1/3" strokeWidth={1.5} />
     </div>
   );
@@ -24,9 +25,11 @@ export function PlaylistCover({ playlist, className, size = 256 }: { playlist: P
 
 export function PlaylistCard({ playlist }: { playlist: Playlist }) {
   return (
-    <article className="group relative grid min-w-0 content-start gap-2" data-testid="playlist-card">
-      <PlaylistCover playlist={playlist} className="aspect-square w-full" />
-      <div className="grid min-w-0 gap-0.5">
+    <article className="group relative grid min-w-0 content-start gap-2" data-testid="playlist-card" data-card="playlist">
+      <div data-card-media>
+        <PlaylistCover playlist={playlist} className="aspect-square w-full" card />
+      </div>
+      <div className="grid min-w-0 gap-0.5" data-card-titles>
         <Link
           href={`/playlists/${playlist.id}`}
           className="truncate rounded-sm text-sm font-medium outline-none after:absolute after:inset-0 after:content-[''] hover:underline focus-visible:ring-2 focus-visible:ring-ring"
@@ -85,11 +88,13 @@ export function PlaylistGrid() {
       )}
       <div className={CARD_GRID} role="list" aria-label="Playlists">
         <div role="listitem" className="min-w-0">
-          <article className="group relative grid min-w-0 content-start gap-2">
-            <div className="grid aspect-square w-full place-items-center rounded-lg bg-[linear-gradient(135deg,color-mix(in_oklab,var(--brand)_70%,black),color-mix(in_oklab,var(--brand)_25%,transparent))] text-brand-foreground" aria-hidden>
-              <Heart className="size-1/3" fill="currentColor" />
+          <article className="group relative grid min-w-0 content-start gap-2" data-card="playlist">
+            <div data-card-media>
+              <div className="grid aspect-square w-full place-items-center overflow-hidden rounded-lg bg-[linear-gradient(135deg,color-mix(in_oklab,var(--brand)_70%,black),color-mix(in_oklab,var(--brand)_25%,transparent))] text-brand-foreground" aria-hidden data-card-art>
+                <Heart className="size-1/3" fill="currentColor" />
+              </div>
             </div>
-            <div className="grid gap-0.5">
+            <div className="grid gap-0.5" data-card-titles>
               <Link href="/liked" className="truncate rounded-sm text-sm font-medium outline-none after:absolute after:inset-0 after:content-[''] hover:underline focus-visible:ring-2 focus-visible:ring-ring">
                 Liked Songs
               </Link>

@@ -7,6 +7,8 @@ import { useUiStore } from "@/stores/ui-store";
 import { DevicePicker, RemoteBanner } from "@/components/connect/device-picker";
 import { VideoToggle } from "@/components/videos/video-toggle";
 import { useDisplayedTrack } from "@/components/connect/use-remote";
+import { ThemeAreaBackground } from "@/components/layout/theme-bridge";
+import { ModuleSlot } from "@/components/modules/slots";
 import { NowPlayingInfo } from "./now-playing-info";
 import { SoundMenu, StreamQualityBadge } from "./sound-controls";
 import { AddCurrentToPlaylist, FavoriteButton, PlayerButton, SeekBar, TransportControls, VolumeControl } from "./player-controls";
@@ -25,9 +27,10 @@ export function PlayerBar({ className }: { className?: string }) {
   const lyricsLabel = lyricsState === "synced" ? "Lyrics (synced)" : "Lyrics";
 
   return (
-    <section aria-label="Player" data-testid="player-bar" className={cn("border-t border-sidebar-border bg-sidebar", className)}>
-    <div className="grid h-20 grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_minmax(0,1fr)] items-center gap-4 px-4">
-      <div className="flex min-w-0 items-center gap-2">
+    <section aria-label="Player" data-testid="player-bar" className={cn("relative isolate border-t border-sidebar-border", className)}>
+    <ThemeAreaBackground area="player" />
+    <div className="grid h-20 grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_minmax(0,1fr)] items-center gap-4 px-4" data-pb-grid>
+      <div className="flex min-w-0 items-center gap-2" data-pb-info>
         <div className="grid min-w-0 gap-0.5">
           <NowPlayingInfo className="min-w-0" />
         </div>
@@ -35,12 +38,17 @@ export function PlayerBar({ className }: { className?: string }) {
         <AddCurrentToPlaylist />
       </div>
 
-      <div className="flex min-w-0 flex-col items-center gap-1">
-        <TransportControls />
-        <SeekBar className="max-w-xl" />
+      <div className="flex min-w-0 flex-col items-center gap-1" data-pb-center>
+        <div data-pb-transport>
+          <TransportControls />
+        </div>
+        <div className="flex w-full justify-center" data-pb-seek>
+          <SeekBar className="max-w-xl" />
+        </div>
       </div>
 
-      <div className="flex min-w-0 items-center justify-end gap-1">
+      <div className="flex min-w-0 items-center justify-end gap-1" data-pb-extras>
+        {shownTrack && <ModuleSlot slot="player.extra" context={{ track_id: shownTrack.id }} className="mr-1" />}
         <StreamQualityBadge className="mr-1 hidden xl:inline-flex" />
         <VideoToggle />
         <DevicePicker />

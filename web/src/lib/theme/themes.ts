@@ -19,12 +19,25 @@ export const THEME_VARIABLES: Record<string, string[]> = {
   success: ["--success"],
   warning: ["--warning"],
   focus: ["--ring"],
+  // Phase 26, optional: they win over the variables the twelve set (applied after them).
+  sidebar: ["--sidebar"],
+  player: ["--player-bg"],
+  panel: ["--panel-bg"],
+  glow: ["--glow"],
+  waveform_played: ["--waveform-played"],
+  waveform_rest: ["--waveform-rest"],
 };
 
+/** The optional tokens (Phase 26): areas' own backgrounds, the glow color and the waveform seek bar's tones. */
+export const OPTIONAL_TOKENS = ["sidebar", "player", "panel", "glow", "waveform_played", "waveform_rest"] as const;
+export type OptionalToken = (typeof OPTIONAL_TOKENS)[number];
+
 /** CSS variables for a theme's colors (only valid #rrggbb values; unknown names are ignored). */
-export function themeVariables(colors: Partial<Record<string, string>>): Record<string, string> {
+export function themeVariables(colors: Partial<Record<string, string | null>>): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const [name, color] of Object.entries(colors)) {
+  const optional = (name: string) => (OPTIONAL_TOKENS as readonly string[]).includes(name);
+  const entries = Object.entries(colors).sort(([a], [b]) => Number(optional(a)) - Number(optional(b)));
+  for (const [name, color] of entries) {
     if (!isHexColor(color)) continue;
     for (const v of THEME_VARIABLES[name] ?? []) out[v] = color.toLowerCase();
   }
@@ -89,6 +102,54 @@ export const SONARA_COLORS: Record<ColorMode, ThemeColors> = {
     focus: "#ff7a45",
   },
 };
+
+/** Sonara's own values for the optional tokens (globals.css: the sidebar, player bar and panel share `--sidebar`). */
+export const SONARA_OPTIONAL: Record<ColorMode, Record<OptionalToken, string>> = {
+  dark: { sidebar: "#0e1014", player: "#0e1014", panel: "#0e1014", glow: "#ff7a45", waveform_played: "#ff7a45", waveform_rest: "#3e434b" },
+  light: { sidebar: "#eff1f4", player: "#eff1f4", panel: "#eff1f4", glow: "#ff7a45", waveform_played: "#ff7a45", waveform_rest: "#bec3cb" },
+};
+
+/** `a` mixed into `b` by `t` (0–1), as #rrggbb. */
+export function mixHex(a: string, b: string, t: number): string {
+  const pa = Number.parseInt(a.slice(1), 16);
+  const pb = Number.parseInt(b.slice(1), 16);
+  const ch = (p: number, s: number) => (p >> s) & 255;
+  return toHex([16, 8, 0].map((s) => ch(pa, s) * t + ch(pb, s) * (1 - t)));
+}
+
+/**
+ * Every token for the active look, under the theme token names: the twelve plus the optional ones. A theme's own
+ * values first; missing optional tokens fall back to what's painted for them (sidebar, player and panel →
+ * background, glow and waveform_played → accent, waveform_rest → muted text faded into the background); without a theme
+ * (or for tokens a module theme leaves out) Sonara's own values. `accent`/`accentText` are what's painted (a
+ * person's custom accent when it's applied).
+ */
+export function themeTokens(colors: Partial<ThemeColors> | null | undefined, mode: ColorMode, painted: { accent?: string | null; accentText?: string | null } = {}): Record<string, string> {
+  const own = SONARA_COLORS[mode];
+  const out: Record<string, string> = {};
+  for (const key of Object.keys(own) as (keyof ThemeColors)[]) {
+    const value = colors?.[key];
+    out[key] = isHexColor(value) ? value.toLowerCase() : (own[key] as string);
+  }
+  if (isHexColor(painted.accent)) out.accent = painted.accent.toLowerCase();
+  if (isHexColor(painted.accentText)) out.accent_text = painted.accentText.toLowerCase();
+  const themed = Boolean(colors && isHexColor(colors.background));
+  const fallback: Record<OptionalToken, string> = themed
+    ? {
+        sidebar: out.background,
+        player: out.background,
+        panel: out.background,
+        glow: out.accent,
+        waveform_played: out.accent,
+        waveform_rest: mixHex(out.text_muted, out.background, 0.35),
+      }
+    : { ...SONARA_OPTIONAL[mode], glow: out.accent, waveform_played: out.accent };
+  for (const key of OPTIONAL_TOKENS) {
+    const value = (colors as Record<string, unknown> | null | undefined)?.[key];
+    out[key] = isHexColor(value) ? value.toLowerCase() : fallback[key];
+  }
+  return out;
+}
 
 // --- contrast ------------------------------------------------------------------------------------------------------
 
@@ -155,6 +216,11 @@ export interface Appearance {
 export function computeAppearance(theme: ActiveTheme | null, mode: ColorMode, accent: string | null): Appearance {
   const colors = theme?.modes[mode];
   const vars = colors ? themeVariables(colors as Record<string, string>) : {};
+  // A theme with its own sidebar color keeps the player bar and panel on its background unless it colors them too.
+  if (vars["--background"]) {
+    vars["--player-bg"] ??= vars["--background"];
+    vars["--panel-bg"] ??= vars["--background"];
+  }
   let accentSetAside = false;
   if (accent && isHexColor(accent)) {
     const background = colors?.background && isHexColor(colors.background) ? colors.background : null;
@@ -172,25 +238,57 @@ export function computeAppearance(theme: ActiveTheme | null, mode: ColorMode, ac
 
 // --- the cache the inline script applies before first paint --------------------------------------------------------
 
-export const THEME_CACHE_VERSION = 1;
+/** Phase 26: v2 adds the components' attributes and variables and the background images. */
+export const THEME_CACHE_VERSION = 2;
+
+export interface CachedBackground {
+  url: string;
+  fit: string;
+  opacity: number;
+}
 
 export interface ThemeCache {
   v: number;
   modes: Partial<Record<ColorMode, Record<string, string>>>;
   radius: number | null;
   font: string | null;
+  /** Data attributes for <html> (`data-buttons-shape`: "pill"…), from the components. */
+  attrs?: Record<string, string>;
+  /** CSS variables from the components (`--ui-scale`…). */
+  cvars?: Record<string, string>;
+  /** Background images per area (the sign-in page reads `login`). */
+  backgrounds?: Partial<Record<string, CachedBackground>>;
 }
 
-/** What to cache for the inline script: each mode's variables (accent rule applied), the radius and the font key. */
-export function buildThemeCache(theme: ActiveTheme, accent: string | null): ThemeCache {
+/**
+ * What to cache for the inline script: each mode's variables (accent rule applied), the radius, the font key and,
+ * since Phase 26, the components' attributes and variables and the background images. `theme` null: Sonara's own
+ * colors with someone's component overrides.
+ */
+export function buildThemeCache(
+  theme: ActiveTheme | null,
+  accent: string | null,
+  extras: { attrs?: Record<string, string>; cvars?: Record<string, string>; backgrounds?: ThemeCache["backgrounds"] } = {},
+): ThemeCache {
   const modes: ThemeCache["modes"] = {};
   for (const mode of ["dark", "light"] as const) {
-    if (theme.modes[mode]) modes[mode] = computeAppearance(theme, mode, accent).vars;
+    if (theme?.modes[mode]) modes[mode] = computeAppearance(theme, mode, accent).vars;
   }
-  return { v: THEME_CACHE_VERSION, modes, radius: typeof theme.radius === "number" ? theme.radius : null, font: theme.font && FONT_STACKS[theme.font] ? theme.font : null };
+  return {
+    v: THEME_CACHE_VERSION,
+    modes,
+    radius: typeof theme?.radius === "number" ? theme.radius : null,
+    font: theme?.font && FONT_STACKS[theme.font] ? theme.font : null,
+    ...(extras.attrs ? { attrs: extras.attrs } : {}),
+    ...(extras.cvars ? { cvars: extras.cvars } : {}),
+    ...(extras.backgrounds && Object.keys(extras.backgrounds).length > 0 ? { backgrounds: extras.backgrounds } : {}),
+  };
 }
 
-/** A cache read back from storage, or null when it's missing or not in the expected shape. */
+const ATTR_NAME = /^data-[a-z-]+$/;
+const ATTR_VALUE = /^[a-z0-9_.-]{1,24}$/;
+
+/** A cache read back from storage, or null when it's missing or not in the expected shape (older versions too). */
 export function parseThemeCache(raw: string | null): ThemeCache | null {
   if (!raw) return null;
   try {
@@ -200,6 +298,22 @@ export function parseThemeCache(raw: string | null): ThemeCache | null {
   } catch {
     return null;
   }
+}
+
+/** The cached data attributes that look like ours (anything else is ignored). */
+export function cachedAttributes(cache: ThemeCache | null): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(cache?.attrs ?? {})) if (ATTR_NAME.test(k) && typeof v === "string" && ATTR_VALUE.test(v)) out[k] = v;
+  return out;
+}
+
+/** A cached background for an area, when it's one of Sonara's own artwork addresses. */
+export function cachedBackground(cache: ThemeCache | null, area: string): CachedBackground | null {
+  const b = cache?.backgrounds?.[area];
+  if (!b || typeof b.url !== "string" || !b.url.startsWith("/api/v1/artwork/")) return null;
+  const opacity = typeof b.opacity === "number" && b.opacity >= 0.05 && b.opacity <= 1 ? b.opacity : 1;
+  const fit = ["cover", "top", "tile", "contain"].includes(b.fit) ? b.fit : "top";
+  return { url: b.url, fit, opacity };
 }
 
 /** The appearance a cache gives in a mode (used until the themes list has loaded). */

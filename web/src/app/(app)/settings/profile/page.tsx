@@ -4,6 +4,7 @@ import { useMutation } from "@tanstack/react-query";
 import { LogOut } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { toast } from "sonner";
+import { DemoReason } from "@/components/demo/demo-reason";
 import { SettingsSection } from "@/components/settings/settings-section";
 import { Button } from "@/components/ui/button";
 import { FormField } from "@/components/ui/form-field";
@@ -13,6 +14,7 @@ import { errorMessage, isApiError } from "@/lib/api/errors";
 import type { User } from "@/lib/api/types";
 import { useAuth, useCurrentUser } from "@/lib/auth/auth-provider";
 import { roleLabel } from "@/lib/auth/permissions";
+import { useDemoRestriction } from "@/lib/auth/use-demo";
 import { formatDate } from "@/lib/utils/format";
 import {
   hasErrors,
@@ -26,9 +28,11 @@ function ProfileDetails({ user }: { user: User }) {
   const [email, setEmail] = useState(user.email ?? "");
   const [errors, setErrors] = useState<FieldErrors>({});
   const dirty = displayName !== user.display_name || email !== (user.email ?? "");
+  // Demo guests can change their display name, not an email address.
+  const emailDemo = useDemoRestriction("account");
 
   const save = useMutation({
-    mutationFn: () => meApi.update({ display_name: displayName.trim(), email: email.trim() || null }),
+    mutationFn: () => meApi.update(emailDemo ? { display_name: displayName.trim() } : { display_name: displayName.trim(), email: email.trim() || null }),
     onSuccess: (updated) => {
       applyUser(updated);
       setErrors({});
@@ -92,12 +96,16 @@ function ProfileDetails({ user }: { user: User }) {
             optional
             error={errors.email}
             hint={
-              email.trim() && (email.trim() !== (user.email ?? "") || user.email_verified === false)
-                ? "You can sign in with this address. An address you set yourself stays unverified until an administrator confirms it, so single sign-on won't link to it."
-                : "You can sign in with this address."
+              emailDemo ? (
+                <DemoReason />
+              ) : email.trim() && (email.trim() !== (user.email ?? "") || user.email_verified === false) ? (
+                "You can sign in with this address. An address you set yourself stays unverified until an administrator confirms it, so single sign-on won't link to it."
+              ) : (
+                "You can sign in with this address."
+              )
             }
           >
-            {(control) => <Input {...control} type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} />}
+            {(control) => <Input {...control} type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} disabled={Boolean(emailDemo)} />}
           </FormField>
         </div>
       </SettingsSection>

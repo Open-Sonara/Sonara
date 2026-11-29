@@ -15,6 +15,7 @@ import { errorMessage } from "@/lib/api/errors";
 import type { DiscoveryCandidate, DiscoveryFeedbackAction, WishlistEntry } from "@/lib/api/types";
 import { useCurrentUser } from "@/lib/auth/auth-provider";
 import { hasPermission } from "@/lib/auth/permissions";
+import { useDemoRestriction } from "@/lib/auth/use-demo";
 import { candidateActions, confidenceWords, WISHLIST_STATUS } from "@/lib/discovery/external";
 import { formatDuration } from "@/lib/utils/format";
 import { useMetadataDialogStore } from "@/stores/metadata-dialog-store";
@@ -193,6 +194,7 @@ export function CandidateCard({ c, preview, actions }: { c: DiscoveryCandidate; 
   const openMetadata = useMetadataDialogStore((s) => s.open);
   const available = candidateActions(c, { canAcquire: hasPermission(user, "acquisition.request") });
   const has = (a: (typeof available)[number]) => available.includes(a);
+  const findDemo = useDemoRestriction("acquisition");
   const r = c.recording;
   const playing = preview.playing === c.id;
   const artist = r.artists[0];
@@ -267,8 +269,9 @@ export function CandidateCard({ c, preview, actions }: { c: DiscoveryCandidate; 
               </DropdownMenuItem>
             )}
             {has("find_source") && (
-              <DropdownMenuItem onSelect={() => void actions.findSource(c)}>
+              <DropdownMenuItem onSelect={() => void actions.findSource(c)} disabled={Boolean(findDemo)}>
                 <Search aria-hidden /> Find a source
+                {findDemo && <span className="ml-auto text-xs text-muted-foreground">{findDemo}</span>}
               </DropdownMenuItem>
             )}
             {has("follow_artist") && artist && (

@@ -17,9 +17,13 @@ import {
 import { useId, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { tracksApi } from "@/lib/api/endpoints";
-import { useAuth } from "@/lib/auth/auth-provider";
-import { waveformEnabled, waveformKey, WAVEFORM_STALE_MS } from "@/lib/player/waveform";
-import { WaveformSlider } from "./waveform-seek";
+import { waveformKey, WAVEFORM_STALE_MS } from "@/lib/player/waveform";
+import { resolveSeekStyle, seekWantsBars } from "@/lib/theme/components";
+import { useAppearance } from "@/components/layout/theme-bridge";
+import { ComponentFrame } from "@/components/modules/component-frame";
+import { useComponentRef } from "@/components/modules/use-components";
+import { useSeekMarkers } from "@/components/modules/slots";
+import { SeekSlider } from "./waveform-seek";
 import { sendRemoteCommand, toggleRemoteMute, useDisplayedTrack, useRemoteDevice, useRemotePosition, useRemoteState } from "@/components/connect/use-remote";
 import type { RepeatMode } from "@/lib/player/types";
 import { LikeButton } from "@/components/library/like-button";
@@ -225,10 +229,14 @@ export function SeekBar({ className }: { className?: string }) {
   const seek = remote ? (seconds: number) => sendRemoteCommand("seek", Math.max(0, Math.round(seconds * 1000))) : localSeek;
   const value = Math.min(dragValue ?? currentTime, duration || 0);
   const hintId = useId();
-  // Phase 25: the waveform (loudness bars) when the track has been analyzed; the plain bar otherwise.
-  const { preferences } = useAuth();
+  // Phase 26: the seek bar style comes from the theme and the person's overrides (Phase 25's waveform switch is the
+  // "plain" override); a module's seek_bar component draws it when chosen and available.
+  const { components } = useAppearance();
+  const config = components.seek_bar;
+  const moduleEntry = useComponentRef(config.style === "module" ? config.component : null, "seek_bar");
   const trackId = remote ? (remoteState?.track_id ?? null) : localTrackId;
-  const wantWaveform = waveformEnabled(preferences?.preferences) && Boolean(trackId) && !(remote ? false : localVirtual);
+  const virtual = remote ? false : localVirtual;
+  const wantWaveform = seekWantsBars(config) && Boolean(trackId) && !virtual;
   const waveform = useQuery({
     queryKey: waveformKey(trackId ?? ""),
     queryFn: ({ signal }) => tracksApi.waveform(trackId!, signal),
@@ -238,6 +246,9 @@ export function SeekBar({ className }: { className?: string }) {
     retry: false,
   });
   const bars = wantWaveform && waveform.data?.bars?.length ? waveform.data.bars : null;
+  const style = resolveSeekStyle(config, { hasBars: Boolean(bars), componentAvailable: Boolean(moduleEntry) });
+  const markers = useSeekMarkers(trackId);
+  const [pointerMs, setPointerMs] = useState<number | null>(null);
   const valueText = `${formatDuration(value)} of ${formatDuration(duration)}`;
 
   return (
@@ -245,39 +256,25 @@ export function SeekBar({ className }: { className?: string }) {
       <span className="w-10 text-right font-mono text-[0.7rem] tabular-nums text-muted-foreground">
         {formatDuration(value)}
       </span>
-      {bars ? (
-        <WaveformSlider
-          className="flex-1"
-          bars={bars}
-          value={value}
-          max={duration}
-          disabled={!hasQueue || duration <= 0}
-          valueText={valueText}
-          describedBy={!hasQueue ? hintId : undefined}
-          onValueChange={setDragValue}
-          onValueCommit={(v) => {
-            seek(v);
-            setDragValue(null);
-          }}
-        />
-      ) : (
-        <Slider
-          className="flex-1"
-          min={0}
-          max={duration > 0 ? duration : 1}
-          step={1}
-          value={[value]}
-          disabled={!hasQueue || duration <= 0}
-          onValueChange={([v]) => setDragValue(v)}
-          onValueCommit={([v]) => {
-            seek(v);
-            setDragValue(null);
-          }}
-          aria-describedby={!hasQueue ? hintId : undefined}
-          thumbProps={{ "aria-label": "Seek", "aria-valuetext": valueText }}
-          data-testid="plain-seek"
-        />
-      )}
+      <SeekSlider
+        className="flex-1"
+        style={style}
+        seek={config}
+        bars={bars}
+        value={value}
+        max={duration}
+        disabled={!hasQueue || duration <= 0}
+        valueText={valueText}
+        describedBy={!hasQueue ? hintId : undefined}
+        onValueChange={setDragValue}
+        onValueCommit={(v) => {
+          seek(v);
+          setDragValue(null);
+        }}
+        markers={markers}
+        frame={style === "module" && moduleEntry ? <ComponentFrame entry={moduleEntry} pointerMs={pointerMs} className="h-full" /> : undefined}
+        onPointer={style === "module" ? setPointerMs : undefined}
+      />
       <span className="w-10 font-mono text-[0.7rem] tabular-nums text-muted-foreground">{formatDuration(duration)}</span>
       {!hasQueue && (
         <span id={hintId} className="sr-only">

@@ -12,11 +12,12 @@ import { Slider } from "@/components/ui/slider";
 import type { ThemeMode } from "@/lib/api/types";
 import { ACCENT_PRESETS, DEFAULT_ACCENT, isHexColor } from "@/lib/theme/color";
 import { accentCheck, readableShade, SONARA_COLORS } from "@/lib/theme/themes";
-import { useActiveTheme } from "@/components/layout/theme-bridge";
+import { useActiveTheme, useAppearance } from "@/components/layout/theme-bridge";
 import { ThemesSection } from "@/components/settings/theme-chooser";
 import { SwitchRow } from "@/components/ui/form-field";
 import { Switch } from "@/components/ui/switch";
-import { WAVEFORM_PREFERENCE, waveformEnabled } from "@/lib/player/waveform";
+import { withOverrides } from "@/lib/theme/components";
+import { CustomizeSection } from "@/components/settings/customize-appearance";
 import { validateHexColor } from "@/lib/utils/validation";
 import { cn } from "@/lib/utils";
 import { ModuleThemesSection } from "@/components/modules/module-themes";
@@ -98,24 +99,28 @@ function ThemePicker() {
   );
 }
 
-/** "Waveform progress bar": loudness bars in the seek bar once a track has been analyzed (on unless switched off). */
+/**
+ * "Waveform progress bar" (Phase 25), now the seek bar override: off is the plain bar; on goes back to the theme's
+ * waveform-style bar (or the waveform when the theme's own bar is plain or thin).
+ */
 function PlayerAppearance() {
   const { preferences, save, mutation } = useSavePreferences();
-  const on = waveformEnabled(preferences?.preferences);
+  const { base, components } = useAppearance();
+  const flat = (style: string) => style === "plain" || style === "thin";
+  const on = !flat(components.seek_bar.style);
+  const toggle = (v: boolean) => {
+    if (!preferences) return;
+    const prefs = preferences.preferences ?? {};
+    const style = v ? (flat(base.seek_bar.style) ? "waveform" : undefined) : "plain";
+    void save({ preferences: withOverrides(prefs, "seek_bar", { style, component: undefined }) });
+  };
   return (
     <SettingsSection title="Player">
       <SwitchRow
         className="pt-0"
         title="Waveform progress bar"
-        description="Draws the seek bar as the track’s loudness, played part in your accent colour. Tracks that haven’t been analyzed yet keep the plain bar."
-        control={(p) => (
-          <Switch
-            {...p}
-            checked={on}
-            disabled={mutation.isPending || !preferences}
-            onCheckedChange={(v) => preferences && void save({ preferences: { ...preferences.preferences, [WAVEFORM_PREFERENCE]: v } })}
-          />
-        )}
+        description="Draws the seek bar as the track’s loudness, played part in your accent colour. Tracks that haven’t been analyzed yet keep the plain bar. More seek bar styles are under Customize."
+        control={(p) => <Switch {...p} checked={on} disabled={mutation.isPending || !preferences} onCheckedChange={toggle} />}
       />
     </SettingsSection>
   );
@@ -296,6 +301,7 @@ export default function AppearanceSettingsPage() {
       <ThemesSection />
       <AccentPicker />
       <PlayerAppearance />
+      <CustomizeSection />
       <ModuleThemesSection />
     </div>
   );

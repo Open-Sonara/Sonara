@@ -6,6 +6,7 @@ import { useSearchParams } from "next/navigation";
 import { Suspense, useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import { FormAlert } from "@/components/auth/form-alert";
+import { DemoAware } from "@/components/demo/demo-reason";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -21,6 +22,7 @@ import { queryKeys } from "@/lib/api/query-keys";
 import type { User } from "@/lib/api/types";
 import { useAuth, useCurrentUser } from "@/lib/auth/auth-provider";
 import { codeError, normalizeCode } from "@/lib/auth/login-steps";
+import { useDemoRestriction } from "@/lib/auth/use-demo";
 import { formatDate, formatDateTime } from "@/lib/utils/format";
 import { hasErrors, validatePassword, validatePasswordConfirmation, type FieldErrors } from "@/lib/utils/validation";
 import { PageIntro, SettingsSection } from "./settings-section";
@@ -45,6 +47,7 @@ function PasswordSection({ user }: { user: User }) {
   const [confirm, setConfirm] = useState("");
   const [errors, setErrors] = useState<FieldErrors>({});
   const [formError, setFormError] = useState<string | null>(null);
+  const demo = useDemoRestriction("account");
 
   const change = useMutation({
     mutationFn: () => authApi.changePassword(hasPassword ? { current_password: current, new_password: next } : { new_password: next }),
@@ -98,13 +101,17 @@ function PasswordSection({ user }: { user: User }) {
             : "You sign in through single sign-on. Set a password to also sign in directly, or to unlink your identity provider."
         }
         footer={
-          <Button type="submit" disabled={change.isPending}>
-            {change.isPending ? "Saving…" : hasPassword ? "Change password" : "Set password"}
-          </Button>
+          <DemoAware feature="account" className="justify-end">
+            {(demo) => (
+              <Button type="submit" disabled={change.isPending || demo.disabled} aria-describedby={demo["aria-describedby"]} data-testid="password-submit">
+                {change.isPending ? "Saving…" : hasPassword ? "Change password" : "Set password"}
+              </Button>
+            )}
+          </DemoAware>
         }
       >
         <FormAlert>{formError}</FormAlert>
-        <div className="grid gap-4 sm:grid-cols-2">
+        <fieldset disabled={Boolean(demo)} className="m-0 grid min-w-0 gap-4 border-0 p-0 sm:grid-cols-2">
           {hasPassword && (
             <FormField label="Current password" error={errors.current_password} className="sm:col-span-2 sm:max-w-sm">
               {(control) => <PasswordInput {...control} value={current} onChange={setCurrent} autoComplete="current-password" />}
@@ -114,7 +121,7 @@ function PasswordSection({ user }: { user: User }) {
           <FormField label="Confirm new password" error={errors.confirm_password}>
             {(control) => <PasswordInput {...control} value={confirm} onChange={setConfirm} autoComplete="new-password" />}
           </FormField>
-        </div>
+        </fieldset>
       </SettingsSection>
     </form>
   );
@@ -419,9 +426,13 @@ function TwoFactorSection() {
             </Button>
           </>
         ) : (
-          <Button onClick={() => setSetup(true)} data-testid="two-factor-enable">
-            <ShieldCheck aria-hidden /> Turn on
-          </Button>
+          <DemoAware feature="account" className="justify-end">
+            {(demo) => (
+              <Button onClick={() => setSetup(true)} disabled={demo.disabled} aria-describedby={demo["aria-describedby"]} data-testid="two-factor-enable">
+                <ShieldCheck aria-hidden /> Turn on
+              </Button>
+            )}
+          </DemoAware>
         )
       }
     >
@@ -478,9 +489,13 @@ function LinkedAccounts({ user }: { user: User }) {
       description="Sign in to Sonara with an identity provider account linked here."
       footer={
         oidc.data?.enabled ? (
-          <Button variant="outline" onClick={() => link.mutate()} disabled={link.isPending}>
-            <Link2 aria-hidden /> Link {oidc.data.provider_name} account
-          </Button>
+          <DemoAware feature="account" className="justify-end">
+            {(demo) => (
+              <Button variant="outline" onClick={() => link.mutate()} disabled={link.isPending || demo.disabled} aria-describedby={demo["aria-describedby"]}>
+                <Link2 aria-hidden /> Link {oidc.data?.provider_name} account
+              </Button>
+            )}
+          </DemoAware>
         ) : undefined
       }
     >

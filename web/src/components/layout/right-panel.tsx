@@ -22,6 +22,7 @@ import { useLayout } from "@/lib/workspace/use-workspace";
 import { clamp, RIGHT_WIDTH } from "@/lib/workspace/workspace";
 import { usePlayerStore } from "@/stores/player-store";
 import { useUiStore, type RightPanelTab } from "@/stores/ui-store";
+import { ThemeAreaBackground } from "./theme-bridge";
 
 export const PANEL_VIEWS: { value: RightPanelTab; label: string }[] = [
   { value: "now-playing", label: "Now Playing" },
@@ -213,7 +214,8 @@ export function RightPanel() {
       update({ right: { width: clamp(layout.right.width + delta, RIGHT_WIDTH.min, RIGHT_WIDTH.max) } });
     };
     return (
-      <aside aria-label="Side panel" className="relative flex shrink-0 flex-col gap-3 border-l border-sidebar-border bg-sidebar p-4" style={{ width: shown }} data-testid="right-panel">
+      <aside aria-label="Side panel" className="relative isolate flex shrink-0 flex-col gap-3 border-l border-sidebar-border bg-[var(--panel-bg)] p-4" style={{ width: shown }} data-testid="right-panel">
+        <ThemeAreaBackground area="panel" />
         <div
           role="separator"
           aria-orientation="vertical"

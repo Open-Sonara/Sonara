@@ -1,11 +1,12 @@
 "use client";
 
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MutationCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { AudioEngine } from "@/components/player/audio-engine";
 import { isApiError } from "@/lib/api/errors";
+import { announceDemoRestricted } from "@/lib/auth/demo-toast";
 import { AuthProvider } from "@/lib/auth/auth-provider";
 import { MaintenanceListener } from "./maintenance";
 import { ServiceWorkerManager } from "./pwa";
@@ -13,6 +14,10 @@ import { ThemeProvider } from "./theme-provider";
 
 function createQueryClient() {
   return new QueryClient({
+    // Demo guests: a refused feature (403 demo_restricted) says so in a toast, unless the mutation shows its own errors.
+    mutationCache: new MutationCache({
+      onError: (error, _variables, _context, mutation) => announceDemoRestricted(error, Boolean(mutation.options.onError)),
+    }),
     defaultOptions: {
       queries: {
         staleTime: 30_000,

@@ -16,6 +16,8 @@ import { errorMessage, isApiError } from "@/lib/api/errors";
 import { queryKeys } from "@/lib/api/query-keys";
 import type { Playlist } from "@/lib/api/types";
 import { invalidatePlaylist, usePlaylistsIndex } from "@/lib/library/use-playlists";
+import { useDemoRestriction } from "@/lib/auth/use-demo";
+import { DemoReason } from "@/components/demo/demo-reason";
 import { canDeleteMergedSources, MAX_MERGE_SOURCES } from "@/lib/playlists/sharing";
 import { PlaylistCover } from "./playlist-grid";
 
@@ -31,6 +33,7 @@ function apiProblem(error: unknown, fallback: string): string {
 
 function CoverBody({ playlist, onDone }: { playlist: Playlist; onDone: () => void }) {
   const queryClient = useQueryClient();
+  const demo = useDemoRestriction("uploads");
   const [file, setFile] = useState<File | null>(null);
   const [error, setError] = useState<string | null>(null);
   const preview = useMemo(() => (file ? URL.createObjectURL(file) : null), [file]);
@@ -80,13 +83,16 @@ function CoverBody({ playlist, onDone }: { playlist: Playlist; onDone: () => voi
             id="cover-file"
             type="file"
             accept={ACCEPT}
-            className="max-w-full text-sm file:mr-3 file:rounded-md file:border file:bg-background file:px-3 file:py-1.5 file:text-sm"
+            className="max-w-full text-sm file:mr-3 file:rounded-md file:border file:bg-background file:px-3 file:py-1.5 file:text-sm disabled:opacity-50"
             onChange={(e) => {
               setError(null);
               setFile(e.target.files?.[0] ?? null);
             }}
+            disabled={Boolean(demo)}
+            aria-describedby={demo ? "cover-demo" : undefined}
             data-testid="cover-file"
           />
+          {demo && <DemoReason id="cover-demo" />}
         </div>
       </div>
       <DialogFooter className="flex-wrap gap-2">
@@ -98,7 +104,7 @@ function CoverBody({ playlist, onDone }: { playlist: Playlist; onDone: () => voi
         <Button type="button" variant="outline" onClick={onDone}>
           Cancel
         </Button>
-        <Button type="button" onClick={() => file && upload.mutate(file)} disabled={!file || upload.isPending} data-testid="cover-upload">
+        <Button type="button" onClick={() => file && upload.mutate(file)} disabled={!file || upload.isPending || Boolean(demo)} data-testid="cover-upload">
           <ImageUp aria-hidden /> {upload.isPending ? "Uploading…" : "Use this image"}
         </Button>
       </DialogFooter>

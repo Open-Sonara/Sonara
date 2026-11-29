@@ -37,17 +37,19 @@ export function AlbumCard({ album, priority = false }: { album: Album; priority?
     <article
       className="group relative grid min-w-0 content-start gap-2"
       data-testid="album-card"
+      data-card="album"
       draggable
       onDragStart={(e) => {
         e.dataTransfer.setData("application/x-sonara-album", album.id);
         e.dataTransfer.effectAllowed = "copy";
       }}
     >
-      <div className="relative">
-        <Artwork src={album.artwork_url} size={256} className="aspect-square w-full" rounded="rounded-lg" sizes="(min-width: 1280px) 20vw, (min-width: 640px) 30vw, 45vw" priority={priority} />
+      <div className="relative" data-card-media>
+        <Artwork src={album.artwork_url} size={256} className="aspect-square w-full" rounded="rounded-lg" sizes="(min-width: 1280px) 20vw, (min-width: 640px) 30vw, 45vw" priority={priority} dataAttrs={{ "data-card-art": "" }} />
         <button
           type="button"
           aria-label={`Play ${album.title}`}
+          data-card-play
           disabled={busy}
           onClick={async () => {
             setBusy(true);
@@ -59,7 +61,7 @@ export function AlbumCard({ album, priority = false }: { album: Album; priority?
           {busy ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Play className="size-4 translate-x-px" fill="currentColor" aria-hidden />}
         </button>
       </div>
-      <div className="grid min-w-0 gap-0.5">
+      <div className="grid min-w-0 gap-0.5" data-card-titles>
         <Link
           href={`/albums/${album.id}`}
           className="truncate rounded-sm text-sm font-medium outline-none after:absolute after:inset-0 after:content-[''] hover:underline focus-visible:ring-2 focus-visible:ring-ring"
@@ -77,14 +79,16 @@ export function AlbumCard({ album, priority = false }: { album: Album; priority?
 
 export function ArtistCard({ artist }: { artist: Artist }) {
   return (
-    <article className="group relative grid min-w-0 content-start justify-items-center gap-2 text-center" data-testid="artist-card">
-      {artist.artwork_url ? (
-        <Artwork src={artist.artwork_url} size={256} className="aspect-square w-full" rounded="rounded-full" sizes="20vw" />
-      ) : (
-        <div className="grid aspect-square w-full place-items-center rounded-full bg-muted text-muted-foreground" aria-hidden>
-          <Mic2 className="size-1/4" strokeWidth={1.5} />
-        </div>
-      )}
+    <article className="group relative grid min-w-0 content-start justify-items-center gap-2 text-center" data-testid="artist-card" data-card="artist">
+      <div className="w-full" data-card-media>
+        {artist.artwork_url ? (
+          <Artwork src={artist.artwork_url} size={256} className="aspect-square w-full" rounded="rounded-full" sizes="20vw" dataAttrs={{ "data-card-art": "" }} />
+        ) : (
+          <div className="grid aspect-square w-full place-items-center overflow-hidden rounded-full bg-muted text-muted-foreground" aria-hidden data-card-art>
+            <Mic2 className="size-1/4" strokeWidth={1.5} />
+          </div>
+        )}
+      </div>
       <div className="grid min-w-0 gap-0.5">
         <Link
           href={`/artists/${artist.id}`}

@@ -7,7 +7,8 @@ import { AlertTriangle, ArrowRight, Disc3, FolderOpen, FolderPlus } from "lucide
 import { ACTIVE_SCAN_STATES, ScanAllButtons, useScans } from "@/components/library/scan-controls";
 import { HomeShelves } from "@/components/discovery/recommendations";
 import { ManagementCards, RecentCollections } from "@/components/workspace/home-emphasis";
-import { ModuleDashboardCards } from "@/components/modules/extension-surfaces";
+import { ModuleDashboardCards, ModuleHomePage, useModuleHome } from "@/components/modules/extension-surfaces";
+import { ModuleSlot } from "@/components/modules/slots";
 import { useLayout } from "@/lib/workspace/use-workspace";
 import { RootHealthSummary, rootHealthProblem } from "@/components/settings/root-health";
 import { SystemHealthCard } from "@/components/settings/system-status";
@@ -145,17 +146,26 @@ export default function HomePage() {
   const canViewSystem = hasPermission(user, "system.view");
 
   const stats = useQuery({ queryKey: queryKeys.libraryStats, queryFn: scansApi.stats, enabled: canView });
-  // Settings → Sidebar and layout: what Home leads with.
+  // Settings → Sidebar and layout: what Home leads with (Phase 26: or a module page, `module:<id>:<item>`).
   const emphasis = useLayout().layout.home;
+  const moduleHome = useModuleHome(emphasis);
   const hasMusic = (stats.data?.tracks ?? 0) > 0;
+
+  if (moduleHome.page) return <ModuleHomePage module={moduleHome.page.module} item={moduleHome.page.item} />;
 
   return (
     <div className="grid min-w-0 grid-cols-1 gap-8 animate-fade-in">
-      <header className="grid min-w-0 gap-2 pt-4 md:pt-8">
+      <header className="grid min-w-0 gap-2 pt-4 md:pt-8" data-page-header>
         <h1 className="text-3xl font-semibold tracking-[-0.03em] text-balance md:text-4xl">
           {hour === null ? "Welcome" : greetingForHour(hour)}, {name}
         </h1>
+        {moduleHome.missing && (
+          <p className="text-sm text-muted-foreground" role="status" data-testid="module-home-missing">
+            Your Home page comes from a module that isn’t available right now, so this is the usual Home.
+          </p>
+        )}
       </header>
+      <ModuleSlot slot="home.top" />
 
       {!canView ? (
         <p className="text-sm text-muted-foreground">Your account can’t browse the library. Ask an administrator if that’s unexpected.</p>
@@ -194,6 +204,8 @@ export default function HomePage() {
           )}
         </>
       )}
+
+      <ModuleSlot slot="home.bottom" />
 
       {(canManage || canViewSystem) && (
         <div className="grid min-w-0 grid-cols-1 gap-6 lg:grid-cols-2">

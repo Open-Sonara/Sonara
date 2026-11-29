@@ -5,7 +5,9 @@ import { ChevronDown, Plug, Unplug } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import { FormAlert } from "@/components/auth/form-alert";
+import { DemoAware } from "@/components/demo/demo-reason";
 import { SettingsSection } from "@/components/settings/settings-section";
+import { useDemoRestriction } from "@/lib/auth/use-demo";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -105,14 +107,19 @@ function PasteCallback({ redirectUri }: { redirectUri: string | null }) {
 
 function ConnectActions({ status, label }: { status: SpotifyStatus; label: string }) {
   const connect = useConnect();
+  const demo = useDemoRestriction("account");
   return (
     <div className="grid gap-4">
       <div>
-        <Button type="button" onClick={() => connect.mutate()} disabled={connect.isPending || connect.isSuccess}>
-          <Plug aria-hidden /> {connect.isPending || connect.isSuccess ? "Opening Spotify…" : label}
-        </Button>
+        <DemoAware feature="account">
+          {(d) => (
+            <Button type="button" onClick={() => connect.mutate()} disabled={connect.isPending || connect.isSuccess || d.disabled} aria-describedby={d["aria-describedby"]}>
+              <Plug aria-hidden /> {connect.isPending || connect.isSuccess ? "Opening Spotify…" : label}
+            </Button>
+          )}
+        </DemoAware>
       </div>
-      <PasteCallback redirectUri={status.redirect_uri} />
+      {!demo && <PasteCallback redirectUri={status.redirect_uri} />}
     </div>
   );
 }

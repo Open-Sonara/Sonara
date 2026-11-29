@@ -6,7 +6,9 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { FormAlert } from "@/components/auth/form-alert";
+import { DemoReason } from "@/components/demo/demo-reason";
 import { useCanEditMetadata } from "@/components/metadata/use-metadata-actions";
+import { useDemoRestriction } from "@/lib/auth/use-demo";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -166,14 +168,16 @@ export function LyricsPanel({ large = false }: { large?: boolean }) {
     },
   });
 
-  // Look the track up once when a lookup is due.
+  // Look the track up once when a lookup is due (demo guests can't: lookups change what everyone sees).
   const { mutate: fetchMutate } = fetchNow;
+  const fetchDemo = useDemoRestriction("shared_changes");
   useEffect(() => {
+    if (fetchDemo) return;
     if (lyrics.data?.lookup === "available" && tried.current !== trackId) {
       tried.current = trackId;
       fetchMutate({ id: trackId, force: false });
     }
-  }, [lyrics.data?.lookup, trackId, fetchMutate]);
+  }, [lyrics.data?.lookup, trackId, fetchMutate, fetchDemo]);
 
   if (!shown) return <EmptyState icon={Mic2} title="Nothing playing" description="Lyrics for the current track show here." />;
   if (lyrics.isPending) return <Skeleton className="h-48" />;
@@ -214,7 +218,14 @@ export function LyricsPanel({ large = false }: { large?: boolean }) {
         <EmptyState
           icon={Mic2}
           title="No lyrics for this track"
-          description={data.next_retry_at && data.lookup === "later" ? "Nothing was found. Sonara looks again later." : "Nothing in the file’s tags or online."}
+          description={
+            fetchDemo && data.lookup === "available"
+              ? "Nothing in the file’s tags. Looking them up online:"
+              : data.next_retry_at && data.lookup === "later"
+                ? "Nothing was found. Sonara looks again later."
+                : "Nothing in the file’s tags or online."
+          }
+          action={fetchDemo && data.lookup === "available" ? <DemoReason /> : undefined}
         />
       )}
 

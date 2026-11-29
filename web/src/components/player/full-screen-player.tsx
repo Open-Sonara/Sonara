@@ -9,9 +9,11 @@ import { DevicePicker, RemoteBanner } from "@/components/connect/device-picker";
 import { VideoToggle } from "@/components/videos/video-toggle";
 import { useDisplayedTrack } from "@/components/connect/use-remote";
 import { useUiStore } from "@/stores/ui-store";
-import { Artwork } from "./artwork";
+import { NowPlayingArtwork, VisualizerComponent } from "@/components/modules/component-targets";
+import { ModuleSlot } from "@/components/modules/slots";
 import { AddCurrentToPlaylist, FavoriteButton, PlayerButton, SeekBar, TransportControls, VolumeControl } from "./player-controls";
 import { LyricsPanel } from "./lyrics-panel";
+import { nowPlayingArtStyle } from "./now-playing-panel";
 import { QueueList } from "./queue-list";
 import { SoundMenu, StreamQualityBadge } from "./sound-controls";
 
@@ -19,7 +21,7 @@ import { SoundMenu, StreamQualityBadge } from "./sound-controls";
 export function FullScreenPlayer() {
   const open = useUiStore((s) => s.fullScreenPlayerOpen);
   const setOpen = useUiStore((s) => s.setFullScreenPlayerOpen);
-  const { track } = useDisplayedTrack();
+  const { track, remote } = useDisplayedTrack();
   const [side, setSide] = useState<"queue" | "lyrics" | null>(null);
   const showQueue = side !== null;
 
@@ -64,15 +66,10 @@ export function FullScreenPlayer() {
           </header>
 
           {track && (
-            <div className="relative mx-auto flex min-h-0 w-full max-w-5xl flex-1 flex-col gap-6 overflow-y-auto px-5 pb-8 sm:px-8 lg:flex-row lg:items-center lg:gap-12">
+            <div className="relative mx-auto flex min-h-0 w-full max-w-5xl flex-1 flex-col gap-6 overflow-y-auto px-5 pb-8 sm:px-8 lg:flex-row lg:items-center lg:gap-12" data-np-panel style={nowPlayingArtStyle(track.artwork_url)}>
               <div className={cn("flex flex-1 flex-col justify-center gap-6", showQueue && "max-lg:hidden")}>
-                <Artwork
-                  src={track.artwork_url}
-                  size={512}
-                  className="mx-auto aspect-square w-full max-w-[min(26rem,70vh)]"
-                  rounded="rounded-2xl"
-                  sizes="420px"
-                />
+                <NowPlayingArtwork track={track} className="mx-auto aspect-square w-full max-w-[min(26rem,70vh)]" rounded="rounded-2xl" sizes="420px" remote={Boolean(remote)} />
+                <VisualizerComponent className="mx-auto h-24 max-w-[26rem]" />
                 <div className="mx-auto grid w-full max-w-[26rem] gap-5">
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
@@ -91,6 +88,7 @@ export function FullScreenPlayer() {
                   <TransportControls />
                   <VolumeControl className="justify-center" />
                   <RemoteBanner className="rounded-lg" />
+                  <ModuleSlot slot="full_screen.bottom" context={{ track_id: track.id }} />
                 </div>
               </div>
               {side === "queue" && (

@@ -137,6 +137,7 @@ export function TrackRow({
           <div className="flex items-center">{leading}</div>
           <div className="relative grid size-8 place-items-center">
             <span
+              data-row-number
               className={cn(
                 "font-mono text-xs tabular-nums text-muted-foreground",
                 playable && "group-hover:invisible group-focus-within:invisible",
@@ -164,7 +165,7 @@ export function TrackRow({
             )}
           </div>
           <div className="flex min-w-0 items-center gap-3">
-            {showArtwork && <Artwork src={track.artwork_url} size={64} className={cn("size-10", leading && "max-sm:hidden")} sizes="40px" />}
+            {showArtwork && <Artwork src={track.artwork_url} size={64} className={cn("size-10", leading && "max-sm:hidden")} sizes="40px" dataAttrs={{ "data-row-artwork": "" }} />}
             <div className="min-w-0">
               <div className="flex min-w-0 items-center gap-2">
                 <span className={cn("truncate text-sm font-medium", isCurrent && "text-brand-text", !playable && "opacity-70")}>{track.title}</span>

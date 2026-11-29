@@ -12,11 +12,12 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { EmptyState } from "@/components/ui/states";
 import { modulesApi } from "@/lib/api/endpoints";
 import { errorMessage, isApiError } from "@/lib/api/errors";
-import type { ModuleFieldValue } from "@/lib/api/types";
+import type { ModuleExtensions, ModuleFieldValue, ModuleSidebarItem } from "@/lib/api/types";
 import { useCurrentUser } from "@/lib/auth/auth-provider";
 import { hasPermission } from "@/lib/auth/permissions";
 import { runModuleAction } from "./action-store";
-import { ModuleLink, ModuleSource } from "./blocks";
+import { ModuleLink } from "./blocks";
+import { ModuleItemContent, ModuleSlot } from "./slots";
 import { useModuleExtensions, useModuleItems } from "./use-extensions";
 
 function ModuleCardFrame({ title, moduleName, children, testId }: { title: string; moduleName: string; children: React.ReactNode; testId: string }) {
@@ -45,7 +46,7 @@ export function ModuleDashboardCards() {
       <div className="grid min-w-0 gap-3 md:grid-cols-2">
         {cards.map(({ module, item }) => (
           <ModuleCardFrame key={`${module.id}:${item.id}`} title={item.title} moduleName={module.name} testId="module-card">
-            <ModuleSource moduleId={module.id} moduleName={module.name} source={item.source} refreshS={item.refresh_s} headingLevel={3} />
+            <ModuleItemContent module={module} item={item} refreshS={item.refresh_s} headingLevel={3} />
           </ModuleCardFrame>
         ))}
       </div>
@@ -65,7 +66,7 @@ export function ModuleDiscoverySections() {
             <span className="min-w-0 truncate">{item.title}</span>
             <span className="text-xs font-normal text-muted-foreground">from {module.name}</span>
           </h2>
-          <ModuleSource moduleId={module.id} moduleName={module.name} source={item.source} refreshS={item.refresh_s} headingLevel={3} />
+          <ModuleItemContent module={module} item={item} refreshS={item.refresh_s} headingLevel={3} />
         </section>
       ))}
     </>
@@ -237,7 +238,33 @@ export function ModuleDestinationPage({ moduleId, itemId }: { moduleId: string; 
   return (
     <div className="grid min-w-0 gap-5 pt-4" data-testid="module-destination">
       <PageHeader title={item.title} description={item.description ?? `From ${entry.module.name}`} className="pb-0" />
-      <ModuleSource moduleId={entry.module.id} moduleName={entry.module.name} source={item.source} headingLevel={2} />
+      <ModuleItemContent module={entry.module} item={item} headingLevel={2} />
+    </div>
+  );
+}
+
+/**
+ * A layout's Home when it's a module page (`module:<id>:<item>`): the page, or `missing` when that module or page
+ * isn't available (switched off, removed, or not for your role).
+ */
+export function useModuleHome(home: string | null | undefined): { page: { module: ModuleExtensions["module"]; item: ModuleSidebarItem } | null; missing: boolean } {
+  const extensions = useModuleExtensions();
+  if (!home?.startsWith("module:")) return { page: null, missing: false };
+  for (const e of extensions.data?.items ?? []) {
+    const item = e.sidebar.find((s) => s.key === home);
+    if (item) return { page: { module: e.module, item }, missing: false };
+  }
+  return { page: null, missing: !extensions.isPending };
+}
+
+/** A module page shown as Home. */
+export function ModuleHomePage({ module, item }: { module: ModuleExtensions["module"]; item: ModuleSidebarItem }) {
+  return (
+    <div className="grid min-w-0 gap-5 pt-4 md:pt-8" data-testid="module-home">
+      <PageHeader title={item.title} description={item.description ?? `From ${module.name}`} className="pb-0" />
+      <ModuleSlot slot="home.top" />
+      <ModuleItemContent module={module} item={item} headingLevel={2} />
+      <ModuleSlot slot="home.bottom" />
     </div>
   );
 }
@@ -250,7 +277,7 @@ export function ModulePanelView({ panelKey }: { panelKey: string | null }) {
   return (
     <div className="grid gap-3" data-testid="panel-module-view">
       <p className="text-xs text-muted-foreground">From {found.module.name}</p>
-      <ModuleSource moduleId={found.module.id} moduleName={found.module.name} source={found.item.source} refreshS={found.item.refresh_s} headingLevel={3} />
+      <ModuleItemContent module={found.module} item={found.item} refreshS={found.item.refresh_s} headingLevel={3} />
     </div>
   );
 }

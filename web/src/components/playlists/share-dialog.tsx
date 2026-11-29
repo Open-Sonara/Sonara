@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Search, UserMinus, UserPlus } from "lucide-react";
 import { useId, useState } from "react";
 import { toast } from "sonner";
+import { DemoReason } from "@/components/demo/demo-reason";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { SelectField } from "@/components/ui/fields";
@@ -18,6 +19,7 @@ import { errorMessage, isApiError } from "@/lib/api/errors";
 import { queryKeys } from "@/lib/api/query-keys";
 import type { MemberRequest, MemberRole, Playlist, PlaylistMember, PlaylistMembers, PlaylistPerson, PlaylistVisibility } from "@/lib/api/types";
 import { invalidatePlaylist } from "@/lib/library/use-playlists";
+import { useDemoRestriction } from "@/lib/auth/use-demo";
 import { GENERAL_ACCESS, generalAccessNote, initials, personName, roleOptions, viewOnlySharing } from "@/lib/playlists/sharing";
 import { useDebouncedValue } from "@/lib/utils/use-debounced-value";
 
@@ -149,6 +151,7 @@ function AddPeople({ playlist, members }: { playlist: Playlist; members: Playlis
     onError: (e) => setError(shareErrorMessage(e, "Couldn’t share the playlist.")),
   });
   const options = roleOptions(playlist.kind);
+  const demo = useDemoRestriction("public_sharing");
   return (
     <div className="grid gap-2">
       <Label htmlFor={searchId} className="text-sm font-medium">
@@ -165,10 +168,13 @@ function AddPeople({ playlist, members }: { playlist: Playlist; members: Playlis
             className="pl-8"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
+            disabled={Boolean(demo)}
+            aria-describedby={demo ? `${searchId}-demo` : undefined}
           />
         </div>
-        <SelectField aria-label="Role for people you add" className="w-32" value={role} onValueChange={setRole} options={options} />
+        <SelectField aria-label="Role for people you add" className="w-32" value={role} onValueChange={setRole} options={options} disabled={Boolean(demo)} />
       </div>
+      {demo && <DemoReason id={`${searchId}-demo`} />}
       {viewOnlySharing(playlist.kind) && (
         <p className="text-xs text-muted-foreground">This playlist fills itself, so it can only be shared to view.</p>
       )}
@@ -224,26 +230,32 @@ function GeneralAccess({ playlist, memberCount }: { playlist: Playlist; memberCo
   });
   const value = change.isPending && change.variables ? change.variables : playlist.visibility;
   const note = generalAccessNote(value, memberCount);
+  // Demo guests keep their playlists private: the other choices stay visible, switched off.
+  const demo = useDemoRestriction("public_sharing");
   return (
     <fieldset className="grid gap-2">
       <legend id={groupId} className="pb-1 text-sm font-medium">
         General access
       </legend>
       <RadioGroup value={value} onValueChange={(v) => change.mutate(v as PlaylistVisibility)} aria-labelledby={groupId} className="grid gap-2" disabled={change.isPending}>
-        {GENERAL_ACCESS.map((o) => (
-          <Label
-            key={o.value}
-            htmlFor={`${groupId}-${o.value}`}
-            className="flex cursor-pointer items-start gap-3 rounded-xl border p-3 font-normal has-[[data-state=checked]]:border-brand has-[[data-state=checked]]:bg-brand/5"
-          >
-            <RadioGroupItem id={`${groupId}-${o.value}`} value={o.value} className="mt-0.5" />
-            <span className="grid gap-0.5">
-              <span className="text-sm font-medium">{o.label}</span>
-              <span className="text-xs text-muted-foreground">{o.description}</span>
-            </span>
-          </Label>
-        ))}
+        {GENERAL_ACCESS.map((o) => {
+          const off = Boolean(demo) && o.value !== "private";
+          return (
+            <Label
+              key={o.value}
+              htmlFor={`${groupId}-${o.value}`}
+              className="flex cursor-pointer items-start gap-3 rounded-xl border p-3 font-normal has-[[data-state=checked]]:border-brand has-[[data-state=checked]]:bg-brand/5 has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-60"
+            >
+              <RadioGroupItem id={`${groupId}-${o.value}`} value={o.value} className="mt-0.5" disabled={off} aria-describedby={off ? `${groupId}-demo` : undefined} />
+              <span className="grid gap-0.5">
+                <span className="text-sm font-medium">{o.label}</span>
+                <span className="text-xs text-muted-foreground">{o.description}</span>
+              </span>
+            </Label>
+          );
+        })}
       </RadioGroup>
+      {demo && <DemoReason id={`${groupId}-demo`} />}
       {note && (
         <p className="text-xs text-muted-foreground" role="status" data-testid="general-access-note">
           {note}

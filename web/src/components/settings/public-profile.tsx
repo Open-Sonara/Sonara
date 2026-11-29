@@ -4,9 +4,11 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { EyeOff, Plus, Search, X } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { toast } from "sonner";
+import { DemoReason } from "@/components/demo/demo-reason";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { CopyButton } from "@/components/ui/copy-button";
+import { useDemoRestriction } from "@/lib/auth/use-demo";
 import { SelectField } from "@/components/ui/fields";
 import { FormField, SwitchRow } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
@@ -251,12 +253,21 @@ function ProfileForm({ profile }: { profile: PublicProfile }) {
 
 export function PublicProfileSection() {
   const profile = useQuery({ queryKey: PROFILE_KEY, queryFn: developerApi.publicProfile });
+  const demo = useDemoRestriction("public_sharing");
   return (
     <SettingsSection title="Public profile" description="Share what you play on a public page, in widgets or with other apps. Everything is off until you turn it on.">
       {profile.isPending ? (
         <Skeleton className="h-40" />
       ) : profile.isError ? (
         <ErrorState error={profile.error} title="Couldn’t load your public profile" onRetry={() => void profile.refetch()} />
+      ) : demo ? (
+        // Demo guests see the settings, switched off: nothing about a guest becomes public.
+        <div className="grid gap-3">
+          <DemoReason id="public-profile-demo" />
+          <fieldset disabled aria-describedby="public-profile-demo" className="m-0 min-w-0 border-0 p-0 opacity-70">
+            <ProfileForm profile={profile.data} />
+          </fieldset>
+        </div>
       ) : (
         <ProfileForm profile={profile.data} />
       )}

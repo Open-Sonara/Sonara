@@ -12,6 +12,7 @@ import { queryKeys } from "@/lib/api/query-keys";
 import type { MeResponse, Preferences, SessionResponse, SetupStatus, User } from "@/lib/api/types";
 import { useTheme } from "@/components/layout/theme-provider";
 import { usePlayerStore } from "@/stores/player-store";
+import { DEMO_ENDED_PATH, guestDemo } from "./demo";
 import { loginPathFor } from "./gate";
 
 /** Queries that do not belong to a signed-in user and survive sign-out. */
@@ -64,13 +65,24 @@ interface AuthContextValue {
   applyPreferences: (preferences: Preferences) => void;
   /** Replaces the cached user (after PATCH /me). */
   applyUser: (user: User) => void;
-  signOut: () => Promise<void>;
+  /** Signs out and goes to the sign-in page (or `to`, e.g. the demo-ended note). */
+  signOut: (to?: string) => Promise<void>;
+  /** Server-wide switches from GET /auth/me (null until known). */
+  features: NonNullable<MeResponse["features"]> | null;
   /** Error from GET /auth/me other than 401 (e.g. API unreachable). */
   meError: unknown;
   refetchMe: () => void;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
+
+/** Where a sign-out in progress goes (`signOut(to)`), for the gate's own redirect; read once. */
+let signOutDestination: string | null = null;
+export function takeSignOutDestination(): string | null {
+  const to = signOutDestination;
+  signOutDestination = null;
+  return to;
+}
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
@@ -82,17 +94,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // Global handler for sessions that expire or are revoked mid-use.
   useEffect(() => {
     return setUnauthorizedHandler(() => {
-      const hadUser = Boolean(queryClient.getQueryData(queryKeys.me));
+      const previous = queryClient.getQueryData<MeResponse | null>(queryKeys.me);
+      const hadUser = Boolean(previous);
+      // A demo guest's session ends with the guest: there's no account to sign back into.
+      const wasGuest = Boolean(guestDemo(previous?.features));
       clearCsrfToken();
       queryClient.setQueryData(queryKeys.me, null);
-      if (hadUser && Date.now() - notifiedAt.current > 5000) {
+      if (hadUser && !wasGuest && Date.now() - notifiedAt.current > 5000) {
         notifiedAt.current = Date.now();
         toast.info("Your session has ended. Please sign in again.");
       }
       const { pathname, search } = window.location;
       // The wizard shows its own sign-in form; the auth pages are already there.
       if (["/setup", "/login", "/register"].some((p) => pathname === p || pathname.startsWith(`${p}/`))) return;
-      router.replace(loginPathFor(pathname + search));
+      router.replace(wasGuest ? DEMO_ENDED_PATH : loginPathFor(pathname + search));
     });
   }, [queryClient, router]);
 
@@ -107,15 +122,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const applySession = useCallback(
     (session: SessionResponse | MeResponse) => {
       const previous = queryClient.getQueryData<MeResponse | null>(queryKeys.me);
-      if (previous?.user.id !== session.user.id) clearUserQueries(queryClient);
+      const sameUser = previous?.user.id === session.user.id;
+      if (!sameUser) clearUserQueries(queryClient);
       setCsrfToken(session.csrf_token);
+      // Session responses (login, register, demo, refresh) don't carry `features`: keep the known ones for the
+      // same user, and otherwise ask GET /auth/me for them (a demo guest's banner and restrictions need them).
+      const features = ("features" in session ? session.features : undefined) ?? (sameUser ? previous?.features : undefined);
       const data: MeResponse = {
         user: session.user,
         preferences: session.preferences,
         csrf_token: session.csrf_token,
         session: session.session,
+        ...(features ? { features } : {}),
       };
       queryClient.setQueryData(queryKeys.me, data);
+      if (!features) void queryClient.invalidateQueries({ queryKey: queryKeys.me, exact: true });
     },
     [queryClient],
   );
@@ -134,21 +155,27 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [queryClient],
   );
 
-  const signOut = useCallback(async () => {
-    try {
-      await authApi.logout();
-    } catch {
-      // The session may already be gone; signing out locally is still correct.
-    }
-    clearCsrfToken();
-    usePlayerStore.getState().reset();
-    // Offline music and the device's record of who it belongs to go with the session.
-    if (typeof indexedDB !== "undefined") await import("@/lib/offline/offline").then((m) => m.clearOffline()).catch(() => undefined);
-    await queryClient.cancelQueries();
-    queryClient.setQueryData(queryKeys.me, null);
-    clearUserQueries(queryClient);
-    router.replace("/login");
-  }, [queryClient, router]);
+  const signOut = useCallback(
+    async (to?: string) => {
+      try {
+        await authApi.logout();
+      } catch {
+        // The session may already be gone; signing out locally is still correct.
+      }
+      clearCsrfToken();
+      usePlayerStore.getState().reset();
+      // Offline music and the device's record of who it belongs to go with the session.
+      if (typeof indexedDB !== "undefined") await import("@/lib/offline/offline").then((m) => m.clearOffline()).catch(() => undefined);
+      await queryClient.cancelQueries();
+      // The app's gate reacts to the signed-out user by sending this page to the sign-in page; it goes where the
+      // sign-out asked instead (the demo's "ended" note), whichever navigation runs first.
+      signOutDestination = to ?? null;
+      queryClient.setQueryData(queryKeys.me, null);
+      clearUserQueries(queryClient);
+      router.replace(to ?? "/login");
+    },
+    [queryClient, router],
+  );
 
   const { refetch: refetchMeQuery } = me;
   const refetchMe = useCallback(() => {
@@ -165,6 +192,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       applyPreferences,
       applyUser,
       signOut,
+      features: me.data?.features ?? null,
       meError: me.error,
       refetchMe,
     }),

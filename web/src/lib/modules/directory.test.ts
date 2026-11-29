@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { DirectoryEntry, ModuleDirectory } from "@/lib/api/types";
-import { categoriesOf, compatibilityText, directoryStatus, humanizeCategory, reviewBadge, safeLink, sourceBadge, supportedText, visibleEntries } from "./directory";
+import { categoriesOf, compatibilityText, directoryStatus, humanizeCategory, installDirectory, reviewBadge, safeLink, sourceBadge, supportedText, visibleEntries } from "./directory";
 
 const dir = (over: Partial<ModuleDirectory>): ModuleDirectory => ({ kind: "official", configured: true, url: "https://x/registry.json", name: "Sonara modules", verified: true, signature_required: true, fetched_at: "2026-11-28T10:00:00Z", error: null, module_count: 2, skipped: [], ...over });
 const entry = (over: Partial<DirectoryEntry>): DirectoryEntry =>
@@ -48,5 +48,14 @@ describe("filtering and order", () => {
     expect(visibleEntries(list, { q: "", category: "theme", source: "all" }).map((e) => e.id)).toEqual(["z"]);
     expect(visibleEntries(list, { q: "", category: "", source: "official" }).map((e) => e.id)).toEqual(["o"]);
     expect(categoriesOf(list)).toEqual(["library_scanner", "theme"]);
+  });
+});
+
+describe("installs", () => {
+  it("name the entry's own directory, the Sonara registry included", () => {
+    expect(installDirectory("registry")).toBe("registry");
+    expect(installDirectory("official")).toBe("official");
+    expect(installDirectory("community")).toBe("community");
+    expect(installDirectory("elsewhere")).toBeUndefined();
   });
 });

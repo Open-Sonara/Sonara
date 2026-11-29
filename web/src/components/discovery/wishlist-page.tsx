@@ -5,6 +5,7 @@ import { BookmarkPlus, Download, ExternalLink, Link2, Pencil, RotateCcw, Search,
 import Link from "next/link";
 import { useState, type FormEvent } from "react";
 import { toast } from "sonner";
+import { DemoAware } from "@/components/demo/demo-reason";
 import { PageHeader } from "@/components/layout/page-header";
 import { ToneBadge } from "@/components/ui/tone-badge";
 import { Artwork } from "@/components/player/artwork";
@@ -223,9 +224,13 @@ function EntryRow({ entry }: { entry: WishlistEntry }) {
       </div>
       <div className="flex flex-wrap gap-1">
         {allowed.includes("find_source") && (
-          <Button size="sm" variant="outline" onClick={() => find.mutate()} disabled={find.isPending}>
-            <Search aria-hidden /> {find.isPending ? "Looking…" : "Find source"}
-          </Button>
+          <DemoAware feature="acquisition">
+            {(demo) => (
+              <Button size="sm" variant="outline" onClick={() => find.mutate()} disabled={find.isPending || demo.disabled} aria-describedby={demo["aria-describedby"]}>
+                <Search aria-hidden /> {find.isPending ? "Looking…" : "Find source"}
+              </Button>
+            )}
+          </DemoAware>
         )}
         {(allowed.includes("acquire") || allowed.includes("acquire_url")) && (
           <Button size="sm" variant="outline" onClick={() => setDialog("acquire")}>

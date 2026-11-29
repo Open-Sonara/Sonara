@@ -1,13 +1,78 @@
-import type { ConfigFieldSpec, EventTypeInfo, ModuleExtensions, ModulePermission, ModuleSummary, ModuleTheme, UiBlock } from "@/lib/api/types";
+import type { ConfigFieldSpec, EventTypeInfo, ModuleAssets, ModuleExtensions, ModulePermission, ModuleSummary, ModuleTheme, UiBlock, UiInnerBlock } from "@/lib/api/types";
 
 // --- blocks -------------------------------------------------------------------------------------------------------
 
-export const BLOCK_TYPES = ["heading", "text", "stats", "list", "table", "tracks", "badge", "link", "button", "divider"] as const;
+export const INNER_BLOCK_TYPES = [
+  "heading",
+  "text",
+  "stats",
+  "list",
+  "table",
+  "tracks",
+  "badge",
+  "link",
+  "button",
+  "divider",
+  // Phase 26
+  "chips",
+  "properties",
+  "progress",
+  "callout",
+  "albums",
+  "artists",
+  "input",
+] as const;
+export const BLOCK_TYPES = [...INNER_BLOCK_TYPES, "columns"] as const;
 
-/** The blocks Sonara knows how to draw. Anything else (a newer protocol, a typo) is skipped, never shown raw. */
+function typed(b: unknown, types: readonly string[]): boolean {
+  return Boolean(b) && typeof b === "object" && types.includes(String((b as { type?: unknown }).type));
+}
+
+/** Blocks allowed inside `columns`: every known block except columns themselves. */
+export function knownInnerBlocks(blocks: unknown): UiInnerBlock[] {
+  if (!Array.isArray(blocks)) return [];
+  return blocks.filter((b): b is UiInnerBlock => typed(b, INNER_BLOCK_TYPES));
+}
+
+/**
+ * The blocks Sonara knows how to draw. Anything else (a newer protocol, a typo) is skipped, never shown raw.
+ * `columns` keep two or three lists of inner blocks (no columns inside columns); other shapes are skipped.
+ */
 export function knownBlocks(blocks: unknown): UiBlock[] {
   if (!Array.isArray(blocks)) return [];
-  return blocks.filter((b): b is UiBlock => Boolean(b) && typeof b === "object" && (BLOCK_TYPES as readonly string[]).includes(String((b as { type?: unknown }).type)));
+  const out: UiBlock[] = [];
+  for (const b of blocks) {
+    if (!typed(b, BLOCK_TYPES)) continue;
+    if ((b as { type: string }).type !== "columns") {
+      out.push(b as UiBlock);
+      continue;
+    }
+    const columns = (b as { columns?: unknown }).columns;
+    if (!Array.isArray(columns) || columns.length < 2 || columns.length > 3) continue;
+    out.push({ type: "columns", columns: columns.map((c) => knownInnerBlocks(c)) });
+  }
+  return out;
+}
+
+/** Every block, with the inner blocks of columns in reading order (left column first). */
+export function flatBlocks(blocks: UiBlock[]): UiInnerBlock[] {
+  return blocks.flatMap((b) => (b.type === "columns" ? b.columns.flat() : [b]));
+}
+
+/** Album or artist ids a page shows as cards, in order and without repeats. */
+export function blockEntityIds(blocks: UiBlock[], kind: "albums" | "artists"): string[] {
+  const out: string[] = [];
+  for (const b of flatBlocks(blocks)) {
+    if (kind === "albums" && b.type === "albums") out.push(...b.album_ids);
+    if (kind === "artists" && b.type === "artists") out.push(...b.artist_ids);
+  }
+  return [...new Set(out)].slice(0, 100);
+}
+
+/** A progress block's share as a whole percentage (0–100), for the bar and its accessible value. */
+export function progressPercent(value: number, max: number): number {
+  if (!Number.isFinite(value) || !Number.isFinite(max) || max <= 0) return 0;
+  return Math.round(Math.min(1, Math.max(0, value / max)) * 100);
 }
 
 export type LinkTarget = { kind: "external" | "internal"; href: string };
@@ -23,7 +88,7 @@ export function linkTarget(href: string | null | undefined): LinkTarget | null {
 /** Track ids a page needs, in order and without repeats (tracks blocks and list items that point at a track). */
 export function blockTrackIds(blocks: UiBlock[]): string[] {
   const out: string[] = [];
-  for (const b of blocks) {
+  for (const b of flatBlocks(blocks)) {
     if (b.type === "tracks") out.push(...b.track_ids);
     if (b.type === "list") for (const i of b.items) if (i.track_id) out.push(i.track_id);
   }
@@ -59,6 +124,52 @@ export function outcomeTone(status: string): Tone {
   if (["pending", "retrying", "degraded", "skipped"].includes(status)) return status === "skipped" ? "neutral" : "warning";
   if (["error", "failed", "unhealthy", "timeout"].includes(status)) return "bad";
   return "neutral";
+}
+
+// --- custom components and static modules (Phase 26) -----------------------------------------------------------------
+
+/** What granting `ui:custom_code` means, in plain words, wherever an administrator decides on it. */
+export const CUSTOM_CODE_EXPLANATION =
+  "Its own code runs in people’s browsers in a sandbox without network access, from the files listed in its manifest. It can’t reach Sonara’s pages, anyone’s account or the internet; it only gets what each component’s capabilities allow.";
+
+/** A plain-words explanation for permissions that need more than their one-line description. */
+export function permissionExplanation(id: string): string | null {
+  return id === "ui:custom_code" ? CUSTOM_CODE_EXPLANATION : null;
+}
+
+/** Interface-only modules: no service, no entrypoint, no connection details. */
+export function isStaticModule(module: { runtime?: string | null }): boolean {
+  return module.runtime === "static";
+}
+
+export const COMPONENT_TARGET_LABELS: Record<string, string> = {
+  embed: "Embedded in pages, cards, panels and slots",
+  seek_bar: "Seek bar",
+  visualizer: "Visualizer (Now Playing and full screen)",
+  artwork: "Now Playing artwork",
+  background: "Page background",
+};
+
+export const COMPONENT_CAPABILITY_LABELS: Record<string, string> = {
+  "playback.state": "what’s playing",
+  "track.waveform": "the playing track’s waveform",
+  "audio.spectrum": "frequency bands of the music",
+  "playback.control": "play, pause, skip and seek",
+  navigate: "open Sonara pages",
+  "module.actions": "run its actions",
+  storage: "keep small values per person",
+};
+
+/** Whether a module's component files are here, for administrators; null when it declares none. */
+export function assetsState(module: { status: string; assets?: ModuleAssets }): { text: string; tone: Tone } | null {
+  const a = module.assets;
+  if (!a || a.declared === 0) return null;
+  const files = `${a.declared} file${a.declared === 1 ? "" : "s"}`;
+  if (!a.allowed) return { text: `Not downloaded: ui:custom_code isn’t granted, so its components stay off.`, tone: "neutral" };
+  if (a.error) return { text: "The files couldn’t be downloaded; its components stay off until a reload works.", tone: "bad" };
+  if (a.stored >= a.declared) return { text: `All ${files} are here and checked.`, tone: "good" };
+  if (module.status !== "enabled") return { text: `The ${files} are downloaded and checked when the module is enabled.`, tone: "neutral" };
+  return { text: `${a.stored} of ${files} are here; its components stay off until all of them are.`, tone: "warning" };
 }
 
 // --- permissions ----------------------------------------------------------------------------------------------------
