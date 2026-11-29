@@ -4,6 +4,7 @@ import * as React from "react"
 import { cva, type VariantProps } from "class-variance-authority"
 import { cn } from "cn"
 import { Tabs as TabsPrimitive } from "radix-ui"
+import { mergeRefs, useWheelScrollX } from "@/lib/utils/use-wheel-scroll-x"
 
 function Tabs({
   className,
@@ -41,11 +42,16 @@ const tabsListVariants = cva(
 function TabsList({
   className,
   variant = "default",
+  ref,
   ...props
 }: React.ComponentProps<typeof TabsPrimitive.List> &
   VariantProps<typeof tabsListVariants>) {
+  // Strips too wide for the window scroll sideways with the mouse wheel too.
+  const wheel = useWheelScrollX<HTMLDivElement>()
+  const merged = React.useMemo(() => mergeRefs(ref, wheel), [ref, wheel])
   return (
     <TabsPrimitive.List
+      ref={merged}
       data-slot="tabs-list"
       data-variant={variant}
       className={cn(tabsListVariants({ variant }), className)}

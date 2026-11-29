@@ -1050,6 +1050,8 @@ export interface AcquisitionSettings {
   max_duration_s: number;
   min_free_space_gb: number;
   archive_open_license_only: boolean;
+  /** People who may authorize sources download from any source they ask for. */
+  admins_any_source: boolean;
 }
 
 export interface MatchingSettings {

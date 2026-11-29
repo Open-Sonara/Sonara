@@ -60,6 +60,7 @@ import { useCanCreatePlaylists, usePlaylistsIndex } from "@/lib/library/use-play
 import { cn } from "@/lib/utils";
 import { formatRelativeTime } from "@/lib/utils/format";
 import { useMediaQuery } from "@/lib/utils/use-media-query";
+import { useWheelScrollX } from "@/lib/utils/use-wheel-scroll-x";
 import { playEntry } from "@/lib/workspace/play";
 import { LIBRARY_KEY, useLayout, useLibraryEntries, usePanels, useSavePanel } from "@/lib/workspace/use-workspace";
 import {
@@ -457,6 +458,7 @@ export function LibrarySidebar({ variant = "sidebar", className }: { variant?: "
   const [pinHint, setPinHint] = useState(false);
   const resize = useSidebarResize();
   const invalidate = useInvalidateLibrary();
+  const filterRow = useWheelScrollX<HTMLDivElement>();
   useEffect(() => {
     const t = window.setTimeout(() => setDebounced(q.trim()), 250);
     return () => window.clearTimeout(t);
@@ -720,7 +722,7 @@ export function LibrarySidebar({ variant = "sidebar", className }: { variant?: "
       </div>
       {!collapsed && (
         <>
-          <div className="scrollbar-none flex gap-1.5 overflow-x-auto px-3 pb-2" role="group" aria-label="Show">
+          <div ref={filterRow} className="scrollbar-none flex gap-1.5 overflow-x-auto px-3 pb-2" role="group" aria-label="Show">
             {FILTERS.map((f) => (
               <button
                 key={f.value}

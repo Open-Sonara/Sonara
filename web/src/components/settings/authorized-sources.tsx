@@ -181,7 +181,7 @@ export function AuthorizedSources() {
   return (
     <SettingsSection
       title="Authorized sources"
-      description="Downloads are only possible from these. A playlist grant covers every video in it; a channel, artist, item or feed grant covers everything it holds."
+      description="Downloads are only possible from these, except for administrators while “Administrators can download from any source” is on (Rules, above). A playlist grant covers every video in it; a channel, artist, item or feed grant covers everything it holds."
       footer={
         <Button onClick={() => setAdding(true)}>
           <Plus aria-hidden /> Authorize a source
@@ -193,7 +193,7 @@ export function AuthorizedSources() {
       ) : sources.isError ? (
         <ErrorState error={sources.error} title="Couldn’t load authorized sources" onRetry={() => void sources.refetch()} />
       ) : sources.data.items.length === 0 ? (
-        <EmptyState icon={ShieldCheck} title="Nothing is authorized yet" description="Until you authorize a source, every download request is refused." />
+        <EmptyState icon={ShieldCheck} title="Nothing is authorized yet" description="Until you authorize a source, download requests are refused (administrators can still download while “Administrators can download from any source” is on)." />
       ) : (
         <ul className="divide-y rounded-xl border" aria-label="Authorized sources">
           {sources.data.items.map((source) => {

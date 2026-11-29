@@ -15,6 +15,7 @@ from sonara.models import AudioFile, DownloadJob, ImportBatch
 from sonara.providers.acquisition import youtube
 from sonara.providers.acquisition.base import AcquisitionError, CollectionInfo, ProgressSink, SourceRef
 from sonara.services import acquisition
+from sonara.services.acquisition import admin_any_source as real_admin_any_source
 from sonara.services.imports import service as import_service
 from tests.helpers import ApiClient
 from tests.integration.fakes import CHANNEL, PLAYLIST, V1, V2, V3, FakeProvider, grant, run_jobs
@@ -29,6 +30,38 @@ def test_unauthorized_source_is_refused(setup: dict[str, Any], fake: FakeProvide
     assert r.json()["error"]["details"]["reason"] == "not_authorized"
     bad = setup["admin"].post("/api/v1/downloads", json={"url": "https://example.com/x.mp3"})
     assert bad.status_code == 422
+
+
+def test_administrators_download_from_any_source_unless_turned_off(
+    app: Any, setup: dict[str, Any], fake: FakeProvider, db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tests.helpers import login
+
+    monkeypatch.setattr(acquisition, "admin_any_source", real_admin_any_source)
+    admin: ApiClient = setup["admin"]
+    fake.add(V1, "Nova Lines - Neon Rain", uploader="Nova Lines")
+    fake.add(V2, "Kestrel - Low Tide", uploader="Kestrel")
+    cfg = admin.get("/api/v1/settings/acquisition").json()
+    assert cfg["admins_any_source"] is True
+    # Nothing is authorized, yet an administrator's own request goes through, all the way.
+    r = admin.post("/api/v1/downloads", json={"url": f"https://youtu.be/{V1}"})
+    assert r.status_code == 201, r.text
+    assert run_jobs(db) == ["completed"]
+    assert admin.get("/api/v1/acquisition/sources").json()["items"] == []  # nothing was added to the list
+    # Library managers request downloads but can't authorize sources: they still need them authorized.
+    made = admin.post("/api/v1/users", json={"username": "asker", "password": "asker-password-1",
+                                             "roles": ["library_manager"]})  # fmt: skip
+    assert made.status_code == 201, made.text
+    with TestClient(app, base_url="http://testserver") as c:
+        asker = login(c, "asker", "asker-password-1")
+        refused = asker.post("/api/v1/downloads", json={"url": f"https://youtu.be/{V2}"})
+        assert refused.status_code == 403 and refused.json()["error"]["details"]["reason"] == "not_authorized"
+    # Turned off, the list applies to administrators too.
+    assert (
+        admin.put("/api/v1/settings/acquisition", json={**cfg, "admins_any_source": False}).status_code == 200
+    )
+    off = admin.post("/api/v1/downloads", json={"url": f"https://youtu.be/{V2}"})
+    assert off.status_code == 403 and off.json()["error"]["details"]["reason"] == "not_authorized"
 
 
 def test_full_pipeline_organizes_and_catalogs(setup: dict[str, Any], fake: FakeProvider, db: Session,

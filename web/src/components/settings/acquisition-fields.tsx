@@ -43,6 +43,12 @@ export function AcquisitionSettingsFields({ value, onChange, errors }: Props<Acq
           description="Download archive items only when they carry a Creative Commons or public-domain license. When off, any item from an authorized source downloads, and you're responsible for having the right to copy it. The demo playlist (SONARA_DEMO_PLAYLIST) is always allowed."
           control={(p) => <Switch {...p} checked={value.archive_open_license_only} onCheckedChange={(v) => set("archive_open_license_only", v)} />}
         />
+        <SwitchRow
+          className="border-t"
+          title="Administrators can download from any source"
+          description="People who may authorize sources download whatever they ask for (songs, music videos, playlists they subscribe to) without adding it to Authorized sources first. Everyone else, and automatic downloads, still need an authorized source. You're responsible for having the right to copy what you download."
+          control={(p) => <Switch {...p} checked={value.admins_any_source} onCheckedChange={(v) => set("admins_any_source", v)} />}
+        />
       </div>
       <FormField
         label="Destination library"

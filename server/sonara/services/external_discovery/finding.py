@@ -32,10 +32,10 @@ def _grants(db: Session, provider: str) -> list[Any]:
     return acquisition._grants(db, provider)
 
 
-def _authorized(db: Session, ref: SourceRef, channel_id: str | None) -> bool:
+def _authorized(db: Session, ref: SourceRef, channel_id: str | None, any_source: bool = False) -> bool:
     from sonara.services import acquisition
 
-    return acquisition.authorization(db, ref, channel_id=channel_id) is not None
+    return any_source or acquisition.authorization(db, ref, channel_id=channel_id) is not None
 
 
 def _entry(ref: SourceRef, provider: str, name: str, *, title: str, artist: str | None, channel: str | None,
@@ -45,7 +45,9 @@ def _entry(ref: SourceRef, provider: str, name: str, *, title: str, artist: str 
             "duration_s": duration_s, "score": score, "authorized": authorized, "note": note}  # fmt: skip
 
 
-def _youtube(db: Session, wanted: matching.TrackRef, query: str) -> list[dict[str, Any]]:
+def _youtube(
+    db: Session, wanted: matching.TrackRef, query: str, any_source: bool = False
+) -> list[dict[str, Any]]:
     from sonara.providers.acquisition import registry
     from sonara.services.imports.find import SEARCH_LIMIT, _candidate
 
@@ -60,7 +62,7 @@ def _youtube(db: Session, wanted: matching.TrackRef, query: str) -> list[dict[st
             continue
         candidate = _candidate(media)
         score = matching.score(wanted, candidate).score
-        ok = _authorized(db, media.ref, media.channel_id)
+        ok = _authorized(db, media.ref, media.channel_id, any_source)
         out.append(_entry(media.ref, "youtube", "YouTube", title=candidate.title,
                           artist=candidate.artists[0] if candidate.artists else None, channel=media.uploader,
                           duration_s=media.duration_s, score=score, authorized=ok,
@@ -170,9 +172,11 @@ def searchable(db: Session) -> list[str]:
     return out
 
 
-def find(db: Session, *, title: str, artists: list[str], album: str | None,
-         duration_ms: int | None) -> tuple[list[dict[str, Any]], list[str]]:  # fmt: skip
-    """Scored sources, authorized ones first, and the problems met on the way (a service down, …)."""
+def find(db: Session, *, title: str, artists: list[str], album: str | None, duration_ms: int | None,
+         any_source: bool = False) -> tuple[list[dict[str, Any]], list[str]]:  # fmt: skip
+    """Scored sources, authorized ones first, and the problems met on the way (a service down, …). With
+    ``any_source`` (an administrator's own search) YouTube hits count as authorized; the other services keep their
+    own download rules."""
     wanted = matching.TrackRef(title=title, artists=tuple(artists), album=album, duration_ms=duration_ms)
     query = f"{artists[0] if artists else ''} {title}".strip()
     found: list[dict[str, Any]] = []
@@ -185,7 +189,11 @@ def find(db: Session, *, title: str, artists: list[str], album: str | None,
     }
     for provider in searchable(db):
         try:
-            found += searchers[provider](db, wanted, query)
+            found += (
+                _youtube(db, wanted, query, any_source)
+                if provider == "youtube"
+                else searchers[provider](db, wanted, query)
+            )
         except (AcquisitionError, ProviderError, InvalidSource, OSError) as exc:
             logger.info("source search failed", extra={"provider": provider, "reason": str(exc)})
             problems.append(f"{provider}: {exc}"[:200])

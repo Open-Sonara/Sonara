@@ -198,6 +198,17 @@ def authorization(
     return None
 
 
+def admin_any_source(db: Session, user: User | None) -> bool:
+    """Whether ``user``'s own requests skip the authorized sources: someone who may authorize sources
+    (``acquisition.manage``), while ``admins_any_source`` is on. Automatic requests (no person) never do."""
+    return user is not None and user.has_permission("acquisition.manage") and settings(db).admins_any_source
+
+
+def _requester_any_source(db: Session, job: DownloadJob) -> bool:
+    requester = db.get(User, job.requested_by_id) if job.requested_by_id else None
+    return admin_any_source(db, requester)
+
+
 def _could_be_authorized(db: Session, ref: SourceRef, via_playlist: str | None) -> bool:
     """Before the channel is known: authorized now, or a channel grant might apply after resolving."""
     if authorization(db, ref, via_playlist=via_playlist):
@@ -246,10 +257,10 @@ def request(
         raise ValidationFailed(
             {"url": ["link a single video or track; import playlists from the Imports page"]}
         )
-    if not _could_be_authorized(db, ref, via_playlist_id):
+    if not (admin_any_source(db, user) or _could_be_authorized(db, ref, via_playlist_id)):
         raise Forbidden(
             "This source is not authorized for acquisition. An administrator can authorize the video, its "
-            "playlist or channel under Settings → Acquisition.",
+            "playlist or channel under Settings → Acquisition → Authorized sources.",
             details={"reason": "not_authorized"},
         )
     if media == "audio":
@@ -806,7 +817,7 @@ def _execute(job_id: uuid.UUID, workdir: Path) -> str:
         if media.duration_s is not None and not cfg.min_duration_s <= media.duration_s <= cfg.max_duration_s:
             raise _Stop("failed", "policy", f"Duration {media.duration_s}s is outside the configured limits.")
         scope = authorization(db, ref, channel_id=media.channel_id, via_playlist=job.via_playlist_id)
-        if scope is None:
+        if scope is None and not _requester_any_source(db, job):
             raise _Stop("failed", "policy", "This source is not authorized for acquisition.")
         artist, title, album, edit = _media_metadata(media, job, db)
         job.title, job.artist, job.uploader, job.duration_s = (
@@ -960,7 +971,7 @@ def _execute_video(job_id: uuid.UUID, workdir: Path) -> str:
         cfg = settings(db)
         provider = registry.get(job.provider)
         ref = provider.parse(job.source_url)
-        if not _could_be_authorized(db, ref, job.via_playlist_id):
+        if not (_could_be_authorized(db, ref, job.via_playlist_id) or _requester_any_source(db, job)):
             raise _Stop("failed", "policy", "This source is no longer authorized for acquisition.")
         job.state = "downloading"
         db.commit()

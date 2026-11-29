@@ -193,7 +193,8 @@ function DownloadManager() {
           description={
             <>
               Downloads fetch audio from YouTube into your managed library, but only from videos, playlists or channels an administrator has
-              authorized. Add a single video here, or use{" "}
+              authorized (administrators themselves can download from any source, unless that’s turned off in Settings → Acquisition). Add a single
+              video here, or use{" "}
               <Link href="/imports" className="font-medium text-foreground underline-offset-4 hover:underline">
                 Imports
               </Link>{" "}

@@ -10,6 +10,8 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 - Your Library: right-clicking the list outside an entry offers what + does: create a playlist, smart playlist, folder or divider, import, subscribe, add a shortcut.
 
 ### Changed
+- Administrators can download from any source they ask for (songs, music videos, wishlist and original requests, their imports and subscriptions) without authorizing it first. Settings → Acquisition → "Administrators can download from any source" turns it off. Everyone else, and automatic downloads, still need an authorized source.
+- Rows that scroll sideways, Your Library's filters and tab strips too wide for the window, scroll with the mouse wheel.
 - Track lists: the playing track's bars move while it plays (and rest when paused, or with reduced motion), and its button pauses and resumes it instead of starting it over.
 - Your Library: dragging entries is quicker and steadier. A move shows at once instead of after the server answers and the list reloads, the drop marker no longer flickers as the pointer crosses a row, the list redraws only when the drop place changes, and the dragged row is dimmed a frame later so Chrome doesn't cancel the drag. The server builds the library once per move instead of three times.
 - CI: the end-to-end tests start with the other checks instead of after them, and on GitHub's runners they run in four parts at once, each against its own stack (about 15 minutes for a run instead of 30). Self-hosted runners still run them as one job.

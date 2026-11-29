@@ -11,6 +11,11 @@ test.describe("downloads and authorized sources", () => {
   test("shows the empty state and refuses an unauthorized source", async ({ page }) => {
     await login(page);
     const existing = (await (await page.request.get("/api/v1/downloads")).json()) as { items: unknown[] };
+    // Administrators download from any source unless that's turned off: turn it off to see the refusal they'd get.
+    const headers = { "X-CSRF-Token": (await page.context().cookies()).find((c) => c.name === "sonara_csrf")?.value ?? "" };
+    const acquisition = (await (await page.request.get("/api/v1/settings/acquisition")).json()) as Record<string, unknown>;
+    expect((await page.request.put("/api/v1/settings/acquisition", { data: { ...acquisition, admins_any_source: false }, headers })).ok()).toBeTruthy();
+    try {
 
     await page.goto("/downloads");
     await expect(page.getByRole("heading", { level: 1, name: "Downloads" })).toBeVisible();
@@ -27,6 +32,9 @@ test.describe("downloads and authorized sources", () => {
     expect((await refused).status()).toBe(403);
     await expect(dialog.getByTestId("not-authorized")).toContainText("This source isn’t authorized");
     await expect(dialog.getByRole("link", { name: /Settings → Acquisition/ })).toBeVisible();
+    } finally {
+      await page.request.put("/api/v1/settings/acquisition", { data: acquisition, headers });
+    }
   });
 
   test("authorizes a video source in settings and revokes it", async ({ page }) => {

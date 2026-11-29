@@ -202,6 +202,9 @@ class AcquisitionSettings(_Group):
     # Internet Archive items download only with a Creative Commons or public-domain license. Turning this off
     # makes the administrator responsible for what's downloaded from the archive, as for any authorized source.
     archive_open_license_only: bool = True
+    # People who may authorize sources (acquisition.manage) download from any source they ask for, without adding
+    # it to the authorized sources first. Off: the list applies to them too.
+    admins_any_source: bool = True
 
     @model_validator(mode="after")
     def _durations(self) -> AcquisitionSettings:

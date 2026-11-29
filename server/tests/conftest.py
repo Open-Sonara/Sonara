@@ -72,6 +72,15 @@ def music_base() -> Path:
 
 
 @pytest.fixture(autouse=True)
+def _admins_follow_authorized_sources(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Tests of the authorized-source rules make their requests as administrators, who skip the list by default
+    (``acquisition.admins_any_source``): hold them to it here. Tests of the override put the real check back."""
+    from sonara.services import acquisition
+
+    monkeypatch.setattr(acquisition, "admin_any_source", lambda db, user: False)
+
+
+@pytest.fixture(autouse=True)
 def _reset_redis() -> None:
     get_redis().flushall()
 

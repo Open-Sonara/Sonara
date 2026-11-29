@@ -178,11 +178,13 @@ def find_source(db: Session, user: User, item: WishlistItem) -> WishlistItem:
 
 def search_now(db: Session, item: WishlistItem) -> WishlistItem:
     """Search the providers and record what was found (the worker's half of ``find_source``)."""
+    from sonara.services import acquisition
     from sonara.services.external_discovery import finding
 
+    any_source = acquisition.admin_any_source(db, db.get(User, item.user_id))
     try:
         candidates, problems = finding.find(db, title=item.title, artists=list(item.artists), album=item.album,
-                                            duration_ms=item.duration_ms)  # fmt: skip
+                                            duration_ms=item.duration_ms, any_source=any_source)  # fmt: skip
     except Exception as exc:  # a provider bug must not leave the entry "searching"
         logger.exception("wishlist source search failed", extra={"item": str(item.id)})
         item.status, item.message, item.searched_at = (
