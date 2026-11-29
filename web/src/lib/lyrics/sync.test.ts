@@ -47,6 +47,10 @@ describe("documents", () => {
     const edited = retext(doc, "Over the ridge\nA new line\nThe sky turns green");
     expect(edited.lines.map((l) => l.start)).toEqual([500, null, 2000]);
     expect(docFromLyrics({ synced: false, plain: "a\nb", lines: [] } as unknown as Lyrics).lines).toHaveLength(2);
+    // The timing correction people see is built in (saving resets it).
+    const shifted = docFromLyrics({ ...lyrics, offset_ms: 250 } as Lyrics);
+    expect(shifted.lines[0].words[0]).toEqual({ text: "Over ", start: 750, end: 1150 });
+    expect(shifted.lines[1].start).toBe(2250);
   });
 });
 

@@ -58,6 +58,7 @@ export const LYRICS_SOURCE_LABELS: Record<string, string> = {
   embedded: "From the file’s tags",
   sidecar: "From an .lrc file",
   lrclib: "From LRCLIB",
+  lrclib_original: "The original’s lyrics from LRCLIB, retimed to this version (adjust the timing or sync it yourself if it drifts)",
 };
 
 /** Rough check that text is LRC: most non-empty lines carry a [mm:ss] timestamp. */

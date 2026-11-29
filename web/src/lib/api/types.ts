@@ -1958,7 +1958,8 @@ export type LyricsLookup = "available" | "later" | "not_needed" | "disabled";
 export interface Lyrics {
   track_id: UUID;
   status: LyricsStatus;
-  source: "user" | "embedded" | "sidecar" | "lrclib" | null;
+  /** `lrclib_original`: a speed edit's original lyrics from LRCLIB, retimed to the edit. */
+  source: "user" | "embedded" | "sidecar" | "lrclib" | "lrclib_original" | null;
   synced: boolean;
   /** At least one line has word timings. */
   word_synced: boolean;

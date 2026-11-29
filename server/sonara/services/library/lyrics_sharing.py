@@ -77,25 +77,38 @@ def unshareable_reason(db: Session, track: Track, row: TrackLyrics | None) -> st
     return None
 
 
+def _lrc(lines: list[lyricsfile.Line]) -> str:
+    """Classic LRC, ``[mm:ss.xx]`` per line (what every LRCLIB client reads)."""
+    rows = []
+    for line in lines:
+        cs = round(line.start_ms / 10)
+        rows.append(f"[{cs // 6000:02d}:{cs % 6000 // 100:02d}.{cs % 100:02d}]{line.text}")
+    return "\n".join(rows)
+
+
 def body_for(db: Session, track: Track, row: TrackLyrics) -> dict[str, Any]:
-    """What LRCLIB receives: the song's details and the lyrics (a Lyricsfile when they're synced)."""
+    """What LRCLIB receives: the song's details and the lyrics. Word timings go as a Lyricsfile; lyrics timed by
+    line as classic synced and plain lyrics, which every client reads."""
     album = db.get(Album, track.album_id) if track.album_id else None
     artist = _artist_names(db, track)
     duration_s = round((track.duration_ms or 0) / 1000)
     body: dict[str, Any] = {"trackName": track.title, "artistName": artist,
                             "albumName": album.title if album else track.title, "duration": duration_s}  # fmt: skip
     lines = _lines(row) if row.synced_lrc else []
-    if lines:
+    if any(line.words for line in lines):
         data = lyricsfile.document(lines, title=track.title, artist=artist, album=album.title if album else None,
                                    duration_ms=track.duration_ms, language=row.language, plain=row.plain_text)  # fmt: skip
         body["lyricsfile"] = lyricsfile.dump(data)
+    elif lines:
+        body["syncedLyrics"] = _lrc(lines)
+        body["plainLyrics"] = row.plain_text or "\n".join(line.text for line in lines)
     else:
         body["plainLyrics"] = row.plain_text or ""
     return body
 
 
 def _sha(body: dict[str, Any]) -> str:
-    content = body.get("lyricsfile") or body.get("plainLyrics") or ""
+    content = body.get("lyricsfile") or body.get("syncedLyrics") or body.get("plainLyrics") or ""
     key = json.dumps([body["trackName"], body["artistName"], body["duration"], content], ensure_ascii=False)
     return hashlib.sha256(key.encode()).hexdigest()
 

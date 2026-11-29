@@ -57,6 +57,14 @@ function joinPath(parent: string, name: string): string {
 
 type AddMode = "existing" | "create";
 
+/** A friendlier reason for the server's path errors (the overlap rule surprises people with one music mount). */
+export function explainPathError(message: string): string {
+  if (/overlap/i.test(message)) {
+    return "This is inside (or contains) a library folder you already added, and libraries can’t overlap. Use a separate folder next to your music, for example for downloads: with Docker, mount another folder at /data/obtained and add it to SONARA_LIBRARY_BASES (as /data/music,/data/obtained).";
+  }
+  return message;
+}
+
 function AddRootDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -87,6 +95,7 @@ function AddRootForm({ onDone }: { onDone: () => void }) {
     },
     onError: (error) => {
       const fields = apiFieldErrors(error);
+      if (fields.path) fields.path = explainPathError(fields.path);
       if (mode === "create" && fields.path) fields.folder_name = fields.path;
       setErrors(fields);
       if (Object.keys(fields).length === 0) toast.error(errorMessage(error, "Couldn’t add the folder."));
@@ -151,7 +160,11 @@ function AddRootForm({ onDone }: { onDone: () => void }) {
       <FormField
         label={mode === "create" ? "Create inside" : "Folder"}
         error={errors.path}
-        hint={mode === "create" ? "Must be a writable folder inside an allowed location." : "Must be inside an allowed location and must not overlap another library folder."}
+        hint={
+          mode === "create"
+            ? "Must be a writable folder inside an allowed location, and not inside another library folder."
+            : "Must be inside an allowed location and must not overlap another library folder."
+        }
       >
         {(control) => (
           <div className="flex gap-2">

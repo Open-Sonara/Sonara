@@ -7,8 +7,13 @@
   track's and album's artwork. It's stored as a fallback (artwork source ``video``): a cover in the file, one from
   the Cover Art Archive or one a person picks replaces it.
 
-New downloads get both right away; songs downloaded before this existed catch up a few at a time with the video
-scan.
+New downloads get both right away; songs downloaded before this existed catch up a few at a time in the background
+(``acquisition.sources``, every 30 minutes).
+
+Edits downloaded before Sonara read credits from uploads (a nightcore upload credited to an artist called
+"Nightcore") are credited to the song they were made from the same way, while their title and artist are still the
+ones the download gave them (never after a person changed them, and only in libraries Sonara manages, since the
+file's tags are rewritten).
 """
 
 from __future__ import annotations
@@ -21,6 +26,7 @@ import uuid
 import warnings
 
 import httpx
+import mutagen
 from PIL import Image, UnidentifiedImageError
 from sqlalchemy import ColumnElement, and_, exists, func, or_, select
 from sqlalchemy.orm import Session
@@ -239,6 +245,143 @@ def catch_up(db: Session, *, limit: int = 20) -> dict[str, int]:
         else:
             redis.delete(_CURSOR)  # reached the end: start over next time (checked ones wait a month)
     return counts
+
+
+# --- edits downloaded before credits were read from uploads ------------------------------------------------------
+
+
+def _job(db: Session, track: Track) -> DownloadJob | None:
+    return db.scalar(
+        select(DownloadJob).where(DownloadJob.result_track_id == track.id, DownloadJob.provider == "youtube",
+                                  DownloadJob.state == "completed")
+        .order_by(DownloadJob.created_at.desc()).limit(1)
+    )  # fmt: skip
+
+
+def _artist_line(track: Track) -> str:
+    return ", ".join(a.name for a in track.primary_artists)
+
+
+def looks_like_old_edit(db: Session, audio: AudioFile, track: Track, job: DownloadJob | None) -> bool:
+    """A download that may be an edit credited the old way, untouched since (no network)."""
+    from sonara.services.metadata.history import locked_fields
+    from sonara.services.versions import upload_source
+
+    root = audio.library_root
+    if job is None or not job.title or not job.artist or not root.managed or root.read_only:
+        return False
+    if track.title != job.title or _artist_line(track) != job.artist:
+        return False  # changed since the download
+    if locked_fields(db, "track", track.id) & {"title", "artists", "artist"}:
+        return False
+    return upload_source.edit_kind(track.source_title or track.title, job.uploader) is not None
+
+
+def reattribute(db: Session, audio: AudioFile, track: Track, job: DownloadJob) -> bool:
+    """Credit an edit downloaded the old way to the song it was made from: read the upload again, rewrite the file's
+    title and artist, and catalog it again. Returns True when the track changed."""
+    from pathlib import Path
+
+    from sonara.core.paths import safe_join
+    from sonara.providers.acquisition import registry, youtube
+    from sonara.providers.acquisition.base import AcquisitionError
+    from sonara.services.library.catalog import CatalogCache, apply_metadata
+    from sonara.services.library.tags import UnreadableAudio, read_metadata, write_tags
+    from sonara.services.versions import upload_source
+
+    video_id = (audio.source_key or "")[len(SOURCE_PREFIX) :]
+    if not _VIDEO_ID.match(video_id):
+        return False
+    try:
+        media = registry.get("youtube").describe(youtube.video(video_id))
+    except (AcquisitionError, ValueError, KeyError):
+        return False
+    if media.track and media.artist:
+        return False  # structured music metadata: what the download used
+    edit = upload_source.from_upload(media.title, media.description, media.uploader, db=db)
+    if edit is None:
+        return False
+    channel = _TOPIC.sub("", media.uploader or "").strip()
+    artist = edit.artist or channel or job.artist or "Unknown Artist"
+    title = edit.track_title()
+    if (title, artist) == (track.title, job.artist):
+        return False
+    path = safe_join(Path(audio.library_root.path), audio.relative_path)
+    try:
+        write_tags(path, {"title": title, "artist": artist})
+        meta = read_metadata(path)
+    except (UnreadableAudio, mutagen.MutagenError, OSError, ValueError, KeyError, TypeError):
+        logger.info(
+            "could not rewrite the tags of an edit download", extra={"track_id": str(track.id)}, exc_info=True
+        )
+        return False
+    stat = path.stat()
+    from datetime import UTC, datetime
+
+    audio.size_bytes, audio.mtime = (
+        stat.st_size,
+        datetime.fromtimestamp(stat.st_mtime, UTC).replace(microsecond=0),
+    )
+    track.source_title = track.source_title or media.title[:500]
+    apply_metadata(db, audio, meta, filename=path.name, artwork_id=audio.artwork_id, cache=CatalogCache())
+    track.versions_checked_at = None  # version detection takes another look
+    job.title, job.artist = title[:500], artist[:500]  # what the download gives it now
+    upload_source.credit(db, track.id, edit, media.uploader)
+    logger.info(
+        "credited an edit download to its original",
+        extra={"track_id": str(track.id), "title": title, "artist": artist},
+    )
+    return True
+
+
+def reattribute_catch_up(db: Session, *, limit: int = 10, scan: int = 500) -> int:
+    """Edits downloaded the old way: a few per run (each reads the upload again), each tried once a month."""
+    from sonara.core.redis import get_redis
+
+    redis = get_redis()
+    key = "acquisition:reattribute:cursor"
+    try:
+        cursor = redis.get(key)
+    except Exception:
+        cursor = None
+    query = (
+        select(AudioFile)
+        .where(AudioFile.source_key.like(SOURCE_PREFIX + "%"), AudioFile.status == "present", AudioFile.track_id.is_not(None))
+        .order_by(AudioFile.id)
+        .limit(scan)
+    )  # fmt: skip
+    if cursor:
+        with contextlib.suppress(ValueError):
+            query = query.where(AudioFile.id > uuid.UUID(str(cursor)))
+    rows = list(db.scalars(query))
+    changed = tried = 0
+    last: uuid.UUID | None = None
+    for audio in rows:
+        last = audio.id
+        track = db.get(Track, audio.track_id)
+        if track is None:
+            continue
+        job = _job(db, track)
+        if not looks_like_old_edit(db, audio, track, job):
+            continue
+        try:
+            if not redis.set(f"acquisition:reattribute:done:{audio.id}", "1", nx=True, ex=30 * 86400):
+                continue
+        except Exception:
+            logger.debug("could not remember a credits check", exc_info=True)
+        assert job is not None
+        tried += 1
+        if reattribute(db, audio, track, job):
+            changed += 1
+        db.commit()
+        if tried >= limit:
+            break
+    with contextlib.suppress(Exception):
+        if last is not None and (tried >= limit or len(rows) == scan):
+            redis.set(key, str(last))
+        else:
+            redis.delete(key)
+    return changed
 
 
 def _video_row_id(db: Session, video_id: str) -> uuid.UUID | None:

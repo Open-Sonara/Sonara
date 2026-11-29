@@ -4,6 +4,7 @@ edits like nightcore, the song it was made from."""
 from __future__ import annotations
 
 import io
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -140,3 +141,47 @@ def test_older_downloads_catch_up(setup: dict[str, Any], fake: FakeProvider, db:
             db.scalar(select(TrackVideoLink.status).where(TrackVideoLink.track_id == track.id)) == "confirmed"
         )
     assert db.scalar(select(MusicVideo.source_ref).where(MusicVideo.source_ref == V3)) == V3
+
+
+def test_edits_downloaded_the_old_way_are_credited_again(setup: dict[str, Any], fake: FakeProvider, db: Session,
+                                                          monkeypatch: pytest.MonkeyPatch) -> None:  # fmt: skip
+    from sonara.services.library.tags import read_metadata
+    from sonara.services.versions import upload_source
+
+    admin = setup["admin"]
+    description = "✔ Ava Max - Sweet But Psycho\n✔ Lyrics in video!"
+    fake.add(
+        V1, "Nightcore - Sweet But Psycho (Lyrics)", uploader="RubyChan's Nightcore", description=description
+    )
+    fake.add(
+        V2, "Nightcore - Monster (Lyrics)", uploader="RubyChan's Nightcore", description="Artist: Skillet"
+    )
+    # Downloaded before credits were read from uploads: "Sweet But Psycho" by an artist called "Nightcore".
+    with monkeypatch.context() as m:
+        m.setattr(upload_source, "from_upload", lambda *a, **k: None)
+        old = download(admin, db, fake, V1)
+        edited = download(admin, db, fake, V2)
+    assert (old.title, old.primary_artists[0].name) == ("Sweet But Psycho", "Nightcore")
+    # Someone fixed the second one by hand: it's left alone.
+    r = admin.patch(f"/api/v1/tracks/{edited.id}", json={"title": "Monster (Nightcore edit)"})
+    assert r.status_code == 200, r.text
+    assert sources.reattribute_catch_up(db) == 1
+    db.expire_all()
+    fixed = db.get(Track, old.id)
+    assert fixed is not None
+    assert (fixed.title, [a.name for a in fixed.primary_artists]) == (
+        "Sweet But Psycho (Nightcore)",
+        ["Ava Max"],
+    )
+    audio = db.scalar(select(AudioFile).where(AudioFile.track_id == old.id))
+    assert audio is not None
+    tags = read_metadata(Path(audio.library_root.path) / audio.relative_path)
+    assert (tags.title, tags.artists) == ("Sweet But Psycho (Nightcore)", ["Ava Max"])
+    credits = {
+        (c.role, c.name)
+        for c in db.scalars(select(RecordingArtistCredit).where(RecordingArtistCredit.track_id == old.id))
+    }
+    assert credits == {("original_artist", "Ava Max"), ("editor", "RubyChan's Nightcore")}
+    assert db.get(Track, edited.id).title == "Monster (Nightcore edit)"  # type: ignore[union-attr]
+    # Nothing is read again until next month.
+    assert sources.reattribute_catch_up(db) == 0

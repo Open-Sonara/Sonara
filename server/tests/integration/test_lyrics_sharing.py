@@ -158,3 +158,18 @@ def test_failures_permissions_and_reports(
     assert listener.get(f"/api/v1/tracks/{boats.id}/lyrics").json()["share"] == "not_allowed"
     assert listener.post(f"/api/v1/tracks/{boats.id}/lyrics/share").status_code == 403
     assert listener.get(f"/api/v1/tracks/{boats.id}/lyrics/contributions").status_code == 403
+
+
+def test_lyrics_timed_by_line_go_as_classic_lrc(lib: ApiClient, db: Session, fake: FakeLrclib) -> None:
+    settings = lib.get("/api/v1/settings/lyrics").json()
+    assert lib.put("/api/v1/settings/lyrics", json={**settings, "sharing": True}).status_code == 200
+    north = track(db, "Northern Lights")
+    lrc = "[00:01.00]Over the ridge\n[00:02.50]Green sky"
+    saved = lib.put(f"/api/v1/tracks/{north.id}/lyrics", json={"lrc": lrc})
+    assert saved.status_code == 200 and saved.json()["share"] == "available"
+    shared = lib.post(f"/api/v1/tracks/{north.id}/lyrics/share").json()
+    assert shared["word_synced"] is False
+    assert lyrics_sharing.run(shared["id"]) == "sent"
+    (sent,) = fake.published
+    assert sent["syncedLyrics"] == lrc
+    assert sent["plainLyrics"] == "Over the ridge\nGreen sky" and "lyricsfile" not in sent

@@ -69,6 +69,7 @@ def system_schedules(db: Session) -> list[SystemSchedule]:
         SystemSchedule("maintenance.notifications", 86400),
         SystemSchedule("rewind.finalize", 6 * 3600),
         SystemSchedule("videos.scan", 6 * 3600, enabled=video.enabled),
+        SystemSchedule("acquisition.sources", 1800),  # YouTube downloads: videos, covers and credits catch up
         SystemSchedule("versions.detect", 900, enabled=versions.enabled),
         SystemSchedule("hooks.retry", 60),
         SystemSchedule("discovery.refresh", 3600),

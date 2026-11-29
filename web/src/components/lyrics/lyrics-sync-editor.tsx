@@ -521,7 +521,7 @@ function SyncLines({
             <Button
               size="sm"
               variant="ghost"
-              className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+              className="sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100"
               onClick={() => onSyncFrom(i)}
               disabled={disabled}
               aria-label={`Sync again from line ${i + 1}`}

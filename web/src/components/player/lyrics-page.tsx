@@ -1,10 +1,12 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { ArrowDownToLine, Mic2, PanelRight, SlidersHorizontal, X } from "lucide-react";
+import { ArrowDownToLine, AudioLines, Mic2, PanelRight, SlidersHorizontal, X } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { sendRemoteCommand, useDisplayedTrack, useRemoteDevice, useRemotePosition, useRemoteState } from "@/components/connect/use-remote";
+import { LyricsSyncEditor } from "@/components/lyrics/lyrics-sync-editor";
+import { useCanEditMetadata } from "@/components/metadata/use-metadata-actions";
 import { LyricsDisplayFields } from "@/components/settings/lyrics-display-fields";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -150,7 +152,9 @@ function PageLines({ lyrics, prefs }: { lyrics: Lyrics; prefs: LyricsPrefs }) {
 export function LyricsPage() {
   const router = useRouter();
   const { prefs } = useLyricsPrefs();
-  const { track } = useDisplayedTrack();
+  const { track, remote } = useDisplayedTrack();
+  const canEdit = useCanEditMetadata();
+  const [syncing, setSyncing] = useState(false);
   const openPanel = useUiStore((s) => s.openRightPanel);
   const trackId = track?.id ?? "";
   const lyrics = useQuery({ queryKey: queryKeys.lyrics(trackId), queryFn: () => tracksApi.lyrics(trackId), enabled: Boolean(trackId) });
@@ -172,6 +176,11 @@ export function LyricsPage() {
           <h1 className="truncate text-sm font-semibold">{track ? track.title : "Lyrics"}</h1>
           {track && <p className="truncate text-xs opacity-75">{track.artists.map((a) => a.name).join(", ")}</p>}
         </div>
+        {canEdit && !remote && track && (view === "synced" || view === "plain") && (
+          <Button variant="ghost" size="icon" aria-label="Sync these lyrics" title="Sync these lyrics" className="hover:bg-current/10" onClick={() => setSyncing(true)}>
+            <AudioLines aria-hidden />
+          </Button>
+        )}
         <Popover>
           <PopoverTrigger asChild>
             <Button variant="ghost" size="icon" aria-label="Customize the lyrics view" className="hover:bg-current/10">
@@ -221,6 +230,16 @@ export function LyricsPage() {
         <div className="mx-auto max-w-md rounded-2xl bg-background p-4 text-foreground">
           <LyricsPanel />
         </div>
+      )}
+      {syncing && track && (
+        <LyricsSyncEditor
+          key={trackId}
+          trackId={trackId}
+          trackTitle={`${track.title} · ${track.artists.map((a) => a.name).join(", ")}`}
+          lyrics={lyrics.data}
+          open
+          onOpenChange={setSyncing}
+        />
       )}
     </div>
   );

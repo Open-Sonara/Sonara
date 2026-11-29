@@ -13,6 +13,7 @@ const prefs = vi.hoisted(() => ({ current: null as LyricsPrefs | null }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ back: vi.fn(), push: vi.fn() }) }));
 vi.mock("./use-lyrics-prefs", () => ({ useLyricsPrefs: () => ({ prefs: prefs.current, update: vi.fn(), ready: true }) }));
 vi.mock("@/components/settings/lyrics-display-fields", () => ({ LyricsDisplayFields: () => null }));
+vi.mock("@/components/metadata/use-metadata-actions", () => ({ useCanEditMetadata: () => true }));
 vi.mock("@/components/connect/use-remote", () => ({
   useDisplayedTrack: () => ({ track: { id: "t1", title: "Night Drive", artists: [{ id: "a1", name: "The Owls" }], artwork_url: null }, remote: null }),
   useRemoteDevice: () => null,
@@ -97,6 +98,7 @@ describe("LyricsPage", () => {
     ]);
     // Paused at 6 s: the clock sits on the list for the words to read.
     expect(screen.getByTestId("lyrics-page-lines").style.getPropertyValue("--lyrics-t")).toBe("6000");
+    expect(screen.getByRole("button", { name: "Sync these lyrics" })).toBeInTheDocument();
     // Other lines are plain text.
     expect(screen.getByRole("button", { name: "Home before the morning" }).querySelector(".lyric-word")).toBeNull();
   });

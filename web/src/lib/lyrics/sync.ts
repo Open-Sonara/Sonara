@@ -57,17 +57,22 @@ export function docText(doc: SyncDoc): string {
   return doc.lines.map((l) => l.text).join("\n");
 }
 
-/** A document from stored lyrics, keeping their timings (line and word) so syncing can pick up where they are. */
+/**
+ * A document from stored lyrics, keeping their timings (line and word) so syncing can pick up where they are. The
+ * track's timing correction is built in: saving replaces the lyrics and resets it, so nothing moves.
+ */
 export function docFromLyrics(lyrics: Lyrics | undefined): SyncDoc {
   if (lyrics?.synced && lyrics.lines.length) {
+    const shift = lyrics.offset_ms ?? 0;
+    const at = (ms: number) => Math.max(0, ms + shift);
     const lines = lyrics.lines.filter((l) => l.text.trim()).slice(0, MAX_LINES);
     return {
       lines: lines.map((l) => {
         const own = wordsOf(l);
         return {
           text: l.text,
-          start: l.time_ms,
-          words: own.length ? own.map((w) => ({ text: w.text, start: w.time_ms, end: w.end_ms })) : wordsFor(l.text),
+          start: at(l.time_ms),
+          words: own.length ? own.map((w) => ({ text: w.text, start: at(w.time_ms), end: w.end_ms === null ? null : at(w.end_ms) })) : wordsFor(l.text),
         };
       }),
     };

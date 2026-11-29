@@ -40,6 +40,7 @@ def test_ensure_system_schedules_is_idempotent(db: Session) -> None:
     rows = list(db.scalars(select(ScheduledTask).order_by(ScheduledTask.task_name)))
     by_name = {r.task_name: r for r in rows}
     assert list(by_name) == [
+        "acquisition.sources",
         "analysis.run",
         "demo.purge",
         "discovery.originals",
