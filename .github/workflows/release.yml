@@ -45,8 +45,9 @@ jobs:
       - id: newest
         if: startsWith(github.ref, 'refs/tags/v')
         run: &newest |
-          git fetch --quiet --tags origin
-          highest="$(git tag --list 'v*.*.*' | grep -v -- - | sort -V | tail -n 1)"
+          # The remote's tags, without fetching them: the checkout already holds this tag, and fetching tags over
+          # it fails ("would clobber existing tag").
+          highest="$(git ls-remote --tags --refs origin | sed 's|.*refs/tags/||' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)"
           if [ "$GITHUB_REF_NAME" = "$highest" ]; then echo "latest=true"; else echo "latest=false"; fi >> "$GITHUB_OUTPUT"
       - id: present
         run: |
