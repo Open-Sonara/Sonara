@@ -80,6 +80,11 @@ def test_error_classification() -> None:
     assert p._classify("ERROR: Unable to download webpage: <urlopen error timed out>").kind == "transient"
     assert p._classify("ERROR: HTTP Error 429: Too Many Requests").kind == "transient"
     assert p._classify("ERROR: something odd").kind == "internal"
+    # YouTube refusing a data-centre address; yt-dlp's cookie advice isn't passed on.
+    bot = p._classify(
+        "ERROR: [youtube] abcdefghijk: Sign in to confirm you’re not a bot. Use --cookies-from-browser"  # noqa: RUF001 - yt-dlp writes a typographic apostrophe
+    )
+    assert bot.kind == "unavailable" and "refusing this server" in str(bot) and "cookies" not in str(bot)
 
 
 def test_progress_parsing() -> None:

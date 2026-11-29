@@ -43,6 +43,7 @@ _UNAVAILABLE = re.compile(
     r"this live event|is not available|has been terminated|account associated with this video)",
     re.IGNORECASE,
 )
+_BOT_CHECK = re.compile(r"sign in to confirm you.?re not a bot", re.IGNORECASE)
 _TRANSIENT = re.compile(r"(timed out|temporar|connection|reset by peer|http error 5\d\d|429|too many requests|"
                         r"unable to download webpage|network|name resolution)", re.IGNORECASE)  # fmt: skip
 
@@ -108,6 +109,15 @@ class YtDlpProvider:
 
     @staticmethod
     def _classify(stderr: str) -> AcquisitionError:
+        if _BOT_CHECK.search(stderr):
+            # YouTube refuses the server's address (common for data centres). Sonara doesn't sign in to YouTube
+            # or pass browser cookies, so yt-dlp's advice doesn't apply and retrying won't help.
+            return AcquisitionError(
+                "YouTube is refusing this server: it asks to sign in to prove it isn't a bot, which happens to "
+                "many servers in data centres. Sonara doesn't sign in to YouTube, so YouTube doesn't work from "
+                "this server; other sources still do.",
+                "unavailable",
+            )
         line = next((ln for ln in reversed(stderr.splitlines()) if ln.strip()), "unknown error")
         message = re.sub(r"^ERROR:\s*(\[[^\]]+\]\s*)?([A-Za-z0-9_-]{11}:\s*)?", "", line.strip())[:500]
         if _UNAVAILABLE.search(stderr):

@@ -4,20 +4,22 @@ name: Publish images
 #   - Pushing a version tag (git tag v1.2.3 && git push origin v1.2.3) publishes :1.2.3, :1.2 and :latest,
 #     then the GitHub release, with that version's section of CHANGELOG.md as its notes. A tag with a
 #     suffix (v1.2.3-rc.1) makes a pre-release and leaves :latest alone.
-#   - Running it by hand from the Actions tab on main publishes :edge.
+#   - Every push to main publishes :edge (documentation-only changes excepted; a newer push cancels an older
+#     :edge build). It can also be run by hand from the Actions tab.
 # Runs on GitHub-hosted runners unless the repository variable CI_RUNNER is "self-hosted" (see
 # .github/runner/README.md).
-#
-# Automatic runs on main are paused during initial development. To re-enable, add under push:
-#     branches: [main]
 on:
-  workflow_dispatch:
   push:
+    branches: [main]
     tags: ["v*.*.*"]
+    # Not evaluated for tags: every version tag is published.
+    paths-ignore: ["**/*.md", "LICENSE", ".github/runner/**"]
+  workflow_dispatch:
 
 concurrency:
   group: release-${{ github.ref }}
-  cancel-in-progress: false
+  # :edge builds give way to newer pushes; a version's build always finishes.
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 permissions:
   contents: read

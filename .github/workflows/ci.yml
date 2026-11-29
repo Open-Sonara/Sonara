@@ -4,12 +4,14 @@ name: CI
 # Sonara's own (labels self-hosted, linux, sonara; see .github/runner/README.md). Pull requests from
 # forks always go to GitHub-hosted runners, so code from outside the project never runs on our machines.
 #
-# Automatic triggers are paused during initial development; run manually from the Actions tab.
-# To re-enable, restore:
-#   push:
-#     branches: [main]
-#   pull_request:
+# Runs on every push to main and every pull request, except changes to documentation only, and by hand
+# from the Actions tab. A newer push cancels the older run.
 on:
+  push:
+    branches: [main]
+    paths-ignore: &docs-only ["**/*.md", "LICENSE", ".github/runner/**"]
+  pull_request:
+    paths-ignore: *docs-only
   workflow_dispatch:
 
 concurrency:
