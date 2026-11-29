@@ -131,6 +131,7 @@ def list_entries(
     direction: Literal["asc", "desc"] = "asc",
     q: Annotated[str | None, Query(max_length=200)] = None,
     genre_id: uuid.UUID | None = None,
+    available: bool = False,
     limit: Annotated[int, Query(ge=1, le=500)] = 200,
     cursor: Cursor = None,
 ) -> Page[PlaylistEntryOut]:
@@ -147,6 +148,7 @@ def list_entries(
         descending=direction == "desc",
         q=q,
         genre_id=genre_id,
+        available_only=available,
     )
     if restrictions.current(db) is not None:
         # A track the user isn't allowed to see doesn't load at all; leave its slot out instead of showing it.

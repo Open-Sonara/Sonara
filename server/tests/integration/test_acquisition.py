@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from sonara.core.timeutil import utcnow
@@ -257,3 +257,52 @@ def test_status_and_permissions(app: Any, setup: dict[str, Any]) -> None:
             ).status_code
             == 403
         )
+
+
+def test_a_finished_download_starts_the_next_and_the_list_keeps_its_order(
+    setup: dict[str, Any], fake: FakeProvider, db: Session, dispatched: list[Any]
+) -> None:
+    admin: ApiClient = setup["admin"]
+    grant(admin, "provider")
+    ids = []
+    for video in (V1, V2, V3):
+        fake.add(video, f"A - {video}")
+        ids.append(admin.post("/api/v1/downloads", json={"url": f"https://youtu.be/{video}"}).json()["id"])
+    # Jobs queued in one transaction (a subscription's batch) share created_at: the list must not reshuffle.
+    db.execute(update(DownloadJob).values(created_at=utcnow()))
+    db.commit()
+    for _ in range(3):
+        assert [j["id"] for j in admin.get("/api/v1/downloads").json()["items"]] == ids[::-1]
+
+    # A finished download starts the next queued one at once instead of waiting for the reconciler.
+    dispatched.clear()
+    assert acquisition.run(uuid.UUID(ids[0]), "test") == "completed"
+    assert ("acquisition.run", {"job_id": ids[1]}) in dispatched
+
+
+def test_one_row_per_source_and_clear_all(setup: dict[str, Any], fake: FakeProvider, db: Session,
+                                          dispatched: list[Any]) -> None:  # fmt: skip
+    admin: ApiClient = setup["admin"]
+    grant(admin, "provider")
+    fake.add(V1, "A - Private")
+    fake.errors[V1] = AcquisitionError("Unavailable: Private video", "unavailable")
+    first = admin.post("/api/v1/downloads", json={"url": f"https://youtu.be/{V1}"}).json()
+    assert run_jobs(db) == ["failed"]
+    # Asking again brings the same row back instead of adding a copy.
+    again = admin.post("/api/v1/downloads", json={"url": f"https://youtu.be/{V1}"}).json()
+    assert again["id"] == first["id"] and again["state"] == "queued"
+    assert [j["id"] for j in admin.get("/api/v1/downloads").json()["items"]] == [first["id"]]
+
+    fake.add(V2, "A - Running")
+    running = admin.post("/api/v1/downloads", json={"url": f"https://youtu.be/{V2}"}).json()
+    row = db.get(DownloadJob, uuid.UUID(running["id"]))
+    assert row is not None
+    row.state = "downloading"
+    db.commit()
+    assert admin.post("/api/v1/downloads/clear-all").status_code == 204
+    left = admin.get("/api/v1/downloads").json()["items"]
+    assert [(j["id"], j["state"]) for j in left] == [(running["id"], "cancelled")]  # stops at its next report
+    db.execute(update(DownloadJob).values(finished_at=utcnow() - timedelta(minutes=1)))
+    db.commit()
+    assert admin.post("/api/v1/downloads/clear-all").status_code == 204
+    assert admin.get("/api/v1/downloads").json()["items"] == []

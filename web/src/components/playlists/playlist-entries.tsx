@@ -326,7 +326,7 @@ export function PlaylistEntryList({ entries, count, onNeedMore, affordances, meI
                   <span className="text-center font-mono text-xs">{item.index + 1}</span>
                   <div className="min-w-0">
                     <p className="truncate text-sm line-through decoration-muted-foreground/50">{entry.unavailable_title ?? "Unknown track"}</p>
-                    <p className="truncate text-xs">{entry.unavailable_artist ?? "Unknown artist"} · no longer in the library</p>
+                    <p className="truncate text-xs">{entry.unavailable_artist ?? "Unknown artist"} · not in the library</p>
                   </div>
                   {removable(entry) && (
                     <Button variant="ghost" size="icon-sm" aria-label={`Remove ${entry.unavailable_title ?? "unavailable track"}`} onClick={() => onRemove([entry.id])}>

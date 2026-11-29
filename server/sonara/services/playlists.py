@@ -633,14 +633,19 @@ def list_entries(
     descending: bool = False,
     q: str | None = None,
     genre_id: uuid.UUID | None = None,
+    available_only: bool = False,
 ) -> tuple[list[PlaylistEntry], str | None]:
     stmt = (
         select(PlaylistEntry)
         .where(PlaylistEntry.playlist_id == playlist.id)
         .options(selectinload(PlaylistEntry.track).selectinload(Track.artist_links))
     )
-    if q or genre_id is not None:
+    if q or genre_id is not None or available_only:
         stmt = stmt.outerjoin(Track, Track.id == PlaylistEntry.track_id)
+    if (
+        available_only
+    ):  # leave out slots whose track isn't in the library (yet): not downloaded, removed, missing
+        stmt = stmt.where(PlaylistEntry.track_id.is_not(None), Track.available.is_(True))
     if q:
         from sonara.services.library.text import search_key
 
@@ -663,7 +668,7 @@ def list_entries(
     if sort not in ENTRY_SORTS:
         raise BadRequest(f"sort must be one of {', '.join(ENTRY_SORTS)}")
     # Other orders are sorted by the database and paged by offset (a playlist holds at most 10 000 entries).
-    if not (q or genre_id is not None):
+    if not (q or genre_id is not None or available_only):
         stmt = stmt.outerjoin(Track, Track.id == PlaylistEntry.track_id)
     keys: list[Any]
     match sort:

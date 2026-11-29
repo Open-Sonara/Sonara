@@ -119,8 +119,8 @@ export const queryKeys = {
   search: (q: string) => ["search", q] as const,
   playlists: ["playlists", "index"] as const,
   playlist: (id: string) => ["playlists", "detail", id] as const,
-  playlistEntries: (id: string, sort: string, direction: string, q: string, genre = "") =>
-    ["playlists", "entries", id, sort, direction, q, genre] as const,
+  playlistEntries: (id: string, sort: string, direction: string, q: string, genre = "", availableOnly = false) =>
+    ["playlists", "entries", id, sort, direction, q, genre, availableOnly] as const,
   playlistEntriesAll: (id: string) => ["playlists", "entries", id] as const,
   likedTracks: ["favorites", "tracks"] as const,
   favoriteIds: (type: string, ids: string) => ["favorites", "ids", type, ids] as const,

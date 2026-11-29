@@ -791,7 +791,7 @@ export const playlistsApi = {
   remove: (id: string) => api.delete<void>(`/playlists/${enc(id)}`),
   entries: (
     id: string,
-    q: PageQuery & { sort?: PlaylistEntrySort; direction?: "asc" | "desc"; q?: string; genre_id?: string } = {},
+    q: PageQuery & { sort?: PlaylistEntrySort; direction?: "asc" | "desc"; q?: string; genre_id?: string; available?: boolean } = {},
   ) => api.get<Paginated<PlaylistEntry>>(`/playlists/${enc(id)}/entries`, { query: { ...q } }),
   addTracks: (id: string, body: AddTracksRequest) => api.post<AddTracksResponse>(`/playlists/${enc(id)}/tracks`, body),
   removeEntries: (id: string, entry_ids: string[], expected_version?: number) =>
@@ -928,7 +928,8 @@ export const acquisitionApi = {
 };
 
 export const downloadsApi = {
-  list: (state?: DownloadState) => api.get<DownloadsResponse>("/downloads", { query: { state, limit: 200 } }),
+  list: (states?: readonly DownloadState[]) =>
+    api.get<DownloadsResponse>("/downloads", { query: { state: states ? [...states] : undefined, limit: 500 } }),
   get: (id: string) => api.get<Download>(`/downloads/${enc(id)}`),
   create: (body: { url: string; playlist_id?: string | null; priority?: number }) => api.post<Download>("/downloads", body),
   approve: (id: string) => api.post<Download>(`/downloads/${enc(id)}/approve`),
@@ -937,6 +938,7 @@ export const downloadsApi = {
   priority: (id: string, priority: number) => api.patch<Download>(`/downloads/${enc(id)}/priority`, { priority }),
   retryFailed: () => api.post<unknown>("/downloads/retry-failed"),
   clear: () => api.post<unknown>("/downloads/clear"),
+  clearAll: () => api.post<unknown>("/downloads/clear-all"),
   pause: () => api.post<unknown>("/downloads/pause"),
   resume: () => api.post<unknown>("/downloads/resume"),
 };

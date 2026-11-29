@@ -5,6 +5,8 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 ## [Unreleased]
 
 ### Added
+- Playlists → **Hide unavailable**: leaves out tracks that aren't in the library, such as a subscription's tracks still waiting for their download (`GET /playlists/{id}/entries?available=true`). Those rows now say "not in the library" instead of "no longer in the library".
+- Downloads → **Clear all** (`acquisition.manage`): stops running downloads and empties the list. Files in the library stay, and subscriptions with automatic downloads queue what they still miss at their next sync.
 - `server/scripts/demo_library.py` makes a library of made-up music (synthesized tracks, covers, fictional artists, synchronized lyrics) for demo servers, screenshots and tests that need real audio.
 - One-time imports ask what to do with the tracks you don't have: only check your library, look for them (you review what was found), or download the confident matches from authorized sources (YouTube playlist imports download their own missing videos). It runs once when matching finishes, and the notification says what was found and queued. API: `after_match` on every import route; link previews say whether the link can also be followed as a subscription (`subscribable`), and the page offers "Subscribe instead".
 - The module protocol description (`docs/module-protocol-v1.json`) states more of the manifest rules, and the SDKs check them: which groups show content and which take blocks only (Rewind cards), refresh and component height limits, what a static module can't have, and the asset content types and path pattern.
@@ -14,6 +16,9 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 - The web app uses pnpm 12.23 (was 9.15). The web image copies pnpm from pnpm's own image, because pnpm 12 is a native program that Corepack can't install, and CI uses `pnpm/action-setup@v6`. Contributors need pnpm 12: `npm install -g pnpm@12`.
 
 ### Fixed
+- Downloads: one entry per source. Asking for something that already failed or finished brings that entry back instead of adding a copy, so a subscription syncing again (or "Retry failed") no longer piles up the same download many times.
+- The Downloads list keeps a steady order: downloads queued together (a playlist's) no longer swap places on every refresh. Each tab asks the server for its own downloads and shows the server's totals, so a playlist of hundreds of tracks no longer hides most of them from "Finished".
+- A finished download starts the next queued one at once instead of waiting up to a minute, and the background check only sends as many downloads as can start (the worker log no longer fills with "deferred").
 - The web player says it can play WAV and Ogg Vorbis, so those files stream as they are instead of being transcoded (which failed on servers without FFmpeg).
 
 ## [1.0.4] - 2026-11-29
