@@ -22,8 +22,10 @@ Admin = Annotated[User, Depends(require("system.manage"))]
 Viewer = Annotated[User, Depends(require("library.view"))]
 Importer = Annotated[User, Depends(require("imports.create"))]
 Listener = Annotated[User, Depends(require("library.stream"))]
+# A service failing is 424, not 502: proxies such as Cloudflare replace 502 and 504 answers with their own
+# page, and the reason ("Sign in to confirm you're not a bot", "playlist is private") would never arrive.
 STATUS = {"unsupported": 422, "unrecognized": 422, "auth_required": 409, "disabled": 409, "unavailable": 503,
-          "not_found": 404, "unknown_provider": 404, "provider_error": 502}  # fmt: skip
+          "not_found": 404, "unknown_provider": 404, "provider_error": 424}  # fmt: skip
 
 
 @contextmanager
@@ -31,7 +33,7 @@ def _structured() -> Iterator[None]:
     try:
         yield
     except providers.ProviderProblem as exc:
-        raise IntegrationError(exc.message, code=f"integration_{exc.code}", status_code=STATUS.get(exc.code, 502),
+        raise IntegrationError(exc.message, code=f"integration_{exc.code}", status_code=STATUS.get(exc.code, 424),
                                details={"provider": exc.provider, "reason": exc.code}) from exc  # fmt: skip
 
 

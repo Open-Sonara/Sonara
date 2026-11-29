@@ -77,11 +77,13 @@ def cmd_api(args: argparse.Namespace) -> int:
 
 def cmd_worker(args: argparse.Namespace) -> int:
     from sonara.db.migrations import wait_for_database, wait_for_migrations
+    from sonara.db.session import get_engine
     from sonara.worker.app import QUEUES, celery_app
 
     _prepare_storage()
     wait_for_database()
     wait_for_migrations()
+    get_engine().dispose()  # close the checks' connections before the pool processes are forked
     argv = ["worker", "--loglevel", get_settings().log_level, "-Q", ",".join(args.queues or QUEUES)]
     if args.concurrency:
         argv += ["--concurrency", str(args.concurrency)]

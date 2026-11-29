@@ -283,7 +283,7 @@ def test_module_lifecycle_hooks_extensions_and_isolation(lib: dict[str, Any], ne
     )
     card = admin.get(f"/api/v1/modules/{MODULE_ID}/ui/cards/status").json()
     assert card["blocks"][0]["items"][0]["value"] == "42"
-    assert admin.get(f"/api/v1/modules/{MODULE_ID}/ui/cards/broken").status_code == 502  # no HTML, ever
+    assert admin.get(f"/api/v1/modules/{MODULE_ID}/ui/cards/broken").status_code == 424  # no HTML, ever
     assert admin.get(f"/api/v1/modules/{MODULE_ID}/ui/not/declared").status_code == 404
     done = admin.post(
         f"/api/v1/modules/{MODULE_ID}/actions/tag", json={"target_type": "track", "target_ids": [track["id"]]}

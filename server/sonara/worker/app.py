@@ -12,7 +12,7 @@ import threading
 from typing import Any
 
 from celery import Celery
-from celery.signals import setup_logging, worker_ready, worker_shutdown
+from celery.signals import setup_logging, worker_process_init, worker_ready, worker_shutdown
 from kombu import Queue
 
 from sonara.core.config import get_settings
@@ -84,6 +84,19 @@ def _start_heartbeat(sender: Any = None, **_: Any) -> None:
     )
     thread.start()
     logger.info("worker ready", extra={"hostname": hostname})
+
+
+@worker_process_init.connect
+def _own_database_connections(**_: Any) -> None:
+    """Each pool process opens its own database connections.
+
+    A connection inherited from the parent would be one socket shared by several processes: their queries
+    interleave and fail ("connection in transaction status INTRANS", "server closed the connection").
+    ``close=False`` leaves the parent's sockets alone; they're simply forgotten here.
+    """
+    from sonara.db.session import get_engine
+
+    get_engine().dispose(close=False)
 
 
 @worker_shutdown.connect

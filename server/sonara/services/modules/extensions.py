@@ -39,7 +39,7 @@ CONTEXT_PARAMS = ("track_id", "album_id", "artist_id", "playlist_id")
 
 
 class ModuleUnavailable(SonaraError):
-    status_code = 502
+    status_code = 424  # not 502, which proxies such as Cloudflare replace with their own page
     code = "module_unavailable"
 
 
