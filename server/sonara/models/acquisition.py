@@ -5,6 +5,7 @@ from datetime import datetime
 
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     CheckConstraint,
     Float,
     ForeignKey,
@@ -83,6 +84,8 @@ class DownloadJob(UUIDPrimaryKey, Base):
         ForeignKey("subscription_entries.id", ondelete="SET NULL", use_alter=True)
     )
     priority: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default="0")
+    # requested by an automation (Sonara Flow): never skips the authorized sources, whoever owns the workflow
+    automatic: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
     progress: Mapped[float | None] = mapped_column(Float)
     bytes_done: Mapped[int | None] = mapped_column(BigInteger)
     bytes_total: Mapped[int | None] = mapped_column(BigInteger)

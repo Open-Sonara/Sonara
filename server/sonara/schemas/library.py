@@ -268,6 +268,7 @@ class ScanOut(Schema):
     kind: Literal["full", "incremental"]
     state: Literal["queued", "running", "completed", "failed", "cancelled"]
     trigger: str
+    sub_path: str | None = None
     files_seen: int
     files_added: int
     files_updated: int
@@ -288,6 +289,7 @@ class ScanOut(Schema):
             kind=scan.kind,
             state=scan.state,
             trigger=scan.trigger,
+            sub_path=scan.sub_path,
             files_seen=scan.files_seen,
             files_added=scan.files_added,
             files_updated=scan.files_updated,

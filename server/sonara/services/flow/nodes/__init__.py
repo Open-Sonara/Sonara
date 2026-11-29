@@ -58,6 +58,13 @@ BUILTIN_MODULES = [
     "sonara.services.flow.nodes.logic",
     "sonara.services.flow.nodes.transform",
     "sonara.services.flow.nodes.actions",
+    "sonara.services.flow.nodes.actions_library",
+    "sonara.services.flow.nodes.actions_discovery",
+    "sonara.services.flow.nodes.actions_acquisition",
+    "sonara.services.flow.nodes.actions_playlists",
+    "sonara.services.flow.nodes.actions_playback",
+    "sonara.services.flow.nodes.actions_notify",
+    "sonara.services.flow.nodes.actions_system",
 ]
 
 NODES: dict[str, NodeType] = {}

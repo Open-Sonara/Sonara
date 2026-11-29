@@ -527,6 +527,16 @@ def reject(db: Session, track: Track) -> TrackEnrichment:
     return state
 
 
+def flag_for_review(db: Session, track: Track) -> TrackEnrichment:
+    """Put a track in the metadata review queue (Metadata → Review → MusicBrainz matches) for a person to check:
+    its earlier suggestions stay, and the reviewer can search MusicBrainz, choose a match or reject. Nothing about
+    the track changes, and it isn't looked up automatically again until someone decides."""
+    state = _state(db, track.id)
+    state.status, state.next_attempt_at = "review", None
+    db.flush()
+    return state
+
+
 def request_refresh(db: Session, track_ids: list[uuid.UUID]) -> int:
     """Queue tracks for a new lookup at the next run (also un-rejects them)."""
     for track_id in track_ids:

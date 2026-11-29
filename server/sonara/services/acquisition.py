@@ -205,6 +205,8 @@ def admin_any_source(db: Session, user: User | None) -> bool:
 
 
 def _requester_any_source(db: Session, job: DownloadJob) -> bool:
+    if job.automatic:  # requested by an automation: the authorized sources always apply
+        return False
     requester = db.get(User, job.requested_by_id) if job.requested_by_id else None
     return admin_any_source(db, requester)
 
@@ -245,7 +247,13 @@ def request(
     force_approval: bool = False,
     subscription_entry_id: uuid.UUID | None = None,
     media: str = "audio",
+    automatic: bool = False,
 ) -> RequestResult:
+    """Queue (or bring back) the download of one video or track.
+
+    ``automatic``: an automation (Sonara Flow) asks, not a person. The authorized sources then always apply, even
+    when ``user`` (the workflow's owner) may skip them (:func:`admin_any_source`); the job remembers it, so the
+    check at download time applies the list too."""
     cfg = settings(db)
     if not cfg.enabled:
         raise Forbidden("Acquisition is disabled in the server settings.")
@@ -257,7 +265,7 @@ def request(
         raise ValidationFailed(
             {"url": ["link a single video or track; import playlists from the Imports page"]}
         )
-    if not (admin_any_source(db, user) or _could_be_authorized(db, ref, via_playlist_id)):
+    if not ((not automatic and admin_any_source(db, user)) or _could_be_authorized(db, ref, via_playlist_id)):
         raise Forbidden(
             "This source is not authorized for acquisition. An administrator can authorize the video, its "
             "playlist or channel under Settings → Acquisition → Authorized sources.",
@@ -300,7 +308,8 @@ def request(
             "source_id": ref.id, "source_url": ref.canonical_url, "via_playlist_id": via_playlist_id,
             "requested_by_id": user.id if user else None, "import_entry_id": import_entry_id,
             "target_playlist_id": target_playlist_id, "subscription_entry_id": subscription_entry_id,
-            "media": media, "priority": max(-10, min(10, priority)), "progress": None, "bytes_done": None,
+            "media": media, "priority": max(-10, min(10, priority)), "automatic": automatic, "progress": None,
+            "bytes_done": None,
             "bytes_total": None, "speed_bps": None, "eta_s": None, "attempts": 0, "next_attempt_at": None,
             "worker_id": None, "heartbeat_at": now, "created_at": now, "started_at": None,
             "message": "Already in your library." if state == "skipped" else None,
@@ -320,7 +329,7 @@ def request(
             db, job_key=job_key, state=state, provider_id=provider.id, ref=ref, title_hint=title_hint,
             artist_hint=artist_hint, via_playlist_id=via_playlist_id, user=user, import_entry_id=import_entry_id,
             target_playlist_id=target_playlist_id, subscription_entry_id=subscription_entry_id, media=media,
-            priority=priority, have=have,
+            priority=priority, have=have, automatic=automatic,
         )  # fmt: skip
         if not created:  # lost a race with an identical request
             return RequestResult(job, False)
@@ -354,6 +363,7 @@ def _insert_job(
     media: str,
     priority: int,
     have: AudioFile | None,
+    automatic: bool = False,
 ) -> tuple[DownloadJob, bool]:
     """Insert a new job; ``(the active job with this key, False)`` when an identical request won the race."""
     job_id = uuid7()
@@ -376,6 +386,7 @@ def _insert_job(
             subscription_entry_id=subscription_entry_id,
             media=media,
             priority=max(-10, min(10, priority)),
+            automatic=automatic,
             heartbeat_at=utcnow(),
             message="Already in your library." if have is not None or state == "skipped" else None,
             result_track_id=have.track_id if have is not None else None,
@@ -417,7 +428,9 @@ def cancel(db: Session, job: DownloadJob) -> DownloadJob:
     return job
 
 
-def retry(db: Session, job: DownloadJob) -> DownloadJob:
+def retry(db: Session, job: DownloadJob, *, automatic: bool = False) -> DownloadJob:
+    """Queue a failed or cancelled download again. ``automatic``: an automation re-queues it, so from now on the
+    authorized sources apply to it whoever asked first (see :func:`request`)."""
     if job.state not in ("failed", "cancelled"):
         raise Conflict("Only failed or cancelled downloads can be retried.")
     if db.scalar(
@@ -428,6 +441,7 @@ def retry(db: Session, job: DownloadJob) -> DownloadJob:
         raise Conflict("This item is already queued.")
     job.state, job.failure_kind, job.message = "queued", None, None
     job.attempts, job.next_attempt_at, job.finished_at, job.heartbeat_at = 0, None, None, utcnow()
+    job.automatic = job.automatic or automatic
     dispatch.enqueue_after_commit(db, "acquisition.run", queue="acquisition", job_id=str(job.id))
     db.flush()
     return job
@@ -516,7 +530,15 @@ def clear_all(db: Session) -> int:
     return int(getattr(running, "rowcount", 0) or 0) + int(getattr(removed, "rowcount", 0) or 0)
 
 
-def set_paused(db: Session, actor: User, paused: bool) -> AcquisitionSettings:
+def set_priority(db: Session, job: DownloadJob, priority: int) -> DownloadJob:
+    """Change a download's place in the queue: higher first (-10 to 10; the dispatcher orders by it)."""
+    job.priority = max(-10, min(10, int(priority)))
+    db.flush()
+    return job
+
+
+def set_paused(db: Session, actor: User | None, paused: bool) -> AcquisitionSettings:
+    """Pause or resume the queue (``actor`` None: an automation of the system did it)."""
     from sonara.services.settings import put_group
 
     cfg = settings(db).model_copy(update={"paused": paused})

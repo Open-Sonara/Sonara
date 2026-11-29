@@ -98,7 +98,11 @@ autocomplete.
 ===================
 
 Subclass ``NodeType`` (``nodes/base.py``), decorate with ``@node``, and add your module to
-``nodes.BUILTIN_MODULES``::
+``nodes.BUILTIN_MODULES``. The built-in actions live in ``nodes/actions_<area>.py`` (library, discovery,
+acquisition, playlists, playback, notify, system) and share ``nodes/_common.py``: ``person()`` with the ``AS_USER``
+field and ``check_person()`` (whom an action acts for: the owner, or the named person in system workflows),
+``track()``/``tracks()``/``ids()`` (entities as the owner sees them) and ``service_errors()`` (service exceptions →
+step errors). Destructive actions take ``confirm_permanent`` and refuse to act until it's on::
 
     @node
     class AddToPlaylist(NodeType):

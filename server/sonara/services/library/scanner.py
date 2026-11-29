@@ -4,6 +4,7 @@
 * Full scans re-read every file.
 * Files that disappear are marked ``missing`` (never deleted from the catalog automatically), unless
   the whole root looks unmounted, in which case nothing is marked missing.
+* A scan can cover one folder of a root (``sub_path``): only files under it are read or marked missing.
 * Directory symlinks are not followed; file symlinks resolving outside the root are ignored.
 """
 
@@ -21,13 +22,14 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from sqlalchemy import or_, select, text, update
+from sqlalchemy import or_, select, text, true, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from sonara.core.errors import PathNotAllowed
 from sonara.core.ids import uuid7
-from sonara.core.paths import is_within
+from sonara.core.paths import is_within, safe_join
 from sonara.core.sql import in_values
 from sonara.core.timeutil import utcnow
 from sonara.db.session import get_engine, get_sessionmaker
@@ -95,9 +97,13 @@ class FoundFile:
     sidecar: bool = False  # a "<name>.lrc" lyrics file sits next to it
 
 
-def walk_root(root: Path, exclusions: Exclusions) -> Iterator[FoundFile]:
+def walk_root(root: Path, exclusions: Exclusions, start: Path | None = None) -> Iterator[FoundFile]:
+    """Audio files under ``root`` (or only under ``start``, a folder inside it), paths relative to ``root``."""
     real_root = Path(os.path.realpath(root))
-    for dirpath, dirnames, filenames in os.walk(real_root, followlinks=False, onerror=lambda _e: None):
+    real_start = Path(os.path.realpath(start)) if start is not None else real_root
+    if not is_within(real_start, real_root):
+        return
+    for dirpath, dirnames, filenames in os.walk(real_start, followlinks=False, onerror=lambda _e: None):
         current = Path(dirpath)
         rel_dir = current.relative_to(real_root).as_posix()
         rel_dir = "" if rel_dir == "." else rel_dir
@@ -139,6 +145,25 @@ def active_scan(db: Session, root_id: uuid.UUID | None) -> LibraryScan | None:
     return db.scalar(select(LibraryScan).where(condition, LibraryScan.state.in_(ACTIVE_STATES)))
 
 
+def normalize_sub_path(db: Session, root_id: uuid.UUID | None, sub_path: str | None) -> str | None:
+    """A folder of a root to scan alone, as a clean relative path (``None`` for the whole root). It must stay
+    inside the root (checked with :func:`sonara.core.paths.safe_join`) and exist."""
+    if sub_path is None:
+        return None
+    clean = "/".join(part for part in sub_path.strip().replace("\\", "/").split("/") if part not in ("", "."))
+    if not clean:
+        return None
+    if root_id is None:
+        raise PathNotAllowed("Choose the library folder the sub-folder belongs to.")
+    root = db.get(LibraryRoot, root_id)
+    if root is None:
+        raise PathNotAllowed("That library folder doesn't exist.")
+    target = safe_join(Path(root.path), clean)
+    if not target.is_dir():
+        raise PathNotAllowed(f"There is no folder “{clean}” in the library folder “{root.name}”.")
+    return clean
+
+
 def request_scan(
     db: Session,
     *,
@@ -147,8 +172,13 @@ def request_scan(
     trigger: str,
     requested_by: User | None = None,
     enqueue: bool = True,
+    sub_path: str | None = None,
 ) -> tuple[LibraryScan, bool]:
-    """Create a queued scan (or return the active one). Returns ``(scan, created)``."""
+    """Create a queued scan (or return the active one). Returns ``(scan, created)``.
+
+    ``sub_path`` limits the scan to one folder of the root ``root_id`` (validated by :func:`normalize_sub_path`).
+    One scan per root runs at a time: while any scan of the root is active, that scan is returned."""
+    sub_path = normalize_sub_path(db, root_id, sub_path)
     existing = active_scan(db, root_id)
     if existing is not None:
         return existing, False
@@ -161,6 +191,7 @@ def request_scan(
             trigger=trigger,
             requested_by_id=requested_by.id if requested_by else None,
             heartbeat_at=utcnow(),
+            sub_path=sub_path,
         )
         .on_conflict_do_nothing()
         .returning(LibraryScan.id)
@@ -177,7 +208,7 @@ def request_scan(
     from sonara.services import hooks
 
     hooks.emit(db, "library.scan_requested", {"scan_id": str(scan.id), "root_id": str(root_id) if root_id else None,
-                                               "kind": scan.kind})  # fmt: skip
+                                               "kind": scan.kind, "sub_path": sub_path})  # fmt: skip
     return scan, True
 
 
@@ -254,16 +285,16 @@ class ScanRunner:
                     worker_id=self.worker_id[:128],
                     attempts=LibraryScan.attempts + 1,
                 )
-                .returning(LibraryScan.kind, LibraryScan.library_root_id)
+                .returning(LibraryScan.kind, LibraryScan.library_root_id, LibraryScan.sub_path)
             ).first()
             db.commit()
             if claimed is None:
                 return "skipped"
-            kind, root_id = claimed
+            kind, root_id, sub_path = claimed
             try:
                 roots = self._roots(db, root_id)
                 for root in roots:
-                    self._scan_root(db, root, full=kind == "full")
+                    self._scan_root(db, root, full=kind == "full", sub_path=sub_path if root_id else None)
                 prune_orphans(db)
                 db.execute(
                     update(LibraryScan)
@@ -342,12 +373,23 @@ class ScanRunner:
             stmt = select(LibraryRoot).where(LibraryRoot.id == root_id)
         return list(db.scalars(stmt))
 
-    def _scan_root(self, db: Session, root: LibraryRoot, *, full: bool) -> None:
+    def _scan_root(self, db: Session, root: LibraryRoot, *, full: bool, sub_path: str | None = None) -> None:
         root_path = Path(root.path)
         if not root_path.is_dir():
             self._record_error(root.path, "library folder is not available (unmounted or removed)")
             self._checkpoint(db)
             return
+        if sub_path:
+            try:
+                folder: Path | None = safe_join(root_path, sub_path)
+            except PathNotAllowed:
+                folder = None
+            if folder is None or not folder.is_dir():
+                self._record_error(
+                    sub_path, "the folder to scan is not in the library folder (moved or removed)"
+                )
+                self._checkpoint(db)
+                return
 
         # Serialize scans of the same root across workers with an advisory lock held on its own connection.
         lock_key = zlib.crc32(root.id.bytes) & 0x7FFFFFFF
@@ -356,15 +398,19 @@ class ScanRunner:
                 self._record_error(root.path, "another scan of this library is already running")
                 return
             try:
-                self._scan_root_locked(db, root, root_path, full=full)
+                self._scan_root_locked(db, root, root_path, full=full, sub_path=sub_path)
             finally:
                 lock_conn.execute(text("SELECT pg_advisory_unlock(42, :k)"), {"k": lock_key})
                 lock_conn.commit()
 
-    def _scan_root_locked(self, db: Session, root: LibraryRoot, root_path: Path, *, full: bool) -> None:
+    def _scan_root_locked(self, db: Session, root: LibraryRoot, root_path: Path, *, full: bool,
+                          sub_path: str | None = None) -> None:  # fmt: skip
         root_id = root.id
-        db.execute(update(LibraryRoot).where(LibraryRoot.id == root_id).values(last_scan_started_at=utcnow()))
-        db.commit()
+        if not sub_path:  # a folder's scan doesn't count as a scan of the whole root
+            db.execute(
+                update(LibraryRoot).where(LibraryRoot.id == root_id).values(last_scan_started_at=utcnow())
+            )
+            db.commit()
         settings = get_group(db, "library", LibrarySettings)
         exclusions = Exclusions.from_globs([*settings.excluded_patterns, *(root.excluded_patterns or [])])
 
@@ -399,12 +445,18 @@ class ScanRunner:
                     AudioFile.has_embedded_lyrics,
                     lyrics_known.label("lyrics_known"),
                     lyrics_settled.label("lyrics_settled"),
-                ).where(AudioFile.library_root_id == root_id)
+                ).where(
+                    AudioFile.library_root_id == root_id,
+                    AudioFile.relative_path.startswith(f"{sub_path}/", autoescape=True)
+                    if sub_path
+                    else true(),
+                )
             )
         }
         seen: set[str] = set()
         since_commit = 0
-        for found in walk_root(root_path, exclusions):
+        folder = safe_join(root_path, sub_path) if sub_path else None
+        for found in walk_root(root_path, exclusions, folder):
             seen.add(found.relative)
             self.counters.seen += 1
             prior = existing.get(found.relative)
@@ -451,9 +503,10 @@ class ScanRunner:
             )
             refresh_availability(db, [t for t in track_ids if t is not None])
             self.counters.missing += len(ids)
-        db.execute(
-            update(LibraryRoot).where(LibraryRoot.id == root_id).values(last_scan_completed_at=utcnow())
-        )
+        if not sub_path:
+            db.execute(
+                update(LibraryRoot).where(LibraryRoot.id == root_id).values(last_scan_completed_at=utcnow())
+            )
         self._checkpoint(db)
 
     def _folder_artwork(self, db: Session, found: FoundFile) -> uuid.UUID | None:

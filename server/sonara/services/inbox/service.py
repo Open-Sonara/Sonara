@@ -1753,6 +1753,40 @@ def restore(db: Session, item: InboxItem) -> InboxItem:
     return item
 
 
+QUARANTINE_LATER = ("unsupported", "duplicate")
+
+
+def quarantine_later(db: Session, item: InboxItem) -> InboxItem:
+    """Move a file the Inbox left where it was to the quarantine folder, as the Inbox's own rules would have.
+
+    Eligible: items ``skipped`` because their file is unsupported (``unsupported: leave``) or a duplicate
+    (``duplicates: skip``), whose file is still in its inbox folder unchanged. The file is placed exactly like a
+    quarantined file of a run (``quarantine_operation``, same folder layout) and can be retried, restored or deleted
+    from the quarantine dashboard."""
+    from sonara.services.recognition.service import settings as recognition_settings
+
+    if item.status != "skipped" or item.reason not in QUARANTINE_LATER:
+        raise Conflict("Only files the Inbox left in place (unsupported files and skipped duplicates) can be moved "
+                       "to quarantine.")  # fmt: skip
+    path = safe_join(source_root(item), item.source_path)
+    if not path.is_file():
+        raise Conflict("The file is no longer in the inbox.")
+    st = path.stat()
+    if st.st_size != item.size_bytes or _mtime(st.st_mtime) != item.mtime:
+        raise Conflict("The file changed since the Inbox looked at it; it will be looked at again.")
+    run = db.get(InboxRun, item.run_id)
+    assert run is not None
+    cfg = settings(db)
+    ctx = Context(cfg, recognition_settings(db), run, _item_folder(db, cfg, item), False)
+    found = Found(path, item.source_path, item.batch, st.st_size, _mtime(st.st_mtime),
+                  "unsupported" if item.reason == "unsupported" else "media")  # fmt: skip
+    _quarantine(ctx, item, found, item.reason or "unsupported", item.error, in_quarantine=False)
+    if item.status != "quarantined":
+        raise Conflict(item.error or "The file could not be moved to quarantine.")
+    db.flush()
+    return item
+
+
 def delete_file(db: Session, item: InboxItem) -> InboxItem:
     """Permanently delete a quarantined file (an explicit decision by a person)."""
     _quarantined_file(item).unlink()
