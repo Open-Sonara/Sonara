@@ -363,9 +363,10 @@ export function ComponentFrame({
       aria-hidden={visual || undefined}
       tabIndex={visual ? -1 : undefined}
       className={cn("block w-full border-0 bg-transparent", visual && "pointer-events-none", className)}
-      // color-scheme "normal" like the component's own page: otherwise, under a dark theme, the browser paints the frame's
-      // canvas opaque instead of letting the component draw over Sonara's colors.
-      style={target === "embed" ? { colorScheme: "normal", height, ...style } : { colorScheme: "normal", ...style }}
+      // color-scheme "light", the scheme of a page that declares none: when the frame's scheme and its page's differ, the
+      // browser paints the frame opaque (white under a dark theme) instead of letting the component draw over Sonara's
+      // colors. "normal" isn't enough: Chrome then resolves the frame's scheme from the dark page around it.
+      style={target === "embed" ? { colorScheme: "light", height, ...style } : { colorScheme: "light", ...style }}
       data-testid="component-frame"
       data-component={`${module.id}:${component.id}`}
       data-target={target}

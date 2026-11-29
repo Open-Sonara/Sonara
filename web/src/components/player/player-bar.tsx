@@ -20,7 +20,7 @@ export function PlayerBar({ className }: { className?: string }) {
   return (
     <section aria-label="Player" data-testid="player-bar" className={cn("relative isolate border-t border-sidebar-border", className)}>
       <ThemeAreaBackground area="player" />
-      <div className="grid h-20 grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_minmax(0,1fr)] items-center gap-4 px-4" data-pb-grid>
+      <div className="grid h-20 grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_minmax(0,1fr)] items-center gap-4 px-5 lg:px-7" data-pb-grid>
         <div className="flex min-w-0 items-center gap-2" data-pb-info>
           <NowPlayingInfo
             className="min-w-0"
