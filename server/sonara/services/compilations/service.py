@@ -1052,7 +1052,8 @@ def segment_file(db: Session, virtual: VirtualTrack) -> tuple[Path, str]:
         if ffmpeg() is None:
             raise ServiceUnavailable("Playing part of a recording as its own stream needs FFmpeg. Players can play the "
                                      "original from the segment's start instead.")  # fmt: skip
-        temp = path.with_suffix(path.suffix + ".partial")
+        # FFmpeg picks the container from the extension, so it stays last ("x.partial.mp3", not "x.mp3.partial").
+        temp = path.with_name(f"{path.stem}.partial{path.suffix}")
         extract(target.path, temp, virtual.start_ms, virtual.end_ms, options)
         temp.replace(path)
     media = {".flac": "audio/flac", ".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".opus": "audio/ogg",
