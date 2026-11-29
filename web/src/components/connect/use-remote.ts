@@ -71,7 +71,10 @@ export function sendRemoteCommand(action: CommandAction, value?: number | boolea
   return true;
 }
 
-/** The track the player shows: the remote device's while it holds playback, otherwise the local one. */
+/**
+ * The track the player shows: the remote device's while it holds playback, otherwise the local one. For the remote one
+ * the library's current details win; this browser's queued copy (which may be days old) only shows until they load.
+ */
 export function useDisplayedTrack(): { track: Track | null; remote: Device | null } {
   const remote = useRemoteDevice();
   const remoteTrackId = useConnectStore((s) => selectRemoteState(s)?.track_id ?? null);
@@ -80,12 +83,12 @@ export function useDisplayedTrack(): { track: Track | null; remote: Device | nul
   const fetched = useQuery({
     queryKey: queryKeys.track(remoteTrackId ?? ""),
     queryFn: () => tracksApi.get(remoteTrackId!),
-    enabled: Boolean(remote && remoteTrackId && !queued),
-    staleTime: 5 * 60_000,
+    enabled: Boolean(remote && remoteTrackId),
+    staleTime: 60_000,
     select: toPlayerTrack,
   });
   if (!remote) return { track: local, remote: null };
-  return { track: remoteTrackId ? (queued ?? fetched.data ?? null) : null, remote };
+  return { track: remoteTrackId ? (fetched.data ?? queued ?? null) : null, remote };
 }
 
 let volumeBeforeMute = 0.8;

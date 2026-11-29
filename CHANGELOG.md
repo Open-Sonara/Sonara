@@ -5,6 +5,7 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 ## [Unreleased]
 
 ### Added
+- The queue: right-click a song (or press the menu key, or long-press) for Play now, Play next and Remove from queue, and the song's own actions: start radio, go to the artist or album, add to a playlist, like, rate, edit and more.
 - Duplicates: pick several groups (or every one shown) and resolve them at once: each keeps its suggested copy, the best quality, and the backup folder option applies to all of them; or keep both. Each group can still be resolved on its own. Every copy has a play button, in the list and when choosing which to keep, to hear which sounds better (`POST /library/duplicates/resolve`).
 - Your Library: **dividers**, lines to group your entries. Add one from + → "Add divider" (at the top), or from an entry's menu → "Add divider below", then drag it where you want it; its menu removes it. They show in your own order (`POST /me/library/dividers`).
 - YouTube subscriptions link each entry's video to its track whenever they sync, so **Sync now** links the videos of entries from before: the songs downloaded from them play their video in sync, and songs the subscription matched in your library get it as their music video. The sync history says how many were linked.
@@ -19,6 +20,7 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 - CI: the end-to-end tests start with the other checks instead of after them, and on GitHub's runners they run in four parts at once, each against its own stack (about 15 minutes for a run instead of 30). Self-hosted runners still run them as one job.
 
 ### Fixed
+- A phone controlling another device could show a different song name than that device: each browser's queue keeps copies of songs, saved for days, and showed them even after the song was renamed, re-credited or got a cover. The queue is read again when Sonara opens and each song as it starts, and a remote always shows the library's current details.
 - The duplicates page was slow with a large library: choosing each group's suggested copy read every track in the library (fingerprints included) once per group. A page of groups is now read in a few queries, and automatic decisions only read the tracks they compare.
 - Editing a song's details shows at once in the player, the queue and the side panel (they kept the old title, artists and cover until the song played again), and in Your Library, Home's shelves and statistics. Saving on the album or artist page the song just left (which disappears when it's left empty) goes to the song's page instead of an error.
 - Track lists: the Play button stayed on a row after clicking it, until you clicked somewhere else (the row kept focus). Play, the like button, selection boxes and the queue's controls now show on hover or keyboard focus only.

@@ -24,6 +24,7 @@ import { MaintenanceBanner, MaintenanceGate } from "./maintenance";
 import { DemoBanner } from "@/components/demo/demo-banner";
 import { OfflineBanner, OfflineManager } from "@/components/offline/offline";
 import { NowPlayingAnnouncer } from "@/components/player/now-playing-info";
+import { QueueFreshness } from "@/components/player/queue-freshness";
 import { RealtimeBridge } from "./realtime-bridge";
 import { VideoStage } from "@/components/videos/video-stage";
 import { VersionsBridge } from "@/components/versions/versions";
@@ -98,6 +99,7 @@ function Shell({ children }: { children: ReactNode }) {
       <AutoplayContinuation />
       <LyricsPrefsSync />
       <QueueSync />
+      <QueueFreshness />
       <ConnectBridge />
     </div>
   );

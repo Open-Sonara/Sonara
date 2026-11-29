@@ -103,7 +103,7 @@ export async function recognizeTrack(track: Pick<ApiTrack, "id" | "title">, open
 }
 
 /** Actions for one track, shared by the row's "More" button and right-click menu. */
-export function TrackMenuItems({ kit, track, extra }: { kit: MenuKit; track: ApiTrack; extra?: ReactNode }) {
+export function TrackMenuItems({ kit, track, extra, inQueue = false }: { kit: MenuKit; track: ApiTrack; extra?: ReactNode; inQueue?: boolean }) {
   const router = useRouter();
   const liked = useTrackLiked(track.id, track.liked ?? false);
   const toggleLike = useToggleTrackLike();
@@ -120,12 +120,17 @@ export function TrackMenuItems({ kit, track, extra }: { kit: MenuKit; track: Api
   const compilationsOn = useCompilationOptions().data?.enabled !== false;
   return (
     <>
-      <kit.Item disabled={!playable} onSelect={() => playNextTracks([track])}>
-        <ListStart aria-hidden /> Play next
-      </kit.Item>
-      <kit.Item disabled={!playable} onSelect={() => addTracksToQueue([track])}>
-        <ListEnd aria-hidden /> Add to queue
-      </kit.Item>
+      {/* In the queue, its own menu moves the entry instead of adding another copy. */}
+      {!inQueue && (
+        <>
+          <kit.Item disabled={!playable} onSelect={() => playNextTracks([track])}>
+            <ListStart aria-hidden /> Play next
+          </kit.Item>
+          <kit.Item disabled={!playable} onSelect={() => addTracksToQueue([track])}>
+            <ListEnd aria-hidden /> Add to queue
+          </kit.Item>
+        </>
+      )}
       <AddToPlaylistSub kit={kit} payload={{ track_ids: [track.id] }} label={track.title} />
       <kit.Item disabled={!playable} onSelect={() => void startRadio("track", track.id, track.title)}>
         <Radio aria-hidden /> Start radio

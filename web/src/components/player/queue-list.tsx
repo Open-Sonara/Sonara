@@ -1,14 +1,28 @@
 "use client";
 
-import { ArrowDown, ArrowUp, ListMusic, X } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+import { ArrowDown, ArrowUp, ListMusic, ListStart, Play, X } from "lucide-react";
+import { contextKit } from "@/components/library/menu-kit";
+import { TrackMenuItems } from "@/components/library/track-menu";
 import { Button } from "@/components/ui/button";
+import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuLabel, ContextMenuSeparator, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { EmptyState } from "@/components/ui/states";
+import { tracksApi } from "@/lib/api/endpoints";
+import { queryKeys } from "@/lib/api/query-keys";
 import { artistNames, type QueueEntry } from "@/lib/player/types";
 import { formatDuration } from "@/lib/utils/format";
 import { cn } from "@/lib/utils";
 import { usePlayerStore } from "@/stores/player-store";
 import { Artwork } from "./artwork";
 import { ModuleSlot } from "@/components/modules/slots";
+
+/** The track's own actions (radio, artist, album, playlists, like, rating…), read from the library when the menu opens. */
+function QueuedTrackItems({ id }: { id: string }) {
+  const track = useQuery({ queryKey: queryKeys.track(id), queryFn: () => tracksApi.get(id), staleTime: 60_000 });
+  if (track.isPending) return <ContextMenuLabel className="font-normal text-muted-foreground">Loading…</ContextMenuLabel>;
+  if (track.isError) return <ContextMenuLabel className="font-normal text-muted-foreground">This track isn’t in the library any more.</ContextMenuLabel>;
+  return <TrackMenuItems kit={contextKit} track={track.data} inQueue />;
+}
 
 function QueueRow({
   entry,
@@ -24,7 +38,7 @@ function QueueRow({
   canMoveDown: boolean;
 }) {
   const { jumpTo, removeFromQueue, moveInQueue } = usePlayerStore.getState();
-  return (
+  const row = (
     <li
       className={cn(
         "group flex items-center gap-3 rounded-lg px-2 py-1.5 transition-colors duration-150 hover:bg-accent/60",
@@ -81,6 +95,29 @@ function QueueRow({
         </div>
       )}
     </li>
+  );
+  // Right-click (or the menu key, or a long press) for the queue's own actions and the track's.
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger asChild>{row}</ContextMenuTrigger>
+      <ContextMenuContent className="w-56" data-testid="queue-menu">
+        {!current && (
+          <>
+            <ContextMenuItem onSelect={() => jumpTo(position)}>
+              <Play aria-hidden /> Play now
+            </ContextMenuItem>
+            <ContextMenuItem onSelect={() => moveInQueue(position, usePlayerStore.getState().index + 1)}>
+              <ListStart aria-hidden /> Play next
+            </ContextMenuItem>
+            <ContextMenuItem onSelect={() => removeFromQueue(entry.uid)}>
+              <X aria-hidden /> Remove from queue
+            </ContextMenuItem>
+            <ContextMenuSeparator />
+          </>
+        )}
+        <QueuedTrackItems id={entry.track.id} />
+      </ContextMenuContent>
+    </ContextMenu>
   );
 }
 
