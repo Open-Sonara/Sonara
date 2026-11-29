@@ -138,7 +138,7 @@ _Last updated: 2026-11-28_
 | 10c: Security review (independent) and fixes | ✅ | No critical/high findings; 2 medium and 7 low fixed, 2 documented (SECURITY.md) |
 | 10d: Web: accessibility (WCAG 2.2 AA), PWA (manifest, service worker, offline tracks), backups and maintenance UI | ✅ | axe checks (no serious/critical findings) with known gaps in web/docs/ACCESSIBILITY.md; offline limits in web/docs/OFFLINE.md |
 | 10e: Deployment guides (Portainer, Unraid, Synology, TrueNAS, Raspberry Pi), ARM64 CI smoke test, CI e2e library, documentation pass | ✅ | Guides and CI jobs done; no single-container Unraid template (multi-container app, documented); images publish when CI runs |
-| 10f: Version 1.0.0 (server, web, changelog) | ✅ | Prepared; the maintainer pushes the `v1.0.0` tag |
+| 10f: Version 1.0.0 (server, web, changelog) | ✅ | Released from main with Phases 1–26 and demo mode (tag `v1.0.0`, 2026-11-28) |
 
 ## Phases 11–16 (extended specification, 1.x)
 | Phase | Theme | Status |
@@ -210,5 +210,6 @@ An audit of §36–39 against the code found parts that weren't built. This phas
 | The demo playlist (`SONARA_DEMO_PLAYLIST`): subscribed with automatic downloads from that playlist only, shown to every guest, setup problems shown to administrators; subscriptions follow Jamendo, Internet Archive and SoundCloud playlists | ✅ | Checked by the guest cleanup every ten minutes |
 
 ## Known gaps / decisions pending
-- GitHub Actions workflows are manual-only (`workflow_dispatch`). Automatic CI and image publishing on version tags are switched back on by the maintainer when 1.0.0 images should be published (run the workflow by hand until then). Docker is not available on the primary development machine, so container builds are verified once CI runs again.
+- GitHub Actions: Publish images runs when a version tag is pushed (images, then the GitHub release with that version's CHANGELOG section) and by hand on main (`:edge`). CI runs by hand (`workflow_dispatch`); the maintainer switches automatic CI on pushes to main back on. Jobs use GitHub-hosted runners unless the repository variable `CI_RUNNER` is `self-hosted` (`.github/runner/`: setup script and notes for our own machines). Docker is not available on the primary development machine; container builds are checked by Publish images (multi-arch builds passed on 2026-11-28).
+- New container packages on ghcr.io start private: `sonara-server`, `sonara-web` and `sonara-gateway` are made public by the maintainer in each package's settings (no API for it).
 - Symlink-escape unit test is skipped on Windows (symlinks need elevated rights); it runs in CI on Linux.

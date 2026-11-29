@@ -4,7 +4,24 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-11-28
+
+The first release: everything below, from the server foundation (Phase 1) to customizing everything (Phase 26).
+Highlights: library scanning, tagging and streaming with transcoding; playlists, imports from Spotify exports and
+other services, and authorized acquisition; categorization by genre, mood, language and era; discovery (home,
+radio, mixes, smart playlists, external discovery and a wishlist); the advanced player with lyrics,
+gapless/crossfade and Sonara Connect; audio recognition, duplicate tiers and the Inbox; Rewind; music videos;
+recording versions, covers and credits; the compilation importer; sharing, notifications, webhooks, statistics,
+two-factor sign-in and single sign-on; modules with SDKs, and one signed registry of modules, themes and
+templates; themes and a customizable interface; a public demo mode; backups, maintenance mode, an installable web
+app with offline listening, measured performance at 300 000 tracks and an independent security review of the
+core (Phases 1–10). Upgrading from development builds: see Sonara-Docs INSTALLATION.md (the default layout moved
+under `/data`).
+
 ### Added
+- GitHub releases: pushing a version tag publishes the multi-arch images (`:X.Y.Z`, `:X.Y`, `:latest`) and the
+  release, with its notes taken from this file. CI and image builds can run on the project's own machines
+  (`.github/runner/`, switched on with the repository variable `CI_RUNNER=self-hosted`).
 - The demo playlist (`SONARA_DEMO_PLAYLIST`, `SONARA_DEMO_PLAYLIST_MAX_TRACKS`): a demo server subscribes its administrator to a playlist link with automatic downloads authorized from that playlist only, shows the playlist to every guest (linked from the guest banner) and tells administrators what's missing when it can't. Subscriptions also follow Jamendo, Internet Archive and SoundCloud playlists and artists.
 - Web (Phase 26): every theme component variant with personal overrides (Settings → Appearance → Customize), module slots, seek bar markers, the new blocks, sandboxed custom components with the bridge, required modules in the theme administration, and demo mode (Try the demo, the guest banner, labelled restrictions).
 - Sonara's default seek bar is a slim line (`seek_bar.style` defaults to `plain`); waveforms are a theme's choice. Session responses carry `features`; `GET /albums?ids=` and `GET /artists?ids=` look up to 50 by id; registry releases may state their `runtime`; `typography.heading_weight` can be null (Sonara's own).
@@ -214,37 +231,6 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
   and related recordings (other versions, listed separately and never merged). Optional automatic handling of
   tier 1–2 duplicates (`duplicates` settings group: keep both, keep best, keep original, keep smallest, prefer
   lossless, quarantine, ignore); files are never deleted.
-
-### Fixed
-- Video thumbnails (Phase 16) were rejected by the artwork table's `source` constraint, which stopped cataloguing local videos when FFmpeg was installed; migration 0034 allows them.
-- External discovery: `acquire` and `always` on an original recording need `acquisition.request`. The gateway allows Last.fm artwork.
-- Outbound requests read with a size limit (module manifests, the module directory) no longer fail on compressed answers: the body was decoded twice, which broke reading from GitHub.
-- Compilations: removing an import's virtual tracks also removes the album and artists made for them once nothing else uses them. `segment` carries `source_title`. An album's lengths are recorded as `chapter_origin: album` rather than `durations`.
-- Modules: a failed call to a module no longer turns into a server error (a reserved logging key), so unreachable modules can be enabled, checked, reconfigured and removed. A test now refuses reserved keys in log fields.
-- Saving preferences from an older copy no longer turns module sharing off or clears recent searches.
-- Webhook address hints hide everything after the first path segment, where services often put tokens.
-
-### Changed
-- The guides moved to their own repository, [Open-Sonara/Sonara-Docs](https://github.com/Open-Sonara/Sonara-Docs): installation, configuration, troubleshooting, backups, developers, modules and SDKs. API.md, DATABASE.md, PROGRESS.md, DEPENDENCIES.md, BENCHMARKS.md and the module protocol file stay in `docs/`, next to the code.
-- The SDKs moved to their own repository, [Open-Sonara/Sonara-SDK](https://github.com/Open-Sonara/Sonara-SDK). The example module, Listening Journal, moved to [Open-Sonara/Sonara-Modules](https://github.com/Open-Sonara/Sonara-Modules). The server keeps the protocol contract (`docs/module-protocol-v1.json`) that the SDKs test against. The SDKs are now MIT-licensed; Sonara stays AGPL-3.0-or-later.
-- Files removed when merging duplicates move to the quarantine folder (`/data/quarantine/duplicates`) instead of
-  `/data/trash`.
-
-## [1.0.0] - 2026-11-28
-
-The first release: everything below, from the server foundation (Phase 1) to release preparation (Phase 10).
-Highlights: library scanning, tagging and streaming with transcoding; playlists, imports from Spotify exports and
-other services, and authorized acquisition; categorization by genre, mood, language and era; discovery (home,
-radio, mixes, smart playlists); the advanced player with lyrics, gapless/crossfade and Sonara Connect; sharing,
-notifications, webhooks, statistics, two-factor sign-in and single sign-on; backups, maintenance mode, an
-installable web app with offline listening, measured performance at 300 000 tracks and an independent security
-review. Upgrading from development builds: see Sonara-Docs INSTALLATION.md (the default layout moved under `/data`).
-
-### Changed
-- The project moved to the Open-Sonara organization: github.com/Open-Sonara/Sonara; container images are
-  published as `ghcr.io/open-sonara/sonara-server`, `-web` and `-gateway`.
-
-### Added
 - Architecture, database design, phased roadmap, progress tracker, coding standards and dependency/license review.
 - Server foundation (FastAPI, SQLAlchemy 2, Alembic, PostgreSQL, Valkey/Redis, Celery):
   - Error envelope with stable codes, request IDs, structured JSON logging with secret redaction.
@@ -470,3 +456,20 @@ review. Upgrading from development builds: see Sonara-Docs INSTALLATION.md (the 
 - Subscription entries expose album, ISRC and found YouTube candidates; `POST /subscriptions/{id}/entries/{entry_id}/acquire`
   downloads a hand-picked candidate.
 - Planned LRCLIB lyrics provider (download and store lyrics for offline use) added to the architecture and integration registry.
+
+### Changed
+- The guides moved to their own repository, [Open-Sonara/Sonara-Docs](https://github.com/Open-Sonara/Sonara-Docs): installation, configuration, troubleshooting, backups, developers, modules and SDKs. API.md, DATABASE.md, PROGRESS.md, DEPENDENCIES.md, BENCHMARKS.md and the module protocol file stay in `docs/`, next to the code.
+- The SDKs moved to their own repository, [Open-Sonara/Sonara-SDK](https://github.com/Open-Sonara/Sonara-SDK). The example module, Listening Journal, moved to [Open-Sonara/Sonara-Modules](https://github.com/Open-Sonara/Sonara-Modules). The server keeps the protocol contract (`docs/module-protocol-v1.json`) that the SDKs test against. The SDKs are now MIT-licensed; Sonara stays AGPL-3.0-or-later.
+- Files removed when merging duplicates move to the quarantine folder (`/data/quarantine/duplicates`) instead of
+  `/data/trash`.
+- The project moved to the Open-Sonara organization: github.com/Open-Sonara/Sonara; container images are
+  published as `ghcr.io/open-sonara/sonara-server`, `-web` and `-gateway`.
+
+### Fixed
+- Video thumbnails (Phase 16) were rejected by the artwork table's `source` constraint, which stopped cataloguing local videos when FFmpeg was installed; migration 0034 allows them.
+- External discovery: `acquire` and `always` on an original recording need `acquisition.request`. The gateway allows Last.fm artwork.
+- Outbound requests read with a size limit (module manifests, the module directory) no longer fail on compressed answers: the body was decoded twice, which broke reading from GitHub.
+- Compilations: removing an import's virtual tracks also removes the album and artists made for them once nothing else uses them. `segment` carries `source_title`. An album's lengths are recorded as `chapter_origin: album` rather than `durations`.
+- Modules: a failed call to a module no longer turns into a server error (a reserved logging key), so unreachable modules can be enabled, checked, reconfigured and removed. A test now refuses reserved keys in log fields.
+- Saving preferences from an older copy no longer turns module sharing off or clears recent searches.
+- Webhook address hints hide everything after the first path segment, where services often put tokens.

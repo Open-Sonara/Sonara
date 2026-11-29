@@ -1,5 +1,9 @@
 name: CI
 
+# Jobs run on GitHub-hosted runners unless the repository variable CI_RUNNER is "self-hosted": then on
+# Sonara's own (labels self-hosted, linux, sonara; see .github/runner/README.md). Pull requests from
+# forks always go to GitHub-hosted runners, so code from outside the project never runs on our machines.
+#
 # Automatic triggers are paused during initial development; run manually from the Actions tab.
 # To re-enable, restore:
 #   push:
@@ -18,7 +22,7 @@ permissions:
 jobs:
   detect:
     name: Detect components
-    runs-on: ubuntu-latest
+    runs-on: &runner ${{ vars.CI_RUNNER == 'self-hosted' && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork) && fromJSON('["self-hosted","linux","sonara"]') || 'ubuntu-latest' }}
     outputs:
       web: ${{ steps.check.outputs.web }}
     steps:
@@ -29,7 +33,7 @@ jobs:
 
   server:
     name: Server (lint, types, tests)
-    runs-on: ubuntu-latest
+    runs-on: *runner
     defaults:
       run:
         working-directory: server
@@ -40,28 +44,29 @@ jobs:
           POSTGRES_USER: sonara
           POSTGRES_PASSWORD: sonara
           POSTGRES_DB: sonara_test
-        ports: ["5432:5432"]
+        # A free port on the host, so parallel jobs on one machine (or a database it already runs) don't collide.
+        ports: ["5432/tcp"]
         options: >-
           --health-cmd "pg_isready -U sonara -d sonara_test"
           --health-interval 5s --health-timeout 5s --health-retries 20
     steps:
       - uses: actions/checkout@v4
+      # enable-cache defaults to "auto": GitHub's cache on GitHub-hosted runners; self-hosted runners keep uv's own.
       - uses: astral-sh/setup-uv@v6
         with:
           version: "0.11.2"
-          enable-cache: true
       - run: uv sync --frozen
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run mypy sonara
       - name: Tests
         env:
-          SONARA_TEST_DATABASE_URL: postgresql+psycopg://sonara:sonara@localhost:5432/sonara_test
+          SONARA_TEST_DATABASE_URL: postgresql+psycopg://sonara:sonara@localhost:${{ job.services.postgres.ports['5432'] }}/sonara_test
         run: uv run pytest --cov=sonara --cov-report=term --cov-report=xml
 
   web:
     name: Web (lint, types, unit tests, build)
-    runs-on: ubuntu-latest
+    runs-on: *runner
     needs: detect
     if: needs.detect.outputs.web == 'true'
     defaults:
@@ -72,10 +77,11 @@ jobs:
       - uses: pnpm/action-setup@v4
         with:
           package_json_file: web/package.json
+      # Self-hosted runners keep pnpm's store between runs; only GitHub-hosted runners need GitHub's cache.
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-          cache: pnpm
+          cache: ${{ runner.environment == 'github-hosted' && 'pnpm' || '' }}
           cache-dependency-path: web/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
@@ -85,60 +91,74 @@ jobs:
 
   e2e:
     name: End-to-end (composed stack)
-    runs-on: ubuntu-latest
+    runs-on: *runner
     needs: [detect, server, web]
     if: needs.detect.outputs.web == 'true'
+    # The stack publishes a fixed port: one at a time.
+    concurrency:
+      group: e2e-stack
+    env:
+      # A project name of its own, so the stack never touches a Sonara deployment on the same machine.
+      COMPOSE_PROJECT_NAME: sonara-ci
+      SONARA_VERSION: ci
+      SONARA_DB_PASSWORD: ci-password-${{ github.run_id }}
+      SONARA_PORT: ${{ vars.CI_E2E_PORT || '8080' }}
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
         with:
           version: "0.11.2"
-          enable-cache: true
       - name: Generate the test music library
         working-directory: server
         run: uv sync --frozen && uv run python -m tests.make_e2e_library ../music/E2ELib
+      # Self-hosted runners build with Docker's own builder, whose layer cache stays between runs.
       - uses: docker/setup-buildx-action@v3
+        if: runner.environment == 'github-hosted'
       - name: Build images
         run: |
           docker buildx build --load -t ghcr.io/open-sonara/sonara-server:ci server
           docker buildx build --load -t ghcr.io/open-sonara/sonara-web:ci web
           docker buildx build --load -t ghcr.io/open-sonara/sonara-gateway:ci deploy/gateway
       - name: Start stack
-        env:
-          SONARA_VERSION: ci
-          SONARA_DB_PASSWORD: ci-password-${{ github.run_id }}
         run: |
           mkdir -p music data downloads && chmod -R a+rX music
+          # Sonara writes ./data as the runner's user, so the next checkout can clean the workspace.
+          PUID="$(id -u)"
+          PGID="$(id -g)"
+          export PUID PGID
+          # A stack a cancelled run left behind.
+          docker compose down -v --remove-orphans
           docker compose up -d
-          for i in $(seq 1 60); do
-            if curl -fsS http://localhost:8080/api/v1/health/ready > /dev/null; then echo "ready"; break; fi
+          for _ in $(seq 1 60); do
+            if curl -fsS "http://localhost:${SONARA_PORT}/api/v1/health/ready" > /dev/null; then echo "ready"; break; fi
             sleep 3
           done
           docker compose ps
-          curl -fsS http://localhost:8080/api/v1/health/ready
+          curl -fsS "http://localhost:${SONARA_PORT}/api/v1/health/ready"
       - uses: pnpm/action-setup@v4
         with:
           package_json_file: web/package.json
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-          cache: pnpm
+          cache: ${{ runner.environment == 'github-hosted' && 'pnpm' || '' }}
           cache-dependency-path: web/pnpm-lock.yaml
+      # Self-hosted runners get Chromium's system libraries once from .github/runner/setup.sh: jobs have no sudo.
       - name: Playwright
         working-directory: web
         env:
-          E2E_BASE_URL: http://localhost:8080
+          E2E_BASE_URL: http://localhost:${{ env.SONARA_PORT }}
           E2E_LIBRARY_PATH: /data/music/E2ELib
         run: |
           pnpm install --frozen-lockfile
-          pnpm exec playwright install --with-deps chromium
+          pnpm exec playwright install ${{ runner.environment == 'github-hosted' && '--with-deps' || '' }} chromium
           pnpm e2e
       - name: Stack logs
         if: failure()
-        env:
-          SONARA_VERSION: ci
-          SONARA_DB_PASSWORD: ci-password-${{ github.run_id }}
         run: docker compose logs --no-color
+      - name: Stop stack
+        if: always()
+        run: docker compose down -v --remove-orphans
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
@@ -147,8 +167,8 @@ jobs:
           retention-days: 7
 
   arm64:
-    name: ARM64 server image (build and smoke test under QEMU)
-    runs-on: ubuntu-latest
+    name: ARM64 server image (build and smoke test, under QEMU on x86 machines)
+    runs-on: *runner
     needs: server
     steps:
       - uses: actions/checkout@v4

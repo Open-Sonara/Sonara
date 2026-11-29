@@ -61,6 +61,13 @@ The test database is **dropped and recreated** by the test suite — never point
 - Database changes require a new Alembic migration (`uv run alembic revision --autogenerate -m "…"`), reviewed by hand. Never edit a released migration. Seed data in migrations uses frozen literals, not imports from application code.
 - Features are complete or explicitly marked unavailable in the UI — no placeholder buttons or fake data.
 
+## Releasing
+
+1. Move the entries under `[Unreleased]` in `CHANGELOG.md` into a new `## [X.Y.Z] - YYYY-MM-DD` section. Set the version in `server/pyproject.toml`, `server/sonara/__init__.py` and `web/package.json`, then run `uv lock` in `server/`.
+2. Commit, then `git tag vX.Y.Z && git push origin main vX.Y.Z`.
+
+The Publish images workflow builds the multi-arch images (`:X.Y.Z`, `:X.Y`, `:latest`), then creates the GitHub release with that CHANGELOG section as its notes. A suffix (`v1.1.0-rc.1`) makes a pre-release and leaves `:latest` alone. CI and image builds can also run on our own machines: see [.github/runner/README.md](.github/runner/README.md).
+
 ## Coding standards
 
 ### General
