@@ -92,14 +92,22 @@ jobs:
       - run: pnpm build
 
   e2e:
-    name: End-to-end (composed stack)
+    name: End-to-end (composed stack, part ${{ matrix.shard }})
     runs-on: *runner
-    needs: [detect, server, web]
+    # Starts with the other jobs instead of after them: it's the longest, and it builds its own images.
+    needs: detect
     if: needs.detect.outputs.web == 'true'
-    # The stack publishes a fixed port: one at a time.
+    # On GitHub's runners the suite is split into four parts, each on its own machine with its own fresh stack
+    # (the setup project runs in every part). Our own runners publish a fixed port, so there it's one part at a
+    # time, as one job.
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(vars.CI_RUNNER == 'self-hosted' && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork) && '[1]' || '[1, 2, 3, 4]') }}
     concurrency:
-      group: e2e-stack
+      group: ${{ vars.CI_RUNNER == 'self-hosted' && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork) && 'e2e-stack' || format('e2e-{0}-{1}', github.run_id, matrix.shard) }}
     env:
+      E2E_SHARDS: ${{ vars.CI_RUNNER == 'self-hosted' && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork) && '1' || '4' }}
       # A project name of its own, so the stack never touches a Sonara deployment on the same machine.
       COMPOSE_PROJECT_NAME: sonara-ci
       SONARA_VERSION: ci
@@ -159,7 +167,7 @@ jobs:
           deps=()
           if [ "$(id -u)" = 0 ] || sudo -n true 2> /dev/null; then deps=(--with-deps); fi
           pnpm exec playwright install "${deps[@]}" chromium
-          pnpm e2e
+          pnpm exec playwright test --shard="${{ matrix.shard }}/${E2E_SHARDS}"
       - name: Stack logs
         if: failure()
         run: docker compose logs --no-color
@@ -169,7 +177,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: playwright-report
+          name: playwright-report-${{ matrix.shard }}
           path: web/playwright-report
           retention-days: 7
 

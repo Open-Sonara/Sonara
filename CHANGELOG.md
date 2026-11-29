@@ -4,6 +4,9 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Changed
+- CI: the end-to-end tests start with the other checks instead of after them, and on GitHub's runners they run in four parts at once, each against its own stack (about 15 minutes for a run instead of 30). Self-hosted runners still run them as one job.
+
 ## [1.1.0] - 2026-11-29
 
 ### Added
