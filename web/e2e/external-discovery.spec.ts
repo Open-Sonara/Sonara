@@ -13,6 +13,11 @@ async function csrf(page: Page): Promise<string> {
 
 const PREVIEW = "https://cdns-preview-1.dzcdn.net/stream/c-e2e-mock.mp3";
 
+/** A remote recording MusicBrainz can link a music video to (it has an ISRC or MusicBrainz id). */
+function withVideo<T extends { recording: object }>(c: T): T {
+  return { ...c, recording: { ...c.recording, can_find_video: true } };
+}
+
 function candidate(id: string, section: string, title: string, artist: string, extra: Record<string, unknown> = {}) {
   return {
     id,
@@ -159,7 +164,7 @@ test.describe("external discovery", () => {
             generated_at: new Date().toISOString(),
             enabled: true,
             sources: [{ id: "deezer", name: "Deezer" }],
-            sections: [{ id: "new_for_you", section: "new_for_you", seed: null, title: "New Music for You", subtitle: "", items: [candidate("v1", "new_for_you", "Mock Video Song", "Mock Band", {})] }],
+            sections: [{ id: "new_for_you", section: "new_for_you", seed: null, title: "New Music for You", subtitle: "", items: [withVideo(candidate("v1", "new_for_you", "Mock Video Song", "Mock Band", {}))] }],
           },
         }),
       );

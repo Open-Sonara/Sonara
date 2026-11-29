@@ -379,6 +379,8 @@ test.describe("workspace", () => {
     await expect(panel).toBeVisible();
     await panel.getByTestId("panel-view").click();
     await page.getByRole("option", { name: "Listening history" }).click();
+    // While the views swap, the old and new panels can both be in the page for a moment.
+    await expect(panel.getByTestId("panel-history")).toHaveCount(1);
     await expect(panel.getByTestId("panel-history")).toBeVisible();
     await expect.poll(async () => ((await workspace(page)).layout.right as { view: string; open: boolean }).view).toBe("history");
     await page.reload();
