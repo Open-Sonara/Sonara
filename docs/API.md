@@ -470,12 +470,18 @@ Sonara Storage (see [Storage](#storage--storagemanage-phase-31)). `allow_private
                "health_status": "healthy", "remote": false }
 }
 ```
-`storage` (Phase 31) is the root's storage location. Creating a root creates its local location on the built-in provider "This server" (same name, or "Name (2)" when taken; mode from `read_only`; enabled). `read_only` stays authoritative and the location's mode follows it; deleting the root deletes that location unless something else uses it. Roots on remote locations (`remote: true`, `path` = `storage://<location id>`) come with remote scanning.
+`storage` (Phase 31) is the root's storage location. Creating a folder root creates its local location on the built-in provider "This server" (same name, or "Name (2)" when taken; mode from `read_only`; enabled). `read_only` stays authoritative and the location's mode follows it; deleting the root deletes that location unless something else uses it.
+
+A **remote library** lives on a remote storage location (`remote: true`, `path` = `storage://<location id>`, never a folder; see [Storage › Remote libraries](#remote-libraries)). For it, `health` describes the location instead of a folder: `exists` while the location is enabled, `readable` and `writable` while it isn't unavailable, and `free_bytes`/`total_bytes` are what's left of the location's quota and the quota (null without one). Folder overlap checks don't apply to remote libraries.
 
 - `GET /library/roots` → `{ "items": [LibraryRoot] }`
 - `POST /library/roots` body `{ "name", "path", "read_only": false, "managed": false, "enabled": true, "excluded_patterns": [], "create": false }`. `create: true` creates the directory (inside an allowed base) — used for "create an empty managed library". Rules: path must be inside an allowed library base; must not overlap (be inside or contain) another root; `managed` requires `read_only: false` and a writable directory. → `201 LibraryRoot`. Errors: `400 path_not_allowed`, `409 conflict`, `422`.
+- `POST /library/roots` body `{ "name", "storage_location_id", "read_only": false, "managed": false, "enabled": true, "excluded_patterns": [] }` (Phase 31) adds a **remote library** instead; send either `path` or `storage_location_id`, not both (`422`). Rules:
+  - the location must be enabled (tested and enabled under Storage; otherwise `422`, field `storage_location_id`), on a remote provider (a folder location on "This server" is added by its `path`, `422`), and either a `library` location without a library or a `general` location nothing uses yet, which becomes `library` (`409` with `details.references` otherwise);
+  - the library is read-only when the location is (or when `read_only` is sent), and `managed` needs a writable library (`422`);
+  - audited as `library_root.create` with `remote: true`; an enabled root queues an incremental scan, as folder roots do.
 - `PATCH /library/roots/{id}` body: any of `name`, `read_only`, `managed`, `enabled`, `excluded_patterns` (path is immutable) → `200 LibraryRoot`.
-- `DELETE /library/roots/{id}` → `204`. Removes the root from Sonara only; never deletes files.
+- `DELETE /library/roots/{id}` → `204`. Removes the root from Sonara only; never deletes files. A remote library's objects stay in the bucket and its location stays, as a `general` location.
 - `GET /library/browse?path=/data/music/sub` → directory browser restricted to allowed bases:
 ```json
 {
@@ -510,6 +516,8 @@ Adding a library root automatically queues an incremental scan of it. Scheduled 
 }
 ```
 `state` ∈ `queued` | `running` | `completed` | `failed` | `cancelled`. `trigger` ∈ `manual` | `scheduled` | `setup` | `root_added` | `watch` | `automation` (a Sonara Flow workflow). `sub_path` is the folder of the root a scan covers alone (only Flow's "Scan a folder" sets it; `null` for whole roots): only files under it are read or marked missing.
+
+Remote libraries (Phase 31) are scanned from a listing of their bucket: see [Storage › Remote libraries](#remote-libraries). A scan of one remote library whose storage can't be listed fails with a `message` that says so and marks nothing missing; a scan of every library records that as one of `error_samples` and goes on with the others.
 
 ## Browsing ✅ (`library.view`)
 
@@ -844,7 +852,7 @@ Every `Track` returned to an authenticated user carries `liked: true|false`.
 - `POST /playlists/{id}/duplicate` body `{ name? }` → `201 Playlist` (works on any playlist you can view).
 - `PUT /playlists/{id}/artwork` (multipart `file`; owner) → `Playlist` with `artwork_url` set: a custom cover instead of the generated mosaic. Images are validated like other artwork (JPEG, PNG, WebP, GIF; size and decompression-bomb limits); invalid files return `422`. `DELETE /playlists/{id}/artwork` goes back to the mosaic.
 - `POST /playlists/{id}/merge` (owner or collaborator) body `{ playlist_ids: [1–20], skip_duplicates?: false, delete_sources?: false, expected_version? }` → `{ added, skipped_duplicates, deleted: [uuid], playlist }`. Appends the entries of the listed playlists (any you can open), in order and including unavailable slots. `delete_sources` deletes them afterwards, and is refused (`422`) unless you own every source and none is source-managed.
-- `GET /playlists/{id}/export?format=m3u8|json|csv&paths=absolute|relative|url` → file download. M3U8 lists container paths by default; CSV values starting with `= + - @` are prefixed to prevent formula injection.
+- `GET /playlists/{id}/export?format=m3u8|json|csv&paths=absolute|relative|url` → file download. M3U8 lists container paths by default; CSV values starting with `= + - @` are prefixed to prevent formula injection. A file in a remote library (Phase 31) has no path on the server: `paths=absolute` writes its storage key, `storage://<location id>/<key>`, which an M3U import into the same server matches back to the file.
 
 **Sharing and activity**
 - `GET /people?q=&limit=20` (`playlists.create`) → `{ items: [{ id, username, display_name }] }` — other active users whose username or display name contains `q`.
@@ -2392,6 +2400,24 @@ Routes:
 - `POST /storage/locations/{id}/events-token` → `{ "url" }`: the address a provider sends bucket notifications to (`SONARA_PUBLIC_URL` + `/api/v1/storage/locations/{id}/events?token=…`). It's shown once; only a hash is kept, and a new one replaces the old.
 - `POST /storage/locations/{id}/cors` → `{ "ok", "detail" }`. Lets the bucket answer GET and HEAD (with `Range`) from `SONARA_PUBLIC_URL`'s origin, for direct streaming with Web Audio, keeping the bucket's other CORS rules. `ok: false` says why when the provider can't, the location is read-only, or `SONARA_PUBLIC_URL` isn't set.
 - `GET /storage/media-origins` (any signed-in user) → `{ "origins": ["https://my-music.s3.eu-west-1.amazonaws.com"] }`: the origins direct streaming would send browsers to, for the gateway's `SONARA_CSP_MEDIA_ORIGINS`.
+
+### Remote libraries
+A library on a remote location (`POST /library/roots` with `storage_location_id`, see [Library roots](#library-roots--librarymanage-read-with-libraryview)) behaves like a folder library, with these differences:
+
+- **Scans** list the bucket under the location's prefix, page by page (1000 keys a page), and use the library's exclusion patterns and supported extensions. `.lrc` sidecars and folder covers (`cover.jpg`, `folder.png`, …) are found in the same listing.
+  - An incremental scan compares each object's size, ETag and modification time with the catalog and reads nothing for unchanged ones; a full scan reads every object's tags again.
+  - Tags are read with a few ranged requests (a small part of each file); FFprobe on a temporary link (or on a copy staged for the moment) is used only when the tags can't be read that way. Embedded covers, folder covers and sidecar lyrics are kept as for folder libraries.
+  - Requests follow the location's `requests_per_second` (or the `storage.default_scan_rps` setting) and `max_concurrency`, and count towards its usage.
+  - Keys registered as copies of other files (replicas, backups, a leftover after a move) are known copies: they never become new files, and the scan records when it last saw them.
+  - Nothing is marked missing when the listing fails or the provider is unavailable (the scan fails with a message saying so), or when the listing comes back empty while the catalog has files there. Objects in archive storage keep their catalog entry; new ones are cataloged once restored.
+  - The scheduled scan covers remote libraries too (incremental).
+- **Single objects** (provider event notifications): the `library.scan_object` task (`root_id`, `key`) updates one object: added, changed, or gone (only after a HEAD request answers "not found"). A `.lrc` key re-reads the audio next to it. Disabled libraries ignore it.
+- **Analysis and fingerprints** download the file to a staging folder for the moment, within the location's `fetch_for_analysis` and the daily `storage.background_fetch_daily_gb`. When that isn't possible now, nothing is stored and the file is tried again on a later run.
+- **New files** (downloads, the Inbox, compilation parts) are uploaded and verified, then cataloged from the local copy (no second download). The library passes through storage routing first. Move and copy work from the Inbox; hard links and reflinks become copies. The Inbox's duplicate check never downloads library files: files in remote libraries count only when their checksum is known. Undoing an Inbox import downloads a moved file back (verified) before deleting the object.
+- **Organizing** inside a managed remote library copies the object on the server, verifies it, switches the catalog entry (same ids), then deletes the old object; a `.lrc` next to it moves too. Moving files between a remote library and another library is a storage migration.
+- **Duplicate merges** that remove files copy the remote file where storage routing sends archived files (the duplicates backup folder by default), verified, before it leaves the library; `duplicate_backups.storage_location_id` and `object_key` record a copy kept on a location. Restoring puts it back with a verified copy.
+- **Read-only** remote libraries are never written to: no uploads, sidecars, moves, tag changes or deletes.
+- **Music videos**: a new upload or download goes where storage routing sends videos; with no location it stays in the videos folder, as before (`video_files.storage_location_id`).
 
 ### Connection tests
 **TestReport**

@@ -99,7 +99,9 @@ def flac_file(path: Path, *, title: str, artist: str, album: str, seconds: int =
 
 
 def scan(db: Session, root_id: str, kind: str = "incremental") -> tuple[str, LibraryScan]:
-    scan_row, _ = scanner.request_scan(db, root_id=uuid.UUID(root_id), kind=kind, trigger="manual", enqueue=False)
+    scan_row, _ = scanner.request_scan(
+        db, root_id=uuid.UUID(root_id), kind=kind, trigger="manual", enqueue=False
+    )
     db.commit()
     outcome = scanner.run_scan(scan_row.id, "test-worker")
     db.expire_all()
@@ -136,7 +138,9 @@ def test_remote_library_creation(admin: Any, moto_s3: str, db: Session, music_di
     folder = admin.post("/api/v1/storage/locations", json={"provider_id": builtin["id"], "name": "Folder",
                                                            "base_path": str(music_dir)}).json()  # fmt: skip
     add_root(admin, folder["id"], expect=422)
-    r = admin.post(ROOTS, json={"name": "x", "path": str(music_dir), "storage_location_id": made["location"]["id"]})
+    r = admin.post(
+        ROOTS, json={"name": "x", "path": str(music_dir), "storage_location_id": made["location"]["id"]}
+    )
     assert r.status_code == 422
     # a disabled location can't hold a library yet
     disabled = s3_location(admin, moto_s3, enable=False)
@@ -169,7 +173,9 @@ def test_general_location_with_copies_cant_hold_a_library(admin: Any, moto_s3: s
     db.add(MediaAssetLocation(asset_type="audio", asset_id=audio.id, location_id=uuid.UUID(other["location"]["id"]),
                               object_key="x.mp3", role="replica", state="present"))  # fmt: skip
     db.commit()
-    assert add_root(admin, other["location"]["id"], expect=409)["error"]["details"]["references"]["copies"] == 1
+    assert (
+        add_root(admin, other["location"]["id"], expect=409)["error"]["details"]["references"]["copies"] == 1
+    )
 
 
 # --- scanning -----------------------------------------------------------------------------------------------------
@@ -207,7 +213,9 @@ def test_full_scan_of_a_bucket(cloud: dict[str, Any], admin: Any, db: Session, t
     assert mp3.codec == "mp3" and mp3.duration_ms and mp3.duration_ms > 200_000
     assert flac.codec == "flac" and flac.lossless
     track = db.get(Track, mp3.track_id)
-    assert track is not None and track.title == "Give Life Back" and track.album and track.album.title == "RAM"
+    assert (
+        track is not None and track.title == "Give Life Back" and track.album and track.album.title == "RAM"
+    )
     assert {a.name for a in track.display_artists} == {"Daft Punk"}
     lyrics = db.get(TrackLyrics, mp3.track_id)
     assert lyrics is not None and lyrics.source == "sidecar" and "First line" in (lyrics.synced_lrc or "")
@@ -308,7 +316,9 @@ def test_paging_over_a_thousand_objects(
     outcome, row = scan(db, root["id"], "full")
     assert outcome == "completed" and row.files_added == 2
     assert set(files(db, root["id"])) == {"zzz/one.mp3", "zzz/two.mp3"}
-    assert usage.pending(cloud["location"]["id"]).get("requests_class_a", 0) - before >= 2  # two listing pages
+    assert (
+        usage.pending(cloud["location"]["id"]).get("requests_class_a", 0) - before >= 2
+    )  # two listing pages
 
 
 def test_known_copies_never_become_files(

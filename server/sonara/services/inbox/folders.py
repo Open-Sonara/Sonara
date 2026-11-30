@@ -88,6 +88,8 @@ def validate_path(db: Session, raw: str, *, create: bool, exclude: uuid.UUID | N
         return Conflict(message, details={"fields": {"path": [message]}})
 
     for library in db.scalars(select(LibraryRoot)):
+        if library.path.startswith("storage://"):  # a remote library has no folder to overlap
+            continue
         if paths_overlap(resolved, _real(Path(library.path))):
             raise clash(f"This folder overlaps the library '{library.name}' ({library.path}).")
     for name, path in service._internal_dirs():

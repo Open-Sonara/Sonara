@@ -61,6 +61,7 @@ from sonara.services.analysis import fingerprint as fp
 from sonara.services.library.catalog import refresh_availability
 from sonara.services.library.text import fold
 from sonara.services.matching import core_title
+from sonara.services.storage.base import StorageError
 
 if TYPE_CHECKING:
     from sonara.services.settings import DuplicateSettings
@@ -596,7 +597,8 @@ def _scanned_folders(db: Session) -> list[tuple[str, Path]]:
     from sonara.services.inbox.service import folders as inbox_folders
     from sonara.services.settings import InboxSettings, get_group
 
-    found = [(f"the library “{r.name}”", Path(r.path)) for r in db.scalars(select(LibraryRoot))]
+    found = [(f"the library “{r.name}”", Path(r.path)) for r in db.scalars(select(LibraryRoot))
+             if not r.path.startswith("storage://")]  # a remote library has no folder  # fmt: skip
     found += [
         (f"the inbox folder “{f.name}”", f.path)
         for f in inbox_folders(db, get_group(db, "inbox", InboxSettings))
@@ -631,6 +633,10 @@ def backup_folder_problem(db: Session, folder: str | None) -> str | None:
 def _back_up(db: Session, audio: AudioFile, root: LibraryRoot, base: Path, *, group: DuplicateGroup,
              kept: Track, user: User | None) -> DuplicateBackup:  # fmt: skip
     """Move a merged copy into the backup folder (``base/date/library/its path``) and remember where it was."""
+    from sonara.services.storage import media
+
+    if media.is_remote_root(root):
+        return _back_up_remote(db, audio, root, base, group=group, kept=kept, user=user)
     path = safe_join(Path(root.path), audio.relative_path)
     stamp = datetime.now().strftime("%Y%m%d")
     destination = safe_join(
@@ -643,6 +649,46 @@ def _back_up(db: Session, audio: AudioFile, root: LibraryRoot, base: Path, *, gr
                              relative_path=audio.relative_path, backup_path=str(destination), title=kept.title[:500],
                              artist=_artist_name(db, kept)[:500], size_bytes=audio.size_bytes,
                              moved_by_id=user.id if user else None)  # fmt: skip
+    db.add(backup)
+    return backup
+
+
+def _back_up_remote(db: Session, audio: AudioFile, root: LibraryRoot, base: Path, *, group: DuplicateGroup,
+                    kept: Track, user: User | None) -> DuplicateBackup:  # fmt: skip
+    """Phase 31: a merged copy in a remote library. Storage routing chooses where archived files go
+    (``storage.routing.choose_location(content_type="archived")``; none means the backup folder, as for folder
+    libraries). The copy there is verified before the object leaves the library."""
+    from sonara.services.storage import media, objects
+    from sonara.services.storage import routing as storage_routing
+    from sonara.services.storage.base import ChecksumMismatch
+
+    stamp = datetime.now().strftime("%Y%m%d")
+    relative = f"{stamp}/{sanitize_component(root.name or str(root.id))}/{audio.relative_path}"
+    stem, dot, ext = relative.rpartition(".")
+    relative = (
+        f"{stem}.{audio.id.hex[:8]}.{ext}" if dot and "/" not in ext else f"{relative}.{audio.id.hex[:8]}"
+    )
+    context = storage_routing.context_for(db, audio)
+    context.content_type = "archived"
+    location = storage_routing.choose_location(db, context, default=None)
+    common = {"group_id": group.id, "track_id": kept.id, "library_root_id": root.id, "root_name": root.name[:200],
+              "relative_path": audio.relative_path, "title": kept.title[:500],
+              "artist": _artist_name(db, kept)[:500], "size_bytes": audio.size_bytes,
+              "moved_by_id": user.id if user else None}  # fmt: skip
+    if location is None:
+        destination = safe_join(base, relative)
+        _info, digest = media.fetch_to(db, audio, destination)
+        if audio.content_hash is not None and digest != audio.content_hash:
+            destination.unlink(missing_ok=True)
+            raise ChecksumMismatch("The downloaded copy doesn't match the library file.")
+        backup = DuplicateBackup(**common, backup_path=str(destination))
+    else:
+        key = f"duplicates/{relative}"
+        objects.copy(db, media.root_location(db, root), audio.relative_path, location, key,
+                     sha256=audio.content_hash, if_none_match=True)  # fmt: skip
+        backup = DuplicateBackup(**common, backup_path=f"{location.name}: {key}",
+                                 storage_location_id=location.id, object_key=key)  # fmt: skip
+    media.delete_primary(db, audio, actor=user, reason="duplicate_merge")
     db.add(backup)
     return backup
 
@@ -691,6 +737,14 @@ def restore(db: Session, user: User | None, backup: DuplicateBackup) -> Duplicat
         raise Conflict(
             f"The library “{root.name}” is read-only now. The file is still at {backup.backup_path}."
         )
+    from sonara.services.storage import media
+
+    if backup.storage_location_id is not None or media.is_remote_root(root):
+        relative = _restore_remote(db, backup, root)
+        backup.status, backup.restored_at, backup.restored_path = "restored", utcnow(), relative
+        scanner.request_scan(db, root_id=root.id, kind="incremental", trigger="manual", requested_by=user)
+        db.flush()
+        return backup
     source = Path(backup.backup_path)
     if not source.is_file():
         raise Conflict(f"The file is no longer in the backup folder ({source}).")
@@ -707,6 +761,39 @@ def restore(db: Session, user: User | None, backup: DuplicateBackup) -> Duplicat
     scanner.request_scan(db, root_id=root.id, kind="incremental", trigger="manual", requested_by=user)
     db.flush()
     return backup
+
+
+def _restore_remote(db: Session, backup: DuplicateBackup, root: LibraryRoot) -> str:
+    """Phase 31: put back a copy that is (or was) in remote storage. From a storage location: a verified copy into
+    the library (a remote one, or a folder), then the backed-up object goes. From the backup folder into a remote
+    library: a verified upload, then the local copy goes. Returns the path it got in the library."""
+    from sonara.models import StorageLocation
+    from sonara.services.library.organize import unique_path
+    from sonara.services.storage import media, objects
+    from sonara.services.storage.base import StorageError
+
+    try:
+        if backup.storage_location_id is None:  # in the backup folder; the library is remote
+            source = Path(backup.backup_path)
+            if not source.is_file():
+                raise Conflict(f"The file is no longer in the backup folder ({source}).")
+            return media.store_new(db, root, backup.relative_path, source, move=True).relative_path
+        location = db.get(StorageLocation, backup.storage_location_id)
+        if location is None or not backup.object_key:
+            raise Conflict("The storage location holding the backed-up file is gone.")
+        if media.is_remote_root(root):
+            library = media.check_writable(db, root)
+            relative = media.unique_key(db, root, backup.relative_path)
+            objects.copy(db, location, backup.object_key, library, relative, if_none_match=True)
+        else:
+            base = Path(os.path.realpath(root.path))
+            relative = unique_path(base, backup.relative_path)
+            objects.get_to_file(db, location, backup.object_key, safe_join(base, relative))
+        objects.delete(db, location, backup.object_key, actor=None, reason="duplicate_restore",
+                       size=backup.size_bytes)  # fmt: skip
+        return relative
+    except StorageError as exc:
+        raise Conflict(f"Could not put it back: {exc.message}") from exc
 
 
 def merge(db: Session, user: User | None, group: DuplicateGroup, *, keep_track_id: uuid.UUID | None,
@@ -744,7 +831,7 @@ def merge(db: Session, user: User | None, group: DuplicateGroup, *, keep_track_i
                 continue
             try:
                 backup = _back_up(db, audio, root, base, group=group, kept=kept, user=user)
-            except (OSError, PathNotAllowed) as exc:
+            except (OSError, PathNotAllowed, StorageError) as exc:
                 logger.warning("could not move duplicate to the backup folder",
                                extra={"audio_file_id": str(audio.id), "reason": str(exc)})  # fmt: skip
                 skipped += 1

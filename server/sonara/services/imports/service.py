@@ -149,12 +149,25 @@ def list_batches(db: Session, user: User, *, limit: int = 50) -> list[ImportBatc
 
 
 def _file_match(db: Session, location: str) -> uuid.UUID | None:
-    """An M3U path that points into a library root identifies the file directly."""
+    """An M3U path that points into a library root identifies the file directly. Phase 31: so does a
+    ``storage://<location id>/<key>`` entry (what playlist exports write for files in remote libraries)."""
+    if location.startswith("storage://"):
+        location_id, _, key = location[len("storage://") :].partition("/")
+        if not key:
+            return None
+        return db.scalar(
+            select(AudioFile.track_id)
+            .join(LibraryRoot, LibraryRoot.id == AudioFile.library_root_id)
+            .where(LibraryRoot.path == f"storage://{location_id}", AudioFile.relative_path == key,
+                   AudioFile.status == "present")
+        )  # fmt: skip
     path = Path(location)
     if not path.is_absolute():
         return None
     real = Path(os.path.realpath(path))
     for root in db.scalars(select(LibraryRoot)):
+        if root.path.startswith("storage://"):  # a remote library has no folder
+            continue
         root_real = Path(os.path.realpath(root.path))
         if is_within(real, root_real):
             relative = real.relative_to(root_real).as_posix()

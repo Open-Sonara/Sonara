@@ -3,6 +3,11 @@
 Each track's primary audio file is analyzed once; results are kept until the file changes (size or
 modification time) or the analyzer version changes. Failed files are not retried until then. One runner
 works at a time, files are processed one by one with FFmpeg at low CPU priority.
+
+Phase 31: a file in a remote library is downloaded to staging for the moment (``media.local_file``), honouring the
+location's ``fetch_for_analysis`` and the daily ``storage.background_fetch_daily_gb`` budget. When it can't be
+fetched now (over budget, unavailable) nothing is stored: the file stays due and is tried on a later run, and
+locations that can't be fetched from today are left out of the due lists so they don't crowd out other files.
 """
 
 from __future__ import annotations
@@ -10,10 +15,12 @@ from __future__ import annotations
 import logging
 import time
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from sqlalchemy import ColumnElement, Select, func, or_, select
+from sqlalchemy import ColumnElement, Select, func, or_, select, true
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -22,7 +29,7 @@ from sonara.core.paths import safe_join
 from sonara.core.redis import get_redis
 from sonara.core.timeutil import utcnow
 from sonara.db.session import get_sessionmaker
-from sonara.models import AudioFeatures, AudioFile, AudioFingerprint, Track
+from sonara.models import AudioFeatures, AudioFile, AudioFingerprint, LibraryRoot, StorageLocation, Track
 from sonara.services.analysis import decode
 from sonara.services.analysis import fingerprint as fp
 from sonara.services.analysis.features import ANALYZER_VERSION
@@ -61,8 +68,43 @@ def _due_query() -> Select[uuid.UUID]:
     )
 
 
+def deferred_roots(db: Session, purpose: str = "analysis") -> list[uuid.UUID]:
+    """Remote libraries whose files can't be fetched for ``purpose`` right now: the location is disabled,
+    unavailable, doesn't allow downloads for analysis, or used today's background download budget. Their files are
+    left out of this run's work (they stay due). Empty on servers without remote locations (one cached check)."""
+    from sonara.services.storage import config as storage_config
+    from sonara.services.storage import health, media, usage
+
+    if not media.remote_enabled(db):
+        return []
+    budget = storage_config.settings(db).background_fetch_daily_gb * 1024**3
+    out: list[uuid.UUID] = []
+    rows = db.execute(
+        select(LibraryRoot.id, StorageLocation)
+        .join(StorageLocation, StorageLocation.id == LibraryRoot.storage_location_id)
+        .where(LibraryRoot.path.startswith(media.REMOTE_ROOT_PREFIX))
+    ).all()
+    for root_id, location in rows:
+        blocked = (
+            not location.enabled
+            or location.health_status == "unavailable"
+            or health.is_open(location.id)
+            or (purpose in media.ANALYSIS_PURPOSES and not location.fetch_for_analysis)
+            or (budget and usage.fetched_today(location.id) >= budget)
+        )
+        if blocked:
+            out.append(root_id)
+    return out
+
+
+def _available_now(db: Session, purpose: str) -> ColumnElement[bool]:
+    blocked = deferred_roots(db, purpose)
+    return AudioFile.library_root_id.not_in(blocked) if blocked else true()
+
+
 def due_files(db: Session, limit: int) -> list[uuid.UUID]:
-    return list(db.scalars(_due_query().order_by(AudioFile.scanned_at.desc()).limit(limit)))
+    query = _due_query().where(_available_now(db, "analysis"))
+    return list(db.scalars(query.order_by(AudioFile.scanned_at.desc()).limit(limit)))
 
 
 def counts(db: Session) -> dict[str, int]:
@@ -92,21 +134,37 @@ def last_problem() -> str | None:
 
 
 def audio_path(audio: AudioFile) -> Path:
+    """The file of a folder library. Files in remote libraries go through :func:`local_audio`."""
     try:
         return safe_join(Path(audio.library_root.path), audio.relative_path)
     except PathNotAllowed as exc:
         raise decode.DecodeError("the file is outside the library") from exc
 
 
+@contextmanager
+def local_audio(db: Session, audio: AudioFile, *, purpose: str) -> Iterator[Path]:
+    """A local path to the file while the block runs: the file itself in a folder library (exactly as before), a copy
+    staged for the moment for a remote library (``media.local_file``; raises ``media.MediaUnavailable`` when it
+    can't be fetched now: over the daily budget, unavailable, or downloads for analysis not allowed)."""
+    from sonara.services.storage import media
+
+    if not media.is_remote_root(audio.library_root):
+        yield audio_path(audio)
+        return
+    with media.local_file(db, audio, purpose=purpose) as path:
+        yield path
+
+
 def analyze(db: Session, audio: AudioFile, *, max_minutes: int) -> AudioFeatures:
-    """Analyze one file now and store the result (``failed`` with the reason when it can't be decoded)."""
+    """Analyze one file now and store the result (``failed`` with the reason when it can't be decoded). A remote file
+    that can't be fetched now raises ``media.MediaUnavailable`` and stores nothing (it's tried again later)."""
     values: dict[str, object] = {"analyzer_version": ANALYZER_VERSION, "file_size": audio.size_bytes,
                                  "file_mtime": audio.mtime, "analyzed_at": utcnow()}  # fmt: skip
     try:
-        path = audio_path(audio)
-        if not path.is_file():
-            raise decode.DecodeError("the file is missing on disk")
-        result = decode.analyze_file(path, channels=audio.channels or 2, max_seconds=max_minutes * 60)
+        with local_audio(db, audio, purpose="analysis") as path:
+            if not path.is_file():
+                raise decode.DecodeError("the file is missing on disk")
+            result = decode.analyze_file(path, channels=audio.channels or 2, max_seconds=max_minutes * 60)
     except decode.FFmpegMissing:
         raise
     except decode.DecodeError as exc:
@@ -167,18 +225,24 @@ def due_fingerprints(db: Session, limit: int) -> list[uuid.UUID]:
             select(AudioFile.id)
             .join(Track, Track.primary_audio_file_id == AudioFile.id)
             .outerjoin(AudioFingerprint, AudioFingerprint.audio_file_id == AudioFile.id)
-            .where(Track.available.is_(True), AudioFile.status == "present", _fp_due_condition())
+            .where(Track.available.is_(True), AudioFile.status == "present", _fp_due_condition(),
+                   _available_now(db, "fingerprint"))
             .order_by(AudioFile.scanned_at.desc())
             .limit(limit)
         )
-    )
+    )  # fmt: skip
 
 
-def fingerprint(db: Session, audio: AudioFile) -> AudioFingerprint:
+def fingerprint(db: Session, audio: AudioFile, *, path: Path | None = None) -> AudioFingerprint:
+    """Fingerprint one file and store the result. ``path`` is a local copy the caller already has (a staged remote
+    file); otherwise the file is reached through :func:`local_audio`."""
+    if path is None:
+        with local_audio(db, audio, purpose="fingerprint") as local:
+            return fingerprint(db, audio, path=local)
     values: dict[str, object] = {"algorithm": "chromaprint", "file_size": audio.size_bytes,
                                  "file_mtime": audio.mtime, "created_at": utcnow()}  # fmt: skip
     try:
-        duration, raw = fp.fingerprint_file(audio_path(audio))
+        duration, raw = fp.fingerprint_file(path)
     except (fp.FingerprintError, decode.DecodeError) as exc:
         values.update(status="failed", error=str(exc)[:500], duration_s=None, fingerprint=None)
     else:
@@ -192,7 +256,7 @@ def fingerprint(db: Session, audio: AudioFile) -> AudioFingerprint:
     if values["status"] == "ok":
         from sonara.services.recognition import store
 
-        store.remember(db, audio, audio_path(audio), duration, raw)
+        store.remember(db, audio, path, duration, raw)
     row = db.get(AudioFingerprint, audio.id, populate_existing=True)
     assert row is not None
     return row
@@ -223,6 +287,8 @@ def fingerprint_counts(db: Session) -> dict[str, int]:
 
 
 def run_pending(*, max_files: int = 500, budget_s: float = 540.0) -> dict[str, int]:
+    from sonara.services.storage.media import MediaUnavailable
+
     redis = get_redis()
     if not redis.set(_LOCK, "1", nx=True, ex=int(budget_s) + 120):
         return {"skipped": 1}
@@ -264,6 +330,11 @@ def run_pending(*, max_files: int = 500, budget_s: float = 540.0) -> dict[str, i
                     features = analyze(db, audio, max_minutes=cfg.max_minutes)
                     db.commit()
                     result[features.status] = result.get(features.status, 0) + 1
+                except (
+                    MediaUnavailable
+                ):  # a remote file that can't be fetched now: tried again on a later run
+                    db.rollback()
+                    result["deferred"] = result.get("deferred", 0) + 1
                 except Exception:
                     logger.exception("audio analysis failed", extra={"audio_file_id": str(audio_id)})
                     db.rollback()
@@ -280,6 +351,9 @@ def run_pending(*, max_files: int = 500, budget_s: float = 540.0) -> dict[str, i
                     db.commit()
                     key = "fingerprinted" if row.status == "ok" else "fingerprint_failed"
                     result[key] = result.get(key, 0) + 1
+                except MediaUnavailable:
+                    db.rollback()
+                    result["deferred"] = result.get("deferred", 0) + 1
                 except Exception:
                     logger.exception("fingerprinting failed", extra={"audio_file_id": str(audio_id)})
                     db.rollback()
@@ -290,10 +364,13 @@ def run_pending(*, max_files: int = 500, budget_s: float = 540.0) -> dict[str, i
             with session_factory() as db:
                 audio = db.get(AudioFile, audio_id)
                 try:
-                    if audio is not None and store.backfill(db, audio, audio_path(audio)):
-                        db.commit()
-                        result["checksummed"] = result.get("checksummed", 0) + 1
-                except decode.DecodeError:
+                    if audio is not None:
+                        with local_audio(db, audio, purpose="fingerprint") as path:
+                            done = store.backfill(db, audio, path)
+                        if done:
+                            db.commit()
+                            result["checksummed"] = result.get("checksummed", 0) + 1
+                except (decode.DecodeError, MediaUnavailable):
                     db.rollback()
         if result.get("fingerprinted") or result.get("checksummed"):
             from sonara.services.recognition.service import settings as recognition_settings

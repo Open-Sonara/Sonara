@@ -274,14 +274,35 @@ class VerifyIntegrity(NodeType):
         else:
             if audio.status != "present":
                 problem(audio.status, audio.status_detail)
-            try:
-                path = analysis.audio_path(audio)
-                if not path.is_file():
-                    problem("missing_on_disk", "The file isn't on disk any more.")
-                elif path.stat().st_size != audio.size_bytes:
-                    problem("changed", "The file's size differs from the last scan.")
-            except (decoder.DecodeError, OSError) as exc:
-                problem("unreachable", str(exc)[:300])
+            from sonara.services.storage import media
+            from sonara.services.storage.base import StorageError
+
+            if media.is_remote_root(audio.library_root):  # Phase 31: ask the storage, never download
+                state = media.availability(ctx.db, audio)
+                if state == "archived":
+                    problem(
+                        "unreachable", "The file is in archive storage; restore it before it can be read."
+                    )
+                elif state == "unavailable":
+                    problem("unreachable", "The file's storage can't be reached right now.")
+                else:
+                    try:
+                        info = media.object_info(ctx.db, audio.library_root, audio.relative_path)
+                        if info is None:
+                            problem("missing_on_disk", "The file isn't in its storage any more.")
+                        elif info.size != audio.size_bytes:
+                            problem("changed", "The file's size differs from the last scan.")
+                    except StorageError as exc:
+                        problem("unreachable", exc.message[:300])
+            else:
+                try:
+                    path = analysis.audio_path(audio)
+                    if not path.is_file():
+                        problem("missing_on_disk", "The file isn't on disk any more.")
+                    elif path.stat().st_size != audio.size_bytes:
+                        problem("changed", "The file's size differs from the last scan.")
+                except (decoder.DecodeError, OSError) as exc:
+                    problem("unreachable", str(exc)[:300])
             for row, kind in ((ctx.db.get(AudioFeatures, audio.id), "analysis_failed"),
                               (ctx.db.get(AudioFingerprint, audio.id), "fingerprint_failed")):  # fmt: skip
                 if row is not None and row.status == "failed" and row.file_size == audio.size_bytes:

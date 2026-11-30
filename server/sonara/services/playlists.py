@@ -1189,6 +1189,10 @@ def export_playlist(db: Session, playlist: Playlist, fmt: str, *, paths: str = "
                 location = audio.relative_path
             elif paths == "url":
                 location = f"/api/v1/tracks/{track.id}/stream" if track else None
+            elif audio.library_root.path.startswith("storage://"):
+                # Phase 31: a file in a remote library has no path on this server; its storage key is exported
+                # (storage://<location id>/<key>), which an M3U import into this server matches again
+                location = f"{audio.library_root.path}/{audio.relative_path}"
             else:
                 location = str(
                     PurePosixPath(audio.library_root.path.replace("\\", "/")) / audio.relative_path

@@ -1070,7 +1070,13 @@ def scan_object(db: Session, root_id: uuid.UUID, key: str, *, force: bool = Fals
         return "updated" if any(o in ("added", "updated") for o in outcomes) else "ignored"
     if ext.lower() not in SUPPORTED_EXTENSIONS or exclusions.excludes(key):
         return "ignored"
-    if key in _known_copy_keys(db, location.id):
+    known = db.scalar(
+        select(MediaAssetLocation.id)
+        .where(MediaAssetLocation.location_id == location.id, MediaAssetLocation.object_key == key,
+               MediaAssetLocation.state != "deleted")
+        .limit(1)
+    )  # fmt: skip
+    if known is not None:  # a copy of another file: never a file of its own
         _touch_copies(db, location.id, [key])
         return "ignored"
     adapter = media.scan_adapter(db, location)

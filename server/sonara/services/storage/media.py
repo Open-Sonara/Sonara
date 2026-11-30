@@ -693,6 +693,11 @@ def _free_key(adapter: StorageAdapter, db: Session, root: LibraryRoot, relative:
     raise PreconditionFailed("No free name was found for this file.", location_id=adapter.location_id)
 
 
+def unique_key(db: Session, root: LibraryRoot, relative: str) -> str:
+    """A free key in a remote library: ``relative``, or ``name (2).ext``… when an object or a catalog row uses it."""
+    return _free_key(registry.adapter_for(db, root_location(db, root)), db, root, validate_key(relative))
+
+
 def _remember_leftover(
     db: Session, audio: AudioFile, location: StorageLocation, key: str, size: int | None
 ) -> None:
@@ -893,5 +898,6 @@ __all__ = [
     "root_location",
     "scan_adapter",
     "store_new",
+    "unique_key",
     "write_sidecar",
 ]
