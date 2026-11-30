@@ -371,6 +371,11 @@ def record_event(
     if event.played_ms == 0:
         hooks.emit(db, "playback.started", {"track_id": str(track_id), "event_id": client_event_id,
                                             "started_at": started_at.isoformat()}, user_id=user.id)  # fmt: skip
+        if track.primary_audio_file_id is not None:
+            from sonara.services.storage import cache
+
+            # Sonara Storage: recency for the local cache, and cache_on_play for remote files (cheap; never raises)
+            cache.record_access(db, "audio", track.primary_audio_file_id)
 
     delta = max(0, played_ms - event.played_ms)
     event.played_ms = max(event.played_ms, played_ms)

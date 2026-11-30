@@ -61,6 +61,16 @@ class Scheduler:
                 logger.exception("failed to enqueue scheduled task", extra={"task": task.task_name})
         return len(due)
 
+    def reconcile_on_start(self) -> None:
+        """After a restart, let the storage cache's upkeep reconcile its folder with its index right away (downloads
+        a worker never finished, files without an entry), instead of at its next scheduled run."""
+        from sonara.worker.app import celery_app
+
+        try:
+            celery_app.send_task("storage.cache_maintain", kwargs={"entity_id": None})
+        except Exception:
+            logger.warning("could not enqueue the storage cache's startup upkeep", exc_info=True)
+
     def start_inbox_watcher(self) -> threading.Thread:
         from sonara.services.inbox.watch import InboxWatcher
 
@@ -71,6 +81,7 @@ class Scheduler:
     def run(self) -> None:
         with session_scope() as db:
             scheduling.ensure_system_schedules(db)
+        self.reconcile_on_start()
         redis_client = get_redis()
         self.start_inbox_watcher()
         logger.info("scheduler started", extra={"tick_s": self.tick_seconds})

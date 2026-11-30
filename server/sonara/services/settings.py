@@ -393,6 +393,30 @@ class StorageSettings(_Group):
         return self
 
 
+class StorageCacheSettings(_Group):
+    """The local cache of remote media (Phase 31, ``data_dir/cache/storage``): what Sonara keeps on this server so
+    remote music plays without downloading it again, and keeps playing while its provider is down.
+
+    ``max_size_gb`` and ``min_free_gb`` bound the cache (whichever is reached first); when space runs out the
+    least recently (``lru``) or least often (``lfu``) used files go first. Pinned files are never removed to make
+    room. ``expiration_days`` removes files nobody used for that long (0 keeps them until space is needed).
+    ``cache_on_play`` keeps what's played; ``prefetch`` downloads what the cache policies ask for every
+    ``prefetch_interval_minutes``. ``auto_cleanup`` removes expired files and shrinks the cache to its limits on
+    that schedule. Turning the cache off stops new downloads; files already cached are still used until evicted."""
+
+    enabled: bool = True
+    max_size_gb: float = Field(default=20, gt=0, le=1_000_000)
+    min_free_gb: float = Field(default=5, ge=0, le=1_000_000)
+    expiration_days: int = Field(default=30, ge=0, le=3650)
+    eviction: Literal["lru", "lfu"] = "lru"
+    cache_on_play: bool = True
+    prefetch: bool = True
+    prefetch_interval_minutes: int = Field(default=60, ge=5, le=10_080)
+    max_concurrent_downloads: int = Field(default=2, ge=1, le=32)
+    auto_cleanup: bool = True
+    max_item_mb: int = Field(default=2048, ge=1, le=1_048_576)
+
+
 class BackupSettings(_Group):
     """Scheduled backups of the database, secret key and artwork into ``SONARA_BACKUP_DIR``. Music isn't
     included. Keep copies somewhere else too: a backup on the same disk doesn't survive that disk."""
@@ -698,6 +722,7 @@ GROUPS: dict[str, type[_Group]] = {
     "flow": FlowSettings,
     "subscriptions": SubscriptionSettings,
     "storage": StorageSettings,
+    "storage_cache": StorageCacheSettings,
 }
 _INTERNAL_GROUPS: dict[str, type[_Group]] = {
     "setup": SetupState,

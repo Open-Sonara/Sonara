@@ -442,12 +442,10 @@ def local_file(
         try:
             yield target
         finally:
-            adopted = None
             if target.exists() and cache.wants_cache(db, location):
                 with contextlib.suppress(Exception):
-                    adopted = cache.adopt(db, audio, target, reason=purpose)
-            if adopted is None or target.exists():
-                shutil.rmtree(workdir, ignore_errors=True)
+                    cache.adopt(db, audio, target, reason=purpose)  # moves the file into the cache when kept
+            shutil.rmtree(workdir, ignore_errors=True)  # the staged file (unless adopted) and its folder
         return
     raise MediaUnavailable(reason, message)
 

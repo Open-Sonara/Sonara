@@ -108,12 +108,14 @@ def _forget_flow_listeners() -> None:
 
 @pytest.fixture(autouse=True)
 def _forget_storage_caches() -> None:
-    """Sonara Storage caches its settings, S3 clients and whether remote locations exist (per process)."""
-    from sonara.services.storage import config, media, registry
+    """Sonara Storage caches its settings, S3 clients, whether remote locations exist and whether the local cache
+    has entries (per process)."""
+    from sonara.services.storage import cache, config, media, registry
 
     config.invalidate()
     registry.forget()
     media.invalidate_remote_flag()
+    cache.forget()
 
 
 @pytest.fixture(autouse=True)

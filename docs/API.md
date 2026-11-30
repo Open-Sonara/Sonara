@@ -473,7 +473,7 @@ Sonara Storage (see [Storage](#storage--storagemanage-phase-31)). `allow_private
 `storage` (Phase 31) is the root's storage location. Creating a root creates its local location on the built-in provider "This server" (same name, or "Name (2)" when taken; mode from `read_only`; enabled). `read_only` stays authoritative and the location's mode follows it; deleting the root deletes that location unless something else uses it. Roots on remote locations (`remote: true`, `path` = `storage://<location id>`) come with remote scanning.
 
 - `GET /library/roots` → `{ "items": [LibraryRoot] }`
-- `POST /library/roots` body `{ "name", "path", "read_only": false, "managed": false, "enabled": true, "excluded_patterns": [], "create": false }`. `create: true` creates the directory (inside an allowed base) — used for "create an empty managed library". Rules: path must be inside an allowed library base; must not overlap (be inside or contain) another root; `managed` requires `read_only: false` and a writable directory. → `201 LibraryRoot`. Errors: `400 path_not_allowed`, `409 conflict`, `422`.
+- `POST /library/roots` body `{ "name", "path", "read_only": false, "managed": false, "enabled": true, "excluded_patterns": [], "create": false }`. `create: true` creates the directory (inside an allowed base) — used for "create an empty managed library". Rules: path must be inside an allowed library base; must not overlap (be inside or contain) another root, or Sonara's cache folder (`data_dir/cache`: the storage cache and staging are never a library, 422); `managed` requires `read_only: false` and a writable directory. → `201 LibraryRoot`. Errors: `400 path_not_allowed`, `409 conflict`, `422`.
 - `PATCH /library/roots/{id}` body: any of `name`, `read_only`, `managed`, `enabled`, `excluded_patterns` (path is immutable) → `200 LibraryRoot`.
 - `DELETE /library/roots/{id}` → `204`. Removes the root from Sonara only; never deletes files.
 - `GET /library/browse?path=/data/music/sub` → directory browser restricted to allowed bases:
@@ -2415,3 +2415,45 @@ Steps run in order and stop at the first failure that makes the rest meaningless
 10. Detected without a step: versioning, CORS, multipart uploads, conditional writes, SHA-256 and Content-MD5 validation.
 
 Read-only locations skip steps 4–9 (reported as skipped). A temporary link that doesn't work isn't a failure: it's a warning and `presigned_urls: false`, and streaming stays proxied.
+
+### Cache
+Sonara keeps remote music on this server (`data_dir/cache/storage`) so it plays without another download and keeps playing while its provider is down. The cache is never a library: nothing scans it, and its files never become tracks. Files from local locations are never cached.
+
+- `GET /storage/cache` → `{ "enabled", "used_bytes", "max_bytes", "free_bytes", "entries", "pinned", "downloading", "hit_ratio_7d" }`. `used_bytes` counts ready files; `free_bytes` is the free disk space of the cache's filesystem (null when unknown); `entries`, `pinned` and `downloading` count rows in any state; `hit_ratio_7d` is hits / (hits + misses) over the last seven days for every location (null without lookups). A file counts at most one hit or miss per ten minutes, so seeking isn't counted as plays.
+- `GET /storage/cache/entries?pinned=&q=&cursor=&limit=` (1–200, default 50) → `{ "items": [Entry], "next_cursor" }`, most recently used first. `q` matches the track's title, artists or album.
+  ```json
+  { "id": "uuid", "asset_type": "audio", "asset_id": "uuid",
+    "track": { "id": "uuid", "title": "Song", "artists": ["Band"], "album": "Record" },
+    "size_bytes": 8123456, "state": "ready", "pinned": false, "reason": "played", "hits": 4,
+    "last_access_at": "…", "created_at": "…", "expires_at": "…" }
+  ```
+  `state` ∈ `downloading` (queued or running), `ready`, `failed`. `reason` says why it was kept: `played`, `pinned`, `transcode`, `stream`, `analysis`, or `prefetch:<policy kind>`. `track` is null for artwork and videos. `expires_at` is the last use plus `expiration_days` (pinned files never expire).
+- `POST /storage/cache/pin` body `{ "track_ids"?: [uuid], "album_id"?, "artist_id"?, "playlist_id"? }` (at least one; at most 5000 tracks) → `{ "pinned", "queued" }`. Pins the tracks' primary files: they're never removed by ordinary eviction. `pinned` counts files that were already cached (or already downloading); `queued` counts files that weren't, are now pinned and are queued for download. Local files, files larger than `max_item_mb`, and files whose location can't be read right now aren't counted. An artist means their own tracks and the tracks of albums credited to them. `404` for an unknown album, artist or playlist; `409 cache_disabled` while the cache is off. Audited as `storage.cache.pin`.
+- `POST /storage/cache/unpin` (same body) → `{ "unpinned" }`. The files stay cached as ordinary entries (a pin that never downloaded is dropped). Audited as `storage.cache.unpin`.
+- `POST /storage/cache/evict` body `{ "entry_ids"?: [uuid], "unpinned"?: bool }` → `{ "evicted", "freed_bytes" }`. With `entry_ids`, those entries are removed, pinned ones too (downloads in progress are left alone); with `unpinned: true`, every entry that isn't pinned; with neither, ordinary eviction: expired files, then down to the size and free-space limits. Audited as `storage.cache.evict`.
+- `POST /storage/cache/prefetch` → `{ "queued" }`: runs the enabled policies now, even when scheduled prefetching is off. `409 cache_disabled` while the cache is off.
+- `GET /storage/cache/policies` → `{ "items": [Policy] }`, by priority. `POST /storage/cache/policies` → `201 Policy`. `PATCH /storage/cache/policies/{id}` (any field; changing `kind` drops params that kind doesn't use) → Policy. `DELETE /storage/cache/policies/{id}` → `204` (its cached files stay as ordinary entries). Audited as `storage.cache.policy.create|update|delete`.
+  ```json
+  { "id": "uuid", "kind": "frequent", "enabled": true, "target": null,
+    "params": { "min_plays": 5, "days": 30, "limit": 200 }, "location": null, "priority": 100, "created_at": "…" }
+  ```
+  Body: `{ "kind", "enabled"?, "target_id"?, "params"?, "location_id"?, "priority"? }` (`priority` 0–10000; lower runs first).
+  - `frequent`: tracks played at least `min_plays` times (default 5) in the last `days` days (default 30), most played first.
+  - `recent`: tracks played in the last `days` days, most recent first.
+  - `favorites`: liked tracks of `params.user_id`, or (without it) liked by anyone, most liked first.
+  - `playlist`, `artist`, `album`: every track of `target_id` (required; `target` is `{ "id", "name", "type" }`, or null once the target is gone).
+  - `limit` (1–5000; default 200 for `frequent`, `recent` and `favorites`) applies to the policy's selection before local files are skipped. `user_id` is accepted by `frequent`, `recent` and `favorites`.
+  - `location_id` limits a policy to one remote location (`422` for a local one).
+  - Prefetching (`storage.cache_maintain`, every `prefetch_interval_minutes`) queues only remote files, highest priority first, within each location's daily background budget (`storage.background_fetch_daily_gb`) and not for locations whose cache policy is `never` or whose background work is restricted. It stops when the cache would be full of pinned files and higher-priority policy files. Files a policy keeps are evicted after files no policy wants (lowest priority first) and don't expire while a policy wants them.
+
+**When files are cached.** A remote file is kept when it's played (`cache_on_play`, or the location's `cache_policy` is `always`; queued at most once per file per ten minutes), pinned, prefetched by a policy, or read for transcoding. Files read for analysis, fingerprints or recognition are kept only when the location's `cache_policy` is `always`. `never` stops automatic caching from that location (pins still work). A cached copy is used only while its ETag matches the library's; a changed object is downloaded again. Expired copies are still played while their location can't be reached. Downloads are checked (size, and SHA-256 when the provider, the copy or the library knows one) before they're used.
+
+**Eviction.** When space is needed: expired files first, then the least recently used (`lru`) or least often used (`lfu`, ties by recency) files, files no policy keeps before policy files. Pinned files are never removed to make room; a download that would need that is refused. Both `max_size_gb` and `min_free_gb` (free space on the cache's disk) hold.
+
+**Events.** `storage.cache_threshold_reached` `{ "used_bytes", "max_bytes", "percent", "free_bytes" }` when the cache crosses 90% of `max_size_gb` or free disk drops below `min_free_gb`, once per crossing (re-armed below 80% with enough free space); administrators (`storage.manage`) get a notification.
+
+**Settings group `storage_cache`** (`storage.manage` or `system.manage`): `GET` / `PUT /settings/storage_cache`:
+`{ "enabled": true, "max_size_gb": 20, "min_free_gb": 5, "expiration_days": 30, "eviction": "lru", "cache_on_play": true, "prefetch": true, "prefetch_interval_minutes": 60, "max_concurrent_downloads": 2, "auto_cleanup": true, "max_item_mb": 2048 }`.
+- `max_size_gb` > 0 (fractions allowed), `min_free_gb` ≥ 0, `expiration_days` 0–3650 (0 keeps files until space is needed), `eviction` ∈ `lru`, `lfu`, `prefetch_interval_minutes` 5–10080, `max_concurrent_downloads` 1–32 (queued downloads; a download a person waits for doesn't wait for a slot), `max_item_mb` 1–1048576.
+- `auto_cleanup` removes expired files and shrinks the cache to its limits on the maintenance schedule (every `prefetch_interval_minutes`, or hourly without prefetch).
+- `enabled: false` stops new downloads, prefetching and pins; files already cached are still played until they're evicted.

@@ -138,11 +138,13 @@ def test_periodic_tasks(admin: Any, moto_s3: str, db: Session) -> None:
     assert tasks.storage_usage_refresh() >= 1
     assert tasks.storage_multipart_cleanup() == 0
     assert tasks.storage_health_task() >= 0
+    assert "prefetched" in tasks.storage_cache_maintain()
     db.expire_all()
     statuses = {
         t.task_name: t.last_status
         for t in db.scalars(select(ScheduledTask).where(ScheduledTask.task_name.like("storage.%")))
     }
     assert statuses == {"storage.health": "succeeded", "storage.usage_flush": "succeeded",
-                        "storage.usage_refresh": "succeeded", "storage.multipart_cleanup": "succeeded"}  # fmt: skip
+                        "storage.usage_refresh": "succeeded", "storage.multipart_cleanup": "succeeded",
+                        "storage.cache_maintain": "succeeded"}  # fmt: skip
     assert _loc(db, made["location"]["id"]).used_bytes == 3

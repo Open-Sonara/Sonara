@@ -36,6 +36,7 @@ def system_schedules(db: Session) -> list[SystemSchedule]:
         LyricsSettings,
         MaintenanceSettings,
         RecognitionSettings,
+        StorageCacheSettings,
         VersionSettings,
         VideoSettings,
         get_group,
@@ -51,6 +52,9 @@ def system_schedules(db: Session) -> list[SystemSchedule]:
     inbox = get_group(db, "inbox", InboxSettings)
     video = get_group(db, "videos", VideoSettings)
     versions = get_group(db, "versions", VersionSettings)
+    storage_cache = get_group(db, "storage_cache", StorageCacheSettings)
+    # the cache's prefetch runs every prefetch_interval_minutes; without prefetch, cleanup and reconcile run hourly
+    cache_interval = storage_cache.prefetch_interval_minutes * 60 if storage_cache.prefetch else 3600
     inbox_interval = {"continuous": 60, "every_5_minutes": 300, "hourly": 3600, "daily": 86400}.get(
         inbox.mode, 300
     )
@@ -87,6 +91,7 @@ def system_schedules(db: Session) -> list[SystemSchedule]:
         SystemSchedule("storage.usage_flush", 300),
         SystemSchedule("storage.usage_refresh", 86400),
         SystemSchedule("storage.multipart_cleanup", 86400),
+        SystemSchedule("storage.cache_maintain", cache_interval),  # prefetch, expiry, eviction, reconcile
         SystemSchedule(
             "metadata.enrich", 600, enabled=enrichment.enabled and "musicbrainz" in enrichment.providers
         ),
