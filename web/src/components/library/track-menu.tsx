@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { AudioLines, AudioWaveform, Check, Clapperboard, Fingerprint, Disc3, EyeOff, GitBranch, Radio, Scissors, Heart, ListEnd, ListMusic, ListStart, Mic2, PencilLine, Plus, Star, Tags } from "lucide-react";
+import { AudioLines, AudioWaveform, Check, Clapperboard, Fingerprint, Disc3, EyeOff, GitBranch, Radio, Scissors, ScrollText, Heart, ListEnd, ListMusic, ListStart, Mic2, PencilLine, Plus, Star, Tags } from "lucide-react";
 import type { ReactNode } from "react";
 import { toast } from "sonner";
 import { recognitionApi } from "@/lib/api/endpoints";
@@ -19,6 +19,7 @@ import { addablePlaylists } from "@/lib/playlists/sharing";
 import { hasPermission } from "@/lib/auth/permissions";
 import { useDialogStore } from "@/stores/dialog-store";
 import { useMetadataDialogStore } from "@/stores/metadata-dialog-store";
+import { useLyricsChangeStore } from "@/stores/lyrics-change-store";
 import { useMediaQuery } from "@/lib/utils/use-media-query";
 import { useTrackLiked } from "@/stores/likes-store";
 import type { MenuKit } from "./menu-kit";
@@ -113,6 +114,7 @@ export function TrackMenuItems({ kit, track, extra, inQueue = false }: { kit: Me
   const { user } = useAuth();
   const canEdit = hasPermission(user, "metadata.edit");
   const openMetadata = useMetadataDialogStore((s) => s.open);
+  const openLyricsChooser = useLyricsChangeStore((s) => s.openChooser);
   const rate = useRateTrack();
   const hide = useHideFromRecommendations();
   const genres = track.genres ?? [];
@@ -236,6 +238,11 @@ export function TrackMenuItems({ kit, track, extra, inQueue = false }: { kit: Me
       {canEdit && (
         <kit.Item onSelect={() => openMetadata({ kind: "edit-track", trackId: track.id, title: track.title })}>
           <PencilLine aria-hidden /> Edit details…
+        </kit.Item>
+      )}
+      {canEdit && (
+        <kit.Item onSelect={() => openLyricsChooser({ trackId: track.id, title: `${track.title} · ${track.artists.map((a) => a.name).join(", ")}` })}>
+          <ScrollText aria-hidden /> Change lyrics…
         </kit.Item>
       )}
       {canEdit && (

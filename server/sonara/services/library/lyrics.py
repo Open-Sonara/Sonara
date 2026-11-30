@@ -345,16 +345,7 @@ def record_local(db: Session, track: Track, audio: AudioFile, meta: AudioMetadat
 
     Returns the stored entry, if any. The session is flushed so the entry is visible to later lookups.
     """
-    candidates = [
-        found
-        for found in (
-            _found("embedded", meta.synced_lyrics, meta.lyrics),
-            _found(
-                "sidecar", meta.sidecar_lrc if meta.sidecar_lrc is not None else read_sidecar(audio), None
-            ),
-        )
-        if found is not None
-    ]
+    candidates = [found for found in local_lyrics(audio, meta) if found is not None]
     best = max(candidates, key=lambda f: _rank(f.source, f.synced), default=None)
     row = db.get(TrackLyrics, track.id)
     if row is not None and row.locked:
@@ -392,19 +383,15 @@ def record_local(db: Session, track: Track, audio: AudioFile, meta: AudioMetadat
     return row
 
 
-def reread_local(db: Session, track: Track) -> TrackLyrics | None:
-    """Read the primary file's tags and sidecar again (after a hand-edited entry is removed)."""
-    from sonara.services.library.tags import UnreadableAudio, read_metadata
-
-    row = db.get(TrackLyrics, track.id)
-    audio = db.get(AudioFile, track.primary_audio_file_id) if track.primary_audio_file_id else None
-    if audio is None:
-        sync_status(track, row)
-        return row
-    from sonara.services.library.tags import read_metadata_from
+def read_file(db: Session, track: Track) -> tuple[AudioFile, AudioMetadata] | None:
+    """The primary file and its tags, read now (None when there's no file or it can't be read)."""
+    from sonara.services.library.tags import UnreadableAudio, read_metadata, read_metadata_from
     from sonara.services.storage import media
     from sonara.services.storage.base import StorageError
 
+    audio = db.get(AudioFile, track.primary_audio_file_id) if track.primary_audio_file_id else None
+    if audio is None:
+        return None
     try:
         if media.is_remote_root(audio.library_root):
             with media.open_reader(db, audio) as fh:
@@ -412,9 +399,27 @@ def reread_local(db: Session, track: Track) -> TrackLyrics | None:
         else:
             meta = read_metadata(safe_join(Path(audio.library_root.path), audio.relative_path))
     except (UnreadableAudio, PathNotAllowed, OSError, StorageError, media.MediaUnavailable):
+        return None
+    return audio, meta
+
+
+def local_lyrics(audio: AudioFile, meta: AudioMetadata) -> tuple[Found | None, Found | None]:
+    """The lyrics in the file's tags and in its sidecar ``.lrc`` (either may be None)."""
+    embedded = _found("embedded", meta.synced_lyrics, meta.lyrics)
+    sidecar = _found(
+        "sidecar", meta.sidecar_lrc if meta.sidecar_lrc is not None else read_sidecar(audio), None
+    )
+    return embedded, sidecar
+
+
+def reread_local(db: Session, track: Track) -> TrackLyrics | None:
+    """Read the primary file's tags and sidecar again (after a hand-edited entry is removed)."""
+    read = read_file(db, track)
+    if read is None:
+        row = db.get(TrackLyrics, track.id)
         sync_status(track, row)
         return row
-    return record_local(db, track, audio, meta)
+    return record_local(db, track, *read)
 
 
 # --- LRCLIB -----------------------------------------------------------------------------------------------------
@@ -757,6 +762,13 @@ def run_pending(*, max_tracks: int = 300, budget_s: float = 270) -> dict[str, in
 def save_user(db: Session, track: Track, *, lrc: str | None, plain: str | None, instrumental: bool,
               language: str | None) -> TrackLyrics:  # fmt: skip
     """Store hand-edited lyrics (or mark the track instrumental) and lock them against automatic changes."""
+    lrc, plain = checked_text(lrc, plain, instrumental)
+    return store_locked(db, track, lrc=lrc, plain=plain, instrumental=instrumental, source="user",
+                        provider_id=None, language=(language or "").strip()[:16] or None)  # fmt: skip
+
+
+def checked_text(lrc: str | None, plain: str | None, instrumental: bool) -> tuple[str | None, str | None]:
+    """Lyrics text someone entered, normalized, or ``ValidationFailed`` when it can't be stored."""
     lrc, plain = normalize(lrc), normalize(plain)
     if instrumental and (lrc or plain):
         raise ValidationFailed({"instrumental": ["an instrumental track can't also have lyrics"]})
@@ -764,6 +776,16 @@ def save_user(db: Session, track: Track, *, lrc: str | None, plain: str | None, 
         raise ValidationFailed({"lrc": ["enter lyrics, or mark the track as instrumental"]})
     if lrc and not looks_synced(lrc):
         raise ValidationFailed({"lrc": ["each line needs an LRC timestamp such as [01:23.45]"]})
+    return lrc, plain
+
+
+def store_locked(db: Session, track: Track, *, lrc: str | None, plain: str | None, instrumental: bool,
+                 source: str, provider_id: str | None, language: str | None,
+                 offset_ms: int | None = None) -> TrackLyrics:  # fmt: skip
+    """Keep lyrics someone chose or edited, locked so lookups and rescans never replace them.
+
+    ``offset_ms`` None keeps the stored correction while the timings stay the same (and resets it when they change).
+    """
     row = _row(db, track)
     if instrumental:
         row.status, row.synced_lrc, row.plain_text, row.offset_ms = "instrumental", None, None, 0
@@ -772,8 +794,11 @@ def save_user(db: Session, track: Track, *, lrc: str | None, plain: str | None, 
             row.offset_ms = 0
         row.status, row.synced_lrc = "found", lrc
         row.plain_text = plain or (plain_from_lrc(lrc) if lrc else None)
-    row.source, row.provider_id, row.error = "user", None, None
-    row.language = (language or "").strip()[:16] or None
+        if offset_ms is not None:
+            row.offset_ms = offset_ms if lrc else 0
+    row.source, row.provider_id, row.error = source, provider_id, None
+    row.language = language
+    row.next_retry_at = None
     row.locked = True
     sync_status(track, row)
     return row

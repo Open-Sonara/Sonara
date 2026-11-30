@@ -13,7 +13,7 @@ from sonara.core.errors import Forbidden, ServiceUnavailable
 from sonara.models import LyricsContribution, Track, TrackLyrics, User
 from sonara.schemas.common import Schema, UTCDateTime
 from sonara.services import audit
-from sonara.services.library import browse, lyrics_sharing
+from sonara.services.library import browse, lyrics_candidates, lyrics_sharing
 from sonara.services.library import lyrics as service
 
 router = APIRouter(tags=["lyrics"])
@@ -32,6 +32,15 @@ class LyricLine(Schema):
     time_ms: int
     text: str
     words: list[LyricWord]  # empty when the line is timed as a whole
+
+
+def lines_of(lrc: str | None) -> list[LyricLine]:
+    """Parsed LRC as the API sends it (sorted, the file's own ``[offset:]`` applied)."""
+    return [
+        LyricLine(time_ms=line.time_ms, text=line.text,
+                  words=[LyricWord(time_ms=w.time_ms, end_ms=w.end_ms, text=w.text) for w in line.words])
+        for line in (service.parse_lrc(lrc) if lrc else [])
+    ]  # fmt: skip
 
 
 class LyricsOut(Schema):
@@ -76,15 +85,10 @@ class LyricsOut(Schema):
             return cls(track_id=track.id, status="unknown", source=None, synced=False, word_synced=False, lines=[],
                        plain=None, lrc=None, language=None, offset_ms=0, locked=False, fetched_at=None,
                        next_retry_at=None, error=None, lookup=lookup)  # fmt: skip
-        lines = service.parse_lrc(row.synced_lrc) if row.synced_lrc else []
-        out = [
-            LyricLine(time_ms=line.time_ms, text=line.text,
-                      words=[LyricWord(time_ms=w.time_ms, end_ms=w.end_ms, text=w.text) for w in line.words])
-            for line in lines
-        ]  # fmt: skip
+        out = lines_of(row.synced_lrc)
         return cls(
-            track_id=track.id, status=row.status, source=row.source, synced=bool(lines),
-            word_synced=any(line.words for line in lines), lines=out, plain=row.plain_text,
+            track_id=track.id, status=row.status, source=row.source, synced=bool(out),
+            word_synced=any(line.words for line in out), lines=out, plain=row.plain_text,
             lrc=row.synced_lrc, language=row.language, offset_ms=row.offset_ms, locked=row.locked,
             fetched_at=row.fetched_at, next_retry_at=row.next_retry_at, error=row.error, lookup=lookup,
         )  # fmt: skip
@@ -99,6 +103,54 @@ class LyricsIn(Schema):
 
 class OffsetIn(Schema):
     offset_ms: int = Field(ge=-60_000, le=60_000)
+
+
+class CandidateOut(Schema):
+    id: str  # current | embedded | sidecar | lrclib:<id>
+    source: str  # lrclib | embedded | sidecar; for current, the stored source (user | lrclib | ...)
+    current: bool
+    provider_id: str | None
+    title: str | None  # as LRCLIB has them (null for the file's own lyrics)
+    artist: str | None
+    album: str | None
+    duration_ms: int | None
+    duration_match: bool | None  # within 3 s of the track's length (null when unknown or not applicable)
+    signature: bool  # LRCLIB's exact match for the track's title, artist, album and length
+    kind: str  # word_synced | synced | plain | instrumental
+    synced: bool
+    word_synced: bool
+    instrumental: bool
+    lines: list[LyricLine]
+    plain: str | None
+    lrc: str | None
+    offset_ms: int  # the stored timing correction (current only)
+    locked: bool  # current only: a hand edit or an earlier choice
+
+    @classmethod
+    def of(cls, c: lyrics_candidates.Candidate) -> CandidateOut:
+        lines = lines_of(c.lrc)
+        return cls(id=c.id, source=c.source, current=c.current, provider_id=c.provider_id, title=c.title,
+                   artist=c.artist, album=c.album, duration_ms=c.duration_ms, duration_match=c.duration_match,
+                   signature=c.signature, kind=c.kind, synced=bool(lines),
+                   word_synced=any(line.words for line in lines), instrumental=c.instrumental, lines=lines,
+                   plain=c.plain, lrc=c.lrc, offset_ms=c.offset_ms, locked=c.locked)  # fmt: skip
+
+
+class CandidatesOut(Schema):
+    track_id: uuid.UUID
+    duration_ms: int | None  # the track's length
+    items: list[CandidateOut]
+    lrclib: str  # ok | disabled | not_searched | unavailable | error
+    lrclib_error: str | None
+
+
+class ChooseIn(Schema):
+    candidate: str = Field(min_length=1, max_length=40)
+    lrc: str | None = Field(default=None, max_length=service.MAX_CHARS)
+    plain: str | None = Field(default=None, max_length=service.MAX_CHARS)
+    instrumental: bool = False
+    offset_ms: int = Field(default=0, ge=-60_000, le=60_000)
+    language: str | None = Field(default=None, max_length=16)
 
 
 class ReportIn(Schema):
@@ -164,6 +216,41 @@ def put_lyrics(track_id: uuid.UUID, body: LyricsIn, db: DB, user: Editor, ip: Cl
                  details={"instrumental": body.instrumental, "synced": bool(row.synced_lrc)})  # fmt: skip
     db.flush()
     return LyricsOut.build(db, track, row, user)
+
+
+@router.get(
+    "/tracks/{track_id}/lyrics/candidates",
+    response_model=CandidatesOut,
+    dependencies=[Depends(no_demo("shared_changes"))],
+)
+def list_candidates(
+    track_id: uuid.UUID, db: DB, _: Editor, refresh: Annotated[bool, Query()] = False
+) -> CandidatesOut:
+    """Every lyrics the track could use (stored, the file's, LRCLIB's records). Nothing is saved."""
+    track = browse.get_track(db, track_id)
+    found = lyrics_candidates.list_for(db, track, refresh=refresh)
+    return CandidatesOut(track_id=track.id, duration_ms=track.duration_ms,
+                         items=[CandidateOut.of(c) for c in found.items], lrclib=found.lrclib,
+                         lrclib_error=found.lrclib_error)  # fmt: skip
+
+
+@router.post(
+    "/tracks/{track_id}/lyrics/choose",
+    response_model=LyricsOut,
+    dependencies=[Depends(no_demo("shared_changes"))],
+)
+def choose_lyrics(track_id: uuid.UUID, body: ChooseIn, db: DB, user: Editor, ip: ClientIP) -> LyricsOut:
+    """Make one of the candidates the track's lyrics (possibly retimed), with a timing offset, locked."""
+    track = browse.get_track(db, track_id)
+    choice = lyrics_candidates.choose(db, track, candidate_id=body.candidate, lrc=body.lrc, plain=body.plain,
+                                      instrumental=body.instrumental, offset_ms=body.offset_ms,
+                                      language=body.language)  # fmt: skip
+    audit.record(db, "lyrics.choose", actor=user, target_type="track", target_id=track.id, ip_address=ip,
+                 details={**lyrics_candidates.describe(choice.candidate), "retimed": choice.retimed,
+                          "stored_source": choice.row.source, "offset_ms": choice.row.offset_ms,
+                          "synced": bool(choice.row.synced_lrc)})  # fmt: skip
+    db.flush()
+    return LyricsOut.build(db, track, choice.row, user)
 
 
 @router.delete("/tracks/{track_id}/lyrics", response_model=LyricsOut)
