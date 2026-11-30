@@ -48,8 +48,11 @@ export function shouldAutoSwitch(link: VideoLink | null, preferVideo: boolean): 
   return Boolean(link) && preferVideo;
 }
 
-/** The privacy-enhanced YouTube embed, starting at `start` seconds, with the postMessage API for end and errors. */
-export function youtubeEmbedUrl(embedUrl: string, start: number, origin: string): string | null {
+/**
+ * The privacy-enhanced YouTube embed, starting at `start` seconds, with the postMessage API for end and errors.
+ * `muted` (Phase 32): it starts muted, which browsers always let play, while the song hands over to it.
+ */
+export function youtubeEmbedUrl(embedUrl: string, start: number, origin: string, { muted = false }: { muted?: boolean } = {}): string | null {
   let url: URL;
   try {
     url = new URL(embedUrl);
@@ -64,6 +67,7 @@ export function youtubeEmbedUrl(embedUrl: string, start: number, origin: string)
   out.searchParams.set("rel", "0");
   out.searchParams.set("enablejsapi", "1");
   out.searchParams.set("origin", origin);
+  if (muted) out.searchParams.set("mute", "1");
   if (start >= 1) out.searchParams.set("start", String(Math.floor(start)));
   return out.toString();
 }

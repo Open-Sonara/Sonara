@@ -5,10 +5,14 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import type { Video } from "@/lib/api/types";
+import type { Video, VideoLink } from "@/lib/api/types";
 import { useAuth } from "@/lib/auth/auth-provider";
+import { withProxy } from "@/lib/player/stream-recovery";
+import { videoEngine } from "@/lib/player/video-bridge";
 import { safeStorage } from "@/lib/utils/safe-storage";
-import { closeVideo, videoEnded } from "@/lib/videos/switch";
+import { VideoHandoff } from "@/lib/videos/handoff";
+import { fileSurface, youtubeSurface } from "@/lib/videos/surfaces";
+import { closeVideo, setVideoHandoff, setVideoHandoffSession, videoEnded } from "@/lib/videos/switch";
 import {
   captionPreferenceKey,
   captionTitle,
@@ -20,23 +24,45 @@ import {
   youtubeEmbedUrl,
 } from "@/lib/videos/videos";
 import { cn } from "@/lib/utils";
+import { usePlaybackSettings } from "@/stores/playback-settings-store";
 import { usePlayerStore } from "@/stores/player-store";
-import { useVideoStore, type ActiveVideo } from "@/stores/video-store";
+import { useVideoStore, type ActiveVideo, type HandoffPhase } from "@/stores/video-store";
 
 const YT_ORIGIN = "https://www.youtube-nocookie.com";
 const SPEEDS = ["0.5", "0.75", "1", "1.25", "1.5", "2"];
 
 function fallBack(seconds: number | null, why: string) {
   toast.error(`${why} The audio continues.`);
-  closeVideo(seconds, { resume: true });
+  closeVideo(seconds, { resume: true, failed: true });
+}
+
+/**
+ * Phase 32: the videos the stage hands over to and from without pausing the song: files in a <video> (precisely) and
+ * YouTube's player (best effort). Vimeo and Dailymotion keep pausing the song: their players aren't driven here.
+ */
+export function canHandOff(link: VideoLink): boolean {
+  const type = link.video.playback.type;
+  return (type === "file" || type === "youtube") && videoEngine() !== null;
 }
 
 /** YouTube's own player on the privacy-enhanced host; end and errors come back through its postMessage API. */
-function YouTubeFrame({ active, onTime }: { active: ActiveVideo; onTime: (t: number) => void }) {
+function YouTubeFrame({ active, onTime, session }: { active: ActiveVideo; onTime: (t: number) => void; session: VideoHandoff | null }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const last = useRef<number | null>(null);
+  const surface = useRef<ReturnType<typeof youtubeSurface> | null>(null);
   const playback = active.link.video.playback;
-  const src = playback.type === "youtube" ? youtubeEmbedUrl(playback.embed_url, active.startS, window.location.origin) : null;
+  // With a handoff it starts muted while the song plays on (the address doesn't change once the session is there).
+  const src = playback.type === "youtube" ? youtubeEmbedUrl(playback.embed_url, active.startS, window.location.origin, { muted: Boolean(active.handoff) }) : null;
+  useEffect(() => {
+    if (!session) return;
+    const yt = youtubeSurface((message) => frame.current?.contentWindow?.postMessage(message, YT_ORIGIN), (event) => session.event(event));
+    surface.current = yt;
+    session.attach(yt);
+    return () => {
+      session.detach(yt);
+      surface.current = null;
+    };
+  }, [session]);
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
       if (event.origin !== YT_ORIGIN || event.source !== frame.current?.contentWindow) return;
@@ -46,8 +72,10 @@ function YouTubeFrame({ active, onTime }: { active: ActiveVideo; onTime: (t: num
       } catch {
         return;
       }
-      if (data.event === "onStateChange" && data.info === 0) videoEnded();
-      else if (data.event === "onError") fallBack(last.current, "YouTube couldn’t play this video.");
+      if (!data || typeof data !== "object") return;
+      surface.current?.receive(data);
+      if (data.event === "onError") fallBack(last.current, "YouTube couldn’t play this video.");
+      else if (data.event === "onStateChange" && data.info === 0 && !surface.current) videoEnded();
       else if (data.event === "infoDelivery" && data.info && typeof data.info === "object" && "currentTime" in data.info) {
         const t = Number((data.info as { currentTime: unknown }).currentTime);
         if (Number.isFinite(t)) {
@@ -133,7 +161,11 @@ function EmbedFrame({ active, onTime }: { active: ActiveVideo; onTime: (t: numbe
   );
 }
 
-/** A file from Sonara: checks whether a converted copy is still being made (202) before handing it to <video>. */
+/**
+ * A file from Sonara: checks whether a converted copy is still being made (202) before handing it to <video>. With a
+ * handoff (Phase 32) it starts muted and the session starts, lines up and levels it; its sound then goes through the
+ * player's Web Audio graph, which needs CORS for a direct stream from storage (it falls back to `proxy=1`).
+ */
 function FileVideo({
   active,
   video,
@@ -142,6 +174,7 @@ function FileVideo({
   captionId,
   onTime,
   videoRef,
+  session,
 }: {
   active: ActiveVideo;
   video: Video;
@@ -151,9 +184,13 @@ function FileVideo({
   captionId: string | null;
   onTime: (t: number) => void;
   videoRef: React.RefObject<HTMLVideoElement | null>;
+  session: VideoHandoff | null;
 }) {
   const playback = video.playback;
-  const url = playback.type === "file" ? streamUrlWithQuality(playback.stream_url, quality) : "";
+  const handoff = Boolean(active.handoff);
+  const [proxied, setProxied] = useState(false);
+  const direct = playback.type === "file" ? streamUrlWithQuality(playback.stream_url, quality) : "";
+  const url = proxied ? withProxy(direct) : direct;
   const captions = video.captions ?? [];
   const [ready, setReady] = useState<string | null>(null);
   const [preparing, setPreparing] = useState(false);
@@ -194,8 +231,20 @@ function FileVideo({
     };
   }, [url]);
   useEffect(() => {
-    if (videoRef.current) videoRef.current.playbackRate = speed;
-  }, [speed, videoRef, ready]);
+    if (session) session.setSpeed(speed);
+    else if (videoRef.current) videoRef.current.playbackRate = speed;
+  }, [speed, videoRef, ready, session]);
+  // Phase 32: the handoff drives this element (a new one for each address, so its sound can be routed afresh).
+  useEffect(() => {
+    const el = videoRef.current;
+    if (!session || !el || !ready) return;
+    const surface = fileSurface(el, (event) => session.event(event));
+    session.attach(surface);
+    return () => {
+      session.detach(surface);
+      surface.dispose();
+    };
+  }, [session, ready, videoRef]);
   if (!ready) {
     return (
       <div className="grid size-full place-items-center p-6 text-center text-sm text-white" role="status">
@@ -208,20 +257,28 @@ function FileVideo({
   }
   return (
     <video
+      key={ready}
       ref={videoRef}
       src={ready}
       className="size-full bg-black"
       controls
       autoPlay
       playsInline
+      muted={handoff}
+      crossOrigin={handoff ? "anonymous" : undefined}
       onLoadedMetadata={(e) => {
+        if (handoff) return; // the session starts it at the song's moment
         if (startAt.current > 0) e.currentTarget.currentTime = startAt.current;
         startAt.current = 0;
         e.currentTarget.playbackRate = speed;
       }}
       onTimeUpdate={(e) => onTime(e.currentTarget.currentTime)}
-      onEnded={videoEnded}
-      onError={() => fallBack(videoRef.current?.currentTime ?? null, "The video couldn’t be played.")}
+      onEnded={handoff ? undefined : videoEnded}
+      onError={() => {
+        // A direct stream from storage without CORS can't feed Web Audio: once more, through Sonara.
+        if (handoff && !proxied) return setProxied(true);
+        fallBack(videoRef.current?.currentTime ?? null, "The video couldn’t be played.");
+      }}
       data-testid="video-file"
     >
       {captions.map((c) => (
@@ -246,26 +303,72 @@ function useCaptionChoice(video: Video) {
   return { captions, captionId, choose };
 }
 
-/** The video surface: docked or in theater mode, never playing alongside the audio. */
+/** What the stage says while the song and the video hand over. */
+function handoffStatus(phase: HandoffPhase | null, sameRecording: boolean): string | null {
+  if (phase === "loading" || phase === "syncing") return sameRecording ? "Syncing with the song…" : "Switching to the video…";
+  if (phase === "returning") return "Back to the song…";
+  return null;
+}
+
+/** The video surface: docked or in theater mode. The song hands over to it and back (Phase 32). */
 export function VideoStage() {
   const active = useVideoStore((s) => s.active);
+  // Tells openVideo that this stage can keep the song playing until the video takes over.
+  useEffect(() => {
+    setVideoHandoff(canHandOff);
+    return () => setVideoHandoff(null);
+  }, []);
   if (!active) return null;
-  return <ActiveVideoStage active={active} />;
+  return <ActiveVideoStage key={active.openId} active={active} />;
+}
+
+/** The handoff for this opening of the video, once the stage is up (null without one). */
+function useHandoff(active: ActiveVideo): VideoHandoff | null {
+  const [session, setSession] = useState<VideoHandoff | null>(null);
+  useEffect(() => {
+    const engine = videoEngine();
+    if (!active.handoff || !active.uid || !engine) return;
+    const handoff = new VideoHandoff(
+      {
+        engine,
+        player: usePlayerStore,
+        crossfadeSeconds: () => usePlaybackSettings.getState().prefs.crossfade_s,
+        sleepAfterTrack: () => usePlaybackSettings.getState().sleep?.kind === "track",
+        setPhase: (phase) => useVideoStore.getState().setPhase(phase),
+        close: () => useVideoStore.getState().close(),
+      },
+      { link: active.link, uid: active.uid },
+    );
+    setVideoHandoffSession(handoff);
+    queueMicrotask(() => setSession(handoff));
+    return () => {
+      setVideoHandoffSession(null);
+      handoff.dispose();
+    };
+  }, [active]);
+  return session;
 }
 
 function ActiveVideoStage({ active }: { active: ActiveVideo }) {
   const theater = useVideoStore((s) => s.theater);
   const setTheater = useVideoStore((s) => s.setTheater);
+  const phase = useVideoStore((s) => s.phase);
   const container = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const time = useRef<number | null>(null);
   const [quality, setQuality] = useState("original");
-  const [speed, setSpeed] = useState(1);
+  // With a handoff the video runs at the song's speed, so the two line up.
+  const [speed, setSpeed] = useState(() => (active.handoff ? (videoEngine()?.song().rate ?? 1) : 1));
   const video = active.link.video;
   const { captions, captionId, choose } = useCaptionChoice(video);
+  const session = useHandoff(active);
+  const status = active.handoff ? handoffStatus(phase, active.link.same_recording) : null;
+  const speeds = SPEEDS.includes(String(speed)) ? SPEEDS : [...SPEEDS, String(speed)].sort((a, b) => Number(a) - Number(b));
 
-  // Audio started again (from the player bar or a key): the video steps aside.
+  // Without a handoff, audio started again (from the player bar or a key) means the video steps aside. With one, the
+  // player bar controls the video.
   useEffect(() => {
+    if (active.handoff) return;
     return usePlayerStore.subscribe((s, prev) => {
       if (s.isPlaying && !prev.isPlaying) closeVideo(null, { resume: false });
     });
@@ -309,6 +412,7 @@ function ActiveVideoStage({ active }: { active: ActiveVideo }) {
         theater ? "inset-x-0 top-0 bottom-36 md:bottom-24" : "right-3 bottom-40 w-[min(28rem,calc(100vw-1.5rem))] rounded-2xl md:bottom-28",
       )}
       data-testid="video-stage"
+      data-handoff={active.handoff ? (phase ?? "loading") : "off"}
     >
       <div className="flex min-w-0 items-center gap-1 bg-black/80 px-2 py-1.5 text-white">
         <p className="min-w-0 flex-1 truncate px-1 text-sm font-medium">{video.title}</p>
@@ -332,7 +436,7 @@ function ActiveVideoStage({ active }: { active: ActiveVideo }) {
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              {SPEEDS.map((s) => (
+              {speeds.map((s) => (
                 <SelectItem key={s} value={s}>
                   {s}×
                 </SelectItem>
@@ -372,12 +476,20 @@ function ActiveVideoStage({ active }: { active: ActiveVideo }) {
         </Button>
       </div>
       <div className={cn("relative min-h-0 flex-1", !theater && "aspect-video")}>
+        {/* Over the picture (the native controls are at the bottom), so the stage doesn't change size. */}
+        <p
+          role="status"
+          className={status ? "pointer-events-none absolute top-2 left-2 z-10 max-w-[calc(100%-1rem)] truncate rounded-md bg-black/75 px-2 py-0.5 text-xs text-white" : "sr-only"}
+          data-testid="video-handoff-status"
+        >
+          {status}
+        </p>
         {video.playback.type === "youtube" ? (
-          <YouTubeFrame key={video.id} active={active} onTime={onTime} />
+          <YouTubeFrame key={video.id} active={active} onTime={onTime} session={session} />
         ) : video.playback.type === "vimeo" || video.playback.type === "dailymotion" ? (
           <EmbedFrame key={video.id} active={active} onTime={onTime} />
         ) : (
-          <FileVideo key={`${video.id}-${quality}`} active={active} video={video} quality={quality} speed={speed} captionId={captionId} onTime={onTime} videoRef={videoRef} />
+          <FileVideo key={`${video.id}-${quality}`} active={active} video={video} quality={quality} speed={speed} captionId={captionId} onTime={onTime} videoRef={videoRef} session={session} />
         )}
       </div>
     </section>
