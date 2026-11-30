@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { FormAlert } from "@/components/auth/form-alert";
 import { DemoReason } from "@/components/demo/demo-reason";
+import { ChangeLyricsButton, LyricsPreviewBar, useLyricsPreview } from "@/components/lyrics/lyrics-change";
 import { LyricsSharing } from "@/components/lyrics/lyrics-sharing";
 import { LyricsSyncEditor } from "@/components/lyrics/lyrics-sync-editor";
 import { useCanEditMetadata } from "@/components/metadata/use-metadata-actions";
@@ -152,6 +153,7 @@ export function LyricsPanel({ large = false }: { large?: boolean }) {
   const queryClient = useQueryClient();
   const canEdit = useCanEditMetadata();
   const trackId = shown?.id ?? "";
+  const previewing = useLyricsPreview(trackId);
   const lyrics = useQuery({ queryKey: queryKeys.lyrics(trackId), queryFn: () => tracksApi.lyrics(trackId), enabled: Boolean(trackId) });
   const [editing, setEditing] = useState(false);
   const [syncing, setSyncing] = useState(false);
@@ -192,6 +194,24 @@ export function LyricsPanel({ large = false }: { large?: boolean }) {
   }, [lyrics.data?.lookup, trackId, fetchMutate, fetchDemo]);
 
   if (!shown) return <EmptyState icon={Mic2} title="Nothing playing" description="Lyrics for the current track show here." />;
+  if (previewing) {
+    // Phase 32a: another candidate, following the song before it's confirmed (the stored lyrics are untouched).
+    const candidate = previewing.lyrics;
+    return (
+      <div className="grid min-w-0 gap-3" data-testid="lyrics-panel" data-view="preview">
+        <LyricsPreviewBar preview={previewing.preview} />
+        {candidate.synced && candidate.lines.length > 0 ? (
+          <SyncedLines key={previewing.preview.candidate.id} lyrics={candidate} large={large} />
+        ) : candidate.plain ? (
+          <p className={cn("whitespace-pre-line py-2 leading-relaxed", large ? "text-lg" : "text-sm")} data-testid="plain-lyrics">
+            {candidate.plain}
+          </p>
+        ) : (
+          <EmptyState icon={Mic2} title="Instrumental" description="These say the track has no lyrics." />
+        )}
+      </div>
+    );
+  }
   if (lyrics.isPending) return <Skeleton className="h-48" />;
   if (lyrics.isError) return <EmptyState icon={Mic2} title="Couldn’t load lyrics" description={errorMessage(lyrics.error)} />;
   const data = lyrics.data;
@@ -244,6 +264,7 @@ export function LyricsPanel({ large = false }: { large?: boolean }) {
       {(view === "synced" || view === "plain") && data.source && (
         <p className="text-xs text-muted-foreground">
           {LYRICS_SOURCE_LABELS[data.source] ?? data.source}
+          {data.locked && data.source !== "user" ? " · Chosen" : ""}
           {view === "synced" && data.word_synced ? " · Word by word" : ""}
           {data.language ? ` · ${data.language}` : ""}
         </p>
@@ -264,6 +285,10 @@ export function LyricsPanel({ large = false }: { large?: boolean }) {
               </Button>
             </span>
           )}
+          <ChangeLyricsButton
+            target={{ trackId, title: `${shown.title} · ${shown.artists.map((a) => a.name).join(", ")}` }}
+            hasLyrics={view === "synced" || view === "plain" || view === "instrumental"}
+          />
           <Button size="sm" variant="ghost" onClick={() => setEditing(true)}>
             <PencilLine aria-hidden /> {view === "synced" || view === "plain" ? "Edit" : "Add lyrics"}
           </Button>

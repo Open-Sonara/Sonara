@@ -37,6 +37,8 @@ import type {
   DeviceCreateRequest,
   DeviceUpdateRequest,
   Lyrics,
+  LyricsCandidates,
+  LyricsChoice,
   LyricsContribution,
   StreamInfo,
   HiddenEntityType,
@@ -487,6 +489,11 @@ export const tracksApi = {
     api.put<Lyrics>(`/tracks/${enc(id)}/lyrics`, body),
   resetLyrics: (id: string) => api.delete<Lyrics>(`/tracks/${enc(id)}/lyrics`),
   lyricsOffset: (id: string, offsetMs: number) => api.put<Lyrics>(`/tracks/${enc(id)}/lyrics/offset`, { offset_ms: offsetMs }),
+  /** Phase 32a: the lyrics the track could use (stored, the file's, LRCLIB's); nothing is saved. */
+  lyricsCandidates: (id: string, refresh = false, signal?: AbortSignal) =>
+    api.get<LyricsCandidates>(`/tracks/${enc(id)}/lyrics/candidates`, { query: { refresh: refresh || undefined }, signal }),
+  /** Phase 32a: make a candidate (possibly retimed) the track's lyrics, with a timing offset. */
+  chooseLyrics: (id: string, body: LyricsChoice) => api.post<Lyrics>(`/tracks/${enc(id)}/lyrics/choose`, body),
   /** Phase 28c: publish the lyrics to LRCLIB (public, permanent; sent in the background). */
   shareLyrics: (id: string) => api.post<LyricsContribution>(`/tracks/${enc(id)}/lyrics/share`),
   reportLyrics: (id: string, reason: string | null) => api.post<LyricsContribution>(`/tracks/${enc(id)}/lyrics/report`, { reason }),

@@ -5,6 +5,7 @@ import { ArrowDownToLine, AudioLines, Mic2, PanelRight, SlidersHorizontal, X } f
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { sendRemoteCommand, useDisplayedTrack, useRemoteDevice, useRemotePosition, useRemoteState } from "@/components/connect/use-remote";
+import { ChangeLyricsButton, LyricsPreviewBar, useLyricsPreview } from "@/components/lyrics/lyrics-change";
 import { LyricsSyncEditor } from "@/components/lyrics/lyrics-sync-editor";
 import { useCanEditMetadata } from "@/components/metadata/use-metadata-actions";
 import { LyricsDisplayFields } from "@/components/settings/lyrics-display-fields";
@@ -157,6 +158,7 @@ export function LyricsPage() {
   const [syncing, setSyncing] = useState(false);
   const openPanel = useUiStore((s) => s.openRightPanel);
   const trackId = track?.id ?? "";
+  const previewing = useLyricsPreview(trackId);
   const lyrics = useQuery({ queryKey: queryKeys.lyrics(trackId), queryFn: () => tracksApi.lyrics(trackId), enabled: Boolean(trackId) });
   const colors = useViewColors(prefs, artworkUrl(track?.artwork_url, 64));
   const view = lyrics.data ? lyricsView(lyrics.data, false) : null;
@@ -176,7 +178,15 @@ export function LyricsPage() {
           <h1 className="truncate text-sm font-semibold">{track ? track.title : "Lyrics"}</h1>
           {track && <p className="truncate text-xs opacity-75">{track.artists.map((a) => a.name).join(", ")}</p>}
         </div>
-        {canEdit && !remote && track && (view === "synced" || view === "plain") && (
+        {canEdit && track && !previewing && (
+          <ChangeLyricsButton
+            iconOnly
+            className="hover:bg-current/10"
+            target={{ trackId, title: `${track.title} · ${track.artists.map((a) => a.name).join(", ")}` }}
+            hasLyrics={view === "synced" || view === "plain" || view === "instrumental"}
+          />
+        )}
+        {canEdit && !remote && track && !previewing && (view === "synced" || view === "plain") && (
           <Button variant="ghost" size="icon" aria-label="Sync these lyrics" title="Sync these lyrics" className="hover:bg-current/10" onClick={() => setSyncing(true)}>
             <AudioLines aria-hidden />
           </Button>
@@ -208,8 +218,24 @@ export function LyricsPage() {
         </Button>
       </div>
 
+      {previewing && (
+        <div className={cn("sticky top-[3.75rem] z-10 -mx-2 px-2 pb-2", !colors && "bg-card")} style={colors ? { backgroundColor: colors.background } : undefined}>
+          <LyricsPreviewBar preview={previewing.preview} className="static text-foreground" />
+        </div>
+      )}
       {!track ? (
         <EmptyState icon={Mic2} title="Nothing playing" description="Play something and its lyrics show here." />
+      ) : previewing ? (
+        previewing.lyrics.synced && previewing.lyrics.lines.length > 0 ? (
+          <PageLines key={`preview-${previewing.preview.candidate.id}`} lyrics={previewing.lyrics} prefs={prefs} />
+        ) : (
+          <p
+            className={cn("whitespace-pre-line py-12 font-bold leading-snug tracking-tight", LYRICS_SIZES.find((s) => s.value === prefs.size)?.className, prefs.align === "center" && "text-center")}
+            data-testid="lyrics-page-plain"
+          >
+            {previewing.lyrics.plain ?? "These say the track has no lyrics."}
+          </p>
+        )
       ) : lyrics.isPending ? (
         <div className="grid gap-4 py-16">
           {[0, 1, 2, 3].map((i) => (

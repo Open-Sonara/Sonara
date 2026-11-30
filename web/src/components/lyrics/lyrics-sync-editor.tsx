@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Check, Gauge, Keyboard, Minus, Pause, Play, Plus, RotateCcw, Undo2 } from "lucide-react";
+import { ArrowLeft, Check, Gauge, Keyboard, Pause, Play, RotateCcw, Undo2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { LyricLineText, useLyricsClock } from "@/components/player/lyric-line-text";
@@ -18,21 +18,25 @@ import {
   clearFrom,
   compensate,
   counts,
+  describeSelection,
   docFromLyrics,
   docText,
   firstUnmarked,
   isDone,
   markEnd,
   markStart,
-  nudge,
+  moveSelection,
   previewLines,
+  replayRange,
   resumeAt,
   retext,
-  shiftAll,
+  setEdge,
   stamp,
   toLrc,
   type Cursor,
+  type Edge,
   type MarkStyle,
+  type Selection,
   type SyncDoc,
   type SyncMode,
 } from "@/lib/lyrics/sync";
@@ -43,6 +47,7 @@ import { formatDuration } from "@/lib/utils/format";
 import { effectiveSpeed, usePlaybackSettings } from "@/stores/playback-settings-store";
 import { selectCurrentEntry, usePlayerStore } from "@/stores/player-store";
 import { LatencyCalibration } from "./latency-calibration";
+import { HoldFill, SyncFixer, SyncTimeline } from "./sync-timeline";
 import { useDeviceWords } from "@/lib/desktop/use-device-words";
 
 type Step = "text" | "sync" | "review";
@@ -93,10 +98,17 @@ function typing(target: EventTarget | null): boolean {
   return Boolean(el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable));
 }
 
+function inStrip(target: EventTarget | null): boolean {
+  const el = target as Element | null;
+  return Boolean(el && typeof el.closest === "function" && el.closest("[data-sync-strip]"));
+}
+
 /**
  * Sync lyrics while the song plays: press (and, holding, let go of) a key of your choice for each line or word.
  * Text first, then syncing with the song slowed down if you like, then a review to fix and preview before saving.
- * The song is the one playing in this browser; the result is saved as hand-edited enhanced LRC.
+ * While a word is held, it fills up and the timeline under the lines draws it growing at the playhead; marks can be
+ * selected there or in the list, nudged, dragged and replayed. The song is the one playing in this browser; the
+ * result is saved as hand-edited enhanced LRC (or through `save`, for lyrics chosen in the preview).
  */
 export function LyricsSyncEditor({
   trackId,
@@ -105,6 +117,7 @@ export function LyricsSyncEditor({
   open,
   onOpenChange,
   onSaved,
+  save: saveWith,
 }: {
   trackId: string;
   trackTitle: string;
@@ -112,6 +125,8 @@ export function LyricsSyncEditor({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onSaved?: (saved: Lyrics) => void;
+  /** Saves the LRC instead of the usual hand edit (lyrics chosen in the preview keep where they came from). */
+  save?: (lrc: string) => Promise<Lyrics>;
 }) {
   const queryClient = useQueryClient();
   const [settings, setSettings] = useState<SavedSettings>(() => (typeof window === "undefined" ? DEFAULTS : loadSettings()));
@@ -121,9 +136,12 @@ export function LyricsSyncEditor({
   const [cursor, setCursor] = useState<Cursor>({ line: 0, word: 0 });
   const [history, setHistory] = useState<{ doc: SyncDoc; cursor: Cursor }[]>([]);
   const [held, setHeld] = useState<Cursor | null>(null);
+  const [heldSince, setHeldSince] = useState(0);
   const [capturing, setCapturing] = useState(false);
   const [calibrating, setCalibrating] = useState(false);
-  const [selected, setSelected] = useState<{ line: number; word: number | null } | null>(null);
+  const [selected, setSelected] = useState<Selection | null>(null);
+  const [announcement, setAnnouncement] = useState("");
+  const replaying = useRef<{ from: number; to: number; armed: boolean } | null>(null);
   const speedOverride = usePlaybackSettings((s) => s.speedOverride);
   const setSpeedOverride = usePlaybackSettings((s) => s.setSpeedOverride);
   const currentId = usePlayerStore((s) => selectCurrentEntry(s)?.track.id ?? null);
@@ -153,6 +171,22 @@ export function LyricsSyncEditor({
     if (open && onTrack && isPlaying && duration > 0 && currentTime >= duration - 0.4) pause();
   }, [open, onTrack, isPlaying, currentTime, duration, pause]);
 
+  // Replaying a line stops a little after it (once playback has reached the line).
+  useEffect(() => {
+    const range = replaying.current;
+    if (!range) return;
+    const at = currentTime * 1000;
+    if (!range.armed) {
+      if (isPlaying && at >= range.from - 250 && at < range.to) range.armed = true;
+      return;
+    }
+    if (!isPlaying) replaying.current = null;
+    else if (at >= range.to) {
+      replaying.current = null;
+      pause();
+    }
+  }, [currentTime, isPlaying, pause]);
+
   const record = () => setHistory((h) => [...h.slice(-HISTORY + 1), { doc, cursor }]);
 
   const markTime = () => {
@@ -171,8 +205,13 @@ export function LyricsSyncEditor({
     record();
     const result = markStart(doc, cursor, t, mode, style);
     setDoc(result.doc);
-    if (mode === "words" && style === "hold") setHeld(cursor);
+    if (mode === "words" && style === "hold") {
+      setHeld(cursor);
+      setHeldSince(performance.now());
+    }
     setCursor(result.cursor);
+    // Announced once a line is done, not on every word.
+    if (result.cursor.line !== cursor.line) setAnnouncement(`Line ${cursor.line + 1} marked.`);
   };
 
   const release = () => {
@@ -189,6 +228,29 @@ export function LyricsSyncEditor({
     setDoc(last.doc);
     setCursor(last.cursor);
     setHeld(null);
+  };
+
+  /** A fix to the marks (undoable), announced politely. */
+  const fix = (next: SyncDoc, note: string) => {
+    if (next === doc) return;
+    record();
+    setDoc(next);
+    setAnnouncement(note);
+  };
+  const fixEdge = (sel: Selection, edge: Edge, ms: number) => {
+    const next = setEdge(doc, sel, edge, ms);
+    fix(next, describeSelection(next, sel));
+  };
+  const fixMove = (sel: Selection, delta: number) => {
+    const next = moveSelection(doc, sel, delta);
+    fix(next, describeSelection(next, sel));
+  };
+  const replay = (line: number) => {
+    const range = replayRange(doc, line);
+    if (!range || !onTrack) return;
+    replaying.current = { ...range, armed: false };
+    seek(range.from / 1000);
+    play();
   };
 
   const syncFrom = (line: number) => {
@@ -214,6 +276,8 @@ export function LyricsSyncEditor({
         return;
       }
       if (typing(e.target)) return;
+      // The timeline's marks and edges use the arrow keys themselves.
+      if (inStrip(e.target) && (e.code === "ArrowLeft" || e.code === "ArrowRight")) return;
       if (e.code === settings.key) {
         e.preventDefault();
         e.stopPropagation();
@@ -255,7 +319,7 @@ export function LyricsSyncEditor({
   };
 
   const save = useMutation({
-    mutationFn: () => tracksApi.saveLyrics(trackId, { lrc: toLrc(doc, mode), language: lyrics?.language ?? null }),
+    mutationFn: () => (saveWith ? saveWith(toLrc(doc, mode)) : tracksApi.saveLyrics(trackId, { lrc: toLrc(doc, mode), language: lyrics?.language ?? null })),
     onSuccess: (saved) => {
       queryClient.setQueryData(queryKeys.lyrics(trackId), saved);
       toast.success(saved.word_synced ? "Saved: these lyrics now light up word by word" : "Synced lyrics saved", {
@@ -301,7 +365,7 @@ export function LyricsSyncEditor({
             onSettings={update}
           />
         ) : step === "sync" ? (
-          <div className="grid min-h-0 flex-1 gap-3">
+          <div className="grid min-h-0 flex-1 gap-3 overflow-y-auto">
             <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Playback">
               <Button size="icon" variant="outline" aria-label={isPlaying ? "Pause" : "Play"} onClick={togglePlay} disabled={!onTrack}>
                 {isPlaying ? <Pause aria-hidden /> : <Play aria-hidden />}
@@ -334,7 +398,23 @@ export function LyricsSyncEditor({
                 : `Press ${keyLabel(settings.key)} as each line starts.`}{" "}
               Backspace undoes, Enter plays or pauses, the arrow keys go back or forward 3 s.
             </p>
-            <SyncLines doc={doc} cursor={cursor} held={held} mode={mode} onSyncFrom={syncFrom} disabled={!onTrack} />
+            <SyncTimeline
+              trackId={trackId}
+              doc={doc}
+              mode={mode}
+              style={style}
+              held={held ? { cursor: held, since: heldSince } : null}
+              selected={selected}
+              playing={isPlaying}
+              durationMs={duration * 1000}
+              disabled={!onTrack}
+              onSelect={setSelected}
+              onEdge={fixEdge}
+              onMove={fixMove}
+              onSeek={(ms) => seek(ms / 1000)}
+            />
+            <SyncFixer doc={doc} mode={mode} selected={selected} onChange={fix} onSelect={setSelected} onReplay={replay} disabled={!onTrack} />
+            <SyncLines doc={doc} cursor={cursor} held={held} heldSince={heldSince} mode={mode} selected={selected} onSelect={setSelected} onSyncFrom={syncFrom} disabled={!onTrack} />
             <Button
               size="lg"
               className="h-16 select-none text-base touch-none"
@@ -348,6 +428,7 @@ export function LyricsSyncEditor({
               onPointerCancel={release}
               onKeyDown={(e) => e.preventDefault()}
               data-testid="sync-mark"
+              data-held={held ? "true" : undefined}
             >
               {isDone(doc, cursor)
                 ? "Every line is marked"
@@ -355,7 +436,9 @@ export function LyricsSyncEditor({
                   ? "Press to start the song"
                   : mode === "words"
                     ? style === "hold"
-                      ? "Hold while the word is sung"
+                      ? held
+                        ? `Marking “${doc.lines[held.line]?.words[held.word]?.text.trim() ?? ""}”: let go when it ends`
+                        : "Hold while the word is sung"
                       : "Tap as the word starts"
                     : "Tap as the line starts"}
             </Button>
@@ -364,17 +447,29 @@ export function LyricsSyncEditor({
             </p>
           </div>
         ) : (
-          <ReviewStep
-            doc={doc}
-            mode={mode}
-            selected={selected}
-            onSelect={setSelected}
-            onChange={(next) => {
-              record();
-              setDoc(next);
-            }}
-          />
+          <div className="grid min-h-0 flex-1 gap-3 overflow-y-auto">
+            <SyncTimeline
+              trackId={trackId}
+              doc={doc}
+              mode={mode}
+              style={style}
+              held={null}
+              selected={selected}
+              playing={isPlaying}
+              durationMs={duration * 1000}
+              disabled={!onTrack}
+              onSelect={setSelected}
+              onEdge={fixEdge}
+              onMove={fixMove}
+              onSeek={(ms) => seek(ms / 1000)}
+            />
+            <SyncFixer doc={doc} mode={mode} selected={selected} onChange={fix} onSelect={setSelected} onReplay={replay} allowEverything disabled={!onTrack} />
+            <ReviewStep doc={doc} mode={mode} selected={selected} onSelect={setSelected} onReplay={replay} />
+          </div>
         )}
+        <p className="sr-only" aria-live="polite" data-testid="sync-announcer">
+          {announcement}
+        </p>
 
         {!calibrating && (
           <DialogFooter className="gap-2 sm:justify-between">
@@ -474,14 +569,20 @@ function SyncLines({
   doc,
   cursor,
   held,
+  heldSince,
   mode,
+  selected,
+  onSelect,
   onSyncFrom,
   disabled,
 }: {
   doc: SyncDoc;
   cursor: Cursor;
   held: Cursor | null;
+  heldSince: number;
   mode: SyncMode;
+  selected: Selection | null;
+  onSelect: (sel: Selection | null) => void;
   onSyncFrom: (line: number) => void;
   disabled: boolean;
 }) {
@@ -496,25 +597,45 @@ function SyncLines({
         const current = i === cursor.line;
         return (
           <li key={i} data-line={i} className={cn("group flex items-start gap-2 rounded-lg px-2 py-1", current && "bg-accent")} aria-current={current ? "true" : undefined}>
-            <span className="w-14 shrink-0 pt-1 text-xs tabular-nums text-muted-foreground">{line.start !== null ? stamp(line.start).slice(1, -1) : "—"}</span>
+            {line.start !== null ? (
+              <button
+                type="button"
+                className={cn(
+                  "w-14 shrink-0 rounded pt-1 text-left text-xs tabular-nums text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
+                  selected?.line === i && selected.word === null && "bg-primary text-primary-foreground hover:text-primary-foreground",
+                )}
+                onClick={() => onSelect(selected?.line === i && selected.word === null ? null : { line: i, word: null })}
+                aria-label={`Select line ${i + 1}, at ${stamp(line.start).slice(1, -1)}`}
+                aria-pressed={selected?.line === i && selected.word === null}
+              >
+                {stamp(line.start).slice(1, -1)}
+              </button>
+            ) : (
+              <span className="w-14 shrink-0 pt-1 text-xs tabular-nums text-muted-foreground">—</span>
+            )}
             <span className={cn("min-w-0 flex-1", current ? "text-lg font-semibold" : "text-sm", i > cursor.line && "text-muted-foreground")}>
               {mode === "words"
                 ? line.words.map((w, j) => {
                     const isNext = current && j === cursor.word;
                     const isHeld = held?.line === i && held.word === j;
+                    const isSelected = selected?.line === i && selected.word === j;
                     return (
                       <span
                         key={j}
                         className={cn(
-                          "rounded px-0.5",
+                          "relative rounded px-0.5",
                           w.start !== null && "text-foreground",
-                          isHeld && "bg-primary text-primary-foreground",
+                          isHeld && "ring-2 ring-primary",
+                          isSelected && !isHeld && "bg-primary/20 ring-1 ring-primary",
                           isNext && !isHeld && "underline decoration-2 underline-offset-4",
-                          w.start === null && !isNext && "opacity-60",
+                          w.start === null && !isNext && !isHeld && "opacity-60",
                         )}
+                        onClick={w.start !== null && !isHeld ? () => onSelect(isSelected ? null : { line: i, word: j }) : undefined}
                         data-marked={w.start !== null ? "true" : undefined}
+                        data-recording={isHeld ? "true" : undefined}
                       >
-                        {w.text}
+                        {isHeld && <HoldFill since={heldSince} text={w.text} />}
+                        <span className="relative">{w.text}</span>
                       </span>
                     );
                   })
@@ -542,42 +663,24 @@ function ReviewStep({
   mode,
   selected,
   onSelect,
-  onChange,
+  onReplay,
 }: {
   doc: SyncDoc;
   mode: SyncMode;
-  selected: { line: number; word: number | null } | null;
-  onSelect: (s: { line: number; word: number | null } | null) => void;
-  onChange: (doc: SyncDoc) => void;
+  selected: Selection | null;
+  onSelect: (s: Selection | null) => void;
+  onReplay: (line: number) => void;
 }) {
   const currentTime = usePlayerStore((s) => s.currentTime);
   const isPlaying = usePlayerStore((s) => s.isPlaying);
-  const { seek, play } = usePlayerStore.getState();
   const lines = useMemo(() => previewLines(doc, mode), [doc, mode]);
   const previewRef = useRef<HTMLOListElement>(null);
   const active = activeLineIndex(lines, currentTime * 1000);
   useLyricsClock(previewRef, currentTime, isPlaying, 0, true);
   const prefs = useMemo(() => ({ word_highlight: true, estimate_words: false }), []);
-  const steps = [-100, -10, 10, 100];
-  const label = selected ? (selected.word === null ? `line ${selected.line + 1}` : `“${doc.lines[selected.line]?.words[selected.word]?.text.trim()}”`) : "everything";
-  const move = (delta: number) => onChange(selected ? nudge(doc, selected.line, selected.word, delta) : shiftAll(doc, delta));
   return (
-    <div className="grid min-h-0 flex-1 gap-3 sm:grid-cols-2">
+    <div className="grid gap-3 sm:grid-cols-2">
       <div className="grid min-h-0 content-start gap-2">
-        <div className="flex flex-wrap items-center gap-1" role="group" aria-label={`Move ${label}`}>
-          <span className="mr-1 text-xs text-muted-foreground">Move {label}</span>
-          {steps.map((d) => (
-            <Button key={d} size="sm" variant="outline" onClick={() => move(d)} aria-label={`${d > 0 ? "Later" : "Earlier"} by ${Math.abs(d)} ms`}>
-              {d < 0 ? <Minus aria-hidden /> : <Plus aria-hidden />}
-              {Math.abs(d)}
-            </Button>
-          ))}
-          {selected && (
-            <Button size="sm" variant="ghost" onClick={() => onSelect(null)}>
-              All
-            </Button>
-          )}
-        </div>
         <ol className="grid max-h-[46dvh] gap-1 overflow-y-auto rounded-xl border p-2" aria-label="Timings" data-testid="sync-review">
           {doc.lines.map((line, i) => (
             <li key={i} className="grid gap-1 rounded-lg px-2 py-1 hover:bg-accent/60">
@@ -587,20 +690,12 @@ function ReviewStep({
                   className={cn("w-16 rounded text-left text-xs tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-ring", selected?.line === i && selected.word === null && "bg-primary text-primary-foreground")}
                   onClick={() => onSelect({ line: i, word: null })}
                   aria-label={`Select line ${i + 1}`}
+                  aria-pressed={selected?.line === i && selected.word === null}
                 >
                   {line.start !== null ? stamp(line.start).slice(1, -1) : "no time"}
                 </button>
                 <span className="min-w-0 flex-1 truncate text-sm">{line.text}</span>
-                <Button
-                  size="icon-sm"
-                  variant="ghost"
-                  aria-label={`Play from line ${i + 1}`}
-                  disabled={line.start === null}
-                  onClick={() => {
-                    seek(Math.max(0, (line.start ?? 0) - 1000) / 1000);
-                    play();
-                  }}
-                >
+                <Button size="icon-sm" variant="ghost" aria-label={`Play line ${i + 1}`} disabled={line.start === null} onClick={() => onReplay(i)}>
                   <Play aria-hidden />
                 </Button>
               </div>
@@ -611,6 +706,8 @@ function ReviewStep({
                       key={j}
                       type="button"
                       onClick={() => onSelect({ line: i, word: j })}
+                      disabled={w.start === null}
+                      aria-pressed={selected?.line === i && selected.word === j}
                       className={cn(
                         "rounded border px-1 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring",
                         selected?.line === i && selected.word === j && "border-primary bg-primary text-primary-foreground",

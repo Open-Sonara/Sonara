@@ -4,20 +4,29 @@ import {
   clearFrom,
   compensate,
   counts,
+  describeSelection,
   docFromLyrics,
   docFromText,
+  edgeTime,
   firstUnmarked,
   markEnd,
   markStart,
   measuredLatency,
+  moveSelection,
   nudge,
+  nudgeEdge,
   previewLines,
+  replayRange,
   resumeAt,
   retext,
+  segments,
+  setEdge,
   shiftAll,
   stamp,
   toLrc,
+  wordEnd,
   type Cursor,
+  type Selection,
   type SyncDoc,
 } from "./sync";
 
@@ -128,5 +137,96 @@ describe("timing helpers", () => {
     const taps = [1300, 1900, 2620, 3290, 4010, 4700];
     expect(measuredLatency(clicks, taps)).toBe(205);
     expect(measuredLatency(clicks, [1300, 1900])).toBeNull();
+  });
+});
+
+describe("fixing marks", () => {
+  /** "Hello world" held (with a gap between the words), then "Again" tapped. */
+  const held = (): SyncDoc => ({
+    lines: [
+      {
+        text: "Hello world",
+        start: 1000,
+        words: [
+          { text: "Hello ", start: 1000, end: 1300 },
+          { text: "world", start: 1600, end: 2200 },
+        ],
+      },
+      { text: "Again and again", start: 5000, words: [{ text: "Again ", start: 5000, end: 5400 }, { text: "and ", start: 5400, end: 5600 }, { text: "again", start: 5600, end: null }] },
+    ],
+  });
+
+  it("lists marks as segments: own ends, the next word's start, or a little later", () => {
+    const doc = held();
+    expect(segments(doc, "words").map((s) => [s.line, s.word, s.start, s.end, s.endMarked])).toEqual([
+      [0, 0, 1000, 1300, true],
+      [0, 1, 1600, 2200, true],
+      [1, 0, 5000, 5400, true],
+      [1, 1, 5400, 5600, true],
+      [1, 2, 5600, 7100, false], // the last word without an end: 1.5 s at most
+    ]);
+    expect(segments(doc, "words", 0, 0, { line: 0, word: 1 }).map((s) => s.word)).toEqual([0]); // the held word is drawn growing instead
+    expect(segments(doc, "lines").map((s) => [s.start, s.end])).toEqual([[1000, 5000], [5000, 9000]]);
+    expect(wordEnd(doc, 1, 2)).toBe(7100);
+  });
+
+  it("nudges a start or end without passing its neighbours", () => {
+    const doc = held();
+    const sel: Selection = { line: 0, word: 1 };
+    expect(edgeTime(nudgeEdge(doc, sel, "start", -100), sel, "start")).toBe(1500);
+    expect(nudgeEdge(doc, sel, "start", -1000).lines[0].words[1].start).toBe(1001); // after "Hello" starts…
+    expect(nudgeEdge(doc, sel, "start", -1000).lines[0].words[0].end).toBe(1001); // …which then ends there, not overlapping
+    expect(nudgeEdge(doc, sel, "start", 5000).lines[0].words[1].start).toBe(2199); // before its own end
+    expect(nudgeEdge(doc, sel, "end", 10).lines[0].words[1].end).toBe(2210);
+    expect(nudgeEdge(doc, sel, "end", -5000).lines[0].words[1].end).toBe(1601);
+    expect(nudgeEdge(doc, { line: 0, word: 0 }, "end", 1000).lines[0].words[0].end).toBe(1600); // up to where "world" starts
+    // The first word's start is the line's start.
+    expect(nudgeEdge(doc, { line: 0, word: 0 }, "start", -10).lines[0].start).toBe(990);
+    expect(doc.lines[0].words[1].start).toBe(1600); // the document passed in isn't changed
+  });
+
+  it("moves a boundary two tapped words share for both", () => {
+    const doc = held();
+    const moved = nudgeEdge(doc, { line: 1, word: 1 }, "start", 100);
+    expect(moved.lines[1].words.map((w) => [w.start, w.end])).toEqual([[5000, 5500], [5500, 5600], [5600, null]]);
+    const ended = nudgeEdge(doc, { line: 1, word: 0 }, "end", -100);
+    expect(ended.lines[1].words.map((w) => [w.start, w.end])).toEqual([[5000, 5300], [5300, 5600], [5600, null]]);
+  });
+
+  it("drags edges to a time, and lines move with their first and last words", () => {
+    const doc = held();
+    expect(setEdge(doc, { line: 0, word: 1 }, "end", 2512.6).lines[0].words[1].end).toBe(2513);
+    const line = setEdge(doc, { line: 0, word: null }, "start", 900);
+    expect([line.lines[0].start, line.lines[0].words[0].start]).toEqual([900, 900]);
+    const lineEnd = setEdge(doc, { line: 1, word: null }, "end", 6400);
+    expect(lineEnd.lines[1].words[2].end).toBe(6400);
+    expect(edgeTime(doc, { line: 1, word: null }, "end")).toBe(7100);
+    // A line synced by line only (no word times) just starts elsewhere.
+    const lines = docFromText("a b\nc d");
+    lines.lines[0].start = 1000;
+    expect(setEdge(lines, { line: 0, word: null }, "start", 1234).lines[0].start).toBe(1234);
+    expect(setEdge(lines, { line: 1, word: null }, "start", 1234)).toBe(lines); // not marked: nothing to move
+  });
+
+  it("moves a whole word or line, keeping a word's length and an unmarked end unmarked", () => {
+    const doc = held();
+    const word = moveSelection(doc, { line: 0, word: 1 }, 100);
+    expect([word.lines[0].words[1].start, word.lines[0].words[1].end]).toEqual([1700, 2300]);
+    const back = moveSelection(doc, { line: 0, word: 1 }, -100);
+    expect([back.lines[0].words[1].start, back.lines[0].words[1].end]).toEqual([1500, 2100]);
+    const open = moveSelection(doc, { line: 1, word: 2 }, 50);
+    expect([open.lines[1].words[2].start, open.lines[1].words[2].end, open.lines[1].words[1].end]).toEqual([5650, null, 5650]);
+    const line = moveSelection(doc, { line: 1, word: null }, -1000);
+    expect(line.lines[1].start).toBe(4000);
+    expect(line.lines[1].words.map((w) => w.start)).toEqual([4000, 4400, 4600]);
+  });
+
+  it("replays a line from a little before it to a little after its end, and describes marks", () => {
+    const doc = held();
+    expect(replayRange(doc, 0)).toEqual({ from: 0, to: 2600 });
+    expect(replayRange(doc, 1)).toEqual({ from: 4000, to: 7500 });
+    expect(replayRange(docFromText("x"), 0)).toBeNull();
+    expect(describeSelection(doc, { line: 0, word: 1 })).toBe("“world” 1.60–2.20 s");
+    expect(describeSelection(doc, { line: 1, word: null })).toBe("line 2 5.00–7.10 s");
   });
 });

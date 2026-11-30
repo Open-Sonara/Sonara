@@ -13,6 +13,7 @@ import { DesktopIntegration } from "@/components/desktop/desktop-integration";
 import { usePlayerShortcuts } from "@/components/player/use-player-shortcuts";
 import { AutoplayContinuation, RadioContinuation } from "@/components/discovery/radio";
 import { LyricsPrefsSync } from "@/components/player/use-lyrics-prefs";
+import { LyricsChangeHost } from "@/components/lyrics/lyrics-change";
 import { MetadataDialogs } from "@/components/metadata/metadata-dialogs";
 import { PlaylistDialogs } from "@/components/playlists/playlist-dialogs";
 import { StorageDialogs } from "@/components/storage/storage-menu";
@@ -109,6 +110,7 @@ function Shell({ children }: { children: ReactNode }) {
       <RadioContinuation />
       <AutoplayContinuation />
       <LyricsPrefsSync />
+      <LyricsChangeHost />
       <QueueSync />
       <QueueFreshness />
       <ConnectBridge />

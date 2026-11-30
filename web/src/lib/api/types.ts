@@ -2104,6 +2104,55 @@ export interface Lyrics {
   can_report: boolean;
 }
 
+/** Phase 32a: lyrics a track could use (`GET /tracks/{id}/lyrics/candidates`); listing saves nothing. */
+export interface LyricsCandidate {
+  /** `current` | `embedded` | `sidecar` | `lrclib:<id>`. */
+  id: string;
+  /** Where the lyrics come from; for `current`, the stored source. */
+  source: "lrclib" | "embedded" | "sidecar" | "user" | "lrclib_original";
+  current: boolean;
+  provider_id: string | null;
+  /** As LRCLIB has them (null for the file's own lyrics). */
+  title: string | null;
+  artist: string | null;
+  album: string | null;
+  duration_ms: number | null;
+  /** Within 3 s of the track's length (null when either is unknown). */
+  duration_match: boolean | null;
+  /** LRCLIB's exact match for the track's title, artist, album and length. */
+  signature: boolean;
+  kind: "word_synced" | "synced" | "plain" | "instrumental";
+  synced: boolean;
+  word_synced: boolean;
+  instrumental: boolean;
+  lines: LyricsLine[];
+  plain: string | null;
+  lrc: string | null;
+  /** The stored timing correction (current only). */
+  offset_ms: number;
+  /** Current only: a hand edit or an earlier choice. */
+  locked: boolean;
+}
+
+export interface LyricsCandidates {
+  track_id: UUID;
+  /** The track's length. */
+  duration_ms: number | null;
+  items: LyricsCandidate[];
+  lrclib: "ok" | "disabled" | "not_searched" | "unavailable" | "error";
+  lrclib_error: string | null;
+}
+
+/** `POST /tracks/{id}/lyrics/choose`: without text the candidate is kept as it is. */
+export interface LyricsChoice {
+  candidate: string;
+  lrc?: string | null;
+  plain?: string | null;
+  instrumental?: boolean;
+  offset_ms: number;
+  language?: string | null;
+}
+
 export interface LyricsContribution {
   id: UUID;
   kind: "publish" | "report";
