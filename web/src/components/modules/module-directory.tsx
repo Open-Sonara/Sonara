@@ -62,9 +62,12 @@ function NotConfigured() {
     <div className="grid gap-3 text-sm" data-testid="directory-not-configured">
       <p className="font-medium">No module directory is configured, so modules are registered by their manifest address.</p>
       <p className="text-muted-foreground text-pretty">
-        To browse modules (and themes and templates) here, an administrator sets <code className="font-mono text-xs">{DIRECTORY_SETTINGS.registry}</code> with{" "}
-        <code className="font-mono text-xs">SONARA_REGISTRY_PUBLIC_KEY</code> and <code className="font-mono text-xs">SONARA_OFFICIAL_PUBLIC_KEY</code> on the server. The older{" "}
-        <code className="font-mono text-xs">{DIRECTORY_SETTINGS.official}</code> and <code className="font-mono text-xs">{DIRECTORY_SETTINGS.community}</code> still work.
+        To browse modules (and themes and templates) here, set the Sonara registry under{" "}
+        <a href="#directory-settings" className="text-brand-text underline-offset-4 hover:underline">
+          Directory addresses
+        </a>{" "}
+        below (“Fill in the Sonara registry” enters the project’s address and keys). On the server, <code className="font-mono text-xs">{DIRECTORY_SETTINGS.registry}</code> with{" "}
+        <code className="font-mono text-xs">SONARA_REGISTRY_PUBLIC_KEY</code> and <code className="font-mono text-xs">SONARA_OFFICIAL_PUBLIC_KEY</code> does the same.
       </p>
       <dl className="grid gap-2">
         <div className="grid gap-0.5">

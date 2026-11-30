@@ -692,6 +692,25 @@ class ServiceKeyStore(_Group):
     secrets: dict[str, str] = Field(default_factory=dict)
 
 
+class DirectoryOverride(BaseModel):
+    """One module directory set on the page: its address (None: off) and keys."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    url: str | None = Field(default=None, max_length=500)
+    public_key: str | None = Field(default=None, max_length=500)
+    official_public_key: str | None = Field(default=None, max_length=500)  # the Sonara registry only
+
+
+class ModuleDirectoryStore(_Group):
+    """Module directories set in Settings → Modules → Directory (internal; see ``services.modules.directory_settings``).
+    A directory listed here replaces its environment variables; the others follow them."""
+
+    directories: dict[Literal["registry", "official", "community"], DirectoryOverride] = Field(
+        default_factory=dict
+    )
+
+
 class SetupState(_Group):
     completed: bool = False
     completed_at: str | None = None
@@ -731,6 +750,7 @@ _INTERNAL_GROUPS: dict[str, type[_Group]] = {
     "setup": SetupState,
     "update_state": UpdateState,
     "service_keys": ServiceKeyStore,
+    "module_directories": ModuleDirectoryStore,
 }
 
 

@@ -14,7 +14,8 @@ documentation links, supported Sonara versions, the security review status, cate
 the manifest address with its SHA-256 checksum. Each directory has its own address and key
 (``SONARA_OFFICIAL_MODULES_URL``/``_PUBLIC_KEY``, ``SONARA_COMMUNITY_MODULES_URL``/``_PUBLIC_KEY``). With a key
 set, the index must carry a valid Ed25519 signature (``<index url>.sig``), and releases may carry their own
-manifest signatures.
+manifest signatures. Administrators can set every directory on the website instead of these variables
+(``directory_settings``: a directory saved there replaces its variables).
 
 Sonara never installs or updates a module by itself. An administrator picks a release; Sonara downloads its
 manifest, checks the checksum (and signature), and registers it like any other module: switched off, with its
@@ -40,11 +41,11 @@ from sqlalchemy.orm import Session
 
 from sonara import __version__
 from sonara.core import outbound
-from sonara.core.config import get_settings
 from sonara.core.errors import Conflict, NotFound, ValidationFailed
 from sonara.core.redis import get_redis
 from sonara.models import Module, User
 from sonara.services import audit
+from sonara.services.modules import directory_settings
 from sonara.services.modules import manifest as mf
 from sonara.services.modules import service as svc
 
@@ -188,26 +189,22 @@ Kind = Literal["registry", "official", "community"]
 KINDS: tuple[Kind, ...] = ("registry", "official", "community")
 LABELS: dict[Kind, str] = {"registry": "Sonara registry", "official": "official directory",
                            "community": "community directory"}  # fmt: skip
-SETTINGS: dict[Kind, tuple[str, str]] = {
-    "registry": ("registry_url", "registry_public_key"),
-    "official": ("official_modules_url", "official_modules_public_key"),
-    "community": ("community_modules_url", "community_modules_public_key"),
-}
 
 
 def configured_url(kind: Kind) -> str | None:
-    return getattr(get_settings(), SETTINGS[kind][0]) or None
+    """The directory's address: set in Settings → Modules → Directory, else its environment variable."""
+    return directory_settings.value(kind, "url")
 
 
 def public_key(kind: Kind) -> Any | None:
     """The directory's Ed25519 public key (base64 of the 32 raw bytes, or a PEM block), or None."""
-    return load_key(getattr(get_settings(), SETTINGS[kind][1]))
+    return load_key(directory_settings.value(kind, "public_key"))
 
 
 def official_key() -> Any | None:
     """The key official registry entries and releases are signed with (falls back to the official directory's)."""
-    cfg = get_settings()
-    return load_key(cfg.official_public_key or cfg.official_modules_public_key)
+    return load_key(directory_settings.value("registry", "official_public_key")
+                    or directory_settings.value("official", "public_key"))  # fmt: skip
 
 
 def canonical(entry: dict[str, Any]) -> bytes:

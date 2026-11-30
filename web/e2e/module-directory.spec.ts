@@ -20,14 +20,25 @@ test.describe("module directories", () => {
     await expect(page).toHaveURL(/tab=directory/);
     const empty = page.getByTestId("directory-not-configured");
     await expect(empty).toContainText("No module directory is configured, so modules are registered by their manifest address.");
-    await expect(empty).toContainText("SONARA_OFFICIAL_MODULES_URL");
-    await expect(empty).toContainText("SONARA_COMMUNITY_MODULES_URL");
+    await expect(empty).toContainText("Directory addresses");
+    await expect(empty).toContainText("SONARA_REGISTRY_URL");
     await expect(empty).toContainText("_PUBLIC_KEY");
     await expect(empty).toContainText("https://raw.githubusercontent.com/Open-Sonara/Sonara-Modules/main/registry.json");
     await expect(empty).toContainText("https://raw.githubusercontent.com/Open-Sonara/Sonara-Registry/main/registry.json");
     await expect(empty.getByRole("link", { name: /How module directories work/ })).toHaveAttribute("href", "https://github.com/Open-Sonara/Sonara-Docs/blob/main/MODULES.md#module-directories");
-    await expect(page.locator("[data-testid=directory-status][data-kind=official]")).toContainText("Not set up (SONARA_OFFICIAL_MODULES_URL)");
-    await expect(page.locator("[data-testid=directory-status][data-kind=community]")).toContainText("Not set up (SONARA_COMMUNITY_MODULES_URL)");
+    await expect(page.locator("[data-testid=directory-status][data-kind=official]")).toContainText("Not set up");
+    await expect(page.locator("[data-testid=directory-status][data-kind=community]")).toContainText("Not set up");
+    // The addresses can be set here instead of in the server's environment (nothing is saved in this test).
+    const community = page.getByTestId("directory-setting-community");
+    await expect(community).toContainText("Server’s environment");
+    await expect(community).toContainText("SONARA_COMMUNITY_MODULES_URL");
+    await expect(community.getByTestId("directory-summary")).toHaveText("Off");
+    await community.getByRole("button", { name: "Set here" }).click();
+    await community.getByLabel("Address").fill("ftp://modules.example.org/registry.json");
+    await community.getByRole("button", { name: "Save" }).click();
+    await expect(community.getByRole("alert")).toContainText("must start with https://");
+    await community.getByRole("button", { name: "Cancel" }).click();
+    await expect(page.getByTestId("directory-setting-registry")).toContainText("SONARA_REGISTRY_URL");
 
     // Someone without system.manage.
     const username = unique("dirlistener");
@@ -42,6 +53,7 @@ test.describe("module directories", () => {
       await p.goto("/settings/modules?tab=directory");
       await expect(p.getByText("You don’t have access to this page")).toBeVisible();
       expect((await p.request.get("/api/v1/modules/registry")).status()).toBe(403);
+      expect((await p.request.get("/api/v1/modules/directories")).status()).toBe(403);
     } finally {
       await other.close();
       await page.request.delete(`/api/v1/users/${user.id}`, { headers });

@@ -16,7 +16,7 @@ from sonara.models import Module, User, WebhookDelivery, WebhookSubscription
 from sonara.schemas.common import Items, Schema, UTCDateTime
 from sonara.services import audit, hooks
 from sonara.services.modules import assets as module_assets
-from sonara.services.modules import extensions, registry
+from sonara.services.modules import directory_settings, extensions, registry
 from sonara.services.modules import manifest as mf
 from sonara.services.modules import service as svc
 
@@ -176,6 +176,36 @@ def register_module(body: ManifestIn, db: DB, user: Admin) -> ModuleOut:
 class RegistryInstallIn(Schema):
     version: str | None = Field(default=None, max_length=32)
     directory: Literal["registry", "official", "community"] | None = None
+
+
+class DirectorySettingsIn(Schema):
+    """A directory set on this page: its address (empty: off) and signing keys (empty: none)."""
+
+    url: str | None = Field(default=None, max_length=1000)
+    public_key: str | None = Field(default=None, max_length=1000)
+    official_public_key: str | None = Field(default=None, max_length=1000)
+
+
+@router.get("/modules/directories")
+def module_directory_settings(db: DB, _: Admin) -> dict[str, Any]:
+    """Where each module directory is, and whether it's set on this page or by the server's environment."""
+    return directory_settings.listing(db)
+
+
+@router.put("/modules/directories/{kind}")
+def save_module_directory(
+    kind: Literal["registry", "official", "community"], body: DirectorySettingsIn, db: DB, user: Admin
+) -> dict[str, Any]:
+    """Set a directory here, replacing its environment variables (an empty address turns it off)."""
+    return directory_settings.save(db, kind, body.model_dump(exclude_unset=True), actor=user)
+
+
+@router.delete("/modules/directories/{kind}")
+def reset_module_directory(
+    kind: Literal["registry", "official", "community"], db: DB, user: Admin
+) -> dict[str, Any]:
+    """Follow the directory's environment variables again."""
+    return directory_settings.reset(db, kind, actor=user)
 
 
 @router.get("/modules/registry")

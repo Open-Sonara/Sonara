@@ -142,7 +142,7 @@ test.describe("themes", () => {
     // The module directories list the registry first.
     await page.goto("/settings/modules?tab=directory");
     await expect(page.locator("[data-testid=directory-status]").first()).toHaveAttribute("data-kind", "registry");
-    await expect(page.locator("[data-testid=directory-status][data-kind=registry]")).toContainText("Not set up (SONARA_REGISTRY_URL)");
+    await expect(page.locator("[data-testid=directory-status][data-kind=registry]")).toContainText("Not set up");
   });
 
   test("a custom accent is checked against the background: refused below 3:1, warned below 4.5:1 with a readable shade", async ({ page }) => {

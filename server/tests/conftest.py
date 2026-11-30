@@ -129,6 +129,14 @@ def _forget_service_keys() -> None:
 
 
 @pytest.fixture(autouse=True)
+def _forget_module_directories() -> None:
+    """Module directories set on the page are cached per process: each test reads its own."""
+    from sonara.services.modules import directory_settings
+
+    directory_settings.invalidate()
+
+
+@pytest.fixture(autouse=True)
 def _no_youtube_thumbnails(monkeypatch: pytest.MonkeyPatch) -> None:
     """Downloads from YouTube fetch their video's thumbnail as a cover: never from the network in tests."""
     from sonara.services.videos import sources

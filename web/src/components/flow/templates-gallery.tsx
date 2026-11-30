@@ -188,7 +188,7 @@ function Gallery() {
             query.trim()
               ? "Try another word or tag."
               : templates.data?.configured === false
-                ? "Templates come from the Sonara registry, and this server doesn’t read one: an administrator sets SONARA_REGISTRY_URL to use it."
+                ? "Templates come from the Sonara registry, and this server doesn’t read one: an administrator turns it on in Settings → Modules → Directory."
                 : "Templates come from the Sonara project and the registry this server uses. None are available right now."
           }
         />

@@ -30,8 +30,8 @@ describe("directory badges", () => {
 
 describe("directory status", () => {
   it("covers not set up, signed, unverified and a failed download", () => {
-    expect(directoryStatus(dir({ configured: false }))).toMatchObject({ title: "Official directory", state: "Not set up (SONARA_OFFICIAL_MODULES_URL)" });
-    expect(directoryStatus(dir({ kind: "community", configured: false })).state).toBe("Not set up (SONARA_COMMUNITY_MODULES_URL)");
+    expect(directoryStatus(dir({ configured: false }))).toMatchObject({ title: "Official directory", state: "Not set up" });
+    expect(directoryStatus(dir({ kind: "community", configured: false })).state).toBe("Not set up");
     expect(directoryStatus(dir({})).state).toBe("Signed");
     expect(directoryStatus(dir({ verified: false })).state).toBe("Unverified: no signing key is configured, so its modules aren’t marked Official");
     expect(directoryStatus(dir({ kind: "community", verified: false })).state).toBe("Unverified: no signing key is configured");

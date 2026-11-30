@@ -14,6 +14,7 @@ import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from sonara.core import outbound
@@ -266,3 +267,75 @@ def test_no_directory_configured(client: TestClient, monkeypatch: pytest.MonkeyP
     assert listing["configured"] is False and listing["modules"] == []
     assert admin.post(f"/api/v1/modules/registry/{MODULE_ID}/install", json={}).status_code == 409
     assert registry.check() == {"disabled": 1}
+
+
+def test_directories_set_on_the_page(client: TestClient, db: Session, directory: Directory) -> None:
+    """An administrator sets the directories on the website; that replaces their environment variables, and "use the
+    server's setting" goes back to them."""
+    from sonara.models import AuditLog
+    from sonara.services.modules import directory_settings
+    from tests.helpers import login
+
+    admin: ApiClient = complete_setup(client)
+    url = "/api/v1/modules/directories"
+    official = next(d for d in admin.get(url).json()["directories"] if d["kind"] == "official")
+    assert official["source"] == "environment" and official["url"] == INDEX_URL
+    assert official["public_key"] == directory.public_key and official["environment"]["url"] == INDEX_URL
+    assert official["env"] == {
+        "url": "SONARA_OFFICIAL_MODULES_URL",
+        "public_key": "SONARA_OFFICIAL_MODULES_PUBLIC_KEY",
+    }
+    listing = admin.get(url).json()
+    assert [d["kind"] for d in listing["directories"]] == ["registry", "official", "community"]
+    assert "official_public_key" in listing["directories"][0] and listing["project_registry"]["url"].endswith(
+        "/Sonara-Registry/main/registry.json"
+    )
+
+    # Off on the page, though the environment sets it.
+    saved = admin.put(f"{url}/official", json={"url": "", "public_key": ""}).json()
+    official = saved["directories"][1]
+    assert official["source"] == "settings" and official["url"] is None
+    assert official["environment"]["url"] == INDEX_URL
+    state = admin.get("/api/v1/modules/registry").json()
+    assert state["configured"] is False and state["modules"] == []
+
+    # The same address with another key: checked again at once (not the cached copy), and refused.
+    other = (
+        Ed25519PrivateKey.generate()
+        .public_key()
+        .public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+    )
+    admin.put(f"{url}/official", json={"url": INDEX_URL, "public_key": base64.b64encode(other).decode()})
+    state = admin.get("/api/v1/modules/registry").json()
+    assert "signature" in state["directories"][1]["error"] and state["modules"] == []
+
+    # Back to the environment: signed and listed again.
+    back = admin.delete(f"{url}/official").json()
+    assert back["directories"][1]["source"] == "environment"
+    state = admin.get("/api/v1/modules/registry").json()
+    assert state["directories"][1]["verified"] is True and state["modules"][0]["id"] == MODULE_ID
+
+    # The community directory set here only (nothing in the environment); workers read it too.
+    admin.put(f"{url}/community", json={"url": COMMUNITY_URL})
+    directory_settings.invalidate()
+    assert registry.configured_url("community") == COMMUNITY_URL
+    assert registry.public_key("community") is None
+
+    # Checked before anything is saved.
+    for kind, body in (
+        ("official", {"url": "ftp://registry.example.org/registry.json"}),
+        ("official", {"url": "https://user:secret@registry.example.org/registry.json"}),
+        ("official", {"url": INDEX_URL, "public_key": "not a key"}),
+        ("official", {"url": INDEX_URL, "official_public_key": directory.public_key}),
+    ):
+        assert admin.put(f"{url}/{kind}", json=body).status_code == 422, body
+    assert admin.put(f"{url}/elsewhere", json={"url": INDEX_URL}).status_code == 422
+    assert admin.get(url).json()["directories"][1]["source"] == "environment"
+    actions = db.scalars(select(AuditLog.action).where(AuditLog.action == "modules.directories.update")).all()
+    assert len(actions) == 4
+
+    admin.post("/api/v1/users", json={"username": "bob", "password": "bob-password-1", "roles": ["user"]})
+    bob = login(client, "bob", "bob-password-1")
+    assert bob.get(url).status_code == 403
+    assert bob.put(f"{url}/official", json={"url": ""}).status_code == 403
+    assert bob.delete(f"{url}/official").status_code == 403

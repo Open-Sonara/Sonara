@@ -359,7 +359,11 @@ export function RegistryNotConfigured() {
     <div className="grid gap-3 text-sm" data-testid="registry-not-configured">
       <p className="font-medium">No registry is configured on this server.</p>
       <p className="text-muted-foreground text-pretty">
-        The Sonara registry lists signed themes, templates and modules. To use it, an administrator sets these on the server and restarts it:
+        The Sonara registry lists signed themes, templates and modules. An administrator turns it on in{" "}
+        <Link href="/settings/modules?tab=directory" className="text-brand-text underline-offset-4 hover:underline">
+          Settings → Modules → Directory
+        </Link>
+        , or sets these on the server:
       </p>
       <dl className="grid gap-2">
         <div className="grid gap-0.5">

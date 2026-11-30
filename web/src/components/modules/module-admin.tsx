@@ -19,6 +19,7 @@ import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
 import { ToneBadge } from "@/components/ui/tone-badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { DirectorySettingsSection } from "./directory-settings";
 import { ModuleDirectoryView, useRegistry } from "./module-directory";
 import { EMPTY_MANIFEST, ManifestErrorList, manifestErrors, ManifestInput, manifestSource, type ManifestDraft } from "./manifest-input";
 import { PermissionText } from "./permission-text";
@@ -301,8 +302,9 @@ export function ModulesPage() {
           <TabsTrigger value="installed">Installed</TabsTrigger>
           <TabsTrigger value="directory">Directory</TabsTrigger>
         </TabsList>
-        <TabsContent value="directory" className="min-w-0">
+        <TabsContent value="directory" className="grid min-w-0 gap-6">
           <ModuleDirectoryView key={params.get("module") ?? ""} focus={params.get("module")} />
+          <DirectorySettingsSection />
         </TabsContent>
         <TabsContent value="installed" className="min-w-0">
           <SettingsSection title="Registered modules">

@@ -65,7 +65,7 @@ export interface DirectoryStatus {
 /** The status line for one directory. `formatDate` turns `fetched_at` into words. */
 export function directoryStatus(dir: ModuleDirectory, formatDate: (iso: string) => string = (iso) => iso): DirectoryStatus {
   const title = DIRECTORY_TITLES[dir.kind] ?? dir.kind;
-  if (!dir.configured) return { title, state: `Not set up (${DIRECTORY_SETTINGS[dir.kind]})`, tone: "neutral", warning: null };
+  if (!dir.configured) return { title, state: "Not set up", tone: "neutral", warning: null };
   const state = dir.verified
     ? "Signed"
     : `Unverified: no signing key is configured${dir.kind === "official" ? ", so its modules aren’t marked Official" : dir.kind === "registry" ? ", so its entries aren’t marked Official" : ""}`;
