@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import uuid
+from typing import Literal
 
 from fastapi import APIRouter, Response, status
 from sqlalchemy.exc import IntegrityError
@@ -66,6 +67,41 @@ def unlink_identity(identity_id: uuid.UUID, db: DB, user: CurrentUser, ip: Clien
 
     oidc.unlink(db, user, identity_id, ip_address=ip)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+ActivityKey = Literal[
+    "downloads", "scans", "imports", "subscriptions", "inbox", "compilations", "automations", "backups"
+]
+
+
+class ActivitySectionOut(Schema):
+    key: ActivityKey
+    running: int
+    queued: int
+    waiting: int
+    attention: int
+    failed_recent: int
+    finished_recent: int
+    current: str | None
+    current_detail: str | None
+    progress: float | None
+    items_done: int | None
+    paused: bool
+    last_finished_at: UTCDateTime | None
+
+
+class ActivityOut(Schema):
+    active: int
+    attention: int
+    sections: list[ActivitySectionOut]
+
+
+@router.get("/activity", response_model=ActivityOut)
+def get_activity(db: DB, user: CurrentUser) -> ActivityOut:
+    """What runs in the background that this person may see: downloads, scans, imports, syncs, automations…"""
+    from sonara.services import activity
+
+    return ActivityOut.model_validate(activity.summary(db, user))
 
 
 SERVER_MANAGED = ("modules", "recent_searches")  # PUT /me/module-sharing, search history

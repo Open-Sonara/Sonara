@@ -2227,6 +2227,41 @@ export interface NotificationsPage {
   unread_count: number;
 }
 
+/** GET /me/activity: what runs in the background, for the activity button in the top bar. */
+export type ActivityKey = "downloads" | "scans" | "imports" | "subscriptions" | "inbox" | "compilations" | "automations" | "backups";
+
+export interface ActivitySection {
+  key: ActivityKey;
+  /** Being worked on now. */
+  running: number;
+  /** Waiting for their turn. */
+  queued: number;
+  /** Held: downloads awaiting approval or paused, automations waiting or awaiting approval. */
+  waiting: number;
+  /** Decisions this person can make: downloads to approve, automation approvals. */
+  attention: number;
+  /** Ended in the last 24 hours. */
+  failed_recent: number;
+  finished_recent: number;
+  /** What runs now: a download's title, the library being scanned (null: every library), an import's name… */
+  current: string | null;
+  current_detail: string | null;
+  /** 0–1, when the running item reports it. */
+  progress: number | null;
+  /** Files a running scan has checked. */
+  items_done: number | null;
+  /** The download queue is paused. */
+  paused: boolean;
+  last_finished_at: ISODateTime | null;
+}
+
+export interface ActivitySummary {
+  /** Running and queued, across the sections. */
+  active: number;
+  attention: number;
+  sections: ActivitySection[];
+}
+
 export interface NotificationCategorySetting {
   key: string;
   label: string;

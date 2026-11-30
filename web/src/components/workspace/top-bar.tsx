@@ -4,6 +4,7 @@ import { ChevronLeft, ChevronRight, Compass, Home, MonitorSpeaker, Search } from
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
+import { ActivityButton } from "@/components/activity/activity-button";
 import { useRemoteDevice } from "@/components/connect/use-remote";
 import { SonaraLogo } from "@/components/layout/logo";
 import { UserMenu } from "@/components/layout/user-menu";
@@ -16,7 +17,7 @@ import { sidebarStyle } from "@/lib/workspace/workspace";
 
 /**
  * The global bar: home, history, search (with "Identify a song" beside it), discover, the active device,
- * notifications and the profile menu. On phones the search field becomes an icon, and the microphone sits next to it.
+ * background activity (downloads, scans, imports…), notifications and the profile menu. On phones the search field becomes an icon, and the microphone sits next to it.
  */
 export function WorkspaceTopBar() {
   const router = useRouter();
@@ -77,6 +78,7 @@ export function WorkspaceTopBar() {
             <span className="truncate">Playing on {remote.name}</span>
           </span>
         )}
+        <ActivityButton />
         <NotificationBell />
         <UserMenu />
       </div>

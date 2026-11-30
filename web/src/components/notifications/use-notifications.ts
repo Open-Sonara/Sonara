@@ -55,6 +55,10 @@ function updateLists(queryClient: QueryClient, fn: (data: Pages | undefined, unr
 export function applyLiveNotification(queryClient: QueryClient, notification: AppNotification, unread: number) {
   setUnread(queryClient, unread);
   updateLists(queryClient, (old, unreadOnly) => withNotification(old, notification, unread, unreadOnly));
+  // A download, scan, import, sync or automation finished: the activity button is out of date.
+  if (["downloads", "library", "imports", "subscriptions", "flow", "system"].includes(notification.category)) {
+    void queryClient.invalidateQueries({ queryKey: queryKeys.activity });
+  }
   // Shared with you, or a collaborator changed your playlist: the playlist lists and page are out of date.
   if (notification.category === "playlists") {
     void queryClient.invalidateQueries({ queryKey: queryKeys.playlists });

@@ -1339,6 +1339,30 @@ Categories (users only receive the ones their permissions allow):
 - `POST /me/webhooks/{id}/secret` → `{ secret }`: a new signing secret for a generic webhook.
 - **Request safety:** the host is resolved once and every address is checked. Loopback, link-local (including cloud metadata addresses), multicast, unspecified and reserved addresses are always refused, private networks unless allowed. The request goes to the checked address with the real host in `Host` and as the TLS server name, so certificates are still verified. Redirects are never followed; timeout 10 s.
 
+## Activity ✅
+
+`GET /me/activity` → what runs in the background that you may see, for the activity button in the top bar (the web app polls it every 3 s while something runs, 10 s while something only waits its turn, 30 s otherwise, and refreshes it when a download, scan, import, sync or automation notification arrives).
+
+```json
+{ "active": 4, "attention": 1,
+  "sections": [{ "key": "downloads", "running": 1, "queued": 2, "waiting": 1, "attention": 1, "failed_recent": 0,
+                 "finished_recent": 12, "current": "Midnight City", "current_detail": "M83", "progress": 0.42,
+                 "items_done": null, "paused": false, "last_finished_at": null }] }
+```
+
+| Section | Who | Counts |
+|---------|-----|--------|
+| `downloads` | `acquisition.request` | Everyone's downloads, as on the downloads page: `running` (resolving, downloading, verifying, importing), `queued`, `waiting` (awaiting approval or paused), `attention` (awaiting approval, for `acquisition.approve`); `current`/`current_detail`/`progress` are the oldest running download's title, artist and share done; `paused` when the queue is paused. |
+| `scans` | `library.scan` | Library scans: `current` is the library being scanned (null: every library), `current_detail` the folder of a one-folder scan, `items_done` the files checked so far; `last_finished_at`. |
+| `imports` | `imports.create` | Your imports matching (`running`, with `current` and `progress`) and queued. |
+| `subscriptions` | `imports.create` | Syncs of your subscriptions (`current`: the one syncing). |
+| `compilations` | `imports.create` | Your compilation imports being processed. |
+| `inbox` | `library.manage` | Inbox runs; `last_finished_at`. |
+| `automations` | `flow.use` or `flow.manage` | Runs of your workflows (and system workflows with `flow.manage`): `running`, `queued` (pending), `waiting` (waiting or awaiting approval); `attention` is the approvals you can decide. |
+| `backups` | `system.manage` | Backups; `last_finished_at`. |
+
+`failed_recent` and `finished_recent` count what ended in the last 24 hours. `active` is the sum of `running` and `queued`, `attention` the sum of the sections' `attention`. Someone without any of these permissions gets no sections.
+
 ## Backups, maintenance and updates ✅ (`system.manage`)
 
 See [BACKUPS.md](https://github.com/Open-Sonara/Sonara-Docs/blob/main/BACKUPS.md) for what a backup contains and how to restore one (restores run from the command line with Sonara stopped).

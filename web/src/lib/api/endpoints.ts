@@ -16,6 +16,7 @@ import type {
   Webhook,
   WebhookCreateRequest,
   WebhookTestResult,
+  ActivitySummary,
   AlbumStat,
   ArtistStat,
   Discovery,
@@ -354,6 +355,7 @@ export const meApi = {
   update: (body: UpdateMeRequest) => api.patch<User>("/me", body),
   preferences: () => api.get<Preferences>("/me/preferences"),
   updatePreferences: (body: Preferences) => api.put<Preferences>("/me/preferences", body),
+  activity: () => api.get<ActivitySummary>("/me/activity"),
 };
 
 export interface UsersQuery {

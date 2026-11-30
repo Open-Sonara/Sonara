@@ -107,6 +107,7 @@ export const queryKeys = {
   notificationsAll: ["notifications"] as const,
   notificationsUnread: ["notifications", "unread-count"] as const,
   notificationSettings: ["notifications", "settings"] as const,
+  activity: ["me", "activity"] as const,
   // Phase 10
   backups: ["admin", "backups"] as const,
   updateStatus: ["admin", "update"] as const,
