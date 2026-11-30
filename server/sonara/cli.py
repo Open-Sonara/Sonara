@@ -7,6 +7,7 @@ sonara migrate              apply database migrations
 sonara reset-password USER  set a new password for USER (prompted)
 sonara backup [--no-secret-key] [--no-artwork] [--output FILE]   write a backup now
 sonara restore FILE [--yes]  replace this installation's data with a backup (stop Sonara first)
+sonara restore --backup-id ID [--yes]  the same with a backup listed in Sonara (read from its storage location)
 sonara library relocate --from /music --to /data/music   point library folders at a new mount path
 """
 
@@ -159,7 +160,24 @@ def cmd_restore(args: argparse.Namespace) -> int:
     from sonara.db.migrations import wait_for_database
     from sonara.services import backup
 
-    path = Path(args.file)
+    if args.backup_id:
+        import uuid
+
+        from sonara.db.session import session_scope
+
+        wait_for_database()
+        try:
+            with session_scope() as db:
+                path = backup.fetch_remote(db, backup.get(db, uuid.UUID(args.backup_id)))
+        except Exception as exc:
+            print(f"Can't get that backup: {getattr(exc, 'message', None) or exc}", file=sys.stderr)
+            return 1
+        print(f"Downloaded the backup to {path}.")
+    elif args.file:
+        path = Path(args.file)
+    else:
+        print("Name a backup file, or --backup-id with a backup listed in Sonara.", file=sys.stderr)
+        return 1
     try:
         info = backup.inspect(path)
     except (OSError, backup.BackupError) as exc:
@@ -282,7 +300,10 @@ def main(argv: list[str] | None = None) -> int:
     restore = sub.add_parser(
         "restore", help="replace this installation's data with a backup (stop Sonara first)"
     )
-    restore.add_argument("file")
+    restore.add_argument("file", nargs="?")
+    restore.add_argument(
+        "--backup-id", help="restore a backup listed in Sonara (downloaded from its storage location)"
+    )
     restore.add_argument("--yes", action="store_true", help="don't ask for confirmation")
     restore.set_defaults(func=cmd_restore)
 

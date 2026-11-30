@@ -534,3 +534,70 @@ def storage_multipart_cleanup(entity_id: str | None = None) -> int:
     from sonara.services.storage import locations
 
     return int(_storage_task("storage.multipart_cleanup", entity_id, locations.cleanup_multipart))
+
+
+@celery_app.task(name="storage.jobs", queue="default")
+def storage_jobs_task(entity_id: str | None = None) -> dict[str, int]:
+    """Storage jobs: start due scheduled jobs, run scheduled rules, poll archive restores, reconcile stale workers."""
+    from sonara.services.storage.jobs import schedule
+
+    result: dict[str, int] = _storage_task("storage.jobs", entity_id, schedule.tick)
+    return result
+
+
+@celery_app.task(name="storage.integrity_sample", queue="default")
+def storage_integrity_sample(entity_id: str | None = None) -> dict[str, int]:
+    """Check a daily sample of stored copies (``storage.integrity_daily_sample``)."""
+    from sonara.services.storage.jobs import integrity
+
+    result: dict[str, int] = _storage_task("storage.integrity_sample", entity_id, integrity.daily_sample)
+    return result
+
+
+@celery_app.task(name="storage.job_estimate", queue="default")
+def storage_job_estimate(kind: str, job_id: str) -> str:
+    """Resolve a migration's or replication's selection and plan its items."""
+    from sonara.services.storage.jobs import migration, replication
+
+    if kind == "migration":
+        return migration.estimate(uuid.UUID(job_id))
+    return replication.estimate(uuid.UUID(job_id))
+
+
+@celery_app.task(name="storage.migration_run", queue="default")
+def storage_migration_run(job_id: str) -> str:
+    from sonara.services.storage.jobs import migration
+
+    return migration.run(uuid.UUID(job_id))
+
+
+@celery_app.task(name="storage.migration_rollback", queue="default")
+def storage_migration_rollback(job_id: str) -> str:
+    from sonara.services.storage.jobs import migration
+
+    return migration.run_rollback(uuid.UUID(job_id))
+
+
+@celery_app.task(name="storage.replication_run", queue="default")
+def storage_replication_run(job_id: str) -> str:
+    from sonara.services.storage.jobs import replication
+
+    return replication.run(uuid.UUID(job_id))
+
+
+@celery_app.task(name="storage.integrity_verify", queue="default")
+def storage_integrity_verify(
+    selection: dict[str, Any] | None = None, location_id: str | None = None, sample: int | None = None
+) -> dict[str, int]:
+    """Check the copies of a selection or a location (``POST /storage/integrity/verify``)."""
+    from sonara.services.storage.jobs import integrity
+
+    return integrity.run_verify(selection=selection, location_id=location_id, sample=sample)
+
+
+@celery_app.task(name="storage.artwork_offload", queue="default")
+def storage_artwork_offload(artwork_id: str, content_type: str = "album_artwork") -> str:
+    """Upload new artwork to the location a routing rule chose for it."""
+    from sonara.services.library import artwork
+
+    return artwork.offload(uuid.UUID(artwork_id), content_type=content_type)

@@ -69,7 +69,13 @@ class Plan:
 
 
 def cache_dir() -> Path:
-    return get_settings().resolved_cache_dir / "transcode"
+    """``cache/transcode``, or a folder on the local location a storage routing rule places ``transcode_cache`` on
+    (looked up at most every five minutes per process)."""
+    from sonara.services.storage import routing
+
+    return routing.local_dir_cached(
+        "transcode_cache", default=get_settings().resolved_cache_dir / "transcode"
+    )
 
 
 def _settings(db: Session):  # type: ignore[no-untyped-def]

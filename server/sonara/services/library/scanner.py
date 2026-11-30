@@ -33,7 +33,15 @@ from sonara.core.paths import is_within, safe_join
 from sonara.core.sql import in_values
 from sonara.core.timeutil import utcnow
 from sonara.db.session import get_engine, get_sessionmaker
-from sonara.models import AudioFile, LibraryRoot, LibraryScan, TrackLyrics, TrackSource, User
+from sonara.models import (
+    AudioFile,
+    LibraryRoot,
+    LibraryScan,
+    MediaAssetLocation,
+    TrackLyrics,
+    TrackSource,
+    User,
+)
 from sonara.services.library import artwork as artwork_service
 from sonara.services.library.catalog import CatalogCache, apply_metadata, prune_orphans, refresh_availability
 from sonara.services.library.tags import SUPPORTED_EXTENSIONS, UnreadableAudio, read_metadata
@@ -453,10 +461,16 @@ class ScanRunner:
                 )
             )
         }
+        # Sonara Storage: files recorded as extra copies of other files on this root's location (a migration's
+        # original, a replica) are never indexed as new files.
+        known_copies = set(db.scalars(select(MediaAssetLocation.object_key).where(
+            MediaAssetLocation.location_id == root.storage_location_id, MediaAssetLocation.state != "deleted")))  # fmt: skip
         seen: set[str] = set()
         since_commit = 0
         folder = safe_join(root_path, sub_path) if sub_path else None
         for found in walk_root(root_path, exclusions, folder):
+            if found.relative in known_copies and found.relative not in existing:
+                continue
             seen.add(found.relative)
             self.counters.seen += 1
             prior = existing.get(found.relative)

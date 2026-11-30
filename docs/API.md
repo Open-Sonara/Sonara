@@ -421,9 +421,9 @@ Each category exactly once. Locked fields always win. Changing the order re-reso
 
 **BackupSettings** (`backups`)
 ```json
-{ "enabled": true, "interval": "daily", "keep": 7, "include_secret_key": true, "include_artwork": true }
+{ "enabled": true, "interval": "daily", "keep": 7, "include_secret_key": true, "include_artwork": true, "keep_local_copy": false }
 ```
-Scheduled backups (`maintenance.backup`); `keep` (1–100) counts scheduled backups only.
+Scheduled backups (`maintenance.backup`); `keep` (1–100) counts scheduled backups only. `keep_local_copy` (Phase 31): when a storage routing rule sends backups to a location, also keep the file in the backup folder (off: it's deleted once the upload is verified).
 
 **StorageSettings** (`storage`; editable with `storage.manage`)
 ```json
@@ -1379,6 +1379,7 @@ Categories (users only receive the ones their permissions allow):
 | `inbox` | `library.manage` | Inbox runs; `last_finished_at`. |
 | `automations` | `flow.use` or `flow.manage` | Runs of your workflows (and system workflows with `flow.manage`): `running`, `queued` (pending), `waiting` (waiting or awaiting approval); `attention` is the approvals you can decide. |
 | `backups` | `system.manage` | Backups; `last_finished_at`. |
+| `storage` | `storage.manage` | Migrations and replication jobs: `running` (a worker has it), `queued` (estimating, scheduled, or started and waiting for a worker); `current` describes the job running longest ("Moving 1,204 files to Archive", "Copying 52 files to Backup B2", "Putting back 3 files moved to Archive"), `progress` its share of bytes done and `items_done` its files done; `attention` counts integrity checks that failed (mismatch or missing) in the last 24 hours; `failed_recent` jobs that failed or finished with errors. |
 
 `failed_recent` and `finished_recent` count what ended in the last 24 hours. `active` is the sum of `running` and `queued`, `attention` the sum of the sections' `attention`. Someone without any of these permissions gets no sections.
 
@@ -1386,10 +1387,11 @@ Categories (users only receive the ones their permissions allow):
 
 See [BACKUPS.md](https://github.com/Open-Sonara/Sonara-Docs/blob/main/BACKUPS.md) for what a backup contains and how to restore one (restores run from the command line with Sonara stopped).
 
-- `GET /admin/backups` → `{ items: [Backup] }`, newest first. Backup = `{ id, kind: "manual" | "scheduled", status: "queued" | "running" | "completed" | "failed", filename, size_bytes, details: { tables, rows, includes, alembic_revision }, error, created_at, started_at, finished_at, file_present }`.
+- `GET /admin/backups` → `{ items: [Backup] }`, newest first. Backup = `{ id, kind: "manual" | "scheduled", status: "queued" | "running" | "completed" | "failed", filename, size_bytes, details: { tables, rows, includes, alembic_revision, storage? }, error, created_at, started_at, finished_at, file_present, storage_location: { id, name } | null }`.
+  - When a storage routing rule places `backups` on a location (Phase 31), each backup is uploaded there after it's written (verified) and `storage_location` names it. `details.storage` = `{ location, uploaded, local_copy, secret_key_left_out }` (or `{ location, uploaded: false, error }` when the upload failed and the file stayed in the backup folder). The local file is deleted once the upload is verified unless the backup setting `keep_local_copy` is on (off by default). Backups sent to a location leave out the secret key unless `storage.remote_backups_include_secret_key` is on.
 - `POST /admin/backups` → `202 Backup`: back up now, in the background. Administrators are notified when it finishes or fails.
-- `GET /admin/backups/{id}/download` → the `.tar.gz` file (audited; it can contain the secret key).
-- `DELETE /admin/backups/{id}` → `204` (deletes the file too; `409` while running).
+- `GET /admin/backups/{id}/download` → the `.tar.gz` file (audited; it can contain the secret key), streamed from its storage location when it's only there. `sonara restore --backup-id ID` restores such a backup (it's downloaded first).
+- `DELETE /admin/backups/{id}` → `204` (deletes the file too, and its object on a storage location, audited as `storage.object.delete`; `409` while running). Retention (`keep`) deletes remote objects the same way.
 - **Maintenance mode** (`maintenance` settings group): while on, every authenticated request from someone without `system.manage` answers `503 maintenance` with the configured message, except `/auth/*`. `GET /system/info` includes `maintenance: { enabled, message }` for the sign-in page. Background work continues.
 - `GET /admin/update` → `{ current, latest, url, available, checked_at, error, enabled }` · `POST /admin/update/check` (`409` unless `maintenance.check_for_updates` is on). The daily check asks the GitHub releases API for the latest Sonara release and notifies administrators once per new version. It's off by default and sends nothing about this server.
 - Administrators also get a notification when a storage location (data, downloads, music) drops below 5 % free, or below 5 GB on disks larger than 25 GB (`maintenance.disk_check`, hourly).
@@ -2415,3 +2417,80 @@ Steps run in order and stop at the first failure that makes the rest meaningless
 10. Detected without a step: versioning, CORS, multipart uploads, conditional writes, SHA-256 and Content-MD5 validation.
 
 Read-only locations skip steps 4–9 (reported as skipped). A temporary link that doesn't work isn't a failure: it's a warning and `presigned_urls: false`, and streaming stays proxied.
+
+### Routing rules
+Rules decide where content goes. **Rule** = `{ "id", "name", "enabled", "priority", "action": "place"|"replicate"|"migrate", "content_type", "conditions": tree|null, "location": { "id", "name", "tier" }, "role": "secondary"|"backup"|"replica"|null, "schedule": "on_import"|"hourly"|"daily"|"weekly"|null, "options": { "delete_source"?, "verify"? }, "last_run_at", "created_at" }`.
+
+- `place` rules put **new** content on their location: audio and lossless files placed by acquisition, the Inbox and compilations (`audio`, `lossless`; lossless rules are tried before audio rules for lossless files), `archived` (the duplicates backup folder and archived compilation originals), `video`, `album_artwork` and `artist_artwork` (uploaded in the background and served through a local read cache, still cached as immutable), `backups`, and `acquisition_temp` / `transcode_cache` (local locations only: they must be fast local disk; files go in an `acquisition-temp` or `transcode-cache` folder of the location). No schedule.
+- `replicate` rules copy `audio` or `lossless` files to their location as extra copies with `role` (default `replica`): `on_import` (files that just entered the library; imports within a minute are copied by one job, and files arriving while it runs join it) or `hourly`, `daily`, `weekly`.
+- `migrate` rules move `audio` or `lossless` files on a schedule (`hourly`, `daily`, `weekly`): tiering. `options.delete_source` (default false) deletes the originals after each copy is verified; `options.verify` is `checksum` (default) or `size`.
+- Rules are tried by `priority` (lower first). A rule's location is used only while it's enabled, healthy (circuit closed), read-write, takes the content type (`media_types`; empty takes everything) and has quota left; otherwise the next rule is tried, then Sonara's default. A location without a library gets a managed one when audio is first placed or moved there (a general location becomes a library location; the default organization template applies).
+- Scheduled rules don't start a new job while their last one is still running; they take files least recently played first and, when the destination's free space is known (a quota, or a folder's disk), only as many as fit, at most 10,000 per run.
+
+**Conditions** use the tree of Flow conditions: `{ "all": [...] }`, `{ "any": [...] }`, `{ "not": {...} }` and leaves `{ "field", "op", "value" }`, at most 10 levels, 100 comparisons and 50 conditions per group. Operators are Flow's (`eq`, `ne`, `contains`, `not_contains`, `starts_with`, `ends_with`, `matches` (a `*`/`?` pattern), `gt`, `gte`, `lt`, `lte`, `between` (`[from, to]`), `exists`, `not_exists`, `empty`, `not_empty`, `in_last`, `not_in_last`) plus `in` / `not_in` (a list) on choice fields. Text ignores case. **Periods for `in_last` / `not_in_last` are seconds** (`2592000` = 30 days; text such as `30d` is accepted too); a file never played is never "in the last" anything. `null` or `{}` matches everything.
+
+- `GET /storage/rules/fields` → `{ "items": [{ "id", "label", "type": "text"|"number"|"bytes"|"boolean"|"date"|"enum", "ops": [str], "help"?, "options"?: [{ "value", "label" }] }] }`. Fields: `format` (codec or container), `bitrate_kbps`, `size_bytes`, `lossless`, `genre` and `artist` (one of the track's), `album`, `library` (root id), `version_type` (not set: an original), `play_count` (everyone's plays), `last_played_at`, `favorite` (liked by anyone), `tags`, `age_days` (days since added), `added_at`, `location` (where the primary copy is now), `tier` (that location's tier) and `location_free_bytes` (the rule's location: quota left, or a folder's free disk space; unknown for remote locations without a quota).
+- `GET /storage/rules` → `{ "items": [Rule] }`.
+- `POST /storage/rules` body `{ "name", "enabled"?, "priority"?, "action", "content_type", "conditions"?, "location_id", "role"?, "schedule"?, "options"? }` → `201 Rule` (`storage.rule.create`). 422 names what's wrong: unknown fields or operators, values of the wrong kind, a schedule on a place rule, no schedule on a migrate rule, local-only content on a remote location, a read-only location.
+- `PATCH /storage/rules/{id}` (same fields) → Rule (`storage.rule.update`). `DELETE /storage/rules/{id}` → `204` (`storage.rule.delete`; jobs it made keep their history).
+- `POST /storage/rules/preview` body `{ "rule": RuleIn }` or `{ "rule_id" }` → `{ "matches", "bytes", "sample": [{ "track": { "id", "title", "artists" }, "from": { "id", "name" } }] }`: the existing files the rule matches now (for migrate and replicate rules, those not on its location yet; for place rules, which only apply to new files, the files that would have matched).
+- `POST /storage/rules/{id}/run` → `{ "job_id", "kind": "migration"|"replication" }`: run a migrate or replicate rule now (its job is estimated, then starts by itself). `409` for place rules, turned-off rules, a rule whose last job is still running, or a disabled or read-only location.
+
+### Migrations
+A migration moves files to another location **without changing their identity**: tracks and files keep their ids, so playlists, likes and history are untouched. Per file:
+1. **Copy**: server-side when both locations are on one provider that supports it, otherwise streamed through Sonara with a SHA-256 computed on the way. A verified copy already on the destination (a replica) is used instead.
+2. **Verify**: the provider's SHA-256, else Content-MD5 on a single-part upload, else the copy is read back and hashed; only the size with `verify: "size"`. A multipart ETag is never a checksum.
+3. **Switch** the file's library root (the destination's), path, ETag, version, modification time and size in one transaction.
+4. **Record** the original as a `secondary` copy (a later scan of the old library doesn't index it as a new file).
+5. **Confirm playback**: a head and a 1 KiB ranged read of the new copy; otherwise the switch is undone.
+6. **Delete the original** only when `delete_source` is on and its location and library are writable (audited as `storage.object.delete`); read-only originals are kept and noted on the item.
+
+A failure before the switch leaves the file where it was and removes only the copy Sonara just made; the original is never deleted before its copy is verified. Each file is tried up to three times with growing pauses. A destination that becomes unavailable or full pauses the job (administrators are told) instead of failing every file. Lyrics sidecars (`.lrc`) are copied along.
+
+**MigrationJob**
+```json
+{ "id": "uuid", "name": "Move to Archive", "state": "running",
+  "selection": { "kind": "albums", "ids": ["uuid"], "filters": null, "all_files": false },
+  "destination": { "id": "uuid", "name": "Archive", "tier": "cold" }, "delete_source": false, "verify": "checksum",
+  "schedule_at": null, "trigger": "manual", "rule": null,
+  "items_total": 1204, "items_done": 400, "items_failed": 0, "items_skipped": 0, "bytes_total": 9876543210, "bytes_done": 3210987654,
+  "estimate": { "items": 1204, "bytes": 9876543210, "by_source": [{ "location": { "id", "name" }, "items": 1204, "bytes": 9876543210 }],
+                "destination": { "free_bytes": null, "quota_left": 50000000000, "ok": true }, "already_there": 3,
+                "problems": [], "sample": [{ "track": { "id", "title", "artists" }, "from": { "id", "name" }, "to": { "id", "name" } }] },
+  "error": null, "created_by": { "id": "uuid", "display_name": "Admin" }, "rollbackable": 0,
+  "started_at": "…", "finished_at": null, "created_at": "…" }
+```
+- States: `estimating` → `ready` (or `scheduled` with `schedule_at`) → `running` → `completed`, `completed_with_errors` or `failed`; `pausing` → `paused`; `cancelled`; `rolling_back` → `rolled_back`. Jobs made by rules (`trigger: "rule"`) and Flow start by themselves once estimated (or fail with the estimate's problems).
+- **Selection** `{ "kind": "tracks"|"albums"|"artists"|"playlists"|"library_roots"|"locations"|"all", "ids": [uuid] (not for all; at most 10,000), "filters": conditions|null, "all_files": false }`: tracks, albums, artists (primary or featured, and album artists) and playlists resolve to each track's primary file (every file of those tracks with `all_files`); libraries, locations (their library) and `all` to every present file. Missing files are never selected.
+- `estimate.problems` lists what blocks or affects the job: the destination disabled, unavailable or read-only, not enough quota or free space (these set `destination.ok: false` and `start` answers 409), files on unavailable sources (tried while the job runs), read-only originals that won't be deleted, nothing to do. `rollbackable` counts done files whose original is still recorded.
+
+Routes:
+- `GET /storage/migrations?state=&cursor=` → `{ "items": [MigrationJob], "next_cursor" }`, newest first, 50 a page.
+- `POST /storage/migrations` body `{ "name"?, "selection", "destination_location_id", "delete_source"?, "verify"?: "checksum"|"size", "schedule_at"? }` → `201 MigrationJob` (`estimating`; `storage.migration.create`). `409` when the destination is disabled or read-only; `422` for a selection that isn't valid.
+- `GET /storage/migrations/{id}` → MigrationJob. `GET /storage/migrations/{id}/items?state=&cursor=` → `{ "items": [JobItem], "next_cursor" }`.
+- `POST /storage/migrations/{id}/start` (ready or scheduled) · `/pause` (after the file in progress) · `/resume` (paused; or a failed or partly failed job, whose failed files are tried again) · `/cancel` (files not done are skipped) · `/rollback` (finished, paused or cancelled: done files whose original copy is still present go back, and the copies the migration made are deleted, never a replica it used) → MigrationJob; `409` when the state doesn't allow it. Audited as `storage.migration.start|pause|resume|cancel|rollback`.
+- **JobItem** = `{ "id", "asset_type": "audio", "track": { "id", "title", "artists" }|null, "source": { "id", "name" }|null, "source_key", "dest": { "id", "name" }|null, "dest_key", "size_bytes", "state": "pending"|"copying"|"verifying"|"switching"|"done"|"skipped"|"failed"|"rolled_back", "attempts", "error", "started_at", "finished_at" }`. `error` also holds notes on done files (an original kept because it's read-only).
+- When a migration finishes: event `storage.migration_completed` (`{ job: { id, name }, destination: { id, name }, state, items_done, items_failed, bytes }`) and a notification for administrators. Bytes copied count as `migration_bytes` in usage.
+
+### Replication
+Replication makes extra copies (`media_asset_locations`) with no switch: the file, its track and its id stay as they are, so a replica never shows up as another song. Copies are copied and verified like a migration's, from the best readable copy. Readers fail over to them when the primary can't be read; a preferred copy is streamed first. Replication isn't a backup strategy on its own: keep database backups and versioned or protected copies too.
+
+- `GET /storage/replications?state=&cursor=`, `GET /storage/replications/{id}`, `GET /storage/replications/{id}/items` as for migrations. **ReplicationJob** = MigrationJob without `delete_source` and `rollbackable`, with `role`.
+- `POST /storage/replications` body `{ "name"?, "selection", "destination_location_id", "role"?: "secondary"|"backup"|"replica", "verify"?, "schedule_at"? }` → `201 ReplicationJob` (`storage.replication.create`). Files whose primary is on the destination or that have a copy there already count as `already_there`.
+- `POST /storage/replications/{id}/start|pause|resume|cancel` → ReplicationJob.
+- When it finishes: event `storage.replication_completed` (`{ job: { id, name }, location: { id, name }, items_done, items_failed, bytes }`); administrators are notified when files failed. Bytes copied count as `replication_bytes`.
+
+### Copies and archive restores
+- `PATCH /storage/copies/{id}` body `{ "preferred_for_streaming": bool }` → TrackStorage (`GET /tracks/{id}/storage`'s shape). At most one preferred copy per file; only a present copy can be preferred (`storage.copy.update`).
+- `DELETE /storage/copies/{id}?confirm=true` → `204`: deletes an extra copy and its object (audited as `storage.copy.delete` and `storage.object.delete`). Without `confirm=true`: 422. A read-only location: 409. A library's primary file is never deleted this way (it isn't a copy row, and a row naming it is refused with 409).
+- `POST /storage/copies/{id}/restore` body `{ "days": 1–365 }` → TrackStorage: asks the provider to restore an archived copy (`restoring`, or `present` when it's readable already). `409 not_supported` where the location has no archive storage (`storage.copy.restore`).
+- `POST /tracks/{id}/storage/restore` body `{ "days" }` → TrackStorage: restores what the track needs, its archived primary file or else its first archived copy. `409` when nothing is archived.
+- `storage.jobs` polls restores every minute: a finished restore makes the copy `present` until the provider's expiry (`restore.expires_at`), then it's `archived` again; administrators are told when a restore finishes. Restore status and expiry are shown only when the provider reports them.
+
+### Integrity
+Checks results go to `storage_integrity_checks`. The method follows what the location can do: `provider_checksum` (the provider's SHA-256 against the recorded one), `sha256` (read back and hashed) or `size` (nothing recorded yet, or the copy can't be read now). Results: `ok`, `mismatch`, `missing`, `error` (couldn't be checked now), `skipped` (archived, or the file changed since it was scanned). A failed copy gets `verify_ok: false` (readers try it last), the event `storage.integrity_failed` (`{ asset_type, asset_id, track_id, location: { id, name }, result, detail }`) and a notification for administrators; a missing copy becomes `missing`. Nothing is ever deleted, and a library file is never marked missing by a check.
+
+- `POST /storage/integrity/verify` body `{ "selection"? | "location_id"?, "sample"?: 1–100000 }` → `{ "queued" }`: checks a selection's files (primary and stored copies) or everything on a location, in the background, a random `sample` of them when given (`storage.integrity.verify`).
+- `GET /storage/integrity?result=&location_id=&cursor=` → `{ "items": [{ "id", "asset_type", "track": { "id", "title", "artists" }|null, "location": { "id", "name" }|null, "object_key", "method", "result", "detail", "checked_at" }], "next_cursor" }`, newest first.
+- `GET /storage/integrity/summary` → `{ "checked_7d", "failed_7d", "last_checked_at" }`.
+- `storage.integrity_sample` (daily) checks `storage.integrity_daily_sample` copies, least recently checked first: stored copies and primary files on remote locations (local-only servers have nothing to sample).

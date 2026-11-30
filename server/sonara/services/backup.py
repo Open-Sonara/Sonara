@@ -16,6 +16,15 @@ of truth and the rest is rebuilt.
 A restore (``sonara restore``, with Sonara stopped) recreates the schema at the backup's revision, loads
 every table, puts the files back, then migrates to the current version. It needs no ``pg_dump`` and works
 across PostgreSQL versions.
+
+Sonara Storage (Phase 31): when a routing rule places ``backups`` on a storage location, each scheduled or manual
+backup is uploaded there after it's written (verified), and ``backup_records.storage_location_id`` and
+``object_key`` name the object. The local file is then deleted unless the backup setting ``keep_local_copy`` is on
+(off by default: the location is where backups should live). Backups sent to a location leave the secret key out
+unless ``storage.remote_backups_include_secret_key`` is on: keep the key somewhere else, because a backup with it
+can decrypt every stored credential. Artwork stored on a location isn't in the backup's ``artwork/`` (it lives on
+that location). Downloads and restores (``sonara restore --backup-id``) read remote backups from their location;
+retention deletes remote objects too (audited).
 """
 
 from __future__ import annotations
@@ -32,7 +41,7 @@ import tarfile
 import tempfile
 import uuid
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -48,7 +57,7 @@ from sonara.core.crypto import SECRET_FILE_NAME
 from sonara.core.errors import NotFound
 from sonara.core.timeutil import utcnow
 from sonara.db.base import Base
-from sonara.models import BackupRecord
+from sonara.models import BackupRecord, StorageLocation, User
 
 __all__ = ["BackupError", "BackupRecord", "Options", "create", "inspect", "restore"]
 
@@ -161,10 +170,56 @@ def create(options: Options, *, path: Path | None = None) -> tuple[Path, dict[st
 # --- records, schedule and retention ---------------------------------------------------------------------------
 
 
+def _remote_location(db: Session) -> StorageLocation | None:
+    """The storage location a routing rule picks for backups (None: they stay in the backup folder)."""
+    from sonara.services.storage import routing
+
+    try:
+        return routing.choose_location(db, routing.RouteContext(content_type="backups"), default=None)
+    except Exception:
+        logger.warning("backup routing skipped", exc_info=True)
+        return None
+
+
+def _keep_local(db: Session) -> bool:
+    from sonara.services.settings import BackupSettings, get_group
+
+    return bool(get_group(db, "backups", BackupSettings).keep_local_copy)
+
+
+def _offload(db: Session, record: BackupRecord, path: Path, location: StorageLocation) -> dict[str, Any]:
+    """Upload a finished backup to its location (verified); the local file goes unless it's kept."""
+    from sonara.services.storage import objects
+
+    key = f"backups/{path.name}"
+    try:
+        objects.put_file(db, location, key, path, content_type="application/gzip", if_none_match=True)
+    except Exception as exc:
+        message = getattr(exc, "message", None) or type(exc).__name__
+        logger.warning("backup kept locally: upload failed", extra={"location_id": str(location.id)})
+        return {
+            "location": location.name,
+            "uploaded": False,
+            "error": f"Not uploaded to {location.name}: {message}",
+        }
+    record.storage_location_id, record.object_key = location.id, key
+    kept = _keep_local(db)
+    if not kept:
+        path.unlink(missing_ok=True)
+    return {"location": location.name, "uploaded": True, "local_copy": kept}
+
+
 def run(db: Session, record: BackupRecord, options: Options) -> BackupRecord:
     """Create the backup for a queued record, updating it as it goes."""
     record.status, record.started_at = "running", utcnow()
     db.commit()
+    location = _remote_location(db)
+    secret_left_out = False
+    if location is not None and options.include_secret_key:
+        from sonara.services.storage import config as storage_config
+
+        if not storage_config.settings(db).remote_backups_include_secret_key:
+            options, secret_left_out = replace(options, include_secret_key=False), True
     try:
         path, manifest = create(options)
     except Exception as exc:
@@ -179,8 +234,12 @@ def run(db: Session, record: BackupRecord, options: Options) -> BackupRecord:
         raise
     record.status, record.finished_at = "completed", utcnow()
     record.filename, record.size_bytes = path.name, path.stat().st_size
-    record.details = {"tables": len(manifest["tables"]), "rows": sum(t["rows"] for t in manifest["tables"].values()),
-                      "includes": manifest["includes"], "alembic_revision": manifest["alembic_revision"]}  # fmt: skip
+    details: dict[str, Any] = {"tables": len(manifest["tables"]),
+                               "rows": sum(t["rows"] for t in manifest["tables"].values()),
+                               "includes": manifest["includes"], "alembic_revision": manifest["alembic_revision"]}  # fmt: skip
+    if location is not None:
+        details["storage"] = {**_offload(db, record, path, location), "secret_key_left_out": secret_left_out}
+    record.details = details
     from sonara.services import hooks
 
     hooks.emit(db, "backup.completed", {"backup_id": str(record.id), "kind": record.kind, "filename": record.filename,
@@ -226,7 +285,63 @@ def file_for(record: BackupRecord) -> Path:
     return path
 
 
-def remove(db: Session, record: BackupRecord) -> None:
+def is_remote(record: BackupRecord) -> bool:
+    """The backup's file is (also) on a storage location."""
+    return record.storage_location_id is not None and bool(record.object_key)
+
+
+def has_file(record: BackupRecord) -> bool:
+    try:
+        file_for(record)
+    except NotFound:
+        return record.status == "completed" and is_remote(record)
+    return True
+
+
+def open_remote(db: Session, record: BackupRecord) -> tuple[Iterator[bytes], int | None, Callable[[], None]]:
+    """The backup's bytes from its storage location: ``(chunks, size, close)``."""
+    from sonara.services.storage import registry
+
+    location = db.get(StorageLocation, record.storage_location_id) if record.storage_location_id else None
+    if record.status != "completed" or location is None or not record.object_key:
+        raise NotFound("This backup has no file.")
+    stream = registry.adapter_for(db, location, foreground=True).open(record.object_key)
+    return iter(stream), stream.content_length, stream.close
+
+
+def fetch_remote(db: Session, record: BackupRecord) -> Path:
+    """Download a backup stored on a location into the backup folder (verified) and return its path."""
+    from sonara.services.storage import objects
+
+    with contextlib.suppress(NotFound):
+        return file_for(record)
+    location = db.get(StorageLocation, record.storage_location_id) if record.storage_location_id else None
+    if (
+        location is None
+        or not record.object_key
+        or not record.filename
+        or not _NAME.fullmatch(record.filename)
+    ):
+        raise NotFound("This backup has no file.")
+    target = backup_dir() / record.filename
+    objects.get_to_file(db, location, record.object_key, target, foreground=True)
+    return target
+
+
+def remove(
+    db: Session, record: BackupRecord, *, actor: User | None = None, reason: str = "Backup deleted"
+) -> None:
+    """Delete a backup's file (and its object on a storage location, audited) and its record."""
+    if is_remote(record):
+        from sonara.services.storage import objects
+        from sonara.services.storage.base import ObjectNotFound
+
+        location = db.get(StorageLocation, record.storage_location_id)
+        if location is not None and record.object_key:
+            with contextlib.suppress(ObjectNotFound):
+                objects.delete(
+                    db, location, record.object_key, actor=actor, reason=reason, size=record.size_bytes
+                )
     if record.filename and _NAME.fullmatch(record.filename):
         with contextlib.suppress(FileNotFoundError):
             (backup_dir() / record.filename).unlink()
@@ -244,14 +359,21 @@ def prune(db: Session, keep: int) -> int:
             .offset(keep)
         )
     )
+    removed = 0
     for record in old:
-        remove(db, record)
+        try:
+            with db.begin_nested():
+                remove(db, record, reason="Backup retention")
+            removed += 1
+        except Exception:
+            logger.warning("old backup not pruned (its storage location can't be reached)",
+                           extra={"backup_id": str(record.id)}, exc_info=True)  # fmt: skip
     # Records of failed or abandoned runs older than 30 days.
     db.execute(
         delete(BackupRecord).where(BackupRecord.status.in_(("failed", "queued", "running")),
                                    BackupRecord.created_at < utcnow() - timedelta(days=30))
     )  # fmt: skip
-    return len(old)
+    return removed
 
 
 def fail_stale(db: Session) -> int:
