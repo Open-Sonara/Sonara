@@ -7,7 +7,7 @@ import { setVideoEngine, type VideoEngine, type VideoOutput } from "@/lib/player
 import { closeVideo, openVideo, setVideoHandoff } from "@/lib/videos/switch";
 import { initialPlayerData, usePlayerStore } from "@/stores/player-store";
 import { useVideoStore } from "@/stores/video-store";
-import { canHandOff, VideoStage } from "./video-stage";
+import { canHandOff, handoffStatus, VideoStage } from "./video-stage";
 
 vi.mock("@/lib/auth/auth-provider", () => ({
   useAuth: () => ({ user: null, preferences: null, applyPreferences: () => undefined }),
@@ -102,7 +102,7 @@ describe("the song hands over to its video (Phase 32)", () => {
     expect(usePlayerStore.getState().isPlaying).toBe(true);
     const stage = await screen.findByTestId("video-stage");
     expect(stage).toHaveAttribute("data-handoff", "loading");
-    expect(screen.getByTestId("video-handoff-status")).toHaveTextContent("Syncing with the song…");
+    expect(screen.getByTestId("video-handoff-status")).toBeEmptyDOMElement();
     const video = (await screen.findByTestId("video-file")) as HTMLVideoElement;
     expect(video.muted).toBe(true);
     expect(video).toHaveAttribute("crossorigin", "anonymous");
@@ -114,11 +114,18 @@ describe("the song hands over to its video (Phase 32)", () => {
     expect(engine.pauseSong).not.toHaveBeenCalled();
   });
 
-  it("says when a different version takes over from the start", async () => {
+  it("says what's happening while the song and the video hand over", async () => {
+    expect(handoffStatus("loading", true)).toBeNull();
+    expect(handoffStatus("syncing", true)).toBe("Syncing with the song…");
+    expect(handoffStatus("syncing", false)).toBe("Switching to the video…");
+    expect(handoffStatus("video", true)).toBeNull();
+    expect(handoffStatus("returning", false)).toBe("Back to the song…");
     setVideoEngine(stubEngine().engine);
     render(<VideoStage />);
     act(() => openVideo("t1", { ...file(), same_recording: false }));
-    expect(await screen.findByTestId("video-handoff-status")).toHaveTextContent("Switching to the video…");
+    await screen.findByTestId("video-stage");
+    act(() => useVideoStore.getState().setPhase("syncing"));
+    expect(screen.getByTestId("video-handoff-status")).toHaveTextContent("Switching to the video…");
     expect(usePlayerStore.getState().isPlaying).toBe(true);
   });
 

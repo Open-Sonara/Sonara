@@ -303,9 +303,9 @@ function useCaptionChoice(video: Video) {
   return { captions, captionId, choose };
 }
 
-/** What the stage says while the song and the video hand over. */
-function handoffStatus(phase: HandoffPhase | null, sameRecording: boolean): string | null {
-  if (phase === "loading" || phase === "syncing") return sameRecording ? "Syncing with the song…" : "Switching to the video…";
+/** What the stage says while the song and the video hand over (while loading, the players show their own progress). */
+export function handoffStatus(phase: HandoffPhase | null, sameRecording: boolean): string | null {
+  if (phase === "syncing") return sameRecording ? "Syncing with the song…" : "Switching to the video…";
   if (phase === "returning") return "Back to the song…";
   return null;
 }

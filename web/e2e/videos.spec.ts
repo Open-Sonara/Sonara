@@ -150,7 +150,6 @@ test.describe("music videos", () => {
     // Phase 32: YouTube starts muted while the song keeps playing (the stub never plays, so it never takes over).
     expect(new URL((await stage.getByTestId("video-youtube").getAttribute("src"))!).searchParams.get("mute")).toBe("1");
     await expect(stage).toHaveAttribute("data-handoff", "loading");
-    await expect(stage.getByTestId("video-handoff-status")).toHaveText("Syncing with the song…");
     await expect(bar.getByTestId("player-play-pause")).toHaveAttribute("aria-label", "Pause");
     await expect(toggle).toHaveAttribute("aria-pressed", "true");
     await toggle.click();
