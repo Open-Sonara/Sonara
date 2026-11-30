@@ -1,14 +1,18 @@
 import { describe, expect, it } from "vitest";
 import type { Lyrics } from "@/lib/api/types";
 import { activeLineIndex, looksLikeLrc, lyricsView, nudgeOffset, offsetLabel, seekTimeForLine } from "./lyrics";
+import { graphicBands } from "./eq";
 import {
   DEFAULT_PLAYBACK,
   EQ_PRESETS,
+  applyPlaybackPatch,
   crossfadeStartAt,
   isAlbumContinuation,
+  matchEqPreset,
   matchPreset,
   normalizationGain,
   playableFormats,
+  presetChain,
   qualityBadge,
   readPlaybackPrefs,
   shouldCrossfade,
@@ -29,6 +33,43 @@ describe("playback preferences", () => {
     expect(readPlaybackPrefs({ playback: { eq_gains: [1, 2] } }).eq_gains).toEqual(EQ_PRESETS.flat.gains);
     expect(matchPreset(EQ_PRESETS.rock.gains)).toBe("rock");
     expect(matchPreset([1, 0, 0, 0, 0, 0, 0, 0, 0, 0])).toBe("custom");
+  });
+
+  it("migrates the 10 graphic gains saved before Phase 32 into the parametric EQ", () => {
+    const prefs = readPlaybackPrefs({ playback: { eq_preset: "rock", eq_gains: EQ_PRESETS.rock.gains } });
+    expect(prefs.eq).toEqual({ enabled: true, auto_gain: false, preamp_db: 0, bands: graphicBands(EQ_PRESETS.rock.gains) });
+    expect(prefs.eq_preset).toBe("rock");
+    // A stored `eq` wins; the legacy gains follow it (zeros when it isn't the graphic layout).
+    const eq = { enabled: false, auto_gain: true, preamp_db: -3, bands: [{ type: "notch", freq: 60, gain: 0, q: 10, enabled: true }] };
+    const parametric = readPlaybackPrefs({ playback: { eq_gains: EQ_PRESETS.rock.gains, eq_preset: "saved:0193b0c2-0000-7000-8000-000000000001", eq } });
+    expect(parametric.eq).toEqual(eq);
+    expect(parametric.eq_gains).toEqual(EQ_PRESETS.flat.gains);
+    expect(parametric.eq_preset).toBe("saved:0193b0c2-0000-7000-8000-000000000001");
+    expect(readPlaybackPrefs({ playback: { eq_preset: "saved:not-an-id" } }).eq_preset).toBe("flat");
+  });
+
+  it("keeps the graphic gains and the EQ in step when either changes", () => {
+    // Sonara Desktop's 10-band editor sends gains: they become the bands (a built-in preset resets the preamp).
+    const withPreamp = { ...DEFAULT_PLAYBACK, eq: { ...DEFAULT_PLAYBACK.eq, preamp_db: -4 } };
+    const fromGains = applyPlaybackPatch(withPreamp, { eq_gains: EQ_PRESETS.bass.gains, eq_preset: "bass" });
+    expect(fromGains.eq.bands).toEqual(graphicBands(EQ_PRESETS.bass.gains));
+    expect(fromGains.eq.preamp_db).toBe(0);
+    expect(applyPlaybackPatch(withPreamp, { eq_gains: [1, 0, 0, 0, 0, 0, 0, 0, 0, 0], eq_preset: "custom" }).eq.preamp_db).toBe(-4);
+    // A new EQ updates the gains older players read.
+    const fromEq = applyPlaybackPatch(DEFAULT_PLAYBACK, { eq: { ...DEFAULT_PLAYBACK.eq, bands: graphicBands(EQ_PRESETS.vocal.gains) } });
+    expect(fromEq.eq_gains).toEqual(EQ_PRESETS.vocal.gains);
+    const parametric = applyPlaybackPatch(fromEq, { eq: { ...DEFAULT_PLAYBACK.eq, bands: [{ type: "peaking", freq: 900, gain: 2, q: 1, enabled: true }] } });
+    expect(parametric.eq_gains).toEqual(EQ_PRESETS.flat.gains);
+    expect(applyPlaybackPatch(DEFAULT_PLAYBACK, { speed: 1.5 }).eq).toBe(DEFAULT_PLAYBACK.eq);
+  });
+
+  it("names the preset a curve is", () => {
+    expect(matchEqPreset(presetChain("rock")!)).toBe("rock");
+    expect(matchEqPreset({ ...presetChain("rock")!, preamp_db: -2 })).toBe("custom");
+    const mine = { id: "0193b0c2-0000-7000-8000-000000000001", bands: [{ type: "peaking" as const, freq: 900, gain: 2, q: 1, enabled: true }], preamp_db: -1 };
+    expect(matchEqPreset({ bands: mine.bands, preamp_db: -1 }, [mine])).toBe(`saved:${mine.id}`);
+    expect(matchEqPreset({ bands: mine.bands, preamp_db: 0 }, [mine])).toBe("custom");
+    expect(presetChain("nope")).toBeNull();
   });
 });
 

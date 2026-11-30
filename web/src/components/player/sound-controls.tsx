@@ -4,13 +4,18 @@ import { useQuery } from "@tanstack/react-query";
 import { Moon, SlidersHorizontal } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { useDefaultEq } from "@/components/equalizer/use-equalizer";
 import { SelectField } from "@/components/ui/fields";
 import { Label } from "@/components/ui/label";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Switch } from "@/components/ui/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { tracksApi } from "@/lib/api/endpoints";
+import type { TrackEq } from "@/lib/api/types";
 import { queryKeys } from "@/lib/api/query-keys";
-import { EQ_PRESETS, SLEEP_OPTIONS, SPEEDS, qualityBadge, sleepRemaining, type NormalizationMode } from "@/lib/player/sound";
+import { EQ_PRESETS, SAVED_PRESET, SLEEP_OPTIONS, SPEEDS, matchEqPreset, qualityBadge, sleepRemaining, type NormalizationMode } from "@/lib/player/sound";
+import { requestTrackEqs, useTrackEqStore } from "@/lib/player/track-eq";
+import { useEqDialogStore } from "@/stores/eq-dialog-store";
 import { cn } from "@/lib/utils";
 import { selectCurrentEntry, usePlayerStore } from "@/stores/player-store";
 import { usePlaybackSettings } from "@/stores/playback-settings-store";
@@ -99,11 +104,73 @@ export function SleepTimerField({ id }: { id?: string }) {
   );
 }
 
-/** Whether the sound settings differ from the usual (a speed, a sleep timer or an EQ preset is on). */
+/** Whether the sound settings differ from the usual (a speed, a sleep timer, an EQ curve or the song's own EQ is on). */
 export function useSoundActive(): { active: boolean; sleeping: boolean } {
   const { prefs } = usePlaybackPrefs();
   const sleep = usePlaybackSettings((s) => s.sleep);
-  return { active: prefs.speed !== 1 || sleep !== null || prefs.eq_preset !== "flat", sleeping: sleep !== null };
+  const trackId = usePlayerStore((s) => selectCurrentEntry(s)?.track.id ?? null);
+  const songEq = useTrackEqStore((s) => (trackId ? s.byTrack[trackId] : undefined));
+  const eqOn = prefs.eq.enabled && (matchEqPreset(prefs.eq) !== "flat" || Boolean(songEq));
+  return { active: prefs.speed !== 1 || sleep !== null || eqOn, sleeping: sleep !== null };
+}
+
+/** What the playing song uses, for the sound menu. */
+export function songEqStatus(eq: Pick<TrackEq, "mode"> | null | undefined, failed = false): string {
+  if (eq === undefined) return failed ? "This song plays with the default EQ (its own couldn’t be checked)." : "Checking this song’s EQ…";
+  if (eq === null) return "This song uses the default EQ.";
+  return eq.mode === "replace" ? "This song uses its own EQ instead of the default." : "This song uses its own EQ on top of the default.";
+}
+
+/** The equalizer in the sound menu: on/off, a preset, what the playing song uses, and the way to the full editor. */
+function EqualizerQuick() {
+  const { eq, ready, presets, setFlags, applyPreset } = useDefaultEq();
+  const entry = usePlayerStore(selectCurrentEntry);
+  const trackId = entry?.track.id ?? null;
+  const songEq = useTrackEqStore((s) => (trackId ? s.byTrack[trackId] : undefined));
+  const failed = useTrackEqStore((s) => Boolean(trackId && s.failed[trackId]));
+  const show = useEqDialogStore((s) => s.show);
+  useEffect(() => {
+    if (trackId) requestTrackEqs([trackId]);
+  }, [trackId]);
+  const key = matchEqPreset(eq, presets);
+  const options = [
+    ...Object.entries(EQ_PRESETS).map(([value, p]) => ({ value, label: p.label })),
+    ...presets.map((p) => ({ value: `${SAVED_PRESET}${p.id}`, label: p.name })),
+    ...(key === "custom" ? [{ value: "custom", label: "Custom" }] : []),
+  ];
+  const link = "text-left text-xs font-medium text-muted-foreground underline underline-offset-4 outline-none hover:text-foreground focus-visible:rounded-sm focus-visible:ring-2 focus-visible:ring-ring";
+  return (
+    <div className="grid gap-1.5" data-testid="sound-eq">
+      <div className="flex items-center justify-between gap-2">
+        <Label htmlFor="sound-eq" className="text-xs text-muted-foreground">
+          Equalizer
+        </Label>
+        <span className="flex items-center gap-2">
+          <Label htmlFor="sound-eq-on" className="text-xs text-muted-foreground">
+            {eq.enabled ? "On" : "Off"}
+          </Label>
+          <Switch id="sound-eq-on" size="sm" checked={eq.enabled} onCheckedChange={(enabled) => setFlags({ enabled })} disabled={!ready} aria-label="Equalizer on" />
+        </span>
+      </div>
+      <SelectField id="sound-eq" value={key} onValueChange={(v) => v !== "custom" && applyPreset(v)} options={options} disabled={!ready} />
+      {entry && (
+        <p className="text-xs text-muted-foreground" data-testid="song-eq-status">
+          {songEqStatus(songEq, failed)}
+          {songEq && !eq.enabled ? " It isn’t heard while the equalizer is off." : ""}
+        </p>
+      )}
+      <div className="flex flex-wrap gap-x-3 gap-y-1">
+        <button type="button" className={link} onClick={() => show(null)} data-testid="open-equalizer">
+          Open the equalizer
+        </button>
+        {entry && (
+          <button type="button" className={link} onClick={() => show({ trackId: entry.track.id, title: entry.track.title })} data-testid="edit-song-eq">
+            {songEq ? "Edit this song’s EQ" : "Give this song its own EQ"}
+          </button>
+        )}
+      </div>
+    </div>
+  );
 }
 
 /** Speed, sleep timer, normalization and EQ preset in the player. */
@@ -137,7 +204,6 @@ export function SoundMenu({ size = "sm" }: { size?: "sm" | "md" }) {
 /** The sound settings themselves (the full-screen player's Sound popover, and the player bar's "More"). */
 export function SoundSettings() {
   const { prefs, update, ready } = usePlaybackPrefs();
-  const presetOptions = [...Object.entries(EQ_PRESETS).map(([value, p]) => ({ value, label: p.label })), ...(prefs.eq_preset === "custom" ? [{ value: "custom", label: "Custom" }] : [])];
   return (
     <>
         <p className="text-sm font-semibold">Sound</p>
@@ -153,18 +219,7 @@ export function SoundSettings() {
           </Label>
           <SleepTimerField id="sound-sleep" />
         </div>
-        <div className="grid gap-1">
-          <Label htmlFor="sound-eq" className="text-xs text-muted-foreground">
-            Equalizer
-          </Label>
-          <SelectField
-            id="sound-eq"
-            value={prefs.eq_preset}
-            onValueChange={(v) => v !== "custom" && update({ eq_preset: v, eq_gains: EQ_PRESETS[v].gains })}
-            options={presetOptions}
-            disabled={!ready}
-          />
-        </div>
+        <EqualizerQuick />
         <div className="grid gap-1">
           <Label htmlFor="sound-norm" className="text-xs text-muted-foreground">
             Volume normalization
@@ -172,7 +227,7 @@ export function SoundSettings() {
           <SelectField id="sound-norm" value={prefs.normalization} onValueChange={(normalization) => update({ normalization })} options={NORMALIZATION} disabled={!ready} />
         </div>
         <Link href="/settings/playback" className="text-xs font-medium text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">
-          Crossfade, preamp, 10-band EQ and more
+          Crossfade, normalization preamp and more
         </Link>
     </>
   );

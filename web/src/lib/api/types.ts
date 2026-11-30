@@ -112,6 +112,51 @@ export interface Preferences {
   preferences: Record<string, unknown>;
 }
 
+// Phase 32: the equalizer (see lib/player/eq.ts for the model and its limits).
+export type EqBandType = "peaking" | "lowshelf" | "highshelf" | "lowpass" | "highpass" | "notch";
+
+/** One filter: frequency in Hz (20–20000), gain in dB (±24, for peaks and shelves), Q (0.1–20; shelves keep it but browsers use a fixed slope). */
+export interface EqBand {
+  type: EqBandType;
+  freq: number;
+  gain: number;
+  q: number;
+  enabled: boolean;
+}
+
+/** Bands in the order they're applied (up to 16) and a preamp in dB (−24 to +12). */
+export interface EqChain {
+  bands: EqBand[];
+  preamp_db: number;
+}
+
+export interface EqPreset extends EqChain {
+  id: UUID;
+  name: string;
+  created_at: ISODateTime;
+  updated_at: ISODateTime;
+}
+
+/** `replace`: the song's EQ instead of the default; `layer`: the default EQ, then the song's. */
+export type TrackEqMode = "replace" | "layer";
+
+export interface TrackEq extends EqChain {
+  track_id: UUID;
+  mode: TrackEqMode;
+  updated_at: ISODateTime;
+}
+
+export interface TrackEqItem {
+  track: ApiTrack;
+  eq: TrackEq;
+}
+
+export interface TrackEqPage {
+  items: TrackEqItem[];
+  next_cursor: string | null;
+  total: number;
+}
+
 export interface SessionInfo {
   id: UUID;
   expires_at: ISODateTime;

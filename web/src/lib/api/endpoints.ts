@@ -215,6 +215,11 @@ import type {
   PlaylistFolder,
   PlaylistsResponse,
   Preferences,
+  EqChain,
+  EqPreset,
+  TrackEq,
+  TrackEqMode,
+  TrackEqPage,
   PutQueueRequest,
   RegisterRequest,
   ReorderRequest,
@@ -356,6 +361,19 @@ export const meApi = {
   preferences: () => api.get<Preferences>("/me/preferences"),
   updatePreferences: (body: Preferences) => api.put<Preferences>("/me/preferences", body),
   activity: () => api.get<ActivitySummary>("/me/activity"),
+};
+
+/** Phase 32: saved equalizer presets and songs' own EQs (the default EQ is in preferences.playback.eq). */
+export const eqApi = {
+  presets: () => api.get<ItemList<EqPreset>>("/me/eq-presets"),
+  createPreset: (body: EqChain & { name: string }) => api.post<EqPreset>("/me/eq-presets", body),
+  updatePreset: (id: string, body: Partial<EqChain> & { name?: string }) => api.patch<EqPreset>(`/me/eq-presets/${enc(id)}`, body),
+  removePreset: (id: string) => api.delete<void>(`/me/eq-presets/${enc(id)}`),
+  trackEqs: (params: { limit?: number; cursor?: string | null } = {}) =>
+    api.get<TrackEqPage>("/me/track-eq", { query: { limit: params.limit, cursor: params.cursor } }),
+  lookupTrackEqs: (ids: string[], signal?: AbortSignal) => api.get<ItemList<TrackEq>>("/me/track-eq/lookup", { query: { ids }, signal }),
+  putTrackEq: (trackId: string, body: EqChain & { mode: TrackEqMode }) => api.put<TrackEq>(`/me/track-eq/${enc(trackId)}`, body),
+  removeTrackEq: (trackId: string) => api.delete<void>(`/me/track-eq/${enc(trackId)}`),
 };
 
 export interface UsersQuery {

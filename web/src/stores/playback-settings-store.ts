@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { DEFAULT_PLAYBACK, type PlaybackPrefs, type SleepTimer } from "@/lib/player/sound";
+import { DEFAULT_PLAYBACK, applyPlaybackPatch, type PlaybackPrefs, type SleepTimer } from "@/lib/player/sound";
 
 interface PlaybackSettingsState {
   /** The listener's sound settings (mirrors preferences.playback; changes apply immediately). */
@@ -30,7 +30,7 @@ export const usePlaybackSettings = create<PlaybackSettingsState>()((set) => ({
   dirty: false,
   setDirty: (dirty) => set({ dirty }),
   setPrefs: (prefs, loaded = true) => set({ prefs, loaded }),
-  patch: (patch) => set((s) => ({ prefs: { ...s.prefs, ...patch } })),
+  patch: (patch) => set((s) => ({ prefs: applyPlaybackPatch(s.prefs, patch) })),
   setFormats: (formats) => set({ formats }),
   setSleep: (sleep) => set({ sleep }),
   setSpeedOverride: (speedOverride) => set({ speedOverride }),

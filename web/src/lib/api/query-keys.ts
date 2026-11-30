@@ -8,6 +8,9 @@ export const queryKeys = {
   systemStatus: ["system", "status"] as const,
   integrations: ["integrations"] as const,
   sessions: ["auth", "sessions"] as const,
+  // Phase 32: the equalizer
+  eqPresets: ["eq", "presets"] as const,
+  trackEqList: ["eq", "tracks"] as const,
   invite: (token: string) => ["auth", "invite", token] as const,
   users: (q: string) => ["users", "list", q] as const,
   usersAll: ["users"] as const,
