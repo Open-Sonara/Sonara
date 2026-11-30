@@ -435,7 +435,8 @@ def test_transcoding_a_remote_file_stages_it_and_never_redirects(
     presigns: list[str], monkeypatch: pytest.MonkeyPatch,
 ) -> None:  # fmt: skip
     data = to_cloud(db, cloud, library["Charlie"])
-    set_location(admin, cloud["location"]["id"], streaming_mode="direct")
+    # cache "never": the file is staged for FFmpeg (the cache case is test_local_target_stages_remote_files_for_ffmpeg)
+    set_location(admin, cloud["location"]["id"], streaming_mode="direct", cache_policy="never")
     staged: list[bytes] = []
     real_command = transcode.command
 
@@ -476,10 +477,20 @@ def test_local_target_stages_remote_files_for_ffmpeg(
     data = to_cloud(db, cloud, library["Alpha"])
     track = db.get(Track, uuid.UUID(library["Alpha"]))
     assert track is not None
+    location = db.get(StorageLocation, uuid.UUID(cloud["location"]["id"]))
+    assert location is not None
+    location.cache_policy = "never"  # staged for the moment, then removed
+    db.commit()
     with streaming.local_target(db, track, purpose="segment") as target:
         assert target.path.read_bytes() == data and target.media_type == "audio/mpeg"
         staged = target.path
-    assert not staged.exists()
+    assert config.staging_dir() in staged.parents and not staged.exists()
+    location.cache_policy = "always"  # kept in the cache, and read from there next time
+    db.commit()
+    with streaming.local_target(db, track, purpose="segment") as target:
+        assert target.path.read_bytes() == data
+        cached = target.path
+    assert config.cache_dir() in cached.parents and cached.exists()
     local = db.get(Track, uuid.UUID(library["Bravo"]))
     assert local is not None
     with streaming.local_target(db, local) as target:
