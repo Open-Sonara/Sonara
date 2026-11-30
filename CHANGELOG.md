@@ -4,6 +4,8 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-11-30
+
 ### Added
 #### Phase 31 — Sonara Storage
 - **Storage providers and locations** (foundation): media can live on S3-compatible services (Amazon S3, Cloudflare R2, Backblaze B2, Wasabi, MinIO, Garage, Google Cloud Storage's XML API with HMAC keys, others) and on SMB/CIFS or NFS shares mounted into the container, next to the server's own disks. A provider is an account or endpoint with its credentials; a location is a bucket and prefix, or a folder, with its mode, quota, priority, tier, media types, streaming mode, limits, prices and health. Every library root now has a location ("This server" for folders), so a server without remote storage works exactly as before. API under `/api/v1/storage` (see docs/API.md, "Storage"); permission `storage.manage` (administrators); migration 0049 creates all the storage tables and gives each existing library root its location.
