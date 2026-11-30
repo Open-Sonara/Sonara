@@ -482,8 +482,11 @@ export function AudioEngine() {
       const shown = times(d);
       if (Number.isFinite(shown.duration)) store().setProgress(shown.position, shown.duration);
     };
+    // "play" and "pause" events arrive after the fact. One that no longer matches the element (it was paused or
+    // played again meanwhile) is stale: acting on it would flip the store, which flips the element, which sends
+    // another stale event, a play/pause loop every few milliseconds (seen at the end of the queue).
     const onPlay = (d: Deck) => () => {
-      if (d !== deck()) return;
+      if (d !== deck() || d.el.paused) return;
       store().setPlaying(true);
       setMediaPlaybackState("playing");
     };
@@ -505,7 +508,7 @@ export function AudioEngine() {
         d.spanStop = false;
         return;
       }
-      if (d !== deck()) return;
+      if (d !== deck() || !d.el.paused) return;
       setMediaPlaybackState("paused");
       if (!d.el.ended && d.el.src && store().isPlaying && d.el.readyState > 0 && !transitioning) store().setPlaying(false);
     };

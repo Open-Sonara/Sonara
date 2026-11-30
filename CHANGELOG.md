@@ -15,6 +15,7 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 
 ### Fixed
 - SoundCloud no longer shows as "Limited" in Music services once its app credentials are set.
+- When the last song in the queue ended, the player could start it again and then pause and play it many times a second, freezing the page. A late "play" or "pause" event from the audio element no longer flips the player when the element has changed since.
 
 ## [1.2.0] - 2026-11-29
 
