@@ -8,7 +8,8 @@ import type { ConnectState, DeviceCreateRequest, ItemList, Device } from "@/lib/
 import { useAuth } from "@/lib/auth/auth-provider";
 import { hasPermission } from "@/lib/auth/permissions";
 import { ConnectClient } from "@/lib/connect/connect-client";
-import { CLIENT_NAME, CLIENT_VERSION, describeDevice } from "@/lib/connect/device-info";
+import { CLIENT_NAME, CLIENT_VERSION, describeDesktop, describeDevice } from "@/lib/connect/device-info";
+import { desktopBridge } from "@/lib/desktop/bridge";
 import { HEARTBEAT_INTERVAL_MS, ReportScheduler, interpolatePosition, stateValidAt, type ServerEvent } from "@/lib/connect/protocol";
 import { devicesApi } from "@/lib/api/endpoints";
 import { isApiError } from "@/lib/api/errors";
@@ -20,7 +21,11 @@ import { useConnectStore } from "@/stores/connect-store";
 import { selectCurrentEntry, usePlayerStore } from "@/stores/player-store";
 
 function describeThisDevice(): DeviceCreateRequest {
-  const { name, device_type } = describeDevice(navigator.userAgent, navigator.maxTouchPoints ?? 0);
+  // In the Sonara desktop app the device is the app (named after the computer), not "Chrome on Windows".
+  const desktop = desktopBridge();
+  const client = desktop
+    ? describeDesktop(desktop)
+    : { ...describeDevice(navigator.userAgent, navigator.maxTouchPoints ?? 0), client_name: CLIENT_NAME, client_version: CLIENT_VERSION };
   let formats: string[] = [];
   try {
     const probe = document.createElement("audio");
@@ -28,7 +33,7 @@ function describeThisDevice(): DeviceCreateRequest {
   } catch {
     // No audio element (very old browser): the server assumes the common browser formats.
   }
-  return { name, device_type, client_name: CLIENT_NAME, client_version: CLIENT_VERSION, capabilities: { formats, remote_control: true } };
+  return { ...client, capabilities: { formats, remote_control: true } };
 }
 
 /** What this device is playing, as a Connect state report. */

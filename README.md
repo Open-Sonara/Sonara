@@ -154,6 +154,14 @@ The guides live in [Sonara-Docs](https://github.com/Open-Sonara/Sonara-Docs).
       <sub>Ready-made files for Unraid, Synology, TrueNAS, Portainer and Raspberry Pi</sub>
     </td>
   </tr>
+  <tr>
+    <td valign="top">
+      <a href="https://github.com/Open-Sonara/Sonara-Desktop"><b>Sonara-Desktop</b></a><br>
+      <sub>The desktop app: Windows first, macOS and Linux to follow</sub>
+    </td>
+    <td valign="top"></td>
+    <td valign="top"></td>
+  </tr>
 </table>
 
 ## Tech stack

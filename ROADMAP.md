@@ -207,8 +207,14 @@ A visual automation engine: people build workflows from triggers, conditions, lo
 - A durable engine: every step stored, waits and approvals that hold no worker, retries, For Each, Parallel and Merge, sub-workflows, and protection against loops (depth, origin tracking, rate limits, cooldowns, automatic suspension) plus an emergency stop.
 - Sharing, run history, approvals, export and import with a review, workflow templates from Open-Sonara/Sonara-Templates through the registry, and module-provided triggers and actions.
 
+## Phase 30 — Desktop app (Windows first)
+Sonara in its own window, from [Open-Sonara/Sonara-Desktop](https://github.com/Open-Sonara/Sonara-Desktop): an Electron app that connects to a server by its address and shows that server's web UI, so the interface always matches the server.
+- Windows first: x64 and Arm installers with automatic updates from GitHub releases. macOS and Linux follow from the same code.
+- Media keys and the system media overlay through Media Session; a tray icon; taskbar buttons and tray controls through a small bridge the web UI uses, which also registers the app as a desktop device in Sonara Connect.
+- Locked down: sandboxed pages, permissions and the bridge only for the connected server, links to other sites open in the browser, never connecting to a server without the person's click.
+
 ## Demo mode
 `SONARA_DEMO_MODE` runs a public demo with temporary guest accounts that can't bring content in, take files out or change what other people see.
 
 ## After 1.0
-OpenSubsonic API compatibility, ListenBrainz/Last.fm scrobbling, Discord Rich Presence, Home Assistant, Chromecast/AirPlay, native apps.
+OpenSubsonic API compatibility, ListenBrainz/Last.fm scrobbling, Discord Rich Presence, Home Assistant, Chromecast/AirPlay, mobile apps (the desktop app is Phase 30).

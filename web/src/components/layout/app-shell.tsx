@@ -9,6 +9,7 @@ import { MiniPlayer } from "@/components/player/mini-player";
 import { PlayerBar } from "@/components/player/player-bar";
 import { QueueSync } from "@/components/player/queue-sync";
 import { ConnectBridge } from "@/components/connect/connect-bridge";
+import { DesktopIntegration } from "@/components/desktop/desktop-integration";
 import { usePlayerShortcuts } from "@/components/player/use-player-shortcuts";
 import { AutoplayContinuation, RadioContinuation } from "@/components/discovery/radio";
 import { LyricsPrefsSync } from "@/components/player/use-lyrics-prefs";
@@ -109,6 +110,7 @@ function Shell({ children }: { children: ReactNode }) {
       <QueueSync />
       <QueueFreshness />
       <ConnectBridge />
+      <DesktopIntegration />
     </div>
   );
 }

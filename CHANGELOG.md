@@ -4,6 +4,9 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Added
+- **Sonara Desktop** support. In the new desktop app ([Open-Sonara/Sonara-Desktop](https://github.com/Open-Sonara/Sonara-Desktop), Windows first), the web UI registers with Sonara Connect as a desktop device named after the computer, and tells the app what's playing for its tray menu and taskbar buttons, whose play/pause, next and previous work like the player bar's (also while controlling another device). In a browser nothing changes.
+
 ### Changed
 - `docker-compose.yml` turns the Sonara registry on: the official modules, themes and templates (Listening Journal, Shazam recognition, Spectrum, Midnight, Nocturne, Paper, Ultraviolet, the layout, smart playlist, organization and workflow templates) show up in Settings → Modules, Settings → Themes and the template galleries, marked Official, with nothing installed automatically. Before, the compose file didn't pass `SONARA_REGISTRY_URL`, `SONARA_REGISTRY_PUBLIC_KEY` or `SONARA_OFFICIAL_PUBLIC_KEY` to the containers, so a stack (Portainer included) couldn't turn the registry on even with them set. An empty `SONARA_REGISTRY_URL=` turns it off; a registry of your own needs its address and `SONARA_REGISTRY_PUBLIC_KEY`. Servers still on 1.1.0 list the nine workflow templates as entries they couldn't read (1.2.0 and newer show them, or say they need a newer Sonara).
 

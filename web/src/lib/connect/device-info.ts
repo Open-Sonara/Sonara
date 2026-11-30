@@ -1,11 +1,28 @@
 import type { DeviceType } from "@/lib/api/types";
+import type { SonaraDesktopBridge } from "@/lib/desktop/bridge";
 
 export const CLIENT_NAME = "Sonara Web";
 export const CLIENT_VERSION = process.env.NEXT_PUBLIC_SONARA_WEB_VERSION || "0.0.0";
 
 export interface DeviceDescription {
   name: string;
-  device_type: Extract<DeviceType, "browser" | "mobile" | "tablet">;
+  device_type: Extract<DeviceType, "browser" | "mobile" | "tablet" | "desktop">;
+}
+
+export interface ClientDescription extends DeviceDescription {
+  client_name: string;
+  client_version: string;
+}
+
+/** The Sonara desktop app: named after the computer, with the app's own name and version (the server's limits apply). */
+export function describeDesktop(bridge: Pick<SonaraDesktopBridge, "deviceName" | "clientName" | "appVersion">): ClientDescription {
+  const text = (value: unknown, max: number) => (typeof value === "string" ? value.trim().slice(0, max) : "");
+  return {
+    name: text(bridge.deviceName, 64) || "Sonara Desktop",
+    device_type: "desktop",
+    client_name: text(bridge.clientName, 64) || "Sonara Desktop",
+    client_version: text(bridge.appVersion, 32) || "0.0.0",
+  };
 }
 
 function browserName(ua: string): string {

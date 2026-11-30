@@ -237,6 +237,15 @@ Built by six builders in parallel worktrees against a shared contract, then inte
 | 29f: Integration: real-stack runs (real actions on the test library, dry run of a destructive action, schedule, event triggers from the UI, For Each, export then import, templates), loop warnings through real actions and triggers, every palette step configured in the editor | ✅ | Full pytest with FFmpeg (991 passed), vitest 844, e2e on a fresh stack with CI's library (desktop 153 passed, 2 skipped; mobile 6) |
 | Not built | — | An email action (Sonara sends no email; a module can add one); "alternative recording discovered" from outside discovery (it would send listening data out); existing automatic behaviours (subscriptions, inbox, scheduled scans) keep their own code rather than becoming workflows. Using a registry template can't run on CI (no registry configured there); a mocked download covers it. Not yet exercised end to end: the webhook HMAC signature, the editor's conflict banner, the editor at phone width |
 
+## Phase 30 — Desktop app (Windows first)
+The app lives in [Open-Sonara/Sonara-Desktop](https://github.com/Open-Sonara/Sonara-Desktop), with its own versions starting at 0.1.0 (not released yet); this repository has the web UI's side of the bridge.
+
+| Item | Status | Notes |
+|------|--------|-------|
+| 30a: Windows app (Electron 45): server picker (checks the address with `GET /api/v1/system/info`, http fallback for home-network addresses, saved servers, a failure screen with Try again), the server's web UI in a window that remembers its bounds, tray (show, change server, keep running when closed, open at sign-in, updates, quit), taskbar thumbnail buttons, `sonara://connect` links the person confirms, installer `/SERVER=`, updates from GitHub releases with one installer per architecture; sandboxed pages, permissions and the bridge only for the connected server, sign-in pages in the window with the site in the title, other links in the browser | ✅ | Sonara-Desktop: 68 unit tests, 3 Electron e2e tests (Windows CI); installers built and installed locally (installer preset, bridge in the packaged app, clean uninstall); connects to a real 1.0.6 server |
+| 30b: Web: the `window.sonaraDesktop` bridge (version 1, contract in Sonara-Desktop's docs/BRIDGE.md): Connect registers the app as a `desktop` device named after the computer; playback goes to the tray menu and taskbar buttons, and their play/pause, next and previous work like the player bar's buttons (on a remote device too) | ✅ | Vitest `bridge.test.ts`, `desktop-integration.test.tsx` |
+| Not yet | — | Code signing (SmartScreen warns until a certificate is set up); macOS and Linux builds; an "Open in desktop app" link in the web UI (once there is a release to download); servers with self-signed certificates can't be used over https |
+
 ## Demo mode
 | Item | Status | Notes |
 |------|--------|-------|
