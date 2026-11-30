@@ -7,19 +7,28 @@ export type DirectoryField = "url" | "public_key" | "official_public_key";
 export interface DirectorySetting {
   kind: DirectoryKind;
   title: string;
-  /** "settings": set on this page, replacing the environment variables; "environment": follows them. */
-  source: "settings" | "environment";
+  /**
+   * "settings": set on this page, replacing everything else; "environment": its environment variables (the address
+   * variable is set, possibly to nothing); "default": the Sonara project's official directory.
+   */
+  source: "settings" | "environment" | "default";
   url: string | null;
   public_key: string | null;
   /** The Sonara registry only. */
   official_public_key?: string | null;
+  /** What applies without this page: the environment variables' values, or the official defaults. */
   environment: Partial<Record<DirectoryField, string | null>>;
+  /** Where `environment` comes from (absent from servers before the official defaults: "environment"). */
+  environment_source?: "environment" | "default";
   env: Partial<Record<DirectoryField, string>>;
+  /** The Sonara project's official values for this directory (servers before them: absent). */
+  default?: Partial<Record<DirectoryField, string>>;
   problems: Partial<Record<DirectoryField, string>>;
 }
 
 export interface DirectorySettings {
   directories: DirectorySetting[];
+  defaults?: Partial<Record<DirectoryKind, Partial<Record<DirectoryField, string>>>>;
   project_registry: { url: string; public_key: string; official_public_key: string };
 }
 
@@ -50,9 +59,26 @@ export const FIELD_HINTS: Record<DirectoryField, string> = {
   official_public_key: "Entries signed with this key count as Official. Without it, nothing in the registry does.",
 };
 
-/** The form's starting values: what the directory uses now. */
-export function draftOf(setting: DirectorySetting): DirectoryDraft {
+/** The directory's official values, as a draft (empty when the server doesn't say). */
+export function officialDraft(setting: DirectorySetting, project?: DirectorySettings["project_registry"]): DirectoryDraft {
+  const values = setting.default ?? (setting.kind === "registry" ? project : undefined) ?? {};
+  return Object.fromEntries(fieldsOf(setting.kind).map((f) => [f, values[f as keyof typeof values] ?? ""]));
+}
+
+/** The form's starting values: what the directory uses now, or its official values when it's off. */
+export function draftOf(setting: DirectorySetting, project?: DirectorySettings["project_registry"]): DirectoryDraft {
+  if (!setting.url) {
+    const official = officialDraft(setting, project);
+    if (official.url) return official;
+  }
   return Object.fromEntries(fieldsOf(setting.kind).map((f) => [f, setting[f] ?? ""]));
+}
+
+/** Whether the values are exactly the official ones. */
+export function isOfficial(setting: DirectorySetting): boolean {
+  const official = setting.default;
+  if (!official?.url) return false;
+  return fieldsOf(setting.kind).every((f) => (setting[f] ?? "") === (official[f] ?? ""));
 }
 
 /** What the form sends: every field of the directory, trimmed (empty means none). */

@@ -1,11 +1,17 @@
 """Where the module directories are, set by administrators in Settings → Modules → Directory.
 
 Each directory (the Sonara registry, and the older official and community directories) has an address and the key its
-index is signed with; the registry also has the key official entries are signed with. Their environment variables
-(``SONARA_REGISTRY_URL`` …) give the starting values, and ``docker-compose.yml`` sets the official registry there by
-default. A directory saved on the page replaces its environment variables as a whole (an empty address turns it
-off); "use the server's setting" removes it again. This is the other way round from API keys for other services,
-where the environment wins: here the environment is usually a compose default rather than a choice.
+index is signed with; the registry also has the key official entries are signed with. Where each value comes from,
+first match wins:
+
+1. saved on the page (a directory saved there replaces everything below as a whole; an empty address turns it off);
+2. its environment variables, when the address variable is set (``SONARA_REGISTRY_URL`` …; set but empty: off). A
+   directory configured there takes its keys from its variables too, never from the defaults;
+3. the Sonara project's official addresses and keys (:data:`DEFAULTS`).
+
+``docker-compose.yml`` passes the same official values, so an empty line in ``.env`` turns a directory off. This is the
+other way round from API keys for other services, where the environment wins: here the environment is usually a compose
+default rather than a choice.
 
 Saved values live in ``system_settings`` (``module_directories``) and reach every process within ``CACHE_S``.
 """
@@ -13,6 +19,7 @@ Saved values live in ``system_settings`` (``module_directories``) and reach ever
 from __future__ import annotations
 
 import binascii
+import os
 import threading
 import time
 from typing import Any, Literal, get_args
@@ -39,12 +46,16 @@ SETTINGS: dict[Kind, dict[Field, str]] = {
 }  # fmt: skip
 TITLES: dict[Kind, str] = {"registry": "Sonara registry", "official": "Official directory",
                            "community": "Community directory"}  # fmt: skip
-# The Sonara project's registry, offered as a one-click choice.
-PROJECT_REGISTRY = {
-    "url": "https://raw.githubusercontent.com/Open-Sonara/Sonara-Registry/main/registry.json",
-    "public_key": "On9oem6eztY1RJrXERwLe7Vvu5dPBvmMs+63A0OsP9g=",
-    "official_public_key": "On9oem6eztY1RJrXERwLe7Vvu5dPBvmMs+63A0OsP9g=",
-}
+# The Sonara project's official directories, used when nothing else is configured.
+OFFICIAL_KEY = "On9oem6eztY1RJrXERwLe7Vvu5dPBvmMs+63A0OsP9g="
+_RAW = "https://raw.githubusercontent.com/Open-Sonara"
+DEFAULTS: dict[Kind, dict[Field, str]] = {
+    "registry": {"url": f"{_RAW}/Sonara-Registry/main/registry.json", "public_key": OFFICIAL_KEY,
+                 "official_public_key": OFFICIAL_KEY},
+    "official": {"url": f"{_RAW}/Sonara-Modules/main/registry.json", "public_key": OFFICIAL_KEY},
+    "community": {"url": f"{_RAW}/Sonara-Registry/main/community.json", "public_key": OFFICIAL_KEY},
+}  # fmt: skip
+PROJECT_REGISTRY = DEFAULTS["registry"]  # kept in the listing for 1.3.0 clients
 
 _lock = threading.Lock()
 _cache: tuple[float, dict[Kind, DirectoryOverride]] | None = None
@@ -56,10 +67,27 @@ def invalidate() -> None:
         _cache = None
 
 
-def _environment(kind: Kind, field: Field) -> str | None:
+def _env_value(kind: Kind, field: Field) -> str | None:
     raw = getattr(get_settings(), SETTINGS[kind][field], None)
     text = str(raw).strip() if raw is not None else ""
     return text or None
+
+
+def _configured_by_environment(kind: Kind) -> bool:
+    """Whether the directory's address variable is set, even to nothing (empty values never reach the settings)."""
+    name = SETTINGS[kind]["url"]
+    return getattr(get_settings(), name, None) is not None or f"SONARA_{name.upper()}" in os.environ
+
+
+def _without_page(kind: Kind) -> tuple[Literal["environment", "default"], dict[Field, str | None]]:
+    """What the directory uses when nothing is saved on the page: its variables, else the official defaults."""
+    if _configured_by_environment(kind):
+        return "environment", {field: _env_value(kind, field) for field in SETTINGS[kind]}
+    return "default", {field: DEFAULTS[kind][field] for field in SETTINGS[kind]}
+
+
+def _environment(kind: Kind, field: Field) -> str | None:
+    return _without_page(kind)[1][field]
 
 
 def _saved() -> dict[Kind, DirectoryOverride]:
@@ -78,7 +106,7 @@ def _saved() -> dict[Kind, DirectoryOverride]:
 
 
 def value(kind: Kind, field: Field) -> str | None:
-    """A directory setting: what an administrator saved for the directory, else its environment variable."""
+    """A directory setting: saved on the page, else its environment variables, else the official default."""
     override = _saved().get(kind)
     if override is not None:
         return getattr(override, field) or None
@@ -103,17 +131,20 @@ def listing(db: Session) -> dict[str, Any]:
     directories = []
     for kind, settings in SETTINGS.items():
         override = saved.get(kind)
-        environment: dict[str, str | None] = {field: _environment(kind, field) for field in settings}
+        fallback_source, environment = _without_page(kind)
         effective: dict[str, str | None] = (
-            {field: (getattr(override, field) or None) for field in settings} if override else environment
+            {field: (getattr(override, field) or None) for field in settings}
+            if override
+            else {str(k): v for k, v in environment.items()}
         )
         entry: dict[str, Any] = {
-            "kind": kind, "title": TITLES[kind], "source": "settings" if override else "environment",
-            **effective, "environment": environment, "env": {f: "SONARA_" + name.upper() for f, name in settings.items()},
+            "kind": kind, "title": TITLES[kind], "source": "settings" if override else fallback_source,
+            **effective, "environment": environment, "environment_source": fallback_source,
+            "env": {f: "SONARA_" + name.upper() for f, name in settings.items()}, "default": DEFAULTS[kind],
             "problems": {f: p for f in settings if f != "url" and (p := _key_problem(effective[f]))},
         }  # fmt: skip
         directories.append(entry)
-    return {"directories": directories, "project_registry": PROJECT_REGISTRY}
+    return {"directories": directories, "defaults": DEFAULTS, "project_registry": PROJECT_REGISTRY}
 
 
 def _clean_url(raw: str | None) -> str | None:

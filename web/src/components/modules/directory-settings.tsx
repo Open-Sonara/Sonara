@@ -18,6 +18,8 @@ import {
   directorySettingsApi,
   directorySettingsKey,
   draftOf,
+  isOfficial,
+  officialDraft,
   FIELD_HINTS,
   FIELD_LABELS,
   fieldsOf,
@@ -46,7 +48,8 @@ function fieldErrors(error: unknown): Partial<Record<string, string>> {
 
 function DirectoryForm({ setting, project, onDone }: { setting: DirectorySetting; project: DirectorySettings["project_registry"]; onDone: () => void }) {
   const refresh = useRefreshDirectories();
-  const [draft, setDraft] = useState<DirectoryDraft>(() => draftOf(setting));
+  const [draft, setDraft] = useState<DirectoryDraft>(() => draftOf(setting, project));
+  const official = officialDraft(setting, project);
   const [serverErrors, setServerErrors] = useState<Partial<Record<string, string>>>({});
   const save = useMutation({
     mutationFn: () => directorySettingsApi.save(setting.kind, bodyOf(setting.kind, draft)),
@@ -93,9 +96,9 @@ function DirectoryForm({ setting, project, onDone }: { setting: DirectorySetting
         <Button type="submit" disabled={save.isPending}>
           {save.isPending ? "Saving…" : "Save"}
         </Button>
-        {setting.kind === "registry" && (
-          <Button type="button" variant="outline" onClick={() => setDraft({ url: project.url, public_key: project.public_key, official_public_key: project.official_public_key })}>
-            Fill in the Sonara registry
+        {official.url && (
+          <Button type="button" variant="outline" onClick={() => setDraft(official)}>
+            Fill in the official values
           </Button>
         )}
         <Button type="button" variant="ghost" onClick={onDone}>
@@ -113,17 +116,20 @@ function DirectoryRow({ setting, project }: { setting: DirectorySetting; project
     mutationFn: () => directorySettingsApi.reset(setting.kind),
     onSuccess: (data) => {
       refresh(data);
-      toast.success(`${setting.title} follows the server’s environment again.`);
+      toast.success(data.directories.find((d) => d.kind === setting.kind)?.source === "default" ? `${setting.title} uses the official directory again.` : `${setting.title} follows the server’s environment again.`);
     },
     onError: (e) => toast.error(errorMessage(e, "Couldn’t change the directory.")),
   });
   const envUrl = setting.environment.url ?? null;
+  const fallback = setting.environment_source ?? "environment";
+  const badge = setting.source === "settings" ? "Set here" : setting.source === "default" ? "Official" : "Server’s environment";
   const problems = Object.entries(setting.problems);
   return (
     <li className="grid min-w-0 gap-3 rounded-xl border bg-background/40 p-3 text-sm" data-testid={`directory-setting-${setting.kind}`}>
       <div className="flex min-w-0 flex-wrap items-center gap-2">
         <span className="font-medium">{setting.title}</span>
-        <ToneBadge tone="neutral">{setting.source === "settings" ? "Set here" : "Server’s environment"}</ToneBadge>
+        <ToneBadge tone="neutral">{badge}</ToneBadge>
+        {setting.source === "settings" && isOfficial(setting) && <span className="text-xs text-muted-foreground">the official values</span>}
       </div>
       <p className="text-xs break-all text-muted-foreground" data-testid="directory-summary">
         {summaryOf(setting)}
@@ -139,22 +145,30 @@ function DirectoryRow({ setting, project }: { setting: DirectorySetting; project
         </ul>
       )}
       {setting.source === "settings" ? (
+        fallback === "default" ? (
+          <p className="text-xs text-muted-foreground">Replaces the official directory, which applies again with “Use the official directory”.</p>
+        ) : (
+          <p className="text-xs text-muted-foreground">
+            Replaces <code className="font-mono">{setting.env.url}</code>
+            {envUrl ? (
+              <>
+                {" "}
+                (<span className="break-all">{envUrl}</span>)
+              </>
+            ) : (
+              " (turned off there)"
+            )}{" "}
+            and its keys.
+          </p>
+        )
+      ) : setting.source === "default" ? (
         <p className="text-xs text-muted-foreground">
-          Replaces <code className="font-mono">{setting.env.url}</code>
-          {envUrl ? (
-            <>
-              {" "}
-              (<span className="break-all">{envUrl}</span>)
-            </>
-          ) : (
-            " (not set)"
-          )}{" "}
-          and its keys.
+          The Sonara project’s directory, used while nothing is set here or in <code className="font-mono">{setting.env.url}</code>. Setting it here replaces it without a restart.
         </p>
       ) : (
         <p className="text-xs text-muted-foreground">
           From <code className="font-mono">{setting.env.url}</code>
-          {envUrl ? "" : " (not set)"} and its keys. Setting it here replaces them without a restart.
+          {envUrl ? "" : " (set to nothing, so it’s off)"} and its keys. Setting it here replaces them without a restart.
         </p>
       )}
       {editing ? (
@@ -166,7 +180,7 @@ function DirectoryRow({ setting, project }: { setting: DirectorySetting; project
           </Button>
           {setting.source === "settings" && (
             <Button size="sm" variant="ghost" onClick={() => reset.mutate()} disabled={reset.isPending}>
-              <RotateCcw aria-hidden /> Use the server’s setting
+              <RotateCcw aria-hidden /> {fallback === "default" ? "Use the official directory" : "Use the server’s setting"}
             </Button>
           )}
         </div>
@@ -182,7 +196,7 @@ export function DirectorySettingsSection() {
     <SettingsSection
       id="directory-settings"
       title="Directory addresses"
-      description="Where Sonara finds modules, themes and templates, and the keys their lists are signed with. The server’s environment variables give the starting values; a directory set here replaces them for this server."
+      description="Where Sonara finds modules, themes and templates, and the keys their lists are signed with. All three are the Sonara project’s official directories unless the server’s environment variables say otherwise; a directory set here replaces both for this server."
     >
       {settings.isPending ? (
         <Skeleton className="h-32" />

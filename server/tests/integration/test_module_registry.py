@@ -339,3 +339,49 @@ def test_directories_set_on_the_page(client: TestClient, db: Session, directory:
     assert bob.get(url).status_code == 403
     assert bob.put(f"{url}/official", json={"url": ""}).status_code == 403
     assert bob.delete(f"{url}/official").status_code == 403
+
+
+def test_official_directories_are_the_default(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """With nothing configured anywhere, the three directories are the Sonara project's; a variable that is set (even
+    to nothing) or a directory saved on the page takes over, and a directory set in the environment never borrows the
+    default keys."""
+    from sonara.services.modules import directory_settings
+
+    admin: ApiClient = complete_setup(client)
+    for name in ("SONARA_REGISTRY_URL", "SONARA_OFFICIAL_MODULES_URL", "SONARA_COMMUNITY_MODULES_URL"):
+        monkeypatch.delenv(name, raising=False)
+    for attr in ("registry_url", "official_modules_url", "community_modules_url"):
+        monkeypatch.setattr(get_settings(), attr, None)
+    key = directory_settings.OFFICIAL_KEY
+    listing = admin.get("/api/v1/modules/directories").json()
+    by_kind = {d["kind"]: d for d in listing["directories"]}
+    raw = "https://raw.githubusercontent.com/Open-Sonara"
+    assert by_kind["registry"]["source"] == "default"
+    assert by_kind["registry"]["url"] == f"{raw}/Sonara-Registry/main/registry.json"
+    assert by_kind["registry"]["public_key"] == key and by_kind["registry"]["official_public_key"] == key
+    assert by_kind["official"]["url"] == f"{raw}/Sonara-Modules/main/registry.json"
+    assert by_kind["community"]["url"] == f"{raw}/Sonara-Registry/main/community.json"
+    assert all(d["source"] == "default" and d["environment_source"] == "default" for d in by_kind.values())
+    assert listing["defaults"]["official"] == {
+        "url": f"{raw}/Sonara-Modules/main/registry.json",
+        "public_key": key,
+    }
+    assert registry.configured_url("official") == f"{raw}/Sonara-Modules/main/registry.json"
+    assert registry.public_key("community") is not None and registry.official_key() is not None
+
+    # Set but empty in the environment (an empty line in .env with docker-compose.yml): off.
+    monkeypatch.setenv("SONARA_COMMUNITY_MODULES_URL", "")
+    assert registry.configured_url("community") is None
+    community = next(
+        d for d in admin.get("/api/v1/modules/directories").json()["directories"] if d["kind"] == "community"
+    )
+    assert community["source"] == "environment" and community["url"] is None
+
+    # An address of one's own in the environment: its keys come from the environment only (none here).
+    monkeypatch.setattr(get_settings(), "official_modules_url", INDEX_URL)
+    assert registry.configured_url("official") == INDEX_URL and registry.public_key("official") is None
+
+    # Saved on the page beats both.
+    admin.put("/api/v1/modules/directories/registry", json={"url": ""})
+    directory_settings.invalidate()
+    assert registry.configured_url("registry") is None

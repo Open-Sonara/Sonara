@@ -4,7 +4,7 @@ import type { Tone } from "./modules";
 export const MODULE_DIRECTORIES_DOCS = "https://github.com/Open-Sonara/Sonara-Docs/blob/main/MODULES.md#module-directories";
 export const PROJECT_DIRECTORIES = {
   official: "https://raw.githubusercontent.com/Open-Sonara/Sonara-Modules/main/registry.json",
-  community: "https://raw.githubusercontent.com/Open-Sonara/Sonara-Registry/main/registry.json",
+  community: "https://raw.githubusercontent.com/Open-Sonara/Sonara-Registry/main/community.json",
 } as const;
 export const DIRECTORY_SETTINGS = { registry: "SONARA_REGISTRY_URL", official: "SONARA_OFFICIAL_MODULES_URL", community: "SONARA_COMMUNITY_MODULES_URL" } as const;
 

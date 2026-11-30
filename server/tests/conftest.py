@@ -33,6 +33,10 @@ os.environ.update(
         "SONARA_TRUSTED_PROXIES": "127.0.0.0/8,10.0.0.0/8",
         # moto's S3 server (the moto_s3 fixture) listens on 127.0.0.1; a development and test setting only
         "SONARA_STORAGE_ALLOW_LOOPBACK": "true",
+        # Set but empty: no module directory (otherwise the official ones are the default, fetched from GitHub)
+        "SONARA_REGISTRY_URL": "",
+        "SONARA_OFFICIAL_MODULES_URL": "",
+        "SONARA_COMMUNITY_MODULES_URL": "",
     }
 )
 (_TMP / "music").mkdir(parents=True, exist_ok=True)

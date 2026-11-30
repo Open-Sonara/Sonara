@@ -57,10 +57,10 @@ describe("directory settings", () => {
     expect(row).toHaveTextContent("Server’s environment");
     expect(row).toHaveTextContent("From SONARA_REGISTRY_URL and its keys.");
     expect(within(row).getByTestId("directory-summary")).toHaveTextContent("https://env.example.org/registry.json (not signed)");
-    expect(screen.getByTestId("directory-setting-community")).toHaveTextContent("SONARA_COMMUNITY_MODULES_URL (not set)");
+    expect(screen.getByTestId("directory-setting-community")).toHaveTextContent("SONARA_COMMUNITY_MODULES_URL (set to nothing, so it’s off)");
 
     await user.click(within(row).getByRole("button", { name: "Set here" }));
-    await user.click(within(row).getByRole("button", { name: "Fill in the Sonara registry" }));
+    await user.click(within(row).getByRole("button", { name: "Fill in the official values" }));
     expect(within(row).getByLabelText("Address")).toHaveValue(PROJECT.url);
     await user.click(within(row).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(api.save).toHaveBeenCalledWith("registry", { url: PROJECT.url, public_key: PROJECT.public_key, official_public_key: PROJECT.official_public_key }));
@@ -96,6 +96,35 @@ describe("directory settings", () => {
     await user.click(within(row).getByRole("button", { name: "Use the server’s setting" }));
     await waitFor(() => expect(api.reset).toHaveBeenCalledWith("community"));
     expect(await within(screen.getByTestId("directory-setting-community")).findByText("Server’s environment")).toBeInTheDocument();
+  });
+});
+
+describe("official defaults", () => {
+  const COMMUNITY = "https://raw.githubusercontent.com/Open-Sonara/Sonara-Registry/main/community.json";
+  const official = (kind: "official" | "community", url: string) =>
+    setting({ kind, source: "default", url, public_key: PROJECT.public_key, environment: { url, public_key: PROJECT.public_key }, environment_source: "default", default: { url, public_key: PROJECT.public_key } });
+
+  it("shows the official directories as such and offers them again when a directory is off", async () => {
+    const user = userEvent.setup();
+    const off = setting({ kind: "community", source: "settings", url: null, public_key: null, environment_source: "default", default: { url: COMMUNITY, public_key: PROJECT.public_key } });
+    api.get.mockResolvedValue(listing(setting({ kind: "registry" }), official("official", "https://raw.githubusercontent.com/Open-Sonara/Sonara-Modules/main/registry.json"), off));
+    api.reset.mockResolvedValue(listing(setting({ kind: "registry" }), official("official", "https://raw.githubusercontent.com/Open-Sonara/Sonara-Modules/main/registry.json"), official("community", COMMUNITY)));
+    wrap(<DirectorySettingsSection />);
+    const row = await screen.findByTestId("directory-setting-official");
+    expect(row).toHaveTextContent("Official");
+    expect(row).toHaveTextContent("The Sonara project’s directory, used while nothing is set here or in SONARA_OFFICIAL_MODULES_URL.");
+    expect(within(row).getByTestId("directory-summary")).toHaveTextContent("Sonara-Modules/main/registry.json (signed)");
+
+    // Turned off on this page: the form starts from the official values.
+    const community = screen.getByTestId("directory-setting-community");
+    expect(within(community).getByTestId("directory-summary")).toHaveTextContent("Off");
+    await user.click(within(community).getByRole("button", { name: "Change" }));
+    expect(within(community).getByLabelText("Address")).toHaveValue(COMMUNITY);
+    expect(within(community).getByLabelText("Signing key")).toHaveValue(PROJECT.public_key);
+    await user.click(within(community).getByRole("button", { name: "Cancel" }));
+    await user.click(within(community).getByRole("button", { name: "Use the official directory" }));
+    await waitFor(() => expect(api.reset).toHaveBeenCalledWith("community"));
+    expect(await within(screen.getByTestId("directory-setting-community")).findByText("Official")).toBeInTheDocument();
   });
 });
 

@@ -116,6 +116,8 @@ jobs:
       # No registry (docker-compose.yml reads the official one by default): the tests answer registry requests
       # themselves and check the "no registry" states.
       SONARA_REGISTRY_URL: ""
+      SONARA_OFFICIAL_MODULES_URL: ""
+      SONARA_COMMUNITY_MODULES_URL: ""
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
