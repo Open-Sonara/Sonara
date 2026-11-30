@@ -222,6 +222,12 @@ Music and other media can live on more than the server's own disks, while a reco
 - Routing rules, migrations (verified, never deleting a source before its copy is checked, with rollback), replication, tiering, integrity checks and archive restores.
 - Usage counting with estimated costs, warnings and limits on background work; storage triggers, conditions and actions in Sonara Flow.
 
+## Phase 32 — Lyrics, sound and videos
+- Change a song's lyrics from every source it could use, previewed against the playing song, with timing nudges (10 ms, 100 ms, 1 s) and tap-to-offset before confirming; Sync it yourself from the preview.
+- The sync editor shows the word being held and a live waveform timeline, and marks can be fixed afterwards.
+- Advanced EQ: parametric bands, a response curve editor, EQ preamp and auto gain, saved presets, Equalizer APO import; a person's own EQ per song, replacing or added on top of the default.
+- Music videos take over from the playing song without pausing it (crossfaded handoff and back).
+
 ## Demo mode
 `SONARA_DEMO_MODE` runs a public demo with temporary guest accounts that can't bring content in, take files out or change what other people see.
 
