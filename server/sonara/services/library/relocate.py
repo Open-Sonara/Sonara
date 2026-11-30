@@ -6,6 +6,10 @@ server default), rendered by :mod:`sonara.services.library.organize` like the In
 " (2)" appended when the name is taken. The file moves with the Inbox's transfer: a rename on the same filesystem,
 otherwise a copy that is verified before the original is removed. A ``.lrc`` lyrics file next to it moves with it.
 Nothing is ever deleted, and the catalog row keeps its id, so playlists, statistics and history stay attached.
+
+Phase 31: inside a library on a remote storage location, organizing goes through ``media.move_within`` (a verified
+server-side copy, the reference switch, then the old object goes; its ``.lrc`` sidecar moves too). Moving between a
+remote library and another library is a storage migration (Settings > Storage), not a move here.
 """
 
 from __future__ import annotations
@@ -13,7 +17,7 @@ from __future__ import annotations
 import contextlib
 import os
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -30,7 +34,7 @@ class Plan:
     audio: AudioFile
     source_root: LibraryRoot
     target_root: LibraryRoot
-    source: Path
+    source: Path | None  # None in a remote library (no file on this server)
     relative: str  # inside target_root
     unchanged: bool  # already in its place
 
@@ -81,6 +85,10 @@ def plan(db: Session, track: Track, target_root: LibraryRoot | None = None) -> P
     target = target_root or source_root
     _writable(source_root, "file's library")
     _writable(target, "destination")
+    from sonara.services.storage import media
+
+    if media.is_remote_root(source_root) or media.is_remote_root(target):
+        return _plan_remote(db, track, audio, source_root, target)
     source = safe_join(Path(source_root.path), audio.relative_path)
     if not source.is_file():
         raise Conflict("The file is no longer where the library says it is; scan the library first.")
@@ -96,6 +104,22 @@ def plan(db: Session, track: Track, target_root: LibraryRoot | None = None) -> P
     return Plan(audio, source_root, target, source, relative, False)
 
 
+def _plan_remote(db: Session, track: Track, audio: AudioFile, source_root: LibraryRoot,
+                 target: LibraryRoot) -> Plan:  # fmt: skip
+    if target.id != source_root.id:
+        raise Conflict("Moving files between a remote library and another library is a storage migration: use "
+                       "Settings > Storage > Migrations. Organizing inside one library works here.")  # fmt: skip
+    suffix = PurePosixPath(audio.relative_path).suffix
+    relative = organize.render(template_for(db, target), values_for(db, track, audio), suffix)
+    if relative == audio.relative_path:
+        return Plan(audio, source_root, target, None, relative, True)
+    taken = db.scalar(select(AudioFile.id).where(AudioFile.library_root_id == target.id,
+                                                 AudioFile.relative_path == relative, AudioFile.id != audio.id))  # fmt: skip
+    if taken is not None:
+        raise Conflict(f"The library already lists a file at “{relative}” (a missing file?); scan it first.")
+    return Plan(audio, source_root, target, None, relative, False)
+
+
 def apply(db: Session, plan: Plan) -> str:
     """Move the file as planned and update the catalog. Returns the new relative path.
 
@@ -104,6 +128,14 @@ def apply(db: Session, plan: Plan) -> str:
     if plan.unchanged:
         return plan.relative
     audio = plan.audio
+    if plan.source is None:  # a remote library: copy, verify, switch, then the old object goes
+        from sonara.services.storage import media
+        from sonara.services.storage.base import StorageError
+
+        try:
+            return media.move_within(db, audio, plan.relative)
+        except StorageError as exc:
+            raise Conflict(f"Could not move the file: {exc.message}") from exc
     target = plan.target
     audio.library_root_id, audio.relative_path = plan.target_root.id, plan.relative
     db.flush()

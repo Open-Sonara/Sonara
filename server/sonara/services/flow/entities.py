@@ -42,8 +42,9 @@ kinds and their keys:
 * ``user`` (``user_id``): id, name, username, and for themselves, people with users.manage and system
   workflows: roles, permissions, active, created_at.
 * ``library`` (``root_id``, ``library_id``, ``library_root_id``): a library folder — id, name, read_only,
-  managed, enabled, files, last_scan_completed_at; lazily: free_bytes, total_bytes, and its path for system
-  workflows and people with library.manage.
+  managed, enabled, files, last_scan_completed_at, remote (on a remote storage location); lazily: free_bytes,
+  total_bytes (a remote library: what's left of its quota, and the quota), and its path for system workflows and
+  people with library.manage.
 
 Secrets are never part of an entity: no tokens, passwords, webhook addresses or email addresses.
 """
@@ -789,8 +790,17 @@ def _library(db: Session, root_id: uuid.UUID, viewer: User | None) -> dict[str, 
                             "last_scan_completed_at": _iso(root.last_scan_completed_at)}  # fmt: skip
     if viewer is None or viewer.has_permission("library.manage"):
         base["path"] = root.path
-    usage = _once(lambda: _disk(root.path))
+    base["remote"] = root.path.startswith("storage://")
+    usage = _once(lambda: _remote_space(db, root) if base["remote"] else _disk(root.path))
     return LazyDict(base, {"free_bytes": lambda: usage()[0], "total_bytes": lambda: usage()[1]})
+
+
+def _remote_space(db: Session, root: LibraryRoot) -> tuple[int | None, int | None]:
+    """A remote library (Phase 31): what's left of its location's quota, and the quota (None: no quota)."""
+    from sonara.services.storage import media
+
+    location = media.root_location(db, root)
+    return media.free_bytes(db, root), int(location.quota_bytes) if location.quota_bytes else None
 
 
 def _disk(path: str) -> tuple[int | None, int | None]:

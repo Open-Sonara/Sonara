@@ -49,6 +49,36 @@ The access layer (audio)
 ``media.MediaUnavailable`` maps to 503 ``media_unavailable`` (``details.reason``) or 409 ``media_archived``.
 Scan and stream builders *add* functions to ``media``; they don't change these.
 
+Remote libraries
+----------------
+A library root on a remote location has ``path = "storage://<location id>"`` (``media.remote_root_path``,
+``media.is_remote_root``); never pass it to ``Path``. ``library_roots.create_remote_root`` makes one. Code that used
+to build ``safe_join(Path(root.path), relative)`` branches on ``media.is_remote_root(root)`` and keeps its old code
+for folders. The helpers for the remote side (all in :mod:`media`):
+
+* ``scan_adapter(db, location)``: the adapter background scans and imports use (the location's
+  ``requests_per_second``, else ``storage.default_scan_rps``; ``max_concurrency``);
+* ``object_info(db, root, relative) -> ObjectInfo | None`` (None only when the provider said "not found"; other
+  errors raise: a failed request never means missing), ``unique_key(db, root, relative)``, ``free_bytes(db, root)``
+  (disk space for folders, quota left for remote), ``check_writable(db, root, size=None) -> StorageLocation``
+  (read-only, disabled, open circuit, quota), ``fetch_to(db, audio, target)`` (download the primary object);
+* ``move_within(db, audio, new_relative) -> str``: organize inside the file's own managed, writable library. Folders:
+  a rename, or a verified copy and removal (as before). Remote: a verified server-side copy, the row switches (same
+  ids, new ETag), then the old object is deleted; if that delete fails the old key is recorded as a ``secondary``
+  copy so scans never catalog it twice. The ``.lrc`` moves too and is never overwritten at the destination;
+* ``rewrite_file(db, audio, edit) -> T``: change a file's bytes (tag writing). Remote (managed, writable only):
+  staged, edited, uploaded under a temporary key and verified, then copied over the original; size, mtime, ETag and
+  ``content_hash`` follow, and the cached copy is invalidated;
+* ``delete_primary(db, audio, actor=, reason=)``: delete a remote library file's object because a person asked for
+  it (merge with remove files, a compilation's "remove the original", Inbox undo). Audited; read-only refused.
+
+``library.ingest.ingest_file(db, root, relative, path, stored=StoredObject)`` catalogs an object just uploaded with
+``store_new`` from the local copy, without downloading it again. ``analysis.local_audio(db, audio, purpose=)`` is the
+analysis side's ``local_file`` (folders: the file itself; remote: staged, budgeted). The scanner's remote side is
+``scanner.list_remote`` (one complete paged listing, sorted into audio, sidecars, folder images and known copies),
+``scanner.scan_object(db, root_id, key) -> str`` and ``scanner.queue_scan_object(db, root_id, key)`` (the
+``library.scan_object`` task, for provider events).
+
 Adding an adapter kind
 ----------------------
 Implement :class:`base.StorageAdapter` (``list``, ``head``, ``open``, ``write_file``, ``write_stream``, ``copy``,

@@ -319,9 +319,8 @@ def looks_like_old_edit(db: Session, audio: AudioFile, track: Track, job: Downlo
 def reattribute(db: Session, audio: AudioFile, track: Track, job: DownloadJob) -> bool:
     """Credit an edit downloaded the old way to the song it was made from: read the upload again, rewrite the file's
     title and artist, and catalog it again. Returns True when the track changed."""
-    from pathlib import Path
+    from pathlib import Path, PurePosixPath
 
-    from sonara.core.paths import safe_join
     from sonara.providers.acquisition import registry, youtube
     from sonara.providers.acquisition.base import AcquisitionError
     from sonara.services.library.catalog import CatalogCache, apply_metadata
@@ -345,24 +344,25 @@ def reattribute(db: Session, audio: AudioFile, track: Track, job: DownloadJob) -
     title = edit.track_title()
     if (title, artist) == (track.title, job.artist):
         return False
-    path = safe_join(Path(audio.library_root.path), audio.relative_path)
-    try:
+    from sonara.services.library.tags import AudioMetadata
+    from sonara.services.storage import media as storage_media
+    from sonara.services.storage.base import StorageError
+
+    def rewrite(path: Path) -> AudioMetadata:
         write_tags(path, {"title": title, "artist": artist})
-        meta = read_metadata(path)
-    except (UnreadableAudio, mutagen.MutagenError, OSError, ValueError, KeyError, TypeError):
+        return read_metadata(path)
+
+    try:
+        # Phase 31: a file in a remote library (managed, writable) is staged, edited, uploaded and verified
+        meta = storage_media.rewrite_file(db, audio, rewrite)
+    except (UnreadableAudio, mutagen.MutagenError, OSError, ValueError, KeyError, TypeError, StorageError):
         logger.info(
             "could not rewrite the tags of an edit download", extra={"track_id": str(track.id)}, exc_info=True
         )
         return False
-    stat = path.stat()
-    from datetime import UTC, datetime
-
-    audio.size_bytes, audio.mtime = (
-        stat.st_size,
-        datetime.fromtimestamp(stat.st_mtime, UTC).replace(microsecond=0),
-    )
     track.source_title = track.source_title or media.title[:500]
-    apply_metadata(db, audio, meta, filename=path.name, artwork_id=audio.artwork_id, cache=CatalogCache())
+    apply_metadata(db, audio, meta, filename=PurePosixPath(audio.relative_path).name, artwork_id=audio.artwork_id,
+                   cache=CatalogCache())  # fmt: skip
     track.versions_checked_at = None  # version detection takes another look
     job.title, job.artist = title[:500], artist[:500]  # what the download gives it now
     upload_source.credit(db, track.id, edit, media.uploader)

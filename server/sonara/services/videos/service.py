@@ -604,7 +604,11 @@ def scan(db: Session) -> dict[str, int]:
     counts = {"added": 0, "updated": 0, "missing": 0}
     if not root.is_dir():
         return counts
-    known = {f.relative_path: f for f in db.scalars(select(VideoFile))}
+    # files kept on a storage location (Phase 31) aren't in the folder: the folder scan leaves them alone
+    known = {
+        f.relative_path: f
+        for f in db.scalars(select(VideoFile).where(VideoFile.storage_location_id.is_(None)))
+    }
     seen = set()
     files = [p for p in sorted(root.rglob("*")) if p.is_file() and not p.name.startswith(".")]
     caption_files: dict[Path, list[Path]] = {}
@@ -678,7 +682,35 @@ def upload(
     finally:
         with contextlib.suppress(FileNotFoundError):
             temp.unlink()
-    return process_file(db, target, uploaded_by=user, track_id=track_id)
+    return place_new(db, process_file(db, target, uploaded_by=user, track_id=track_id), target)
+
+
+def place_new(db: Session, row: VideoFile, path: Path) -> VideoFile:
+    """Phase 31: a new video (an upload or a download) goes where storage routing sends videos
+    (``choose_location(content_type="video")``). None keeps it in the videos folder, as before; a location gets a
+    verified upload under the same relative path, ``storage_location_id`` is set and the local file goes. When the
+    upload fails the video stays in the folder."""
+    from sonara.services.storage import objects
+    from sonara.services.storage import routing as storage_routing
+    from sonara.services.storage.base import StorageError
+
+    location = storage_routing.choose_location(
+        db, storage_routing.RouteContext(content_type="video", size_bytes=row.size_bytes), default=None
+    )
+    if location is None:
+        return row
+    content_type = f"video/{'webm' if row.container == 'webm' else 'mp4'}"
+    try:
+        result = objects.put_file(db, location, row.relative_path, path, content_type=content_type,
+                                  if_none_match=True)  # fmt: skip
+    except StorageError as exc:
+        logger.warning("video kept in the videos folder",
+                       extra={"video_file_id": str(row.id), "location_id": str(location.id), "error": exc.code})  # fmt: skip
+        return row
+    row.storage_location_id, row.object_etag = location.id, result.info.etag
+    db.flush()
+    path.unlink(missing_ok=True)
+    return row
 
 
 def file_for(db: Session, video_id: uuid.UUID) -> tuple[VideoFile, Path]:
@@ -850,7 +882,9 @@ def store_acquired(db: Session, downloaded: Path, video_id: str, *, title: str |
         / f"{sanitize_component(title or video_id, max_bytes=120)} [{video_id}]{downloaded.suffix.lower()}"
     )
     shutil.move(str(downloaded), str(target))
-    file = process_file(db, target, source_key=f"youtube:video:{video_id}", title=title)
+    file = place_new(
+        db, process_file(db, target, source_key=f"youtube:video:{video_id}", title=title), target
+    )
     youtube_video = db.scalar(
         select(MusicVideo).where(MusicVideo.source_kind == "youtube", MusicVideo.source_ref == video_id)
     )

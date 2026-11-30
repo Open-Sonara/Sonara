@@ -157,24 +157,39 @@ def due(db: Session, limit: int) -> list[uuid.UUID]:
 
 
 def sample_for(db: Session, track: Track) -> Sample:
+    """What identifying the track needs. For a file in a remote library, ``path`` is a copy staged for the moment
+    (``media.local_file``); call ``sample.close()`` when done. A remote file that can't be fetched now raises
+    :class:`RecognitionUnavailable` (the job is tried again later)."""
+    import contextlib
+
     from sonara.services.analysis import service as analysis
+    from sonara.services.storage.media import MediaUnavailable
 
     audio = db.get(AudioFile, track.primary_audio_file_id) if track.primary_audio_file_id else None
     if audio is None or audio.status != "present":
         raise RecognitionError("The track's audio file is not available.")
-    row = db.get(AudioFingerprint, audio.id)
-    fresh = row is not None and row.file_size == audio.size_bytes and row.file_mtime == audio.mtime
-    if row is None or not fresh or row.status != "ok":
-        if fp.fpcalc_binary() is None:
-            raise RecognitionError("fpcalc (Chromaprint) is not installed, so audio can't be recognized.")
-        row = analysis.fingerprint(db, audio)
-    if row.status != "ok" or row.fingerprint is None:
-        raise RecognitionError(row.error or "The file could not be fingerprinted.")
-    path = analysis.audio_path(audio)
-    if audio.content_hash is None:
-        store.remember(db, audio, path, row.duration_s, fp.unpack(row.fingerprint))
+    stack = contextlib.ExitStack()
+    try:
+        try:
+            path = stack.enter_context(analysis.local_audio(db, audio, purpose="recognition"))
+        except MediaUnavailable as exc:
+            raise RecognitionUnavailable(exc.message) from exc
+        row = db.get(AudioFingerprint, audio.id)
+        fresh = row is not None and row.file_size == audio.size_bytes and row.file_mtime == audio.mtime
+        if row is None or not fresh or row.status != "ok":
+            if fp.fpcalc_binary() is None:
+                raise RecognitionError("fpcalc (Chromaprint) is not installed, so audio can't be recognized.")
+            row = analysis.fingerprint(db, audio, path=path)
+        if row.status != "ok" or row.fingerprint is None:
+            raise RecognitionError(row.error or "The file could not be fingerprinted.")
+        if audio.content_hash is None:
+            store.remember(db, audio, path, row.duration_s, fp.unpack(row.fingerprint))
+    except BaseException:
+        stack.close()
+        raise
     return Sample(track_id=track.id, audio_file_id=audio.id, path=path, duration_s=float(row.duration_s or 0.0),
-                  fingerprint=fp.unpack(row.fingerprint), content_hash=audio.content_hash)  # fmt: skip
+                  fingerprint=fp.unpack(row.fingerprint), content_hash=audio.content_hash,
+                  cleanup=stack.close)  # fmt: skip
 
 
 def merge_candidates(found: list[Candidate]) -> list[Candidate]:
@@ -214,6 +229,11 @@ def recognize(db: Session, job: TrackRecognition, cfg: RecognitionSettings) -> T
     job.attempts += 1
     try:
         sample = sample_for(db, track)
+    except RecognitionUnavailable as exc:  # a remote file that can't be fetched now: try again later
+        job.status, job.error = "queued", str(exc)[:1000]
+        job.next_attempt_at = utcnow() + timedelta(hours=min(24, 2 ** min(job.attempts, 5)))
+        db.flush()
+        return job
     except RecognitionError as exc:
         job.status, job.error = "failed", str(exc)[:1000]
         job.next_attempt_at = utcnow() + timedelta(days=min(30, 2 ** min(job.attempts, 5)))
@@ -226,21 +246,26 @@ def recognize(db: Session, job: TrackRecognition, cfg: RecognitionSettings) -> T
     errors: list[str] = []
     from sonara.services.recognition.modules import recognizers
 
-    for provider in [*FREE, *recognizers(db), *PAID]:  # modules before the paid services
-        if not provider.enabled(cfg):
-            continue
-        if provider.remote and any(c.score >= cfg.auto_apply_score for c in found):
-            break  # the local answer is already conclusive
-        try:
-            found.extend(provider.identify(db, sample))
-            used.append(provider.id)
-        except RecognitionUnavailable as exc:
-            job.status, job.error = "queued", str(exc)[:1000]
-            job.next_attempt_at = utcnow() + timedelta(hours=min(24, 2 ** min(job.attempts, 5)))
-            db.flush()
-            return job
-        except RecognitionError as exc:
-            errors.append(f"{provider.name}: {exc}")
+    try:
+        for provider in [*FREE, *recognizers(db), *PAID]:  # modules before the paid services
+            if not provider.enabled(cfg):
+                continue
+            if provider.remote and any(c.score >= cfg.auto_apply_score for c in found):
+                break  # the local answer is already conclusive
+            try:
+                found.extend(provider.identify(db, sample))
+                used.append(provider.id)
+            except RecognitionUnavailable as exc:
+                job.status, job.error = "queued", str(exc)[:1000]
+                job.next_attempt_at = utcnow() + timedelta(hours=min(24, 2 ** min(job.attempts, 5)))
+                db.flush()
+                return job
+            except RecognitionError as exc:
+                errors.append(f"{provider.name}: {exc}")
+    finally:
+        close = getattr(sample, "close", None)
+        if close is not None:
+            close()  # the staged copy of a remote file
     candidates = [c for c in merge_candidates(found) if c.score >= REVIEW_FLOOR * 0.8][:8]
     job.candidates = [c.to_json() for c in candidates]
     job.best_score = candidates[0].score if candidates else None

@@ -23,6 +23,12 @@ is complete and not handled before:
 Files that can't be classified safely go to the quarantine folder with a reason. A preview runs the decisions
 without touching anything, including the disk space every destination needs. Every imported file can be rolled
 back from the journal.
+
+Phase 31 (Sonara Storage): the destination library passes through ``storage.routing.choose_root``. A library on a
+remote storage location receives the file with ``media.store_new`` (a verified upload; move and copy work, hard
+links and reflinks become copies), the existing-file check asks the bucket, the duplicate check never downloads
+library files to compare (remote files count only when their checksum is known), the file is cataloged from the
+local copy it was uploaded from, and ``storage.routing.after_import`` runs for every imported file.
 """
 
 from __future__ import annotations
@@ -83,6 +89,7 @@ from sonara.services.recognition.base import (
     Sample,
     junk_title,
 )
+from sonara.services.storage import routing as storage_routing
 
 if TYPE_CHECKING:
     from sonara.services.metadata.genres import GenreIndex
@@ -365,6 +372,8 @@ def folder_problems(db: Session, folder: Folder, others: list[Folder]) -> list[s
     found = []
     label = "The inbox" if folder.id is None else f"The watched folder '{folder.name}'"
     for library in db.scalars(select(LibraryRoot)):
+        if library.path.startswith("storage://"):  # a remote library has no folder to overlap
+            continue
         if paths_overlap(folder.path, Path(library.path)):
             found.append(f"{label} ({folder.path}) overlaps the library '{library.name}' ({library.path}).")
     for name, path in _internal_dirs():
@@ -439,8 +448,11 @@ def _candidate_values(candidate: dict[str, Any]) -> dict[str, Any]:
 def _checksum_same_size(db: Session, size: int, digest: bytes) -> uuid.UUID | None:
     """Library files of exactly this size whose checksum isn't known yet: compute it now (there are few)."""
     candidates = db.scalars(
-        select(AudioFile).where(AudioFile.size_bytes == size, AudioFile.content_hash.is_(None),
-                                AudioFile.status == "present", AudioFile.track_id.is_not(None)).limit(20)
+        select(AudioFile).join(LibraryRoot, LibraryRoot.id == AudioFile.library_root_id)
+        .where(AudioFile.size_bytes == size, AudioFile.content_hash.is_(None), AudioFile.status == "present",
+               AudioFile.track_id.is_not(None),
+               ~LibraryRoot.path.startswith("storage://"))  # remote files aren't downloaded to compare
+        .limit(20)
     )  # fmt: skip
     for audio in candidates:
         try:
@@ -950,18 +962,25 @@ def place(db: Session, ctx: Context, item: InboxItem, analysis: Analysis, *, ove
                 "missing, disabled, read-only or not managed. Choose an enabled, writable *managed* library."
             )  # fmt: skip
             return item
+        if over.root_id is None:  # Phase 31: storage routing may place it in another library
+            routed = storage_routing.choose_root(db, _route_context(facts, found), default=root)
+            root = routed if _usable(routed) else root
         base, claim_root = Path(root.path), str(root.id)
         kind, template = routing.template_for(ctx.cfg, facts)
         if analysis.forced_template is not None and facts.identified:
             kind = analysis.forced_template
             template = getattr(ctx.cfg.templates, kind, None) or ctx.cfg.templates.default
     relative = routing.render(template, facts, found.path.suffix, added=utcnow().date().isoformat())
-    target = safe_join(base, relative)
     details.update(template=kind, rule=rule)
     if analysis.album_group:
         details["album_group"] = analysis.album_group
     item.destination_root_id = root.id if root is not None else None
     item.destination_path = relative
+    if root is not None and root.path.startswith("storage://"):
+        return _place_remote(
+            db, ctx, item, analysis, root, relative, details, over, in_quarantine=in_quarantine
+        )
+    target = safe_join(base, relative)
     key = (claim_root, relative.lower())
     if target.exists() or key in ctx.claimed:
         same = (
@@ -1001,6 +1020,84 @@ def place(db: Session, ctx: Context, item: InboxItem, analysis: Analysis, *, ove
     return item
 
 
+def _route_context(facts: Facts, found: Found) -> storage_routing.RouteContext:
+    return storage_routing.RouteContext(
+        content_type="lossless" if facts.lossless else "audio", codec=facts.codec or None,
+        bitrate_kbps=facts.bitrate, size_bytes=found.size, lossless=facts.lossless, genres=list(facts.genres),
+        artists=list(facts.artists), album=facts.album,
+    )  # fmt: skip
+
+
+def _same_remote(db: Session, root: LibraryRoot, relative: str, info: Any, sha256: bytes | None) -> bool:
+    """Whether the object already at a remote destination is this file: its provider checksum, or the catalog's
+    checksum of the file there, matches (an ETag is never a checksum)."""
+    if sha256 is None or info.size is None:
+        return False
+    if info.checksum_sha256 is not None:
+        return bool(info.checksum_sha256 == sha256)
+    known = db.scalar(select(AudioFile.content_hash).where(AudioFile.library_root_id == root.id,
+                                                           AudioFile.relative_path == relative))  # fmt: skip
+    return known is not None and known == sha256
+
+
+def _place_remote(db: Session, ctx: Context, item: InboxItem, analysis: Analysis, root: LibraryRoot,
+                  relative: str, details: dict[str, Any], over: Overrides, *, in_quarantine: bool) -> InboxItem:  # fmt: skip
+    """Place a file in a library on a remote storage location: a verified upload (``media.store_new``), then the
+    catalog entry from the local copy, then (for a move) the original goes."""
+    from sonara.services.storage import media
+    from sonara.services.storage.base import StorageError
+
+    found = analysis.found
+
+    def quarantine(reason: str, error: str) -> InboxItem:
+        item.details = details
+        return _quarantine(ctx, item, found, reason, error, in_quarantine=in_quarantine)
+
+    key = (str(root.id), relative.lower())
+    try:
+        media.check_writable(db, root, size=found.size)
+        existing = media.object_info(db, root, relative)
+    except StorageError as exc:
+        item.details = details
+        item.status = "failed"
+        item.error = f"The library “{root.name}” can't receive files right now: {exc.message}"[:1000]
+        return item
+    if existing is not None or key in ctx.claimed:
+        same = existing is not None and existing.size == found.size and \
+            _same_remote(db, root, relative, existing, item.sha256)  # fmt: skip
+        if same and ctx.cfg.duplicates == "skip" and not in_quarantine:
+            item.details = details
+            item.status, item.reason = "skipped", "duplicate"
+            return item
+        return quarantine("duplicate" if same else "conflict",
+                          "The same file is already at the destination." if same
+                          else f"Another file would be written to {relative}.")  # fmt: skip
+    ctx.claimed.add(key)
+    operation = "move" if in_quarantine else ctx.folder.operation
+    if operation == "move" and not os.access(found.path.parent, os.W_OK):
+        return quarantine("permissions", "Sonara can't remove the original after uploading it.")
+    details["same_device"] = False
+    item.details = details
+    item.operation = "move" if operation == "move" else "copy"  # links can't reach remote storage: copies
+    if ctx.dry_run:
+        item.status = "planned"
+        return item
+    item.status = "importing"
+    db.commit()  # the journal knows about the operation before anything is uploaded
+    try:
+        stored = media.store_new(db, root, relative, found.path, move=False, sha256=item.sha256)
+    except StorageError as exc:
+        item.status, item.error = "failed", f"Could not upload the file: {exc.message}"[:1000]
+        return item
+    item.destination_path = stored.relative_path
+    _catalog(
+        db, item, root, found.path, analysis.raw, analysis.duration, analysis.recognized, over, stored=stored
+    )
+    if item.operation == "move":
+        found.path.unlink(missing_ok=True)  # uploaded and verified: the original goes, as a move does
+    return item
+
+
 def process_file(db: Session, ctx: Context, item: InboxItem, found: Found, *, overrides: Overrides | None = None,
                  in_quarantine: bool = False) -> InboxItem:  # fmt: skip
     """Decide what happens to one file and, unless previewing, do it. The item is the journal entry."""
@@ -1019,14 +1116,16 @@ def _catalog_video(db: Session, item: InboxItem, target: Path, facts: Facts) -> 
 
 
 def _catalog(db: Session, item: InboxItem, root: LibraryRoot, target: Path, raw: Any, duration: float,
-             recognized: dict[str, Any] | None, over: Overrides) -> None:  # fmt: skip
+             recognized: dict[str, Any] | None, over: Overrides, *, stored: Any = None) -> None:  # fmt: skip
+    """Catalog a placed file. ``target`` is the file in its folder library, or (with ``stored``, the result of
+    ``media.store_new`` for a remote library) the local copy that was uploaded."""
     from sonara.services.discovery.smart import mark_dirty
     from sonara.services.library.ingest import ingest_file
     from sonara.services.recognition import service as recognition
     from sonara.services.recognition import store
 
     assert item.destination_path is not None
-    audio = ingest_file(db, root, item.destination_path, target)
+    audio = ingest_file(db, root, item.destination_path, target, stored=stored)
     if raw is not None:
         store.remember(db, audio, target, duration, raw)
     else:
@@ -1056,6 +1155,7 @@ def _catalog(db: Session, item: InboxItem, root: LibraryRoot, target: Path, raw:
         db.flush()
         recognition.apply(db, job, None, actor=None)
     mark_dirty(db)
+    storage_routing.after_import(db, audio)  # replication rules that run on import
     db.flush()
 
 
@@ -1163,6 +1263,10 @@ def reconcile(db: Session) -> int:
     for item in db.scalars(select(InboxItem).where(InboxItem.status == "importing")):
         root = db.get(LibraryRoot, item.destination_root_id) if item.destination_root_id else None
         source = safe_join(source_root(item), item.source_path)
+        if item.kind != "video" and root is not None and root.path.startswith("storage://"):
+            _reconcile_remote(db, item, root, source)
+            repaired += 1
+            continue
         base = videos_dir() if item.kind == "video" else (Path(root.path) if root else None)
         target = (
             safe_join(base, item.destination_path) if base is not None and item.destination_path else None
@@ -1206,6 +1310,35 @@ def reconcile(db: Session) -> int:
     return repaired
 
 
+def _reconcile_remote(db: Session, item: InboxItem, root: LibraryRoot, source: Path) -> None:
+    """An upload to a remote library that a crash interrupted: catalog it when the object arrived and the original
+    is still here to read it from; otherwise try again (nothing arrived) or leave it to the library's next scan."""
+    from sonara.services.storage import media
+    from sonara.services.storage.base import StorageError
+    from sonara.services.storage.media import StoredObject
+
+    try:
+        info = media.object_info(db, root, item.destination_path) if item.destination_path else None
+    except StorageError:
+        item.status, item.error = "failed", "Interrupted while uploading, and the library's storage can't be " \
+                                            "reached to check; it will be tried again."  # fmt: skip
+        return
+    original = source.exists() and (item.sha256 is None or fileops.checksum(source) == item.sha256)
+    if info is not None and info.size == item.size_bytes and original and item.destination_path:
+        stored = StoredObject(relative_path=item.destination_path, size=info.size,
+                              mtime=info.last_modified, etag=info.etag, version=info.version, sha256=item.sha256)  # fmt: skip
+        _catalog(db, item, root, source, None, 0.0, None, Overrides(), stored=stored)
+        if item.operation == "move":
+            source.unlink(missing_ok=True)
+    elif info is not None:
+        item.status, item.error = (
+            "failed",
+            "Interrupted after the upload; the library's next scan catalogs it.",
+        )
+    else:
+        item.status, item.error = "failed", "Interrupted before the file was placed; it will be tried again."
+
+
 def _cleanup(cfg: InboxSettings, root: Path, handled_dirs: set[str], marker_dirs: set[str]) -> None:
     """Remove the completion markers of fully handled folders, then the folders this run emptied (and their
     parents once empty); never other folders, and never the inbox folder itself."""
@@ -1231,22 +1364,39 @@ def _copy_covers(
     scan_result: Scan,
     items: list[InboxItem],
     roots: dict[uuid.UUID, Path],
+    remote: dict[uuid.UUID, LibraryRoot] | None = None,
+    db: Session | None = None,
 ) -> None:
-    """Bring cover images along with the music from their folder (never overwriting)."""
+    """Bring cover images along with the music from their folder (never overwriting). Phase 31: into a remote
+    library they're uploaded next to the music (``remote`` maps those libraries; ``db`` reaches their storage)."""
     by_folder: dict[str, set[Path]] = {}
+    by_folder_remote: dict[str, set[tuple[uuid.UUID, str]]] = {}
+    remote = remote or {}
     for item in items:
-        if item.status != "imported" or item.destination_root_id not in roots or not item.destination_path:
+        if item.status != "imported" or not item.destination_path:
             continue
         folder = str(PurePosixPath(item.source_path).parent)
         folder = "" if folder == "." else folder
+        if item.destination_root_id in remote:
+            parent = str(PurePosixPath(item.destination_path).parent)
+            by_folder_remote.setdefault(folder, set()).add(
+                (item.destination_root_id, "" if parent == "." else parent)
+            )
+            continue
+        if item.destination_root_id not in roots:
+            continue
         target = safe_join(roots[item.destination_root_id], item.destination_path).parent
         by_folder.setdefault(folder, set()).add(target)
     for folder, images in scan_result.images.items():
-        targets = by_folder.get(folder)
-        if not targets:
+        targets = by_folder.get(folder, set())
+        uploads = by_folder_remote.get(folder, set())
+        if not targets and not uploads:
             continue
         for image in images:
             copied = True
+            for root_id, directory in uploads:
+                if db is None or not _upload_cover(db, remote[root_id], directory, image):
+                    copied = False
             for target_dir in targets:
                 destination = target_dir / image.name
                 if not destination.exists():
@@ -1260,6 +1410,23 @@ def _copy_covers(
             if operation == "move" and copied:
                 with contextlib.suppress(OSError):
                     image.unlink()
+
+
+def _upload_cover(db: Session, root: LibraryRoot, directory: str, image: Path) -> bool:
+    """Upload a cover image next to the music in a remote library (never overwriting). True when it's there."""
+    from sonara.services.storage import media, registry
+    from sonara.services.storage.base import PreconditionFailed, StorageError
+
+    key = f"{directory}/{image.name}" if directory else image.name
+    try:
+        location = media.check_writable(db, root)
+        registry.adapter_for(db, location).write_file(key, image, if_none_match=True)
+    except PreconditionFailed:
+        return True  # one is there already
+    except (StorageError, OSError):
+        logger.warning("could not upload a cover image", extra={"path": image.name}, exc_info=True)
+        return False
+    return True
 
 
 def _space(operation: str | None, same: bool | None, size: int, *, dry_run: bool) -> tuple[int, int]:
@@ -1281,6 +1448,7 @@ def _usage(db: Session, run: InboxRun, items: list[InboxItem]) -> dict[str, Any]
 
     dests: dict[str, dict[str, Any]] = {}
     paths: dict[str, Path] = {}
+    remote_free: dict[str, int | None] = {}  # Phase 31: remote libraries report what's left of their quota
     planned = additional = maybe = 0
     for item in items:
         details = item.details or {}
@@ -1292,6 +1460,10 @@ def _usage(db: Session, run: InboxRun, items: list[InboxItem]) -> dict[str, Any]
                 if root is None:
                     continue
                 key, kind, path, name = str(root.id), "library", Path(root.path), root.name
+                if root.path.startswith("storage://") and key not in remote_free:
+                    from sonara.services.storage import media
+
+                    remote_free[key] = media.free_bytes(db, root)
             operation = item.operation
             planned += item.size_bytes
         elif item.status == "quarantined" and (run.dry_run or item.quarantine_path):
@@ -1311,7 +1483,17 @@ def _usage(db: Session, run: InboxRun, items: list[InboxItem]) -> dict[str, Any]
             entry["same_device"] = None  # mixed
         additional += need
         maybe += could
+        if key in remote_free:
+            continue
         paths[key] = path
+    for key, free in remote_free.items():  # a remote library: its quota, or no known limit
+        entry = dests[key]
+        entry["same_device"] = False
+        entry["free_bytes"] = free
+        if free is not None:
+            need = entry["additional_bytes"] + entry["maybe_bytes"]
+            entry["fits"] = "yes" if need <= free else "no"
+            entry["filesystem_needed_bytes"] = need
     devices: dict[int, list[str]] = {}
     for key, path in paths.items():
         probe = path
@@ -1555,8 +1737,10 @@ def _run_folder(session_factory: Any, cfg: InboxSettings, rcfg: RecognitionSetti
             items = list(db.scalars(select(InboxItem).where(InboxItem.run_id == run_id,
                                                             InboxItem.folder_id.is_(None) if folder.id is None
                                                             else InboxItem.folder_id == folder.id)))  # fmt: skip
-            roots = {r.id: Path(r.path) for r in db.scalars(select(LibraryRoot))}
-            _copy_covers(cfg, folder.operation, result, items, roots)
+            all_roots = list(db.scalars(select(LibraryRoot)))
+            roots = {r.id: Path(r.path) for r in all_roots if not r.path.startswith("storage://")}
+            remote = {r.id: r for r in all_roots if r.path.startswith("storage://")}
+            _copy_covers(cfg, folder.operation, result, items, roots, remote, db)
         finished = handled_batches - unfinished
         _cleanup(cfg, folder.path, {d for d in handled_dirs if d.split("/", 1)[0] in finished or d == ""},
                  set(finished))  # fmt: skip
@@ -1815,6 +1999,7 @@ def _undo_video(db: Session, item: InboxItem) -> None:
 def _undo_import(db: Session, item: InboxItem) -> None:
     from sonara.services.videos.service import videos_dir
 
+    root: LibraryRoot | None = None
     if item.kind == "video":
         base = videos_dir()
     else:
@@ -1824,6 +2009,45 @@ def _undo_import(db: Session, item: InboxItem) -> None:
         base = Path(root.path)
     if not item.destination_path:
         raise Conflict("The destination is unknown.")
+    if item.kind != "video" and root is not None and root.path.startswith("storage://"):
+        _undo_remote(db, item, root)
+    else:
+        _undo_local(item, base)
+    _forget_import(db, item)
+
+
+def _undo_remote(db: Session, item: InboxItem, root: LibraryRoot) -> None:
+    """Undo an upload to a remote library: a moved file is downloaded back (verified) before the object is
+    deleted; a copy's object is deleted (the original never left the inbox). The object is left alone when it
+    changed since."""
+    from sonara.services.storage import media, objects
+    from sonara.services.storage.base import ChecksumMismatch, StorageError
+
+    assert item.destination_path is not None
+    source = safe_join(source_root(item), item.source_path)
+    audio = db.get(AudioFile, item.audio_file_id) if item.audio_file_id else None
+    try:
+        info = media.object_info(db, root, item.destination_path)
+        if info is None:
+            return
+        if audio is not None and audio.object_etag and info.etag and audio.object_etag != info.etag:
+            raise Conflict("The imported file has changed since; it was left in place.")
+        location = media.root_location(db, root)
+        if item.operation == "move":
+            if source.exists():
+                raise Conflict("A file is already back at the original place.")
+            _info, digest = objects.get_to_file(db, location, item.destination_path, source)
+            if item.sha256 and digest != item.sha256:
+                source.unlink(missing_ok=True)
+                raise ChecksumMismatch("The downloaded file isn't the one that was imported.")
+        objects.delete(db, location, item.destination_path, actor=None, reason="inbox_undo", allow_primary=True,
+                       size=info.size)  # fmt: skip
+    except StorageError as exc:
+        raise Conflict(f"The library's storage couldn't be changed: {exc.message}") from exc
+
+
+def _undo_local(item: InboxItem, base: Path) -> None:
+    assert item.destination_path is not None
     target = safe_join(base, item.destination_path)
     source = safe_join(source_root(item), item.source_path)
     if item.operation == "move":
@@ -1835,6 +2059,9 @@ def _undo_import(db: Session, item: InboxItem) -> None:
         if item.sha256 and fileops.checksum(target) != item.sha256:
             raise Conflict("The imported file has changed since; it was left in place.")
         target.unlink()  # the copy Sonara made; the original never left the inbox
+
+
+def _forget_import(db: Session, item: InboxItem) -> None:
     if item.kind == "video":
         _undo_video(db, item)
         item.status = "rolled_back"

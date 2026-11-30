@@ -59,6 +59,9 @@ from sonara.services import audit
 from sonara.services.library import organize
 from sonara.services.library.tags import UnreadableAudio, read_metadata
 from sonara.services.settings import AcquisitionSettings, BackgroundSettings, LibrarySettings, get_group
+from sonara.services.storage import media as storage_media
+from sonara.services.storage import routing as storage_routing
+from sonara.services.storage.base import ProviderUnavailable, QuotaExceeded, ReadOnlyLocation, StorageError
 from sonara.services.versions import upload_source
 from sonara.services.versions.upload_source import EditSource
 from sonara.worker import dispatch
@@ -871,6 +874,18 @@ def _execute(job_id: uuid.UUID, workdir: Path) -> str:
         if scope is None and not _requester_any_source(db, job):
             raise _Stop("failed", "policy", "This source is not authorized for acquisition.")
         artist, title, album, edit = _media_metadata(media, job, db)
+        # Phase 31: storage routing may place it in another library (a remote one included)
+        routed = storage_routing.choose_root(
+            db,
+            storage_routing.RouteContext(content_type="audio", artists=[artist], album=album),
+            default=root,
+        )
+        if routed.id != root.id and routed.managed and not routed.read_only and routed.enabled:
+            root = routed
+            root_path, root_id = Path(root.path), root.id
+            template = (
+                root.organization_template or get_group(db, "library", LibrarySettings).organization_template
+            )
         job.title, job.artist, job.uploader, job.duration_s = (
             title[:500],
             artist[:500],
@@ -892,10 +907,10 @@ def _execute(job_id: uuid.UUID, workdir: Path) -> str:
         over = _automatic_quota_problem(db, job_id)
         if over:
             raise _Stop("failed", "policy", over)
-        free = shutil.disk_usage(root_path).free
-        if free < cfg.min_free_space_gb * 1024**3:
+        waiting = _room_problem(db, root, cfg)
+        if waiting is not None:
             job.state, job.failure_kind = "queued", "disk_full"
-            job.message = "Waiting: the managed library is low on disk space."
+            job.message = waiting
             job.next_attempt_at = utcnow() + timedelta(minutes=15)
             job.attempts = max(0, job.attempts - 1)
             db.commit()
@@ -955,10 +970,24 @@ def _execute(job_id: uuid.UUID, workdir: Path) -> str:
         assert dest_root is not None
         values = organize.template_values(artist=artist, album_artist=artist, album=album, title=title,
                                           year=media.release_year)  # fmt: skip
-        relative = organize.unique_path(root_path, organize.render(template, values, downloaded.suffix))
-        target = safe_join(root_path, relative)
-        _atomic_move(downloaded, target)
-        audio = _ingest(db, dest_root, relative, target, overrides=(title, artist, album))
+        if storage_media.is_remote_root(dest_root):
+            # a verified upload; tags are read from the downloaded copy, which goes with the work folder
+            try:
+                stored = storage_media.store_new(db, dest_root, organize.render(template, values, downloaded.suffix),
+                                                 downloaded, move=False)  # fmt: skip
+            except (QuotaExceeded, ProviderUnavailable) as exc:
+                raise _Stop(
+                    "failed", "disk_full", f"The library's storage can't take the file: {exc.message}"
+                ) from exc
+            relative = stored.relative_path
+            audio = _ingest(
+                db, dest_root, relative, downloaded, overrides=(title, artist, album), stored=stored
+            )
+        else:
+            relative = organize.unique_path(root_path, organize.render(template, values, downloaded.suffix))
+            target = safe_join(root_path, relative)
+            _atomic_move(downloaded, target)
+            audio = _ingest(db, dest_root, relative, target, overrides=(title, artist, album))
         audio.source_key = source_key
         audio.acquired_at = utcnow()
         track_id = audio.track_id
@@ -993,6 +1022,7 @@ def _execute(job_id: uuid.UUID, workdir: Path) -> str:
         wishlist.on_track_imported(
             db, track_id
         )  # entries and playlist slots waiting for it resolve right away
+        storage_routing.after_import(db, audio)  # replication rules that run on import
         audio_id = audio.id
         db.commit()
     if ref.provider == "youtube":
@@ -1084,12 +1114,34 @@ def _atomic_move(source: Path, target: Path) -> None:
 
 
 def _ingest(
-    db: Session, root: LibraryRoot, relative: str, path: Path, *, overrides: tuple[str, str, str | None]
-) -> AudioFile:
-    """Catalog a freshly acquired file (the scanner would find it later too; this makes it immediate)."""
+    db: Session, root: LibraryRoot, relative: str, path: Path, *, overrides: tuple[str, str, str | None],
+    stored: storage_media.StoredObject | None = None,
+) -> AudioFile:  # fmt: skip
+    """Catalog a freshly acquired file (the scanner would find it later too; this makes it immediate). For a remote
+    library ``stored`` is the uploaded object and ``path`` the local copy it came from."""
     from sonara.services.library.ingest import ingest_file
 
-    return ingest_file(db, root, relative, path, fallback=overrides)
+    return ingest_file(db, root, relative, path, fallback=overrides, stored=stored)
+
+
+def _room_problem(db: Session, root: LibraryRoot, cfg: AcquisitionSettings) -> str | None:
+    """Why the destination can't take a download now (None: it can). A folder library needs the minimum free disk
+    space; a remote library needs its storage to be reachable and room left in its quota."""
+    if not storage_media.is_remote_root(root):
+        free = shutil.disk_usage(root.path).free
+        if free < cfg.min_free_space_gb * 1024**3:
+            return "Waiting: the managed library is low on disk space."
+        return None
+    try:
+        storage_media.check_writable(db, root)
+    except ReadOnlyLocation as exc:
+        raise _Stop("failed", "policy", exc.message) from exc
+    except StorageError as exc:
+        return f"Waiting: the library's storage can't take files right now ({exc.message})"
+    left = storage_media.free_bytes(db, root)
+    if left is not None and left <= 0:
+        return "Waiting: the library's storage location reached its quota."
+    return None
 
 
 def _link_result(db: Session, job: DownloadJob, track_id: uuid.UUID) -> None:

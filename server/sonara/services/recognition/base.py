@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import re
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
@@ -108,6 +109,13 @@ class Sample:
     content_hash: bytes | None
     compressed: str | None = None  # Chromaprint's compressed form, computed when a provider needs it
     clip: bytes | None = None  # a short MP3 clip, cut when a service that listens to audio needs it
+    # Phase 31: removes the staged copy of a file from a remote library (``path``) once identification is done
+    cleanup: Callable[[], None] | None = None
+
+    def close(self) -> None:
+        if self.cleanup is not None:
+            cleanup, self.cleanup = self.cleanup, None
+            cleanup()
 
 
 @dataclass(slots=True)

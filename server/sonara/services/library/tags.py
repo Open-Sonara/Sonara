@@ -12,9 +12,10 @@ import logging
 import re
 import shutil
 import subprocess
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 import mutagen
 from mutagen.flac import Picture
@@ -91,6 +92,9 @@ class AudioMetadata:
     channels: int | None = None
     picture: EmbeddedPicture | None = None
     raw: dict[str, list[str]] = field(default_factory=dict)
+    # Phase 31: the text of the ``.lrc`` sidecar when the caller already read it (remote scans read it from the
+    # bucket listing); None means "look next to the file" as before.
+    sidecar_lrc: str | None = None
 
     @property
     def lossless(self) -> bool:
@@ -428,8 +432,10 @@ def _codec(audio: Any) -> tuple[str, str]:
     return kind.lower(), "unknown"
 
 
-def _ffprobe(path: Path, meta: AudioMetadata) -> bool:
-    """Fill technical properties via FFprobe. Returns False if unavailable or failed."""
+def _ffprobe(path: Path | str, meta: AudioMetadata) -> bool:
+    """Fill technical properties via FFprobe. Returns False if unavailable or failed.
+
+    ``path`` may also be a temporary URL of a remote object (it is never logged)."""
     binary = shutil.which("ffprobe")
     if binary is None:
         return False
@@ -460,15 +466,37 @@ def _ffprobe(path: Path, meta: AudioMetadata) -> bool:
     return True
 
 
+def ffprobe_into(source: Path | str, meta: AudioMetadata) -> bool:
+    """FFprobe's technical properties of a file or a temporary URL into ``meta`` (False when it can't tell)."""
+    return _ffprobe(source, meta)
+
+
 def read_metadata(path: Path) -> AudioMetadata:
     """Read tags and technical properties. Raises :class:`UnreadableAudio` on failure."""
     try:
         audio = mutagen.File(path)
     except (mutagen.MutagenError, OSError, ValueError, EOFError) as exc:
         raise UnreadableAudio(f"{type(exc).__name__}: {exc}") from exc
+    return _metadata(audio, lambda meta: _ffprobe(path, meta), label=str(path))
+
+
+def read_metadata_from(
+    fileobj: BinaryIO, *, name: str, probe: Callable[[AudioMetadata], bool] | None = None
+) -> AudioMetadata:
+    """Read tags from a seekable file object (Phase 31: a remote object through a ``RangeReader``, so only the parts
+    mutagen touches are downloaded). ``name`` is the file name (its extension helps guess the format); ``probe`` is
+    the FFprobe fallback for when mutagen can't read the file (a temporary URL or a staged copy), or None."""
+    try:
+        audio = mutagen.File(fileobj)
+    except (mutagen.MutagenError, OSError, ValueError, EOFError) as exc:
+        raise UnreadableAudio(f"{type(exc).__name__}: {exc}") from exc
+    return _metadata(audio, probe or (lambda meta: False), label=name)
+
+
+def _metadata(audio: Any, probe: Callable[[AudioMetadata], bool], *, label: str) -> AudioMetadata:
     meta = AudioMetadata()
     if audio is None:
-        if not _ffprobe(path, meta):
+        if not probe(meta):
             raise UnreadableAudio("unrecognized audio format")
         return meta
 
@@ -493,10 +521,10 @@ def read_metadata(path: Path) -> AudioMetadata:
         if type(audio).__name__ in {"FLAC", "OggVorbis", "OggOpus", "OggFLAC"}:
             _vorbis_pictures(audio, meta)
     except Exception:  # a malformed tag must not make the whole file unreadable
-        logger.warning("could not parse tags", extra={"path": str(path)}, exc_info=True)
+        logger.warning("could not parse tags", extra={"path": label}, exc_info=True)
     meta.raw = _raw_tags(tags)
     if not meta.duration_ms:
-        _ffprobe(path, meta)
+        probe(meta)
     return meta
 
 

@@ -21,12 +21,14 @@ identified by recognition. The uploader of a link is never taken for the artist.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import re
 import shutil
 import subprocess
 import uuid
-from pathlib import Path
+from collections.abc import Callable, Iterator
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from sqlalchemy import delete, select, update
@@ -54,6 +56,8 @@ from sonara.models import (
     VirtualTrack,
 )
 from sonara.services.compilations import chapters as parse
+from sonara.services.storage import media as storage_media
+from sonara.services.storage import routing as storage_routing
 from sonara.worker import dispatch
 
 logger = logging.getLogger(__name__)
@@ -99,6 +103,58 @@ def _source_path(db: Session, track: Track) -> Path:
     from sonara.services.library import streaming
 
     return streaming.resolve(db, track).path
+
+
+def _remote_audio(db: Session, track: Track) -> Any:
+    """The track's primary file when it's in a remote library (None for a folder library)."""
+    from sonara.services.storage import media
+
+    audio = db.get(AudioFile, track.primary_audio_file_id) if track.primary_audio_file_id else None
+    if audio is None or not media.is_remote_root(audio.library_root):
+        return None
+    if audio.status != "present":
+        raise NotFound("The audio file for this track is not available.")
+    return audio
+
+
+@contextlib.contextmanager
+def _source(db: Session, track: Track) -> Iterator[Path]:
+    """The recording's file for FFmpeg and FFprobe while the block runs: the file itself in a folder library (as
+    before), a copy staged for the moment for a remote library (Phase 31, ``media.local_file``)."""
+    from sonara.services.storage import media
+
+    audio = _remote_audio(db, track)
+    if audio is None:
+        yield _source_path(db, track)
+        return
+    with media.local_file(db, audio, purpose="compilation") as path:
+        yield path
+
+
+def _cue_for(db: Session, track: Track, path: Path) -> str | None:
+    """A CUE sheet next to the recording: next to the file, or next to the object in a remote library."""
+    from sonara.services.storage import media, registry
+    from sonara.services.storage.base import StorageError
+
+    audio = _remote_audio(db, track)
+    if audio is None:
+        return _cue_next_to(path)
+    adapter = registry.adapter_for(db, media.root_location(db, audio.library_root))
+    key = audio.relative_path
+    for candidate in (str(PurePosixPath(key).with_suffix(".cue")), f"{key}.cue"):
+        try:
+            info = adapter.head(candidate)
+            if info.size > 1_000_000:
+                continue
+            raw = adapter.read_range(candidate, 0, max(0, info.size - 1)) if info.size else b""
+        except StorageError:
+            continue
+        for encoding in ("utf-8-sig", "cp1252", "latin-1"):
+            try:
+                return raw.decode(encoding)
+            except UnicodeDecodeError:
+                continue
+    return None
 
 
 def embedded_chapters(path: Path) -> list[dict[str, Any]]:
@@ -171,9 +227,10 @@ def create_from_track(
         raise NotFound("Track not found.")
     if db.get(VirtualTrack, track.id) is not None:
         raise ValidationFailed({"track_id": ["this is already a part of a compilation"]})
-    path = _source_path(db, track)
+    with _source(db, track) as path:
+        found_chapters, cue = embedded_chapters(path), _cue_for(db, track, path)
     source = CompilationSource(kind="track", track_id=track.id, title=track.title, duration_ms=track.duration_ms,
-                               chapters=embedded_chapters(path), cue_sheet=_cue_next_to(path), status="ready",
+                               chapters=found_chapters, cue_sheet=cue, status="ready",
                                created_by_id=user.id)  # fmt: skip
     db.add(source)
     db.flush()
@@ -437,8 +494,9 @@ def detect_silence(db: Session, imp: CompilationImport, *, noise_db: float | Non
         raise Conflict("The recording isn't in the library yet.")
     track = db.get(Track, source.track_id)
     assert track is not None
-    gaps = silences(_source_path(db, track), noise_db=noise_db if noise_db is not None else cfg.silence_noise_db,
-                    min_silence_ms=min_silence_ms or cfg.silence_min_ms)  # fmt: skip
+    with _source(db, track) as path:
+        gaps = silences(path, noise_db=noise_db if noise_db is not None else cfg.silence_noise_db,
+                        min_silence_ms=min_silence_ms or cfg.silence_min_ms)  # fmt: skip
     duration = source.duration_ms or track.duration_ms
     cuts = [0] + [(a + b) // 2 for a, b in gaps if a > 0 and (duration is None or b < duration)]
     chapters = [parse.Chapter(start_ms=s, title=f"Part {n + 1}") for n, s in enumerate(cuts)]
@@ -469,7 +527,8 @@ def detect_transitions(
         raise ServiceUnavailable("Finding transitions needs FFmpeg, which is not installed.")
     gap = max(cfg.min_segment_s, min_length_s or 60)
     try:
-        found = transitions.analyze(_source_path(db, track), min_gap_s=gap)
+        with _source(db, track) as path:
+            found = transitions.analyze(path, min_gap_s=gap)
     except (OSError, ValueError) as exc:
         raise ServiceUnavailable(f"The recording couldn't be analysed: {exc}") from exc
     duration = source.duration_ms or track.duration_ms
@@ -821,8 +880,13 @@ def _split(db: Session, imp: CompilationImport) -> dict[str, Any]:
     original = db.get(Track, source.track_id)
     assert original is not None
     assert original.primary_audio_file is not None
-    src_path = _source_path(db, original)
+    staged = contextlib.ExitStack()
+    src_path = staged.enter_context(_source(db, original))
     root = _destination(db, uuid.UUID(imp.options["root_id"]) if imp.options.get("root_id") else None)
+    if not imp.options.get("root_id"):  # Phase 31: storage routing may send the parts to another library
+        context = storage_routing.context_for(db, original.primary_audio_file)
+        routed = storage_routing.choose_root(db, context, default=root)
+        root = routed if routed.enabled and not routed.read_only else root
     options, extension = _codec_plan(original.primary_audio_file, bool(imp.options.get("accurate")))
     template = root.organization_template or "{album_artist}/{album}/{track} - {title}.{ext}"
     work = Path(get_settings().data_dir) / "compilations" / "work" / str(imp.id)
@@ -834,9 +898,8 @@ def _split(db: Session, imp: CompilationImport) -> dict[str, Any]:
     playlist_ids: list[uuid.UUID] = []
     counts = {"created": 0, "duplicates": 0, "failed": 0}
     unknown: list[uuid.UUID] = []
-    files: dict[
-        uuid.UUID, Path
-    ] = {}  # chapter -> the file made for it, checked again before the original goes
+    # chapter -> a check that the file made for it is still there (before the original goes)
+    files: dict[uuid.UUID, Callable[[], bool]] = {}
     cancelled = False
     try:
         for chapter in rows:
@@ -867,19 +930,35 @@ def _split(db: Session, imp: CompilationImport) -> dict[str, Any]:
                 values = organize.template_values(artist=artist, album_artist=album_artist, album=album,
                                                   title=chapter.title, year=original.release_year,
                                                   track=chapter.position, source="compilation")  # fmt: skip
-                relative = organize.unique_path(Path(root.path), organize.render(template, values, extension))
-                target = safe_join(Path(root.path), relative)
-                target.parent.mkdir(parents=True, exist_ok=True)
-                fileops.transfer(
-                    temp, target, "move", expected=digest
-                )  # verified when it crosses filesystems
-                audio = ingest_file(db, root, relative, target, fallback=(chapter.title, artist, album))
-                if raw is not None:
-                    from sonara.services.recognition import store
+                if storage_media.is_remote_root(root):  # Phase 31: a verified upload into the remote library
+                    stored = storage_media.store_new(db, root, organize.render(template, values, extension), temp,
+                                                     move=False, sha256=digest)  # fmt: skip
+                    relative = stored.relative_path
+                    audio = ingest_file(db, root, relative, temp, fallback=(chapter.title, artist, album),
+                                        stored=stored)  # fmt: skip
+                    if raw is not None:
+                        from sonara.services.recognition import store
 
-                    store.remember(db, audio, target, duration, raw)
+                        store.remember(db, audio, temp, duration, raw)
+                    temp.unlink(missing_ok=True)
+                    files[chapter.id] = lambda r=relative: storage_media.object_info(db, root, r) is not None  # type: ignore[misc]
+                else:
+                    relative = organize.unique_path(
+                        Path(root.path), organize.render(template, values, extension)
+                    )
+                    target = safe_join(Path(root.path), relative)
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    fileops.transfer(
+                        temp, target, "move", expected=digest
+                    )  # verified when it crosses filesystems
+                    audio = ingest_file(db, root, relative, target, fallback=(chapter.title, artist, album))
+                    if raw is not None:
+                        from sonara.services.recognition import store
+
+                        store.remember(db, audio, target, duration, raw)
+                    files[chapter.id] = target.is_file
+                storage_routing.after_import(db, audio)
                 chapter.track_id, chapter.status = audio.track_id, "done"
-                files[chapter.id] = target
                 counts["created"] += 1
                 if audio.track_id is not None:
                     made.append(audio.track_id)
@@ -893,6 +972,7 @@ def _split(db: Session, imp: CompilationImport) -> dict[str, Any]:
             db.flush()
     finally:
         shutil.rmtree(work, ignore_errors=True)
+        staged.close()
     queued = 0
     if made:
         from sonara.services.metadata.enrichment import request_refresh
@@ -910,7 +990,7 @@ def _split(db: Session, imp: CompilationImport) -> dict[str, Any]:
         imp.playlist_id = _playlist(db, imp, playlist_ids)
     # The original is only archived or removed once every chapter was made and its file is still there.
     unmade = [c for c in rows if not c.excluded and c.status not in ("done", "duplicate")]
-    lost = [c for c in rows if c.status == "done" and not (files.get(c.id) and files[c.id].is_file())]
+    lost = [c for c in rows if c.status == "done" and not (c.id in files and _still_there(files[c.id]))]
     requested = imp.options.get("original", "keep")
     if requested == "keep":
         action = "kept"
@@ -924,6 +1004,15 @@ def _split(db: Session, imp: CompilationImport) -> dict[str, Any]:
             "playlist_id": str(imp.playlist_id) if imp.playlist_id else None, "original": action,
             "original_requested": requested, "verified": not (cancelled or unmade or lost), "root": root.name,
             "unidentified": len(unknown), "recognition_queued": queued, "retired_virtual": retired}  # fmt: skip
+
+
+def _still_there(check: Callable[[], bool]) -> bool:
+    from sonara.services.storage.base import StorageError
+
+    try:
+        return check()
+    except StorageError:
+        return False  # can't confirm it: the original stays
 
 
 def _retire_virtual(
@@ -1009,6 +1098,14 @@ def _original(db: Session, imp: CompilationImport, source: CompilationSource, or
         audio = original.primary_audio_file
     if audio is None or audio.library_root.read_only:
         return "kept (read-only library)"
+    if storage_media.is_remote_root(audio.library_root):
+        outcome = _original_remote(db, imp, audio, action)
+        if outcome is None:
+            return "kept"
+        audio.status, audio.missing_since = "missing", utcnow()
+        db.flush()
+        refresh_availability(db, [original.id])
+        return outcome
     path = safe_join(Path(audio.library_root.path), audio.relative_path)
     if action == "archive":
         archive = Path(get_settings().data_dir) / "compilations" / "archive"
@@ -1027,6 +1124,38 @@ def _original(db: Session, imp: CompilationImport, source: CompilationSource, or
     return outcome
 
 
+def _original_remote(db: Session, imp: CompilationImport, audio: AudioFile, action: str) -> str | None:
+    """Archive or remove an original in a remote library. Archiving copies it where storage routing sends archived
+    files (``choose_location(content_type="archived")``; none means the compilations archive folder), verified,
+    before the object leaves the library; removing deletes the object (an explicit option)."""
+    from sonara.services.storage import objects
+
+    suffix = PurePosixPath(audio.relative_path).suffix
+    if action == "archive":
+        context = storage_routing.context_for(db, audio)
+        context.content_type = "archived"
+        location = storage_routing.choose_location(db, context, default=None)
+        if location is None:
+            archive = Path(get_settings().data_dir) / "compilations" / "archive"
+            target = archive / f"{imp.id}{suffix}"
+            _info, digest = storage_media.fetch_to(db, audio, target)
+            if audio.content_hash is not None and digest != audio.content_hash:
+                target.unlink(missing_ok=True)
+                return None
+            outcome = f"archived to {target.name}"
+        else:
+            key = f"compilations/{imp.id}{suffix}"
+            objects.copy(db, storage_media.root_location(db, audio.library_root), audio.relative_path, location, key,
+                         sha256=audio.content_hash, if_none_match=True)  # fmt: skip
+            outcome = f"archived to {location.name}"
+        storage_media.delete_primary(db, audio, reason="compilation_archive")
+        return outcome
+    if action == "remove":
+        storage_media.delete_primary(db, audio, reason="compilation_remove")
+        return "removed"
+    return None
+
+
 # --- virtual track playback ------------------------------------------------------------------------------------
 
 
@@ -1041,8 +1170,9 @@ def segment_file(db: Session, virtual: VirtualTrack) -> tuple[Path, str]:
     original = db.get(Track, virtual.source_track_id)
     if original is None:
         raise NotFound("The recording this part comes from is gone.")
-    target = streaming.resolve(db, original)
-    options, extension = _codec_plan(target.audio_file, accurate=False)
+    remote = _remote_audio(db, original)
+    source_audio = remote if remote is not None else streaming.resolve(db, original).audio_file
+    options, extension = _codec_plan(source_audio, accurate=False)
     if options[1] == "flac":
         options, extension = ["-c:a", "flac"], ".flac"
     cache = transcode.cache_dir() / "segments"
@@ -1054,7 +1184,8 @@ def segment_file(db: Session, virtual: VirtualTrack) -> tuple[Path, str]:
                                      "original from the segment's start instead.")  # fmt: skip
         # FFmpeg picks the container from the extension, so it stays last ("x.partial.mp3", not "x.mp3.partial").
         temp = path.with_name(f"{path.stem}.partial{path.suffix}")
-        extract(target.path, temp, virtual.start_ms, virtual.end_ms, options)
+        with _source(db, original) as source_path:
+            extract(source_path, temp, virtual.start_ms, virtual.end_ms, options)
         temp.replace(path)
     media = {".flac": "audio/flac", ".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".opus": "audio/ogg",
              ".ogg": "audio/ogg", ".wav": "audio/wav"}.get(extension, "application/octet-stream")  # fmt: skip
