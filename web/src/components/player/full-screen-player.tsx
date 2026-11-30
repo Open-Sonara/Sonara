@@ -3,6 +3,7 @@
 import { ChevronDown, ListMusic, MicVocal } from "lucide-react";
 import { useState } from "react";
 import { Dialog as DialogPrimitive } from "radix-ui";
+import { ExplicitBadge } from "@/components/library/explicit-badge";
 import { artistNames } from "@/lib/player/types";
 import { cn } from "@/lib/utils";
 import { DevicePicker, RemoteBanner } from "@/components/connect/device-picker";
@@ -73,7 +74,10 @@ export function FullScreenPlayer() {
                 <div className="mx-auto grid w-full max-w-[26rem] gap-5">
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
-                      <p className="truncate text-xl font-semibold tracking-tight">{track.title}</p>
+                      <div className="flex min-w-0 items-center gap-2">
+                        <p className="min-w-0 truncate text-xl font-semibold tracking-tight">{track.title}</p>
+                        {track.explicit && <ExplicitBadge />}
+                      </div>
                       <p className="truncate text-sm text-muted-foreground">{artistNames(track)}</p>
                     </div>
                     <div className="flex items-center gap-1">

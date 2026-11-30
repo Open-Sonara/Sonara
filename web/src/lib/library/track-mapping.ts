@@ -24,6 +24,7 @@ export function toPlayerTrack(track: ApiTrack): Track {
     composition_id: track.composition_id ?? null,
     playability: track.format?.playability ?? "native",
     liked: track.liked ?? false,
+    explicit: track.explicit ?? null,
     track_number: track.track_number,
     disc_number: track.disc_number,
     loudness: track.loudness ?? null,

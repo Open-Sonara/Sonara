@@ -9,6 +9,7 @@ import { useAppearance } from "@/components/layout/theme-bridge";
 import { NowPlayingArtwork, VisualizerComponent } from "@/components/modules/component-targets";
 import { ModuleSlot } from "@/components/modules/slots";
 import { EmptyState } from "@/components/ui/states";
+import { ExplicitBadge } from "@/components/library/explicit-badge";
 import { tracksApi } from "@/lib/api/endpoints";
 import { queryKeys } from "@/lib/api/query-keys";
 import { artworkUrl, formatLabel } from "@/lib/library/track-mapping";
@@ -45,7 +46,10 @@ export function NowPlayingPanel() {
       <NowPlayingArtwork track={track} className="aspect-square w-full" rounded="rounded-xl" sizes="320px" remote={Boolean(remote)} />
       <VisualizerComponent className="h-20" />
       <div className="min-w-0">
-        <p className="truncate text-lg font-semibold tracking-tight">{track.title}</p>
+        <div className="flex min-w-0 items-center gap-2">
+          <p className="min-w-0 truncate text-lg font-semibold tracking-tight">{track.title}</p>
+          {track.explicit && <ExplicitBadge />}
+        </div>
         <p className="truncate text-sm text-muted-foreground">{artistNames(track)}</p>
         {track.album && <p className="mt-1 truncate text-sm text-muted-foreground">{track.album.title}</p>}
         {remote && <p className="mt-1 truncate text-xs text-brand-text">Playing on {remote.name}</p>}

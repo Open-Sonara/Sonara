@@ -26,6 +26,8 @@ export interface Track {
   playability?: TrackPlayability;
   /** Liked state when the track was queued; the likes store has the live value. */
   liked?: boolean;
+  /** Marked explicit (the "E" next to the title). */
+  explicit?: boolean | null;
   /** Phase 8: position on its album (crossfade skips consecutive album tracks). */
   track_number?: number | null;
   disc_number?: number | null;

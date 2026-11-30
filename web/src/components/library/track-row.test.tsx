@@ -35,6 +35,11 @@ describe("TrackRow", () => {
     expect(onPlay).not.toHaveBeenCalled();
   });
 
+  it("marks explicit tracks with an E named Explicit", () => {
+    render(<TrackRow track={{ ...api, explicit: true }} number={1} onPlay={vi.fn()} />);
+    expect(screen.getByRole("img", { name: "Explicit" })).toHaveTextContent("E");
+  });
+
   it("starts another track with onPlay, and reveals its button on hover or keyboard focus only", async () => {
     render(<TrackRow track={api} number={3} onPlay={vi.fn()} />);
     expect(screen.queryByTestId("now-playing-bars")).toBeNull();

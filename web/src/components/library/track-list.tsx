@@ -18,6 +18,7 @@ import { cn } from "@/lib/utils";
 import { useOfflineStore } from "@/stores/offline-store";
 import { NowPlayingBars } from "@/components/player/now-playing-bars";
 import { selectCurrentEntry, usePlayerStore } from "@/stores/player-store";
+import { ExplicitBadge } from "./explicit-badge";
 import { LikeButton } from "./like-button";
 import { contextKit, dropdownKit, type MenuKit } from "./menu-kit";
 import { MenuSheet, sheetKit, useLongPress, usePhone } from "./menu-sheet";
@@ -185,11 +186,7 @@ export function TrackRow({
               <div className="min-w-0">
                 <div className="flex min-w-0 items-center gap-2">
                   <span className={cn("truncate text-sm font-medium", isCurrent && "text-brand-text", !playable && "opacity-70")}>{track.title}</span>
-                  {track.explicit && (
-                    <span className="shrink-0 rounded-sm bg-muted px-1 text-[0.6rem] font-semibold text-muted-foreground" aria-label="Explicit">
-                      E
-                    </span>
-                  )}
+                  {track.explicit && <ExplicitBadge />}
                   <ListVersionBadge types={track.version_types} />
                   {needsTranscoding(track) && <UnplayableBadge />}
                 </div>
