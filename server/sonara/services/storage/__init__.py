@@ -194,6 +194,50 @@ periods in seconds). :mod:`jobs` (its docstring is the guide) holds migrations, 
 tiering, archive restores and archived files; ``storage.jobs`` (every minute) and ``storage.integrity_sample``
 (daily) drive them. Stub replaced by another builder: :mod:`cache` (cache builder) keeps its signatures.
 
+``storage.health`` (every minute: due probes), ``storage.usage_flush`` (5 min; also writes the cache's buffered
+accesses), ``storage.usage_refresh`` and ``storage.multipart_cleanup`` (daily), ``storage.cache_maintain`` (see
+below); ``maintenance.notifications`` prunes health records after 30 days.
+
+The local cache
+---------------
+:mod:`cache` keeps remote files on this server (``data_dir/cache/storage/<asset_type>/<xx>/<id>.<ext>``, indexed by
+``cache_entries``) so they play without another download and keep playing while their provider is down. It's never
+scanned and never a library (``library_roots.create_root`` refuses Sonara's cache folder). Settings group
+``storage_cache`` (``cache.settings(db)``, cached 15 s). The calls other code makes:
+
+* ``cache.lookup(db, asset_type, asset_id, source_etag=...) -> Path | None``: ready, present and fresh (the ETag
+  matches; not expired unless the source is unreachable). Counts a hit or miss per source location (once per file
+  per ten minutes) and buffers the access. ``media.copies`` calls it for remote files.
+* ``cache.record_access(db, "audio", audio_file_id)``: a play (``playback.record_event`` calls it when playback
+  starts; ``media.local_file`` when it serves a cached copy). Cheap; with ``cache_on_play`` it queues an uncached
+  remote file.
+* ``cache.ensure(db, asset, reason=..., pin=False, wait=False) -> CacheEntry | None``: ``asset`` is an
+  ``AudioFile``, ``VideoFile`` or ``Artwork`` on a remote location. ``wait=False`` queues ``storage.cache_fetch``;
+  ``wait=True`` downloads now (use ``reason="transcode"`` or ``"stream"`` when a person is waiting: no rate limit,
+  no background budget) and ``cache.path_of(entry)`` is the file. Reasons other than ``stream``, ``transcode``,
+  ``pinned`` and ``manual`` count against ``storage.background_fetch_daily_gb``; analysis reasons are kept only
+  for locations whose cache policy is ``always``.
+* ``cache.adopt(db, audio, staged_path, reason=...)``: move a file just staged into the cache.
+* ``cache.invalidate(db, asset_type, asset_id)``: the source's ETag or version changed (call it from scans and
+  event intake); ``lookup`` refuses a mismatched ETag anyway, so a missed call never serves stale bytes.
+* ``cache.repoint(db, audio)``: a verified migration switched the primary copy (same bytes): the cached copy
+  follows it (and stops holding on to the old location), or is dropped when the new primary is local.
+* ``cache.pin`` / ``cache.unpin`` / ``cache.pin_assets`` (``PinResult(pinned, queued)``), ``cache.evict(db,
+  needed_bytes=..., include_pinned=False)``, ``cache.remove(db, entry_ids)``, ``cache.clear(db)``,
+  ``cache.wants_cache(db, location)``.
+
+One download per asset at a time (a Redis lock refreshed while it runs, plus the row in ``downloading``); queued
+downloads share ``max_concurrent_downloads`` slots and retry when none is free. Writes made while downloading use
+short sessions of their own with a lock timeout. Eviction: expired files, then LRU or LFU (``eviction``), files no
+policy keeps before policy files (lowest priority first), never pinned files unless asked; ``max_size_gb`` and
+``min_free_gb`` both hold. ``storage.cache_maintain`` (every ``prefetch_interval_minutes``, hourly without
+prefetch, and once when the scheduler starts) reconciles the folder with the index, expires and shrinks
+(``auto_cleanup``), queues pinned files that aren't cached, prefetches what the policies ask for (``cache_policies``:
+frequent, favorites, playlist, artist, album, recent) and checks the threshold (``storage.cache_threshold_reached``
+at 90% of the size or below the free-space minimum, once per crossing, re-armed under 80%).
+
+The routing stub (:mod:`routing`) is replaced by the jobs builder and keeps its signatures.
+
 Testing
 -------
 ``tests/storage_helpers.py`` (fixtures registered in ``tests/conftest.py``):

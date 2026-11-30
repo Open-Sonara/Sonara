@@ -32,6 +32,7 @@ _GROUP_PERMISSIONS = {
     "discovery": "acquisition.manage",
     "flow": "flow.manage",
     "storage": "storage.manage",
+    "storage_cache": "storage.manage",
 }
 
 
@@ -129,6 +130,7 @@ def put_one(
         "maintenance",
         "recognition",
         "inbox",
+        "storage_cache",
     ):
         scheduling.ensure_system_schedules(db)
     if group == "maintenance":
@@ -143,6 +145,10 @@ def put_one(
         from sonara.services.storage import config as storage_config
 
         storage_config.invalidate()
+    if group == "storage_cache":
+        from sonara.services.storage import cache as storage_cache
+
+        storage_cache.invalidate_settings()
     if group in _SETUP_STEP_FOR_GROUP:
         setup_service.mark_step(db, _SETUP_STEP_FOR_GROUP[group])
     audit.record(

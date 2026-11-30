@@ -33,6 +33,7 @@ from sonara.api.v1 import (
     smart,
     statistics,
     storage,
+    storage_cache,
     storage_jobs,
     storage_reports,
     subscriptions,
@@ -87,6 +88,7 @@ for module in (
     external_discovery,
     flow,
     storage,
+    storage_cache,
     storage_jobs,
     storage_reports,
 ):

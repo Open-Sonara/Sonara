@@ -73,6 +73,17 @@ def cloud(admin: Any, moto_s3: str, db: Session) -> dict[str, Any]:
     return made
 
 
+def cache_off(db: Session) -> None:
+    """For tests of stored copies and staging: the local cache (``test_storage_cache.py``) would otherwise keep the
+    files these tests read."""
+    from sonara.services.settings import put_group
+    from sonara.services.storage import cache
+
+    put_group(db, "storage_cache", {"enabled": False})
+    db.commit()
+    cache.invalidate_settings()
+
+
 def put(cloud: dict[str, Any], key: str, data: bytes) -> None:
     cloud["client"].put_object(Bucket=cloud["bucket"], Key=f"library/{key}", Body=data)
 
@@ -112,6 +123,7 @@ def test_tags_of_a_remote_flac_come_from_a_few_ranged_reads(
 def test_copies_and_availability(
     cloud: dict[str, Any], admin: Any, moto_s3: str, db: Session, music_dir: Path
 ) -> None:
+    cache_off(db)
     put(cloud, "a.mp3", b"abc")
     audio = audio_row(db, cloud["root"], "a.mp3", 3)
     found = media.copies(db, audio)
@@ -168,6 +180,7 @@ def test_availability_map_is_empty_on_local_only_servers(admin: Any, db: Session
 def test_local_file(
     cloud: dict[str, Any], admin: Any, db: Session, music_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    cache_off(db)
     # a local root: the file itself, untouched
     (music_dir / "local.mp3").write_bytes(b"local bytes")
     root = local_root(admin, db, music_dir)

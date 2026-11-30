@@ -129,6 +129,12 @@ def create_root(
             {"managed": ["a managed library must be writable by the Sonara process (check PUID/PGID)"]}
         )
 
+    # Sonara Storage: the cache (remote music kept on this server) and staging folders are never a library
+    cache_dir = Path(os.path.realpath(get_settings().resolved_cache_dir))
+    if paths_overlap(resolved, cache_dir):
+        raise ValidationFailed(
+            {"path": ["this folder holds Sonara's caches; choose a folder with your music instead"]}
+        )
     from sonara.services.storage import media
 
     for existing in list_roots(db):

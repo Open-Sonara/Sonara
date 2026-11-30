@@ -519,12 +519,16 @@ def storage_health_task(entity_id: str | None = None) -> int:
 
 @celery_app.task(name="storage.usage_flush", queue="default")
 def storage_usage_flush(entity_id: str | None = None) -> int:
-    """Move the storage request and byte counters from Redis into storage_usage_records."""
-    from sonara.services.storage import usage
+    """Move the storage request and byte counters from Redis into storage_usage_records, and the cache's buffered
+    accesses into cache_entries."""
+    from sonara.services.storage import cache, usage
 
     def run() -> int:
         with session_scope() as db:
-            return usage.flush(db)
+            flushed = usage.flush(db)
+        with session_scope() as db:
+            cache.flush_access(db)
+        return flushed
 
     return int(_storage_task("storage.usage_flush", entity_id, run))
 
@@ -620,3 +624,23 @@ def storage_artwork_offload(artwork_id: str, content_type: str = "album_artwork"
     from sonara.services.library import artwork
 
     return artwork.offload(uuid.UUID(artwork_id), content_type=content_type)
+
+
+@celery_app.task(name="storage.cache_fetch", queue="default", bind=True, max_retries=None)
+def storage_cache_fetch(self: Any, asset_type: str, asset_id: str, reason: str = "played") -> str:
+    """Download a queued file into the storage cache. When all ``max_concurrent_downloads`` slots are busy it tries
+    again later (the entry stays queued)."""
+    from sonara.services.storage import cache
+
+    outcome = cache.run_fetch(asset_type, uuid.UUID(asset_id), reason)
+    if outcome == "busy":
+        raise self.retry(countdown=cache.retry_delay(self.request.retries or 0))
+    return outcome
+
+
+@celery_app.task(name="storage.cache_maintain", queue="default")
+def storage_cache_maintain(entity_id: str | None = None) -> dict[str, int]:
+    """The storage cache's upkeep: reconcile with the folder, expire and shrink, queue pinned files, prefetch."""
+    from sonara.services.storage import cache
+
+    return dict(_storage_task("storage.cache_maintain", entity_id, cache.maintain))
