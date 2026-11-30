@@ -1125,6 +1125,7 @@ def recent(db: Session, user: User, limit: int = 12) -> list[Item]:
         .order_by(func.max(ListeningEvent.started_at).desc())
         .limit(limit * 2)
     ).all()  # fmt: skip
+    from sonara.api.v1._playlists import playlist_outs
     from sonara.schemas.library import artwork_url
     from sonara.services import playlists as playlist_svc
 
@@ -1136,9 +1137,11 @@ def recent(db: Session, user: User, limit: int = 12) -> list[Item]:
         elif ctype == "playlist" and cid is not None:
             playlist = db.get(Playlist, cid)
             if playlist is not None and playlist_svc.can_view(db, playlist, user):
+                # As in Your Library: its own picture, or the mosaic of its albums' covers.
+                shown = playlist_outs(db, user, [playlist])[0]
                 item = Item(key=f"playlist:{cid}", kind="smart_playlist" if playlist.kind == "smart" else "playlist",
                             id=cid, title=playlist.name, creator=playlist.owner.display_name,
-                            artwork_url=artwork_url(playlist.artwork_id))  # fmt: skip
+                            artwork_url=shown.artwork_url, cover_urls=shown.cover_urls)  # fmt: skip
         elif ctype == "album" and cid is not None:
             album = db.get(Album, cid)
             if album is not None:

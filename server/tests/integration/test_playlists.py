@@ -42,6 +42,20 @@ def titles(api: ApiClient, playlist_id: str, **params: Any) -> list[str]:
     return [e["track"]["title"] if e["track"] else f"<{e['unavailable_title']}>" for e in items]
 
 
+def test_recently_played_playlist_shows_its_covers(library: dict[str, Any]) -> None:
+    admin: ApiClient = library["admin"]
+    alpha = library["tracks"]["Alpha"]["id"]
+    pl = admin.post("/api/v1/playlists", json={"name": "Covers", "track_ids": [alpha]}).json()
+    assert pl["artwork_url"] is None and pl["cover_urls"]
+    started = (utcnow() - timedelta(minutes=5)).isoformat()
+    event = {"client_event_id": "covers", "track_id": alpha, "started_at": started, "played_ms": 59_000, "final": True,
+             "context": {"type": "playlist", "id": pl["id"]}}  # fmt: skip
+    assert admin.post("/api/v1/playback/events", json=event).status_code == 200
+    recent = {r["key"]: r for r in admin.get("/api/v1/me/library/recent").json()["items"]}
+    # Home's "recently played" shows the same picture as Your Library, not an empty cover.
+    assert recent[f"playlist:{pl['id']}"]["cover_urls"] == pl["cover_urls"]
+
+
 def test_create_add_reorder_remove(library: dict[str, Any]) -> None:
     admin: ApiClient = library["admin"]
     t = library["tracks"]
