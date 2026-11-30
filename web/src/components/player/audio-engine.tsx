@@ -32,6 +32,7 @@ import { usePlaybackSettings } from "@/stores/playback-settings-store";
 import { useConnectStore } from "@/stores/connect-store";
 
 import { useUiStore } from "@/stores/ui-store";
+import { deviceWords, inDesktopApp } from "@/lib/desktop/bridge";
 
 const SEEK_OFFSET_SECONDS = 10;
 const SLEEP_FADE_SECONDS = 5;
@@ -187,7 +188,7 @@ export function AudioEngine() {
           graph.eq[graph.eq.length - 1].connect(analyser);
         } catch {
           analyser = null;
-          setSpectrumSource(null, "The audio engine couldn’t create an analyser in this browser, so components get no spectrum.");
+          setSpectrumSource(null, `The audio engine couldn’t create an analyser in ${deviceWords(inDesktopApp()).software}, so components get no spectrum.`);
         }
         applyEq(settings().prefs);
         const attach = () => {
@@ -207,7 +208,7 @@ export function AudioEngine() {
         else void ctx.resume().then(attach, () => undefined);
       } catch {
         graph.ctx = null; // Web Audio unavailable: plain playback still works.
-        setSpectrumSource(null, "Web Audio couldn’t start in this browser, so components get no spectrum.");
+        setSpectrumSource(null, `Web Audio couldn’t start in ${deviceWords(inDesktopApp()).software}, so components get no spectrum.`);
       }
     };
 

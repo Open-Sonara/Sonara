@@ -10,6 +10,7 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import type { RewindReport } from "@/lib/api/types";
 import { useCurrentUser } from "@/lib/auth/auth-provider";
 import { canvasToBlob, composeShare, drawShare, SHARE_FORMATS, shareData, shareFileName, shareStrings, shareSupport, type ShareFormat } from "@/lib/rewind/share-card";
+import { useDeviceWords } from "@/lib/desktop/use-device-words";
 
 /**
  * Draws a share card in the browser (nothing is uploaded) and offers it as a PNG to download, to the system share
@@ -21,6 +22,7 @@ export function SharePanel({ report, periodTitle }: { report: RewindReport; peri
   const canvas = useRef<HTMLCanvasElement>(null);
   const [format, setFormat] = useState<ShareFormat>("story");
   const [withName, setWithName] = useState(false);
+  const words = useDeviceWords();
   // The finished image, ready before a button is pressed: share sheets and the clipboard need it within the click.
   const [png, setPng] = useState<{ blob: Blob; file: File } | null>(null);
   const content = useMemo(() => composeShare(report, { periodTitle, displayName: withName ? user.display_name : null }), [report, periodTitle, withName, user.display_name]);
@@ -145,7 +147,7 @@ export function SharePanel({ report, periodTitle }: { report: RewindReport; peri
               <Download aria-hidden /> Download PNG
             </Button>
           </div>
-          {!support.share && !support.copy && png && <p className="text-xs text-muted-foreground">This browser can’t share or copy images directly, so download the PNG and post it from there.</p>}
+          {!support.share && !support.copy && png && <p className="text-xs text-muted-foreground">{words.Software} can’t share or copy images directly, so download the PNG and post it from there.</p>}
           <p className="text-xs text-muted-foreground">For a personal website, the Wide format fits link previews and page headers; upload the PNG or paste the copied image into your site’s editor.</p>
         </div>
       </div>

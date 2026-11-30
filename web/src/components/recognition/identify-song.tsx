@@ -30,6 +30,7 @@ import { moduleNamesFromServices, recognitionServiceName, songLinkLabel, type Mo
 import { useModuleNames } from "@/components/modules/use-extensions";
 import { isPlayable } from "@/lib/library/track-mapping";
 import { cn } from "@/lib/utils";
+import { deviceWords, inDesktopApp } from "@/lib/desktop/bridge";
 
 export const LISTENING_KEY = ["recognition", "listen"] as const;
 
@@ -90,7 +91,7 @@ function useOneShotRecording(onRecorded: (recording: Blob, filename: string) => 
         r = new MediaRecorder(media, type ? { mimeType: type } : undefined);
       } catch {
         release();
-        return "This browser can’t record audio from the microphone.";
+        return `${deviceWords(inDesktopApp()).Software} can’t record audio from the microphone.`;
       }
       recorder.current = r;
       let chunks: Blob[] = [];
@@ -112,7 +113,7 @@ function useOneShotRecording(onRecorded: (recording: Blob, filename: string) => 
       } catch {
         recorder.current = null;
         release();
-        return "This browser can’t record audio from the microphone.";
+        return `${deviceWords(inDesktopApp()).Software} can’t record audio from the microphone.`;
       }
       // A simple level meter, so it's clear the microphone hears something.
       try {
@@ -267,6 +268,7 @@ function IdentifySong() {
       isSecureContext: window.isSecureContext,
       hasGetUserMedia: typeof navigator.mediaDevices?.getUserMedia === "function",
       hasMediaRecorder: typeof MediaRecorder !== "undefined",
+      desktop: inDesktopApp(),
     });
     if (!support.ok) return setPhase({ kind: "problem", message: support.message, canRetry: false });
     setPhase({ kind: "starting" });

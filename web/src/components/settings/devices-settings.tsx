@@ -23,6 +23,7 @@ import { hasPermission } from "@/lib/auth/permissions";
 import { formatDate, formatRelativeTime } from "@/lib/utils/format";
 import { useConnectStore } from "@/stores/connect-store";
 import { PageIntro, SettingsSection } from "./settings-section";
+import { useDeviceWords } from "@/lib/desktop/use-device-words";
 
 const NAME_MAX = 64;
 
@@ -185,6 +186,7 @@ export function DevicesSettingsPage() {
   const devices = useQuery({ queryKey: queryKeys.devices, queryFn: devicesApi.list, enabled: canStream });
   const [renaming, setRenaming] = useState<Device | null>(null);
   const [removing, setRemoving] = useState<Device | null>(null);
+  const words = useDeviceWords();
 
   if (!canStream) {
     return <EmptyState icon={KeyRound} title="You don’t have access to this page" description="Devices are for accounts that can stream music." />;
@@ -220,7 +222,7 @@ export function DevicesSettingsPage() {
         ) : devices.isError ? (
           <ErrorState error={devices.error} title="Couldn’t load your devices" onRetry={() => void devices.refetch()} />
         ) : items.length === 0 ? (
-          <p className="text-sm text-muted-foreground">No devices yet. This browser registers itself once the player connects.</p>
+          <p className="text-sm text-muted-foreground">No devices yet. {words.title} registers itself once the player connects.</p>
         ) : (
           <ul className="grid gap-2" aria-label="Devices">
             {items.map((device) => (

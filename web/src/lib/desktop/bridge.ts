@@ -42,6 +42,21 @@ export function desktopBridge(): SonaraDesktopBridge | null {
   return bridge as SonaraDesktopBridge;
 }
 
+/** Whether this page runs in the Sonara desktop app. Safe anywhere on the client; false while rendering on the server. */
+export function inDesktopApp(): boolean {
+  return desktopBridge() !== null;
+}
+
+/**
+ * How the interface names the device it runs on. In the desktop app it is "this computer" (where music plays) and
+ * "this app" (what it can do), never "this browser".
+ */
+export function deviceWords(desktop: boolean) {
+  return desktop
+    ? { desktop: true, title: "This computer", where: "this computer", on: "on this computer", software: "this app", Software: "This app" }
+    : { desktop: false, title: "This browser", where: "this browser", on: "in this browser", software: "this browser", Software: "This browser" };
+}
+
 export interface PlaybackInputs {
   /** The device that holds playback when it isn't this one (the player then works as its remote). */
   remoteName: string | null;

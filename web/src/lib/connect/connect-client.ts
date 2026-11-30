@@ -2,7 +2,7 @@ import { devicesApi } from "@/lib/api/endpoints";
 import { isApiError } from "@/lib/api/errors";
 import type { DeviceCreateRequest } from "@/lib/api/types";
 import { setConnectSender, useConnectStore, type ConnectData, type LinkStatus } from "@/stores/connect-store";
-import { readStoredDeviceId, storeDeviceId } from "./device-info";
+import { readStoredDeviceId, readStoredDeviceType, storeDeviceId, storeDeviceType } from "./device-info";
 import { electLeader, type Election } from "./leader";
 import {
   CLOSE_FORBIDDEN,
@@ -122,6 +122,7 @@ export class ConnectClient {
   /** The stored device id was rejected (a stream or API call said it doesn't exist): register again. */
   forgetDevice(): void {
     storeDeviceId(this.userId, null);
+    storeDeviceType(this.userId, null);
     this.store.setDeviceId(null);
     this.post({ kind: "device", id: null });
   }
@@ -159,7 +160,10 @@ export class ConnectClient {
 
   private async ensureDevice(): Promise<string | null> {
     const known = this.store.deviceId ?? readStoredDeviceId(this.userId);
-    if (known) {
+    // The desktop app connected before this server's web UI knew it, so it was registered as a browser ("Chrome on
+    // Windows"): replace that device with one for the app.
+    const outdated = Boolean(known) && this.describe().device_type === "desktop" && readStoredDeviceType(this.userId) !== "desktop";
+    if (known && !outdated) {
       if (known !== this.store.deviceId) this.store.setDeviceId(known);
       return known;
     }
@@ -167,9 +171,14 @@ export class ConnectClient {
     this.registering = true;
     this.link("registering");
     try {
+      if (known && outdated) {
+        await devicesApi.remove(known).catch(() => undefined);
+        this.forgetDevice();
+      }
       const device = await devicesApi.create(this.describe());
       this.lastRegisteredAt = Date.now();
       storeDeviceId(this.userId, device.id);
+      storeDeviceType(this.userId, device.device_type);
       this.store.setDeviceId(device.id);
       this.post({ kind: "device", id: device.id });
       return device.id;

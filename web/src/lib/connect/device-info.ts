@@ -72,6 +72,26 @@ export function readStoredDeviceId(userId: string): string | null {
   }
 }
 
+const kindKey = (userId: string) => `sonara.connect.device-type.${userId}`;
+
+/** The type the stored device was registered with ("desktop", "browser"…); null for devices from before it was kept. */
+export function readStoredDeviceType(userId: string): string | null {
+  try {
+    return window.localStorage.getItem(kindKey(userId));
+  } catch {
+    return null;
+  }
+}
+
+export function storeDeviceType(userId: string, type: string | null): void {
+  try {
+    if (type) window.localStorage.setItem(kindKey(userId), type);
+    else window.localStorage.removeItem(kindKey(userId));
+  } catch {
+    // Storage blocked: nothing to keep.
+  }
+}
+
 export function storeDeviceId(userId: string, deviceId: string | null): void {
   try {
     if (deviceId) window.localStorage.setItem(storageKey(userId), deviceId);

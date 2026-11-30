@@ -1,4 +1,5 @@
 import type { ComponentCapability, ModuleActionResult } from "@/lib/api/types";
+import { deviceWords, inDesktopApp } from "@/lib/desktop/bridge";
 
 /**
  * The custom component bridge (MODULES.md "The bridge"), the parts that don't need React: which messages are
@@ -141,7 +142,7 @@ export class ComponentStorage {
     try {
       this.store.setItem(this.key, serialized);
     } catch {
-      throw new BridgeError("quota", "This browser's storage is full.");
+      throw new BridgeError("quota", `${deviceWords(inDesktopApp()).Software}'s storage is full.`);
     }
   }
 

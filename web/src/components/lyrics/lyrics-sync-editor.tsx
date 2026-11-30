@@ -43,6 +43,7 @@ import { formatDuration } from "@/lib/utils/format";
 import { effectiveSpeed, usePlaybackSettings } from "@/stores/playback-settings-store";
 import { selectCurrentEntry, usePlayerStore } from "@/stores/player-store";
 import { LatencyCalibration } from "./latency-calibration";
+import { useDeviceWords } from "@/lib/desktop/use-device-words";
 
 type Step = "text" | "sync" | "review";
 
@@ -131,6 +132,7 @@ export function LyricsSyncEditor({
   const duration = usePlayerStore((s) => s.duration);
   const { play, pause, togglePlay, seek, seekBy } = usePlayerStore.getState();
   const onTrack = currentId === trackId;
+  const words = useDeviceWords();
   const { mode, style, latency } = settings;
   const tally = counts(doc);
 
@@ -278,7 +280,7 @@ export function LyricsSyncEditor({
 
         {!onTrack && (
           <p role="alert" className="rounded-lg bg-warning/15 px-3 py-2 text-sm">
-            This song isn’t playing in this browser any more. Play it here to keep syncing.
+            This song isn’t playing {words.on} any more. Play it here to keep syncing.
           </p>
         )}
 

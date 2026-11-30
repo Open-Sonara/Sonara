@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { describeDesktop } from "@/lib/connect/device-info";
-import { desktopBridge, desktopPlayback, type PlaybackInputs } from "./bridge";
+import { desktopBridge, desktopPlayback, deviceWords, inDesktopApp, type PlaybackInputs } from "./bridge";
 
 afterEach(() => {
   delete window.sonaraDesktop;
@@ -91,5 +91,15 @@ describe("desktopPlayback", () => {
       device: "Kitchen",
     });
     expect(desktopPlayback({ ...LOCAL, remoteName: "Kitchen", remoteState: { track_id: null } })).toMatchObject({ available: false, device: "Kitchen" });
+  });
+});
+
+describe("deviceWords", () => {
+  it("calls the device a computer in the desktop app and a browser elsewhere", () => {
+    expect(inDesktopApp()).toBe(false);
+    expect(deviceWords(false)).toMatchObject({ title: "This browser", on: "in this browser", Software: "This browser" });
+    window.sonaraDesktop = bridge();
+    expect(inDesktopApp()).toBe(true);
+    expect(deviceWords(true)).toMatchObject({ title: "This computer", on: "on this computer", Software: "This app" });
   });
 });

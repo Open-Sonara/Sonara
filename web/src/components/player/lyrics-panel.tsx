@@ -30,6 +30,7 @@ import { sendRemoteCommand, useDisplayedTrack, useRemoteDevice, useRemotePositio
 import { useLyricsPrefsStore } from "@/stores/lyrics-prefs-store";
 import { usePlayerStore } from "@/stores/player-store";
 import { LyricLineText, useLyricsClock } from "./lyric-line-text";
+import { useDeviceWords } from "@/lib/desktop/use-device-words";
 
 function LyricsEditor({ trackId, lyrics, open, onOpenChange }: { trackId: string; lyrics: Lyrics; open: boolean; onOpenChange: (open: boolean) => void }) {
   const queryClient = useQueryClient();
@@ -147,6 +148,7 @@ function SyncedLines({ lyrics, large }: { lyrics: Lyrics; large: boolean }) {
 /** Lyrics for the current track: synced (highlighted, click to seek) or plain, with honest empty states. */
 export function LyricsPanel({ large = false }: { large?: boolean }) {
   const { track: shown, remote: remoteDevice } = useDisplayedTrack();
+  const words = useDeviceWords();
   const queryClient = useQueryClient();
   const canEdit = useCanEditMetadata();
   const trackId = shown?.id ?? "";
@@ -271,7 +273,7 @@ export function LyricsPanel({ large = false }: { large?: boolean }) {
               variant="ghost"
               onClick={() => setSyncing(true)}
               disabled={Boolean(remoteDevice)}
-              title={remoteDevice ? "Play the song in this browser to sync it" : undefined}
+              title={remoteDevice ? `Play the song ${words.on} to sync it` : undefined}
               data-testid="lyrics-sync-open"
             >
               <AudioLines aria-hidden /> {data.word_synced ? "Sync again" : "Sync word by word"}

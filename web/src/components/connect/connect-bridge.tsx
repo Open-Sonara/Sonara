@@ -9,7 +9,7 @@ import { useAuth } from "@/lib/auth/auth-provider";
 import { hasPermission } from "@/lib/auth/permissions";
 import { ConnectClient } from "@/lib/connect/connect-client";
 import { CLIENT_NAME, CLIENT_VERSION, describeDesktop, describeDevice } from "@/lib/connect/device-info";
-import { desktopBridge } from "@/lib/desktop/bridge";
+import { desktopBridge, deviceWords, inDesktopApp } from "@/lib/desktop/bridge";
 import { HEARTBEAT_INTERVAL_MS, ReportScheduler, interpolatePosition, stateValidAt, type ServerEvent } from "@/lib/connect/protocol";
 import { devicesApi } from "@/lib/api/endpoints";
 import { isApiError } from "@/lib/api/errors";
@@ -161,7 +161,10 @@ async function takeOver(event: Extract<ServerEvent, { type: "transfer" }>): Prom
   usePlayerStore.getState().play();
   window.setTimeout(() => {
     window.removeEventListener(AUTOPLAY_BLOCKED_EVENT, onBlocked);
-    if (blocked) toast.info("Playback moved to this browser. Press play to start: the browser needs a click first.");
+    if (blocked) {
+      const words = deviceWords(inDesktopApp());
+      toast.info(`Playback moved to ${words.where}. Press play to start: ${words.desktop ? "the app" : "the browser"} needs a click first.`);
+    }
   }, 2_000);
 }
 

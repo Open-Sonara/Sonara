@@ -6,6 +6,7 @@ import { ArtistLinks } from "@/components/library/track-list";
 import { artistNames } from "@/lib/player/types";
 import { cn } from "@/lib/utils";
 import { useDisplayedTrack } from "@/components/connect/use-remote";
+import { useDeviceWords } from "@/lib/desktop/use-device-words";
 import { usePlayerStore } from "@/stores/player-store";
 import { Artwork } from "./artwork";
 
@@ -27,6 +28,7 @@ export function NowPlayingInfo({
   const localStatus = usePlayerStore((s) => s.status);
   const error = usePlayerStore((s) => s.error);
   const status = remote ? "ready" : localStatus;
+  const words = useDeviceWords();
 
   if (!track) {
     return (
@@ -35,7 +37,7 @@ export function NowPlayingInfo({
         <div className="min-w-0">
           <p className="truncate text-sm font-medium">{remote ? `Nothing playing on ${remote.name}` : "Nothing playing"}</p>
           <p className="truncate text-xs text-muted-foreground">
-            {remote ? "Start something here, or pick this browser in the device menu." : "Pick an album, playlist or track to start listening."}
+            {remote ? `Start something here, or pick ${words.where} in the device menu.` : "Pick an album, playlist or track to start listening."}
           </p>
         </div>
       </div>

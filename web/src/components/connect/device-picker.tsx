@@ -7,6 +7,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { errorMessage } from "@/lib/api/errors";
+import { useDeviceWords } from "@/lib/desktop/use-device-words";
 import type { Device, DeviceType } from "@/lib/api/types";
 import { formatRelativeTime } from "@/lib/utils/format";
 import { cn } from "@/lib/utils";
@@ -101,6 +102,7 @@ export function DevicePanel({ onDone }: { onDone: () => void }) {
   const remote = useRemoteDevice();
   const remoteState = useRemoteState();
   const transfer = useTransfer(onDone);
+  const words = useDeviceWords();
   if (status === "off") return null;
 
   const connected = status === "connected";
@@ -121,8 +123,8 @@ export function DevicePanel({ onDone }: { onDone: () => void }) {
       <ul className="grid gap-0.5" aria-label="Your devices">
         <DeviceRow
           key="self"
-          icon={self?.device_type ?? "browser"}
-          title="This browser"
+          icon={self?.device_type ?? (words.desktop ? "desktop" : "browser")}
+          title={words.title}
           subtitle={self?.name ?? "Registering…"}
           state={remote ? "Available" : localPlaying ? "Playing" : "Ready"}
           current={!remote}

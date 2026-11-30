@@ -19,6 +19,7 @@ import { queryKeys } from "@/lib/api/query-keys";
 import type { Preferences, StreamingQuality } from "@/lib/api/types";
 import { validateCustomBitrate } from "@/lib/utils/validation";
 import { usePlaybackSettings } from "@/stores/playback-settings-store";
+import { useDeviceWords } from "@/lib/desktop/use-device-words";
 
 /** The bitrates the server streams custom quality at (other values snap to the nearest). */
 const CUSTOM_BITRATES = [64, 96, 128, 160, 192, 256, 320] as const;
@@ -39,6 +40,7 @@ function PlaybackForm({ preferences }: { preferences: Preferences }) {
   const { save, mutation } = useSavePreferences();
   const queryClient = useQueryClient();
   const formats = usePlaybackSettings((s) => s.formats);
+  const words = useDeviceWords();
   const [quality, setQuality] = useState<StreamingQuality>(preferences.streaming_quality);
   const [bitrate, setBitrate] = useState<number>(snapBitrate(preferences.custom_bitrate_kbps ?? 192));
   const [error, setError] = useState<string | null>(null);
@@ -75,8 +77,8 @@ function PlaybackForm({ preferences }: { preferences: Preferences }) {
         <div className="flex items-start gap-2.5 rounded-xl bg-muted/60 p-3 text-sm text-muted-foreground">
           <Info className="mt-0.5 size-4 shrink-0" aria-hidden />
           <p>
-            Applies from the next track. The original file is sent whenever your browser can play it and the quality allows; the player’s quality badge
-            shows what is streamed.{formats.length > 0 && ` This browser plays: ${formats.map((f) => f.toUpperCase()).join(", ")}.`}
+            Applies from the next track. The original file is sent whenever {words.desktop ? "this app" : "your browser"} can play it and the quality allows; the player’s quality badge
+            shows what is streamed.{formats.length > 0 && ` ${words.Software} plays: ${formats.map((f) => f.toUpperCase()).join(", ")}.`}
           </p>
         </div>
         <RadioGroup value={quality} onValueChange={(v) => setQuality(v as StreamingQuality)} aria-label="Streaming quality" className="grid gap-2">

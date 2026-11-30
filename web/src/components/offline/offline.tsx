@@ -37,6 +37,7 @@ import { toPlayerTrack } from "@/lib/library/track-mapping";
 import { usePlayerStore } from "@/stores/player-store";
 import { usePlaybackSettings } from "@/stores/playback-settings-store";
 import { useOfflineStore } from "@/stores/offline-store";
+import { useDeviceWords } from "@/lib/desktop/use-device-words";
 
 /** Reloads the offline records into the store. */
 export async function refreshOffline(): Promise<void> {
@@ -155,6 +156,7 @@ export function OfflineToggle({ kind, id, name, artworkUrl, loadTracks }: { kind
   const sizes = useOfflineStore((s) => s.sizes);
   const progress = useOfflineStore((s) => s.progress[key]);
   const [busy, setBusy] = useState(false);
+  const words = useDeviceWords();
   const demo = useDemoRestriction("file_downloads");
   if (!enabled && demo)
     // Demo guests see the control, switched off, with the reason.
@@ -177,7 +179,7 @@ export function OfflineToggle({ kind, id, name, artworkUrl, loadTracks }: { kind
       ? `${savedCount(collection, stored)} of ${collection.trackIds.length} tracks · ${formatStorage(collectionBytes(collection, new Map([...sizes].map(([k, v]) => [k, { size: v }]))))}`
       : supported
         ? "Save to this device"
-        : (unsupportedReason ?? "Not available in this browser");
+        : (unsupportedReason ?? `Not available in ${words.software}`);
   const toggle = async (on: boolean) => {
     setBusy(true);
     try {
@@ -318,6 +320,7 @@ export function OfflineSettingsSection() {
   const { enabled, supported, unsupportedReason, collections, sizes } = useOfflineStore();
   const [quality, setQuality] = useState<OfflineQuality>("standard");
   const [clearing, setClearing] = useState(false);
+  const words = useDeviceWords();
   useEffect(() => {
     queueMicrotask(() => setQuality(readOfflineQuality()));
   }, []);
@@ -355,8 +358,8 @@ export function OfflineSettingsSection() {
       </FormField>
       <p className="text-sm" data-testid="offline-usage">
         Offline music uses <span className="font-medium">{formatStorage(used)}</span>
-        {estimate.data?.quota ? ` of about ${formatStorage(estimate.data.quota)} this browser allows` : ""}.
-        {estimate.data && (estimate.data.persisted ? " The browser keeps it even when space runs low." : " The browser may remove it when space runs low.")}
+        {estimate.data?.quota ? ` of about ${formatStorage(estimate.data.quota)} ${words.software} allows` : ""}.
+        {estimate.data && (estimate.data.persisted ? ` ${words.desktop ? "The app" : "The browser"} keeps it even when space runs low.` : ` ${words.desktop ? "The app" : "The browser"} may remove it when space runs low.`)}
       </p>
       {collections.length === 0 ? (
         <p className="text-sm text-muted-foreground">Nothing saved yet. Turn on “Available offline” on an album or playlist.</p>

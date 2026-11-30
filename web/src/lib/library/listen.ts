@@ -79,12 +79,15 @@ export function microphoneProblem(error: unknown): string {
 export type RecordingSupport = { ok: true } | { ok: false; message: string };
 
 /** Whether this page can record at all: a secure context, getUserMedia and MediaRecorder. */
-export function recordingSupport(env: { isSecureContext: boolean; hasGetUserMedia: boolean; hasMediaRecorder: boolean }): RecordingSupport {
+export function recordingSupport(env: { isSecureContext: boolean; hasGetUserMedia: boolean; hasMediaRecorder: boolean; desktop?: boolean }): RecordingSupport {
   if (!env.isSecureContext) {
-    return { ok: false, message: "Browsers only allow the microphone on secure pages. Open Sonara through an https:// address (or on this computer as localhost) to use it." };
+    return env.desktop
+      ? { ok: false, message: "The microphone only works over a secure connection. Connect the app to your server’s https:// address to use it." }
+      : { ok: false, message: "Browsers only allow the microphone on secure pages. Open Sonara through an https:// address (or on this computer as localhost) to use it." };
   }
-  if (!env.hasGetUserMedia) return { ok: false, message: "This browser can’t use a microphone here." };
-  if (!env.hasMediaRecorder) return { ok: false, message: "This browser can’t record audio." };
+  const subject = env.desktop ? "This app" : "This browser";
+  if (!env.hasGetUserMedia) return { ok: false, message: `${subject} can’t use a microphone here.` };
+  if (!env.hasMediaRecorder) return { ok: false, message: `${subject} can’t record audio.` };
   return { ok: true };
 }
 
