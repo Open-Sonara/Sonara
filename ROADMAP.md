@@ -214,6 +214,14 @@ A desktop music player for Sonara, from [Open-Sonara/Sonara-Desktop](https://git
 - Media keys and the system media overlay; a tray icon; taskbar buttons and tray controls.
 - Locked down: the window only shows the app's own pages, the session token stays in the main process, links open in the browser, never connecting to a server without the person's click.
 
+## Phase 31 — Sonara Storage (§50)
+Music and other media can live on more than the server's own disks, while a recording keeps its identity, playlists, likes and history wherever its file is. Local folders stay the default; everything else is optional.
+- Storage locations on this server (including Docker-mounted SMB/CIFS and NFS shares), on S3-compatible services (Amazon S3, Cloudflare R2, Backblaze B2, Wasabi, MinIO, Garage, Google Cloud Storage, any other) and through Sonara modules (official WebDAV, SFTP and Azure Blob adapters). Connection tests and detected capabilities, encrypted credentials with rotation, safe endpoints.
+- Remote music libraries: indexed from bucket listings (tags from ranged reads, no full downloads), incremental scans, bucket event notifications; played proxied through Sonara or directly from the bucket with short-lived links; failover to other copies and the cache; nothing is marked missing during an outage.
+- A local cache of remote music with policies (frequent, favorites, playlists, artists, albums, recent) and pins.
+- Routing rules, migrations (verified, never deleting a source before its copy is checked, with rollback), replication, tiering, integrity checks and archive restores.
+- Usage counting with estimated costs, warnings and limits on background work; storage triggers, conditions and actions in Sonara Flow.
+
 ## Demo mode
 `SONARA_DEMO_MODE` runs a public demo with temporary guest accounts that can't bring content in, take files out or change what other people see.
 

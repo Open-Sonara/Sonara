@@ -21,6 +21,9 @@ x-server: &server
     SONARA_DB_PASSWORD: ${SONARA_DB_PASSWORD:?Set SONARA_DB_PASSWORD in .env}
     SONARA_REDIS_URL: redis://redis:6379/0
     SONARA_LIBRARY_BASES: ${SONARA_LIBRARY_BASES:-/data/music}
+    # Extra container folders for storage locations (backups, archives, replicas), besides the library bases and
+    # /data: typically network shares mounted below. Comma-separated, for example /storage/nas.
+    SONARA_STORAGE_LOCAL_BASES: ${SONARA_STORAGE_LOCAL_BASES:-}
     SONARA_PUBLIC_URL: ${SONARA_PUBLIC_URL:-}
     SONARA_SECRET_KEY: ${SONARA_SECRET_KEY:-}
     SONARA_SETUP_TOKEN: ${SONARA_SETUP_TOKEN:-}
@@ -57,6 +60,12 @@ x-server: &server
     # Your music, at /data/music. Append :ro to mount an existing collection read-only (Sonara also
     # enforces per-library read-only mode in the app).
     - ${SONARA_MUSIC_PATH:-./music}:/data/music
+    # Network shares (SMB/CIFS or NFS): uncomment a share under "volumes:" at the end of this file and mount it
+    # here. A music library on a share, read-only (and add /data/nas-music to SONARA_LIBRARY_BASES):
+    #   - nas-music:/data/nas-music:ro
+    # A share for storage locations: backups, archives, replicas (and add /storage/nas to
+    # SONARA_STORAGE_LOCAL_BASES):
+    #   - nas-storage:/storage/nas
   depends_on:
     postgres:
       condition: service_healthy
@@ -156,3 +165,24 @@ services:
 volumes:
   postgres-data:
   redis-data:
+  # Network shares, mounted by Docker on the host when the stack starts. Keep credentials in .env, never here; anyone
+  # who can run docker volume inspect sees them, so use an account that can only reach this share. If the share isn't
+  # mounted, Sonara marks nothing missing: the library or location is shown as unavailable until it's back.
+  #
+  # An SMB/CIFS share (Windows, Synology, QNAP, TrueNAS, Samba). The host needs cifs-utils; addr is the server's
+  # name or address, uid/gid make the files Sonara's. For a library Sonara shouldn't change, add ,ro to o.
+  # nas-music:
+  #   driver: local
+  #   driver_opts:
+  #     type: cifs
+  #     device: "//nas.local/music"
+  #     o: "addr=nas.local,username=${NAS_SMB_USER},password=${NAS_SMB_PASSWORD},vers=3.0,uid=${PUID:-1000},gid=${PGID:-1000},file_mode=0644,dir_mode=0755,ro"
+  #
+  # An NFS export (NFSv4). The host needs nfs-common (Debian, Ubuntu) or nfs-utils. Use ro for a library Sonara
+  # shouldn't change, rw for storage locations; the export must let PUID/PGID write when it's rw.
+  # nas-storage:
+  #   driver: local
+  #   driver_opts:
+  #     type: nfs
+  #     device: ":/export/sonara"
+  #     o: "addr=192.168.1.20,nfsvers=4,rw"
