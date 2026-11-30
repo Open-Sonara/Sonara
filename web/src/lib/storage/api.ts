@@ -90,6 +90,8 @@ export const storageApi = {
   eventsToken: (id: UUID) => api.post<{ url: string }>(`${base}/locations/${enc(id)}/events-token`),
   configureCors: (id: UUID) => api.post<{ ok: boolean; detail: string | null }>(`${base}/locations/${enc(id)}/cors`),
   mediaOrigins: () => api.get<{ origins: string[] }>(`${base}/media-origins`),
+  /** A presigned URL of a tiny silent WAV: load it in an <audio> element to see whether direct playback works here. */
+  directCheck: (id: UUID) => api.post<{ url: string; expires_at: string }>(`${base}/locations/${enc(id)}/direct-check`),
 
   // track storage
   trackStorage: (trackId: UUID) => api.get<TrackStorage>(`/tracks/${enc(trackId)}/storage`),
