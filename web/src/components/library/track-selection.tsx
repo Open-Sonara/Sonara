@@ -14,6 +14,7 @@ import { MAX_BULK_TRACKS } from "@/lib/metadata/edit";
 import { useMetadataDialogStore } from "@/stores/metadata-dialog-store";
 import { dropdownKit } from "./menu-kit";
 import { AddToPlaylistItems } from "./track-menu";
+import { StorageSelectionMenu } from "@/components/storage/storage-menu";
 
 /** Checkbox selection over an ordered list of ids; shift-click selects a range. */
 export function useTrackSelection(order: string[]) {
@@ -112,6 +113,7 @@ export function SelectionToolbar({ selection, tracks, total }: { selection: Trac
           <AddToPlaylistItems kit={dropdownKit} payload={{ track_ids: selection.ids }} label={`${count} tracks`} />
         </DropdownMenuContent>
       </DropdownMenu>
+      <StorageSelectionMenu trackIds={selection.ids} />
       <div className="ml-auto flex gap-1">
         {count < total && (
           <Button size="sm" variant="ghost" onClick={selection.selectAll}>

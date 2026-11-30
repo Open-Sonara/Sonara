@@ -36,12 +36,16 @@ export function collectionKey(kind: OfflineKind, id: string | null): string {
   return kind === "liked" ? "liked" : `${kind}:${id}`;
 }
 
-/** The download URL for a track: a whole file (no Range) at the chosen quality and playable formats. */
+/**
+ * The download URL for a track: a whole file (no Range) at the chosen quality and playable formats. Always through
+ * Sonara (`proxy=1`, Phase 31): a redirect to a storage URL on another origin would need that bucket's CORS.
+ */
 export function offlineDownloadUrl(streamUrl: string, quality: OfflineQuality, formats: string[]): string {
   const [path, query = ""] = streamUrl.split("?");
   const params = new URLSearchParams(query);
   params.set("quality", quality);
   if (formats.length) params.set("formats", formats.join(","));
+  params.set("proxy", "1");
   return `${path}?${params.toString()}`;
 }
 

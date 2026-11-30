@@ -1,0 +1,62 @@
+import { describe, expect, it } from "vitest";
+import { availabilityFromError, decideRecovery, isProxied, shouldInvestigate, streamTrackId, withProxy, type FailureFacts } from "./stream-recovery";
+
+const ID = "0f8fad5b-d9cb-469f-a165-70867728950e";
+const facts = (over: Partial<FailureFacts> = {}): FailureFacts => ({ proxied: false, started: false, attempts: 0, delivery: "direct", availability: "available", ...over });
+
+describe("stream URLs", () => {
+  it("adds proxy=1 and keeps the other parameters", () => {
+    expect(withProxy(`/api/v1/tracks/${ID}/stream?formats=opus%2Cmp3`)).toBe(`/api/v1/tracks/${ID}/stream?formats=opus%2Cmp3&proxy=1`);
+    expect(withProxy(`/api/v1/tracks/${ID}/stream`)).toBe(`/api/v1/tracks/${ID}/stream?proxy=1`);
+    expect(isProxied(`http://host/api/v1/tracks/${ID}/stream?proxy=1`)).toBe(true);
+    expect(isProxied(`/api/v1/tracks/${ID}/stream?formats=mp3`)).toBe(false);
+    expect(streamTrackId(`http://host/api/v1/tracks/${ID}/stream?proxy=1`)).toBe(ID);
+    expect(streamTrackId(`/api/v1/tracks/${ID}/stream-info`)).toBeNull();
+  });
+
+  it("looks into failures only where the server has remote storage", () => {
+    expect(shouldInvestigate({}, `/api/v1/tracks/${ID}/stream`)).toBe(false);
+    expect(shouldInvestigate({ availability: "available" }, `/api/v1/tracks/${ID}/stream`)).toBe(true);
+    expect(shouldInvestigate({}, `/api/v1/tracks/${ID}/stream?proxy=1`)).toBe(true);
+  });
+});
+
+describe("what the player does when a stream fails", () => {
+  it("falls back to proxy=1 when a direct stream fails before playing (CSP or CORS): one retry", () => {
+    expect(decideRecovery(facts())).toEqual({ kind: "proxy" });
+    expect(decideRecovery(facts({ proxied: true, attempts: 1 }))).toEqual({ kind: "fail" });
+  });
+
+  it("asks for a fresh URL when a direct stream fails after it started (expired), then proxies", () => {
+    expect(decideRecovery(facts({ started: true }))).toEqual({ kind: "reload" });
+    expect(decideRecovery(facts({ started: true, attempts: 1 }))).toEqual({ kind: "proxy" });
+    expect(decideRecovery(facts({ started: true, attempts: 2 }))).toEqual({ kind: "fail" });
+  });
+
+  it("reconnects a proxied stream that dropped once", () => {
+    expect(decideRecovery(facts({ delivery: "proxied", started: true }))).toEqual({ kind: "reload" });
+    expect(decideRecovery(facts({ delivery: "proxied", started: false }))).toEqual({ kind: "fail" });
+    expect(decideRecovery(facts({ delivery: "proxied", started: true, attempts: 1 }))).toEqual({ kind: "fail" });
+  });
+
+  it("skips tracks that can't be read now, naming why", () => {
+    expect(decideRecovery(facts({ availability: "unavailable", delivery: null }))).toEqual({ kind: "skip", reason: "unavailable" });
+    expect(decideRecovery(facts({ availability: "archived", attempts: 5 }))).toEqual({ kind: "skip", reason: "archived" });
+  });
+
+  it("keeps the usual error for local and cached files, missing files and unknown answers", () => {
+    expect(decideRecovery(facts({ delivery: "local", started: true }))).toEqual({ kind: "fail" });
+    expect(decideRecovery(facts({ delivery: "cached" }))).toEqual({ kind: "fail" });
+    expect(decideRecovery(facts({ delivery: null, availability: "missing" }))).toEqual({ kind: "fail" });
+    expect(decideRecovery(facts({ delivery: null, availability: null }))).toEqual({ kind: "fail" });
+  });
+
+  it("reads the reason from the API's error", () => {
+    expect(availabilityFromError({ status: 503, code: "media_unavailable", details: { reason: "unavailable" } })).toBe("unavailable");
+    expect(availabilityFromError({ status: 503, code: "media_unavailable", details: { reason: "archived" } })).toBe("archived");
+    expect(availabilityFromError({ status: 503, code: "media_unavailable", details: null })).toBe("unavailable");
+    expect(availabilityFromError({ status: 409, code: "media_archived" })).toBe("archived");
+    expect(availabilityFromError({ status: 500, code: "internal_error" })).toBeNull();
+    expect(availabilityFromError(null)).toBeNull();
+  });
+});

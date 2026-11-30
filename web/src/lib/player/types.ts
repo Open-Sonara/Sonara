@@ -1,4 +1,5 @@
 import type { TrackLoudness, TrackLyricsState } from "@/lib/api/types";
+import type { Availability } from "@/lib/storage/types";
 import type { PlayerSegment } from "./segment";
 export interface TrackArtist {
   id: string;
@@ -39,6 +40,8 @@ export interface Track {
   lyrics?: TrackLyricsState;
   /** Phase 20: a part of a compilation; plays this span of the original's stream. */
   segment?: PlayerSegment | null;
+  /** Phase 31: whether the file can be read now (absent when the server stores everything locally). */
+  availability?: Availability;
 }
 
 /** What a queue was started from, reported with queue sync and listening events. */

@@ -89,7 +89,8 @@ describe("offline storage bookkeeping", () => {
   });
 
   it("builds whole-file download URLs and respects the quota", () => {
-    expect(offlineDownloadUrl(`/api/v1/tracks/${ID}/stream`, "standard", ["opus", "mp3"])).toBe(`/api/v1/tracks/${ID}/stream?quality=standard&formats=opus%2Cmp3`);
+    // Always proxied through Sonara (Phase 31): a redirect to a storage URL would need that bucket's CORS.
+    expect(offlineDownloadUrl(`/api/v1/tracks/${ID}/stream`, "standard", ["opus", "mp3"])).toBe(`/api/v1/tracks/${ID}/stream?quality=standard&formats=opus%2Cmp3&proxy=1`);
     expect(hasRoom(null, 1e9)).toBe(true);
     expect(hasRoom({ usage: 50, quota: 100 }, 30)).toBe(true);
     expect(hasRoom({ usage: 80, quota: 100 }, 20)).toBe(false);

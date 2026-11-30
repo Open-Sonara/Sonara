@@ -12,6 +12,7 @@ type Who = Pick<User, "permissions"> | null | undefined;
 /** Anyone with one of these has at least one section (the server decides which). */
 export const ACTIVITY_PERMISSIONS: readonly Permission[] = [
   "acquisition.request", "library.scan", "imports.create", "library.manage", "flow.use", "flow.manage", "system.manage",
+  "storage.manage",
 ];
 
 export function canSeeActivity(user: Who): boolean {
@@ -27,6 +28,7 @@ export const ACTIVITY_TITLES: Record<ActivityKey, string> = {
   compilations: "Compilations",
   automations: "Automations",
   backups: "Backups",
+  storage: "Storage jobs",
 };
 
 const ALWAYS: ReadonlySet<ActivityKey> = new Set(["downloads", "scans"]);
@@ -58,6 +60,9 @@ export function activityHref(s: ActivitySection, user: Who): string | null {
       return s.attention > 0 ? "/flow/approvals" : "/flow/runs";
     case "backups":
       return "/settings/backups";
+    case "storage":
+      // Failed integrity checks with nothing moving: the integrity results; otherwise the migrations.
+      return s.attention > 0 && s.running + s.queued === 0 ? "/settings/storage/integrity" : "/settings/storage/migrations";
   }
 }
 
@@ -124,6 +129,18 @@ export function activityStatus(s: ActivitySection, now: Date = new Date()): stri
       if (s.queued) parts.push("Backup queued");
       if (s.failed_recent) parts.push(failed(s.failed_recent, "backup", "backups"));
       break;
+    case "storage": {
+      // `current` is the running job's name, e.g. "Moving 1,204 files to Archive"; `progress` its share of the bytes.
+      if (s.running) {
+        const percent = activityPercent(s);
+        const what = single ? (s.current as string) : `${count(s.running, "storage job", "storage jobs")} running`;
+        parts.push(s.running === 1 && percent !== null ? `${what} · ${percent}%` : what);
+      }
+      if (s.queued) parts.push(`${num(s.queued)} waiting`);
+      if (s.attention) parts.push(`${count(s.attention, "integrity check", "integrity checks")} failed in the last day`);
+      if (s.failed_recent) parts.push(failed(s.failed_recent, "job", "jobs"));
+      break;
+    }
   }
   if (!parts.length) parts.push(s.finished_recent ? `${num(s.finished_recent)} finished in the last day` : "Nothing running");
   return parts.join(" · ");

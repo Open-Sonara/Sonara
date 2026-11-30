@@ -7,6 +7,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@/compon
 import type { ApiTrack, FavoriteType, ModuleTargetType } from "@/lib/api/types";
 import { ModuleActionItems } from "@/components/modules/module-action-items";
 import { FlowRunItems } from "@/components/flow/run-menu";
+import { StorageMenuItems } from "@/components/storage/storage-menu";
 import { addTracksToQueue, playNextTracks, playTracks } from "@/lib/library/play";
 import { isPlayable } from "@/lib/library/track-mapping";
 import { useFavoriteIds, useToggleFavorite } from "@/lib/library/use-likes";
@@ -74,6 +75,7 @@ export function CollectionActions({
       {addPayload && <AddToPlaylistSub kit={kit} payload={addPayload} label={label} disabled={tracks.length === 0} />}
       {extraMenu && <kit.Separator />}
       {extra(kit)}
+      {moduleTarget && <StorageMenuItems kit={kit} target={{ type: moduleTarget.type, ids: [moduleTarget.id], label }} />}
       {moduleTarget && <ModuleActionItems kit={kit} targetType={moduleTarget.type} ids={[moduleTarget.id]} />}
       {moduleTarget && <FlowRunItems kit={kit} entityType={moduleTarget.type} entityId={moduleTarget.id} />}
     </>
