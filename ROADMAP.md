@@ -208,10 +208,11 @@ A visual automation engine: people build workflows from triggers, conditions, lo
 - Sharing, run history, approvals, export and import with a review, workflow templates from Open-Sonara/Sonara-Templates through the registry, and module-provided triggers and actions.
 
 ## Phase 30 — Desktop app (Windows first)
-Sonara in its own window, from [Open-Sonara/Sonara-Desktop](https://github.com/Open-Sonara/Sonara-Desktop): an Electron app that connects to a server by its address and shows that server's web UI, so the interface always matches the server.
+A desktop music player for Sonara, from [Open-Sonara/Sonara-Desktop](https://github.com/Open-Sonara/Sonara-Desktop): an Electron app that connects to a server by its address and plays from it with an interface of its own (a player, like Spotify's desktop app; library management and administration stay in the web app). It shares the web player's engine, queue sync, Connect and lyrics code.
 - Windows first: x64 and Arm installers with automatic updates from GitHub releases. macOS and Linux follow from the same code.
-- Media keys and the system media overlay through Media Session; a tray icon; taskbar buttons and tray controls through a small bridge the web UI uses, which also registers the app as a desktop device in Sonara Connect.
-- Locked down: sandboxed pages, permissions and the bridge only for the connected server, links to other sites open in the browser, never connecting to a server without the person's click.
+- Home, Search, Your Library, album, artist, playlist and mix pages, the queue, synced lyrics, music videos, Sonara Connect, and downloads that play without a connection to the server.
+- Media keys and the system media overlay; a tray icon; taskbar buttons and tray controls.
+- Locked down: the window only shows the app's own pages, the session token stays in the main process, links open in the browser, never connecting to a server without the person's click.
 
 ## Demo mode
 `SONARA_DEMO_MODE` runs a public demo with temporary guest accounts that can't bring content in, take files out or change what other people see.

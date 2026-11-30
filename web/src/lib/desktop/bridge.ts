@@ -1,6 +1,7 @@
 /**
- * The Sonara desktop app's bridge (Open-Sonara/Sonara-Desktop, docs/BRIDGE.md). The app adds `window.sonaraDesktop` to
- * the connected server's pages, and only there; in a browser it is undefined and nothing here does anything.
+ * The Sonara desktop app's bridge (Open-Sonara/Sonara-Desktop). Version 0.1.0 of the app showed this web UI and added
+ * `window.sonaraDesktop` to the connected server's pages; in a browser it is undefined and nothing here does anything.
+ * The desktop player from 0.2.0 has its own copy of this module (the shared Connect code imports it).
  */
 
 export type DesktopCommand = "toggle" | "next" | "previous";
