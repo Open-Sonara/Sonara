@@ -394,8 +394,10 @@ export function AudioEngine() {
       }
       if (entry) {
         // A deck that is recovering from a failed stream starts again once its new source is loaded; playing the
-        // failed source now would only make the browser fetch it again.
-        if (state.isPlaying && deck().el.paused && !deck().recovering) playSafely(deck());
+        // failed source now would only make the browser fetch it again. A deck whose song has ended is left to the
+        // "ended" handler: the browser sends a last timeupdate (which changes the store) before that event, and
+        // playing here would start the finished song over next to the next one (see advance).
+        if (state.isPlaying && deck().el.paused && !deck().el.ended && !deck().recovering) playSafely(deck());
         else if (!state.isPlaying && !deck().el.paused) {
           deck().el.pause();
           // A fading-out deck stops with the pause.
@@ -477,6 +479,10 @@ export function AudioEngine() {
         d.uid = null;
       }
       store().handleEnded();
+      // The same song again without a seek (repeat all with a one-song queue): the sync leaves a deck that has
+      // ended alone, so start it over here. play() on an ended element starts from the beginning.
+      const after = store();
+      if (deck() === d && d.el.ended && after.isPlaying && selectCurrentEntry(after)?.uid === d.uid) playSafely(d);
     };
     /** A part of a compilation reached its end: stop before the next song in the file and move on. */
     const finishSpan = (d: Deck) => {

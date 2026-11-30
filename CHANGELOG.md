@@ -60,7 +60,7 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 
 ### Fixed
 - SoundCloud no longer shows as "Limited" in Music services once its app credentials are set.
-- When the last song in the queue ended, the player could start it again and then pause and play it many times a second, freezing the page. A late "play" or "pause" event from the audio element no longer flips the player when the element has changed since.
+- When a song ended, the player could start it over: at the end of the queue it then paused and played it many times a second, freezing the page, and otherwise it played next to the next song. The audio engine no longer restarts a song that has ended (the browser reports its last position just before it says the song ended), and a late "play" or "pause" event from the audio element no longer flips the player when the element has changed since.
 
 ## [1.2.0] - 2026-11-29
 
