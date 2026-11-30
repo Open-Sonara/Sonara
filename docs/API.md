@@ -340,6 +340,13 @@ PATCH body (all optional): `{ "display_name", "email", "is_active", "roles", "pa
 ### `GET /settings/limits` ✅ (`system.manage`)
 Read-only deployment ceilings from the environment: `{ "max_download_concurrency": 4, "worker_concurrency": 4 }`.
 
+### `GET /settings/service-keys` ✅ · `PUT /settings/service-keys` ✅ (`system.manage`)
+API keys for other services, set in Settings → Integrations → API keys: `lastfm` (`lastfm_api_key`), `acoustid` (`acoustid_api_key`), `audd` (`audd_api_token`), `acrcloud` (`acrcloud_host`, `acrcloud_access_key`, `acrcloud_access_secret`), `jamendo` (`jamendo_client_id`), `tidal` (`tidal_client_id`, `tidal_client_secret`, optional `tidal_country`), `soundcloud` (`soundcloud_client_id`, `soundcloud_client_secret`), `musicbrainz` (optional `musicbrainz_contact`) and `oidc` (optional `oidc_client_secret`). Each key's environment variable (`SONARA_` + the name upper-cased) still works and wins; such a key can't be changed here.
+
+GET → `{ "services": [ { "id": "tidal", "name": "TIDAL", "description": "…", "url": "https://developer.tidal.com/dashboard" | null, "configured": false, "fields": [ { "name": "tidal_client_id", "label": "Client ID", "secret": false, "required": true, "env": "SONARA_TIDAL_CLIENT_ID", "source": "settings" | "environment" | null, "value": "abc" | null, "hint": null, "placeholder": null, "max_length": 100, "error": null } ] } ] }`. `configured`: every required key has a value (a service with none required: any key). Secrets (`secret: true`) are write-only: `value` is always null. `error` says when a saved secret can't be decrypted any more (Sonara's secret key changed), so it must be entered again.
+
+PUT `{ "values": { "tidal_client_id": "abc", "tidal_country": "gb", "audd_api_token": null } }` saves the listed keys only; `null` or `""` removes a saved key. Values are trimmed (`acrcloud_host` lower-cased, `tidal_country` upper-cased) and checked; 422 field errors are keyed `values.<name>` (unknown names, environment-set keys, length, format). Answers like GET. The audit log records `settings.service_keys` with the changed names, never values. Saved secrets are encrypted (Fernet, from Sonara's secret key) in `system_settings` (`service_keys`); other processes see a change within 15 seconds; changing TIDAL's or SoundCloud's app credentials drops the access token fetched with the old ones.
+
 ### `GET /settings/{group}` ✅ · `PUT /settings/{group}` ✅ (`system.manage`)
 PUT takes the full group object; unknown keys are rejected; the stored, normalized object is returned.
 

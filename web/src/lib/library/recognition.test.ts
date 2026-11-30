@@ -155,7 +155,8 @@ describe("recognition notices", () => {
       ["acoustid", "info"],
     ]);
     expect(notices[1].body).toBe("AcoustID rejected the API key.");
-    expect(notices[2].body).toMatch(/SONARA_ACOUSTID_API_KEY/);
+    expect(notices[2].body).toContain("an administrator adds an AcoustID application key in Settings → Integrations → API keys");
+    expect(notices[2].body).not.toContain("SONARA_");
     expect(notices[2].body).toMatch(/free for non-commercial use and never required/);
   });
 
@@ -236,9 +237,9 @@ describe("paid recognition services", () => {
   });
 
   it("says whether each paid service is set up and on", () => {
-    expect(paidServiceState({ id: "audd", configured: false, enabled: false })).toEqual({ tone: "neutral", text: "Not set up: SONARA_AUDD_API_TOKEN" });
+    expect(paidServiceState({ id: "audd", configured: false, enabled: false })).toEqual({ tone: "neutral", text: "Not set up: needs an API token (Settings → Integrations → API keys)" });
     expect(paidServiceState({ id: "acrcloud", configured: false, enabled: false }).text).toBe(
-      "Not set up: SONARA_ACRCLOUD_HOST, SONARA_ACRCLOUD_ACCESS_KEY, SONARA_ACRCLOUD_ACCESS_SECRET",
+      "Not set up: needs a host, an access key and an access secret (Settings → Integrations → API keys)",
     );
     expect(paidServiceState({ id: "audd", configured: true, enabled: true })).toEqual({ tone: "good", text: "On" });
     expect(paidServiceState({ id: "audd", configured: true, enabled: false })).toEqual({ tone: "warning", text: "Off in settings" });
@@ -261,6 +262,6 @@ describe("paid recognition services", () => {
     const notice = on.find((n) => n.id === "acoustid")!;
     expect(notice.title).toBe("AcoustID isn’t set up");
     expect(notice.body).toMatch(/then asks AudD/);
-    expect(notice.body).toMatch(/SONARA_ACOUSTID_API_KEY/);
+    expect(notice.body).toContain("Settings → Integrations → API keys");
   });
 });

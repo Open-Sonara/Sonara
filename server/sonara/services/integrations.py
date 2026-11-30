@@ -10,7 +10,7 @@ from dataclasses import dataclass, replace
 
 from sqlalchemy.orm import Session
 
-from sonara.core.config import get_settings
+from sonara.services import service_keys
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,7 +73,7 @@ _REGISTRY: tuple[IntegrationInfo, ...] = (
         "lastfm",
         "Last.fm",
         "Community tags that fill in genres and suggest moods and activities. Needs your own Last.fm API key "
-        "(SONARA_LASTFM_API_KEY) and the lastfm enrichment provider turned on.",
+        "(Settings → Integrations → API keys) and the lastfm enrichment provider turned on.",
         available=True,
         available_in=None,
     ),
@@ -94,7 +94,7 @@ def list_integrations(db: Session | None = None) -> list[IntegrationInfo]:
             and enrichment.fetch_artwork
             and "coverartarchive" in enrichment.providers,
             "lrclib": get_group(db, "lyrics", LyricsSettings).lrclib_enabled,
-            "lastfm": bool(get_settings().lastfm_api_key)
+            "lastfm": bool(service_keys.get("lastfm_api_key"))
             and enrichment.enabled
             and "lastfm" in enrichment.providers,
         }

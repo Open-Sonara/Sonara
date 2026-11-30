@@ -23,8 +23,11 @@ export function tidalAccountState(status: Pick<TidalStatus, "configured" | "conn
   return "disconnected";
 }
 
-/** The environment variables the server needs before anyone can connect. */
-export const TIDAL_KEYS = ["SONARA_TIDAL_CLIENT_ID", "SONARA_TIDAL_CLIENT_SECRET"] as const;
+/** Before anyone can connect, TIDAL needs an app's client ID and secret; administrators add them right in the card. */
+export const TIDAL_NOT_SET_UP = {
+  admin: "TIDAL isn’t set up on this server. Add the client ID and secret of an app you register at developer.tidal.com; then everyone can connect here.",
+  other: "TIDAL isn’t set up on this server yet. An administrator needs to add TIDAL’s app credentials in Settings → Integrations → API keys.",
+} as const;
 
 /** Checks the pasted address of the page TIDAL redirected to (the fallback when the callback can't load). */
 export function validateTidalCallback(value: string): string | null {

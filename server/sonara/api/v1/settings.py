@@ -3,13 +3,13 @@ from __future__ import annotations
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Body, Depends
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from sonara.api.deps import DB, ClientIP, get_current_user, require
 from sonara.core.config import get_settings
 from sonara.core.errors import Forbidden, NotFound, ValidationFailed
 from sonara.models import User
-from sonara.services import audit, scheduling
+from sonara.services import audit, scheduling, service_keys
 from sonara.services import setup as setup_service
 from sonara.services.settings import GROUPS, all_public_groups, put_group
 from sonara.worker import dispatch
@@ -66,6 +66,27 @@ def limits(_: SystemAdmin) -> dict[str, int]:
         "max_download_concurrency": settings.max_download_concurrency,
         "worker_concurrency": settings.worker_concurrency,
     }
+
+
+class ServiceKeysIn(BaseModel):
+    """Keys to save; ``null`` or an empty value removes a saved key. Keys not listed stay as they are."""
+
+    values: dict[str, str | None]
+
+
+@router.get("/service-keys")
+def get_service_keys(db: DB, _: SystemAdmin) -> dict[str, Any]:
+    """API keys for other services: where each one comes from, never a secret's value."""
+    return service_keys.listing(db)
+
+
+@router.put("/service-keys")
+def put_service_keys(body: ServiceKeysIn, db: DB, admin: SystemAdmin, ip: ClientIP) -> dict[str, Any]:
+    changed = service_keys.update(db, body.values, actor=admin)
+    if changed:
+        audit.record(db, "settings.service_keys", actor=admin, target_type="settings", target_id="service_keys",
+                     ip_address=ip, details={"changed": changed})  # fmt: skip
+    return service_keys.listing(db)
 
 
 @router.get("/{group}")

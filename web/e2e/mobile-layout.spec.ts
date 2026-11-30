@@ -181,6 +181,7 @@ test.describe("sharing, notifications, privacy and statistics at 360px", () => {
         ["/settings/developer/docs", "developer-docs"],
         ["/settings/videos", "video-preferences"],
         ["/settings/integrations", "music-services"],
+        ["/settings/integrations#api-keys", "service-keys-acrcloud"],
         ["/settings/privacy", "public-profile"],
         ["/imports", "link-import"],
         ["/your-library", "library-sidebar"],

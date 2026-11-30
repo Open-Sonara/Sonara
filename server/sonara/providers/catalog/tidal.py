@@ -1,7 +1,7 @@
 """TIDAL's developer platform (https://developer.tidal.com): catalog search and metadata, albums, artists' top
 tracks and public playlists.
 
-Needs your own app's credentials (``SONARA_TIDAL_CLIENT_ID`` / ``SONARA_TIDAL_CLIENT_SECRET``), used with the
+Needs your own app's credentials (Settings → Integrations → API keys, or ``SONARA_TIDAL_CLIENT_ID`` / ``SONARA_TIDAL_CLIENT_SECRET``), used with the
 client-credentials flow; ``SONARA_TIDAL_COUNTRY`` picks the catalog's country (default ``US``). The API speaks
 JSON:API. TIDAL's audio is protected: Sonara never streams or downloads it, and only matches the metadata against
 your library (then finds sources the usual, authorized way).
@@ -26,7 +26,6 @@ from urllib.parse import urlencode
 import httpx
 
 from sonara import __version__
-from sonara.core.config import get_settings
 from sonara.providers.catalog import http
 from sonara.providers.catalog.base import (
     AuthRequired,
@@ -39,6 +38,7 @@ from sonara.providers.catalog.base import (
     Ref,
     Unavailable,
 )
+from sonara.services import service_keys
 
 API = "https://openapi.tidal.com/v2"
 LOGIN = "https://login.tidal.com/authorize"
@@ -56,14 +56,12 @@ _lock = threading.Lock()
 
 
 def credentials() -> tuple[str, str] | None:
-    cfg = get_settings()
-    secret = cfg.tidal_client_secret.get_secret_value() if cfg.tidal_client_secret else ""
-    client = (cfg.tidal_client_id or "").strip()
-    return (client, secret.strip()) if client and secret.strip() else None
+    client, secret = service_keys.get("tidal_client_id"), service_keys.get("tidal_client_secret")
+    return (client, secret) if client and secret else None
 
 
 def country() -> str:
-    value = (get_settings().tidal_country or "US").strip().upper()
+    value = (service_keys.get("tidal_country") or "US").upper()
     return value if re.fullmatch(r"[A-Z]{2}", value) else "US"
 
 
@@ -80,7 +78,7 @@ def _token_value(force: bool = False) -> str:
     global _token
     pair = credentials()
     if pair is None:
-        raise AuthRequired("TIDAL needs SONARA_TIDAL_CLIENT_ID and SONARA_TIDAL_CLIENT_SECRET.")
+        raise AuthRequired("TIDAL needs app credentials (Settings → Integrations → API keys).")
     with _lock:
         if not force and _token and _token[0] > time.monotonic():
             return _token[1]
@@ -134,7 +132,7 @@ def pkce_pair() -> tuple[str, str]:
 def authorize_url(redirect_uri: str, state: str, challenge: str) -> str:
     pair = credentials()
     if pair is None:
-        raise AuthRequired("TIDAL needs SONARA_TIDAL_CLIENT_ID and SONARA_TIDAL_CLIENT_SECRET.")
+        raise AuthRequired("TIDAL needs app credentials (Settings → Integrations → API keys).")
     query = urlencode({"response_type": "code", "client_id": pair[0], "redirect_uri": redirect_uri,
                        "scope": " ".join(USER_SCOPES), "code_challenge_method": "S256", "code_challenge": challenge,
                        "state": state})  # fmt: skip
@@ -144,7 +142,7 @@ def authorize_url(redirect_uri: str, state: str, challenge: str) -> str:
 def _user_token_request(data: dict[str, str], previous_refresh: str = "") -> UserTokens:
     pair = credentials()
     if pair is None:
-        raise AuthRequired("TIDAL needs SONARA_TIDAL_CLIENT_ID and SONARA_TIDAL_CLIENT_SECRET.")
+        raise AuthRequired("TIDAL needs app credentials (Settings → Integrations → API keys).")
     try:
         with httpx.Client(transport=http.transport, timeout=httpx.Timeout(15.0, connect=8.0),
                           headers={"User-Agent": f"Sonara/{__version__}"}) as client:  # fmt: skip
@@ -248,9 +246,7 @@ class Tidal(Provider):
     description = "Search the TIDAL catalog and import albums, artists' top tracks and public playlists (metadata only)."
     capabilities = frozenset({Capability.TRACK_SEARCH, Capability.ALBUM_SEARCH, Capability.ARTIST_SEARCH,
                               Capability.PLAYLIST_IMPORT, Capability.CATALOG_METADATA, Capability.ARTWORK})  # fmt: skip
-    requires = (
-        "SONARA_TIDAL_CLIENT_ID and SONARA_TIDAL_CLIENT_SECRET: an app registered at developer.tidal.com"
-    )
+    requires = "app credentials from developer.tidal.com, added in Settings → Integrations → API keys"
     terms = (
         "TIDAL Developer Platform terms. Metadata only: TIDAL's audio is protected and never streamed or downloaded "
         "by Sonara."
@@ -450,7 +446,7 @@ class Tidal(Provider):
 
     def check_health(self) -> dict[str, Any]:
         if not self.available():
-            return {"ok": False, "error": "SONARA_TIDAL_CLIENT_ID and SONARA_TIDAL_CLIENT_SECRET are not set"}
+            return {"ok": False, "error": "No TIDAL app credentials (Settings → Integrations → API keys)"}
         try:
             self._search("test", "tracks")
         except ProviderError as exc:

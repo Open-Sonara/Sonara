@@ -6,13 +6,15 @@ import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { MusicServices } from "./music-services";
 import { IntegrationList } from "@/components/settings/integration-list";
+import { ServiceKeys, useHashScroll } from "@/components/settings/service-keys";
 import { PageIntro, SettingsSection } from "@/components/settings/settings-section";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { ErrorState, ListSkeleton } from "@/components/ui/states";
-import { servicesApi, spotifyApi, systemApi } from "@/lib/api/endpoints";
+import { serviceKeysApi, servicesApi, spotifyApi, systemApi } from "@/lib/api/endpoints";
 import { queryKeys } from "@/lib/api/query-keys";
 import { useCurrentUser } from "@/lib/auth/auth-provider";
 import { hasPermission } from "@/lib/auth/permissions";
+import { SERVICE_KEYS_SECTION } from "@/lib/integrations/service-keys";
 import { spotifyCallbackResult } from "@/lib/integrations/spotify";
 import { tidalCallbackResult } from "@/lib/integrations/tidal";
 import { SERVICE_SETTINGS, serviceSettingsParam, type ServiceWithSettings } from "@/lib/services/services";
@@ -89,6 +91,26 @@ function TidalCallbackHandler({ onError, onOpen }: { onError: (message: string) 
   return null;
 }
 
+/**
+ * Administrators: every service's API keys except the single sign-on secret (on its own page). `#api-keys` and
+ * `#service-keys-<id>` land here once the sections above it have loaded and stopped moving it.
+ */
+function ApiKeys() {
+  const keys = useQuery({ queryKey: queryKeys.serviceKeys, queryFn: serviceKeysApi.get });
+  const providers = useQuery({ queryKey: ["integrations", "providers"], queryFn: servicesApi.providers });
+  useHashScroll(!keys.isPending && !providers.isPending);
+  return (
+    <SettingsSection
+      id={SERVICE_KEYS_SECTION}
+      className="scroll-mt-20"
+      title="API keys"
+      description="Your own keys for other services. Secrets are stored encrypted and never shown again. A key set in the server’s environment wins and can only be changed there. The single sign-on client secret is under Single sign-on."
+    >
+      <ServiceKeys exclude={["oidc"]} linkable />
+    </SettingsSection>
+  );
+}
+
 /** Metadata, lyrics and artwork sources and tools that aren’t music services (those are listed above). */
 function OtherIntegrations() {
   const integrations = useQuery({ queryKey: queryKeys.integrations, queryFn: systemApi.integrations });
@@ -125,6 +147,7 @@ export function IntegrationsSettings() {
       </Suspense>
       <PageIntro title="Integrations" description="Connect outside services. Your local files stay the source of truth; every integration is optional." />
       <MusicServices onSettings={setOpen} />
+      {isAdmin && <ApiKeys />}
       <OtherIntegrations />
       <Dialog open={open !== null} onOpenChange={(o) => !o && setOpen(null)}>
         <DialogContent className="max-h-[92dvh] overflow-y-auto sm:max-w-2xl" data-testid="service-settings">

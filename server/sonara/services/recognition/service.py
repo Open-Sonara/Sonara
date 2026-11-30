@@ -26,14 +26,13 @@ from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
-from sonara.core.config import get_settings
 from sonara.core.errors import Conflict, NotFound, ValidationFailed
 from sonara.core.redis import get_redis
 from sonara.core.sql import in_values
 from sonara.core.timeutil import utcnow
 from sonara.db.session import get_sessionmaker
 from sonara.models import AudioFile, AudioFingerprint, DuplicateGroup, Track, TrackRecognition, User
-from sonara.services import hooks
+from sonara.services import hooks, service_keys
 from sonara.services.analysis import fingerprint as fp
 from sonara.services.library.catalog import CatalogCache, prune_entities, resolve_and_apply, role_ids
 from sonara.services.metadata import editor, history, sources
@@ -428,7 +427,7 @@ def summary(db: Session) -> dict[str, Any]:
         "potential_duplicates": int(duplicates),
         "fingerprints": store.counts(db),
         "fpcalc_available": fp.fpcalc_binary() is not None,
-        "acoustid_configured": bool(get_settings().acoustid_api_key),
+        "acoustid_configured": bool(service_keys.get("acoustid_api_key")),
         "services": [
             {"id": p.id, "name": p.name, "configured": p.configured(), "enabled": p.enabled(cfg)}
             for p in (AudDProvider(), ACRCloudProvider())

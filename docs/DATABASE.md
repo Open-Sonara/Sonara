@@ -400,7 +400,7 @@ Play-counting rules: an event counts as a **play** when `played_ms ≥ min(30 s,
 ## Administration
 
 ### `system_settings` — Phase 1
-`key` text PK (settings group, e.g. `audio`, `library`, `background`, `integrations`, `setup`), `value jsonb` (validated by the group's Pydantic schema), `updated_by` FK users null, `updated_at`.
+`key` text PK (settings group, e.g. `audio`, `library`, `background`, `integrations`, `setup`), `value jsonb` (validated by the group's Pydantic schema), `updated_by` FK users null, `updated_at`. The internal key `service_keys` holds the API keys for other services saved in Settings → Integrations: `{ "values": { name: text }, "secrets": { name: Fernet token } }` (secrets encrypted with a key derived from Sonara's secret key; no migration, it's a new key).
 
 ### `audit_logs` — Phase 1
 `id`, `actor_id` FK users null (set null), `action` (e.g. `user.create`, `setup.complete`, `library_root.update`), `target_type`, `target_id`, `ip_address` inet null, `details jsonb` (secrets never logged), `created_at`. Index `(created_at desc)`, `(target_type, target_id)`.

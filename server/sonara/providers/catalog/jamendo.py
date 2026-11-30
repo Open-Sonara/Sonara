@@ -1,6 +1,6 @@
 """Jamendo: independent music under Creative Commons licenses (https://developer.jamendo.com).
 
-Needs your own free client ID (``SONARA_JAMENDO_CLIENT_ID``); the API is free for non-commercial use. Search,
+Needs your own free client ID (Settings → Integrations → API keys, or ``SONARA_JAMENDO_CLIENT_ID``); the API is free for non-commercial use. Search,
 metadata, artwork, albums, artists' top tracks and public playlists come from the API, and every track can be
 heard in full (Jamendo's own stream). Tracks can be downloaded only where the artist allows downloads
 (``audiodownload_allowed``) and an administrator authorized Jamendo for acquisition; the license link is kept.
@@ -11,7 +11,6 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from sonara.core.config import get_settings
 from sonara.providers.catalog import http
 from sonara.providers.catalog.base import (
     AuthRequired,
@@ -23,6 +22,7 @@ from sonara.providers.catalog.base import (
     ProviderError,
     Ref,
 )
+from sonara.services import service_keys
 
 API = "https://api.jamendo.com/v3.0"
 URL = re.compile(r"^https?://(?:www\.)?jamendo\.com/(?:[a-z]{2}/)?(track|album|artist|playlist)/(\d+)", re.I)
@@ -30,8 +30,7 @@ MAX_TRACKS = 1000
 
 
 def client_id() -> str | None:
-    value = get_settings().jamendo_client_id
-    return value.strip() if value and value.strip() else None
+    return service_keys.get("jamendo_client_id")
 
 
 def year_of(value: Any) -> int | None:
@@ -65,7 +64,7 @@ class Jamendo(Provider):
     capabilities = frozenset({Capability.TRACK_SEARCH, Capability.ALBUM_SEARCH, Capability.ARTIST_SEARCH,
                               Capability.PLAYLIST_IMPORT, Capability.CATALOG_METADATA, Capability.ARTWORK,
                               Capability.AUDIO_PREVIEWS, Capability.AUTHORIZED_ACQUISITION})  # fmt: skip
-    requires = "SONARA_JAMENDO_CLIENT_ID: a free client ID from developer.jamendo.com"
+    requires = "a free client ID from developer.jamendo.com, added in Settings → Integrations → API keys"
     terms = (
         "Jamendo API terms: free for non-commercial use with your own client ID. Music is under Creative Commons "
         "licenses; downloads only where the artist allows them, keeping the license."
@@ -78,7 +77,7 @@ class Jamendo(Provider):
     def get(self, path: str, params: dict[str, Any]) -> list[dict[str, Any]]:
         key = client_id()
         if key is None:
-            raise AuthRequired("Jamendo needs a client ID (SONARA_JAMENDO_CLIENT_ID).")
+            raise AuthRequired("Jamendo needs a client ID (Settings → Integrations → API keys).")
         data = http.get_json(
             self.id, f"{API}{path}", {"client_id": key, "format": "json", **params}, interval_ms=100
         )
@@ -157,7 +156,7 @@ class Jamendo(Provider):
 
     def check_health(self) -> dict[str, Any]:
         if not self.available():
-            return {"ok": False, "error": "SONARA_JAMENDO_CLIENT_ID is not set"}
+            return {"ok": False, "error": "No Jamendo client ID (Settings → Integrations → API keys)"}
         try:
             self.get("/tracks/", {"limit": 1})
         except ProviderError as exc:

@@ -1,6 +1,6 @@
 """SoundCloud (https://developers.soundcloud.com).
 
-**With your own app** (``SONARA_SOUNDCLOUD_CLIENT_ID`` / ``SONARA_SOUNDCLOUD_CLIENT_SECRET``; SoundCloud issues app
+**With your own app** (Settings → Integrations → API keys, or ``SONARA_SOUNDCLOUD_CLIENT_ID`` / ``SONARA_SOUNDCLOUD_CLIENT_SECRET``; SoundCloud issues app
 credentials to Artist Pro subscribers): track, playlist and artist search, link import (tracks, playlists and sets,
 artists' tracks) and metadata through the official API with the client-credentials flow. Tracks whose artist made
 them downloadable can be acquired once an administrator authorized SoundCloud.
@@ -21,7 +21,6 @@ from typing import Any
 import httpx
 
 from sonara import __version__
-from sonara.core.config import get_settings
 from sonara.providers.catalog import http
 from sonara.providers.catalog.base import (
     AuthRequired,
@@ -34,6 +33,7 @@ from sonara.providers.catalog.base import (
     Ref,
     Unavailable,
 )
+from sonara.services import service_keys
 
 API = "https://api.soundcloud.com"
 TOKEN_URL = "https://secure.soundcloud.com/oauth/token"  # noqa: S105 - an address, not a secret
@@ -50,19 +50,15 @@ _lock = threading.Lock()
 
 
 def credentials() -> tuple[str, str] | None:
-    cfg = get_settings()
-    secret = cfg.soundcloud_client_secret.get_secret_value() if cfg.soundcloud_client_secret else ""
-    client = (cfg.soundcloud_client_id or "").strip()
-    return (client, secret.strip()) if client and secret.strip() else None
+    client, secret = service_keys.get("soundcloud_client_id"), service_keys.get("soundcloud_client_secret")
+    return (client, secret) if client and secret else None
 
 
 def token(force: bool = False) -> str:
     global _token
     pair = credentials()
     if pair is None:
-        raise AuthRequired(
-            "SoundCloud needs SONARA_SOUNDCLOUD_CLIENT_ID and SONARA_SOUNDCLOUD_CLIENT_SECRET."
-        )
+        raise AuthRequired("SoundCloud needs app credentials (Settings → Integrations → API keys).")
     with _lock:
         if not force and _token and _token[0] > time.monotonic():
             return _token[1]
@@ -141,7 +137,7 @@ class SoundCloud(Provider):
                               Capability.PLAYLIST_IMPORT, Capability.CATALOG_METADATA, Capability.ARTWORK,
                               Capability.AUTHORIZED_ACQUISITION})  # fmt: skip
     requires = (
-        "For search, playlists and downloads: SONARA_SOUNDCLOUD_CLIENT_ID and SONARA_SOUNDCLOUD_CLIENT_SECRET "
+        "For search, playlists and downloads: app credentials, added in Settings → Integrations → API keys "
         "(an app registered at developers.soundcloud.com, which needs SoundCloud Artist Pro)"
     )
     terms = "SoundCloud API Terms of Use. Downloads only where the artist enabled them."

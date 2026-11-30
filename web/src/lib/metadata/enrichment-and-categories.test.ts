@@ -137,13 +137,16 @@ describe("review reducers", () => {
 });
 
 describe("Last.fm state", () => {
-  it("needs the key from the environment and the provider ticked", async () => {
+  it("needs the key (from Settings → Integrations → API keys) and the provider ticked", async () => {
     const { lastfmState, LASTFM_STATE_TEXT } = await import("./enrichment");
     const { sourceName, sourceBadge } = await import("./sources");
     expect(lastfmState({ lastfm_key_configured: false, lastfm_enabled: false })).toBe("not_configured");
     expect(lastfmState({ lastfm_key_configured: true, lastfm_enabled: false })).toBe("not_selected");
     expect(lastfmState({ lastfm_key_configured: true, lastfm_enabled: true })).toBe("enabled");
-    expect(LASTFM_STATE_TEXT.not_configured).toMatch(/SONARA_LASTFM_API_KEY/);
+    expect(LASTFM_STATE_TEXT.not_configured).toContain("Settings → Integrations → API keys");
+    expect(LASTFM_STATE_TEXT.not_configured).not.toContain("SONARA_");
+    const { LASTFM_KEY_MISSING } = await import("./enrichment");
+    expect(LASTFM_KEY_MISSING).toBe("Needs a Last.fm API key first: an administrator adds it in Settings → Integrations → API keys.");
     expect(sourceName("lastfm")).toBe("Last.fm tags");
     expect(sourceBadge({ source: "lastfm" })?.label).toBe("From Last.fm tags");
   });

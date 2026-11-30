@@ -121,7 +121,7 @@ const NOTICE_STYLES: Record<RecognitionNotice["tone"], { box: string; icon: type
   info: { box: "bg-card", icon: Info, iconClass: "text-muted-foreground" },
 };
 
-function Notices({ notices, canEditSettings }: { notices: RecognitionNotice[]; canEditSettings: boolean }) {
+function Notices({ notices, canEditSettings, canAddKeys }: { notices: RecognitionNotice[]; canEditSettings: boolean; canAddKeys: boolean }) {
   if (notices.length === 0) return null;
   return (
     <ul className="grid gap-2" aria-label="Recognition status" data-testid="recognition-notices">
@@ -137,6 +137,11 @@ function Notices({ notices, canEditSettings }: { notices: RecognitionNotice[]; c
               {n.id === "disabled" && canEditSettings && (
                 <Link href="/settings/recognition" className="w-fit rounded-sm py-0.5 text-xs font-medium text-brand-text underline-offset-4 hover:underline">
                   Open recognition settings
+                </Link>
+              )}
+              {n.id === "acoustid" && canAddKeys && (
+                <Link href="/settings/recognition#recognition-keys" className="w-fit rounded-sm py-0.5 text-xs font-medium text-brand-text underline-offset-4 hover:underline">
+                  Add an AcoustID key
                 </Link>
               )}
             </div>
@@ -587,7 +592,7 @@ export function RecognitionDashboard() {
         <ErrorState error={summary.error} title="Couldn’t load the recognition summary" onRetry={() => void summary.refetch()} />
       ) : (
         <>
-          <Notices notices={notices} canEditSettings={hasPermission(user, "metadata.edit")} />
+          <Notices notices={notices} canEditSettings={hasPermission(user, "metadata.edit")} canAddKeys={hasPermission(user, "system.manage")} />
           <SummaryTiles summary={summary.data} canManageLibrary={hasPermission(user, "library.manage")} />
           <PaidServices summary={summary.data} />
           {polling && (

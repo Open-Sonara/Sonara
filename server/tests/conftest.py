@@ -97,6 +97,14 @@ def _forget_flow_listeners() -> None:
 
 
 @pytest.fixture(autouse=True)
+def _forget_service_keys() -> None:
+    """API keys saved on the page are cached per process: each test reads its own."""
+    from sonara.services import service_keys
+
+    service_keys.invalidate()
+
+
+@pytest.fixture(autouse=True)
 def _no_youtube_thumbnails(monkeypatch: pytest.MonkeyPatch) -> None:
     """Downloads from YouTube fetch their video's thumbnail as a cover: never from the network in tests."""
     from sonara.services.videos import sources

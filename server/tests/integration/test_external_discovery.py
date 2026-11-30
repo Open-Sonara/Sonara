@@ -555,7 +555,7 @@ def test_unheard_albums_dismissed_wishlist_and_sources(lib: dict[str, Any], db: 
     assert (
         items["lastfm"]["discovery"]
         and not items["lastfm"]["enabled"]
-        and "SONARA_LASTFM_API_KEY" in items["lastfm"]["reason"]
+        and "API keys" in items["lastfm"]["reason"]
     )
     assert out["signals"] == {
         "languages": False,

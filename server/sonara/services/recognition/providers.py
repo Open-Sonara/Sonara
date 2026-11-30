@@ -14,9 +14,9 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import func, or_, select
 
-from sonara.core.config import get_settings
 from sonara.models import Album, Artist, AudioFile, RecordingFingerprint, Track
 from sonara.providers.metadata import acoustid
+from sonara.services import service_keys
 from sonara.services.analysis import fingerprint as fp
 from sonara.services.library.catalog import role_ids
 from sonara.services.metadata import sources
@@ -159,10 +159,10 @@ class AcoustIDProvider:
     remote = True
 
     def enabled(self, cfg: RecognitionSettings) -> bool:
-        return cfg.acoustid and bool(get_settings().acoustid_api_key)
+        return cfg.acoustid and bool(service_keys.get("acoustid_api_key"))
 
     def identify(self, db: Session, sample: Sample) -> list[Candidate]:
-        key = get_settings().acoustid_api_key
+        key = service_keys.get("acoustid_api_key")
         if not key:
             return []
         try:

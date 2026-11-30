@@ -1,7 +1,8 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Activity, CheckCircle2, Settings2, XCircle } from "lucide-react";
+import { Activity, CheckCircle2, KeyRound, Settings2, XCircle } from "lucide-react";
+import Link from "next/link";
 import { toast } from "sonner";
 import { SettingsSection } from "@/components/settings/settings-section";
 import { Button } from "@/components/ui/button";
@@ -12,6 +13,7 @@ import { errorMessage } from "@/lib/api/errors";
 import type { MusicProvider } from "@/lib/api/types";
 import { useCurrentUser } from "@/lib/auth/auth-provider";
 import { hasPermission } from "@/lib/auth/permissions";
+import { providerKeysId, serviceKeysHref } from "@/lib/integrations/service-keys";
 import {
   capabilityLabel,
   hasServiceSettings,
@@ -53,6 +55,8 @@ function ProviderRow({ provider, isAdmin, onSettings }: { provider: MusicProvide
   // Spotify and TIDAL keep their app, account and playlists behind a Settings button (for everyone: accounts are personal).
   const settingsId = onSettings && hasServiceSettings(provider.id) ? provider.id : null;
   const adminControls = isAdmin && (provider.available || configurable) && provider.id !== "local";
+  // "Not set up" or "Limited" for want of keys (Jamendo, SoundCloud, TIDAL): administrators add them under API keys below.
+  const keysId = isAdmin ? providerKeysId(provider) : null;
   return (
     <li className="grid min-w-0 gap-2 border-t py-4 first:border-t-0 first:pt-0" data-testid="music-provider">
       <div className="flex min-w-0 flex-wrap items-start gap-3">
@@ -77,8 +81,15 @@ function ProviderRow({ provider, isAdmin, onSettings }: { provider: MusicProvide
           </p>
           <p className="text-sm text-muted-foreground text-pretty">{provider.description}</p>
         </div>
-        {(settingsId || adminControls) && (
+        {(settingsId || adminControls || keysId) && (
           <div className="flex flex-wrap items-center gap-2">
+            {keysId && (
+              <Button asChild size="sm" variant="outline">
+                <Link href={serviceKeysHref(keysId)} data-testid="provider-add-keys">
+                  <KeyRound aria-hidden /> Add <span className="sr-only">{provider.name} </span>API keys
+                </Link>
+              </Button>
+            )}
             {settingsId && (
               <Button size="sm" variant="outline" onClick={() => onSettings?.(settingsId)} data-testid="provider-settings">
                 {/* The service's name is read out, not shown: an aria-label must contain the visible text. */}

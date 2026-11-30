@@ -52,7 +52,7 @@ function candidate(id: string, section: string, title: string, artist: string, e
 const NO_LASTFM = {
   items: [
     { id: "deezer", name: "Deezer", discovery: true, enabled: true, offers: ["similar artists", "top tracks"], reason: null },
-    { id: "lastfm", name: "Last.fm", discovery: true, enabled: false, offers: ["tag charts"], reason: "Needs the operator's key (SONARA_LASTFM_API_KEY)." },
+    { id: "lastfm", name: "Last.fm", discovery: true, enabled: false, offers: ["tag charts"], reason: "Needs a Last.fm API key (Settings → Integrations → API keys)." },
     { id: "spotify", name: "Spotify", discovery: false, enabled: true, offers: [], reason: "Spotify is used for playlists and metadata only." },
   ],
   signals: { languages: false, eras: false, similar_songs: false, moods: false, periods: true },

@@ -316,8 +316,8 @@ class NotificationSettings(_Group):
 
 
 class OidcSettings(_Group):
-    """Single sign-on with an OpenID Connect provider. The client secret, if the provider needs one, is set
-    with ``SONARA_OIDC_CLIENT_SECRET`` and never stored in the database. Register the redirect URI
+    """Single sign-on with an OpenID Connect provider. The client secret, if the provider needs one, is kept apart: it
+    is an API key (``services.service_keys``: saved encrypted, or ``SONARA_OIDC_CLIENT_SECRET``). Register the redirect URI
     ``<public URL>/api/v1/auth/oidc/callback`` at the provider."""
 
     enabled: bool = False
@@ -397,12 +397,12 @@ class RecognitionSettings(_Group):
     """Recognizing music whose identity is unknown (untagged files, names like "track01", unknown artists).
 
     Sonara compares Chromaprint fingerprints with its own fingerprint database first; with
-    ``SONARA_ACOUSTID_API_KEY`` set and ``acoustid`` on, unresolved files are looked up on AcoustID (free for
+    an AcoustID key (``services.service_keys``) and ``acoustid`` on, unresolved files are looked up on AcoustID (free for
     non-commercial use, three requests a second), and the recordings found are described from MusicBrainz.
     Matches scoring at least ``auto_apply_score`` (with a clear lead over the next candidate) are applied when
     ``auto_apply`` is on; the rest wait for review.
 
-    The optional paid services AudD (``SONARA_AUDD_API_TOKEN``) and ACRCloud (``SONARA_ACRCLOUD_*``) receive a
+    The optional paid services AudD and ACRCloud (keys in ``services.service_keys``) receive a
     short audio clip, only when the free providers weren't conclusive, and at most ``paid_daily_limit`` requests a
     day in all. With ``microphone`` on, listeners can identify music playing nearby through one of them."""
 
@@ -627,6 +627,14 @@ class FlowSettings(_Group):
     history_days: int = Field(default=30, ge=1, le=365)
 
 
+class ServiceKeyStore(_Group):
+    """API keys for other services saved in Settings → Integrations (internal; see ``services.service_keys``).
+    ``values`` holds ids and other non-secret values, ``secrets`` Fernet tokens of the secret ones."""
+
+    values: dict[str, str] = Field(default_factory=dict)
+    secrets: dict[str, str] = Field(default_factory=dict)
+
+
 class SetupState(_Group):
     completed: bool = False
     completed_at: str | None = None
@@ -660,7 +668,11 @@ GROUPS: dict[str, type[_Group]] = {
     "flow": FlowSettings,
     "subscriptions": SubscriptionSettings,
 }
-_INTERNAL_GROUPS: dict[str, type[_Group]] = {"setup": SetupState, "update_state": UpdateState}
+_INTERNAL_GROUPS: dict[str, type[_Group]] = {
+    "setup": SetupState,
+    "update_state": UpdateState,
+    "service_keys": ServiceKeyStore,
+}
 
 
 def _schema(group: str) -> type[_Group]:

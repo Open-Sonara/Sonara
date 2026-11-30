@@ -32,7 +32,7 @@ from sonara.core.config import get_settings
 from sonara.core.redis import get_redis
 from sonara.core.timeutil import utcnow
 from sonara.models import User, UserIdentity
-from sonara.services import audit
+from sonara.services import audit, service_keys
 from sonara.services.settings import OidcSettings, get_group
 
 logger = logging.getLogger(__name__)
@@ -158,16 +158,16 @@ def start(
 
 
 def _exchange(cfg: OidcSettings, meta: dict[str, Any], code: str, record: dict[str, Any]) -> dict[str, Any]:
-    secret = get_settings().oidc_client_secret
+    secret = service_keys.get("oidc_client_secret")
     form = {"grant_type": "authorization_code", "code": code, "redirect_uri": record["redirect_uri"],
             "code_verifier": record["verifier"], "client_id": cfg.client_id or ""}  # fmt: skip
     auth: tuple[str | bytes, str | bytes] | None = None
     if secret is not None:
         methods = meta.get("token_endpoint_auth_methods_supported") or ["client_secret_basic"]
         if "client_secret_basic" in methods:
-            auth = (cfg.client_id or "", secret.get_secret_value())
+            auth = (cfg.client_id or "", secret)
         else:
-            form["client_secret"] = secret.get_secret_value()
+            form["client_secret"] = secret
     try:
         with _client() as http:
             response = http.post(

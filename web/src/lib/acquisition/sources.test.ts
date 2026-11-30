@@ -55,7 +55,7 @@ describe("authorized sources per service", () => {
 });
 
 describe("music services", () => {
-  const provider = { available: false, capabilities: ["track_search"], reason: null, requires: "SONARA_JAMENDO_CLIENT_ID: a free client ID from developer.jamendo.com" };
+  const provider = { available: false, capabilities: ["track_search"], reason: null, requires: "a free client ID from developer.jamendo.com, added in Settings → Integrations → API keys" };
 
   it("names the new services", () => {
     expect(providerName("jamendo")).toBe("Jamendo");
@@ -72,7 +72,7 @@ describe("music services", () => {
     expect(isConfigurable(provider)).toBe(true);
     expect(isConfigurable({ available: false, capabilities: [] })).toBe(false);
     expect(isConfigurable({ available: true, capabilities: ["track_search"] })).toBe(false);
-    expect(unavailableReason(provider)).toBe("Needs SONARA_JAMENDO_CLIENT_ID: a free client ID from developer.jamendo.com");
+    expect(unavailableReason(provider)).toBe("Needs a free client ID from developer.jamendo.com, added in Settings → Integrations → API keys");
     expect(unavailableReason({ reason: "Qobuz has no public API for third-party applications.", requires: null })).toBe("Qobuz has no public API for third-party applications.");
     expect(unavailableReason({ reason: null, requires: null })).toBe("Not available in this build.");
   });
@@ -100,21 +100,26 @@ describe("services that need setting up or are limited (TIDAL, SoundCloud)", () 
   });
 
   it("says what a service needs without repeating “Not set up”", () => {
-    expect(setupReason({ reason: "Not set up: needs SONARA_TIDAL_CLIENT_ID and SONARA_TIDAL_CLIENT_SECRET: an app", requires: "x" })).toBe(
-      "Needs SONARA_TIDAL_CLIENT_ID and SONARA_TIDAL_CLIENT_SECRET: an app",
+    expect(setupReason({ reason: "Not set up: needs app credentials from developer.tidal.com, added in Settings → Integrations → API keys", requires: "x" })).toBe(
+      "Needs app credentials from developer.tidal.com, added in Settings → Integrations → API keys",
+    );
+    expect(setupReason({ reason: "Not set up: needs a Jamendo client ID (Settings → Integrations → API keys)", requires: null })).toBe(
+      "Needs a Jamendo client ID (Settings → Integrations → API keys)",
     );
     expect(setupReason({ reason: null, requires: "SONARA_JAMENDO_CLIENT_ID" })).toBe("Needs SONARA_JAMENDO_CLIENT_ID");
     expect(setupReason({ reason: "Something else.", requires: null })).toBe("Something else.");
   });
 
   it("explains SoundCloud without app credentials from its capabilities", () => {
-    const limited = provider({ id: "soundcloud", capabilities: ["artwork", "catalog_metadata"], requires: "For search, playlists and downloads: SONARA_SOUNDCLOUD_CLIENT_ID" });
+    const limited = provider({ id: "soundcloud", capabilities: ["artwork", "catalog_metadata"], requires: "For search, playlists and downloads: app credentials, added in Settings → Integrations → API keys (an app registered at developers.soundcloud.com, which needs SoundCloud Artist Pro)" });
     expect(limitedNote(limited)).toMatch(/single track links/);
-    expect(limitedNote({ ...limited, capabilities: ["artwork", "catalog_metadata", "track_search", "playlist_import"] })).toBe("Works with what it has now; more needs setting up.");
+    // With its credentials (now addable on the website) it searches, and isn't limited any more: its `requires` stays.
+    expect(limitedNote({ ...limited, capabilities: ["artwork", "catalog_metadata", "track_search", "playlist_import"] })).toBeNull();
+    expect(limitedNote({ ...limited, id: "other", capabilities: ["track_search"] })).toBe("Works with what it has now; more needs setting up.");
     expect(limitedNote({ ...limited, requires: null })).toBeNull();
     expect(limitedNote({ ...limited, available: false })).toBeNull();
     expect(limitedNote(provider({ requires: "yt-dlp (included in the Docker image)" }))).toBeNull();
-    expect(requiresText("For search, playlists and downloads: SONARA_SOUNDCLOUD_CLIENT_ID")).toBe("For search, playlists and downloads: SONARA_SOUNDCLOUD_CLIENT_ID");
+    expect(requiresText("For search, playlists and downloads: app credentials, added in Settings → Integrations → API keys (an app registered at developers.soundcloud.com, which needs SoundCloud Artist Pro)")).toBe("For search, playlists and downloads: app credentials, added in Settings → Integrations → API keys (an app registered at developers.soundcloud.com, which needs SoundCloud Artist Pro)");
     expect(requiresText("yt-dlp")).toBe("Needs: yt-dlp");
   });
 

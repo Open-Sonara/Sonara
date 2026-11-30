@@ -126,6 +126,8 @@ for (const theme of ["dark", "light"] as const) {
           for (const s of ["profile", "account", "playback", "notifications", "privacy", "devices", "overview", "users", "backups", "maintenance", "sso", "recognition", "duplicates", "inbox", "developer", "developer/docs", "videos", "integrations", "workspace", "versions", "modules", "compilations", "discovery"]) {
             await visit(`/settings/${s}`, `settings/${s}`, async () => void (await expect(page.getByRole("heading", { level: 2 }).first()).toBeVisible()));
           }
+          // API keys for other services, once they've loaded (the loop above may audit the page before).
+          await visit("/settings/integrations#api-keys", "settings/integrations: API keys", async () => void (await expect(page.getByTestId("service-keys-audd")).toBeVisible()));
 
           // Phases 14–16: imports with the link box, the videos review page.
           await visit("/imports", "imports: link", async () => void (await expect(page.getByTestId("link-import")).toBeVisible()));

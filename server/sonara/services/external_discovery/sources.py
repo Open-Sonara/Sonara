@@ -25,6 +25,7 @@ from datetime import date, timedelta
 from typing import Any
 
 from sonara.providers.catalog.base import Capability, ExternalTrack, Provider, ProviderError
+from sonara.services import service_keys
 
 logger = logging.getLogger(__name__)
 
@@ -316,12 +317,11 @@ class LastfmSource(Source):
 
 def artist_mbid(name: str) -> str | None:
     """The MusicBrainz id of an artist named exactly ``name`` (cached by the MusicBrainz client)."""
-    from sonara.core.config import get_settings
     from sonara.providers.metadata import musicbrainz as mb
     from sonara.services.library.text import fold
 
     data = mb.get_json("artist", {"query": f"artist:{mb._lucene(name)}", "limit": "5"},
-                       contact=get_settings().musicbrainz_contact)  # fmt: skip
+                       contact=service_keys.get("musicbrainz_contact"))  # fmt: skip
     wanted = fold(name)
     for item in (data or {}).get("artists") or []:
         if isinstance(item, dict) and item.get("id") and fold(str(item.get("name") or "")) == wanted:
@@ -352,7 +352,6 @@ class MusicBrainzSource(Source):
             return None
 
     def similar_artists(self, name: str, limit: int = 10) -> list[ExtArtist]:
-        from sonara.core.config import get_settings
         from sonara.providers.metadata import musicbrainz as mb
 
         mbid = self._mbid(name)
@@ -360,7 +359,7 @@ class MusicBrainzSource(Source):
             return []
         try:
             data = mb.get_json(
-                f"artist/{mbid}", {"inc": "artist-rels"}, contact=get_settings().musicbrainz_contact
+                f"artist/{mbid}", {"inc": "artist-rels"}, contact=service_keys.get("musicbrainz_contact")
             )
         except mb.MusicBrainzError as exc:
             self.errors.append(str(exc))
@@ -474,10 +473,9 @@ class ProviderRecommendations(Source):
 
 def lastfm_key(db: Any) -> str | None:
     """The operator's Last.fm key when Last.fm isn't turned off."""
-    from sonara.core.config import get_settings
     from sonara.services.providers import disabled
 
-    key = getattr(get_settings(), "lastfm_api_key", None)
+    key = service_keys.get("lastfm_api_key")
     return key if key and "lastfm" not in disabled(db) else None
 
 
@@ -529,7 +527,6 @@ def discovery_capable(source: Source) -> bool:
 
 def catalog(db: Any) -> list[dict[str, Any]]:
     """Every music service and whether it can feed Discover, with what it offers or why it can't."""
-    from sonara.core.config import get_settings
     from sonara.providers.catalog import registry
     from sonara.services.providers import disabled
 
@@ -547,9 +544,9 @@ def catalog(db: Any) -> list[dict[str, Any]]:
         else:
             out.append({"id": provider.id, "name": provider.name, "discovery": False, "enabled": enabled, "offers": [],
                         "reason": NOT_FOR_DISCOVERY.get(provider.id, f"{provider.name} offers no recommendations Sonara can use.")})  # fmt: skip
-    has_key = bool(getattr(get_settings(), "lastfm_api_key", None))
+    has_key = bool(service_keys.get("lastfm_api_key"))
     lastfm_on = has_key and "lastfm" not in off
     out.append({"id": "lastfm", "name": "Last.fm", "discovery": True, "enabled": lastfm_on, "offers": list(OFFERS["lastfm"]),
-                "reason": None if lastfm_on else ("Needs the operator's key (SONARA_LASTFM_API_KEY)." if not has_key
+                "reason": None if lastfm_on else ("Needs a Last.fm API key (Settings → Integrations → API keys)." if not has_key
                                                   else "An administrator turned it off in Settings → Integrations.")})  # fmt: skip
     return out

@@ -1242,7 +1242,7 @@ export interface TidalAccount {
 }
 
 export interface TidalStatus {
-  /** The server has SONARA_TIDAL_CLIENT_ID and _SECRET. */
+  /** TIDAL's client ID and secret are set (Settings → Integrations → API keys, or the server's environment). */
   configured: boolean;
   /** The address the TIDAL app must list. */
   redirect_uri: string;
@@ -1265,6 +1265,45 @@ export interface IntegrationSettings {
   spotify_redirect_uri: string | null;
   /** Phase 24: overrides the TIDAL callback address (same rules as Spotify’s). */
   tidal_redirect_uri?: string | null;
+}
+
+/** One key of another service (GET /settings/service-keys, system.manage). */
+export interface ServiceKeyField {
+  /** The setting's name, also what PUT takes (`lastfm_api_key`). */
+  name: string;
+  label: string;
+  /** Write-only: `value` is always null; the page shows "Saved" instead. */
+  secret: boolean;
+  required: boolean;
+  /** The environment variable that also sets it, and wins (`SONARA_LASTFM_API_KEY`). */
+  env: string;
+  /** Saved on the page, set by the server's environment (read-only here), or not set. */
+  source: "settings" | "environment" | null;
+  /** The value in use for keys that aren't secret, from either source. */
+  value: string | null;
+  hint: string | null;
+  placeholder: string | null;
+  max_length: number;
+  /** A saved secret that can't be read any more (Sonara's secret key changed): it must be entered again. */
+  error: string | null;
+}
+
+export interface ServiceKeyService {
+  /** lastfm, acoustid, audd, acrcloud, jamendo, tidal, soundcloud, musicbrainz, oidc. */
+  id: string;
+  name: string;
+  /** What the key enables. */
+  description: string;
+  /** Where to get a key. */
+  url: string | null;
+  /** Every required key has a value (a service with none required: any of its keys). */
+  configured: boolean;
+  fields: ServiceKeyField[];
+}
+
+/** API keys of other services, set in Settings → Integrations → API keys instead of the server's environment. */
+export interface ServiceKeys {
+  services: ServiceKeyService[];
 }
 
 // ---------------------------------------------------------------------------
@@ -1516,7 +1555,7 @@ export interface EnrichmentOverview {
   cover_art_enabled: boolean;
   counts: Partial<Record<EnrichmentStatus, number>>;
   user_agent: string;
-  /** Optional Last.fm tags (key only from SONARA_LASTFM_API_KEY). */
+  /** Optional Last.fm tags (the key comes from Settings → Integrations → API keys or the server's environment). */
   lastfm_enabled?: boolean;
   lastfm_key_configured?: boolean;
   lastfm_counts?: Partial<Record<EnrichmentStatus, number>>;

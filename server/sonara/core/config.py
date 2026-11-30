@@ -64,7 +64,7 @@ class Settings(BaseSettings):
     # playlists (metadata only), and the catalog country.
     tidal_client_id: str | None = Field(default=None, max_length=100)
     tidal_client_secret: SecretStr | None = None
-    tidal_country: str = Field(default="US", max_length=2)
+    tidal_country: str | None = Field(default=None, max_length=2)  # empty: US
     # Your own SoundCloud app (https://developers.soundcloud.com; needs SoundCloud Artist Pro): search, playlists,
     # artists' tracks and downloads where artists allow them. Without it only single track links are described.
     soundcloud_client_id: str | None = Field(default=None, max_length=100)

@@ -221,6 +221,7 @@ import type {
   Scan,
   ScanKind,
   SearchResults,
+  ServiceKeys,
   SessionResponse,
   SettingsLimits,
   SetupAdminRequest,
@@ -387,6 +388,12 @@ export const settingsApi = {
   get: <G extends AnySettingsGroup>(group: G) => api.get<SettingsGroups[G]>(`/settings/${group}`),
   put: <G extends AnySettingsGroup>(group: G, body: SettingsGroups[G]) =>
     api.put<SettingsGroups[G]>(`/settings/${group}`, body),
+};
+
+/** API keys of other services (system.manage). `save` changes only the names it lists; null or "" removes a saved key. */
+export const serviceKeysApi = {
+  get: () => api.get<ServiceKeys>("/settings/service-keys"),
+  save: (values: Record<string, string | null>) => api.put<ServiceKeys>("/settings/service-keys", { values }),
 };
 
 export const libraryApi = {

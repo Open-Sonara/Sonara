@@ -232,7 +232,7 @@ def test_empty_environment_variables_count_as_unset(monkeypatch: pytest.MonkeyPa
     assert settings.setup_token is None  # the setup wizard doesn't ask for a token
     assert settings.public_url is None
     assert settings.demo_playlist is None
-    assert settings.tidal_country == "US"
+    assert settings.tidal_country is None  # US, unless saved under API keys
     assert settings.log_level == "INFO"
 
 

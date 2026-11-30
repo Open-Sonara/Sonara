@@ -83,7 +83,7 @@ test.describe("downloads and authorized sources", () => {
       await expect(dialog.getByRole("radio", { name: /An artist/ })).toBeVisible();
       await expect(dialog.getByRole("radio", { name: /One video/ })).toHaveCount(0);
       await expect(dialog).toContainText("whose artist doesn’t allow downloads are always refused");
-      if (jamendo?.available === false) await expect(dialog.getByTestId("source-provider-unavailable")).toContainText("SONARA_JAMENDO_CLIENT_ID");
+      if (jamendo?.available === false) await expect(dialog.getByTestId("source-provider-unavailable")).toContainText("needs a Jamendo client ID (Settings → Integrations → API keys)");
 
       await dialog.getByRole("radio", { name: /All of Jamendo/ }).click();
       await dialog.getByRole("button", { name: "Authorize" }).click();

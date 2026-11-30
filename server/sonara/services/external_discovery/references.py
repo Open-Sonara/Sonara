@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 
 from sonara.core.errors import Conflict, NotFound, ValidationFailed
 from sonara.models import ExternalRecording, ExternalRecordingIdentifier, Playlist, PlaylistEntry, User
+from sonara.services import service_keys
 
 logger = logging.getLogger(__name__)
 MB_ID_PROVIDERS = ("musicbrainz", "listenbrainz")  # both name recordings by their MusicBrainz id
@@ -89,13 +90,12 @@ def can_find_video(db: Session, rec: ExternalRecording, mb_off: bool) -> bool:
 
 def videos(db: Session, rec: ExternalRecording) -> tuple[list[dict[str, str]], str | None]:
     """The YouTube videos MusicBrainz links to this recording, and why there are none when there are none."""
-    from sonara.core.config import get_settings
     from sonara.providers.metadata import musicbrainz as mb
     from sonara.services.providers import disabled
 
     if "musicbrainz" in disabled(db):
         return [], "MusicBrainz is turned off, so Sonara can't look up music videos."
-    contact = get_settings().musicbrainz_contact
+    contact = service_keys.get("musicbrainz_contact")
     ids = _mb_ids(db, rec)
     try:
         if not ids and rec.isrc:

@@ -15,6 +15,7 @@ export const queryKeys = {
   invites: ["invites"] as const,
   settings: ["settings"] as const,
   settingsGroup: (group: AnySettingsGroup) => ["settings", group] as const,
+  serviceKeys: ["settings", "service-keys"] as const,
   libraryRoots: ["library", "roots"] as const,
   libraryBrowse: (path: string | null) => ["library", "browse", path ?? ""] as const,
   audit: (action: string) => ["audit", action] as const,

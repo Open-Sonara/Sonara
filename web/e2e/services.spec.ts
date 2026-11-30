@@ -30,6 +30,10 @@ test.describe("music services", () => {
         await expect(row).toContainText("Not set up");
         if (p.requires) await expect(row.getByTestId("provider-unavailable")).toContainText(p.requires);
         if (p.terms) await expect(row).toContainText(p.terms);
+        // Their keys are added on this page (administrators): the button goes to the service's keys under API keys.
+        if (p.id === "jamendo" || p.id === "tidal") {
+          await expect(row.getByRole("link", { name: `Add ${p.name} API keys` })).toHaveAttribute("href", `/settings/integrations#service-keys-${p.id}`);
+        }
       } else if (!p.available && p.reason) {
         await expect(row).toContainText(p.reason);
       }
@@ -42,6 +46,7 @@ test.describe("music services", () => {
       await expect(row.getByTestId("provider-limited")).toContainText("single track links");
       await expect(row.getByRole("list", { name: `What ${soundcloud.name} can do` }).getByRole("listitem")).toHaveText(soundcloud.capabilities.map((c) => (c === "artwork" ? "Artwork" : "Catalog metadata")));
       if (soundcloud.requires) await expect(row).toContainText(soundcloud.requires);
+      await expect(row.getByRole("link", { name: "Add SoundCloud API keys" })).toHaveAttribute("href", "/settings/integrations#service-keys-soundcloud");
     }
     // Phase 23: the Internet Archive and feeds, with their capabilities in plain words.
     for (const id of ["internet_archive", "feeds"]) {
@@ -62,7 +67,12 @@ test.describe("music services", () => {
     test.skip(status.configured, "This server has TIDAL credentials.");
     await page.goto("/settings/integrations?settings=tidal");
     const card = page.locator("#tidal-account");
-    await expect(card.getByTestId("tidal-account-state")).toContainText("SONARA_TIDAL_CLIENT_ID and SONARA_TIDAL_CLIENT_SECRET");
+    await expect(card.getByTestId("tidal-account-state")).toContainText("TIDAL isn’t set up on this server.");
+    // Administrators add the app's client ID and secret right here (nothing is saved by this test).
+    const keys = card.getByTestId("service-keys-tidal");
+    await expect(keys.getByRole("heading", { name: "TIDAL" })).toBeVisible();
+    await expect(keys.getByLabel("Client secret")).toHaveAttribute("type", "password");
+    await expect(keys.getByRole("button", { name: "Save TIDAL keys" })).toBeDisabled();
     await expect(card.getByRole("button", { name: /Connect TIDAL/ })).toHaveCount(0);
     // Administrators see the address the TIDAL app must list.
     await expect(card.getByTestId("tidal-redirect")).toContainText(status.redirect_uri);

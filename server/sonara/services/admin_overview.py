@@ -25,6 +25,7 @@ from sonara.models import (
     Track,
     User,
 )
+from sonara.services import service_keys
 
 
 def _count(db: Session, stmt: Any) -> int:
@@ -143,8 +144,8 @@ def export_configuration(db: Session) -> dict[str, Any]:
         "trusted_proxies": [str(n) for n in s.trusted_networks],
         "max_download_concurrency": s.max_download_concurrency,
         "worker_concurrency": s.worker_concurrency,
-        "lastfm_api_key_set": s.lastfm_api_key is not None,
-        "oidc_client_secret_set": s.oidc_client_secret is not None,
+        "lastfm_api_key_set": service_keys.get("lastfm_api_key") is not None,
+        "oidc_client_secret_set": service_keys.get("oidc_client_secret") is not None,
         "secret_key_from_environment": s.secret_key is not None,
         "setup_token_set": s.setup_token is not None,
     }

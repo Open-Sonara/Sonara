@@ -125,7 +125,10 @@ test.describe("account security", () => {
     try {
       await page.goto("/settings/sso");
       await expect(page.getByTestId("oidc-redirect-uri")).toHaveText(`${new URL(baseURL!).origin}/api/v1/auth/oidc/callback`);
-      await expect(page.getByText("SONARA_OIDC_CLIENT_SECRET")).toBeVisible();
+      // The client secret is entered on this page and saved on its own (write-only once saved); nothing is saved here.
+      const secret = page.locator("#oidc-client-secret");
+      await expect(secret.getByRole("heading", { name: "Client secret" })).toBeVisible();
+      await expect(secret.getByTestId("service-key-oidc_client_secret")).toBeVisible();
       // Turning it on without an issuer is refused with field messages.
       await page.getByRole("switch", { name: "Allow single sign-on" }).click();
       await page.getByRole("button", { name: "Save changes" }).click();

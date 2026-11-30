@@ -119,7 +119,10 @@ export function isConfigurable(provider: Pick<MusicProvider, "available" | "capa
   return !provider.available && provider.capabilities.length > 0;
 }
 
-/** Why a provider can't be used: the server's reason, else what it needs ("Needs SONARA_JAMENDO_CLIENT_ID…"). */
+/**
+ * Why a provider can't be used: the server's reason, else what it needs ("Needs a free client ID from
+ * developer.jamendo.com, added in Settings → Integrations → API keys").
+ */
 export function unavailableReason(provider: Pick<MusicProvider, "reason" | "requires">): string {
   if (provider.reason) return provider.reason;
   if (provider.requires) return `Needs ${provider.requires}`;
@@ -138,7 +141,9 @@ export function setupReason(provider: Pick<MusicProvider, "reason" | "requires">
  */
 export function limitedNote(provider: Pick<MusicProvider, "id" | "available" | "capabilities" | "requires">): string | null {
   if (!provider.available || !provider.requires || !/^for /i.test(provider.requires)) return null;
-  if (provider.id === "soundcloud" && !provider.capabilities.includes("track_search")) {
+  if (provider.id === "soundcloud") {
+    // Its `requires` stays the same once the credentials are added; then it can search, and nothing is missing.
+    if (provider.capabilities.includes("track_search")) return null;
     return "Without app credentials, only single track links work: they’re described through SoundCloud’s oEmbed.";
   }
   return "Works with what it has now; more needs setting up.";

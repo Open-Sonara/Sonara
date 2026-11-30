@@ -1,6 +1,6 @@
 """TIDAL account connections (per person, OAuth with PKCE): their own playlists, private ones included.
 
-Uses the same app as the catalog (``SONARA_TIDAL_CLIENT_ID`` / ``SONARA_TIDAL_CLIENT_SECRET``). The app must list the
+Uses the same app as the catalog (Settings → Integrations → API keys, or ``SONARA_TIDAL_CLIENT_ID`` / ``SONARA_TIDAL_CLIENT_SECRET``). The app must list the
 redirect address (``tidal_redirect_uri`` in the integrations settings, by default ``SONARA_PUBLIC_URL`` +
 ``/api/v1/integrations/tidal/callback``). Tokens are stored encrypted and only read playlists and the profile name.
 Metadata only, like the catalog.
@@ -55,7 +55,11 @@ def account(db: Session, user: User | uuid.UUID) -> ProviderAccount | None:
 def _require_configured() -> None:
     if not configured():
         raise ValidationFailed(
-            {"tidal": ["an administrator must set SONARA_TIDAL_CLIENT_ID and SONARA_TIDAL_CLIENT_SECRET"]}
+            {
+                "tidal": [
+                    "an administrator must add TIDAL's client ID and secret in Settings → Integrations → API keys"
+                ]
+            }
         )
 
 

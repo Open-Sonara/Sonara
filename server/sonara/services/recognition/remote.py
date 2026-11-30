@@ -28,9 +28,9 @@ from typing import TYPE_CHECKING, Any
 import httpx
 
 from sonara import __version__
-from sonara.core.config import get_settings
 from sonara.core.errors import Conflict, Forbidden, ValidationFailed
 from sonara.core.redis import get_redis
+from sonara.services import service_keys
 from sonara.services.analysis.decode import ffmpeg_binary
 from sonara.services.recognition.base import Candidate, RecognitionError, RecognitionUnavailable, Sample
 
@@ -227,8 +227,7 @@ class AudDProvider:
     url = "https://api.audd.io/"
 
     def configured(self) -> bool:
-        token = get_settings().audd_api_token
-        return token is not None and bool(token.get_secret_value())
+        return bool(service_keys.get("audd_api_token"))
 
     def enabled(self, cfg: RecognitionSettings) -> bool:
         return cfg.audd and self.configured()
@@ -238,10 +237,10 @@ class AudDProvider:
         return self.identify_clip(sample_clip(sample), reference_s=sample.duration_s)
 
     def identify_clip(self, clip: bytes, *, reference_s: float | None) -> list[Candidate]:
-        token = get_settings().audd_api_token
+        token = service_keys.get("audd_api_token")
         if token is None:
             return []
-        body = _post(self.url, {"api_token": token.get_secret_value(), "return": "musicbrainz,spotify,apple_music"},
+        body = _post(self.url, {"api_token": token, "return": "musicbrainz,spotify,apple_music"},
                      clip, "file", self.name)  # fmt: skip
         if body.get("status") == "error":
             error = _dict(body.get("error"))
@@ -286,10 +285,13 @@ class ACRCloudProvider:
     paid = True
 
     def configured(self) -> bool:
-        cfg = get_settings()
-        secret = cfg.acrcloud_access_secret
-        return bool(cfg.acrcloud_host and _ACR_HOST.match(cfg.acrcloud_host.strip().lower())
-                    and cfg.acrcloud_access_key and secret is not None and secret.get_secret_value())  # fmt: skip
+        host, key, secret = self.keys()
+        return bool(host and _ACR_HOST.match(host.lower()) and key and secret)
+
+    @staticmethod
+    def keys() -> tuple[str | None, str | None, str | None]:
+        return (service_keys.get("acrcloud_host"), service_keys.get("acrcloud_access_key"),
+                service_keys.get("acrcloud_access_secret"))  # fmt: skip
 
     def enabled(self, cfg: RecognitionSettings) -> bool:
         return cfg.acrcloud and self.configured()
@@ -306,17 +308,15 @@ class ACRCloudProvider:
     def identify_clip(self, clip: bytes, *, reference_s: float | None) -> list[Candidate]:
         if not self.configured():
             return []
-        cfg = get_settings()
-        assert cfg.acrcloud_host
-        assert cfg.acrcloud_access_key
-        assert cfg.acrcloud_access_secret is not None
-        key, timestamp = cfg.acrcloud_access_key.strip(), str(int(time.time()))
+        host, key, secret = self.keys()
+        assert host
+        assert key
+        assert secret
+        host, timestamp = host.lower(), str(int(time.time()))
         data = {"access_key": key, "sample_bytes": str(len(clip)), "timestamp": timestamp, "data_type": "audio",
                 "signature_version": "1",
-                "signature": self.signature(key, cfg.acrcloud_access_secret.get_secret_value(), timestamp)}  # fmt: skip
-        body = _post(
-            f"https://{cfg.acrcloud_host.strip().lower()}/v1/identify", data, clip, "sample", self.name
-        )
+                "signature": self.signature(key, secret, timestamp)}  # fmt: skip
+        body = _post(f"https://{host}/v1/identify", data, clip, "sample", self.name)
         status = _dict(body.get("status"))
         code, message = status.get("code"), _text(status.get("msg"), 300) or "unknown error"
         if code == 1001:

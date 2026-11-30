@@ -13,6 +13,7 @@ import { queryKeys } from "@/lib/api/query-keys";
 import type { EnrichmentOverview, EnrichmentStatus } from "@/lib/api/types";
 import { useCurrentUser } from "@/lib/auth/auth-provider";
 import { hasPermission } from "@/lib/auth/permissions";
+import { serviceKeysHref } from "@/lib/integrations/service-keys";
 import { ENRICHMENT_STATUS, LASTFM_STATE_TEXT, lastfmState } from "@/lib/metadata/enrichment";
 import { SettingsSection } from "./settings-section";
 
@@ -20,8 +21,8 @@ const ORDER: EnrichmentStatus[] = ["matched", "review", "pending", "no_match", "
 
 const LASTFM_ORDER: EnrichmentStatus[] = ["matched", "pending", "no_match", "error"];
 
-/** Optional Last.fm tags: not configured (key only via the environment), not selected, or on with counts. */
-function LastfmRow({ overview }: { overview: EnrichmentOverview }) {
+/** Optional Last.fm tags: not configured (no API key yet), not selected, or on with counts. */
+function LastfmRow({ overview, canAddKey }: { overview: EnrichmentOverview; canAddKey: boolean }) {
   const state = lastfmState(overview);
   return (
     <div className="grid min-w-0 gap-2 rounded-xl border bg-background/40 p-3" data-testid="lastfm-status">
@@ -39,6 +40,11 @@ function LastfmRow({ overview }: { overview: EnrichmentOverview }) {
         <span className="text-xs text-muted-foreground">Optional</span>
       </p>
       <p className="text-xs text-muted-foreground text-pretty">{LASTFM_STATE_TEXT[state]}</p>
+      {state === "not_configured" && canAddKey && (
+        <Link href={serviceKeysHref("lastfm")} className="w-fit rounded-sm py-0.5 text-xs font-medium text-brand-text underline-offset-4 hover:underline">
+          Add a Last.fm API key
+        </Link>
+      )}
       {state === "enabled" && overview.lastfm_counts && (
         <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border bg-border sm:grid-cols-4">
           {LASTFM_ORDER.map((status) => (
@@ -97,7 +103,7 @@ export function EnrichmentStatusCard() {
               </div>
             ))}
           </dl>
-          {overview.data.lastfm_key_configured !== undefined && <LastfmRow overview={overview.data} />}
+          {overview.data.lastfm_key_configured !== undefined && <LastfmRow overview={overview.data} canAddKey={hasPermission(user, "system.manage")} />}
           <p className="min-w-0 text-xs text-muted-foreground">
             Identifies itself to MusicBrainz as <code className="break-all text-foreground">{overview.data.user_agent}</code>. MusicBrainz allows about one request per
             second, so the first pass over a large library takes hours.

@@ -55,7 +55,7 @@ test.describe("recognition and duplicates", () => {
     if (summary.problem) await expect(page.getByTestId("recognition-notice-problem")).toContainText(summary.problem);
     const acoustidNotice = page.getByTestId("recognition-notice-acoustid");
     if (!summary.acoustid_configured) {
-      await expect(acoustidNotice).toContainText("SONARA_ACOUSTID_API_KEY");
+      await expect(acoustidNotice).toContainText("Settings → Integrations → API keys");
       await expect(acoustidNotice).toContainText("never required");
     } else {
       await expect(acoustidNotice).toHaveCount(0);
@@ -285,7 +285,7 @@ test.describe("recognition and duplicates", () => {
       for (const s of summary.services) {
         const row = paid.getByTestId(`recognition-service-${s.id}`);
         await expect(row).toContainText(s.name);
-        if (!s.configured) await expect(row).toContainText(s.id === "audd" ? "Not set up: SONARA_AUDD_API_TOKEN" : "Not set up: SONARA_ACRCLOUD_HOST");
+        if (!s.configured) await expect(row).toContainText(s.id === "audd" ? "Not set up: needs an API token" : "Not set up: needs a host, an access key and an access secret");
         else await expect(row).toContainText(s.enabled ? "On" : "Off in settings");
       }
 

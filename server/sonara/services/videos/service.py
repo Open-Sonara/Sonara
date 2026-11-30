@@ -39,7 +39,7 @@ from sonara.models import (
     VideoFile,
     VideoPreferences,
 )
-from sonara.services import matching
+from sonara.services import matching, service_keys
 from sonara.services.library.catalog import role_ids
 from sonara.services.library.text import fold
 from sonara.services.videos import captions, media
@@ -377,7 +377,7 @@ def musicbrainz_videos(db: Session, track: Track) -> list[str]:
         return []
     try:
         return mb.youtube_videos(
-            str(track.musicbrainz_recording_id), contact=get_settings().musicbrainz_contact
+            str(track.musicbrainz_recording_id), contact=service_keys.get("musicbrainz_contact")
         )
     except mb.MusicBrainzError as exc:
         logger.info(

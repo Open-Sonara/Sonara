@@ -7,6 +7,7 @@ import { useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import { FormAlert } from "@/components/auth/form-alert";
 import { DemoAware } from "@/components/demo/demo-reason";
+import { ServiceKeys } from "@/components/settings/service-keys";
 import { SettingsSection } from "@/components/settings/settings-section";
 import { useSettingsGroup } from "@/components/settings/use-settings-group";
 import { useDemoRestriction } from "@/lib/auth/use-demo";
@@ -24,7 +25,7 @@ import { queryKeys } from "@/lib/api/query-keys";
 import type { IntegrationSettings, TidalPlaylist, TidalStatus } from "@/lib/api/types";
 import { useCurrentUser } from "@/lib/auth/auth-provider";
 import { hasPermission } from "@/lib/auth/permissions";
-import { TIDAL_CALLBACK_PATH, TIDAL_KEYS, tidalAccountState, tidalErrorMessage, tidalPlaylistMeta, validateTidalCallback, validateTidalRedirect } from "@/lib/integrations/tidal";
+import { TIDAL_CALLBACK_PATH, TIDAL_NOT_SET_UP, tidalAccountState, tidalErrorMessage, tidalPlaylistMeta, validateTidalCallback, validateTidalRedirect } from "@/lib/integrations/tidal";
 import { linkError } from "@/lib/services/services";
 import { cn } from "@/lib/utils";
 import type { FieldErrors } from "@/lib/utils/validation";
@@ -328,11 +329,8 @@ export function TidalAccountCard({ callbackError, isAdmin }: { callbackError: st
     if (state === "not_configured") {
       body = (
         <div className="grid gap-3" data-testid="tidal-account-state">
-          <p className="text-sm text-muted-foreground text-pretty">
-            {isAdmin
-              ? `TIDAL isn’t set up on this server. It needs ${TIDAL_KEYS.join(" and ")} from an app you register at developer.tidal.com; then everyone can connect here.`
-              : `TIDAL isn’t set up on this server yet. An administrator needs to add ${TIDAL_KEYS.join(" and ")}.`}
-          </p>
+          <p className="text-sm text-muted-foreground text-pretty">{isAdmin ? TIDAL_NOT_SET_UP.admin : TIDAL_NOT_SET_UP.other}</p>
+          {isAdmin && <ServiceKeys ids={["tidal"]} />}
         </div>
       );
     } else if (state === "connected") {

@@ -26,7 +26,6 @@ from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
-from sonara.core.config import get_settings
 from sonara.core.errors import NotFound, ValidationFailed
 from sonara.core.redis import get_redis
 from sonara.core.sql import in_values
@@ -35,7 +34,7 @@ from sonara.db.session import get_sessionmaker
 from sonara.models import Album, Artist, Artwork, Track, TrackEnrichment, TrackSource, User
 from sonara.providers.metadata import lastfm
 from sonara.providers.metadata import musicbrainz as mb
-from sonara.services import matching
+from sonara.services import matching, service_keys
 from sonara.services.library import artwork as artwork_service
 from sonara.services.library.catalog import CatalogCache, prune_entities, resolve_and_apply, role_ids
 from sonara.services.library.text import fold
@@ -69,7 +68,7 @@ def config(db: Session) -> Config:
 
     enrichment = get_group(db, "library", LibrarySettings).enrichment
     background = get_group(db, "background", BackgroundSettings)
-    key = get_settings().lastfm_api_key
+    key = service_keys.get("lastfm_api_key")
     return Config(
         musicbrainz=enrichment.enabled and "musicbrainz" in enrichment.providers,
         lastfm=bool(key) and enrichment.enabled and "lastfm" in enrichment.providers,
@@ -80,7 +79,7 @@ def config(db: Session) -> Config:
         prefer_embedded_artwork=enrichment.prefer_embedded_artwork,
         refresh_days=background.metadata_refresh_days,
         thresholds=thresholds(db),
-        contact=get_settings().musicbrainz_contact,
+        contact=service_keys.get("musicbrainz_contact"),
     )
 
 

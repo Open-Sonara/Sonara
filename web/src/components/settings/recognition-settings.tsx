@@ -14,15 +14,16 @@ import { Input } from "@/components/ui/input";
 import { ErrorState } from "@/components/ui/states";
 import { Switch } from "@/components/ui/switch";
 import { formatTileCount } from "@/lib/admin/admin";
-import { duplicatesApi, recognitionApi } from "@/lib/api/endpoints";
+import { duplicatesApi, recognitionApi, serviceKeysApi, settingsApi } from "@/lib/api/endpoints";
 import { errorMessage } from "@/lib/api/errors";
 import { queryKeys } from "@/lib/api/query-keys";
 import type { DuplicateAction, DuplicateSettings, RecognitionService, RecognitionSettings } from "@/lib/api/types";
 import { useCurrentUser } from "@/lib/auth/auth-provider";
 import { hasPermission } from "@/lib/auth/permissions";
 import { DUPLICATE_ACTIONS, duplicateChoice } from "@/lib/library/duplicates";
-import { paidServiceState, paidUsageText } from "@/lib/library/recognition";
+import { paidUsageText } from "@/lib/library/recognition";
 import { fractionToPercent, percentToFraction, validateDuplicateSettings, validateRecognitionSettings } from "@/lib/library/recognition-settings";
+import { ServiceKeys, useHashScroll } from "./service-keys";
 import { PageIntro, SettingsSection } from "./settings-section";
 import { useSettingsGroup } from "./use-settings-group";
 
@@ -41,18 +42,19 @@ function SaveFooter({ dirty, saving, onReset }: { dirty: boolean; saving: boolea
   );
 }
 
-/** "Not set up on this server: SONARA_AUDD_API_TOKEN." when the summary says a paid service has no keys. */
+/** " Not set up yet." when the summary says a paid service has no keys. */
 function serviceNote(services: RecognitionService[] | undefined, id: string): string {
   const service = services?.find((s) => s.id === id);
-  if (!service || service.configured) return "";
-  return ` ${paidServiceState(service).text.replace(/^Not set up/, "Not set up on this server")}.`;
+  return service && !service.configured ? " Not set up yet." : "";
 }
 
-function RecognitionSettingsCard() {
+function RecognitionSettingsCard({ isAdmin }: { isAdmin: boolean }) {
   const settings = useSettingsGroup("recognition", validateRecognitionSettings);
   const queryClient = useQueryClient();
   const summary = useQuery({ queryKey: queryKeys.recognitionSummary, queryFn: recognitionApi.summary, staleTime: 30_000 });
   const services = summary.data?.services;
+  // Administrators add the keys right below; others are told where an administrator does.
+  const keys = isAdmin ? "API keys, below" : "Settings → Integrations → API keys";
   const value = settings.value;
   const set = (patch: Partial<RecognitionSettings>) => settings.setDraft((c) => ({ ...c, ...patch }));
   const paidOn = value ? value.audd || value.acrcloud : false;
@@ -90,19 +92,19 @@ function RecognitionSettingsCard() {
               />
               <SwitchRow
                 title="Look tracks up on AcoustID"
-                description="Only when the server has SONARA_ACOUSTID_API_KEY set. Sends the compressed fingerprint and duration, never audio. Free for non-commercial use."
+                description={`Needs an AcoustID application key (${keys}). Sends the compressed fingerprint and duration, never audio. Free for non-commercial use.${summary.data && !summary.data.acoustid_configured ? " Not set up yet." : ""}`}
                 disabled={!value.enabled}
                 control={(p) => <Switch {...p} checked={value.acoustid} disabled={!value.enabled} onCheckedChange={(acoustid) => set({ acoustid })} />}
               />
               <SwitchRow
                 title="Ask AudD"
-                description={`Paid, with your own SONARA_AUDD_API_TOKEN. Gets a 15-second clip only when your fingerprint database and AcoustID weren’t conclusive.${serviceNote(services, "audd")}`}
+                description={`Paid, with your own AudD API token (${keys}). Gets a 15-second clip only when your fingerprint database and AcoustID weren’t conclusive.${serviceNote(services, "audd")}`}
                 disabled={!value.enabled}
                 control={(p) => <Switch {...p} checked={value.audd} disabled={!value.enabled} onCheckedChange={(audd) => set({ audd })} />}
               />
               <SwitchRow
                 title="Ask ACRCloud"
-                description={`Paid, with your own SONARA_ACRCLOUD_HOST, SONARA_ACRCLOUD_ACCESS_KEY and SONARA_ACRCLOUD_ACCESS_SECRET. Asked after AudD, under the same rule.${serviceNote(services, "acrcloud")}`}
+                description={`Paid, with your own ACRCloud host and keys (${keys}). Asked after AudD, under the same rule.${serviceNote(services, "acrcloud")}`}
                 disabled={!value.enabled}
                 control={(p) => <Switch {...p} checked={value.acrcloud} disabled={!value.enabled} onCheckedChange={(acrcloud) => set({ acrcloud })} />}
               />
@@ -230,11 +232,16 @@ function FingerprintCard() {
 
 export function RecognitionSettingsPage() {
   const user = useCurrentUser();
+  const isAdmin = hasPermission(user, "system.manage");
+  // `#recognition-keys` (from the recognition page) lands on the keys once the settings above them have loaded.
+  const recognition = useQuery({ queryKey: queryKeys.settingsGroup("recognition"), queryFn: () => settingsApi.get("recognition") });
+  const keys = useQuery({ queryKey: queryKeys.serviceKeys, queryFn: serviceKeysApi.get, enabled: isAdmin });
+  useHashScroll(isAdmin && !recognition.isPending && !keys.isPending);
   return (
     <div className="grid min-w-0 gap-6">
       <PageIntro
         title="Recognition"
-        description="Identifies music by its sound with Chromaprint fingerprints: first against your own library and fingerprint database, then on AcoustID, AudD or ACRCloud when the server has their keys."
+        description="Identifies music by its sound with Chromaprint fingerprints: first against your own library and fingerprint database, then on AcoustID, AudD or ACRCloud when their keys are set."
         actions={
           <Button asChild variant="outline" size="sm">
             <Link href="/library/recognition">
@@ -243,8 +250,18 @@ export function RecognitionSettingsPage() {
           </Button>
         }
       />
-      <RecognitionSettingsCard />
-      {hasPermission(user, "system.manage") && <FingerprintCard />}
+      <RecognitionSettingsCard isAdmin={isAdmin} />
+      {isAdmin && (
+        <SettingsSection
+          id="recognition-keys"
+          className="scroll-mt-20"
+          title="API keys"
+          description="Your own keys for AcoustID, AudD and ACRCloud, saved on their own (not with the settings above). They’re also in Settings → Integrations → API keys."
+        >
+          <ServiceKeys ids={["acoustid", "audd", "acrcloud"]} />
+        </SettingsSection>
+      )}
+      {isAdmin && <FingerprintCard />}
     </div>
   );
 }

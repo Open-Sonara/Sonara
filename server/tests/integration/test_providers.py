@@ -199,7 +199,7 @@ def test_management_health_and_outages(lib: dict[str, Any], fake: FakeServices) 
     admin: ApiClient = lib["admin"]
     items = {p["id"]: p for p in admin.get("/api/v1/integrations/providers").json()["items"]}
     assert items["deezer"]["enabled"] and "audio_previews" in items["deezer"]["capabilities"]
-    assert items["tidal"]["available"] is False and "SONARA_TIDAL_CLIENT_ID" in items["tidal"]["requires"]
+    assert items["tidal"]["available"] is False and "API keys" in items["tidal"]["requires"]
     found = admin.get("/api/v1/integrations/providers/deezer/search", params={"q": "found"}).json()["items"]
     assert found[0]["title"] == "Found"
     assert admin.post("/api/v1/integrations/providers/deezer/check").json()["ok"] is True

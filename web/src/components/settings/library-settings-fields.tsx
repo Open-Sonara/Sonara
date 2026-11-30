@@ -1,9 +1,12 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { useRef } from "react";
 import { metadataApi } from "@/lib/api/endpoints";
 import { queryKeys } from "@/lib/api/query-keys";
+import { serviceKeysHref } from "@/lib/integrations/service-keys";
 import { LASTFM_KEY_MISSING } from "@/lib/metadata/enrichment";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ListTextarea } from "@/components/ui/fields";
@@ -47,6 +50,7 @@ interface Props {
 
 export function LibrarySettingsFields({ value, onChange, errors }: Props) {
   const overview = useQuery({ queryKey: queryKeys.enrichmentOverview, queryFn: metadataApi.enrichmentOverview, retry: false, staleTime: 60_000 });
+  const inSetup = usePathname()?.startsWith("/setup") ?? false;
   const templateRef = useRef<HTMLInputElement>(null);
   const preview = renderTemplatePreview(value.organization_template);
   const liveError = validateOrganizationTemplate(value.organization_template);
@@ -145,7 +149,7 @@ export function LibrarySettingsFields({ value, onChange, errors }: Props) {
           {ENRICHMENT_PROVIDERS.map((provider) => {
             const id = `provider-${provider.id}`;
             const checked = value.enrichment.providers.includes(provider.id);
-            // Last.fm needs SONARA_LASTFM_API_KEY; it can always be unticked, but only ticked once the key exists.
+            // Last.fm needs its API key (Settings → Integrations → API keys); it can always be unticked, but only ticked once the key exists.
             const keyMissing = provider.id === "lastfm" && overview.data?.lastfm_key_configured === false;
             return (
               <div key={provider.id} className="flex items-start gap-3">
@@ -168,7 +172,20 @@ export function LibrarySettingsFields({ value, onChange, errors }: Props) {
                   </Label>
                   <span id={`${id}-desc`} className="text-xs text-muted-foreground">
                     {provider.description}
-                    {keyMissing && <span className="block text-warning">{LASTFM_KEY_MISSING}</span>}
+                    {keyMissing && (
+                      <span className="block text-warning">
+                        {LASTFM_KEY_MISSING}
+                        {/* Not from the setup wizard: leaving it there would lose its place. */}
+                        {!inSetup && (
+                          <>
+                            {" "}
+                            <Link href={serviceKeysHref("lastfm")} className="font-medium text-brand-text underline underline-offset-4">
+                              Add it now
+                            </Link>
+                          </>
+                        )}
+                      </span>
+                    )}
                   </span>
                 </div>
               </div>

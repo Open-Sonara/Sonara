@@ -65,7 +65,7 @@ export function nextLookupText(nextAttemptAt: string | null, now: Date = new Dat
 
 export type LastfmState = "not_configured" | "not_selected" | "enabled";
 
-/** Last.fm needs the operator's API key in the environment and "lastfm" among the providers. */
+/** Last.fm needs an API key (Settings → Integrations → API keys, or the server's environment) and "lastfm" among the providers. */
 export function lastfmState(o: Pick<EnrichmentOverview, "lastfm_enabled" | "lastfm_key_configured">): LastfmState {
   if (!o.lastfm_key_configured) return "not_configured";
   return o.lastfm_enabled ? "enabled" : "not_selected";
@@ -73,9 +73,9 @@ export function lastfmState(o: Pick<EnrichmentOverview, "lastfm_enabled" | "last
 
 export const LASTFM_STATE_TEXT: Record<LastfmState, string> = {
   not_configured:
-    "The server operator sets the SONARA_LASTFM_API_KEY environment variable (the key is never entered here), then ticks Last.fm under Server settings → Library.",
+    "Needs a Last.fm API key (an administrator adds it in Settings → Integrations → API keys) and Last.fm ticked under Server settings → Library.",
   not_selected: "The API key is set, but Last.fm isn’t ticked among the enrichment sources in Server settings → Library.",
   enabled: "Track tags (or the artist’s) fill in moods and, for tracks without any, genres.",
 };
 
-export const LASTFM_KEY_MISSING = "Needs the SONARA_LASTFM_API_KEY environment variable on the server; ask the operator to set it.";
+export const LASTFM_KEY_MISSING = "Needs a Last.fm API key first: an administrator adds it in Settings → Integrations → API keys.";

@@ -6,9 +6,13 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 
 ### Added
 - **Sonara Desktop** support. In the new desktop app ([Open-Sonara/Sonara-Desktop](https://github.com/Open-Sonara/Sonara-Desktop), Windows first), the web UI registers with Sonara Connect as a desktop device named after the computer, and tells the app what's playing for its tray menu and taskbar buttons, whose play/pause, next and previous work like the player bar's (also while controlling another device). In a browser nothing changes.
+- **API keys on the website** (Settings → Integrations → API keys, administrators): the keys for Last.fm, AcoustID, AudD, ACRCloud, Jamendo, TIDAL (with its catalog country), SoundCloud, the MusicBrainz contact and the single sign-on client secret are entered on the page instead of in `.env`, each with what it enables and where to get one. They also appear where they're used: Recognition, Single sign-on and TIDAL's settings, and services that are "Not set up" link to them. Secrets are stored encrypted with Sonara's secret key and never shown again (Saved, with Replace and Remove). Environment variables still work and win; the page shows such a key as set by the server's environment. Before, these keys could only come from environment variables, which `docker-compose.yml` didn't pass to the containers. `GET`/`PUT /settings/service-keys`; stored in `system_settings` (`service_keys`), no migration. `SONARA_TIDAL_COUNTRY` no longer defaults to `US` in the configuration (an empty country still means US).
 
 ### Changed
 - `docker-compose.yml` turns the Sonara registry on: the official modules, themes and templates (Listening Journal, Shazam recognition, Spectrum, Midnight, Nocturne, Paper, Ultraviolet, the layout, smart playlist, organization and workflow templates) show up in Settings → Modules, Settings → Themes and the template galleries, marked Official, with nothing installed automatically. Before, the compose file didn't pass `SONARA_REGISTRY_URL`, `SONARA_REGISTRY_PUBLIC_KEY` or `SONARA_OFFICIAL_PUBLIC_KEY` to the containers, so a stack (Portainer included) couldn't turn the registry on even with them set. An empty `SONARA_REGISTRY_URL=` turns it off; a registry of your own needs its address and `SONARA_REGISTRY_PUBLIC_KEY`. Servers still on 1.1.0 list the nine workflow templates as entries they couldn't read (1.2.0 and newer show them, or say they need a newer Sonara).
+
+### Fixed
+- SoundCloud no longer shows as "Limited" in Music services once its app credentials are set.
 
 ## [1.2.0] - 2026-11-29
 

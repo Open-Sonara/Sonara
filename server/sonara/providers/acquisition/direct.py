@@ -186,7 +186,7 @@ class JamendoProvider(_Direct):
     def health(self) -> dict[str, object]:
         ready = jamendo.client_id() is not None
         return {"provider": self.id, "name": self.name, "available": ready,
-                "reason": None if ready else "Not set up: needs SONARA_JAMENDO_CLIENT_ID"}  # fmt: skip
+                "reason": None if ready else "Not set up: needs a Jamendo client ID (Settings → Integrations → API keys)"}  # fmt: skip
 
 
 # --- Internet Archive --------------------------------------------------------------------------------------------------
@@ -426,4 +426,4 @@ class SoundCloudProvider(_Direct):
     def health(self) -> dict[str, object]:
         ready = soundcloud.credentials() is not None
         return {"provider": self.id, "name": self.name, "available": ready,
-                "reason": None if ready else "Not set up: needs SONARA_SOUNDCLOUD_CLIENT_ID and SONARA_SOUNDCLOUD_CLIENT_SECRET"}  # fmt: skip
+                "reason": None if ready else "Not set up: needs SoundCloud app credentials (Settings → Integrations → API keys)"}  # fmt: skip

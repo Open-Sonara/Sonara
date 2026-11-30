@@ -128,10 +128,10 @@ export function moduleNamesFromServices(services: string[], providers: string[])
   return moduleServices.length === 1 && moduleIds.length === 1 ? { [moduleIds[0]]: moduleServices[0] } : {};
 }
 
-/** The environment variables each paid service needs. */
-export const SERVICE_KEYS: Record<string, string[]> = {
-  audd: ["SONARA_AUDD_API_TOKEN"],
-  acrcloud: ["SONARA_ACRCLOUD_HOST", "SONARA_ACRCLOUD_ACCESS_KEY", "SONARA_ACRCLOUD_ACCESS_SECRET"],
+/** What each paid service needs, added in Settings → Integrations → API keys. */
+export const SERVICE_NEEDS: Record<string, string> = {
+  audd: "an API token",
+  acrcloud: "a host, an access key and an access secret",
 };
 
 export interface ServiceState {
@@ -139,11 +139,11 @@ export interface ServiceState {
   text: string;
 }
 
-/** "Not set up: SONARA_AUDD_API_TOKEN", "On", or "Off in settings". */
+/** "Not set up: needs an API token (Settings → Integrations → API keys)", "On", or "Off in settings". */
 export function paidServiceState(service: Pick<RecognitionService, "id" | "configured" | "enabled">): ServiceState {
   if (!service.configured) {
-    const keys = SERVICE_KEYS[service.id];
-    return { tone: "neutral", text: keys ? `Not set up: ${keys.join(", ")}` : "Not set up" };
+    const needs = SERVICE_NEEDS[service.id];
+    return { tone: "neutral", text: needs ? `Not set up: needs ${needs} (Settings → Integrations → API keys)` : "Not set up" };
   }
   return service.enabled ? { tone: "good", text: "On" } : { tone: "warning", text: "Off in settings" };
 }
@@ -240,7 +240,7 @@ export function recognitionNotices(summary: RecognitionSummary): RecognitionNoti
       id: "acoustid",
       tone: "info",
       title: paid.length > 0 ? "AcoustID isn’t set up" : "Only your own fingerprint database is used",
-      body: `Sonara compares unidentified tracks with the music it already knows${paid.length > 0 ? `, then asks ${paid.join(" and ")}` : ""}. To also look them up on AcoustID, set SONARA_ACOUSTID_API_KEY to your own application key: it’s free for non-commercial use and never required. Only fingerprints are sent, never audio.`,
+      body: `Sonara compares unidentified tracks with the music it already knows${paid.length > 0 ? `, then asks ${paid.join(" and ")}` : ""}. To also look them up on AcoustID, an administrator adds an AcoustID application key in Settings → Integrations → API keys: it’s free for non-commercial use and never required. Only fingerprints are sent, never audio.`,
     });
   }
   return notices;
