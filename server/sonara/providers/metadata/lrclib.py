@@ -138,6 +138,14 @@ def get(title: str, artist: str, album: str | None, duration_s: int | None) -> R
     return _record(data) if isinstance(data, dict) and data.get("id") is not None else None
 
 
+def get_by_id(record_id: str) -> Record | None:
+    """One record by its LRCLIB id (None when LRCLIB doesn't have it)."""
+    if not record_id.isdigit():
+        return None
+    data = _get(f"get/{record_id}", {})
+    return _record(data) if isinstance(data, dict) and data.get("id") is not None else None
+
+
 def search(title: str, artist: str) -> list[Record]:
     """Up to 20 records matching the title and artist."""
     data = _get("search", {"track_name": title, "artist_name": artist})
