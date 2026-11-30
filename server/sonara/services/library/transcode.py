@@ -10,6 +10,7 @@ cache is trimmed to its size limit, least recently used first.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 import shutil
@@ -132,8 +133,20 @@ def plan(db: Session, user: User, audio: AudioFile, *, quality: str | None = Non
 
 
 def _cache_file(audio: AudioFile, p: Plan) -> Path:
-    stamp = int(audio.mtime.timestamp())
+    stamp = str(int(audio.mtime.timestamp()))
+    if audio.object_etag:  # a remote object: a new version (new ETag) never reuses an old transcode
+        stamp += "-" + hashlib.sha256(audio.object_etag.encode("utf-8")).hexdigest()[:10]
     return cache_dir() / audio.id.hex[:2] / f"{audio.id.hex}-{stamp}-{p.codec}-{p.bitrate_kbps}.{p.extension}"
+
+
+def cached(audio: AudioFile, p: Plan) -> Path | None:
+    """The transcode for this plan when it's already cached (marked as just used), else None. Lets remote files be
+    served from the transcode cache without fetching the original."""
+    target = _cache_file(audio, p)
+    if not target.exists():
+        return None
+    os.utime(target)  # most recently used
+    return target
 
 
 def ffmpeg_binary() -> str | None:

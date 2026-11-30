@@ -547,6 +547,8 @@ Remote libraries (Phase 31) are scanned from a listing of their bucket: see [Sto
 
 `loudness` (null when unknown) is the gain for volume normalization. It comes from ReplayGain tags when the file has them (`source: "replaygain"`); otherwise it is `-18 − lufs` from local analysis (`source: "analysis"`, the ReplayGain 2.0 target). `lyrics` ∈ `unknown` | `available` (plain) | `synced` | `none` (instrumental or nothing found). `has_video` is true when a confirmed music video is linked.
 
+`availability` (Phase 31) is added on servers with an enabled remote storage location, wherever tracks are listed (track lists, albums, playlists, search, the queue, history, recommendations): `available` (a copy can be read now), `cached` (only this server's cache of a remote file can), `unavailable` (every copy is on a location that can't be reached right now; nothing is deleted and it plays again when the location is back), `archived` (only copies that need a restore) or `missing`. It costs one query per response. On servers that store everything locally the field is left out and costs no query (a cached check every 30 seconds), so clients there behave as before. Parts of a compilation don't carry it.
+
 - `GET /tracks?sort=title|added&album_id=&artist_id=&genre_id=&uncategorized=&era=&mood_id=&tag_id=&language=&limit=&cursor=` → paginated `Track`. With `ids=…` (repeatable, up to 200) it returns exactly those tracks in that order instead (unknown or hidden ids are left out). `genre_id` includes sub-genres; `uncategorized=true` lists tracks without any genre; `era` is `before-1950`, a decade such as `1990s`, or `unknown`; `mood_id` takes a mood or activity; `language` a BCP 47 code (`zxx` instrumental).
 - `GET /tracks/{id}` → `Track`.
 - `GET /albums?sort=title|added|year|artist&artist_id=&genre_id=&era=&limit=&cursor=` → paginated `Album` = `{ id, title, artist: {id, name}, year, album_type, compilation, track_count, duration_ms, artwork_url, added_at }`. `sort=artist` is not cursor-paginated. With `ids=…&ids=…` (up to 50) → exactly those albums, in the order given (unknown ids are left out), without paging.
@@ -765,7 +767,10 @@ The match becomes the track's `musicbrainz` source: verified matches rank as `au
   - `formats` lists the codecs the client can play (`flac,opus,aac,mp3`, …). Without it, the codecs every mainstream browser plays are assumed. When the configured codec isn't listed, the first listed one of `opus`, `aac`, `mp3` is used.
   - Transcodes are cached under `<cache>/transcode` per file version, codec and bitrate. Concurrent requests share one FFmpeg run, and later requests (including range requests) are served from the cache. The cache is trimmed hourly to `transcoding.cache_limit_gb`, least recently used first.
   - Headers: `X-Sonara-Transcoded: opus; 160 kbps` on a transcode. `X-Sonara-Transcode-Unavailable: true` when transcoding failed or FFmpeg is missing and the original was sent instead. If the client can't play the original either, the response is `503`.
+  - `HEAD` answers with the same headers and no body.
+  - **Files on remote storage** (Phase 31, see "Storage" → "Streaming remote files") keep this contract: ranges, `206`, `416`, `ETag` and `If-Range` work the same. A location set to stream direct answers `307` to a short-lived link instead; `proxy=1` never redirects. When no copy can be read the answer is `503 media_unavailable` with `details.reason` (`unavailable`, `missing` or `budget`), or `409 media_archived` (`details.reason: "archived"`, and `details.restore: { in_progress, expires_at }` when a restore is known).
 - `GET /tracks/{id}/stream-info` (same parameters, `library.stream`) → `{ url, transcoded, quality, codec, bitrate_kbps, lossless, sample_rate_hz, reason }`. It describes what the stream request would send, without sending it, for quality badges. `url` is the stream URL with the same parameters; `reason` is a short explanation such as `"original file"`, `"standard quality"` or `"FLAC can't be played here"`.
+  - On servers with an enabled remote storage location (Phase 31) it adds `delivery` ∈ `local` | `cached` (this server's cache of a remote file) | `proxied` (a remote file sent through Sonara) | `direct` (a redirect to a short-lived link), `availability` (as in track summaries) and, for `storage.manage`, `location: { id, name, tier }` of the copy that would be used. It never contacts a storage provider: the database, the locations' health and the cache index decide. When nothing can be read it answers like the stream would (`503 media_unavailable` / `409 media_archived`). Players use it to recover from a failed stream: retry a `direct` stream with `proxy=1`, skip an `unavailable` or `archived` one.
 - `GET /artwork/{id}?size=64|128|256|512` (`library.view`) — WebP thumbnail of the nearest size ≥ the request (or the largest available); without `size` the original image. Responses are immutable (`Cache-Control: private, max-age=31536000, immutable`).
 
 ## Lyrics ✅
@@ -1241,9 +1246,10 @@ Audio-only playback never depends on videos.
 - `DELETE /tracks/{id}/videos/{video_id}` (`metadata.edit`) → `204`.
 - `GET /videos/review` (`metadata.edit`) → `{ items: [{ track_id, title, videos: [Link] }] }` — suggestions, best first.
 - `GET /videos/{id}` → `Video`.
-- `GET /videos/{id}/stream?quality=original|1080p|720p|480p` (`library.stream`) → the file with `Range` support.
+- `GET /videos/{id}/stream?quality=original|1080p|720p|480p&proxy=` (`library.stream`; also `HEAD`) → the file with `Range` support.
   - `202 { preparing, retry_after_s }` while a converted copy is made.
   - `409` when it needs converting but FFmpeg is missing or conversion is off.
+  - A video on a storage location (Phase 31) streams through Sonara with ranges, or answers `307` to a short-lived link when the location streams direct (`proxy=1` prevents that). Converted copies are made from a staged download and kept locally. `503 media_unavailable` when the location can't be reached or the object is gone (`details.reason`), `409 media_archived` when it's archived.
 - `POST /videos/upload` multipart `file`, optional `track_id` (`metadata.edit`) → `201 Video`. Limited by `max_upload_mb` (`422`) and `quota_gb` (`409`).
 - `GET /videos/{id}/captions` (`library.stream`) → `{ items: [Caption] }`.
 - `GET /videos/{id}/captions/{caption_id}.vtt` (`library.stream`) → `text/vtt`.
@@ -2400,6 +2406,42 @@ Routes:
 - `POST /storage/locations/{id}/events-token` → `{ "url" }`: the address a provider sends bucket notifications to (`SONARA_PUBLIC_URL` + `/api/v1/storage/locations/{id}/events?token=…`). It's shown once; only a hash is kept, and a new one replaces the old.
 - `POST /storage/locations/{id}/cors` → `{ "ok", "detail" }`. Lets the bucket answer GET and HEAD (with `Range`) from `SONARA_PUBLIC_URL`'s origin, for direct streaming with Web Audio, keeping the bucket's other CORS rules. `ok: false` says why when the provider can't, the location is read-only, or `SONARA_PUBLIC_URL` isn't set.
 - `GET /storage/media-origins` (any signed-in user) → `{ "origins": ["https://my-music.s3.eu-west-1.amazonaws.com"] }`: the origins direct streaming would send browsers to, for the gateway's `SONARA_CSP_MEDIA_ORIGINS`.
+- `POST /storage/locations/{id}/direct-check` → `{ "url", "expires_at" }`: see "Media origins and the direct playback check".
+
+### Streaming remote files
+`GET /tracks/{id}/stream` (see "Streaming & artwork") works the same for files on remote locations. Its copies are tried in order: the copy preferred for streaming (if its location is healthy), this server's cache, the primary copy, other copies by location priority, backup copies last. A copy whose location is down (circuit open, connection failed), whose object is archived or gone, is skipped for the next one; a provider outage never marks a file missing.
+- **Local copies and cache hits** are sent as files, exactly like local libraries.
+- **Direct**: when the copy's location has `streaming_mode: "direct"` (or `"auto"` and the client can play the original, per `formats`), it can make temporary links, nothing needs transcoding and the request has no `proxy=1`, the answer is `307` to a link valid for the location's `url_expiry_s`, with `Cache-Control: no-store`. Permissions (`library.stream`, and a restricted person's hidden tracks: `404`) are checked before anything is signed. `HEAD` is never redirected. A link that has expired is recovered by requesting the stream URL again, which signs a new one.
+- **Proxied** otherwise: the request's `Range` goes to the provider as is (`206` with `Content-Range`, `416` with `Content-Range: bytes */<size>` for ranges outside the object, several ranges coalesced into one), with `Accept-Ranges: bytes`, the object's `ETag` and `Last-Modified`, and `If-Range` against them. The body is read a few chunks ahead of the client (at most 8 chunks of 256 KiB per stream) and the provider connection is closed when the client goes away or stops reading for a minute. If the provider fails mid-stream, the response ends early and the client continues with a `Range` request.
+- **Transcoding** a remote file never redirects: a transcode already in the cache is sent without touching the provider; otherwise the file is read from this server's cache (when the location's cache policy keeps files) or downloaded to `data_dir/cache/staging` (up to `storage.staging_max_gb`), transcoded, and the staged copy removed. A new version of the object (another ETag) gets a new transcode. FFmpeg only ever reads local files.
+- Parts of compilations and Rewind quiz clips are cut from a cached or staged copy the same way.
+- Direct streaming with the web player needs two things in the browser: the gateway's `SONARA_CSP_MEDIA_ORIGINS` must list the location's origin, and the bucket's CORS must allow GET and HEAD from Sonara's address (`POST /storage/locations/{id}/cors`), because the player reads audio through Web Audio. When either is missing the player retries once with `proxy=1`.
+
+### Track storage
+`GET /tracks/{id}/storage` (`storage.manage`) → where a track's file is: its primary copy, its other copies and its cache entry. It reads the database and the locations' health only.
+```json
+{ "availability": "available",
+  "primary": { "id": null, "location": { "id": "uuid", "name": "B2 archive", "tier": "cold", "kind": "s3" },
+               "key": "Artist/Album/01 Song.flac", "role": "primary", "state": "present", "size_bytes": 41234567,
+               "verified_at": null, "verify_ok": null, "preferred": false, "archived": false, "restore": null },
+  "copies": [ { "id": "uuid", "location": { "id": "uuid", "name": "NAS", "tier": "hot", "kind": "local" },
+                "key": "music/01 Song.flac", "role": "replica", "state": "present", "size_bytes": 41234567,
+                "verified_at": "…", "verify_ok": true, "preferred": true, "archived": false, "restore": null } ],
+  "cache": { "state": "ready", "pinned": false, "size_bytes": 41234567, "last_access_at": "…" } }
+```
+- `primary.id` is null (the primary isn't a stored copy row). `role` ∈ `primary`, `secondary`, `backup`, `replica`, `archive`; `state` ∈ `copying`, `present`, `missing`, `archived`, `restoring`, `failed`, `deleted` (deleted copies aren't listed). The primary's `verified_at`/`verify_ok` come from its latest integrity check.
+- `archived` is true for copies that need a restore before they can be read; `restore: { in_progress, expires_at }` is shown only when a restore was requested and the provider reports it.
+- `cache` is null when the file isn't in this server's cache. `404` for tracks without a file of their own (parts of compilations).
+
+### Provider events
+`POST /storage/locations/{id}/events?token=…` (no sign-in: the secret token authenticates) — bucket notifications for a location that holds a library, so changes show up without waiting for the next scan. The address comes from `POST /storage/locations/{id}/events-token` (shown once).
+- Accepts the S3 event JSON that MinIO, Ceph and Amazon S3 (through a webhook bridge) send: `Records[]` with `eventName` `ObjectCreated:*` or `ObjectRemoved:*` (MinIO's `s3:` prefix too) and the URL-encoded `s3.object.key`. Each distinct key inside the location's prefix queues a single-object scan (`library.scan_object`); the scan checks the object itself, so a removal marks a file missing only when the object is really gone. Keys outside the prefix, other buckets, folder markers and Sonara's `.sonara-test/` objects are ignored, and so are test events.
+- Accepts the Amazon SNS envelope (any content type): a `SubscriptionConfirmation` is confirmed by visiting its `SubscribeURL` only when that is `https://sns.<region>.amazonaws.com/…` (no redirects followed); a `Notification`'s `Message` is read as above.
+- → `200 { "queued", "ignored" }` (plus `"confirmed": true` for a subscription). `401` for a wrong token or an unknown location (the same answer), `429` after repeated wrong tokens from one address or more than 600 notifications a minute for one location, `413` above 1 MB, `400` for a body that isn't a notification.
+
+### Media origins and the direct playback check
+- `GET /storage/media-origins` (any signed-in user) → `{ "origins": [...] }`: for every enabled location that streams `direct` or `auto` and can make temporary links, the scheme, host and port its links point to. Put them, space-separated, in the gateway's `SONARA_CSP_MEDIA_ORIGINS`; the location page shows the exact value.
+- `POST /storage/locations/{id}/direct-check` → `{ "url", "expires_at" }`: a temporary link (valid for the location's `url_expiry_s`) to a short silent WAV, `.sonara-test/direct-check.wav`, uploaded the first time (read-only locations answer `409` until one is put there by hand). The browser plays it in an `<audio>` element to learn whether direct playback works from this page: the CSP and the bucket's CORS together. `409 not_supported` for locations that can't make temporary links (they always stream through Sonara). Refused to demo guests.
 
 ### Remote libraries
 A library on a remote location (`POST /library/roots` with `storage_location_id`, see [Library roots](#library-roots--librarymanage-read-with-libraryview)) behaves like a folder library, with these differences:

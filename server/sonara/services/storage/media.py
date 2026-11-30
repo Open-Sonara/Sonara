@@ -27,17 +27,18 @@ import uuid
 from collections.abc import Callable, Collection, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path, PurePosixPath
 from typing import Any, BinaryIO, Literal
 
-from sqlalchemy import exists, func, select
+from sqlalchemy import exists, func, or_, select
 from sqlalchemy.orm import Session
 
-from sonara.core.errors import PathNotAllowed, SonaraError
+from sonara.core.errors import Forbidden, PathNotAllowed, SonaraError
 from sonara.core.paths import safe_join, sanitize_component
 from sonara.models import (
     AudioFile,
+    CacheEntry,
     LibraryRoot,
     MediaAssetLocation,
     StorageLocation,
@@ -320,16 +321,25 @@ def availability_map(db: Session, audio_file_ids: Collection[uuid.UUID]) -> dict
                MediaAssetLocation.state.in_(("archived", "restoring")))
         .correlate(AudioFile).scalar_subquery()
     )  # fmt: skip
+    # A ready cache entry of the current version (the stream builder): such a file still plays during an outage.
+    cached_copy = (
+        select(func.count()).select_from(CacheEntry)
+        .where(CacheEntry.asset_type == "audio", CacheEntry.asset_id == AudioFile.id, CacheEntry.state == "ready",
+               or_(CacheEntry.expires_at.is_(None), CacheEntry.expires_at > func.now()),
+               or_(CacheEntry.source_etag.is_(None), AudioFile.object_etag.is_(None),
+                   CacheEntry.source_etag == AudioFile.object_etag))
+        .correlate(AudioFile).scalar_subquery()
+    )  # fmt: skip
     rows = db.execute(
         select(AudioFile.id, AudioFile.status, LibraryRoot.path, StorageLocation.id, StorageLocation.enabled,
-               StorageLocation.health_status, present_copy, archived_copy)
+               StorageLocation.health_status, present_copy, archived_copy, cached_copy)
         .join(LibraryRoot, LibraryRoot.id == AudioFile.library_root_id)
         .join(StorageLocation, StorageLocation.id == LibraryRoot.storage_location_id)
         .where(AudioFile.id.in_(ids))
     ).all()  # fmt: skip
     open_cache: dict[uuid.UUID, bool] = {}
     out: dict[uuid.UUID, str] = {}
-    for file_id, status, root_path, loc_id, enabled, health_status, n_copies, n_archived in rows:
+    for file_id, status, root_path, loc_id, enabled, health_status, n_copies, n_archived, n_cached in rows:
         remote = str(root_path).startswith(REMOTE_ROOT_PREFIX)
         if remote:
             if loc_id not in open_cache:
@@ -341,6 +351,8 @@ def availability_map(db: Session, audio_file_ids: Collection[uuid.UUID]) -> dict
             primary_ok = status == "present"
         if primary_ok or n_copies:
             out[file_id] = "available"
+        elif remote and n_cached:
+            out[file_id] = "cached"
         elif n_archived:
             out[file_id] = "archived"
         elif status == "missing":
@@ -859,6 +871,265 @@ def rewrite_file[T](db: Session, audio: AudioFile, edit: Callable[[Path], T]) ->
         shutil.rmtree(workdir, ignore_errors=True)
 
 
+# --- streaming (stream builder, contract §11) ---------------------------------------------------------------------
+#
+# Remote copies stream either **direct** (a 307 to a short-lived link to the object, made only after the caller's
+# permissions were checked) or **proxied** (through the API with range support, :mod:`storage.proxy`). Local copies
+# and cache hits are sent as files, exactly as before. Copies are tried in ``copies(purpose="stream")`` order: a copy
+# whose provider is down, whose object is archived or gone, is skipped for the next one.
+
+MIN_URL_EXPIRY_S, MAX_URL_EXPIRY_S = 30, 604800
+Delivery = Literal["local", "cached", "proxied", "direct"]
+
+
+@dataclass(frozen=True)
+class PresignedLink:
+    url: str
+    expires_at: datetime
+    location: StorageLocation
+
+
+def media_type_of(audio: AudioFile) -> str:
+    from sonara.services.library.streaming import media_type
+
+    return media_type(audio)
+
+
+def url_expiry(location: StorageLocation) -> int:
+    return max(MIN_URL_EXPIRY_S, min(int(location.url_expiry_s or 300), MAX_URL_EXPIRY_S))
+
+
+def require_stream(user: Any) -> None:
+    """Temporary links are made only for people allowed to stream (checked again here, whatever the caller did)."""
+    if user is None or not user.has_permission("library.stream"):
+        raise Forbidden("You do not have permission to do that.", details={"missing": ["library.stream"]})
+
+
+def direct_mode(location: StorageLocation, *, playable: bool) -> bool:
+    """Whether the location's streaming mode sends clients to the object itself: ``direct`` always, ``auto`` when
+    the client can play the original."""
+    return location.streaming_mode == "direct" or (location.streaming_mode == "auto" and playable)
+
+
+def _playable(audio: AudioFile, formats: Collection[str] | None) -> bool:
+    from sonara.services.library.streaming import BROWSER_PLAYABLE
+
+    return audio.codec in (formats if formats is not None else BROWSER_PLAYABLE)
+
+
+def direct_allowed(
+    db: Session,
+    copy: Copy,
+    audio: AudioFile,
+    *,
+    formats: Collection[str] | None = None,
+    capabilities: Collection[str] | None = None,
+) -> bool:
+    """Whether a remote copy streams direct (the caller has already ruled out transcoding and ``proxy=1``). Reads the
+    database only: the location's mode and whether it can make temporary links."""
+    if (
+        not copy.remote
+        or not copy.readable
+        or not direct_mode(copy.location, playable=_playable(audio, formats))
+    ):
+        return False
+    caps = capabilities if capabilities is not None else registry.capabilities_for(db, copy.location)
+    return "presigned_urls" in {str(c) for c in caps}
+
+
+def stream_object(
+    db: Session,
+    location: StorageLocation,
+    key: str,
+    request: Any,
+    *,
+    user: Any,
+    media_type: str,
+    size: int | None = None,
+    etag: str | None = None,
+    last_modified: datetime | None = None,
+    allow_direct: bool = True,
+    playable: bool = True,
+    headers: dict[str, str] | None = None,
+) -> Any:
+    """One remote object as a response: a ``307`` to a temporary link when the location streams direct (GET only;
+    ``allow_direct`` False for ``proxy=1``), otherwise proxied with ranges. Raises :class:`StorageError` when the
+    object can't be read, before anything is sent."""
+    from starlette.responses import RedirectResponse
+
+    from sonara.services.storage import proxy
+
+    adapter = registry.adapter_for(db, location, foreground=True)
+    if (
+        allow_direct
+        and request.method == "GET"
+        and direct_mode(location, playable=playable)
+        and adapter.supports("presigned_urls")
+    ):
+        require_stream(user)
+        url = adapter.presign(key, expires_s=url_expiry(location), content_type=media_type)
+        return RedirectResponse(url, status_code=307, headers={"Cache-Control": "no-store"})
+    return proxy.respond(adapter, key, request, size=size, etag=etag, last_modified=last_modified,
+                         media_type=media_type, headers=headers)  # fmt: skip
+
+
+def _restore_info(db: Session, found: list[Copy]) -> dict[str, Any] | None:
+    for c in found:
+        if not c.archived or c.copy_id is None:
+            continue
+        row = db.get(MediaAssetLocation, c.copy_id)
+        if row is not None and (row.state == "restoring" or row.restore_requested_at is not None):
+            expires = row.restore_expires_at.isoformat() if row.restore_expires_at else None
+            return {"in_progress": row.state == "restoring", "expires_at": expires}
+    return None
+
+
+def nothing_readable(
+    db: Session, audio: AudioFile, found: list[Copy], *, reason: str | None = None
+) -> MediaUnavailable:
+    """The error for a file none of whose copies can be read now (503, or 409 with restore details if archived)."""
+    why = reason or _reason(found, audio)
+    return MediaUnavailable(why, restore=_restore_info(db, found) if why == "archived" else None)
+
+
+def stream_response(
+    db: Session,
+    audio: AudioFile,
+    request: Any,
+    *,
+    user: Any,
+    formats: Collection[str] | None = None,
+    allow_direct: bool = True,
+    headers: dict[str, str] | None = None,
+    found: list[Copy] | None = None,
+) -> Any:
+    """The audio file's original bytes as a response (no transcoding): the first readable copy wins. Local copies and
+    cache hits are files; remote copies stream direct or proxied (:func:`stream_object`), failing over to the next
+    copy when their provider is down or the object is archived or gone. Raises :class:`MediaUnavailable` when no
+    copy can be read."""
+    from starlette.responses import FileResponse
+
+    found = found if found is not None else copies(db, audio, purpose="stream")
+    media_type = media_type_of(audio)
+    base = {"Cache-Control": "private, max-age=3600", "Accept-Ranges": "bytes", **(headers or {})}
+    playable = _playable(audio, formats)
+    reason: str | None = None
+    for c in found:
+        if not c.readable:
+            continue
+        if c.local_path is not None:
+            if _local_exists(c.local_path):
+                return FileResponse(
+                    c.local_path, media_type=media_type, headers=base, content_disposition_type="inline"
+                )
+            continue
+        try:
+            return stream_object(db, c.location, c.key, request, user=user, media_type=media_type, size=c.size,
+                                 etag=c.etag, last_modified=audio.mtime if c.role == "primary" else None,
+                                 allow_direct=allow_direct, playable=playable, headers=base)  # fmt: skip
+        except ObjectArchived:
+            reason = "archived"
+        except StorageError as exc:
+            logger.info("copy not streamed; trying the next one",
+                        extra={"audio_file_id": str(audio.id), "location_id": str(c.location.id), "error": exc.code})  # fmt: skip
+    raise nothing_readable(db, audio, found, reason=reason)
+
+
+def presigned_url(
+    db: Session, audio: AudioFile, *, user: Any, formats: Collection[str] | None = None
+) -> PresignedLink | None:
+    """The temporary link direct streaming would send ``user`` to, or None when the file doesn't stream direct (a
+    local or cached copy comes first, the location is proxied, or it can't make links). Checks ``library.stream``
+    before anything is signed."""
+    require_stream(user)
+    for c in copies(db, audio, purpose="stream"):
+        if not c.readable:
+            continue
+        if c.local_path is not None:
+            if _local_exists(c.local_path):
+                return None
+            continue
+        if not direct_allowed(db, c, audio, formats=formats):
+            return None
+        expires = url_expiry(c.location)
+        url = registry.adapter_for(db, c.location, foreground=True).presign(
+            c.key, expires_s=expires, content_type=media_type_of(audio)
+        )
+        return PresignedLink(
+            url=url, expires_at=datetime.now(UTC) + timedelta(seconds=expires), location=c.location
+        )
+    return None
+
+
+DIRECT_CHECK_KEY = ".sonara-test/direct-check.wav"
+
+
+def silent_wav(seconds: float = 0.5, rate: int = 22050) -> bytes:
+    """A short silent WAV (mono, 16-bit), made in memory: every browser plays it."""
+    import wave
+
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(b"\x00\x00" * int(rate * seconds))
+    return buffer.getvalue()
+
+
+def direct_check(db: Session, location: StorageLocation) -> PresignedLink:
+    """A temporary link to a short silent WAV on ``location`` (uploaded once as :data:`DIRECT_CHECK_KEY`), for the
+    browser to try direct playback: the page's CSP and the bucket's CORS together, as the player would meet them."""
+    from sonara.services.storage.base import NotSupported
+
+    adapter = registry.adapter_for(db, location, foreground=True)
+    if not adapter.supports("presigned_urls"):
+        raise NotSupported("This location can't make temporary links, so it can only stream through Sonara.",
+                           location_id=location.id)  # fmt: skip
+    try:
+        adapter.head(DIRECT_CHECK_KEY)
+    except ObjectNotFound:
+        if location.mode == "read_only":
+            raise ReadOnlyLocation("The location is read-only, so Sonara can't upload the test file. Upload any "
+                                   f"short WAV as “{DIRECT_CHECK_KEY}” in it and try again.",
+                                   location_id=location.id) from None  # fmt: skip
+        data = silent_wav()
+        with contextlib.suppress(PreconditionFailed):  # uploaded meanwhile by another check
+            adapter.write_stream(DIRECT_CHECK_KEY, [data], size=len(data), content_type="audio/wav")
+    expires = url_expiry(location)
+    url = adapter.presign(DIRECT_CHECK_KEY, expires_s=expires, content_type="audio/wav")
+    return PresignedLink(
+        url=url, expires_at=datetime.now(UTC) + timedelta(seconds=expires), location=location
+    )
+
+
+@contextmanager
+def staged_object(
+    db: Session, location: StorageLocation, key: str, *, size: int | None = None, foreground: bool = False
+) -> Iterator[Path]:
+    """One object of ``location`` downloaded into the staging folder for the ``with`` block (media other than audio
+    files that FFmpeg needs locally, such as videos), then removed. Bounded by ``storage.staging_max_gb``; raises
+    :class:`MediaUnavailable` when it can't be downloaded."""
+    staging = config.staging_dir()
+    if _staging_used(staging) + int(size or 0) > config.settings(db).staging_max_gb * 1024**3:
+        raise MediaUnavailable("budget", "The staging folder for remote files is full; try again shortly.")
+    workdir = staging / uuid.uuid4().hex
+    workdir.mkdir(parents=True, exist_ok=True)
+    target = workdir / _staging_name(key)
+    try:
+        try:
+            objects.get_to_file(db, location, key, target, foreground=foreground)
+        except ObjectArchived as exc:
+            raise MediaUnavailable("archived") from exc
+        except ObjectNotFound as exc:
+            raise MediaUnavailable("missing", "The file is missing from its storage location.") from exc
+        except StorageError as exc:
+            raise MediaUnavailable("unavailable") from exc
+        yield target
+    finally:
+        shutil.rmtree(workdir, ignore_errors=True)
+
+
 def delete_primary(db: Session, audio: AudioFile, *, actor: User | None = None, reason: str) -> None:
     """Delete a remote library file's object because a person explicitly asked for it (a duplicate merge that removes
     files, a compilation's "remove the original", undoing an Inbox import). Audited; refused for read-only
@@ -871,17 +1142,94 @@ def delete_primary(db: Session, audio: AudioFile, *, actor: User | None = None, 
                    size=audio.size_bytes)  # fmt: skip
 
 
+# --- the storage of one file (GET /tracks/{id}/storage) -------------------------------------------------------------
+
+
+def _location_ref(db: Session, location: StorageLocation) -> dict[str, Any]:
+    provider = _provider(db, location)
+    return {"id": location.id, "name": location.name, "tier": location.tier,
+            "kind": provider.kind if provider else "local"}  # fmt: skip
+
+
+def _primary_state(audio: AudioFile, archived: bool) -> str:
+    if audio.status == "missing":
+        return "missing"
+    if audio.status != "present":
+        return "failed"
+    return "archived" if archived else "present"
+
+
+def storage_detail(db: Session, audio: AudioFile, *, actor: Any) -> dict[str, Any]:
+    """Where an audio file's bytes are: its primary copy, its other copies (any state but deleted) and its cache
+    entry, for people with ``storage.manage``. Reads the database and the circuit state only."""
+    from sonara.models import StorageIntegrityCheck
+
+    if actor is None or not actor.has_permission("storage.manage"):
+        raise Forbidden("You do not have permission to do that.", details={"missing": ["storage.manage"]})
+    primary = _primary(db, audio)
+    check = db.scalar(select(StorageIntegrityCheck).where(
+        StorageIntegrityCheck.asset_type == "audio", StorageIntegrityCheck.asset_id == audio.id,
+        StorageIntegrityCheck.location_id == primary.location.id, StorageIntegrityCheck.result != "skipped",
+    ).order_by(StorageIntegrityCheck.checked_at.desc()).limit(1))  # fmt: skip
+    primary_out = {
+        "id": None, "location": _location_ref(db, primary.location), "key": audio.relative_path, "role": "primary",
+        "state": _primary_state(audio, primary.archived), "size_bytes": audio.size_bytes,
+        "verified_at": check.checked_at if check else None, "verify_ok": (check.result == "ok") if check else None,
+        "preferred": False, "archived": primary.archived, "restore": None,
+    }  # fmt: skip
+    rows = list(db.scalars(select(MediaAssetLocation).where(
+        MediaAssetLocation.asset_type == "audio", MediaAssetLocation.asset_id == audio.id,
+        MediaAssetLocation.state != "deleted").order_by(MediaAssetLocation.created_at)))  # fmt: skip
+    copies_out: list[dict[str, Any]] = []
+    for row in rows:
+        location = db.get(StorageLocation, row.location_id)
+        if location is None:
+            continue
+        archived = row.state in ("archived", "restoring") or (
+            row.state == "present"
+            and _archived_class(db, location, row.storage_class)
+            and not (row.restore_expires_at and row.restore_expires_at > datetime.now(UTC))
+        )
+        restore = None
+        if row.state == "restoring" or row.restore_requested_at is not None:
+            restore = {"in_progress": row.state == "restoring", "expires_at": row.restore_expires_at}
+        copies_out.append({
+            "id": row.id, "location": _location_ref(db, location), "key": row.object_key, "role": row.role,
+            "state": row.state, "size_bytes": row.size_bytes, "verified_at": row.verified_at,
+            "verify_ok": row.verify_ok, "preferred": row.preferred_for_streaming, "archived": archived,
+            "restore": restore,
+        })  # fmt: skip
+    entry = db.scalar(
+        select(CacheEntry).where(CacheEntry.asset_type == "audio", CacheEntry.asset_id == audio.id)
+    )
+    cache_out = (
+        {"state": entry.state, "pinned": entry.pinned, "size_bytes": entry.size_bytes,
+         "last_access_at": entry.last_access_at}
+        if entry is not None else None
+    )  # fmt: skip
+    return {
+        "availability": availability(db, audio),
+        "primary": primary_out,
+        "copies": copies_out,
+        "cache": cache_out,
+    }
+
+
 __all__ = [
     "BACKGROUND_PURPOSES",
     "REMOTE_ROOT_PREFIX",
     "Copy",
     "MediaUnavailable",
+    "PresignedLink",
     "StoredObject",
     "availability",
     "availability_map",
     "check_writable",
     "copies",
     "delete_primary",
+    "direct_allowed",
+    "direct_check",
+    "direct_mode",
     "fetch_to",
     "free_bytes",
     "invalidate_remote_flag",
@@ -889,15 +1237,22 @@ __all__ = [
     "local_file",
     "local_root_path",
     "move_within",
+    "nothing_readable",
     "object_info",
     "open_reader",
+    "presigned_url",
     "remote_enabled",
     "remote_location_of",
     "remote_root_path",
+    "require_stream",
     "rewrite_file",
     "root_location",
     "scan_adapter",
+    "staged_object",
+    "storage_detail",
     "store_new",
+    "stream_object",
+    "stream_response",
     "unique_key",
     "write_sidecar",
 ]

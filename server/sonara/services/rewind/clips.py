@@ -17,7 +17,6 @@ import os
 import subprocess
 import sys
 import uuid
-from collections.abc import Iterator
 from dataclasses import replace
 from pathlib import Path
 
@@ -50,30 +49,6 @@ def _plan(db: Session, user: User, audio: AudioFile, *, quality: str | None, bit
                    reason="quiz clip", media_type=media_type, extension=extension)  # fmt: skip
 
 
-def _audio(db: Session, track: Track) -> tuple[AudioFile, Path | None]:
-    """The track's primary file and its path: the path in a folder library, None in a remote one."""
-    from sonara.services.storage import media
-
-    audio = db.get(AudioFile, track.primary_audio_file_id) if track.primary_audio_file_id else None
-    if audio is not None and media.is_remote_root(audio.library_root):
-        if audio.status != "present":
-            raise NotFound("The audio file for this track is not available.")
-        return audio, None
-    target = streaming.resolve(db, track)
-    return target.audio_file, target.path
-
-
-@contextlib.contextmanager
-def _source(db: Session, audio: AudioFile, path: Path | None) -> Iterator[Path]:
-    from sonara.services.storage import media
-
-    if path is not None:
-        yield path
-        return
-    with media.local_file(db, audio, purpose="clip") as staged:
-        yield staged
-
-
 def clip_file(db: Session, user: User, quiz: RewindQuiz, index: int, *, quality: str | None = None,
               bitrate: int | None = None, accept: set[str] | None = None,
               device_id: uuid.UUID | None = None) -> tuple[Path, str]:  # fmt: skip
@@ -94,7 +69,7 @@ def clip_file(db: Session, user: User, quiz: RewindQuiz, index: int, *, quality:
             raise NotFound("The music of this question is no longer in the library.")
         start_s += virtual.start_ms / 1000
         track = source
-    audio, source_path = _audio(db, track)
+    audio = streaming.source_file(db, track)
     plan = _plan(db, user, audio, quality=quality, bitrate=bitrate, accept=accept, device_id=device_id)
     assert plan.extension is not None
     assert plan.media_type is not None
@@ -114,18 +89,22 @@ def clip_file(db: Session, user: User, quiz: RewindQuiz, index: int, *, quality:
     partial = path.with_suffix(path.suffix + f".{uuid.uuid4().hex[:8]}.part")
     stack = contextlib.ExitStack()
     try:
-        args = transcode.command(
-            binary, stack.enter_context(_source(db, audio, source_path)), partial, plan
-        )  # strips tags and pictures (-map_metadata -1)
-        at = args.index("-i")
-        args[at:at] = ["-ss", f"{start_s:.2f}", "-t", f"{duration_s:.2f}"]
-        flags = int(getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)) if sys.platform == "win32" else 0
-        try:
-            done = subprocess.run(  # noqa: S603 - fixed argument list, no shell
-                args, capture_output=True, timeout=TIMEOUT_S, check=False, creationflags=flags
+        # A remote original is read from the cache or a staged copy (Phase 31).
+        with streaming.local_target(db, track, purpose="clip") as target:
+            args = transcode.command(
+                binary, target.path, partial, plan
+            )  # strips tags and pictures (-map_metadata -1)
+            at = args.index("-i")
+            args[at:at] = ["-ss", f"{start_s:.2f}", "-t", f"{duration_s:.2f}"]
+            flags = (
+                int(getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)) if sys.platform == "win32" else 0
             )
-        except subprocess.TimeoutExpired as exc:
-            raise ServiceUnavailable("Cutting the clip took too long.") from exc
+            try:
+                done = subprocess.run(  # noqa: S603 - fixed argument list, no shell
+                    args, capture_output=True, timeout=TIMEOUT_S, check=False, creationflags=flags
+                )
+            except subprocess.TimeoutExpired as exc:
+                raise ServiceUnavailable("Cutting the clip took too long.") from exc
         if done.returncode != 0 or not partial.exists() or partial.stat().st_size == 0:
             message = done.stderr.decode("utf-8", "replace").strip().splitlines()
             logger.warning("quiz clip failed", extra={"audio_file_id": str(audio.id),

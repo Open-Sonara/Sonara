@@ -3,14 +3,15 @@
 from __future__ import annotations
 
 import uuid
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Query, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
+from pydantic import Field
 
 from sonara.api.deps import DB, require
 from sonara.api.v1._tracks import track_outs
-from sonara.core.errors import NotFound, ServiceUnavailable
+from sonara.core.errors import NotFound
 from sonara.core.pagination import DEFAULT_LIMIT, MAX_LIMIT
 from sonara.models import Artwork, User
 from sonara.schemas.common import Page, Schema
@@ -23,14 +24,17 @@ from sonara.schemas.library import (
     SearchOut,
     TrackOut,
 )
+from sonara.schemas.storage import TrackStorageOut
 from sonara.services.library import artwork as artwork_service
 from sonara.services.library import browse, streaming, transcode
+from sonara.services.storage import media as storage_media
 
 router = APIRouter(tags=["library"])
 Quality = Annotated[Literal["original", "high", "standard", "data_saver", "custom"] | None, Query()]
 Formats = Annotated[str | None, Query(max_length=100, pattern=r"^[a-z0-9_,]+$")]
 Viewer = Annotated[User, Depends(require("library.view"))]
 Streamer = Annotated[User, Depends(require("library.stream"))]
+StorageManager = Annotated[User, Depends(require("storage.manage"))]
 Limit = Annotated[int, Query(ge=1, le=MAX_LIMIT)]
 Cursor = Annotated[str | None, Query(max_length=1024)]
 
@@ -78,24 +82,32 @@ def get_track(track_id: uuid.UUID, db: DB, user: Viewer) -> TrackOut:
     return track_outs(db, user, [browse.get_track(db, track_id)])[0]
 
 
+@router.head("/tracks/{track_id}/stream", include_in_schema=False)
 @router.get(
     "/tracks/{track_id}/stream",
     response_class=FileResponse,
-    responses={200: {"content": {"audio/*": {}}}, 206: {"description": "Partial content"}},
-)
+    responses={200: {"content": {"audio/*": {}}}, 206: {"description": "Partial content"},
+               307: {"description": "Direct streaming: a short-lived link to the file on its storage location"}},
+)  # fmt: skip
 def stream_track(
     track_id: uuid.UUID,
+    request: Request,
     db: DB,
     user: Streamer,
     quality: Quality = None,
     bitrate: Annotated[int | None, Query(ge=32, le=512)] = None,
     formats: Formats = None,
     device_id: uuid.UUID | None = None,
-) -> FileResponse:
+    proxy: Annotated[
+        bool, Query(description="Never redirect to the storage location (direct streaming)")
+    ] = False,
+) -> Response:
     """The original file, or a cached transcode when the browser can't play it or a lower quality was asked for.
 
     ``formats`` lists the codecs the client can play (``flac,opus,aac,mp3``); without it the common browser set
-    is assumed. ``X-Sonara-Transcoded`` names the codec and bitrate of a transcode.
+    is assumed. ``X-Sonara-Transcoded`` names the codec and bitrate of a transcode. Files on remote storage stream
+    through Sonara with range support, or answer ``307`` to a short-lived link when their location streams direct
+    (``proxy=1`` prevents that); ``503 media_unavailable`` / ``409 media_archived`` when no copy can be read.
     """
     track = browse.get_track(db, track_id)
     from sonara.services.compilations import service as compilations
@@ -106,27 +118,19 @@ def stream_track(
         path, media_type = compilations.segment_file(db, virtual)
         return FileResponse(path, media_type=media_type, content_disposition_type="inline",
                             headers={"Cache-Control": "private, max-age=3600", "Accept-Ranges": "bytes"})  # fmt: skip
-    target = streaming.resolve(db, track)
-    accept = {f.strip().lower() for f in formats.split(",") if f.strip()} if formats else None
-    choice = transcode.plan(db, user, target.audio_file, quality=quality, bitrate=bitrate, accept=accept,
-                            device_id=device_id)  # fmt: skip
-    headers = {"Cache-Control": "private, max-age=3600", "Accept-Ranges": "bytes"}
-    if choice.transcode:
-        try:
-            path = transcode.ensure(target.path, target.audio_file, choice)
-        except ServiceUnavailable:
-            if target.audio_file.codec not in (accept or streaming.BROWSER_PLAYABLE):
-                raise
-            headers["X-Sonara-Transcode-Unavailable"] = "true"  # fall back to the original
-        else:
-            headers["X-Sonara-Transcoded"] = f"{choice.codec}; {choice.bitrate_kbps} kbps"
-            return FileResponse(
-                path, media_type=choice.media_type, headers=headers, content_disposition_type="inline"
-            )
-    # FileResponse implements single and multi-range requests (206) and If-Range/ETag handling.
-    return FileResponse(
-        target.path, media_type=target.media_type, headers=headers, content_disposition_type="inline"
-    )
+    response: Response = streaming.respond(db, track, request, user=user, quality=quality, bitrate=bitrate,
+                                           formats=formats, device_id=device_id, proxy=proxy)  # fmt: skip
+    return response
+
+
+def _absent(value: object) -> bool:
+    return value is None
+
+
+class StreamLocationOut(Schema):
+    id: uuid.UUID
+    name: str
+    tier: str
 
 
 class StreamInfoOut(Schema):
@@ -138,6 +142,25 @@ class StreamInfoOut(Schema):
     lossless: bool
     sample_rate_hz: int | None
     reason: str
+    # Phase 31, only on servers with an enabled remote storage location (left out otherwise, as before):
+    delivery: Literal["local", "cached", "proxied", "direct"] | None = Field(default=None, exclude_if=_absent)
+    availability: Literal["available", "cached", "unavailable", "archived", "missing"] | None = Field(
+        default=None, exclude_if=_absent
+    )
+    location: StreamLocationOut | None = Field(default=None, exclude_if=_absent)  # storage.manage only
+
+
+def _storage_fields(db: DB, user: User, info: streaming.DeliveryInfo) -> dict[str, Any]:
+    """``delivery``, ``availability`` and (for ``storage.manage``) ``location``, when remote storage is in use."""
+    if not storage_media.remote_enabled(db):
+        return {}
+    loc = info.location
+    where = (
+        StreamLocationOut(id=loc.id, name=loc.name, tier=loc.tier)
+        if user.has_permission("storage.manage")
+        else None
+    )
+    return {"delivery": info.delivery, "availability": info.availability, "location": where}
 
 
 @router.get("/tracks/{track_id}/stream-info", response_model=StreamInfoOut)
@@ -150,30 +173,42 @@ def stream_info(
     formats: Formats = None,
     device_id: uuid.UUID | None = None,
 ) -> StreamInfoOut:
-    """What a stream request would send, without sending it (for quality badges in the player)."""
+    """What a stream request would send, without sending it (for quality badges in the player, and for the player
+    to decide what to do when a stream fails). Never contacts a storage provider."""
     track = browse.get_track(db, track_id)
     from sonara.services.compilations import service as compilations
 
+    accept = {f.strip().lower() for f in formats.split(",") if f.strip()} if formats else None
     virtual = compilations.segment(db, track)
     if virtual is not None:
         source = browse.get_track(db, virtual.source_track_id)
-        audio = streaming.resolve(db, source).audio_file
+        audio = streaming.source_file(db, source)
+        info = streaming.delivery(db, source, transcoding=True, formats=accept)
         return StreamInfoOut(url=f"/api/v1/tracks/{track_id}/stream", transcoded=False, quality="original",
                              codec=audio.codec, bitrate_kbps=audio.bitrate_kbps, lossless=audio.lossless,
-                             sample_rate_hz=audio.sample_rate_hz, reason="segment")  # fmt: skip
-    target = streaming.resolve(db, track)
-    accept = {f.strip().lower() for f in formats.split(",") if f.strip()} if formats else None
-    choice = transcode.plan(db, user, target.audio_file, quality=quality, bitrate=bitrate, accept=accept,
+                             sample_rate_hz=audio.sample_rate_hz, reason="segment",
+                             **_storage_fields(db, user, info))  # fmt: skip
+    audio = streaming.primary_file(db, track)
+    choice = transcode.plan(db, user, audio, quality=quality, bitrate=bitrate, accept=accept,
                             device_id=device_id)  # fmt: skip
+    info = streaming.delivery(db, track, transcoding=choice.transcode, formats=accept)
     params = {k: v for k, v in {"quality": quality, "bitrate": bitrate, "formats": formats,
                                  "device_id": device_id}.items() if v is not None}  # fmt: skip
     query = ("?" + "&".join(f"{k}={v}" for k, v in params.items())) if params else ""
     return StreamInfoOut(
         url=f"/api/v1/tracks/{track_id}/stream{query}", transcoded=choice.transcode, quality=choice.quality,
         codec=choice.codec, bitrate_kbps=choice.bitrate_kbps, lossless=choice.lossless,
-        sample_rate_hz=48000 if choice.transcode and choice.codec == "opus" else target.audio_file.sample_rate_hz,
-        reason=choice.reason,
+        sample_rate_hz=48000 if choice.transcode and choice.codec == "opus" else audio.sample_rate_hz,
+        reason=choice.reason, **_storage_fields(db, user, info),
     )  # fmt: skip
+
+
+@router.get("/tracks/{track_id}/storage", response_model=TrackStorageOut)
+def track_storage(track_id: uuid.UUID, db: DB, user: StorageManager) -> TrackStorageOut:
+    """Where the track's file is stored: its primary copy, other copies and cache entry (``storage.manage``)."""
+    track = browse.get_track(db, track_id)
+    audio = streaming.primary_file(db, track)
+    return TrackStorageOut.model_validate(storage_media.storage_detail(db, audio, actor=user))
 
 
 @router.get("/albums", response_model=Page[AlbumOut])

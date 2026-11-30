@@ -64,7 +64,20 @@ def track_outs(db: Session, user: User, tracks: Sequence[Track]) -> list[TrackOu
         out.version_types = kinds.get(out.id, [])
         out.composition_id = works.get(out.id)
         out.segment = segments.get(out.id)
+    availability = _availability(db, tracks)
+    if availability:
+        for out, track in zip(outs, tracks, strict=True):
+            if track.primary_audio_file_id is not None:
+                out.availability = availability.get(track.primary_audio_file_id)
     return outs
+
+
+def _availability(db: Session, tracks: Sequence[Track]) -> dict[uuid.UUID, str]:
+    """Phase 31: each file's availability in one query, or ``{}`` (no query: a cached check) when no remote storage
+    location is enabled. Track summaries then leave ``availability`` out."""
+    from sonara.services.storage import media
+
+    return media.availability_map(db, [t.primary_audio_file_id for t in tracks if t.primary_audio_file_id])
 
 
 def _segments(db: Session, ids: list[uuid.UUID]) -> dict[uuid.UUID, Any]:

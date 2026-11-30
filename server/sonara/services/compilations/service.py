@@ -1170,9 +1170,7 @@ def segment_file(db: Session, virtual: VirtualTrack) -> tuple[Path, str]:
     original = db.get(Track, virtual.source_track_id)
     if original is None:
         raise NotFound("The recording this part comes from is gone.")
-    remote = _remote_audio(db, original)
-    source_audio = remote if remote is not None else streaming.resolve(db, original).audio_file
-    options, extension = _codec_plan(source_audio, accurate=False)
+    options, extension = _codec_plan(streaming.source_file(db, original), accurate=False)
     if options[1] == "flac":
         options, extension = ["-c:a", "flac"], ".flac"
     cache = transcode.cache_dir() / "segments"
@@ -1184,8 +1182,9 @@ def segment_file(db: Session, virtual: VirtualTrack) -> tuple[Path, str]:
                                      "original from the segment's start instead.")  # fmt: skip
         # FFmpeg picks the container from the extension, so it stays last ("x.partial.mp3", not "x.mp3.partial").
         temp = path.with_name(f"{path.stem}.partial{path.suffix}")
-        with _source(db, original) as source_path:
-            extract(source_path, temp, virtual.start_ms, virtual.end_ms, options)
+        # A remote original is read from the cache or a staged copy (Phase 31).
+        with streaming.local_target(db, original, purpose="segment") as target:
+            extract(target.path, temp, virtual.start_ms, virtual.end_ms, options)
         temp.replace(path)
     media = {".flac": "audio/flac", ".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".opus": "audio/ogg",
              ".ogg": "audio/ogg", ".wav": "audio/wav"}.get(extension, "application/octet-stream")  # fmt: skip
