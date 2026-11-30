@@ -18,6 +18,7 @@ from sonara.models import (
     Album,
     Artist,
     Device,
+    EqPreset,
     Favorite,
     ListeningEvent,
     Playlist,
@@ -26,6 +27,7 @@ from sonara.models import (
     RecommendationHide,
     SmartPlaylist,
     Track,
+    TrackEq,
     User,
     UserRating,
     UserTrackStatistics,
@@ -167,6 +169,21 @@ def export(db: Session, user_id: uuid.UUID) -> Iterator[str]:
           "last_active_at": _iso(d.last_active_at)} for d in devices],
         ensure_ascii=False,
     )  # fmt: skip
+
+    # Phase 32: saved equalizer presets and songs' own EQs (the default EQ is in the preferences above).
+    presets = list(db.scalars(select(EqPreset).where(EqPreset.user_id == user_id).order_by(EqPreset.name)))
+    song_eqs = list(
+        db.scalars(select(TrackEq).where(TrackEq.user_id == user_id).order_by(TrackEq.updated_at))
+    )
+    eq_tracks = _tracks(db, {e.track_id for e in song_eqs})
+    yield ', "equalizer": ' + json.dumps(
+        {"presets": [{"name": p.name, "preamp_db": p.preamp_db, "bands": p.bands, "updated_at": _iso(p.updated_at)}
+                     for p in presets],
+         "songs": [{**_describe(eq_tracks, e.track_id), "mode": e.mode, "preamp_db": e.preamp_db, "bands": e.bands,
+                    "updated_at": _iso(e.updated_at)} for e in song_eqs]},
+        ensure_ascii=False,
+    )  # fmt: skip
+    db.expunge_all()
 
     yield ', "track_statistics": ['
     first = True

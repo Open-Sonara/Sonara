@@ -1,17 +1,16 @@
 "use client";
 
-import { RotateCcw } from "lucide-react";
+import { DefaultEqEditor } from "@/components/equalizer/equalizer-editors";
+import { SongEqList } from "@/components/equalizer/song-eq-list";
 import { usePlaybackPrefs } from "@/components/player/use-playback-prefs";
 import { SleepTimerField } from "@/components/player/sound-controls";
-import { Button } from "@/components/ui/button";
 import { SelectField } from "@/components/ui/fields";
 import { FormField, SwitchRow } from "@/components/ui/form-field";
 import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
-import { EQ_BANDS, EQ_PRESETS, EQ_RANGE_DB, MAX_CROSSFADE_S, SPEEDS, matchPreset, type NormalizationMode } from "@/lib/player/sound";
+import { MAX_CROSSFADE_S, SPEEDS, type NormalizationMode } from "@/lib/player/sound";
 import { SettingsSection } from "./settings-section";
 
-const bandLabel = (hz: number) => (hz >= 1000 ? `${hz / 1000}k` : String(hz));
 const db = (v: number) => `${v > 0 ? "+" : ""}${v} dB`;
 
 const NORMALIZATION: { value: NormalizationMode; label: string }[] = [
@@ -23,7 +22,6 @@ const NORMALIZATION: { value: NormalizationMode; label: string }[] = [
 /** Crossfade, normalization, equalizer, speed, sleep timer and autoplay (saved to preferences.playback). */
 export function SoundSettings() {
   const { prefs, update, ready } = usePlaybackPrefs();
-  const presetOptions = [...Object.entries(EQ_PRESETS).map(([value, p]) => ({ value, label: p.label })), ...(prefs.eq_preset === "custom" ? [{ value: "custom", label: "Custom" }] : [])];
   return (
     <>
       <SettingsSection title="Transitions" description="Tracks always play back to back without a gap: the next one is buffered while the current one plays.">
@@ -88,48 +86,19 @@ export function SoundSettings() {
       </SettingsSection>
 
       <SettingsSection
+        id="equalizer"
         title="Equalizer"
-        description="Ten bands from 32 Hz to 16 kHz, applied in your browser. It starts working once you press play in this tab."
-        footer={
-          <Button type="button" variant="ghost" onClick={() => update({ eq_preset: "flat", eq_gains: EQ_PRESETS.flat.gains })} disabled={!ready || prefs.eq_preset === "flat"}>
-            <RotateCcw aria-hidden /> Reset to flat
-          </Button>
-        }
+        description="Your default EQ, applied in your browser to every song. It starts working once you press play in this tab. Drag the bands on the curve, or type exact values."
       >
-        <FormField label="Preset">
-          {(control) => (
-            <SelectField
-              {...control}
-              className="max-w-xs"
-              value={prefs.eq_preset}
-              onValueChange={(v) => v !== "custom" && update({ eq_preset: v, eq_gains: EQ_PRESETS[v].gains })}
-              options={presetOptions}
-              disabled={!ready}
-            />
-          )}
-        </FormField>
-        <div className="scrollbar-thin -mx-1 flex min-w-0 justify-between gap-2 overflow-x-auto px-1 pb-1" role="group" aria-label="Equalizer bands" data-testid="eq-bands">
-          {EQ_BANDS.map((hz, i) => (
-            <div key={hz} className="flex w-9 shrink-0 flex-col items-center gap-2">
-              <span className="font-mono text-[0.65rem] tabular-nums text-muted-foreground">{db(prefs.eq_gains[i])}</span>
-              <Slider
-                orientation="vertical"
-                className="h-36 min-h-36"
-                min={-EQ_RANGE_DB}
-                max={EQ_RANGE_DB}
-                step={1}
-                value={[prefs.eq_gains[i]]}
-                disabled={!ready}
-                onValueChange={([v]) => {
-                  const gains = prefs.eq_gains.map((g, j) => (j === i ? v : g));
-                  update({ eq_gains: gains, eq_preset: matchPreset(gains) });
-                }}
-                thumbProps={{ "aria-label": `${bandLabel(hz)} Hz`, "aria-valuetext": db(prefs.eq_gains[i]) }}
-              />
-              <span className="font-mono text-[0.65rem] text-muted-foreground">{bandLabel(hz)}</span>
-            </div>
-          ))}
-        </div>
+        <DefaultEqEditor />
+      </SettingsSection>
+
+      <SettingsSection
+        id="song-eq"
+        title="Songs with their own EQ"
+        description="A song’s own EQ plays while that song is heard, on top of your default EQ or instead of it."
+      >
+        <SongEqList />
       </SettingsSection>
 
       <SettingsSection title="Speed and sleep timer">

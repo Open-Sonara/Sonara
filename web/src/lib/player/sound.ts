@@ -1,5 +1,6 @@
-import type { StreamInfo, TrackLoudness } from "@/lib/api/types";
+import type { EqChain, EqPreset, StreamInfo, TrackLoudness } from "@/lib/api/types";
 import { codecName } from "@/lib/library/track-mapping";
+import { DEFAULT_EQ, GRAPHIC_FREQS, GRAPHIC_RANGE_DB, graphicBands, graphicGains, readEqSettings, sameChain, type EqSettings } from "@/lib/player/eq";
 
 // ---------------------------------------------------------------------------
 // Playback preferences (stored in preferences.playback)
@@ -12,16 +13,19 @@ export interface PlaybackPrefs {
   normalization: NormalizationMode;
   /** dB added to the normalization gain (-12…+12). */
   preamp_db: number;
+  /** A built-in preset's key, `saved:<id>` for one of the listener's presets, or "custom". */
   eq_preset: string;
-  /** dB per band, EQ_BANDS order. */
+  /** The 10 graphic gains (EQ_BANDS order), kept for older players; zeros when the EQ isn't the graphic layout. */
   eq_gains: number[];
+  /** Phase 32: the default equalizer (parametric bands, preamp, auto gain, on/off). The engine plays this. */
+  eq: EqSettings;
   speed: number;
   /** Keep playing similar tracks when the queue runs out. */
   autoplay: boolean;
 }
 
-export const EQ_BANDS = [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000] as const;
-export const EQ_RANGE_DB = 12;
+export const EQ_BANDS = GRAPHIC_FREQS;
+export const EQ_RANGE_DB = GRAPHIC_RANGE_DB;
 export const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2] as const;
 export const MAX_CROSSFADE_S = 12;
 
@@ -44,9 +48,13 @@ export const DEFAULT_PLAYBACK: PlaybackPrefs = {
   preamp_db: 0,
   eq_preset: "flat",
   eq_gains: flat,
+  eq: DEFAULT_EQ,
   speed: 1,
   autoplay: true,
 };
+
+export const SAVED_PRESET = "saved:";
+const SAVED_KEY = /^saved:[0-9a-f-]{36}$/;
 
 const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v));
 const num = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
@@ -55,12 +63,16 @@ const num = (v: unknown): v is number => typeof v === "number" && Number.isFinit
 export function readPlaybackPrefs(prefs: Record<string, unknown> | null | undefined): PlaybackPrefs {
   const raw = (prefs?.playback ?? {}) as Partial<PlaybackPrefs>;
   const gains = Array.isArray(raw.eq_gains) && raw.eq_gains.length === EQ_BANDS.length && raw.eq_gains.every(num) ? raw.eq_gains.map((g) => clamp(g, -EQ_RANGE_DB, EQ_RANGE_DB)) : flat;
+  // Saved before Phase 32 (or by an older player that dropped `eq`): the 10 graphic gains become the same bands.
+  const eq = readEqSettings(raw.eq) ?? { ...DEFAULT_EQ, bands: graphicBands(gains) };
+  const preset = typeof raw.eq_preset === "string" && (raw.eq_preset in EQ_PRESETS || raw.eq_preset === "custom" || SAVED_KEY.test(raw.eq_preset)) ? raw.eq_preset : "flat";
   return {
     crossfade_s: num(raw.crossfade_s) ? clamp(Math.round(raw.crossfade_s), 0, MAX_CROSSFADE_S) : DEFAULT_PLAYBACK.crossfade_s,
     normalization: raw.normalization === "track" || raw.normalization === "album" ? raw.normalization : "off",
     preamp_db: num(raw.preamp_db) ? clamp(raw.preamp_db, -12, 12) : 0,
-    eq_preset: typeof raw.eq_preset === "string" && (raw.eq_preset in EQ_PRESETS || raw.eq_preset === "custom") ? raw.eq_preset : "flat",
-    eq_gains: gains,
+    eq_preset: preset,
+    eq_gains: graphicGains(eq.bands) ?? flat,
+    eq,
     speed: num(raw.speed) ? clamp(raw.speed, 0.5, 2) : 1,
     autoplay: typeof raw.autoplay === "boolean" ? raw.autoplay : true,
   };
@@ -70,6 +82,34 @@ export function readPlaybackPrefs(prefs: Record<string, unknown> | null | undefi
 export function matchPreset(gains: number[]): string {
   const found = Object.entries(EQ_PRESETS).find(([, p]) => p.gains.every((g, i) => g === gains[i]));
   return found ? found[0] : "custom";
+}
+
+/** A built-in preset's chain (the graphic bands, preamp 0), or null. */
+export function presetChain(key: string): EqChain | null {
+  const preset = EQ_PRESETS[key];
+  return preset ? { bands: graphicBands(preset.gains), preamp_db: 0 } : null;
+}
+
+/** The preset a chain is: a built-in one, one of the listener's (`saved:<id>`), or "custom". */
+export function matchEqPreset(chain: EqChain, saved: readonly Pick<EqPreset, "id" | "bands" | "preamp_db">[] = []): string {
+  const gains = graphicGains(chain.bands);
+  if (gains && chain.preamp_db === 0) {
+    const builtIn = matchPreset(gains);
+    if (builtIn !== "custom") return builtIn;
+  }
+  const mine = saved.find((p) => sameChain(p, chain));
+  return mine ? `${SAVED_PRESET}${mine.id}` : "custom";
+}
+
+/**
+ * Applies a change to the playback settings, keeping the two forms of the EQ in step: a new `eq` updates the 10
+ * graphic gains older players read, and new graphic gains (Sonara Desktop's 10-band editor) become `eq`'s bands.
+ */
+export function applyPlaybackPatch(prev: PlaybackPrefs, patch: Partial<PlaybackPrefs>): PlaybackPrefs {
+  const next = { ...prev, ...patch };
+  if (patch.eq && !patch.eq_gains) next.eq_gains = graphicGains(patch.eq.bands) ?? flat;
+  else if (patch.eq_gains && !patch.eq) next.eq = { ...prev.eq, bands: graphicBands(patch.eq_gains), ...(patch.eq_preset && patch.eq_preset in EQ_PRESETS ? { preamp_db: 0 } : {}) };
+  return next;
 }
 
 // ---------------------------------------------------------------------------

@@ -116,6 +116,7 @@ from sonara.models.playlists import (
     UserRating,
 )
 from sonara.models.rewind import RewindAchievement, RewindChallenge, RewindQuiz, RewindReport
+from sonara.models.sound import EqPreset, TrackEq
 from sonara.models.storage import (
     CacheEntry,
     CachePolicy,
@@ -186,6 +187,7 @@ __all__ = [
     "DuplicateGroup",
     "DuplicateIgnore",
     "DuplicateMember",
+    "EqPreset",
     "ExternalRecording",
     "ExternalRecordingIdentifier",
     "Favorite",
@@ -272,6 +274,7 @@ __all__ = [
     "Track",
     "TrackArtist",
     "TrackEnrichment",
+    "TrackEq",
     "TrackExternalId",
     "TrackGenre",
     "TrackLanguage",

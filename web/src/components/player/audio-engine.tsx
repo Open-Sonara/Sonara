@@ -15,7 +15,6 @@ import {
   setMediaPositionState,
 } from "@/lib/player/media-session";
 import {
-  EQ_BANDS,
   crossfadeStartAt,
   normalizationGain,
   playableFormats,
@@ -29,6 +28,9 @@ import {
 import type { QueueEntry } from "@/lib/player/types";
 import { displayTimes, spanEnded, spanOf, toSourceTime, type Span } from "@/lib/player/segment";
 import { setSpectrumSource } from "@/lib/player/spectrum";
+import { dbToGain, planDeckEq } from "@/lib/player/eq";
+import { EqStage, engineSampleRate, GLIDE_S, setEngineSampleRate } from "@/lib/player/eq-graph";
+import { requestTrackEqs, resetTrackEqs, setTrackEqEnabled, trackEqFor, useTrackEqStore } from "@/lib/player/track-eq";
 import { routeToOutput, useOutputDevice } from "@/lib/player/output-device";
 import { useAuth } from "@/lib/auth/auth-provider";
 import { selectCanNext, selectCurrentEntry, usePlayerStore, type PlayerData } from "@/stores/player-store";
@@ -75,6 +77,12 @@ interface Deck extends Fadable {
   recoveries: number;
   /** Phase 31: a failed stream is being looked into; errors meanwhile wait for that. */
   recovering: boolean;
+  /** Phase 32: the track loaded in this deck, whose own EQ (if any) this deck plays. */
+  trackId: string | null;
+  /** Phase 32: this deck's equalizer: the default EQ, then the song's own, then auto gain's trim. */
+  eqDefault: EqStage | null;
+  eqSong: EqStage | null;
+  trim: GainNode | null;
 }
 
 /** The entry that plays after the current one ends (null for repeat-one or the end of the queue). */
@@ -88,7 +96,13 @@ function nextEntry(state: PlayerData): QueueEntry | null {
 
 /** Mirrors preferences.playback into the playback settings store and detects playable codecs. */
 function PlaybackSettingsSync() {
-  const { preferences } = useAuth();
+  const { preferences, user } = useAuth();
+  const userId = user?.id ?? null;
+  useEffect(() => {
+    // Songs' own EQs belong to the person signed in: forget them when someone else signs in.
+    resetTrackEqs();
+    setTrackEqEnabled(userId !== null);
+  }, [userId]);
   useEffect(() => {
     if (typeof document === "undefined") return;
     const probe = document.createElement("audio");
@@ -104,7 +118,9 @@ function PlaybackSettingsSync() {
  * Owns playback for the whole app with two <audio> decks: the next track is
  * preloaded on the idle deck so it starts without a gap, and the decks
  * overlap for crossfades. Once the listener has interacted, both decks are
- * routed through Web Audio for normalization gain and a 10-band equalizer.
+ * routed through Web Audio for normalization gain and the equalizer: each deck
+ * has its own chain (the default EQ, then the song's own EQ, then auto gain's
+ * trim), so a crossfade keeps each song's sound.
  * State flows store → decks through subscriptions; deck events flow back
  * into the store and into listening reports.
  */
@@ -120,12 +136,14 @@ export function AudioEngine() {
 
   useEffect(() => {
     if (!aRef.current || !bRef.current) return;
-    const decks: [Deck, Deck] = [aRef.current, bRef.current].map((el) => ({ el, uid: null, source: null, gain: null, norm: 1, fade: 1, fadeTimer: null, span: null, spanStop: false, reached: 0, proxy: false, recoveries: 0, recovering: false })) as [Deck, Deck];
+    const decks: [Deck, Deck] = [aRef.current, bRef.current].map((el) => ({ el, uid: null, source: null, gain: null, norm: 1, fade: 1, fadeTimer: null, span: null, spanStop: false, reached: 0, proxy: false, recoveries: 0, recovering: false, trackId: null, eqDefault: null, eqSong: null, trim: null })) as [Deck, Deck];
     let active = 0;
     const deck = () => decks[active];
     const idle = () => decks[1 - active];
 
-    const graph: { ctx: AudioContext | null; eq: BiquadFilterNode[]; master: GainNode | null; attached: boolean } = { ctx: null, eq: [], master: null, attached: false };
+    // Each deck: source → gain (normalization × fade) → eqDefault → eqSong → trim → bus. Then bus → master (volume)
+    // → output, and bus → analyser (the spectrum for custom components).
+    const graph: { ctx: AudioContext | null; bus: GainNode | null; master: GainNode | null; attached: boolean } = { ctx: null, bus: null, master: null, attached: false };
     const store = () => usePlayerStore.getState();
     const settings = () => usePlaybackSettings.getState();
     /** Position and length as the listener sees them: within the span for a part of a compilation. */
@@ -188,10 +206,27 @@ export function AudioEngine() {
       }
       if (graph.master) graph.master.gain.value = muted ? 0 : volume;
     };
-    const applyEq = (prefs: PlaybackPrefs) => {
-      graph.eq.forEach((f, i) => {
-        f.gain.value = prefs.eq_gains[i] ?? 0;
-      });
+    /**
+     * Phase 32: the equalizer a deck plays for its song: the default EQ, the song's own EQ instead of it, or both in
+     * series; off bypasses both. The plan is on the deck element (data-eq-mode, -track, -trim) for tests.
+     */
+    const applyDeckEq = (d: Deck, smooth = true) => {
+      const song = trackEqFor(d.trackId);
+      const plan = planDeckEq(settings().prefs.eq, song, graph.ctx?.sampleRate ?? engineSampleRate());
+      d.el.dataset.eqMode = d.trackId ? plan.mode : "none";
+      d.el.dataset.eqTrack = d.trackId ?? "";
+      d.el.dataset.eqTrim = String(plan.trimDb);
+      if (!d.eqDefault || !d.eqSong || !d.trim || !graph.ctx) return;
+      d.eqDefault.setChain(plan.defaultChain, smooth);
+      d.eqSong.setChain(plan.songChain, smooth);
+      if (smooth && graph.ctx.state === "running") d.trim.gain.setTargetAtTime(dbToGain(plan.trimDb), graph.ctx.currentTime, GLIDE_S);
+      else {
+        d.trim.gain.cancelScheduledValues(0);
+        d.trim.gain.value = dbToGain(plan.trimDb);
+      }
+    };
+    const applyEq = () => {
+      for (const d of decks) applyDeckEq(d);
     };
     const applySpeed = (prefs: PlaybackPrefs) => {
       const speed = settings().speedOverride ?? prefs.speed;
@@ -221,17 +256,21 @@ export function AudioEngine() {
       try {
         const ctx = new AudioContext();
         graph.ctx = ctx;
+        setEngineSampleRate(ctx.sampleRate);
+        const bus = ctx.createGain();
+        graph.bus = bus;
         graph.master = ctx.createGain();
-        graph.eq = EQ_BANDS.map((freq, i) => {
-          const f = ctx.createBiquadFilter();
-          f.type = i === 0 ? "lowshelf" : i === EQ_BANDS.length - 1 ? "highshelf" : "peaking";
-          f.frequency.value = freq;
-          f.Q.value = 1.1;
-          return f;
-        });
-        for (let i = 1; i < graph.eq.length; i += 1) graph.eq[i - 1].connect(graph.eq[i]);
-        graph.eq[graph.eq.length - 1].connect(graph.master);
+        bus.connect(graph.master);
         graph.master.connect(ctx.destination);
+        for (const d of decks) {
+          d.eqDefault = new EqStage(ctx);
+          d.eqSong = new EqStage(ctx);
+          d.trim = ctx.createGain();
+          d.eqDefault.output.connect(d.eqSong.input);
+          d.eqSong.output.connect(d.trim);
+          d.trim.connect(bus);
+          applyDeckEq(d, false);
+        }
         applyOutput();
         // Custom components with audio.spectrum read the music after the EQ (before volume, so muting
         // or a quiet volume doesn't flatten the bars). The analyser is a dead end: it doesn't feed the output.
@@ -240,19 +279,18 @@ export function AudioEngine() {
           analyser = ctx.createAnalyser();
           analyser.fftSize = 2048;
           analyser.smoothingTimeConstant = 0.6;
-          graph.eq[graph.eq.length - 1].connect(analyser);
+          bus.connect(analyser);
         } catch {
           analyser = null;
           setSpectrumSource(null, `The audio engine couldn’t create an analyser in ${deviceWords(inDesktopApp()).software}, so components get no spectrum.`);
         }
-        applyEq(settings().prefs);
         const attach = () => {
           if (graph.attached || ctx.state !== "running") return;
           for (const d of decks) {
             d.source = ctx.createMediaElementSource(d.el);
             d.gain = ctx.createGain();
             d.source.connect(d.gain);
-            d.gain.connect(graph.eq[0]);
+            if (d.eqDefault) d.gain.connect(d.eqDefault.input);
           }
           graph.attached = true;
           // Only now does the music flow through the graph: until then the analyser would only hear silence.
@@ -302,6 +340,11 @@ export function AudioEngine() {
       }
       d.recovering = false;
       d.uid = entry.uid;
+      if (d.trackId !== entry.track.id) {
+        d.trackId = entry.track.id;
+        requestTrackEqs([entry.track.id]);
+        applyDeckEq(d);
+      }
       d.span = spanOf(entry.track.segment);
       d.spanStop = false;
       d.reached = 0;
@@ -317,6 +360,8 @@ export function AudioEngine() {
     const unload = (d: Deck) => {
       stopFade(d);
       d.uid = null;
+      d.trackId = null;
+      applyDeckEq(d);
       d.span = null;
       d.proxy = false;
       d.recoveries = 0;
@@ -384,6 +429,8 @@ export function AudioEngine() {
           videoOwner = null;
           owner.released();
         }
+        // Phase 32: the song's own EQ and the next one's, fetched ahead in one request.
+        if (entry) requestTrackEqs([entry.track.id, nextEntry(state)?.track.id]);
         finishReport();
         currentUid = entry?.uid ?? null;
         setMediaMetadata(entry?.track ?? null);
@@ -444,6 +491,7 @@ export function AudioEngine() {
       if (previous && (state.queue !== previous.queue || state.repeat !== previous.repeat)) {
         // The upcoming track changed: drop a stale preload.
         const next = nextEntry(state);
+        requestTrackEqs([next?.track.id]);
         if (idle().uid && idle().uid !== next?.uid && !transitioning) unload(idle());
       }
     };
@@ -678,8 +726,11 @@ export function AudioEngine() {
     };
 
     // ----- Phase 32: handing playback to a music video and back (driven by lib/videos/handoff) -----
-    /** Where a video's sound enters the graph: the same equalizer as the songs. */
-    const videoInput = (): AudioNode => graph.eq[0];
+    /**
+     * Where a video's sound enters the graph: the playing song's deck chain (its default EQ, its own EQ and auto gain),
+     * so the video sounds like the song it takes over from. The deck itself is silent while the video owns playback.
+     */
+    const videoInput = (): AudioNode | null => deck().eqDefault?.input ?? graph.bus ?? graph.master;
     const disconnectVideo = () => {
       stopFade(video);
       video.source?.disconnect();
@@ -691,13 +742,14 @@ export function AudioEngine() {
       video.out = out;
       video.norm = normFor(selectCurrentEntry(store()));
       const ctx = graph.ctx;
-      if (out.element && ctx && graph.attached) {
+      const input = videoInput();
+      if (out.element && ctx && graph.attached && input) {
         try {
           const source = ctx.createMediaElementSource(out.element);
           const gain = ctx.createGain();
           gain.gain.value = 0;
           source.connect(gain);
-          gain.connect(videoInput());
+          gain.connect(input);
           Object.assign(video, { source, gain });
           // The gain does the levelling; the video's own volume slider stays an extra control for it.
           out.element.volume = 1;
@@ -839,12 +891,15 @@ export function AudioEngine() {
     sync();
     const unsubscribe = usePlayerStore.subscribe((state, previous) => sync(state, previous));
     const unsubscribeSettings = usePlaybackSettings.subscribe((s, prev) => {
-      if (s.prefs.eq_gains !== prev.prefs.eq_gains) applyEq(s.prefs);
+      if (s.prefs.eq !== prev.prefs.eq) applyEq();
       if (s.prefs.speed !== prev.prefs.speed || s.speedOverride !== prev.speedOverride) applySpeed(s.prefs);
       if (s.prefs.normalization !== prev.prefs.normalization || s.prefs.preamp_db !== prev.prefs.preamp_db) refreshNorms();
     });
     applySpeed(settings().prefs);
     applyOutput();
+    const unsubscribeTrackEq = useTrackEqStore.subscribe((s, prev) => {
+      if (s.byTrack !== prev.byTrack) applyEq();
+    });
     const unsubscribeOutput = useOutputDevice.subscribe((s, prev) => {
       if (s.deviceId !== prev.deviceId) applyOutput();
     });
@@ -900,6 +955,7 @@ export function AudioEngine() {
       disconnectVideo();
       unsubscribe();
       unsubscribeSettings();
+      unsubscribeTrackEq();
       unsubscribeOutput();
       navigator.mediaDevices?.removeEventListener?.("devicechange", applyOutput);
       setPositionReader(null);
@@ -910,6 +966,10 @@ export function AudioEngine() {
       for (const [d, event, fn] of listeners) d.el.removeEventListener(event, fn);
       window.removeEventListener("pagehide", onPageHide);
       setSpectrumSource(null);
+      for (const d of decks) {
+        d.eqDefault?.dispose();
+        d.eqSong?.dispose();
+      }
       void graph.ctx?.close();
     };
   }, []);

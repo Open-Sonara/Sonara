@@ -218,7 +218,7 @@ Returned by login (and its second step), register, refresh, setup-admin and `POS
   "preferences": {}
 }
 ```
-`theme` ∈ `dark` | `light` | `system`. `accent_color` is `#rrggbb` or `null` (use the theme default). `streaming_quality` ∈ `original` | `high` | `standard` | `data_saver` | `custom` (`custom_bitrate_kbps` 32–512 required when custom; streams snap it to the nearest of 64, 96, 128, 160, 192, 256 or 320 kbps). `preferences` is a free-form object (≤ 16 KB) for UI state.
+`theme` ∈ `dark` | `light` | `system`. `accent_color` is `#rrggbb` or `null` (use the theme default). `streaming_quality` ∈ `original` | `high` | `standard` | `data_saver` | `custom` (`custom_bitrate_kbps` 32–512 required when custom; streams snap it to the nearest of 64, 96, 128, 160, 192, 256 or 320 kbps). `preferences` is a free-form object (≤ 16 KB) for UI state. Its `playback.eq` (the default equalizer, Phase 32) is checked like the other equalizer data: see [Equalizer](#equalizer--librarystream).
 
 ### `POST /auth/login` ✅
 Body: `{ "username": "zoey", "password": "…", "remember": true, "issue_token": false }`. `username` also accepts the email address. `remember: false` makes the cookie a browser-session cookie (server-side expiry still applies).
@@ -306,7 +306,7 @@ Matches confirmed in a guest's imports aren't remembered as library-wide service
 Body (all optional): `{ "display_name", "email", "history_enabled" }` → `200 User`.
 
 ### `GET /me/preferences` ✅ · `PUT /me/preferences` ✅
-Full `Preferences` object in and out. `timezone` (an IANA name such as `Europe/Berlin`, or `null` for UTC) is used for Rewind periods computed on the server; it is left unchanged when the field isn't sent. `422` for an unknown zone. `preferences.rewind.show_personality: false` hides the Rewind listening personality (see [Rewind](#sonara-rewind--librarystream)). Inside `preferences`, the keys other endpoints manage (`modules`, set by `PUT /me/module-sharing`, and `recent_searches`) are kept as they are and ignored when sent, so a save from an older copy can't undo them.
+Full `Preferences` object in and out. `timezone` (an IANA name such as `Europe/Berlin`, or `null` for UTC) is used for Rewind periods computed on the server; it is left unchanged when the field isn't sent. `422` for an unknown zone. `preferences.rewind.show_personality: false` hides the Rewind listening personality (see [Rewind](#sonara-rewind--librarystream)). Inside `preferences`, the keys other endpoints manage (`modules`, set by `PUT /me/module-sharing`, and `recent_searches`) are kept as they are and ignored when sent, so a save from an older copy can't undo them. A `preferences.playback` sent without `eq` keeps the stored `eq` when its `eq_gains` are the stored ones (a player from before Phase 32 changed another setting); different `eq_gains` replace it (that player's 10-band EQ was changed).
 
 ---
 
@@ -998,7 +998,34 @@ Several API replicas share Connect events through Redis pub/sub.
 - `POST /playback/events` body `{ client_event_id, track_id, started_at, played_ms, final, context? }` → `{ recorded, counted, completed, skipped }`. Send progress during playback and once more with `final: true`. Rules: a play counts once `played_ms ≥ min(30 s, 50 % of duration)`; complete ≥ 90 %; a final report under 30 s that never counted is a skip; reports are idempotent per `client_event_id`; reported time is capped by the wall-clock time since `started_at`; overlapping plays of the same track are counted once. Nothing is stored when the user disabled history (`recorded: false`).
 - `GET /me/history?limit&cursor` → paginated `{ played_at, played_ms, completed, track }` (counted plays, newest first).
 - `DELETE /me/history?since=` — delete your listening history and statistics, or with `since` (ISO 8601) only plays that started at or after that moment; per-track statistics are rebuilt from what remains.
-- `GET /me/export` → a JSON download (`sonara-<username>-<date>.json`) with everything Sonara keeps about you: account and preferences, playlist folders, your playlists with their tracks (and smart playlist rules), favorites, ratings, items hidden from recommendations, devices, per-track statistics and the complete listening history. Tracks are described by title, artists, album, duration, ISRC and MusicBrainz id so the file is useful outside Sonara. Passwords, session tokens and other users' data are never included. `format` is `sonara-user-export`, `version` 1.
+- `GET /me/export` → a JSON download (`sonara-<username>-<date>.json`) with everything Sonara keeps about you: account and preferences, playlist folders, your playlists with their tracks (and smart playlist rules), favorites, ratings, items hidden from recommendations, devices, per-track statistics and the complete listening history, and the equalizer (saved presets and songs' own EQs, `equalizer: { presets, songs }`). Tracks are described by title, artists, album, duration, ISRC and MusicBrainz id so the file is useful outside Sonara. Passwords, session tokens and other users' data are never included. `format` is `sonara-user-export`, `version` 1.
+
+## Equalizer ✅ (`library.stream`)
+
+Phase 32. The web player builds every band as a Web Audio `BiquadFilterNode`, so the band types and their behaviour are the browser's. Everything here belongs to the person signed in; nobody else can read or change it.
+
+**Band** `{ type, freq, gain, q, enabled }`:
+- `type` ∈ `peaking` | `lowshelf` | `highshelf` | `lowpass` | `highpass` | `notch`.
+- `freq` 20–20000 Hz (stored to 0.1 Hz); `gain` −24 to +24 dB (stored to 0.01 dB; only peaks and shelves use it; default 0); `q` 0.1–20 (stored to 0.001; default 0.71). Shelves keep `q` but browsers give them a fixed slope (Q 0.71); low and high pass take `q` as a plain quality factor (0.71 is a Butterworth response). `enabled` defaults to `true`.
+- Unknown fields are refused (`422`).
+
+**Chain** `{ bands: [Band] (at most 16, applied in order), preamp_db (−24 to +12, default 0) }`.
+
+**The default EQ** lives in the preferences (`PUT /me/preferences`), as `preferences.playback.eq` = Chain + `{ enabled, auto_gain }`: `enabled: false` bypasses every equalizer (songs' own too); `auto_gain: true` lowers the level by the highest point of the curve heard (preamps included), so the EQ can't push anything over 0 dB. `422` names the first invalid field (`playback.eq.bands.0.gain: …`). The player also keeps `playback.eq_preset` (a built-in preset's key, `saved:<preset id>` or `custom`) and `playback.eq_gains` (the 10 graphic gains, 32 Hz to 16 kHz) for players from before Phase 32.
+
+**Presets** (named curves the person saved):
+- `GET /me/eq-presets` → `{ items: [EqPreset] }`, by name. `EqPreset` = Chain + `{ id, name, created_at, updated_at }`.
+- `POST /me/eq-presets` body Chain + `{ name }` (1–60 characters; spaces collapsed) → `201 EqPreset`. A name the person already uses (ignoring case) → `422` on `name`; more than 100 presets → `409`.
+- `PATCH /me/eq-presets/{id}` body any of `{ name, bands, preamp_db }` → `EqPreset` (rename, or save a new curve into it).
+- `DELETE /me/eq-presets/{id}` → `204`. Someone else's preset → `404`.
+
+**Songs' own EQ** (it plays while that song is heard, on every device):
+- `TrackEq` = Chain + `{ track_id, mode, updated_at }`. `mode` = `replace` (the song's EQ instead of the default) or `layer` (the default EQ, then the song's, in series).
+- `PUT /me/track-eq/{track_id}` body Chain + `{ mode }` → `TrackEq` (creates or replaces it). `404` for a track that doesn't exist or that the person's content restrictions hide.
+- `DELETE /me/track-eq/{track_id}` → `204` ("use the default for this song"; nothing to do when there is none).
+- `GET /me/track-eq/lookup?ids=…&ids=…` (at most 50) → `{ items: [TrackEq] }` for those that have one; the player asks for the current and the next song at once. Songs the person can no longer see are left out.
+- `GET /me/track-eq?limit=1-100&cursor=` → `{ items: [{ track: Track, eq: TrackEq }], next_cursor, total }`, most recently changed first.
+- Deleting a track or the person removes their songs' EQs and presets.
 
 ## Listening statistics ✅ (`library.stream`)
 

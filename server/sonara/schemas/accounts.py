@@ -4,10 +4,11 @@ import re
 import uuid
 from typing import Any, Literal
 
-from pydantic import EmailStr, Field, field_validator, model_validator
+from pydantic import EmailStr, Field, ValidationError, field_validator, model_validator
 
 from sonara.models import AuthSession, Invite, User, UserPreferences
 from sonara.schemas.common import Schema, UTCDateTime
+from sonara.schemas.sound import EqSettings
 
 _HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
 
@@ -104,6 +105,20 @@ class PreferencesIn(Schema):
             raise ValueError("must be at most 16 KB")
         return value
 
+    @field_validator("preferences")
+    @classmethod
+    def _equalizer(cls, value: dict[str, Any]) -> dict[str, Any]:
+        """Phase 32: the default equalizer (``playback.eq``) is checked like presets and songs' own EQs."""
+        playback = value.get("playback")
+        if isinstance(playback, dict) and "eq" in playback:
+            try:
+                EqSettings.model_validate(playback["eq"])
+            except ValidationError as exc:
+                first = exc.errors()[0]
+                where = ".".join(str(p) for p in ("playback", "eq", *first["loc"]))
+                raise ValueError(f"{where}: {first['msg']}") from exc
+        return value
+
     @model_validator(mode="after")
     def _custom(self) -> PreferencesIn:
         if self.streaming_quality == "custom" and self.custom_bitrate_kbps is None:
@@ -114,6 +129,11 @@ class PreferencesIn(Schema):
 
 
 class PreferencesOut(PreferencesIn):
+    @field_validator("preferences")
+    @classmethod
+    def _equalizer(cls, value: dict[str, Any]) -> dict[str, Any]:
+        return value  # checked when saved; what is stored is always returned
+
     @classmethod
     def from_model(cls, prefs: UserPreferences | None) -> PreferencesOut:
         if prefs is None:

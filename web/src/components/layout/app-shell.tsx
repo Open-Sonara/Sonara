@@ -15,6 +15,7 @@ import { AutoplayContinuation, RadioContinuation } from "@/components/discovery/
 import { LyricsPrefsSync } from "@/components/player/use-lyrics-prefs";
 import { LyricsChangeHost } from "@/components/lyrics/lyrics-change";
 import { MetadataDialogs } from "@/components/metadata/metadata-dialogs";
+import { EqualizerDialog } from "@/components/equalizer/equalizer-dialog";
 import { PlaylistDialogs } from "@/components/playlists/playlist-dialogs";
 import { StorageDialogs } from "@/components/storage/storage-menu";
 import { MobileTabBar } from "./mobile-tab-bar";
@@ -106,6 +107,7 @@ function Shell({ children }: { children: ReactNode }) {
       <FullScreenPlayer />
       <PlaylistDialogs />
       <MetadataDialogs />
+      <EqualizerDialog />
       <StorageDialogs />
       <RadioContinuation />
       <AutoplayContinuation />
