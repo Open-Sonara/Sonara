@@ -1,7 +1,11 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { playbackApi } from "@/lib/api/endpoints";
+import { toast } from "sonner";
+import { playbackApi, tracksApi } from "@/lib/api/endpoints";
+import { isApiError } from "@/lib/api/errors";
+import { skipToast, type SkipReason } from "@/lib/storage/availability";
+import { availabilityFromError, decideRecovery, isProxied, shouldInvestigate, streamTrackId, withProxy } from "@/lib/player/stream-recovery";
 import { endedWithoutPlaying } from "@/lib/player/ended";
 import { ListeningReporter } from "@/lib/player/listening-reporter";
 import {
@@ -26,7 +30,7 @@ import type { QueueEntry } from "@/lib/player/types";
 import { displayTimes, spanEnded, spanOf, toSourceTime, type Span } from "@/lib/player/segment";
 import { setSpectrumSource } from "@/lib/player/spectrum";
 import { useAuth } from "@/lib/auth/auth-provider";
-import { selectCurrentEntry, usePlayerStore, type PlayerData } from "@/stores/player-store";
+import { selectCanNext, selectCurrentEntry, usePlayerStore, type PlayerData } from "@/stores/player-store";
 import { setPositionReader } from "@/lib/player/position";
 import { usePlaybackSettings } from "@/stores/playback-settings-store";
 import { useConnectStore } from "@/stores/connect-store";
@@ -59,6 +63,12 @@ interface Deck {
   /** The furthest position (seconds) this deck reached while playing its current source. Some browsers report
    *  currentTime 0 when an Ogg/Opus file ends, so "ended" can't be judged by currentTime alone. */
   reached: number;
+  /** Phase 31: the source carries `proxy=1` (a direct stream from storage failed, so it plays through Sonara). */
+  proxy: boolean;
+  /** Phase 31: recoveries made for the entry in this deck (see lib/player/stream-recovery). */
+  recoveries: number;
+  /** Phase 31: a failed stream is being looked into; errors meanwhile wait for that. */
+  recovering: boolean;
 }
 
 /** The entry that plays after the current one ends (null for repeat-one or the end of the queue). */
@@ -103,7 +113,7 @@ export function AudioEngine() {
 
   useEffect(() => {
     if (!aRef.current || !bRef.current) return;
-    const decks: [Deck, Deck] = [aRef.current, bRef.current].map((el) => ({ el, uid: null, source: null, gain: null, norm: 1, fade: 1, fadeTimer: null, span: null, spanStop: false, reached: 0 })) as [Deck, Deck];
+    const decks: [Deck, Deck] = [aRef.current, bRef.current].map((el) => ({ el, uid: null, source: null, gain: null, norm: 1, fade: 1, fadeTimer: null, span: null, spanStop: false, reached: 0, proxy: false, recoveries: 0, recovering: false })) as [Deck, Deck];
     let active = 0;
     const deck = () => decks[active];
     const idle = () => decks[1 - active];
@@ -119,6 +129,8 @@ export function AudioEngine() {
     let currentUid: string | null = null;
     let pendingSeek: number | null = null;
     let transitioning = false;
+    /** Phase 31: tracks skipped in a row because they couldn't be read (stops a queue of only unreadable tracks). */
+    let consecutiveSkips = 0;
 
     // ----- levels, EQ and speed -----
     const applyLevels = () => {
@@ -233,17 +245,26 @@ export function AudioEngine() {
     };
 
     // ----- loading -----
-    const urlFor = (entry: QueueEntry) =>
-      streamUrlWith(entry.track.segment?.source_stream_url ?? entry.track.stream_url, { formats: settings().formats, deviceId: useConnectStore.getState().deviceId });
-    const load = (d: Deck, entry: QueueEntry, fade: number) => {
+    const urlFor = (entry: QueueEntry, proxy = false) => {
+      const url = streamUrlWith(entry.track.segment?.source_stream_url ?? entry.track.stream_url, { formats: settings().formats, deviceId: useConnectStore.getState().deviceId });
+      return proxy ? withProxy(url) : url;
+    };
+    /** Loads an entry. `retry` reloads the same entry after a failed stream (keeping its recovery count). */
+    const load = (d: Deck, entry: QueueEntry, fade: number, retry?: { proxy: boolean }) => {
       stopFade(d);
+      if (retry && d.uid === entry.uid) d.proxy = retry.proxy;
+      else {
+        d.proxy = false;
+        d.recoveries = 0;
+      }
+      d.recovering = false;
       d.uid = entry.uid;
       d.span = spanOf(entry.track.segment);
       d.spanStop = false;
       d.reached = 0;
       d.norm = normFor(entry);
       d.fade = fade;
-      d.el.src = urlFor(entry);
+      d.el.src = urlFor(entry, d.proxy);
       d.el.preload = "auto";
       d.el.load();
       applySpeed(settings().prefs);
@@ -254,6 +275,9 @@ export function AudioEngine() {
       stopFade(d);
       d.uid = null;
       d.span = null;
+      d.proxy = false;
+      d.recoveries = 0;
+      d.recovering = false;
       d.el.pause();
       d.el.removeAttribute("src");
       d.el.load();
@@ -489,6 +513,7 @@ export function AudioEngine() {
     };
     const onPlaying = (d: Deck) => () => {
       if (d !== deck()) return;
+      consecutiveSkips = 0;
       store().setStatus("ready");
       const entry = selectCurrentEntry(store());
       if (!entry) return;
@@ -521,7 +546,17 @@ export function AudioEngine() {
         if (d.uid) d.uid = null;
         return;
       }
-      if (!d.el.src || !currentUid) return;
+      if (!d.el.src || !currentUid || d.recovering) return;
+      const entry = selectCurrentEntry(store());
+      // Phase 31: on a server with remote storage, ask why first (direct-stream fallback, expired URLs, unreadable
+      // tracks). Servers that store everything locally go straight to the error, as before.
+      if (entry && entry.uid === d.uid && shouldInvestigate(entry.track, d.el.src)) {
+        recover(d, entry);
+        return;
+      }
+      fail(d);
+    };
+    const fail = (d: Deck) => {
       const entry = selectCurrentEntry(store());
       const code = d.el.error?.code;
       const decodeProblem = code === MediaError.MEDIA_ERR_DECODE || code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED;
@@ -529,6 +564,53 @@ export function AudioEngine() {
       finishReport();
       store().setPlaying(false);
       store().setStatus("error", message);
+    };
+    /** A track that can't be read now (its location is unavailable, or it's archived): say so and move on. */
+    const skip = (entry: QueueEntry, reason: SkipReason) => {
+      finishReport();
+      consecutiveSkips += 1;
+      const moveOn = selectCanNext(store()) && consecutiveSkips < store().queue.length;
+      const text = skipToast(entry.track.title, reason, moveOn);
+      toast.error(text.message, { description: text.description });
+      if (moveOn) {
+        store().next();
+        return;
+      }
+      consecutiveSkips = 0;
+      store().setPlaying(false);
+      store().setStatus("error", `${text.message}.`);
+    };
+    /** Asks /stream-info how the failed stream is delivered and whether it can be read, then retries, skips or fails. */
+    const recover = (d: Deck, entry: QueueEntry) => {
+      const uid = entry.uid;
+      const src = d.el.src;
+      const started = d.reached > 0;
+      const position = times(d).position;
+      d.recovering = true;
+      store().setStatus("buffering");
+      const formats = settings().formats.join(",");
+      const deviceId = useConnectStore.getState().deviceId;
+      void tracksApi
+        .streamInfo(streamTrackId(src) ?? entry.track.id, { formats: formats || undefined, device_id: deviceId ?? undefined })
+        .then(
+          (info) => ({ delivery: info.delivery ?? null, availability: info.availability ?? null }),
+          (error: unknown) => ({ delivery: null, availability: availabilityFromError(isApiError(error) ? error : null) }),
+        )
+        .then(({ delivery, availability }) => {
+          // The listener moved on meanwhile: nothing to do for this deck.
+          if (d !== deck() || d.uid !== uid) return;
+          d.recovering = false;
+          const action = decideRecovery({ proxied: isProxied(src), started, attempts: d.recoveries, delivery, availability: availability ?? entry.track.availability ?? null });
+          if (action.kind === "skip") return skip(entry, action.reason);
+          if (action.kind === "fail") return fail(d);
+          // Retry the same stream URL (the API signs a fresh storage URL), through Sonara when it's the fallback,
+          // and carry on where it was.
+          d.recoveries += 1;
+          if (started) pendingSeek = position;
+          load(d, entry, d.fade, { proxy: action.kind === "proxy" || isProxied(src) });
+          if (store().isPlaying) playSafely(d);
+          else store().setStatus("ready");
+        });
     };
 
     const listeners: [Deck, string, () => void][] = [];
@@ -613,8 +695,11 @@ export function AudioEngine() {
   return (
     <>
       <PlaybackSettingsSync />
-      <audio ref={aRef} preload="metadata" className="hidden" aria-hidden="true" data-testid="audio-deck" />
-      <audio ref={bRef} preload="none" className="hidden" aria-hidden="true" data-testid="audio-deck" />
+      {/* Phase 31: CORS mode, because the decks feed Web Audio (normalization, the equalizer, visualizers): a direct
+          stream from storage without CORS would play silently through it. Streams from this server are same-origin, so
+          nothing changes for them; a bucket without CORS fails instead and the player falls back to `proxy=1`. */}
+      <audio ref={aRef} preload="metadata" crossOrigin="anonymous" className="hidden" aria-hidden="true" data-testid="audio-deck" />
+      <audio ref={bRef} preload="none" crossOrigin="anonymous" className="hidden" aria-hidden="true" data-testid="audio-deck" />
     </>
   );
 }

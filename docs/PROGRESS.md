@@ -261,6 +261,16 @@ Built by parallel builders in worktrees against a shared contract; the integrato
 |------|--------|-------|
 | 31-web-settings: Settings → Storage (permission `storage.manage`, sub-navigation shared by every storage page through `settings/storage/layout.tsx`): the overview with alerts and the `storage` settings group; the "Add a storage location" wizard (provider types from `GET /storage/flavors`, existing providers, connection and credentials, where, connection test, options, save switched off, enable after a passing test, add as a music library); a location's page (health history, usage, capabilities, settings, streaming with the direct playback check and CSP/CORS help, event notification address, delete with references); providers with credential rotation; the cache (summary, policies, entries, `storage_cache` settings); usage and estimated costs with the storage report; library folders on storage locations | ✅ | Vitest `location-form.test.ts`, `location-display.test.ts`, `location-wizard.test.tsx`, `providers-page.test.tsx`, `storage-pages.test.tsx`, `library-roots-storage.test.tsx`; e2e `storage-settings.spec` (storage API answered by the test; not run yet: needs the merged stack) |
 
+## Phase 31 — Sonara Storage (§50)
+
+| Item | Status | Notes |
+|------|--------|-------|
+| Web: routing rules (`/settings/storage/rules`): list by priority with arrows, on/off, editor (action, routable content types with the others listed and explained, all/any/not condition builder over `GET /storage/rules/fields` with byte, period and choice inputs, destination by tier, kind of copy, schedule, verify, delete source with a warning), Preview, Run now | ✅ | Vitest `conditions.test.ts`, `rules.test.ts`, `condition-editor.test.tsx`; e2e `storage-ops.spec` |
+| Web: migrations and replication (`/settings/storage/migrations`, `/replications`): history by state, the New wizard (selection with the existing pickers and optional conditions, destination, options, schedule, review), the job page (estimate as it arrives, live progress, Start, Pause, Resume, Cancel, Roll back with confirmations, files by state with errors) | ✅ | Vitest `jobs.test.ts`; e2e `storage-ops.spec` |
+| Web: integrity (`/settings/storage/integrity`): 7-day summary, results by result and location, Verify now for a location or a selection, all or a sample | ✅ | e2e `storage-ops.spec` (axe) |
+| Web: Storage section on the track page, the Storage submenu (track, album, artist, playlist menus and selected tracks: cache pin and unpin, Move to storage…, Copy to storage…), Unavailable and Archived marks in track rows (`availability` on tracks) | ✅ | Vitest `availability.test.ts`, `track-row.test.tsx`; e2e `storage-ops.spec` |
+| Web: player: one `proxy=1` retry for direct streams that fail before playing, a fresh stream URL for ones that fail after starting, skip with a message for unavailable or archived tracks (`/stream-info` `delivery` and `availability`, or 503 `media_unavailable`), CORS mode on the audio elements, offline downloads always proxied; "Storage jobs" in the activity button | ✅ | Vitest `stream-recovery.test.ts`, `activity.test.ts`, `pwa.test.ts`. The fallback and expired-URL paths need a real bucket to be exercised end to end |
+
 ## Demo mode
 | Item | Status | Notes |
 |------|--------|-------|

@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { Activity, Archive, ChevronRight, Disc3, Download, FolderInput, FolderSearch, Import, Rss, Workflow, type LucideIcon } from "lucide-react";
+import { Activity, Archive, ChevronRight, Disc3, Download, FolderInput, FolderSearch, HardDrive, Import, Rss, Workflow, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -35,6 +35,7 @@ const ICONS: Record<ActivityKey, LucideIcon> = {
   compilations: Disc3,
   automations: Workflow,
   backups: Archive,
+  storage: HardDrive,
 };
 
 /**

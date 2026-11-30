@@ -23,6 +23,8 @@ import { LikeButton } from "./like-button";
 import { contextKit, dropdownKit, type MenuKit } from "./menu-kit";
 import { MenuSheet, sheetKit, useLongPress, usePhone } from "./menu-sheet";
 import { TrackMenuItems } from "./track-menu";
+import { AvailabilityBadge } from "@/components/storage/availability-badge";
+import { availabilityMark } from "@/lib/storage/availability";
 import { SelectCheckbox, SelectionToolbar, useTrackSelection } from "./track-selection";
 
 export function ArtistLinks({ artists, className }: { artists: { id: string; name: string }[]; className?: string }) {
@@ -99,6 +101,9 @@ export function TrackRow({
   const togglePlay = usePlayerStore((s) => s.togglePlay);
   const offlineBlocked = useOfflineStore((s) => !s.online && !s.sizes.has(track.id));
   const playable = isPlayable(track) && !offlineBlocked;
+  // Phase 31: stored on a location that's unavailable, or archived. The row stays and can still be tried (the player
+  // says why when it can't play), it's only dimmed.
+  const mark = availabilityMark(track.availability);
   const phone = usePhone();
   const [sheet, setSheet] = useState(false);
   const longPress = useLongPress(() => setSheet(true), phone);
@@ -127,7 +132,8 @@ export function TrackRow({
             {...longPress}
             role="listitem"
             tabIndex={0}
-            aria-label={`${track.title} by ${track.artists.map((a) => a.name).join(", ")}${offlineBlocked ? ", not available offline" : playable ? "" : ", needs transcoding"}`}
+            aria-label={`${track.title} by ${track.artists.map((a) => a.name).join(", ")}${offlineBlocked ? ", not available offline" : playable ? "" : ", needs transcoding"}${mark ? `, ${mark.label}` : ""}`}
+            data-availability={mark?.kind}
             aria-current={isCurrent ? "true" : undefined}
             data-selected={selected || undefined}
             data-testid="track-row"
@@ -139,7 +145,7 @@ export function TrackRow({
               !showAlbum && "md:grid-cols-[auto_2rem_minmax(0,1fr)_auto]",
               "hover:bg-accent/60 focus-visible:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring",
               selected && "bg-brand/10 hover:bg-brand/15",
-              !playable && "text-muted-foreground",
+              (!playable || mark?.dim) && "text-muted-foreground",
               className,
               rowProps?.className,
             )}
@@ -182,13 +188,14 @@ export function TrackRow({
               )}
             </div>
             <div className="flex min-w-0 items-center gap-3">
-              {showArtwork && <Artwork src={track.artwork_url} size={64} className={cn("size-10", leading && "max-sm:hidden")} sizes="40px" dataAttrs={{ "data-row-artwork": "" }} />}
+              {showArtwork && <Artwork src={track.artwork_url} size={64} className={cn("size-10", leading && "max-sm:hidden", mark?.dim && "opacity-50")} sizes="40px" dataAttrs={{ "data-row-artwork": "" }} />}
               <div className="min-w-0">
                 <div className="flex min-w-0 items-center gap-2">
                   <span className={cn("truncate text-sm font-medium", isCurrent && "text-brand-text", !playable && "opacity-70")}>{track.title}</span>
                   {track.explicit && <ExplicitBadge />}
                   <ListVersionBadge types={track.version_types} />
                   {needsTranscoding(track) && <UnplayableBadge />}
+                  <AvailabilityBadge availability={track.availability} />
                 </div>
                 <ArtistLinks artists={track.artists} className="block text-xs text-muted-foreground" />
               </div>

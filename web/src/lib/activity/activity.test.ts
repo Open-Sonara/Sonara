@@ -39,11 +39,20 @@ describe("activity sections", () => {
     expect(activityHref(section("subscriptions"), manager)).toBe("/imports?tab=subscriptions");
     expect(activityHref(section("automations"), manager)).toBe("/flow/runs");
     expect(activityHref(section("automations", { attention: 2 }), manager)).toBe("/flow/approvals");
+    expect(activityHref(section("storage", { running: 1 }), manager)).toBe("/settings/storage/migrations");
+    expect(activityHref(section("storage", { running: 1, attention: 2 }), manager)).toBe("/settings/storage/migrations");
+    expect(activityHref(section("storage", { attention: 2 }), manager)).toBe("/settings/storage/integrity");
+  });
+
+  it("shows storage jobs only while they run, wait or failed", () => {
+    expect(visibleSections(summary(section("storage"))).map((s) => s.key)).toEqual([]);
+    expect(visibleSections(summary(section("storage", { attention: 1 }))).map((s) => s.key)).toEqual(["storage"]);
   });
 
   it("is offered to people with any background work to see", () => {
     expect(canSeeActivity(who("library.view", "library.stream"))).toBe(false);
     expect(canSeeActivity(who("imports.create"))).toBe(true);
+    expect(canSeeActivity(who("storage.manage"))).toBe(true);
     expect(canSeeActivity(null)).toBe(false);
   });
 });
@@ -77,6 +86,15 @@ describe("activity status", () => {
     );
     expect(activityStatus(section("backups", { running: 1 }), now)).toBe("Backing up");
     expect(activityStatus(section("inbox", { failed_recent: 1 }), now)).toBe("1 run failed in the last day");
+  });
+
+  it("describes storage jobs: the running one by name with its share done, then what waits and failed", () => {
+    expect(activityStatus(section("storage", { running: 1, current: "Moving 1,204 files to Archive", progress: 0.34 }), now)).toBe("Moving 1,204 files to Archive · 34%");
+    expect(activityStatus(section("storage", { running: 1, current: "Copy to Backup B2" }), now)).toBe("Copy to Backup B2");
+    expect(activityStatus(section("storage", { running: 1 }), now)).toBe("1 storage job running");
+    expect(activityStatus(section("storage", { running: 2, current: "x", progress: 0.5, queued: 3 }), now)).toBe("2 storage jobs running · 3 waiting");
+    expect(activityStatus(section("storage", { attention: 2, failed_recent: 1 }), now)).toBe("2 integrity checks failed in the last day · 1 job failed in the last day");
+    expect(activityStatus(section("storage", { finished_recent: 2 }), now)).toBe("2 finished in the last day");
   });
 
   it("shows the download in progress with its share done", () => {

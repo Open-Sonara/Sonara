@@ -31,6 +31,8 @@ export function toPlayerTrack(track: ApiTrack): Track {
     bit_depth: track.format?.bit_depth ?? null,
     lyrics: track.lyrics,
     segment: track.segment ?? null,
+    // Phase 31: only when the server reports it (servers that store everything locally leave it out).
+    ...(track.availability ? { availability: track.availability } : {}),
   };
 }
 

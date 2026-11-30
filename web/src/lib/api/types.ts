@@ -4,7 +4,7 @@
  */
 
 import type { FlowSettings } from "@/lib/flow/types";
-import type { RootStorage, StorageCacheSettings, StorageSettings } from "@/lib/storage/types";
+import type { Availability, RootStorage, StorageCacheSettings, StorageSettings } from "@/lib/storage/types";
 
 export type ISODateTime = string;
 export type UUID = string;
@@ -571,6 +571,8 @@ export interface ApiTrack {
   has_video?: boolean;
   /** Phase 20: a part of a compilation that plays this span of another track's file. */
   segment?: TrackSegment | null;
+  /** Phase 31: whether the file can be read now. Absent on servers that store everything locally. */
+  availability?: Availability;
 }
 
 export interface TrackLoudness {
@@ -2049,7 +2051,14 @@ export interface StreamInfo {
   lossless: boolean;
   sample_rate_hz: number | null;
   reason: string;
+  /** Phase 31: how the stream is delivered (absent on older servers). "direct" answers with a redirect to a short-lived storage URL. */
+  delivery?: StreamDelivery;
+  availability?: Availability;
+  /** Where the copy that streams is stored; only for `storage.manage`. */
+  location?: { id: UUID; name: string; tier: string } | null;
 }
+
+export type StreamDelivery = "local" | "cached" | "proxied" | "direct";
 
 export interface LyricsWord {
   time_ms: number;
@@ -2237,7 +2246,7 @@ export interface NotificationsPage {
 }
 
 /** GET /me/activity: what runs in the background, for the activity button in the top bar. */
-export type ActivityKey = "downloads" | "scans" | "imports" | "subscriptions" | "inbox" | "compilations" | "automations" | "backups";
+export type ActivityKey = "downloads" | "scans" | "imports" | "subscriptions" | "inbox" | "compilations" | "automations" | "backups" | "storage";
 
 export interface ActivitySection {
   key: ActivityKey;

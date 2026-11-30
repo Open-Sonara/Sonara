@@ -36,7 +36,7 @@ export default defineConfig({
     },
     {
       name: "desktop",
-      testMatch: /(auth|admin|activity|library|playlists|imports|downloads|subscriptions|integrations|metadata|review|smart|discovery|lyrics|connect|sharing|stats|security|administration|a11y|offline|operations|recognition|inbox|rewind|developer|services|videos|workspace|versions|modules|compilations|external-discovery|module-directory|microphone|themes|customize|module-components|theme-registry|demo|player-bar|flow|flow-runs|flow-logic|flow-ecosystem|service-keys|storage-settings)\.spec\.ts/,
+      testMatch: /(auth|admin|activity|library|playlists|imports|downloads|subscriptions|integrations|metadata|review|smart|discovery|lyrics|connect|sharing|stats|security|administration|a11y|offline|operations|recognition|inbox|rewind|developer|services|videos|workspace|versions|modules|compilations|external-discovery|module-directory|microphone|themes|customize|module-components|theme-registry|demo|player-bar|flow|flow-runs|flow-logic|flow-ecosystem|service-keys|storage-settings|storage-ops)\.spec\.ts/,
       dependencies: ["setup"],
       use: { ...devices["Desktop Chrome"] },
     },
