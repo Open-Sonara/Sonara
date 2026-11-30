@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal
 
-from sqlalchemy import Float, Select, String, and_, cast, func, or_, select, text
+from sqlalchemy import Numeric, Select, String, and_, cast, func, or_, select, text
 from sqlalchemy.orm import Session, aliased, selectinload
 
 from sonara.core.errors import BadRequest, NotFound
@@ -364,7 +364,8 @@ def _version_order(prefs: Any, rank: Any) -> list[Any]:
     order: list[Any] = []
     if prefs.excluded_types:
         order.append(case((has(prefs.excluded_types), 1), else_=0))
-    order.append(func.round(rank.cast(Float), 2).desc())
+    # Postgres rounds to decimal places only as numeric (there is no round(double precision, integer)).
+    order.append(func.round(rank.cast(Numeric), 2).desc())
     if prefs.mode == "prefer_types" and prefs.preferred_types:
         order.append(case((has(prefs.preferred_types), 0), else_=1))
     elif prefs.mode == "prefer_original":

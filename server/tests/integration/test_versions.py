@@ -280,6 +280,33 @@ def test_duplicates_never_merge_versions(lib: dict[str, Any], db: Session) -> No
     assert not any({ids["original"], ids["acoustic"]} <= p for p in pairs)
 
 
+def test_search_follows_version_preferences(lib: dict[str, Any], db: Session) -> None:
+    admin: ApiClient = lib["admin"]
+    ids = lib["ids"]
+    nightcore_rel = rel(db, ids["nightcore"])[0]
+    admin.patch(f"/api/v1/relationships/{nightcore_rel.id}", json={"status": "confirmed"})
+
+    def found(**preferences: Any) -> list[str]:
+        assert admin.put("/api/v1/me/version-preferences", json=preferences).status_code == 200
+        response = admin.get("/api/v1/search", params={"q": "shooting stars", "limit": 20})
+        assert response.status_code == 200, response.text
+        return [t["id"] for t in response.json()["tracks"]]
+
+    everything = found()
+    assert str(ids["nightcore"]) in everything
+    # Any preference orders the same results (search used to fail with them: round() of a float in Postgres).
+    for preferences in (
+        {"mode": "prefer_original"},
+        {"mode": "prefer_types", "preferred_types": ["nightcore"]},
+        {"explicit": "clean"},
+        {"separate_versions": True},
+    ):
+        assert sorted(found(**preferences)) == sorted(everything)
+    # An excluded version still shows, last.
+    excluded = found(excluded_types=["nightcore"])
+    assert sorted(excluded) == sorted(everything) and excluded[-1] == str(ids["nightcore"])
+
+
 def test_preferences_matching_browsing_statistics_and_rewind(
     lib: dict[str, Any], db: Session, app: Any
 ) -> None:
