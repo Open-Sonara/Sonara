@@ -4,6 +4,8 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [1.3.1] - 2026-11-30
+
 ### Fixed
 - Search failed with “An unexpected error occurred.” for anyone with recording version preferences (prefer originals or chosen versions, hidden versions, explicit or clean, versions shown separately): the search asked Postgres to round a floating-point rank to two places, which it can’t. It rounds a numeric rank now.
 
