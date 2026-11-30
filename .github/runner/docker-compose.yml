@@ -10,8 +10,11 @@ services:
     # ports on localhost, so the runner shares the host's network.
     network_mode: host
     environment:
-      RUNNER_SCOPE: repo
+      # "repo" serves this repository only; "org" serves every Open-Sonara repository that asks for the sonara
+      # label (Sonara-Desktop too), with a token from the organization's settings. See README.md.
+      RUNNER_SCOPE: ${RUNNER_SCOPE:-repo}
       REPO_URL: https://github.com/Open-Sonara/Sonara
+      ORG_NAME: Open-Sonara
       # A registration token (valid for an hour). Only the first start needs it: the registration is kept in
       # the config folder below.
       RUNNER_TOKEN: ${RUNNER_TOKEN:-}

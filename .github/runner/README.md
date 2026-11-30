@@ -74,6 +74,10 @@ How it differs from setup.sh:
 
 With `--url https://github.com/Open-Sonara`, the runners also serve the other Open-Sonara repositories. Those repositories' workflows have to ask for the `sonara` label too. Organization runners start in the Default runner group, which doesn't serve public repositories until you turn on "Allow public repositories" in Organization settings → Actions → Runner groups → Default.
 
+For the container runner, set `RUNNER_SCOPE=org` next to `RUNNER_TOKEN`, with a token from Organization settings → Actions → Runners → New runner (or `gh api -X POST orgs/Open-Sonara/actions/runners/registration-token --jq .token`). A runner that is already registered for this repository keeps that registration: delete it under the repository's Settings → Actions → Runners and empty `/srv/sonara-ci/config` first.
+
+[Sonara-Desktop](https://github.com/Open-Sonara/Sonara-Desktop) uses these runners when its own `CI_RUNNER` variable is `self-hosted`. It asks for the labels `self-hosted`, `linux`, `x64` and `sonara`. GitHub adds the architecture label automatically. The runner has to be x86_64, because the Windows installers are cross-built with a portable Wine that only exists for x86_64. Its Electron tests need a virtual display: setup.sh installs `xvfb`, and on the container runner the job installs it.
+
 ## Day to day
 
 - Logs: `journalctl -u 'actions.runner.*' -f`

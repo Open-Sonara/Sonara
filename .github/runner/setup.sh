@@ -117,10 +117,11 @@ export DEBIAN_FRONTEND=noninteractive
 
 log "Installing packages"
 apt-get update -q
-# git for checkouts, ffmpeg and fpcalc for the server tests that use them, python3-venv for Playwright's installer.
+# git for checkouts, ffmpeg and fpcalc for the server tests that use them, python3-venv for Playwright's installer,
+# xvfb for Sonara-Desktop's Electron tests (Electron needs a display).
 apt-get install -y -q --no-install-recommends \
     ca-certificates curl git jq tar unzip zip xz-utils gnupg build-essential \
-    python3 python3-venv ffmpeg libchromaprint-tools
+    python3 python3-venv ffmpeg libchromaprint-tools xvfb xauth
 
 if ! command -v docker > /dev/null; then
     log "Installing Docker from download.docker.com"
