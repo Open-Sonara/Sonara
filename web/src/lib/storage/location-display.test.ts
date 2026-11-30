@@ -4,6 +4,7 @@ import {
   cacheReasonLabel,
   cachedFileName,
   capabilityRows,
+  corsOriginsError,
   cspMediaOriginsValue,
   describeCachePolicy,
   directCheckVerdict,
@@ -18,6 +19,7 @@ import {
   hitRatio,
   isRemoteRoot,
   latestStored,
+  parseWebOrigins,
   providerLine,
   quotaUsage,
   referenceLines,
@@ -188,6 +190,22 @@ describe("direct playback check", () => {
     expect(cspMediaOriginsValue(["https://a.r2.cloudflarestorage.com", " https://s3.eu-west-1.amazonaws.com ", "https://a.r2.cloudflarestorage.com", ""])).toBe(
       "https://a.r2.cloudflarestorage.com https://s3.eu-west-1.amazonaws.com",
     );
+  });
+
+  it("reads the addresses typed for the bucket's CORS rule", () => {
+    expect(parseWebOrigins(" https://Music.Example.com/, http://192.168.1.5:8080\nhttps://music.example.com:443 ")).toEqual({
+      origins: ["https://music.example.com", "http://192.168.1.5:8080"],
+      invalid: [],
+    });
+    expect(parseWebOrigins("music.example.com https://x.example.com/sonara ftp://x.example.com").invalid).toEqual([
+      "music.example.com",
+      "https://x.example.com/sonara",
+      "ftp://x.example.com",
+    ]);
+    expect(corsOriginsError("https://music.example.com")).toBeNull();
+    expect(corsOriginsError("   ")).toBe("Enter the address you open Sonara from.");
+    expect(corsOriginsError("https://ok.example.com music.example.com")).toContain("“music.example.com”");
+    expect(corsOriginsError(Array.from({ length: 11 }, (_, i) => `https://h${i}.example.com`).join(" "))).toBe("Up to 10 addresses.");
   });
 });
 

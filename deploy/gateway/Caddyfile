@@ -42,9 +42,9 @@
 		# YouTube's privacy-enhanced player may be framed for music videos; Deezer and Apple previews and
 		# artwork load from their CDNs. Widget pages served by the API set their own policy, and so do modules'
 		# custom component files (a sandbox), which the app frames from its own origin (frame-src 'self').
-		# SONARA_CSP_MEDIA_ORIGINS (empty by default) adds the storage origins that direct streaming sends the
-		# player to, space-separated; GET /api/v1/storage/media-origins lists them. Without it, the player
-		# falls back to streaming through Sonara.
+		# The web server sends this same policy with every page itself (web/src/lib/security/csp.ts, kept equal by
+		# a test), adding the storage origins direct streaming uses; '?' keeps its copy. This one covers the rest.
+		# SONARA_CSP_MEDIA_ORIGINS (optional, space-separated) adds media origins here and there.
 		?Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://i.ytimg.com https://*.dzcdn.net https://*.mzstatic.com https://lastfm.freetls.fastly.net https://usercontent.jamendo.com https://archive.org https://*.archive.org https://resources.tidal.com https://*.sndcdn.com; media-src 'self' blob: https://*.dzcdn.net https://*.itunes.apple.com https://*.mzstatic.com https://*.jamendo.com https://archive.org https://*.archive.org {$SONARA_CSP_MEDIA_ORIGINS}; connect-src 'self'; font-src 'self' data:; worker-src 'self' blob:; manifest-src 'self'; frame-src 'self' https://www.youtube-nocookie.com https://player.vimeo.com https://www.dailymotion.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
 	}
 

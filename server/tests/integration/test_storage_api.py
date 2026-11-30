@@ -476,15 +476,41 @@ def test_browse_events_token_cors_and_media_origins(
     assert token.encode() not in bytes(location.event_token_hash or b"")
     assert admin.get(f"{API}/locations/{loc_id}").json()["events"] == {"enabled": True, "configured": True}
 
+    # No address known: neither given, nor an Origin header, nor SONARA_PUBLIC_URL.
     r = admin.post(f"{API}/locations/{loc_id}/cors").json()
-    assert r["ok"] is False and "SONARA_PUBLIC_URL" in r["detail"]
-    monkeypatch.setattr(get_settings(), "public_url", "https://music.example.com")
-    r = admin.post(f"{API}/locations/{loc_id}/cors").json()
-    assert r == {"ok": True, "detail": "GET and HEAD are allowed from https://music.example.com."}
+    assert r["ok"] is False and "enter the address" in r["detail"]
+    # The page's own address (its Origin header) when none is given.
+    r = admin.post(f"{API}/locations/{loc_id}/cors", headers={"Origin": "http://192.168.1.5:8080"}).json()
+    assert r == {"ok": True, "detail": "GET and HEAD are allowed from http://192.168.1.5:8080."}
     rules = client.get_bucket_cors(Bucket=made["bucket"])["CORSRules"]
-    assert rules[0]["AllowedOrigins"] == ["https://music.example.com"] and set(
-        rules[0]["AllowedMethods"]
-    ) == {"GET", "HEAD"}
+    assert rules[0]["AllowedOrigins"] == ["http://192.168.1.5:8080"] and set(rules[0]["AllowedMethods"]) == {
+        "GET",
+        "HEAD",
+    }
+    # Addresses given in the web: normalized, deduplicated, plus SONARA_PUBLIC_URL when set; Sonara's rule is replaced.
+    monkeypatch.setattr(get_settings(), "public_url", "https://music.example.com/sonara")
+    body = {
+        "origins": ["HTTPS://Home.Example.com:443/", "http://192.168.1.5:8080", "http://192.168.1.5:8080"]
+    }
+    r = admin.post(f"{API}/locations/{loc_id}/cors", json=body, headers={"Origin": "http://ignored:1"}).json()
+    assert r["ok"] is True
+    assert r["detail"] == (
+        "GET and HEAD are allowed from https://home.example.com, http://192.168.1.5:8080, https://music.example.com."
+    )
+    rules = client.get_bucket_cors(Bucket=made["bucket"])["CORSRules"]
+    assert len(rules) == 1
+    assert rules[0]["AllowedOrigins"] == [
+        "https://home.example.com",
+        "http://192.168.1.5:8080",
+        "https://music.example.com",
+    ]
+    for bad in (
+        ["ftp://x.example.com"],
+        ["https://x.example.com/path"],
+        ["https://user@x.example.com"],
+        ["x"] * 11,
+    ):
+        assert admin.post(f"{API}/locations/{loc_id}/cors", json={"origins": bad}).status_code == 422
 
     assert admin.get(f"{API}/media-origins").json() == {"origins": [moto_s3]}
 

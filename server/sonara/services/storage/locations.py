@@ -13,6 +13,7 @@ Routers call these; they validate, audit and keep the invariants:
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import logging
 import secrets
@@ -1043,29 +1044,48 @@ def verify_events_token(location: StorageLocation, token: str | None) -> bool:
 
 
 def configure_cors(
-    db: Session, location: StorageLocation, *, actor: User, ip_address: str | None = None
+    db: Session,
+    location: StorageLocation,
+    *,
+    actor: User,
+    origins: list[str] | None = None,
+    request_origin: str | None = None,
+    ip_address: str | None = None,
 ) -> tuple[bool, str]:
-    """Allow GET and HEAD from Sonara's public address on the bucket (direct streaming with Web Audio)."""
+    """Allow GET and HEAD on the bucket from the addresses people open Sonara from (direct streaming with Web Audio).
+
+    ``origins`` are already normalized (:func:`endpoints.web_origin`); without them, the address of the page asking
+    (``request_origin``). ``SONARA_PUBLIC_URL`` is always added when set. Sonara's own rule is replaced, other rules
+    on the bucket stay.
+    """
+    allowed = list(origins or [])
+    if not allowed and request_origin:
+        with contextlib.suppress(ValueError):
+            allowed.append(endpoints.web_origin(request_origin))
     public = (get_settings().public_url or "").strip()
-    if not public:
-        return False, "Set SONARA_PUBLIC_URL first: CORS allows exactly that address."
+    if public:
+        with contextlib.suppress(ValueError):
+            allowed.append(endpoints.web_origin(endpoints.origin(public)))
+    allowed = list(dict.fromkeys(allowed))
+    if not allowed:
+        return False, "Sonara doesn't know which address to allow: enter the address you open Sonara from."
+    listed = ", ".join(allowed)
     adapter = registry.adapter_for(db, location)
     if not adapter.supports(Capability.CORS_CONFIG):
-        return False, "This provider doesn't let Sonara configure CORS. Allow GET and HEAD from " \
-                      f"{endpoints.origin(public)} in its own settings."  # fmt: skip
+        return False, "This provider doesn't let Sonara configure CORS. Allow GET and HEAD from "                       f"{listed} in its own settings."  # fmt: skip
     if location.mode == "read_only":
         return False, "The location is read-only, so Sonara doesn't change its bucket settings."
     try:
-        adapter.configure_cors([endpoints.origin(public)])
+        adapter.configure_cors(allowed)
     except StorageError as exc:
         return False, exc.message
     audit.record(db, "storage.location.update", actor=actor, target_type="storage_location", target_id=location.id,
-                 ip_address=ip_address, details={"name": location.name, "changed": ["cors"]})  # fmt: skip
-    return True, f"GET and HEAD are allowed from {endpoints.origin(public)}."
+                 ip_address=ip_address, details={"name": location.name, "changed": ["cors"], "origins": allowed})  # fmt: skip
+    return True, f"GET and HEAD are allowed from {listed}."
 
 
 def media_origins(db: Session) -> list[str]:
-    """Origins direct streaming would send browsers to (for the gateway's ``SONARA_CSP_MEDIA_ORIGINS``)."""
+    """Origins direct streaming sends browsers to: the web server adds them to the page's Content Security Policy."""
     origins: set[str] = set()
     for location in db.scalars(select(StorageLocation).where(StorageLocation.enabled.is_(True),
                                                              StorageLocation.streaming_mode.in_(("direct", "auto")))):  # fmt: skip

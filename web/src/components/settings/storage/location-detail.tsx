@@ -9,6 +9,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { CopyButton } from "@/components/ui/copy-button";
+import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ErrorState } from "@/components/ui/states";
@@ -20,6 +21,7 @@ import {
   PURPOSE_LABELS,
   TIER_LABELS,
   capabilityRows,
+  corsOriginsError,
   cspMediaOriginsValue,
   directCheckVerdict,
   flavorLabel,
@@ -27,6 +29,7 @@ import {
   formatDurationMs,
   formatPercent,
   healthBuckets,
+  parseWebOrigins,
   providerLine,
   referenceLines,
   type LocationReferences,
@@ -43,6 +46,7 @@ import {
   type WhereDraft,
 } from "@/lib/storage/location-form";
 import type { StorageLocation, TestReport } from "@/lib/storage/types";
+import { cn } from "@/lib/utils";
 import { formatDateTime, formatRelativeTime } from "@/lib/utils/format";
 import { hasErrors } from "@/lib/utils/validation";
 import { SettingsSection } from "../settings-section";
@@ -260,13 +264,13 @@ function SettingsTab({ location }: { location: StorageLocation }) {
 
 // --- streaming ----------------------------------------------------------------------------------------------------
 
-function DirectCheck({ location }: { location: StorageLocation }) {
-  const [result, setResult] = useState<ReturnType<typeof directCheckVerdict> | null>(null);
-  const [running, setRunning] = useState(false);
+function CorsSettings({ location, highlight }: { location: StorageLocation; highlight: boolean }) {
+  const [text, setText] = useState(() => (typeof window === "undefined" ? "" : window.location.origin));
+  const [shown, setShown] = useState(false);
   const [cors, setCors] = useState<{ ok: boolean; detail: string | null } | null>(null);
-  const origins = useQuery({ queryKey: storageKeys.mediaOrigins, queryFn: storageApi.mediaOrigins, enabled: Boolean(result && !result.ok) });
-  const configureCors = useMutation({
-    mutationFn: () => storageApi.configureCors(location.id),
+  const error = corsOriginsError(text);
+  const configure = useMutation({
+    mutationFn: () => storageApi.configureCors(location.id, parseWebOrigins(text).origins),
     onSuccess: (r) => {
       setCors(r);
       if (r.ok) toast.success("CORS configured. Check direct playback again.");
@@ -274,11 +278,53 @@ function DirectCheck({ location }: { location: StorageLocation }) {
     },
     onError: (e) => toast.error(errorMessage(e, "Couldn’t configure CORS.")),
   });
+  return (
+    <form
+      noValidate
+      className={cn("grid gap-3 rounded-xl border p-3", highlight && "border-warning/40 bg-warning/5")}
+      data-testid="cors-settings"
+      onSubmit={(e) => {
+        e.preventDefault();
+        setShown(true);
+        if (!error) configure.mutate();
+      }}
+    >
+      <h4 className="text-sm font-semibold">Bucket CORS</h4>
+      <p className="text-sm text-muted-foreground">
+        The player processes sound in the browser, so the bucket must let Sonara’s pages read files through signed links (GET and HEAD). Sonara adds one rule for the addresses below and keeps the bucket’s other rules; it never makes the bucket public.
+      </p>
+      <FormField
+        label="Addresses you open Sonara from"
+        hint="This page’s address is filled in. Add others separated by spaces, for example the one at home and the one from outside. SONARA_PUBLIC_URL, when set, is always added."
+        error={shown ? error : null}
+      >
+        {(field) => <Input {...field} value={text} onChange={(e) => setText(e.target.value)} placeholder="https://music.example.com" className="font-mono text-xs" spellCheck={false} autoComplete="off" />}
+      </FormField>
+      <Button type="submit" variant="outline" className="justify-self-start" disabled={configure.isPending}>
+        <ShieldCheck aria-hidden /> {configure.isPending ? "Configuring…" : "Configure CORS"}
+      </Button>
+      {cors && (
+        <p className={cors.ok ? "text-sm" : "text-sm text-destructive"} role="status">
+          {cors.detail ?? (cors.ok ? "Done." : "It didn’t work.")}
+        </p>
+      )}
+    </form>
+  );
+}
+
+function DirectCheck({ location }: { location: StorageLocation }) {
+  const [result, setResult] = useState<ReturnType<typeof directCheckVerdict> | null>(null);
+  const [checkedOrigin, setCheckedOrigin] = useState<string | null>(null);
+  const [running, setRunning] = useState(false);
+  const blocked = Boolean(result && result.csp && !result.corsProblem);
+  // Asked again for every blocked check: whether Sonara now allows the address the check was blocked from.
+  const origins = useQuery({ queryKey: storageKeys.mediaOrigins, queryFn: storageApi.mediaOrigins, enabled: blocked, staleTime: 0 });
   const run = async () => {
     setRunning(true);
     setResult(null);
     try {
       const { url } = await storageApi.directCheck(location.id);
+      setCheckedOrigin(new URL(url).origin);
       const plain: ProbeResult = await probeAudio(url);
       const withCors: ProbeResult | null = plain === "ok" ? await probeAudio(url, { crossOrigin: true }) : null;
       setResult(directCheckVerdict(plain, withCors));
@@ -288,8 +334,10 @@ function DirectCheck({ location }: { location: StorageLocation }) {
       setRunning(false);
     }
   };
-  const value = origins.data ? cspMediaOriginsValue(origins.data.origins) : "";
-  const canCors = location.capabilities.cors_config === true;
+  const allowed = Boolean(checkedOrigin && origins.data?.origins.includes(checkedOrigin));
+  const streamsDirectly = location.enabled && location.streaming_mode !== "proxied";
+  const value = cspMediaOriginsValue(checkedOrigin ? [checkedOrigin] : []);
+  const canCors = location.capabilities.cors_config === true && location.mode !== "read_only";
   return (
     <div className="grid gap-3" data-testid="direct-check">
       <h3 className="text-sm font-semibold">Check direct playback</h3>
@@ -304,43 +352,47 @@ function DirectCheck({ location }: { location: StorageLocation }) {
           {result.text}
         </StorageNotice>
       )}
-      {result && !result.ok && !result.corsProblem && (
+      {blocked && (
         <div className="grid gap-2" data-testid="csp-help">
-          <p className="text-sm">
-            The gateway allows media only from the addresses in <code className="font-mono text-xs">SONARA_CSP_MEDIA_ORIGINS</code>. Set it in the gateway’s environment (the <code className="font-mono text-xs">.env</code> file next to docker-compose.yml) to the value below, then restart the gateway with <code className="font-mono text-xs">docker compose up -d gateway</code>.
-          </p>
-          {origins.isPending ? (
+          {origins.isPending || origins.isFetching ? (
             <Skeleton className="h-9" />
           ) : origins.isError ? (
             <ErrorState error={origins.error} title="Couldn’t load the media addresses" onRetry={() => void origins.refetch()} />
-          ) : value ? (
-            <div className="flex min-w-0 items-center gap-2">
-              <code className="min-w-0 flex-1 rounded-md bg-muted px-2 py-1.5 font-mono text-xs break-all" data-testid="csp-value">
-                SONARA_CSP_MEDIA_ORIGINS={value}
-              </code>
-              <CopyButton value={`SONARA_CSP_MEDIA_ORIGINS=${value}`} label="Copy the setting" />
-            </div>
+          ) : allowed ? (
+            <>
+              <p className="text-sm">Sonara allows this provider’s address in the pages it sends now, but this page was loaded before that. Reload it, then check again.</p>
+              <Button variant="outline" className="justify-self-start" onClick={() => window.location.reload()} data-testid="csp-reload">
+                <RefreshCw aria-hidden /> Reload the page
+              </Button>
+            </>
+          ) : streamsDirectly ? (
+            <p className="text-sm">Sonara doesn’t list this provider’s address yet. Test the location’s connection, then reload the page and check again.</p>
           ) : (
-            <p className="text-sm text-muted-foreground">No location streams directly yet, so there’s nothing to add. Set this location to direct streaming and save first.</p>
+            <p className="text-sm">
+              {location.enabled
+                ? "This location streams through Sonara, so its address isn’t allowed. Choose direct or automatic streaming above and save; Sonara then allows the address. Reload the page afterwards."
+                : "The location is off, so its address isn’t allowed. Turn it on and choose direct or automatic streaming; Sonara then allows the address. Reload the page afterwards."}
+            </p>
           )}
-          <p className="text-xs text-muted-foreground">Until then the player falls back to streaming through Sonara, so music still plays; it just costs one retry.</p>
-        </div>
-      )}
-      {result && result.corsProblem && (
-        <div className="grid gap-2" data-testid="cors-help">
-          <p className="text-sm">
-            The bucket needs a CORS rule that lets this site read files with GET and HEAD requests. Sonara never makes a bucket public; the rule only allows reading through signed links from this site.
+          <p className="text-xs text-muted-foreground">
+            Still blocked after reloading? The web server asks the API for these addresses when it sends a page (at <code className="font-mono">SONARA_API_URL</code>, <code className="font-mono">http://api:8000</code> by default), so it may not reach it. You can also list them in <code className="font-mono">SONARA_CSP_MEDIA_ORIGINS</code> on the web and gateway containers
+            {value ? (
+              <>
+                : <code className="font-mono break-all" data-testid="csp-value">{value}</code>
+              </>
+            ) : null}
+            . Until then the player falls back to streaming through Sonara, so music still plays.
           </p>
-          {canCors ? (
-            <Button variant="outline" className="justify-self-start" onClick={() => configureCors.mutate()} disabled={configureCors.isPending}>
-              <ShieldCheck aria-hidden /> {configureCors.isPending ? "Configuring…" : "Configure CORS"}
-            </Button>
-          ) : (
-            <p className="text-sm text-muted-foreground">This provider doesn’t let Sonara set CORS. Add the rule in the provider’s console: allow GET and HEAD from this site’s address.</p>
-          )}
-          {cors && <p className={cors.ok ? "text-sm" : "text-sm text-destructive"}>{cors.detail ?? (cors.ok ? "Done." : "It didn’t work.")}</p>}
         </div>
       )}
+      {result && result.corsProblem && !canCors && (
+        <p className="text-sm text-muted-foreground" data-testid="cors-help">
+          {location.mode === "read_only"
+            ? "The location is read-only, so Sonara doesn’t change the bucket’s settings. Add a CORS rule in the provider’s console: allow GET and HEAD from this site’s address."
+            : "This provider doesn’t let Sonara set CORS. Add the rule in the provider’s console: allow GET and HEAD from this site’s address."}
+        </p>
+      )}
+      {canCors && <CorsSettings location={location} highlight={Boolean(result?.corsProblem)} />}
     </div>
   );
 }

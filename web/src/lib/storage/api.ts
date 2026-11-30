@@ -88,7 +88,7 @@ export const storageApi = {
     api.get<BrowsePage>(`${base}/locations/${enc(id)}/browse`, { query: { prefix, cursor: cursor ?? undefined } }),
   /** The provider event notification address, shown once. */
   eventsToken: (id: UUID) => api.post<{ url: string }>(`${base}/locations/${enc(id)}/events-token`),
-  configureCors: (id: UUID) => api.post<{ ok: boolean; detail: string | null }>(`${base}/locations/${enc(id)}/cors`),
+  configureCors: (id: UUID, origins: string[]) => api.post<{ ok: boolean; detail: string | null }>(`${base}/locations/${enc(id)}/cors`, { origins }),
   mediaOrigins: () => api.get<{ origins: string[] }>(`${base}/media-origins`),
   /** A presigned URL of a tiny silent WAV: load it in an <audio> element to see whether direct playback works here. */
   directCheck: (id: UUID) => api.post<{ url: string; expires_at: string }>(`${base}/locations/${enc(id)}/direct-check`),

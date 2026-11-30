@@ -2,7 +2,7 @@
 
 Legend: ✅ done (tested) · 🚧 in progress · ⬜ not started · ⏸️ deferred
 
-_Last updated: 2026-11-29_
+_Last updated: 2026-11-30_
 
 ## Phase 1 — Project foundation
 
@@ -271,6 +271,7 @@ Built by nine builders in parallel worktrees (a shared foundation first, then re
 | 31h: Web: integrity (`/settings/storage/integrity`): 7-day summary, results by result and location, Verify now for a location or a selection, all or a sample | ✅ | e2e `storage-ops.spec` (axe) |
 | 31h: Web: Storage section on the track page, the Storage submenu (track, album, artist, playlist menus and selected tracks: cache pin and unpin, Move to storage…, Copy to storage…), Unavailable and Archived marks in track rows (`availability` on tracks) | ✅ | Vitest `availability.test.ts`, `track-row.test.tsx`; e2e `storage-ops.spec` |
 | 31h: Web: player: one `proxy=1` retry for direct streams that fail before playing, a fresh stream URL for ones that fail after starting, skip with a message for unavailable or archived tracks (`/stream-info` `delivery` and `availability`, or 503 `media_unavailable`), CORS mode on the audio elements, offline downloads always proxied; "Storage jobs" in the activity button | ✅ | Vitest `stream-recovery.test.ts`, `activity.test.ts`, `pwa.test.ts`. The fallback and expired-URL paths need a real bucket to be exercised end to end |
+| 31i: Direct streaming configured from the web: the web server sends the pages' CSP (`web/src/proxy.ts`, `lib/security/csp.ts` equal to the Caddyfile's copy) with the origins of `GET /storage/media-origins` (asked with the visitor's session, 1.5 s, at `SONARA_API_URL`) and the optional `SONARA_CSP_MEDIA_ORIGINS`; `POST /storage/locations/{id}/cors` takes `origins` (or the request's `Origin`), `SONARA_PUBLIC_URL` optional; the Streaming tab's Bucket CORS form and reload guidance | ✅ | `test_storage_api.py` (CORS origins), `test_storage_unit.py` (`web_origin`); Vitest `csp.test.ts` (against the Caddyfile), `page-csp.test.ts`, `location-display.test.ts`, `storage-pages.test.tsx`; checked live through the gateway with a MinIO-style bucket |
 | Not built | — | Real-provider runs: everything is tested against moto (a local S3 server) and in-process fakes; the WebDAV, SFTP and Azure adapter modules haven't been run against real servers; SNS message signatures aren't verified (the secret token in the event address authenticates); remote artwork that isn't cached returns 404 while its location is unreachable; a per-location cache eviction route |
 
 ## Demo mode

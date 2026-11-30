@@ -307,3 +307,17 @@ def test_sanitized_validation_messages() -> None:
     assert "SECRET" not in repr(fields)
     plain = validation_fields(errors[:1], sanitize=False)
     assert plain == {"credential.static.secret_access_key": ["String should have at most 4096 characters"]}
+
+
+def test_web_origin_normalizes_the_addresses_cors_allows() -> None:
+    from sonara.services.storage.endpoints import web_origin
+
+    assert web_origin(" https://Music.Example.com/ ") == "https://music.example.com"
+    assert web_origin("https://music.example.com:443") == "https://music.example.com"
+    assert web_origin("http://192.168.1.5:80") == "http://192.168.1.5"
+    assert web_origin("http://192.168.1.5:8080") == "http://192.168.1.5:8080"
+    assert web_origin("http://[::1]:3000") == "http://[::1]:3000"
+    for bad in ("", "music.example.com", "ftp://x.example.com", "https://x.example.com/sonara", "https://x.example.com?a=1",
+                "https://user:pw@x.example.com", "https://x.example.com:99999", "https://" + "a" * 300 + ".com"):  # fmt: skip
+        with pytest.raises(ValueError, match=r"address|port"):
+            web_origin(bad)

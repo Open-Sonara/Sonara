@@ -22,11 +22,16 @@ const api = vi.hoisted(() => ({
   evict: vi.fn(),
   usage: vi.fn(),
   deleteLocation: vi.fn(),
+  directCheck: vi.fn(),
+  mediaOrigins: vi.fn(),
+  configureCors: vi.fn(),
 }));
+const probe = vi.hoisted(() => vi.fn());
 const settings = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn() }));
 const toasts = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 
 vi.mock("sonner", () => ({ toast: toasts }));
+vi.mock("./direct-check", () => ({ probeAudio: probe }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }), usePathname: () => "/settings/storage" }));
 vi.mock("@/lib/storage/api", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/storage/api")>()), storageApi: api }));
 vi.mock("@/lib/api/endpoints", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/api/endpoints")>()), settingsApi: settings }));
@@ -93,7 +98,7 @@ function wrap(children: ReactNode) {
 }
 
 beforeEach(() => {
-  for (const fn of [...Object.values(api), ...Object.values(settings)]) fn.mockReset();
+  for (const fn of [...Object.values(api), ...Object.values(settings), probe]) fn.mockReset();
   api.flavors.mockResolvedValue({ items: [] });
   settings.get.mockImplementation(async (group: string) => (group === "storage" ? STORAGE_SETTINGS : CACHE_SETTINGS));
 });
@@ -143,6 +148,52 @@ describe("location page", () => {
     const refs = await screen.findByTestId("location-references");
     expect(refs).toHaveTextContent("It backs the library folder “Main”.");
     expect(refs).toHaveTextContent("4 cached files came from there.");
+  });
+
+  it("explains a blocked direct check from the web and sets the bucket's CORS addresses", async () => {
+    const user = userEvent.setup();
+    api.location.mockResolvedValue(location({ mode: "read_write", streaming_mode: "direct" }));
+    api.health.mockResolvedValue({ items: [] });
+    api.directCheck.mockResolvedValue({ url: "https://my-music.r2.example.com/.sonara-check.wav?sig=1", expires_at: new Date().toISOString() });
+    api.mediaOrigins.mockResolvedValue({ origins: ["https://my-music.r2.example.com"] });
+    api.configureCors.mockResolvedValue({ ok: true, detail: "GET and HEAD are allowed from http://localhost:3000, http://192.168.1.5:8080." });
+    probe.mockResolvedValue("csp");
+    wrap(<LocationDetailPage id="loc1" />);
+    await user.click(await screen.findByRole("tab", { name: "Streaming" }));
+    await user.click(await screen.findByTestId("direct-check-run"));
+    const help = await screen.findByTestId("csp-help");
+    // Sonara lists the address now: the page only needs reloading (no environment variable to set).
+    expect(await within(help).findByTestId("csp-reload")).toBeInTheDocument();
+    expect(within(help).getByTestId("csp-value")).toHaveTextContent("https://my-music.r2.example.com");
+
+    const cors = screen.getByTestId("cors-settings");
+    const field = within(cors).getByLabelText("Addresses you open Sonara from");
+    expect(field).toHaveValue(window.location.origin);
+    await user.clear(field);
+    await user.type(field, "music.example.com");
+    await user.click(within(cors).getByRole("button", { name: /Configure CORS/ }));
+    expect(within(cors).getByRole("alert")).toHaveTextContent("“music.example.com” isn’t an address");
+    expect(api.configureCors).not.toHaveBeenCalled();
+    await user.clear(field);
+    await user.type(field, `${window.location.origin} http://192.168.1.5:8080/`);
+    await user.click(within(cors).getByRole("button", { name: /Configure CORS/ }));
+    await waitFor(() => expect(api.configureCors).toHaveBeenCalledWith("loc1", [window.location.origin, "http://192.168.1.5:8080"]));
+    expect(await within(cors).findByRole("status")).toHaveTextContent("GET and HEAD are allowed from");
+  });
+
+  it("says to choose direct streaming when a proxied location's address is blocked", async () => {
+    const user = userEvent.setup();
+    api.location.mockResolvedValue(location({ streaming_mode: "proxied" }));
+    api.health.mockResolvedValue({ items: [] });
+    api.directCheck.mockResolvedValue({ url: "https://my-music.r2.example.com/.sonara-check.wav?sig=1", expires_at: new Date().toISOString() });
+    api.mediaOrigins.mockResolvedValue({ origins: [] });
+    probe.mockResolvedValue("csp");
+    wrap(<LocationDetailPage id="loc1" />);
+    await user.click(await screen.findByRole("tab", { name: "Streaming" }));
+    await user.click(await screen.findByTestId("direct-check-run"));
+    expect(await screen.findByText(/Choose direct or automatic streaming above and save/)).toBeInTheDocument();
+    // Read-only locations never get their bucket settings changed.
+    expect(screen.queryByTestId("cors-settings")).not.toBeInTheDocument();
   });
 
   it("can't be enabled before a passing test", async () => {

@@ -82,7 +82,7 @@ services:
     environment:
       SONARA_TRUSTED_PROXIES: ${SONARA_GATEWAY_TRUSTED_PROXIES:-private_ranges}
       SONARA_MAX_UPLOAD_SIZE: ${SONARA_MAX_UPLOAD_SIZE:-200MB}
-      # Storage origins the player may stream from directly (Sonara Storage, direct streaming); empty: none.
+      # Extra media origins for the policy on responses the web server doesn't send one for (optional).
       SONARA_CSP_MEDIA_ORIGINS: ${SONARA_CSP_MEDIA_ORIGINS:-}
     depends_on:
       api:
@@ -95,6 +95,10 @@ services:
     restart: unless-stopped
     environment:
       TZ: ${TZ:-Etc/UTC}
+      # The pages' Content-Security-Policy allows the storage locations set to direct streaming (asked from the
+      # API); SONARA_CSP_MEDIA_ORIGINS adds more media origins (optional).
+      SONARA_API_URL: http://api:8000
+      SONARA_CSP_MEDIA_ORIGINS: ${SONARA_CSP_MEDIA_ORIGINS:-}
 
   api:
     <<: *server

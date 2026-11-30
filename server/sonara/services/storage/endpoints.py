@@ -134,6 +134,28 @@ def origin(url: str) -> str:
     return f"{parts.scheme}://{parts.netloc}"
 
 
+def web_origin(value: str) -> str:
+    """``scheme://host[:port]`` of an address people open Sonara from (http or https, nothing after the host).
+
+    Raises ``ValueError`` (a 422 through Pydantic) for anything else.
+    """
+    text = value.strip()
+    parts = urlsplit(text)
+    if len(text) > 300 or parts.scheme not in ("http", "https") or not parts.hostname:
+        raise ValueError("Give an address like https://music.example.com.")
+    if parts.username or parts.password or parts.path not in ("", "/") or parts.query or parts.fragment:
+        raise ValueError("Give only the address, without a path: https://music.example.com.")
+    try:
+        port = parts.port
+    except ValueError:
+        raise ValueError("The port isn't a number between 0 and 65535.") from None
+    host = parts.hostname.lower()
+    if ":" in host:
+        host = f"[{host}]"
+    default = {"http": 80, "https": 443}[parts.scheme]
+    return f"{parts.scheme}://{host}" + (f":{port}" if port is not None and port != default else "")
+
+
 def fetcher(*, allow_private: bool, verify: Any) -> Any:
     """A function ``fetch(url, headers) -> (status, body)`` for presigned links (the connection test): the link's
     address is validated like an endpoint, redirects aren't followed, and at most 2 MiB is read."""

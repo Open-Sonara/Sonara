@@ -8,7 +8,7 @@ from __future__ import annotations
 import uuid
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, SecretStr
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 from sqlalchemy.orm import Session
 
 from sonara.models import LibraryRoot, StorageCredential, StorageLocation, StorageProvider
@@ -391,6 +391,20 @@ class BucketOut(BaseModel):
 
 class EventsUrlOut(BaseModel):
     url: str
+
+
+class CorsIn(_In):
+    """The addresses people open Sonara from, which the bucket lets read through signed links. Empty: the address
+    of the page sending the request (its ``Origin`` header). ``SONARA_PUBLIC_URL`` is always added when set."""
+
+    origins: list[str] = Field(default_factory=list, max_length=10)
+
+    @field_validator("origins")
+    @classmethod
+    def _web_origins(cls, values: list[str]) -> list[str]:
+        from sonara.services.storage.endpoints import web_origin
+
+        return list(dict.fromkeys(web_origin(v) for v in values))
 
 
 class CorsOut(BaseModel):

@@ -423,9 +423,42 @@ export function directCheckVerdict(plain: ProbeResult, cors: ProbeResult | null)
   return { ok: true, csp: false, corsProblem: false, text: "Direct playback works in this browser." };
 }
 
-/** The value for SONARA_CSP_MEDIA_ORIGINS: the origins, space-separated (the gateway adds them to media-src). */
+/** The value for SONARA_CSP_MEDIA_ORIGINS: the origins, space-separated (added to the pages' media-src). */
 export function cspMediaOriginsValue(origins: string[]): string {
   return Array.from(new Set(origins.map((o) => o.trim()).filter(Boolean))).join(" ");
+}
+
+/** At most this many addresses go in the bucket's CORS rule (the API's limit). */
+export const MAX_CORS_ORIGINS = 10;
+
+/**
+ * Addresses typed for the bucket's CORS rule (spaces, commas or new lines between them) as origins, such as
+ * `https://music.example.com` or `http://192.168.1.5:8080`; anything with a path, or not http(s), is invalid.
+ */
+export function parseWebOrigins(text: string): { origins: string[]; invalid: string[] } {
+  const origins: string[] = [];
+  const invalid: string[] = [];
+  for (const part of text.split(/[\s,]+/).filter(Boolean)) {
+    let url: URL | null = null;
+    try {
+      url = new URL(part);
+    } catch {
+      url = null;
+    }
+    const plain = url && (url.protocol === "http:" || url.protocol === "https:") && url.pathname === "/" && !url.search && !url.hash && !url.username && !url.password;
+    if (url && plain) origins.push(url.origin);
+    else invalid.push(part);
+  }
+  return { origins: Array.from(new Set(origins)), invalid };
+}
+
+/** Why typed CORS addresses can't be sent, or null when they can. */
+export function corsOriginsError(text: string): string | null {
+  const { origins, invalid } = parseWebOrigins(text);
+  if (invalid.length > 0) return `“${invalid[0]}” isn’t an address like https://music.example.com (no path after it).`;
+  if (origins.length === 0) return "Enter the address you open Sonara from.";
+  if (origins.length > MAX_CORS_ORIGINS) return `Up to ${MAX_CORS_ORIGINS} addresses.`;
+  return null;
 }
 
 // --- cache policies -----------------------------------------------------------------------------------------------

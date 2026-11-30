@@ -21,6 +21,7 @@ from sonara.schemas.common import Items
 from sonara.schemas.storage import (
     BrowseOut,
     BucketOut,
+    CorsIn,
     CorsOut,
     CredentialIn,
     CredentialOut,
@@ -254,16 +255,25 @@ def rotate_events_token(location_id: uuid.UUID, db: DB, user: Manager, ip: Clien
 
 
 @router.post("/locations/{location_id}/cors", response_model=CorsOut, dependencies=NO_DEMO)
-def configure_cors(location_id: uuid.UUID, db: DB, user: Manager, ip: ClientIP) -> CorsOut:
+def configure_cors(
+    location_id: uuid.UUID, request: Request, db: DB, user: Manager, ip: ClientIP, body: CorsIn | None = None
+) -> CorsOut:
+    """Allow GET and HEAD on the bucket from ``body.origins`` (default: this page's address) and SONARA_PUBLIC_URL."""
     ok, detail = locations.configure_cors(
-        db, locations.get_location(db, location_id), actor=user, ip_address=ip
+        db,
+        locations.get_location(db, location_id),
+        actor=user,
+        origins=body.origins if body else None,
+        request_origin=request.headers.get("origin"),
+        ip_address=ip,
     )
     return CorsOut(ok=ok, detail=detail)
 
 
 @router.get("/media-origins", response_model=OriginsOut)
 def media_origins(db: DB, _: CurrentUser) -> OriginsOut:
-    """The origins direct streaming would send browsers to (any signed-in user: the player needs them)."""
+    """The origins direct streaming sends browsers to (any signed-in user): the web server adds them to the page's
+    Content Security Policy."""
     return OriginsOut(origins=locations.media_origins(db))
 
 
