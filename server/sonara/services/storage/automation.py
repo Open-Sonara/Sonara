@@ -1,22 +1,16 @@
 """What Sonara Flow's storage nodes call (``services/flow/nodes/actions_storage.py`` and the storage condition
 fields): free space per location, selections, and the seams to the jobs and cache services.
 
-INTEGRATION SEAM (jobs builder, contract §9)
-    Migrations, replications, integrity checks and archive restores belong to ``sonara.services.storage.jobs``. The
-    functions below call that package by its contract names (``jobs.migration.create``, ``jobs.replication.create``,
-    ``jobs.integrity.queue``, ``jobs.restore.restore_track``) with the signatures documented on each. Until the package
-    exists they raise :class:`NotSupported`, which a workflow step reports as ``not_supported`` ("… isn't available on
-    this server yet"). If the jobs builder's names or signatures differ, adapt only these four functions.
+Jobs (``sonara.services.storage.jobs``)
+    Migrations, replications, integrity checks and archive restores are created through the four functions below.
 
-    Recursion protection: jobs created by a workflow finish later, in a worker, outside the step. Each seam passes the
-    step's ``origin`` (``flow.context.current_origin``) as a dict; the jobs service should keep it on the job and emit
-    its completion event inside ``current_origin.set(Origin(**origin))``, so Flow's chain and depth limits apply to
+    Recursion protection: jobs created by a workflow finish later, in a worker, outside the step. Each passes the
+    step's ``origin`` (``flow.context.current_origin``) as a dict; the job keeps it (``origin`` column) and emits its
+    completion event inside that origin (``jobs.common._flow_origin``), so Flow's chain and depth limits apply to
     workflows that react to ``storage.migration_completed`` / ``storage.replication_completed``.
 
 Cache (cache builder, contract §8)
-    :func:`cache_unavailable` says why the cache can't be used: the ``storage_cache`` settings group doesn't exist yet
-    (the cache stub is in place) or caching is switched off. Pinning goes through ``cache.pin``, whose stub raises
-    ``NotSupported``.
+    :func:`cache_unavailable` says why the cache can't be used (caching is switched off).
 """
 
 from __future__ import annotations
@@ -32,7 +26,6 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from sonara.core.timeutil import utcnow
 from sonara.models import StorageLocation, StorageProvider, Track, User
 from sonara.services.storage import health
 from sonara.services.storage.base import NotSupported
@@ -99,52 +92,50 @@ def _job(job: Any, kind: str) -> dict[str, Any]:
 def create_migration(db: Session, *, selection: dict[str, Any], destination: StorageLocation, delete_source: bool,
                      verify: str, name: str | None, actor: User | None,
                      origin: dict[str, Any] | None = None) -> dict[str, Any]:  # fmt: skip
-    """A migration job started by a workflow (``trigger="flow"``), to run as soon as it's estimated.
-
-    Calls ``jobs.migration.create(db, *, selection, destination, delete_source, verify, name, schedule_at, trigger,
-    actor, origin) -> StorageMigrationJob``."""
+    """A migration job started by a workflow (``trigger="flow"``). It starts by itself once estimated; ``origin`` (the
+    step's) is kept on the job, so its ``storage.migration_completed`` event stays within Flow's chain limits."""
     jobs = jobs_module("migration")
     if jobs is None:
-        raise NotSupported("Storage migrations aren't available on this server yet.")
-    job = jobs.create(db, selection=selection, destination=destination, delete_source=delete_source, verify=verify,
-                      name=name, schedule_at=utcnow(), trigger="flow", actor=actor, origin=origin)  # fmt: skip
+        raise NotSupported("Storage migrations aren't available on this server.")
+    job = jobs.create(db, selection=selection, destination=destination, actor=actor, name=name,
+                      delete_source=delete_source, verify=verify, trigger="flow", origin=origin)  # fmt: skip
     return _job(job, "migration")
 
 
 def create_replication(db: Session, *, selection: dict[str, Any], destination: StorageLocation, role: str,
                        name: str | None, actor: User | None,
                        origin: dict[str, Any] | None = None) -> dict[str, Any]:  # fmt: skip
-    """A replication job started by a workflow (``trigger="flow"``).
-
-    Calls ``jobs.replication.create(db, *, selection, destination, role, verify, name, schedule_at, trigger, actor,
-    origin) -> StorageReplicationJob``."""
+    """A replication job started by a workflow (``trigger="flow"``), like :func:`create_migration`."""
     jobs = jobs_module("replication")
     if jobs is None:
-        raise NotSupported("Storage replication isn't available on this server yet.")
-    job = jobs.create(db, selection=selection, destination=destination, role=role, verify="checksum", name=name,
-                      schedule_at=utcnow(), trigger="flow", actor=actor, origin=origin)  # fmt: skip
+        raise NotSupported("Storage replication isn't available on this server.")
+    job = jobs.create(db, selection=selection, destination=destination, actor=actor, role=role, name=name,
+                      verify="checksum", trigger="flow", origin=origin)  # fmt: skip
     return _job(job, "replication")
 
 
 def queue_integrity(db: Session, *, selection: dict[str, Any] | None, location: StorageLocation | None,
                     sample: int | None, actor: User | None) -> int:  # fmt: skip
-    """Integrity checks in the background (``POST /storage/integrity/verify``); returns how many were queued.
-
-    Calls ``jobs.integrity.queue(db, *, selection, location, sample, actor) -> int``."""
+    """Integrity checks in the background (``POST /storage/integrity/verify``); returns how many were queued."""
     jobs = jobs_module("integrity")
     if jobs is None:
-        raise NotSupported("Integrity checks aren't available on this server yet.")
-    return int(jobs.queue(db, selection=selection, location=location, sample=sample, actor=actor))
+        raise NotSupported("Integrity checks aren't available on this server.")
+    return int(jobs.queue_verify(db, selection=selection, location=location, sample=sample, actor=actor))
 
 
 def restore_track(db: Session, track: Track, *, days: int, actor: User | None) -> dict[str, Any]:
-    """Ask for archived copies of a track to be restored (``POST /tracks/{id}/storage/restore``).
+    """Ask for a track's archived file (or its first archived copy) to be restored. ``{requested: 1}``, or
+    ``{requested: 0, skipped}`` when nothing of the track is in archive storage."""
+    from sonara.core.errors import Conflict
 
-    Calls ``jobs.restore.restore_track(db, track, *, days, actor) -> dict`` (``{requested, already_available, …}``)."""
     jobs = jobs_module("restore")
     if jobs is None:
-        raise NotSupported("Restoring archived files isn't available on this server yet.")
-    return dict(jobs.restore_track(db, track, days=days, actor=actor))
+        raise NotSupported("Restoring archived files isn't available on this server.")
+    try:
+        audio = jobs.restore_track(db, track, days=days, actor=actor)
+    except Conflict as exc:
+        return {"requested": 0, "skipped": exc.message}
+    return {"requested": 1, "audio_file_id": str(audio.id)}
 
 
 # --- cache --------------------------------------------------------------------------------------------------------

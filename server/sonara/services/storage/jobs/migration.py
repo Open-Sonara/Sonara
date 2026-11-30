@@ -92,6 +92,7 @@ def create(
     rule: StorageRoutingRule | None = None,
     audio_ids: list[uuid.UUID] | None = None,
     ip: str | None = None,
+    origin: dict[str, Any] | None = None,
 ) -> StorageMigrationJob:
     """A migration job. It's estimated in the background (``estimating`` → ``ready``, or ``scheduled`` with
     ``schedule_at``); jobs not made by a person (rules, Flow) start by themselves once estimated. With ``audio_ids``
@@ -103,7 +104,8 @@ def create(
     job = StorageMigrationJob(name=(name or f"Move to {destination.name}")[:200], state="estimating",
                               selection=normalized, destination_location_id=destination.id, verify=verify,
                               schedule_at=schedule_at, rule_id=rule.id if rule else None, trigger=trigger,
-                              delete_source=bool(delete_source), created_by_id=actor.id if actor else None)  # fmt: skip
+                              delete_source=bool(delete_source), created_by_id=actor.id if actor else None,
+                              origin=origin)  # fmt: skip
     db.add(job)
     db.flush()
     common._audit(db, job, "create", actor, ip, destination=destination.name, delete_source=job.delete_source,
@@ -460,10 +462,18 @@ def _copy_sidecar(db: Session, source: StorageLocation, key: str, destination: S
 
 
 def _invalidate_cache(db: Session, audio: AudioFile) -> None:
+    """The primary moved with the same bytes: a cached copy follows it (``cache.repoint``), so it keeps playing and
+    the old location can be deleted; it's dropped when the new primary is on this server."""
     from sonara.services.storage import cache
 
-    with contextlib.suppress(Exception):
-        cache.invalidate(db, "audio", audio.id)
+    try:
+        cache.repoint(db, audio)
+    except Exception:
+        logger.warning(
+            "cached copy not repointed; dropping it", extra={"audio_file_id": str(audio.id)}, exc_info=True
+        )
+        with contextlib.suppress(Exception):
+            cache.invalidate(db, "audio", audio.id)
 
 
 # --- rollback -----------------------------------------------------------------------------------------------------

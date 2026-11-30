@@ -370,6 +370,8 @@ class _StorageJob(UUIDPrimaryKey, Timestamps):
     bytes_total: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="0")
     bytes_done: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="0")
     estimate: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    # the Sonara Flow step that started the job (trigger "flow"): its completion event carries this origin
+    origin: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     error: Mapped[str | None] = mapped_column(Text)
     created_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     worker_id: Mapped[str | None] = mapped_column(String(128))

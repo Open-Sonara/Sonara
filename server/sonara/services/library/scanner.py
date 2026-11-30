@@ -795,6 +795,8 @@ class ScanRunner:
                 audio.size_bytes = found.size
                 audio.mtime = found.mtime
                 if isinstance(found, RemoteObject):
+                    if not created:
+                        _forget_cached_if_changed(db, audio, found)
                     audio.object_etag, audio.object_version = found.etag, found.version
                 audio.codec = meta.codec[:24]
                 audio.container = meta.container[:24]
@@ -846,6 +848,8 @@ class ScanRunner:
         audio.size_bytes = found.size
         audio.mtime = found.mtime
         if isinstance(found, RemoteObject):
+            if audio_file_id is not None:
+                _forget_cached_if_changed(db, audio, found)
             audio.object_etag, audio.object_version = found.etag, found.version
         audio.status = "unreadable"
         audio.status_detail = error[:500]
@@ -1139,9 +1143,28 @@ def queue_scan_object(db: Session, root_id: uuid.UUID, key: str) -> None:
     dispatch.enqueue_after_commit(db, "library.scan_object", queue="default", root_id=str(root_id), key=key)
 
 
+def _forget_cached_if_changed(db: Session, audio: AudioFile, found: RemoteObject) -> None:
+    """A remote object changed at the provider (another ETag or version): its cached copy is stale, so it goes now
+    rather than at the cache's next reconcile (``lookup`` already refuses it)."""
+    if (audio.object_etag, audio.object_version) == (found.etag, found.version):
+        return
+    from sonara.services.storage import cache
+
+    cache.invalidate(db, "audio", audio.id)
+
+
 def _mark_missing(db: Session, root_id: uuid.UUID, ids: list[uuid.UUID]) -> int:
     """Mark files missing (never deletes them), refresh their tracks' availability and tell automations."""
     now = utcnow()
+    from sonara.services.storage import media
+
+    root = db.get(LibraryRoot, root_id)
+    if root is not None and media.is_remote_root(root):
+        # gone from a complete listing, or confirmed with a HEAD: a cached copy of a deleted object goes too
+        from sonara.services.storage import cache
+
+        for file_id in ids:
+            cache.invalidate(db, "audio", file_id)
     for start in range(0, len(ids), 500):
         db.execute(
             update(AudioFile)

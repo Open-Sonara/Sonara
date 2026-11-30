@@ -333,9 +333,13 @@ class PinMedia(_StorageAction):
         return f"{'Unpin' if config.get('unpin') else 'Pin'} {_tracks_sentence(ctx, config)} in the cache"
 
     def run(self, ctx: RunContext, config: dict[str, Any]) -> NodeResult:
-        from sonara.services.storage import cache
+        from sonara.services.storage import automation, cache
 
         tracks = _tracks(ctx, config)
+        if not config.get("unpin"):  # unpinning works with the cache switched off; pinning doesn't
+            problem = automation.cache_unavailable(ctx.db)
+            if problem is not None:
+                raise StepError(*problem, retry=False)
         remote, local, _missing = _split_local(ctx, tracks)
         user = ctx.owner or (
             ctx.db.get(User, ctx.workflow.created_by_id) if ctx.workflow.created_by_id else None

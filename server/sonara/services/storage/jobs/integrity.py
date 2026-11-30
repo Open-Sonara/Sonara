@@ -243,10 +243,16 @@ def daily_sample() -> dict[str, int]:
         wanted = int(config.settings(db).integrity_daily_sample)
         if wanted <= 0:
             return {}
+        # locations whose background work a cost or traffic limit restricts are left out until it's lifted
+        restricted = select(StorageLocation.id).where(StorageLocation.background_restricted.is_(True))
         rows: list[Target] = [(a, r) for a, r in db.execute(select(MediaAssetLocation.asset_id, MediaAssetLocation.id).where(
-            MediaAssetLocation.asset_type == "audio", MediaAssetLocation.state == "present")
+            MediaAssetLocation.asset_type == "audio", MediaAssetLocation.state == "present",
+            MediaAssetLocation.location_id.not_in(restricted))
             .order_by(MediaAssetLocation.verified_at.asc().nulls_first(), func.random()).limit(wanted))]  # fmt: skip
-        remote_roots = select(LibraryRoot.id).where(LibraryRoot.path.startswith(media.REMOTE_ROOT_PREFIX))
+        remote_roots = select(LibraryRoot.id).where(
+            LibraryRoot.path.startswith(media.REMOTE_ROOT_PREFIX),
+            LibraryRoot.storage_location_id.not_in(restricted),
+        )
         primaries: list[Target] = [(a, None) for a in db.scalars(select(AudioFile.id).where(
             AudioFile.library_root_id.in_(remote_roots), AudioFile.status == "present")
             .order_by(func.random()).limit(wanted))]  # fmt: skip

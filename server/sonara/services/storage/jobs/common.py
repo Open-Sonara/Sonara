@@ -21,7 +21,7 @@ import socket
 import threading
 import time
 import uuid
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import PurePosixPath
@@ -427,6 +427,9 @@ def run_item(kind: JobKind, job_id: uuid.UUID, item_id: uuid.UUID, process: Proc
                 if job is None or item is None:
                     return "skipped"
                 destination_id = job.destination_location_id
+                restricted = _restricted(db, job, item)
+                if restricted is not None:
+                    raise PauseJob(restricted)
                 item.state, item.attempts, item.error = "copying", item.attempts + 1, None
                 item.started_at = item.started_at or utcnow()
                 db.commit()
@@ -486,6 +489,37 @@ def _end_item(kind: JobKind, job_id: uuid.UUID, item_id: uuid.UUID, state: str, 
                    .values({column: getattr(kind.model, column) + 1}))  # fmt: skip
 
 
+RESTRICTED_PREFIX = "Waiting while background work on "
+
+
+def _restricted(db: Session, job: JobModel, item: StorageJobItem) -> str | None:
+    """Why the next item must wait: background work on its source or destination is restricted by a cost or traffic
+    limit (``costs.background_allowed``). The job pauses and resumes by itself once the limit is lifted."""
+    from sonara.services.storage import costs
+
+    for location_id in (job.destination_location_id, item.source_location_id):
+        location = db.get(StorageLocation, location_id) if location_id else None
+        if location is not None and not costs.background_allowed(db, location):
+            reason = location.restricted_reason or "a cost or traffic limit was reached"
+            return f"{RESTRICTED_PREFIX}“{location.name}” is restricted ({reason.rstrip('.')})."
+    return None
+
+
+def resume_restricted(db: Session, location_id: uuid.UUID) -> int:
+    """Resume jobs that paused only because background work on ``location_id`` was restricted (``storage.costs``
+    calls this when it lifts a restriction). Returns how many were resumed."""
+    resumed = 0
+    for kind in KINDS.values():
+        for job in db.scalars(select(kind.model).where(kind.model.state == "paused",
+                                                       kind.model.error.startswith(RESTRICTED_PREFIX))):  # fmt: skip
+            try:
+                resume(db, job, actor=None)
+                resumed += 1
+            except Conflict:
+                continue
+    return resumed
+
+
 def _pause_for(kind: JobKind, job_id: uuid.UUID, item_id: uuid.UUID, message: str) -> None:
     with session_scope() as db:
         item = db.get(StorageJobItem, item_id)
@@ -495,15 +529,39 @@ def _pause_for(kind: JobKind, job_id: uuid.UUID, item_id: uuid.UUID, message: st
         if job is None:
             return
         job.state, job.worker_id, job.error = "paused", None, message[:2000]
-        notify_admins(db, f"Storage {kind.name} paused", f"“{job.name or kind.name}” was paused. {message} "
-                      "Resume it when the destination is back.", data={"job_id": str(job.id), "kind": kind.name},
-                      group_key=f"storage-job:{job.id}")  # fmt: skip
+        then = ("It resumes by itself when the limit is lifted." if message.startswith(RESTRICTED_PREFIX)
+                else "Resume it when the destination is back.")  # fmt: skip
+        notify_admins(db, f"Storage {kind.name} paused", f"“{job.name or kind.name}” was paused. {message} {then}",
+                      data={"job_id": str(job.id), "kind": kind.name}, group_key=f"storage-job:{job.id}")  # fmt: skip
+
+
+@contextlib.contextmanager
+def _flow_origin(job: JobModel) -> Iterator[None]:
+    """Run inside the Flow origin of the step that started ``job`` (``job.origin``), so the events it causes carry it
+    and Flow's chain and depth limits apply to the workflows they start."""
+    from sonara.services.flow.context import Origin, current_origin
+
+    raw = getattr(job, "origin", None) or None
+    if not raw:
+        yield
+        return
+    try:
+        origin = Origin(execution_id=uuid.UUID(str(raw["execution_id"])), workflow_id=uuid.UUID(str(raw["workflow_id"])),
+                        correlation_id=uuid.UUID(str(raw["correlation_id"])), depth=int(raw.get("depth") or 0),
+                        ancestry=tuple(uuid.UUID(str(a)) for a in raw.get("ancestry") or ()),
+                        test=bool(raw.get("test")))  # fmt: skip
+    except (KeyError, TypeError, ValueError):
+        yield
+        return
+    token = current_origin.set(origin)
+    try:
+        yield
+    finally:
+        current_origin.reset(token)
 
 
 def finish(db: Session, job: JobModel) -> None:
     """No items left: the job's final state, its event and the administrators' notification (row locked)."""
-    from sonara.services import hooks
-
     kind = kind_of(job)
     if job.state == "rolling_back":
         job.state = "rolled_back"
@@ -524,20 +582,28 @@ def finish(db: Session, job: JobModel) -> None:
         return
     counts = {"items_done": job.items_done, "items_failed": job.items_failed, "bytes": job.bytes_done}
     where = location_brief(destination)
-    if kind.name == "migration":
+    with _flow_origin(job):
+        _announce(db, job, kind.name, name, where, counts)
+
+
+def _announce(db: Session, job: JobModel, kind: str, name: str, where: dict[str, Any] | None,
+              counts: dict[str, int]) -> None:  # fmt: skip
+    from sonara.services import hooks
+
+    if kind == "migration":
         hooks.emit(db, "storage.migration_completed", {"job": {"id": str(job.id), "name": job.name},
                                                        "destination": where, "state": job.state, **counts})  # fmt: skip
         title = {"completed": "Migration finished", "completed_with_errors": "Migration finished with errors",
                  "failed": "Migration failed"}[job.state]  # fmt: skip
         notify_admins(db, title, f"“{name}”: {job.items_done} moved, {job.items_failed} failed, "
-                      f"{job.items_skipped} skipped.", data={"job_id": str(job.id), "kind": kind.name},
+                      f"{job.items_skipped} skipped.", data={"job_id": str(job.id), "kind": kind},
                       group_key=f"storage-job:{job.id}")  # fmt: skip
     else:
         hooks.emit(db, "storage.replication_completed", {"job": {"id": str(job.id), "name": job.name},
                                                          "location": where, **counts})  # fmt: skip
         if job.items_failed:
             notify_admins(db, "Replication finished with errors", f"“{name}”: {job.items_done} copied, "
-                          f"{job.items_failed} failed.", data={"job_id": str(job.id), "kind": kind.name},
+                          f"{job.items_failed} failed.", data={"job_id": str(job.id), "kind": kind},
                           group_key=f"storage-job:{job.id}")  # fmt: skip
 
 

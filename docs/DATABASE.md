@@ -459,6 +459,7 @@ Durable jobs; workers claim them with a heartbeat.
 - Shared: `id`, `name`, `state`, `selection jsonb`, `destination_location_id` (FK set null, so history survives a deleted location; a location used by an unfinished job can't be deleted), `verify` (`checksum`, `size`), `schedule_at`, `rule_id` (FK storage_routing_rules, set null), `trigger` (`manual`, `rule`, `flow`, `on_import`), counts `items_total`, `items_done`, `items_failed`, `items_skipped`, `bytes_total`, `bytes_done`, `estimate jsonb`, `error`, `created_by_id`, `worker_id`, `heartbeat_at`, `started_at`, `finished_at`, timestamps.
 - States: `estimating`, `ready`, `scheduled`, `running`, `pausing`, `paused`, `completed`, `completed_with_errors`, `failed`, `cancelled`, `rolling_back`, `rolled_back` (replication never uses the last two).
 - Migration only: `delete_source` (default false). Replication only: `role` (`secondary`, `backup`, `replica`; default `replica`).
+- `origin jsonb` (nullable, migration `0050`): the Sonara Flow step that started the job (`trigger = 'flow'`): `execution_id`, `workflow_id`, `correlation_id`, `depth`, `ancestry`, `test`. The job's completion event is emitted within that origin, so Flow's chain and depth limits apply to workflows that react to it.
 - Indexes `(state, schedule_at)` and `(created_at)` on each.
 
 ### `storage_job_items`

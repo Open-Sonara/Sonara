@@ -3,6 +3,8 @@ runs against the cache stub and the jobs seam, reports, exports), and a trigger 
 
 from __future__ import annotations
 
+import shutil
+import tempfile
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
@@ -156,25 +158,57 @@ def test_test_runs_simulate_every_action(admin: ApiClient, db: Session, dispatch
     assert after == reports_before
 
 
-def test_cache_and_pin_without_a_cache_fail_clearly(admin: ApiClient, dispatched: list[Any],
-                                                    lib: dict[str, Any]) -> None:  # fmt: skip
-    alpha = lib["tracks"]["Alpha"]["id"]
-    for type_name in ("action.storage.cache", "action.storage.pin", "action.storage.evict"):
-        step = one_action(admin, dispatched, type_name, scope="system",
-                          **({"track_id": alpha} if type_name != "action.storage.evict" else {}))  # fmt: skip
-        assert step["state"] == "failed" and step["error"]["code"] == "not_supported", (type_name, step)
-        assert "isn't available on this server yet" in step["error"]["message"]
-
-
-def test_jobs_actions_report_not_supported_until_the_jobs_service_exists(
+def test_cache_actions_follow_the_cache_setting(
     admin: ApiClient, dispatched: list[Any], lib: dict[str, Any]
 ) -> None:
     alpha = lib["tracks"]["Alpha"]["id"]
-    for type_name, config in (("action.storage.move", {"location_id": lib["location_id"]}),
-                              ("action.storage.copy", {"location_id": lib["location_id"]}),
-                              ("action.storage.verify", {}), ("action.storage.restore", {})):  # fmt: skip
-        step = one_action(admin, dispatched, type_name, scope="system", track_id=alpha, **config)
-        assert step["state"] == "failed" and step["error"]["code"] == "not_supported", (type_name, step)
+    actions = (("action.storage.cache", {"track_id": alpha}), ("action.storage.pin", {"track_id": alpha}),
+               ("action.storage.evict", {}))  # fmt: skip
+    for type_name, config in actions:  # the cache is on by default; a local track has nothing to cache
+        step = one_action(admin, dispatched, type_name, scope="system", **config)
+        assert step["state"] == "completed", (type_name, step)
+    current = admin.get("/api/v1/settings/storage_cache").json()
+    assert admin.put("/api/v1/settings/storage_cache", json={**current, "enabled": False}).status_code == 200
+    for type_name, config in actions:
+        step = one_action(admin, dispatched, type_name, scope="system", **config)
+        assert step["state"] == "failed" and step["error"]["code"] == "cache_disabled", (type_name, step)
+
+
+def test_jobs_actions_create_real_jobs_that_keep_their_origin(
+    admin: ApiClient, db: Session, dispatched: list[Any], lib: dict[str, Any], music_base: Path
+) -> None:
+    from sonara.models import FlowEvent
+    from sonara.services.storage.jobs import migration
+    from tests.storage_helpers import create_local_location, test_and_enable
+
+    target = Path(tempfile.mkdtemp(dir=music_base))
+    try:
+        location = create_local_location(admin, str(target), name="Second disk")
+        test_and_enable(admin, location["id"])
+        alpha = lib["tracks"]["Alpha"]["id"]
+        step = one_action(admin, dispatched, "action.storage.move", scope="system", track_id=alpha,
+                          location_id=location["id"])  # fmt: skip
+        assert step["state"] == "completed", step
+        db.expire_all()
+        job = db.get(StorageMigrationJob, uuid.UUID(step["output"]["job_id"]))
+        assert job is not None and job.trigger == "flow"
+        assert job.origin is not None and job.origin["execution_id"] == step["execution"]["id"]
+        # a workflow that reacts to finished migrations: the event it gets carries the moving workflow's chain
+        create(admin, graph([node("t", "trigger.storage.migration_completed"), node("s", "logic.stop")], [("t", "s")]),
+               scope="system", name="After moves")  # fmt: skip
+        assert migration.estimate(job.id) == "running"  # jobs made by a workflow start once estimated
+        migration.run(job.id)
+        db.expire_all()
+        assert db.get(StorageMigrationJob, job.id).state == "completed"  # type: ignore[union-attr]
+        event = db.scalar(select(FlowEvent).where(FlowEvent.event_type == "storage.migration_completed"))
+        assert event is not None and str(event.origin_execution_id) == step["execution"]["id"]
+        assert str(event.correlation_id) == job.origin["correlation_id"]  # in the chain of the moving workflow
+        for type_name in ("action.storage.verify", "action.storage.restore"):
+            step = one_action(admin, dispatched, type_name, scope="system", track_id=alpha)
+            assert step["state"] == "completed", (type_name, step)
+        assert step["output"]["requested"] == 0  # nothing of it is in archive storage
+    finally:
+        shutil.rmtree(target, ignore_errors=True)
     # bad input fails before anything else
     step = one_action(admin, dispatched, "action.storage.move", scope="system", track_id=alpha,
                       location_id=str(uuid.uuid4()))  # fmt: skip

@@ -149,6 +149,10 @@ def run_rule(db: Session, rule: StorageRoutingRule, *, actor: User | None = None
         if manual:
             raise Conflict("The rule's location is disabled or read-only.")
         return None
+    from sonara.services.storage import costs
+
+    if not manual and not costs.background_allowed(db, destination):
+        return None  # a cost or traffic limit restricts background work there; the next scheduled run tries again
     options = rule.options or {}
     verify: Literal["checksum", "size"] = (
         options["verify"] if options.get("verify") in ("checksum", "size") else "checksum"

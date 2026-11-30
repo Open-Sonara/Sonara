@@ -62,6 +62,7 @@ def create(
     rule: StorageRoutingRule | None = None,
     audio_ids: list[uuid.UUID] | None = None,
     ip: str | None = None,
+    origin: dict[str, Any] | None = None,
 ) -> StorageReplicationJob:
     """A replication job, estimated in the background like a migration (``audio_ids``: estimated right away). Jobs
     not made by a person start by themselves once estimated."""
@@ -74,7 +75,7 @@ def create(
     job = StorageReplicationJob(name=(name or f"Copy to {destination.name}")[:200], state="estimating",
                                 selection=normalized, destination_location_id=destination.id, verify=verify,
                                 schedule_at=schedule_at, rule_id=rule.id if rule else None, trigger=trigger, role=role,
-                                created_by_id=actor.id if actor else None)  # fmt: skip
+                                created_by_id=actor.id if actor else None, origin=origin)  # fmt: skip
     db.add(job)
     db.flush()
     common._audit(db, job, "create", actor, ip, destination=destination.name, role=role, trigger=trigger)

@@ -198,10 +198,15 @@ function BackupSchedule() {
                 control={(p) => <Switch {...p} checked={v.include_secret_key} onCheckedChange={(include_secret_key) => settings.setDraft((c) => ({ ...c, include_secret_key }))} />}
               />
               <SwitchRow
-                className="pb-0"
                 title="Include artwork"
                 description="Custom and downloaded covers. Leaving them out makes backups smaller; embedded artwork comes back with a scan."
                 control={(p) => <Switch {...p} checked={v.include_artwork} onCheckedChange={(include_artwork) => settings.setDraft((c) => ({ ...c, include_artwork }))} />}
+              />
+              <SwitchRow
+                className="pb-0"
+                title="Keep a copy in the backup folder"
+                description="Only matters when a storage routing rule sends backups to a storage location: with this off, the file in the backup folder is deleted once the upload is verified."
+                control={(p) => <Switch {...p} checked={v.keep_local_copy ?? false} onCheckedChange={(keep_local_copy) => settings.setDraft((c) => ({ ...c, keep_local_copy }))} />}
               />
             </div>
           )

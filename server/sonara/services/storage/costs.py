@@ -295,6 +295,10 @@ def check_location(db: Session, location: StorageLocation) -> dict[str, Any]:
     elif location.background_restricted:
         location.background_restricted, location.restricted_reason = False, None
         changed = "lifted"
+        db.flush()
+        from sonara.services.storage.jobs import common as jobs_common
+
+        jobs_common.resume_restricted(db, location.id)  # migrations and replications that waited for this
     if changed:
         audit.record(db, "storage.location.update", actor=None, target_type="storage_location", target_id=location.id,
                      details={"name": location.name, "changed": ["background_restricted"], "restriction": changed})  # fmt: skip

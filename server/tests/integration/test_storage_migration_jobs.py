@@ -27,6 +27,7 @@ from sonara.models import (
     Notification,
     PlaylistEntry,
     StorageJobItem,
+    StorageLocation,
     StorageMigrationJob,
     Track,
     User,
@@ -421,3 +422,32 @@ def test_migration_api_validation_and_activity(
 
     user, _ = make_user(admin, client, "lena")
     assert user.get(f"{API}/migrations").status_code == 403
+
+
+def test_restricted_locations_pause_jobs_until_the_limit_is_lifted(
+    admin: Any, moto_s3: str, db: Session, music_dir: Path
+) -> None:
+    from sonara.services.storage import costs
+
+    root = library(admin, db, music_dir / "lib", SONGS)
+    made = s3_location(admin, moto_s3)
+    destination = db.get(StorageLocation, uuid.UUID(made["location"]["id"]))
+    assert destination is not None
+    destination.background_restricted, destination.restricted_reason = True, "Over the daily download limit."
+    db.commit()
+    body = {"selection": {"kind": "library_roots", "ids": [str(root.id)]},
+            "destination_location_id": made["location"]["id"]}  # fmt: skip
+    job = migrate(admin, db, body)
+    assert job["state"] == "paused" and job["items_done"] == 0
+    assert job["error"].startswith(common.RESTRICTED_PREFIX) and "daily download limit" in job["error"]
+    assert files(db, root)  # nothing moved
+    # the hourly check lifts the restriction (no thresholds are set any more): the job carries on by itself
+    db.expire_all()
+    destination = db.get(StorageLocation, destination.id)
+    assert destination is not None
+    assert costs.check_location(db, destination)["changed"] == "lifted"
+    db.commit()
+    job = admin.get(f"{API}/migrations/{job['id']}").json()
+    assert job["state"] == "running" and job["error"] is None
+    migration.run(uuid.UUID(job["id"]))
+    assert admin.get(f"{API}/migrations/{job['id']}").json()["state"] == "completed"

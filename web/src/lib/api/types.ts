@@ -2516,6 +2516,8 @@ export interface BackupSettings {
   keep: number;
   include_secret_key: boolean;
   include_artwork: boolean;
+  /** When a storage routing rule sends backups to a storage location, also keep the file in the backup folder. */
+  keep_local_copy: boolean;
 }
 
 export interface MaintenanceSettings {
