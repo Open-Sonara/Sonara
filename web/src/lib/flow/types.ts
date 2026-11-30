@@ -132,7 +132,8 @@ export type FlowFieldType =
   /** A list of people (user ids, or templates that give one): a multi-person picker. */
   | "users"
   /** One of the person's external playlist subscriptions (Imports → Subscriptions). */
-  | "subscription";
+  | "subscription"
+  | "storage_location";
 
 /** Someone to choose in step settings (`GET /flow/people`). */
 export interface FlowPerson {

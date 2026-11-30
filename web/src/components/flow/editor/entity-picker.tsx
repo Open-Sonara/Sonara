@@ -8,6 +8,7 @@ import { useGenres } from "@/components/metadata/genre-picker";
 import { useMoods } from "@/components/metadata/mood-picker";
 import { SingleSelect, type SelectOption } from "@/components/smart/single-select";
 import { useVersionTypes } from "@/components/versions/versions";
+import { storageApi, storageKeys } from "@/lib/storage/api";
 import { albumsApi, artistsApi, devicesApi, libraryApi, playlistsApi, rolesApi, searchApi, subscriptionsApi, tracksApi, webhooksApi } from "@/lib/api/endpoints";
 import { queryKeys } from "@/lib/api/query-keys";
 import { flowApi, flowKeys } from "@/lib/flow/api";
@@ -37,6 +38,7 @@ const PLACEHOLDERS: Record<string, string> = {
   workflow: "Choose a workflow",
   notification_webhook: "Choose a webhook",
   subscription: "Choose a subscription",
+  storage_location: "Choose a storage location",
 };
 
 /** Lists the pickers (and node summaries) read; each loads only when `need` includes its type. */
@@ -48,6 +50,7 @@ export function useEntityLists(need: ReadonlySet<string>, catalog: FlowCatalog |
   const webhooks = useQuery({ queryKey: queryKeys.webhooks, queryFn: webhooksApi.list, enabled: need.has("notification_webhook"), staleTime: 60_000 });
   const workflows = useQuery({ queryKey: flowKeys.list("all", ""), queryFn: () => flowApi.list({ scope: "all" }), enabled: need.has("workflow"), staleTime: 30_000 });
   const subscriptions = useQuery({ queryKey: queryKeys.subscriptions, queryFn: subscriptionsApi.list, enabled: need.has("subscription"), staleTime: 60_000, retry: false });
+  const locations = useQuery({ queryKey: storageKeys.locations, queryFn: () => storageApi.locations(), enabled: need.has("storage_location"), staleTime: 60_000, retry: false });
   const genres = useGenres();
   const moods = useMoods();
   const versionTypes = useVersionTypes();
@@ -62,6 +65,7 @@ export function useEntityLists(need: ReadonlySet<string>, catalog: FlowCatalog |
       notification_webhook: (webhooks.data?.items ?? []).map((w) => ({ value: w.id, label: w.name, hint: `${w.kind === "discord" ? "Discord" : "Webhook"} · ${w.url_hint}` })),
       workflow: (workflows.data?.items ?? []).filter((w) => w.id !== excludeWorkflowId).map((w) => ({ value: w.id, label: w.name, hint: w.enabled ? undefined : "off" })),
       subscription: (subscriptions.data?.items ?? []).map((s) => ({ value: s.id, label: s.name, hint: s.enabled ? s.provider : `${s.provider} · off` })),
+      storage_location: (locations.data?.items ?? []).map((l) => ({ value: l.id, label: l.name, hint: l.enabled ? `${l.tier} · ${l.provider.name}` : `${l.provider.name} · off` })),
       genre: flattenTree(buildGenreTree(genres.data?.items ?? [])).map((g) => ({ value: g.id, label: g.name, depth: g.depth - 1 })),
       mood: [
         ...(moods.data?.moods ?? []).map((m) => ({ value: m.id, label: m.name, group: "Moods" })),
@@ -81,13 +85,14 @@ export function useEntityLists(need: ReadonlySet<string>, catalog: FlowCatalog |
       notification_webhook: webhooks.isLoading,
       workflow: workflows.isLoading,
       subscription: subscriptions.isLoading,
+      storage_location: locations.isLoading,
       genre: genres.isLoading,
       mood: moods.isLoading,
       version_type: versionTypes.isLoading,
     };
-    const errors: Record<string, unknown> = { role: roles.error, library_root: roots.error, notification_webhook: webhooks.error, workflow: workflows.error, subscription: subscriptions.error };
+    const errors: Record<string, unknown> = { role: roles.error, library_root: roots.error, notification_webhook: webhooks.error, workflow: workflows.error, subscription: subscriptions.error, storage_location: locations.error };
     return { options, loading, errors };
-  }, [catalog, devices.data, devices.isLoading, excludeWorkflowId, genres.data, genres.isLoading, moods.data, moods.isLoading, playlists.data, playlists.isLoading, roles.data, roles.error, roles.isLoading, roots.data, roots.error, roots.isLoading, subscriptions.data, subscriptions.error, subscriptions.isLoading, versionTypes.data, versionTypes.isLoading, webhooks.data, webhooks.error, webhooks.isLoading, workflows.data, workflows.error, workflows.isLoading]);
+  }, [catalog, devices.data, devices.isLoading, excludeWorkflowId, genres.data, genres.isLoading, locations.data, locations.error, locations.isLoading, moods.data, moods.isLoading, playlists.data, playlists.isLoading, roles.data, roles.error, roles.isLoading, roots.data, roots.error, roots.isLoading, subscriptions.data, subscriptions.error, subscriptions.isLoading, versionTypes.data, versionTypes.isLoading, webhooks.data, webhooks.error, webhooks.isLoading, workflows.data, workflows.error, workflows.isLoading]);
 }
 
 export type EntityLists = ReturnType<typeof useEntityLists>;

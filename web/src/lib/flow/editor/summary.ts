@@ -23,6 +23,7 @@ const ENTITY_TYPES = new Set([
   "workflow",
   "notification_webhook",
   "subscription",
+  "storage_location",
   "users",
 ]);
 
