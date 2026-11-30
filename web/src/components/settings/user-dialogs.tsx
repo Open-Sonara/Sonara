@@ -26,6 +26,7 @@ import { errorMessage, isApiError } from "@/lib/api/errors";
 import { queryKeys } from "@/lib/api/query-keys";
 import type { Role, UpdateUserRequest, User } from "@/lib/api/types";
 import { roleLabel } from "@/lib/auth/permissions";
+import { rootPlace } from "@/lib/storage/location-display";
 import {
   hasErrors,
   validateEmail,
@@ -296,7 +297,7 @@ function EditUserForm({ user, isSelf, onDone }: { user: User; isSelf: boolean; o
                     checked={rootIds.includes(root.id)}
                     onCheckedChange={(v) => setRootIds((ids) => (v === true ? [...new Set([...ids, root.id])] : ids.filter((x) => x !== root.id)))}
                   />
-                  <span className="min-w-0 truncate" title={root.path}>
+                  <span className="min-w-0 truncate" title={rootPlace(root)}>
                     {root.name}
                   </span>
                 </Label>

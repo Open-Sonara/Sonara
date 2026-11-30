@@ -9,6 +9,7 @@ import { libraryApi } from "@/lib/api/endpoints";
 import { queryKeys } from "@/lib/api/query-keys";
 import type { AcquisitionSettings, MatchingSettings } from "@/lib/api/types";
 import type { FieldErrors } from "@/lib/utils/validation";
+import { rootPlace } from "@/lib/storage/location-display";
 
 const NO_DESTINATION = "none";
 
@@ -73,7 +74,7 @@ export function AcquisitionSettingsFields({ value, onChange, errors }: Props<Acq
             className="max-w-md"
             value={value.destination_root_id ?? NO_DESTINATION}
             onValueChange={(v) => set("destination_root_id", v === NO_DESTINATION ? null : v)}
-            options={[{ value: NO_DESTINATION, label: "Not set" }, ...managed.map((r) => ({ value: r.id, label: `${r.name} (${r.path})` }))]}
+            options={[{ value: NO_DESTINATION, label: "Not set" }, ...managed.map((r) => ({ value: r.id, label: `${r.name} (${rootPlace(r)})` }))]}
           />
         )}
       </FormField>

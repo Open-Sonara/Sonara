@@ -10,7 +10,7 @@ import { ManagementCards, RecentCollections } from "@/components/workspace/home-
 import { ModuleDashboardCards, ModuleHomePage, useModuleHome } from "@/components/modules/extension-surfaces";
 import { ModuleSlot } from "@/components/modules/slots";
 import { useLayout } from "@/lib/workspace/use-workspace";
-import { RootHealthSummary, rootHealthProblem } from "@/components/settings/root-health";
+import { RootHealthSummary, RootStorageSummary, rootHealthProblem } from "@/components/settings/root-health";
 import { SystemHealthCard } from "@/components/settings/system-status";
 import { Button } from "@/components/ui/button";
 import { PathText } from "@/components/ui/path-text";
@@ -23,6 +23,7 @@ import { useCurrentUser } from "@/lib/auth/auth-provider";
 import { hasPermission } from "@/lib/auth/permissions";
 import { formatLongDuration } from "@/lib/library/track-mapping";
 import { formatBytes, greetingForHour } from "@/lib/utils/format";
+import { isRemoteRoot } from "@/lib/storage/location-display";
 
 function subscribeMinute(onChange: () => void) {
   const id = window.setInterval(onChange, 60_000);
@@ -116,7 +117,8 @@ function LibraryFoldersCard() {
       ) : (
         <ul className="grid min-w-0 gap-2">
           {roots.data.items.map((root) => {
-            const problem = rootHealthProblem(root.health);
+            const remote = isRemoteRoot(root);
+            const problem = remote ? null : rootHealthProblem(root.health);
             return (
               <li key={root.id} className="grid min-w-0 gap-1.5 rounded-xl border bg-background/40 p-3">
                 <div className="flex min-w-0 items-center gap-2">
@@ -124,8 +126,8 @@ function LibraryFoldersCard() {
                   <span className="truncate text-sm font-medium">{root.name}</span>
                   {!root.enabled && <span className="shrink-0 text-xs text-muted-foreground">· disabled</span>}
                 </div>
-                <PathText path={root.path} />
-                <RootHealthSummary health={root.health} readOnly={root.read_only} />
+                {remote ? <RootStorageSummary root={root} /> : <PathText path={root.path} />}
+                {!remote && <RootHealthSummary health={root.health} readOnly={root.read_only} />}
                 {problem && <p className="text-xs text-destructive">{problem}</p>}
               </li>
             );
