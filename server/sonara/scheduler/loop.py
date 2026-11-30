@@ -16,6 +16,7 @@ from sonara.services import acquisition, scheduling, subscriptions
 from sonara.services.health import SCHEDULER_HEARTBEAT_KEY, write_heartbeat
 from sonara.services.imports import service as import_service
 from sonara.services.library import scanner
+from sonara.services.storage.jobs import common as storage_jobs
 
 logger = logging.getLogger("sonara.scheduler")
 
@@ -51,6 +52,7 @@ class Scheduler:
             import_service.reconcile(db)
             acquisition.reconcile(db)
             subscriptions.reconcile(db)
+            storage_jobs.reconcile(db)
         # Enqueue after commit: if enqueueing fails the task simply runs at its next interval.
         for task in due:
             try:

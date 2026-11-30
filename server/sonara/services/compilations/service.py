@@ -1113,6 +1113,12 @@ def _original(db: Session, imp: CompilationImport, source: CompilationSource, or
         target = archive / f"{imp.id}{path.suffix}"
         shutil.move(str(path), target)
         outcome = f"archived to {target.name}"
+        # Sonara Storage: archived files go to the "archived" location when a routing rule places them there
+        from sonara.services.storage.jobs import archive as storage_archive
+
+        remote = storage_archive.offload(db, target, key_parts=["compilations", target.name])
+        if remote is not None:
+            outcome = f"archived to {remote[1]} on “{remote[0].name}”"
     elif action == "remove":
         path.unlink(missing_ok=True)
         outcome = "removed"

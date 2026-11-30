@@ -659,8 +659,14 @@ def run(job_id: uuid.UUID, worker_id: str | None = None) -> str:
         db.commit()
         if claimed is None:
             return "skipped"
+        # Sonara Storage: a routing rule may give downloads in progress a folder on a faster local disk
+        from sonara.services.storage import routing
 
-    workdir = get_settings().resolved_downloads_dir / ".sonara-tmp" / str(job_id)
+        temp_base = routing.local_dir(
+            db, "acquisition_temp", default=get_settings().resolved_downloads_dir / ".sonara-tmp"
+        )
+
+    workdir = temp_base / str(job_id)
     try:
         outcome = _execute(job_id, workdir)
     except _Stop as stop:

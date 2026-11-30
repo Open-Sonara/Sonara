@@ -645,10 +645,22 @@ def _back_up(db: Session, audio: AudioFile, root: LibraryRoot, base: Path, *, gr
     destination = destination.with_name(f"{destination.stem}.{audio.id.hex[:8]}{destination.suffix}")
     destination.parent.mkdir(parents=True, exist_ok=True)
     shutil.move(str(path), str(destination))
+    # Sonara Storage: when a routing rule places archived files on a location, the copy goes there (verified) and
+    # the local one is removed; otherwise it stays in the backup folder.
+    from sonara.services.storage.jobs import archive
+
+    try:
+        remote = archive.offload(
+            db, destination, key_parts=["duplicates", *destination.relative_to(base).parts]
+        )
+    except ValueError:
+        remote = None
     backup = DuplicateBackup(group_id=group.id, track_id=kept.id, library_root_id=root.id, root_name=root.name[:200],
-                             relative_path=audio.relative_path, backup_path=str(destination), title=kept.title[:500],
-                             artist=_artist_name(db, kept)[:500], size_bytes=audio.size_bytes,
-                             moved_by_id=user.id if user else None)  # fmt: skip
+                             relative_path=audio.relative_path, backup_path=remote[1] if remote else str(destination),
+                             title=kept.title[:500], artist=_artist_name(db, kept)[:500], size_bytes=audio.size_bytes,
+                             moved_by_id=user.id if user else None,
+                             storage_location_id=remote[0].id if remote else None,
+                             object_key=remote[1] if remote else None)  # fmt: skip
     db.add(backup)
     return backup
 
@@ -693,6 +705,16 @@ def _back_up_remote(db: Session, audio: AudioFile, root: LibraryRoot, base: Path
     return backup
 
 
+def _where(db: Session, backup: DuplicateBackup) -> str:
+    """Where a backed-up copy is, in words."""
+    if backup.storage_location_id is None:
+        return backup.backup_path
+    from sonara.models import StorageLocation
+
+    location = db.get(StorageLocation, backup.storage_location_id)
+    return f"{backup.object_key} on “{location.name if location else 'a deleted storage location'}”"
+
+
 def _artist_name(db: Session, track: Track) -> str:
     name = db.scalar(select(Artist.name).join(TrackArtist, TrackArtist.artist_id == Artist.id)
                      .where(TrackArtist.track_id == track.id, TrackArtist.role == "primary")
@@ -732,15 +754,15 @@ def restore(db: Session, user: User | None, backup: DuplicateBackup) -> Duplicat
         raise Conflict("This file was put back already.")
     root = db.get(LibraryRoot, backup.library_root_id) if backup.library_root_id else None
     if root is None:
-        raise Conflict(f"Its library was removed. The file is still at {backup.backup_path}.")
+        raise Conflict(f"Its library was removed. The file is still at {_where(db, backup)}.")
     if root.read_only:
         raise Conflict(
-            f"The library “{root.name}” is read-only now. The file is still at {backup.backup_path}."
+            f"The library “{root.name}” is read-only now. The file is still at {_where(db, backup)}."
         )
     from sonara.services.storage import media
 
     if backup.storage_location_id is not None or media.is_remote_root(root):
-        relative = _restore_remote(db, backup, root)
+        relative = _restore_remote(db, backup, root, user)
         backup.status, backup.restored_at, backup.restored_path = "restored", utcnow(), relative
         scanner.request_scan(db, root_id=root.id, kind="incremental", trigger="manual", requested_by=user)
         db.flush()
@@ -763,7 +785,7 @@ def restore(db: Session, user: User | None, backup: DuplicateBackup) -> Duplicat
     return backup
 
 
-def _restore_remote(db: Session, backup: DuplicateBackup, root: LibraryRoot) -> str:
+def _restore_remote(db: Session, backup: DuplicateBackup, root: LibraryRoot, user: User | None) -> str:
     """Phase 31: put back a copy that is (or was) in remote storage. From a storage location: a verified copy into
     the library (a remote one, or a folder), then the backed-up object goes. From the backup folder into a remote
     library: a verified upload, then the local copy goes. Returns the path it got in the library."""
@@ -789,7 +811,7 @@ def _restore_remote(db: Session, backup: DuplicateBackup, root: LibraryRoot) -> 
             base = Path(os.path.realpath(root.path))
             relative = unique_path(base, backup.relative_path)
             objects.get_to_file(db, location, backup.object_key, safe_join(base, relative))
-        objects.delete(db, location, backup.object_key, actor=None, reason="duplicate_restore",
+        objects.delete(db, location, backup.object_key, actor=user, reason="duplicate_restore",
                        size=backup.size_bytes)  # fmt: skip
         return relative
     except StorageError as exc:

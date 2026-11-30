@@ -5,7 +5,7 @@ from typing import Annotated, Any
 
 import redis
 from fastapi import APIRouter, Depends, Query, Request, Response
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from sqlalchemy.orm import Session
 
 from sonara import __version__
@@ -166,13 +166,22 @@ def _backup_out(record: Any) -> BackupOut:
     from sonara.services import backup
 
     try:
-        present = backup.file_for(record).is_file()
+        present = backup.has_file(record)
     except Exception:
         present = False
+    location = None
+    if record.storage_location_id is not None:
+        from sqlalchemy.orm import object_session
+
+        from sonara.models import StorageLocation
+
+        session = object_session(record)
+        found = session.get(StorageLocation, record.storage_location_id) if session is not None else None
+        location = {"id": record.storage_location_id, "name": found.name if found else ""}
     return BackupOut(id=record.id, kind=record.kind, status=record.status, filename=record.filename,
                      size_bytes=record.size_bytes, details=record.details, error=record.error,
                      created_at=record.created_at, started_at=record.started_at, finished_at=record.finished_at,
-                     file_present=present)  # fmt: skip
+                     file_present=present, storage_location=location)  # fmt: skip
 
 
 @router.get("/admin/backups", response_model=Items[BackupOut])
@@ -197,13 +206,36 @@ def create_backup(db: DB, admin: Manager, ip: ClientIP) -> BackupOut:
     return _backup_out(record)
 
 
-@router.get("/admin/backups/{backup_id}/download")
-def download_backup(backup_id: uuid.UUID, db: DB, admin: Manager, ip: ClientIP) -> FileResponse:
-    """The backup file. It can contain the secret key that decrypts stored credentials: keep it safe."""
+@router.get("/admin/backups/{backup_id}/download", response_model=None)
+def download_backup(
+    backup_id: uuid.UUID, db: DB, admin: Manager, ip: ClientIP
+) -> FileResponse | StreamingResponse:
+    """The backup file (from its storage location when it's only there). It can contain the secret key that decrypts
+    stored credentials: keep it safe."""
+    from sonara.core.errors import NotFound
     from sonara.services import backup
 
     record = backup.get(db, backup_id)
-    path = backup.file_for(record)
+    try:
+        path = backup.file_for(record)
+    except NotFound:
+        if not backup.is_remote(record):
+            raise
+        chunks, size, close = backup.open_remote(db, record)
+        audit.record(db, "backup.download", actor=admin, target_type="backup", target_id=record.id, ip_address=ip,
+                     details={"from_storage": True})  # fmt: skip
+        headers = {"Cache-Control": "no-store",
+                   "Content-Disposition": f'attachment; filename="{record.filename}"'}  # fmt: skip
+        if size is not None:
+            headers["Content-Length"] = str(size)
+
+        def body() -> Any:
+            try:
+                yield from chunks
+            finally:
+                close()
+
+        return StreamingResponse(body(), media_type="application/gzip", headers=headers)
     audit.record(db, "backup.download", actor=admin, target_type="backup", target_id=record.id, ip_address=ip)
     return FileResponse(path, media_type="application/gzip", filename=path.name,
                         headers={"Cache-Control": "no-store"})  # fmt: skip
@@ -218,6 +250,6 @@ def delete_backup(backup_id: uuid.UUID, db: DB, admin: Manager, ip: ClientIP) ->
         from sonara.core.errors import Conflict
 
         raise Conflict("This backup is still running.")
-    backup.remove(db, record)
+    backup.remove(db, record, actor=admin)
     audit.record(db, "backup.delete", actor=admin, target_type="backup", target_id=backup_id, ip_address=ip)
     return Response(status_code=204)

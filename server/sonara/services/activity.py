@@ -4,7 +4,8 @@ Each section is shown only to the people who can already see it elsewhere: downl
 (the downloads page lists everyone's), library scans to people who can start one, Inbox sorting to library managers,
 backups to administrators. Imports, subscription syncs and compilation imports are the person's own; automations are
 the runs of their own workflows (and of system workflows for people who manage automations), with the approvals they
-can decide. Counts only, read in a few small queries, because the button polls while something is running.
+can decide. Storage jobs (migrations, replication, failed integrity checks) are for people who manage storage.
+Counts only, read in a few small queries, because the button polls while something is running.
 """
 
 from __future__ import annotations
@@ -28,6 +29,9 @@ from sonara.models import (
     LibraryScan,
     SourceSubscription,
     SourceSyncRun,
+    StorageLocation,
+    StorageMigrationJob,
+    StorageReplicationJob,
     User,
 )
 
@@ -42,6 +46,7 @@ SECTIONS = (
     "compilations",
     "automations",
     "backups",
+    "storage",
 )
 
 
@@ -254,6 +259,51 @@ def backups(db: Session, since: datetime) -> dict[str, Any]:
     )
 
 
+def _storage_current(db: Session, job: StorageMigrationJob | StorageReplicationJob) -> str:
+    """What a running storage job does, in words: "Moving 1,204 files to Archive"."""
+    destination = (
+        db.get(StorageLocation, job.destination_location_id) if job.destination_location_id else None
+    )
+    where = destination.name if destination is not None else "a deleted location"
+    files = f"{job.items_total:,} file" + ("" if job.items_total == 1 else "s")
+    if isinstance(job, StorageMigrationJob):
+        if job.state == "rolling_back":
+            return f"Putting back {files} moved to {where}"
+        return f"Moving {files} to {where}"
+    return f"Copying {files} to {where}"
+
+
+def storage(db: Session, since: datetime) -> dict[str, Any]:
+    from sonara.services.storage.jobs import integrity
+
+    running = queued = failed = finished = 0
+    current: StorageMigrationJob | StorageReplicationJob | None = None
+    models: tuple[Any, ...] = (StorageMigrationJob, StorageReplicationJob)
+    for model in models:
+        active: list[Any] = list(db.scalars(select(model).where(model.state.in_(
+            ("estimating", "scheduled", "running", "pausing", "rolling_back"))).order_by(model.created_at)))  # fmt: skip
+        working = [j for j in active if j.state in ("running", "pausing", "rolling_back") and j.worker_id]
+        running += len(working)
+        queued += len(active) - len(working)
+        if working and (current is None or (working[0].started_at or working[0].created_at) <
+                        (current.started_at or current.created_at)):  # fmt: skip
+            current = working[0]
+        recent = _by_state(db, model.state, model.finished_at > since)
+        failed += recent.get("failed", 0) + recent.get("completed_with_errors", 0)
+        finished += recent.get("completed", 0) + recent.get("rolled_back", 0)
+    return _section(
+        "storage",
+        running=running,
+        queued=queued,
+        attention=integrity.failures_since(db, since),
+        failed_recent=failed,
+        finished_recent=finished,
+        current=_storage_current(db, current) if current is not None else None,
+        progress=_progress(current.bytes_done, current.bytes_total) if current is not None else None,
+        items_done=current.items_done if current is not None else None,
+    )
+
+
 def summary(db: Session, user: User) -> dict[str, Any]:
     since = utcnow() - RECENT
     sections: list[dict[str, Any]] = []
@@ -270,6 +320,8 @@ def summary(db: Session, user: User) -> dict[str, Any]:
         sections.append(automations(db, user, since))
     if user.has_permission("system.manage"):
         sections.append(backups(db, since))
+    if user.has_permission("storage.manage"):
+        sections.append(storage(db, since))
     sections.sort(key=lambda s: SECTIONS.index(s["key"]))
     return {
         "active": sum(s["running"] + s["queued"] for s in sections),

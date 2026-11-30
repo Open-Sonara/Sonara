@@ -139,6 +139,8 @@ def test_periodic_tasks(admin: Any, moto_s3: str, db: Session) -> None:
     assert tasks.storage_multipart_cleanup() == 0
     assert tasks.storage_health_task() >= 0
     assert tasks.storage_costs()["checked"] == 0  # no location has thresholds
+    assert tasks.storage_jobs_task() == {"reconciled": 0, "rules": 0, "restores": 0}
+    assert tasks.storage_integrity_sample() == {}  # nothing stored on a location yet
     db.expire_all()
     statuses = {
         t.task_name: t.last_status
@@ -146,5 +148,6 @@ def test_periodic_tasks(admin: Any, moto_s3: str, db: Session) -> None:
     }
     assert statuses == {"storage.health": "succeeded", "storage.usage_flush": "succeeded",
                         "storage.usage_refresh": "succeeded", "storage.multipart_cleanup": "succeeded",
-                        "storage.costs": "succeeded"}  # fmt: skip
+                        "storage.costs": "succeeded", "storage.jobs": "succeeded",
+                        "storage.integrity_sample": "succeeded"}  # fmt: skip
     assert _loc(db, made["location"]["id"]).used_bytes == 3

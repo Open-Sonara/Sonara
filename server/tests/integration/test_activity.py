@@ -50,7 +50,7 @@ def test_sections_follow_permissions(client: TestClient) -> None:
 
     everything = _activity(admin)
     assert [s["key"] for s in everything["sections"]] == [
-        "downloads", "scans", "imports", "subscriptions", "inbox", "compilations", "automations", "backups",
+        "downloads", "scans", "imports", "subscriptions", "inbox", "compilations", "automations", "backups", "storage",
     ]  # fmt: skip
     assert everything["active"] == 0 and everything["attention"] == 0
     assert all(s["running"] == s["queued"] == s["failed_recent"] == 0 for s in everything["sections"])

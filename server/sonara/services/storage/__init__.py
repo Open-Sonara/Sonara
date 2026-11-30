@@ -186,8 +186,13 @@ Settings group ``storage`` (``config.settings(db)``, cached 15 s). Environment: 
 ``storage.multipart_cleanup`` (daily), ``storage.costs`` (hourly: thresholds and background restrictions);
 ``maintenance.notifications`` prunes health records after 30 days.
 
-Stubs replaced by other builders: :mod:`cache` (cache builder) and :mod:`routing` (jobs builder) keep their
-signatures.
+Routing and jobs
+----------------
+:mod:`routing` places new content (``place`` rules: ``choose_location``, ``choose_root``), runs ``on_import``
+replication (``after_import``) and evaluates rule conditions over the storage field catalogue (Flow's operators,
+periods in seconds). :mod:`jobs` (its docstring is the guide) holds migrations, replication, integrity checks,
+tiering, archive restores and archived files; ``storage.jobs`` (every minute) and ``storage.integrity_sample``
+(daily) drive them. Stub replaced by another builder: :mod:`cache` (cache builder) keeps its signatures.
 
 Testing
 -------

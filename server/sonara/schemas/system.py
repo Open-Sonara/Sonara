@@ -62,6 +62,8 @@ class BackupOut(Schema):
     started_at: UTCDateTime | None
     finished_at: UTCDateTime | None
     file_present: bool
+    # Phase 31: the storage location holding the file when a routing rule sent it there
+    storage_location: dict[str, Any] | None = None
 
 
 class ServiceHealthOut(Schema):

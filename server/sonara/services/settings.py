@@ -395,13 +395,16 @@ class StorageSettings(_Group):
 
 class BackupSettings(_Group):
     """Scheduled backups of the database, secret key and artwork into ``SONARA_BACKUP_DIR``. Music isn't
-    included. Keep copies somewhere else too: a backup on the same disk doesn't survive that disk."""
+    included. Keep copies somewhere else too: a backup on the same disk doesn't survive that disk.
+    ``keep_local_copy``: when a storage routing rule sends backups to a location, also keep the file in the backup
+    folder (off: it's deleted once the upload is verified)."""
 
     enabled: bool = True
     interval: Literal["daily", "weekly"] = "daily"
     keep: int = Field(default=7, ge=1, le=100)
     include_secret_key: bool = True
     include_artwork: bool = True
+    keep_local_copy: bool = False
 
 
 class MaintenanceSettings(_Group):

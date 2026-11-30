@@ -1,11 +1,20 @@
-"""Content-addressed artwork storage with thumbnails and dominant colors."""
+"""Content-addressed artwork storage with thumbnails and dominant colors.
+
+Artwork is written to the artwork folder as before. When a Sonara Storage routing rule places ``album_artwork`` or
+``artist_artwork`` on a location, new artwork is uploaded there in the background (``storage.artwork_offload``):
+the original and its thumbnails go under ``artwork/<path>``, ``artwork.storage_location_id`` is set, and the local
+files move into the artwork read cache (``cache/artwork``). :func:`resolve_file` serves cached files, fetching a
+missing one from its location first; ids stay content-addressed, so responses keep their immutable caching.
+"""
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import io
 import logging
 import os
+import shutil
 import uuid
 import warnings
 from collections import Counter
@@ -49,6 +58,11 @@ class ProcessedImage:
 
 def artwork_dir() -> Path:
     return get_settings().resolved_artwork_dir
+
+
+def artwork_cache_dir() -> Path:
+    """Local copies of artwork stored on a storage location (a cache: refetched when missing)."""
+    return get_settings().resolved_cache_dir / "artwork"
 
 
 def _relative_path(digest: str, ext: str) -> str:
@@ -96,8 +110,9 @@ def is_fallback(db: Session, artwork_id: uuid.UUID | None) -> bool:
     return db.scalar(select(Artwork.source).where(Artwork.id == artwork_id)) in FALLBACK_SOURCES
 
 
-def store_image(db: Session, data: bytes, *, source: str) -> Artwork:
-    """Validate, deduplicate and persist an image; returns the (possibly existing) Artwork row."""
+def store_image(db: Session, data: bytes, *, source: str, content_type: str = "album_artwork") -> Artwork:
+    """Validate, deduplicate and persist an image; returns the (possibly existing) Artwork row. ``content_type``
+    (``album_artwork`` or ``artist_artwork``) is what storage routing rules see."""
     if not data or len(data) > MAX_IMAGE_BYTES:
         raise InvalidImage("image is empty or too large")
     digest_bytes = hashlib.sha256(data).digest()
@@ -164,7 +179,78 @@ def store_image(db: Session, data: bytes, *, source: str) -> Artwork:
     db.execute(stmt)
     row = db.scalar(select(Artwork).where(Artwork.sha256 == digest_bytes))
     assert row is not None
+    _route(db, row, content_type, len(data))
     return row
+
+
+def _route(db: Session, row: Artwork, content_type: str, size: int) -> None:
+    """New artwork that a routing rule places on a storage location is uploaded there after this commits."""
+    if row.storage_location_id is not None or content_type not in ("album_artwork", "artist_artwork"):
+        return
+    from sonara.services.storage import routing
+    from sonara.worker import dispatch
+
+    try:
+        location = routing.choose_location(db, routing.RouteContext(content_type=content_type, size_bytes=size),
+                                           default=None)  # fmt: skip
+    except Exception:
+        logger.debug("artwork routing skipped", exc_info=True)
+        return
+    if location is not None:
+        dispatch.enqueue_after_commit(db, "storage.artwork_offload", queue="default", artwork_id=str(row.id),
+                                      content_type=content_type)  # fmt: skip
+
+
+def _files(artwork: Artwork) -> list[str]:
+    return [
+        artwork.storage_path,
+        *(thumbnail_relative_path(artwork.storage_path, s) for s in artwork.thumbnail_sizes),
+    ]
+
+
+def offload(artwork_id: uuid.UUID, *, content_type: str = "album_artwork") -> str:
+    """``storage.artwork_offload``: upload an artwork's original and thumbnails (verified) to the location its
+    routing rule picks, then keep the local files only as the read cache. Anything failing leaves it local."""
+    from sonara.db.session import session_scope
+    from sonara.services.storage import objects, registry, routing
+
+    with session_scope() as db:
+        art = db.get(Artwork, artwork_id)
+        if art is None or art.storage_location_id is not None:
+            return "skipped"
+        location = routing.choose_location(db, routing.RouteContext(content_type=content_type), default=None)
+        if location is None:
+            return "kept"
+        base = artwork_dir()
+        files = [(rel, safe_join(base, rel)) for rel in _files(art)]
+        if not all(path.is_file() for _, path in files):
+            return "kept"
+        uploaded: list[str] = []
+        try:
+            for rel, path in files:
+                mime = art.mime_type if rel == art.storage_path else "image/webp"
+                objects.put_file(db, location, f"artwork/{rel}", path, content_type=mime)
+                uploaded.append(rel)
+        except Exception as exc:
+            logger.warning("artwork kept locally: upload failed",
+                           extra={"artwork_id": str(artwork_id), "error": type(exc).__name__})  # fmt: skip
+            adapter = registry.adapter_for(db, location)
+            for rel in uploaded:
+                with contextlib.suppress(Exception):
+                    adapter.delete(f"artwork/{rel}")
+            return "kept"
+        art.storage_location_id = location.id
+    cache = artwork_cache_dir()
+    for rel, path in files:
+        target = safe_join(cache, rel)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            os.replace(path, target)
+        except OSError:
+            with contextlib.suppress(OSError):
+                shutil.copy2(path, target)
+                path.unlink()
+    return "uploaded"
 
 
 def find_folder_image(directory: Path) -> Path | None:
@@ -181,8 +267,12 @@ def find_folder_image(directory: Path) -> Path | None:
     return None
 
 
-def resolve_file(artwork: Artwork, size: int | None) -> tuple[Path, str]:
-    """Return the on-disk path and MIME type for ``artwork`` at the closest available size."""
+def resolve_file(artwork: Artwork, size: int | None, *, db: Session | None = None) -> tuple[Path, str]:
+    """Return the on-disk path and MIME type for ``artwork`` at the closest available size. Artwork on a storage
+    location comes from the artwork read cache, fetched first when it isn't there (the path doesn't exist when the
+    location can't be reached: callers treat that as missing)."""
+    if artwork.storage_location_id is not None:
+        return _resolve_remote(artwork, size, db)
     base = artwork_dir()
     if size is not None and artwork.thumbnail_sizes:
         chosen = next((s for s in sorted(artwork.thumbnail_sizes) if s >= size), max(artwork.thumbnail_sizes))
@@ -190,3 +280,41 @@ def resolve_file(artwork: Artwork, size: int | None) -> tuple[Path, str]:
         if thumb.exists():
             return thumb, "image/webp"
     return safe_join(base, artwork.storage_path), artwork.mime_type
+
+
+def _resolve_remote(artwork: Artwork, size: int | None, db: Session | None) -> tuple[Path, str]:
+    cache = artwork_cache_dir()
+    wanted: list[tuple[str, str]] = []
+    if size is not None and artwork.thumbnail_sizes:
+        chosen = next((s for s in sorted(artwork.thumbnail_sizes) if s >= size), max(artwork.thumbnail_sizes))
+        wanted.append((thumbnail_relative_path(artwork.storage_path, chosen), "image/webp"))
+    wanted.append((artwork.storage_path, artwork.mime_type))
+    for rel, mime in wanted:
+        target = safe_join(cache, rel)
+        if target.is_file() or _fetch(artwork, rel, target, db):
+            return target, mime
+    return safe_join(cache, artwork.storage_path), artwork.mime_type
+
+
+def _fetch(artwork: Artwork, rel: str, target: Path, db: Session | None) -> bool:
+    from sonara.models import StorageLocation
+    from sonara.services.storage import objects
+
+    def get(session: Session) -> bool:
+        location = session.get(StorageLocation, artwork.storage_location_id)
+        if location is None:
+            return False
+        objects.get_to_file(session, location, f"artwork/{rel}", target, foreground=True)
+        return True
+
+    try:
+        if db is not None:
+            return get(db)
+        from sonara.db.session import session_scope
+
+        with session_scope() as session:
+            return get(session)
+    except Exception as exc:
+        logger.info("artwork not fetched from storage", extra={"artwork_id": str(artwork.id),
+                                                               "error": type(exc).__name__})  # fmt: skip
+        return False

@@ -88,6 +88,9 @@ def system_schedules(db: Session) -> list[SystemSchedule]:
         SystemSchedule("storage.usage_refresh", 86400),
         SystemSchedule("storage.multipart_cleanup", 86400),
         SystemSchedule("storage.costs", 3600),  # cost and traffic thresholds, background restrictions
+        # storage jobs: due scheduled jobs and rule runs, restores, stale workers; the daily integrity sample
+        SystemSchedule("storage.jobs", 60),
+        SystemSchedule("storage.integrity_sample", 86400),
         SystemSchedule(
             "metadata.enrich", 600, enabled=enrichment.enabled and "musicbrainz" in enrichment.providers
         ),

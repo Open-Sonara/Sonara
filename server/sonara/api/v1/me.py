@@ -70,7 +70,15 @@ def unlink_identity(identity_id: uuid.UUID, db: DB, user: CurrentUser, ip: Clien
 
 
 ActivityKey = Literal[
-    "downloads", "scans", "imports", "subscriptions", "inbox", "compilations", "automations", "backups"
+    "downloads",
+    "scans",
+    "imports",
+    "subscriptions",
+    "inbox",
+    "compilations",
+    "automations",
+    "backups",
+    "storage",
 ]
 
 
