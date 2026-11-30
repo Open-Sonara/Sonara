@@ -202,7 +202,9 @@ def test_jobs_actions_create_real_jobs_that_keep_their_origin(
         assert db.get(StorageMigrationJob, job.id).state == "completed"  # type: ignore[union-attr]
         event = db.scalar(select(FlowEvent).where(FlowEvent.event_type == "storage.migration_completed"))
         assert event is not None and str(event.origin_execution_id) == step["execution"]["id"]
-        assert str(event.correlation_id) == job.origin["correlation_id"]  # in the chain of the moving workflow
+        assert (
+            str(event.correlation_id) == job.origin["correlation_id"]
+        )  # in the chain of the moving workflow
         for type_name in ("action.storage.verify", "action.storage.restore"):
             step = one_action(admin, dispatched, type_name, scope="system", track_id=alpha)
             assert step["state"] == "completed", (type_name, step)
