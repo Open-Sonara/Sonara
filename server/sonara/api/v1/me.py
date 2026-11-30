@@ -11,7 +11,7 @@ from sonara.core.errors import BadRequest, Conflict
 from sonara.models import UserPreferences
 from sonara.schemas.accounts import MeUpdateIn, PreferencesIn, PreferencesOut, UserOut
 from sonara.schemas.common import Items, Schema, UTCDateTime
-from sonara.services import accounts, demo, hooks
+from sonara.services import accounts, demo, hooks, sound
 
 router = APIRouter(prefix="/me", tags=["me"])
 
@@ -145,7 +145,8 @@ def put_preferences(body: PreferencesIn, db: DB, user: CurrentUser) -> Preferenc
     prefs.custom_bitrate_kbps = body.custom_bitrate_kbps
     # Keys other endpoints manage (module sharing, recent searches) can't be overwritten from a stale copy.
     kept = {k: v for k, v in (prefs.preferences or {}).items() if k in SERVER_MANAGED}
-    prefs.preferences = {**{k: v for k, v in body.preferences.items() if k not in SERVER_MANAGED}, **kept}
+    incoming = sound.keep_default_eq(prefs.preferences, body.preferences)  # older players can't drop the EQ
+    prefs.preferences = {**{k: v for k, v in incoming.items() if k not in SERVER_MANAGED}, **kept}
     if "timezone" in body.model_fields_set:
         prefs.timezone = body.timezone
     if "theme_id" in body.model_fields_set and body.theme_id != prefs.theme_id:

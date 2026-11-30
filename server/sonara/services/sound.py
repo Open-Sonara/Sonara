@@ -155,3 +155,25 @@ def put_track_eq(db: Session, user: User, track_id: uuid.UUID, *, mode: str, ban
 def delete_track_eq(db: Session, user: User, track_id: uuid.UUID) -> None:
     """Back to the default EQ for this song (nothing to do when it has none)."""
     db.execute(delete(TrackEq).where(TrackEq.user_id == user.id, TrackEq.track_id == track_id))
+
+
+# --- the default EQ in the preferences -------------------------------------------------------------------------
+
+
+def keep_default_eq(stored: dict[str, Any] | None, incoming: dict[str, Any]) -> dict[str, Any]:
+    """Keep ``playback.eq`` when a player that doesn't know it (it sends only the 10 graphic gains) saves.
+
+    Players from before Phase 32 drop keys they don't know, so their save would lose a parametric EQ. When their
+    graphic gains are the ones stored, the EQ didn't change there and the stored one stays; when they differ, the
+    person changed the graphic EQ on that player and the new gains win (newer players read them as bands).
+    """
+    old = (stored or {}).get("playback")
+    new = incoming.get("playback")
+    if not isinstance(old, dict) or not isinstance(new, dict) or "eq" in new or "eq" not in old:
+        return incoming
+    if new.get("eq_gains") != old.get("eq_gains"):
+        return incoming
+    return {
+        **incoming,
+        "playback": {**new, "eq": old["eq"], "eq_preset": old.get("eq_preset", new.get("eq_preset"))},
+    }

@@ -270,3 +270,24 @@ def test_the_export_includes_the_equalizer(ctx: dict[str, Any]) -> None:
     assert [(s["title"], s["mode"], s["bands"]) for s in data["equalizer"]["songs"]] == [
         ("Night Drive", "replace", [PEAK])
     ]
+
+
+def test_an_older_player_doesnt_drop_the_parametric_eq(ctx: dict[str, Any]) -> None:
+    admin: ApiClient = ctx["admin"]
+    prefs = admin.get("/api/v1/me/preferences").json()
+    eq = {"enabled": True, "auto_gain": False, "preamp_db": -3, "bands": [SHELF, PEAK]}
+    saved = {"crossfade_s": 0, "eq_preset": "custom", "eq_gains": [0] * 10, "eq": eq}
+    assert (
+        admin.put("/api/v1/me/preferences", json={**prefs, "preferences": {"playback": saved}}).status_code
+        == 200
+    )
+
+    # A player from before Phase 32 changes the crossfade and sends back only what it knows: the EQ stays.
+    older = {"crossfade_s": 5, "eq_preset": "flat", "eq_gains": [0] * 10}
+    r = admin.put("/api/v1/me/preferences", json={**prefs, "preferences": {"playback": older}})
+    assert r.json()["preferences"]["playback"] == {**older, "eq": eq, "eq_preset": "custom"}
+
+    # There the person moved a graphic slider: their new gains win and the parametric EQ goes.
+    changed = {**older, "eq_preset": "custom", "eq_gains": [3] + [0] * 9}
+    r = admin.put("/api/v1/me/preferences", json={**prefs, "preferences": {"playback": changed}})
+    assert r.json()["preferences"]["playback"] == changed
