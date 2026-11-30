@@ -29,18 +29,32 @@ def list_roots(db: DB, _: Viewer) -> Items[LibraryRootOut]:
 
 @router.post("/roots", response_model=LibraryRootOut, status_code=status.HTTP_201_CREATED)
 def create_root(body: LibraryRootCreateIn, db: DB, user: Manager, ip: ClientIP) -> LibraryRootOut:
-    root = library_roots.create_root(
-        db,
-        actor=user,
-        name=body.name,
-        path=body.path,
-        read_only=body.read_only,
-        managed=body.managed,
-        enabled=body.enabled,
-        excluded_patterns=body.excluded_patterns,
-        create=body.create,
-        ip_address=ip,
-    )
+    if body.storage_location_id is not None:  # Phase 31: a library on a remote storage location
+        root = library_roots.create_remote_root(
+            db,
+            actor=user,
+            name=body.name,
+            location_id=body.storage_location_id,
+            read_only=body.read_only,
+            managed=body.managed,
+            enabled=body.enabled,
+            excluded_patterns=body.excluded_patterns,
+            ip_address=ip,
+        )
+    else:
+        assert body.path is not None
+        root = library_roots.create_root(
+            db,
+            actor=user,
+            name=body.name,
+            path=body.path,
+            read_only=body.read_only,
+            managed=body.managed,
+            enabled=body.enabled,
+            excluded_patterns=body.excluded_patterns,
+            create=body.create,
+            ip_address=ip,
+        )
     if root.enabled:
         scanner.request_scan(db, root_id=root.id, kind="incremental", trigger="root_added", requested_by=user)
     db.refresh(root)

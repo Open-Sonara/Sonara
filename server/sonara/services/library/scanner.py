@@ -6,21 +6,28 @@
   the whole root looks unmounted, in which case nothing is marked missing.
 * A scan can cover one folder of a root (``sub_path``): only files under it are read or marked missing.
 * Directory symlinks are not followed; file symlinks resolving outside the root are ignored.
+* Phase 31: a library on a remote storage location is scanned from a paged listing of its bucket (see "remote
+  libraries" below): tags come from a few ranged reads, unchanged objects (size, ETag, modification time) aren't read
+  at all, and a listing that fails or comes back empty never marks anything missing. :func:`scan_object` updates one
+  object (provider event notifications).
 """
 
 from __future__ import annotations
 
+import io
 import logging
 import os
 import re
+import shutil
 import socket
 import stat
 import uuid
 import zlib
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+from typing import Any
 
 from sqlalchemy import or_, select, text, true, update
 from sqlalchemy.dialects.postgresql import insert
@@ -33,11 +40,29 @@ from sonara.core.paths import is_within, safe_join
 from sonara.core.sql import in_values
 from sonara.core.timeutil import utcnow
 from sonara.db.session import get_engine, get_sessionmaker
-from sonara.models import AudioFile, LibraryRoot, LibraryScan, TrackLyrics, TrackSource, User
+from sonara.models import (
+    AudioFile,
+    LibraryRoot,
+    LibraryScan,
+    MediaAssetLocation,
+    StorageLocation,
+    TrackLyrics,
+    TrackSource,
+    User,
+)
 from sonara.services.library import artwork as artwork_service
+from sonara.services.library import lyrics as lyrics_service
 from sonara.services.library.catalog import CatalogCache, apply_metadata, prune_orphans, refresh_availability
-from sonara.services.library.tags import SUPPORTED_EXTENSIONS, UnreadableAudio, read_metadata
+from sonara.services.library.tags import (
+    SUPPORTED_EXTENSIONS,
+    AudioMetadata,
+    UnreadableAudio,
+    ffprobe_into,
+    read_metadata,
+    read_metadata_from,
+)
 from sonara.services.settings import LibrarySettings, get_group
+from sonara.services.storage.base import TEST_PREFIX, ObjectInfo, StorageAdapter, StorageError
 from sonara.worker import dispatch
 
 logger = logging.getLogger(__name__)
@@ -158,6 +183,20 @@ def normalize_sub_path(db: Session, root_id: uuid.UUID | None, sub_path: str | N
     root = db.get(LibraryRoot, root_id)
     if root is None:
         raise PathNotAllowed("That library folder doesn't exist.")
+    from sonara.services.storage import media
+
+    if media.is_remote_root(root):  # a "folder" of a bucket is a prefix with objects under it
+        from sonara.services.storage import registry
+        from sonara.services.storage.base import InvalidKey, validate_key
+
+        try:
+            validate_key(clean)
+        except InvalidKey as exc:
+            raise PathNotAllowed(f"“{clean}” isn't a folder name.") from exc
+        page = registry.adapter_for(db, media.root_location(db, root)).list(f"{clean}/", limit=1)
+        if not page.objects:
+            raise PathNotAllowed(f"There is no folder “{clean}” in the library “{root.name}”.")
+        return clean
     target = safe_join(Path(root.path), clean)
     if not target.is_dir():
         raise PathNotAllowed(f"There is no folder “{clean}” in the library folder “{root.name}”.")
@@ -244,7 +283,8 @@ class ScanRunner:
         self.counters = _Counters()
         self.error_samples: list[dict[str, str]] = []
         self.cache = CatalogCache()
-        self._folder_art: dict[Path, uuid.UUID | None] = {}
+        self._folder_art: dict[Path | str, uuid.UUID | None] = {}
+        self._remote: _Remote | None = None  # set while a remote library is scanned
 
     # Persistence helpers ---------------------------------------------------------------------------------
     def _checkpoint(self, db: Session, message: str | None = None) -> None:
@@ -294,7 +334,15 @@ class ScanRunner:
             try:
                 roots = self._roots(db, root_id)
                 for root in roots:
-                    self._scan_root(db, root, full=kind == "full", sub_path=sub_path if root_id else None)
+                    try:
+                        self._scan_root(db, root, full=kind == "full", sub_path=sub_path if root_id else None)
+                    except RemoteScanFailed as exc:
+                        if root_id is not None:
+                            raise
+                        # one unreachable remote library doesn't stop the scan of the others
+                        db.rollback()
+                        self._record_error(root.name, str(exc))
+                        self._checkpoint(db)
                 prune_orphans(db)
                 db.execute(
                     update(LibraryScan)
@@ -330,6 +378,16 @@ class ScanRunner:
             except _ScanCancelled:
                 db.rollback()
                 return "cancelled"
+            except RemoteScanFailed as exc:
+                db.rollback()
+                db.execute(
+                    update(LibraryScan)
+                    .where(LibraryScan.id == self.scan_id)
+                    .values(state="failed", finished_at=utcnow(), message=str(exc)[:2000])
+                )
+                self._notify("Library scan failed", str(exc)[:500], db=db)
+                db.commit()
+                return "failed"
             except Exception as exc:
                 logger.exception("library scan failed", extra={"scan_id": str(self.scan_id)})
                 db.rollback()
@@ -374,6 +432,14 @@ class ScanRunner:
         return list(db.scalars(stmt))
 
     def _scan_root(self, db: Session, root: LibraryRoot, *, full: bool, sub_path: str | None = None) -> None:
+        from sonara.services.storage import media
+
+        if media.is_remote_root(root):
+            location = _remote_location(db, root)
+            self._locked(
+                db, root, lambda: self._scan_remote_locked(db, root, location, full=full, sub_path=sub_path)
+            )
+            return
         root_path = Path(root.path)
         if not root_path.is_dir():
             self._record_error(root.path, "library folder is not available (unmounted or removed)")
@@ -390,21 +456,27 @@ class ScanRunner:
                 )
                 self._checkpoint(db)
                 return
+        self._locked(
+            db, root, lambda: self._scan_root_locked(db, root, root_path, full=full, sub_path=sub_path)
+        )
 
-        # Serialize scans of the same root across workers with an advisory lock held on its own connection.
+    def _locked(self, db: Session, root: LibraryRoot, scan: Callable[[], None]) -> None:
+        """Serialize scans of the same root across workers with an advisory lock held on its own connection."""
         lock_key = zlib.crc32(root.id.bytes) & 0x7FFFFFFF
         with get_engine().connect() as lock_conn:
             if not lock_conn.execute(text("SELECT pg_try_advisory_lock(42, :k)"), {"k": lock_key}).scalar():
                 self._record_error(root.path, "another scan of this library is already running")
                 return
             try:
-                self._scan_root_locked(db, root, root_path, full=full, sub_path=sub_path)
+                scan()
             finally:
                 lock_conn.execute(text("SELECT pg_advisory_unlock(42, :k)"), {"k": lock_key})
                 lock_conn.commit()
 
-    def _scan_root_locked(self, db: Session, root: LibraryRoot, root_path: Path, *, full: bool,
-                          sub_path: str | None = None) -> None:  # fmt: skip
+    def _start(
+        self, db: Session, root: LibraryRoot, sub_path: str | None
+    ) -> tuple[Exclusions, dict[str, Any]]:
+        """Mark the root's scan as started and load the exclusions and the catalog's files of the root."""
         root_id = root.id
         if not sub_path:  # a folder's scan doesn't count as a scan of the whole root
             db.execute(
@@ -440,6 +512,7 @@ class ScanRunner:
                     AudioFile.relative_path,
                     AudioFile.size_bytes,
                     AudioFile.mtime,
+                    AudioFile.object_etag,
                     AudioFile.status,
                     has_source.label("has_source"),
                     AudioFile.has_embedded_lyrics,
@@ -453,13 +526,19 @@ class ScanRunner:
                 )
             )
         }
+        return exclusions, existing
+
+    def _scan_root_locked(self, db: Session, root: LibraryRoot, root_path: Path, *, full: bool,
+                          sub_path: str | None = None) -> None:  # fmt: skip
+        root_id = root.id
+        exclusions, existing = self._start(db, root, sub_path)
         seen: set[str] = set()
         since_commit = 0
         folder = safe_join(root_path, sub_path) if sub_path else None
         for found in walk_root(root_path, exclusions, folder):
             seen.add(found.relative)
             self.counters.seen += 1
-            prior = existing.get(found.relative)
+            prior: Any = existing.get(found.relative)
             if (
                 prior is not None
                 and not full
@@ -478,40 +557,160 @@ class ScanRunner:
                 self._checkpoint(db)
                 since_commit = 0
 
+        self._finish(db, root, existing, seen, sub_path,
+                     empty="library folder is empty; not marking files missing (is it mounted?)")  # fmt: skip
+
+    def _finish(self, db: Session, root: LibraryRoot, existing: dict[str, Any], seen: set[str],
+                sub_path: str | None, *, empty: str) -> None:  # fmt: skip
+        """Mark what a complete walk or listing didn't find as missing (never when it found nothing at all while
+        the catalog has files there: an unmounted drive or an empty listing), then record the scan's end."""
         gone = [row for rel, row in existing.items() if rel not in seen and row.status != "missing"]
         if not seen and gone:
             # An empty root that used to hold files is almost always an unmounted drive.
-            self._record_error(
-                root.path, "library folder is empty; not marking files missing (is it mounted?)"
-            )
+            self._record_error(root.path if not root.path.startswith("storage://") else root.name, empty)
         elif gone:
-            now = utcnow()
-            ids = [row.id for row in gone]
-            for start in range(0, len(ids), 500):
-                db.execute(
-                    update(AudioFile)
-                    .where(AudioFile.id.in_(ids[start : start + 500]))
-                    .values(status="missing", missing_since=now)
-                    .execution_options(synchronize_session=False)
-                )
-            files = db.execute(
-                select(AudioFile.id, AudioFile.track_id, AudioFile.relative_path).where(
-                    in_values(AudioFile.id, ids), AudioFile.track_id.isnot(None)
-                )
-            ).all()
-            track_ids = [f.track_id for f in files]
-            refresh_availability(db, [t for t in track_ids if t is not None])
-            self.counters.missing += len(ids)
-            from sonara.services import hooks
-
-            for f in files:
-                hooks.emit(db, "track.file_missing", {"track_id": str(f.track_id), "audio_file_id": str(f.id),
-                                                      "file": f.relative_path[:300], "root_id": str(root_id)})  # fmt: skip
+            self.counters.missing += _mark_missing(db, root.id, [row.id for row in gone])
         if not sub_path:
             db.execute(
-                update(LibraryRoot).where(LibraryRoot.id == root_id).values(last_scan_completed_at=utcnow())
+                update(LibraryRoot).where(LibraryRoot.id == root.id).values(last_scan_completed_at=utcnow())
             )
         self._checkpoint(db)
+
+    def _scan_remote_locked(self, db: Session, root: LibraryRoot, location: StorageLocation, *, full: bool,
+                            sub_path: str | None = None) -> None:  # fmt: skip
+        """A remote library: one complete paged listing (sorted into audio, sidecars, folder images and known
+        copies), then only new or changed objects are read. A provider failure stops this library's scan before
+        anything is marked missing."""
+        from sonara.services.storage import media
+
+        exclusions, existing = self._start(db, root, sub_path)
+        adapter = media.scan_adapter(db, location)
+
+        def heartbeat(pages: int) -> None:
+            if pages % 20 == 0:
+                self._checkpoint(db)
+
+        listing = list_remote(adapter, exclusions, prefix=f"{sub_path}/" if sub_path else "",
+                              known=_known_copy_keys(db, location.id), on_page=heartbeat)  # fmt: skip
+        self._remote = _Remote(location=location, adapter=adapter, images=listing.images, listed=True)
+        try:
+            seen: set[str] = set()
+            since_commit = 0
+            for obj in listing.audio:
+                seen.add(obj.relative)
+                self.counters.seen += 1
+                prior: Any = existing.get(obj.relative)
+                if (
+                    prior is not None
+                    and not full
+                    and prior.status == "present"
+                    and prior.size_bytes == obj.size
+                    and prior.mtime == obj.mtime
+                    and (prior.object_etag is None or obj.etag is None or prior.object_etag == obj.etag)
+                    and prior.has_source
+                    and (prior.lyrics_known or not prior.has_embedded_lyrics)
+                    and (prior.lyrics_settled or obj.sidecar is None)
+                ):
+                    self.counters.unchanged += 1
+                elif obj.archived:
+                    # an object in archive storage can't be read until it's restored; keep what's known
+                    self._record_error(
+                        obj.relative, "in archive storage: its tags are read once it's restored"
+                    )
+                else:
+                    self._process(db, root.id, obj, prior.id if prior is not None else None)
+                since_commit += 1
+                if since_commit >= COMMIT_EVERY:
+                    self._checkpoint(db)
+                    since_commit = 0
+            if listing.known_copies:
+                _touch_copies(db, location.id, listing.known_copies)
+            self._finish(db, root, existing, seen, sub_path,
+                         empty="the library's storage listing is empty; not marking files missing")  # fmt: skip
+        finally:
+            self._remote = None
+
+    def _remote_folder_artwork(self, db: Session, obj: RemoteObject) -> uuid.UUID | None:
+        """The cover image found next to a remote object (in the listing, or one listing of its folder), read
+        whole when it's small enough."""
+        remote = self._remote
+        assert remote is not None
+        directory = obj.directory
+        cache_key = f"remote:{directory}"
+        if cache_key in self._folder_art:
+            return self._folder_art[cache_key]
+        if directory not in remote.images and not remote.listed:
+            best: tuple[int, str, int] | None = None
+            page = remote.adapter.list(f"{directory}/" if directory else "", limit=1000, delimiter="/")
+            for item in page.objects:
+                rank = _image_rank(item.key.rpartition("/")[2])
+                if rank is not None and (best is None or rank < best[0]):
+                    best = (rank, item.key, item.size)
+            remote.images[directory] = (best[1], best[2]) if best else None
+        image = remote.images.get(directory)
+        art_id = None
+        if image is not None and 0 < image[1] <= artwork_service.MAX_IMAGE_BYTES:
+            try:
+                data = remote.adapter.read_range(image[0], 0, image[1] - 1)
+                art_id = artwork_service.store_image(db, data, source="folder").id
+            except (artwork_service.InvalidImage, StorageError) as exc:
+                logger.info("ignoring folder artwork", extra={"path": image[0], "reason": str(exc)})
+        self._folder_art[cache_key] = art_id
+        return art_id
+
+    def _read_remote(self, obj: RemoteObject) -> AudioMetadata:
+        """Tags of a remote object from ranged reads (a few blocks); FFprobe on a temporary URL, or on a staged copy,
+        only when mutagen can't read it. The ``.lrc`` sidecar from the listing comes along."""
+        from sonara.services.storage.rangeio import RangeReader
+
+        remote = self._remote
+        assert remote is not None
+        reader = RangeReader(remote.adapter, obj.relative, size=obj.size)
+        with io.BufferedReader(reader, buffer_size=reader.block_size) as fh:
+            meta = read_metadata_from(fh, name=PurePosixPath(obj.relative).name,
+                                      probe=lambda m: self._probe_remote(obj, m))  # fmt: skip
+        meta.sidecar_lrc = ""  # nothing next to it unless the listing found one (no requests to look)
+        if obj.sidecar is not None and 0 < obj.sidecar[1] <= lyrics_service.SIDECAR_MAX_BYTES:
+            try:
+                data = remote.adapter.read_range(obj.sidecar[0], 0, obj.sidecar[1] - 1)
+                meta.sidecar_lrc = lyrics_service.decode_sidecar(data) or ""
+            except StorageError as exc:
+                logger.info("lyrics sidecar not read", extra={"path": obj.sidecar[0], "reason": exc.code})
+        return meta
+
+    def _probe_remote(self, obj: RemoteObject, meta: AudioMetadata) -> bool:
+        """FFprobe for an object mutagen couldn't read: on a temporary URL when the provider makes them (never
+        logged), otherwise on a copy staged for the moment."""
+        from sonara.services.storage import config as storage_config
+        from sonara.services.storage.base import Capability
+
+        remote = self._remote
+        assert remote is not None
+        if shutil.which("ffprobe") is None:
+            return False
+        if remote.adapter.supports(Capability.PRESIGNED_URLS):
+            try:
+                url = remote.adapter.presign(obj.relative, expires_s=300)
+            except StorageError:
+                url = None
+            if url is not None:
+                return ffprobe_into(url, meta)
+        workdir = storage_config.staging_dir() / uuid.uuid4().hex
+        try:
+            target = workdir / (PurePosixPath(obj.relative).name[-100:] or "audio")
+            workdir.mkdir(parents=True, exist_ok=True)
+            stream = remote.adapter.open(obj.relative)
+            try:
+                with target.open("wb") as out:
+                    for chunk in stream:
+                        out.write(chunk)
+            finally:
+                stream.close()
+            return ffprobe_into(target, meta)
+        except (StorageError, OSError):
+            return False
+        finally:
+            shutil.rmtree(workdir, ignore_errors=True)
 
     def _folder_artwork(self, db: Session, found: FoundFile) -> uuid.UUID | None:
         directory = found.path.parent
@@ -533,13 +732,33 @@ class ScanRunner:
         return art_id
 
     def _process(
-        self, db: Session, root_id: uuid.UUID, found: FoundFile, audio_file_id: uuid.UUID | None
+        self,
+        db: Session,
+        root_id: uuid.UUID,
+        found: FoundFile | RemoteObject,
+        audio_file_id: uuid.UUID | None,
     ) -> None:
+        from sonara.services.storage.base import ObjectNotFound, ProviderUnavailable
+
+        remote = isinstance(found, RemoteObject)
         try:
-            meta = read_metadata(found.path)
+            meta = self._read_remote(found) if isinstance(found, RemoteObject) else read_metadata(found.path)
         except UnreadableAudio as exc:
             self._record_error(found.relative, str(exc))
             self._upsert_unreadable(db, root_id, found, audio_file_id, str(exc))
+            return
+        except ObjectNotFound:
+            self._record_error(found.relative, "the object disappeared while the library was scanned")
+            return
+        except (
+            ProviderUnavailable
+        ) as exc:  # the provider went away mid-scan: stop before anything is marked missing
+            raise RemoteScanFailed(f"The library's storage stopped answering during the scan: {exc.message} "
+                                   "Nothing was marked missing.") from exc  # fmt: skip
+        except (
+            StorageError
+        ) as exc:  # e.g. access refused for this object: not the file's fault, so not "unreadable"
+            self._record_error(found.relative, exc.message)
             return
 
         art_id: uuid.UUID | None = None
@@ -549,7 +768,14 @@ class ScanRunner:
             except artwork_service.InvalidImage as exc:
                 logger.info("ignoring embedded artwork", extra={"path": found.relative, "reason": str(exc)})
         if art_id is None:
-            art_id = self._folder_artwork(db, found)
+            try:
+                art_id = (
+                    self._remote_folder_artwork(db, found)
+                    if isinstance(found, RemoteObject)
+                    else self._folder_artwork(db, found)
+                )
+            except StorageError as exc:
+                logger.info("folder artwork not read", extra={"path": found.relative, "reason": exc.code})
 
         try:
             with db.begin_nested():
@@ -562,6 +788,8 @@ class ScanRunner:
                     audio.content_hash = None  # recomputed with the next fingerprint
                 audio.size_bytes = found.size
                 audio.mtime = found.mtime
+                if isinstance(found, RemoteObject):
+                    audio.object_etag, audio.object_version = found.etag, found.version
                 audio.codec = meta.codec[:24]
                 audio.container = meta.container[:24]
                 audio.bitrate_kbps = meta.bitrate_kbps
@@ -584,7 +812,8 @@ class ScanRunner:
                 audio.tags_raw = meta.raw
                 audio.scanned_at = utcnow()
                 db.flush()
-                apply_metadata(db, audio, meta, filename=found.path.name, artwork_id=art_id, cache=self.cache)
+                filename = PurePosixPath(found.relative).name if remote else found.path.name  # type: ignore[union-attr]
+                apply_metadata(db, audio, meta, filename=filename, artwork_id=art_id, cache=self.cache)
         except IntegrityError as exc:
             self.cache = CatalogCache()  # cached ids may belong to rolled-back rows
             self._record_error(found.relative, f"database conflict: {exc.orig}")
@@ -595,7 +824,12 @@ class ScanRunner:
             self.counters.updated += 1
 
     def _upsert_unreadable(
-        self, db: Session, root_id: uuid.UUID, found: FoundFile, audio_file_id: uuid.UUID | None, error: str
+        self,
+        db: Session,
+        root_id: uuid.UUID,
+        found: FoundFile | RemoteObject,
+        audio_file_id: uuid.UUID | None,
+        error: str,
     ) -> None:
         audio = db.get(AudioFile, audio_file_id) if audio_file_id else None
         if audio is None:
@@ -605,6 +839,8 @@ class ScanRunner:
             db.add(audio)
         audio.size_bytes = found.size
         audio.mtime = found.mtime
+        if isinstance(found, RemoteObject):
+            audio.object_etag, audio.object_version = found.etag, found.version
         audio.status = "unreadable"
         audio.status_detail = error[:500]
         audio.scanned_at = utcnow()
@@ -615,6 +851,305 @@ class ScanRunner:
 
 def run_scan(scan_id: uuid.UUID, worker_id: str | None = None) -> str:
     return ScanRunner(scan_id, worker_id).run()
+
+
+# --- remote libraries (Phase 31) ------------------------------------------------------------------------------------
+#
+# A library on a remote storage location (``path`` = ``storage://<location id>``) is scanned from a paged listing of
+# its bucket and prefix instead of a folder walk. Change detection compares (size, ETag, modification time) with the
+# catalog, so an incremental scan reads nothing for unchanged objects; tags come from a few ranged reads through a
+# ``RangeReader``; ``.lrc`` sidecars and folder images are found in the same listing. Objects registered as copies
+# of another file (``media_asset_locations``) are known copies, never new files. Nothing is marked missing unless the
+# listing completed, and never when it came back empty while the catalog has files there.
+
+
+class RemoteScanFailed(Exception):
+    """A remote library couldn't be listed or read completely (the provider is unavailable, access was refused, the
+    location is disabled): the scan stops for that library and nothing is marked missing. The message is safe to
+    show."""
+
+
+@dataclass(frozen=True, slots=True)
+class RemoteObject:
+    relative: str
+    size: int
+    mtime: datetime
+    etag: str | None = None
+    version: str | None = None
+    archived: bool = False
+    sidecar: tuple[str, int] | None = None  # the "<name>.lrc" object next to it: (key, size)
+
+    @property
+    def directory(self) -> str:
+        return self.relative.rpartition("/")[0]
+
+
+@dataclass(slots=True)
+class RemoteListing:
+    audio: list[RemoteObject]
+    known_copies: list[str]
+    images: dict[str, tuple[str, int] | None]  # directory -> its cover image (key, size)
+
+
+@dataclass(slots=True)
+class _Remote:
+    """What processing a remote library's objects needs (set while a remote library is scanned)."""
+
+    location: StorageLocation
+    adapter: StorageAdapter
+    images: dict[str, tuple[str, int] | None]
+    listed: bool  # images holds every directory (a full listing); otherwise directories are listed on demand
+
+
+def _remote_mtime(value: datetime) -> datetime:
+    return (
+        value.astimezone(UTC).replace(microsecond=0)
+        if value.tzinfo
+        else value.replace(tzinfo=UTC, microsecond=0)
+    )
+
+
+def _dir_excluded(exclusions: Exclusions, directory: str, cache: dict[str, bool]) -> bool:
+    """Whether a directory (or one of its parents) is excluded, the way the folder walk prunes directories."""
+    if not directory:
+        return False
+    if directory in cache:
+        return cache[directory]
+    parent = directory.rpartition("/")[0]
+    excluded = _dir_excluded(exclusions, parent, cache) or exclusions.excludes(directory, is_dir=True)
+    cache[directory] = excluded
+    return excluded
+
+
+def _image_rank(name: str) -> int | None:
+    lower = name.lower()
+    for i, stem in enumerate(artwork_service.FOLDER_IMAGE_NAMES):
+        for j, ext in enumerate(artwork_service.FOLDER_IMAGE_EXTS):
+            if lower == stem + ext:
+                return i * len(artwork_service.FOLDER_IMAGE_EXTS) + j
+    return None
+
+
+def list_remote(
+    adapter: StorageAdapter,
+    exclusions: Exclusions,
+    *,
+    prefix: str = "",
+    known: frozenset[str] = frozenset(),
+    on_page: Callable[[int], None] | None = None,
+) -> RemoteListing:
+    """List a remote library completely (every page) and sort what's there: audio objects (supported extensions, not
+    excluded), keys of known copies, ``.lrc`` sidecars and folder images. Raises :class:`RemoteScanFailed` when any
+    page can't be listed: a partial listing is never used to mark files missing."""
+    audio: list[ObjectInfo] = []
+    copies: list[str] = []
+    sidecars: dict[tuple[str, str], tuple[str, int]] = {}
+    images: dict[str, tuple[int, str, int]] = {}
+    excluded_dirs: dict[str, bool] = {}
+    cursor: str | None = None
+    pages = 0
+    while True:
+        try:
+            page = adapter.list(prefix, cursor=cursor, limit=1000)
+        except StorageError as exc:
+            raise RemoteScanFailed(f"The library's storage couldn't be listed: {exc.message} Nothing was marked "
+                                   "missing.") from exc  # fmt: skip
+        pages += 1
+        for obj in page.objects:
+            key = obj.key
+            if key.startswith(TEST_PREFIX) or key.endswith("/"):
+                continue
+            if key in known:
+                copies.append(key)
+                continue
+            directory, _, name = key.rpartition("/")
+            if _dir_excluded(exclusions, directory, excluded_dirs):
+                continue
+            stem, ext = os.path.splitext(name)
+            ext = ext.lower()
+            if ext == ".lrc":
+                current = sidecars.get((directory, stem))
+                if current is None or name.endswith(
+                    ".lrc"
+                ):  # prefer ".lrc" over ".LRC", as the folder scan reads
+                    sidecars[(directory, stem)] = (key, obj.size)
+                continue
+            rank = _image_rank(name)
+            if rank is not None:
+                if directory not in images or rank < images[directory][0]:
+                    images[directory] = (rank, key, obj.size)
+                continue
+            if ext not in SUPPORTED_EXTENSIONS or exclusions.excludes(key):
+                continue
+            audio.append(obj)
+        if on_page is not None:
+            on_page(pages)
+        cursor = page.cursor
+        if not cursor:
+            break
+    found = [
+        RemoteObject(relative=o.key, size=o.size, mtime=_remote_mtime(o.last_modified), etag=o.etag,
+                     version=o.version, archived=o.archived,
+                     sidecar=sidecars.get((o.key.rpartition("/")[0], os.path.splitext(o.key.rpartition("/")[2])[0])))
+        for o in audio
+    ]  # fmt: skip
+    found.sort(key=lambda o: o.relative)
+    return RemoteListing(audio=found, known_copies=copies,
+                         images={d: (k, s) for d, (_r, k, s) in images.items()})  # fmt: skip
+
+
+def _known_copy_keys(db: Session, location_id: uuid.UUID) -> frozenset[str]:
+    return frozenset(
+        db.scalars(
+            select(MediaAssetLocation.object_key).where(
+                MediaAssetLocation.location_id == location_id, MediaAssetLocation.state != "deleted"
+            )
+        )
+    )
+
+
+def _touch_copies(db: Session, location_id: uuid.UUID, keys: list[str]) -> None:
+    now = utcnow()
+    for start in range(0, len(keys), 500):
+        db.execute(
+            update(MediaAssetLocation)
+            .where(MediaAssetLocation.location_id == location_id, MediaAssetLocation.state != "deleted",
+                   MediaAssetLocation.object_key.in_(keys[start : start + 500]))
+            .values(last_seen_at=now)
+            .execution_options(synchronize_session=False)
+        )  # fmt: skip
+
+
+def _remote_location(db: Session, root: LibraryRoot) -> StorageLocation:
+    from sonara.services.storage import media
+
+    location = media.root_location(db, root)
+    if not location.enabled:
+        raise RemoteScanFailed(f"The storage location “{location.name}” is disabled, so the library “{root.name}” "
+                               "can't be scanned. Nothing was marked missing.")  # fmt: skip
+    return location
+
+
+def scan_object(db: Session, root_id: uuid.UUID, key: str, *, force: bool = False) -> str:
+    """Bring one object of a remote library up to date (provider event notifications, ``library.scan_object``).
+
+    Returns ``added``, ``updated``, ``unchanged``, ``unreadable``, ``missing`` (the object is gone, confirmed by a
+    HEAD request that answered "not found"), ``ignored`` (not audio, excluded, a known copy, or not a remote
+    library) or ``unavailable`` (the location is disabled). A ``.lrc`` sidecar re-reads the audio next to it.
+    Provider errors are raised (the task retries later); they never mark anything missing. The caller commits."""
+    from sonara.services.storage import media
+    from sonara.services.storage.base import InvalidKey, ObjectNotFound, validate_key
+
+    root = db.get(LibraryRoot, root_id)
+    if root is None or not root.enabled or not media.is_remote_root(root):
+        return "ignored"
+    try:
+        key = validate_key(key)
+    except InvalidKey:
+        return "ignored"
+    if key.startswith(TEST_PREFIX):
+        return "ignored"
+    location = media.root_location(db, root)
+    if not location.enabled:
+        return "unavailable"
+    settings = get_group(db, "library", LibrarySettings)
+    exclusions = Exclusions.from_globs([*settings.excluded_patterns, *(root.excluded_patterns or [])])
+    directory, _, name = key.rpartition("/")
+    if _dir_excluded(exclusions, directory, {}):
+        return "ignored"
+    stem, ext = os.path.splitext(name)
+    if ext.lower() == ".lrc":  # a sidecar arrived, changed or went: read the audio next to it again
+        prefix = f"{directory}/{stem}." if directory else f"{stem}."
+        rows = db.scalars(select(AudioFile.relative_path).where(
+            AudioFile.library_root_id == root.id, AudioFile.relative_path.startswith(prefix, autoescape=True)))  # fmt: skip
+        outcomes = [
+            scan_object(db, root_id, rel, force=True)
+            for rel in rows
+            if os.path.splitext(rel)[0] == prefix[:-1]
+        ]
+        return "updated" if any(o in ("added", "updated") for o in outcomes) else "ignored"
+    if ext.lower() not in SUPPORTED_EXTENSIONS or exclusions.excludes(key):
+        return "ignored"
+    if key in _known_copy_keys(db, location.id):
+        _touch_copies(db, location.id, [key])
+        return "ignored"
+    adapter = media.scan_adapter(db, location)
+    audio = db.scalar(
+        select(AudioFile).where(AudioFile.library_root_id == root.id, AudioFile.relative_path == key)
+    )
+    try:
+        info = adapter.head(key)
+    except ObjectNotFound:
+        if audio is None:
+            return "ignored"
+        if audio.status != "missing":
+            _mark_missing(db, root.id, [audio.id])
+        return "missing"
+    obj = RemoteObject(relative=key, size=info.size, mtime=_remote_mtime(info.last_modified), etag=info.etag,
+                       version=info.version, archived=info.archived)  # fmt: skip
+    if (
+        not force
+        and audio is not None
+        and audio.status == "present"
+        and audio.size_bytes == obj.size
+        and audio.mtime == obj.mtime
+        and (audio.object_etag is None or obj.etag is None or audio.object_etag == obj.etag)
+    ):
+        return "unchanged"
+    for suffix in (".lrc", ".LRC"):
+        sidecar_key = f"{directory}/{stem}{suffix}" if directory else f"{stem}{suffix}"
+        try:
+            found = adapter.head(sidecar_key)
+        except ObjectNotFound:
+            continue
+        obj = RemoteObject(relative=obj.relative, size=obj.size, mtime=obj.mtime, etag=obj.etag, version=obj.version,
+                           archived=obj.archived, sidecar=(sidecar_key, found.size))  # fmt: skip
+        break
+    runner = ScanRunner(uuid.UUID(int=0))
+    runner._remote = _Remote(location=location, adapter=adapter, images={}, listed=False)
+    if obj.archived and audio is None:
+        return "ignored"  # tags can't be read until it's restored; a scan after the restore catalogs it
+    runner._process(db, root.id, obj, audio.id if audio is not None else None)
+    c = runner.counters
+    outcome = "added" if c.added else "updated" if c.updated else "unreadable" if c.errors else "unchanged"
+    if outcome in ("added", "updated"):
+        from sonara.services.discovery.smart import mark_dirty
+
+        mark_dirty(db)
+        dispatch.enqueue_after_commit(db, "library.duplicates", queue="default")
+        if outcome == "added":
+            dispatch.enqueue_after_commit(db, "wishlist.reconcile", queue="default")
+    return outcome
+
+
+def queue_scan_object(db: Session, root_id: uuid.UUID, key: str) -> None:
+    """Queue ``library.scan_object`` for one object of a remote library (sent when the transaction commits)."""
+    dispatch.enqueue_after_commit(db, "library.scan_object", queue="default", root_id=str(root_id), key=key)
+
+
+def _mark_missing(db: Session, root_id: uuid.UUID, ids: list[uuid.UUID]) -> int:
+    """Mark files missing (never deletes them), refresh their tracks' availability and tell automations."""
+    now = utcnow()
+    for start in range(0, len(ids), 500):
+        db.execute(
+            update(AudioFile)
+            .where(AudioFile.id.in_(ids[start : start + 500]))
+            .values(status="missing", missing_since=now)
+            .execution_options(synchronize_session=False)
+        )
+    files = db.execute(
+        select(AudioFile.id, AudioFile.track_id, AudioFile.relative_path).where(
+            in_values(AudioFile.id, ids), AudioFile.track_id.isnot(None)
+        )
+    ).all()
+    track_ids = [f.track_id for f in files]
+    refresh_availability(db, [t for t in track_ids if t is not None])
+    from sonara.services import hooks
+
+    for f in files:
+        hooks.emit(db, "track.file_missing", {"track_id": str(f.track_id), "audio_file_id": str(f.id),
+                                              "file": f.relative_path[:300], "root_id": str(root_id)})  # fmt: skip
+    return len(ids)
 
 
 # --- reconciliation (called by the scheduler) ---------------------------------------------------------------

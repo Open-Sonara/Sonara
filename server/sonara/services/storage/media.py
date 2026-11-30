@@ -24,7 +24,7 @@ import shutil
 import threading
 import time
 import uuid
-from collections.abc import Collection, Iterator
+from collections.abc import Callable, Collection, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -42,14 +42,18 @@ from sonara.models import (
     MediaAssetLocation,
     StorageLocation,
     StorageProvider,
+    User,
 )
 from sonara.services.storage import cache, config, flavors, health, objects, registry, usage
 from sonara.services.storage.base import (
+    Capability,
     ObjectArchived,
+    ObjectInfo,
     ObjectNotFound,
     PreconditionFailed,
     ProviderUnavailable,
     ReadOnlyLocation,
+    StorageAdapter,
     StorageError,
     validate_key,
 )
@@ -600,6 +604,268 @@ def write_sidecar(db: Session, audio: AudioFile, suffix: str, data: bytes) -> bo
     return True
 
 
+# --- Phase 31, scan builder: remote libraries ----------------------------------------------------------------------
+#
+# Functions the scanner, the Inbox, acquisitions, organize/relocate, duplicates and compilations use for files in
+# remote libraries. Folder libraries keep their old code paths; these only add the remote side.
+
+
+def scan_adapter(db: Session, location: StorageLocation) -> registry.InstrumentedAdapter:
+    """The adapter background scans and imports use: rate limited to the location's ``requests_per_second``, or the
+    ``storage.default_scan_rps`` setting when the location has none, and to its ``max_concurrency``. Requests count
+    towards usage like every other call."""
+    rps = location.requests_per_second or config.settings(db).default_scan_rps or None
+    return registry.InstrumentedAdapter(registry.raw_adapter(db, location), location_id=location.id,
+                                        requests_per_second=rps, max_concurrency=location.max_concurrency,
+                                        foreground=False, policy=health.policy(db))  # fmt: skip
+
+
+def local_root_path(root: LibraryRoot) -> Path | None:
+    """A folder library's folder; None for a remote library."""
+    return None if is_remote_root(root) else Path(root.path)
+
+
+def remote_location_of(db: Session, root: LibraryRoot) -> StorageLocation | None:
+    """The location of a remote library; None for a folder library."""
+    return root_location(db, root) if is_remote_root(root) else None
+
+
+def object_info(db: Session, root: LibraryRoot, relative: str) -> ObjectInfo | None:
+    """The details of ``relative`` in a remote library (None when there's no such object). Provider errors other than
+    "not found" are raised: a failed request never means "missing"."""
+    location = root_location(db, root)
+    try:
+        return registry.adapter_for(db, location).head(validate_key(relative))
+    except ObjectNotFound:
+        return None
+
+
+def free_bytes(db: Session, root: LibraryRoot) -> int | None:
+    """Room left in a library: free disk space for a folder, what's left of the quota for a remote library (None:
+    no quota, or unknown)."""
+    if not is_remote_root(root):
+        try:
+            return shutil.disk_usage(root.path).free
+        except OSError:
+            return None
+    location = root_location(db, root)
+    if not location.quota_bytes:
+        return None
+    return max(0, int(location.quota_bytes) - int(location.used_bytes or 0))
+
+
+def check_writable(db: Session, root: LibraryRoot, *, size: int | None = None) -> StorageLocation:
+    """Refuse writing (``size`` bytes) into a remote library that is read-only, disabled, unreachable or full;
+    returns its location."""
+    location = root_location(db, root)
+    if root.read_only or location.mode == "read_only":
+        raise ReadOnlyLocation(f"The library “{root.name}” is read-only.", location_id=location.id)
+    if not location.enabled:
+        raise ProviderUnavailable(f"The location “{location.name}” is disabled.", location_id=location.id)
+    health.check(location.id)
+    if size is not None:
+        objects.check_quota(db, location, size)
+    return location
+
+
+def fetch_to(db: Session, audio: AudioFile, target: Path) -> tuple[ObjectInfo, bytes]:
+    """Download a remote library file's primary object to ``target`` (atomically); returns its details and the
+    SHA-256 of what arrived."""
+    location = root_location(db, audio.library_root)
+    return objects.get_to_file(db, location, audio.relative_path, target)
+
+
+def _free_key(adapter: StorageAdapter, db: Session, root: LibraryRoot, relative: str, *,
+              exclude: uuid.UUID | None = None) -> str:  # fmt: skip
+    """``relative``, or ``name (2).ext``… when an object or a catalog row already uses it."""
+    candidate, counter = relative, 2
+    for _ in range(100):
+        conditions = [AudioFile.library_root_id == root.id, AudioFile.relative_path == candidate]
+        if exclude is not None:
+            conditions.append(AudioFile.id != exclude)
+        if db.scalar(select(AudioFile.id).where(*conditions).limit(1)) is None:
+            try:
+                adapter.head(candidate)
+            except ObjectNotFound:
+                return candidate
+        candidate = _numbered(relative, counter)
+        counter += 1
+    raise PreconditionFailed("No free name was found for this file.", location_id=adapter.location_id)
+
+
+def _remember_leftover(
+    db: Session, audio: AudioFile, location: StorageLocation, key: str, size: int | None
+) -> None:
+    """An old object that couldn't be deleted after a move: record it as a copy of the file, so scans recognise it
+    and never catalog it as a second file."""
+    have = db.scalar(select(MediaAssetLocation.id).where(
+        MediaAssetLocation.asset_type == "audio", MediaAssetLocation.asset_id == audio.id,
+        MediaAssetLocation.location_id == location.id))  # fmt: skip
+    if have is not None:
+        return
+    db.add(MediaAssetLocation(asset_type="audio", asset_id=audio.id, location_id=location.id, object_key=key,
+                              role="secondary", state="present", size_bytes=size, last_seen_at=datetime.now(UTC)))  # fmt: skip
+    db.flush()
+
+
+def _move_sidecars(adapter: StorageAdapter, old_key: str, new_key: str) -> None:
+    for suffix in (".lrc", ".LRC"):
+        old = str(PurePosixPath(old_key).with_suffix(suffix))
+        new = str(PurePosixPath(new_key).with_suffix(suffix))
+        try:
+            found = adapter.head(old)
+        except StorageError:
+            continue
+        try:
+            adapter.head(new)
+            continue  # never overwrite a sidecar at the destination
+        except ObjectNotFound:
+            pass
+        except StorageError:
+            continue
+        try:
+            if adapter.supports(Capability.SERVER_SIDE_COPY):
+                adapter.copy(old, new)
+            else:
+                data = adapter.read_range(old, 0, max(0, found.size - 1)) if found.size else b""
+                adapter.write_stream(new, [data], size=len(data), if_none_match=True)
+            if adapter.head(new).size == found.size:
+                adapter.delete(old)
+        except StorageError as exc:  # the lyrics are in the catalog too; the sidecar is a convenience copy
+            logger.info("sidecar not moved", extra={"key": new, "reason": exc.code})
+
+
+def move_within(db: Session, audio: AudioFile, new_relative: str) -> str:
+    """Move an audio file to ``new_relative`` inside its own library (organize). Managed, writable libraries only.
+    Returns the relative path used (``name (2).ext``… when the name is taken). The row keeps its id, so playlists,
+    likes and history stay attached.
+
+    * Folder library: a rename on the same filesystem, otherwise a copy verified before the original is removed
+      (the Inbox's transfer), exactly as organizing always worked.
+    * Remote library: a server-side copy (streamed through Sonara when the provider can't copy), verified, then the
+      reference switches to the new key, then the old object is deleted (a move the person asked for, inside a
+      managed library). If that delete fails, the old object is recorded as a copy of the file, so a scan never
+      catalogs it twice.
+
+    A ``.lrc`` sidecar moves with the file; one already at the destination is never overwritten. The caller commits;
+    the row is flushed before the old file or object goes, so a database problem stops first."""
+    root = audio.library_root
+    if root.read_only or not root.managed:
+        raise ReadOnlyLocation(f"The library “{root.name}” isn't a managed, writable library.")
+    new_relative = validate_key(new_relative.replace("\\", "/"))
+    if new_relative == audio.relative_path:
+        return new_relative
+    if not is_remote_root(root):
+        from sonara.services.inbox import fileops
+        from sonara.services.library.organize import unique_path
+
+        base = Path(root.path)
+        source = safe_join(base, audio.relative_path)
+        relative = unique_path(Path(os.path.realpath(base)), new_relative)
+        target = safe_join(base, relative)
+        audio.relative_path = relative
+        db.flush()
+        fileops.transfer(source, target, "move", expected=audio.content_hash)
+        sidecar = source.with_suffix(".lrc")
+        if sidecar.is_file() and not target.with_suffix(".lrc").exists():
+            with contextlib.suppress(OSError, fileops.TransferError):
+                fileops.transfer(sidecar, target.with_suffix(".lrc"), "move")
+        return relative
+    location = check_writable(db, root)
+    adapter = registry.adapter_for(db, location)
+    old_key, size = audio.relative_path, audio.size_bytes
+    new_key = _free_key(adapter, db, root, new_relative, exclude=audio.id)
+    result = objects.copy(
+        db, location, old_key, location, new_key, sha256=audio.content_hash, if_none_match=True
+    )
+    audio.relative_path = new_key
+    audio.object_etag, audio.object_version = result.info.etag, result.info.version
+    audio.mtime = result.info.last_modified.replace(microsecond=0)
+    if result.sha256 is not None:
+        audio.content_hash = result.sha256
+    db.flush()
+    cache.invalidate(db, "audio", audio.id)
+    try:
+        objects.delete(db, location, old_key, actor=None, reason="organize", size=size)
+    except StorageError as exc:
+        logger.warning("old object not deleted after a move",
+                       extra={"audio_file_id": str(audio.id), "location_id": str(location.id), "error": exc.code})  # fmt: skip
+        _remember_leftover(db, audio, location, old_key, size)
+    _move_sidecars(adapter, old_key, new_key)
+    return new_key
+
+
+def rewrite_file[T](db: Session, audio: AudioFile, edit: Callable[[Path], T]) -> T:
+    """Change a library file's bytes (tag writing) and keep the row in step. Returns what ``edit`` returns.
+
+    * Folder library: ``edit`` gets the file itself; size and modification time are read again afterwards.
+    * Remote library (managed and writable only): the object is downloaded to staging and edited there; the result is
+      uploaded under a temporary key and verified, then copied over the original (an atomic replace on S3), so a
+      failed upload never damages the original. Size, modification time and ETag are updated and the cached copy
+      dropped."""
+    root = audio.library_root
+    if not is_remote_root(root):
+        path = safe_join(Path(root.path), audio.relative_path)
+        out = edit(path)
+        st = path.stat()
+        if st.st_size != audio.size_bytes or _utc(st.st_mtime) != audio.mtime:
+            audio.content_hash = None
+        audio.size_bytes, audio.mtime = st.st_size, _utc(st.st_mtime)
+        return out
+    if root.read_only or not root.managed:
+        raise ReadOnlyLocation(f"The library “{root.name}” isn't a managed, writable library: Sonara doesn't change "
+                               "its files.")  # fmt: skip
+    location = check_writable(db, root)
+    adapter = registry.adapter_for(db, location)
+    workdir = config.staging_dir() / uuid.uuid4().hex
+    workdir.mkdir(parents=True, exist_ok=True)
+    try:
+        target = workdir / _staging_name(audio.relative_path)
+        objects.get_to_file(db, location, audio.relative_path, target, adapter=adapter)
+        out = edit(target)
+        digest = objects.sha256_file(target)
+        size = target.stat().st_size
+        readback = config.settings(db).verify_by_readback
+        parent = str(PurePosixPath(audio.relative_path).parent)
+        temp_key = f"{'' if parent == '.' else parent + '/'}.sonara-{uuid.uuid4().hex}.partial"
+        info = adapter.write_file(temp_key, target, sha256=digest, if_none_match=True)
+        try:
+            objects.verify(adapter, temp_key, size=size, sha256=digest, info=info, readback=readback)
+            if adapter.supports(Capability.SERVER_SIDE_COPY):
+                info = adapter.copy(temp_key, audio.relative_path)
+                objects.verify(adapter, audio.relative_path, size=size, sha256=digest, info=info, readback=readback,
+                               uploaded=False)  # fmt: skip
+            else:
+                info = adapter.write_file(audio.relative_path, target, sha256=digest)
+                objects.verify(
+                    adapter, audio.relative_path, size=size, sha256=digest, info=info, readback=readback
+                )
+        finally:
+            with contextlib.suppress(StorageError):
+                adapter.delete(temp_key)
+        final = adapter.head(audio.relative_path)
+        audio.size_bytes, audio.mtime = final.size, final.last_modified.replace(microsecond=0)
+        audio.object_etag, audio.object_version = final.etag, final.version
+        audio.content_hash = digest
+        db.flush()
+        cache.invalidate(db, "audio", audio.id)
+        return out
+    finally:
+        shutil.rmtree(workdir, ignore_errors=True)
+
+
+def delete_primary(db: Session, audio: AudioFile, *, actor: User | None = None, reason: str) -> None:
+    """Delete a remote library file's object because a person explicitly asked for it (a duplicate merge that removes
+    files, a compilation's "remove the original", undoing an Inbox import). Audited; refused for read-only
+    libraries."""
+    root = audio.library_root
+    if root.read_only:
+        raise ReadOnlyLocation(f"The library “{root.name}” is read-only.")
+    location = root_location(db, root)
+    objects.delete(db, location, audio.relative_path, actor=actor, reason=reason, allow_primary=True,
+                   size=audio.size_bytes)  # fmt: skip
+
+
 __all__ = [
     "BACKGROUND_PURPOSES",
     "REMOTE_ROOT_PREFIX",
@@ -608,14 +874,24 @@ __all__ = [
     "StoredObject",
     "availability",
     "availability_map",
+    "check_writable",
     "copies",
+    "delete_primary",
+    "fetch_to",
+    "free_bytes",
     "invalidate_remote_flag",
     "is_remote_root",
     "local_file",
+    "local_root_path",
+    "move_within",
+    "object_info",
     "open_reader",
     "remote_enabled",
+    "remote_location_of",
     "remote_root_path",
+    "rewrite_file",
     "root_location",
+    "scan_adapter",
     "store_new",
     "write_sidecar",
 ]

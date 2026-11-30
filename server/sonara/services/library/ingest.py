@@ -1,13 +1,18 @@
 """Cataloging a file that Sonara itself just placed in a library (acquisitions, the inbox).
 
 The scanner would find such files later too; cataloging them right away makes them playable immediately.
+
+Phase 31: for a remote library the file was uploaded with ``media.store_new``; pass its result as ``stored`` and the
+local copy it was uploaded from as ``path``. Tags are read from that local copy and the size, modification time and
+ETag come from the stored object, so nothing is downloaded again.
 """
 
 from __future__ import annotations
 
 import contextlib
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+from typing import TYPE_CHECKING
 
 from sqlalchemy.orm import Session
 
@@ -15,6 +20,9 @@ from sonara.models import AudioFile, LibraryRoot
 from sonara.services.library import artwork as artwork_service
 from sonara.services.library.catalog import CatalogCache, apply_metadata
 from sonara.services.library.tags import AudioMetadata, read_metadata
+
+if TYPE_CHECKING:
+    from sonara.services.storage.media import StoredObject
 
 
 def ingest_file(
@@ -24,8 +32,12 @@ def ingest_file(
     path: Path,
     *,
     fallback: tuple[str, str, str | None] | None = None,
+    stored: StoredObject | None = None,
 ) -> AudioFile:
-    """Create the audio file and its track from the file's tags (``fallback`` fills a missing title/artist/album)."""
+    """Create the audio file and its track from the file's tags (``fallback`` fills a missing title/artist/album).
+
+    ``path`` is a local copy to read tags from: the file itself in a folder library, or (with ``stored``, the result
+    of ``media.store_new`` for a remote library) the local file that was just uploaded."""
     meta: AudioMetadata = read_metadata(path)
     if fallback is not None:
         title, artist, album = fallback
@@ -36,12 +48,23 @@ def ingest_file(
     if meta.picture is not None:
         with contextlib.suppress(artwork_service.InvalidImage):
             art_id = artwork_service.store_image(db, meta.picture.data, source="embedded").id
-    st = path.stat()
+    if stored is not None:
+        meta.sidecar_lrc = ""  # just uploaded: nothing sits next to it yet (no requests to look)
+        size, mtime = stored.size, stored.mtime.replace(microsecond=0)
+        etag, version = stored.etag, stored.version
+        content_hash = stored.sha256
+    else:
+        st = path.stat()
+        size, mtime = st.st_size, datetime.fromtimestamp(st.st_mtime, UTC).replace(microsecond=0)
+        etag = version = None
+        content_hash = None
     audio = AudioFile(
         library_root_id=root.id,
         relative_path=relative,
-        size_bytes=st.st_size,
-        mtime=datetime.fromtimestamp(st.st_mtime, UTC).replace(microsecond=0),
+        size_bytes=size,
+        mtime=mtime,
+        object_etag=etag,
+        object_version=version,
         codec=meta.codec[:24],
         container=meta.container[:24],
         bitrate_kbps=meta.bitrate_kbps,
@@ -53,7 +76,10 @@ def ingest_file(
         artwork_id=art_id,
         tags_raw=meta.raw,
     )
+    if content_hash is not None:
+        audio.content_hash = content_hash
     db.add(audio)
     db.flush()
-    apply_metadata(db, audio, meta, filename=path.name, artwork_id=art_id, cache=CatalogCache())
+    filename = PurePosixPath(relative).name if stored is not None else path.name
+    apply_metadata(db, audio, meta, filename=filename, artwork_id=art_id, cache=CatalogCache())
     return audio

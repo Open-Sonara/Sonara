@@ -286,12 +286,22 @@ def _decode(data: bytes) -> str:
         return data.decode("cp1252", "replace")
 
 
+def decode_sidecar(data: bytes) -> str | None:
+    """The lyrics in the bytes of a ``.lrc`` file (remote scans read sidecars from the bucket listing)."""
+    return normalize(_decode(data)) if len(data) <= SIDECAR_MAX_BYTES else None
+
+
 def _sidecar_relative(audio: AudioFile, suffix: str = ".lrc") -> str:
     return PurePosixPath(audio.relative_path.replace("\\", "/")).with_suffix(suffix).as_posix()
 
 
 def read_sidecar(audio: AudioFile) -> str | None:
-    """The text of ``<audio name>.lrc`` next to the file, if there is one."""
+    """The text of ``<audio name>.lrc`` next to the file, if there is one (Phase 31: read from the bucket for a
+    remote library)."""
+    from sonara.services.storage import media
+
+    if media.is_remote_root(audio.library_root):
+        return _read_remote_sidecar(audio)
     root = Path(audio.library_root.path)
     for suffix in (".lrc", ".LRC"):
         try:
@@ -300,6 +310,32 @@ def read_sidecar(audio: AudioFile) -> str | None:
                 continue
             return normalize(_decode(path.read_bytes()))
         except (PathNotAllowed, OSError):
+            continue
+    return None
+
+
+def _read_remote_sidecar(audio: AudioFile) -> str | None:
+    from sqlalchemy.orm import object_session
+
+    from sonara.services.storage import media, registry
+    from sonara.services.storage.base import StorageError
+
+    db = object_session(audio)
+    if db is None:
+        return None
+    location = media.root_location(db, audio.library_root)
+    if not location.enabled:
+        return None
+    adapter = registry.adapter_for(db, location)
+    for suffix in (".lrc", ".LRC"):
+        try:
+            info = adapter.head(_sidecar_relative(audio, suffix))
+            if info.size > SIDECAR_MAX_BYTES:
+                continue
+            return normalize(
+                _decode(adapter.read_range(info.key, 0, max(0, info.size - 1)) if info.size else b"")
+            )
+        except StorageError:
             continue
     return None
 
@@ -313,7 +349,9 @@ def record_local(db: Session, track: Track, audio: AudioFile, meta: AudioMetadat
         found
         for found in (
             _found("embedded", meta.synced_lyrics, meta.lyrics),
-            _found("sidecar", read_sidecar(audio), None),
+            _found(
+                "sidecar", meta.sidecar_lrc if meta.sidecar_lrc is not None else read_sidecar(audio), None
+            ),
         )
         if found is not None
     ]
@@ -363,9 +401,17 @@ def reread_local(db: Session, track: Track) -> TrackLyrics | None:
     if audio is None:
         sync_status(track, row)
         return row
+    from sonara.services.library.tags import read_metadata_from
+    from sonara.services.storage import media
+    from sonara.services.storage.base import StorageError
+
     try:
-        meta = read_metadata(safe_join(Path(audio.library_root.path), audio.relative_path))
-    except (UnreadableAudio, PathNotAllowed, OSError):
+        if media.is_remote_root(audio.library_root):
+            with media.open_reader(db, audio) as fh:
+                meta = read_metadata_from(fh, name=PurePosixPath(audio.relative_path).name)
+        else:
+            meta = read_metadata(safe_join(Path(audio.library_root.path), audio.relative_path))
+    except (UnreadableAudio, PathNotAllowed, OSError, StorageError, media.MediaUnavailable):
         sync_status(track, row)
         return row
     return record_local(db, track, audio, meta)
@@ -463,6 +509,10 @@ def _write_sidecar(db: Session, track: Track, synced: str) -> bool:
     audio = db.get(AudioFile, track.primary_audio_file_id) if track.primary_audio_file_id else None
     if audio is None or not audio.library_root.managed or audio.library_root.read_only:
         return False
+    from sonara.services.storage import media
+
+    if media.is_remote_root(audio.library_root):  # Phase 31: next to the object, never overwriting
+        return media.write_sidecar(db, audio, ".lrc", (synced + "\n").encode("utf-8"))
     try:
         target = safe_join(Path(audio.library_root.path), _sidecar_relative(audio))
         fd = os.open(target, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)

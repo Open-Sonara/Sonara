@@ -57,6 +57,15 @@ def library_scan(scan_id: str) -> str:
     return scanner.run_scan(uuid.UUID(scan_id), worker_id=library_scan.request.hostname)
 
 
+@celery_app.task(name="library.scan_object", queue="default")
+def library_scan_object(root_id: str, key: str) -> str:
+    """Phase 31: bring one object of a remote library up to date (provider event notifications)."""
+    from sonara.services.library import scanner
+
+    with session_scope() as db:
+        return scanner.scan_object(db, uuid.UUID(root_id), key)
+
+
 @celery_app.task(name="library.scan_scheduled", queue="default")
 def library_scan_scheduled(entity_id: str | None = None) -> str:
     """Periodic incremental scan of every enabled library root."""

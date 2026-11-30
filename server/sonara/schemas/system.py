@@ -3,7 +3,7 @@ from __future__ import annotations
 import uuid
 from typing import Any, Literal
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from sonara.models import AuditLog, LibraryRoot
 from sonara.schemas.accounts import UserRef
@@ -184,13 +184,22 @@ class LibraryRootOut(Schema):
 
 
 class LibraryRootCreateIn(Schema):
+    """A folder library (``path``) or, Phase 31, a library on a remote storage location (``storage_location_id``)."""
+
     name: str = Field(min_length=1, max_length=100)
-    path: str = Field(min_length=1, max_length=4096)
+    path: str | None = Field(default=None, min_length=1, max_length=4096)
+    storage_location_id: uuid.UUID | None = None
     read_only: bool = False
     managed: bool = False
     enabled: bool = True
     excluded_patterns: list[str] = Field(default_factory=list, max_length=100)
     create: bool = False
+
+    @model_validator(mode="after")
+    def _one_place(self) -> LibraryRootCreateIn:
+        if (self.path is None) == (self.storage_location_id is None):
+            raise ValueError("give either a folder (path) or a storage location (storage_location_id)")
+        return self
 
 
 class LibraryRootUpdateIn(Schema):

@@ -4,8 +4,8 @@ Phase 31 (Sonara Storage): every root has a storage location (``storage_location
 creates its local location on the built-in provider "This server" (same name, mode from ``read_only``, enabled);
 ``read_only`` stays authoritative and the location's mode follows it; deleting the root drops that location when
 nothing else uses it. Roots on remote locations (``path`` = ``storage://<location id>``) are created by
-``create_remote_root``, which the scan builder adds next to :func:`create_root`; nothing here treats such a path as
-a folder.
+:func:`create_remote_root`; nothing here treats such a path as a folder (folder health and overlap checks don't apply
+to them, and deleting one never deletes its objects).
 """
 
 from __future__ import annotations
@@ -49,7 +49,20 @@ def get_root(db: Session, root_id: uuid.UUID) -> LibraryRoot:
 
 
 def health(root: LibraryRoot) -> DirectoryHealth:
-    return directory_health(Path(root.path))
+    """A folder library's folder health. For a remote library (no folder): it exists while its location is enabled,
+    it's readable and writable while the location isn't unavailable (like a folder's permissions, this says nothing
+    about the library's own read-only setting), and the space is what's left of the location's quota."""
+    from sonara.services.storage import media
+
+    if not media.is_remote_root(root):
+        return directory_health(Path(root.path))
+    location = root.storage_location
+    reachable = bool(location is not None and location.enabled and location.health_status != "unavailable")
+    total = int(location.quota_bytes) if location is not None and location.quota_bytes else None
+    free = (
+        max(0, total - int(location.used_bytes or 0)) if total is not None and location is not None else None
+    )
+    return DirectoryHealth(location is not None and location.enabled, reachable, reachable, free, total)
 
 
 def _validate_name(name: str) -> str:
@@ -116,7 +129,11 @@ def create_root(
             {"managed": ["a managed library must be writable by the Sonara process (check PUID/PGID)"]}
         )
 
+    from sonara.services.storage import media
+
     for existing in list_roots(db):
+        if media.is_remote_root(existing):  # a remote library has no folder to overlap
+            continue
         if paths_overlap(resolved, Path(existing.path)):
             raise Conflict(
                 f"This folder overlaps the existing library '{existing.name}' ({existing.path}).",
@@ -147,6 +164,65 @@ def create_root(
         ip_address=ip_address,
         details={"path": root.path, "read_only": read_only, "managed": managed, "created_dir": create},
     )
+    return root
+
+
+def create_remote_root(
+    db: Session,
+    *,
+    actor: User,
+    name: str,
+    location_id: uuid.UUID,
+    read_only: bool,
+    managed: bool,
+    enabled: bool,
+    excluded_patterns: list[str],
+    ip_address: str | None,
+) -> LibraryRoot:
+    """A library on a remote storage location (Phase 31). Its ``path`` is ``storage://<location id>``.
+
+    The location must be enabled (tested) and either a library location without a library or a general location
+    nothing uses yet, which becomes a library location. The library is read-only when the location is (or when
+    asked); only a writable library can be managed. Folder locations on this server are added by their folder."""
+    from sonara.models import StorageLocation, StorageProvider
+    from sonara.services.storage import locations as storage_locations
+    from sonara.services.storage import media
+
+    name = _validate_name(name)
+    patterns = _validate_patterns(excluded_patterns)
+    location = db.get(StorageLocation, location_id)
+    if location is None:
+        raise ValidationFailed({"storage_location_id": ["that storage location doesn't exist"]})
+    provider = db.get(StorageProvider, location.provider_id)
+    if provider is None or provider.kind == "local":
+        raise ValidationFailed({"storage_location_id": [
+            "this location is a folder on this server: add the library by its folder instead"]})  # fmt: skip
+    if not location.enabled:
+        raise ValidationFailed({"storage_location_id": [
+            "enable the location first (Settings > Storage: test its connection, then enable it)"]})  # fmt: skip
+    existing = storage_locations.library_root_of(db, location)
+    if existing is not None:
+        raise Conflict(f"This location already holds the library “{existing.name}”.",
+                       details={"fields": {"storage_location_id": ["already holds a library"]}})  # fmt: skip
+    if location.purpose != "library":
+        refs = storage_locations.references(db, location)
+        if any(v for k, v in refs.items() if k != "library_root"):
+            raise Conflict("This location already stores other things (copies, backups, artwork or videos); "
+                           "choose an unused location for a library.", details={"references": refs})  # fmt: skip
+    read_only = read_only or location.mode == "read_only"
+    if read_only and managed:
+        raise ValidationFailed({"managed": ["a read-only library cannot be managed"]})
+    path = media.remote_root_path(location.id)
+    location.purpose = "library"
+    root = LibraryRoot(name=name, path=path, read_only=read_only, managed=managed, enabled=enabled,
+                       excluded_patterns=patterns, storage_location_id=location.id)  # fmt: skip
+    db.add(root)
+    db.flush()
+    storage_locations.sync_root(db, root)
+    db.flush()
+    audit.record(db, "library_root.create", actor=actor, target_type="library_root", target_id=root.id,
+                 ip_address=ip_address, details={"path": root.path, "location": location.name, "remote": True,
+                                                 "read_only": read_only, "managed": managed})  # fmt: skip
     return root
 
 
@@ -201,7 +277,8 @@ def update_root(
 
 
 def delete_root(db: Session, root: LibraryRoot, *, actor: User, ip_address: str | None) -> None:
-    """Remove the root from Sonara. Files on disk are never touched."""
+    """Remove the root from Sonara. Files on disk are never touched, and neither are a remote library's objects (its
+    location stays, as a general location)."""
     audit.record(
         db,
         "library_root.delete",
