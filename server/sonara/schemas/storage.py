@@ -421,3 +421,57 @@ class RootStorageOut(BaseModel):
         provider = location.provider
         return cls(location_id=location.id, kind=provider.kind, flavor=provider.flavor, location_name=location.name,
                    health_status=health.status(location)["status"], remote=is_remote_root(root))  # fmt: skip
+
+
+# --- track storage and the direct playback check (stream builder) ------------------------------------------------
+
+
+class CopyLocationOut(BaseModel):
+    id: uuid.UUID
+    name: str
+    tier: str
+    kind: str
+
+
+class RestoreOut(BaseModel):
+    in_progress: bool
+    expires_at: UTCDateTime | None
+
+
+class CopyOut(BaseModel):
+    """One physical copy of a file (``id`` is null for the primary copy: it isn't a ``media_asset_locations`` row)."""
+
+    id: uuid.UUID | None
+    location: CopyLocationOut
+    key: str
+    role: Literal["primary", "secondary", "backup", "replica", "archive"]
+    state: Literal["copying", "present", "missing", "archived", "restoring", "failed", "deleted"]
+    size_bytes: int | None
+    verified_at: UTCDateTime | None
+    verify_ok: bool | None
+    preferred: bool
+    archived: bool
+    restore: RestoreOut | None
+
+
+class CacheStateOut(BaseModel):
+    state: Literal["downloading", "ready", "failed"]
+    pinned: bool
+    size_bytes: int | None
+    last_access_at: UTCDateTime | None
+
+
+class TrackStorageOut(BaseModel):
+    """``GET /tracks/{id}/storage``."""
+
+    availability: Literal["available", "cached", "unavailable", "archived", "missing"]
+    primary: CopyOut
+    copies: list[CopyOut]
+    cache: CacheStateOut | None
+
+
+class DirectCheckOut(BaseModel):
+    """``POST /storage/locations/{id}/direct-check``: a temporary link to a short silent WAV."""
+
+    url: str
+    expires_at: UTCDateTime

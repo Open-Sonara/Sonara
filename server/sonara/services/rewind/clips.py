@@ -19,7 +19,7 @@ from pathlib import Path
 from sqlalchemy.orm import Session
 
 from sonara.core.errors import NotFound, ServiceUnavailable
-from sonara.models import Artwork, RewindQuiz, Track, User
+from sonara.models import Artwork, AudioFile, RewindQuiz, Track, User
 from sonara.services.library import streaming, transcode
 from sonara.services.rewind.quiz import media_question
 
@@ -27,11 +27,11 @@ logger = logging.getLogger(__name__)
 TIMEOUT_S = 60
 
 
-def _plan(db: Session, user: User, target: streaming.StreamTarget, *, quality: str | None, bitrate: int | None,
+def _plan(db: Session, user: User, audio: AudioFile, *, quality: str | None, bitrate: int | None,
           accept: set[str] | None, device_id: uuid.UUID | None) -> transcode.Plan:  # fmt: skip
     """What the clip is encoded as: the normal stream's choice when it transcodes; otherwise (the client could
     play the original) the same codec negotiation, at the original's bitrate up to the "high" quality."""
-    choice = transcode.plan(db, user, target.audio_file, quality=quality, bitrate=bitrate, accept=accept,
+    choice = transcode.plan(db, user, audio, quality=quality, bitrate=bitrate, accept=accept,
                             device_id=device_id)  # fmt: skip
     if choice.transcode:
         return choice
@@ -39,7 +39,6 @@ def _plan(db: Session, user: User, target: streaming.StreamTarget, *, quality: s
     codec = tx.codec
     if accept is not None and codec not in accept:
         codec = next((c for c in transcode.CODECS if c in accept), codec)
-    audio = target.audio_file
     kbps = tx.high_kbps if audio.lossless or not audio.bitrate_kbps else min(audio.bitrate_kbps, tx.high_kbps)
     extension, media_type = transcode._CONTAINER[codec]
     return replace(choice, transcode=True, codec=codec, bitrate_kbps=transcode.snap_bitrate(kbps), lossless=False,
@@ -66,11 +65,10 @@ def clip_file(db: Session, user: User, quiz: RewindQuiz, index: int, *, quality:
             raise NotFound("The music of this question is no longer in the library.")
         start_s += virtual.start_ms / 1000
         track = source
-    target = streaming.resolve(db, track)
-    plan = _plan(db, user, target, quality=quality, bitrate=bitrate, accept=accept, device_id=device_id)
+    audio = streaming.source_file(db, track)
+    plan = _plan(db, user, audio, quality=quality, bitrate=bitrate, accept=accept, device_id=device_id)
     assert plan.extension is not None
     assert plan.media_type is not None
-    audio = target.audio_file
     stamp = int(audio.mtime.timestamp())
     path = (transcode.cache_dir() / "quiz-clips" / audio.id.hex[:2]
             / f"{audio.id.hex}-{stamp}-{round(start_s * 10)}-{round(duration_s * 10)}-{plan.codec}-{plan.bitrate_kbps}.{plan.extension}")  # fmt: skip
@@ -86,18 +84,22 @@ def clip_file(db: Session, user: User, quiz: RewindQuiz, index: int, *, quality:
         raise ServiceUnavailable("The server is busy transcoding; try the clip again shortly.")
     partial = path.with_suffix(path.suffix + f".{uuid.uuid4().hex[:8]}.part")
     try:
-        args = transcode.command(
-            binary, target.path, partial, plan
-        )  # strips tags and pictures (-map_metadata -1)
-        at = args.index("-i")
-        args[at:at] = ["-ss", f"{start_s:.2f}", "-t", f"{duration_s:.2f}"]
-        flags = int(getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)) if sys.platform == "win32" else 0
-        try:
-            done = subprocess.run(  # noqa: S603 - fixed argument list, no shell
-                args, capture_output=True, timeout=TIMEOUT_S, check=False, creationflags=flags
+        # A remote original is read from the cache or a staged copy (Phase 31).
+        with streaming.local_target(db, track, purpose="clip") as target:
+            args = transcode.command(
+                binary, target.path, partial, plan
+            )  # strips tags and pictures (-map_metadata -1)
+            at = args.index("-i")
+            args[at:at] = ["-ss", f"{start_s:.2f}", "-t", f"{duration_s:.2f}"]
+            flags = (
+                int(getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)) if sys.platform == "win32" else 0
             )
-        except subprocess.TimeoutExpired as exc:
-            raise ServiceUnavailable("Cutting the clip took too long.") from exc
+            try:
+                done = subprocess.run(  # noqa: S603 - fixed argument list, no shell
+                    args, capture_output=True, timeout=TIMEOUT_S, check=False, creationflags=flags
+                )
+            except subprocess.TimeoutExpired as exc:
+                raise ServiceUnavailable("Cutting the clip took too long.") from exc
         if done.returncode != 0 or not partial.exists() or partial.stat().st_size == 0:
             message = done.stderr.decode("utf-8", "replace").strip().splitlines()
             logger.warning("quiz clip failed", extra={"audio_file_id": str(audio.id),

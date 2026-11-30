@@ -101,6 +101,9 @@ class TrackOut(Schema):
     version_types: list[str] = Field(default_factory=list)  # cover, nightcore, live… (not rejected)
     composition_id: uuid.UUID | None = None  # the composition it performs, when known
     segment: Segment | None = None  # a part of a compilation: plays this span of another track's file
+    # Phase 31: where the file can be read from (available | cached | unavailable | archived | missing). Left out on
+    # servers without remote storage, so clients there behave exactly as before.
+    availability: str | None = Field(default=None, exclude_if=lambda v: v is None)
 
     @classmethod
     def from_track(

@@ -6,7 +6,7 @@ from __future__ import annotations
 import uuid
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, File, Form, Query, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile, status
 from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import Field
 
@@ -137,18 +137,49 @@ def get_video(video_id: uuid.UUID, db: DB, _: Viewer) -> dict[str, Any]:
     return videos.video_json(db, _video(db, video_id))
 
 
+@router.head("/videos/{video_id}/stream", include_in_schema=False, response_model=None)
 @router.get("/videos/{video_id}/stream", response_model=None)
-def stream(video_id: uuid.UUID, db: DB, _: Viewer,
-           quality: Annotated[Literal["original", "1080p", "720p", "480p"], Query()] = "original") -> FileResponse | JSONResponse:  # fmt: skip
-    """A local video with range support. ``202`` while a browser-friendly copy is being prepared."""
+def stream(video_id: uuid.UUID, request: Request, db: DB, user: Viewer,
+           quality: Annotated[Literal["original", "1080p", "720p", "480p"], Query()] = "original",
+           proxy: bool = False) -> Response:  # fmt: skip
+    """A video with range support. ``202`` while a browser-friendly copy is being prepared. A video on a storage
+    location streams through Sonara, or answers ``307`` to a short-lived link when the location streams direct
+    (``proxy=1`` prevents that)."""
     _video(db, video_id)
-    found = videos.stream_path(db, video_id, quality)
+    found = videos.stream_target(db, video_id, quality)
     if found is None:
         return JSONResponse(
             {"preparing": True, "retry_after_s": 10}, status_code=202, headers={"Retry-After": "10"}
         )
-    path, media_type = found
-    return FileResponse(path, media_type=media_type, headers={"Cache-Control": "private, max-age=3600"})
+    headers = {"Cache-Control": "private, max-age=3600"}
+    if found.path is not None:
+        return FileResponse(found.path, media_type=found.media_type, headers=headers)
+    return _remote_original(db, found, request, user, allow_direct=not proxy, headers=headers)
+
+
+def _remote_original(db: DB, found: videos.VideoStream, request: Request, user: User, *, allow_direct: bool,
+                     headers: dict[str, str]) -> Response:  # fmt: skip
+    from sonara.models import StorageLocation
+    from sonara.services.storage import media as storage_media
+    from sonara.services.storage.base import ObjectArchived, ObjectNotFound, StorageError
+
+    file = found.file
+    location = db.get(StorageLocation, file.storage_location_id)
+    if location is None or not location.enabled:
+        raise storage_media.MediaUnavailable("unavailable")
+    try:
+        response: Response = storage_media.stream_object(
+            db, location, file.relative_path, request, user=user, media_type=found.media_type, size=file.size_bytes,
+            etag=file.object_etag, last_modified=file.mtime, allow_direct=allow_direct, headers=headers)  # fmt: skip
+    except ObjectArchived as exc:
+        raise storage_media.MediaUnavailable("archived") from exc
+    except ObjectNotFound as exc:
+        raise storage_media.MediaUnavailable(
+            "missing", "The video file is missing from its storage location."
+        ) from exc
+    except StorageError as exc:
+        raise storage_media.MediaUnavailable("unavailable") from exc
+    return response
 
 
 @router.get("/videos/{video_id}/captions")

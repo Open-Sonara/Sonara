@@ -1,7 +1,8 @@
 """Sonara Storage (Phase 31): providers, credentials and locations (``/api/v1/storage``).
 
-Everything needs ``storage.manage`` except ``GET /storage/media-origins`` (any signed-in user). Changes are refused
-to demo guests. Validation errors on these routes never repeat what was sent (credentials may be in the body).
+Everything needs ``storage.manage`` except ``GET /storage/media-origins`` (any signed-in user) and
+``POST /storage/locations/{id}/events`` (no sign-in: the secret token in its address authenticates the provider).
+Changes are refused to demo guests. Validation errors on these routes never repeat what was sent (credentials may be in the body).
 Cache, jobs and reports routes live in ``storage_cache.py``, ``storage_jobs.py`` and ``storage_reports.py``.
 """
 
@@ -10,9 +11,11 @@ from __future__ import annotations
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query, Response, status
+from fastapi import APIRouter, Depends, Query, Request, Response, status
+from fastapi.responses import JSONResponse
 
 from sonara.api.deps import DB, ClientIP, CurrentUser, no_demo, require
+from sonara.core.net import client_ip
 from sonara.models import User
 from sonara.schemas.common import Items
 from sonara.schemas.storage import (
@@ -21,6 +24,7 @@ from sonara.schemas.storage import (
     CorsOut,
     CredentialIn,
     CredentialOut,
+    DirectCheckOut,
     EventsUrlOut,
     HealthRecordOut,
     LocationIn,
@@ -35,7 +39,7 @@ from sonara.schemas.storage import (
     UnsavedTestIn,
     credential_input,
 )
-from sonara.services.storage import credentials, flavors, health, locations
+from sonara.services.storage import credentials, events_intake, flavors, health, locations, media
 
 router = APIRouter(prefix="/storage", tags=["storage"])
 Manager = Annotated[User, Depends(require("storage.manage"))]
@@ -261,3 +265,43 @@ def configure_cors(location_id: uuid.UUID, db: DB, user: Manager, ip: ClientIP) 
 def media_origins(db: DB, _: CurrentUser) -> OriginsOut:
     """The origins direct streaming would send browsers to (any signed-in user: the player needs them)."""
     return OriginsOut(origins=locations.media_origins(db))
+
+
+@router.post("/locations/{location_id}/direct-check", response_model=DirectCheckOut, dependencies=NO_DEMO)
+def direct_check(location_id: uuid.UUID, db: DB, _: Manager) -> DirectCheckOut:
+    """A temporary link to a short silent WAV on the location, for the browser to try direct playback."""
+    link = media.direct_check(db, locations.get_location(db, location_id))
+    return DirectCheckOut(url=link.url, expires_at=link.expires_at)
+
+
+# --- provider event notifications (no sign-in: the secret token in the address authenticates) -------------------
+
+
+@router.post("/locations/{location_id}/events")
+async def receive_events(
+    location_id: uuid.UUID,
+    request: Request,
+    token: Annotated[str | None, Query(max_length=200)] = None,
+) -> JSONResponse:
+    """Bucket notifications (S3 event JSON or an SNS envelope) for a location's library. Body up to 1 MB."""
+    from starlette.concurrency import run_in_threadpool
+
+    declared = request.headers.get("content-length")
+    if declared and declared.isdigit() and int(declared) > events_intake.MAX_BODY_BYTES:
+        raise events_intake.PayloadTooLarge("An event notification can be at most 1 MB.")
+    body = bytearray()
+    async for chunk in request.stream():
+        body += chunk
+        if len(body) > events_intake.MAX_BODY_BYTES:
+            raise events_intake.PayloadTooLarge("An event notification can be at most 1 MB.")
+    result = await run_in_threadpool(_receive_events, location_id, token, bytes(body), client_ip(request))
+    return JSONResponse(result)
+
+
+def _receive_events(
+    location_id: uuid.UUID, token: str | None, body: bytes, ip: str | None
+) -> dict[str, object]:
+    from sonara.db.session import session_scope
+
+    with session_scope() as db:
+        return events_intake.receive(db, location_id, token, body, ip_address=ip)

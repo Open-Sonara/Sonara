@@ -14,6 +14,7 @@ import logging
 import re
 import shutil
 import uuid
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import IO, TYPE_CHECKING, Any
@@ -681,36 +682,57 @@ def upload(
     return process_file(db, target, uploaded_by=user, track_id=track_id)
 
 
-def file_for(db: Session, video_id: uuid.UUID) -> tuple[VideoFile, Path]:
+def present_file(db: Session, video_id: uuid.UUID) -> VideoFile:
     file = db.scalar(
         select(VideoFile).where(VideoFile.video_id == video_id, VideoFile.status == "present").limit(1)
     )
     if file is None:
         raise NotFound("This video has no local file.")
+    return file
+
+
+def file_for(db: Session, video_id: uuid.UUID) -> tuple[VideoFile, Path]:
+    """The video's file in the videos folder. A file on a storage location (Phase 31) has no path here: use
+    :func:`stream_target` or ``storage.media.staged_object``."""
+    file = present_file(db, video_id)
+    if file.storage_location_id is not None:
+        raise NotFound("This video is stored on a storage location, not in the videos folder.")
     path = safe_join(videos_dir(), file.relative_path)
     if not path.is_file():
         raise NotFound("The video file is missing.")
     return file, path
 
 
-def stream_path(db: Session, video_id: uuid.UUID, quality: str) -> tuple[Path, str] | None:
-    """The file to send for ``quality``: the original, a converted copy, or None while it is being prepared."""
+@dataclass(frozen=True)
+class VideoStream:
+    """What to send for a video: a local file (``path``), or the original on its storage location (``path`` None)."""
+
+    file: VideoFile
+    media_type: str
+    path: Path | None
+
+
+def stream_target(db: Session, video_id: uuid.UUID, quality: str) -> VideoStream | None:
+    """What to send for ``quality``: the original, a converted copy, or None while it is being prepared. A remote
+    original is sent by the caller (proxied or direct); converted copies are always local files."""
     from sonara.worker import dispatch
 
-    file, path = file_for(db, video_id)
+    file = present_file(db, video_id)
+    path = None if file.storage_location_id is not None else file_for(db, video_id)[1]
+    original = f"video/{'webm' if file.container == 'webm' else 'mp4'}"
     direct = media.playable(file.container, file.video_codec, file.audio_codec)
     if quality == "original" and direct:
-        return path, f"video/{'webm' if file.container == 'webm' else 'mp4'}"
+        return VideoStream(file, original, path)
     cfg = settings(db)
     if not cfg.transcode or media.ffmpeg() is None:
         if direct:
-            return path, f"video/{'webm' if file.container == 'webm' else 'mp4'}"
+            return VideoStream(file, original, path)
         raise Conflict(
             "This video needs converting for browsers, and FFmpeg isn't available or conversion is off."
         )
     target = media.cache_path(file.id, quality, file.size_bytes, file.mtime.timestamp())
     if target.exists():
-        return target, "video/mp4"
+        return VideoStream(file, "video/mp4", target)
     dispatch.enqueue_after_commit(
         db, "videos.transcode", queue="analysis", video_id=str(video_id), quality=quality
     )
@@ -725,14 +747,16 @@ def run_transcode(video_id: uuid.UUID, quality: str) -> str:
     if not get_redis().set(lock, "1", nx=True, ex=media.TRANSCODE_TIMEOUT_S):
         return "busy"
     try:
-        with get_sessionmaker()() as db:
-            file, path = file_for(db, video_id)
-            target = media.cache_path(file.id, quality, file.size_bytes, file.mtime.timestamp())
-            if target.exists():
-                return "ready"
-            remux = file.video_codec in media.BROWSER_VIDEO and file.audio_codec in media.BROWSER_AUDIO
-            accel = settings(db).hardware_acceleration
-        problem = media.transcode(path, target, quality=quality, remux=remux, accel=accel)
+        with contextlib.ExitStack() as staged:
+            with get_sessionmaker()() as db:
+                file = present_file(db, video_id)
+                target = media.cache_path(file.id, quality, file.size_bytes, file.mtime.timestamp())
+                if target.exists():
+                    return "ready"
+                path = _source_path(db, file, staged)
+                remux = file.video_codec in media.BROWSER_VIDEO and file.audio_codec in media.BROWSER_AUDIO
+                accel = settings(db).hardware_acceleration
+            problem = media.transcode(path, target, quality=quality, remux=remux, accel=accel)
         if accel != "none":
             if problem:
                 get_redis().set(_HW_PROBLEM, f"{utcnow().isoformat()}|{problem}", ex=30 * 86400)
@@ -741,6 +765,25 @@ def run_transcode(video_id: uuid.UUID, quality: str) -> str:
         return "ready"
     finally:
         get_redis().delete(lock)
+
+
+def _source_path(db: Session, file: VideoFile, staged: contextlib.ExitStack) -> Path:
+    """The original's local path for FFmpeg: the file in the videos folder, or a staged copy of a file on a storage
+    location (removed when ``staged`` closes, after the conversion)."""
+    if file.storage_location_id is None:
+        path = safe_join(videos_dir(), file.relative_path)
+        if not path.is_file():
+            raise NotFound("The video file is missing.")
+        return path
+    from sonara.models import StorageLocation
+    from sonara.services.storage import media as storage_media
+
+    location = db.get(StorageLocation, file.storage_location_id)
+    if location is None:
+        raise NotFound("The video's storage location no longer exists.")
+    return staged.enter_context(
+        storage_media.staged_object(db, location, file.relative_path, size=file.size_bytes)
+    )
 
 
 def hardware_status(db: Session) -> dict[str, Any]:

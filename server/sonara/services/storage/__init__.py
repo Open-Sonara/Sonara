@@ -49,6 +49,28 @@ The access layer (audio)
 ``media.MediaUnavailable`` maps to 503 ``media_unavailable`` (``details.reason``) or 409 ``media_archived``.
 Scan and stream builders *add* functions to ``media``; they don't change these.
 
+Streaming
+---------
+``GET /tracks/{id}/stream`` goes through ``services/library/streaming.respond``, which keeps local libraries on
+the old ``FileResponse`` path and hands everything else to ``media.stream_response(db, audio, request, user=...,
+formats=..., allow_direct=...)``: copies in ``copies(purpose="stream")`` order, local files and cache hits as
+files, remote copies through ``media.stream_object`` (a ``307`` to ``presign`` when the location streams direct,
+after ``media.require_stream(user)``; otherwise :mod:`proxy`). A copy that raises ``StorageError`` is skipped for the
+next one; nothing readable raises ``media.nothing_readable(...)``.
+
+* :mod:`proxy`: ``proxy.respond(adapter, key, request, size=, etag=, last_modified=, media_type=)`` opens the object
+  *before* answering (so failover is still possible), passes ``Range`` through, and streams via ``proxy.Pump``: a
+  reader thread (no database session) and a bounded queue, closed on disconnect or a stalled client.
+* FFmpeg never gets a URL: ``streaming.local_target(db, track, purpose=...)`` (audio) and
+  ``media.staged_object(db, location, key, size=...)`` (videos and other objects) give it a local file.
+* ``streaming.delivery(db, track, transcoding=, formats=)`` answers "how would this play" from the database, the
+  circuit state and the cache index only (``/stream-info``).
+* ``media.presigned_url(db, audio, user=...)``, ``media.direct_check(db, location)`` (a silent WAV for the browser's
+  direct playback check), ``media.storage_detail(db, audio, actor=...)`` (``GET /tracks/{id}/storage``).
+
+Provider events: :mod:`events_intake` (``POST /storage/locations/{id}/events?token=…``) authenticates the token,
+reads S3 event JSON or SNS envelopes and queues ``library.scan_object(root_id, key)`` per changed key.
+
 Adding an adapter kind
 ----------------------
 Implement :class:`base.StorageAdapter` (``list``, ``head``, ``open``, ``write_file``, ``write_stream``, ``copy``,

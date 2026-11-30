@@ -73,6 +73,8 @@ services:
     environment:
       SONARA_TRUSTED_PROXIES: ${SONARA_GATEWAY_TRUSTED_PROXIES:-private_ranges}
       SONARA_MAX_UPLOAD_SIZE: ${SONARA_MAX_UPLOAD_SIZE:-200MB}
+      # Storage origins the player may stream from directly (Sonara Storage, direct streaming); empty: none.
+      SONARA_CSP_MEDIA_ORIGINS: ${SONARA_CSP_MEDIA_ORIGINS:-}
     depends_on:
       api:
         condition: service_healthy
