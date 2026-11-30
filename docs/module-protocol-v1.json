@@ -368,6 +368,34 @@
     "job.failed": {
       "scope": "system",
       "needs": "events:subscribe"
+    },
+    "storage.quota_exceeded": {
+      "scope": "system",
+      "needs": "events:subscribe"
+    },
+    "storage.provider_unavailable": {
+      "scope": "system",
+      "needs": "events:subscribe"
+    },
+    "storage.provider_recovered": {
+      "scope": "system",
+      "needs": "events:subscribe"
+    },
+    "storage.cache_threshold_reached": {
+      "scope": "system",
+      "needs": "events:subscribe"
+    },
+    "storage.replication_completed": {
+      "scope": "system",
+      "needs": "events:subscribe"
+    },
+    "storage.migration_completed": {
+      "scope": "system",
+      "needs": "events:subscribe"
+    },
+    "storage.integrity_failed": {
+      "scope": "system",
+      "needs": "events:subscribe"
     }
   },
   "capabilities": {

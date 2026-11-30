@@ -131,6 +131,14 @@ class Settings(BaseSettings):
     # The VA-API render device used when the video settings choose VA-API hardware transcoding.
     video_vaapi_device: str = Field(default="/dev/dri/renderD128", max_length=200)
     library_bases: Annotated[list[Path], NoDecode] = Field(default_factory=lambda: [Path("/data/music")])
+    # Sonara Storage (Phase 31). Extra folders local storage locations may use besides the library bases and the
+    # data folder, e.g. SMB/CIFS or NFS shares mounted into the container (comma-separated absolute paths).
+    storage_local_bases: Annotated[list[Path], NoDecode] = Field(default_factory=list)
+    # Folders file-based storage credentials may be read from besides /run/secrets and the config folder.
+    storage_secret_paths: Annotated[list[Path], NoDecode] = Field(default_factory=list)
+    # Development and test setting only: let storage endpoints point at this machine (127.0.0.1), e.g. a local
+    # MinIO or the test suite's S3 server. Never enable it on a server other people use.
+    storage_allow_loopback: bool = False
 
     # --- Background processing -----------------------------------------------------------
     max_download_concurrency: int = Field(default=4, ge=1, le=32)
@@ -143,7 +151,7 @@ class Settings(BaseSettings):
     def _csv(cls, value: object) -> object:
         return _split_csv(value)
 
-    @field_validator("library_bases", mode="before")
+    @field_validator("library_bases", "storage_local_bases", "storage_secret_paths", mode="before")
     @classmethod
     def _bases(cls, value: object) -> object:
         return _split_csv(value)
@@ -155,13 +163,13 @@ class Settings(BaseSettings):
             ipaddress.ip_network(item, strict=False)
         return value
 
-    @field_validator("library_bases")
+    @field_validator("library_bases", "storage_local_bases", "storage_secret_paths")
     @classmethod
     def _absolute_bases(cls, value: list[Path]) -> list[Path]:
         for base in value:
             # A rooted POSIX path is accepted on Windows too, so defaults load on developer machines.
             if not (base.is_absolute() or base.as_posix().startswith("/")):
-                raise ValueError(f"library base must be an absolute path: {base}")
+                raise ValueError(f"must be an absolute path: {base}")
         return value
 
     @property

@@ -102,6 +102,11 @@ class VideoFile(UUIDPrimaryKey, Base):
     uploaded_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     status: Mapped[str] = mapped_column(String(16), nullable=False, server_default="present")
     created_at: Mapped[datetime] = mapped_column(server_default=text("now()"), nullable=False)
+    # Phase 31: NULL means the videos folder; otherwise the storage location holding the file, and its ETag.
+    storage_location_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("storage_locations.id", ondelete="RESTRICT")
+    )
+    object_etag: Mapped[str | None] = mapped_column(String(200))
 
     __table_args__ = (
         Index("uq_video_files_path", "relative_path", unique=True),

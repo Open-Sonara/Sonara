@@ -1,4 +1,12 @@
-"""Library root configuration and the restricted directory browser."""
+"""Library root configuration and the restricted directory browser.
+
+Phase 31 (Sonara Storage): every root has a storage location (``storage_location_id``). Creating a local root
+creates its local location on the built-in provider "This server" (same name, mode from ``read_only``, enabled);
+``read_only`` stays authoritative and the location's mode follows it; deleting the root drops that location when
+nothing else uses it. Roots on remote locations (``path`` = ``storage://<location id>``) are created by
+``create_remote_root``, which the scan builder adds next to :func:`create_root`; nothing here treats such a path as
+a folder.
+"""
 
 from __future__ import annotations
 
@@ -115,6 +123,10 @@ def create_root(
                 details={"fields": {"path": ["overlaps an existing library root"]}},
             )
 
+    from sonara.services.storage import locations as storage_locations
+
+    location = storage_locations.create_local_root_location(db, name=name, path=str(resolved), read_only=read_only,
+                                                             actor=actor)  # fmt: skip
     root = LibraryRoot(
         name=name,
         path=str(resolved),
@@ -122,6 +134,7 @@ def create_root(
         managed=managed,
         enabled=enabled,
         excluded_patterns=patterns,
+        storage_location_id=location.id,
     )
     db.add(root)
     db.flush()
@@ -171,6 +184,9 @@ def update_root(
     if excluded_patterns is not None:
         root.excluded_patterns = _validate_patterns(excluded_patterns)
         changes["excluded_patterns"] = root.excluded_patterns
+    from sonara.services.storage import locations as storage_locations
+
+    storage_locations.sync_root(db, root)
     db.flush()
     audit.record(
         db,
@@ -197,15 +213,19 @@ def delete_root(db: Session, root: LibraryRoot, *, actor: User, ip_address: str 
     )
     from sqlalchemy import delete as sql_delete
 
-    from sonara.models import AudioFile
+    from sonara.models import AudioFile, StorageLocation
     from sonara.services.library.catalog import prune_orphans, refresh_availability
+    from sonara.services.storage import locations as storage_locations
 
     track_ids = [
         t for t in db.scalars(select(AudioFile.track_id).where(AudioFile.library_root_id == root.id)) if t
     ]
+    location = db.get(StorageLocation, root.storage_location_id)
     db.execute(sql_delete(AudioFile).where(AudioFile.library_root_id == root.id))
     db.delete(root)
     db.flush()
+    if location is not None:
+        storage_locations.release_root_location(db, location)
     refresh_availability(db, track_ids)
     prune_orphans(db)
 

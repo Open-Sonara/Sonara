@@ -31,6 +31,8 @@ os.environ.update(
         "SONARA_REDIS_URL": "redis://fake:6379/0",
         "SONARA_DATABASE_URL": _TEST_DB or "postgresql+psycopg://invalid@localhost:1/none",
         "SONARA_TRUSTED_PROXIES": "127.0.0.0/8,10.0.0.0/8",
+        # moto's S3 server (the moto_s3 fixture) listens on 127.0.0.1; a development and test setting only
+        "SONARA_STORAGE_ALLOW_LOOPBACK": "true",
     }
 )
 (_TMP / "music").mkdir(parents=True, exist_ok=True)
@@ -49,10 +51,18 @@ def _fake_from_url(cls: type, url: str, **kwargs: Any) -> fakeredis.FakeRedis:
 redis.Redis.from_url = classmethod(_fake_from_url)  # type: ignore[method-assign,assignment]
 
 from sonara.core.redis import get_redis  # noqa: E402
+from tests.storage_helpers import moto_s3, moto_server  # noqa: E402, F401 - Sonara Storage fixtures
 
 PRESERVED_TABLES = {"alembic_version", "permissions", "roles", "role_permissions"}
 # Seeded by migrations but changed by tests: snapshotted after migrating and restored after each test.
-RESEEDED_TABLES = ("genres", "genre_aliases", "moods", "mood_aliases", "recording_version_types")
+RESEEDED_TABLES = (
+    "genres",
+    "genre_aliases",
+    "moods",
+    "mood_aliases",
+    "recording_version_types",
+    "storage_providers",  # the built-in provider "This server"
+)
 _SEED_ROWS: dict[str, list[dict[str, Any]]] = {}
 
 
@@ -94,6 +104,16 @@ def _forget_flow_listeners() -> None:
 
     intake.invalidate()
     flow_modules.forget()
+
+
+@pytest.fixture(autouse=True)
+def _forget_storage_caches() -> None:
+    """Sonara Storage caches its settings, S3 clients and whether remote locations exist (per process)."""
+    from sonara.services.storage import config, media, registry
+
+    config.invalidate()
+    registry.forget()
+    media.invalidate_remote_flag()
 
 
 @pytest.fixture(autouse=True)

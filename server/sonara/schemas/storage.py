@@ -1,0 +1,423 @@
+"""Request and response shapes of the storage API (``/api/v1/storage``; contract §13, docs/API.md "Storage").
+
+Secret fields are ``SecretStr`` so they never show up in a ``repr`` or a log line; responses never contain them.
+"""
+
+from __future__ import annotations
+
+import uuid
+from typing import Annotated, Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, SecretStr
+from sqlalchemy.orm import Session
+
+from sonara.models import LibraryRoot, StorageCredential, StorageLocation, StorageProvider
+from sonara.schemas.common import UTCDateTime
+
+Kind = Literal["local", "s3", "module"]
+Addressing = Literal["auto", "path", "virtual"]
+Purpose = Literal["library", "general"]
+Mode = Literal["read_write", "read_only"]
+Tier = Literal["hot", "warm", "cold", "archive"]
+StreamingMode = Literal["proxied", "direct", "auto"]
+CachePreference = Literal["default", "always", "never"]
+ContentType = Literal["audio", "lossless", "archived", "video", "album_artwork", "artist_artwork", "backups", "lyrics",
+                      "analysis", "waveform", "acquisition_temp", "transcode_cache", "module_assets"]  # fmt: skip
+
+
+class _In(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+# --- credentials --------------------------------------------------------------------------------------------------
+
+
+class StaticCredentialIn(_In):
+    kind: Literal["static"]
+    access_key_id: str = Field(min_length=1, max_length=256)
+    secret_access_key: SecretStr = Field(min_length=1, max_length=4096)
+    session_token: SecretStr | None = Field(default=None, max_length=8192)
+    label: str = Field(default="", max_length=100)
+
+
+class EnvCredentialIn(_In):
+    kind: Literal["env"]
+    access_key_env: str = Field(min_length=1, max_length=128)
+    secret_env: str = Field(min_length=1, max_length=128)
+    label: str = Field(default="", max_length=100)
+
+
+class FileCredentialIn(_In):
+    kind: Literal["file"]
+    access_key_file: str = Field(min_length=1, max_length=1024)
+    secret_file: str = Field(min_length=1, max_length=1024)
+    label: str = Field(default="", max_length=100)
+
+
+class NoCredentialIn(_In):
+    kind: Literal["none"]
+    label: str = Field(default="", max_length=100)
+
+
+class ModuleCredentialIn(_In):
+    kind: Literal["module"]
+    values: dict[str, Any] = Field(default_factory=dict, max_length=40)
+    label: str = Field(default="", max_length=100)
+
+
+CredentialIn = Annotated[
+    StaticCredentialIn | EnvCredentialIn | FileCredentialIn | NoCredentialIn | ModuleCredentialIn,
+    Field(discriminator="kind"),
+]
+
+
+def credential_input(body: Any) -> Any:
+    """The service-layer ``CredentialInput`` of a request's credential (secrets unwrapped only here)."""
+    from sonara.services.storage.credentials import CredentialInput
+
+    if body is None:
+        return None
+    if isinstance(body, StaticCredentialIn):
+        return CredentialInput(kind="static", label=body.label, access_key_id=body.access_key_id,
+                               secret_access_key=body.secret_access_key.get_secret_value(),
+                               session_token=body.session_token.get_secret_value() if body.session_token else None)  # fmt: skip
+    if isinstance(body, EnvCredentialIn):
+        return CredentialInput(
+            kind="env", label=body.label, access_key_env=body.access_key_env, secret_env=body.secret_env
+        )
+    if isinstance(body, FileCredentialIn):
+        return CredentialInput(kind="file", label=body.label, access_key_file=body.access_key_file,
+                               secret_file=body.secret_file)  # fmt: skip
+    if isinstance(body, ModuleCredentialIn):
+        return CredentialInput(kind="module", label=body.label, values=dict(body.values))
+    return CredentialInput(kind="none", label=body.label)
+
+
+class CredentialOut(BaseModel):
+    id: uuid.UUID
+    label: str
+    kind: str
+    state: str
+    key_hint: str | None
+    reference: dict[str, str]
+    created_at: UTCDateTime
+    activated_at: UTCDateTime | None
+    last_used_at: UTCDateTime | None
+
+    @classmethod
+    def of(cls, cred: StorageCredential) -> CredentialOut:
+        from sonara.services.storage import credentials
+
+        return cls.model_validate(credentials.out(cred))
+
+
+# --- providers ----------------------------------------------------------------------------------------------------
+
+
+class _ProviderFields(_In):
+    endpoint_url: str | None = Field(default=None, max_length=500)
+    region: str | None = Field(default=None, max_length=64)
+    addressing_style: Addressing | None = None
+    allow_private_network: bool | None = None
+    ca_certificate: str | None = Field(default=None, max_length=65536)
+    connect_timeout_s: int | None = Field(default=None, ge=1, le=120)
+    read_timeout_s: int | None = Field(default=None, ge=1, le=600)
+    max_attempts: int | None = Field(default=None, ge=1, le=10)
+    options: dict[str, Any] | None = Field(default=None, max_length=20)
+
+
+class ProviderIn(_ProviderFields):
+    name: str = Field(min_length=1, max_length=100)
+    kind: Kind
+    flavor: str = Field(min_length=1, max_length=64)
+    credential: CredentialIn | None = None
+
+
+class ProviderPatch(_ProviderFields):
+    name: str | None = Field(default=None, min_length=1, max_length=100)
+
+
+class ProviderOut(BaseModel):
+    id: uuid.UUID
+    name: str
+    kind: str
+    flavor: str
+    builtin: bool
+    endpoint_url: str | None
+    region: str | None
+    addressing_style: str
+    allow_private_network: bool
+    has_ca_certificate: bool
+    connect_timeout_s: int
+    read_timeout_s: int
+    max_attempts: int
+    options: dict[str, Any]
+    credential: CredentialOut | None
+    credentials: list[CredentialOut]
+    locations: int
+    last_test_at: UTCDateTime | None
+    last_test_ok: bool | None
+    created_at: UTCDateTime
+
+    @classmethod
+    def of(cls, db: Session, provider: StorageProvider, *, locations: int | None = None) -> ProviderOut:
+        from sonara.services.storage import credentials
+        from sonara.services.storage import locations as location_service
+
+        creds = credentials.list_for(db, provider)
+        active = next((c for c in creds if c.id == provider.credential_id), None)
+        count = (
+            locations if locations is not None else location_service.location_counts(db).get(provider.id, 0)
+        )
+        return cls(
+            id=provider.id, name=provider.name, kind=provider.kind, flavor=provider.flavor, builtin=provider.builtin,
+            endpoint_url=provider.endpoint_url, region=provider.region, addressing_style=provider.addressing_style,
+            allow_private_network=provider.allow_private_network, has_ca_certificate=bool(provider.ca_certificate),
+            connect_timeout_s=provider.connect_timeout_s, read_timeout_s=provider.read_timeout_s,
+            max_attempts=provider.max_attempts, options=dict(provider.options or {}),
+            credential=CredentialOut.of(active) if active else None,
+            credentials=[CredentialOut.of(c) for c in creds], locations=count,
+            last_test_at=provider.last_test_at, last_test_ok=provider.last_test_ok, created_at=provider.created_at,
+        )  # fmt: skip
+
+
+# --- locations ----------------------------------------------------------------------------------------------------
+
+
+class PricingIn(_In):
+    currency: str | None = Field(default=None, min_length=3, max_length=3, pattern=r"^[A-Za-z]{3}$")
+    per_gb_month: float | None = Field(default=None, ge=0, le=100000)
+    per_gb_egress: float | None = Field(default=None, ge=0, le=100000)
+    per_gb_ingress: float | None = Field(default=None, ge=0, le=100000)
+    per_1k_class_a: float | None = Field(default=None, ge=0, le=100000)
+    per_1k_class_b: float | None = Field(default=None, ge=0, le=100000)
+    minimum_storage_days: int | None = Field(default=None, ge=0, le=3650)
+
+
+class ThresholdsIn(_In):
+    monthly_cost_warning: float | None = Field(default=None, ge=0, le=10**9)
+    daily_egress_gb_limit: float | None = Field(default=None, ge=0, le=10**9)
+    restrict_background: bool | None = None
+
+
+class _LocationFields(_In):
+    purpose: Purpose | None = None
+    bucket: str | None = Field(default=None, max_length=255)
+    prefix: str | None = Field(default=None, max_length=900)
+    base_path: str | None = Field(default=None, max_length=4096)
+    mode: Mode | None = None
+    quota_bytes: int | None = Field(default=None, ge=1)
+    priority: int | None = Field(default=None, ge=0, le=10000)
+    tier: Tier | None = None
+    media_types: list[ContentType] | None = Field(default=None, max_length=13)
+    storage_class: str | None = Field(default=None, max_length=64)
+    streaming_mode: StreamingMode | None = None
+    url_expiry_s: int | None = Field(default=None, ge=30, le=604800)
+    max_concurrency: int | None = Field(default=None, ge=1, le=64)
+    requests_per_second: float | None = Field(default=None, gt=0, le=10000)
+    cache_policy: CachePreference | None = None
+    fetch_for_analysis: bool | None = None
+    pricing: PricingIn | None = None
+    thresholds: ThresholdsIn | None = None
+
+    def changes(self) -> dict[str, Any]:
+        """The fields the request set (pricing and thresholds as plain dicts)."""
+        out: dict[str, Any] = {}
+        for name in self.model_fields_set:
+            value = getattr(self, name)
+            out[name] = value.model_dump(exclude_none=True) if isinstance(value, BaseModel) else value
+        return out
+
+
+class LocationIn(_LocationFields):
+    provider_id: uuid.UUID
+    name: str = Field(min_length=1, max_length=100)
+
+
+class LocationPatch(_LocationFields):
+    name: str | None = Field(default=None, min_length=1, max_length=100)
+
+
+class LocationSpecIn(_LocationFields):
+    """A location that isn't saved (``POST /storage/test``)."""
+
+    name: str | None = Field(default=None, max_length=100)
+
+
+class UnsavedTestIn(_In):
+    provider: ProviderIn
+    location: LocationSpecIn
+
+
+class ProviderRef(BaseModel):
+    id: uuid.UUID
+    name: str
+    kind: str
+    flavor: str
+
+
+class HealthOut(BaseModel):
+    status: str
+    checked_at: UTCDateTime | None
+    error: str | None
+    unavailable_since: UTCDateTime | None
+
+
+class NamedRef(BaseModel):
+    id: uuid.UUID
+    name: str
+
+
+class EventsOut(BaseModel):
+    enabled: bool
+    configured: bool
+
+
+class LocationOut(BaseModel):
+    id: uuid.UUID
+    name: str
+    purpose: str
+    provider: ProviderRef
+    bucket: str | None
+    prefix: str
+    base_path: str | None
+    mode: str
+    enabled: bool
+    quota_bytes: int | None
+    priority: int
+    tier: str
+    media_types: list[str]
+    storage_class: str | None
+    streaming_mode: str
+    url_expiry_s: int
+    max_concurrency: int
+    requests_per_second: float | None
+    cache_policy: str
+    fetch_for_analysis: bool
+    pricing: dict[str, Any]
+    thresholds: dict[str, Any]
+    background_restricted: bool
+    restricted_reason: str | None
+    health: HealthOut
+    capabilities: dict[str, bool]
+    used_bytes: int | None
+    object_count: int | None
+    usage_checked_at: UTCDateTime | None
+    library_root: NamedRef | None
+    events: EventsOut
+    last_test_at: UTCDateTime | None
+    last_test_ok: bool | None
+    created_at: UTCDateTime
+
+    @classmethod
+    def of(
+        cls, db: Session, location: StorageLocation, *, root: LibraryRoot | Literal[False] | None = False
+    ) -> LocationOut:
+        from sonara.services.storage import health, locations, registry
+
+        provider = location.provider
+        if root is False:
+            root = locations.library_root_of(db, location)
+        return cls(
+            id=location.id, name=location.name, purpose=location.purpose,
+            provider=ProviderRef(id=provider.id, name=provider.name, kind=provider.kind, flavor=provider.flavor),
+            bucket=location.bucket, prefix=location.prefix, base_path=location.base_path, mode=location.mode,
+            enabled=location.enabled, quota_bytes=location.quota_bytes, priority=location.priority, tier=location.tier,
+            media_types=list(location.media_types or []), storage_class=location.storage_class,
+            streaming_mode=location.streaming_mode, url_expiry_s=location.url_expiry_s,
+            max_concurrency=location.max_concurrency, requests_per_second=location.requests_per_second,
+            cache_policy=location.cache_policy, fetch_for_analysis=location.fetch_for_analysis,
+            pricing=dict(location.pricing or {}), thresholds=dict(location.thresholds or {}),
+            background_restricted=location.background_restricted, restricted_reason=location.restricted_reason,
+            health=HealthOut.model_validate(health.status(location)),
+            capabilities=registry.capability_map(db, location, provider),
+            used_bytes=location.used_bytes, object_count=location.object_count,
+            usage_checked_at=location.usage_checked_at,
+            library_root=NamedRef(id=root.id, name=root.name) if root else None,
+            events=EventsOut(enabled=location.events_enabled, configured=location.event_token_hash is not None),
+            last_test_at=location.last_test_at, last_test_ok=location.last_test_ok, created_at=location.created_at,
+        )  # fmt: skip
+
+
+# --- tests, health, browse ----------------------------------------------------------------------------------------
+
+
+class TestStepOut(BaseModel):
+    __test__ = False
+
+    key: str
+    label: str
+    ok: bool
+    skipped: bool
+    detail: str | None
+    duration_ms: int | None
+
+
+class TestReportOut(BaseModel):
+    __test__ = False
+
+    ok: bool
+    latency_ms: int | None
+    steps: list[TestStepOut]
+    capabilities: dict[str, bool]
+    problems: list[str]
+    warnings: list[str]
+
+
+class HealthRecordOut(BaseModel):
+    checked_at: UTCDateTime
+    ok: bool
+    latency_ms: int | None
+    error_kind: str | None
+    message: str | None
+
+
+class BrowseObjectOut(BaseModel):
+    key: str
+    size: int
+    last_modified: UTCDateTime
+
+
+class BrowseOut(BaseModel):
+    prefixes: list[str]
+    objects: list[BrowseObjectOut]
+    cursor: str | None
+
+
+class BucketOut(BaseModel):
+    name: str
+    created_at: UTCDateTime | None
+
+
+class EventsUrlOut(BaseModel):
+    url: str
+
+
+class CorsOut(BaseModel):
+    ok: bool
+    detail: str | None
+
+
+class OriginsOut(BaseModel):
+    origins: list[str]
+
+
+class RootStorageOut(BaseModel):
+    """``storage`` in library root responses."""
+
+    location_id: uuid.UUID
+    kind: str
+    flavor: str
+    location_name: str
+    health_status: str
+    remote: bool
+
+    @classmethod
+    def of(cls, root: LibraryRoot) -> RootStorageOut:
+        from sonara.services.storage import health
+        from sonara.services.storage.media import is_remote_root
+
+        location = root.storage_location
+        provider = location.provider
+        return cls(location_id=location.id, kind=provider.kind, flavor=provider.flavor, location_name=location.name,
+                   health_status=health.status(location)["status"], remote=is_remote_root(root))  # fmt: skip

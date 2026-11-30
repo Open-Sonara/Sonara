@@ -27,6 +27,7 @@ PERMISSIONS: Final[dict[str, str]] = {
     "audit.view": "View the audit log.",
     "flow.use": "Create, edit and run personal automations (Sonara Flow).",
     "flow.manage": "Manage system automations, anyone's workflows and runs, and the Flow settings.",
+    "storage.manage": "Manage storage locations, routing, caching, migrations and replication.",
 }
 
 _ALL = tuple(PERMISSIONS)

@@ -8,6 +8,7 @@ Every error response has the shape::
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any
 
 from fastapi import FastAPI, Request
@@ -179,6 +180,72 @@ def _field_name(loc: tuple[Any, ...]) -> str:
     return ".".join(parts) or "request"
 
 
+# Routes whose request bodies can hold credentials: their validation errors never repeat any part of the input
+# (Pydantic's own messages sometimes quote it, and an unexpected key could be a pasted secret).
+SANITIZED_VALIDATION_PREFIXES: tuple[str, ...] = ("/api/v1/storage",)
+_SAFE_FIELD = re.compile(r"^[a-z_][a-z0-9_]{0,63}$")
+_SAFE_MESSAGES = {
+    "missing": "is required",
+    "extra_forbidden": "isn't an accepted field",
+    "string_too_short": "is too short",
+    "string_too_long": "is too long",
+    "too_short": "has too few items",
+    "too_long": "has too many items",
+    "literal_error": "isn't one of the accepted values",
+    "enum": "isn't one of the accepted values",
+    "union_tag_invalid": "has an unknown kind",
+    "union_tag_not_found": "needs a kind",
+    "int_parsing": "must be a whole number",
+    "int_type": "must be a whole number",
+    "int_from_float": "must be a whole number",
+    "float_parsing": "must be a number",
+    "float_type": "must be a number",
+    "bool_parsing": "must be true or false",
+    "bool_type": "must be true or false",
+    "string_type": "must be text",
+    "string_pattern_mismatch": "isn't in the expected format",
+    "dict_type": "must be an object",
+    "model_type": "must be an object",
+    "model_attributes_type": "must be an object",
+    "list_type": "must be a list",
+    "uuid_parsing": "must be an id",
+    "uuid_type": "must be an id",
+    "greater_than": "is too small",
+    "greater_than_equal": "is too small",
+    "less_than": "is too large",
+    "less_than_equal": "is too large",
+    "json_invalid": "isn't valid JSON",
+    "json_type": "isn't valid JSON",
+}
+
+
+def _safe_field_name(loc: tuple[Any, ...]) -> str:
+    parts = []
+    for p in loc:
+        if p in ("body", "query", "path", "header", "cookie"):
+            continue
+        text = str(p)
+        parts.append(text if isinstance(p, int) or _SAFE_FIELD.match(text) else "*")
+    return ".".join(parts) or "request"
+
+
+def validation_fields(errors: Any, *, sanitize: bool) -> dict[str, list[str]]:
+    """Field name -> messages for a ``RequestValidationError``. ``sanitize``: fixed messages and field names that
+    never repeat the input."""
+    fields: dict[str, list[str]] = {}
+    for err in errors:
+        if sanitize:
+            name = _safe_field_name(tuple(err.get("loc", ())))
+            msg = _SAFE_MESSAGES.get(str(err.get("type", "")), "isn't valid")
+        else:
+            name = _field_name(tuple(err.get("loc", ())))
+            msg = str(err.get("msg", "invalid value")).removeprefix("Value error, ")
+        bucket = fields.setdefault(name, [])
+        if msg not in bucket:
+            bucket.append(msg)
+    return fields
+
+
 def install_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(SonaraError)
     async def _sonara_error(request: Request, exc: SonaraError) -> JSONResponse:
@@ -190,11 +257,8 @@ def install_error_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(RequestValidationError)
     async def _validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
-        fields: dict[str, list[str]] = {}
-        for err in exc.errors():
-            msg = str(err.get("msg", "invalid value"))
-            msg = msg.removeprefix("Value error, ")
-            fields.setdefault(_field_name(tuple(err.get("loc", ()))), []).append(msg)
+        sanitize = request.url.path.startswith(SANITIZED_VALIDATION_PREFIXES)
+        fields = validation_fields(exc.errors(), sanitize=sanitize)
         summary = "; ".join(f"{k}: {v[0]}" for k, v in fields.items())
         return JSONResponse(
             error_body("validation_error", summary or "Validation failed", request, {"fields": fields}),

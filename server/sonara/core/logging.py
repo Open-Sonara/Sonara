@@ -107,8 +107,9 @@ def configure_logging(level: str = "INFO", fmt: str = "json") -> None:
     root = logging.getLogger()
     root.handlers[:] = [handler]
     root.setLevel(level)
-    # httpx logs every request URL at INFO; webhook URLs carry their secret in the path.
-    for noisy in ("uvicorn.access", "httpx", "httpcore"):
+    # httpx logs every request URL at INFO; webhook URLs carry their secret in the path. boto3/botocore log signed
+    # requests (headers, presigned URLs) at DEBUG.
+    for noisy in ("uvicorn.access", "httpx", "httpcore", "boto3", "botocore", "s3transfer", "urllib3"):
         logging.getLogger(noisy).setLevel(logging.WARNING)
     for name in ("uvicorn", "uvicorn.error", "celery", "alembic"):
         lg = logging.getLogger(name)

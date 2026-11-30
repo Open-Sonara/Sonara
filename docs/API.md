@@ -62,10 +62,17 @@ Cursor-based. Request: `?limit=50&cursor=<opaque>` (`limit` 1–200, default 50)
 | 409 | `conflict` | Uniqueness or state conflict (e.g. username taken). |
 | 409 | `setup_already_completed` | Setup endpoint called after setup. |
 | 409 | `setup_admin_exists` | First administrator already created. |
+| 409 | `test_required` | Storage: a location can only be enabled within 24 hours of a passing connection test. |
+| 409 | `media_archived` | Storage: the file is in archive storage and must be restored first; `details.reason` is `archived`. |
+| 409 | `not_supported` | Storage: the provider or location can't do this (no buckets, no temporary links, no restore…). |
+| 404, 409, 412, 422, 502, 503 | `storage_*` | Storage errors: `storage_object_not_found` (404), `storage_object_archived`, `storage_quota_exceeded`, `storage_read_only` (409), `storage_precondition_failed` (412), `storage_invalid_key`, `storage_endpoint_not_allowed` (422), `storage_access_denied`, `storage_checksum_mismatch`, `storage_error` (502), `storage_unavailable` (503). Messages never contain credentials. |
 | 422 | `validation_error` | Body/query failed validation; `details.fields` maps field → messages. |
 | 429 | `rate_limited` | Too many attempts; `Retry-After` header set. |
 | 500 | `internal_error` | Unexpected error (logged with request id). |
 | 503 | `service_unavailable` | A dependency (database, Redis) is unavailable. |
+| 503 | `media_unavailable` | Storage: no copy of the file can be read right now; `details.reason` is `unavailable`, `missing` or `budget` (a download limit). A provider outage is never reported as `missing`. |
+
+On `/api/v1/storage/*` routes, `422 validation_error` never repeats what was sent: messages are fixed phrases ("is required", "is too long"), and field names that aren't plain identifiers show as `*`, because request bodies can hold credentials.
 
 ### Deprecated endpoints
 
@@ -418,6 +425,15 @@ Each category exactly once. Locked fields always win. Changing the order re-reso
 ```
 Scheduled backups (`maintenance.backup`); `keep` (1–100) counts scheduled backups only.
 
+**StorageSettings** (`storage`; editable with `storage.manage`)
+```json
+{ "allow_private_endpoints": false, "default_url_expiry_s": 300, "health_check_interval_s": 300,
+  "failure_threshold": 3, "circuit_base_s": 30, "circuit_max_s": 900, "staging_max_gb": 10,
+  "background_fetch_daily_gb": 50, "default_scan_rps": 20, "integrity_daily_sample": 50,
+  "verify_by_readback": true, "remote_backups_include_secret_key": false }
+```
+Sonara Storage (see [Storage](#storage--storagemanage-phase-31)). `allow_private_endpoints` lets providers that also allow it use endpoints on private networks (and plain `http://` there). After `failure_threshold` failed requests in a row a location's circuit opens for `circuit_base_s` seconds, doubling up to `circuit_max_s` (at least `circuit_base_s`) while it keeps failing; locations are probed every `health_check_interval_s`. `staging_max_gb` bounds temporary downloads of remote files; `background_fetch_daily_gb` bounds what analysis, fingerprints and prefetch download per location per day (0: no limit). `verify_by_readback` reads uploads back when the provider can't check a SHA-256 itself. Backups sent to remote locations leave out the secret key unless `remote_backups_include_secret_key`.
+
 **MaintenanceSettings** (`maintenance`)
 ```json
 { "maintenance_mode": false, "message": "", "check_for_updates": false }
@@ -449,9 +465,12 @@ Scheduled backups (`maintenance.backup`); `keep` (1–100) counts scheduled back
   "excluded_patterns": [],
   "created_at": "…", "updated_at": "…",
   "last_scan_started_at": null, "last_scan_completed_at": null,
-  "health": { "exists": true, "readable": true, "writable": false, "free_bytes": 123, "total_bytes": 456 }
+  "health": { "exists": true, "readable": true, "writable": false, "free_bytes": 123, "total_bytes": 456 },
+  "storage": { "location_id": "uuid", "kind": "local", "flavor": "disk", "location_name": "Main library",
+               "health_status": "healthy", "remote": false }
 }
 ```
+`storage` (Phase 31) is the root's storage location. Creating a root creates its local location on the built-in provider "This server" (same name, or "Name (2)" when taken; mode from `read_only`; enabled). `read_only` stays authoritative and the location's mode follows it; deleting the root deletes that location unless something else uses it. Roots on remote locations (`remote: true`, `path` = `storage://<location id>`) come with remote scanning.
 
 - `GET /library/roots` → `{ "items": [LibraryRoot] }`
 - `POST /library/roots` body `{ "name", "path", "read_only": false, "managed": false, "enabled": true, "excluded_patterns": [], "create": false }`. `create: true` creates the directory (inside an allowed base) — used for "create an empty managed library". Rules: path must be inside an allowed library base; must not overlap (be inside or contain) another root; `managed` requires `read_only: false` and a writable directory. → `201 LibraryRoot`. Errors: `400 path_not_allowed`, `409 conflict`, `422`.
@@ -2269,3 +2288,130 @@ Flow notifications use the category `flow` ("Automations"). Their `data`: `kind`
 | Search filters | Structured filters and natural-language queries ("electronic from the 2010s", "unplayed", "flac") as genre, play and quality data become available | 3–6 |
 | Real-time | `GET /events` (SSE) | 5 |
 | Subsonic | `/rest/*` OpenSubsonic compatibility | post-1.0 |
+
+---
+
+## Storage ✅ (`storage.manage`, Phase 31)
+
+Sonara Storage keeps media on more than the server's own disks: S3-compatible services (Amazon S3, Cloudflare R2, Backblaze B2, Wasabi, MinIO, Garage, Google Cloud Storage's XML API, others) and SMB/NFS shares mounted into the container. A **provider** is an account or endpoint with its credentials; a **location** is a place inside it (a bucket and prefix, or a folder). Everything here needs `storage.manage` (administrators) unless noted, and changes are refused to demo guests (`demo_restricted`, feature `outbound`). Credentials are write-only: no response, log line, audit entry or error repeats them.
+
+### Flavors
+`GET /storage/flavors` → `{ "items": [Flavor] }`: the kinds of provider this server can use and the form fields for each.
+```json
+{ "kind": "s3", "flavor": "r2", "label": "Cloudflare R2", "description": "…",
+  "fields": [ { "key": "account_id", "label": "Account ID", "type": "string", "required": true, "placeholder": null,
+                "help": "…", "options": null, "target": "options" },
+              { "key": "secret_access_key", "label": "Secret access key", "type": "secret", "required": true,
+                "placeholder": null, "help": "…", "options": null, "target": "credential" } ],
+  "defaults": { "endpoint_url": null, "region": "auto", "addressing_style": "auto" },
+  "capabilities": ["content_md5", "cors_config", "delete", "head", "list", "multipart_upload", "presigned_urls", "…"],
+  "storage_classes": [ { "name": "STANDARD_IA", "label": "Infrequent Access", "needs_restore": false, "minimum_days": 30 } ],
+  "notes": ["R2 has no versioning and no archive classes; Infrequent Access needs no restore."], "module": null }
+```
+- `type` ∈ `string`, `secret`, `number`, `boolean`, `select`.
+- `target` says where a field's value goes: a provider field (`provider`), `provider.options` (`options`), or the credential (`credential`).
+- `capabilities` are what Sonara assumes before testing; a connection test detects the real ones.
+- Kinds and flavors: `local` (`disk`, `smb`, `nfs`), `s3` (`aws`, `r2`, `b2`, `wasabi`, `minio`, `garage`, `gcs`, `generic`), and `module` (`<module id>:<key>`, from enabled modules).
+
+### Providers and credentials
+**Provider**
+```json
+{ "id": "uuid", "name": "Backblaze", "kind": "s3", "flavor": "b2", "builtin": false,
+  "endpoint_url": null, "region": "us-west-004", "addressing_style": "auto", "allow_private_network": false,
+  "has_ca_certificate": false, "connect_timeout_s": 5, "read_timeout_s": 30, "max_attempts": 3, "options": {},
+  "credential": Credential, "credentials": [Credential], "locations": 2,
+  "last_test_at": "…", "last_test_ok": true, "created_at": "…" }
+```
+**Credential**: `{ "id", "label", "kind": "static"|"env"|"file"|"none"|"module", "state": "pending"|"active"|"retired", "key_hint": "…7QX2", "reference": { "access_key_env"?, "secret_env"?, "access_key_file"?, "secret_file"? }, "created_at", "activated_at", "last_used_at" }`. Never a value: `key_hint` is the access key's last four characters, and `reference` names variables or files.
+
+- `GET /storage/providers` → `{ "items": [Provider] }`. The built-in provider "This server" (local, disk) comes first; it can't be changed or deleted (409).
+- `POST /storage/providers` → `201 Provider`. Body:
+  ```
+  { "name", "kind", "flavor", "endpoint_url"?, "region"?, "addressing_style"?, "allow_private_network"?, "ca_certificate"?,
+    "connect_timeout_s"?, "read_timeout_s"?, "max_attempts"?, "options"?,
+    "credential": { "kind": "static", "access_key_id", "secret_access_key", "session_token"? }
+                | { "kind": "env", "access_key_env", "secret_env" }
+                | { "kind": "file", "access_key_file", "secret_file" }
+                | { "kind": "none" } | { "kind": "module", "values": {} } }
+  ```
+  - S3 providers need a credential (`none` for public buckets); it becomes the active one.
+  - Endpoints are `https://` with no user name, path or query, and every address they resolve to is checked. Loopback, link-local (cloud metadata), multicast and reserved addresses are refused. Private networks (and plain `http://` on them) need both the `storage.allow_private_endpoints` setting and the provider's `allow_private_network`. `SONARA_STORAGE_ALLOW_LOOPBACK` (development and tests only) allows `127.0.0.1`.
+  - Flavors derive their endpoint when they can: R2 from `options.account_id` (or send `endpoint_url` = `https://<account id>.r2.cloudflarestorage.com` yourself), B2 and Wasabi from `region`, AWS uses its regional default. `aws`, `b2` and `wasabi` need `region`; `minio`, `garage` and `generic` need `endpoint_url`.
+  - `ca_certificate` is a PEM certificate to trust instead of turning TLS checks off (Sonara never does that).
+  - `options` accepts `checksum_mode` (`when_required`, the default, or `when_supported`), `payload_signing`, `list_version` (1 or 2), `account_id`, `multipart_threshold_bytes` and `multipart_part_bytes` (5 MiB–5 GiB), and `config` (module adapters).
+  - `env` names are environment variables, not Sonara's own `SONARA_*` settings (`SONARA_STORAGE_*` names are fine). `file` paths must be under `/run/secrets`, the config folder or `SONARA_STORAGE_SECRET_PATHS`. Their values are read when used and never stored.
+  - Audited as `storage.provider.create`.
+- `GET /storage/providers/{id}` → Provider.
+- `PATCH /storage/providers/{id}` takes the same fields without `kind`, `flavor` and `credential` → Provider (`storage.provider.update`; cached connections are dropped).
+- `DELETE /storage/providers/{id}` → `204`, or `409` while it has locations (`details.locations`).
+- `POST /storage/providers/{id}/credentials` body = a credential above plus `label` → `201 Credential`, `pending` (`storage.credential.add`).
+- `POST /storage/providers/{id}/credentials/{cid}/test` → TestReport: the endpoint, the credential, then a listing of the provider's first location (or its buckets).
+- `POST /storage/providers/{id}/credentials/{cid}/activate` → Provider: the credential becomes active and the previous one retires (`storage.credential.activate`). A retired credential can't be activated again (409).
+- `DELETE /storage/providers/{id}/credentials/{cid}` → `204` for a pending or retired credential, `409` for the active one (`storage.credential.delete`).
+- `GET /storage/providers/{id}/buckets` → `{ "items": [{ "name", "created_at" }] }`; `409 not_supported` for providers without buckets and for credentials that may not list them (type the bucket's name instead).
+
+### Locations
+**Location**
+```json
+{ "id": "uuid", "name": "B2 archive", "purpose": "general", "provider": { "id": "uuid", "name": "Backblaze", "kind": "s3", "flavor": "b2" },
+  "bucket": "my-music", "prefix": "sonara/", "base_path": null, "mode": "read_write", "enabled": true,
+  "quota_bytes": null, "priority": 100, "tier": "cold", "media_types": ["audio", "lossless"], "storage_class": null,
+  "streaming_mode": "proxied", "url_expiry_s": 300, "max_concurrency": 4, "requests_per_second": null,
+  "cache_policy": "default", "fetch_for_analysis": true,
+  "pricing": { "currency": "USD", "per_gb_month": 0.006 }, "thresholds": {},
+  "background_restricted": false, "restricted_reason": null,
+  "health": { "status": "healthy", "checked_at": "…", "error": null, "unavailable_since": null },
+  "capabilities": { "list": true, "presigned_urls": true, "checksum_sha256": false, "…": false },
+  "used_bytes": 123456, "object_count": 42, "usage_checked_at": "…",
+  "library_root": null, "events": { "enabled": false, "configured": false },
+  "last_test_at": "…", "last_test_ok": true, "created_at": "…" }
+```
+- `purpose`: a `library` location holds exactly one library root (`library_root`); `general` ones hold copies, backups and artwork.
+- `health.status` ∈ `unknown`, `healthy`, `degraded`, `unavailable`. An open circuit shows as `unavailable` at once.
+- `capabilities` lists every capability: the flavor's declared set, changed by what connection tests detected.
+
+Routes:
+- `GET /storage/locations?purpose=library|general` → `{ "items": [Location] }`, by priority, then name.
+- `POST /storage/locations` → `201 Location`, always **disabled**. Body `{ "provider_id", "name", "purpose"?, "bucket"?, "prefix"?, "base_path"?, "mode"?, "quota_bytes"?, "priority"?, "tier"?, "media_types"?, "storage_class"?, "streaming_mode"?, "url_expiry_s"?, "max_concurrency"?, "requests_per_second"?, "cache_policy"?, "fetch_for_analysis"?, "pricing"?, "thresholds"? }`:
+  - `priority` 0–10000 (lower is preferred); `tier` ∈ `hot`, `warm`, `cold`, `archive`; `media_types` are content types (empty: all); `storage_class` is one of the flavor's classes; `streaming_mode` ∈ `proxied`, `direct`, `auto`; `url_expiry_s` 30–604800; `max_concurrency` 1–64; `cache_policy` ∈ `default`, `always`, `never`.
+  - `pricing`: `{ "currency", "per_gb_month", "per_gb_egress", "per_gb_ingress", "per_1k_class_a", "per_1k_class_b", "minimum_storage_days" }`. `thresholds`: `{ "monthly_cost_warning", "daily_egress_gb_limit", "restrict_background" }`. All optional.
+  - S3 locations need `bucket`; two locations in one bucket can't have overlapping prefixes.
+  - Local locations need `base_path`: an existing folder inside a library base, the data folder or `SONARA_STORAGE_LOCAL_BASES`. It can't be the data folder itself, and it never overlaps a library, another location, or Sonara's config, cache, artwork or backup folders (a copy inside a library would be scanned as new music).
+  - `purpose: "library"` comes from adding a library, not from this route.
+  - Audited as `storage.location.create`.
+- `GET /storage/locations/{id}` → Location.
+- `PATCH /storage/locations/{id}` takes the same fields without `provider_id` → Location (`storage.location.update`). Changing `bucket`, `prefix` or `base_path` disables the location until it's tested again, and is refused (409, `details.references`) while files are stored there. A location holding a library can't move, change `mode` (change the library's `read_only` instead) or stop being a library location.
+- `DELETE /storage/locations/{id}` → `204`, or `409` with `details.references: { library_root, copies, cache_entries, rules, jobs, videos, artwork, backups, archives }` while anything uses it. `library_root` is `{ "id", "name" }` or null; the others are counts (`jobs`: unfinished jobs).
+- `POST /storage/locations/{id}/test` → TestReport. The result is recorded on the location and in its health history, and detected capabilities are stored.
+- `POST /storage/test` body `{ "provider": ProviderIn with its credential, "location": LocationIn without provider_id }` → TestReport for a provider and location that aren't saved. Nothing is stored and the test objects are removed.
+- `POST /storage/locations/{id}/enable` → Location; `409 test_required` unless the last test passed within 24 hours.
+- `POST /storage/locations/{id}/disable` → Location; `409` for a location holding a library (disable the library instead). Both audited (`storage.location.enable|disable`).
+- `GET /storage/locations/{id}/health?days=7` (1–30) → `{ "items": [{ "checked_at", "ok", "latency_ms", "error_kind", "message" }] }`, newest first: probes, connection tests and circuit transitions, kept 30 days.
+- `POST /storage/locations/{id}/usage/refresh` → Location. Recomputes `used_bytes` and `object_count` (a library folder counts its audio files; anything else is listed), records today's snapshot and checks the quota: `storage.quota_exceeded` and a notification, once per crossing.
+- `GET /storage/locations/{id}/browse?prefix=&cursor=` → `{ "prefixes": ["Artist/"], "objects": [{ "key", "size", "last_modified" }], "cursor": null }`: one level of the location (keys relative to its prefix, 200 objects a page), for choosing a prefix.
+- `POST /storage/locations/{id}/events-token` → `{ "url" }`: the address a provider sends bucket notifications to (`SONARA_PUBLIC_URL` + `/api/v1/storage/locations/{id}/events?token=…`). It's shown once; only a hash is kept, and a new one replaces the old.
+- `POST /storage/locations/{id}/cors` → `{ "ok", "detail" }`. Lets the bucket answer GET and HEAD (with `Range`) from `SONARA_PUBLIC_URL`'s origin, for direct streaming with Web Audio, keeping the bucket's other CORS rules. `ok: false` says why when the provider can't, the location is read-only, or `SONARA_PUBLIC_URL` isn't set.
+- `GET /storage/media-origins` (any signed-in user) → `{ "origins": ["https://my-music.s3.eu-west-1.amazonaws.com"] }`: the origins direct streaming would send browsers to, for the gateway's `SONARA_CSP_MEDIA_ORIGINS`.
+
+### Connection tests
+**TestReport**
+```json
+{ "ok": true, "latency_ms": 412,
+  "steps": [ { "key": "endpoint", "label": "Check the endpoint", "ok": true, "skipped": false, "detail": null, "duration_ms": 3 },
+             { "key": "credentials", "label": "Read the credentials", "ok": true, "skipped": false, "detail": null, "duration_ms": 0 } ],
+  "capabilities": { "list": true, "presigned_urls": true, "versioning": false, "checksum_sha256": false },
+  "problems": [], "warnings": [] }
+```
+Steps run in order and stop at the first failure that makes the rest meaningless:
+1. `endpoint` (S3) or `folder` (local): the address or folder is allowed.
+2. `credentials`: the credential can be read.
+3. `list`: a one-object listing.
+4. `write`: a 64 KiB test object under `.sonara-test/` (read-write locations).
+5. `head`: its details; the size matches.
+6. `range`: bytes 1000–1999 match.
+7. `presign` (S3): a temporary link fetched with a `Range` header returns the right bytes.
+8. `copy`: a server-side copy.
+9. `delete`: both test objects are removed.
+10. Detected without a step: versioning, CORS, multipart uploads, conditional writes, SHA-256 and Content-MD5 validation.
+
+Read-only locations skip steps 4–9 (reported as skipped). A temporary link that doesn't work isn't a failure: it's a warning and `presigned_urls: false`, and streaming stays proxied.

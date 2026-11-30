@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import date, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import (
     BigInteger,
@@ -26,6 +26,9 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from sonara.db.base import Base, CreatedAt, Timestamps, UUIDPrimaryKey
 
+if TYPE_CHECKING:
+    from sonara.models.storage import StorageLocation
+
 
 class LibraryRoot(UUIDPrimaryKey, Timestamps, Base):
     """A directory tree Sonara indexes. Read-only roots are never written to."""
@@ -43,6 +46,14 @@ class LibraryRoot(UUIDPrimaryKey, Timestamps, Base):
     organization_template: Mapped[str | None] = mapped_column(Text)
     last_scan_started_at: Mapped[datetime | None]
     last_scan_completed_at: Mapped[datetime | None]
+    # Phase 31: where the root's files are (a local location for a folder, or a remote one: path is then
+    # "storage://<location id>"). One location backs at most one root.
+    storage_location_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("storage_locations.id", ondelete="RESTRICT"), unique=True, nullable=False
+    )
+
+    # Loaded on access (not joined): audio files join their root on every load, and most code never needs this.
+    storage_location: Mapped[StorageLocation] = relationship(lazy="select")
 
     __table_args__ = (CheckConstraint("NOT (read_only AND managed)", name="managed_requires_writable"),)
 
@@ -57,6 +68,10 @@ class Artwork(UUIDPrimaryKey, CreatedAt, Base):
     width: Mapped[int] = mapped_column(Integer, nullable=False)
     height: Mapped[int] = mapped_column(Integer, nullable=False)
     storage_path: Mapped[str] = mapped_column(Text, nullable=False)
+    # Phase 31: NULL means the artwork folder; otherwise the storage location holding it (read through the cache).
+    storage_location_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("storage_locations.id", ondelete="RESTRICT")
+    )
     thumbnail_sizes: Mapped[list[int]] = mapped_column(
         ARRAY(Integer), nullable=False, server_default=text("'{}'::integer[]")
     )
@@ -261,6 +276,10 @@ class AudioFile(UUIDPrimaryKey, Base):
     size_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
     mtime: Mapped[datetime] = mapped_column(nullable=False)
     content_hash: Mapped[bytes | None] = mapped_column(LargeBinary(32))
+    # Phase 31, remote roots: the object's ETag and version (opaque; an ETag is never a checksum). For remote files
+    # mtime holds the object's LastModified.
+    object_etag: Mapped[str | None] = mapped_column(String(200))
+    object_version: Mapped[str | None] = mapped_column(String(200))
     codec: Mapped[str] = mapped_column(String(24), nullable=False)
     container: Mapped[str] = mapped_column(String(24), nullable=False)
     bitrate_kbps: Mapped[int | None] = mapped_column(Integer)

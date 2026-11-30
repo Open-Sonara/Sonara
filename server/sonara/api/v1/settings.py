@@ -31,6 +31,7 @@ _GROUP_PERMISSIONS = {
     "compilations": "library.manage",
     "discovery": "acquisition.manage",
     "flow": "flow.manage",
+    "storage": "storage.manage",
 }
 
 
@@ -138,6 +139,10 @@ def put_one(
         from sonara.services.flow import intake
 
         intake.settings_changed(db)
+    if group == "storage":
+        from sonara.services.storage import config as storage_config
+
+        storage_config.invalidate()
     if group in _SETUP_STEP_FOR_GROUP:
         setup_service.mark_step(db, _SETUP_STEP_FOR_GROUP[group])
     audit.record(

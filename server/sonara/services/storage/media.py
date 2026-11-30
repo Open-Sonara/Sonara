@@ -1,0 +1,621 @@
+"""The audio access layer (contract §7): where an audio file's bytes are and how to get at them.
+
+An ``AudioFile``'s **primary copy** is its library root's location plus ``relative_path``. Extra copies are
+``media_asset_locations`` rows; the local cache is ``cache_entries``. None of them is ever another AudioFile or
+Track. For a local root (a folder), everything here behaves exactly as before: the path is
+``safe_join(root.path, relative_path)`` and nothing touches the network.
+
+Base functions (core): :func:`copies`, :func:`availability`, :func:`availability_map`, :func:`local_file`,
+:func:`open_reader`, :func:`store_new`, :func:`write_sidecar`. The scan and stream builders extend this module by
+adding functions, never by changing these.
+
+``MediaUnavailable`` answers HTTP 503 ``media_unavailable`` (``details.reason``: ``unavailable``, ``missing`` or
+``budget``) or 409 ``media_archived`` for files that need a restore first. Unavailable is never "missing": a
+provider outage doesn't mark files missing.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import logging
+import os
+import shutil
+import threading
+import time
+import uuid
+from collections.abc import Collection, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path, PurePosixPath
+from typing import Any, BinaryIO, Literal
+
+from sqlalchemy import exists, func, select
+from sqlalchemy.orm import Session
+
+from sonara.core.errors import PathNotAllowed, SonaraError
+from sonara.core.paths import safe_join, sanitize_component
+from sonara.models import (
+    AudioFile,
+    LibraryRoot,
+    MediaAssetLocation,
+    StorageLocation,
+    StorageProvider,
+)
+from sonara.services.storage import cache, config, flavors, health, objects, registry, usage
+from sonara.services.storage.base import (
+    ObjectArchived,
+    ObjectNotFound,
+    PreconditionFailed,
+    ProviderUnavailable,
+    ReadOnlyLocation,
+    StorageError,
+    validate_key,
+)
+
+logger = logging.getLogger("sonara.storage.media")
+
+REMOTE_ROOT_PREFIX = "storage://"
+CopyRole = Literal["primary", "secondary", "backup", "replica", "archive", "cache"]
+Availability = Literal["available", "cached", "unavailable", "archived", "missing"]
+# Purposes whose downloads count against storage.background_fetch_daily_gb and honour fetch_for_analysis.
+BACKGROUND_PURPOSES = frozenset({"analysis", "fingerprint", "recognition", "prefetch", "waveform"})
+ANALYSIS_PURPOSES = frozenset({"analysis", "fingerprint", "recognition", "waveform"})
+
+
+class MediaUnavailable(SonaraError):
+    """No copy of the file can be read right now. ``reason``: unavailable, archived, missing or budget."""
+
+    status_code, code = 503, "media_unavailable"
+
+    def __init__(
+        self, reason: str, message: str | None = None, *, restore: dict[str, Any] | None = None
+    ) -> None:
+        defaults = {
+            "unavailable": "This file is unavailable right now: its storage can't be reached.",
+            "archived": "This file is in archive storage and has to be restored before it can be played.",
+            "missing": "This file is missing.",
+            "budget": "This file can't be downloaded right now (a download limit was reached).",
+        }
+        details: dict[str, Any] = {"reason": reason}
+        if restore is not None:
+            details["restore"] = restore
+        super().__init__(message or defaults.get(reason, defaults["unavailable"]), details=details)
+        self.reason = reason
+        if reason == "archived":
+            self.status_code, self.code = 409, "media_archived"
+
+
+@dataclass(frozen=True)
+class Copy:
+    location: StorageLocation
+    key: str
+    role: CopyRole
+    local_path: Path | None  # set for local locations and cache entries
+    size: int | None
+    etag: str | None
+    version: str | None
+    archived: bool
+    preferred: bool
+    healthy: bool = True  # local copies are always "healthy" here: readers check the file itself
+    state: str = "present"
+    copy_id: uuid.UUID | None = None  # the media_asset_locations row (None for the primary and the cache)
+
+    @property
+    def remote(self) -> bool:
+        return self.local_path is None
+
+    @property
+    def readable(self) -> bool:
+        return self.healthy and not self.archived and self.state == "present"
+
+
+@dataclass(frozen=True)
+class StoredObject:
+    relative_path: str
+    size: int
+    mtime: datetime
+    etag: str | None
+    version: str | None
+    sha256: bytes | None
+
+
+# --- roots and locations --------------------------------------------------------------------------------------------
+
+
+def is_remote_root(root: LibraryRoot) -> bool:
+    """A root on a remote location (its ``path`` is ``storage://<location id>``, never a filesystem path)."""
+    return root.path.startswith(REMOTE_ROOT_PREFIX)
+
+
+def remote_root_path(location_id: uuid.UUID) -> str:
+    return f"{REMOTE_ROOT_PREFIX}{location_id}"
+
+
+def root_location(db: Session, root: LibraryRoot) -> StorageLocation:
+    location = db.get(StorageLocation, root.storage_location_id)
+    if location is None:  # the FK makes this impossible; keep the error explicit
+        raise StorageError("This library has no storage location.")
+    return location
+
+
+def _provider(db: Session, location: StorageLocation) -> StorageProvider | None:
+    return db.get(StorageProvider, location.provider_id)
+
+
+def _is_local(db: Session, location: StorageLocation) -> bool:
+    provider = _provider(db, location)
+    return provider is not None and provider.kind == "local"
+
+
+def _healthy(db: Session, location: StorageLocation) -> bool:
+    """Remote locations: enabled, circuit closed and not marked unavailable."""
+    return location.enabled and location.health_status != "unavailable" and not health.is_open(location.id)
+
+
+def _archived_class(db: Session, location: StorageLocation, storage_class: str | None) -> bool:
+    provider = _provider(db, location)
+    spec = flavors.get(provider.kind, provider.flavor) if provider else None
+    return bool(spec and spec.needs_restore(storage_class))
+
+
+_remote_flag: tuple[float, bool] | None = None
+_remote_lock = threading.Lock()
+REMOTE_FLAG_TTL_S = 30.0
+
+
+def remote_enabled(db: Session) -> bool:
+    """Whether any enabled non-local location exists (cached per process for 30 s). Local-only servers skip all
+    remote work on the strength of this one cheap check."""
+    global _remote_flag
+    with _remote_lock:
+        if _remote_flag is not None and time.monotonic() - _remote_flag[0] < REMOTE_FLAG_TTL_S:
+            return _remote_flag[1]
+    value = bool(db.scalar(select(exists().where(
+        StorageLocation.enabled.is_(True), StorageLocation.provider_id == StorageProvider.id,
+        StorageProvider.kind != "local"))))  # fmt: skip
+    with _remote_lock:
+        _remote_flag = (time.monotonic(), value)
+    return value
+
+
+def invalidate_remote_flag() -> None:
+    global _remote_flag
+    with _remote_lock:
+        _remote_flag = None
+
+
+# --- copies and availability --------------------------------------------------------------------------------------
+
+
+def _primary(db: Session, audio: AudioFile) -> Copy:
+    root = audio.library_root
+    location = root_location(db, root)
+    local = not is_remote_root(root)
+    path: Path | None = None
+    if local:
+        try:
+            path = safe_join(Path(root.path), audio.relative_path)
+        except PathNotAllowed:
+            path = None
+    return Copy(location=location, key=audio.relative_path, role="primary", local_path=path, size=audio.size_bytes,
+                etag=audio.object_etag, version=audio.object_version,
+                archived=not local and _archived_class(db, location, location.storage_class), preferred=False,
+                healthy=True if local else _healthy(db, location),
+                state="present" if audio.status == "present" and (path is not None or not local) else "missing")  # fmt: skip
+
+
+def _secondary(db: Session, audio: AudioFile) -> list[Copy]:
+    rows = db.scalars(select(MediaAssetLocation).where(
+        MediaAssetLocation.asset_type == "audio", MediaAssetLocation.asset_id == audio.id,
+        MediaAssetLocation.state.in_(("present", "archived", "restoring"))))  # fmt: skip
+    out: list[Copy] = []
+    for row in rows:
+        location = db.get(StorageLocation, row.location_id)
+        if location is None:
+            continue
+        local = _is_local(db, location)
+        path = None
+        if local and location.base_path:
+            try:
+                path = safe_join(Path(location.base_path), row.object_key)
+            except PathNotAllowed:
+                continue
+        archived = row.state in ("archived", "restoring") or _archived_class(db, location, row.storage_class)
+        if (
+            row.restore_expires_at is not None
+            and row.restore_expires_at > datetime.now(UTC)
+            and row.state == "present"
+        ):
+            archived = False
+        out.append(Copy(location=location, key=row.object_key, role=row.role,  # type: ignore[arg-type]
+                        local_path=path, size=row.size_bytes, etag=row.etag, version=row.object_version,
+                        archived=archived, preferred=row.preferred_for_streaming,
+                        healthy=location.enabled and (local or _healthy(db, location)) and row.verify_ok is not False,
+                        state="present", copy_id=row.id))  # fmt: skip
+    return out
+
+
+def copies(
+    db: Session, audio: AudioFile, *, purpose: Literal["stream", "read", "verify"] = "read"
+) -> list[Copy]:
+    """Every copy of an audio file, best first.
+
+    For ``stream``/``read``: the preferred streaming copy (if healthy), then the cache (ready and fresh), then the
+    primary (if healthy and not archived), then other present copies by location priority, then backup copies;
+    unhealthy and archived copies go last (readers skip them). ``verify`` lists the primary and the stored copies in
+    that order, without the cache."""
+    primary = _primary(db, audio)
+    others = _secondary(db, audio)
+    if purpose == "verify":
+        return [primary, *sorted(others, key=lambda c: (c.location.priority, c.location.name))]
+    cached: list[Copy] = []
+    if primary.remote:
+        path = cache.lookup(db, "audio", audio.id, source_etag=audio.object_etag)
+        if path is not None:
+            cached.append(Copy(location=primary.location, key=primary.key, role="cache", local_path=path,
+                               size=audio.size_bytes, etag=audio.object_etag, version=audio.object_version,
+                               archived=False, preferred=False))  # fmt: skip
+    preferred = [c for c in others if c.preferred and c.readable]
+    rest = [c for c in others if c not in preferred]
+    regular = sorted(
+        (c for c in rest if c.readable and c.role != "backup"),
+        key=lambda c: (c.location.priority, c.location.name),
+    )
+    backups = sorted(
+        (c for c in rest if c.readable and c.role == "backup"),
+        key=lambda c: (c.location.priority, c.location.name),
+    )
+    unreadable = [c for c in rest if not c.readable]
+    head = [primary] if primary.readable else []
+    tail = [] if primary.readable else [primary]
+    return [*preferred, *cached, *head, *regular, *backups, *tail, *unreadable]
+
+
+def _local_exists(path: Path | None) -> bool:
+    return path is not None and path.is_file()
+
+
+def availability(db: Session, audio: AudioFile) -> Availability:
+    """``available`` (a copy can be read), ``cached`` (only the local cache can), ``archived`` (only copies that need a
+    restore), ``unavailable`` (copies exist but can't be reached now) or ``missing``."""
+    found = copies(db, audio, purpose="read")
+    readable = [c for c in found if c.readable]
+    if readable:
+        return (
+            "cached"
+            if readable[0].role == "cache" and all(c.role == "cache" for c in readable)
+            else "available"
+        )
+    if any(c.archived and c.healthy for c in found):
+        return "archived"
+    if audio.status == "missing" and not any(c.role != "primary" for c in found):
+        return "missing"
+    return "unavailable"
+
+
+def availability_map(db: Session, audio_file_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, str]:
+    """Availability of many files in one query (track lists). Returns ``{}`` when no remote location is enabled:
+    callers then fall back to ``track.available`` (local-only servers pay one cached check, nothing else)."""
+    ids = list(dict.fromkeys(audio_file_ids))
+    if not ids or not remote_enabled(db):
+        return {}
+    copy_loc = StorageLocation.__table__.alias("copy_loc")
+    present_copy = (
+        select(func.count()).select_from(MediaAssetLocation)
+        .join(copy_loc, copy_loc.c.id == MediaAssetLocation.location_id)
+        .where(MediaAssetLocation.asset_type == "audio", MediaAssetLocation.asset_id == AudioFile.id,
+               MediaAssetLocation.state == "present", MediaAssetLocation.verify_ok.is_not(False),
+               copy_loc.c.enabled.is_(True), copy_loc.c.health_status != "unavailable")
+        .correlate(AudioFile).scalar_subquery()
+    )  # fmt: skip
+    archived_copy = (
+        select(func.count()).select_from(MediaAssetLocation)
+        .where(MediaAssetLocation.asset_type == "audio", MediaAssetLocation.asset_id == AudioFile.id,
+               MediaAssetLocation.state.in_(("archived", "restoring")))
+        .correlate(AudioFile).scalar_subquery()
+    )  # fmt: skip
+    rows = db.execute(
+        select(AudioFile.id, AudioFile.status, LibraryRoot.path, StorageLocation.id, StorageLocation.enabled,
+               StorageLocation.health_status, present_copy, archived_copy)
+        .join(LibraryRoot, LibraryRoot.id == AudioFile.library_root_id)
+        .join(StorageLocation, StorageLocation.id == LibraryRoot.storage_location_id)
+        .where(AudioFile.id.in_(ids))
+    ).all()  # fmt: skip
+    open_cache: dict[uuid.UUID, bool] = {}
+    out: dict[uuid.UUID, str] = {}
+    for file_id, status, root_path, loc_id, enabled, health_status, n_copies, n_archived in rows:
+        remote = str(root_path).startswith(REMOTE_ROOT_PREFIX)
+        if remote:
+            if loc_id not in open_cache:
+                open_cache[loc_id] = health.is_open(loc_id)
+            primary_ok = (
+                enabled and health_status != "unavailable" and not open_cache[loc_id] and status == "present"
+            )
+        else:
+            primary_ok = status == "present"
+        if primary_ok or n_copies:
+            out[file_id] = "available"
+        elif n_archived:
+            out[file_id] = "archived"
+        elif status == "missing":
+            out[file_id] = "missing"
+        else:
+            out[file_id] = "unavailable"
+    return out
+
+
+def _reason(found: list[Copy], audio: AudioFile) -> str:
+    if any(c.archived and c.healthy for c in found):
+        return "archived"
+    if audio.status == "missing" and not any(c.role != "primary" for c in found):
+        return "missing"
+    return "unavailable"
+
+
+# --- reading ------------------------------------------------------------------------------------------------------
+
+
+def _staging_used(directory: Path) -> int:
+    total = 0
+    if not directory.is_dir():
+        return 0
+    for dirpath, _dirs, files in os.walk(directory):
+        for name in files:
+            with contextlib.suppress(OSError):
+                total += (Path(dirpath) / name).stat().st_size
+    return total
+
+
+def _staging_name(key: str) -> str:
+    return sanitize_component(PurePosixPath(key).name, fallback="audio")
+
+
+@contextmanager
+def local_file(
+    db: Session, audio: AudioFile, *, purpose: str, allow_fetch: bool = True, max_bytes: int | None = None
+) -> Iterator[Path]:
+    """A local path to the audio's bytes for as long as the ``with`` block runs.
+
+    A local primary (or local copy) is used in place; a cached copy is used from the cache; otherwise the file is
+    downloaded into ``data_dir/cache/staging`` (bounded by ``storage.staging_max_gb``), or into the cache when the
+    location's cache policy says so, and removed afterwards. Background purposes (analysis, fingerprints,
+    recognition, prefetch) honour the location's ``fetch_for_analysis`` and the daily fetch budget. Raises
+    :class:`MediaUnavailable` when nothing works."""
+    found = copies(db, audio, purpose="read")
+    for c in found:
+        if c.local_path is not None and c.readable and _local_exists(c.local_path):
+            if c.role == "cache":
+                cache.record_access(db, "audio", audio.id)
+            yield c.local_path
+            return
+    remote = [c for c in found if c.remote and c.readable]
+    if not remote or not allow_fetch:
+        raise MediaUnavailable(_reason(found, audio) if not remote else "unavailable")
+    settings = config.settings(db)
+    background = purpose in BACKGROUND_PURPOSES
+    reason, message = "unavailable", None
+    for c in remote:
+        location = c.location
+        size = int(c.size or audio.size_bytes or 0)
+        if background and purpose in ANALYSIS_PURPOSES and not location.fetch_for_analysis:
+            reason, message = "budget", f"“{location.name}” doesn't allow downloads for analysis."
+            continue
+        if max_bytes is not None and size > max_bytes:
+            raise MediaUnavailable("budget", "This file is larger than this task downloads.")
+        budget = settings.background_fetch_daily_gb * 1024**3
+        if background and budget and usage.fetched_today(location.id) + size > budget:
+            reason, message = (
+                "budget",
+                f"Today's background download limit for “{location.name}” was reached.",
+            )
+            continue
+        if cache.wants_cache(db, location):
+            entry = cache.ensure(db, audio, reason=purpose, wait=True)
+            if entry is not None and entry.state == "ready":
+                path = config.cache_dir() / entry.relative_path
+                if path.is_file():
+                    yield path
+                    return
+        staging = config.staging_dir()
+        if _staging_used(staging) + size > settings.staging_max_gb * 1024**3:
+            raise MediaUnavailable(
+                "budget", "The staging folder for remote files is full; try again shortly."
+            )
+        workdir = staging / uuid.uuid4().hex
+        workdir.mkdir(parents=True, exist_ok=True)
+        target = workdir / _staging_name(c.key)
+        try:
+            objects.get_to_file(db, location, c.key, target, foreground=not background)
+        except ObjectArchived:
+            shutil.rmtree(workdir, ignore_errors=True)
+            reason, message = "archived", None
+            continue
+        except StorageError as exc:
+            shutil.rmtree(workdir, ignore_errors=True)
+            logger.info("remote copy couldn't be downloaded",
+                        extra={"audio_file_id": str(audio.id), "location_id": str(location.id), "error": exc.code})  # fmt: skip
+            continue
+        if background:
+            usage.add_fetched(location.id, size)
+        try:
+            yield target
+        finally:
+            adopted = None
+            if target.exists() and cache.wants_cache(db, location):
+                with contextlib.suppress(Exception):
+                    adopted = cache.adopt(db, audio, target, reason=purpose)
+            if adopted is None or target.exists():
+                shutil.rmtree(workdir, ignore_errors=True)
+        return
+    raise MediaUnavailable(reason, message)
+
+
+def open_reader(db: Session, audio: AudioFile) -> BinaryIO:
+    """A seekable binary file object over the first readable copy: an open file for local copies, a
+    :class:`RangeReader` (ranged reads, a few blocks at a time) for remote ones. The caller closes it."""
+    from sonara.services.storage.rangeio import RangeReader
+
+    found = copies(db, audio, purpose="read")
+    for c in found:
+        if c.local_path is not None and c.readable and _local_exists(c.local_path):
+            return c.local_path.open("rb")
+    for c in found:
+        if c.remote and c.readable:
+            adapter = registry.adapter_for(db, c.location, foreground=True)
+            reader = RangeReader(adapter, c.key, size=c.size if c.size else None)
+            return io.BufferedReader(reader, buffer_size=reader.block_size)
+    raise MediaUnavailable(_reason(found, audio))
+
+
+# --- writing ------------------------------------------------------------------------------------------------------
+
+
+def _utc(ts: float) -> datetime:
+    return datetime.fromtimestamp(int(ts), UTC)
+
+
+def _numbered(relative: str, counter: int) -> str:
+    stem, dot, ext = relative.rpartition(".")
+    if not dot or "/" in ext:
+        return f"{relative} ({counter})"
+    return f"{stem} ({counter}){dot}{ext}"
+
+
+def _place_local(source: Path, target: Path, *, move: bool) -> None:
+    """Move or copy into a local library without ever exposing a partial file at the final path."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if move:
+        try:
+            os.replace(source, target)  # same filesystem: atomic
+            return
+        except OSError:
+            pass
+    temp = target.with_name(f".{target.name}.{uuid.uuid4().hex}.partial")
+    try:
+        shutil.copy2(source, temp)
+        with open(temp, "r+b") as fh:  # Windows can only fsync handles opened for writing
+            os.fsync(fh.fileno())
+        os.replace(temp, target)
+    finally:
+        with contextlib.suppress(FileNotFoundError):
+            temp.unlink()
+    if move:
+        source.unlink(missing_ok=True)
+
+
+def store_new(
+    db: Session,
+    root: LibraryRoot,
+    relative: str,
+    source: Path,
+    *,
+    move: bool,
+    content_type: str | None = None,
+    sha256: bytes | None = None,
+) -> StoredObject:
+    """Put a new file into a library root under ``relative`` (made unique with " (2)", " (3)"… when taken).
+
+    Local roots behave as before (atomic move or copy, fsync). Remote roots upload, verify, and delete the source only
+    when ``move`` and the upload verified. Read-only roots and full locations are refused."""
+    if root.read_only:
+        raise ReadOnlyLocation(f"The library “{root.name}” is read-only.")
+    validate_key(relative.replace("\\", "/"))
+    relative = relative.replace("\\", "/")
+    if not is_remote_root(root):
+        from sonara.services.library.organize import unique_path
+
+        base = Path(root.path)
+        rel = unique_path(base, relative)
+        target = safe_join(base, rel)
+        _place_local(source, target, move=move)
+        st = target.stat()
+        return StoredObject(relative_path=rel, size=st.st_size, mtime=_utc(st.st_mtime), etag=None, version=None,
+                            sha256=sha256)  # fmt: skip
+    location = root_location(db, root)
+    if location.mode == "read_only":
+        raise ReadOnlyLocation(f"The location “{location.name}” is read-only.", location_id=location.id)
+    if not location.enabled:
+        raise ProviderUnavailable(f"The location “{location.name}” is disabled.", location_id=location.id)
+    adapter = registry.adapter_for(db, location)
+    digest = sha256 or objects.sha256_file(source)
+    candidate, counter = relative, 2
+    for _ in range(100):
+        try:
+            adapter.head(candidate)
+        except ObjectNotFound:
+            try:
+                result = objects.put_file(db, location, candidate, source, content_type=content_type, sha256=digest,
+                                          if_none_match=True, adapter=adapter)  # fmt: skip
+            except PreconditionFailed:
+                pass  # someone took the name meanwhile: try the next one
+            else:
+                if move:
+                    source.unlink(missing_ok=True)
+                return StoredObject(relative_path=candidate, size=result.info.size, mtime=result.info.last_modified,
+                                    etag=result.info.etag, version=result.info.version, sha256=result.sha256)  # fmt: skip
+        candidate = _numbered(relative, counter)
+        counter += 1
+    raise PreconditionFailed("No free name was found for this file.", location_id=location.id)
+
+
+def sidecar_key(audio: AudioFile, suffix: str) -> str:
+    return str(PurePosixPath(audio.relative_path).with_suffix(suffix))
+
+
+def write_sidecar(db: Session, audio: AudioFile, suffix: str, data: bytes) -> bool:
+    """Write ``<audio name><suffix>`` (e.g. ``.lrc``) next to the audio. Managed, writable roots only; never
+    overwrites an existing file. Returns whether it was written."""
+    root = audio.library_root
+    if not root.managed or root.read_only:
+        return False
+    key = sidecar_key(audio, suffix)
+    if not is_remote_root(root):
+        try:
+            target = safe_join(Path(root.path), key)
+            fd = os.open(target, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+        except FileExistsError:
+            return False
+        except (PathNotAllowed, OSError) as exc:
+            logger.info("sidecar not written", extra={"audio_file_id": str(audio.id), "reason": str(exc)})
+            return False
+        try:
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(data)
+        except OSError:
+            target.unlink(missing_ok=True)
+            return False
+        return True
+    location = root_location(db, root)
+    if location.mode == "read_only" or not location.enabled:
+        return False
+    try:
+        registry.adapter_for(db, location).write_stream(key, [data], size=len(data), if_none_match=True)
+    except PreconditionFailed:
+        return False
+    except StorageError as exc:
+        logger.info("sidecar not written", extra={"audio_file_id": str(audio.id), "reason": exc.code})
+        return False
+    return True
+
+
+__all__ = [
+    "BACKGROUND_PURPOSES",
+    "REMOTE_ROOT_PREFIX",
+    "Copy",
+    "MediaUnavailable",
+    "StoredObject",
+    "availability",
+    "availability_map",
+    "copies",
+    "invalidate_remote_flag",
+    "is_remote_root",
+    "local_file",
+    "open_reader",
+    "remote_enabled",
+    "remote_root_path",
+    "root_location",
+    "store_new",
+    "write_sidecar",
+]

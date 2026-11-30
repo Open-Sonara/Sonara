@@ -194,6 +194,7 @@ def cmd_relocate(args: argparse.Namespace) -> int:
     from sonara.db.session import session_scope
     from sonara.models import LibraryRoot
     from sonara.services import audit
+    from sonara.services.storage import locations as storage_locations
 
     old = PurePosixPath(args.from_path.replace("\\", "/").rstrip("/") or "/")
     new = PurePosixPath(args.to_path.replace("\\", "/").rstrip("/") or "/")
@@ -205,12 +206,15 @@ def cmd_relocate(args: argparse.Namespace) -> int:
     changed = []
     with session_scope() as db:
         for root in db.scalars(select(LibraryRoot).order_by(LibraryRoot.name)):
+            if root.path.startswith("storage://"):
+                continue  # a root on a remote storage location: no folder to move
             path = PurePosixPath(root.path.replace("\\", "/"))
             if path == old or old in path.parents:
                 target = new / path.relative_to(old)
                 changed.append((root.name, str(path), str(target)))
                 if not args.dry_run:
                     root.path = str(target)
+                    storage_locations.sync_root(db, root)  # the root's location follows its folder
         if args.dry_run:
             db.rollback()
         elif changed:

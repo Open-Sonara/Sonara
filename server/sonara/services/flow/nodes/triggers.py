@@ -244,6 +244,28 @@ for _event, _label, _group, _payload, _description in (
      {"module_id": T, "name": T, "version": T, "previous_version": T, "source": T}, "A module moved to another version."),
     ("job.failed", "Background job failed", SYSTEM, {"task": T, "error": T},
      "A background task failed (at most once per task every ten minutes; Sonara Flow's own tasks never count)."),
+    # Sonara Storage (Phase 31). The ops builder refines these and adds the storage conditions and actions.
+    ("storage.quota_exceeded", "Storage location full", SYSTEM, {"location": T, "used_bytes": BY, "quota_bytes": BY},
+     "A storage location reached its quota (when its usage is refreshed or an upload would go over). Fires once "
+     "per crossing."),
+    ("storage.provider_unavailable", "Storage provider unavailable", SYSTEM, {"location": T, "error": T, "since": T},
+     "A storage location stopped answering and Sonara stopped sending it requests for now (its circuit opened). "
+     "Fires when it becomes unavailable, not on every failed request."),
+    ("storage.provider_recovered", "Storage provider recovered", SYSTEM, {"location": T, "unavailable_for_s": N},
+     "A storage location that was unavailable answers again."),
+    ("storage.cache_threshold_reached", "Storage cache almost full", SYSTEM,
+     {"used_bytes": BY, "max_bytes": BY, "percent": N, "free_bytes": BY},
+     "The local cache of remote music passed 90 % of its size or its minimum free space. Fires once per crossing."),
+    ("storage.replication_completed", "Replication finished", SYSTEM,
+     {"job": T, "location": T, "items_done": N, "items_failed": N, "bytes": BY},
+     "A replication job finished copying files to another storage location."),
+    ("storage.migration_completed", "Migration finished", SYSTEM,
+     {"job": T, "destination": T, "state": T, "items_done": N, "items_failed": N, "bytes": BY},
+     "A migration job finished moving files to another storage location (state completed, completed_with_errors "
+     "or failed)."),
+    ("storage.integrity_failed", "Integrity check failed", SYSTEM,
+     {"asset_type": T, "asset_id": T, "track_id": T, "location": T, "result": T, "detail": T},
+     "A stored copy of a file didn't match its checksum or was missing when verified."),
 ):  # fmt: skip
     describe_event(_event, _label, _group, _payload, _description, resolves=_event != "track.removed")
 

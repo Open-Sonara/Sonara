@@ -90,6 +90,7 @@ Index: `(user_id) WHERE revoked_at IS NULL`.
 | excluded_patterns | text[] | glob patterns relative to the root |
 | organization_template | text null | overrides the global template for managed roots |
 | last_scan_started_at / last_scan_completed_at | timestamptz null | |
+| storage_location_id | uuid FK → storage_locations (restrict), unique, not null | Phase 31: where the files are (see Storage) |
 | created_at / updated_at | timestamptz | |
 
 Check: `NOT (read_only AND managed)`.
@@ -146,6 +147,7 @@ A **recording as it appears in the library**. One track may have several `audio_
 | source_id | uuid FK → external_sources null | provenance for acquired files |
 | acquired_at | timestamptz null | |
 | tags_raw | jsonb | embedded tags snapshot (for precedence/undo) |
+| object_etag / object_version | text null | Phase 31, remote roots: the object's ETag and version (opaque; never a checksum) |
 | scanned_at | timestamptz | |
 
 Unique `(library_root_id, relative_path)`. Index on `content_hash`.
@@ -394,6 +396,97 @@ Play-counting rules: an event counts as a **play** when `played_ms ≥ min(30 s,
 
 ### `favorites` / `user_ratings` — Phase 3
 `favorites`: `user_id`, `entity_type` (`track`/`album`/`artist`/`playlist`), `entity_id`, `created_at`. `user_ratings`: `user_id`, `track_id`, `rating` smallint 1–5, `updated_at`.
+
+---
+
+## Storage — Phase 31 (migration 0049)
+
+Sonara Storage: where media bytes live (the server's disks, S3-compatible services, SMB/NFS mounts, module adapters). Identity never moves: a track and its audio file keep their ids through migrations, replication and caching. An `audio_files` row's **primary copy** is its library root's location plus `relative_path`; extra copies are `media_asset_locations` rows; the local cache is `cache_entries`. None of them is ever another audio file or track. Migration 0049 creates every table below, adds the `storage.manage` permission (administrators), seeds the built-in provider "This server", and gives each existing library root a local location.
+
+### `storage_providers`
+An account or endpoint plus its credentials.
+- `id`, `name` (unique, 1–100), `kind` (`local`, `s3`, `module`), `flavor` (≤ 64: `disk`/`smb`/`nfs` for local; `aws`, `r2`, `b2`, `wasabi`, `minio`, `garage`, `gcs`, `generic` for S3; `<module_id>:<key>` for modules), `module_id` (FK modules, restrict; set exactly for `kind = 'module'`), `builtin` (partial unique index: one built-in provider, "This server", local/disk, id `0193a4f0-0000-7000-8000-000000000001`).
+- Connection: `endpoint_url` (null: derived from the flavor, or AWS's default), `region`, `addressing_style` (`auto`, `path`, `virtual`), `allow_private_network`, `ca_certificate` (PEM text; never `verify=False`).
+- `connect_timeout_s` (1–120, default 5), `read_timeout_s` (1–600, 30), `max_attempts` (1–10, 3), `backoff_base_ms` (0–60000, 200).
+- `options jsonb`: flavor quirks (`checksum_mode`, `payload_signing`, `list_version`, `account_id`, `multipart_threshold_bytes`, `multipart_part_bytes`) and a module adapter's non-secret `config`.
+- `credential_id` (FK storage_credentials, set null; the active credential), `last_test_at`, `last_test_ok`, `created_by_id`, timestamps.
+
+### `storage_credentials`
+- `id`, `provider_id` (FK cascade), `label`, `kind` (`static`, `env`, `file`, `none`, `module`), `state` (`pending`, `active`, `retired`; partial unique index: one active per provider).
+- `access_key_encrypted`, `secret_encrypted`, `extra_encrypted` (bytea, Fernet like other credentials; `extra` is JSON: a session token, or a module adapter's secret fields).
+- `reference jsonb`: names only, never values (`{access_key_env, secret_env}` or `{access_key_file, secret_file}`); those values are read when used and never stored.
+- `key_hint` (≤ 16, the access key's last four characters), `created_by_id`, `created_at`, `activated_at`, `retired_at`, `last_used_at` (updated at most hourly). Index `(provider_id, state)`.
+
+### `storage_capabilities`
+What a connection test detected, or an override; the flavor's declared capabilities aren't stored.
+- `id`, `provider_id` (FK cascade), `location_id` (FK cascade, null: provider-wide), `capability`, `supported`, `source` (`declared`, `detected`, `override`), `detail`, `checked_at`.
+- Unique `(provider_id, location_id, capability)` with `NULLS NOT DISTINCT`.
+
+### `storage_locations`
+A place inside a provider.
+- Identity: `id`, `provider_id` (FK restrict), `name` (unique), `purpose` (`library`: backs exactly one library root; `general`).
+- Where: `bucket` (S3), `prefix` (normalized: no leading `/`, ends with `/` when set), `base_path` (local: absolute, inside a library base, the data folder or `SONARA_STORAGE_LOCAL_BASES`).
+- `mode` (`read_write`, `read_only`), `enabled` (default false; enabling needs a passing connection test in the last 24 hours).
+- Placement: `quota_bytes` (> 0 or null), `priority` (default 100, lower preferred), `tier` (`hot`, `warm`, `cold`, `archive`), `media_types varchar[]` (content types; empty: all), `storage_class`.
+- Streaming: `streaming_mode` (`proxied`, `direct`, `auto`), `url_expiry_s` (30–604800, default 300).
+- Limits: `max_concurrency` (1–64, default 4), `requests_per_second` (double, null: no limit), `cache_policy` (`default`, `always`, `never`), `fetch_for_analysis` (default true).
+- Costs: `pricing jsonb` (`{currency, per_gb_month, per_gb_egress, per_gb_ingress, per_1k_class_a, per_1k_class_b, minimum_storage_days}`), `thresholds jsonb` (`{monthly_cost_warning, daily_egress_gb_limit, restrict_background}`), `background_restricted`, `restricted_reason`.
+- Provider events: `event_token_hash` (SHA-256 of the token), `events_enabled`.
+- Health: `health_status` (`unknown`, `healthy`, `degraded`, `unavailable`), `health_checked_at`, `health_error`, `consecutive_failures`, `unavailable_since`, `next_probe_at` (partial index where `enabled`, for due probes).
+- Usage: `used_bytes`, `object_count`, `usage_checked_at`. Also `last_test_at`, `last_test_ok`, `created_by_id`, timestamps. Index on `provider_id`.
+
+### Storage columns on existing tables
+- `library_roots.storage_location_id`: FK storage_locations (restrict), unique, not null. Every root has a location: migration 0049 created a local one per existing root (name = root name, " (2)"… on clashes; base path = root path; mode from `read_only`; enabled; healthy). A root on a remote location has `path` = `storage://<location id>` (never a filesystem path). `read_only` stays authoritative; the location's `mode` follows it.
+- `audio_files.object_etag`, `audio_files.object_version` (≤ 200; remote files: the object's ETag and version, opaque, never a checksum; `mtime` holds the object's LastModified).
+- `video_files.storage_location_id` (FK restrict; null: the videos folder), `video_files.object_etag`.
+- `artwork.storage_location_id` (FK restrict; null: the artwork folder).
+- `backup_records.storage_location_id` (FK restrict), `backup_records.object_key`: a copy of the backup on a location.
+- `duplicate_backups.storage_location_id` (FK restrict), `duplicate_backups.object_key`.
+
+### `media_asset_locations`
+Extra physical copies of an asset (`asset_type` `audio` → audio_files, `video` → video_files, `artwork`, `backup` → backup_records, `archive` → duplicate_backups).
+- `id`, `asset_type`, `asset_id`, `location_id` (FK restrict), `object_key`, `object_version`, `etag`, `checksum_sha256` (bytea), `size_bytes`.
+- `role` (`secondary`, `backup`, `replica`, `archive`), `preferred_for_streaming`.
+- `state` (`copying`, `present`, `missing`, `archived`, `restoring`, `failed`, `deleted`), `storage_class`, `restore_requested_at`, `restore_expires_at`, `verified_at`, `verify_ok`, `last_seen_at`, `job_item_id` (FK storage_job_items, set null), timestamps.
+- Unique `(asset_type, asset_id, location_id)`; unique `(location_id, object_key)` where `state <> 'deleted'` (how scans recognize a known copy, so it never becomes a new file).
+
+### `storage_routing_rules`
+- `id`, `name`, `enabled`, `priority` (lower first), `action` (`place`, `replicate`, `migrate`), `content_type` (routable types only: `audio`, `lossless`, `archived`, `video`, `album_artwork`, `artist_artwork`, `backups`, `acquisition_temp`, `transcode_cache`).
+- `conditions jsonb` (null, or a Flow-style tree `{all|any|not}` with `{field, op, value}` leaves), `location_id` (FK restrict), `role` (replicate: `secondary`, `backup`, `replica`), `schedule` (`on_import`, `hourly`, `daily`, `weekly`; null for place rules), `options jsonb` (migrate: `{delete_source, verify}`), `last_run_at`, `created_by_id`, timestamps. Index `(action, enabled, priority)`.
+
+### `storage_migration_jobs` / `storage_replication_jobs`
+Durable jobs; workers claim them with a heartbeat.
+- Shared: `id`, `name`, `state`, `selection jsonb`, `destination_location_id` (FK set null, so history survives a deleted location; a location used by an unfinished job can't be deleted), `verify` (`checksum`, `size`), `schedule_at`, `rule_id` (FK storage_routing_rules, set null), `trigger` (`manual`, `rule`, `flow`, `on_import`), counts `items_total`, `items_done`, `items_failed`, `items_skipped`, `bytes_total`, `bytes_done`, `estimate jsonb`, `error`, `created_by_id`, `worker_id`, `heartbeat_at`, `started_at`, `finished_at`, timestamps.
+- States: `estimating`, `ready`, `scheduled`, `running`, `pausing`, `paused`, `completed`, `completed_with_errors`, `failed`, `cancelled`, `rolling_back`, `rolled_back` (replication never uses the last two).
+- Migration only: `delete_source` (default false). Replication only: `role` (`secondary`, `backup`, `replica`; default `replica`).
+- Indexes `(state, schedule_at)` and `(created_at)` on each.
+
+### `storage_job_items`
+- `id`, exactly one of `migration_job_id` / `replication_job_id` (FK cascade; check constraint), `asset_type`, `asset_id`, `source_location_id`, `source_key`, `dest_location_id` (FKs set null), `dest_key`, `size_bytes`.
+- `state` (`pending`, `copying`, `verifying`, `switching`, `done`, `skipped`, `failed`, `rolled_back`), `attempts`, `checksum_sha256`, `error`, `started_at`, `finished_at`.
+- Indexes `(migration_job_id, state)` and `(replication_job_id, state)`.
+
+### `storage_integrity_checks`
+- `id`, `asset_type`, `asset_id`, `location_id` (FK set null), `object_key`, `method` (`sha256`, `provider_checksum`, `content_md5`, `size`), `expected`, `actual`, `result` (`ok`, `mismatch`, `missing`, `error`, `skipped`), `detail`, `job_item_id` (FK set null), `checked_at`.
+- Indexes `(location_id, checked_at)`, `(result, checked_at)`, `(asset_type, asset_id)`.
+
+### `storage_usage_records`
+One location's day, flushed from Redis counters every five minutes (`storage.usage_flush`) and the daily stored volume (`storage.usage_refresh`).
+- `id`, `location_id` (FK cascade), `day`, `stored_bytes`, `object_count` (null until a refresh), `uploaded_bytes`, `downloaded_bytes`, `requests_class_a` (PUT, COPY, POST, LIST), `requests_class_b` (GET, HEAD), `cache_hits`, `cache_misses`, `replication_bytes`, `migration_bytes`.
+- Unique `(location_id, day)`.
+
+### `storage_health_records`
+Probes, connection tests and circuit transitions; kept 30 days (pruned by `maintenance.notifications`).
+- `id`, `location_id` (FK cascade), `checked_at`, `ok`, `latency_ms`, `error_kind`, `message`. Indexes `(location_id, checked_at)` and `(checked_at)`.
+
+### `cache_entries`
+A local copy of a remote asset under `data_dir/cache/storage` (never scanned, never a library).
+- `id`, `asset_type`, `asset_id` (unique together), `source_location_id` (FK restrict), `source_key`, `source_etag`, `source_version`, `relative_path`, `size_bytes`, `state` (`downloading`, `ready`, `failed`).
+- `pinned`, `pinned_by_id` (FK users, set null), `pinned_at`, `policy_id` (FK cache_policies, set null), `reason` (`played`, `prefetch:favorites`, `pinned`, `analysis`…), `hits`, `last_access_at`, `created_at`, `expires_at`.
+- Indexes `(state, last_access_at)` and `(source_location_id)`.
+
+### `cache_policies`
+- `id`, `kind` (`frequent`, `favorites`, `playlist`, `artist`, `album`, `recent`), `enabled`, `target_id` (a playlist, artist or album), `params jsonb` (`{min_plays, days, limit, user_id}`…), `location_id` (FK cascade; null: every location), `priority`, `created_by_id`, timestamps. LRU or LFU eviction is the `storage_cache.eviction` setting; manual pins are `cache_entries.pinned`.
 
 ---
 

@@ -437,6 +437,11 @@ class DuplicateBackup(UUIDPrimaryKey, Base):
     created_at: Mapped[datetime] = mapped_column(server_default=func.now(), nullable=False)
     restored_at: Mapped[datetime | None]
     restored_path: Mapped[str | None] = mapped_column(Text)
+    # Phase 31: set when the backed-up file is on a storage location (backup_path then names the object).
+    storage_location_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("storage_locations.id", ondelete="RESTRICT")
+    )
+    object_key: Mapped[str | None] = mapped_column(Text)
 
     __table_args__ = (Index("ix_duplicate_backups_status", "status", "created_at"),)
 

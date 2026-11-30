@@ -116,6 +116,22 @@ from sonara.models.playlists import (
     UserRating,
 )
 from sonara.models.rewind import RewindAchievement, RewindChallenge, RewindQuiz, RewindReport
+from sonara.models.storage import (
+    CacheEntry,
+    CachePolicy,
+    MediaAssetLocation,
+    StorageCapability,
+    StorageCredential,
+    StorageHealthRecord,
+    StorageIntegrityCheck,
+    StorageJobItem,
+    StorageLocation,
+    StorageMigrationJob,
+    StorageProvider,
+    StorageReplicationJob,
+    StorageRoutingRule,
+    StorageUsageRecord,
+)
 from sonara.models.subscriptions import SourceSubscription, SourceSyncRun, SubscriptionEntry
 from sonara.models.system import AuditLog, BackupRecord, Notification, ScheduledTask, SystemSetting, Webhook
 from sonara.models.themes import Theme
@@ -153,6 +169,8 @@ __all__ = [
     "AuditLog",
     "AuthSession",
     "BackupRecord",
+    "CacheEntry",
+    "CachePolicy",
     "CompilationChapter",
     "CompilationImport",
     "CompilationSource",
@@ -191,6 +209,7 @@ __all__ = [
     "LibraryScan",
     "ListeningEvent",
     "LyricsContribution",
+    "MediaAssetLocation",
     "MetadataChangeSet",
     "MetadataHistory",
     "MetadataLock",
@@ -235,6 +254,17 @@ __all__ = [
     "SmartPlaylist",
     "SourceSubscription",
     "SourceSyncRun",
+    "StorageCapability",
+    "StorageCredential",
+    "StorageHealthRecord",
+    "StorageIntegrityCheck",
+    "StorageJobItem",
+    "StorageLocation",
+    "StorageMigrationJob",
+    "StorageProvider",
+    "StorageReplicationJob",
+    "StorageRoutingRule",
+    "StorageUsageRecord",
     "SubscriptionEntry",
     "SystemSetting",
     "Tag",

@@ -201,7 +201,7 @@ Services publish events (job progress, import updates, notifications, playback s
 | `/data/quarantine` | Files waiting for review | |
 | `/data/config` | Secret key, generated config | |
 | `/data/artwork` | Content-addressed artwork and thumbnails | `ab/cd/<sha256>.<ext>`, thumbnails `…@<size>.webp`. |
-| `/data/cache` | Transcode cache and other disposable data | Safe to delete. |
+| `/data/cache` | Transcode cache and other disposable data | Safe to delete. `cache/storage` holds local copies of remote media and `cache/staging` temporary downloads of remote files (Phase 31). |
 | `/data/backups` | Database and settings backups | |
 
 Library roots must live under one of the **allowed library bases** (`SONARA_LIBRARY_BASES`, default `/data/music`). The UI's directory browser cannot leave these bases. All path handling goes through `core.paths`, which resolves real paths, rejects traversal and symlink escapes, and refuses writes to read-only roots.
@@ -276,6 +276,16 @@ Visual automation runs inside the existing worker architecture, not a separate s
 - **Events**: `hooks.emit` writes a `flow_events` row in the emitting transaction only when an enabled workflow listens (a cached set of event types otherwise, so emitting stays cheap), and `flow.match` matches it after commit. Ownership mirrors event webhooks; events caused by a workflow carry its origin (a context variable set while a step runs) so chains are bounded by depth and ancestry, and ignored unless a workflow opts into chaining.
 - **Engine**: every node run is a `flow_steps` row; `flow.step` claims one with compare-and-set and a lease, runs the node and records its result in one transaction, then creates the successors whose inputs have all settled (skips propagate). Waits, approvals and sub-workflows park their step with no worker held; `flow.tick` (a system schedule, every minute) wakes due steps, fires schedules (`FOR UPDATE SKIP LOCKED`, missed periods run once), takes up steps whose lease expired and re-sends lost tasks. Limits (actions, minutes, loop items, depth, runs per hour, concurrency) and auto-suspension protect the server.
 - **Expressions** use a small parser of Sonara's own (no `eval`); runs act as the workflow's owner, whose permissions every node checks when it runs.
+
+
+### 3.17 Sonara Storage (Phase 31)
+
+Media can live on more than the server's disks (`services/storage/`, developer guide in its `__init__.py`).
+
+- **Providers and locations**: a provider is an account or endpoint with its credentials (`local`, any S3-compatible service through one boto3 adapter with per-flavor quirks, or a module's adapter); a location is a bucket and prefix or a folder inside it. Every library root has a location; local roots keep using their folder exactly as before, so a server without remote storage behaves as it always did.
+- **One interface**: adapters implement `StorageAdapter` (list, head, ranged reads, uploads with multipart, copy, delete, temporary links, restore, usage, a connection test) and declare their capabilities; code checks a capability before using it. `registry.adapter_for` wraps every adapter in an instrumentation layer: a circuit breaker per location in Redis (fails fast while a provider is down, so it never slows anything else), request and byte counters, and rate and concurrency limits for background work.
+- **Identity never moves**: a track and its audio file keep their ids wherever the bytes go. An audio file's primary copy is its root's location plus its relative path; extra copies (`media_asset_locations`) and the local cache (`cache_entries`) never become songs. The audio access layer (`storage/media.py`) gives code a local path (staged download), a seekable reader (ranged reads, so tags of a remote file cost a few requests) or the best copy to stream.
+- **Security**: credentials are encrypted (or read from environment variables and secret files when used), never returned, logged or audited; endpoints are validated against private and reserved networks when saved and whenever a client is made (clients live at most five minutes); buckets are never made public; a private CA is trusted instead of turning TLS checks off.
 
 ---
 

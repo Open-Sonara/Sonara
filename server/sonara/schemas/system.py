@@ -8,6 +8,7 @@ from pydantic import Field
 from sonara.models import AuditLog, LibraryRoot
 from sonara.schemas.accounts import UserRef
 from sonara.schemas.common import Schema, UTCDateTime
+from sonara.schemas.storage import RootStorageOut
 from sonara.services.health import ServiceHealth, StorageUsage
 from sonara.services.integrations import IntegrationInfo
 from sonara.services.library_roots import BrowseResult
@@ -154,6 +155,7 @@ class LibraryRootOut(Schema):
     last_scan_started_at: UTCDateTime | None
     last_scan_completed_at: UTCDateTime | None
     health: RootHealthOut
+    storage: RootStorageOut
 
     @classmethod
     def from_root(cls, root: LibraryRoot) -> LibraryRootOut:
@@ -177,6 +179,7 @@ class LibraryRootOut(Schema):
                 free_bytes=h.free_bytes,
                 total_bytes=h.total_bytes,
             ),
+            storage=RootStorageOut.of(root),
         )
 
 

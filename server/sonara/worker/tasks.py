@@ -354,15 +354,17 @@ def transcode_cache(entity_id: str | None = None) -> int:
 
 @celery_app.task(name="maintenance.notifications", queue="default")
 def notifications_maintenance(entity_id: str | None = None) -> dict[str, int]:
-    """Drop old notifications and trim long playlist histories."""
+    """Drop old notifications and storage health records, and trim long playlist histories."""
     from sonara.services import notifications
     from sonara.services import playlists as playlist_service
+    from sonara.services.storage import health as storage_health
 
     try:
         with session_scope() as db:
             counts = {
                 "notifications": notifications.purge(db),
                 "activity": playlist_service.trim_activity(db),
+                "storage_health": storage_health.prune(db),  # storage health records older than 30 days
             }
     except Exception as exc:
         _record("maintenance.notifications", entity_id, f"{type(exc).__name__}: {exc}")
@@ -483,3 +485,52 @@ def flow_cleanup(entity_id: str | None = None) -> dict[str, int]:
         raise
     _record("flow.cleanup", entity_id, None)
     return counts
+
+
+# --- Sonara Storage (Phase 31) ------------------------------------------------------------------------------------
+
+
+def _storage_task(task_name: str, entity_id: str | None, run: Any) -> Any:
+    try:
+        result = run()
+    except Exception as exc:
+        _record(task_name, entity_id, f"{type(exc).__name__}: {exc}")
+        raise
+    _record(task_name, entity_id, None)
+    return result
+
+
+@celery_app.task(name="storage.health", queue="default")
+def storage_health_task(entity_id: str | None = None) -> int:
+    """Probe enabled storage locations whose health check is due (and apply deferred circuit transitions)."""
+    from sonara.services.storage import health
+
+    return int(_storage_task("storage.health", entity_id, health.probe_due))
+
+
+@celery_app.task(name="storage.usage_flush", queue="default")
+def storage_usage_flush(entity_id: str | None = None) -> int:
+    """Move the storage request and byte counters from Redis into storage_usage_records."""
+    from sonara.services.storage import usage
+
+    def run() -> int:
+        with session_scope() as db:
+            return usage.flush(db)
+
+    return int(_storage_task("storage.usage_flush", entity_id, run))
+
+
+@celery_app.task(name="storage.usage_refresh", queue="default")
+def storage_usage_refresh(entity_id: str | None = None) -> int:
+    """Recompute how much every enabled storage location stores (and check quotas)."""
+    from sonara.services.storage import locations
+
+    return int(_storage_task("storage.usage_refresh", entity_id, locations.refresh_all_usage))
+
+
+@celery_app.task(name="storage.multipart_cleanup", queue="default")
+def storage_multipart_cleanup(entity_id: str | None = None) -> int:
+    """Abort multipart uploads older than a day under Sonara's prefixes."""
+    from sonara.services.storage import locations
+
+    return int(_storage_task("storage.multipart_cleanup", entity_id, locations.cleanup_multipart))

@@ -31,8 +31,9 @@ Sonara is licensed **AGPL-3.0-or-later**. All dependencies must be compatible. T
 | defusedxml | Parsing RSS/Atom/podcast feeds safely (no external entities or entity expansion) | PSF-2.0 | 23 |
 | watchfiles | Filesystem events (inotify, FSEvents, ReadDirectoryChangesW) for the inbox's continuous mode, in the scheduler process | MIT | 27 |
 | PyYAML | Reading LRCLIB's Lyricsfile (word-timed lyrics) with a restricted safe loader; already installed through `uvicorn[standard]` | MIT | 28 |
+| boto3 (+ botocore, s3transfer) | Sonara Storage: Amazon S3 and S3-compatible providers (R2, B2, Wasabi, MinIO, Garage, Google Cloud Storage's XML API) | Apache-2.0 | 31 |
 
-Development only: pytest (MIT), pytest-cov (MIT), fakeredis (BSD-3-Clause), ruff (MIT), mypy (MIT), types-defusedxml (Apache-2.0), types-PyYAML (Apache-2.0).
+Development only: pytest (MIT), pytest-cov (MIT), fakeredis (BSD-3-Clause), ruff (MIT), mypy (MIT), types-defusedxml (Apache-2.0), types-PyYAML (Apache-2.0), moto[server] (Apache-2.0; a local S3 server for the storage tests, nothing contacts AWS).
 
 ## Web (TypeScript)
 

@@ -145,6 +145,14 @@ HOOK_EVENTS: dict[str, tuple[str, str]] = {
     "module.installed": ("system", "events:subscribe"),
     "module.updated": ("system", "events:subscribe"),
     "job.failed": ("system", "events:subscribe"),
+    # Phase 31 (Sonara Storage)
+    "storage.quota_exceeded": ("system", "events:subscribe"),
+    "storage.provider_unavailable": ("system", "events:subscribe"),
+    "storage.provider_recovered": ("system", "events:subscribe"),
+    "storage.cache_threshold_reached": ("system", "events:subscribe"),
+    "storage.replication_completed": ("system", "events:subscribe"),
+    "storage.migration_completed": ("system", "events:subscribe"),
+    "storage.integrity_failed": ("system", "events:subscribe"),
 }
 
 THEME_COLORS = frozenset({"background", "surface", "surface_alt", "text", "text_muted", "accent", "accent_text",

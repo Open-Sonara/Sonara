@@ -115,6 +115,11 @@ class BackupRecord(UUIDPrimaryKey, CreatedAt, Base):
     created_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     started_at: Mapped[datetime | None]
     finished_at: Mapped[datetime | None]
+    # Phase 31: a copy of the backup file on a storage location (both NULL: only in the backup folder).
+    storage_location_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("storage_locations.id", ondelete="RESTRICT")
+    )
+    object_key: Mapped[str | None] = mapped_column(Text)
 
     __table_args__ = (
         Index("ix_backup_records_created", "created_at"),

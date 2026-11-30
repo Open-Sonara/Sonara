@@ -363,6 +363,36 @@ class OidcSettings(_Group):
         return self
 
 
+class StorageSettings(_Group):
+    """Sonara Storage (Phase 31). ``allow_private_endpoints`` lets providers whose own setting allows it use
+    endpoints on private networks (and plain http there). Health: a location is probed every
+    ``health_check_interval_s``; after ``failure_threshold`` failures in a row its circuit opens for
+    ``circuit_base_s``, doubling up to ``circuit_max_s`` while it keeps failing. ``staging_max_gb`` bounds
+    temporary downloads of remote files (for analysis, tags or transcoding); ``background_fetch_daily_gb`` bounds
+    what background work (analysis, fingerprints, prefetch) downloads per location per day (0: no limit).
+    ``verify_by_readback`` reads uploads back to check them when the provider can't check a SHA-256 itself.
+    Backups sent to remote locations leave out the secret key unless ``remote_backups_include_secret_key``."""
+
+    allow_private_endpoints: bool = False
+    default_url_expiry_s: int = Field(default=300, ge=30, le=604800)
+    health_check_interval_s: int = Field(default=300, ge=30, le=86400)
+    failure_threshold: int = Field(default=3, ge=1, le=100)
+    circuit_base_s: int = Field(default=30, ge=5, le=3600)
+    circuit_max_s: int = Field(default=900, ge=30, le=86400)
+    staging_max_gb: int = Field(default=10, ge=1, le=100_000)
+    background_fetch_daily_gb: int = Field(default=50, ge=0, le=1_000_000)
+    default_scan_rps: int = Field(default=20, ge=1, le=1000)
+    integrity_daily_sample: int = Field(default=50, ge=0, le=100_000)
+    verify_by_readback: bool = True
+    remote_backups_include_secret_key: bool = False
+
+    @model_validator(mode="after")
+    def _circuit(self) -> StorageSettings:
+        if self.circuit_max_s < self.circuit_base_s:
+            raise ValueError("circuit_max_s must be at least circuit_base_s")
+        return self
+
+
 class BackupSettings(_Group):
     """Scheduled backups of the database, secret key and artwork into ``SONARA_BACKUP_DIR``. Music isn't
     included. Keep copies somewhere else too: a backup on the same disk doesn't survive that disk."""
@@ -667,6 +697,7 @@ GROUPS: dict[str, type[_Group]] = {
     "discovery": DiscoverySettings,
     "flow": FlowSettings,
     "subscriptions": SubscriptionSettings,
+    "storage": StorageSettings,
 }
 _INTERNAL_GROUPS: dict[str, type[_Group]] = {
     "setup": SetupState,
