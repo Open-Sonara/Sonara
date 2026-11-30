@@ -63,7 +63,7 @@ function NotConfigured() {
       <p className="font-medium">No module directory is configured, so modules are registered by their manifest address.</p>
       <p className="text-muted-foreground text-pretty">
         To browse modules (and themes and templates) here, set the Sonara registry under{" "}
-        <a href="#directory-settings" className="text-brand-text underline-offset-4 hover:underline">
+        <a href="#directory-settings" className="text-brand-text underline underline-offset-4">
           Directory addresses
         </a>{" "}
         below (“Fill in the Sonara registry” enters the project’s address and keys). On the server, <code className="font-mono text-xs">{DIRECTORY_SETTINGS.registry}</code> with{" "}

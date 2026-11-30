@@ -360,7 +360,7 @@ export function RegistryNotConfigured() {
       <p className="font-medium">No registry is configured on this server.</p>
       <p className="text-muted-foreground text-pretty">
         The Sonara registry lists signed themes, templates and modules. An administrator turns it on in{" "}
-        <Link href="/settings/modules?tab=directory" className="text-brand-text underline-offset-4 hover:underline">
+        <Link href="/settings/modules?tab=directory" className="text-brand-text underline underline-offset-4">
           Settings → Modules → Directory
         </Link>
         , or sets these on the server:
