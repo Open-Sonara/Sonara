@@ -21,7 +21,7 @@ In production the Caddy gateway routes `/api/*` to the API, so the web server ha
 | `pnpm build`     | Production build (`output: "standalone"`)                 |
 | `pnpm e2e`       | Playwright against a running deployment (`E2E_BASE_URL`, default `http://localhost:3000`) |
 
-The e2e suite expects a fresh server: the `setup` project completes the first-run wizard, creating the administrator from `E2E_ADMIN_USERNAME` / `E2E_ADMIN_PASSWORD` (defaults in `e2e/helpers.ts`). Optional: `E2E_SETUP_TOKEN`, `E2E_LIBRARY_PATH`. Install browsers once with `pnpm exec playwright install chromium`.
+The e2e suite expects a fresh server: the `setup` project completes the first-run wizard, creating the administrator from `E2E_ADMIN_USERNAME` / `E2E_ADMIN_PASSWORD` (defaults in `e2e/helpers.ts`). Optional: `E2E_SETUP_TOKEN`, `E2E_LIBRARY_PATH`. Install browsers once with `pnpm exec playwright install chromium`. The server must read no registry, as on CI: start a composed stack with `SONARA_REGISTRY_URL=` (empty), because `docker-compose.yml` reads the official one otherwise.
 
 ## Layout
 

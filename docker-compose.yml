@@ -37,6 +37,13 @@ x-server: &server
     SONARA_DEMO_GUESTS_PER_IP: ${SONARA_DEMO_GUESTS_PER_IP:-5}
     SONARA_DEMO_PLAYLIST: ${SONARA_DEMO_PLAYLIST:-}
     SONARA_DEMO_PLAYLIST_MAX_TRACKS: ${SONARA_DEMO_PLAYLIST_MAX_TRACKS:-50}
+    # The Sonara registry: the official and community modules, themes and templates offered in Settings → Modules,
+    # Settings → Themes and the template galleries (nothing is installed automatically). On by default. To turn it
+    # off, set SONARA_REGISTRY_URL to nothing (a line "SONARA_REGISTRY_URL=" in .env); for a registry of your own,
+    # set its address and SONARA_REGISTRY_PUBLIC_KEY (nothing for an unsigned one).
+    SONARA_REGISTRY_URL: ${SONARA_REGISTRY_URL-https://raw.githubusercontent.com/Open-Sonara/Sonara-Registry/main/registry.json}
+    SONARA_REGISTRY_PUBLIC_KEY: ${SONARA_REGISTRY_PUBLIC_KEY-On9oem6eztY1RJrXERwLe7Vvu5dPBvmMs+63A0OsP9g=}
+    SONARA_OFFICIAL_PUBLIC_KEY: ${SONARA_OFFICIAL_PUBLIC_KEY-On9oem6eztY1RJrXERwLe7Vvu5dPBvmMs+63A0OsP9g=}
     # Single folders can live on other disks: set the container path here and mount it below (unset, each is a
     # folder inside /data). For example an inbox on a download disk:
     #   SONARA_INBOX_DIR: /inbox                      and under volumes:  - /mnt/downloads/sorted:/inbox
