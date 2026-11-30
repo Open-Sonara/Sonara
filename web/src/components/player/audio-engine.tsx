@@ -25,6 +25,7 @@ import {
 import type { QueueEntry } from "@/lib/player/types";
 import { displayTimes, spanEnded, spanOf, toSourceTime, type Span } from "@/lib/player/segment";
 import { setSpectrumSource } from "@/lib/player/spectrum";
+import { routeToOutput, useOutputDevice } from "@/lib/player/output-device";
 import { useAuth } from "@/lib/auth/auth-provider";
 import { selectCurrentEntry, usePlayerStore, type PlayerData } from "@/stores/player-store";
 import { setPositionReader } from "@/lib/player/position";
@@ -99,6 +100,7 @@ export function AudioEngine() {
   useEffect(() => {
     void usePlayerStore.persist.rehydrate();
     void useUiStore.persist.rehydrate();
+    void useOutputDevice.persist.rehydrate();
   }, []);
 
   useEffect(() => {
@@ -119,6 +121,16 @@ export function AudioEngine() {
     let currentUid: string | null = null;
     let pendingSeek: number | null = null;
     let transitioning = false;
+
+    // ----- output device -----
+    // Until an output is chosen, the sound goes to the default one and nothing needs routing.
+    let outputChosen = false;
+    const applyOutput = () => {
+      const { deviceId } = useOutputDevice.getState();
+      if (deviceId === null && !outputChosen) return;
+      outputChosen = true;
+      void routeToOutput([graph.ctx, ...decks.map((d) => d.el)], deviceId);
+    };
 
     // ----- levels, EQ and speed -----
     const applyLevels = () => {
@@ -178,6 +190,7 @@ export function AudioEngine() {
         for (let i = 1; i < graph.eq.length; i += 1) graph.eq[i - 1].connect(graph.eq[i]);
         graph.eq[graph.eq.length - 1].connect(graph.master);
         graph.master.connect(ctx.destination);
+        applyOutput();
         // Custom components with audio.spectrum read the music after the EQ (before volume, so muting
         // or a quiet volume doesn't flatten the bars). The analyser is a dead end: it doesn't feed the output.
         let analyser: AnalyserNode | null = null;
@@ -563,6 +576,12 @@ export function AudioEngine() {
       if (s.prefs.normalization !== prev.prefs.normalization || s.prefs.preamp_db !== prev.prefs.preamp_db) refreshNorms();
     });
     applySpeed(settings().prefs);
+    applyOutput();
+    const unsubscribeOutput = useOutputDevice.subscribe((s, prev) => {
+      if (s.deviceId !== prev.deviceId) applyOutput();
+    });
+    // A chosen output that was unplugged is used again once it's back.
+    navigator.mediaDevices?.addEventListener?.("devicechange", applyOutput);
 
     // Parts of a compilation end mid-file: check more often than timeupdate so the next song isn't heard.
     const spanTimer = window.setInterval(() => {
@@ -601,6 +620,8 @@ export function AudioEngine() {
       finishReport(true);
       unsubscribe();
       unsubscribeSettings();
+      unsubscribeOutput();
+      navigator.mediaDevices?.removeEventListener?.("devicechange", applyOutput);
       setPositionReader(null);
       unregister();
       window.clearInterval(sleepTimer);
