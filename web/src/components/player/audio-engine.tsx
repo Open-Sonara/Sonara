@@ -33,6 +33,7 @@ import { routeToOutput, useOutputDevice } from "@/lib/player/output-device";
 import { useAuth } from "@/lib/auth/auth-provider";
 import { selectCanNext, selectCurrentEntry, usePlayerStore, type PlayerData } from "@/stores/player-store";
 import { setPositionReader } from "@/lib/player/position";
+import { setVideoEngine, type FadeShape, type VideoOutput, type VideoOwner } from "@/lib/player/video-bridge";
 import { usePlaybackSettings } from "@/stores/playback-settings-store";
 import { useConnectStore } from "@/stores/connect-store";
 
@@ -46,7 +47,14 @@ const LOAD_ERROR = "This track couldn’t be loaded. The file may be missing or 
 const TRANSCODE_ERROR = "Your browser can’t play this file’s format and the server couldn’t transcode it (FFmpeg may be missing on the server).";
 const DECODE_ERROR = "Your browser can’t decode this file’s format.";
 
-interface Deck {
+/** Something the engine fades: a deck, or a music video's sound (Phase 32). */
+interface Fadable {
+  /** 0–1 crossfade/sleep level. */
+  fade: number;
+  fadeTimer: number | null;
+}
+
+interface Deck extends Fadable {
   el: HTMLAudioElement;
   /** Queue entry loaded in this deck. */
   uid: string | null;
@@ -54,9 +62,6 @@ interface Deck {
   gain: GainNode | null;
   /** Normalization gain for the loaded track. */
   norm: number;
-  /** 0–1 crossfade/sleep level. */
-  fade: number;
-  fadeTimer: number | null;
   /** Phase 20: the span of the source file this deck plays (a part of a compilation), in seconds. */
   span: Span | null;
   /** Set when the engine pauses a deck at the end of a span, so the pause isn't taken as the listener's. */
@@ -134,6 +139,22 @@ export function AudioEngine() {
     /** Phase 31: tracks skipped in a row because they couldn't be read (stops a queue of only unreadable tracks). */
     let consecutiveSkips = 0;
 
+    // ----- Phase 32: a music video's sound, and the video that owns playback -----
+    /** The video's sound, levelled like a deck: through the graph (EQ, normalization, volume, the output device) when
+     *  it runs, otherwise with the element's own volume or the embedded player's. `held` keeps it muted. */
+    const video: Fadable & { out: VideoOutput | null; source: MediaElementAudioSourceNode | null; gain: GainNode | null; norm: number; held: boolean } = {
+      out: null,
+      source: null,
+      gain: null,
+      norm: 1,
+      fade: 0,
+      fadeTimer: null,
+      held: true,
+    };
+    /** Set once a video took over from the song: the song's deck stays paused, and play/pause, seeks and the position
+     *  belong to the video until it hands back (or the track changes). */
+    let videoOwner: VideoOwner | null = null;
+
     // ----- output device -----
     // Until an output is chosen, the sound goes to the default one and nothing needs routing.
     let outputChosen = false;
@@ -141,7 +162,7 @@ export function AudioEngine() {
       const { deviceId } = useOutputDevice.getState();
       if (deviceId === null && !outputChosen) return;
       outputChosen = true;
-      void routeToOutput([graph.ctx, ...decks.map((d) => d.el)], deviceId);
+      void routeToOutput([graph.ctx, ...decks.map((d) => d.el), video.out?.element], deviceId);
     };
 
     // ----- levels, EQ and speed -----
@@ -157,6 +178,13 @@ export function AudioEngine() {
           d.el.volume = Math.min(1, Math.max(0, volume * Math.min(1, level)));
           d.el.muted = muted;
         }
+      }
+      if (video.out) {
+        const level = video.norm * video.fade;
+        // Through the graph the master gain applies the volume and mute, as for the decks.
+        if (video.gain) video.gain.gain.value = level;
+        else video.out.setVolume(Math.min(1, Math.max(0, volume * Math.min(1, level))));
+        video.out.setMuted(video.held || muted);
       }
       if (graph.master) graph.master.gain.value = muted ? 0 : volume;
     };
@@ -182,6 +210,8 @@ export function AudioEngine() {
     const refreshNorms = () => {
       const { queue } = store();
       for (const d of decks) d.norm = normFor(queue.find((e) => e.uid === d.uid) ?? null);
+      // A video plays the current song, so the song's normalization keeps the level steady at the handoff.
+      if (video.out) video.norm = normFor(selectCurrentEntry(store()));
       applyLevels();
     };
 
@@ -237,18 +267,18 @@ export function AudioEngine() {
       }
     };
 
-    const stopFade = (d: Deck) => {
+    const stopFade = (d: Fadable) => {
       if (d.fadeTimer !== null) window.clearInterval(d.fadeTimer);
       d.fadeTimer = null;
     };
-    const fadeTo = (d: Deck, target: number, seconds: number, done?: () => void) => {
+    const fadeTo = (d: Fadable, target: number, seconds: number, done?: () => void, shape?: FadeShape) => {
       stopFade(d);
       const start = d.fade;
       const steps = Math.max(1, Math.round((seconds * 1000) / 50));
       let step = 0;
       d.fadeTimer = window.setInterval(() => {
         step += 1;
-        d.fade = start + ((target - start) * step) / steps;
+        d.fade = start + (target - start) * (shape ? shape(step / steps) : step / steps);
         applyLevels();
         if (step >= steps) {
           stopFade(d);
@@ -281,7 +311,7 @@ export function AudioEngine() {
       d.el.preload = "auto";
       d.el.load();
       applySpeed(settings().prefs);
-    setPositionReader(() => times(deck()).position);
+      setPositionReader(() => (videoOwner ? videoOwner.position() : times(deck()).position));
       applyLevels();
     };
     const unload = (d: Deck) => {
@@ -348,6 +378,12 @@ export function AudioEngine() {
       const entry = selectCurrentEntry(state);
 
       if ((entry?.uid ?? null) !== currentUid) {
+        // Phase 32: another track. A video that owned playback gives up; the new song plays on its deck as usual.
+        if (videoOwner) {
+          const owner = videoOwner;
+          videoOwner = null;
+          owner.released();
+        }
         finishReport();
         currentUid = entry?.uid ?? null;
         setMediaMetadata(entry?.track ?? null);
@@ -385,14 +421,15 @@ export function AudioEngine() {
         return;
       }
 
-      if (state.seekRequest && state.seekRequest !== previous?.seekRequest) {
+      // While a video owns playback, seeks and play/pause are the video's (lib/videos/handoff).
+      if (state.seekRequest && state.seekRequest !== previous?.seekRequest && !videoOwner) {
         try {
           deck().el.currentTime = toSourceTime(state.seekRequest.time, deck().span);
         } catch {
           // Not seekable yet.
         }
       }
-      if (entry) {
+      if (entry && !videoOwner) {
         // A deck that is recovering from a failed stream starts again once its new source is loaded; playing the
         // failed source now would only make the browser fetch it again. A deck whose song has ended is left to the
         // "ended" handler: the browser sends a last timeupdate (which changes the store) before that event, and
@@ -435,7 +472,7 @@ export function AudioEngine() {
     };
 
     const onTime = (d: Deck) => () => {
-      if (d !== deck()) return;
+      if (d !== deck() || videoOwner) return;
       const el = d.el;
       if (el.currentTime > d.reached) d.reached = el.currentTime;
       const shown = times(d);
@@ -493,7 +530,7 @@ export function AudioEngine() {
       advance(d);
     };
     const onEnded = (d: Deck) => () => {
-      if (d !== deck()) return;
+      if (d !== deck() || videoOwner) return;
       finishReport();
       if (endedWithoutPlaying(d.el.duration, d.el.currentTime, d.reached, Boolean(d.span))) {
         // The browser couldn't decode the audio. That's an error, not a finished track, so don't move on (or let
@@ -520,12 +557,12 @@ export function AudioEngine() {
           // not seekable yet
         }
       }
-      if (d !== deck()) return;
+      if (d !== deck() || videoOwner) return;
       const shown = times(d);
       if (Number.isFinite(shown.duration)) store().setProgress(shown.position, shown.duration);
     };
     const onDuration = (d: Deck) => () => {
-      if (d !== deck()) return;
+      if (d !== deck() || videoOwner) return;
       const shown = times(d);
       if (Number.isFinite(shown.duration)) store().setProgress(shown.position, shown.duration);
     };
@@ -533,12 +570,12 @@ export function AudioEngine() {
     // played again meanwhile) is stale: acting on it would flip the store, which flips the element, which sends
     // another stale event, a play/pause loop every few milliseconds (seen at the end of the queue).
     const onPlay = (d: Deck) => () => {
-      if (d !== deck() || d.el.paused) return;
+      if (d !== deck() || d.el.paused || videoOwner) return;
       store().setPlaying(true);
       setMediaPlaybackState("playing");
     };
     const onPlaying = (d: Deck) => () => {
-      if (d !== deck()) return;
+      if (d !== deck() || videoOwner) return;
       consecutiveSkips = 0;
       store().setStatus("ready");
       const entry = selectCurrentEntry(store());
@@ -556,15 +593,15 @@ export function AudioEngine() {
         d.spanStop = false;
         return;
       }
-      if (d !== deck() || !d.el.paused) return;
+      if (d !== deck() || !d.el.paused || videoOwner) return;
       setMediaPlaybackState("paused");
       if (!d.el.ended && d.el.src && store().isPlaying && d.el.readyState > 0 && !transitioning) store().setPlaying(false);
     };
     const onWaiting = (d: Deck) => () => {
-      if (d === deck()) store().setStatus("buffering");
+      if (d === deck() && !videoOwner) store().setStatus("buffering");
     };
     const onCanPlay = (d: Deck) => () => {
-      if (d === deck()) store().setStatus("ready");
+      if (d === deck() && !videoOwner) store().setStatus("ready");
     };
     const onError = (d: Deck) => () => {
       if (d !== deck()) {
@@ -572,7 +609,8 @@ export function AudioEngine() {
         if (d.uid) d.uid = null;
         return;
       }
-      if (!d.el.src || !currentUid || d.recovering) return;
+      // The paused deck behind a video: its stream is loaded again when the song comes back (see playSong).
+      if (!d.el.src || !currentUid || d.recovering || videoOwner) return;
       const entry = selectCurrentEntry(store());
       // Phase 31: on a server with remote storage, ask why first (direct-stream fallback, expired URLs, unreadable
       // tracks). Servers that store everything locally go straight to the error, as before.
@@ -639,6 +677,144 @@ export function AudioEngine() {
         });
     };
 
+    // ----- Phase 32: handing playback to a music video and back (driven by lib/videos/handoff) -----
+    /** Where a video's sound enters the graph: the same equalizer as the songs. */
+    const videoInput = (): AudioNode => graph.eq[0];
+    const disconnectVideo = () => {
+      stopFade(video);
+      video.source?.disconnect();
+      video.gain?.disconnect();
+      Object.assign(video, { out: null, source: null, gain: null, fade: 0, held: true });
+    };
+    const connectVideo = (out: VideoOutput) => {
+      disconnectVideo();
+      video.out = out;
+      video.norm = normFor(selectCurrentEntry(store()));
+      const ctx = graph.ctx;
+      if (out.element && ctx && graph.attached) {
+        try {
+          const source = ctx.createMediaElementSource(out.element);
+          const gain = ctx.createGain();
+          gain.gain.value = 0;
+          source.connect(gain);
+          gain.connect(videoInput());
+          Object.assign(video, { source, gain });
+          // The gain does the levelling; the video's own volume slider stays an extra control for it.
+          out.element.volume = 1;
+          if (ctx.state === "suspended") void ctx.resume();
+        } catch {
+          // Not routable (Web Audio refused the element): it plays with its own volume instead.
+        }
+      }
+      applyOutput();
+      applyLevels();
+      const mine = out;
+      return {
+        fade: (level: number, seconds: number, shape?: FadeShape, done?: () => void) => {
+          if (video.out !== mine) return;
+          if (seconds > 0) return fadeTo(video, level, seconds, done, shape);
+          stopFade(video);
+          video.fade = level;
+          applyLevels();
+          done?.();
+        },
+        hold: (on: boolean) => {
+          if (video.out !== mine) return;
+          video.held = on;
+          applyLevels();
+        },
+        disconnect: () => {
+          if (video.out === mine) disconnectVideo();
+        },
+      };
+    };
+    const songRate = () => settings().speedOverride ?? settings().prefs.speed;
+    const seekSong = (at: number) => {
+      const d = deck();
+      if (d.el.readyState > 0) {
+        try {
+          d.el.currentTime = toSourceTime(at, d.span);
+          return;
+        } catch {
+          // not seekable yet: once the metadata is in
+        }
+      }
+      pendingSeek = at;
+    };
+    /** The video reached its end: on to the next song, crossfading in over `seconds` when it's buffered. */
+    const nextFromVideo = (seconds: number): boolean => {
+      const next = nextEntry(store());
+      const buffered = Boolean(next && idle().uid === next.uid && idle().el.readyState >= 2);
+      if (seconds > 0 && !buffered) return false;
+      videoOwner = null;
+      const old = deck();
+      stopFade(old);
+      old.fade = 1;
+      const { sleep } = settings();
+      if (sleep?.kind === "track") {
+        settings().setSleep(null);
+        store().handleEnded();
+        store().pause();
+        return true;
+      }
+      if (seconds > 0 && next) {
+        finishReport();
+        active = 1 - active;
+        currentUid = next.uid;
+        setMediaMetadata(next.track);
+        old.uid = null;
+        deck().fade = 0;
+        applyLevels();
+        playSafely(deck());
+        store().handleEnded();
+        fadeTo(deck(), 1, seconds);
+        return true;
+      }
+      applyLevels();
+      // The store moves on; the sync switches to the buffered deck (gapless) or loads the next song.
+      store().handleEnded();
+      return true;
+    };
+    setVideoEngine({
+      song: () => {
+        const d = deck();
+        return { position: times(d).position, paused: d.el.paused, ready: d.el.readyState >= 3, rate: songRate() };
+      },
+      fadeSong: (level, seconds, shape, done) => {
+        const d = deck();
+        if (seconds > 0) return fadeTo(d, level, seconds, done, shape);
+        stopFade(d);
+        d.fade = level;
+        applyLevels();
+        done?.();
+      },
+      playSong: (at) => {
+        const d = deck();
+        const entry = selectCurrentEntry(store());
+        if (!entry || d.uid !== entry.uid) return;
+        if (d.el.error) {
+          // The stream failed while the video played (an expired link, say): load it again where the song resumes.
+          pendingSeek = at ?? times(d).position;
+          load(d, entry, d.fade);
+        } else if (at !== null) seekSong(at);
+        playSafely(d);
+      },
+      pauseSong: () => deck().el.pause(),
+      seekSong,
+      nudgeSong: (rate) => {
+        deck().el.playbackRate = rate ?? songRate();
+      },
+      setOwner: (owner) => {
+        videoOwner = owner;
+      },
+      connectVideo,
+      preloadNext: () => maybePreload(true),
+      nextFromVideo,
+      reportProgress: (position) => {
+        if (currentUid && reportingUid === currentUid) reporter.progress(position);
+      },
+    });
+
     const listeners: [Deck, string, () => void][] = [];
     for (const d of decks) {
       const add = (event: string, fn: () => void) => {
@@ -686,6 +862,16 @@ export function AudioEngine() {
       const { sleep } = settings();
       if (sleep?.kind !== "minutes" || Date.now() < sleep.endsAt) return;
       settings().setSleep(null);
+      if (videoOwner) {
+        // A video owns playback: its sound fades out, then the player pauses (which pauses the video).
+        if (!videoOwner.playing()) return;
+        fadeTo(video, 0, SLEEP_FADE_SECONDS, () => {
+          store().pause();
+          video.fade = 1;
+          applyLevels();
+        });
+        return;
+      }
       const d = deck();
       if (d.el.paused) return;
       fadeTo(d, 0, SLEEP_FADE_SECONDS, () => {
@@ -710,6 +896,8 @@ export function AudioEngine() {
 
     return () => {
       finishReport(true);
+      setVideoEngine(null);
+      disconnectVideo();
       unsubscribe();
       unsubscribeSettings();
       unsubscribeOutput();

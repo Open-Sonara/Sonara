@@ -1232,7 +1232,7 @@ Audio-only playback never depends on videos.
 **Link** = `{ video, status (suggested | confirmed | rejected), confidence, same_recording, sync_offset_ms, is_default, decided_at }`:
 - `sync_offset_ms`: video time = audio time + offset, for switching between audio and video at the same moment.
 - Switch at the same position only when `same_recording` is true. Videos with intros or other arrangements are not the same recording; start them from the beginning instead of claiming a seamless switch.
-- Never play audio and video at the same time.
+- Never let audio and video be heard together, apart from a short crossfade when one hands over to the other. Phase 32: the web player keeps the song playing while the video loads, muted, at the matching moment; once the video really plays within ~40 ms of the song (YouTube: ~150 ms) it crossfades (0.4 s) and pauses the song, and going back does the reverse. It plays local and uploaded videos in CORS mode so their sound can go through its Web Audio graph (volume, equalizer, normalization, output device): a video on a storage location that streams direct needs CORS on the bucket, like songs, and is fetched again with `proxy=1` otherwise.
 
 **Automatic matching** (on request, or with `videos.auto_match` for tracks added in the last two weeks, each looked up once a month, by the `videos.scan` schedule):
 - First, the YouTube videos MusicBrainz links to the track's recording (when it has a MusicBrainz id and MusicBrainz enrichment is on): the recording's URL relationships and those of its "music video" recording. These are curated, so they get confidence 0.95 and the official one is confirmed (lyric videos and visualizers are suggested).

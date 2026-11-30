@@ -1,9 +1,12 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { expect, test, type Page, type Route } from "@playwright/test";
 import { findAlbum, login } from "./helpers";
 
 /**
  * Phase 16: music videos. Video links are answered here, and YouTube is never loaded: the privacy-enhanced
- * embed host is stubbed with an empty page.
+ * embed host is stubbed with an empty page. Phase 32: a small generated WebM (e2e/fixtures/handoff.webm, 30 s of a
+ * test pattern with silent Opus sound) stands in for a local video, so the song's handoff to it really plays.
  */
 
 const json = (route: Route, body: unknown, status = 200) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
@@ -32,6 +35,20 @@ function link(id: string, status: "confirmed" | "suggested", over: object = {}) 
     decided_at: null,
     ...over,
   };
+}
+
+/** Answers range requests for a file like the server's video stream does. */
+function serveRange(route: Route, body: Buffer, contentType: string) {
+  const match = route.request().headers()["range"]?.match(/bytes=(\d+)-(\d*)/);
+  if (!match) return route.fulfill({ status: 200, contentType, headers: { "Accept-Ranges": "bytes" }, body });
+  const start = Number(match[1]);
+  const end = match[2] ? Math.min(Number(match[2]), body.length - 1) : body.length - 1;
+  return route.fulfill({
+    status: 206,
+    contentType,
+    headers: { "Accept-Ranges": "bytes", "Content-Range": `bytes ${start}-${end}/${body.length}` },
+    body: body.subarray(start, end + 1),
+  });
 }
 
 async function stubYouTube(page: Page) {
@@ -111,7 +128,7 @@ test.describe("music videos", () => {
     await expect(stage).toHaveCount(0);
   });
 
-  test("the player offers the video for the playing track, pauses the audio while it plays, and goes back", async ({ page }) => {
+  test("the player offers the video for the playing track; the song plays on while the video loads, and goes on when it's closed", async ({ page }) => {
     const album = await findAlbum(page.request, 2);
     test.skip(!album, "Needs an album with two tracks.");
     await stubYouTube(page);
@@ -128,13 +145,110 @@ test.describe("music videos", () => {
     const toggle = bar.getByTestId("video-toggle");
     await expect(toggle).toHaveAttribute("aria-label", "Watch the music video");
     await toggle.click();
-    await expect(page.getByTestId("video-stage")).toBeVisible();
-    await expect(bar.getByTestId("player-play-pause")).toHaveAttribute("aria-label", "Play");
+    const stage = page.getByTestId("video-stage");
+    await expect(stage).toBeVisible();
+    // Phase 32: YouTube starts muted while the song keeps playing (the stub never plays, so it never takes over).
+    expect(new URL((await stage.getByTestId("video-youtube").getAttribute("src"))!).searchParams.get("mute")).toBe("1");
+    await expect(stage).toHaveAttribute("data-handoff", "loading");
+    await expect(bar.getByTestId("player-play-pause")).toHaveAttribute("aria-label", "Pause");
     await expect(toggle).toHaveAttribute("aria-pressed", "true");
     await toggle.click();
-    await expect(page.getByTestId("video-stage")).toHaveCount(0);
+    await expect(stage).toHaveCount(0);
     await expect(bar.getByTestId("player-play-pause")).toHaveAttribute("aria-label", "Pause");
     await bar.getByTestId("player-play-pause").click();
+  });
+
+  test("a local video takes over from the playing song without a pause, follows the player's controls, and hands back", async ({ page }) => {
+    const album = await findAlbum(page.request, 2);
+    test.skip(!album, "Needs an album with two tracks.");
+    const vid = "00000000-0000-4000-8000-0000000000e2";
+    const body = readFileSync(path.join(test.info().project.testDir, "fixtures", "handoff.webm"));
+    const local = link("e2", "confirmed", {
+      video: {
+        ...link("e2", "confirmed").video,
+        id: vid,
+        source: "local",
+        local_copy: true,
+        duration_ms: 30_000,
+        playback: { type: "file", stream_url: `/api/v1/videos/${vid}/stream`, direct: true, qualities: [], width: 64, height: 36 },
+        captions: [],
+      },
+    });
+    await page.route(/\/api\/v1\/tracks\/[^/]+\/videos(\?.*)?$/, (route) => json(route, { items: [local], kinds: ["official"] }));
+    await page.route("**/api/v1/me/now-playing", async (route) => {
+      const response = await route.fetch();
+      const now = (await response.json()) as { music_video: { available: boolean } };
+      return json(route, { ...now, music_video: { available: true } });
+    });
+    await page.route(`**/api/v1/videos/${vid}/stream**`, (route) => serveRange(route, body, "video/webm"));
+    // What happens, in order: the video starting to play, the song's <audio> pausing (with the video's time then).
+    await page.addInitScript(() => {
+      const log: { what: string; at: number; videoTime: number | null }[] = [];
+      (window as unknown as { __handoff: typeof log }).__handoff = log;
+      const videoTime = () => document.querySelector<HTMLVideoElement>("[data-testid=video-file]")?.currentTime ?? null;
+      document.addEventListener("playing", (e) => e.target instanceof HTMLVideoElement && log.push({ what: "video-playing", at: performance.now(), videoTime: videoTime() }), true);
+      document.addEventListener("pause", (e) => e.target instanceof HTMLAudioElement && log.push({ what: "song-paused", at: performance.now(), videoTime: videoTime() }), true);
+    });
+
+    await page.goto(`/albums/${album!.id}`);
+    await page.getByTestId("collection-play").click();
+    const bar = page.getByTestId("player-bar");
+    const playPause = bar.getByTestId("player-play-pause");
+    await expect(playPause).toHaveAttribute("aria-label", "Pause");
+    await expect.poll(() => page.evaluate(() => Array.from(document.querySelectorAll("audio")).some((a) => !a.paused && a.currentTime > 0.5))).toBe(true);
+    // The play button must never say "Play" from here until the song is back.
+    await page.evaluate(() => {
+      const labels: string[] = [];
+      (window as unknown as { __labels: string[] }).__labels = labels;
+      const bar = document.querySelector("[data-testid=player-bar]")!;
+      const read = () => labels.push(bar.querySelector("[data-testid=player-play-pause]")?.getAttribute("aria-label") ?? "none");
+      new MutationObserver(read).observe(bar, { subtree: true, childList: true, attributes: true, attributeFilter: ["aria-label"] });
+    });
+    const labels = () => page.evaluate(() => (window as unknown as { __labels: string[] }).__labels);
+
+    await bar.getByTestId("video-toggle").click();
+    const stage = page.getByTestId("video-stage");
+    const video = stage.getByTestId("video-file");
+    await expect(video).toBeAttached();
+    await expect(stage).toHaveAttribute("data-handoff", "video", { timeout: 20_000 });
+    // The song's decks are paused now, the video plays with its sound on, and the song paused only after the video played.
+    expect(await page.evaluate(() => Array.from(document.querySelectorAll("audio")).every((a) => a.paused))).toBe(true);
+    expect(await video.evaluate((v: HTMLVideoElement) => ({ paused: v.paused, muted: v.muted }))).toEqual({ paused: false, muted: false });
+    const log = await page.evaluate(() => (window as unknown as { __handoff: { what: string; at: number; videoTime: number | null }[] }).__handoff);
+    const played = log.find((e) => e.what === "video-playing");
+    const paused = log.find((e) => e.what === "song-paused");
+    expect(played).toBeTruthy();
+    expect(paused).toBeTruthy();
+    expect(paused!.at).toBeGreaterThan(played!.at);
+    expect(paused!.videoTime!).toBeGreaterThan(played!.videoTime! + 0.05);
+    expect(await labels()).not.toContain("Play");
+    await expect(playPause).toHaveAttribute("aria-label", "Pause");
+
+    // The player's time follows the video (the same recording, no offset).
+    const seek = bar.getByRole("slider", { name: "Seek" });
+    await expect
+      .poll(async () => Math.abs(Number(await seek.getAttribute("aria-valuenow")) - (await video.evaluate((v: HTMLVideoElement) => v.currentTime))))
+      .toBeLessThan(1.5);
+
+    // Pause and play in the player control the video.
+    await playPause.click();
+    await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.paused)).toBe(true);
+    expect(await page.evaluate(() => Array.from(document.querySelectorAll("audio")).every((a) => a.paused))).toBe(true);
+    await playPause.click();
+    await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.paused)).toBe(false);
+    await page.evaluate(() => ((window as unknown as { __labels: string[] }).__labels.length = 0));
+
+    // Back to audio: the song comes back at the video's moment and the video goes, without a pause.
+    const at = await video.evaluate((v: HTMLVideoElement) => v.currentTime);
+    await stage.getByTestId("video-close").click();
+    await expect(stage).toHaveCount(0, { timeout: 10_000 });
+    const playing = await page.evaluate(() => Array.from(document.querySelectorAll("audio")).filter((a) => !a.paused).map((a) => a.currentTime));
+    expect(playing).toHaveLength(1);
+    expect(playing[0]).toBeGreaterThan(at - 0.5);
+    expect(playing[0]).toBeLessThan(at + 5);
+    expect(await labels()).not.toContain("Play");
+    await expect(playPause).toHaveAttribute("aria-label", "Pause");
+    await playPause.click();
   });
 
   test("a Vimeo video plays in Vimeo's own player, starting where the audio was (#t=)", async ({ page }) => {
