@@ -29,6 +29,7 @@ import {
 import type { QueueEntry } from "@/lib/player/types";
 import { displayTimes, spanEnded, spanOf, toSourceTime, type Span } from "@/lib/player/segment";
 import { setSpectrumSource } from "@/lib/player/spectrum";
+import { routeToOutput, useOutputDevice } from "@/lib/player/output-device";
 import { useAuth } from "@/lib/auth/auth-provider";
 import { selectCanNext, selectCurrentEntry, usePlayerStore, type PlayerData } from "@/stores/player-store";
 import { setPositionReader } from "@/lib/player/position";
@@ -109,6 +110,7 @@ export function AudioEngine() {
   useEffect(() => {
     void usePlayerStore.persist.rehydrate();
     void useUiStore.persist.rehydrate();
+    void useOutputDevice.persist.rehydrate();
   }, []);
 
   useEffect(() => {
@@ -131,6 +133,16 @@ export function AudioEngine() {
     let transitioning = false;
     /** Phase 31: tracks skipped in a row because they couldn't be read (stops a queue of only unreadable tracks). */
     let consecutiveSkips = 0;
+
+    // ----- output device -----
+    // Until an output is chosen, the sound goes to the default one and nothing needs routing.
+    let outputChosen = false;
+    const applyOutput = () => {
+      const { deviceId } = useOutputDevice.getState();
+      if (deviceId === null && !outputChosen) return;
+      outputChosen = true;
+      void routeToOutput([graph.ctx, ...decks.map((d) => d.el)], deviceId);
+    };
 
     // ----- levels, EQ and speed -----
     const applyLevels = () => {
@@ -190,6 +202,7 @@ export function AudioEngine() {
         for (let i = 1; i < graph.eq.length; i += 1) graph.eq[i - 1].connect(graph.eq[i]);
         graph.eq[graph.eq.length - 1].connect(graph.master);
         graph.master.connect(ctx.destination);
+        applyOutput();
         // Custom components with audio.spectrum read the music after the EQ (before volume, so muting
         // or a quiet volume doesn't flatten the bars). The analyser is a dead end: it doesn't feed the output.
         let analyser: AnalyserNode | null = null;
@@ -510,8 +523,11 @@ export function AudioEngine() {
       const shown = times(d);
       if (Number.isFinite(shown.duration)) store().setProgress(shown.position, shown.duration);
     };
+    // "play" and "pause" events arrive after the fact. One that no longer matches the element (it was paused or
+    // played again meanwhile) is stale: acting on it would flip the store, which flips the element, which sends
+    // another stale event, a play/pause loop every few milliseconds (seen at the end of the queue).
     const onPlay = (d: Deck) => () => {
-      if (d !== deck()) return;
+      if (d !== deck() || d.el.paused) return;
       store().setPlaying(true);
       setMediaPlaybackState("playing");
     };
@@ -534,7 +550,7 @@ export function AudioEngine() {
         d.spanStop = false;
         return;
       }
-      if (d !== deck()) return;
+      if (d !== deck() || !d.el.paused) return;
       setMediaPlaybackState("paused");
       if (!d.el.ended && d.el.src && store().isPlaying && d.el.readyState > 0 && !transitioning) store().setPlaying(false);
     };
@@ -646,6 +662,12 @@ export function AudioEngine() {
       if (s.prefs.normalization !== prev.prefs.normalization || s.prefs.preamp_db !== prev.prefs.preamp_db) refreshNorms();
     });
     applySpeed(settings().prefs);
+    applyOutput();
+    const unsubscribeOutput = useOutputDevice.subscribe((s, prev) => {
+      if (s.deviceId !== prev.deviceId) applyOutput();
+    });
+    // A chosen output that was unplugged is used again once it's back.
+    navigator.mediaDevices?.addEventListener?.("devicechange", applyOutput);
 
     // Parts of a compilation end mid-file: check more often than timeupdate so the next song isn't heard.
     const spanTimer = window.setInterval(() => {
@@ -684,6 +706,8 @@ export function AudioEngine() {
       finishReport(true);
       unsubscribe();
       unsubscribeSettings();
+      unsubscribeOutput();
+      navigator.mediaDevices?.removeEventListener?.("devicechange", applyOutput);
       setPositionReader(null);
       unregister();
       window.clearInterval(sleepTimer);
