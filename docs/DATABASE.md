@@ -397,6 +397,11 @@ Play-counting rules: an event counts as a **play** when `played_ms ≥ min(30 s,
 ### `favorites` / `user_ratings` — Phase 3
 `favorites`: `user_id`, `entity_type` (`track`/`album`/`artist`/`playlist`), `entity_id`, `created_at`. `user_ratings`: `user_id`, `track_id`, `rating` smallint 1–5, `updated_at`.
 
+### `eq_presets` / `track_eq` — Phase 32 (migration 0051)
+The listener's equalizer; the default EQ itself is `user_preferences.preferences.playback.eq` (validated on save, see API.md).
+- `eq_presets`: `id`, `user_id` (FK users, cascade), `name` varchar(60) (unique per user ignoring case: `uq_eq_presets_name` on `user_id, lower(name)`), `preamp_db` float, `bands` jsonb (a list of `{ type, freq, gain, q, enabled }`, at most 16, validated by the API), `created_at`, `updated_at`. At most 100 per user (enforced by the service).
+- `track_eq`: (`user_id` FK users cascade, `track_id` FK tracks cascade) PK, `mode` (`replace`/`layer`; check `ck_track_eq_mode`), `preamp_db` float, `bands` jsonb (as above), `created_at`, `updated_at`. Indexes `ix_track_eq_user_updated` (`user_id, updated_at`: the settings list) and `ix_track_eq_track` (`track_id`: cascades from tracks).
+
 ---
 
 ## Storage — Phase 31 (migration 0049)
