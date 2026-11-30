@@ -4,6 +4,8 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-11-29
+
 ### Added
 #### Phase 29 — Sonara Flow
 - **Sonara Flow**, the automation engine: workflows are graphs of triggers, conditions, logic, data transformations and actions that run in the background on their own worker queue (`flow`), so playback never waits for them. Workflows are personal (they act as you), shared with people or roles to view, run or edit (they still act as their owner), or system workflows for administrators. Each has an autosaved draft and immutable published versions; every run uses the version it started on. API under `/api/v1/flow` (see docs/API.md, "Sonara Flow"); tables in migration 0047, and migration 0048 for one-folder scans, the `automation` scan trigger and `download_jobs.automatic`.
