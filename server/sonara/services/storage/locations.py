@@ -350,7 +350,7 @@ def create_provider(
     kind, flavor_name = str(data.get("kind")), str(data.get("flavor"))
     if kind == "module" and not registry.has_kind("module"):
         raise ValidationFailed({"kind": ["module storage adapters aren't available on this server"]})
-    flavor = next((f for f in flavors.listing() if f.kind == kind and f.flavor == flavor_name), None)
+    flavor = next((f for f in flavors.listing(db) if f.kind == kind and f.flavor == flavor_name), None)
     if flavor is None:
         raise ValidationFailed({"flavor": [f"unknown {kind} flavor"]})
     name = _name(data.get("name"))
@@ -366,7 +366,10 @@ def create_provider(
         created_by_id=actor.id,
     )  # fmt: skip
     if kind == "module":
-        provider.module_id = (flavor.module or {}).get("id") or flavor_name.split(":", 1)[0]
+        from sonara.services.storage import module_adapter
+
+        # the adapter's settings: non-secret ones in options.config, secret ones in the credential (validated)
+        credential = module_adapter.prepare_provider(db, provider, credential)
     _validate_provider(db, provider, flavor)
     expected = {"local": ("none",), "s3": ("static", "env", "file", "none"), "module": ("module", "none")}[
         kind
@@ -383,6 +386,10 @@ def create_provider(
         cred = credentials.create(db, provider, credential, actor=actor, state="active")
         provider.credential_id = cred.id
         db.flush()
+    if kind == "module":
+        from sonara.services.storage import module_adapter
+
+        module_adapter.sync_declared(db, provider)  # the module's declared capabilities, for every process
     audit.record(db, "storage.provider.create", actor=actor, target_type="storage_provider", target_id=provider.id,
                  ip_address=ip_address, details={"name": provider.name, "kind": kind, "flavor": flavor_name,
                                                  "endpoint_url": provider.endpoint_url,
@@ -401,7 +408,7 @@ def update_provider(
     if provider.builtin:
         raise Conflict("The built-in provider “This server” can't be changed.")
     flavor = next(
-        (f for f in flavors.listing() if f.kind == provider.kind and f.flavor == provider.flavor), None
+        (f for f in flavors.listing(db) if f.kind == provider.kind and f.flavor == provider.flavor), None
     )
     if flavor is None:
         raise Conflict("This provider's kind isn't available on this server any more.")
@@ -417,6 +424,10 @@ def update_provider(
             value = _ca_certificate(value)
         elif key == "options":
             value = _options(value, flavor=flavor)
+            if provider.kind == "module":
+                from sonara.services.storage import module_adapter
+
+                module_adapter.check_options(db, provider, value)
         elif (
             key in ("connect_timeout_s", "read_timeout_s", "max_attempts", "addressing_style")
             and value is None
@@ -469,6 +480,10 @@ def add_credential(
     allowed = ("static", "env", "file", "none") if provider.kind == "s3" else ("module", "none")
     if spec.kind not in allowed:
         raise ValidationFailed({"kind": [f"must be one of {', '.join(allowed)}"]})
+    if provider.kind == "module":
+        from sonara.services.storage import module_adapter
+
+        spec = module_adapter.prepare_credential(db, provider, spec)  # the secret settings only
     cred = credentials.create(db, provider, spec, actor=actor, state="pending")
     audit.record(db, "storage.credential.add", actor=actor, target_type="storage_provider", target_id=provider.id,
                  ip_address=ip_address, details={"provider": provider.name, "credential_id": str(cred.id),
@@ -779,7 +794,7 @@ def test_unsaved(
 ) -> TestReport:  # fmt: skip
     """``POST /storage/test``: the same probes for a provider and location that aren't saved. Nothing is stored."""
     kind, flavor_name = str(provider_data.get("kind")), str(provider_data.get("flavor"))
-    flavor = next((f for f in flavors.listing() if f.kind == kind and f.flavor == flavor_name), None)
+    flavor = next((f for f in flavors.listing(db) if f.kind == kind and f.flavor == flavor_name), None)
     if flavor is None:
         raise ValidationFailed({"provider.flavor": [f"unknown {kind} flavor"]})
     provider = StorageProvider(
@@ -817,6 +832,10 @@ def test_unsaved(
     if kind == "local":
         # the same rules as saving: never a test object inside a library or one of Sonara's own folders
         location.base_path = _check_local_path(db, location.base_path)
+    if kind == "module":
+        from sonara.services.storage import module_adapter
+
+        credential = module_adapter.prepare_provider(db, provider, credential)
     spec = credential or CredentialInput(kind="none")
 
     def resolve() -> ResolvedCredential | None:

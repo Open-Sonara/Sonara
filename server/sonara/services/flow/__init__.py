@@ -195,7 +195,21 @@ one without ``automation:actions`` / ``automation:triggers``, makes its nodes un
 ``None`` (drafts warn, publishing fails) and the catalogue lists them with the reason.
 
 
-6. Portable files and templates
+6. Storage nodes (Sonara Storage, Phase 31)
+==========================================
+
+``nodes/actions_storage.py``: system-only actions needing ``storage.manage`` (``action.storage.move``, ``copy``,
+``replicate``, ``cache``, ``pin``, ``evict``, ``verify``, ``restore``, ``report``, and ``pause_acquisitions``, an alias of
+the acquisition queue's pause) and the check ``logic.storage.free_space``. Location fields use the picker type
+``storage_location`` (an entity field: export strips it, like other ids). They call
+``services/storage/automation.py``, the seam to the storage jobs and cache services, and pass the running step's
+origin to the jobs they create so the completion events keep recursion protection. Storage condition fields
+(``track.storage_locations``, ``track.cached``, ``track.has_verified_replica``) read lazy keys of the track entity;
+``system.storage_free_bytes`` is a ``system.*`` value. The seven ``storage.*`` triggers describe nested payloads with
+dotted keys (``location.name``).
+
+
+7. Portable files and templates
 ===============================
 
 ``portable.py``: ``export`` (secrets, this server's ids and owner data removed and listed in ``needs_setup``),

@@ -33,6 +33,7 @@ from sonara.api.v1 import (
     smart,
     statistics,
     storage,
+    storage_reports,
     subscriptions,
     system,
     themes,
@@ -85,5 +86,6 @@ for module in (
     external_discovery,
     flow,
     storage,
+    storage_reports,
 ):
     router.include_router(module.router)

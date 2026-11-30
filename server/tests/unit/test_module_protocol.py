@@ -43,7 +43,6 @@ def test_protocol_phase27_additions() -> None:
     data = protocol.describe()
     assert "get_music_videos" in data["provider_operations"] and data["music_videos"]["hosts"] == [
         "youtube", "vimeo", "dailymotion"]  # fmt: skip
-    assert data["capabilities"]["storage_integration"]["supported"] is False
     for permission in ("library:scan", "inbox:upload", "analysis:write", "notifications:read"):
         assert permission in data["permissions"]
     assert data["permissions"]["inbox:upload"]["scopes"] == ["inbox:write"]
@@ -76,3 +75,29 @@ def test_protocol_automation() -> None:
     assert automation["events"]["path"] == "/api/v1/modules/self/automation/events"
     assert {"key", "type", "secret", "show_if"} <= set(automation["field_keys"])
     assert "condition" not in automation["field_types"] and "track" in automation["field_types"]
+
+
+def test_protocol_storage_adapters() -> None:
+    """Phase 31: storage adapters (the manifest's storage section, storage:adapter, storage_integration supported)."""
+    data = protocol.describe()
+    storage = data["storage"]
+    assert data["capabilities"]["storage_integration"]["supported"] is True
+    assert data["permissions"]["storage:adapter"] == {
+        "description": data["permissions"]["storage:adapter"]["description"],
+        "sonara_permissions": [],
+        "scopes": [],
+    }
+    assert (storage["needs"], storage["capability"]) == ("storage:adapter", "storage_integration")
+    assert storage["required_capabilities"] == ["list", "head", "read"] and storage["max_providers"] == 10
+    assert (
+        storage["calls"]["read"]["path"] == "/storage/{key}/read"
+        and storage["calls"]["write"]["method"] == "PUT"
+    )
+    assert (
+        storage["calls"]["write"]["header"] == "X-Sonara-Storage-Request"
+        and storage["errors"]["not_found"] == 404
+    )
+    assert storage["presigned_urls"] is False and storage["streaming"] == "proxied"
+    assert storage["flavor_max_length"] == 64
+    for event in ("storage.provider_unavailable", "storage.integrity_failed"):
+        assert data["events"][event] == {"scope": "system", "needs": "events:subscribe"}

@@ -418,7 +418,7 @@ An account or endpoint plus its credentials.
 - `key_hint` (≤ 16, the access key's last four characters), `created_by_id`, `created_at`, `activated_at`, `retired_at`, `last_used_at` (updated at most hourly). Index `(provider_id, state)`.
 
 ### `storage_capabilities`
-What a connection test detected, or an override; the flavor's declared capabilities aren't stored.
+What a connection test detected, or an override. The built-in flavors' declared capabilities aren't stored; a module storage adapter's are (provider-wide rows with `source = 'declared'`, written when the provider is created and again whenever its module changes), so every process sees them.
 - `id`, `provider_id` (FK cascade), `location_id` (FK cascade, null: provider-wide), `capability`, `supported`, `source` (`declared`, `detected`, `override`), `detail`, `checked_at`.
 - Unique `(provider_id, location_id, capability)` with `NULLS NOT DISTINCT`.
 

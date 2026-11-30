@@ -46,8 +46,8 @@ NO_DEMO = [Depends(no_demo("outbound"))]
 
 
 @router.get("/flavors")
-def list_flavors(_: Manager) -> dict[str, list[dict[str, object]]]:
-    return {"items": [f.to_dict() for f in flavors.listing()]}
+def list_flavors(db: DB, _: Manager) -> dict[str, list[dict[str, object]]]:
+    return {"items": [f.to_dict() for f in flavors.listing(db)]}
 
 
 # --- providers ----------------------------------------------------------------------------------------------------

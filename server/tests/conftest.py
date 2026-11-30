@@ -51,6 +51,7 @@ def _fake_from_url(cls: type, url: str, **kwargs: Any) -> fakeredis.FakeRedis:
 redis.Redis.from_url = classmethod(_fake_from_url)  # type: ignore[method-assign,assignment]
 
 from sonara.core.redis import get_redis  # noqa: E402
+from tests.module_storage import loopback, storage_module  # noqa: E402, F401 - module storage adapter fixtures
 from tests.storage_helpers import moto_s3, moto_server  # noqa: E402, F401 - Sonara Storage fixtures
 
 PRESERVED_TABLES = {"alembic_version", "permissions", "roles", "role_permissions"}

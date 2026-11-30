@@ -66,7 +66,8 @@ ENTITY_PRODUCES: dict[str, tuple[tuple[str, str, str], ...]] = {
               ("listened_time", "duration", "listening duration"), ("favorite", "boolean", "favorite"),
               ("rating", "number", "rating"), ("top_artist", "boolean", "frequently played artist"),
               ("library.name", "text", "library"), ("library_root_id", "text", "library id"),
-              ("added_at", "date", "added")),
+              ("added_at", "date", "added"), ("storage_locations", "list", "storage locations"),
+              ("cached", "boolean", "cached locally"), ("has_verified_replica", "boolean", "verified copy elsewhere")),
     "album": (("id", "text", "id"), ("title", "text", "title"), ("artist", "text", "artist"),
               ("year", "number", "year"), ("album_type", "text", "type"), ("total_tracks", "number", "total tracks"),
               ("track_count", "number", "tracks in the library"), ("complete", "boolean", "complete"),
@@ -244,28 +245,36 @@ for _event, _label, _group, _payload, _description in (
      {"module_id": T, "name": T, "version": T, "previous_version": T, "source": T}, "A module moved to another version."),
     ("job.failed", "Background job failed", SYSTEM, {"task": T, "error": T},
      "A background task failed (at most once per task every ten minutes; Sonara Flow's own tasks never count)."),
-    # Sonara Storage (Phase 31). The ops builder refines these and adds the storage conditions and actions.
-    ("storage.quota_exceeded", "Storage location full", SYSTEM, {"location": T, "used_bytes": BY, "quota_bytes": BY},
-     "A storage location reached its quota (when its usage is refreshed or an upload would go over). Fires once "
-     "per crossing."),
-    ("storage.provider_unavailable", "Storage provider unavailable", SYSTEM, {"location": T, "error": T, "since": T},
-     "A storage location stopped answering and Sonara stopped sending it requests for now (its circuit opened). "
-     "Fires when it becomes unavailable, not on every failed request."),
-    ("storage.provider_recovered", "Storage provider recovered", SYSTEM, {"location": T, "unavailable_for_s": N},
-     "A storage location that was unavailable answers again."),
+    # Sonara Storage (Phase 31)
+    ("storage.quota_exceeded", "Storage location full", SYSTEM,
+     {"location.id": T, "location.name": T, "used_bytes": BY, "quota_bytes": BY},
+     "A storage location reached its quota (when its usage is refreshed, or an upload would go over). Fires once "
+     "per crossing, again after it went back under."),
+    ("storage.provider_unavailable", "Storage provider unavailable", SYSTEM,
+     {"location.id": T, "location.name": T, "location.kind": T, "location.flavor": T, "error": T, "since": D},
+     "A storage location stopped answering (or the module behind it was switched off or paused) and Sonara stopped "
+     "sending it requests for now. Files stored there stay in the library and show as unavailable. Fires when it "
+     "becomes unavailable, not on every failed request."),
+    ("storage.provider_recovered", "Storage provider recovered", SYSTEM,
+     {"location.id": T, "location.name": T, "location.kind": T, "location.flavor": T, "unavailable_for_s": "duration"},
+     "A storage location that was unavailable answers again (unavailable_for_s: how long it was away)."),
     ("storage.cache_threshold_reached", "Storage cache almost full", SYSTEM,
      {"used_bytes": BY, "max_bytes": BY, "percent": N, "free_bytes": BY},
-     "The local cache of remote music passed 90 % of its size or its minimum free space. Fires once per crossing."),
+     "The local cache of remote music passed 90 % of its size, or the disk went below the cache's minimum free "
+     "space. Fires once per crossing."),
     ("storage.replication_completed", "Replication finished", SYSTEM,
-     {"job": T, "location": T, "items_done": N, "items_failed": N, "bytes": BY},
+     {"job.id": T, "job.name": T, "location.id": T, "location.name": T, "items_done": N, "items_failed": N,
+      "bytes": BY},
      "A replication job finished copying files to another storage location."),
     ("storage.migration_completed", "Migration finished", SYSTEM,
-     {"job": T, "destination": T, "state": T, "items_done": N, "items_failed": N, "bytes": BY},
+     {"job.id": T, "job.name": T, "destination.id": T, "destination.name": T, "state": T, "items_done": N,
+      "items_failed": N, "bytes": BY},
      "A migration job finished moving files to another storage location (state completed, completed_with_errors "
-     "or failed)."),
+     "or failed). Tracks keep their ids, playlists and history."),
     ("storage.integrity_failed", "Integrity check failed", SYSTEM,
-     {"asset_type": T, "asset_id": T, "track_id": T, "location": T, "result": T, "detail": T},
-     "A stored copy of a file didn't match its checksum or was missing when verified."),
+     {"asset_type": T, "asset_id": T, "track_id": T, "location.id": T, "location.name": T, "result": T, "detail": T},
+     "A stored copy of a file didn't match its checksum (result mismatch), was missing (missing) or couldn't be "
+     "checked (error)."),
 ):  # fmt: skip
     describe_event(_event, _label, _group, _payload, _description, resolves=_event != "track.removed")
 
@@ -326,7 +335,7 @@ def _humanize(event_type: str) -> str:
 def _produces(payload: dict[str, str], *, resolves: bool = True) -> list[Produced]:
     out: list[Produced] = []
     for key, kind in payload.items():
-        out.append(Produced(key, kind, key.replace("_", " ").capitalize()))
+        out.append(Produced(key, kind, key.replace(".", " ").replace("_", " ").capitalize()))
         entity = KEYS.get(key)
         if resolves and entity and entity in ENTITIES:
             for path, value_type, label in ENTITY_PRODUCES.get(entity, (("id", "text", "id"),)):

@@ -26,7 +26,9 @@ kinds and their keys:
   genre_family, is_version, original_exists, original_track_id, has_music_video, has_duplicates, album_complete,
   playlist_ids, missing_metadata, fingerprint_confidence, metadata_confidence (0-100), and the owner's listening:
   play_count, skip_count, last_played, listened_time (s), favorite, rating, top_artist. For system workflows the
-  listening values are server totals (rating: the average; favorite: liked by anyone).
+  listening values are server totals (rating: the average; favorite: liked by anyone). Sonara Storage, lazily:
+  storage_locations (ids of the locations holding a present copy of the track's file), cached (a ready copy in
+  the local cache), has_verified_replica (a stored copy elsewhere whose last check passed).
 * ``album`` (``album_id``): id, title, artist, artist_id, year, release_date, album_type, label, compilation,
   total_tracks, track_count (tracks in the library), complete, has_artwork; lazily: genres, favorite.
 * ``artist`` (``artist_id``): id, name, sort_name, musicbrainz_id, has_artwork; lazily: track_count, album_count,
@@ -66,6 +68,7 @@ from sonara.models import (
     Artist,
     AudioFeatures,
     AudioFile,
+    CacheEntry,
     Device,
     DownloadJob,
     DuplicateGroup,
@@ -75,6 +78,7 @@ from sonara.models import (
     Genre,
     LibraryRoot,
     ListeningEvent,
+    MediaAssetLocation,
     Mood,
     Playlist,
     PlaylistEntry,
@@ -452,7 +456,43 @@ def _track_lazy(db: Session, track: Track, audio: AudioFile | None, genre_ids: l
         "favorite": lambda: _favorite(db, "track", tid, viewer),
         "rating": lambda: _rating(db, tid, viewer),
         "top_artist": lambda: _top_artist(db, track, viewer),
+        "storage_locations": lambda: _storage_locations(db, audio),
+        "cached": lambda: _cached(db, audio),
+        "has_verified_replica": lambda: _verified_replica(db, audio),
     }
+
+
+def _storage_locations(db: Session, audio: AudioFile | None) -> list[str]:
+    """Ids of the storage locations holding a present copy of the file: its library's location and any stored
+    copies (the local cache isn't a location)."""
+    if audio is None:
+        return []
+    out: list[str] = []
+    root = db.get(LibraryRoot, audio.library_root_id)
+    if root is not None and audio.status == "present":
+        out.append(str(root.storage_location_id))
+    for location_id in db.scalars(select(MediaAssetLocation.location_id).where(
+            MediaAssetLocation.asset_type == "audio", MediaAssetLocation.asset_id == audio.id,
+            MediaAssetLocation.state == "present")):  # fmt: skip
+        if str(location_id) not in out:
+            out.append(str(location_id))
+    return out
+
+
+def _cached(db: Session, audio: AudioFile | None) -> bool:
+    if audio is None:
+        return False
+    found = exists().where(CacheEntry.asset_type == "audio", CacheEntry.asset_id == audio.id,
+                           CacheEntry.state == "ready")  # fmt: skip
+    return bool(db.scalar(select(found)))
+
+
+def _verified_replica(db: Session, audio: AudioFile | None) -> bool:
+    if audio is None:
+        return False
+    found = exists().where(MediaAssetLocation.asset_type == "audio", MediaAssetLocation.asset_id == audio.id,
+                           MediaAssetLocation.state == "present", MediaAssetLocation.verify_ok.is_(True))  # fmt: skip
+    return bool(db.scalar(select(found)))
 
 
 def _moods(db: Session, track_id: uuid.UUID) -> tuple[list[str], list[str]]:
