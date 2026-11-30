@@ -11,9 +11,12 @@ from __future__ import annotations
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from sonara.services.storage.base import BASIC_CAPABILITIES, Capability
+
+if TYPE_CHECKING:
+    from sqlalchemy.orm import Session
 
 C = Capability
 FieldType = Literal["string", "secret", "number", "boolean", "select"]
@@ -261,19 +264,22 @@ def valid_account_id(account_id: str) -> bool:
     return bool(_ACCOUNT_RE.match(account_id))
 
 
-ModuleFlavorLoader = Callable[[], list[Flavor]]
+# A function returning the flavors of usable modules, given the caller's session (None: it opens its own).
+ModuleFlavorLoader = Callable[["Session | None"], list[Flavor]]
 _module_loaders: list[ModuleFlavorLoader] = []
 
 
 def add_module_loader(loader: ModuleFlavorLoader) -> None:
-    """Module adapters (ops builder): a function returning the flavors of enabled modules, read on every listing."""
-    _module_loaders.append(loader)
+    """Module adapters (``module_adapter.py``): a function returning the flavors of enabled modules, read on every
+    listing."""
+    if loader not in _module_loaders:
+        _module_loaders.append(loader)
 
 
-def listing() -> list[Flavor]:
+def listing(db: Session | None = None) -> list[Flavor]:
     """Every flavor, including those of enabled modules (``GET /storage/flavors``)."""
     extra: list[Flavor] = []
     for loader in _module_loaders:
-        extra.extend(loader())
+        extra.extend(loader(db))
     known = {(f.kind, f.flavor) for f in extra}
     return [f for f in all_flavors() if (f.kind, f.flavor) not in known] + extra

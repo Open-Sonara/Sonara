@@ -17,7 +17,7 @@ import contextlib
 import ipaddress
 import os
 import socket
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 from typing import Any
 from urllib.parse import urljoin, urlsplit, urlunsplit
@@ -207,7 +207,7 @@ def send(
     headers: dict[str, str] | None = None,
     allow_private: bool = False,
     allow_http: bool = False,
-    timeout: float = 10.0,
+    timeout: float | httpx.Timeout = 10.0,
     max_bytes: int | None = None,
 ) -> httpx.Response:
     """Send a request to ``url`` through the checked address (see the module docstring).
@@ -239,6 +239,59 @@ def send(
             return httpx.Response(
                 stream.status_code, headers=kept, content=bytes(body), request=stream.request
             )
+
+
+class Stream:
+    """A response whose body hasn't been read yet (:func:`stream`). Iterate :meth:`iter_bytes` (or :meth:`read` a
+    small body), then :meth:`close`, which also closes the connection."""
+
+    def __init__(self, client: httpx.Client, response: httpx.Response) -> None:
+        self._client, self.response = client, response
+        self.status_code = response.status_code
+        self.headers = response.headers
+
+    def iter_bytes(self, chunk_size: int | None = None) -> Iterator[bytes]:
+        return self.response.iter_bytes(chunk_size)
+
+    def read(self, max_bytes: int) -> bytes:
+        """The whole body, up to ``max_bytes`` (larger bodies raise :class:`UnsafeDestination`)."""
+        body = bytearray()
+        for chunk in self.response.iter_bytes():
+            body.extend(chunk)
+            if len(body) > max_bytes:
+                raise UnsafeDestination(f"The response is larger than {max_bytes} bytes.")
+        return bytes(body)
+
+    def close(self) -> None:
+        try:
+            self.response.close()
+        finally:
+            self._client.close()
+
+
+def stream(
+    method: str,
+    url: str,
+    *,
+    content: bytes | Iterable[bytes] | None = None,
+    headers: dict[str, str] | None = None,
+    allow_private: bool = False,
+    allow_http: bool = False,
+    timeout: float | httpx.Timeout = 10.0,
+) -> Stream:
+    """Send a request through the checked address (like :func:`send`) and return before reading the answer: large
+    bodies (media) are streamed in both directions. ``content`` may be an iterable of chunks (sent as they come;
+    give ``Content-Length`` in ``headers`` to avoid chunked encoding). The caller closes the :class:`Stream`."""
+    target, base_headers, extensions = _pinned(url, allow_private=allow_private, allow_http=allow_http)
+    client = httpx.Client(timeout=timeout, follow_redirects=False, transport=transport)
+    try:
+        request = client.build_request(method, target, content=content, headers={**base_headers, **(headers or {})},
+                                       extensions=extensions)  # fmt: skip
+        response = client.send(request, stream=True)
+    except BaseException:
+        client.close()
+        raise
+    return Stream(client, response)
 
 
 def post_json(

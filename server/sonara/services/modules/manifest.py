@@ -35,7 +35,8 @@ CAPABILITIES: dict[str, str] = {
     "acquisition_provider": "events and the Inbox: authorized files are uploaded to the Inbox (inbox:upload)",
     "library_scanner": "events and the REST API (library scans with library:scan, files to the Inbox with inbox:upload)",
     "filesystem_integration": "events and the Inbox: files are uploaded to the Inbox (inbox:upload)",
-    "storage_integration": "not available: Sonara has no storage backend interface; libraries are local folders",
+    "storage_integration": "storage adapters (the manifest's storage section, with storage:adapter): Sonara lists, reads, "
+    "writes, copies and deletes media through the module, and streams it through Sonara",
     "notification_integration": "events (notification.created, with notifications:read)",
     "automation_integration": "events, the REST API and Sonara Flow (workflow triggers and actions: the manifest's "
     "automation section)",
@@ -46,7 +47,7 @@ CAPABILITIES: dict[str, str] = {
     "theme": "declarative theme colors",
     "authentication_integration": "not available: modules can't sign people in",
 }
-UNSUPPORTED_CAPABILITIES = {"authentication_integration", "storage_integration"}
+UNSUPPORTED_CAPABILITIES = {"authentication_integration"}
 
 # What a module may be granted. Each maps to Sonara permissions of its service account and API key scopes.
 PERMISSIONS: dict[str, tuple[str, tuple[str, ...], tuple[str, ...]]] = {
@@ -87,6 +88,8 @@ PERMISSIONS: dict[str, tuple[str, tuple[str, ...], tuple[str, ...]]] = {
     "automation:actions": ("Be called by workflows (Sonara Flow) as a step, with the step's settings; Sonara signs every "
                            "call, and only calls an action for workflows whose owner holds the permission it "
                            "declares.", (), ()),
+    "storage:adapter": ("Act as a storage adapter: Sonara keeps media on the module's storage service, and sends the "
+                        "storage location's settings, credentials included, with each storage call.", (), ()),
 }  # fmt: skip
 # Scopes only modules' service keys get (personal API keys can't use the endpoints behind them).
 MODULE_ONLY_SCOPES = ("analysis:write", "automation:events")
@@ -224,6 +227,16 @@ AUTOMATION_TIMEOUT_MS = (1000, 60_000, 10_000)  # minimum, maximum, default
 MAX_AUTOMATION_ACTIONS, MAX_AUTOMATION_TRIGGERS, MAX_AUTOMATION_FIELDS = 30, 20, 30
 # config keys a module action can't use (the engine keeps a node's retry policy under "retry")
 AUTOMATION_RESERVED_KEYS = ("retry",)
+# Sonara Storage (Phase 31): the manifest's "storage" section. Each provider becomes the storage flavor
+# "<module id>:<key>" (at most 64 characters, the column's size); the module serves the signed storage calls.
+STORAGE_PERMISSION, STORAGE_CAPABILITY = "storage:adapter", "storage_integration"
+STORAGE_KEY = r"^[a-z][a-z0-9_]{1,31}$"
+STORAGE_PROVIDER_KEYS = ("key", "name", "description", "config_schema", "capabilities", "max_object_mb")
+STORAGE_CAPABILITIES = ("list", "head", "read", "range_read", "write", "delete", "server_side_copy", "usage")
+STORAGE_REQUIRED_CAPABILITIES = ("list", "head", "read")
+MAX_STORAGE_PROVIDERS, STORAGE_NAME_MAX, STORAGE_DESCRIPTION_MAX = 10, 80, 300
+MAX_OBJECT_MB = 10_000_000  # the largest max_object_mb (0: no limit)
+STORAGE_FLAVOR_MAX = 64
 
 
 class _Strict(BaseModel):
@@ -578,6 +591,52 @@ class AutomationAction(_Strict):
         return self
 
 
+class StorageProviderSpec(_Strict):
+    """One storage adapter (flavor ``<module id>:<key>``): its settings form, what it can do and its size limit."""
+
+    key: str = Field(pattern=STORAGE_KEY)
+    name: str = Field(min_length=1, max_length=STORAGE_NAME_MAX)
+    description: str | None = Field(default="", max_length=STORAGE_DESCRIPTION_MAX)
+    # the location's settings (the module config_schema format; "secret": true marks credentials)
+    config_schema: dict[str, ConfigField] = Field(default_factory=dict, max_length=MAX_CONFIG_FIELDS)
+    capabilities: list[str] = Field(min_length=1, max_length=len(STORAGE_CAPABILITIES))
+    max_object_mb: int = Field(default=0, ge=0, le=MAX_OBJECT_MB, strict=True)  # 0: no limit
+
+    @field_validator("config_schema")
+    @classmethod
+    def _config_keys(cls, value: dict[str, ConfigField]) -> dict[str, ConfigField]:
+        for key in value:
+            if not re.fullmatch(CONFIG_KEY, key):
+                raise ValueError(f"config key {key!r}: lower case letters, digits and _")
+        return value
+
+    @field_validator("capabilities")
+    @classmethod
+    def _capabilities(cls, value: list[str]) -> list[str]:
+        unknown = [c for c in value if c not in STORAGE_CAPABILITIES]
+        if unknown:
+            raise ValueError(f"unknown storage capabilities: {', '.join(unknown)}")
+        if len(set(value)) != len(value):
+            raise ValueError("a capability is listed twice")
+        missing = [c for c in STORAGE_REQUIRED_CAPABILITIES if c not in value]
+        if missing:
+            raise ValueError(f"every storage adapter needs {', '.join(missing)}")
+        return [c for c in STORAGE_CAPABILITIES if c in value]
+
+
+class Storage(_Strict):
+    """Storage adapters the module provides (needs the storage:adapter permission and storage_integration)."""
+
+    providers: list[StorageProviderSpec] = Field(min_length=1, max_length=MAX_STORAGE_PROVIDERS)
+
+    @field_validator("providers")
+    @classmethod
+    def _unique(cls, value: list[StorageProviderSpec]) -> list[StorageProviderSpec]:
+        if len({p.key for p in value}) != len(value):
+            raise ValueError("a key is used twice")
+        return value
+
+
 class Automation(_Strict):
     triggers: list[AutomationTrigger] = Field(default_factory=list, max_length=MAX_AUTOMATION_TRIGGERS)
     actions: list[AutomationAction] = Field(default_factory=list, max_length=MAX_AUTOMATION_ACTIONS)
@@ -616,6 +675,7 @@ class Manifest(_Strict):
     frontend: Frontend = Field(default_factory=Frontend)
     assets: Assets | None = None
     automation: Automation | None = None  # Sonara Flow triggers and actions (Phase 29)
+    storage: Storage | None = None  # storage adapters (Phase 31)
 
     @field_validator("id")
     @classmethod
@@ -690,7 +750,31 @@ class Manifest(_Strict):
                 raise ValueError("automation.triggers need the automation:triggers permission")
             if self.automation.actions and "automation:actions" not in self.permissions:
                 raise ValueError("automation.actions need the automation:actions permission")
+        self._storage()
         return self
+
+    def _storage(self) -> None:
+        """The storage section and its permission and capability go together; static modules can't have it."""
+        if self.storage is None:
+            if STORAGE_CAPABILITY in self.capabilities:
+                raise ValueError(
+                    f"capabilities: {STORAGE_CAPABILITY} needs the storage section (storage.providers)"
+                )
+            if STORAGE_PERMISSION in self.permissions:
+                raise ValueError(
+                    f"permissions: {STORAGE_PERMISSION} needs the storage section (storage.providers)"
+                )
+            return
+        if self.runtime == "static":
+            raise ValueError("storage: a static module has no service, so it can't provide storage")
+        if STORAGE_PERMISSION not in self.permissions:
+            raise ValueError(f"storage providers need the {STORAGE_PERMISSION} permission")
+        if STORAGE_CAPABILITY not in self.capabilities:
+            raise ValueError(f"storage providers need the {STORAGE_CAPABILITY} capability")
+        for provider in self.storage.providers:
+            if len(f"{self.id}:{provider.key}") > STORAGE_FLAVOR_MAX:
+                raise ValueError(f"storage.providers.{provider.key}: the module id, ':' and the key together are "
+                                 f"at most {STORAGE_FLAVOR_MAX} characters")  # fmt: skip
 
     def _static(self) -> None:
         """A static module has no service: nothing may need Sonara to call it."""
@@ -811,6 +895,9 @@ def warnings(manifest: Manifest) -> list[str]:
         out.append(
             "It asks to run its own interface code in people's browsers (sandboxed, without network access)."
         )
+    if manifest.storage is not None:
+        out.append("It asks to act as a storage adapter: Sonara sends the storage locations' settings, credentials "
+                   "included, to it with every storage call, and media stored there passes through it.")  # fmt: skip
     if manifest.entrypoint and manifest.entrypoint.startswith("http://") and manifest.runtime == "remote":
         out.append("Its address is not encrypted (http) and it runs outside this server.")
     if manifest.automation is not None:

@@ -87,6 +87,7 @@ def system_schedules(db: Session) -> list[SystemSchedule]:
         SystemSchedule("storage.usage_flush", 300),
         SystemSchedule("storage.usage_refresh", 86400),
         SystemSchedule("storage.multipart_cleanup", 86400),
+        SystemSchedule("storage.costs", 3600),  # cost and traffic thresholds, background restrictions
         SystemSchedule(
             "metadata.enrich", 600, enabled=enrichment.enabled and "musicbrainz" in enrichment.providers
         ),

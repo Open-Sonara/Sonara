@@ -26,6 +26,37 @@ def _literal(model: type[Any], field: str) -> list[str]:
     return [str(v) for v in get_args(model.model_fields[field].annotation)]
 
 
+def _storage_calls() -> dict[str, Any]:
+    path = client.STORAGE_PATH
+
+    def json_call(operation: str, request: list[str], **extra: Any) -> dict[str, Any]:
+        return {"method": "POST", "path": path.format(key="{key}", operation=operation), "request_fields": request,
+                **extra}  # fmt: skip
+
+    return {
+        "test": json_call("test", ["config", "prefix"], response_fields=["ok", "detail", "capabilities"]),
+        "list": json_call("list", ["config", "prefix", "cursor", "limit"], response_fields=["objects", "cursor"],
+                          max_limit=client.STORAGE_MAX_LIST),
+        "head": json_call("head", ["config", "key"], response="object"),
+        "copy": json_call("copy", ["config", "source_key", "dest_key"], response="object"),
+        "delete": json_call("delete", ["config", "key"], response_fields=[]),
+        "usage": json_call("usage", ["config"], response_fields=["used_bytes", "object_count"]),
+        "read": json_call("read", ["config", "key", "start", "end"], end="inclusive; null reads to the end",
+                          statuses=[200, 206, 416], headers=["Content-Length", "Content-Range", "Accept-Ranges", "ETag"]),
+        "write": {
+            "method": "PUT",
+            "path": path.format(key="{key}", operation="objects"),
+            "header": client.STORAGE_REQUEST_HEADER,
+            "header_fields": ["config", "key", "size", "sha256"],
+            "header_encoding": "base64url(JSON)",
+            "sha256": "lower-case hex",
+            "signature": "sha256=<hex HMAC-SHA256(secret, '<timestamp>.PUT.<path>.<X-Sonara-Storage-Request value>')>",
+            "verified": ["size", "sha256"],
+            "response": "object",
+        },
+    }  # fmt: skip
+
+
 def describe() -> dict[str, Any]:
     blocks = ext.BLOCK_TYPES
     return {
@@ -233,6 +264,34 @@ def describe() -> dict[str, Any]:
                 # events naming a person reach only their workflows, and only when they share activity with modules
                 "user_events_need": "share_activity",
             },
+        },
+        # Sonara Storage (Phase 31): storage adapters (the manifest's storage section). Keys sent to the module are
+        # full object keys (the location's prefix included); streaming always goes through Sonara.
+        "storage": {
+            "needs": mf.STORAGE_PERMISSION,
+            "capability": mf.STORAGE_CAPABILITY,
+            "flavor": "<module_id>:<key>",
+            "flavor_max_length": mf.STORAGE_FLAVOR_MAX,
+            "key_pattern": mf.STORAGE_KEY,
+            "max_providers": mf.MAX_STORAGE_PROVIDERS,
+            "provider_keys": list(mf.STORAGE_PROVIDER_KEYS),
+            "name_max": mf.STORAGE_NAME_MAX,
+            "description_max": mf.STORAGE_DESCRIPTION_MAX,
+            "capabilities": list(mf.STORAGE_CAPABILITIES),
+            "required_capabilities": list(mf.STORAGE_REQUIRED_CAPABILITIES),
+            "max_object_mb": {"minimum": 0, "maximum": mf.MAX_OBJECT_MB, "unlimited": 0},
+            "config": "config_schema fields (secret: true marks credentials), sent as config with every call",
+            "object_keys": "full keys under the adapter's root (the location's prefix included): relative POSIX "
+            "paths without ., .. or empty segments, at most 1024 bytes",
+            "max_key_bytes": 1024,
+            "calls": _storage_calls(),
+            "object_fields": ["key", "size", "etag", "last_modified", "version"],
+            "optional_object_fields": ["storage_class", "archived", "content_type"],
+            "error_fields": ["error", "message"],
+            "errors": dict(client.STORAGE_ERRORS),
+            "max_json_response_bytes": client.MAX_BYTES,
+            "presigned_urls": False,
+            "streaming": "proxied",
         },
         "block_types": [_literal(b, "type")[0] for b in blocks],
         "badge_tones": _literal(ext.Badge, "tone"),

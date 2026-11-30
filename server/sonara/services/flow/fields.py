@@ -364,6 +364,36 @@ def _library_free_bytes(ctx: EvalContext) -> Any:
     return library.get("free_bytes") if library else None
 
 
+# --- storage (Phase 31) -----------------------------------------------------------------------------------------
+# "Not played within a period" is listening.last_played with not_in_last. Fields can't take parameters, so the free
+# space of one chosen location is the logic node "Storage location has space" (logic.storage.free_space); the field
+# here is the lowest free space among enabled locations.
+
+STORAGE = "Storage"
+_track_field("track.storage_locations", "Stored on location", STORAGE, "list", "storage_locations",
+             entity="storage_location")  # fmt: skip
+_track_field("track.cached", "Cached locally", STORAGE, "boolean", "cached")
+_track_field(
+    "track.has_verified_replica", "Has a verified copy elsewhere", STORAGE, "boolean", "has_verified_replica"
+)
+
+
+@_system_value("storage_free_bytes")
+def _storage_free_bytes(ctx: EvalContext) -> Any:
+    """The least free space among enabled storage locations that know theirs (a quota's room, or a local folder's
+    disk); ``None`` when none does."""
+    if ctx.db is None:
+        return None
+    from sonara.services.storage import automation
+
+    return automation.lowest_free_bytes(ctx.db)
+
+
+field("system.storage_free_bytes", "Free space: storage locations (lowest)", group=STORAGE, type="bytes")(
+    _system_loader("storage_free_bytes")
+)
+
+
 @field("user.permissions", "User permissions", group=SYSTEM, type="list", options=_permission_options(),
        subject="user")  # fmt: skip
 def _permissions(ctx: EvalContext) -> Any:

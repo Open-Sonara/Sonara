@@ -45,7 +45,7 @@ from sonara.models import (
     StorageProvider,
     User,
 )
-from sonara.services.storage import cache, config, flavors, health, objects, registry, usage
+from sonara.services.storage import cache, config, costs, flavors, health, objects, registry, usage
 from sonara.services.storage.base import (
     Capability,
     ObjectArchived,
@@ -397,8 +397,9 @@ def local_file(
     A local primary (or local copy) is used in place; a cached copy is used from the cache; otherwise the file is
     downloaded into ``data_dir/cache/staging`` (bounded by ``storage.staging_max_gb``), or into the cache when the
     location's cache policy says so, and removed afterwards. Background purposes (analysis, fingerprints,
-    recognition, prefetch) honour the location's ``fetch_for_analysis`` and the daily fetch budget. Raises
-    :class:`MediaUnavailable` when nothing works."""
+    recognition, prefetch) honour the location's ``fetch_for_analysis``, the daily fetch budget and a cost or traffic
+    restriction on background work (``costs.background_allowed``). Raises :class:`MediaUnavailable` when nothing
+    works."""
     found = copies(db, audio, purpose="read")
     for c in found:
         if c.local_path is not None and c.readable and _local_exists(c.local_path):
@@ -417,6 +418,11 @@ def local_file(
         size = int(c.size or audio.size_bytes or 0)
         if background and purpose in ANALYSIS_PURPOSES and not location.fetch_for_analysis:
             reason, message = "budget", f"“{location.name}” doesn't allow downloads for analysis."
+            continue
+        if background and not costs.background_allowed(db, location):
+            # a cost or traffic threshold paused background work on this location (never playback)
+            reason, message = "budget", (location.restricted_reason
+                                         or f"Background downloads from “{location.name}” are paused.")  # fmt: skip
             continue
         if max_bytes is not None and size > max_bytes:
             raise MediaUnavailable("budget", "This file is larger than this task downloads.")

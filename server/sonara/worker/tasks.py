@@ -543,3 +543,13 @@ def storage_multipart_cleanup(entity_id: str | None = None) -> int:
     from sonara.services.storage import locations
 
     return int(_storage_task("storage.multipart_cleanup", entity_id, locations.cleanup_multipart))
+
+
+@celery_app.task(name="storage.costs", queue="default")
+def storage_costs(entity_id: str | None = None) -> dict[str, int]:
+    """Check storage locations' cost and traffic thresholds: notify once per crossing, pause or resume background
+    work on locations that ask for it."""
+    from sonara.services.storage import costs
+
+    result: dict[str, int] = _storage_task("storage.costs", entity_id, costs.check_all)
+    return result

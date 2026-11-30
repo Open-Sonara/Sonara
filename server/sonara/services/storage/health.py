@@ -7,7 +7,8 @@ The breaker
     with ``ProviderUnavailable`` instead of waiting on the provider (so one dead provider never slows anything else
     down). When the open time is over, one call (or a probe) is let through as a trial (**half-open**): success
     closes the circuit, failure re-opens it for twice as long, up to ``circuit_max_s``. ``ObjectNotFound``,
-    ``AccessDenied`` and other non-transient errors never open it.
+    ``AccessDenied`` and other non-transient errors never open it. An error with ``open_circuit = True`` (a module
+    adapter whose module is switched off, paused or no longer allowed) opens it at the first failure.
 
 Transitions
     Opening and closing are each claimed atomically in Redis (``SET NX`` / ``GETDEL``), so exactly one caller
@@ -161,7 +162,9 @@ def record_failure(
             return False
         failures = int(r.incr(fail_key))
         r.expire(fail_key, FAILURE_WINDOW_S)
-        if failures < policy.threshold:
+        # A provider known to be unusable (its module is switched off, paused or not allowed) opens at once.
+        threshold = 1 if getattr(error, "open_circuit", False) else policy.threshold
+        if failures < threshold:
             return False
         state = {"level": 0, "until": now + policy.open_for(0), "since": now, "error": message[:500]}
         if not r.set(open_key, json.dumps(state), nx=True):

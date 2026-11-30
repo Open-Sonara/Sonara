@@ -570,3 +570,7 @@ class InstrumentedAdapter(StorageAdapter):
 
     def test(self) -> TestReport:
         return self.inner.test()
+
+
+# Sonara modules' storage adapters register the ``module`` kind (and their flavors) when imported.
+from sonara.services.storage import module_adapter as _module_adapter  # noqa: E402, F401

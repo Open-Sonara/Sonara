@@ -162,6 +162,11 @@
       "description": "Be called by workflows (Sonara Flow) as a step, with the step's settings; Sonara signs every call, and only calls an action for workflows whose owner holds the permission it declares.",
       "sonara_permissions": [],
       "scopes": []
+    },
+    "storage:adapter": {
+      "description": "Act as a storage adapter: Sonara keeps media on the module's storage service, and sends the storage location's settings, credentials included, with each storage call.",
+      "sonara_permissions": [],
+      "scopes": []
     }
   },
   "events": {
@@ -432,8 +437,8 @@
       "supported": true
     },
     "storage_integration": {
-      "interface": "not available: Sonara has no storage backend interface; libraries are local folders",
-      "supported": false
+      "interface": "storage adapters (the manifest's storage section, with storage:adapter): Sonara lists, reads, writes, copies and deletes media through the module, and streams it through Sonara",
+      "supported": true
     },
     "notification_integration": {
       "interface": "events (notification.created, with notifications:read)",
@@ -1081,6 +1086,194 @@
       },
       "user_events_need": "share_activity"
     }
+  },
+  "storage": {
+    "needs": "storage:adapter",
+    "capability": "storage_integration",
+    "flavor": "<module_id>:<key>",
+    "flavor_max_length": 64,
+    "key_pattern": "^[a-z][a-z0-9_]{1,31}$",
+    "max_providers": 10,
+    "provider_keys": [
+      "key",
+      "name",
+      "description",
+      "config_schema",
+      "capabilities",
+      "max_object_mb"
+    ],
+    "name_max": 80,
+    "description_max": 300,
+    "capabilities": [
+      "list",
+      "head",
+      "read",
+      "range_read",
+      "write",
+      "delete",
+      "server_side_copy",
+      "usage"
+    ],
+    "required_capabilities": [
+      "list",
+      "head",
+      "read"
+    ],
+    "max_object_mb": {
+      "minimum": 0,
+      "maximum": 10000000,
+      "unlimited": 0
+    },
+    "config": "config_schema fields (secret: true marks credentials), sent as config with every call",
+    "object_keys": "full keys under the adapter's root (the location's prefix included): relative POSIX paths without ., .. or empty segments, at most 1024 bytes",
+    "max_key_bytes": 1024,
+    "calls": {
+      "test": {
+        "method": "POST",
+        "path": "/storage/{key}/test",
+        "request_fields": [
+          "config",
+          "prefix"
+        ],
+        "response_fields": [
+          "ok",
+          "detail",
+          "capabilities"
+        ]
+      },
+      "list": {
+        "method": "POST",
+        "path": "/storage/{key}/list",
+        "request_fields": [
+          "config",
+          "prefix",
+          "cursor",
+          "limit"
+        ],
+        "response_fields": [
+          "objects",
+          "cursor"
+        ],
+        "max_limit": 1000
+      },
+      "head": {
+        "method": "POST",
+        "path": "/storage/{key}/head",
+        "request_fields": [
+          "config",
+          "key"
+        ],
+        "response": "object"
+      },
+      "copy": {
+        "method": "POST",
+        "path": "/storage/{key}/copy",
+        "request_fields": [
+          "config",
+          "source_key",
+          "dest_key"
+        ],
+        "response": "object"
+      },
+      "delete": {
+        "method": "POST",
+        "path": "/storage/{key}/delete",
+        "request_fields": [
+          "config",
+          "key"
+        ],
+        "response_fields": []
+      },
+      "usage": {
+        "method": "POST",
+        "path": "/storage/{key}/usage",
+        "request_fields": [
+          "config"
+        ],
+        "response_fields": [
+          "used_bytes",
+          "object_count"
+        ]
+      },
+      "read": {
+        "method": "POST",
+        "path": "/storage/{key}/read",
+        "request_fields": [
+          "config",
+          "key",
+          "start",
+          "end"
+        ],
+        "end": "inclusive; null reads to the end",
+        "statuses": [
+          200,
+          206,
+          416
+        ],
+        "headers": [
+          "Content-Length",
+          "Content-Range",
+          "Accept-Ranges",
+          "ETag"
+        ]
+      },
+      "write": {
+        "method": "PUT",
+        "path": "/storage/{key}/objects",
+        "header": "X-Sonara-Storage-Request",
+        "header_fields": [
+          "config",
+          "key",
+          "size",
+          "sha256"
+        ],
+        "header_encoding": "base64url(JSON)",
+        "sha256": "lower-case hex",
+        "signature": "sha256=<hex HMAC-SHA256(secret, '<timestamp>.PUT.<path>.<X-Sonara-Storage-Request value>')>",
+        "verified": [
+          "size",
+          "sha256"
+        ],
+        "response": "object"
+      }
+    },
+    "object_fields": [
+      "key",
+      "size",
+      "etag",
+      "last_modified",
+      "version"
+    ],
+    "optional_object_fields": [
+      "storage_class",
+      "archived",
+      "content_type"
+    ],
+    "error_fields": [
+      "error",
+      "message"
+    ],
+    "errors": {
+      "invalid_request": 400,
+      "invalid_key": 400,
+      "checksum_mismatch": 400,
+      "size_mismatch": 400,
+      "bad_signature": 401,
+      "access_denied": 403,
+      "not_found": 404,
+      "method_not_allowed": 405,
+      "archived": 409,
+      "precondition_failed": 412,
+      "too_large": 413,
+      "invalid_range": 416,
+      "error": 500,
+      "not_supported": 501,
+      "unavailable": 503,
+      "quota_exceeded": 507
+    },
+    "max_json_response_bytes": 1000000,
+    "presigned_urls": false,
+    "streaming": "proxied"
   },
   "block_types": [
     "heading",

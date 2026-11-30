@@ -117,6 +117,38 @@ safe messages, then register a factory::
 
 Every adapter is wrapped in ``InstrumentedAdapter`` automatically: no extra work for breaker, usage or limits.
 
+Module storage adapters
+-----------------------
+:mod:`module_adapter` registers the ``module`` kind: Sonara modules declare adapters in their manifest's ``storage``
+section (``storage:adapter`` permission, ``storage_integration`` capability; the SDKs serve the protocol) and each
+becomes the flavor ``<module id>:<key>`` while the module is enabled and allowed. ``ModuleStorageAdapter`` calls the
+module, signed (``modules/client.py``: ``storage_json``, ``storage_read`` for streamed ranged reads,
+``storage_write`` for streamed uploads described by ``X-Sonara-Storage-Request``), adds the location's prefix to keys
+and strips it from answers, and maps the module's error codes to :mod:`base` errors. Secret settings live in the
+credential (kind ``module``), the others in ``provider.options.config`` (``prepare_provider``, ``check_options``,
+``prepare_credential``). A module that is switched off, paused, unregistered or no longer allowed raises
+``ModuleUnavailable`` (``open_circuit``: the location's circuit opens at the first failure);
+``module_adapter.module_changed`` applies a module's new state when the module lifecycle changes it, and
+``refuse_removal`` stops removing a module whose adapters are in use. Tests: ``tests/module_storage.py`` (a fake
+module over real HTTP; fixtures ``storage_module`` and ``loopback``).
+
+Usage, costs and background restrictions
+----------------------------------------
+:mod:`costs`: ``usage_report`` (``GET /storage/usage``: counters per day, stored bytes carried forward, estimated
+costs from each location's ``pricing``, month to date and projected, the cache hit ratio; always ``estimated``),
+``check_all`` (``storage.costs``, hourly: ``thresholds`` notify once per crossing and, with ``restrict_background``,
+set ``background_restricted``), ``create_report`` / ``report_path`` (JSON and CSV under
+``data_dir/exports/storage-reports``). **Background work must ask** ``costs.background_allowed(db, location)`` before
+using a location: prefetch, replication, migration, integrity sampling and downloads for analysis pause on a
+restricted location; playback never asks. ``media.local_file`` checks it for its background purposes.
+
+Sonara Flow
+-----------
+:mod:`automation` is what the storage nodes (``flow/nodes/actions_storage.py``) call: ``free_bytes`` /
+``lowest_free_bytes`` (quota room, and a local folder's disk), the jobs seam (``create_migration``,
+``create_replication``, ``queue_integrity``, ``restore_track``: the jobs package by its contract names, or
+``NotSupported`` while it's missing) and ``cache_unavailable``.
+
 Instrumentation
 ---------------
 ``InstrumentedAdapter`` (``registry.py``) runs, for every call: the circuit breaker (``health.check``: fails fast
@@ -151,7 +183,8 @@ Settings and tasks
 Settings group ``storage`` (``config.settings(db)``, cached 15 s). Environment: ``SONARA_STORAGE_LOCAL_BASES``,
 ``SONARA_STORAGE_SECRET_PATHS``, ``SONARA_STORAGE_ALLOW_LOOPBACK`` (development/tests only). Periodic tasks:
 ``storage.health`` (every minute: due probes), ``storage.usage_flush`` (5 min), ``storage.usage_refresh`` and
-``storage.multipart_cleanup`` (daily); ``maintenance.notifications`` prunes health records after 30 days.
+``storage.multipart_cleanup`` (daily), ``storage.costs`` (hourly: thresholds and background restrictions);
+``maintenance.notifications`` prunes health records after 30 days.
 
 Stubs replaced by other builders: :mod:`cache` (cache builder) and :mod:`routing` (jobs builder) keep their
 signatures.

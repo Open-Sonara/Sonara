@@ -204,7 +204,16 @@ def decide(
         _push(db, module)
         _sync_assets(db, module)  # granting or revoking ui:custom_code fetches or removes component files
     hooks.forget_targets()
+    _storage_changed(db, module)  # granting or revoking storage:adapter
     return permissions(db, module.id)
+
+
+def _storage_changed(db: Session, module: Module) -> None:
+    """Sonara Storage: apply the module's state to the locations on its storage adapters (unavailable at once when it
+    can't be used; probed again when it can)."""
+    from sonara.services.storage import module_adapter
+
+    module_adapter.module_changed(db, module.id)
 
 
 def _sync_assets(db: Session, module: Module, *, force: bool = False) -> str | None:
@@ -327,6 +336,7 @@ def enable(db: Session, user: User, module: Module) -> str | None:
     warning = _push(db, module)
     warning = _sync_assets(db, module) or warning
     check_health(db, module)
+    _storage_changed(db, module)
     client.record(db, module, "lifecycle", "ok", "enabled")
     audit.record(db, "module.enable", actor=user, target_type="module", details={"module": module.id})
     return warning
@@ -347,6 +357,7 @@ def disable(db: Session, user: User | None, module: Module, *, reason: str | Non
     with contextlib.suppress(client.ModuleCallError):  # it may well be the reason it was disabled
         client.call(db, module, "POST", "/deactivate", {"module_id": module.id}, kind="lifecycle", timeout=3.0,
                     require_enabled=False)  # fmt: skip
+    _storage_changed(db, module)  # its storage locations become unavailable (never missing)
     client.record(db, module, "lifecycle", "ok", f"disabled{f': {reason}' if reason else ''}")
     audit.record(db, "module.disable", actor=user, target_type="module", details={"module": module.id})
 
@@ -391,6 +402,11 @@ def configure(
     audit.record(db, "module.configure", actor=user, target_type="module",
                  details={"module": module.id, "keys": sorted(clean) + sorted(hidden)})  # fmt: skip
     return config_values(db, module), warning
+
+
+def check_value(spec: dict[str, Any], value: Any) -> str | None:
+    """What's wrong with ``value`` for a config_schema field (None: it's fine). Storage adapters' settings use it too."""
+    return _check(spec, value)
 
 
 def _check(spec: dict[str, Any], value: Any) -> str | None:
@@ -494,6 +510,7 @@ def update(
         _sync_account(db, module)
         _push(db, module)
         _sync_assets(db, module)
+    _storage_changed(db, module)  # declared storage capabilities follow the new manifest
     client.record(db, module, "lifecycle", "ok", f"updated {previous} → {manifest.version}")
     audit.record(db, "module.update", actor=user, target_type="module",
                  details={"module": module.id, "from": previous, "to": manifest.version})  # fmt: skip
@@ -504,6 +521,9 @@ def update(
 
 def unregister(db: Session, user: User, module: Module, *, remove_data: bool) -> None:
     """Remove a module: its service account, role, key, settings, log and (on request) the data Sonara kept for it."""
+    from sonara.services.storage import module_adapter
+
+    module_adapter.refuse_removal(db, module)  # storage providers still use its adapters
     with contextlib.suppress(client.ModuleCallError):
         client.call(db, module, "POST", "/uninstall", {"remove_data": remove_data}, kind="lifecycle", timeout=5.0,
                     require_enabled=False)  # fmt: skip
