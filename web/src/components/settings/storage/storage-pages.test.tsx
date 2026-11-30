@@ -118,7 +118,7 @@ describe("storage overview", () => {
     const list = await screen.findByRole("list", { name: "Storage locations" });
     expect(within(list).getAllByTestId("storage-location")).toHaveLength(3);
     expect(within(list).getByRole("link", { name: "R2" })).toHaveAttribute("href", "/settings/storage/locations/a");
-    expect(screen.getByTestId("storage-alert-unavailable")).toHaveTextContent("R2 is unavailable since 1 hour ago: Connection refused");
+    expect(screen.getByTestId("storage-alert-unavailable")).toHaveTextContent("R2 became unavailable 1 hour ago: Connection refused");
     expect(screen.getByTestId("storage-alert-quota")).toHaveTextContent("B2 is over its quota");
     expect(screen.queryByTestId("storage-local-only")).not.toBeInTheDocument();
     expect(within(list).getByText("/data/music")).toBeInTheDocument();

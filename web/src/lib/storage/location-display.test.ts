@@ -56,7 +56,7 @@ describe("health", () => {
 
   it("says since when and why a location is unavailable", () => {
     const s = healthSummary(health({ status: "unavailable", unavailable_since: "2026-11-30T09:00:00Z", error: "Connection refused" }), NOW);
-    expect(s).toEqual({ label: "Unavailable", tone: "bad", detail: "Since 3 hours ago: Connection refused" });
+    expect(s).toEqual({ label: "Unavailable", tone: "bad", detail: "Became unavailable 3 hours ago: Connection refused" });
     expect(healthSummary(health({ status: "healthy", checked_at: "2026-11-30T11:58:00Z", error: "old error" }), NOW).detail).toBe("Checked 2 minutes ago");
     expect(healthSummary(health({ status: "degraded", error: "Slow answers" }), NOW).detail).toBe("Slow answers");
     expect(healthSummary(health({ status: "unknown" }), NOW)).toEqual({ label: "Not checked yet", tone: "neutral", detail: null });
@@ -105,7 +105,7 @@ describe("usage, quota and alerts", () => {
       NOW,
     );
     expect(alerts.map((a) => `${a.kind}:${a.location.id}`)).toEqual(["unavailable:a", "quota:b", "restricted:c"]);
-    expect(alerts[0].message).toContain("R2 is unavailable since 1 hour ago: Timed out");
+    expect(alerts[0].message).toContain("R2 became unavailable 1 hour ago: Timed out");
     expect(alerts[0].message).toContain("Nothing is removed from the library.");
     expect(alerts[2].message).toContain("Daily download limit reached");
   });

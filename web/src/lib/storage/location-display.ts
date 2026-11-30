@@ -170,12 +170,12 @@ export function healthTone(status: HealthStatus): Tone {
   return status === "healthy" ? "good" : status === "degraded" ? "warning" : status === "unavailable" ? "bad" : "neutral";
 }
 
-/** The badge text and the line under it: "Unavailable" + "Since 3 hours ago: Connection refused". */
+/** The badge text and the line under it: "Unavailable" + "Became unavailable 3 hours ago: Connection refused". */
 export function healthSummary(health: LocationHealth, now: Date = new Date()): { label: string; tone: Tone; detail: string | null } {
   const label = HEALTH_LABELS[health.status] ?? health.status;
   const tone = healthTone(health.status);
   const parts: string[] = [];
-  if (health.status === "unavailable" && health.unavailable_since) parts.push(`Since ${formatRelativeTime(health.unavailable_since, now)}`);
+  if (health.status === "unavailable" && health.unavailable_since) parts.push(`Became unavailable ${formatRelativeTime(health.unavailable_since, now)}`);
   if (health.error && health.status !== "healthy") parts.push(health.error);
   if (parts.length === 0 && health.checked_at) return { label, tone, detail: `Checked ${formatRelativeTime(health.checked_at, now)}` };
   return { label, tone, detail: parts.length ? parts.join(": ") : null };
@@ -262,11 +262,11 @@ export function storageAlerts(
   const alerts: StorageAlert[] = [];
   for (const l of locations) {
     if (l.enabled && l.health.status === "unavailable") {
-      const since = l.health.unavailable_since ? ` since ${formatRelativeTime(l.health.unavailable_since, now)}` : "";
+      const since = l.health.unavailable_since ? ` ${formatRelativeTime(l.health.unavailable_since, now)}` : "";
       alerts.push({
         kind: "unavailable",
         location: l,
-        message: `${l.name} is unavailable${since}${l.health.error ? `: ${asSentence(l.health.error)}` : "."} Its files can’t be played until it’s back, except copies cached on this server. Nothing is removed from the library.`,
+        message: `${l.name} ${since ? `became unavailable${since}` : "is unavailable"}${l.health.error ? `: ${asSentence(l.health.error)}` : "."} Its files can’t be played until it’s back, except copies cached on this server. Nothing is removed from the library.`,
       });
     }
     if (l.quota_bytes && l.used_bytes != null && l.used_bytes >= l.quota_bytes) {
