@@ -1,7 +1,8 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { FolderOpen, FolderPlus, MoreHorizontal, Pencil, Plus, RefreshCw, ScanSearch, Trash2 } from "lucide-react";
+import { Cloud, FolderOpen, FolderPlus, MoreHorizontal, Pencil, Plus, RefreshCw, ScanSearch, Trash2 } from "lucide-react";
+import Link from "next/link";
 import { useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
@@ -21,11 +22,12 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { ListTextarea } from "@/components/ui/fields";
+import { ListTextarea, SelectField } from "@/components/ui/fields";
 import { FormField, SwitchRow } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
 import { PathText } from "@/components/ui/path-text";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Label } from "@/components/ui/label";
 import { EmptyState, ErrorState, ListSkeleton } from "@/components/ui/states";
 import { Switch } from "@/components/ui/switch";
@@ -37,8 +39,10 @@ import type { FieldErrors } from "@/lib/utils/validation";
 import { useStartScan } from "@/components/library/scan-controls";
 import { useAuth } from "@/lib/auth/auth-provider";
 import { hasPermission } from "@/lib/auth/permissions";
+import { storageApi, storageKeys } from "@/lib/storage/api";
+import { flavorLabel, isRemoteRoot, rootPlace } from "@/lib/storage/location-display";
 import { DirectoryBrowserDialog } from "./directory-browser-dialog";
-import { RootHealthSummary, rootHealthProblem } from "./root-health";
+import { RootHealthSummary, RootStorageSummary, rootHealthProblem } from "./root-health";
 
 function apiFieldErrors(error: unknown): FieldErrors {
   if (!isApiError(error)) return {};
@@ -66,14 +70,163 @@ export function explainPathError(message: string): string {
 }
 
 function AddRootDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+  const { user } = useAuth();
+  const canStorage = hasPermission(user, "storage.manage");
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-lg">{open && <AddRootForm onDone={() => onOpenChange(false)} />}</DialogContent>
+      <DialogContent className="sm:max-w-lg">
+        {open && (canStorage ? <AddRootChooser onDone={() => onOpenChange(false)} /> : <AddRootForm onDone={() => onOpenChange(false)} />)}
+      </DialogContent>
     </Dialog>
   );
 }
 
-function AddRootForm({ onDone }: { onDone: () => void }) {
+type AddWhere = "server" | "storage";
+
+/** Phase 31: a library is a folder on this server (as before) or a storage location (for people who manage storage). */
+function AddRootChooser({ onDone }: { onDone: () => void }) {
+  const [where, setWhere] = useState<AddWhere>("server");
+  return (
+    <div className="grid gap-4">
+      <DialogHeader>
+        <DialogTitle>Add a library</DialogTitle>
+        <DialogDescription>Music in a folder on this server, or in a storage location such as an S3 bucket.</DialogDescription>
+      </DialogHeader>
+      <RadioGroup value={where} onValueChange={(v) => setWhere(v as AddWhere)} className="grid gap-2 sm:grid-cols-2" aria-label="Where the music is" data-testid="add-library-where">
+        {([
+          ["server", "A folder on this server", "Existing music, or a new folder Sonara manages."],
+          ["storage", "A storage location", "Music in a bucket or share added under Storage."],
+        ] as const).map(([value, title, desc]) => (
+          <Label
+            key={value}
+            htmlFor={`where-${value}`}
+            className="flex cursor-pointer items-start gap-3 rounded-xl border p-3 has-[[data-state=checked]]:border-brand has-[[data-state=checked]]:bg-brand/5"
+          >
+            <RadioGroupItem id={`where-${value}`} value={value} className="mt-0.5" />
+            <span className="grid gap-0.5">
+              <span className="text-sm font-medium">{title}</span>
+              <span className="text-xs font-normal text-muted-foreground">{desc}</span>
+            </span>
+          </Label>
+        ))}
+      </RadioGroup>
+      {where === "server" ? <AddRootForm onDone={onDone} showHeader={false} /> : <StorageRootForm onDone={onDone} />}
+    </div>
+  );
+}
+
+/** A library on an enabled storage location that doesn't hold another library (POST /library/roots with storage_location_id). */
+function StorageRootForm({ onDone }: { onDone: () => void }) {
+  const queryClient = useQueryClient();
+  const locations = useQuery({ queryKey: storageKeys.locations, queryFn: () => storageApi.locations() });
+  const [locationId, setLocationId] = useState<string | null>(null);
+  const [name, setName] = useState("");
+  const [errors, setErrors] = useState<FieldErrors>({});
+  const all = locations.data?.items ?? [];
+  const candidates = all.filter((l) => l.enabled && !l.library_root);
+  const disabled = all.filter((l) => !l.enabled && !l.library_root).length;
+  const chosen = candidates.find((l) => l.id === locationId) ?? null;
+  const create = useMutation({
+    mutationFn: () => storageApi.addLibraryRoot({ storage_location_id: chosen?.id ?? "", name: name.trim() }),
+    onSuccess: (root) => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.libraryRoots });
+      void queryClient.invalidateQueries({ queryKey: storageKeys.locations });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.setupSummary });
+      toast.success(`Added “${root.name}”. Sonara indexes it in the background.`);
+      onDone();
+    },
+    onError: (error) => {
+      const fields = apiFieldErrors(error);
+      setErrors(fields);
+      if (Object.keys(fields).length === 0) toast.error(errorMessage(error, "Couldn’t add the library."));
+    },
+  });
+  if (locations.isPending) return <Skeleton className="h-32" />;
+  if (locations.isError) return <ErrorState error={locations.error} title="Couldn’t load storage locations" onRetry={() => void locations.refetch()} />;
+  if (candidates.length === 0) {
+    return (
+      <div className="grid gap-4" data-testid="no-free-locations">
+        <EmptyState
+          icon={Cloud}
+          title="No storage location is free"
+          description={
+            disabled > 0
+              ? "Only enabled locations that don’t hold another library can be used. Enable a location (it needs a passing connection test) or add a new one."
+              : "Only enabled locations that don’t hold another library can be used. Add a storage location first."
+          }
+          action={
+            <Button asChild>
+              <Link href="/settings/storage/locations/new">
+                <Plus aria-hidden /> Add a storage location
+              </Link>
+            </Button>
+          }
+        />
+        <DialogFooter>
+          <Button type="button" variant="outline" onClick={onDone}>
+            Cancel
+          </Button>
+        </DialogFooter>
+      </div>
+    );
+  }
+  return (
+    <form
+      className="grid gap-4"
+      noValidate
+      onSubmit={(e) => {
+        e.preventDefault();
+        const next: FieldErrors = {};
+        if (!chosen) next.storage_location_id = "Choose a storage location.";
+        if (!name.trim()) next.name = "Give the library a name.";
+        setErrors(next);
+        if (Object.keys(next).length === 0) create.mutate();
+      }}
+    >
+      <FormField label="Storage location" error={errors.storage_location_id} hint="Enabled locations that don’t hold another library. A general-purpose location becomes a music library.">
+        {(control) => (
+          <SelectField
+            {...control}
+            value={locationId ?? ""}
+            placeholder="Choose a location"
+            onValueChange={(id) => {
+              setLocationId(id);
+              const l = candidates.find((x) => x.id === id);
+              if (l && !name.trim()) setName(l.name);
+            }}
+            options={candidates.map((l) => ({
+              value: l.id,
+              label: `${l.name} · ${flavorLabel(l.provider.kind, l.provider.flavor)}${l.purpose === "general" ? " · general storage" : ""}`,
+            }))}
+          />
+        )}
+      </FormField>
+      <FormField label="Name" error={errors.name}>
+        {(control) => <Input {...control} value={name} onChange={(e) => setName(e.target.value)} placeholder="Music on R2" autoComplete="off" />}
+      </FormField>
+      {chosen && chosen.mode === "read_only" && (
+        <p className="text-xs text-muted-foreground">The location is read-only, so Sonara never writes there: no tag edits, moves or downloads into it.</p>
+      )}
+      <p className="text-xs text-muted-foreground">
+        Not listed?{" "}
+        <Link href="/settings/storage/locations/new" className="font-medium underline underline-offset-4">
+          Add a storage location
+        </Link>
+        .
+      </p>
+      <DialogFooter>
+        <Button type="button" variant="outline" onClick={onDone}>
+          Cancel
+        </Button>
+        <Button type="submit" disabled={create.isPending}>
+          {create.isPending ? "Adding…" : "Add library"}
+        </Button>
+      </DialogFooter>
+    </form>
+  );
+}
+
+function AddRootForm({ onDone, showHeader = true }: { onDone: () => void; showHeader?: boolean }) {
   const queryClient = useQueryClient();
   const [mode, setMode] = useState<AddMode>("existing");
   const [name, setName] = useState("");
@@ -127,10 +280,12 @@ function AddRootForm({ onDone }: { onDone: () => void }) {
 
   return (
     <form onSubmit={submit} className="grid gap-4" noValidate>
-      <DialogHeader>
-        <DialogTitle>Add a library folder</DialogTitle>
-        <DialogDescription>Point Sonara at music you already have, or create an empty folder for music Sonara will acquire.</DialogDescription>
-      </DialogHeader>
+      {showHeader && (
+        <DialogHeader>
+          <DialogTitle>Add a library folder</DialogTitle>
+          <DialogDescription>Point Sonara at music you already have, or create an empty folder for music Sonara will acquire.</DialogDescription>
+        </DialogHeader>
+      )}
 
       <RadioGroup value={mode} onValueChange={(v) => { setMode(v as AddMode); setErrors({}); }} className="grid gap-2 sm:grid-cols-2" aria-label="Kind of library folder">
         {([
@@ -294,7 +449,7 @@ function EditRootForm({ root, onDone }: { root: LibraryRoot; onDone: () => void 
     >
       <DialogHeader>
         <DialogTitle>Edit library folder</DialogTitle>
-        <DialogDescription className="font-mono">{root.path}</DialogDescription>
+        <DialogDescription className={isRemoteRoot(root) ? undefined : "font-mono"}>{rootPlace(root)}</DialogDescription>
       </DialogHeader>
       <FormField label="Name" error={errors.name}>
         {(control) => <Input {...control} value={name} onChange={(e) => setName(e.target.value)} />}
@@ -355,6 +510,7 @@ export function LibraryRootsManager({ canManage = true }: { canManage?: boolean 
   const [removing, setRemoving] = useState<LibraryRoot | null>(null);
   const { user } = useAuth();
   const canScan = hasPermission(user, "library.scan");
+  const canStorage = hasPermission(user, "storage.manage");
   const startScan = useStartScan();
 
   const remove = async (root: LibraryRoot) => {
@@ -393,11 +549,17 @@ export function LibraryRootsManager({ canManage = true }: { canManage?: boolean 
         <>
           <ul className="grid gap-2" aria-label="Library folders">
             {roots.data.items.map((root) => {
-              const problem = rootHealthProblem(root.health);
+              const remote = isRemoteRoot(root);
+              // A remote folder has no path on this server: its health is the storage location's.
+              const problem = remote ? null : rootHealthProblem(root.health);
               return (
                 <li key={root.id} className="grid min-w-0 gap-2 rounded-xl border bg-card p-4">
                   <div className="flex items-start gap-3">
-                    <FolderOpen className="mt-0.5 size-5 shrink-0 text-muted-foreground" aria-hidden />
+                    {remote ? (
+                      <Cloud className="mt-0.5 size-5 shrink-0 text-muted-foreground" aria-hidden />
+                    ) : (
+                      <FolderOpen className="mt-0.5 size-5 shrink-0 text-muted-foreground" aria-hidden />
+                    )}
                     <div className="grid min-w-0 flex-1 gap-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="font-medium">{root.name}</span>
@@ -405,8 +567,9 @@ export function LibraryRootsManager({ canManage = true }: { canManage?: boolean 
                         {root.managed && <Badge variant="secondary">Managed</Badge>}
                         {!root.enabled && <Badge variant="outline">Disabled</Badge>}
                       </div>
-                      <PathText path={root.path} wrap />
-                      <RootHealthSummary health={root.health} readOnly={root.read_only} />
+                      {!remote && <PathText path={root.path} wrap />}
+                      <RootStorageSummary root={root} linkLocation={canStorage} />
+                      {!remote && <RootHealthSummary health={root.health} readOnly={root.read_only} />}
                       {problem && <p className="text-xs text-destructive">{problem}</p>}
                     </div>
                     {canManage && (

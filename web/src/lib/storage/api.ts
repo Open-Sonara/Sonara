@@ -1,6 +1,6 @@
 /** Sonara Storage (Phase 31): the `/api/v1/storage` client, the storage parts of other APIs, and query keys. */
 import { api } from "@/lib/api/client";
-import type { UUID } from "@/lib/api/types";
+import type { LibraryRoot, UUID } from "@/lib/api/types";
 import type {
   BrowsePage,
   CacheEntry,
@@ -92,6 +92,9 @@ export const storageApi = {
   mediaOrigins: () => api.get<{ origins: string[] }>(`${base}/media-origins`),
   /** A presigned URL of a tiny silent WAV: load it in an <audio> element to see whether direct playback works here. */
   directCheck: (id: UUID) => api.post<{ url: string; expires_at: string }>(`${base}/locations/${enc(id)}/direct-check`),
+
+  /** A library folder on an enabled storage location (POST /library/roots with `storage_location_id`). */
+  addLibraryRoot: (body: { storage_location_id: UUID; name: string }) => api.post<LibraryRoot>("/library/roots", body),
 
   // track storage
   trackStorage: (trackId: UUID) => api.get<TrackStorage>(`/tracks/${enc(trackId)}/storage`),

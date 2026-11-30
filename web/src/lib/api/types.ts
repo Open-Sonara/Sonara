@@ -4,6 +4,7 @@
  */
 
 import type { FlowSettings } from "@/lib/flow/types";
+import type { RootStorage, StorageCacheSettings, StorageSettings } from "@/lib/storage/types";
 
 export type ISODateTime = string;
 export type UUID = string;
@@ -51,6 +52,8 @@ export const PERMISSIONS = [
   // Phase 29 (Sonara Flow): personal workflows; system workflows, everyone's runs and the flow settings.
   "flow.use",
   "flow.manage",
+  // Phase 31 (Sonara Storage): storage locations, providers, routing, the cache, migrations and replication.
+  "storage.manage",
 ] as const;
 
 export type Permission = (typeof PERMISSIONS)[number];
@@ -439,6 +442,8 @@ export interface LibraryRoot {
   last_scan_started_at: ISODateTime | null;
   last_scan_completed_at: ISODateTime | null;
   health: RootHealth;
+  /** Phase 31: where the folder's files are stored (absent on servers before Sonara Storage). */
+  storage?: RootStorage | null;
 }
 
 export interface CreateLibraryRootRequest {
@@ -1086,6 +1091,10 @@ export interface SettingsGroups extends AllSettings {
   /** Phase 29: Sonara Flow limits and the emergency stop. */
   flow: FlowSettings;
   subscriptions: SubscriptionDefaults;
+  /** Phase 31: Sonara Storage (storage.manage). */
+  storage: StorageSettings;
+  /** Phase 31: the local cache of remote media (storage.manage). */
+  storage_cache: StorageCacheSettings;
 }
 
 /** Settings group `subscriptions` (system.manage): the schedule new subscriptions start with. */

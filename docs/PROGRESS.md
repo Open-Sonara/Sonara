@@ -246,6 +246,13 @@ The app lives in [Open-Sonara/Sonara-Desktop](https://github.com/Open-Sonara/Son
 | 30b: Web: the `window.sonaraDesktop` bridge (version 1, contract in Sonara-Desktop's docs/BRIDGE.md): Connect registers the app as a `desktop` device named after the computer; playback goes to the tray menu and taskbar buttons, and their play/pause, next and previous work like the player bar's buttons (on a remote device too) | ✅ | Vitest `bridge.test.ts`, `desktop-integration.test.tsx` |
 | Not yet | — | Code signing (SmartScreen warns until a certificate is set up); macOS and Linux builds; an "Open in desktop app" link in the web UI (once there is a release to download); servers with self-signed certificates can't be used over https |
 
+## Phase 31 — Sonara Storage (§50)
+Built by parallel builders in worktrees against a shared contract; the integrator merges and reconciles this section.
+
+| Item | Status | Notes |
+|------|--------|-------|
+| 31-web-settings: Settings → Storage (permission `storage.manage`, sub-navigation shared by every storage page through `settings/storage/layout.tsx`): the overview with alerts and the `storage` settings group; the "Add a storage location" wizard (provider types from `GET /storage/flavors`, existing providers, connection and credentials, where, connection test, options, save switched off, enable after a passing test, add as a music library); a location's page (health history, usage, capabilities, settings, streaming with the direct playback check and CSP/CORS help, event notification address, delete with references); providers with credential rotation; the cache (summary, policies, entries, `storage_cache` settings); usage and estimated costs with the storage report; library folders on storage locations | ✅ | Vitest `location-form.test.ts`, `location-display.test.ts`, `location-wizard.test.tsx`, `providers-page.test.tsx`, `storage-pages.test.tsx`, `library-roots-storage.test.tsx`; e2e `storage-settings.spec` (storage API answered by the test; not run yet: needs the merged stack) |
+
 ## Demo mode
 | Item | Status | Notes |
 |------|--------|-------|

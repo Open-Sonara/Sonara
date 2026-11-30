@@ -33,6 +33,8 @@ export const SETTINGS_GROUP_LABELS: Record<AnySettingsGroup, string> = {
   maintenance: "Maintenance settings",
   oidc: "Single sign-on settings",
   flow: "Flow settings",
+  storage: "Storage settings",
+  storage_cache: "Cache settings",
 };
 
 /**
