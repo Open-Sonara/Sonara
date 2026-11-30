@@ -8,6 +8,7 @@ import { installState, isIosSafari } from "./install";
 interface SwLib {
   OFFLINE_CACHE: string;
   streamTrackId(pathname: string): string | null;
+  offlineIdsFrom(urls: string[]): Set<string>;
   offlineTrackKey(id: string): string;
   parseRange(header: string | null, size: number): { start: number; end: number } | "unsatisfiable" | null;
   rangeResponse(cached: Response, range: string | null): Promise<Response>;
@@ -116,5 +117,12 @@ describe("install prompt and maintenance", () => {
     expect(isMaintenanceError(503, "maintenance")).toBe(true);
     expect(isMaintenanceError(503, "service_unavailable")).toBe(false);
     expect(isMaintenanceError(500, "maintenance")).toBe(false);
+  });
+});
+
+describe("service worker: which streams it answers", () => {
+  it("knows the tracks with an offline copy from the cache's keys", () => {
+    const ids = sw.offlineIdsFrom([`/__offline/track/${ID}`, "/__offline/track/not-a-uuid", `/api/v1/artwork/${ID}?size=64`]);
+    expect([...ids]).toEqual([ID]);
   });
 });

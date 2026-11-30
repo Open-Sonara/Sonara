@@ -52,6 +52,8 @@ self.addEventListener("activate", function (event) {
 
 self.addEventListener("message", function (event) {
   if (event.data && event.data.type === "SKIP_WAITING") self.skipWaiting();
+  // The page saved or removed offline music.
+  if (event.data && event.data.type === "OFFLINE_CHANGED") event.waitUntil(loadOfflineIds());
 });
 
 function cacheFirst(request) {
@@ -114,6 +116,25 @@ function offlineStream(request, trackId) {
   });
 }
 
+// Tracks with an offline copy (null until read): stream requests for other tracks aren't answered by the worker.
+var offlineIds = null;
+function loadOfflineIds() {
+  return caches
+    .open(OFFLINE_CACHE)
+    .then(function (cache) {
+      return cache.keys();
+    })
+    .then(function (requests) {
+      offlineIds = SonaraSW.offlineIdsFrom(
+        requests.map(function (r) {
+          return new URL(r.url).pathname;
+        }),
+      );
+    })
+    .catch(function () {});
+}
+loadOfflineIds();
+
 function offlineArtwork(request) {
   return fetch(request).catch(function (error) {
     return caches.open(OFFLINE_CACHE).then(function (cache) {
@@ -135,6 +156,8 @@ self.addEventListener("fetch", function (event) {
   if (path.indexOf("/api/") === 0) {
     var trackId = SonaraSW.streamTrackId(path);
     if (trackId) {
+      // No offline copy (and the device is online): the browser loads it itself, redirects to storage included.
+      if (offlineIds !== null && !offlineIds.has(trackId) && !(self.navigator && self.navigator.onLine === false)) return;
       event.respondWith(offlineStream(request, trackId));
     } else if (path.indexOf("/api/v1/artwork/") === 0) {
       event.respondWith(offlineArtwork(request));

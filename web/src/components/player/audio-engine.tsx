@@ -297,13 +297,15 @@ export function AudioEngine() {
         promise.catch((error: unknown) => {
           if (d !== deck()) return;
           if (error instanceof DOMException && error.name === "AbortError") return;
+          // No playable source: the element's error event handles it (a fallback reload, a skip or the error
+          // message); stopping here would leave a recovered stream loaded but paused.
+          if (error instanceof DOMException && error.name === "NotSupportedError") return;
           store().setPlaying(false);
           if (error instanceof DOMException && error.name === "NotAllowedError") {
             // The browser wants a click first (e.g. playback handed over from another device).
             window.dispatchEvent(new Event(AUTOPLAY_BLOCKED_EVENT));
             return;
           }
-          if (error instanceof DOMException && error.name === "NotSupportedError") return;
           store().setStatus("error", "This track could not be played.");
         });
       }
@@ -378,7 +380,9 @@ export function AudioEngine() {
         }
       }
       if (entry) {
-        if (state.isPlaying && deck().el.paused) playSafely(deck());
+        // A deck that is recovering from a failed stream starts again once its new source is loaded; playing the
+        // failed source now would only make the browser fetch it again.
+        if (state.isPlaying && deck().el.paused && !deck().recovering) playSafely(deck());
         else if (!state.isPlaying && !deck().el.paused) {
           deck().el.pause();
           // A fading-out deck stops with the pause.

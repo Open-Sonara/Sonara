@@ -173,6 +173,7 @@ async function saveTrack(cache: Cache, track: Track, quality: OfflineQuality, fo
   }
   const record: StoredTrack = { id: track.id, size: blob.size, quality, savedAt: Date.now(), track };
   await put("tracks", record);
+  tellWorker();
   return blob.size;
 }
 
@@ -183,6 +184,13 @@ async function forgetTracks(ids: string[]): Promise<void> {
     await cache.delete(offlineTrackKey(id));
     await remove("tracks", id);
   }
+  tellWorker();
+}
+
+/** The service worker answers stream requests only for tracks with an offline copy: it re-reads the list. */
+function tellWorker(): void {
+  if (typeof navigator === "undefined") return;
+  navigator.serviceWorker?.controller?.postMessage({ type: "OFFLINE_CHANGED" });
 }
 
 export interface SaveInput {

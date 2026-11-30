@@ -75,7 +75,22 @@
     });
   }
 
-  var api = { OFFLINE_CACHE: OFFLINE_CACHE, streamTrackId: streamTrackId, offlineTrackKey: offlineTrackKey, parseRange: parseRange, rangeResponse: rangeResponse };
+  /**
+   * Track ids that have an offline copy, from the offline cache's request URLs (``/__offline/track/<id>``). Stream
+   * requests for other tracks go straight to the network: the worker has nothing to answer them with, and staying out
+   * keeps the browser's own handling, such as following a redirect to a direct stream from storage (Phase 31), which
+   * a worker's fetch can't do for a ranged request.
+   */
+  function offlineIdsFrom(urls) {
+    var ids = new Set();
+    for (var i = 0; i < urls.length; i++) {
+      var m = /\/__offline\/track\/([0-9a-fA-F-]{36})$/.exec(String(urls[i]));
+      if (m) ids.add(m[1].toLowerCase());
+    }
+    return ids;
+  }
+
+  var api = { OFFLINE_CACHE: OFFLINE_CACHE, streamTrackId: streamTrackId, offlineTrackKey: offlineTrackKey, parseRange: parseRange, rangeResponse: rangeResponse, offlineIdsFrom: offlineIdsFrom };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.SonaraSW = api;
 })(typeof self !== "undefined" ? self : this);
