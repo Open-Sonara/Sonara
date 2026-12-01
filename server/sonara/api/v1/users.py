@@ -30,6 +30,7 @@ def list_roles(db: DB, _: Admin) -> Items[RoleOut]:
     return Items(
         items=[
             RoleOut(
+                id=r.id,
                 code=r.code,
                 name=r.name,
                 description=r.description,

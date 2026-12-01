@@ -794,7 +794,9 @@ The match becomes the track's `musicbrainz` source: verified matches rank as `au
   - Headers: `X-Sonara-Transcoded: opus; 160 kbps` on a transcode. `X-Sonara-Transcode-Unavailable: true` when transcoding failed or FFmpeg is missing and the original was sent instead. If the client can't play the original either, the response is `503`.
   - `HEAD` answers with the same headers and no body.
   - **Files on remote storage** (Phase 31, see "Storage" → "Streaming remote files") keep this contract: ranges, `206`, `416`, `ETag` and `If-Range` work the same. A location set to stream direct answers `307` to a short-lived link instead; `proxy=1` never redirects. When no copy can be read the answer is `503 media_unavailable` with `details.reason` (`unavailable`, `missing` or `budget`), or `409 media_archived` (`details.reason: "archived"`, and `details.restore: { in_progress, expires_at }` when a restore is known).
+  - **Playback limits** (Phase 34, only once an administrator sets any up; see "Storage" → "Allowances and usage protection"): the stream is authorized first, and refused with `403 quota_exhausted` (an allowance is used up; `details`: `allowance`, `allowance_id`, `period`, `resets_at`, `limit_bytes`, `used_bytes`, `granted_bytes`, `enforcement`, `what_to_do`), `403 approval_required` (used up, administrators were asked), `403 playback_restricted` (a protective action; `details.until`, `details.reason`), `403 prefetch_disabled` / `403 offline_disabled` / `403 video_restricted` (for `purpose=prefetch`, offline downloads and videos), `503 cloud_playback_suspended` (cloud playback is suspended and the file has no copy on this server or in its cache), `503 quota_unavailable` (a strict limit can't be checked: Redis is down), `429 stream_limit` (too many devices streaming; `details.limit`, `details.active`, `Retry-After`) or `429 rate_limited`. Every refusal has `details.reason` (the same code) and a message that says what to do. `purpose` (`stream`, `prefetch`, `offline`, `sync`) says what the bytes are for. A refused stream is not worth retrying. A stream through Sonara can end early when an allowance runs out mid-way (an open-ended range is shortened to what's left, so the next range request gets the refusal).
 - `GET /tracks/{id}/stream-info` (same parameters, `library.stream`) → `{ url, transcoded, quality, codec, bitrate_kbps, lossless, sample_rate_hz, reason }`. It describes what the stream request would send, without sending it, for quality badges. `url` is the stream URL with the same parameters; `reason` is a short explanation such as `"original file"`, `"standard quality"` or `"FLAC can't be played here"`.
+  - While playback limits are set up (Phase 34) it adds `prefetch_allowed` (whether the player may load the next track ahead), `quality_hint` (`high` | `standard` | `data_saver` when an allowance below its warning level lowers the quality; the stream applies it too), `enforcement` (`strict`: every byte through Sonara is counted; `estimated`: direct streaming, counted from the size of what's linked) and `remaining_bytes` of the tightest allowance; none of them appear otherwise. It runs the same authorization as a dry run (nothing is reserved or counted except the stream request rate limit) and answers a refused stream with the same error.
   - On servers with an enabled remote storage location (Phase 31) it adds `delivery` ∈ `local` | `cached` (this server's cache of a remote file) | `proxied` (a remote file sent through Sonara) | `direct` (a redirect to a short-lived link), `availability` (as in track summaries) and, for `storage.manage`, `location: { id, name, tier }` of the copy that would be used. It never contacts a storage provider: the database, the locations' health and the cache index decide. When nothing can be read it answers like the stream would (`503 media_unavailable` / `409 media_archived`). Players use it to recover from a failed stream: retry a `direct` stream with `proxy=1`, skip an `unavailable` or `archived` one.
 - `GET /artwork/{id}?size=64|128|256|512` (`library.view`) — WebP thumbnail of the nearest size ≥ the request (or the largest available); without `size` the original image. Responses are immutable (`Cache-Control: private, max-age=31536000, immutable`).
 - `GET /artwork/{id}/public-link` (`library.view`) → `{ url, absolute }`: a link to the cover that works without signing in (`/api/v1/public/artwork/{id}?sig=`, signed with the server's key, covers only), for places that load pictures themselves, such as a Discord status. `url` is absolute (and `absolute: true`) when `SONARA_PUBLIC_URL` is set, otherwise a path on this server. `404` for unknown artwork.
@@ -2661,6 +2663,82 @@ Steps run in order and stop at the first failure that makes the rest meaningless
 Read-only locations skip steps 4–9 (reported as skipped). A temporary link that doesn't work isn't a failure: it's a warning and `presigned_urls: false`, and streaming stays proxied.
 
 Module locations add a step `module` after `credentials`: the module's own check of the settings (`POST /sonara/v1/storage/{key}/test`). A failed check stops the test with the module's message (secret values removed). A location on an adapter that can't write must be read-only.
+
+### Allowances and usage protection (Phase 34)
+Nothing here limits anything until an administrator sets it up: a server without allowances, protective actions, rate limits or detection streams exactly as before. Everything needs `storage.manage`; changes are refused to demo guests.
+
+**How streams are authorized.** Each stream request (`/tracks/{id}/stream`, `/videos/{id}/stream`; `/stream-info` as a dry run) goes through these steps: the stream request rate limit of the `storage_protection` settings; a decision for each readable copy and how it would be delivered (allowances, protective actions, the budget suspension); when the first copy is refused because an allowance ran out, the allowances' **exhaustion actions** in their order (below); a **lease** for `purpose=stream` GET requests (one per device: `device_id`, else the sign-in; range requests and the next track on the same device refresh it); a **reservation** before bytes flow. Outage failover is unchanged: when the first copy is allowed, later copies are tried in order as before, each within its own allowances.
+- **Strict** (exact): files this server sends (local copies, the cache, transcodes) and streams proxied through it reserve in steps (`reservation_step_kb`) from Redis, never per range request in Postgres, and stop exactly where the allowance runs out; concurrent requests can't pass a limit together (one Lua script reserves on every counter at once). When Redis can't be reached a strict limit **fails closed** (`503 quota_unavailable`).
+- **Estimated** (direct streaming): before a link is signed, the size of what's linked (from the requested offset) is counted once per device and link lifetime, even past the limit, and the request counts once. A signed link works for anyone who has it until it expires; it can't be made single-use or revoked. When Redis can't be reached an estimated limit fails open. The exhaustion action `force_proxy` streams through Sonara instead once an allowance runs low, for an exact end.
+- Counters live in Redis and are copied to `transfer_allowance_counters` every minute (`storage.enforcement`), so allowances survive restarts and the loss of Redis (at most the last minute is lost).
+
+**Exhaustion actions**, tried in the allowance's order when it's used up: `prefer_local` (a copy on this server or in its cache plays), `other_location` (another location with `paid_fallback: true` plays; without that flag Sonara never switches to another paid provider), `emergency` (the allowance's `emergency_bytes`; administrators are notified once), `require_approval` (refuse with `approval_required` and notify administrators once per period; they grant more with `POST …/grant`), `block_cloud` (stop: refuse; later actions are ignored). `reduce_quality` and `force_proxy` apply earlier, while less than `low_percent` is left. Restrictions apply once it's used up, whatever is played: `disable_prefetch`, `block_offline`, `restrict_video`, `pause_background` (background work on the covered locations, or all of them for wider scopes, waits until the period ends). Without anything that plays the track, the stream is refused (`quota_exhausted`). Administrators are notified once per counter and period when an allowance runs out.
+
+`GET /storage/allowances` → `{ "items": [Allowance] }`; `POST /storage/allowances` (`AllowanceIn`) → `201 Allowance`; `GET /storage/allowances/{id}`; `PATCH /storage/allowances/{id}` (any fields; the result is checked like a new one); `DELETE /storage/allowances/{id}` → `204` (its counters go with it, nothing else is touched).
+```json
+{ "id": "uuid", "name": "Family", "enabled": true, "scope": "role", "scope_id": "uuid", "scope_label": "Role: Listener",
+  "media_type": null, "per_user": true, "traffic_class": "interactive", "deliveries": "cloud", "period": "month",
+  "transfer_bytes": 53687091200, "emergency_bytes": null, "requests_per_minute": null, "requests_per_period": null,
+  "max_streams": 2, "max_rate_kbps": null, "low_percent": 20, "reduced_quality": "data_saver",
+  "actions": ["prefer_local", "require_approval"], "notes": null, "created_at": "…", "updated_at": "…",
+  "usage": [CounterOut], "approvals_waiting": 1 }
+```
+- `scope` ∈ `installation` (no target), `role`, `user`, `device`, `provider`, `location`, `library` (`scope_id` names it; `422` when it doesn't exist), `media_type` (`media_type`: `audio` | `video`). `per_user` gives everyone covered by a shared scope their own counter instead of one pool. Roles are named by id (`GET /roles` lists `id` since Phase 34).
+- `traffic_class`: `interactive` (playback and next-track prefetching), `offline` (offline downloads and sync), `all`. `deliveries`: `cloud` counts only cloud copies (direct links, proxied streams, the gateway, transcodes of cloud files); `all` counts music on this server and in its cache too.
+- `period`: `day` (UTC), `week` (Monday to Monday), `month` (calendar), `billing` (the billing period of Cloud Usage; the calendar month until that's available).
+- At least one limit: `transfer_bytes`, `requests_per_minute`, `requests_per_period`, `max_streams` (devices streaming at once), `max_rate_kbps` (≥ 64; streams through Sonara only). `emergency_bytes` needs `transfer_bytes`, and the `emergency` action needs both.
+
+`GET /storage/allowances/{id}/usage?limit=` → `{ "items": [CounterOut] }` this period, approvals waiting first, then the busiest:
+```json
+{ "allowance_id": "uuid", "name": "Family", "scope": "role", "scope_id": "uuid", "subject": "user:uuid",
+  "user": { "id": "uuid", "username": "alex", "display_name": "Alex" }, "period": "month", "period_start": "2026-12-01",
+  "resets_at": "2027-01-01", "limit_bytes": 53687091200, "granted_bytes": 0, "used_bytes": 1234567,
+  "remaining_bytes": 53685856633, "requests": 412, "request_limit": null, "emergency_bytes": null, "exhausted": false,
+  "live": true, "approval_requested_at": null }
+```
+`subject` is `*` for a shared pool or `user:<id>`; `live` is false when Redis couldn't be reached and the values are the last copy in Postgres.
+
+`POST /storage/allowances/{id}/grant` `{ "subject": "*" | "user:<id>", "bytes": 1073741824 }` → `CounterOut`: more for one counter until the period ends (an approval; audited).
+
+`GET /storage/allowances/remaining?user_id=&location_id=&period=day|week|month|billing|all` → `{ "items": [CounterOut], "estimated_note": "…" }`: what the enabled allowances that apply to an account or a location (all of them without either) have left now.
+
+`GET /storage/protection` → what usage protection does now:
+```json
+{ "active": true, "detection_enabled": false, "cloud_suspended": false, "budget_suspended": false,
+  "locations": [ { "id": "uuid", "name": "R2", "local": false, "streaming_mode": "direct", "paid_fallback": false,
+                   "enforcement": "estimated" } ],
+  "active_streams": 3, "remote_streams": 1, "flagged": [ { "user_id": "uuid", "windows": 1 } ], "allowances": 2,
+  "actions_in_force": 1 }
+```
+`enforcement` per location: `strict` (on this server, or proxied), `estimated` (direct), `mixed` (`auto`: direct when the player can play the file). `budget_suspended` reads Cloud Usage's emergency suspension.
+
+**Protective actions.** `GET /storage/protection/actions?include_ended=` → `{ "items": [ProtectiveAction] }`; `POST /storage/protection/actions` `{ "user_id": "uuid" | null, "action": "…", "minutes": 60, "reason": "…", "value": null }` → `201`; `POST /storage/protection/actions/{id}/lift`; `POST /storage/protection/actions/{id}/extend` `{ "minutes": 30 }`. Every action ends by itself (`until`), and taking, lifting and extending are audited.
+```json
+{ "id": "uuid", "user": { "id": "uuid", "username": "alex", "display_name": "Alex" }, "action": "disable_prefetch",
+  "label": "Turn off prefetching", "value": null, "until": "…", "reason": "Unusual streaming in 2 windows of 15 minutes in a row: requests, distinct tracks.",
+  "source": "detector", "details": { "indicators": ["requests", "distinct_tracks"], "values": {}, "limits": {}, "devices": 1, "score": 2 },
+  "created_at": "…", "lifted_at": null, "active": true }
+```
+- `action` ∈ `notify`, `reduce_concurrency` (`value`: streams allowed, default 1), `disable_prefetch`, `suspend_cloud` (cloud copies don't play; music on this server and in its cache does; `user_id: null` suspends cloud playback for everyone), `require_reauth` (every sign-in of the account ends now; `details.sessions_ended`), `force_proxy` (no direct links), `restrict_account` (no streaming). `source` ∈ `detector`, `admin`, `flow`, `budget`. Only `suspend_cloud` may leave out `user_id`.
+
+`GET /storage/protection/streams?limit=` → `{ "active": 3, "remote": 1, "items": [ { "id", "user_id", "device_id", "track_id", "network", "delivery", "location_id", "started_at", "expires_at" } ] }`: the leases held now (one per device). A lease lasts `stream_lease_s` after its last stream request or playback report (`POST /playback/events` refreshes it; a final report ends it). `network` is `local`, `remote` or `unknown`.
+
+**Abnormal usage detection** (`storage_protection.detection_enabled`, off by default): every stream request adds to the account's counters for the current window (requests, bytes, whole-file requests, seeks, signed links, distinct recordings, sessions, requests in flight at once); offline downloads and sync never count. `storage.enforcement` assesses each window once it's over: an account is flagged when `detection_score` indicators exceed their thresholds, which grow with the devices it used (up to `household_devices`), and the configured `responses` are taken only after `detection_persistence` flagged windows in a row (settings that would act on one event are refused). Administrators are notified; `storage.abnormal_usage_detected` is emitted (`user_id`, `indicators`, `score`, `actions`), and `storage.user_quota_exhausted` (`user_id`, `scope`, `period`, `limit_bytes`, `actions`) when a per-person counter runs out, once both events are registered (Phase 34 background builder).
+
+**Settings group `storage_protection`** (`storage.manage`; every limit 0 = off):
+```json
+{ "stream_requests_per_minute": 0, "signed_urls_per_minute": 0, "stream_lease_s": 90,
+  "proxy_open_range_cap_mb": 0, "proxy_min_read_kb": 0, "reservation_step_kb": 1024,
+  "detection_enabled": false, "detection_window_minutes": 15, "detection_persistence": 2, "detection_score": 2,
+  "household_devices": 4,
+  "thresholds": { "transfer_mb": 4096, "distinct_tracks": 300, "full_downloads": 150, "parallel_streams": 6,
+                  "signed_urls": 300, "requests": 5000, "sessions": 8, "seeks": 1500 },
+  "responses": ["notify"], "response_minutes": 60, "reduced_streams": 1 }
+```
+- `stream_requests_per_minute` limits stream authorization requests (streams, range requests, `/stream-info`, videos) per account; `signed_urls_per_minute` the links made for direct streaming. Both fail open when Redis is down (they protect the server, they don't count money).
+- `proxy_open_range_cap_mb` caps what an open-ended range (`bytes=N-`) of a proxied stream returns (a `206` for less; players ask for the rest). `proxy_min_read_kb` reads tiny ranges (Safari's `bytes=0-1` probe) as at least that much from the provider and keeps it for 30 seconds, so the next small read costs no request; identical small reads at the same time share one provider request.
+
+**Locations**: `paid_fallback` (boolean, default false) on `GET/PATCH /storage/locations/{id}`: an exhausted allowance whose actions include `other_location` may switch playback here. Outage failover never needs it.
 
 ### Module storage adapters
 Sonara modules can provide storage (the manifest's `storage` section, the module permission `storage:adapter` and the capability `storage_integration`; see [MODULES.md](https://github.com/Open-Sonara/Sonara-Docs/blob/main/MODULES.md) and `docs/module-protocol-v1.json`, key `storage`). Each adapter is a flavor `<module id>:<key>` of kind `module` in `GET /storage/flavors`, while its module is enabled and granted `storage:adapter`.

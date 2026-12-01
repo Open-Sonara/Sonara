@@ -92,6 +92,8 @@ def system_schedules(db: Session) -> list[SystemSchedule]:
         SystemSchedule("storage.usage_refresh", 86400),
         SystemSchedule("storage.multipart_cleanup", 86400),
         SystemSchedule("storage.costs", 3600),  # cost and traffic thresholds, background restrictions
+        # Phase 34: allowance counters into Postgres, abnormal usage windows (cheap when nothing is configured)
+        SystemSchedule("storage.enforcement", 60),
         # storage jobs: due scheduled jobs and rule runs, restores, stale workers; the daily integrity sample
         SystemSchedule("storage.jobs", 60),
         SystemSchedule("storage.integrity_sample", 86400),

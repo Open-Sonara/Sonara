@@ -36,6 +36,7 @@ from sonara.api.v1 import (
     storage,
     storage_cache,
     storage_jobs,
+    storage_protection,
     storage_reports,
     subscriptions,
     system,
@@ -93,6 +94,7 @@ for module in (
     storage_cache,
     storage_jobs,
     storage_reports,
+    storage_protection,
 ):
     router.include_router(module.router)
 router.include_router(storage_jobs.tracks_router)

@@ -150,6 +150,13 @@ class StreamInfoOut(Schema):
         default=None, exclude_if=_absent
     )
     location: StreamLocationOut | None = Field(default=None, exclude_if=_absent)  # storage.manage only
+    # Phase 34, only while stream authorization has something to enforce (allowances, protective actions, rate
+    # limits, detection): whether the player may preload the next track, a lower quality an allowance asks for,
+    # how the limit is counted (strict or estimated), and the bytes left of the tightest allowance.
+    prefetch_allowed: bool | None = Field(default=None, exclude_if=_absent)
+    quality_hint: Literal["high", "standard", "data_saver"] | None = Field(default=None, exclude_if=_absent)
+    enforcement: Literal["strict", "estimated"] | None = Field(default=None, exclude_if=_absent)
+    remaining_bytes: int | None = Field(default=None, exclude_if=_absent)
 
 
 def _storage_fields(db: DB, user: User, info: streaming.DeliveryInfo) -> dict[str, Any]:
@@ -165,9 +172,32 @@ def _storage_fields(db: DB, user: User, info: streaming.DeliveryInfo) -> dict[st
     return {"delivery": info.delivery, "availability": info.availability, "location": where}
 
 
+def _enforcement_fields(db: DB, request: Request, user: User, track_id: uuid.UUID, audio: Any, accept: set[str] | None,
+                        *, transcoding: bool, device_id: uuid.UUID | None) -> dict[str, Any]:  # fmt: skip
+    """Phase 34: the stream authorization step as a dry run (raises the refusal a stream would get)."""
+    from sonara.services.storage import enforce
+
+    guard = enforce.guard_for(db, request, user=user, device_id=device_id, asset=audio, track_id=track_id,
+                              preview=True)  # fmt: skip
+    if guard is None or not guard.enforcing:
+        return {}
+    found = storage_media.copies(db, audio, purpose="stream")
+
+    def delivery_of(c: storage_media.Copy) -> str:
+        if c.local_path is not None:
+            return "cached" if c.role == "cache" else "local"
+        if not transcoding and storage_media.direct_allowed(db, c, audio, formats=accept):
+            return "direct"
+        return "proxied"
+
+    guard.plan(found, delivery_of)
+    return guard.info()
+
+
 @router.get("/tracks/{track_id}/stream-info", response_model=StreamInfoOut)
 def stream_info(
     track_id: uuid.UUID,
+    request: Request,
     db: DB,
     user: Streamer,
     quality: Quality = None,
@@ -191,7 +221,11 @@ def stream_info(
                              sample_rate_hz=audio.sample_rate_hz, reason="segment",
                              **_storage_fields(db, user, info))  # fmt: skip
     audio = streaming.primary_file(db, track)
-    choice = transcode.plan(db, user, audio, quality=quality, bitrate=bitrate, accept=accept,
+    limits = _enforcement_fields(
+        db, request, user, track.id, audio, accept, transcoding=False, device_id=device_id
+    )
+    wanted = streaming.lower_quality(quality, limits.get("quality_hint"))
+    choice = transcode.plan(db, user, audio, quality=wanted, bitrate=bitrate, accept=accept,
                             device_id=device_id)  # fmt: skip
     info = streaming.delivery(db, track, transcoding=choice.transcode, formats=accept)
     params = {k: v for k, v in {"quality": quality, "bitrate": bitrate, "formats": formats,
@@ -201,7 +235,7 @@ def stream_info(
         url=f"/api/v1/tracks/{track_id}/stream{query}", transcoded=choice.transcode, quality=choice.quality,
         codec=choice.codec, bitrate_kbps=choice.bitrate_kbps, lossless=choice.lossless,
         sample_rate_hz=48000 if choice.transcode and choice.codec == "opus" else audio.sample_rate_hz,
-        reason=choice.reason, **_storage_fields(db, user, info),
+        reason=choice.reason, **_storage_fields(db, user, info), **limits,
     )  # fmt: skip
 
 

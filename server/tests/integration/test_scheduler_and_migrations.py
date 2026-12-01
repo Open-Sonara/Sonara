@@ -66,6 +66,7 @@ def test_ensure_system_schedules_is_idempotent(db: Session) -> None:
         "smart_playlists.refresh",
         "storage.cache_maintain",
         "storage.costs",
+        "storage.enforcement",
         "storage.health",
         "storage.integrity_sample",
         "storage.jobs",

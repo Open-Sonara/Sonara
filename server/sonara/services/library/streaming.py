@@ -158,11 +158,18 @@ def respond(
     from starlette.responses import FileResponse
 
     from sonara.services.library import transcode
+    from sonara.services.storage import enforce
 
     audio = primary_file(db, track)
     found = media.copies(db, audio, purpose="stream")
     accept = _accept(formats)
     headers = {"Cache-Control": "private, max-age=3600", "Accept-Ranges": "bytes"}
+    # Phase 34: the stream authorization step (None on a local-only server without allowances, protective actions,
+    # rate limits or detection: everything below is then exactly as before).
+    guard = enforce.guard_for(db, request, user=user, device_id=device_id, asset=audio, track_id=track.id)
+    if guard is not None:
+        found = guard.plan(found, lambda c: _delivery_of(db, c, audio, accept, proxy=proxy, request=request))
+        quality = lower_quality(quality, guard.quality)
     if _local_only(audio, found):
         target = resolve(db, track)
         choice = transcode.plan(db, user, target.audio_file, quality=quality, bitrate=bitrate, accept=accept,
@@ -176,13 +183,13 @@ def respond(
                 headers["X-Sonara-Transcode-Unavailable"] = "true"  # fall back to the original
             else:
                 headers["X-Sonara-Transcoded"] = f"{choice.codec}; {choice.bitrate_kbps} kbps"
-                return FileResponse(
+                return _guarded(guard, FileResponse(
                     path, media_type=choice.media_type, headers=headers, content_disposition_type="inline"
-                )
+                ), found[0], "transcoded")  # fmt: skip
         # FileResponse implements single and multi-range requests (206) and If-Range/ETag handling.
-        return FileResponse(
+        return _guarded(guard, FileResponse(
             target.path, media_type=target.media_type, headers=headers, content_disposition_type="inline"
-        )
+        ), found[0], "local")  # fmt: skip
 
     choice = transcode.plan(
         db, user, audio, quality=quality, bitrate=bitrate, accept=accept, device_id=device_id
@@ -199,11 +206,46 @@ def respond(
             headers["X-Sonara-Transcode-Unavailable"] = "true"
         else:
             headers["X-Sonara-Transcoded"] = f"{choice.codec}; {choice.bitrate_kbps} kbps"
-            return FileResponse(
+            source = next((c for c in found if c.readable), None)
+            return _guarded(guard, FileResponse(
                 transcoded, media_type=choice.media_type, headers=headers, content_disposition_type="inline"
-            )
+            ), source, "transcoded")  # fmt: skip
     return media.stream_response(db, audio, request, user=user, formats=accept, allow_direct=not proxy,
-                                 headers=headers, found=found)  # fmt: skip
+                                 headers=headers, found=found, guard=guard)  # fmt: skip
+
+
+# --- Phase 34: stream authorization helpers -----------------------------------------------------------------------
+
+_QUALITY_RANK = {"data_saver": 0, "standard": 1, "high": 2}
+
+
+def lower_quality(requested: str | None, hint: str | None) -> str | None:
+    """The requested quality, or an allowance's reduced quality when that's lower (never raises the quality)."""
+    if hint is None:
+        return requested
+    if requested in _QUALITY_RANK and _QUALITY_RANK[requested] <= _QUALITY_RANK.get(hint, 0):
+        return requested
+    return hint
+
+
+def _delivery_of(db: Session, copy: media.Copy, audio: AudioFile, accept: set[str] | None, *, proxy: bool,
+                 request: Any) -> str:  # fmt: skip
+    """How a copy would be delivered (the database only): a file, a direct link, or proxied."""
+    if copy.local_path is not None:
+        return "cached" if copy.role == "cache" else "local"
+    if not proxy and getattr(request, "method", "GET") == "GET" and media.direct_allowed(db, copy, audio,
+                                                                                          formats=accept):  # fmt: skip
+        return "direct"
+    return "proxied"
+
+
+def _guarded(guard: Any, response: Any, copy: media.Copy | None, delivery: str) -> Any:
+    """A file Sonara sends (a local file, a transcode), counted by the guard when there is one."""
+    if guard is None:
+        return response
+    cloud = copy is not None and copy.remote
+    return guard.serve_file(response, copy.location if copy is not None else None, delivery, cloud=cloud,
+                            copy=copy if delivery != "transcoded" else None)  # fmt: skip
 
 
 @dataclass(frozen=True)

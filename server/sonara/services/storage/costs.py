@@ -231,8 +231,11 @@ def usage_report(db: Session, *, days: int = 30, location_id: uuid.UUID | None =
 
 def background_allowed(db: Session, location: StorageLocation) -> bool:
     """Whether background work (prefetch, replication, migration, integrity sampling, downloads for analysis) may use
-    ``location`` now. Playback never asks: it's never restricted."""
-    return not location.background_restricted
+    ``location`` now. Playback never asks: it's never restricted. Phase 34: also paused while an exhausted
+    allowance with the ``pause_background`` action covers the location (until its period ends)."""
+    from sonara.services.storage import quota
+
+    return not location.background_restricted and not quota.background_paused(db, location)
 
 
 def _once(key: str, ttl_s: int) -> bool:

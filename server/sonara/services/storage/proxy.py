@@ -20,11 +20,14 @@ import contextlib
 import email.utils
 import logging
 import threading
+import time
+from collections import OrderedDict
 from collections.abc import AsyncIterator, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
+import anyio
 from starlette.requests import Request
 from starlette.responses import Response, StreamingResponse
 from starlette.types import Receive, Scope, Send
@@ -141,9 +144,18 @@ class Pump:
     were ever waiting (tests)."""
 
     def __init__(
-        self, stream: ReadStream, *, depth: int = QUEUE_CHUNKS, stall_timeout_s: float = STALL_TIMEOUT_S
+        self,
+        stream: ReadStream,
+        *,
+        depth: int = QUEUE_CHUNKS,
+        stall_timeout_s: float = STALL_TIMEOUT_S,
+        budget: Any = None,
     ):
         self._stream = stream
+        # Phase 34: a StreamBudget (storage.enforce) the reader takes every chunk from before handing it over; the
+        # stream ends when the allowance runs out (exact: a chunk is cut to what's left).
+        self._budget = budget
+        self.cut_short = False
         self._depth = depth
         self._slots = threading.Semaphore(depth)
         self._stop = threading.Event()
@@ -198,6 +210,15 @@ class Pump:
                     return
                 if not chunk:
                     continue
+                if self._budget is not None:
+                    granted = self._budget.take(len(chunk))
+                    if granted < len(chunk):
+                        self.cut_short = True
+                        if granted and self._wait_for_slot():
+                            self._hand_over(bytes(chunk[:granted]))
+                        logger.info("proxied stream stopped: the allowance ran out")
+                        self._hand_over(_END)
+                        return
                 if not self._wait_for_slot() or not self._hand_over(bytes(chunk)):
                     return
             self._hand_over(_END)
@@ -221,6 +242,7 @@ class Pump:
         """The object's bytes; ends early (without raising) when the provider fails mid-stream."""
         self.start()
         assert self._queue is not None
+        sent, started = 0, time.monotonic()
         try:
             while True:
                 item = await self._queue.get()
@@ -233,6 +255,9 @@ class Pump:
                 self.pending -= 1
                 self._slots.release()
                 yield item
+                if self._budget is not None:  # a maximum transfer rate (Phase 34)
+                    sent += len(item)
+                    await self._budget.pace(sent, started)
         finally:
             self.cancel()
 
@@ -251,15 +276,85 @@ class Pump:
 class ProxiedResponse(StreamingResponse):
     """A streaming response over a :class:`Pump` that always stops the pump, however the response ends."""
 
-    def __init__(self, stream: ReadStream, *, status_code: int, headers: Mapping[str, str], media_type: str):
-        self.pump = Pump(stream)
+    def __init__(self, stream: ReadStream, *, status_code: int, headers: Mapping[str, str], media_type: str,
+                 budget: Any = None):  # fmt: skip
+        self.pump = Pump(stream, budget=budget)
+        self.budget = budget
         super().__init__(self.pump.chunks(), status_code=status_code, headers=headers, media_type=media_type)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if self.budget is not None:
+            await anyio.to_thread.run_sync(self.budget.open)
         try:
             await super().__call__(scope, receive, send)
         finally:
             self.pump.cancel()
+            if self.budget is not None:
+                await anyio.to_thread.run_sync(self.budget.close)
+
+
+# --- Phase 34: small reads (a minimum provider read, served from a short-lived chunk cache) ---------------------
+
+CHUNK_CACHE_TTL_S = 30.0
+CHUNK_CACHE_ENTRIES = 64
+_chunks: OrderedDict[tuple[str, int], tuple[float, bytes]] = OrderedDict()
+_chunks_lock = threading.Lock()
+_flights: dict[tuple[str, int], threading.Lock] = {}
+
+
+def _cached_block(scope_key: str, start: int, end: int) -> bytes | None:
+    """Bytes ``start..end`` from a cached block of the same object that covers them, if one is still fresh."""
+    now = time.monotonic()
+    with _chunks_lock:
+        for (key, block_start), (at, data) in list(_chunks.items()):
+            if now - at > CHUNK_CACHE_TTL_S:
+                _chunks.pop((key, block_start), None)
+                continue
+            if key == scope_key and block_start <= start and end < block_start + len(data):
+                _chunks.move_to_end((key, block_start))
+                return data[start - block_start : end - block_start + 1]
+    return None
+
+
+def small_read(adapter: StorageAdapter, key: str, scope_key: str, span: ByteRange, *, size: int,
+               min_read: int) -> bytes:  # fmt: skip
+    """The bytes of a small range, read as at least ``min_read`` bytes from the provider and kept for
+    :data:`CHUNK_CACHE_TTL_S` (Safari's ``bytes=0-1`` probe and players' tiny reads cost one provider request, not
+    many). Identical reads at the same time share one provider request."""
+    found = _cached_block(scope_key, span.start, span.end)
+    if found is not None:
+        return found
+    flight_key = (scope_key, span.start)
+    with _chunks_lock:
+        flight = _flights.setdefault(flight_key, threading.Lock())
+    with flight:
+        found = _cached_block(scope_key, span.start, span.end)
+        if found is not None:
+            return found
+        last = min(size - 1, max(span.end, span.start + min_read - 1))
+        data = adapter.read_range(key, span.start, last)
+        with _chunks_lock:
+            _chunks[(scope_key, span.start)] = (time.monotonic(), data)
+            while len(_chunks) > CHUNK_CACHE_ENTRIES:
+                _chunks.popitem(last=False)
+            _flights.pop(flight_key, None)
+    return data[: span.length]
+
+
+def forget_chunks() -> None:
+    with _chunks_lock:
+        _chunks.clear()
+        _flights.clear()
+
+
+def _open_ended(header: str) -> bool:
+    """A single range without an end (``bytes=N-``): the client takes whatever length comes back."""
+    unit, _, spec = header.partition("=")
+    parts = [p.strip() for p in spec.split(",") if p.strip()]
+    if unit.strip().lower() != "bytes" or len(parts) != 1:
+        return False
+    first, dash, last = parts[0].partition("-")
+    return bool(dash and first.strip() and not last.strip())
 
 
 # --- the response -----------------------------------------------------------------------------------------------
@@ -275,10 +370,18 @@ def respond(
     last_modified: datetime | None,
     media_type: str,
     headers: Mapping[str, str] | None = None,
+    budget: Any = None,
+    open_range_cap: int = 0,
+    min_read: int = 0,
 ) -> Response:
     """Answer ``request`` with ``key`` read through ``adapter``. ``size``, ``etag`` and ``last_modified`` are what
     the library knows (they decide ranges and ``If-Range`` without a request); the provider's own values go into
-    the response. Raises :class:`StorageError` before anything is sent when the object can't be read."""
+    the response. Raises :class:`StorageError` before anything is sent when the object can't be read.
+
+    Phase 34 (all off by default): ``budget`` (a ``storage.enforce.StreamBudget``) bounds the transfer to what an
+    allowance has left: a range is shortened to it up front, and the body stops exactly where it runs out.
+    ``open_range_cap`` caps what an open-ended range (``bytes=N-``) returns (a ``206`` for less; players ask for the
+    next part). ``min_read`` reads tiny ranges as at least that many bytes, kept briefly for the next request."""
     base = {"Accept-Ranges": "bytes", "Content-Disposition": "inline", **(headers or {})}
     if request.method == "HEAD" or size is None:
         info = adapter.head(key)
@@ -304,6 +407,44 @@ def respond(
                 span = parse_range(header, size)
             except RangeNotSatisfiable:
                 return Response(status_code=416, headers={**base, "Content-Range": f"bytes */{size}"})
+            if (
+                span is not None
+                and open_range_cap > 0
+                and _open_ended(header)
+                and span.length > open_range_cap
+            ):
+                span = ByteRange(span.start, span.start + open_range_cap - 1)
+    inner = getattr(budget, "budget", None)
+    if inner is not None:
+        from sonara.services.storage.quota import PlaybackDenied, QuotaUnavailable
+
+        try:
+            left = inner.available()
+        except QuotaUnavailable:
+            raise PlaybackDenied("quota_unavailable", "Playback limits can't be checked right now. Try again shortly.",
+                                 details={"enforcement": "strict"}) from None  # fmt: skip
+        if left is not None:
+            if left <= 0:
+                raise PlaybackDenied("quota_exhausted", "The streaming allowance is used up.",
+                                     details={"enforcement": "strict"})  # fmt: skip
+            if span is not None and span.length > left:
+                span = ByteRange(span.start, span.start + left - 1)
+    if span is not None and min_read > 0 and span.length < min_read:
+        scope_key = f"{adapter.location_id}|{key}|{etag or ''}|{size}"
+        data = small_read(adapter, key, scope_key, span, size=size, min_read=min_read)
+        if budget is not None:
+            budget.open()
+            try:
+                data = data[: budget.take(len(data))]
+            finally:
+                budget.close()
+        out = {**base, "Content-Length": str(len(data)),
+               "Content-Range": f"bytes {span.start}-{span.start + len(data) - 1}/{size}"}  # fmt: skip
+        if etag:
+            out["ETag"] = quote_etag(etag)
+        if last_modified:
+            out["Last-Modified"] = http_date(last_modified)
+        return Response(content=data, status_code=206, headers=out, media_type=media_type)
     try:
         stream = adapter.open(key, start=span.start, end=span.end) if span else adapter.open(key)
     except PreconditionFailed:  # the object is shorter than the library thought
@@ -322,7 +463,7 @@ def respond(
         out["Content-Range"] = stream.content_range or (
             f"bytes {span.start}-{span.start + stream.content_length - 1}/{total}"
         )
-    return ProxiedResponse(stream, status_code=status, headers=out, media_type=media_type)
+    return ProxiedResponse(stream, status_code=status, headers=out, media_type=media_type, budget=budget)
 
 
 __all__ = [
@@ -331,7 +472,9 @@ __all__ = [
     "ProxiedResponse",
     "Pump",
     "RangeNotSatisfiable",
+    "forget_chunks",
     "if_range_matches",
     "parse_range",
     "respond",
+    "small_read",
 ]

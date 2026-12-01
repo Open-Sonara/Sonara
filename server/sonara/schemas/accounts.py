@@ -258,6 +258,7 @@ class UserUpdateIn(Schema):
 
 
 class RoleOut(Schema):
+    id: uuid.UUID  # Phase 34: role allowances name the role by id
     code: str
     name: str
     description: str

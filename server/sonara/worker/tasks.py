@@ -559,6 +559,16 @@ def storage_costs(entity_id: str | None = None) -> dict[str, int]:
     return result
 
 
+@celery_app.task(name="storage.enforcement", queue="default")
+def storage_enforcement(entity_id: str | None = None) -> dict[str, int]:
+    """Phase 34: copy allowance counters from Redis into Postgres (so allowances survive restarts and the loss of
+    Redis), assess the last abnormal usage window, and drop counters of long-gone periods once a day."""
+    from sonara.services.storage import enforcement_tick
+
+    result: dict[str, int] = _storage_task("storage.enforcement", entity_id, enforcement_tick.run)
+    return result
+
+
 @celery_app.task(name="storage.jobs", queue="default")
 def storage_jobs_task(entity_id: str | None = None) -> dict[str, int]:
     """Storage jobs: start due scheduled jobs, run scheduled rules, poll archive restores, reconcile stale workers."""

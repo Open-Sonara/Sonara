@@ -474,6 +474,93 @@ class StorageCacheSettings(_Group):
     max_item_mb: int = Field(default=2048, ge=1, le=1_048_576)
 
 
+PROTECTIVE_RESPONSES = (
+    "notify",
+    "reduce_concurrency",
+    "disable_prefetch",
+    "suspend_cloud",
+    "require_reauth",
+    "force_proxy",
+    "restrict_account",
+)
+ProtectiveResponse = Literal[
+    "notify",
+    "reduce_concurrency",
+    "disable_prefetch",
+    "suspend_cloud",
+    "require_reauth",
+    "force_proxy",
+    "restrict_account",
+]
+
+
+class AbnormalUsageThresholds(BaseModel):
+    """Per account and detection window: what counts as unusual. ``transfer_mb`` served bytes; ``distinct_tracks``
+    different recordings requested (rapid sequential requests across the library); ``full_downloads`` requests for
+    a whole file; ``parallel_streams`` media requests in flight at once; ``signed_urls`` temporary links issued;
+    ``requests`` stream authorization requests; ``sessions`` devices or sign-ins streaming; ``seeks`` range requests
+    that don't start at the beginning. Offline downloads and sync never count."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    transfer_mb: int = Field(default=4096, ge=1, le=10_000_000)
+    distinct_tracks: int = Field(default=300, ge=1, le=1_000_000)
+    full_downloads: int = Field(default=150, ge=1, le=1_000_000)
+    parallel_streams: int = Field(default=6, ge=1, le=1000)
+    signed_urls: int = Field(default=300, ge=1, le=1_000_000)
+    requests: int = Field(default=5000, ge=1, le=10_000_000)
+    sessions: int = Field(default=8, ge=1, le=1000)
+    seeks: int = Field(default=1500, ge=1, le=10_000_000)
+
+
+class StorageProtectionSettings(_Group):
+    """Phase 34: playback authorization, proxied transfer bounds and abnormal usage detection (spec §50.21.10-11).
+    Every limit is off (0) by default; allowances themselves are rows (``/storage/allowances``).
+
+    ``stream_requests_per_minute`` limits stream authorization requests (``/stream``, ``/stream-info``, video
+    streams) per account; ``signed_urls_per_minute`` the temporary links made for direct streaming. A stream holds a
+    lease for ``stream_lease_s`` after its last request or playback report. ``proxy_open_range_cap_mb`` caps what an
+    open-ended range request (``bytes=N-``) of a proxied stream returns; ``proxy_min_read_kb`` reads at least that
+    much from the provider for tiny ranges and keeps it briefly for the next request; ``reservation_step_kb`` is how
+    much a strict allowance reserves at a time while proxying.
+
+    Detection (``detection_enabled``) looks at each account's last ``detection_window_minutes``: an account is
+    flagged in a window when ``detection_score`` indicators are over their ``thresholds`` (scaled by the devices it
+    used, up to ``household_devices``), and acted on only after ``detection_persistence`` flagged windows in a row.
+    ``responses`` last ``response_minutes``; ``reduced_streams`` is the limit ``reduce_concurrency`` sets."""
+
+    stream_requests_per_minute: int = Field(default=0, ge=0, le=100_000)
+    signed_urls_per_minute: int = Field(default=0, ge=0, le=10_000)
+    stream_lease_s: int = Field(default=90, ge=30, le=900)
+    proxy_open_range_cap_mb: int = Field(default=0, ge=0, le=4096)
+    proxy_min_read_kb: int = Field(default=0, ge=0, le=4096)
+    reservation_step_kb: int = Field(default=1024, ge=64, le=65_536)
+    detection_enabled: bool = False
+    detection_window_minutes: int = Field(default=15, ge=5, le=1440)
+    detection_persistence: int = Field(default=2, ge=1, le=24)
+    detection_score: int = Field(default=2, ge=1, le=8)
+    household_devices: int = Field(default=4, ge=1, le=50)
+    thresholds: AbnormalUsageThresholds = Field(default_factory=AbnormalUsageThresholds)
+    responses: list[ProtectiveResponse] = Field(
+        default_factory=lambda: list[ProtectiveResponse](["notify"]), max_length=7
+    )
+    response_minutes: int = Field(default=60, ge=5, le=43_200)
+    reduced_streams: int = Field(default=1, ge=1, le=20)
+
+    @field_validator("responses")
+    @classmethod
+    def _unique(cls, value: list[ProtectiveResponse]) -> list[ProtectiveResponse]:
+        return list(dict.fromkeys(value))
+
+    @model_validator(mode="after")
+    def _never_one_event(self) -> StorageProtectionSettings:
+        if self.detection_persistence < 2 and self.detection_score < 2:
+            raise ValueError(
+                "detection needs at least two flagged windows in a row or two indicators at once (never one event)"
+            )
+        return self
+
+
 class BackupSettings(_Group):
     """Scheduled backups of the database, secret key and artwork into ``SONARA_BACKUP_DIR``. Music isn't
     included. Keep copies somewhere else too: a backup on the same disk doesn't survive that disk.
@@ -824,6 +911,7 @@ GROUPS: dict[str, type[_Group]] = {
     "subscriptions": SubscriptionSettings,
     "storage": StorageSettings,
     "storage_cache": StorageCacheSettings,
+    "storage_protection": StorageProtectionSettings,
 }
 _INTERNAL_GROUPS: dict[str, type[_Group]] = {
     "setup": SetupState,

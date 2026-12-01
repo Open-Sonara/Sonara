@@ -955,13 +955,19 @@ def stream_object(
     allow_direct: bool = True,
     playable: bool = True,
     headers: dict[str, str] | None = None,
+    guard: Any = None,
+    copy: Copy | None = None,
 ) -> Any:
     """One remote object as a response: a ``307`` to a temporary link when the location streams direct (GET only;
     ``allow_direct`` False for ``proxy=1``), otherwise proxied with ranges. Raises :class:`StorageError` when the
-    object can't be read, before anything is sent."""
+    object can't be read, before anything is sent.
+
+    Phase 34: ``guard`` (``storage.enforce.Guard``) authorizes it first: no link when the account or a nearly used up
+    allowance must stream through Sonara, the link rate limit and an estimate before a link, a bounded reservation
+    for a proxied stream."""
     from starlette.responses import RedirectResponse
 
-    from sonara.services.storage import proxy
+    from sonara.services.storage import enforce, proxy
 
     adapter = registry.adapter_for(db, location, foreground=True)
     if (
@@ -969,12 +975,18 @@ def stream_object(
         and request.method == "GET"
         and direct_mode(location, playable=playable)
         and adapter.supports("presigned_urls")
+        and (guard is None or guard.direct_ok(location, copy))
     ):
         require_stream(user)
-        url = adapter.presign(key, expires_s=url_expiry(location), content_type=media_type)
+        expires = url_expiry(location)
+        if guard is not None:
+            guard.on_direct(location, key=key, size=size, expires_s=expires, copy=copy)
+        url = adapter.presign(key, expires_s=expires, content_type=media_type)
         return RedirectResponse(url, status_code=307, headers={"Cache-Control": "no-store"})
+    budget = guard.budget(location, "proxied", copy=copy) if guard is not None else None
+    options = enforce.proxy_options(db) if guard is not None else {}
     return proxy.respond(adapter, key, request, size=size, etag=etag, last_modified=last_modified,
-                         media_type=media_type, headers=headers)  # fmt: skip
+                         media_type=media_type, headers=headers, budget=budget, **options)  # fmt: skip
 
 
 def _restore_info(db: Session, found: list[Copy]) -> dict[str, Any] | None:
@@ -1006,11 +1018,12 @@ def stream_response(
     allow_direct: bool = True,
     headers: dict[str, str] | None = None,
     found: list[Copy] | None = None,
+    guard: Any = None,
 ) -> Any:
     """The audio file's original bytes as a response (no transcoding): the first readable copy wins. Local copies and
     cache hits are files; remote copies stream direct or proxied (:func:`stream_object`), failing over to the next
     copy when their provider is down or the object is archived or gone. Raises :class:`MediaUnavailable` when no
-    copy can be read."""
+    copy can be read. ``guard`` (Phase 34) skips copies it didn't authorize and counts what's sent."""
     from starlette.responses import FileResponse
 
     found = found if found is not None else copies(db, audio, purpose="stream")
@@ -1019,18 +1032,23 @@ def stream_response(
     playable = _playable(audio, formats)
     reason: str | None = None
     for c in found:
-        if not c.readable:
+        if not c.readable or (guard is not None and not guard.admits(c)):
             continue
         if c.local_path is not None:
             if _local_exists(c.local_path):
-                return FileResponse(
+                response = FileResponse(
                     c.local_path, media_type=media_type, headers=base, content_disposition_type="inline"
                 )
+                if guard is None:
+                    return response
+                return guard.serve_file(response, c.location, "cached" if c.role == "cache" else "local",
+                                        cloud=False, copy=c)  # fmt: skip
             continue
         try:
             return stream_object(db, c.location, c.key, request, user=user, media_type=media_type, size=c.size,
                                  etag=c.etag, last_modified=audio.mtime if c.role == "primary" else None,
-                                 allow_direct=allow_direct, playable=playable, headers=base)  # fmt: skip
+                                 allow_direct=allow_direct, playable=playable, headers=base, guard=guard,
+                                 copy=c)  # fmt: skip
         except ObjectArchived:
             reason = "archived"
         except StorageError as exc:
