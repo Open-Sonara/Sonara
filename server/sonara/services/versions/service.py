@@ -494,6 +494,13 @@ def _link(db: Session, track_id: uuid.UUID, *, composition_id: uuid.UUID | None 
     if row is not None:
         if row.reviewed_by_id is not None or row.origin == "user" or row.status == "rejected":
             return row
+        if row.origin == "discovery" and origin != "discovery":
+            # Made when an original arrived or was found (Phase 33): detection may confirm it, never rewrite it
+            # (its method keeps it out of _drop_stale).
+            if status == "confirmed" and row.status == "suggested":
+                row.status = "confirmed"
+                db.flush()
+            return row
         row.confidence = (
             max(row.confidence, round(confidence, 3)) if row.method == method else round(confidence, 3)
         )

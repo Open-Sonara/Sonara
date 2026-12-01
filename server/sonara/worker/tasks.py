@@ -220,14 +220,14 @@ def inbox_run(entity_id: str | None = None, run_id: str | None = None) -> dict[s
 def discovery_generate(user_id: str) -> dict[str, int]:
     from sonara.db.session import session_scope
     from sonara.models import User
-    from sonara.services.external_discovery import engine, originals
+    from sonara.services.external_discovery import engine, reverse
 
     with session_scope() as db:
         user = db.get(User, uuid.UUID(user_id))
         if user is None:
             return {}
         result = engine.generate(db, user)
-        result["versions"] = originals.reverse(db, user)
+        result["versions"] = reverse.run_for_user(db, user)
         return result
 
 

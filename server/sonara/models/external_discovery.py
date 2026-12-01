@@ -252,6 +252,95 @@ class UserDiscoveryPreferences(Base):
     reverse_max_per_composition: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default="3")
     auto_per_day: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default="5")
     min_confidence: Mapped[float] = mapped_column(Float, nullable=False, server_default=text("0.8"))
+    # Phase 33 (migration 0054): a weekly limit next to the daily one, automatic acquisition of other versions
+    # found by reverse discovery, and whether the person chose their original modes (otherwise the
+    # administrator's defaults apply).
+    auto_per_week: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default="20")
+    reverse_acquire: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    original_chosen: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
     updated_at: Mapped[datetime] = mapped_column(
         server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+
+MISSING_STATUSES = ("missing", "candidate", "wishlisted", "acquiring", "resolved", "ignored", "rejected")
+
+
+class MissingOriginalRecord(Timestamps, Base):
+    """An alternative version whose original (or the recording it was made from) isn't in the library, and what
+    Sonara knows and found about it (Phase 33). Keyed on the version's track: candidate rows come and go with every
+    search, so the best candidate is named by its external recording, provider and provider id.
+
+    ``status``: ``missing`` (nothing found), ``candidate`` (a validated candidate), ``wishlisted`` / ``acquiring``
+    (someone's wishlist entry for it is open / downloading), ``resolved`` (the original or parent recording is in
+    the library), ``ignored`` (someone stopped the search), ``rejected`` (every candidate was rejected)."""
+
+    __tablename__ = "missing_original_records"
+
+    track_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tracks.id", ondelete="CASCADE"), primary_key=True)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, server_default="missing")
+    # What is known of the original: from MusicBrainz, credits, the composition or the title.
+    original_title: Mapped[str | None] = mapped_column(String(500))
+    original_artist: Mapped[str | None] = mapped_column(String(500))
+    # musicbrainz | credit | cover_artist | performer | none (title only: the original isn't established)
+    identity_source: Mapped[str | None] = mapped_column(String(16))
+    musicbrainz_recording_id: Mapped[uuid.UUID | None]
+    musicbrainz_work_id: Mapped[uuid.UUID | None]
+    composition_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("compositions.id", ondelete="SET NULL")
+    )
+    candidate_recording_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("external_recordings.id", ondelete="SET NULL")
+    )
+    candidate_provider: Mapped[str | None] = mapped_column(String(24))
+    candidate_external_id: Mapped[str | None] = mapped_column(String(200))
+    confidence: Mapped[float | None] = mapped_column(Float)
+    evidence: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'{}'::jsonb")
+    )
+    # Recordings of the song told apart when that is established: {recording_id, title, artists, release_year,
+    # provider, external_id, why}.
+    earliest: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    best_known: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    direct_source: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    original_track_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("tracks.id", ondelete="SET NULL"))
+    confirmed_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    confirmed_at: Mapped[datetime | None]
+    ignored_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    ignored_at: Mapped[datetime | None]
+    last_searched_at: Mapped[datetime | None]
+    resolved_at: Mapped[datetime | None]
+
+    __table_args__ = (
+        Index("ix_missing_original_records_search", "status", "last_searched_at"),
+        CheckConstraint(
+            "status IN ('missing', 'candidate', 'wishlisted', 'acquiring', 'resolved', 'ignored', 'rejected')",
+            name="status",
+        ),
+    )
+
+
+class OriginalCandidateRejection(UUIDPrimaryKey, Base):
+    """A candidate that is not the original of a version: for everyone (a reviewed relationship, ``user_id`` null)
+    or for one person (they dismissed it)."""
+
+    __tablename__ = "original_candidate_rejections"
+
+    track_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tracks.id", ondelete="CASCADE"), nullable=False)
+    recording_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("external_recordings.id", ondelete="CASCADE"), nullable=False
+    )
+    user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    decided_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now(), nullable=False)
+
+    __table_args__ = (
+        Index(
+            "uq_original_candidate_rejections",
+            "track_id",
+            "recording_id",
+            "user_id",
+            unique=True,
+            postgresql_nulls_not_distinct=True,
+        ),
     )

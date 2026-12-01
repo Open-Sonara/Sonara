@@ -124,6 +124,9 @@ HOOK_EVENTS: dict[str, tuple[str, str]] = {
     "track.file_missing": ("system", "library:read"),
     "track.original_missing": ("system", "library:read"),
     "track.alternative_discovered": ("system", "library:read"),
+    # Phase 33 (original-recording discovery and reverse discovery)
+    "track.original_discovered": ("system", "library:read"),
+    "track.alternative_version_discovered": ("user", "library:read"),
     "album.added": ("system", "library:read"),
     "artist.added": ("system", "library:read"),
     "download.started": ("system", "downloads:read"),

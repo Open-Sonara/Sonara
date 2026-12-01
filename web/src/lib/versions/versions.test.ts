@@ -29,6 +29,8 @@ describe("evidence in words", () => {
     expect(evidenceWords({ title: "afterglow", same_artist: true }, "title")).toEqual(["Same song title (“afterglow”)", "Same artist"]);
     expect(evidenceWords(null, "musicbrainz")).toEqual(["MusicBrainz links them"]);
     expect(evidenceWords(null, "user")).toEqual(["Linked by a person"]);
+    expect(evidenceWords({ discovery: "acquired_original" }, "acquired_original")).toEqual(["Acquired as its original"]);
+    expect(evidenceWords({ found_in_library: true }, "library_original")).toEqual(["Found in the library as its original"]);
   });
 });
 

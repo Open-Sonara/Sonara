@@ -146,6 +146,15 @@ for _event, _label, _group, _payload, _description in (
       "origin": T, "method": T},
      "A recording was linked to another recording of the same song: made from it (kind derived_from, with "
      "original_track_id) or performing the same composition (recording_of). Status suggested or confirmed."),
+    ("track.original_discovered", "Original recording discovered", LIBRARY,
+     {"track_id": T, "candidate": T, "confidence": N, "resolved": B, "original_track_id": T},
+     "Original-recording discovery found a candidate for a version's original (resolved false), or the original "
+     "arrived in the library and was linked (resolved true, with original_track_id). candidate holds title, artist, "
+     "provider, external_id and recording_id."),
+    ("track.alternative_version_discovered", "New alternative version discovered", LIBRARY,
+     {"track_id": T, "candidate": T, "version_types": L, "confidence": N},
+     "Reverse discovery found another version (cover, nightcore, remix…) of a song on a music service for the first "
+     "time; track_id is the original in the library."),
     ("album.added", "New album added", LIBRARY, {"album_id": T, "title": T, "artist_id": T},
      "An album appeared in the library for the first time."),
     ("artist.added", "New artist added", LIBRARY, {"artist_id": T, "name": T},

@@ -262,10 +262,51 @@ def _run_catalogs(db: Session, rule: DiscoveryAcquisitionRule, result: dict[str,
             room -= 1
 
 
+def _original_rows(db: Session, user: User, result: dict[str, int]) -> list[DiscoveryCandidate]:
+    """The originals this person's preferences let a rule acquire: the best candidate (not rejected for everyone
+    or dismissed by them) of each missing original of a version they care about, when their mode for that version
+    type is ``auto``, the original is established and the match reaches their minimum confidence (never below the
+    administrator's floor), and neither the version nor the candidate is of a type they excluded."""
+    from sonara.models import ExternalRecording, MissingOriginalRecord, Track
+    from sonara.services.external_discovery import originals
+    from sonara.services.external_discovery.policy import automatic_tracks, policy
+    from sonara.services.versions import detect
+    from sonara.services.versions.service import active_types
+
+    p = policy(db, user)
+    mine = originals._users_tracks(db, user) - automatic_tracks(db)
+    records = list(db.scalars(select(MissingOriginalRecord).where(
+        MissingOriginalRecord.track_id.in_(mine), MissingOriginalRecord.status.in_(("candidate", "wishlisted"))))) if mine else []  # fmt: skip
+    kinds = active_types(db, [r.track_id for r in records])
+    rows: list[DiscoveryCandidate] = []
+    for record in records:
+        track = db.get(Track, record.track_id)
+        found = originals.candidates(db, track, user=user) if track is not None else []
+        if not found:
+            continue
+        best = found[0]
+        rec = db.get(ExternalRecording, best.recording_id)
+        confirmed = record.confirmed_by_id is not None and record.candidate_recording_id == best.recording_id
+        confidence = 1.0 if confirmed else float(best.confidence or 0)
+        mode = p.automatic_mode(kinds.get(record.track_id, []), detect.parse(rec.title).slugs if rec else ())
+        if (
+            mode != "auto"
+            or (not confirmed and record.identity_source in (None, "none"))
+            or confidence < p.min_confidence
+        ):
+            result["not_allowed"] = result.get("not_allowed", 0) + 1
+            continue
+        rows.append(best)
+    return sorted(rows, key=lambda c: -(c.confidence or 0))
+
+
 def run_rule(db: Session, rule: DiscoveryAcquisitionRule) -> dict[str, int]:
     """Acquire eligible discoveries for people who allow automatic acquisition (within the weekly limit and the
-    storage quota, authorized sources only, never what they already own, wishlisted or dismissed)."""
-    from sonara.services.external_discovery import engine, originals, quota, wishlist
+    storage quota, authorized sources only, never what they already own, wishlisted or dismissed). Originals also
+    follow each person's original preferences and their daily and weekly limits for automatic originals."""
+    from sonara.services.external_discovery import engine, quota, wishlist
+    from sonara.services.external_discovery.policy import policy
+    from sonara.services.external_discovery.policy import room as auto_room
 
     result = {"people": 0, "requested": 0, "skipped": 0}
     if quota.problem(db):
@@ -279,13 +320,12 @@ def run_rule(db: Session, rule: DiscoveryAcquisitionRule) -> dict[str, int]:
                 continue
             result["people"] += 1
             room = rule.config.get("limit_per_week", 10) - _done_this_week(db, rule, user)
+            if rule.kind == "originals":
+                room = min(room, auto_room(db, user, policy(db, user)))
             if room <= 0:
                 continue
             if rule.kind == "originals":
-                rows = list(db.scalars(select(DiscoveryCandidate).where(DiscoveryCandidate.user_id.is_(None),
-                                                                        DiscoveryCandidate.section == "original_recordings",
-                                                                        DiscoveryCandidate.related_track_id.in_(originals._users_tracks(db, user)))
-                                       .order_by(DiscoveryCandidate.confidence.desc())))  # fmt: skip
+                rows = _original_rows(db, user, result)
             else:
                 query = select(DiscoveryCandidate).where(DiscoveryCandidate.user_id == user.id, DiscoveryCandidate.status == "new",
                                                          DiscoveryCandidate.section.in_(RULE_SECTIONS[rule.kind]),

@@ -131,8 +131,8 @@ def test_musicbrainz_relations() -> None:
     assert parsed["works"][0]["id"] == work_id and parsed["works"][0]["iswc"] == "T-123.456.789-0"
 
 
-def test_preferences_rank_collapse_and_spread() -> None:
-    a, b, c, d, e = (uuid.uuid4() for _ in range(5))
+def test_preferences_rank_and_collapse() -> None:
+    a, b, c, d = (uuid.uuid4() for _ in range(4))
     comp = uuid.uuid4()
     compositions = {a: comp, b: comp, c: comp}
     types = {a: [], b: ["nightcore"], c: ["live"]}
@@ -144,6 +144,3 @@ def test_preferences_rank_collapse_and_spread() -> None:
     assert no_live.excluded(["live"]) and no_live.rank(["live"])[0] == 99
     clean = prefs.Prefs(explicit="clean")
     assert clean.rank([], explicit=False) < clean.rank([], explicit=True)
-    # Versions move apart while other tracks fill the gap; when nothing else is left they still play.
-    assert prefs.spread([a, b, d, e, c], compositions, gap=2) == [a, d, e, b, c]
-    assert prefs.spread([a, d, e, b], compositions, gap=2) == [a, d, e, b]

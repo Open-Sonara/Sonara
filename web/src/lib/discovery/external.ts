@@ -163,7 +163,7 @@ export const ORIGINAL_MODES: { value: OriginalMode; label: string; help: string 
   { value: "suggest", label: "Suggest", help: "Show the original on the version’s page." },
   { value: "ask", label: "Ask", help: "Send one notification when an original is found." },
   { value: "wishlist", label: "Wishlist", help: "Add the original to your wishlist automatically." },
-  { value: "auto", label: "Acquire", help: "Wishlist it and request it when the match is confident, within your daily limit." },
+  { value: "auto", label: "Acquire", help: "Wishlist it and request it when the match is confident, within your daily and weekly limits." },
 ];
 
 /** "Originals of nightcore: added to your wishlist automatically." */
@@ -199,7 +199,7 @@ export const WISHLIST_STATUS: Record<string, { label: string; tone: Tone }> = {
   dismissed: { label: "Dismissed", tone: "neutral" },
 };
 
-export const WISHLIST_ORIGINS: Record<string, string> = { discovery: "From Discover", original: "Original of a version", manual: "Added by you", rule: "Automatic rule" };
+export const WISHLIST_ORIGINS: Record<string, string> = { discovery: "From Discover", original: "Original of a version", manual: "Added by you", rule: "Automatic rule", reverse: "Another version of a song you play" };
 
 export type WishlistAction = "find_source" | "acquire" | "acquire_url" | "dismiss" | "restore" | "note" | "delete";
 
@@ -260,6 +260,8 @@ export function preferenceProblems(p: ExternalDiscoveryPreferences, knownTypes: 
   if (!Number.isInteger(p.reverse_max_per_composition) || p.reverse_max_per_composition < 1 || p.reverse_max_per_composition > 20) e.reverse_max_per_composition = "From 1 to 20.";
   if (!Number.isInteger(p.auto_per_day) || p.auto_per_day < 0 || p.auto_per_day > 50) e.auto_per_day = "From 0 to 50.";
   if (!Number.isFinite(p.min_confidence) || p.min_confidence < 0.5 || p.min_confidence > 1) e.min_confidence = "From 0.5 to 1.";
+  const week = p.auto_per_week ?? 20;
+  if (!Number.isInteger(week) || week < 0 || week > 350) e.auto_per_week = "From 0 to 350.";
   if (p.reverse_types.length > 20) e.reverse_types = "Up to 20 types.";
   const known = new Set(knownTypes);
   for (const slug of [...p.reverse_types, ...Object.keys(p.original_overrides)]) if (!known.has(slug)) e.reverse_types = `Unknown version type: ${slug}.`;
@@ -279,4 +281,6 @@ export const DEFAULT_DISCOVERY_PREFERENCES: ExternalDiscoveryPreferences = {
   reverse_max_per_composition: 3,
   auto_per_day: 5,
   min_confidence: 0.8,
+  auto_per_week: 20,
+  reverse_acquire: false,
 };

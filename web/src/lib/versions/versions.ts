@@ -35,6 +35,10 @@ export function evidenceWords(evidence: unknown, method?: string | null): string
   }
   if (typeof e.fingerprint === "number") out.push(`The audio fingerprints match (${Math.round(e.fingerprint * 100)}%)`);
   if (e.musicbrainz || e.musicbrainz_work_id || method === "musicbrainz") out.push("MusicBrainz links them");
+  // Phase 33: links made when an original (or another version) arrived, or was found in the library.
+  if (method === "acquired_original") out.push("Acquired as its original");
+  else if (method === "library_original") out.push("Found in the library as its original");
+  else if (method === "acquired_version") out.push("Acquired as another version of it");
   if (out.length === 0 && (method === "title" || e.title)) out.push("Only the title matches");
   else if (e.title && typeof e.title === "string") out.unshift(`Same song title (“${e.title}”)`);
   if (out.length === 0 && method === "user") out.push("Linked by a person");

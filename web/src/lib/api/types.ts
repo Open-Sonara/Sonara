@@ -4180,6 +4180,14 @@ export interface ExternalDiscoveryPreferences {
   reverse_max_per_composition: number;
   auto_per_day: number;
   min_confidence: number;
+  /** Phase 33: a weekly limit next to the daily one (automatic originals and other versions). */
+  auto_per_week?: number;
+  /** Phase 33: acquire the best versions reverse discovery finds (within the limits). */
+  reverse_acquire?: boolean;
+  /** Phase 33, read-only: the administrator's default original modes apply (you never chose your own). */
+  original_defaults?: boolean;
+  /** Phase 33, read-only: the administrator's floor and caps. */
+  limits?: { min_confidence_floor?: number; max_auto_per_day?: number; max_auto_per_week?: number };
 }
 
 export type WishlistStatus = "interested" | "searching" | "source_available" | "awaiting_approval" | "queued" | "processing" | "added" | "unavailable" | "dismissed";
@@ -4258,6 +4266,73 @@ export interface OriginalInfo {
   mode: OriginalMode | string;
   candidates: DiscoveryCandidate[];
   wishlist: WishlistEntry | null;
+  /** Phase 33: the stored missing-original record (absent on older servers). */
+  record_status?: MissingOriginalStatus | null;
+  /** Where the original's identity comes from; `none` means only the title is known (not established). */
+  identity?: OriginalIdentity | null;
+  established?: boolean;
+  confirmed?: boolean;
+  earliest?: RecordingRef | null;
+  best_known?: RecordingRef | null;
+  direct_source?: RecordingRef | null;
+  last_searched_at?: ISODateTime | null;
+}
+
+/** Phase 33: missing originals (§48.12). */
+export type MissingOriginalStatus = "missing" | "candidate" | "wishlisted" | "acquiring" | "resolved" | "ignored" | "rejected";
+export type OriginalIdentity = "musicbrainz" | "cover_artist" | "credit" | "performer" | "none";
+
+/** A recording of the song told apart from the others (earliest known, best known, the direct source). */
+export interface RecordingRef {
+  recording_id: string | null;
+  title: string;
+  artists: string[];
+  release_year: number | null;
+  provider: string | null;
+  external_id: string | null;
+  why: string | null;
+}
+
+export interface MissingOriginal {
+  track: ApiTrack;
+  version_types: string[];
+  /** `derived_from`: made from the original (an edit, a remix); `recording_of`: another performance of the song. */
+  relationship: "derived_from" | "recording_of";
+  status: MissingOriginalStatus;
+  original_title: string | null;
+  original_artist: string | null;
+  identity: OriginalIdentity | null;
+  established: boolean;
+  candidate: DiscoveryCandidate | null;
+  confidence: number | null;
+  confirmed: boolean;
+  /** Whether an authorized source is known for the candidate (from wishlist searches). */
+  availability: "available" | "unavailable" | "unknown" | null;
+  /** Your wishlist entry for this original. */
+  wishlist: WishlistEntry | null;
+  earliest: RecordingRef | null;
+  best_known: RecordingRef | null;
+  direct_source: RecordingRef | null;
+  evidence: Record<string, unknown>;
+  last_searched_at: ISODateTime | null;
+  updated_at: ISODateTime;
+}
+
+export interface MissingOriginalsPage {
+  items: MissingOriginal[];
+  total: number;
+  counts: Record<MissingOriginalStatus, number>;
+  limit: number;
+  offset: number;
+}
+
+export type MissingOriginalAction = "wishlist" | "acquire" | "find_source" | "search" | "dismiss" | "confirm" | "reject" | "ignore" | "unignore" | "always";
+
+export interface MissingOriginalActionResult {
+  track_id: UUID;
+  ok: boolean;
+  status: MissingOriginalStatus | null;
+  message: string | null;
 }
 
 export type AcquisitionRuleKind = "recommendations" | "followed_releases" | "genres" | "originals" | "creator_catalogs";
@@ -4281,6 +4356,14 @@ export interface DiscoverySettings {
   originals_per_run: number;
   /** Phase 27: storage (GB) automatic acquisitions may use; 0 turns them off. */
   auto_acquire_quota_gb: number;
+  /** Phase 33: original modes for people who never chose their own. */
+  default_original_mode?: OriginalMode;
+  default_original_overrides?: Record<string, OriginalMode>;
+  /** Phase 33: automatic actions need at least this confidence (people may ask for more). */
+  min_confidence_floor?: number;
+  /** Phase 33: caps on each person's automatic acquisitions of originals and other versions. */
+  max_auto_per_day?: number;
+  max_auto_per_week?: number;
 }
 
 // --- Phase 22: module directories --------------------------------------------------------------------------------------

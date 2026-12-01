@@ -392,12 +392,13 @@ def test_original_recordings_and_preferences(lib: dict[str, Any], db: Session, a
         {"field": "original_missing", "op": "eq", "value": True}]}})  # fmt: skip
     entries = admin.get(f"/api/v1/playlists/{smart.json()['playlist']['id']}/entries").json()["items"]
     assert [e["track"]["id"] for e in entries] == [nightcore["id"]]
-    # Dismissing a candidate stops it.
+    # Dismissing a candidate stops it: it is no longer offered to that person (the library-wide row stays for others).
     candidate = admin.get(f"/api/v1/tracks/{nightcore['id']}/original").json()["candidates"][0]
-    admin.post(
+    after = admin.post(
         f"/api/v1/tracks/{nightcore['id']}/original/action",
         json={"action": "dismiss", "candidate_id": candidate["id"]},
-    )
+    ).json()
+    assert after["candidates"] == []
     assert (
         db.scalar(select(DiscoveryCandidate).where(DiscoveryCandidate.id == uuid.UUID(candidate["id"])))
         is not None

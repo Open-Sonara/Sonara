@@ -299,10 +299,10 @@ test.describe("external discovery", () => {
       await expect(form.getByRole("button", { name: "Remove Synthwave" })).toBeVisible();
       await form.getByLabel("Originals of Nightcore").click();
       await page.getByRole("option", { name: "Wishlist", exact: true }).click();
-      await form.getByLabel(/Minimum confidence to acquire/).fill("0.4");
+      await form.getByLabel(/Minimum confidence to act automatically/).fill("0.4");
       await form.getByRole("button", { name: "Save", exact: true }).click();
       await expect(form).toContainText("From 0.5 to 1.");
-      await form.getByLabel(/Minimum confidence to acquire/).fill("0.9");
+      await form.getByLabel(/Minimum confidence to act automatically/).fill("0.9");
       await form.getByRole("button", { name: "Save", exact: true }).click();
       await expect(page.getByText("Discovery preferences saved.")).toBeVisible();
       const saved = await (await page.request.get("/api/v1/me/discovery-preferences")).json();

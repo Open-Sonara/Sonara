@@ -278,6 +278,14 @@
       "scope": "system",
       "needs": "library:read"
     },
+    "track.original_discovered": {
+      "scope": "system",
+      "needs": "library:read"
+    },
+    "track.alternative_version_discovered": {
+      "scope": "user",
+      "needs": "library:read"
+    },
     "album.added": {
       "scope": "system",
       "needs": "library:read"

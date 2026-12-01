@@ -184,28 +184,6 @@ def collapse(track_ids: list[uuid.UUID], compositions: dict[uuid.UUID, uuid.UUID
     return out
 
 
-def spread(
-    track_ids: list[uuid.UUID], compositions: dict[uuid.UUID, uuid.UUID], gap: int = 8
-) -> list[uuid.UUID]:
-    """Reorder so two versions of one composition are at least ``gap`` tracks apart where possible."""
-    pending = list(track_ids)
-    out: list[uuid.UUID] = []
-    last_seen: dict[uuid.UUID, int] = {}
-    while pending:
-        index = 0
-        for position, track_id in enumerate(pending):
-            comp = compositions.get(track_id)
-            if comp is None or len(out) - last_seen.get(comp, -gap - 1) > gap:
-                index = position
-                break  # nothing fits: take the next one anyway
-        track_id = pending.pop(index)
-        comp = compositions.get(track_id)
-        if comp is not None:
-            last_seen[comp] = len(out)
-        out.append(track_id)
-    return out
-
-
 def apply_to_match(db: Session, result: Any, ref_title: str, prefs: Prefs, thresholds: Any) -> Any:
     """Apply version preferences to a matching result (see :func:`sonara.services.matching.match`)."""
     from sonara.services.matching import MatchResult, MatchScore, decide

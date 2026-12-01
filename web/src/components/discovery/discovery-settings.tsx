@@ -96,6 +96,7 @@ function Chips({ label, placeholder, values, onChange, error, disabled = false, 
 function PreferencesForm({ initial }: { initial: ExternalDiscoveryPreferences }) {
   const queryClient = useQueryClient();
   const types = useVersionTypes();
+  const canAcquire = hasPermission(useCurrentUser(), "acquisition.request");
   const sourceInfo = useQuery({ queryKey: ["discover", "sources"], queryFn: discoveryApi.sources, staleTime: 60_000 });
   const [p, setP] = useState(initial);
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -189,53 +190,30 @@ function PreferencesForm({ initial }: { initial: ExternalDiscoveryPreferences })
         <FormField label="What to do when the original is missing">
           {(c) => <SelectField {...c} className="max-w-sm" value={p.original_mode} onValueChange={(v) => set({ original_mode: v as OriginalMode })} options={ORIGINAL_MODES.map((m) => ({ value: m.value, label: `${m.label}: ${m.help}` }))} />}
         </FormField>
-        <div className="grid gap-1.5">
-          <p className="text-sm font-medium">Per version type</p>
-          <div className="min-w-0 overflow-x-auto rounded-xl border [contain:paint]" role="region" aria-label="Originals by version type" tabIndex={0}>
-            <table className="w-full min-w-[22rem] text-sm" data-testid="original-overrides">
-              <thead className="bg-muted/50 text-left text-xs">
-                <tr>
-                  <th scope="col" className="px-3 py-2 font-medium">Version type</th>
-                  <th scope="col" className="px-3 py-2 font-medium">Originals</th>
-                </tr>
-              </thead>
-              <tbody>
-                {catalog.map((t) => (
-                  <tr key={t.slug} className="border-t">
-                    <th scope="row" className="px-3 py-1.5 text-left font-normal">
-                      {t.name}
-                    </th>
-                    <td className="px-3 py-1.5">
-                      <SelectField
-                        className="h-8 w-44"
-                        aria-label={`Originals of ${t.name}`}
-                        value={p.original_overrides[t.slug] ?? "default"}
-                        onValueChange={(v) => {
-                          const next = { ...p.original_overrides };
-                          if (v === "default") delete next[t.slug];
-                          else next[t.slug] = v as OriginalMode;
-                          set({ original_overrides: next });
-                        }}
-                        options={[{ value: "default", label: "As above" }, ...ORIGINAL_MODES.map((m) => ({ value: m.value, label: m.label }))]}
-                      />
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
+        {p.original_defaults && (
+          <p className="text-xs text-muted-foreground" data-testid="original-defaults">
+            These are your administrator’s defaults. Changing a mode makes the settings below your own.
+          </p>
+        )}
+        <OverrideTable catalog={catalog} value={p.original_overrides} onChange={(next) => set({ original_overrides: next })} />
         <div className="grid gap-3 sm:grid-cols-2">
-          <FormField label="Minimum confidence to acquire" hint="From 0.5 to 1. A credited original artist counts 0.9; a title-only match 0.6." error={errors.min_confidence}>
+          <FormField
+            label="Minimum confidence to act automatically"
+            hint={`From 0.5 to 1. A credited original artist whose length fits counts about 0.9; when only the title is known, nothing happens automatically.${p.limits?.min_confidence_floor ? ` The server never goes below ${p.limits.min_confidence_floor}.` : ""}`}
+            error={errors.min_confidence}
+          >
             {(c) => <NumberInput {...c} className="max-w-32" value={p.min_confidence} onValueChange={(v) => set({ min_confidence: v })} />}
           </FormField>
-          <FormField label="Automatic requests per day" hint="From 0 to 50." error={errors.auto_per_day}>
+          <FormField label="Automatic requests per day" hint={`From 0 to 50.${p.limits?.max_auto_per_day !== undefined ? ` The server allows at most ${p.limits.max_auto_per_day}.` : ""}`} error={errors.auto_per_day}>
             {(c) => <NumberInput {...c} className="max-w-32" value={p.auto_per_day} onValueChange={(v) => set({ auto_per_day: v })} />}
+          </FormField>
+          <FormField label="Automatic requests per week" hint={`From 0 to 350, for originals and other versions together.${p.limits?.max_auto_per_week !== undefined ? ` The server allows at most ${p.limits.max_auto_per_week}.` : ""}`} error={errors.auto_per_week}>
+            {(c) => <NumberInput {...c} className="max-w-32" value={p.auto_per_week ?? 20} onValueChange={(v) => set({ auto_per_week: v })} />}
           </FormField>
         </div>
       </SettingsSection>
 
-      <SettingsSection title="Other versions of what you play" description="Suggests covers, remixes, nightcore and other versions of the originals you play most. They’re suggestions; you wishlist or request them yourself.">
+      <SettingsSection title="Other versions of what you play" description="Suggests covers, remixes, nightcore and other versions of the originals you play most, ranked by what you listen to. Only versions that name the original artist are offered, and never types you excluded in your version preferences.">
         <SwitchRow className="pt-0" title="Suggest other versions" control={(c) => <Switch {...c} checked={p.reverse_enabled} onCheckedChange={(v) => set({ reverse_enabled: v })} />} />
         <fieldset className="grid gap-1.5" disabled={!p.reverse_enabled}>
           <legend className="pb-1 text-sm font-medium">Version types</legend>
@@ -254,6 +232,13 @@ function PreferencesForm({ initial }: { initial: ExternalDiscoveryPreferences })
         <FormField label="At most per song" hint="From 1 to 20." error={errors.reverse_max_per_composition}>
           {(c) => <NumberInput {...c} className="max-w-32" value={p.reverse_max_per_composition} onValueChange={(v) => set({ reverse_max_per_composition: v })} />}
         </FormField>
+        {canAcquire && (
+          <SwitchRow
+            title="Request the best ones automatically"
+            description="From authorized sources, at most three each time suggestions are refreshed, within your automatic requests per day and week, your minimum confidence and the server’s storage quota. Versions acquired this way never lead to more."
+            control={(c) => <Switch {...c} checked={Boolean(p.reverse_acquire)} disabled={!p.reverse_enabled} onCheckedChange={(v) => set({ reverse_acquire: v })} />}
+          />
+        )}
       </SettingsSection>
 
       <div className="flex flex-wrap gap-2">
@@ -265,7 +250,13 @@ function PreferencesForm({ initial }: { initial: ExternalDiscoveryPreferences })
             Discard changes
           </Button>
         )}
-        <Button type="button" variant="outline" className="ml-auto" onClick={() => save.mutate(DEFAULT_DISCOVERY_PREFERENCES)} disabled={save.isPending}>
+        <Button
+          type="button"
+          variant="outline"
+          className="ml-auto"
+          onClick={() => save.mutate({ ...DEFAULT_DISCOVERY_PREFERENCES, original_mode: initial.original_mode, original_overrides: initial.original_overrides, original_defaults: true })}
+          disabled={save.isPending}
+        >
           Restore defaults
         </Button>
       </div>
@@ -358,12 +349,66 @@ function validateGroup(v: DiscoverySettings): FieldErrors {
   if (!Number.isInteger(v.new_release_days) || v.new_release_days < 1 || v.new_release_days > 365) e.new_release_days = "From 1 to 365 days.";
   if (!Number.isInteger(v.originals_per_run) || v.originals_per_run < 1 || v.originals_per_run > 1000) e.originals_per_run = "From 1 to 1000.";
   if (!Number.isInteger(v.auto_acquire_quota_gb) || v.auto_acquire_quota_gb < 0 || v.auto_acquire_quota_gb > 100_000) e.auto_acquire_quota_gb = "From 0 to 100,000 GB.";
+  const floor = v.min_confidence_floor ?? 0.7;
+  if (!Number.isFinite(floor) || floor < 0.5 || floor > 1) e.min_confidence_floor = "From 0.5 to 1.";
+  const day = v.max_auto_per_day ?? 10;
+  if (!Number.isInteger(day) || day < 0 || day > 200) e.max_auto_per_day = "From 0 to 200.";
+  const week = v.max_auto_per_week ?? 40;
+  if (!Number.isInteger(week) || week < 0 || week > 1000) e.max_auto_per_week = "From 0 to 1000.";
   return e;
+}
+
+/** Originals per version type: "As above" or one of the modes. */
+function OverrideTable({ catalog, value, onChange, label = "Originals by version type" }: { catalog: { slug: string; name: string }[]; value: Record<string, OriginalMode>; onChange: (next: Record<string, OriginalMode>) => void; label?: string }) {
+  return (
+    <div className="grid gap-1.5">
+      <p className="text-sm font-medium">Per version type</p>
+      <div className="min-w-0 overflow-x-auto rounded-xl border [contain:paint]" role="region" aria-label={label} tabIndex={0}>
+        <table className="w-full min-w-[22rem] text-sm" data-testid="original-overrides">
+          <thead className="bg-muted/50 text-left text-xs">
+            <tr>
+              <th scope="col" className="px-3 py-2 font-medium">
+                Version type
+              </th>
+              <th scope="col" className="px-3 py-2 font-medium">
+                Originals
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {catalog.map((t) => (
+              <tr key={t.slug} className="border-t">
+                <th scope="row" className="px-3 py-1.5 text-left font-normal">
+                  {t.name}
+                </th>
+                <td className="px-3 py-1.5">
+                  <SelectField
+                    className="h-8 w-44"
+                    aria-label={`Originals of ${t.name}`}
+                    value={value[t.slug] ?? "default"}
+                    onValueChange={(v) => {
+                      const next = { ...value };
+                      if (v === "default") delete next[t.slug];
+                      else next[t.slug] = v as OriginalMode;
+                      onChange(next);
+                    }}
+                    options={[{ value: "default", label: "As above" }, ...ORIGINAL_MODES.map((m) => ({ value: m.value, label: m.label }))]}
+                  />
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
 }
 
 function ServerSettings() {
   const s = useSettingsGroup("discovery", validateGroup);
   const v = s.value;
+  const types = useVersionTypes();
+  const catalog = (types.data?.items ?? []).filter((t) => t.category !== "original");
   const set = (patch: Partial<DiscoverySettings>) => s.setDraft((c) => ({ ...c, ...patch }));
   return (
     <form
@@ -416,6 +461,22 @@ function ServerSettings() {
                 <FormField label="Storage for automatic acquisitions (GB)" hint="Rules and automatic originals stop when their downloads fill it. 0 turns automatic acquisition off." error={s.errors.auto_acquire_quota_gb}>
                   {(c) => <NumberInput {...c} className="max-w-32" value={v.auto_acquire_quota_gb} onValueChange={(x) => set({ auto_acquire_quota_gb: x })} />}
                 </FormField>
+                <FormField label="Lowest confidence for automatic actions" hint="From 0.5 to 1. People can ask for more, never less." error={s.errors.min_confidence_floor}>
+                  {(c) => <NumberInput {...c} className="max-w-32" value={v.min_confidence_floor ?? 0.7} onValueChange={(x) => set({ min_confidence_floor: x })} />}
+                </FormField>
+                <FormField label="Automatic requests per person per day" hint="Originals and other versions. People’s own limits can’t go higher." error={s.errors.max_auto_per_day}>
+                  {(c) => <NumberInput {...c} className="max-w-32" value={v.max_auto_per_day ?? 10} onValueChange={(x) => set({ max_auto_per_day: x })} />}
+                </FormField>
+                <FormField label="Automatic requests per person per week" error={s.errors.max_auto_per_week}>
+                  {(c) => <NumberInput {...c} className="max-w-32" value={v.max_auto_per_week ?? 40} onValueChange={(x) => set({ max_auto_per_week: x })} />}
+                </FormField>
+              </div>
+              <div className="grid gap-3 border-t pt-3">
+                <p className="text-sm">Original recordings for people who haven’t chosen their own</p>
+                <FormField label="When the original is missing">
+                  {(c) => <SelectField {...c} className="max-w-sm" value={v.default_original_mode ?? "suggest"} onValueChange={(x) => set({ default_original_mode: x as OriginalMode })} options={ORIGINAL_MODES.map((m) => ({ value: m.value, label: `${m.label}: ${m.help}` }))} />}
+                </FormField>
+                <OverrideTable catalog={catalog} value={v.default_original_overrides ?? {}} onChange={(next) => set({ default_original_overrides: next })} label="Default originals by version type" />
               </div>
             </div>
           )

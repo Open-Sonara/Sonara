@@ -101,6 +101,13 @@ DESTINATIONS: tuple[Destination, ...] = (
     Destination(
         "versions", "Versions", "library", "library.view", "Browse covers, remixes, nightcore and more."
     ),
+    Destination(
+        "missing-originals",
+        "Missing originals",
+        "library",
+        "library.view",
+        "Versions whose original isn't in the library.",
+    ),
     # Settings (always the user's own)
     Destination("settings-playback", "Playback", "settings"),
     Destination("settings-appearance", "Appearance", "settings"),

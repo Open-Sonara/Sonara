@@ -684,7 +684,28 @@ Removing a module's data (`DELETE /modules/{id}?remove_data=true`) deletes its r
 
 **`discovery_acquisition_rules`**: `id`, `name`, `kind` (`recommendations`, `followed_releases`, `genres`, `originals`, and since migration 0040 `creator_catalogs`), `config jsonb` (`limit_per_week`, `min_score`, `genres`, `catalogs`), `enabled`, `created_by_id`, `last_run_at`, `last_result`, timestamps.
 
-**`user_discovery_preferences`**: `user_id` PK, `enabled`, `interests jsonb`, `providers varchar[]`, `exclude_owned`, `auto_acquire`, `original_mode`, `original_overrides jsonb`, `reverse_enabled`, `reverse_types varchar[]`, `reverse_max_per_composition`, `auto_per_day`, `min_confidence`, `updated_at`.
+**`user_discovery_preferences`**: `user_id` PK, `enabled`, `interests jsonb`, `providers varchar[]`, `exclude_owned`, `auto_acquire`, `original_mode`, `original_overrides jsonb`, `reverse_enabled`, `reverse_types varchar[]`, `reverse_max_per_composition`, `auto_per_day`, `min_confidence`, `updated_at`. Phase 33 (migration 0054): `auto_per_week` (smallint, default 20; existing rows get `auto_per_day × 7`, at least 20, at most 350), `reverse_acquire` (default false), `original_chosen` (default false: the administrator's default original modes apply; existing rows that changed `original_mode` or `original_overrides` are set to true).
+
+### Missing originals — Phase 33 (migration 0054)
+
+§48.19's `missing_original_records` is a new table; its `version_discovery_candidates` are the existing `discovery_candidates` (section `original_recordings`, library-wide with `user_id` null, and `alternative_versions`, per person), so no table was added for them.
+
+**`missing_original_records`**: one row per alternative version whose original (or the recording it was made from) isn't in the library.
+- `track_id` PK (FK tracks, cascade): the version. Candidate rows are deleted and recreated on every search, so the record names its best candidate by `candidate_recording_id` (FK external_recordings, set null), `candidate_provider` and `candidate_external_id`.
+- `status`: `missing`, `candidate`, `wishlisted`, `acquiring`, `resolved`, `ignored` or `rejected` (check constraint).
+- What is known of the original: `original_title`, `original_artist`, `identity_source` (`musicbrainz`, `cover_artist`, `credit`, `performer`, or `none` when only the title is known and the original isn't established), `musicbrainz_recording_id` (the recording a remix or edit was made from, from MusicBrainz recording links), `musicbrainz_work_id`, `composition_id` (FK compositions, set null).
+- `confidence`, `evidence jsonb` (the identity source, `length_ratio`, `isrc`, `release_year`, provider count, and under `parent` the MusicBrainz parent recording looked up once).
+- `earliest`, `best_known`, `direct_source` (jsonb, null unless established): `{ recording_id, title, artists, release_year, provider, external_id, why }`.
+- `original_track_id` (FK tracks, set null) and `resolved_at` once resolved; `confirmed_by_id` / `confirmed_at` (a person confirmed the candidate), `ignored_by_id` / `ignored_at` (all FK users, set null).
+- `last_searched_at`: the hourly pass searches records it is null for first, then the ones searched longest ago (never twice within a week). Timestamps.
+- Index (`status`, `last_searched_at`).
+- The migration fills it from the existing data with the rules of `views.track_versions`: tracks with a version type other than original, remastered, explicit, clean and radio edit (and not a release type), whose leading composition (confirmed links first, then the most confident) has no original track and which derive from no recording. The best earlier candidate makes it `candidate`; an open wishlist entry of origin `original` or `rule` makes it `wishlisted` (`acquiring` while its download is on its way). `last_searched_at` starts null, so every version is searched again.
+
+**`original_candidate_rejections`**: `id`, `track_id` (FK tracks, cascade), `recording_id` (FK external_recordings, cascade), `user_id` (FK users, cascade; null: rejected for everyone by someone who reviews versions, otherwise one person's dismissal), `decided_by_id` (FK users, set null), `created_at`. Unique on (`track_id`, `recording_id`, `user_id`) with `NULLS NOT DISTINCT`. Searches never offer a candidate rejected for everyone again; nothing automatic acts on a candidate someone dismissed for them.
+
+**`recording_relationships`** made by discovery have `origin = 'discovery'` and `method` `acquired_original` (the original arrived from a wishlist entry), `library_original` (a search found it in the library) or `acquired_version` (a version found by reverse discovery arrived). Detection may confirm such a link but never rewrites or drops it (`_drop_stale` only removes automatic `title` links), and the composition they join keeps two live recordings, so pruning leaves it.
+
+**`discovery_wishlist.origin`** may also be `reverse` (a version reverse discovery acquired).
 
 ### Sonara Flow — Phase 29 (migration 0047)
 

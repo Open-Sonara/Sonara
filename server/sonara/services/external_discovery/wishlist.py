@@ -93,6 +93,7 @@ def add(db: Session, user: User, *, recording_id: uuid.UUID | None = None, title
     db.add(item)
     db.flush()
     resolve(db, item)
+    _changed(db, item)
     return item
 
 
@@ -110,6 +111,7 @@ def update(db: Session, item: WishlistItem, fields: dict[str, Any]) -> WishlistI
                 DiscoveryCandidate.user_id == item.user_id, DiscoveryCandidate.recording_id == item.recording_id,
                 DiscoveryCandidate.status == before).values(status=after))  # fmt: skip
     db.flush()
+    _changed(db, item)
     return item
 
 
@@ -122,6 +124,7 @@ def remove(db: Session, item: WishlistItem) -> None:
             DiscoveryCandidate.status == "wishlisted").values(status="new"))  # fmt: skip
     db.delete(item)
     db.flush()
+    _changed(db, item)
 
 
 def _ref(item: WishlistItem) -> Any:
@@ -150,11 +153,9 @@ def resolve(db: Session, item: WishlistItem) -> bool:
         rec = db.get(ExternalRecording, item.recording_id)
         if rec is not None:
             rec.local_track_id = found
-    if item.related_track_id is not None:
-        from sonara.services.versions.service import request_detection
-
-        request_detection(db, [item.related_track_id])  # link the version to its newly arrived original
+    _arrived(db, item)
     db.flush()
+    _changed(db, item)
     return True
 
 
@@ -303,10 +304,7 @@ def follow(db: Session, item: WishlistItem) -> None:
             utcnow(),
             None,
         )
-        if item.related_track_id is not None:
-            from sonara.services.versions.service import request_detection
-
-            request_detection(db, [item.related_track_id])
+        _arrived(db, item)
     elif job.state in ("failed", "cancelled", "rejected"):
         item.status, item.message = (
             "unavailable",
@@ -315,6 +313,27 @@ def follow(db: Session, item: WishlistItem) -> None:
     else:
         item.status = JOB_STATES.get(job.state, item.status)
     db.flush()
+    _changed(db, item)
+
+
+def _arrived(db: Session, item: WishlistItem) -> None:
+    """The entry's recording reached the library: link it to the version it is the original of (or the original it
+    is a version of), and look at the version's relationships again."""
+    if item.related_track_id is None:
+        return
+    from sonara.services.external_discovery import originals
+    from sonara.services.versions.service import request_detection
+
+    originals.arrived(db, item)
+    request_detection(db, [item.related_track_id])
+
+
+def _changed(db: Session, item: WishlistItem) -> None:
+    """Follow an entry about a version's original on its missing-original record."""
+    if item.related_track_id is not None and item.origin in ("original", "rule"):
+        from sonara.services.external_discovery import missing
+
+        missing.touch(db, item.related_track_id)
 
 
 # --- resolving on import --------------------------------------------------------------------------------------

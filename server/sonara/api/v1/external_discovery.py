@@ -288,6 +288,20 @@ class DiscoveryPrefs(Schema):
     reverse_max_per_composition: int = Field(default=3, ge=1, le=20)
     auto_per_day: int = Field(default=5, ge=0, le=50)
     min_confidence: float = Field(default=0.8, ge=0.5, le=1.0)
+    auto_per_week: int = Field(default=20, ge=0, le=350)
+    reverse_acquire: bool = Field(
+        default=False, description="Acquire the best versions reverse discovery finds."
+    )
+    original_defaults: bool = Field(
+        default=False,
+        description="The administrator's default original modes apply (you never chose your own). Send true "
+        "with the modes unchanged to go back to them.",
+    )
+    limits: dict[str, float] = Field(
+        default_factory=dict,
+        description="Read-only: the administrator's floor and "
+        "caps (min_confidence_floor, max_auto_per_day, max_auto_per_week).",
+    )
 
     @model_validator(mode="after")
     def _interests(self) -> DiscoveryPrefs:
@@ -297,17 +311,31 @@ class DiscoveryPrefs(Schema):
         return self
 
 
-def _prefs_out(row: Any) -> DiscoveryPrefs:
+def _prefs_out(row: Any, db: Any = None) -> DiscoveryPrefs:
+    chosen = bool(row.original_chosen)
+    mode, overrides, limits = row.original_mode, dict(row.original_overrides or {}), {}
+    if db is not None:
+        cfg = engine.config(db)
+        if not chosen:
+            mode, overrides = cfg.default_original_mode, dict(cfg.default_original_overrides or {})
+        limits = {
+            "min_confidence_floor": cfg.min_confidence_floor,
+            "max_auto_per_day": cfg.max_auto_per_day,
+            "max_auto_per_week": cfg.max_auto_per_week,
+        }
     return DiscoveryPrefs(enabled=row.enabled, interests=row.interests or {}, providers=list(row.providers or []),
-                          exclude_owned=row.exclude_owned, auto_acquire=row.auto_acquire, original_mode=row.original_mode,
-                          original_overrides=row.original_overrides or {}, reverse_enabled=row.reverse_enabled,
+                          exclude_owned=row.exclude_owned, auto_acquire=row.auto_acquire, original_mode=mode,
+                          original_overrides=overrides, reverse_enabled=row.reverse_enabled,
                           reverse_types=list(row.reverse_types or []), reverse_max_per_composition=row.reverse_max_per_composition,
-                          auto_per_day=row.auto_per_day, min_confidence=row.min_confidence)  # fmt: skip
+                          auto_per_day=row.auto_per_day, min_confidence=row.min_confidence, auto_per_week=row.auto_per_week,
+                          reverse_acquire=row.reverse_acquire, original_defaults=not chosen, limits=limits)  # fmt: skip
 
 
 @router.get("/me/discovery-preferences", response_model=DiscoveryPrefs)
 def get_prefs(db: DB, user: CurrentUser) -> DiscoveryPrefs:
-    return _prefs_out(engine.preferences(db, user))
+    """Your discovery preferences. Until you choose your own original modes, the administrator's defaults are
+    returned (``original_defaults``)."""
+    return _prefs_out(engine.preferences(db, user), db)
 
 
 @router.put("/me/discovery-preferences", response_model=DiscoveryPrefs)
@@ -321,17 +349,27 @@ def set_prefs(body: DiscoveryPrefs, db: DB, user: CurrentUser) -> DiscoveryPrefs
     if bad:
         raise ValidationFailed({"reverse_types": [f"unknown version types: {', '.join(sorted(set(bad)))}"]})
     row = db.get(UserDiscoveryPreferences, user.id)
-    before = _prefs_out(row).model_dump() if row is not None else {}
+    current = _prefs_out(row if row is not None else engine.preferences(db, user), db)
+    before = current.model_dump(exclude={"original_defaults", "limits"}) if row is not None else {}
     if row is None:
         row = UserDiscoveryPreferences(user_id=user.id)
         db.add(row)
-    for key, value in body.model_dump().items():
+    # Original modes become your own once you change them; until then the administrator's defaults keep applying.
+    # Sending them unchanged with original_defaults: true goes back to the defaults.
+    changed = (body.original_mode, body.original_overrides) != (
+        current.original_mode,
+        current.original_overrides,
+    )
+    chosen = True if changed else (False if body.original_defaults else bool(row.original_chosen))
+    for key, value in body.model_dump(exclude={"original_defaults", "limits"}).items():
         setattr(row, key, value)
+    row.original_chosen = chosen
     db.flush()
     from sonara.services import hooks
 
-    hooks.preference_changed(db, user.id, "discovery", before, _prefs_out(row).model_dump())
-    return _prefs_out(row)
+    hooks.preference_changed(db, user.id, "discovery", before,
+                             _prefs_out(row).model_dump(exclude={"original_defaults", "limits"}))  # fmt: skip
+    return _prefs_out(row, db)
 
 
 # --- wishlist -------------------------------------------------------------------------------------------------
@@ -505,6 +543,16 @@ def unfollow(followed_id: uuid.UUID, db: DB, user: Listener) -> Response:
 # --- original recordings --------------------------------------------------------------------------------------
 
 
+class RecordingRef(Schema):
+    recording_id: str | None = None
+    title: str
+    artists: list[str]
+    release_year: int | None = None
+    provider: str | None = None
+    external_id: str | None = None
+    why: str | None = None
+
+
 class OriginalOut(Schema):
     status: Literal["in_library", "missing", "not_a_version"]
     title: str | None
@@ -513,22 +561,53 @@ class OriginalOut(Schema):
     mode: str
     candidates: list[CandidateOut]
     wishlist: WishlistOut | None
+    record_status: str | None = Field(default=None, description="The missing-original record's status.")
+    identity: str | None = Field(
+        default=None,
+        description="Where the original's identity comes from: musicbrainz, "
+        "cover_artist, credit, performer, or none (only the title: not established).",
+    )
+    established: bool = False
+    confirmed: bool = Field(
+        default=False, description="Someone confirmed the best candidate is the original."
+    )
+    earliest: RecordingRef | None = None
+    best_known: RecordingRef | None = None
+    direct_source: RecordingRef | None = None
+    last_searched_at: UTCDateTime | None = None
+
+
+def _ref_out(value: dict[str, Any] | None) -> RecordingRef | None:
+    if not isinstance(value, dict) or not value.get("title"):
+        return None
+    return RecordingRef(recording_id=value.get("recording_id"), title=str(value["title"]), artists=list(value.get("artists") or []),
+                        release_year=value.get("release_year"), provider=value.get("provider"),
+                        external_id=value.get("external_id"), why=value.get("why"))  # fmt: skip
 
 
 def _original(db: DB, user: User, track: Track) -> OriginalOut:
+    from sonara.models import MissingOriginalRecord
+    from sonara.services.external_discovery.policy import policy
+
     info = originals.original_info(db, track)
-    state = (
-        "not_a_version"
-        if not info["is_version"]
-        else ("missing" if info["missing"] or info["original"] is None else "in_library")
-    )
+    state = "not_a_version" if not info["is_version"] else ("missing" if info["missing"] else "in_library")
     out_track = track_outs(db, user, [info["original"]])[0] if info["original"] is not None else None
-    found = originals.candidates(db, track) if state == "missing" else []
+    found = originals.candidates(db, track, user=user) if state == "missing" else []
     item = db.scalar(select(WishlistItem).where(WishlistItem.user_id == user.id, WishlistItem.related_track_id == track.id)
                      .order_by(WishlistItem.created_at.desc()).limit(1))  # fmt: skip
-    return OriginalOut(status=state, title=info["title"], artist=info["artist"], original_track=out_track,
-                       mode=originals.effective_mode(engine.preferences(db, user), info["slugs"]),
-                       candidates=_candidates(db, user, found), wishlist=_wishlist(db, user, [item])[0] if item else None)  # fmt: skip
+    record = db.get(MissingOriginalRecord, track.id) if info["is_version"] else None
+    return OriginalOut(status=state, title=(record.original_title if record and record.original_title else info["title"]),
+                       artist=(record.original_artist if record and record.identity_source else info["artist"]),
+                       original_track=out_track, mode=policy(db, user).mode_for(info["slugs"]),
+                       candidates=_candidates(db, user, found), wishlist=_wishlist(db, user, [item])[0] if item else None,
+                       record_status=record.status if record else None,
+                       identity=record.identity_source if record else None,
+                       established=bool(record and record.identity_source not in (None, "none")),
+                       confirmed=bool(record and record.confirmed_by_id),
+                       earliest=_ref_out(record.earliest) if record else None,
+                       best_known=_ref_out(record.best_known) if record else None,
+                       direct_source=_ref_out(record.direct_source) if record else None,
+                       last_searched_at=record.last_searched_at if record else None)  # fmt: skip
 
 
 def _track(db: DB, track_id: uuid.UUID) -> Track:
@@ -540,7 +619,8 @@ def _track(db: DB, track_id: uuid.UUID) -> Track:
 
 @router.get("/tracks/{track_id}/original", response_model=OriginalOut)
 def get_original(track_id: uuid.UUID, db: DB, user: Listener) -> OriginalOut:
-    """The original recording of an alternative version: in the library, or candidates found on providers."""
+    """The original recording of an alternative version: in the library, or candidates found on providers (without
+    the ones rejected for everyone or dismissed by you)."""
     return _original(db, user, _track(db, track_id))
 
 
@@ -556,57 +636,227 @@ def search_original(track_id: uuid.UUID, db: DB, user: Listener) -> OriginalOut:
 
 
 class OriginalAction(Schema):
-    action: Literal["wishlist", "acquire", "dismiss", "always"]
+    action: Literal["wishlist", "acquire", "dismiss", "always", "confirm", "reject", "ignore", "unignore"]
     candidate_id: uuid.UUID | None = None
 
 
 @router.post("/tracks/{track_id}/original/action", response_model=OriginalOut)
 def original_action(track_id: uuid.UUID, body: OriginalAction, db: DB, user: Listener) -> OriginalOut:
-    """``wishlist`` or ``acquire`` a candidate, ``dismiss`` it, or ``always`` acquire originals of this version type."""
-    from sonara.core.errors import ValidationFailed
-    from sonara.models import UserDiscoveryPreferences
+    """``wishlist`` or ``acquire`` a candidate, ``dismiss`` it (for you), or ``always`` acquire originals of this
+    version type. People who review versions (``metadata.edit``) may also ``confirm`` or ``reject`` the best
+    candidate for everyone, and ``ignore`` (or ``unignore``) the missing original."""
+    from sonara.core.errors import Forbidden
+    from sonara.services.external_discovery import missing
 
     track = _track(db, track_id)
-    if body.action in ("always", "acquire") and not user.has_permission("acquisition.request"):
-        from sonara.core.errors import Forbidden
-
-        raise Forbidden("You do not have permission to request downloads.")
+    perm = missing.required_permission(body.action)
+    if not user.has_permission(perm):
+        raise Forbidden(f"You need the {perm} permission for this.", details={"missing": [perm]})
     if body.action == "always":
-        info = originals.original_info(db, track)
-        from sonara.services.versions import detect
-
-        main = detect.main_type(info["slugs"])
-        if main is None:
-            raise ValidationFailed({"action": ["this track has no version type"]})
-        row = db.get(UserDiscoveryPreferences, user.id) or UserDiscoveryPreferences(user_id=user.id)
-        db.add(row)
-        row.original_overrides = {**(row.original_overrides or {}), main: "auto"}
-        db.flush()
+        missing.always(db, user, originals.original_info(db, track)["slugs"])
+        return _original(db, user, track)
+    if body.action in ("confirm", "reject", "ignore", "unignore"):
+        missing.sync_record(db, track)
+        if body.action == "confirm":
+            missing.confirm(db, user, track.id)
+        elif body.action == "reject":
+            candidate = db.get(DiscoveryCandidate, body.candidate_id) if body.candidate_id else None
+            missing.reject(db, user, track.id, candidate.recording_id if candidate is not None else None)
+        else:
+            missing.ignore(db, user, track.id, body.action == "ignore")
         return _original(db, user, track)
     candidate = db.get(DiscoveryCandidate, body.candidate_id) if body.candidate_id else None
     if candidate is None or candidate.related_track_id != track.id:
         raise NotFound("Candidate not found.")
     if body.action == "dismiss":
-        engine.feedback(
-            db, user, subject="recording", key=str(candidate.recording_id), action="not_interested"
-        )
+        missing.dismiss(db, user, track.id, candidate.recording_id)
     else:
         item = wishlist.add(
             db, user, recording_id=candidate.recording_id, origin="original", related_track_id=track.id
         )
         if body.action == "acquire":
             wishlist.acquire(db, user, item)
+            missing.touch(db, track.id)
     return _original(db, user, track)
 
 
 @router.get("/tracks/{track_id}/versions/external", response_model=Items[CandidateOut])
 def external_versions(track_id: uuid.UUID, db: DB, user: Listener) -> Items[CandidateOut]:
-    """Versions of this song found on providers (reverse discovery, from your preferred version types)."""
+    """Versions of this song found on providers for you (reverse discovery, or "Find versions on services")."""
     rows = list(db.scalars(select(DiscoveryCandidate).where(DiscoveryCandidate.user_id == user.id,
                                                             DiscoveryCandidate.section == "alternative_versions",
-                                                            DiscoveryCandidate.related_track_id == track_id)
+                                                            DiscoveryCandidate.related_track_id == track_id,
+                                                            DiscoveryCandidate.status != "dismissed")
                            .order_by(DiscoveryCandidate.score.desc())))  # fmt: skip
     return Items(items=_candidates(db, user, rows))
+
+
+class VersionSearchIn(Schema):
+    version_types: list[str] = Field(
+        default_factory=list,
+        max_length=20,
+        description="Empty: your reverse discovery types, else common ones (at most 8 are searched).",
+    )
+    limit: int = Field(default=20, ge=1, le=50)
+
+
+@router.post(
+    "/tracks/{track_id}/versions/search",
+    response_model=Items[CandidateOut],
+    dependencies=[Depends(no_demo("shared_changes"))],
+)
+def search_versions(
+    track_id: uuid.UUID, body: VersionSearchIn, db: DB, user: Listener
+) -> Items[CandidateOut]:
+    """Search the enabled services now for other versions of this song (covers, nightcore, remixes…), for you.
+    Only versions that name the original artist count; types you excluded are never searched."""
+    from sonara.services.external_discovery import reverse
+
+    rows = reverse.find_versions(
+        db, _track(db, track_id), user=user, limit=body.limit, types=body.version_types or None
+    )
+    return Items(items=_candidates(db, user, rows))
+
+
+# --- missing originals ----------------------------------------------------------------------------------------
+
+Viewer = Annotated[User, Depends(require("library.view"))]
+MissingStatus = Literal[
+    "open", "all", "missing", "candidate", "wishlisted", "acquiring", "resolved", "ignored", "rejected"
+]
+
+
+class MissingOriginalOut(Schema):
+    track: TrackOut
+    version_types: list[str]
+    relationship: Literal["derived_from", "recording_of"] = Field(
+        description="derived_from: made from the original "
+        "(an edit, a remix); recording_of: another performance"
+    )
+    status: str
+    original_title: str | None
+    original_artist: str | None
+    identity: str | None
+    established: bool
+    candidate: CandidateOut | None
+    confidence: float | None
+    confirmed: bool
+    availability: Literal["available", "unavailable", "unknown"] | None = Field(
+        description="Whether an authorized source is known for the candidate (from wishlist searches)."
+    )
+    wishlist: WishlistOut | None = Field(description="Your wishlist entry for this original.")
+    earliest: RecordingRef | None
+    best_known: RecordingRef | None
+    direct_source: RecordingRef | None
+    evidence: dict[str, Any]
+    last_searched_at: UTCDateTime | None
+    updated_at: UTCDateTime
+
+
+class MissingOriginalsOut(Schema):
+    items: list[MissingOriginalOut]
+    total: int
+    counts: dict[str, int]
+    limit: int
+    offset: int
+
+
+@router.get("/library/missing-originals", response_model=MissingOriginalsOut)
+def missing_originals(
+    db: DB,
+    user: Viewer,
+    status_: Annotated[MissingStatus, Query(alias="status")] = "open",
+    version_type: Annotated[str | None, Query(max_length=32)] = None,
+    q: Annotated[str | None, Query(max_length=200)] = None,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> MissingOriginalsOut:
+    """Alternative versions whose original isn't in the library, with the best candidate, its confidence, whether an
+    authorized source is known and your wishlist entry. ``status``: ``open`` (default: not resolved or ignored),
+    ``all`` or one status."""
+    from sonara.services.external_discovery import missing
+    from sonara.services.versions import detect
+    from sonara.services.versions.service import DERIVED_CATEGORIES, active_types, types_map
+
+    if offset == 0:  # the first page brings the records up to date (a few set-based statements)
+        missing.reconcile(db)
+    page = missing.listing(db, status=status_, version_type=version_type, q=q, limit=limit, offset=offset)
+    ids = [t.id for _, t in page.rows]
+    tracks = {o.id: o for o in track_outs(db, user, [t for _, t in page.rows])}
+    kinds = active_types(db, ids)
+    types = types_map(db)
+    rejected = missing.user_rejections(db, user, ids)
+    by_track: dict[uuid.UUID, DiscoveryCandidate] = {}
+    rows = list(db.scalars(select(DiscoveryCandidate).where(DiscoveryCandidate.user_id.is_(None),
+                                                            DiscoveryCandidate.section == "original_recordings",
+                                                            DiscoveryCandidate.related_track_id.in_(ids))
+                           .order_by(DiscoveryCandidate.confidence.desc()))) if ids else []  # fmt: skip
+    for row in rows:
+        key = row.related_track_id
+        if key is not None and key not in by_track and (key, row.recording_id) not in rejected:
+            by_track[key] = row
+    cands = {c.related_track_id: c for c in _candidates(db, user, list(by_track.values()))}
+    available = missing.availability(db, [c.recording_id for c in by_track.values()])
+    entries = missing.wishlist_entries(db, user, ids)
+    wished = dict(zip(entries.keys(), _wishlist(db, user, list(entries.values())), strict=True))
+    items = []
+    for record, track in page.rows:
+        if track.id not in tracks:
+            continue
+        slugs = kinds.get(track.id, [])
+        cand = by_track.get(track.id)
+        derived = any(
+            s in types and types[s].category in DERIVED_CATEGORIES and types[s].category != "release"
+            for s in slugs
+        )
+        items.append(MissingOriginalOut(
+            track=tracks[track.id], version_types=slugs, relationship="derived_from" if derived else "recording_of",
+            status=record.status, original_title=record.original_title or detect.parse(track.title).base_title,
+            original_artist=record.original_artist, identity=record.identity_source,
+            established=record.identity_source not in (None, "none"), candidate=cands.get(track.id),
+            confidence=cand.confidence if cand is not None else None,
+            confirmed=record.confirmed_by_id is not None and cand is not None and record.candidate_recording_id == cand.recording_id,
+            availability=available.get(cand.recording_id, "unknown") if cand is not None else None,
+            wishlist=wished.get(track.id), earliest=_ref_out(record.earliest), best_known=_ref_out(record.best_known),
+            direct_source=_ref_out(record.direct_source),
+            evidence={k: v for k, v in (record.evidence or {}).items() if k != "parent"},
+            last_searched_at=record.last_searched_at, updated_at=record.updated_at,
+        ))  # fmt: skip
+    return MissingOriginalsOut(items=items, total=page.total, counts=page.counts, limit=limit, offset=offset)
+
+
+class MissingActionIn(Schema):
+    track_ids: list[uuid.UUID] = Field(min_length=1, max_length=100)
+    action: Literal[
+        "wishlist",
+        "acquire",
+        "find_source",
+        "search",
+        "dismiss",
+        "confirm",
+        "reject",
+        "ignore",
+        "unignore",
+        "always",
+    ]
+
+
+class MissingActionResult(Schema):
+    track_id: uuid.UUID
+    ok: bool
+    status: str | None
+    message: str | None
+
+
+@router.post("/library/missing-originals/actions", response_model=Items[MissingActionResult])
+def missing_originals_action(body: MissingActionIn, db: DB, user: Viewer) -> Items[MissingActionResult]:
+    """One action on several missing originals; each succeeds or fails on its own. ``wishlist``, ``find_source``
+    (look for an authorized source) and ``dismiss`` (for you) need ``library.stream``; ``acquire`` and ``always``
+    ``acquisition.request``; ``confirm``, ``reject`` (for everyone), ``ignore`` and ``unignore`` ``metadata.edit``;
+    ``search`` searches the services again (at most 20 at a time)."""
+    from sonara.services.external_discovery import missing
+
+    return Items(items=[MissingActionResult(**r) for r in missing.act(db, user, body.track_ids, body.action)])
 
 
 # --- acquisition rules ----------------------------------------------------------------------------------------

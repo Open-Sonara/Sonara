@@ -27,6 +27,9 @@ import { formatDuration } from "@/lib/utils/format";
 import { compareRows, confidenceText, CREDIT_ROLES, evidenceWords, orderedBadges, roleLabel, setSeparateVersions, typeName } from "@/lib/versions/versions";
 import { useDialogStore } from "@/stores/dialog-store";
 import { OriginalRecordingCard } from "@/components/discovery/original-card";
+import { AvailabilityBadge } from "@/components/storage/availability-badge";
+import { groupVersions } from "@/lib/versions/version-groups";
+import { useOfflineStore } from "@/stores/offline-store";
 import { usePlayerStore } from "@/stores/player-store";
 
 export const versionsKey = (trackId: string) => ["versions", "track", trackId] as const;
@@ -362,6 +365,7 @@ export function TrackVersionsPanel({ trackId, title, track }: { trackId: string;
   const [dialog, setDialog] = useState<"types" | "credits" | "composition" | "derived" | null>(null);
   const [picked, setPicked] = useState<string[]>([]);
   const [comparing, setComparing] = useState<[ApiTrack, ApiTrack] | null>(null);
+  const offline = useOfflineStore((s) => s.sizes);
   const detect = useMutation({
     mutationFn: () => versionsApi.detect(trackId),
     onSuccess: () => {
@@ -442,7 +446,7 @@ export function TrackVersionsPanel({ trackId, title, track }: { trackId: string;
       <section aria-labelledby="other-versions-title" className="grid gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <h2 id="other-versions-title" className="text-base font-semibold">
-            Other versions
+            Other versions{others.length > 0 ? ` (${others.length})` : ""}
           </h2>
           {others.length >= 2 && (
             <Button size="sm" variant="outline" className="ml-auto" disabled={pickedTracks.length !== 2} onClick={() => setComparing([pickedTracks[0], pickedTracks[1]])} data-testid="compare-versions">
@@ -453,50 +457,62 @@ export function TrackVersionsPanel({ trackId, title, track }: { trackId: string;
         {others.length === 0 ? (
           <p className="text-sm text-muted-foreground">No other versions of this song in your library.</p>
         ) : (
-          <ul className="grid gap-2" data-testid="other-versions">
-            {others.map((o) => (
-              <li key={o.track.id} className="grid min-w-0 gap-1.5 rounded-xl border bg-card p-3" data-testid="other-version">
-                <div className="flex min-w-0 items-center gap-2">
-                  {others.length >= 2 && (
-                    <Checkbox
-                      checked={picked.includes(o.track.id)}
-                      onCheckedChange={(c) => setPicked((p) => (c === true ? [...p, o.track.id].slice(-2) : p.filter((x) => x !== o.track.id)))}
-                      aria-label={`Pick ${o.track.title} to compare`}
-                    />
-                  )}
-                  <div className="min-w-0 flex-1">
-                    <TrackLine
-                      track={o.track}
-                      right={
-                        <span className="flex shrink-0 gap-0.5">
-                          <Button size="icon-sm" variant="ghost" aria-label={`Play ${o.track.title}`} disabled={!isPlayable(o.track)} onClick={() => playTracks([o.track])}>
-                            <Play aria-hidden />
-                          </Button>
-                          {track && (
-                            <Button size="icon-sm" variant="ghost" aria-label={`Compare ${o.track.title} with this recording`} onClick={() => setComparing([track, o.track])}>
-                              <GitCompare aria-hidden />
-                            </Button>
-                          )}
-                          <Button size="icon-sm" variant="ghost" aria-label={`Add ${o.track.title} to a playlist`} onClick={() => openDialog({ kind: "add-to-playlist", payload: { track_ids: [o.track.id] }, label: o.track.title })}>
-                            <ListPlus aria-hidden />
-                          </Button>
-                        </span>
-                      }
-                    />
-                  </div>
-                </div>
-                <div className="flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
-                  {o.relation === "original" && <span className="rounded-full border px-2 py-px">Original</span>}
-                  {o.types.map((s) => (
-                    <TypeBadge key={s} slug={s} catalog={catalog} />
+          <div className="grid gap-4" data-testid="other-versions">
+            {groupVersions(others, catalog).map((group) => (
+              <section key={group.key} aria-labelledby={`versions-${group.key}`} className="grid gap-2" data-testid="version-group" data-group={group.key}>
+                <h3 id={`versions-${group.key}`} className="text-sm font-medium text-muted-foreground">
+                  {group.label} ({group.items.length})
+                </h3>
+                <ul className="grid gap-2">
+                  {group.items.map((o) => (
+                    <li key={o.track.id} className="grid min-w-0 gap-1.5 rounded-xl border bg-card p-3" data-testid="other-version">
+                      <div className="flex min-w-0 items-center gap-2">
+                        {others.length >= 2 && (
+                          <Checkbox
+                            checked={picked.includes(o.track.id)}
+                            onCheckedChange={(c) => setPicked((p) => (c === true ? [...p, o.track.id].slice(-2) : p.filter((x) => x !== o.track.id)))}
+                            aria-label={`Pick ${o.track.title} to compare`}
+                          />
+                        )}
+                        <div className="min-w-0 flex-1">
+                          <TrackLine
+                            track={o.track}
+                            right={
+                              <span className="flex shrink-0 gap-0.5">
+                                <Button size="icon-sm" variant="ghost" aria-label={`Play ${o.track.title}`} disabled={!isPlayable(o.track)} onClick={() => playTracks([o.track])}>
+                                  <Play aria-hidden />
+                                </Button>
+                                {track && (
+                                  <Button size="icon-sm" variant="ghost" aria-label={`Compare ${o.track.title} with this recording`} onClick={() => setComparing([track, o.track])}>
+                                    <GitCompare aria-hidden />
+                                  </Button>
+                                )}
+                                <Button size="icon-sm" variant="ghost" aria-label={`Add ${o.track.title} to a playlist`} onClick={() => openDialog({ kind: "add-to-playlist", payload: { track_ids: [o.track.id] }, label: o.track.title })}>
+                                  <ListPlus aria-hidden />
+                                </Button>
+                              </span>
+                            }
+                          />
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
+                        {o.relation === "original" && <span className="rounded-full border px-2 py-px">Original</span>}
+                        {o.types.map((s) => (
+                          <TypeBadge key={s} slug={s} catalog={catalog} />
+                        ))}
+                        <span>{o.status === "suggested" ? `Suggested${o.confidence ? ` · ${Math.round(o.confidence * 100)}%` : ""}` : "Confirmed"}</span>
+                        {(o.track.genres ?? []).length > 0 && <span>· {(o.track.genres ?? []).map((g) => g.name).join(", ")}</span>}
+                        <span>· In your library</span>
+                        {offline.has(o.track.id) && <span>· Saved for offline</span>}
+                        {!isPlayable(o.track) && <span>· not playable here</span>}
+                        <AvailabilityBadge availability={o.track.availability} />
+                      </div>
+                    </li>
                   ))}
-                  <span>{o.status === "suggested" ? `Suggested${o.confidence ? ` · ${Math.round(o.confidence * 100)}%` : ""}` : "Confirmed"}</span>
-                  {(o.track.genres ?? []).length > 0 && <span>· {(o.track.genres ?? []).map((g) => g.name).join(", ")}</span>}
-                  {!isPlayable(o.track) && <span>· not playable here</span>}
-                </div>
-              </li>
+                </ul>
+              </section>
             ))}
-          </ul>
+          </div>
         )}
       </section>
 
