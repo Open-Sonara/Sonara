@@ -16,6 +16,7 @@ from sonara.core.pagination import DEFAULT_LIMIT, MAX_LIMIT
 from sonara.models import Artwork, User
 from sonara.schemas.common import Page, Schema
 from sonara.schemas.library import (
+    AlbumAppearanceOut,
     AlbumDetail,
     AlbumOut,
     ArtistDetail,
@@ -239,17 +240,27 @@ def list_albums(
 
 @router.get("/albums/{album_id}", response_model=AlbumDetail)
 def get_album(album_id: uuid.UUID, db: DB, user: Viewer) -> AlbumDetail:
-    summary, tracks = browse.get_album(db, album_id)
+    summary, tracks, appearances = browse.get_album_with_appearances(db, album_id)
     album = summary.album
     base = AlbumOut.from_summary(summary)
     artwork = db.get(Artwork, album.artwork_id) if album.artwork_id else None
+    others = {o.id: o for o in track_outs(db, user, [t for t, _ in appearances])} if appearances else {}
+    discs = [t.disc_number or 1 for t in tracks] + [r.disc_number or 1 for _, r in appearances]
+    also = [
+        AlbumAppearanceOut(
+            track=others[t.id], disc_number=r.disc_number, track_number=r.track_number, source=r.source
+        )
+        for t, r in appearances
+        if t.id in others
+    ]
     return AlbumDetail(
         **base.model_dump(),
         release_date=album.release_date,
         label=album.label,
-        total_discs=album.total_discs or max((t.disc_number or 1 for t in tracks), default=1),
+        total_discs=album.total_discs or max(discs, default=1),
         artwork_colors=ArtworkColors.from_artwork(artwork),
         tracks=track_outs(db, user, tracks),
+        appearances=also,
     )
 
 

@@ -1,4 +1,4 @@
-"""recording integrity (Phase 33): credit origins, reviewed links, duplicate classes.
+"""recording integrity (Phase 33): credit origins, reviewed links, duplicate classes, releases kept by merges.
 
 - ``recording_artist_credits`` get ``confidence`` and ``evidence``. Automatic credits now keep their real origin
   (``title``, ``source_title``, ``tags``, ``musicbrainz``); before, every detected credit was stored as ``title``.
@@ -12,6 +12,8 @@
   re-encode, a quality variant, a different mastering, a modified or an independent performance, another version,
   a different recording, similar details only). Exact groups and metadata-only groups already resolved get theirs;
   open groups are rebuilt by the next detection.
+- ``track_releases`` (new, empty): other releases a recording appears on, kept when a duplicate merge folds the copy
+  from another album into a track (§48.2).
 
 Revision ID: 0052
 Revises: 0051
@@ -83,9 +85,27 @@ def upgrade() -> None:
     )
     op.execute("UPDATE duplicate_groups SET duplicate_class = 'identical_files' WHERE kind = 'exact'")
     op.execute("UPDATE duplicate_groups SET duplicate_class = 'similar_metadata' WHERE kind = 'possible'")
+    op.create_table(
+        "track_releases",
+        sa.Column("track_id", sa.UUID(), nullable=False),
+        sa.Column("album_id", sa.UUID(), nullable=False),
+        sa.Column("disc_number", sa.SmallInteger(), nullable=True),
+        sa.Column("track_number", sa.SmallInteger(), nullable=True),
+        sa.Column("source", sa.String(length=16), server_default="merge", nullable=False),
+        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.CheckConstraint("source IN ('merge')", name=op.f("ck_track_releases_source")),
+        sa.ForeignKeyConstraint(["album_id"], ["albums.id"], name=op.f("fk_track_releases_album_id_albums"),
+                                ondelete="CASCADE"),  # fmt: skip
+        sa.ForeignKeyConstraint(["track_id"], ["tracks.id"], name=op.f("fk_track_releases_track_id_tracks"),
+                                ondelete="CASCADE"),  # fmt: skip
+        sa.PrimaryKeyConstraint("track_id", "album_id", name=op.f("pk_track_releases")),
+    )
+    op.create_index("ix_track_releases_album", "track_releases", ["album_id", "disc_number", "track_number"])
 
 
 def downgrade() -> None:
+    op.drop_index("ix_track_releases_album", table_name="track_releases")
+    op.drop_table("track_releases")
     op.drop_constraint("ck_duplicate_groups_duplicate_class", "duplicate_groups", type_="check")
     op.drop_column("duplicate_groups", "duplicate_class")
     op.drop_constraint(

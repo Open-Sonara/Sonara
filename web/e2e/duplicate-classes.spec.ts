@@ -129,4 +129,38 @@ test.describe("duplicate classes", () => {
     await expect(group.getByRole("button", { name: "Dismiss" })).toBeVisible();
     await expect(group.getByRole("button", { name: /Resolve/ })).toHaveCount(0);
   });
+
+  test("an album keeps a release a merge folded into another album's track, marked as such", async ({ page }) => {
+    const albumId = "20000000-0000-4000-8000-000000000001";
+    const kept = { ...flac, album: { id: "20000000-0000-4000-8000-000000000002", title: "Skies" } };
+    await page.route(new RegExp(`/api/v1/albums/${albumId}$`), (route: Route) =>
+      route.fulfill({
+        json: {
+          id: albumId,
+          title: "Skies (Deluxe)",
+          artist: { id: "artist-1", name: "Aurora Field" },
+          year: 2021,
+          album_type: "album",
+          compilation: false,
+          track_count: 1,
+          duration_ms: kept.duration_ms,
+          artwork_url: null,
+          added_at: now,
+          release_date: null,
+          label: null,
+          total_discs: 1,
+          artwork_colors: null,
+          tracks: [],
+          appearances: [{ track: kept, disc_number: 1, track_number: 4, source: "merge" }],
+        },
+      }),
+    );
+    await page.goto(`/albums/${albumId}`);
+    const also = page.getByTestId("album-appearances");
+    await expect(also.getByRole("heading", { name: "Also on this album" })).toBeVisible();
+    await expect(also).toContainText("merging duplicates kept them here");
+    await expect(also.getByRole("listitem").first()).toContainText("Northern Light");
+    await expect(also.getByRole("listitem").first()).toContainText("Skies");
+    await expect(page.getByText("0 tracks and 1 from other albums", { exact: false })).toBeVisible();
+  });
 });

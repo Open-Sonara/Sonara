@@ -662,6 +662,16 @@ export interface AlbumDetail extends Album {
   total_discs: number | null;
   artwork_colors: ArtworkColors | null;
   tracks: ApiTrack[];
+  /** Phase 33: recordings on this album that are other albums' tracks (a duplicate merge kept them here). */
+  appearances?: AlbumAppearance[];
+}
+
+export interface AlbumAppearance {
+  track: ApiTrack;
+  disc_number: number | null;
+  track_number: number | null;
+  /** merge: a duplicate merge folded this album's copy into the track. */
+  source: "merge" | (string & {});
 }
 
 export interface Artist {

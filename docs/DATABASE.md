@@ -128,6 +128,9 @@ A **recording as it appears in the library**. One track may have several `audio_
 ### `track_artists` — Phase 2
 `track_id` FK (cascade), `artist_id` FK (restrict), `role` (`primary`/`featured`/`remixer`/`composer`/`producer`), `position` int. PK (track_id, artist_id, role).
 
+### `track_releases` — Phase 33 (migration 0052)
+Other releases a recording appears on (§48.2). A track has one album (`tracks.album_id`); when a duplicate merge folds the copy from another album into it, that album keeps the recording here instead of losing it. (`track_id` FK tracks cascade, `album_id` FK albums cascade) PK, `disc_number`, `track_number` (from the folded copy), `source` (`merge`, check constraint), `created_at`. Index (`album_id`, `disc_number`, `track_number`). Albums count and list their appearances (marked as such); orphaned-album clean-up keeps an album that only has appearances, and an album merge moves them to the target album.
+
 ### `audio_files` — Phase 2
 | Column | Type | Notes |
 |--------|------|-------|

@@ -77,6 +77,7 @@ def test_existing_recording_data_is_carried_forward(at_0051: None) -> None:
         reviewed = conn.execute(text("SELECT reviewed_at FROM recording_relationships WHERE id = :id"),
                                 {"id": link}).scalar()  # fmt: skip
         assert reviewed is not None
+        assert conn.execute(text("SELECT to_regclass('track_releases')")).scalar() is not None
         classes = dict(conn.execute(text("SELECT kind, duplicate_class FROM duplicate_groups")).all())
         assert classes == {"exact": "identical_files", "possible": "similar_metadata", "identical": None}
         # The review trail outlives its recording; the reviewer's account going keeps the link reviewed.
@@ -89,6 +90,7 @@ def test_existing_recording_data_is_carried_forward(at_0051: None) -> None:
         columns = {r[0] for r in conn.execute(text("SELECT column_name FROM information_schema.columns "
                                                    "WHERE table_name = 'recording_artist_credits'"))}  # fmt: skip
         assert not {"confidence", "evidence"} & columns
+        assert conn.execute(text("SELECT to_regclass('track_releases')")).scalar() is None
         assert {r[0] for r in conn.execute(text("SELECT DISTINCT origin FROM recording_artist_credits"))} == {
             "title"
         }

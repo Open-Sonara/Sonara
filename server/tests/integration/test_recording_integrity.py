@@ -492,3 +492,47 @@ def test_relationships_survive_a_storage_migration(client: TestClient, music_dir
                                                                  ("editor", "NightcoreReality")}  # fmt: skip
     others = admin.get(f"/api/v1/tracks/{original.id}/versions").json()
     assert [d["track"]["id"] for d in others["derivatives"]] == [str(edit.id)]
+
+
+def test_merging_across_albums_keeps_the_other_release(lib: dict[str, Any], db: Session) -> None:
+    """§48.2: the same recording on two releases is two tracks; merging them keeps the other release, which lists the
+    kept track as an appearance."""
+    from sonara.models import Album
+    from sonara.services.library import catalog
+
+    admin: ApiClient = lib["admin"]
+    keep, _ = _pair(db)
+    deluxe = db.scalar(select(Album).where(Album.title == "Skies (Deluxe)"))
+    assert deluxe is not None
+    deluxe_id = deluxe.id
+    duplicates.detect(db)
+    db.commit()
+    (group,) = [g for g in groups(admin) if g["kind"] == "same_recording"]
+    r = admin.post(f"/api/v1/library/duplicates/{group['id']}/resolve",
+                   json={"action": "merge", "keep_track_id": str(keep)})  # fmt: skip
+    assert r.status_code == 200, r.text
+
+    page = admin.get(f"/api/v1/albums/{deluxe.id}").json()
+    assert page["tracks"] == [] and page["track_count"] == 1
+    (appearance,) = page["appearances"]
+    assert appearance["track"]["id"] == str(keep) and appearance["track"]["album"]["title"] == "Skies"
+    assert (appearance["track_number"], appearance["source"]) == (1, "merge")
+    listed = admin.get("/api/v1/albums", params={"limit": 50}).json()["items"]
+    counts = {a["title"]: a["track_count"] for a in listed}
+    assert (counts["Skies (Deluxe)"], counts["Skies"]) == (1, 2)
+    assert (
+        admin.get(f"/api/v1/albums/{db.scalar(select(Track.album_id).where(Track.id == keep))}").json()[
+            "appearances"
+        ]
+        == []
+    )  # its own album doesn't list it twice
+    # Scans' clean-up keeps an album that only has appearances; it goes with the last of them.
+    catalog.prune_orphans(db)
+    db.commit()
+    assert db.get(Album, deluxe.id) is not None
+    db.delete(db.get(Track, keep))
+    db.commit()
+    catalog.prune_orphans(db)
+    db.commit()
+    db.expire_all()
+    assert db.get(Album, deluxe_id) is None

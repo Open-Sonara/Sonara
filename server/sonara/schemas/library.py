@@ -197,12 +197,25 @@ class AlbumOut(Schema):
         )
 
 
+class AlbumAppearanceOut(Schema):
+    """A recording on this album that is another album's track (Phase 33: a duplicate merge kept it here)."""
+
+    track: TrackOut
+    disc_number: int | None
+    track_number: int | None
+    source: str = Field(description="merge: a duplicate merge folded this album's copy into the track.")
+
+
 class AlbumDetail(AlbumOut):
     release_date: date | None
     label: str | None
     total_discs: int | None
     artwork_colors: ArtworkColors | None
     tracks: list[TrackOut]
+    appearances: list[AlbumAppearanceOut] = Field(
+        default_factory=list,
+        description="Recordings that appear on this album as other albums' tracks, in disc and track order.",
+    )
 
 
 class ArtistOut(Schema):

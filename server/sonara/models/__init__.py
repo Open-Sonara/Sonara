@@ -62,6 +62,7 @@ from sonara.models.library import (
     Track,
     TrackArtist,
     TrackExternalId,
+    TrackRelease,
 )
 from sonara.models.metadata import (
     AlbumAlias,
@@ -281,6 +282,7 @@ __all__ = [
     "TrackLyrics",
     "TrackMood",
     "TrackRecognition",
+    "TrackRelease",
     "TrackSource",
     "TrackTag",
     "TrackVideoLink",

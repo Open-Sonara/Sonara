@@ -86,7 +86,10 @@ function AlbumBody({ album }: { album: AlbumDetail }) {
   }, [album.tracks]);
   const discs = groupByDisc(album.tracks);
   const multiDisc = discs.length > 1;
-  const duration = totalDurationMs(album.tracks);
+  const appearances = album.appearances ?? [];
+  const appearing = useMemo(() => (album.appearances ?? []).map((a) => a.track), [album.appearances]);
+  const everything = useMemo(() => [...album.tracks, ...appearing], [album.tracks, appearing]);
+  const duration = totalDurationMs(everything);
   const typeLabel = album.compilation ? "Compilation" : (ALBUM_TYPE_LABELS[(album.album_type ?? "album") as AlbumType] ?? "Album");
   const context = { type: "album", id: album.id };
 
@@ -108,7 +111,8 @@ function AlbumBody({ album }: { album: AlbumDetail }) {
               )}
               {album.year && <span>· {album.year}</span>}
               <span>
-                · {album.tracks.length} track{album.tracks.length === 1 ? "" : "s"}, {formatLongDuration(duration)}
+                · {album.tracks.length} track{album.tracks.length === 1 ? "" : "s"}
+                {appearances.length > 0 && ` and ${appearances.length} from other albums`}, {formatLongDuration(duration)}
               </span>
             </p>
             <GenreChips genres={genres} max={6} />
@@ -122,9 +126,9 @@ function AlbumBody({ album }: { album: AlbumDetail }) {
             </div>
           </div>
         </div>
-        <OfflineToggle kind="album" id={album.id} name={album.title} artworkUrl={album.artwork_url} loadTracks={async () => album.tracks} />
+        <OfflineToggle kind="album" id={album.id} name={album.title} artworkUrl={album.artwork_url} loadTracks={async () => everything} />
         <CollectionActions
-          tracks={album.tracks}
+          tracks={everything}
           context={context}
           label={album.title}
           favorite={{ type: "album", id: album.id }}
@@ -197,6 +201,21 @@ function AlbumBody({ album }: { album: AlbumDetail }) {
           </div>
         ))}
       </section>
+      {appearances.length > 0 && (
+        <section aria-labelledby="album-appearances-title" className="grid min-w-0 gap-2" data-testid="album-appearances">
+          <div className="grid gap-1 px-2">
+            <h2 id="album-appearances-title" className="text-base font-semibold">
+              Also on this album
+            </h2>
+            <p className="text-sm text-muted-foreground text-pretty">The same recordings as tracks of other albums: merging duplicates kept them here.</p>
+          </div>
+          <div role="list" aria-label="Also on this album" className="grid min-w-0 gap-0.5">
+            {appearances.map((a, i) => (
+              <TrackRow key={a.track.id} track={a.track} number={a.track_number ?? i + 1} showAlbum onPlay={() => playTracks(appearing, i, { context })} />
+            ))}
+          </div>
+        </section>
+      )}
       <ModuleFields entityType="album" entityId={album.id} />
       <ModuleSlot slot="album.footer" context={{ album_id: album.id }} />
       {canEdit && <AlbumEditorDialog album={album} open={editing} onOpenChange={setEditing} />}

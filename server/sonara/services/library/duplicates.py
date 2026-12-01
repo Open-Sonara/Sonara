@@ -666,13 +666,26 @@ def keep_both(db: Session, user: User | None, group: DuplicateGroup) -> Duplicat
 
 
 def merge_track_into(db: Session, source_id: uuid.UUID, target_id: uuid.UUID, *, user_id: uuid.UUID | None = None,
-                     group_id: uuid.UUID | None = None) -> dict[str, object]:  # fmt: skip
+                     group_id: uuid.UUID | None = None, keep_release: bool = False) -> dict[str, object]:  # fmt: skip
     """Fold ``source`` into ``target``: files, playlists, favorites, ratings, statistics and history move, and so do
-    its version types, credits and recording relationships (returns what happened to those)."""
+    its version types, credits and recording relationships (returns what happened to those). With ``keep_release``
+    (duplicate merges), the source's album, when it isn't the target's, keeps the recording as an appearance
+    (``track_releases``), as do the albums the source already appeared on."""
     from sonara.services.versions import merging
 
     carried = merging.carry_over(db, source_id, target_id, user_id=user_id, group_id=group_id)
     params = {"s": source_id, "t": target_id}
+    if keep_release:
+        kept = db.execute(text(
+            "INSERT INTO track_releases (track_id, album_id, disc_number, track_number, source, created_at)"
+            " SELECT CAST(:t AS uuid), x.album_id, x.disc_number, x.track_number, x.source, x.created_at FROM ("
+            "   SELECT s.album_id, s.disc_number, s.track_number, 'merge' AS source, now() AS created_at"
+            "     FROM tracks s WHERE s.id = :s AND s.album_id IS NOT NULL"
+            "   UNION ALL SELECT r.album_id, r.disc_number, r.track_number, r.source, r.created_at"
+            "     FROM track_releases r WHERE r.track_id = :s) AS x"
+            " WHERE x.album_id IS DISTINCT FROM (SELECT album_id FROM tracks WHERE id = :t)"
+            " ON CONFLICT DO NOTHING"), params)  # fmt: skip
+        carried["releases_kept"] = int(kept.rowcount or 0)  # type: ignore[attr-defined]
     statements = [
         "UPDATE audio_files SET track_id = :t WHERE track_id = :s",
         "UPDATE playlist_entries SET track_id = :t WHERE track_id = :s",
@@ -972,9 +985,8 @@ def merge(db: Session, user: User | None, group: DuplicateGroup, *, keep_track_i
     dropped: list[object] = []
     for track_id in ids:
         if track_id != keep:
-            carried = merge_track_into(
-                db, track_id, keep, user_id=user.id if user else None, group_id=group.id
-            )
+            carried = merge_track_into(db, track_id, keep, user_id=user.id if user else None, group_id=group.id,
+                                       keep_release=True)  # fmt: skip
             dropped += list(carried.get("dropped") or [])  # type: ignore[call-overload]
     db.flush()
     removed, skipped, problem = 0, 0, None

@@ -838,6 +838,13 @@ def _move_favorites(db: Session, entity_type: str, source_id: uuid.UUID, target_
 def _merge_album_into(db: Session, source: Album, target: Album) -> list[uuid.UUID]:
     track_ids = list(db.scalars(select(Track.id).where(Track.album_id == source.id)))
     db.execute(update(Track).where(Track.album_id == source.id).values(album_id=target.id))
+    # Recordings that appear on the source album (Phase 33) appear on the target, unless it's their own album now.
+    db.execute(text(
+        "INSERT INTO track_releases (track_id, album_id, disc_number, track_number, source, created_at)"
+        " SELECT r.track_id, CAST(:t AS uuid), r.disc_number, r.track_number, r.source, r.created_at"
+        " FROM track_releases r JOIN tracks tr ON tr.id = r.track_id"
+        " WHERE r.album_id = :s AND tr.album_id IS DISTINCT FROM CAST(:t AS uuid) ON CONFLICT DO NOTHING"),
+        {"s": source.id, "t": target.id})  # fmt: skip
     db.execute(update(AlbumAlias).where(AlbumAlias.album_id == source.id).values(album_id=target.id))
     db.execute(
         insert(AlbumAlias)
