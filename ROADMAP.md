@@ -228,6 +228,12 @@ Music and other media can live on more than the server's own disks, while a reco
 - Advanced EQ: parametric bands, a response curve editor, EQ preamp and auto gain, saved presets, Equalizer APO import; a person's own EQ per song, replacing or added on top of the default.
 - Music videos take over from the playing song without pausing it (crossfaded handoff and back).
 
+## Phase 33 — Completing §48 (recording relationships)
+- Duplicate merges keep version types, credits, relationships and reviews; credits keep where they came from; an uploader never becomes the performer; the Inbox and duplicates tell versions, quality variants and masterings apart; one recording can appear on several releases.
+- The unreleased type, keywords for custom types and version types from modules; ISRC, MusicBrainz, work and ISWC evidence; text alone never confirms a link; tempo- and pitch-adjusted audio comparison; evidence shown; genre suggestions; source titles.
+- A missing originals collection with bulk review; stricter original validation with the earliest, best-known and direct source; links when an original arrives; reverse discovery with ranking, caps and loop guards; administrator defaults and caps; Other Versions grouped by kind.
+- Statistics and Rewind credit the performance; new Rewind cards; lyrics sources in a chosen order (lrc.red optional) and retimed suggestions; organization templates filled from credits; Sonara Flow triggers, conditions and actions for recording relationships.
+
 ## Demo mode
 `SONARA_DEMO_MODE` runs a public demo with temporary guest accounts that can't bring content in, take files out or change what other people see.
 
