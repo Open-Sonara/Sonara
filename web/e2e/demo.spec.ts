@@ -149,11 +149,11 @@ test.describe("demo mode", () => {
     await page.goto("/settings/playback");
     // Offline listening on this page is a restricted feature too.
     await expect(page.getByText("Not available in the demo", { exact: true }).first()).toBeVisible();
-    const standard = page.locator("#quality-standard");
-    const pick = (await standard.getAttribute("aria-checked")) === "true" ? page.locator("#quality-high") : standard;
+    const standard = page.locator("#local-quality-standard");
+    const pick = (await standard.getAttribute("aria-checked")) === "true" ? page.locator("#local-quality-high") : standard;
     await pick.click();
     // The streaming quality form's own Save (the page has others).
-    await page.locator("form").filter({ has: page.locator("#quality-standard") }).getByRole("button", { name: "Save", exact: true }).click();
+    await page.locator("form").filter({ has: page.locator("#local-quality-standard") }).getByRole("button", { name: "Save", exact: true }).click();
     await expect(page.getByText(message)).toHaveCount(1);
     await expect(page.getByText(message)).toBeVisible();
   });

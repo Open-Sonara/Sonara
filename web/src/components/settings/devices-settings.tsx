@@ -130,7 +130,7 @@ function DeviceItem({
   ];
   const client = [device.client_name, device.client_version].filter(Boolean).join(" ");
   return (
-    <li className="grid gap-3 rounded-xl border bg-background/40 p-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,14rem)] sm:items-center" data-testid="device-row" data-device-id={device.id}>
+    <li className="grid gap-3 rounded-xl border bg-background/40 p-3 @xl:grid-cols-[minmax(0,1fr)_minmax(0,14rem)] @xl:items-center" data-testid="device-row" data-device-id={device.id}>
       <div className="flex min-w-0 items-start gap-3">
         <DeviceIcon type={device.device_type} className="mt-0.5 size-5 shrink-0 text-muted-foreground" />
         <div className="grid min-w-0 gap-0.5">
@@ -235,7 +235,7 @@ export function DevicesSettingsPage() {
         ) : items.length === 0 ? (
           <p className="text-sm text-muted-foreground">No devices yet. {words.title} registers itself once the player connects.</p>
         ) : (
-          <ul className="grid gap-2" aria-label="Devices">
+          <ul className="@container grid gap-2" aria-label="Devices">
             {items.map((device) => (
               <DeviceItem
                 key={device.id}

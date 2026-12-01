@@ -27,7 +27,7 @@ test.describe("streaming settings", () => {
     await page.route("**/api/v1/storage/network", (route) => json(route, { network: "local", client_ip: "192.168.1.20" }));
     await page.goto("/settings/storage/streaming");
     await expect(page.getByRole("heading", { name: "Streaming", level: 2 })).toBeVisible();
-    const networks = page.getByLabel("Networks");
+    const networks = page.getByLabel("Networks", { exact: true });
     await expect(networks).toHaveValue(/192\.168\.0\.0\/16/);
     await expect(page.getByTestId("this-browser-network")).toContainText("counts as local (192.168.1.20)");
     // Off by default; the profiles are there to start from

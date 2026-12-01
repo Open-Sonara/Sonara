@@ -68,7 +68,7 @@ test.describe("allowances", () => {
     const headers = { "X-CSRF-Token": await csrfOf(await page.context().cookies()) };
     const name = unique("E2E allowance");
     await page.goto("/settings/storage/allowances");
-    await expect(page.getByRole("heading", { name: "Allowances" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Allowances", exact: true })).toBeVisible();
     await page.getByRole("button", { name: "New allowance" }).click();
     const dialog = page.getByRole("dialog");
     await dialog.getByLabel("Name").fill(name);

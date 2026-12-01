@@ -59,7 +59,7 @@ export function BreakdownTable({ title, groups, dim, testId, empty = "Nothing tr
       {groups.length === 0 ? (
         <p className="text-sm text-muted-foreground">{empty}</p>
       ) : (
-        <div className="min-w-0 overflow-x-auto">
+        <div className="min-w-0 overflow-x-auto" role="region" aria-label={title} tabIndex={0}>
           <table className="w-full min-w-0 text-sm">
             <caption className="sr-only">{title}</caption>
             <thead>
@@ -237,7 +237,7 @@ export function ProviderCostsCard({ provider }: { provider: ProviderCosts }) {
         </div>
       )}
       {provider.comparison.length > 0 && (
-        <div className="grid gap-1.5 overflow-x-auto" data-testid="estimated-vs-billed">
+        <div className="grid gap-1.5 overflow-x-auto" data-testid="estimated-vs-billed" role="region" aria-label="Estimated and billed" tabIndex={0}>
           <table className="w-full text-sm">
             <caption className="text-left text-sm font-medium">Estimated and billed</caption>
             <thead>
@@ -311,7 +311,7 @@ export function EnforcementTable({ entries }: { entries: EnforcementEntry[] }) {
   const shown = entries.filter((e) => e.kind !== "local");
   if (shown.length === 0) return <p className="text-sm text-muted-foreground">No remote locations.</p>;
   return (
-    <div className="grid gap-2 overflow-x-auto" data-testid="enforcement-table">
+    <div className="grid gap-2 overflow-x-auto" data-testid="enforcement-table" role="region" aria-label="Quota enforcement per location" tabIndex={0}>
       <table className="w-full text-sm">
         <caption className="sr-only">Quota enforcement per location</caption>
         <thead>
