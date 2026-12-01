@@ -310,12 +310,16 @@ def split_mastering(
     infos: list[_Info], pairs: dict[tuple[uuid.UUID, uuid.UUID], _Pair]
 ) -> tuple[dict[tuple[uuid.UUID, uuid.UUID], _Pair], dict[tuple[uuid.UUID, uuid.UUID], _Pair]]:
     """Take the pairs whose copies are differently mastered out of the duplicates: they're related recordings (and so
-    never merged automatically). Identical files stay duplicates whatever the analysis says."""
+    never merged automatically). Only pairs known to be one recording (fingerprints, ISRC, MusicBrainz) can be another
+    mastering of it; identical files stay duplicates whatever the analysis says, and so do metadata-only pairs."""
     by_id = {i.id: i for i in infos}
     duplicates: dict[tuple[uuid.UUID, uuid.UUID], _Pair] = {}
     mastering: dict[tuple[uuid.UUID, uuid.UUID], _Pair] = {}
     for key, pair in pairs.items():
-        difference = None if pair.exact else mastering_difference(by_id[key[0]], by_id[key[1]])
+        one_recording = bool(pair.reasons & {"fingerprint", "isrc", "musicbrainz"})
+        difference = (
+            mastering_difference(by_id[key[0]], by_id[key[1]]) if one_recording and not pair.exact else None
+        )
         if difference is None:
             duplicates[key] = pair
         else:
