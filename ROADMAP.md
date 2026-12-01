@@ -232,4 +232,4 @@ Music and other media can live on more than the server's own disks, while a reco
 `SONARA_DEMO_MODE` runs a public demo with temporary guest accounts that can't bring content in, take files out or change what other people see.
 
 ## After 1.0
-OpenSubsonic API compatibility, ListenBrainz/Last.fm scrobbling, Discord Rich Presence, Home Assistant, Chromecast/AirPlay, mobile apps (the desktop app is Phase 30).
+OpenSubsonic API compatibility, ListenBrainz/Last.fm scrobbling, Home Assistant, Chromecast/AirPlay, mobile apps (the desktop app is Phase 30; it shows what’s playing in the person’s Discord status, also for the web player, since a web page can’t reach the Discord app itself).
