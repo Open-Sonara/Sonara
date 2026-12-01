@@ -48,6 +48,8 @@ STREAMING_MODES = ("proxied", "direct", "auto", "gateway")
 CACHE_PREFERENCES = ("default", "always", "never")
 HEALTH_STATUSES = ("unknown", "healthy", "degraded", "unavailable")
 ASSET_TYPES = ("audio", "video", "artwork", "backup", "archive")
+# Stored copies and job items also hold streaming variants (Phase 34, migration 0058: copies of ``audio_variants``).
+COPY_ASSET_TYPES = (*ASSET_TYPES, "variant")
 COPY_ROLES = ("secondary", "backup", "replica", "archive")
 COPY_STATES = ("copying", "present", "missing", "archived", "restoring", "failed", "deleted")
 # Content types a routing rule can target (contract §10). lyrics, analysis, waveform and module_assets aren't
@@ -314,7 +316,7 @@ class MediaAssetLocation(UUIDPrimaryKey, Timestamps, Base):
     )
 
     __table_args__ = (
-        CheckConstraint(_in("asset_type", ASSET_TYPES), name="asset_type"),
+        CheckConstraint(_in("asset_type", COPY_ASSET_TYPES), name="asset_type"),
         CheckConstraint(_in("role", COPY_ROLES), name="role"),
         CheckConstraint(_in("state", COPY_STATES), name="state"),
         Index("uq_media_asset_locations_asset", "asset_type", "asset_id", "location_id", unique=True),
@@ -454,7 +456,7 @@ class StorageJobItem(UUIDPrimaryKey, Base):
     finished_at: Mapped[datetime | None]
 
     __table_args__ = (
-        CheckConstraint(_in("asset_type", ASSET_TYPES), name="asset_type"),
+        CheckConstraint(_in("asset_type", COPY_ASSET_TYPES), name="asset_type"),
         CheckConstraint(_in("state", JOB_ITEM_STATES), name="state"),
         CheckConstraint("(migration_job_id IS NULL) <> (replication_job_id IS NULL)", name="one_job"),
         Index("ix_storage_job_items_migration", "migration_job_id", "state"),

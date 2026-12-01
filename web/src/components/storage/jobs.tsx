@@ -1,7 +1,7 @@
 "use client";
 
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, ArrowRight, CopyPlus, FolderSync, Loader2, Pause, Play, Plus, RotateCcw, X } from "lucide-react";
+import { AlertTriangle, ArrowRight, Clock, CopyPlus, FolderSync, Loader2, Pause, Play, Plus, RotateCcw, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
@@ -28,13 +28,18 @@ import {
   ITEM_STATE_FILTERS,
   ITEM_STATE_LABELS,
   JOB_STATE_FILTERS,
+  MEDIA_CHOICES,
   TRIGGER_LABELS,
   actionConfirm,
   canStart,
+  costText,
   destinationVerdict,
+  durationText,
   formatJobProgress,
   isBusyState,
   isFinishedState,
+  isWaitingNote,
+  itemSource,
   itemStateTone,
   jobActions,
   jobHref,
@@ -42,6 +47,8 @@ import {
   jobPollInterval,
   jobTitle,
   listPollInterval,
+  mediaChoice,
+  mediaFor,
   selectionComplete,
   selectionSummary,
   startBlocker,
@@ -316,12 +323,23 @@ export function JobDetailPage({ kind, id }: { kind: JobKind; id: string }) {
               <dt className="text-muted-foreground">Check by</dt>
               <dd>{j.verify === "size" ? "Size" : "Checksum"}</dd>
             </dl>
-            {j.error && (
-              <p className="flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm" role="alert">
-                <AlertTriangle className="mt-0.5 size-4 shrink-0 text-destructive" aria-hidden />
-                {j.error}
-              </p>
-            )}
+            {j.error &&
+              (isWaitingNote(j.error) ? (
+                <p className="flex items-start gap-2 rounded-lg border bg-muted/30 p-3 text-sm" role="status" data-testid="job-waiting">
+                  <Clock className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
+                  <span>
+                    {j.error}{" "}
+                    <Link href="/settings/storage/transfers" className="underline underline-offset-4">
+                      Background transfers
+                    </Link>
+                  </span>
+                </p>
+              ) : (
+                <p className="flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm" role="alert">
+                  <AlertTriangle className="mt-0.5 size-4 shrink-0 text-destructive" aria-hidden />
+                  {j.error}
+                </p>
+              ))}
           </div>
           {j.estimate && (
             <details className="rounded-lg border px-3 py-2 text-sm">
@@ -366,9 +384,47 @@ export function EstimateView({ estimate, kind }: { estimate: JobEstimate; kind: 
         </div>
         <div className="rounded-xl border p-3">
           <dt className="text-xs text-muted-foreground">Already there</dt>
-          <dd className="text-lg font-semibold tabular-nums">{estimate.already_there.toLocaleString("en-US")}</dd>
+          <dd className="text-lg font-semibold tabular-nums">{(estimate.already_there + (estimate.identical ?? 0)).toLocaleString("en-US")}</dd>
         </div>
       </dl>
+      {(estimate.identical ?? 0) > 0 && (
+        <p className="text-sm text-muted-foreground">
+          {estimate.identical?.toLocaleString("en-US")} {estimate.identical === 1 ? "file has" : "files have"} the same content as a file already there (verified), so {estimate.identical === 1 ? "it isn’t" : "they aren’t"} copied again.
+        </p>
+      )}
+      {estimate.media && (estimate.media.video > 0 || estimate.media.variant > 0) && (
+        <p className="text-sm text-muted-foreground" data-testid="estimate-media">
+          {[
+            estimate.media.audio > 0 ? `${estimate.media.audio.toLocaleString("en-US")} audio` : null,
+            estimate.media.video > 0 ? `${estimate.media.video.toLocaleString("en-US")} music ${estimate.media.video === 1 ? "video" : "videos"}` : null,
+            estimate.media.variant > 0 ? `${estimate.media.variant.toLocaleString("en-US")} streaming ${estimate.media.variant === 1 ? "variant" : "variants"}` : null,
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+        </p>
+      )}
+      {estimate.items > 0 && "duration_s" in estimate && (
+        <dl className="grid grid-cols-1 gap-x-4 gap-y-1 rounded-lg border bg-muted/30 p-3 text-sm sm:grid-cols-[auto_minmax(0,1fr)]" data-testid="estimate-cost">
+          <dt className="font-medium">Time</dt>
+          <dd>{durationText(estimate)}</dd>
+          <dt className="font-medium">Estimated cost</dt>
+          <dd>
+            {estimate.cost ? (
+              <>
+                {costText(estimate.cost)} <span className="text-muted-foreground">{estimate.cost.notice}</span>
+                {estimate.cost.notes.map((n) => (
+                  <span key={n} className="block text-muted-foreground">
+                    {n}
+                  </span>
+                ))}
+              </>
+            ) : (
+              <span className="text-muted-foreground">No prices are set for the destination, so there’s no cost estimate.</span>
+            )}
+          </dd>
+        </dl>
+      )}
+      {estimate.more && <p className="text-sm text-muted-foreground">This run takes the rule’s first 10,000 files; the next batch starts as soon as it finishes.</p>}
       <p className={cn("flex items-start gap-2 rounded-lg border p-3 text-sm", verdict.ok ? "bg-muted/30" : "border-destructive/40 bg-destructive/5")} data-testid="estimate-destination">
         {!verdict.ok && <AlertTriangle className="mt-0.5 size-4 shrink-0 text-destructive" aria-hidden />}
         <span>
@@ -381,7 +437,7 @@ export function EstimateView({ estimate, kind }: { estimate: JobEstimate; kind: 
           <p className="text-sm font-medium">From</p>
           <ul className="grid gap-1 text-sm">
             {estimate.by_source.map((s) => (
-              <li key={s.location.id} className="flex min-w-0 flex-wrap justify-between gap-2 rounded-lg bg-muted/30 px-3 py-1.5">
+              <li key={s.location.id ?? "videos-folder"} className="flex min-w-0 flex-wrap justify-between gap-2 rounded-lg bg-muted/30 px-3 py-1.5">
                 <span className="min-w-0 truncate">{s.location.name}</span>
                 <span className="text-muted-foreground tabular-nums">
                   {s.items.toLocaleString("en-US")} {s.items === 1 ? "file" : "files"} · {formatBytes(s.bytes)}
@@ -405,12 +461,12 @@ export function EstimateView({ estimate, kind }: { estimate: JobEstimate; kind: 
         <div className="grid gap-1.5">
           <p className="text-sm font-medium">For example</p>
           <ul className="grid gap-1 text-xs">
-            {estimate.sample.map((s) => (
-              <li key={s.track.id} className="min-w-0 truncate">
-                <span className="font-medium">{s.track.title}</span>
+            {estimate.sample.map((s, i) => (
+              <li key={s.track?.id ?? i} className="min-w-0 truncate">
+                <span className="font-medium">{s.track?.title ?? "A file"}</span>
                 <span className="text-muted-foreground">
                   {" "}
-                  · {s.track.artists.join(", ")} · {s.from.name} → {s.to.name}
+                  {s.track && s.track.artists.length > 0 ? `· ${s.track.artists.join(", ")} ` : ""}· {s.from?.name ?? "Videos folder"} → {s.to?.name ?? "the destination"}
                 </span>
               </li>
             ))}
@@ -470,14 +526,18 @@ function ItemRow({ item }: { item: JobItem }) {
           <Link href={`/tracks/${item.track.id}`} className="min-w-0 truncate text-sm font-medium underline-offset-4 hover:underline">
             {item.track.title}
           </Link>
+        ) : item.video ? (
+          <span className="min-w-0 truncate text-sm font-medium">
+            {item.video.title} <span className="font-normal text-muted-foreground">(music video)</span>
+          </span>
         ) : (
-          <span className="text-sm font-medium">{item.asset_type}</span>
+          <span className="text-sm font-medium">{item.asset_type === "variant" ? "Streaming variant" : item.asset_type}</span>
         )}
         {item.track && <span className="min-w-0 truncate text-xs text-muted-foreground">{item.track.artists.join(", ")}</span>}
         {item.size_bytes !== null && <span className="ml-auto text-xs text-muted-foreground tabular-nums">{formatBytes(item.size_bytes)}</span>}
       </div>
       <p className="min-w-0 text-xs break-all text-muted-foreground">
-        {item.source.name}: {item.source_key} → {item.dest.name}
+        {itemSource(item)}: {item.source_key} → {item.dest?.name ?? "the destination"}
         {item.dest_key ? `: ${item.dest_key}` : ""}
         {item.attempts > 1 ? ` · ${item.attempts} attempts` : ""}
       </p>
@@ -513,7 +573,7 @@ export function NewJobPage({ kind }: { kind: JobKind }) {
   const [role, setRole] = useState<ReplicaRole>("secondary");
   const [verify, setVerify] = useState<"checksum" | "size">("checksum");
   const [deleteSource, setDeleteSource] = useState(false);
-  const [when, setWhen] = useState<"manual" | "at">("manual");
+  const [when, setWhen] = useState<"manual" | "at" | "billing">("manual");
   const [scheduleAt, setScheduleAt] = useState("");
   const [name, setName] = useState("");
   const [tried, setTried] = useState(false);
@@ -545,10 +605,22 @@ export function NewJobPage({ kind }: { kind: JobKind }) {
     }
   };
 
-  const fullSelection: Selection = { ...selection, ids: selection.kind === "all" ? undefined : selection.ids, filters: useFilters ? serializeConditions(filters) : null };
+  const fullSelection: Selection = {
+    ...selection,
+    ids: selection.kind === "all" ? undefined : selection.ids,
+    filters: useFilters ? serializeConditions(filters) : null,
+    variants: kind === "replication" && selection.variants ? true : undefined,
+  };
   const create = useMutation({
     mutationFn: async (): Promise<AnyJob> => {
-      const base = { name: name.trim() || null, selection: fullSelection, destination_location_id: destination as string, verify, schedule_at: schedule };
+      const base = {
+        name: name.trim() || null,
+        selection: fullSelection,
+        destination_location_id: destination as string,
+        verify,
+        schedule_at: schedule,
+        defer_to_next_billing_period: when === "billing" ? true : undefined,
+      };
       return kind === "migration"
         ? storageApi.createMigration({ ...base, delete_source: deleteSource && !readOnlySources })
         : storageApi.createReplication({ ...base, role });
@@ -590,6 +662,28 @@ export function NewJobPage({ kind }: { kind: JobKind }) {
             <ConditionEditor value={filters} onChange={setFilters} fields={fields.data.items} problems={tried ? filterProblems : {}} label="Conditions" emptyText="No conditions yet: everything selected is included." />
           )}
           {fields.isError && <ErrorState error={fields.error} title="Couldn’t load the condition fields" onRetry={() => void fields.refetch()} />}
+          <fieldset className="grid gap-2">
+            <legend className="pb-1 text-sm font-medium">Files</legend>
+            <ChoiceCards<"audio" | "video" | "both">
+              value={mediaChoice(selection)}
+              onChange={(choice) => setSelection({ ...selection, media: mediaFor(choice) })}
+              label="Files"
+              columns={3}
+              choices={MEDIA_CHOICES.map((m) => ({
+                value: m.value,
+                label: m.label,
+                description: m.value === "audio" ? m.description : selection.kind === "library_roots" ? "Library folders hold no music videos." : m.description,
+              }))}
+            />
+          </fieldset>
+          {kind === "replication" && (
+            <SwitchRow
+              className="pb-0"
+              title="Streaming variants too"
+              description="Also copy the streaming-optimized copies Sonara made of these files (for example Opus for remote playback), when there are any."
+              control={(p) => <Switch {...p} checked={Boolean(selection.variants)} onCheckedChange={(on) => setSelection({ ...selection, variants: on || undefined })} />}
+            />
+          )}
         </SettingsSection>
       )}
 
@@ -673,14 +767,15 @@ export function NewJobPage({ kind }: { kind: JobKind }) {
           )}
           <fieldset className="grid gap-2">
             <legend className="pb-1 text-sm font-medium">When it starts</legend>
-            <ChoiceCards<"manual" | "at">
+            <ChoiceCards<"manual" | "at" | "billing">
               value={when}
               onChange={setWhen}
               label="When it starts"
-              columns={2}
+              columns={3}
               choices={[
                 { value: "manual", label: "When I start it", description: "After the estimate, on the next page." },
                 { value: "at", label: "At a set time", description: "It starts by itself once the estimate is in." },
+                { value: "billing", label: "Next billing period", description: "It starts by itself when the next billing period begins." },
               ]}
             />
             {when === "at" && (
@@ -717,7 +812,7 @@ export function NewJobPage({ kind }: { kind: JobKind }) {
               </>
             )}
             <dt className="text-muted-foreground">Starts</dt>
-            <dd>{schedule ? formatDateTime(schedule) : "When you start it, after the estimate"}</dd>
+            <dd>{when === "billing" ? "When the next billing period begins" : schedule ? formatDateTime(schedule) : "When you start it, after the estimate"}</dd>
           </dl>
         </SettingsSection>
       )}

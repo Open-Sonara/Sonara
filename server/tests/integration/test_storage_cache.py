@@ -846,13 +846,17 @@ def test_playing_a_remote_track_queues_it_and_records_access(
 ) -> None:
     track, audio = remote_track(db, cloud, "Played")
 
-    def play() -> None:
-        r = admin.post("/api/v1/playback/events", json={"client_event_id": uuid.uuid4().hex,
-                                                        "track_id": str(track.id), "started_at": utcnow().isoformat(),
-                                                        "played_ms": 0, "final": False})  # fmt: skip
-        assert r.status_code == 200, r.text
+    def play(played_ms: int = 31_000) -> None:
+        """A play's start, then its progress past the counting threshold (30 seconds)."""
+        event_id, started = uuid.uuid4().hex, (utcnow() - timedelta(minutes=2)).isoformat()
+        for ms in sorted({0, played_ms}):
+            r = admin.post("/api/v1/playback/events", json={"client_event_id": event_id, "track_id": str(track.id),
+                                                            "started_at": started, "played_ms": ms, "final": False})  # fmt: skip
+            assert r.status_code == 200, r.text
 
-    play()
+    play(played_ms=0)  # Phase 34: starting playback doesn't download the file (a skip would waste it)
+    assert fetches(dispatched) == []
+    play()  # the play counts: now it's kept
     assert fetches(dispatched) == [str(audio.id)]
     play()  # within ten minutes: not queued again
     assert len(fetches(dispatched)) == 1
@@ -871,10 +875,35 @@ def test_playing_a_remote_track_queues_it_and_records_access(
     cache_settings(db, cache_on_play=False)
     r = admin.post("/api/v1/playback/events", json={"client_event_id": uuid.uuid4().hex,
                                                     "track_id": str(other_track.id),
-                                                    "started_at": utcnow().isoformat(), "played_ms": 0,
-                                                    "final": False})  # fmt: skip
+                                                    "started_at": (utcnow() - timedelta(minutes=2)).isoformat(),
+                                                    "played_ms": 31_000, "final": False})  # fmt: skip
     assert r.status_code == 200
     assert fetches(dispatched) == []
+
+
+def test_direct_streaming_locations_arent_cached_on_play(
+    admin: Any, moto_s3: str, db: Session, dispatched: list[tuple[str, dict[str, Any]]]
+) -> None:
+    """Phase 34: clients of a location that streams direct fetch the bytes themselves, so caching every play would
+    download it a second time; a cache policy of "always" still keeps them."""
+    cloud = make_cloud(admin, moto_s3, db, streaming_mode="direct")
+    track, audio = remote_track(db, cloud, "Direct")
+
+    def counted_play(minutes_ago: int) -> None:  # plays that don't overlap, so each counts
+        r = admin.post("/api/v1/playback/events", json={"client_event_id": uuid.uuid4().hex, "track_id": str(track.id),
+                                                        "started_at": (utcnow() - timedelta(minutes=minutes_ago)).isoformat(),
+                                                        "played_ms": 31_000, "final": False})  # fmt: skip
+        assert r.status_code == 200, r.text
+
+    counted_play(10)
+    assert fetches(dispatched) == []
+    location = db.get(StorageLocation, cloud["location_id"])
+    assert location is not None
+    location.cache_policy = "always"
+    db.commit()
+    get_redis().delete(f"storage:cache:onplay:{audio.id}")
+    counted_play(2)
+    assert fetches(dispatched) == [str(audio.id)]
 
 
 def test_record_access_costs_nothing_on_a_local_only_server(db: Session, admin: Any) -> None:

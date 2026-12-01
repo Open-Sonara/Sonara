@@ -32,7 +32,9 @@ kinds and their keys:
   play_count, skip_count, last_played, listened_time (s), favorite, rating, top_artist. For system workflows the
   listening values are server totals (rating: the average; favorite: liked by anyone). Sonara Storage, lazily:
   storage_locations (ids of the locations holding a present copy of the track's file), cached (a ready copy in
-  the local cache), has_verified_replica (a stored copy elsewhere whose last check passed).
+  the local cache), has_verified_replica (a stored copy elsewhere whose last check passed), has_cloud_replica (a
+  stored copy on a remote location; Phase 34), has_optimized_variant (a current streaming variant; None on servers
+  without variants).
 * ``album`` (``album_id``): id, title, artist, artist_id, year, release_date, album_type, label, compilation,
   total_tracks, track_count (tracks in the library), complete, has_artwork; lazily: genres, favorite.
 * ``artist`` (``artist_id``): id, name, sort_name, musicbrainz_id, has_artwork; lazily: track_count, album_count,
@@ -469,6 +471,8 @@ def _track_lazy(db: Session, track: Track, audio: AudioFile | None, genre_ids: l
         "storage_locations": lambda: _storage_locations(db, audio),
         "cached": lambda: _cached(db, audio),
         "has_verified_replica": lambda: _verified_replica(db, audio),
+        "has_cloud_replica": lambda: _cloud_replica(db, audio),
+        "has_optimized_variant": lambda: _optimized_variant(db, tid),
     }
 
 
@@ -503,6 +507,33 @@ def _verified_replica(db: Session, audio: AudioFile | None) -> bool:
     found = exists().where(MediaAssetLocation.asset_type == "audio", MediaAssetLocation.asset_id == audio.id,
                            MediaAssetLocation.state == "present", MediaAssetLocation.verify_ok.is_(True))  # fmt: skip
     return bool(db.scalar(select(found)))
+
+
+def _cloud_replica(db: Session, audio: AudioFile | None) -> bool:
+    """Whether the file has a present stored copy (not its primary) on a remote location (a provider other than this
+    server's folders)."""
+    if audio is None:
+        return False
+    from sonara.models import StorageLocation, StorageProvider
+
+    found = exists().where(MediaAssetLocation.asset_type == "audio", MediaAssetLocation.asset_id == audio.id,
+                           MediaAssetLocation.state == "present",
+                           MediaAssetLocation.location_id == StorageLocation.id,
+                           StorageLocation.provider_id == StorageProvider.id, StorageProvider.kind != "local")  # fmt: skip
+    return bool(db.scalar(select(found)))
+
+
+def _optimized_variant(db: Session, track_id: uuid.UUID) -> bool | None:
+    """Whether the track has a current streaming-optimized variant (``services.storage.variants.has_current``);
+    None when this server doesn't make variants."""
+    import importlib
+
+    try:
+        variants = importlib.import_module("sonara.services.storage.variants")
+    except ModuleNotFoundError:
+        return None
+    check = getattr(variants, "has_current", None)
+    return bool(check(db, track_id)) if check is not None else None
 
 
 def _moods(db: Session, track_id: uuid.UUID) -> tuple[list[str], list[str]]:

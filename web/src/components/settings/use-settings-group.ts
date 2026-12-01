@@ -36,6 +36,7 @@ export const SETTINGS_GROUP_LABELS: Record<AnySettingsGroup, string> = {
   storage: "Storage settings",
   storage_cache: "Cache settings",
   storage_protection: "Usage protection settings",
+  storage_background: "Background transfer settings",
 };
 
 /**

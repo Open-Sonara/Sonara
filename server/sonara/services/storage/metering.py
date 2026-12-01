@@ -440,6 +440,20 @@ def _entry(*, available: bool, enforcement: str, metering: str, revocable: bool,
             "single_use": False, "uses_server_bandwidth": server_bandwidth, "active": active, "note": note}  # fmt: skip
 
 
+def remaining_budget(db: Session) -> float | None:
+    """What's left of the installation's estimated cost allowance this billing period, from the last budget
+    evaluation (None without an allowance). An estimate, like every budget figure."""
+    from sonara.models import StorageBudgetState
+    from sonara.services.storage import budgets
+
+    if budgets.settings(db).monthly_allowance is None:
+        return None
+    state = db.scalars(select(StorageBudgetState).where(StorageBudgetState.provider_id.is_(None))).first()
+    if state is None or state.allowance is None:
+        return None
+    return round(max(0.0, float(state.allowance) - float(state.estimated_cost or 0)), 4)
+
+
 def capabilities(db: Session, location: StorageLocation) -> dict[str, Any]:
     """What each delivery method can enforce for ``location`` (contract): ``direct`` (estimated, never revocable),
     ``proxied`` (strict), ``gateway`` (strict, only when the location has a gateway option; None otherwise), the

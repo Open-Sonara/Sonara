@@ -538,7 +538,9 @@ def test_cloud_usage_sections_and_billed_charges(admin: ApiClient, db: Session, 
         1.0 + 5000 / GB * 0.1 + 0.0004, rel=1e-3
     )
     assert provider["comparison"][0]["billed"] == 1.25 and provider["comparison"][0]["estimated"] is not None
-    assert report["allowances"]["available"] is False and report["active_streams"]["available"] is False
+    assert report["allowances"] == {"available": True, "items": [], "note": report["allowances"]["note"]}
+    assert report["active_streams"] == {"available": True, "total": 0, "remote": 0}
+    assert report["abnormal"] == {"available": True, "items": []}
     assert any(e["location_id"] == str(location_id) for e in report["enforcement"])
     assert set(report["measurements"]) == {"exact", "estimated", "reported", "billed"}
     custom = admin.get(f"{API}/storage/usage", params={"period": "custom", "start": (today - timedelta(days=2)).isoformat(),

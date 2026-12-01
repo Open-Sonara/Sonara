@@ -1,7 +1,7 @@
 """Selections: what a migration, replication or integrity check works on (contract §9).
 
 ``{"kind": "tracks|albums|artists|playlists|library_roots|locations|all", "ids": [uuid], "filters": {conditions},
-"all_files": false}``
+"all_files": false, "media": ["audio"], "variants": false}``
 
 * ``tracks``, ``albums``, ``artists`` (primary and featured artists, and album artists) and ``playlists`` resolve to
   each track's primary audio file; with ``all_files`` every present file of those tracks;
@@ -9,6 +9,13 @@
 
 ``filters`` is a condition tree over the storage field catalogue (``routing.FIELDS``), evaluated per file. Missing
 files are never selected (there's nothing to copy).
+
+Phase 34: ``media`` says what is selected: ``audio`` (the default), ``video`` (music videos with a file) or both.
+Videos of ``tracks``, ``albums``, ``artists`` and ``playlists`` are the confirmed videos of those tracks;
+``locations`` are the video files kept on those locations; ``all`` is every video file; ``library_roots`` hold no
+videos. With ``filters``, videos are those of the tracks whose audio matches. ``variants`` adds the stored
+streaming variants of the selected audio files (when this server has them, ``services.storage.variants``). Both keys
+are left out of a normalized selection while they have their default values.
 """
 
 from __future__ import annotations
@@ -20,10 +27,22 @@ from sqlalchemy import Select, or_, select
 from sqlalchemy.orm import Session
 
 from sonara.core.errors import ValidationFailed
-from sonara.models import Album, AudioFile, LibraryRoot, PlaylistEntry, StorageLocation, Track, TrackArtist
+from sonara.models import (
+    Album,
+    AudioFile,
+    LibraryRoot,
+    MediaAssetLocation,
+    PlaylistEntry,
+    StorageLocation,
+    Track,
+    TrackArtist,
+    TrackVideoLink,
+    VideoFile,
+)
 from sonara.services.storage import routing
 
 KINDS = ("tracks", "albums", "artists", "playlists", "library_roots", "locations", "all")
+MEDIA = ("audio", "video")
 MAX_IDS = 10_000
 BATCH = 1000
 
@@ -32,7 +51,7 @@ def normalize(raw: Any) -> dict[str, Any]:
     """A validated selection (raises ``ValidationFailed`` with the field that's wrong)."""
     if not isinstance(raw, dict):
         raise ValidationFailed({"selection": ["must be an object"]})
-    unknown = set(raw) - {"kind", "ids", "filters", "all_files"}
+    unknown = set(raw) - {"kind", "ids", "filters", "all_files", "media", "variants"}
     if unknown:
         raise ValidationFailed({"selection": [f"unknown keys: {', '.join(sorted(map(str, unknown)))}"]})
     kind = raw.get("kind")
@@ -52,8 +71,26 @@ def normalize(raw: Any) -> dict[str, Any]:
     problems = routing.validate_conditions(filters)
     if problems:
         raise ValidationFailed({"selection.filters": problems[:10]})
-    return {"kind": kind, "ids": [str(i) for i in dict.fromkeys(ids)], "filters": filters,
-            "all_files": bool(raw.get("all_files"))}  # fmt: skip
+    media = raw.get("media", ["audio"])
+    if (not isinstance(media, list) or not media or len(media) > len(MEDIA)
+            or any(m not in MEDIA for m in media)):  # fmt: skip
+        raise ValidationFailed({"selection.media": ["must list audio, video or both"]})
+    if not isinstance(raw.get("variants", False), bool):
+        raise ValidationFailed({"selection.variants": ["must be true or false"]})
+    out: dict[str, Any] = {"kind": kind, "ids": [str(i) for i in dict.fromkeys(ids)], "filters": filters,
+                           "all_files": bool(raw.get("all_files"))}  # fmt: skip
+    media = [m for m in MEDIA if m in media]
+    if media != ["audio"]:
+        out["media"] = media
+    if raw.get("variants"):
+        out["variants"] = True
+    return out
+
+
+def media_of(selection: dict[str, Any]) -> list[str]:
+    """What a selection holds: ``audio``, ``video`` or both."""
+    media = selection.get("media") or ["audio"]
+    return [m for m in MEDIA if m in media]
 
 
 def _track_ids(kind: str, ids: list[uuid.UUID]) -> Select[Any]:
@@ -101,7 +138,10 @@ def resolve(
     destination: StorageLocation | None = None,
     limit: int | None = None,
 ) -> list[uuid.UUID]:
-    """Audio file ids of a selection, filters applied, in a stable order (at most ``limit``)."""
+    """Audio file ids of a selection, filters applied, in a stable order (at most ``limit``). A selection of
+    videos only has no audio files."""
+    if "audio" not in media_of(selection) and not selection.get("variants"):
+        return []
     ids = list(db.scalars(audio_query(selection)))
     filters = selection.get("filters")
     if not filters:
@@ -129,4 +169,63 @@ def filter_ids(
     return out
 
 
-__all__ = ["KINDS", "audio_query", "filter_ids", "normalize", "resolve"]
+def video_ids(db: Session, selection: dict[str, Any], *, matched_audio: list[uuid.UUID] | None = None
+              ) -> list[uuid.UUID]:  # fmt: skip
+    """Video file ids (present files) of a selection that includes videos (see the module docstring).
+    ``matched_audio``: the audio files its filters matched (videos then follow those tracks)."""
+    if "video" not in media_of(selection):
+        return []
+    kind = selection["kind"]
+    ids = routing.ids_in(selection.get("ids") or [])
+    stmt = select(VideoFile.id).where(VideoFile.status == "present")
+    if selection.get("filters"):
+        tracks = select(AudioFile.track_id).where(
+            AudioFile.id.in_(matched_audio or []), AudioFile.track_id.is_not(None)
+        )
+        videos = select(TrackVideoLink.video_id).where(TrackVideoLink.track_id.in_(tracks),
+                                                       TrackVideoLink.status == "confirmed")  # fmt: skip
+        stmt = stmt.where(VideoFile.video_id.in_(videos))
+        if kind == "locations":
+            stmt = stmt.where(VideoFile.storage_location_id.in_(ids))
+    elif kind in ("tracks", "albums", "artists", "playlists"):
+        videos = select(TrackVideoLink.video_id).where(TrackVideoLink.track_id.in_(_track_ids(kind, ids)),
+                                                       TrackVideoLink.status == "confirmed")  # fmt: skip
+        stmt = stmt.where(VideoFile.video_id.in_(videos))
+    elif kind == "locations":
+        stmt = stmt.where(VideoFile.storage_location_id.in_(ids))
+    elif kind == "library_roots":
+        return []
+    return list(db.scalars(stmt.order_by(VideoFile.id)))
+
+
+def variant_ids(db: Session, selection: dict[str, Any], audio_ids: list[uuid.UUID]) -> list[uuid.UUID]:
+    """Ids of the stored streaming variants of ``audio_ids`` (``selection.variants``), those with a present copy to
+    copy from. Empty when this server has no streaming variants (``sonara.models.AudioVariant``)."""
+    if not selection.get("variants") or not audio_ids:
+        return []
+    from sonara import models
+
+    model = getattr(models, "AudioVariant", None)
+    column = getattr(model, "audio_file_id", None) if model is not None else None
+    if model is None or column is None:
+        return []
+    out: list[uuid.UUID] = []
+    for start in range(0, len(audio_ids), BATCH):
+        variants = select(model.id).where(column.in_(audio_ids[start : start + BATCH]))
+        out.extend(db.scalars(select(MediaAssetLocation.asset_id).where(
+            MediaAssetLocation.asset_type == "variant", MediaAssetLocation.state == "present",
+            MediaAssetLocation.asset_id.in_(variants)).distinct()))  # fmt: skip
+    return list(dict.fromkeys(out))
+
+
+__all__ = [
+    "KINDS",
+    "MEDIA",
+    "audio_query",
+    "filter_ids",
+    "media_of",
+    "normalize",
+    "resolve",
+    "variant_ids",
+    "video_ids",
+]

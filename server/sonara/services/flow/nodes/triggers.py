@@ -71,7 +71,9 @@ ENTITY_PRODUCES: dict[str, tuple[tuple[str, str, str], ...]] = {
               ("rating", "number", "rating"), ("top_artist", "boolean", "frequently played artist"),
               ("library.name", "text", "library"), ("library_root_id", "text", "library id"),
               ("added_at", "date", "added"), ("storage_locations", "list", "storage locations"),
-              ("cached", "boolean", "cached locally"), ("has_verified_replica", "boolean", "verified copy elsewhere")),
+              ("cached", "boolean", "cached locally"), ("has_verified_replica", "boolean", "verified copy elsewhere"),
+              ("has_cloud_replica", "boolean", "copy on cloud storage"),
+              ("has_optimized_variant", "boolean", "streaming-optimized variant")),
     "album": (("id", "text", "id"), ("title", "text", "title"), ("artist", "text", "artist"),
               ("year", "number", "year"), ("album_type", "text", "type"), ("total_tracks", "number", "total tracks"),
               ("track_count", "number", "tracks in the library"), ("complete", "boolean", "complete"),
@@ -324,6 +326,18 @@ for _event, _label, _group, _payload, _description in (
     ("storage.billing_period_reset", "Billing period reset", SYSTEM,
      {"provider_id": T, "period_start": D, "period_end": D},
      "A new billing period started for the installation (provider_id empty) or a provider."),
+    ("storage.abnormal_usage_detected", "Abnormal usage detected", SYSTEM,
+     {"user_id": T, "indicators": L, "score": N, "actions": L},
+     "Someone's media requests looked unusual (indicators such as rapid requests across the library or many "
+     "parallel streams) and Sonara took the configured actions. One unusual event never bans anyone."),
+    ("storage.user_quota_exhausted", "User quota exhausted", SYSTEM,
+     {"user_id": T, "scope": T, "period": T, "limit_bytes": BY, "actions": L},
+     "Someone used up a transfer allowance; the configured fallback actions apply (local copies, lower quality, no "
+     "prefetching…)."),
+    ("storage.variant_generated", "Streaming variant generated", SYSTEM,
+     {"track_id": T, "audio_file_id": T, "profile": T, "location_id": T},
+     "A streaming-optimized copy of a recording (for example Opus 128 kbps) was made. The original is never "
+     "changed."),
 ):  # fmt: skip
     describe_event(_event, _label, _group, _payload, _description, resolves=_event != "track.removed")
 

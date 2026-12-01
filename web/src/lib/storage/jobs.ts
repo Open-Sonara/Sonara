@@ -4,7 +4,7 @@
  */
 import type { Tone } from "@/components/ui/tone-badge";
 import { formatBytes } from "@/lib/utils/format";
-import type { JobEstimate, JobItemState, JobState, MigrationJob, ReplicationJob, Selection, SelectionKind } from "./types";
+import type { JobCostEstimate, JobEstimate, JobItem, JobItemState, JobState, MigrationJob, ReplicationJob, Selection, SelectionKind, SelectionMedia } from "./types";
 
 export type JobKind = "migration" | "replication";
 export type JobAction = "start" | "pause" | "resume" | "cancel" | "rollback";
@@ -231,14 +231,33 @@ export const SELECTION_KINDS: { value: SelectionKind; label: string; one: string
   { value: "all", label: "Everything", one: "everything", many: "everything" },
 ];
 
-/** "3 albums", "Everything", "1 playlist, filtered". */
+/** What a selection's files are (Phase 34): audio, music videos or both. */
+export const MEDIA_CHOICES: { value: "audio" | "video" | "both"; label: string; description: string }[] = [
+  { value: "audio", label: "Audio files", description: "The music files of what you chose." },
+  { value: "video", label: "Music videos", description: "Their confirmed music videos that have a file." },
+  { value: "both", label: "Both", description: "Audio files and their music videos." },
+];
+
+export function mediaChoice(selection: Pick<Selection, "media">): "audio" | "video" | "both" {
+  const media = selection.media ?? ["audio"];
+  if (media.includes("audio") && media.includes("video")) return "both";
+  return media.includes("video") ? "video" : "audio";
+}
+
+export function mediaFor(choice: "audio" | "video" | "both"): SelectionMedia[] | undefined {
+  return choice === "audio" ? undefined : choice === "video" ? ["video"] : ["audio", "video"];
+}
+
+/** "3 albums", "Everything", "1 playlist, filtered", "Everything, music videos only". */
 export function selectionSummary(selection: Selection | null | undefined): string {
   if (!selection) return "Nothing selected";
   const kind = SELECTION_KINDS.find((k) => k.value === selection.kind);
   const filtered = selection.filters ? ", filtered" : "";
-  if (selection.kind === "all") return `Everything${filtered}`;
+  const media = mediaChoice(selection);
+  const extras = `${media === "video" ? ", music videos only" : media === "both" ? ", with music videos" : ""}${selection.variants ? ", with streaming variants" : ""}`;
+  if (selection.kind === "all") return `Everything${filtered}${extras}`;
   const n = selection.ids?.length ?? 0;
-  return `${num(n)} ${n === 1 ? (kind?.one ?? selection.kind) : (kind?.many ?? selection.kind)}${filtered}`;
+  return `${num(n)} ${n === 1 ? (kind?.one ?? selection.kind) : (kind?.many ?? selection.kind)}${filtered}${extras}`;
 }
 
 /** Whether a selection names something to work on. */
@@ -259,6 +278,37 @@ export function destinationVerdict(estimate: JobEstimate): { ok: boolean; text: 
   return { ok: true, text: `Needs ${formatBytes(bytes)}; ${room.join(" and ")}.` };
 }
 
+/** "About 2 h 30 min at 8 Mbps" from the estimate, or why there's no duration (no bandwidth limit). */
+export function durationText(estimate: Pick<JobEstimate, "duration_s" | "rate_mbps">): string {
+  const seconds = estimate.duration_s;
+  if (seconds === null || seconds === undefined || !estimate.rate_mbps) return "Depends on the connection: no background bandwidth limit is set.";
+  const h = Math.floor(seconds / 3600);
+  const m = Math.ceil((seconds % 3600) / 60);
+  const time = h > 0 ? `${h} h${m > 0 && m < 60 ? ` ${m} min` : ""}` : `${Math.max(1, m)} min`;
+  return `About ${time} at ${estimate.rate_mbps.toLocaleString("en-US")} Mbps.`;
+}
+
+/** "1.23 EUR" (or "1.23" without a currency); small amounts keep four decimals. */
+export function money(amount: number, currency: string | null): string {
+  const text = amount !== 0 && Math.abs(amount) < 0.01 ? amount.toFixed(4) : amount.toFixed(2);
+  return currency ? `${text} ${currency}` : text;
+}
+
+/** The estimated cost in words: once (uploads, downloads, requests) and per month for storing the copies. */
+export function costText(cost: JobCostEstimate): string {
+  return `About ${money(cost.one_time, cost.currency)} once and ${money(cost.storage_per_month, cost.currency)} a month to keep.`;
+}
+
+/** Where an item comes from: its location, or the videos folder. */
+export function itemSource(item: Pick<JobItem, "source" | "asset_type">): string {
+  return item.source?.name ?? (item.asset_type === "video" ? "Videos folder" : "A removed location");
+}
+
+/** A job's error that only says it waits (the background transfer manager), not that something went wrong. */
+export function isWaitingNote(error: string | null | undefined): boolean {
+  return Boolean(error?.startsWith("Waiting: "));
+}
+
 /** A job that's ready can start unless its estimate found nothing to do or no room on the destination. */
 export function canStart(job: Pick<AnyJob, "state" | "estimate">): boolean {
   if (job.state !== "ready" && job.state !== "scheduled") return false;
@@ -270,7 +320,7 @@ export function canStart(job: Pick<AnyJob, "state" | "estimate">): boolean {
 export function startBlocker(job: Pick<AnyJob, "state" | "estimate">): string | null {
   if (job.state !== "ready" && job.state !== "scheduled") return null;
   if (!job.estimate) return null;
-  if (job.estimate.items === 0) return job.estimate.already_there > 0 ? "Everything selected is already there." : "The selection has no files to work on.";
+  if (job.estimate.items === 0) return job.estimate.already_there > 0 || (job.estimate.identical ?? 0) > 0 ? "Everything selected is already there." : "The selection has no files to work on.";
   if (!job.estimate.destination.ok) return "The destination doesn’t have room for this.";
   return null;
 }

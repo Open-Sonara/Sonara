@@ -3,6 +3,7 @@ import { api } from "@/lib/api/client";
 import type { LibraryRoot, UUID } from "@/lib/api/types";
 import type {
   BilledCharge,
+  BackgroundStatus,
   BrowsePage,
   BudgetOverview,
   BudgetSettings,
@@ -41,6 +42,7 @@ import type {
   StorageLocation,
   StorageReportFile,
   TestReport,
+  TransferKind,
   TrackStorage,
   UsagePeriod,
   UsageReport,
@@ -190,6 +192,12 @@ export const storageApi = {
   budgetSettings: () => api.get<BudgetSettings>("/settings/storage_budget"),
   saveBudgetSettings: (body: BudgetSettings) => api.put<BudgetSettings>("/settings/storage_budget", body),
   enforcement: () => api.get<Items<{ location: { id: UUID; name: string; provider: string; kind: string } } & Omit<EnforcementEntry, "location_id" | "name" | "provider" | "kind">> & { notes: string[] }>(`${base}/enforcement`),
+  // background transfers (Phase 34)
+  background: () => api.get<BackgroundStatus>(`${base}/background`),
+  pauseBackground: (body: { kinds?: TransferKind[] | null; until?: string | null; until_next_billing_period?: boolean; reason?: string }) =>
+    api.post<BackgroundStatus>(`${base}/background/pause`, body),
+  resumeBackground: (body: { kinds?: TransferKind[] | null } = {}) => api.post<{ resumed: number }>(`${base}/background/resume`, body),
+
 };
 
 export const storageKeys = {
@@ -223,4 +231,5 @@ export const storageKeys = {
   billingPeriods: (providerId: string) => ["storage", "billing-periods", providerId] as const,
   budget: ["storage", "budget"] as const,
   budgetSettings: ["storage", "budget", "settings"] as const,
+  background: ["storage", "background"] as const,
 };

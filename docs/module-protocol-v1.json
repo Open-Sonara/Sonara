@@ -450,6 +450,18 @@
     "storage.billing_period_reset": {
       "scope": "system",
       "needs": "library:read"
+    },
+    "storage.abnormal_usage_detected": {
+      "scope": "system",
+      "needs": "library:read"
+    },
+    "storage.user_quota_exhausted": {
+      "scope": "system",
+      "needs": "library:read"
+    },
+    "storage.variant_generated": {
+      "scope": "system",
+      "needs": "library:read"
     }
   },
   "capabilities": {

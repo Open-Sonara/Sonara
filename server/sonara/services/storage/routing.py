@@ -25,6 +25,9 @@ Trees are bounded (depth 10, 100 comparisons, 50 children per group). An empty t
 
 Local-only servers pay one cached check (no rules, nothing to do): :func:`choose_location`, :func:`choose_root`
 and :func:`after_import` return at once while no enabled rule of that action exists.
+
+Phase 34: files a library scan finds follow ``on_import`` replication rules too (:func:`after_import_many`, called
+by the scanner per checkpoint), and so do new music video files (:func:`after_import_video`, ``video`` rules).
 """
 
 from __future__ import annotations
@@ -651,6 +654,65 @@ def after_import(db: Session, audio: AudioFile) -> None:
             replication.add_on_import(db, rule, audio)
 
 
+def after_import_many(db: Session, audio_ids: Collection[uuid.UUID]) -> int:
+    """:func:`after_import` for many files at once (files a library scan found): the rules are read once and the
+    contexts are built in batches. Returns how many files were added to on-import jobs. One cached check while no
+    ``on_import`` rule exists."""
+    if not audio_ids or not _any_rules(db, "replicate", on_import=True):
+        return 0
+    from sonara.services.storage.jobs import replication
+
+    by_type = {ct: rules(db, "replicate", (ct,), schedule="on_import") for ct in ("audio", "lossless")}
+    if not by_type["audio"] and not by_type["lossless"]:
+        return 0
+    evaluator = Evaluator(db)
+    roots = {r.id: r.storage_location_id for r in db.scalars(select(LibraryRoot))}
+    locations: dict[uuid.UUID, StorageLocation | None] = {}
+    added = 0
+    ids = list(dict.fromkeys(audio_ids))
+    for start in range(0, len(ids), 1000):
+        audios = list(db.scalars(select(AudioFile).where(AudioFile.id.in_(ids[start : start + 1000]),
+                                                         AudioFile.status == "present")))  # fmt: skip
+        contexts = contexts_for(db, audios)
+        for audio in audios:
+            ctx = contexts[audio.id]
+            found = [*by_type["lossless"], *by_type["audio"]] if ctx.lossless else by_type["audio"]
+            for rule in found:
+                if rule.location_id not in locations:
+                    locations[rule.location_id] = db.get(StorageLocation, rule.location_id)
+                location = locations[rule.location_id]
+                if location is None or location.id == roots.get(audio.library_root_id):
+                    continue
+                if unusable_reason(db, location, rule.content_type, size=audio.size_bytes) is not None:
+                    continue
+                if evaluator.matches(rule.conditions, ctx, destination=location) and \
+                        replication.add_on_import(db, rule, audio) is not None:  # fmt: skip
+                    added += 1
+    return added
+
+
+def after_import_video(db: Session, video: Any) -> int:
+    """``on_import`` replication rules for a music video file that just arrived (an upload, a download or a file the
+    videos folder scan found). Returns how many rules took it."""
+    if not _any_rules(db, "replicate", on_import=True):
+        return 0
+    found = rules(db, "replicate", ("video",), schedule="on_import")
+    if not found:
+        return 0
+    from sonara.services.storage.jobs import replication
+
+    added = 0
+    for rule in found:
+        location = db.get(StorageLocation, rule.location_id)
+        if location is None or location.id == video.storage_location_id:
+            continue
+        if unusable_reason(db, location, "video", size=video.size_bytes) is not None:
+            continue
+        if replication.add_on_import(db, rule, video) is not None:
+            added += 1
+    return added
+
+
 # --- contexts -----------------------------------------------------------------------------------------------------
 
 
@@ -821,6 +883,8 @@ __all__ = [
     "RuleField",
     "accepts",
     "after_import",
+    "after_import_many",
+    "after_import_video",
     "choose_location",
     "choose_root",
     "context_for",

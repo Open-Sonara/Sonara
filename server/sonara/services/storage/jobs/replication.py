@@ -10,10 +10,18 @@ entered the library are added to one open on-import job per rule: :func:`add_on_
 (``jobs.tiering``) and Flow.
 
 Replication is not a backup strategy on its own: keep database backups and versioned or protected copies too.
+
+Phase 34: selections may include music videos (copied from the videos folder or their storage location, recorded as
+``asset_type='video'`` copies of the video file) and stored streaming variants (``asset_type='variant'``, copied
+from a present copy of the variant). A copy that failed its integrity check is replaced (the new copy is verified
+before the old object goes); audio whose content is on the destination already (``content_hash``: a primary there
+or a verified copy of another file) isn't copied again. Files found by library scans follow ``on_import`` rules
+too (``routing.after_import_many``, batched per scan checkpoint).
 """
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import uuid
 from datetime import datetime, timedelta
@@ -34,6 +42,7 @@ from sonara.models import (
     StorageReplicationJob,
     StorageRoutingRule,
     User,
+    VideoFile,
 )
 from sonara.services import audit
 from sonara.services.storage import media, objects, registry, usage
@@ -63,6 +72,7 @@ def create(
     audio_ids: list[uuid.UUID] | None = None,
     ip: str | None = None,
     origin: dict[str, Any] | None = None,
+    candidates: migration.Candidates | None = None,
 ) -> StorageReplicationJob:
     """A replication job, estimated in the background like a migration (``audio_ids``: estimated right away). Jobs
     not made by a person start by themselves once estimated."""
@@ -71,7 +81,9 @@ def create(
         raise ValidationFailed({"role": ["must be secondary, backup or replica"]})
     if verify not in ("checksum", "size"):
         raise ValidationFailed({"verify": ["must be checksum or size"]})
-    normalized = selection if audio_ids is not None else selections.normalize(selection)
+    if audio_ids is not None and candidates is None:
+        candidates = migration.Candidates(audio=audio_ids)
+    normalized = selection if candidates is not None else selections.normalize(selection)
     job = StorageReplicationJob(name=(name or f"Copy to {destination.name}")[:200], state="estimating",
                                 selection=normalized, destination_location_id=destination.id, verify=verify,
                                 schedule_at=schedule_at, rule_id=rule.id if rule else None, trigger=trigger, role=role,
@@ -79,8 +91,9 @@ def create(
     db.add(job)
     db.flush()
     common._audit(db, job, "create", actor, ip, destination=destination.name, role=role, trigger=trigger)
-    if audio_ids is not None:
-        migration.plan(db, job, audio_ids)
+    if candidates is not None:
+        migration.plan(db, job, candidates.audio, video_ids=candidates.video, variant_ids=candidates.variant,
+                       more=candidates.more)  # fmt: skip
     else:
         common.enqueue_estimate(db, job)
     return job
@@ -97,7 +110,10 @@ def estimate(job_id: uuid.UUID) -> str:
         destination = (
             db.get(StorageLocation, job.destination_location_id) if job.destination_location_id else None
         )
-        migration.plan(db, job, migration.candidates_for(db, job, destination))
+        found = migration.candidates_for(db, job, destination)
+        migration.plan(
+            db, job, found.audio, video_ids=found.video, variant_ids=found.variant, more=found.more
+        )
         return str(job.state)
 
 
@@ -106,8 +122,35 @@ def run(job_id: uuid.UUID, worker_id: str | None = None) -> str:
     return common.run(REPLICATION, job_id, process_item, worker_id=worker_id)
 
 
+def _existing(db: Session, asset_type: str, asset_id: uuid.UUID, destination: StorageLocation) -> str | None:
+    """Raises :class:`ItemSkipped` when the asset has a copy on the destination that hasn't failed a check. Returns
+    the key of a present copy that failed its integrity check (``verify_ok`` false), which the new copy replaces."""
+    existing = common.copy_row(db, asset_type, asset_id, destination.id)
+    if existing is None or existing.state not in ("present", "archived", "restoring"):
+        return None
+    if existing.verify_ok is not False:
+        raise ItemSkipped(f"It has a copy on “{destination.name}” already.")
+    return existing.object_key if existing.state == "present" else None
+
+
+def _replace_failed(db: Session, old_key: str | None, destination: StorageLocation, new_key: str) -> None:
+    """After a verified copy replaced one that failed its integrity check under another key, delete the old object
+    (a copy Sonara made; never a primary: ``objects.delete`` refuses those)."""
+    if not old_key or old_key == new_key:
+        return
+    with common.suppress_storage_errors("replace failed copy", key=old_key):
+        with contextlib.suppress(ObjectNotFound):
+            objects.delete(db, destination, old_key, actor=None,
+                           reason="Replaced a copy that failed its integrity check", size=None)  # fmt: skip
+        db.commit()
+
+
 def process_item(db: Session, job: StorageReplicationJob, item: StorageJobItem) -> int:
     """Copy one file from its best readable copy, verify it and record it. Returns its size."""
+    if item.asset_type == "video":
+        return _replicate_video(db, job, item)
+    if item.asset_type == "variant":
+        return _replicate_variant(db, job, item)
     audio = db.get(AudioFile, item.asset_id)
     if audio is None:
         raise ItemSkipped("The file was removed from the library.")
@@ -120,9 +163,11 @@ def process_item(db: Session, job: StorageReplicationJob, item: StorageJobItem) 
     )
     if primary_location == destination.id:
         raise ItemSkipped(f"Its primary copy is on “{destination.name}” already.")
-    existing = common.copy_row(db, "audio", audio.id, destination.id)
-    if existing is not None and existing.state in ("present", "archived", "restoring"):
-        raise ItemSkipped(f"It has a copy on “{destination.name}” already.")
+    failed = _existing(db, "audio", audio.id, destination)
+    if audio.content_hash is not None and migration.has_identical(
+        db, destination, audio.content_hash, exclude=audio.id
+    ):
+        raise ItemSkipped(f"A file with the same content is on “{destination.name}” already (verified).")
     sources = [c for c in media.copies(db, audio, purpose="read")
                if c.readable and c.role != "cache" and c.location.id != destination.id]  # fmt: skip
     if not sources:
@@ -148,20 +193,107 @@ def process_item(db: Session, job: StorageReplicationJob, item: StorageJobItem) 
                        restore_expires_at=None)  # fmt: skip
     item.checksum_sha256 = result.sha256
     db.commit()
+    _replace_failed(db, failed, destination, key)
     return size
+
+
+def _record(db: Session, job: StorageReplicationJob, item: StorageJobItem, asset_type: str, asset_id: uuid.UUID,
+            destination: StorageLocation, key: str, result: objects.CopyResult) -> int:  # fmt: skip
+    size = int(result.info.size)
+    usage.count(destination.id, replication=size)
+    now = utcnow()
+    common.upsert_copy(db, asset_type, asset_id, destination.id, object_key=key, role=job.role, state="present",
+                       preferred_for_streaming=False, size_bytes=size, checksum_sha256=result.sha256,
+                       etag=result.info.etag, object_version=result.info.version,
+                       storage_class=result.info.storage_class or destination.storage_class, verified_at=now,
+                       verify_ok=True, last_seen_at=now, job_item_id=item.id, restore_requested_at=None,
+                       restore_expires_at=None)  # fmt: skip
+    item.checksum_sha256 = result.sha256
+    db.commit()
+    return size
+
+
+def _replicate_video(db: Session, job: StorageReplicationJob, item: StorageJobItem) -> int:
+    """Copy a music video's file (from the videos folder or its storage location) and record the copy."""
+    video = db.get(VideoFile, item.asset_id)
+    if video is None:
+        raise ItemSkipped("The video file was removed.")
+    if video.status != "present":
+        raise ItemSkipped("The video file is missing.")
+    try:
+        destination = common.check_destination(db, job)
+    except Conflict as exc:
+        raise PauseJob(exc.message) from None
+    if video.storage_location_id == destination.id:
+        raise ItemSkipped(f"The video is kept on “{destination.name}” already.")
+    failed = _existing(db, "video", video.id, destination)
+    adapter = registry.adapter_for(db, destination)
+    key = common.free_key(adapter, video.relative_path)
+    item.dest_key = key
+    item.source_location_id, item.source_key = video.storage_location_id, video.relative_path
+    db.commit()
+    result = migration.copy_video(
+        db, video, destination, key, verify=cast(Literal["checksum", "size"], job.verify)
+    )
+    size = _record(db, job, item, "video", video.id, destination, key, result)
+    _replace_failed(db, failed, destination, key)
+    return size
+
+
+def _replicate_variant(db: Session, job: StorageReplicationJob, item: StorageJobItem) -> int:
+    """Copy a stored streaming variant from one of its present copies (verified copies first)."""
+    try:
+        destination = common.check_destination(db, job)
+    except Conflict as exc:
+        raise PauseJob(exc.message) from None
+    failed = _existing(db, "variant", item.asset_id, destination)
+    sources = list(db.scalars(select(MediaAssetLocation).where(
+        MediaAssetLocation.asset_type == "variant", MediaAssetLocation.asset_id == item.asset_id,
+        MediaAssetLocation.state == "present", MediaAssetLocation.location_id != destination.id)
+        .order_by(MediaAssetLocation.verify_ok.desc().nulls_last())))  # fmt: skip
+    if not sources:
+        raise ItemSkipped("The variant has no stored copy to copy from any more.")
+    adapter = registry.adapter_for(db, destination)
+    last: StorageError | None = None
+    for source in sources:
+        location = db.get(StorageLocation, source.location_id)
+        if location is None or not location.enabled:
+            continue
+        key = common.free_key(adapter, source.object_key)
+        item.dest_key, item.source_location_id, item.source_key = key, location.id, source.object_key
+        db.commit()
+        try:
+            result = objects.copy(db, location, source.object_key, destination, key,
+                                  verify_mode=cast(Literal["checksum", "size"], job.verify), if_none_match=True)  # fmt: skip
+        except (ObjectNotFound, ProviderUnavailable) as exc:
+            last = exc
+            continue
+        size = _record(db, job, item, "variant", item.asset_id, destination, key, result)
+        _replace_failed(db, failed, destination, key)
+        return size
+    raise last or ProviderUnavailable("No copy of this variant can be read right now.",
+                                      location_id=item.source_location_id)  # fmt: skip
 
 
 # --- on-import replication ----------------------------------------------------------------------------------------
 
 
-def add_on_import(db: Session, rule: StorageRoutingRule, audio: AudioFile) -> StorageReplicationJob | None:
+def add_on_import(
+    db: Session, rule: StorageRoutingRule, audio: AudioFile | VideoFile
+) -> StorageReplicationJob | None:
     """Add a file that just entered the library to its rule's open on-import job (made when there's none). The job
-    starts a minute after its first file; files arriving while it runs are copied by it too."""
+    starts a minute after its first file; files arriving while it runs are copied by it too. A video file (a
+    ``video`` rule) goes into the rule's own job the same way."""
     destination = db.get(StorageLocation, rule.location_id)
     if destination is None:
         return None
-    existing = common.copy_row(db, "audio", audio.id, destination.id)
-    if existing is not None and existing.state in ("present", "archived", "restoring"):
+    asset_type = "video" if isinstance(audio, VideoFile) else "audio"
+    existing = common.copy_row(db, asset_type, audio.id, destination.id)
+    if (
+        existing is not None
+        and existing.state in ("present", "archived", "restoring")
+        and existing.verify_ok is not False
+    ):
         return None  # it has a copy there already
     job = db.scalar(select(StorageReplicationJob).where(
         StorageReplicationJob.rule_id == rule.id, StorageReplicationJob.trigger == "on_import",
@@ -175,7 +307,8 @@ def add_on_import(db: Session, rule: StorageRoutingRule, audio: AudioFile) -> St
         )
         job = StorageReplicationJob(
             name=f"Copy new files to {destination.name}"[:200], state="scheduled",
-            selection={"kind": "tracks", "ids": [], "filters": None, "all_files": False},
+            selection={"kind": "tracks", "ids": [], "filters": None, "all_files": False,
+                       **({"media": ["video"]} if asset_type == "video" else {})},
             destination_location_id=destination.id, verify=verify, schedule_at=utcnow() + ON_IMPORT_WINDOW,
             rule_id=rule.id, trigger="on_import", role=rule.role or "replica", created_by_id=rule.created_by_id,
             estimate={"items": 0, "bytes": 0, "by_source": [], "already_there": 0, "problems": [], "sample": [],
@@ -190,16 +323,22 @@ def add_on_import(db: Session, rule: StorageRoutingRule, audio: AudioFile) -> St
         StorageJobItem.state == "pending"))  # fmt: skip
     if queued:
         return job
-    source = db.scalar(select(LibraryRoot.storage_location_id).where(LibraryRoot.id == audio.library_root_id))
-    db.add(StorageJobItem(replication_job_id=job.id, asset_type="audio", asset_id=audio.id, source_location_id=source,
+    if isinstance(audio, VideoFile):
+        source = audio.storage_location_id
+    else:
+        source = db.scalar(
+            select(LibraryRoot.storage_location_id).where(LibraryRoot.id == audio.library_root_id)
+        )
+    db.add(StorageJobItem(replication_job_id=job.id, asset_type=asset_type, asset_id=audio.id, source_location_id=source,
                           source_key=audio.relative_path, dest_location_id=destination.id,
                           size_bytes=audio.size_bytes, state="pending", attempts=0))  # fmt: skip
     job.items_total += 1
     job.bytes_total += int(audio.size_bytes or 0)
     selection = dict(job.selection or {})
     ids = list(selection.get("ids") or [])
-    if audio.track_id is not None and str(audio.track_id) not in ids and len(ids) < selections.MAX_IDS:
-        ids.append(str(audio.track_id))
+    track_id = getattr(audio, "track_id", None)
+    if track_id is not None and str(track_id) not in ids and len(ids) < selections.MAX_IDS:
+        ids.append(str(track_id))
     selection["ids"] = ids
     job.selection = selection
     estimate = dict(job.estimate or {})

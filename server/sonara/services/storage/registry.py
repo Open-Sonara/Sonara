@@ -32,7 +32,7 @@ from sqlalchemy.orm import Session
 from sonara import __version__
 from sonara.core.redis import get_redis
 from sonara.models import StorageCapability, StorageLocation, StorageProvider
-from sonara.services.storage import config, credentials, endpoints, flavors, health, usage
+from sonara.services.storage import background, config, credentials, endpoints, flavors, health, usage
 from sonara.services.storage.base import (
     ALL_CAPABILITIES,
     BASIC_CAPABILITIES,
@@ -176,11 +176,12 @@ def raw_adapter(
 
 def adapter_for(db: Session, location: StorageLocation, *, foreground: bool = False) -> InstrumentedAdapter:
     """The adapter code should use. ``foreground=True`` for playback (skips rate and concurrency limits, never the
-    circuit breaker)."""
+    circuit breaker). Background adapters also apply the background transfer manager's limits (``background``)."""
     inner = raw_adapter(db, location)
     return InstrumentedAdapter(inner, location_id=location.id, requests_per_second=location.requests_per_second,
                                max_concurrency=location.max_concurrency, foreground=foreground,
-                               policy=health.policy(db))  # fmt: skip
+                               policy=health.policy(db),
+                               transfer_limits=None if foreground else background.limits(db))  # fmt: skip
 
 
 # --- built-in kinds -----------------------------------------------------------------------------------------------
@@ -333,7 +334,11 @@ class InstrumentedAdapter(StorageAdapter):
     counts requests and bytes, and records success or failure for the breaker.
 
     Only transient errors (``ProviderUnavailable``) count as failures; ``ObjectNotFound`` and other answers prove the
-    provider is reachable. Holds no database session: safe to use from a streaming thread."""
+    provider is reachable. Holds no database session: safe to use from a streaming thread.
+
+    ``transfer_limits`` (the background transfer manager is on): calls made inside ``background.transfer(kind)``
+    take their bytes from the kind's bandwidth bucket, and their rate and concurrency waits are hard (they don't go
+    ahead after a timeout; after ``background.HARD_WAIT_S`` they raise ``BackgroundBusy``)."""
 
     def __init__(
         self,
@@ -344,6 +349,7 @@ class InstrumentedAdapter(StorageAdapter):
         max_concurrency: int | None = None,
         foreground: bool = False,
         policy: health.Policy | None = None,
+        transfer_limits: background.Limits | None = None,
     ) -> None:
         self.inner = inner
         self.kind = inner.kind
@@ -355,6 +361,7 @@ class InstrumentedAdapter(StorageAdapter):
         self.max_concurrency = max_concurrency
         self.foreground = foreground
         self.policy = policy or health.Policy()
+        self.transfer_limits = None if foreground else transfer_limits
 
     def __getattr__(self, name: str) -> Any:
         # adapter-specific extras (configure_cors, list_buckets, versioning_status, bucket…)
@@ -364,13 +371,27 @@ class InstrumentedAdapter(StorageAdapter):
 
     # --- limits -----------------------------------------------------------------------------------------------
 
+    def _hard(self) -> bool:
+        """Whether rate and concurrency waits are hard (the manager is on and this is background work of a kind)."""
+        return (self.transfer_limits is not None and self.transfer_limits.hard
+                and background.current_kind.get() is not None)  # fmt: skip
+
+    def _busy(self, what: str) -> background.BackgroundBusy:
+        return background.BackgroundBusy(f"The location's {what} limit kept this transfer waiting; it's tried again "
+                                         "later.", location_id=self.location_id)  # fmt: skip
+
+    def _consume(self, kind: str | None, nbytes: int) -> None:
+        if self.transfer_limits is not None and kind is not None:
+            background.consume(kind, nbytes, self.transfer_limits)
+
     def _throttle(self) -> None:
         rps = self.requests_per_second
         if self.foreground or not rps or self.location_id is None:
             return
         window = max(1.0, 1.0 / float(rps))
         allowed = max(1, int(float(rps) * window))
-        deadline = time.monotonic() + WAIT_FOR_RATE_S
+        hard = self._hard()
+        deadline = time.monotonic() + (background.HARD_WAIT_S if hard else WAIT_FOR_RATE_S)
         try:
             r = get_redis()
             while True:
@@ -380,9 +401,15 @@ class InstrumentedAdapter(StorageAdapter):
                 used = int(r.incr(key))
                 if used == 1:
                     r.expire(key, int(window) + 2)
-                if used <= allowed or time.monotonic() > deadline:
+                if used <= allowed:
+                    return
+                if time.monotonic() > deadline:
+                    if hard:
+                        raise self._busy("request rate")
                     return
                 _sleep(max(0.01, (slot + 1) * window - now))
+        except background.BackgroundBusy:
+            raise
         except Exception:
             logger.debug("storage rate limit unavailable", exc_info=True)
 
@@ -391,7 +418,8 @@ class InstrumentedAdapter(StorageAdapter):
             return None
         key = f"storage:conc:{self.location_id}"
         token = uuid.uuid4().hex
-        deadline = time.monotonic() + WAIT_FOR_SLOT_S
+        hard = self._hard()
+        deadline = time.monotonic() + (background.HARD_WAIT_S if hard else WAIT_FOR_SLOT_S)
         try:
             r = get_redis()
             while True:
@@ -406,12 +434,16 @@ class InstrumentedAdapter(StorageAdapter):
                     return token
                 r.zrem(key, token)
                 if time.monotonic() > deadline:
+                    if hard:
+                        raise self._busy("concurrency")
                     logger.info(
                         "storage concurrency limit wait timed out",
                         extra={"location_id": str(self.location_id)},
                     )
                     return None
                 _sleep(0.05 + random.random() * 0.2)  # noqa: S311 - jitter
+        except background.BackgroundBusy:
+            raise
         except Exception:
             logger.debug("storage concurrency limit unavailable", exc_info=True)
             return None
@@ -481,12 +513,14 @@ class InstrumentedAdapter(StorageAdapter):
         stream, token = self._run(lambda: self.inner.open(key, start=start, end=end), b=1, hold=True)
         counted = 0
         source: Iterator[bytes] = iter(stream)
+        kind = background.current_kind.get() if self.kind != "local" else None  # bytes that cross the network
 
         def chunks() -> Iterator[bytes]:
             nonlocal counted
             try:
                 for chunk in source:
                     counted += len(chunk)
+                    self._consume(kind, len(chunk))
                     yield chunk
             except StorageError as exc:
                 self._failed(exc)
@@ -506,6 +540,8 @@ class InstrumentedAdapter(StorageAdapter):
     def read_range(self, key: str, start: int, end: int) -> bytes:
         data: bytes = self._run(lambda: self.inner.read_range(key, start, end), b=1)
         usage.count(self.location_id, downloaded=len(data))
+        if self.kind != "local":
+            self._consume(background.current_kind.get(), len(data))
         return data
 
     def _upload_requests(self, size: int) -> int:
@@ -518,6 +554,8 @@ class InstrumentedAdapter(StorageAdapter):
     def write_file(self, key: str, path: Path, *, content_type: str | None = None, sha256: bytes | None = None,
                    storage_class: str | None = None, if_none_match: bool = False) -> ObjectInfo:  # fmt: skip
         size = path.stat().st_size
+        if self.kind != "local":  # an upload leaves this server: it waits for its bytes before it starts
+            self._consume(background.current_kind.get(), size)
         info: ObjectInfo = self._run(
             lambda: self.inner.write_file(key, path, content_type=content_type, sha256=sha256,
                                           storage_class=storage_class, if_none_match=if_none_match),
@@ -528,11 +566,13 @@ class InstrumentedAdapter(StorageAdapter):
                      sha256: bytes | None = None, storage_class: str | None = None,
                      if_none_match: bool = False) -> ObjectInfo:  # fmt: skip
         sent = 0
+        kind = background.current_kind.get() if self.kind != "local" else None
 
         def counting() -> Iterator[bytes]:
             nonlocal sent
             for chunk in chunks:
                 sent += len(chunk)
+                self._consume(kind, len(chunk))
                 yield chunk
 
         info: ObjectInfo = self._run(

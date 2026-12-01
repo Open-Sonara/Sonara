@@ -450,12 +450,22 @@ def test_the_budget_suspension_from_metering_suspends_cloud_playback(
     db: Session,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from datetime import date
+
+    from sonara.models import StorageBudgetState
+
     to_cloud(db, cloud, library["Alpha"])
-    # metering (34b) exposes costs.suspended(db); a stand-in until it's merged
-    monkeypatch.setattr(costs, "suspended", lambda db: True, raising=False)
+    location = db.get(StorageLocation, uuid.UUID(cloud["location"]["id"]))
+    assert location is not None
+    # metering's budget suspended this location's provider (not the whole installation)
+    state =StorageBudgetState(provider_id=location.provider_id, period_start=date(2026, 12, 1),
+                               period_end=date(2027, 1, 1), suspended=True)  # fmt: skip
+    db.add(state)
+    db.commit()
     enforce.invalidate()
+    assert costs.suspended(db, provider_id=location.provider_id) and not costs.suspended(db)
     assert stream(admin, library["Alpha"]).json()["error"]["code"] == "cloud_playback_suspended"
-    assert stream(admin, library["Bravo"]).status_code == 200
+    assert stream(admin, library["Bravo"]).status_code == 200  # this server's own files keep playing
 
 
 # --- /stream-info and the API -------------------------------------------------------------------------------------------

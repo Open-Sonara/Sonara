@@ -189,11 +189,12 @@ def _keep_local(db: Session) -> bool:
 
 def _offload(db: Session, record: BackupRecord, path: Path, location: StorageLocation) -> dict[str, Any]:
     """Upload a finished backup to its location (verified); the local file goes unless it's kept."""
-    from sonara.services.storage import objects
+    from sonara.services.storage import background, objects
 
     key = f"backups/{path.name}"
     try:
-        objects.put_file(db, location, key, path, content_type="application/gzip", if_none_match=True)
+        with background.transfer("backups"):  # the background transfer manager's bandwidth limit for backups
+            objects.put_file(db, location, key, path, content_type="application/gzip", if_none_match=True)
     except Exception as exc:
         message = getattr(exc, "message", None) or type(exc).__name__
         logger.warning("backup kept locally: upload failed", extra={"location_id": str(location.id)})

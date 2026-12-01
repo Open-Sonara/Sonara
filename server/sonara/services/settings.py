@@ -682,6 +682,78 @@ class StorageProtectionSettings(_Group):
         return self
 
 
+TransferKind = Literal["replication", "migration", "scanning", "metadata", "fingerprinting", "analysis", "backups",
+                       "cache_warming"]  # fmt: skip
+_CLOCK = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+
+
+class TransferLimits(BaseModel):
+    """Limits of one kind of background transfer (``storage_background.kinds``). ``mbps``: the most it transfers
+    to and from remote locations, shared by every worker (None: no limit); ``max_jobs``: replication and migration
+    jobs running at once; ``window_start``/``window_end`` (HH:MM, both or neither; the end may be after midnight):
+    when it may run; ``pause_during_remote_streams``: wait while someone streams from outside the home network.
+    Which settings apply to which kind: ``services.storage.background.KIND_OPTIONS``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    mbps: float | None = Field(default=None, gt=0, le=100_000)
+    max_jobs: int | None = Field(default=None, ge=1, le=64)
+    window_start: str | None = None
+    window_end: str | None = None
+    pause_during_remote_streams: bool = False
+
+    @model_validator(mode="after")
+    def _window(self) -> TransferLimits:
+        for name in ("window_start", "window_end"):
+            value = getattr(self, name)
+            if value is not None and not _CLOCK.fullmatch(value):
+                raise ValueError(f"{name} must be a time like 22:00")
+        if (self.window_start is None) != (self.window_end is None):
+            raise ValueError("set both window_start and window_end, or neither")
+        if self.window_start is not None and self.window_start == self.window_end:
+            raise ValueError("the window must not start and end at the same time")
+        return self
+
+
+class StorageBackgroundSettings(_Group):
+    """The background transfer manager (Phase 34, ``services.storage.background``): limits per kind of background
+    work on remote locations. Off by default: nothing changes until ``enabled``. ``total_mbps`` caps all kinds
+    together; ``timezone`` is the one transfer windows are in. Playback is never limited."""
+
+    enabled: bool = False
+    timezone: str = Field(default="UTC", max_length=64)
+    total_mbps: float | None = Field(default=None, gt=0, le=100_000)
+    kinds: dict[TransferKind, TransferLimits] = Field(default_factory=dict)
+
+    @field_validator("timezone")
+    @classmethod
+    def _zone(cls, value: str) -> str:
+        from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+        try:
+            ZoneInfo(value)
+        except (ZoneInfoNotFoundError, ValueError):
+            raise ValueError("unknown time zone") from None
+        return value
+
+
+class BackgroundPause(BaseModel):
+    """A pause of background transfers (``storage_background_state.paused``): until when (None: until resumed)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    until: str | None = None
+    reason: str = Field(default="", max_length=300)
+    at: str | None = None
+
+
+class StorageBackgroundState(_Group):
+    """Pauses of background transfers made by people or workflows (internal; ``services.storage.background``).
+    Keyed by transfer kind, or ``all``."""
+
+    paused: dict[str, BackgroundPause] = Field(default_factory=dict)
+
+
 class BackupSettings(_Group):
     """Scheduled backups of the database, secret key and artwork into ``SONARA_BACKUP_DIR``. Music isn't
     included. Keep copies somewhere else too: a backup on the same disk doesn't survive that disk.
@@ -1034,8 +1106,10 @@ GROUPS: dict[str, type[_Group]] = {
     "storage_cache": StorageCacheSettings,
     "storage_budget": StorageBudgetSettings,
     "storage_protection": StorageProtectionSettings,
+    "storage_background": StorageBackgroundSettings,
 }
 _INTERNAL_GROUPS: dict[str, type[_Group]] = {
+    "storage_background_state": StorageBackgroundState,
     "setup": SetupState,
     "update_state": UpdateState,
     "service_keys": ServiceKeyStore,

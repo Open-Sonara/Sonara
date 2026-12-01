@@ -33,7 +33,7 @@ export const CONTENT_TYPES: readonly ContentTypeInfo[] = [
   { value: "lossless", label: "Lossless recordings", routable: true, help: "FLAC, ALAC, WAV and other lossless audio. Rules for these are checked before rules for audio files." },
   { value: "audio", label: "Audio files", routable: true, help: "Every recording in the library." },
   { value: "archived", label: "Archived recordings", routable: true, help: "Duplicates moved aside and the original files of split compilations." },
-  { value: "video", label: "Music videos", routable: true },
+  { value: "video", label: "Music videos", routable: true, help: "Music video files. Rules that copy or move them have no conditions: they apply to every video file." },
   { value: "album_artwork", label: "Album artwork", routable: true, help: "Artwork stored elsewhere is served through the server cache." },
   { value: "artist_artwork", label: "Artist artwork", routable: true, help: "Artwork stored elsewhere is served through the server cache." },
   { value: "backups", label: "Backups", routable: true, help: "Database backups. Keep at least one copy on a different machine." },
@@ -55,17 +55,29 @@ export function contentTypeLabel(type: string): string {
   return BY_TYPE.get(type as StorageContentType)?.label ?? type;
 }
 
+/** What copy and move rules work on (the server refuses other types for them). */
+const COPYABLE: ReadonlySet<StorageContentType> = new Set(["audio", "lossless", "video"]);
+
 /** Content types a rule with this action can use. */
 export function contentTypesFor(action: RuleAction): ContentTypeInfo[] {
-  return CONTENT_TYPES.filter((c) => c.routable && (action === "place" || !c.temporary));
+  return CONTENT_TYPES.filter((c) => c.routable && (action === "place" || COPYABLE.has(c.value)));
 }
 
 /** Routable types this action can't use, with why (shown next to the choices, never as options). */
 export function excludedContentTypes(action: RuleAction): { info: ContentTypeInfo; reason: string }[] {
   return CONTENT_TYPES.filter((c) => !contentTypesFor(action).includes(c)).map((info) => ({
     info,
-    reason: info.reason ?? "Temporary files: there’s nothing to copy or move later. Use “Place new content” for these.",
+    reason:
+      info.reason ??
+      (info.temporary
+        ? "Temporary files: there’s nothing to copy or move later. Use “Place new content” for these."
+        : "Copy and move rules work on audio files, lossless recordings and music videos. Use “Place new content” for these."),
   }));
+}
+
+/** Whether a rule's conditions apply: rules that copy or move music videos have none. */
+export function takesConditions(draft: Pick<RuleDraft, "action" | "content_type">): boolean {
+  return draft.action === "place" || draft.content_type !== "video";
 }
 
 export const ACTION_INFO: Record<RuleAction, { label: string; short: string; description: string }> = {
@@ -177,7 +189,7 @@ export function draftToPayload(draft: RuleDraft): RoutingRuleIn {
     enabled: draft.enabled,
     action: draft.action,
     content_type: draft.content_type,
-    conditions: serializeConditions(draft.conditions),
+    conditions: takesConditions(draft) ? serializeConditions(draft.conditions) : null,
     location_id: draft.location_id ?? "",
     role: draft.action === "replicate" ? draft.role : null,
     schedule: draft.action === "place" ? null : draft.schedule,
@@ -235,7 +247,7 @@ export function validateRule(draft: RuleDraft, ctx: { fields: RuleField[]; locat
     else if (choice.reason) errors.location_id = `That location can’t take this content (${choice.reason.toLowerCase()}).`;
   }
   if (draft.schedule && !schedulesFor(draft.action).includes(draft.schedule)) errors.schedule = "Choose a schedule this action can use.";
-  const nodes = validateConditions(draft.conditions, ctx.fields);
+  const nodes = takesConditions(draft) ? validateConditions(draft.conditions, ctx.fields) : {};
   if (Object.keys(nodes).length) {
     errors.nodes = nodes;
     errors.conditions = nodes[""] ?? "Some conditions aren’t complete.";

@@ -372,7 +372,9 @@ export function EnforcementSections({ report }: { report: Pick<CloudUsageSection
               <li key={`${a.scope}-${a.id ?? "all"}`} className="flex flex-wrap justify-between gap-2 rounded-lg border px-3 py-2">
                 <span>{a.name}</span>
                 <span className="tabular-nums text-muted-foreground">
-                  {typeof a.remaining_bytes === "number" ? `${formatBytes(a.remaining_bytes)} left` : Object.entries(a).filter(([k]) => !["scope", "id", "name"].includes(k)).map(([k, v]) => `${k}: ${String(v)}`).join(" · ")}
+                  {typeof a.remaining_bytes === "number"
+                    ? `${formatBytes(a.remaining_bytes)} left${typeof a.limit_bytes === "number" ? ` of ${formatBytes(a.limit_bytes)}` : ""}`
+                    : "No transfer limit"}
                 </span>
               </li>
             ))}

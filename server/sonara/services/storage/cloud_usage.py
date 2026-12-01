@@ -126,23 +126,38 @@ def _optional(module: str, name: str) -> Callable[..., Any] | None:
     return found if callable(found) else None
 
 
-def _allowances(db: Session, locations: list[StorageLocation]) -> dict[str, Any]:
+def _allowances(db: Session) -> dict[str, Any]:
+    """Every transfer allowance with what it has left this period (the quota enforcement's ``remaining``)."""
     remaining = _optional("sonara.services.storage.quota", "remaining")
     if remaining is None:
         return {"available": False, "items": []}
-    items = []
     try:
-        items.append(
-            {"scope": "installation", "id": None, "name": "Installation", **dict(remaining(db) or {})}
-        )
-        for loc in locations:
-            if loc.provider is not None and loc.provider.kind != "local":
-                items.append({"scope": "location", "id": str(loc.id), "name": loc.name,
-                              **dict(remaining(db, location_id=loc.id) or {})})  # fmt: skip
+        result = dict(remaining(db, period="all") or {})
     except Exception:
         logger.warning("remaining allowances unavailable", exc_info=True)
         return {"available": False, "items": []}
-    return {"available": True, "items": items}
+
+    def text(value: Any) -> Any:
+        return (
+            value.isoformat() if hasattr(value, "isoformat") else (str(value) if value is not None else None)
+        )
+
+    items = [
+        {
+            "scope": i.get("scope"),
+            "id": text(i.get("allowance_id")),
+            "name": i.get("name") or "Allowance",
+            "period": i.get("period"),
+            "resets_at": text(i.get("resets_at")),
+            "limit_bytes": i.get("limit_bytes"),
+            "used_bytes": i.get("used_bytes"),
+            "remaining_bytes": i.get("remaining_bytes"),
+            "exhausted": bool(i.get("exhausted")),
+        }
+        for i in result.get("items") or []
+        if isinstance(i, dict)
+    ]
+    return {"available": True, "items": items, "note": result.get("estimated_note")}
 
 
 def _active_streams() -> dict[str, Any]:
@@ -301,7 +316,7 @@ def sections(db: Session, locations: list[StorageLocation], items: list[dict[str
                         "migration_bytes": sum(int(t["migration_bytes"]) for t in counters), "measurement": "exact"},
         "providers": _providers(db, locations, items, loaded=loaded, to_date=to_date),
         "budget": budgets.overview(db),
-        "allowances": _allowances(db, locations),
+        "allowances": _allowances(db),
         "active_streams": _active_streams(),
         "abnormal": _abnormal(db),
         "enforcement": enforcement,

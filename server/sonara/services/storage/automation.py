@@ -138,6 +138,88 @@ def restore_track(db: Session, track: Track, *, days: int, actor: User | None) -
     return {"requested": 1, "audio_file_id": str(audio.id)}
 
 
+# --- bandwidth and cost protection (Phase 34, INTEGRATION SEAM) ---------------------------------------------------
+#
+# Sonara Flow's bandwidth conditions and actions call the routing, metering and enforcement services through these
+# functions. Each looks the service up when it's called, so a server without it answers None (conditions) or
+# ``NotSupported`` (actions, which the editor shows as unavailable). What's expected of each service:
+#
+# * ``storage.variants`` (routing): ``profiles(db)``, ``request(db, audio_file_ids, profile_key, *, origin)``,
+#   ``has_current(db, track_id)`` (contracts);
+# * ``storage.quota`` (enforcement): ``remaining(db, *, user_id=None, location_id=None, period="month") -> dict``
+#   whose ``remaining_bytes`` is what's left (None: no allowance) (contracts), and for the actions
+#   ``set_user_allowance(db, *, user_id, period, limit_bytes, actor=None)``,
+#   ``suspend_cloud_playback(db, *, location_id=None, until=None, reason="", actor=None)`` and
+#   ``resume_cloud_playback(db, *, location_id=None, actor=None)``;
+# * ``storage.metering`` (metering): ``remaining_budget(db, *, provider_id=None) -> float | None``.
+
+
+def _service(name: str) -> ModuleType | None:
+    try:
+        return importlib.import_module(f"sonara.services.storage.{name}")
+    except ModuleNotFoundError as exc:
+        if exc.name is not None and exc.name.startswith(f"sonara.services.storage.{name}"):
+            return None
+        raise
+
+
+def service_function(module: str, name: str) -> Any:
+    """``sonara.services.storage.<module>.<name>``, or None when this server doesn't have it."""
+    found = _service(module)
+    return getattr(found, name, None) if found is not None else None
+
+
+def require_function(module: str, name: str, what: str) -> Any:
+    function = service_function(module, name)
+    if function is None:
+        raise NotSupported(f"{what} isn't available on this server.")
+    return function
+
+
+def _remaining(db: Session, **kwargs: Any) -> int | None:
+    remaining = service_function("quota", "remaining")
+    if remaining is None:
+        return None
+    try:
+        result = remaining(db, **kwargs)
+    except Exception:
+        logger.debug("remaining allowance unknown", exc_info=True)
+        return None
+    if not isinstance(result, dict):
+        return None
+    values = [i.get("remaining_bytes") for i in result.get("items") or [] if isinstance(i, dict)]
+    if "remaining_bytes" in result:
+        values.append(result.get("remaining_bytes"))
+    left = [int(v) for v in values if isinstance(v, int | float) and not isinstance(v, bool)]
+    return min(left) if left else None  # the tightest allowance that applies
+
+
+def remaining_bytes(db: Session, *, user_id: Any = None) -> int | None:
+    """What's left of a monthly transfer allowance (the installation's, or a person's); None without one."""
+    return _remaining(db, user_id=user_id, period="month")
+
+
+def within_allowance(db: Session, user_id: Any) -> bool | None:
+    """Whether a person has transfer allowance left this month (no allowance: yes); None without enforcement."""
+    if service_function("quota", "remaining") is None:
+        return None
+    left = _remaining(db, user_id=user_id, period="month")
+    return left is None or left > 0
+
+
+def remaining_budget(db: Session) -> float | None:
+    """What's left of the installation's estimated cost allowance this billing period; None without one."""
+    function = service_function("metering", "remaining_budget")
+    if function is None:
+        return None
+    try:
+        value = function(db)
+    except Exception:
+        logger.debug("remaining budget unknown", exc_info=True)
+        return None
+    return float(value) if isinstance(value, int | float) and not isinstance(value, bool) else None
+
+
 # --- cache --------------------------------------------------------------------------------------------------------
 
 

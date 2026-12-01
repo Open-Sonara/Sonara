@@ -91,6 +91,49 @@ def update(
     return row
 
 
+WORKFLOW_NAME = "Set by a workflow"
+
+
+def set_user_allowance(
+    db: Session, *, user_id: uuid.UUID, period: str, limit_bytes: int | None, actor: User | None = None
+) -> TransferAllowance | None:
+    """Sonara Flow's "apply user bandwidth restrictions": a person's own transfer allowance for cloud playback per
+    ``period``, kept in one allowance named :data:`WORKFLOW_NAME` (created, changed, or removed when
+    ``limit_bytes`` is None). Allowances people made by hand are never touched."""
+    from sonara.schemas.storage_protection import AllowanceIn
+
+    row = db.scalars(select(TransferAllowance).where(
+        TransferAllowance.scope == "user", TransferAllowance.scope_id == user_id,
+        TransferAllowance.name == WORKFLOW_NAME)).first()  # fmt: skip
+    if limit_bytes is None:
+        if row is not None:
+            audit.record(db, "storage.allowance.delete", actor=actor, target_type="transfer_allowance",
+                         target_id=row.id, details={"name": row.name, "scope": row.scope, "workflow": True})  # fmt: skip
+            db.delete(row)
+            db.flush()
+            enforce.invalidate()
+        return None
+    if row is None:
+        values = AllowanceIn.model_validate({"name": WORKFLOW_NAME, "scope": "user", "scope_id": user_id,
+                                             "period": period, "transfer_bytes": limit_bytes}).model_dump()  # fmt: skip
+        quota.validate_scope(db, values["scope"], values.get("scope_id"), values.get("media_type"))
+        row = TransferAllowance(**{k: values.get(k) for k in FIELDS if k in values},
+                                created_by_id=actor.id if actor else None)  # fmt: skip
+        db.add(row)
+        db.flush()
+        audit.record(db, "storage.allowance.create", actor=actor, target_type="transfer_allowance", target_id=row.id,
+                     details={"name": row.name, "scope": row.scope, "workflow": True})  # fmt: skip
+        enforce.invalidate()
+        return row
+    if row.period != period or row.transfer_bytes != limit_bytes or not row.enabled:
+        row.period, row.transfer_bytes, row.enabled = period, limit_bytes, True
+        db.flush()
+        audit.record(db, "storage.allowance.update", actor=actor, target_type="transfer_allowance", target_id=row.id,
+                     details={"name": row.name, "changed": ["period", "transfer_bytes"], "workflow": True})  # fmt: skip
+        enforce.invalidate()
+    return row
+
+
 def delete(db: Session, row: TransferAllowance, *, actor: User, ip_address: str | None = None) -> None:
     audit.record(db, "storage.allowance.delete", actor=actor, target_type="transfer_allowance", target_id=row.id,
                  ip_address=ip_address, details={"name": row.name, "scope": row.scope})  # fmt: skip

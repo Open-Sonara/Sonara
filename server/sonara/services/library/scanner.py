@@ -285,6 +285,7 @@ class ScanRunner:
         self.cache = CatalogCache()
         self._folder_art: dict[Path | str, uuid.UUID | None] = {}
         self._remote: _Remote | None = None  # set while a remote library is scanned
+        self._new_audio: list[uuid.UUID] = []  # files added since the last checkpoint (on-import replication)
 
     # Persistence helpers ---------------------------------------------------------------------------------
     def _checkpoint(self, db: Session, message: str | None = None) -> None:
@@ -300,11 +301,28 @@ class ScanRunner:
         }
         if message is not None:
             values["message"] = message
+        self._after_import(db)
         db.execute(update(LibraryScan).where(LibraryScan.id == self.scan_id).values(**values))
         db.commit()
         state = db.scalar(select(LibraryScan.state).where(LibraryScan.id == self.scan_id))
         if state == "cancelled":
             raise _ScanCancelled
+
+    def _after_import(self, db: Session) -> None:
+        """Files this scan added follow ``on_import`` replication rules, like imports do (Phase 34). Batched per
+        checkpoint; one cached check while no such rule exists; never stops the scan."""
+        if not self._new_audio:
+            return
+        ids, self._new_audio = self._new_audio, []
+        from sonara.services.storage import routing as storage_routing
+
+        try:
+            with db.begin_nested():
+                storage_routing.after_import_many(db, ids)
+        except Exception:
+            logger.warning(
+                "on-import replication of scanned files failed", extra={"files": len(ids)}, exc_info=True
+            )
 
     def _record_error(self, relative: str, error: str) -> None:
         self.counters.errors += 1
@@ -436,6 +454,11 @@ class ScanRunner:
 
         if media.is_remote_root(root):
             location = _remote_location(db, root)
+            waiting = _remote_scan_waits(db, location)
+            if waiting is not None:  # nothing is read, so nothing is marked missing
+                self._record_error(root.name, waiting)
+                self._checkpoint(db)
+                return
             self._locked(
                 db, root, lambda: self._scan_remote_locked(db, root, location, full=full, sub_path=sub_path)
             )
@@ -587,7 +610,7 @@ class ScanRunner:
         """A remote library: one complete paged listing (sorted into audio, sidecars, folder images and known
         copies), then only new or changed objects are read. A provider failure stops this library's scan before
         anything is marked missing."""
-        from sonara.services.storage import media
+        from sonara.services.storage import background, media
 
         exclusions, existing = self._start(db, root, sub_path)
         adapter = media.scan_adapter(db, location)
@@ -596,8 +619,9 @@ class ScanRunner:
             if pages % 20 == 0:
                 self._checkpoint(db)
 
-        listing = list_remote(adapter, exclusions, prefix=f"{sub_path}/" if sub_path else "",
-                              known=_known_copy_keys(db, location.id), on_page=heartbeat)  # fmt: skip
+        with background.transfer("scanning"):
+            listing = list_remote(adapter, exclusions, prefix=f"{sub_path}/" if sub_path else "",
+                                  known=_known_copy_keys(db, location.id), on_page=heartbeat)  # fmt: skip
         self._remote = _Remote(location=location, adapter=adapter, images=listing.images, listed=True)
         try:
             seen: set[str] = set()
@@ -624,7 +648,8 @@ class ScanRunner:
                         obj.relative, "in archive storage: its tags are read once it's restored"
                     )
                 else:
-                    self._process(db, root.id, obj, prior.id if prior is not None else None)
+                    with background.transfer("metadata"):  # tags read from the object
+                        self._process(db, root.id, obj, prior.id if prior is not None else None)
                 since_commit += 1
                 if since_commit >= COMMIT_EVERY:
                     self._checkpoint(db)
@@ -828,6 +853,7 @@ class ScanRunner:
             return
         if created:
             self.counters.added += 1
+            self._new_audio.append(audio.id)
         else:
             self.counters.updated += 1
 
@@ -1030,6 +1056,23 @@ def _touch_copies(db: Session, location_id: uuid.UUID, keys: list[str]) -> None:
         )  # fmt: skip
 
 
+def _remote_scan_waits(db: Session, location: StorageLocation) -> str | None:
+    """Why a remote library's scan waits (Phase 34): a cost or traffic restriction on background work there
+    (``costs.background_allowed``, as the location's settings say), or the background transfer manager (scanning
+    paused, outside its window, or remote streams active). None: it may run."""
+    from sonara.services.storage import background, costs
+
+    if not costs.background_allowed(db, location):
+        reason = location.restricted_reason or "a cost or traffic limit was reached"
+        return (
+            f"Scanning “{location.name}” waits: background work there is restricted ({reason.rstrip('.')})."
+        )
+    waiting = background.blocked_reason(db, "scanning")
+    if waiting is not None:
+        return f"Scanning “{location.name}” waits: {waiting.removeprefix(background.WAIT_PREFIX)}"
+    return None
+
+
 def _remote_location(db: Session, root: LibraryRoot) -> StorageLocation:
     from sonara.services.storage import media
 
@@ -1128,6 +1171,7 @@ def scan_object(db: Session, root_id: uuid.UUID, key: str, *, force: bool = Fals
     runner._process(db, root.id, obj, audio.id if audio is not None else None)
     c = runner.counters
     outcome = "added" if c.added else "updated" if c.updated else "unreadable" if c.errors else "unchanged"
+    runner._after_import(db)
     if outcome in ("added", "updated"):
         from sonara.services.discovery.smart import mark_dirty
 

@@ -38,6 +38,7 @@ import {
   reorderRules,
   schedulesFor,
   sortRules,
+  takesConditions,
   validateRule,
   type RuleDraft,
   type RuleErrors,
@@ -336,17 +337,21 @@ function RuleEditorDialog({
             </ul>
           </details>
 
-          <div className="grid min-w-0 gap-2">
-            <p className="text-sm font-medium" id="rule-conditions-label">
-              Applies to
-            </p>
-            <ConditionEditor value={draft.conditions} onChange={(conditions) => set({ conditions })} fields={fields} problems={showErrors ? (errors.nodes ?? {}) : {}} label="Applies to" />
-            {errors.conditions && !errors.nodes && (
-              <p role="alert" className="text-[0.8rem] text-destructive">
-                {errors.conditions}
+          {takesConditions(draft) ? (
+            <div className="grid min-w-0 gap-2">
+              <p className="text-sm font-medium" id="rule-conditions-label">
+                Applies to
               </p>
-            )}
-          </div>
+              <ConditionEditor value={draft.conditions} onChange={(conditions) => set({ conditions })} fields={fields} problems={showErrors ? (errors.nodes ?? {}) : {}} label="Applies to" />
+              {errors.conditions && !errors.nodes && (
+                <p role="alert" className="text-[0.8rem] text-destructive">
+                  {errors.conditions}
+                </p>
+              )}
+            </div>
+          ) : (
+            <p className="text-sm text-muted-foreground">Applies to every music video file. The conditions describe audio files, so video rules have none.</p>
+          )}
 
           <FormField
             label="Destination"
