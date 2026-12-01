@@ -4,9 +4,11 @@ variants."""
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import time
 import uuid
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -37,6 +39,14 @@ from tests.storage_helpers import s3_client, s3_location
 pytestmark = pytest.mark.integration
 API = "/api/v1"
 VARIANT_BYTES = b"OggS" + b"V" * 2048
+
+
+@pytest.fixture(autouse=True)
+def _no_leftovers() -> Iterator[None]:
+    """The transcode cache and the variant folder are shared by the whole session: leave nothing behind."""
+    yield
+    transcode.clear()
+    shutil.rmtree(variants.variants_dir(), ignore_errors=True)
 
 
 @pytest.fixture
