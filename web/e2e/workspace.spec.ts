@@ -401,8 +401,14 @@ test.describe("workspace", () => {
 
   test("the side panel switches views and the choice is remembered", async ({ page }) => {
     await page.goto("/");
-    await page.getByTestId("player-bar").getByRole("button", { name: "Queue" }).click();
     const panel = page.getByTestId("right-panel");
+    // A test before this one may have left the panel open; the Queue button would then close it instead.
+    if (((await workspace(page)).layout.right as { open?: boolean } | undefined)?.open) {
+      await expect(panel).toBeVisible();
+      await panel.getByRole("button", { name: "Close panel" }).click();
+      await expect(panel).toBeHidden();
+    }
+    await page.getByTestId("player-bar").getByRole("button", { name: "Queue" }).click();
     await expect(panel).toBeVisible();
     await panel.getByTestId("panel-view").click();
     await page.getByRole("option", { name: "Listening history" }).click();
