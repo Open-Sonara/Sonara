@@ -224,8 +224,8 @@ def test_provider_tags_are_weak() -> None:
     assert all(d.confidence == detect.PROVIDER < 0.5 and d.origin == "provider" for d in found)
 
 
-def test_preferences_rank_collapse_and_spread() -> None:
-    a, b, c, d, e = (uuid.uuid4() for _ in range(5))
+def test_preferences_rank_and_collapse() -> None:
+    a, b, c, d = (uuid.uuid4() for _ in range(4))
     comp = uuid.uuid4()
     compositions = {a: comp, b: comp, c: comp}
     types = {a: [], b: ["nightcore"], c: ["live"]}
@@ -237,6 +237,3 @@ def test_preferences_rank_collapse_and_spread() -> None:
     assert no_live.excluded(["live"]) and no_live.rank(["live"])[0] == 99
     clean = prefs.Prefs(explicit="clean")
     assert clean.rank([], explicit=False) < clean.rank([], explicit=True)
-    # Versions move apart while other tracks fill the gap; when nothing else is left they still play.
-    assert prefs.spread([a, b, d, e, c], compositions, gap=2) == [a, d, e, b, c]
-    assert prefs.spread([a, d, e, b], compositions, gap=2) == [a, d, e, b]

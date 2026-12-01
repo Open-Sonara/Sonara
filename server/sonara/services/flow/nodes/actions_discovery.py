@@ -303,17 +303,15 @@ class FindVersions(NodeType):
 
 
 def find_versions_on_services(db: Any, found: Track, *, user: User | None, limit: int) -> int:
-    """Search the enabled music services for other versions of ``found`` (reverse discovery's per-track search,
-    ``external_discovery.originals.find_versions``); what it finds is listed from ``discovery_candidates``. Returns
-    how many it found."""
-    from sonara.services.external_discovery import originals
+    """Search the enabled music services for other versions of ``found`` for a person (reverse discovery's
+    per-track search, ``external_discovery.reverse.find_versions``); what it finds is listed from
+    ``discovery_candidates``. Returns how many it found."""
+    from sonara.services.external_discovery import reverse
 
-    finder = getattr(originals, "find_versions", None)
-    if finder is None:
-        raise StepError("unavailable", "Searching music services for a track's versions isn't available on this "
-                        "server.", retry=False)  # fmt: skip
-    result = finder(db, found, user=user, limit=limit)
-    return len(result) if isinstance(result, list | tuple) else int(result or 0)
+    if user is None:
+        raise StepError("needs_person", "Searching music services for versions is done for a person: run the "
+                        "workflow as someone (system workflows: choose who it runs as).", retry=False)  # fmt: skip
+    return len(reverse.find_versions(db, found, user=user, limit=limit))
 
 
 # --- music videos ------------------------------------------------------------------------------------------------

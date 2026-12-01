@@ -433,6 +433,11 @@ export function VersionTypesBrowse() {
   return (
     <div className="grid min-w-0 gap-5 pt-4" data-testid="versions-browse">
       <PageHeader title="Versions" description="Covers, remixes, live recordings, nightcore and every other kind of version in your library." className="pb-0" />
+      <p className="text-sm">
+        <Link href="/library/missing-originals" className="underline underline-offset-4">
+          Versions whose original is missing
+        </Link>
+      </p>
       {types.isPending ? (
         <ListSkeleton rows={3} />
       ) : types.isError ? (

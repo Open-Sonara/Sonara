@@ -60,6 +60,10 @@ export function evidenceWords(evidence: unknown, method?: string | null): string
     out.push(`Matches by sound once the change is undone (${changeWords(a.transform, a.ratio, a.semitones)}${typeof a.score === "number" ? `, ${Math.round(a.score * 100)}%` : ""})`);
   }
   if ((e.musicbrainz || method === "musicbrainz") && !e.musicbrainz_link && !e.musicbrainz_work_id) out.push("MusicBrainz links them");
+  // Phase 33: links made when an original (or another version) arrived, or was found in the library.
+  if (method === "acquired_original") out.push("Acquired as its original");
+  else if (method === "library_original") out.push("Found in the library as its original");
+  else if (method === "acquired_version") out.push("Acquired as another version of it");
   if (out.length === 0 && (method === "title" || e.title)) out.push("Only the title matches");
   else if (e.title && typeof e.title === "string" && !e.mashup_title) out.unshift(`Same song title (“${e.title}”)`);
   if (e.text_only && out.length > 0) out.push("Only text so far, so it waits for review");

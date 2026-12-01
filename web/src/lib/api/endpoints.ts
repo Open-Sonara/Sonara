@@ -277,6 +277,9 @@ import type {
   WishlistEntry,
   FollowedArtist,
   OriginalInfo,
+  MissingOriginalsPage,
+  MissingOriginalAction,
+  MissingOriginalActionResult,
   DiscoveryCandidate,
   AcquisitionRule,
   AcquisitionRuleKind,
@@ -1176,9 +1179,17 @@ export const discoveryApi = {
   unfollow: (id: string) => api.delete<void>(`/me/following/${enc(id)}`),
   original: (trackId: string) => api.get<OriginalInfo>(`/tracks/${enc(trackId)}/original`),
   searchOriginal: (trackId: string) => api.post<OriginalInfo>(`/tracks/${enc(trackId)}/original/search`),
-  originalAction: (trackId: string, action: "wishlist" | "acquire" | "dismiss" | "always", candidateId?: string) =>
+  originalAction: (trackId: string, action: "wishlist" | "acquire" | "dismiss" | "always" | "confirm" | "reject" | "ignore" | "unignore", candidateId?: string) =>
     api.post<OriginalInfo>(`/tracks/${enc(trackId)}/original/action`, { action, candidate_id: candidateId ?? null }),
   externalVersions: (trackId: string) => api.get<ItemList<DiscoveryCandidate>>(`/tracks/${enc(trackId)}/versions/external`),
+  /** Phase 33: search the services now for other versions of a track's song (for you). */
+  searchVersions: (trackId: string, body: { version_types?: string[]; limit?: number } = {}) =>
+    api.post<ItemList<DiscoveryCandidate>>(`/tracks/${enc(trackId)}/versions/search`, body),
+  /** Phase 33: versions whose original isn't in the library (§48.12). */
+  missingOriginals: (query: { status?: string; version_type?: string; q?: string; limit?: number; offset?: number } = {}) =>
+    api.get<MissingOriginalsPage>("/library/missing-originals", { query }),
+  missingOriginalsAction: (trackIds: string[], action: MissingOriginalAction) =>
+    api.post<ItemList<MissingOriginalActionResult>>("/library/missing-originals/actions", { track_ids: trackIds, action }),
   /** Phase 27: which services can feed Discover, and which signals (languages, eras…) an enabled one supplies. */
   sources: () => api.get<DiscoverySources>("/discover/external/sources"),
   recordingVideos: (recordingId: string) => api.get<RecordingVideos>(`/discover/external/recordings/${enc(recordingId)}/videos`),

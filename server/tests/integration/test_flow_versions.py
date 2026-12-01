@@ -217,22 +217,19 @@ def test_link_assign_and_review_actions(lib: dict[str, Any], db: Session, client
 
 def test_find_versions_on_music_services(lib: dict[str, Any], db: Session, dispatched: list[Any],  # noqa: F811
                                          monkeypatch: pytest.MonkeyPatch) -> None:  # fmt: skip
-    from sonara.services.external_discovery import originals
+    from sonara.services.external_discovery import reverse
 
     admin: ApiClient = lib["admin"]
     ids = lib["ids"]
-    if not hasattr(originals, "find_versions"):
-        # Without reverse discovery's per-track search, asking for it fails clearly (listing still works).
-        missing = one_action(admin, dispatched, "action.discover.find_versions", track_id=str(ids["original"]),
-                             search=True)  # fmt: skip
-        assert missing["state"] == "failed" and missing["error"]["code"] == "unavailable"
     calls: list[dict[str, Any]] = []
 
-    def find_versions(db: Session, track: Track, *, user: User | None, limit: int) -> list[Any]:
-        calls.append({"track": track.id, "user": user.id if user else None, "limit": limit})
+    def find_versions(
+        db: Session, track: Track, *, user: User, limit: int = 20, types: Any = None
+    ) -> list[Any]:
+        calls.append({"track": track.id, "user": user.id, "limit": limit})
         return [object(), object()]
 
-    monkeypatch.setattr(originals, "find_versions", find_versions, raising=False)
+    monkeypatch.setattr(reverse, "find_versions", find_versions)
     step = one_action(admin, dispatched, "action.discover.find_versions", track_id=str(ids["original"]),
                       version_types=[], search=True, limit=5)  # fmt: skip
     assert step["state"] == "completed", step

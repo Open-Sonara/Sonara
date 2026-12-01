@@ -593,9 +593,14 @@ class DiscoverySettings(_Group):
     """External discovery: music from enabled providers that isn't in the library yet. Suggestions are refreshed
     every ``refresh_hours`` for people who listened recently (and on request). ``hidden_gem_fans`` is the fan count
     under which an artist counts as a hidden gem; ``new_release_days`` how recent a release must be. With
-    ``originals_enabled``, missing originals of alternative versions are searched (``originals_per_run`` at a time).
-    ``auto_acquire_quota_gb`` caps the storage that automatic acquisitions (rules and automatic originals) may use
-    in the library; 0 turns automatic acquisition off."""
+    ``originals_enabled``, missing originals of alternative versions are searched (``originals_per_run`` at a time,
+    the ones searched longest ago first). ``auto_acquire_quota_gb`` caps the storage that automatic acquisitions
+    (rules and automatic originals) may use in the library; 0 turns automatic acquisition off.
+
+    Phase 33: ``default_original_mode`` and ``default_original_overrides`` apply to people who never chose their
+    own; automatic actions on originals and other versions need at least ``min_confidence_floor`` (people may ask
+    for more, not less); ``max_auto_per_day`` / ``max_auto_per_week`` cap each person's automatic acquisitions of
+    originals and other versions (their own limits can't exceed them)."""
 
     enabled: bool = True
     refresh_hours: int = Field(default=24, ge=1, le=24 * 14)
@@ -604,6 +609,20 @@ class DiscoverySettings(_Group):
     originals_enabled: bool = True
     originals_per_run: int = Field(default=100, ge=1, le=1000)
     auto_acquire_quota_gb: int = Field(default=25, ge=0, le=100_000)  # Phase 27
+    default_original_mode: Literal["disabled", "suggest", "ask", "wishlist", "auto"] = "suggest"
+    default_original_overrides: dict[str, Literal["disabled", "suggest", "ask", "wishlist", "auto"]] = Field(
+        default_factory=dict
+    )
+    min_confidence_floor: float = Field(default=0.7, ge=0.5, le=1.0)
+    max_auto_per_day: int = Field(default=10, ge=0, le=200)
+    max_auto_per_week: int = Field(default=40, ge=0, le=1000)
+
+    @field_validator("default_original_overrides")
+    @classmethod
+    def _override_keys(cls, value: dict[str, str]) -> dict[str, str]:
+        if len(value) > 40 or any(not re.fullmatch(r"[a-z0-9_]{1,32}", k) for k in value):
+            raise ValueError("version type slugs (letters, digits and _), at most 40")
+        return value
 
 
 class CompilationSettings(_Group):

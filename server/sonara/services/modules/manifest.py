@@ -130,7 +130,7 @@ HOOK_EVENTS: dict[str, tuple[str, str]] = {
     # Phase 33 (recording relationships)
     "track.alternative_imported": ("system", "library:read"),
     "track.original_discovered": ("system", "library:read"),
-    "track.alternative_version_discovered": ("system", "library:read"),
+    "track.alternative_version_discovered": ("user", "library:read"),
     "track.relationship_established": ("system", "library:read"),
     "track.relationship_review_requested": ("system", "library:read"),
     "album.added": ("system", "library:read"),

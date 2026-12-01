@@ -225,6 +225,7 @@ export const DESTINATION_ROUTES: Record<string, string> = {
   playlists: "/playlists",
   versions: "/versions",
   "version-review": "/library/version-review",
+  "missing-originals": "/library/missing-originals",
   compilations: "/compilations",
   discover: "/discover",
   history: "/recent",

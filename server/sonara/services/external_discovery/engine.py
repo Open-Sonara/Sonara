@@ -120,7 +120,8 @@ def preferences(db: Session, user: User | uuid.UUID) -> UserDiscoveryPreferences
                                                                original_mode="suggest", original_overrides={},
                                                                reverse_enabled=False, reverse_types=[],
                                                                reverse_max_per_composition=3, auto_per_day=5,
-                                                               min_confidence=0.8)  # fmt: skip
+                                                               min_confidence=0.8, auto_per_week=20,
+                                                               reverse_acquire=False, original_chosen=False)  # fmt: skip
 
 
 # --- external recordings ---------------------------------------------------------------------------------------

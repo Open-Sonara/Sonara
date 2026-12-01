@@ -157,14 +157,15 @@ for _event, _label, _group, _payload, _description in (
      "recording, after detection (Track imported fires before detection has run)."),
     ("track.original_discovered", "Original recording discovered", LIBRARY,
      {"track_id": T, "candidate.title": T, "candidate.artist": T, "candidate.provider": T,
-      "candidate.external_id": T, "confidence": N, "resolved": B},
-     "Original-recording discovery identified the original of a version on a music service (resolved is true when "
-     "the original is now in the library)."),
+      "candidate.external_id": T, "candidate.recording_id": T, "confidence": N, "resolved": B,
+      "original_track_id": T},
+     "Original-recording discovery found a candidate for a version's original on a music service (resolved false), "
+     "or the original arrived in the library and was linked (resolved true, with original_track_id)."),
     ("track.alternative_version_discovered", "New alternative version discovered", LIBRARY,
      {"track_id": T, "candidate.title": T, "candidate.artist": T, "candidate.provider": T,
       "candidate.external_id": T, "version_types": L, "confidence": N},
      "Reverse discovery found another version (cover, remix, nightcore…) of a recording in the library on a music "
-     "service."),
+     "service for the first time; track_id is the original in the library."),
     ("track.relationship_established", "Recording relationship established", LIBRARY,
      {"track_id": T, "relationship_id": T, "kind": T, "composition_id": T, "related_track_id": T,
       "original_track_id": T, "confidence": N, "origin": T, "method": T, "how": T},

@@ -296,7 +296,7 @@
       "needs": "library:read"
     },
     "track.alternative_version_discovered": {
-      "scope": "system",
+      "scope": "user",
       "needs": "library:read"
     },
     "track.relationship_established": {
