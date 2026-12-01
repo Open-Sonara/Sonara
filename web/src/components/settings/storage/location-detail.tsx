@@ -53,6 +53,7 @@ import { hasErrors } from "@/lib/utils/validation";
 import { SettingsSection } from "../settings-section";
 import { ColumnChart } from "./column-chart";
 import { probeAudio } from "./direct-check";
+import { GatewaySettings } from "./gateway-settings";
 import { OptionsForm, WhereForm } from "./location-fields";
 import { Fact, HealthChip, Segmented, StorageNotice, TestReportView, UsageBar, useStorageFlavors } from "./storage-parts";
 
@@ -336,7 +337,7 @@ function DirectCheck({ location }: { location: StorageLocation }) {
     }
   };
   const allowed = Boolean(checkedOrigin && origins.data?.origins.includes(checkedOrigin));
-  const streamsDirectly = location.enabled && location.streaming_mode !== "proxied";
+  const streamsDirectly = location.enabled && (location.streaming_mode === "direct" || location.streaming_mode === "auto");
   const value = cspMediaOriginsValue(checkedOrigin ? [checkedOrigin] : []);
   const canCors = location.capabilities.cors_config === true && location.mode !== "read_only";
   return (
@@ -370,7 +371,9 @@ function DirectCheck({ location }: { location: StorageLocation }) {
             <p className="text-sm">Sonara doesn’t list this provider’s address yet. Test the location’s connection, then reload the page and check again.</p>
           ) : (
             <p className="text-sm">
-              {location.enabled
+              {location.enabled && location.streaming_mode === "gateway"
+                ? "This location streams through the cloud gateway, so players never load from the provider’s own address and it isn’t allowed. Choose direct or automatic streaming above and save if you want direct playback instead. Reload the page afterwards."
+                : location.enabled
                 ? "This location streams through Sonara, so its address isn’t allowed. Choose direct or automatic streaming above and save; Sonara then allows the address. Reload the page afterwards."
                 : "The location is off, so its address isn’t allowed. Turn it on and choose direct or automatic streaming; Sonara then allows the address. Reload the page afterwards."}
             </p>
@@ -426,7 +429,16 @@ function StreamingTab({ location }: { location: StorageLocation }) {
           save.mutate();
         }}
       >
-        <OptionsForm kind={kind} flavor={undefined} capabilities={location.capabilities} options={options} onChange={setOptions} errors={errors.urlExpiryS ? { urlExpiryS: errors.urlExpiryS } : {}} sections={["streaming"]} />
+        <OptionsForm
+          kind={kind}
+          flavor={undefined}
+          capabilities={location.capabilities}
+          options={options}
+          onChange={setOptions}
+          errors={errors.urlExpiryS ? { urlExpiryS: errors.urlExpiryS } : {}}
+          sections={["streaming"]}
+          gateway={kind === "s3" ? { configured: Boolean(location.gateway?.secret) } : undefined}
+        />
         {kind === "s3" && (
           <div className="flex justify-end">
             <Button type="submit" disabled={!dirty || save.isPending}>
@@ -445,6 +457,7 @@ function StreamingTab({ location }: { location: StorageLocation }) {
         </StorageNotice>
       )}
       {kind === "s3" && location.capabilities.presigned_urls !== false && <DirectCheck location={location} />}
+      {kind === "s3" && <GatewaySettings key={location.gateway?.secret?.id ?? "none"} location={location} onSaved={(l) => update(l)} />}
     </div>
   );
 }

@@ -95,7 +95,8 @@ def get_track(track_id: uuid.UUID, db: DB, user: Viewer) -> TrackOut:
     "/tracks/{track_id}/stream",
     response_class=FileResponse,
     responses={200: {"content": {"audio/*": {}}}, 206: {"description": "Partial content"},
-               307: {"description": "Direct streaming: a short-lived link to the file on its storage location"}},
+               307: {"description": "Direct streaming (a short-lived link to the file on its storage location) or the "
+                                    "location's cloud gateway (a playback token)"}},
 )  # fmt: skip
 def stream_track(
     track_id: uuid.UUID,
@@ -115,8 +116,8 @@ def stream_track(
 
     ``formats`` lists the codecs the client can play (``flac,opus,aac,mp3``); without it the common browser set
     is assumed. ``X-Sonara-Transcoded`` names the codec and bitrate of a transcode. Files on remote storage stream
-    through Sonara with range support, or answer ``307`` to a short-lived link when their location streams direct
-    (``proxy=1`` prevents that); ``503 media_unavailable`` / ``409 media_archived`` when no copy can be read.
+    through Sonara with range support, or answer ``307`` to a short-lived link when their location streams direct,
+    or to the location's cloud gateway with a playback token (``proxy=1`` prevents both); ``503 media_unavailable`` / ``409 media_archived`` when no copy can be read.
     """
     track = browse.get_track(db, track_id)
     from sonara.services.compilations import service as compilations
@@ -152,7 +153,9 @@ class StreamInfoOut(Schema):
     sample_rate_hz: int | None
     reason: str
     # Phase 31, only on servers with an enabled remote storage location (left out otherwise, as before):
-    delivery: Literal["local", "cached", "proxied", "direct"] | None = Field(default=None, exclude_if=_absent)
+    delivery: Literal["local", "cached", "proxied", "direct", "gateway"] | None = Field(
+        default=None, exclude_if=_absent
+    )
     availability: Literal["available", "cached", "unavailable", "archived", "missing"] | None = Field(
         default=None, exclude_if=_absent
     )

@@ -532,8 +532,15 @@ export function validateOptions(options: OptionsDraft, kind: StorageKind): Field
   return errors;
 }
 
-/** Streaming choices for a location: direct needs signed links, which this server and module adapters don't have. */
-export function streamingChoices(kind: StorageKind, capabilities: { presigned_urls?: boolean } | readonly string[] | null | undefined): { mode: StreamingMode; available: boolean; reason: string | null }[] {
+/**
+ * Streaming choices for a location: direct needs signed links, which this server and module adapters don't have.
+ * `gateway` (an existing S3 location's Streaming tab only) adds the cloud gateway, available once it's set up.
+ */
+export function streamingChoices(
+  kind: StorageKind,
+  capabilities: { presigned_urls?: boolean } | readonly string[] | null | undefined,
+  gateway?: { configured: boolean },
+): { mode: StreamingMode; available: boolean; reason: string | null }[] {
   const presign = Array.isArray(capabilities) ? capabilities.includes("presigned_urls") : Boolean((capabilities as { presigned_urls?: boolean } | null | undefined)?.presigned_urls);
   const reason =
     kind === "local"
@@ -543,7 +550,15 @@ export function streamingChoices(kind: StorageKind, capabilities: { presigned_ur
         : presign
           ? null
           : "This provider doesn’t make signed links, so it streams through Sonara.";
-  return (["proxied", "direct", "auto"] as const).map((mode) => ({ mode, available: mode === "proxied" || reason === null, reason: mode === "proxied" ? null : reason }));
+  const choices: { mode: StreamingMode; available: boolean; reason: string | null }[] = (["proxied", "direct", "auto"] as const).map((mode) => ({
+    mode,
+    available: mode === "proxied" || reason === null,
+    reason: mode === "proxied" ? null : reason,
+  }));
+  if (gateway && kind === "s3") {
+    choices.push({ mode: "gateway", available: gateway.configured, reason: gateway.configured ? null : "Set up the cloud gateway below first." });
+  }
+  return choices;
 }
 
 function cleanPricing(p: OptionsDraft["pricing"]): Pricing {

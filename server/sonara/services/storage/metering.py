@@ -454,7 +454,10 @@ def capabilities(db: Session, location: StorageLocation) -> dict[str, Any]:
     caps = registry.capabilities_for(db, location, provider)
     mode = location.streaming_mode
     can_sign = not local and Capability.PRESIGNED_URLS in caps
-    gateway_option = (getattr(location, "options", None) or {}).get("gateway")
+    gateway_option = (getattr(location, "options", None) or {}).get("gateway") or {}
+    gateway_option = (
+        gateway_option if gateway_option.get("credential_id") else None
+    )  # set up: an address and a secret
     direct = _entry(available=can_sign, enforcement="estimated", metering="estimated", revocable=False,
                     active=can_sign and mode in ("direct", "auto"), server_bandwidth=False, note=DIRECT_NOTE)  # fmt: skip
     proxied = _entry(available=True, enforcement="strict", metering="exact", revocable=True,

@@ -476,10 +476,10 @@ def test_capability_matrix(admin: ApiClient, db: Session, moto_s3: str) -> None:
     assert caps["gateway"] is None
     location = db.get(StorageLocation, uuid.UUID(made["location"]["id"]))
     assert location is not None
-    location.options = {
-        "gateway": {"url": "https://gw.example", "credential_id": None}
-    }  # the gateway builder's option
+    location.options = {"gateway": {"url": "https://gw.example", "credential_id": None}}  # address, no secret yet
     location.streaming_mode = "gateway"
+    assert metering.capabilities(db, location)["gateway"] is None  # not set up: no gateway entry
+    location.options = {"gateway": {"url": "https://gw.example", "credential_id": str(uuid.uuid4())}}
     with_gateway = metering.capabilities(db, location)
     assert with_gateway["gateway"]["enforcement"] == "strict" and with_gateway["effective"] == "strict"
     db.rollback()

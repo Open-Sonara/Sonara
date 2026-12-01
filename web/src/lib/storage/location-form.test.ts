@@ -319,6 +319,15 @@ describe("options and location bodies", () => {
     expect(streamingChoices("module", null)[1].reason).toMatch(/Module storage/);
     expect(streamingChoices("local", null)[1].reason).toMatch(/always streamed by Sonara/);
   });
+
+  it("offers the cloud gateway on an existing S3 location only, available once it's set up", () => {
+    expect(streamingChoices("s3", { presigned_urls: true }).map((c) => c.mode)).toEqual(["proxied", "direct", "auto"]);
+    const notYet = streamingChoices("s3", { presigned_urls: true }, { configured: false }).find((c) => c.mode === "gateway");
+    expect(notYet).toEqual({ mode: "gateway", available: false, reason: "Set up the cloud gateway below first." });
+    const ready = streamingChoices("s3", { presigned_urls: false }, { configured: true }).find((c) => c.mode === "gateway");
+    expect(ready?.available).toBe(true);
+    expect(streamingChoices("local", null, { configured: true }).some((c) => c.mode === "gateway")).toBe(false);
+  });
 });
 
 describe("wizard steps", () => {

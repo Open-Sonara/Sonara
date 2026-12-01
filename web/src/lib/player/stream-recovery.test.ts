@@ -33,6 +33,12 @@ describe("what the player does when a stream fails", () => {
     expect(decideRecovery(facts({ started: true, attempts: 2 }))).toEqual({ kind: "fail" });
   });
 
+  it("treats a cloud gateway stream like a direct one: a new playback link once it started, else through Sonara", () => {
+    expect(decideRecovery(facts({ delivery: "gateway" }))).toEqual({ kind: "proxy" });
+    expect(decideRecovery(facts({ delivery: "gateway", started: true }))).toEqual({ kind: "reload" });
+    expect(decideRecovery(facts({ delivery: "gateway", started: true, attempts: 1 }))).toEqual({ kind: "proxy" });
+  });
+
   it("reconnects a proxied stream that dropped once", () => {
     expect(decideRecovery(facts({ delivery: "proxied", started: true }))).toEqual({ kind: "reload" });
     expect(decideRecovery(facts({ delivery: "proxied", started: false }))).toEqual({ kind: "fail" });

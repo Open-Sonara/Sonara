@@ -23,7 +23,7 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.orm import Session
 
 from sonara.core.config import get_settings
@@ -346,6 +346,10 @@ def _validate_location(db: Session, location: StorageLocation, provider: Storage
         location.storage_class = location.storage_class.upper()
     if location.quota_bytes is not None and location.quota_bytes <= 0:
         location.quota_bytes = None
+    if location.streaming_mode == "gateway":
+        from sonara.services.storage import gateway
+
+        gateway.check_mode(db, location, provider)
 
 
 # --- providers ----------------------------------------------------------------------------------------------------
@@ -583,6 +587,11 @@ def update_location(
         )
     where_before = tuple(getattr(location, k) for k in WHERE_FIELDS)
     changed = _apply_location_fields(location, changes)
+    if "gateway" in changes:  # the cloud gateway (Phase 34): its address and secret, or None to remove it
+        from sonara.services.storage import gateway
+
+        changed += gateway.configure(db, location, provider, changes["gateway"], actor=actor,
+                                     ip_address=ip_address)  # fmt: skip
     _validate_location(db, location, provider)
     if tuple(getattr(location, k) for k in WHERE_FIELDS) != where_before:
         refs = references(db, location)
@@ -635,6 +644,9 @@ def delete_location(
                        details={"references": refs})  # fmt: skip
     # Deleted media_asset_locations rows (history) don't block the delete; drop them with the location.
     db.execute(delete(MediaAssetLocation).where(MediaAssetLocation.location_id == location.id))
+    from sonara.services.storage import gateway
+
+    gateway.forget_location(db, location)
     audit.record(db, "storage.location.delete", actor=actor, target_type="storage_location", target_id=location.id,
                  ip_address=ip_address, details={"name": location.name})  # fmt: skip
     _forget_location(location)
@@ -1094,10 +1106,20 @@ def configure_cors(
 
 
 def media_origins(db: Session) -> list[str]:
-    """Origins direct streaming sends browsers to: the web server adds them to the page's Content Security Policy."""
+    """Origins direct streaming and cloud gateways send browsers to: the web server adds them to the page's Content
+    Security Policy."""
+    from sonara.services.storage import gateway
+
     origins: set[str] = set()
-    for location in db.scalars(select(StorageLocation).where(StorageLocation.enabled.is_(True),
-                                                             StorageLocation.streaming_mode.in_(("direct", "auto")))):  # fmt: skip
+    # one query, as before: locations that stream direct, and (Phase 34) those with a cloud gateway set up
+    for location in db.scalars(select(StorageLocation).where(
+            StorageLocation.enabled.is_(True),
+            or_(StorageLocation.streaming_mode.in_(("direct", "auto")), StorageLocation.options.has_key("gateway")))):  # fmt: skip
+        gateway_origin = gateway.origin_of(location)
+        if gateway_origin:
+            origins.add(gateway_origin)
+        if location.streaming_mode not in ("direct", "auto"):
+            continue
         try:
             adapter = registry.raw_adapter(db, location)
             if not adapter.supports(Capability.PRESIGNED_URLS):

@@ -11,7 +11,8 @@ export type AddressingStyle = "auto" | "path" | "virtual";
 export type LocationPurpose = "library" | "general";
 export type LocationMode = "read_write" | "read_only";
 export type StorageTier = "hot" | "warm" | "cold" | "archive";
-export type StreamingMode = "proxied" | "direct" | "auto";
+/** "gateway" (Phase 34): through the location's cloud gateway, which enforces transfer limits strictly. */
+export type StreamingMode = "proxied" | "direct" | "auto" | "gateway";
 export type CachePreference = "default" | "always" | "never";
 export type HealthStatus = "unknown" | "healthy" | "degraded" | "unavailable";
 export type Availability = "available" | "cached" | "unavailable" | "archived" | "missing";
@@ -233,9 +234,39 @@ export interface StorageLocation {
   usage_checked_at: ISODateTime | null;
   library_root: { id: UUID; name: string } | null;
   events: { enabled: boolean; configured: boolean };
+  /** Phase 34: the cloud gateway, when one is set up (absent on older servers). */
+  gateway?: LocationGateway | null;
   last_test_at: ISODateTime | null;
   last_test_ok: boolean | null;
   created_at: ISODateTime;
+}
+
+/** A gateway secret as the API shows it: never the secret, only a fingerprint and dates. */
+export interface GatewaySecret {
+  id: UUID;
+  fingerprint: string | null;
+  set_at: ISODateTime | null;
+  last_used_at: ISODateTime | null;
+}
+
+export interface LocationGateway {
+  /** The Worker's https address. */
+  url: string;
+  secret: GatewaySecret | null;
+  /** Still accepted during a rotation, until it's retired. */
+  previous_secret: GatewaySecret | null;
+  /** 0: no limit from this setting. */
+  max_streams_per_user: number;
+  /** What the Worker's settings need (wrangler.toml). */
+  worker: { location_id: UUID; bucket: string | null; key_prefix: string };
+}
+
+/** `PATCH /storage/locations/{id}` `gateway`: `secret` is write-only; null removes the gateway. */
+export interface GatewayIn {
+  url: string;
+  secret?: string;
+  retire_previous?: boolean;
+  max_streams_per_user?: number;
 }
 
 export interface LocationIn {
@@ -260,6 +291,9 @@ export interface LocationIn {
   pricing?: Pricing;
   thresholds?: Thresholds;
 }
+
+/** The body of `PATCH /storage/locations/{id}`. */
+export type LocationPatch = Partial<Omit<LocationIn, "provider_id">> & { gateway?: GatewayIn | null };
 
 export interface TestStep {
   key: string;

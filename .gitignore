@@ -41,6 +41,11 @@ playwright-report/
 test-results/
 blob-report/
 
+# Cloud gateway (deploy/cloud-gateway): the filled-in wrangler.toml and wrangler's local state and secrets
+deploy/cloud-gateway/wrangler.toml
+deploy/cloud-gateway/.wrangler/
+deploy/cloud-gateway/.dev.vars
+
 # Local runtime data
 /data/
 /downloads/

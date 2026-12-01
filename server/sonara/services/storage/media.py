@@ -883,7 +883,7 @@ def rewrite_file[T](db: Session, audio: AudioFile, edit: Callable[[Path], T]) ->
 # whose provider is down, whose object is archived or gone, is skipped for the next one.
 
 MIN_URL_EXPIRY_S, MAX_URL_EXPIRY_S = 30, 604800
-Delivery = Literal["local", "cached", "proxied", "direct"]
+Delivery = Literal["local", "cached", "proxied", "direct", "gateway"]
 
 
 @dataclass(frozen=True)
@@ -919,6 +919,14 @@ def _playable(audio: AudioFile, formats: Collection[str] | None) -> bool:
     from sonara.services.library.streaming import BROWSER_PLAYABLE
 
     return audio.codec in (formats if formats is not None else BROWSER_PLAYABLE)
+
+
+def gateway_allowed(copy: Copy) -> bool:
+    """Whether a remote copy streams through its location's cloud gateway (the caller has ruled out transcoding
+    and ``proxy=1``). Reads the location row only."""
+    from sonara.services.storage import gateway
+
+    return copy.remote and copy.readable and gateway.streams_through(copy.location)
 
 
 def direct_allowed(
@@ -958,13 +966,16 @@ def stream_object(
     meter: Any = None,
 ) -> Any:
     """One remote object as a response: a ``307`` to a temporary link when the location streams direct (GET only;
-    ``allow_direct`` False for ``proxy=1``), otherwise proxied with ranges. Raises :class:`StorageError` when the
-    object can't be read, before anything is sent. With a ``meter`` (``metering.Meter``), a signed link records its
-    estimated transfer and a proxied stream the bytes that reached the client."""
+    ``allow_direct`` False for ``proxy=1``), a ``307`` to its cloud gateway with a playback token when it streams
+    through one (Phase 34), otherwise proxied with ranges. Raises :class:`StorageError` when the object can't be
+    read, before anything is sent. With a ``meter`` (``metering.Meter``), a signed link records its estimated
+    transfer and a proxied stream the bytes that reached the client."""
     from starlette.responses import RedirectResponse
 
-    from sonara.services.storage import proxy
+    from sonara.services.storage import gateway, proxy
 
+    if allow_direct and request.method == "GET" and gateway.streams_through(location):
+        return gateway.redirect(db, location, key, request, user=user, media_type=media_type, size=size)
     adapter = registry.adapter_for(db, location, foreground=True)
     if (
         allow_direct
@@ -1242,6 +1253,7 @@ __all__ = [
     "direct_mode",
     "fetch_to",
     "free_bytes",
+    "gateway_allowed",
     "invalidate_remote_flag",
     "is_remote_root",
     "local_file",

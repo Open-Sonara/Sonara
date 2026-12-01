@@ -1,0 +1,16 @@
+{
+  "name": "sonara-cloud-gateway",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Sonara's optional cloud gateway: a Cloudflare Worker that streams media from a private R2 bucket within Sonara's transfer limits.",
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "main": "src/index.js",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test \"test/*.test.js\"",
+    "deploy": "wrangler deploy"
+  }
+}

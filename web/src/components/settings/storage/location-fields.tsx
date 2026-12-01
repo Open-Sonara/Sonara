@@ -630,6 +630,7 @@ export function OptionsForm({
   onChange,
   errors,
   sections = ["placement", "content", "streaming", "limits", "costs"],
+  gateway,
 }: {
   kind: StorageKind;
   flavor: Flavor | undefined;
@@ -638,12 +639,14 @@ export function OptionsForm({
   onChange: (updater: (o: OptionsDraft) => OptionsDraft) => void;
   errors: FieldErrors;
   sections?: ("placement" | "content" | "streaming" | "limits" | "costs")[];
+  /** An existing location's Streaming tab: offer the cloud gateway (available once it's set up). */
+  gateway?: { configured: boolean };
 }) {
   const set = <K extends keyof OptionsDraft>(key: K, value: OptionsDraft[K]) => onChange((o) => ({ ...o, [key]: value }));
   const setPricing = <K extends keyof OptionsDraft["pricing"]>(key: K, value: OptionsDraft["pricing"][K]) => onChange((o) => ({ ...o, pricing: { ...o.pricing, [key]: value } }));
   const setThreshold = <K extends keyof OptionsDraft["thresholds"]>(key: K, value: OptionsDraft["thresholds"][K]) => onChange((o) => ({ ...o, thresholds: { ...o.thresholds, [key]: value } }));
   const types = routableContentTypes(kind);
-  const choices = streamingChoices(kind, capabilities as never);
+  const choices = streamingChoices(kind, capabilities as never, gateway);
   const classes = flavor?.storage_classes ?? [];
   const show = new Set(sections);
   return (
@@ -747,7 +750,7 @@ export function OptionsForm({
                   disabled: !c.available,
                 }))}
               />
-              <FormField label="Signed link lifetime" error={errors.urlExpiryS} hint={`How long a direct link works, ${URL_EXPIRY_MIN}–${URL_EXPIRY_MAX.toLocaleString("en-US")} seconds. The player asks for a new one when a link expires.`}>
+              <FormField label="Signed link lifetime" error={errors.urlExpiryS} hint={`How long a direct link or a gateway playback link works, ${URL_EXPIRY_MIN}–${URL_EXPIRY_MAX.toLocaleString("en-US")} seconds. The player asks for a new one when a link expires.`}>
                 {(c) => <NumberInput {...c} value={options.urlExpiryS} onValueChange={(v) => set("urlExpiryS", v)} suffix="seconds" className="sm:max-w-56" />}
               </FormField>
             </>

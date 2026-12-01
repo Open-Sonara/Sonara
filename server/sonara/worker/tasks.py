@@ -520,9 +520,10 @@ def storage_health_task(entity_id: str | None = None) -> int:
 @celery_app.task(name="storage.usage_flush", queue="default")
 def storage_usage_flush(entity_id: str | None = None) -> int:
     """Move the storage request and byte counters from Redis into storage_usage_records, transfer counters into
-    transfer_usage_records and the cache's buffered accesses into cache_entries; then evaluate the storage budget
-    (nothing on servers without remote locations or budget settings)."""
-    from sonara.services.storage import budgets, cache, metering, usage
+    transfer_usage_records and the cache's buffered accesses into cache_entries; settle cloud gateway tokens whose
+    final report never came; then evaluate the storage budget (nothing on servers without remote locations or budget
+    settings)."""
+    from sonara.services.storage import budgets, cache, gateway, media, metering, usage
 
     def run() -> int:
         with session_scope() as db:
@@ -531,6 +532,9 @@ def storage_usage_flush(entity_id: str | None = None) -> int:
             flushed += metering.flush(db)
         with session_scope() as db:
             cache.flush_access(db)
+        with session_scope() as db:
+            if media.remote_enabled(db):  # gateways need a remote location: local-only servers skip this
+                gateway.sweep(db)
         with session_scope() as db:
             budgets.evaluate(db)
         return flushed
