@@ -72,6 +72,7 @@ def test_ensure_system_schedules_is_idempotent(db: Session) -> None:
         "storage.multipart_cleanup",
         "storage.usage_flush",
         "storage.usage_refresh",
+        "storage.variants",
         "versions.detect",
         "videos.scan",
         "wishlist.reconcile",

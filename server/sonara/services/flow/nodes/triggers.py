@@ -305,6 +305,10 @@ for _event, _label, _group, _payload, _description in (
      {"asset_type": T, "asset_id": T, "track_id": T, "location.id": T, "location.name": T, "result": T, "detail": T},
      "A stored copy of a file didn't match its checksum (result mismatch), was missing (missing) or couldn't be "
      "checked (error)."),
+    ("storage.variant_generated", "Streaming variant made", SYSTEM,
+     {"track_id": T, "audio_file_id": T, "profile": T, "location_id": T},
+     "A stored streaming variant (a reusable transcode, such as Opus 128 kbps for remote playback) was made for a "
+     "track's file. location_id is empty when it's kept on this server."),
 ):  # fmt: skip
     describe_event(_event, _label, _group, _payload, _description, resolves=_event != "track.removed")
 

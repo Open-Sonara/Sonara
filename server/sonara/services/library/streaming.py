@@ -4,6 +4,11 @@ Files in local libraries are sent with Starlette's ``FileResponse`` (ranges, ETa
 Sonara Storage. Files on remote locations (Phase 31) go through :mod:`sonara.services.storage.media`: a cached copy
 is sent as a file, a remote copy streams direct (a redirect to a short-lived link) or proxied, and copies fail over
 in order. Transcoding a remote file works from the cache or a staged copy.
+
+Phase 34: copies are ordered for where the client is (``core.network.client_network`` and each location's routing
+preference; unchanged while every location is at "allow"), a stored streaming variant is sent instead of an
+on-demand transcode when one is current, and every response carries the stable media key as its strong ``ETag``
+(``If-None-Match`` with it answers ``304`` before any storage is touched).
 """
 
 from __future__ import annotations
@@ -21,7 +26,8 @@ from sqlalchemy.orm import Session
 
 from sonara.core.errors import NotFound, PathNotAllowed, ServiceUnavailable
 from sonara.core.paths import safe_join
-from sonara.models import AudioFile, MediaAssetLocation, StorageLocation, Track, User
+from sonara.models import AudioFile, AudioVariant, MediaAssetLocation, StorageLocation, Track, User
+from sonara.services.library import media_key as keys
 from sonara.services.storage import media
 
 logger = logging.getLogger(__name__)
@@ -141,6 +147,94 @@ def _accept(formats: str | None) -> set[str] | None:
 # --- stream requests ----------------------------------------------------------------------------------------------
 
 
+def request_network(request: Any) -> media.Network | None:
+    """``local`` or ``remote`` for a request's client (None without a request)."""
+    if request is None or not hasattr(request, "headers"):
+        return None
+    from sonara.core.network import client_network
+
+    return client_network(request)
+
+
+def _keyed(response: Any, key: str) -> Any:
+    """Every non-redirect stream response carries the media key (strong ETag and ``X-Sonara-Media-Key``)."""
+    if getattr(response, "status_code", 200) not in (301, 302, 303, 307, 308):
+        response.headers["etag"] = keys.etag(key)
+        response.headers["x-sonara-media-key"] = key
+    return response
+
+
+def _not_modified(key: str, headers: dict[str, str]) -> Any:
+    from starlette.responses import Response
+
+    return Response(status_code=304, headers={"ETag": keys.etag(key), "X-Sonara-Media-Key": key,
+                                              "Cache-Control": headers["Cache-Control"]})  # fmt: skip
+
+
+def variant_targets(
+    db: Session, variant: AudioVariant, network: media.Network | None
+) -> list[media.Copy | Path]:
+    """Where a stored variant can be read, best first for ``network``: its file in this server's variant folder (a
+    ``Path``, ranked like a cached copy: "allow") and its copies on storage locations (healthy ones), ordered by
+    location priority and then by routing preference like the original's copies."""
+    from sonara.services.storage import variants
+
+    found: list[media.Copy] = []
+    for row, location in variants.remote_copies(db, variant):
+        local = media._is_local(db, location)
+        local_path = None
+        if local:
+            if not location.base_path:
+                continue
+            try:
+                local_path = safe_join(Path(location.base_path), row.object_key)
+            except PathNotAllowed:
+                continue
+        found.append(media.Copy(location=location, key=row.object_key, role="secondary", local_path=local_path,
+                                size=row.size_bytes, etag=row.etag, version=row.object_version, archived=False,
+                                preferred=row.preferred_for_streaming,
+                                healthy=local or media._healthy(db, location), copy_id=row.id))  # fmt: skip
+    found = sorted((c for c in found if c.readable), key=lambda c: (c.location.priority, c.location.name))
+    if network is not None:
+        found = media.route_by_network(found, network)
+    path = variants.local_file(variant)
+    if path is None:
+        return list(found)
+    preferred = sum(1 for c in found if network is not None and media.route_rank(c.location, network) == 0)
+    return [*found[:preferred], path, *found[preferred:]]
+
+
+def _serve_variant(db: Session, audio: AudioFile, choice: Any, request: Any, *, user: User, key: str,
+                   network: media.Network | None, allow_direct: bool, headers: dict[str, str]) -> Any:  # fmt: skip
+    """The stored variant for this plan's profile as a response, or None (none current, or none readable now)."""
+    from starlette.responses import FileResponse
+
+    from sonara.services.storage import variants
+    from sonara.services.storage.base import StorageError
+
+    if choice.profile_key is None:
+        return None
+    variant = variants.best_for(db, audio.id, choice.profile_key)
+    if variant is None:
+        return None
+    out = {**headers, "X-Sonara-Transcoded": choice.label, "X-Sonara-Variant": variant.profile_key}
+    for c in variant_targets(db, variant, network):
+        if isinstance(c, Path) or c.local_path is not None:
+            local = c if isinstance(c, Path) else c.local_path
+            if local is not None and local.is_file():
+                return FileResponse(local, media_type=choice.media_type, headers=out,
+                                    content_disposition_type="inline")  # fmt: skip
+            continue
+        try:
+            return media.stream_object(db, c.location, c.key, request, user=user, media_type=str(choice.media_type),
+                                       size=c.size, etag=c.etag, allow_direct=allow_direct, headers=out,
+                                       entity_tag=key)  # fmt: skip
+        except StorageError as exc:
+            logger.info("variant copy not streamed; trying the next one",
+                        extra={"variant_id": str(variant.id), "location_id": str(c.location.id), "error": exc.code})  # fmt: skip
+    return None
+
+
 def respond(
     db: Session,
     track: Track,
@@ -152,21 +246,34 @@ def respond(
     formats: str | None = None,
     device_id: uuid.UUID | None = None,
     proxy: bool = False,
+    network: media.Network | None = None,
+    codec: str | None = None,
 ) -> Any:
     """Answer ``GET``/``HEAD /tracks/{id}/stream``: the original (local file, cached copy, direct link or proxied
-    stream), or a cached transcode. ``proxy`` (``?proxy=1``) never redirects."""
+    stream), a stored variant, or a cached transcode. ``proxy`` (``?proxy=1``) never redirects. ``network`` defaults
+    to where the request comes from."""
     from starlette.responses import FileResponse
 
     from sonara.services.library import transcode
+    from sonara.services.storage import variants
 
     audio = primary_file(db, track)
-    found = media.copies(db, audio, purpose="stream")
+    net = network if network is not None else request_network(request)
     accept = _accept(formats)
+    choice = transcode.plan(db, user, audio, quality=quality, bitrate=bitrate, accept=accept, device_id=device_id,
+                            network=net, codec=codec)  # fmt: skip
+    key = keys.media_key(audio, choice.encoding)
     headers = {"Cache-Control": "private, max-age=3600", "Accept-Ranges": "bytes"}
+    if request is not None and keys.not_modified(request.headers.get("if-none-match"), key):
+        return _not_modified(key, headers)
+    found = media.copies(db, audio, purpose="stream", network=net)
+    if choice.transcode:
+        served = _serve_variant(db, audio, choice, request, user=user, key=key, network=net,
+                                allow_direct=not proxy, headers=headers)  # fmt: skip
+        if served is not None:
+            return _keyed(served, key)
     if _local_only(audio, found):
         target = resolve(db, track)
-        choice = transcode.plan(db, user, target.audio_file, quality=quality, bitrate=bitrate, accept=accept,
-                                device_id=device_id)  # fmt: skip
         if choice.transcode:
             try:
                 path = transcode.ensure(target.path, target.audio_file, choice)
@@ -174,19 +281,17 @@ def respond(
                 if target.audio_file.codec not in (accept or BROWSER_PLAYABLE):
                     raise
                 headers["X-Sonara-Transcode-Unavailable"] = "true"  # fall back to the original
+                key = keys.media_key(audio)
             else:
-                headers["X-Sonara-Transcoded"] = f"{choice.codec}; {choice.bitrate_kbps} kbps"
-                return FileResponse(
-                    path, media_type=choice.media_type, headers=headers, content_disposition_type="inline"
-                )
+                if choice.profile_key:
+                    variants.after_transcode(db, audio, choice.profile_key)
+                headers["X-Sonara-Transcoded"] = choice.label
+                return _keyed(FileResponse(path, media_type=choice.media_type, headers=headers,
+                                           content_disposition_type="inline"), key)  # fmt: skip
         # FileResponse implements single and multi-range requests (206) and If-Range/ETag handling.
-        return FileResponse(
-            target.path, media_type=target.media_type, headers=headers, content_disposition_type="inline"
-        )
+        return _keyed(FileResponse(target.path, media_type=target.media_type, headers=headers,
+                                   content_disposition_type="inline"), key)  # fmt: skip
 
-    choice = transcode.plan(
-        db, user, audio, quality=quality, bitrate=bitrate, accept=accept, device_id=device_id
-    )
     if choice.transcode:
         transcoded = transcode.cached(audio, choice)
         try:
@@ -197,20 +302,45 @@ def respond(
             if audio.codec not in (accept or BROWSER_PLAYABLE):
                 raise
             headers["X-Sonara-Transcode-Unavailable"] = "true"
+            key = keys.media_key(audio)
         else:
-            headers["X-Sonara-Transcoded"] = f"{choice.codec}; {choice.bitrate_kbps} kbps"
-            return FileResponse(
-                transcoded, media_type=choice.media_type, headers=headers, content_disposition_type="inline"
-            )
-    return media.stream_response(db, audio, request, user=user, formats=accept, allow_direct=not proxy,
-                                 headers=headers, found=found)  # fmt: skip
+            if choice.profile_key:
+                variants.after_transcode(db, audio, choice.profile_key)
+            headers["X-Sonara-Transcoded"] = choice.label
+            return _keyed(FileResponse(transcoded, media_type=choice.media_type, headers=headers,
+                                       content_disposition_type="inline"), key)  # fmt: skip
+    return _keyed(media.stream_response(db, audio, request, user=user, formats=accept, allow_direct=not proxy,
+                                        headers=headers, found=found, entity_tag=key), key)  # fmt: skip
 
 
 @dataclass(frozen=True)
 class DeliveryInfo:
     delivery: media.Delivery
     availability: media.Availability
-    location: StorageLocation
+    location: StorageLocation | None
+    variant: str | None = None
+
+
+def _variant_delivery(db: Session, audio: AudioFile, profile_key: str | None,
+                      network: media.Network | None) -> DeliveryInfo | None:  # fmt: skip
+    from sonara.services.storage import variants
+
+    variant = variants.best_for(db, audio.id, profile_key) if profile_key else None
+    if variant is None:
+        return None
+    from sonara.services.storage import registry
+
+    for c in variant_targets(db, variant, network):
+        if isinstance(c, Path):
+            return DeliveryInfo("local", "available", None, variant.profile_key)
+        if c.local_path is not None:
+            if c.local_path.is_file():
+                return DeliveryInfo("local", "available", c.location, variant.profile_key)
+            continue
+        caps = {str(x) for x in registry.capabilities_for(db, c.location)}
+        direct = media.direct_mode(c.location, playable=True) and "presigned_urls" in caps
+        return DeliveryInfo("direct" if direct else "proxied", "available", c.location, variant.profile_key)
+    return None
 
 
 def delivery(
@@ -219,12 +349,19 @@ def delivery(
     *,
     transcoding: bool,
     formats: Collection[str] | None,
+    network: media.Network | None = None,
+    profile_key: str | None = None,
 ) -> DeliveryInfo:
     """How a stream request would deliver the track, without contacting any provider (the database, the circuit
     state and the cache index only). Raises like a stream request would when nothing can be read: ``404`` for a
-    local file that's gone, :class:`MediaUnavailable` (503, or 409 when archived) otherwise."""
+    local file that's gone, :class:`MediaUnavailable` (503, or 409 when archived) otherwise. ``profile_key``: the
+    plan's variant profile (a current stored variant is what would be sent)."""
     audio = primary_file(db, track)
-    found = media.copies(db, audio, purpose="stream")
+    if transcoding:
+        sent = _variant_delivery(db, audio, profile_key, network)
+        if sent is not None:
+            return sent
+    found = media.copies(db, audio, purpose="stream", network=network)
     if _local_only(audio, found):
         resolve(db, track)
         return DeliveryInfo("local", "available", found[0].location)
@@ -253,7 +390,9 @@ __all__ = [
     "media_type",
     "playability",
     "primary_file",
+    "request_network",
     "resolve",
     "respond",
     "source_file",
+    "variant_targets",
 ]

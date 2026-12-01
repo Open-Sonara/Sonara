@@ -165,6 +165,8 @@ HOOK_EVENTS: dict[str, tuple[str, str]] = {
     "storage.replication_completed": ("system", "events:subscribe"),
     "storage.migration_completed": ("system", "events:subscribe"),
     "storage.integrity_failed": ("system", "events:subscribe"),
+    # Phase 34
+    "storage.variant_generated": ("system", "library:read"),
 }
 
 THEME_COLORS = frozenset({"background", "surface", "surface_alt", "text", "text_muted", "accent", "accent_text",

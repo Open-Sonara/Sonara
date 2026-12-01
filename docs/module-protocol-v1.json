@@ -430,6 +430,10 @@
     "storage.integrity_failed": {
       "scope": "system",
       "needs": "events:subscribe"
+    },
+    "storage.variant_generated": {
+      "scope": "system",
+      "needs": "library:read"
     }
   },
   "capabilities": {

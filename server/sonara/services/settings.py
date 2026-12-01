@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import uuid
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -12,10 +13,11 @@ from sqlalchemy.orm import Session
 
 from sonara.core.config import get_settings
 from sonara.core.errors import NotFound
+from sonara.core.network import DEFAULT_LOCAL_NETWORKS, parse_networks
 from sonara.models import SystemSetting, User
 
 AudioFormat = Literal["flac", "alac", "wav", "opus", "ogg", "m4a", "aac", "mp3"]
-StreamingQuality = Literal["original", "high", "standard", "data_saver"]
+StreamingQuality = Literal["original", "lossless", "high", "standard", "data_saver"]
 SyncFrequency = Literal["hourly", "every_6_hours", "every_12_hours", "daily", "weekly", "manual"]
 
 TEMPLATE_PLACEHOLDERS = frozenset(
@@ -103,6 +105,8 @@ class TranscodingSettings(_Group):
 class AudioSettings(_Group):
     preferred_formats: list[AudioFormat] = Field(default_factory=lambda: list(_DEFAULT_FORMATS))
     default_streaming_quality: StreamingQuality = "original"
+    # Phase 34: the default on remote connections (None: the same as default_streaming_quality).
+    default_remote_streaming_quality: StreamingQuality | None = None
     transcoding: TranscodingSettings = Field(default_factory=TranscodingSettings)
     storage_limit_gb: int | None = Field(default=None, ge=1, le=1_000_000)
     # Lets the web app keep chosen tracks in the browser for offline listening.
@@ -474,6 +478,90 @@ class StorageCacheSettings(_Group):
     max_item_mb: int = Field(default=2048, ge=1, le=1_048_576)
 
 
+class VariantProfile(BaseModel):
+    """A stored streaming variant (Phase 34): ``quality`` is the streaming quality it serves (its codec and bitrate
+    replace the transcoding settings' for that quality while variants are on). ``sample_rate_hz`` None keeps the
+    source's (Opus is always 48 kHz). ``location_id`` is the general-purpose storage location variants are uploaded
+    to (None: this server's variant folder)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    key: str = Field(pattern=r"^[a-z0-9_]{1,32}$")
+    label: str = Field(min_length=1, max_length=60)
+    codec: Literal["opus", "aac", "mp3"] = "opus"
+    bitrate_kbps: int = Field(ge=32, le=512)
+    sample_rate_hz: Literal[44100, 48000] | None = None
+    channels: Literal[1, 2] = 2
+    quality: Literal["high", "standard", "data_saver"] | None = None
+    location_id: uuid.UUID | None = None
+    enabled: bool = True
+
+    @field_validator("label")
+    @classmethod
+    def _label(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("must not be blank")
+        return value.strip()
+
+
+def _default_profiles() -> list[VariantProfile]:
+    return [
+        VariantProfile(
+            key="remote_opus_128", label="Remote Opus 128", codec="opus", bitrate_kbps=128, quality="standard"
+        ),
+        VariantProfile(
+            key="data_saver_opus_64",
+            label="Data saver Opus 64",
+            codec="opus",
+            bitrate_kbps=64,
+            quality="data_saver",
+        ),
+    ]
+
+
+class StreamingSettings(_Group):
+    """Network-aware playback routing and stored streaming variants (Phase 34, part of Sonara Storage).
+
+    ``local_networks``: client addresses on these networks count as local (the rest as remote) for each location's
+    routing preferences and for local/remote quality preferences. It only changes which copy and quality are chosen,
+    never what anyone may access.
+
+    Variants (off by default): reusable transcodes kept per audio file and profile, served instead of transcoding on
+    every request. ``variants_on_import`` queues them for new files; ``variants_on_request`` queues one when a stream
+    had to be transcoded on demand. ``variant_daily_limit`` caps how many are made per day (background work)."""
+
+    local_networks: list[str] = Field(default_factory=lambda: list(DEFAULT_LOCAL_NETWORKS), max_length=64)
+    variants_enabled: bool = False
+    variant_profiles: list[VariantProfile] = Field(default_factory=_default_profiles, max_length=10)
+    variants_on_import: bool = False
+    variants_on_request: bool = False
+    variant_daily_limit: int = Field(default=500, ge=1, le=100_000)
+
+    @field_validator("local_networks")
+    @classmethod
+    def _networks(cls, value: list[str]) -> list[str]:
+        cleaned: list[str] = []
+        for item in value:
+            try:
+                network = parse_networks([item])
+            except ValueError as exc:
+                raise ValueError(f"{item!r} isn't a network (use CIDR, such as 192.168.0.0/16)") from exc
+            if network:
+                cleaned.append(str(network[0]))
+        return list(dict.fromkeys(cleaned))
+
+    @field_validator("variant_profiles")
+    @classmethod
+    def _profiles(cls, value: list[VariantProfile]) -> list[VariantProfile]:
+        keys = [p.key for p in value]
+        if len(set(keys)) != len(keys):
+            raise ValueError("profile keys must not repeat")
+        qualities = [p.quality for p in value if p.enabled and p.quality]
+        if len(set(qualities)) != len(qualities):
+            raise ValueError("only one enabled profile can serve each quality")
+        return value
+
+
 class BackupSettings(_Group):
     """Scheduled backups of the database, secret key and artwork into ``SONARA_BACKUP_DIR``. Music isn't
     included. Keep copies somewhere else too: a backup on the same disk doesn't survive that disk.
@@ -824,6 +912,7 @@ GROUPS: dict[str, type[_Group]] = {
     "subscriptions": SubscriptionSettings,
     "storage": StorageSettings,
     "storage_cache": StorageCacheSettings,
+    "storage_streaming": StreamingSettings,
 }
 _INTERNAL_GROUPS: dict[str, type[_Group]] = {
     "setup": SetupState,

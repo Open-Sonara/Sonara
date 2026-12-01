@@ -628,7 +628,11 @@ def ensure_root(db: Session, location: StorageLocation, *, actor: User | None = 
 
 def after_import(db: Session, audio: AudioFile) -> None:
     """Run ``on_import`` replication rules for a file that just entered the library: each matching rule gets the file
-    added to its open on-import replication job (one per rule, so imports in a row are copied together)."""
+    added to its open on-import replication job (one per rule, so imports in a row are copied together). Phase 34:
+    its stored streaming variants are queued too when ``storage_streaming.variants_on_import`` is on."""
+    from sonara.services.storage import variants
+
+    variants.after_import(db, audio)
     if not _any_rules(db, "replicate", on_import=True):
         return
     ctx = context_for(db, audio)

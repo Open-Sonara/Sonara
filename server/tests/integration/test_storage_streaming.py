@@ -34,6 +34,7 @@ from sonara.models import (
     VideoFile,
 )
 from sonara.services.library import scanner, transcode
+from sonara.services.library.media_key import media_key
 from sonara.services.storage import cache, config, health, media, proxy
 from sonara.services.storage.base import ProviderUnavailable
 from sonara.services.storage.s3 import S3Adapter
@@ -257,8 +258,10 @@ def test_proxied_streaming_supports_ranges_head_and_if_range(
         int(full.headers["content-length"]) == size
         and full.headers["cache-control"] == "private, max-age=3600"
     )
-    etag = full.headers["etag"]
-    assert etag == f'"{audio_of(db, library["Alpha"]).object_etag}"'
+    etag = full.headers["etag"]  # Phase 34: the media key, not the provider's ETag
+    assert (
+        etag == f'"{media_key(audio_of(db, library["Alpha"]))}"' == f'"{full.headers["x-sonara-media-key"]}"'
+    )
 
     first = admin.get(url, headers={"Range": "bytes=0-99"})
     assert first.status_code == 206 and first.content == data[:100]

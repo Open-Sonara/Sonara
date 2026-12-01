@@ -9,6 +9,7 @@ from pydantic import Field
 from sonara.models import Album, Artist, Artwork, LibraryScan, Track
 from sonara.schemas.common import Schema, UTCDateTime
 from sonara.services.library.browse import AlbumSummary, ArtistSummary, LibraryStats
+from sonara.services.library.media_key import media_key
 from sonara.services.library.streaming import playability
 
 API = "/api/v1"
@@ -107,6 +108,8 @@ class TrackOut(Schema):
     # Phase 33: the title where the file came from (a video title, say), when it differs from the title; left out
     # otherwise.
     source_title: str | None = Field(default=None, exclude_if=lambda v: v is None)
+    # Phase 34: the original file's stable media key (file id, content version, "orig"); left out without a file.
+    media_key: str | None = Field(default=None, exclude_if=lambda v: v is None)
 
     @classmethod
     def from_track(
@@ -156,6 +159,7 @@ class TrackOut(Schema):
             source_title=track.source_title
             if track.source_title and track.source_title != track.title
             else None,
+            media_key=media_key(audio) if audio else None,
         )
 
 

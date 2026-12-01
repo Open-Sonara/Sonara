@@ -275,10 +275,13 @@ def respond(
     last_modified: datetime | None,
     media_type: str,
     headers: Mapping[str, str] | None = None,
+    entity_tag: str | None = None,
 ) -> Response:
     """Answer ``request`` with ``key`` read through ``adapter``. ``size``, ``etag`` and ``last_modified`` are what
     the library knows (they decide ranges and ``If-Range`` without a request); the provider's own values go into
-    the response. Raises :class:`StorageError` before anything is sent when the object can't be read."""
+    the response. ``entity_tag`` (Phase 34: the media key) is the response's ETag instead of the provider's, and an
+    ``If-Range`` naming it matches too. Raises :class:`StorageError` before anything is sent when the object can't be
+    read."""
     base = {"Accept-Ranges": "bytes", "Content-Disposition": "inline", **(headers or {})}
     if request.method == "HEAD" or size is None:
         info = adapter.head(key)
@@ -289,8 +292,8 @@ def respond(
         size, etag, last_modified = info.size, info.etag or etag, info.last_modified or last_modified
         if request.method == "HEAD":
             out = {**base, "Content-Length": str(size)}
-            if etag:
-                out["ETag"] = quote_etag(etag)
+            if entity_tag or etag:
+                out["ETag"] = quote_etag(str(entity_tag or etag))
             if last_modified:
                 out["Last-Modified"] = http_date(last_modified)
             return Response(status_code=200, headers=out, media_type=media_type)
@@ -299,7 +302,11 @@ def respond(
     header = request.headers.get("range")
     if header:
         condition = request.headers.get("if-range")
-        if condition is None or if_range_matches(condition, etag, last_modified):
+        if (
+            condition is None
+            or if_range_matches(condition, etag, last_modified)
+            or (entity_tag is not None and condition.strip() == quote_etag(entity_tag))
+        ):
             try:
                 span = parse_range(header, size)
             except RangeNotSatisfiable:
@@ -309,7 +316,7 @@ def respond(
     except PreconditionFailed:  # the object is shorter than the library thought
         return Response(status_code=416, headers={**base, "Content-Range": f"bytes */{size}"})
     out = {**base, "Content-Length": str(stream.content_length)}
-    tag = stream.etag or etag
+    tag = entity_tag or stream.etag or etag
     if tag:
         out["ETag"] = quote_etag(tag)
     modified = stream.last_modified or last_modified
