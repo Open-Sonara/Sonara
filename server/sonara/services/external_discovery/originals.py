@@ -39,6 +39,7 @@ from typing import Any
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
+from sonara.core.errors import IntegrationError, ValidationFailed
 from sonara.core.timeutil import utcnow
 from sonara.models import (
     DiscoveryCandidate,
@@ -410,6 +411,8 @@ def search(db: Session, track: Track) -> list[DiscoveryCandidate]:
     record = missing.sync_record(db, track, info)
     if record is None or record.status == "resolved":
         return []
+    if record.confirmed_by_id is not None and record.candidate_recording_id is not None:
+        return _check_confirmed(db, track, record)
     ident = identity(db, track, info, record)
     record.original_title, record.original_artist = (
         ident.title[:500],
@@ -477,6 +480,25 @@ def search(db: Session, track: Track) -> list[DiscoveryCandidate]:
     return [f.row for f in ordered]
 
 
+def _check_confirmed(db: Session, track: Track, record: MissingOriginalRecord) -> list[DiscoveryCandidate]:
+    """A person confirmed (or chose) the original: Sonara stops guessing and only looks for it in the library, where
+    the version is linked to it in their name."""
+    from sonara.services.external_discovery import missing
+
+    record.last_searched_at = utcnow()
+    rec = db.get(ExternalRecording, record.candidate_recording_id)
+    local = (rec.local_track_id or engine.match_local(db, rec)) if rec is not None else None
+    original = db.get(Track, local) if local is not None and local != track.id else None
+    if original is not None:
+        link(db, track, original, confidence=1.0, method=METHOD_IN_LIBRARY,
+             evidence={"confirmed": True, "found_in_library": True}, reviewer=record.confirmed_by_id)  # fmt: skip
+        missing.sync_record(db, track)
+        db.flush()
+        return []
+    db.flush()
+    return candidates(db, track)
+
+
 def _is_uuid(value: str | None) -> bool:
     try:
         uuid.UUID(str(value))
@@ -500,15 +522,20 @@ def announce(db: Session, track_id: uuid.UUID, rec: ExternalRecording, provider:
 
 
 def candidates(db: Session, track: Track, *, user: User | None = None) -> list[DiscoveryCandidate]:
-    """The candidates for a version's original, best first, without the ones rejected for everyone or by ``user``."""
+    """The candidates for a version's original, best first (the one a person confirmed before the rest), without the
+    ones rejected for everyone or by ``user``."""
     from sonara.services.external_discovery import missing
 
     rejected = missing.rejected_recordings(db, track.id, user=user)
+    record = db.get(MissingOriginalRecord, track.id)
+    confirmed = record.candidate_recording_id if record is not None and record.confirmed_by_id else None
     rows = db.scalars(select(DiscoveryCandidate).where(DiscoveryCandidate.user_id.is_(None),
                                                        DiscoveryCandidate.related_track_id == track.id,
                                                        DiscoveryCandidate.section == "original_recordings")
                       .order_by(DiscoveryCandidate.confidence.desc()))  # fmt: skip
-    return [r for r in rows if r.recording_id not in rejected]
+    return sorted(
+        (r for r in rows if r.recording_id not in rejected), key=lambda r: r.recording_id != confirmed
+    )
 
 
 # --- linking -------------------------------------------------------------------------------------------------
@@ -553,6 +580,104 @@ def link(db: Session, version: Track, original: Track, *, confidence: float, met
         versions._performance_credits(db, version, original, types, mine)
     versions._touch(db, version.id, original.id)
     return made
+
+
+# --- chosen by a person ----------------------------------------------------------------------------------------
+
+
+def choose_track(db: Session, user: User, version: Track, original: Track) -> None:
+    """A person names the library track that is this version's original (or, for edits and derivatives, the
+    recording it was made from). Confirmed, hand-made links (origin ``user``): ``recording_of`` the song the original
+    performs, which gets it as its original recording when it has none (a placeholder song made for the version
+    is merged into it), and ``derived_from`` the original for edits and derivatives."""
+    from sonara.models import Composition
+    from sonara.services.versions import service as versions
+
+    if version.id == original.id:
+        raise ValidationFailed({"track_id": ["choose another recording than this one"]})
+    types = versions.types_map(db)
+    mine = set(versions.known_types(db, [version]).get(version.id, []))
+    theirs = set(versions.known_types(db, [original]).get(original.id, []))
+    derived = any(s in types and types[s].category in versions.DERIVED_CATEGORIES and types[s].category != "release"
+                  for s in mine) and "medley" not in mine  # fmt: skip
+    looks_original = versions._looks_original(theirs, types)
+    if derived and versions.creates_cycle(db, version.id, original.id):
+        raise ValidationFailed({"track_id": ["that recording is made from this one"]})
+    if not derived or looks_original:
+        lead_id = versions.primary_compositions(db, [version.id]).get(version.id)
+        lead = db.get(Composition, lead_id) if lead_id is not None else None
+        theirs_id = versions.primary_compositions(db, [original.id]).get(original.id)
+        song: Composition | None
+        if theirs_id is None and lead is not None and lead.original_track_id is None:
+            # The song this version performs is the one the original defines.
+            versions._link(db, original.id, composition_id=lead.id, confidence=1.0, method="defines",
+                           evidence={"defines": True}, status="confirmed")  # fmt: skip
+            song = lead
+        else:
+            song = (
+                db.get(Composition, theirs_id)
+                if theirs_id is not None
+                else versions._composition_of(db, original, types)
+            )
+            assert song is not None
+            if (
+                lead is not None
+                and lead.id != song.id
+                and lead.original_track_id is None
+                and lead.origin == "auto"
+            ):
+                versions.merge_compositions(db, user, lead, song)
+        if song.original_track_id is None:
+            song.original_track_id = original.id
+            if not song.original_artist_name and original.primary_artists:
+                song.original_artist_name = original.primary_artists[0].name[:500]
+        versions.add_relationship(db, user, version, kind="recording_of", composition_id=song.id)
+    if derived:
+        versions.add_relationship(db, user, version, kind="derived_from", related_track_id=original.id)
+    db.flush()
+
+
+MAX_LOOKUP = 30
+
+
+def lookup(db: Session, track: Track, query: str, *, limit: int = 10) -> list[ExternalRecording]:
+    """Recordings the enabled services find for a person's own words, to choose the original by hand. Nothing is
+    left out by the automatic checks and nothing is kept as a candidate until it's chosen; only the version itself
+    (its ISRC) is left out."""
+    found: dict[uuid.UUID, ExternalRecording] = {}
+    for source in _sources(db):
+        for ext in source.search(query, limit=limit):
+            if track.isrc and ext.isrc and ext.isrc.upper() == track.isrc.upper():
+                continue
+            rec = engine.upsert_recording(db, ext)
+            if rec.local_track_id != track.id:
+                found.setdefault(rec.id, rec)
+            if len(found) >= MAX_LOOKUP:
+                break
+    db.flush()
+    return list(found.values())
+
+
+def resolve_link(db: Session, url: str) -> ExternalRecording:
+    """The recording behind a pasted link to a track on one of the enabled services."""
+    from sonara.providers.catalog import registry
+    from sonara.providers.catalog.base import ProviderError
+
+    ref = registry.detect(url.strip())
+    if ref is None or ref.kind != "track":
+        raise ValidationFailed({"url": ["paste a link to a track on one of your services"]})
+    source = next((s for s in _sources(db) if s.provider is not None and s.provider.id == ref.provider), None)
+    if source is None or source.provider is None:
+        raise ValidationFailed({"url": ["that service isn't enabled on this server"]})
+    try:
+        ext = source.provider.get_track(ref.id)
+    except ProviderError as exc:
+        status = 404 if exc.code == "not_found" else 422 if exc.code == "unsupported" else 424
+        raise IntegrationError(f"{source.name}: {exc}", code=f"integration_{exc.code}", status_code=status,
+                               details={"provider": source.provider.id, "reason": exc.code}) from exc  # fmt: skip
+    rec = engine.upsert_recording(db, ext)
+    db.flush()
+    return rec
 
 
 def arrived(db: Session, item: WishlistItem) -> None:

@@ -71,6 +71,10 @@ class FakeCatalog:
         if request.url.host != "api.deezer.com":
             return httpx.Response(404)
         q = request.url.params.get("q", "").lower()
+        if request.url.path.startswith("/track/"):
+            wanted = int(request.url.path.rsplit("/", 1)[1])
+            found = next((t for items in self.results.values() for t in items if t["id"] == wanted), None)
+            return httpx.Response(200, json=found or {"error": {"type": "DataException", "code": 800}})
         if request.url.path == "/search":
             self.queries.append(q)
             for key, items in self.results.items():
@@ -613,6 +617,100 @@ def test_find_versions_on_demand(lib: dict[str, Any], db: Session) -> None:
     assert len(admin.get(f"/api/v1/tracks/{road['id']}/versions/external").json()["items"]) == 2
     rows = reverse.find_versions(db, _track(db, lib, "Open Road"), user=_user(db, lib), types=["nightcore"])
     assert [r.seed for r in rows] == ["nightcore"]
+
+
+# --- chosen by a person --------------------------------------------------------------------------------------------
+
+
+def test_a_person_chooses_the_original(
+    lib: dict[str, Any], db: Session, catalog: FakeCatalog, app: Any
+) -> None:
+    admin: ApiClient = lib["admin"]
+    sun = lib["tracks"]["Midnight Sun (Sped Up)"]["id"]
+    found = admin.post(f"/api/v1/tracks/{sun}/original/search").json()
+    assert found["identity"] == "none" and not found["established"]
+    assert [c["recording"]["artists"] for c in found["candidates"]] == [["Sol"], ["Luna"]]
+
+    # Any candidate can be confirmed, not only the best: it comes first and a person has now said who it is.
+    luna = found["candidates"][1]
+    out = admin.post(
+        f"/api/v1/tracks/{sun}/original/action", json={"action": "confirm", "candidate_id": luna["id"]}
+    )
+    assert out.status_code == 200, out.text
+    body = out.json()
+    assert body["confirmed"] and body["candidates"][0]["id"] == luna["id"]
+    assert (body["identity"], body["established"], body["artist"]) == ("person", True, "Luna")
+    # Searches stop replacing a confirmed choice (and don't ask the services again).
+    asked = len(catalog.queries)
+    again = admin.post(f"/api/v1/tracks/{sun}/original/search").json()
+    assert again["confirmed"] and again["candidates"][0]["id"] == luna["id"] and len(catalog.queries) == asked
+
+    # Your own words: every result is offered, unfiltered, and nothing becomes a candidate until it's chosen.
+    looked = admin.post(f"/api/v1/tracks/{sun}/original/lookup", json={"q": "Northern Lights Aurora Band"})
+    assert looked.status_code == 200, looked.text
+    [aurora] = looked.json()["items"]
+    assert aurora["title"] == "Northern Lights"
+    assert len(admin.get(f"/api/v1/tracks/{sun}/original").json()["candidates"]) == 2
+    chosen = admin.post(f"/api/v1/tracks/{sun}/original/choose", json={"recording_id": aurora["id"]}).json()
+    first = chosen["candidates"][0]
+    assert chosen["confirmed"] and first["recording"]["id"] == aurora["id"] and first["confidence"] == 1.0
+    assert "Chosen by a person." in [r["text"] for r in first["reasons"]]
+    record = _record(db, lib, "Midnight Sun (Sped Up)")
+    assert (record.candidate_provider, record.candidate_external_id, record.status) == (
+        "deezer",
+        "701",
+        "candidate",
+    )
+
+    # A pasted link to a track on an enabled service, also one rejected for everyone before (choosing lifts it).
+    sol = next(c for c in chosen["candidates"] if c["recording"]["artists"] == ["Sol"])
+    admin.post(f"/api/v1/tracks/{sun}/original/action", json={"action": "reject", "candidate_id": sol["id"]})
+    linked = admin.post(
+        f"/api/v1/tracks/{sun}/original/choose", json={"url": "https://www.deezer.com/track/801"}
+    )
+    assert linked.status_code == 200, linked.text
+    assert linked.json()["candidates"][0]["recording"]["artists"] == ["Sol"] and linked.json()["confirmed"]
+    bad = admin.post(f"/api/v1/tracks/{sun}/original/choose", json={"url": "https://example.com/song"})
+    assert bad.status_code == 422
+    assert admin.post(f"/api/v1/tracks/{sun}/original/choose", json={}).status_code == 422
+    gone = admin.post(
+        f"/api/v1/tracks/{sun}/original/choose", json={"url": "https://www.deezer.com/track/999"}
+    )
+    assert gone.status_code in (404, 424)
+
+    # A track in the library: an edit is linked to it at once (made from it), confirmed in your name.
+    assert admin.post(f"/api/v1/tracks/{sun}/original/choose", json={"track_id": sun}).status_code == 422
+    road = lib["tracks"]["Open Road"]["id"]
+    done = admin.post(f"/api/v1/tracks/{sun}/original/choose", json={"track_id": road})
+    assert done.status_code == 200, done.text
+    assert done.json()["status"] == "in_library" and done.json()["original_track"]["id"] == road
+    db.expire_all()
+    derived = db.scalar(select(RecordingRelationship).where(RecordingRelationship.track_id == uuid.UUID(sun),
+                                                            RecordingRelationship.kind == "derived_from"))  # fmt: skip
+    assert derived is not None and (derived.status, derived.origin, str(derived.related_track_id)) == (
+        "confirmed",
+        "user",
+        road,
+    )
+    assert _record(db, lib, "Midnight Sun (Sped Up)").status == "resolved"
+
+    # A performance (a live version) performs the song of the track chosen, which becomes its original recording.
+    live = lib["tracks"]["Northern Lights (Live)"]["id"]
+    out = admin.post(f"/api/v1/tracks/{live}/original/choose", json={"track_id": road})
+    assert out.status_code == 200, out.text
+    assert out.json()["status"] == "in_library" and out.json()["original_track"]["id"] == road
+    # The original itself isn't a version; people who don't review versions can't choose.
+    assert admin.post(f"/api/v1/tracks/{road}/original/choose", json={"track_id": live}).status_code == 409
+    admin.post(
+        "/api/v1/users", json={"username": "listener", "password": "listener-pass-1", "roles": ["user"]}
+    )
+    with TestClient(app, base_url="http://testserver") as c:
+        listener = login(c, "listener", "listener-pass-1")
+        nc = lib["tracks"]["Shooting Stars (Nightcore)"]["id"]
+        assert (
+            listener.post(f"/api/v1/tracks/{nc}/original/choose", json={"track_id": road}).status_code == 403
+        )
+        assert listener.post(f"/api/v1/tracks/{nc}/original/lookup", json={"q": "x"}).status_code == 403
 
 
 # --- the collection ----------------------------------------------------------------------------------------------

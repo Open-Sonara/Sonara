@@ -11,7 +11,7 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 - "Lossless only" streaming quality: lossless files stay lossless (sent as FLAC when the player can't play their format) and lossy files play as they are, never converted to FLAC. Custom quality can name its codec (Opus, AAC or MP3).
 - A separate streaming quality for remote connections, for your account (Settings → Playback), for each device (Settings → Devices) and as a server default (Settings → Audio).
 - Stable media keys: track payloads, `/stream-info` and every stream response carry a key made of the audio file, its content version and the encoding, never a URL. Stream responses use it as a strong `ETag`, and `If-None-Match` answers `304` without touching storage. The web player uses these keys for its streaming cache and offline downloads.
-- A streaming cache in the browser (web app and PWA, §50.21.3, acceptance 6), off by default (Settings → Playback → Streaming cache on this device). It keeps played tracks by media key, separate from offline downloads, and is checked with the server on every online play (a `304` costs no download). You can choose:
+- A streaming cache in the browser (web app and PWA), off by default (Settings → Playback → Streaming cache on this device). It keeps played tracks by media key, separate from offline downloads, and is checked with the server on every online play (a `304` costs no download). You can choose:
   - the maximum size, maximum age and the free space to keep on the device;
   - least recently used, most played or oldest first when space runs out;
   - everything played, or only liked songs, chosen playlists and tracks you pin ("Keep in streaming cache" in a track's menu);
@@ -56,7 +56,11 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 - `POST /api/v1/storage/gateway/{location}/usage|reserve`: the Worker's calls, authenticated by an HMAC of the body with the location's secret and a timestamp, rate limited, each processed once by its id (a retry or a replay gets the first answer). Usage is recorded as exact transfer with delivery "gateway"; a token's reservations are settled when it ends (or a day after it expired when its last report never came).
 - `POST /api/v1/storage/locations/{id}/gateway-check`, `Location.gateway`, `streaming_mode: "gateway"`, and `delivery: "gateway"` in `/stream-info`.
 - The Worker's tests run on Node with fakes of R2, Durable Objects and Sonara (no network, no Cloudflare account), in CI as "Cloud gateway (Worker tests)". A shared test vector keeps Sonara's and the Worker's tokens and signatures identical.
-- Sonara Flow's "Suspend cloud playback" suspends it for everyone (shown under Usage protection, where an administrator can lift it; 0 hours means 30 days, the longest a suspension lasts), and "Resume cloud playback" ends every suspension; "Apply user bandwidth restrictions" keeps one allowance per person named "Set by a workflow" and never changes allowances made by hand.
+- Sonara Flow's "Suspend cloud playback" suspends it for everyone, from one storage location or all of them (shown under Usage protection, where an administrator can lift it; 0 hours means 30 days, the longest a suspension lasts), and "Resume cloud playback" ends them (one location's, or all); "Apply user bandwidth restrictions" keeps one allowance per person named "Set by a workflow" and never changes allowances made by hand.
+
+#### Other additions
+- **Choose a version's original yourself**: the Original recording card on a track page has **Choose the original** for people who review versions. Pick a track in your library (the version is linked to it at once, confirmed in your name), search your enabled services with your own words and pick any result (Sonara's automatic checks don't filter what you see there), or paste a link to the track on a service. A recording you choose becomes the confirmed candidate, listed first, and searches stop replacing it. `POST /tracks/{id}/original/lookup`, `POST /tracks/{id}/original/choose`.
+- **This is the original** on every candidate, not only the best one (before, only the best candidate could be confirmed). When only the title was known, the card then names the chosen artist and says it was chosen by a person (`identity: person`).
 
 ### Changed
 - **Search puts a result's own name first**: a song, album or artist named exactly what you typed comes first, then names that start with it, then names that contain it, and only then songs found through an artist's or album's name. Searching "broken" now lists a song called "Broken" before the songs of every artist with "Broken" in their name (before, those could fill the list and leave the song out).
@@ -89,6 +93,9 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 - The budget's emergency suspension of one provider stops cloud playback from that provider's locations (as well as an installation-wide suspension).
 
 ### Fixed
+- **Your own music videos play first**: the music video button played the YouTube video even when you had a local or uploaded copy, because a track's first confirmed video stayed its default. A video file confirmed for a track (uploaded for it, matched from the videos folder, confirmed in review, or a downloaded copy of the YouTube video) now takes the default over a YouTube, Vimeo or Dailymotion video. A service video you set as the default again stays the default. For videos linked before this change, use **Set as default** once in the track's Videos panel.
+- After downloading a YouTube video, its row said nothing about the copy and still offered Download. It now shows **Local copy** and the Download button is gone.
+- A person's confirmed original was dropped by the next weekly search when that search ranked another candidate first. Searches now keep a confirmed candidate and only check whether it has reached the library.
 - Artists without a picture of their own showed a placeholder in "Fans also like", in Your Library and among recently played, while their page showed one of their album covers. These lists now show the same cover as the artist's page.
 
 ## [1.5.0] - 2026-12-01

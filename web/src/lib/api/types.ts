@@ -4446,7 +4446,8 @@ export interface OriginalInfo {
 
 /** Phase 33: missing originals (§48.12). */
 export type MissingOriginalStatus = "missing" | "candidate" | "wishlisted" | "acquiring" | "resolved" | "ignored" | "rejected";
-export type OriginalIdentity = "musicbrainz" | "cover_artist" | "credit" | "performer" | "none";
+/** `person`: only the title was known until someone confirmed or chose the original. */
+export type OriginalIdentity = "musicbrainz" | "cover_artist" | "credit" | "performer" | "person" | "none";
 
 /** A recording of the song told apart from the others (earliest known, best known, the direct source). */
 export interface RecordingRef {

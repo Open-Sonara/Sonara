@@ -1,9 +1,9 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { BookmarkPlus, Check, Download, ExternalLink, EyeOff, ListPlus, Pause, Play, RotateCcw, Search, Sparkles, X } from "lucide-react";
+import { BookmarkPlus, Check, Download, ExternalLink, EyeOff, ListPlus, Pause, Play, RotateCcw, Search, SearchCheck, Sparkles, X } from "lucide-react";
 import Link from "next/link";
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import { toast } from "sonner";
 import { DemoAware } from "@/components/demo/demo-reason";
 import { ToneBadge } from "@/components/ui/tone-badge";
@@ -18,6 +18,7 @@ import { hasPermission } from "@/lib/auth/permissions";
 import { confidenceWords, originalModeText, WISHLIST_STATUS } from "@/lib/discovery/external";
 import { identityText, recordingRefText } from "@/lib/discovery/missing-originals";
 import { formatDuration } from "@/lib/utils/format";
+import { ChooseOriginalDialog } from "./choose-original";
 import { CandidateCard, useCandidateActions, usePreview } from "./external-items";
 
 const originalKey = (trackId: string) => ["tracks", trackId, "original"] as const;
@@ -38,6 +39,7 @@ export function OriginalRecordingCard({ track, versionType, fallback = null }: {
   const canAcquire = hasPermission(user, "acquisition.request");
   const info = useQuery({ queryKey: originalKey(track.id), queryFn: () => discoveryApi.original(track.id), retry: false });
   const preview = usePreview();
+  const [choosing, setChoosing] = useState(false);
   const set = (next: OriginalInfo) => queryClient.setQueryData(originalKey(track.id), next);
   const search = useMutation({
     mutationFn: () => discoveryApi.searchOriginal(track.id),
@@ -185,9 +187,9 @@ export function OriginalRecordingCard({ track, versionType, fallback = null }: {
                       </a>
                     </Button>
                   )}
-                  {canReview && c === candidates[0] && !d.confirmed && (
-                    <Button size="sm" variant="ghost" onClick={() => act.mutate({ action: "confirm", candidateId: c.id })} disabled={act.isPending}>
-                      <Check aria-hidden /> Confirm original
+                  {canReview && !(d.confirmed && c === candidates[0]) && (
+                    <Button size="sm" variant="ghost" onClick={() => act.mutate({ action: "confirm", candidateId: c.id })} disabled={act.isPending} aria-label={`This is the original: ${r.title}`}>
+                      <Check aria-hidden /> This is the original
                     </Button>
                   )}
                   {canReview && (
@@ -212,6 +214,11 @@ export function OriginalRecordingCard({ track, versionType, fallback = null }: {
             </Button>
           )}
         </DemoAware>
+        {canReview && (
+          <Button size="sm" variant="outline" onClick={() => setChoosing(true)} data-testid="choose-original">
+            <SearchCheck aria-hidden /> Choose the original
+          </Button>
+        )}
         {versionType && d.mode !== "auto" && canAcquire && (
           <Button size="sm" variant="ghost" onClick={() => act.mutate({ action: "always" })} disabled={act.isPending}>
             <Sparkles aria-hidden /> Always acquire originals of {versionType.toLowerCase()}
@@ -229,6 +236,21 @@ export function OriginalRecordingCard({ track, versionType, fallback = null }: {
           <Link href="/library/missing-originals">All missing originals</Link>
         </Button>
       </div>
+      {choosing && (
+        <ChooseOriginalDialog
+          trackId={track.id}
+          versionTitle={track.title}
+          title={d.title}
+          artist={d.artist}
+          onClose={() => setChoosing(false)}
+          onChosen={(next) => {
+            set(next);
+            void queryClient.invalidateQueries({ queryKey: ["missing-originals"] });
+            void queryClient.invalidateQueries({ queryKey: ["tracks", track.id] });
+            toast.success(next.status === "in_library" ? "Linked to the original." : "Chosen as the original.");
+          }}
+        />
+      )}
     </div>
   );
 }
@@ -240,7 +262,7 @@ const ORIGINAL_ACTION_DONE: Record<OriginalCardAction, string> = {
   acquire: "Requested.",
   dismiss: "Hidden for you.",
   always: "Saved.",
-  confirm: "Confirmed as the original.",
+  confirm: "Chosen as the original.",
   reject: "Rejected for everyone.",
   ignore: "Sonara stopped looking for this original.",
   unignore: "Sonara will look for this original again.",

@@ -222,6 +222,84 @@ def test_uploads_preferences_and_acquisition(lib: dict[str, Any], db: Session, f
     assert youtube.video(VEVO).id == VEVO
 
 
+def test_your_own_video_files_play_before_service_videos(
+    lib: dict[str, Any], db: Session, fake: FakeProvider
+) -> None:
+    admin: ApiClient = lib["admin"]
+    night_id, road_id = lib["tracks"]["Night Drive"], lib["tracks"]["Open Road"]
+
+    def default_of(track_id: str) -> dict[str, Any]:
+        items = admin.get(f"/api/v1/tracks/{track_id}/videos").json()["items"]
+        assert sum(1 for i in items if i["is_default"]) == 1
+        return next(i["video"] for i in items if i["is_default"])
+
+    # A file uploaded for a track takes the default over the YouTube video that had it.
+    fake.add(
+        "nightVid001", "Neon Coast - Night Drive (Official Video)", uploader="Neon Coast", duration_s=210
+    )
+    assert (
+        admin.post(
+            f"/api/v1/tracks/{night_id}/videos", json={"url": "https://youtu.be/nightVid001"}
+        ).status_code
+        == 201
+    )
+    assert default_of(night_id)["source"] == "youtube"
+    upload = admin.post("/api/v1/videos/upload", data={"track_id": night_id},
+                        files={"file": ("night.webm", b"\x1aE\xdf\xa3" + bytes(500), "video/webm")})  # fmt: skip
+    assert upload.status_code == 201, upload.text
+    assert default_of(night_id)["id"] == upload.json()["id"]
+
+    # A person making the YouTube video the default again is kept when the file is linked again (a scan).
+    youtube_id = db.scalar(select(MusicVideo.id).where(MusicVideo.source_ref == "nightVid001"))
+    assert (
+        admin.patch(f"/api/v1/tracks/{night_id}/videos/{youtube_id}", json={"is_default": True}).status_code
+        == 200
+    )
+    db.expire_all()
+    uploaded = db.get(MusicVideo, uuid.UUID(upload.json()["id"]))
+    assert uploaded is not None
+    videos.link(db, uuid.UUID(night_id), uploaded, status="confirmed", confidence=1.0)
+    db.commit()
+    assert default_of(night_id)["source"] == "youtube"
+
+    # A file suggested by matching takes the default when a person confirms it in review.
+    clip = MusicVideo(
+        source_kind="local", source_ref=str(uuid.uuid4()), title="Night Drive (Live)", kind="live"
+    )
+    db.add(clip)
+    db.flush()
+    videos.link(db, uuid.UUID(night_id), clip, status="suggested", confidence=0.6)
+    db.commit()
+    assert default_of(night_id)["source"] == "youtube"
+    assert (
+        admin.patch(f"/api/v1/tracks/{night_id}/videos/{clip.id}", json={"status": "confirmed"}).status_code
+        == 200
+    )
+    assert default_of(night_id)["id"] == str(clip.id)
+
+    # A downloaded copy of the default YouTube video becomes the default; the YouTube video says it has a copy.
+    fake.add(VEVO, "Highway Band - Open Road (Official Video)", uploader="HighwayBandVEVO", duration_s=205)
+    admin.post(f"/api/v1/tracks/{road_id}/videos", json={"url": f"https://www.youtube.com/watch?v={VEVO}"})
+    assert default_of(road_id)["source"] == "youtube"
+    grant(admin, "video", f"https://www.youtube.com/watch?v={VEVO}")
+
+    def acquire_video(ref: Any, workdir: Path, progress: Any, *, max_bytes: int) -> Path:
+        workdir.mkdir(parents=True, exist_ok=True)
+        path = workdir / f"{ref.id}.mp4"
+        path.write_bytes(b"\x00\x00\x00\x18ftypmp42" + bytes(100))
+        return path
+
+    fake.acquire_video = acquire_video  # type: ignore[attr-defined]
+    vevo = db.scalar(select(MusicVideo.id).where(MusicVideo.source_ref == VEVO))
+    assert admin.post(f"/api/v1/videos/{vevo}/download").status_code == 202
+    assert run_jobs(db) == ["completed"]
+    db.expire_all()
+    copy = default_of(road_id)
+    assert copy["source"] == "local" and copy["playback"]["type"] == "file"
+    items = admin.get(f"/api/v1/tracks/{road_id}/videos").json()["items"]
+    assert next(i for i in items if i["video"]["source"] == "youtube")["video"]["local_copy"] is True
+
+
 def test_score_rules() -> None:
     track = videos.Track(
         title="Open Road", title_normalized="open road", duration_ms=200_000, version_tags=[]

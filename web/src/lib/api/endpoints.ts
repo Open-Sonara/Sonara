@@ -282,6 +282,7 @@ import type {
   MissingOriginalAction,
   MissingOriginalActionResult,
   DiscoveryCandidate,
+  ExternalRecording,
   AcquisitionRule,
   AcquisitionRuleKind,
   DiscoverySources,
@@ -1187,6 +1188,11 @@ export const discoveryApi = {
   searchOriginal: (trackId: string) => api.post<OriginalInfo>(`/tracks/${enc(trackId)}/original/search`),
   originalAction: (trackId: string, action: "wishlist" | "acquire" | "dismiss" | "always" | "confirm" | "reject" | "ignore" | "unignore", candidateId?: string) =>
     api.post<OriginalInfo>(`/tracks/${enc(trackId)}/original/action`, { action, candidate_id: candidateId ?? null }),
+  /** Search the enabled services with your own words to choose the original by hand (`metadata.edit`; unfiltered). */
+  lookupOriginal: (trackId: string, q: string) => api.post<ItemList<ExternalRecording>>(`/tracks/${enc(trackId)}/original/lookup`, { q }),
+  /** Choose the original by hand: a library track, a recording from a lookup, or a link to a track on a service. */
+  chooseOriginal: (trackId: string, choice: { track_id: string } | { recording_id: string } | { url: string }) =>
+    api.post<OriginalInfo>(`/tracks/${enc(trackId)}/original/choose`, choice),
   externalVersions: (trackId: string) => api.get<ItemList<DiscoveryCandidate>>(`/tracks/${enc(trackId)}/versions/external`),
   /** Phase 33: search the services now for other versions of a track's song (for you). */
   searchVersions: (trackId: string, body: { version_types?: string[]; limit?: number } = {}) =>

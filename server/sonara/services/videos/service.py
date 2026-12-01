@@ -60,6 +60,9 @@ _DAILYMOTION = re.compile(
     re.I,
 )
 _HW_PROBLEM = "videos:hardware:problem"
+# Videos that play from a service's own player, and videos that are files Sonara has (the videos folder, uploads).
+EMBEDDED_SOURCES = ("youtube", "vimeo", "dailymotion")
+FILE_SOURCES = ("local", "upload")
 _NOISE = re.compile(
     r"[\[(](official|music|video|audio|lyrics?|hd|4k|hq|visuali[sz]er|live|acoustic)[^\])]*[\])]", re.I
 )
@@ -117,6 +120,13 @@ def playback(video: MusicVideo, file: VideoFile | None = None) -> dict[str, Any]
             "width": file.width if file else None, "height": file.height if file else None}  # fmt: skip
 
 
+def _downloaded_copy(db: Session, video: MusicVideo) -> bool:
+    """Whether a YouTube video was downloaded: its copy is a video of its own (``store_acquired``), found by the
+    file's source key."""
+    return video.source_kind == "youtube" and db.scalar(select(VideoFile.id).where(
+        VideoFile.source_key == f"youtube:video:{video.source_ref}", VideoFile.status == "present").limit(1)) is not None  # fmt: skip
+
+
 def video_json(db: Session, video: MusicVideo) -> dict[str, Any]:
     file = db.scalar(
         select(VideoFile).where(VideoFile.video_id == video.id, VideoFile.status == "present").limit(1)
@@ -127,7 +137,7 @@ def video_json(db: Session, video: MusicVideo) -> dict[str, Any]:
             "thumbnail_artwork_id": str(video.thumbnail_artwork_id) if video.thumbnail_artwork_id else None,
             "thumbnail_url": (f"https://i.ytimg.com/vi/{video.source_ref}/hqdefault.jpg" if video.source_kind == "youtube"
                               else (f"/api/v1/artwork/{video.thumbnail_artwork_id}" if video.thumbnail_artwork_id else None)),
-            "local_copy": file is not None, "playback": playback(video, file),
+            "local_copy": file is not None or _downloaded_copy(db, video), "playback": playback(video, file),
             "captions": [captions.caption_json(c) for c in captions.for_video(db, video.id)]
             if video.source_kind in ("local", "upload") else []}  # fmt: skip
 
@@ -173,9 +183,10 @@ def _video_for(db: Session, *, source_kind: str, source_ref: str, title: str, ar
 def link(db: Session, track_id: uuid.UUID, video: MusicVideo, *, status: str, confidence: float,
          same_recording: bool = False, actor: User | None = None) -> TrackVideoLink:  # fmt: skip
     row = db.get(TrackVideoLink, (track_id, video.id))
+    was_confirmed = row is not None and row.status == "confirmed"
     if row is None:
         row = TrackVideoLink(track_id=track_id, video_id=video.id, status=status, confidence=round(confidence, 3),
-                             same_recording=same_recording)  # fmt: skip
+                             same_recording=same_recording, is_default=False)  # fmt: skip
         db.add(row)
     elif row.status != "rejected" or actor is not None:  # a rejected suggestion isn't suggested again
         if actor is not None or status == "confirmed":
@@ -183,11 +194,36 @@ def link(db: Session, track_id: uuid.UUID, video: MusicVideo, *, status: str, co
         row.confidence = max(row.confidence, round(confidence, 3))
     if actor is not None:
         row.decided_by_id, row.decided_at = actor.id, utcnow()
-    if row.status == "confirmed" and not db.scalar(select(func.count()).select_from(TrackVideoLink).where(
-            TrackVideoLink.track_id == track_id, TrackVideoLink.is_default.is_(True))):  # fmt: skip
-        row.is_default = True
+    _settle_default(db, row, video, newly_confirmed=row.status == "confirmed" and not was_confirmed)
     db.flush()
     return row
+
+
+def _settle_default(
+    db: Session, row: TrackVideoLink, video: MusicVideo | None, *, newly_confirmed: bool
+) -> None:
+    """The default video of a confirmed link's track: the first confirmed video becomes it, and a video file just
+    confirmed takes it over from a video that plays from a service (YouTube, Vimeo, Dailymotion), so the music video
+    button plays your own copy. Only when the link is confirmed, so a service video a person makes the default again
+    stays the default."""
+    if row.status != "confirmed" or row.is_default:
+        return
+    db.flush()
+    defaults = list(db.scalars(select(TrackVideoLink).where(TrackVideoLink.track_id == row.track_id,
+                                                            TrackVideoLink.is_default.is_(True))))  # fmt: skip
+    if defaults and not (newly_confirmed and video is not None and video.source_kind in FILE_SOURCES):
+        return
+    if defaults:
+        sources = set(
+            db.scalars(
+                select(MusicVideo.source_kind).where(MusicVideo.id.in_([d.video_id for d in defaults]))
+            )
+        )
+        if not sources <= set(EMBEDDED_SOURCES):
+            return
+    for other in defaults:
+        other.is_default = False
+    row.is_default = True
 
 
 def add_youtube(
@@ -298,6 +334,7 @@ def update_link(
     row = db.get(TrackVideoLink, (track_id, video_id))
     if row is None:
         raise NotFound("This video isn't linked to the track.")
+    was_confirmed = row.status == "confirmed"
     if "status" in values and values["status"] is not None:
         row.status = values["status"]
         row.decided_by_id, row.decided_at = user.id, utcnow()
@@ -307,6 +344,8 @@ def update_link(
     if values.get("is_default"):
         for other in db.scalars(select(TrackVideoLink).where(TrackVideoLink.track_id == track_id)):
             other.is_default = other.video_id == video_id
+    elif not was_confirmed and row.status == "confirmed":
+        _settle_default(db, row, db.get(MusicVideo, video_id), newly_confirmed=True)
     if values.get("kind"):
         video = db.get(MusicVideo, video_id)
         if video is not None:
@@ -938,7 +977,8 @@ def auto_acquire(db: Session, *, limit: int = 20) -> int:
 
 
 def store_acquired(db: Session, downloaded: Path, video_id: str, *, title: str | None) -> VideoFile:
-    """Move a downloaded video into the videos folder and catalog it as the local copy of its YouTube video."""
+    """Move a downloaded video into the videos folder and catalog it as the local copy of its YouTube video: linked
+    to the same tracks, and their default instead of a video that plays from a service (see ``link``)."""
     root = videos_dir() / "acquired"
     root.mkdir(parents=True, exist_ok=True)
     target = (
