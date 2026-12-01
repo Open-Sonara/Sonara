@@ -48,6 +48,9 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 - Sonara Flow actions: Link recordings (as a suggestion for review, or confirmed by the workflow's owner), Assign recording version, Create relationship review (sends automatic links and types back to the versions review queue), and "Search the music services now" on Find covers, nightcore versions and remixes.
 - Smart playlists sorted at random keep versions of one song apart when "separate versions" is on, as the players' shuffle does; smart playlists without version rules keep only the preferred version of a song when you prefer a kind of version.
 
+#### Other additions
+- `GET /artwork/{id}/public-link`: a signed link to a cover that works without signing in, so Sonara Desktop's Discord status can show the album cover (Discord loads the picture itself). Absolute when `SONARA_PUBLIC_URL` is set.
+
 ### Changed
 - **An uploader is no longer taken for the performer**: a YouTube download whose title and metadata name no artist was credited to the channel that uploaded it; it's now "Unknown Artist", so recognition and version detection take a look, and the channel is credited as the uploader. An artist's own "- Topic" or VEVO channel, and the artist yt-dlp reports, still name the performer. A nightcore (or other edit) upload that names no original artist is no longer credited to the channel either. YouTube playlist imports, subscriptions and catalog lookups leave the artist empty in that case. Existing tracks keep their artists and tags.
 - **The Inbox imports other versions of library tracks**: a file that sounds like a library track but says it is another version of it (a remaster, a clean, radio or extended edit…, by its title and tags) is imported as its own recording instead of being quarantined or skipped as "already in the library". Copies of the same version are still duplicates.

@@ -180,6 +180,7 @@ import type {
   SettingsGroups,
   AddTracksRequest,
   AddTracksResponse,
+  PublicArtworkLink,
   Album,
   AlbumDetail,
   AlbumSort,
@@ -525,6 +526,11 @@ export const tracksApi = {
   acceptMood: (id: string, moodId: string) => api.post<void>(`/tracks/${enc(id)}/moods/${enc(moodId)}/accept`),
   dismissMood: (id: string, moodId: string) => api.post<void>(`/tracks/${enc(id)}/moods/${enc(moodId)}/dismiss`),
   clearMoodDecision: (id: string, moodId: string) => api.delete<void>(`/tracks/${enc(id)}/moods/${enc(moodId)}/decision`),
+};
+
+export const artworkApi = {
+  /** A signed link to a cover that works without signing in, for places that load pictures themselves (a Discord status). */
+  publicLink: (id: string) => api.get<PublicArtworkLink>(`/artwork/${enc(id)}/public-link`),
 };
 
 export const albumsApi = {

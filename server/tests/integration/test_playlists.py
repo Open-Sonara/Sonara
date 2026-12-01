@@ -42,6 +42,25 @@ def titles(api: ApiClient, playlist_id: str, **params: Any) -> list[str]:
     return [e["track"]["title"] if e["track"] else f"<{e['unavailable_title']}>" for e in items]
 
 
+def test_a_cover_has_a_public_link_that_works_without_signing_in(
+    library: dict[str, Any], client: TestClient
+) -> None:
+    admin: ApiClient = library["admin"]
+    artwork_url = library["tracks"]["Alpha"]["artwork_url"]
+    artwork_id = artwork_url.rsplit("/", 1)[-1]
+    link = admin.get(f"/api/v1/artwork/{artwork_id}/public-link")
+    assert link.status_code == 200, link.text
+    body = link.json()
+    assert "/api/v1/public/artwork/" in body["url"] and "sig=" in body["url"]
+    assert body["absolute"] is body["url"].startswith(("http://", "https://"))
+    # Anyone with the link gets the cover (a Discord status loads it), but only with its signature.
+    anonymous = TestClient(client.app)
+    path = body["url"].split("://", 1)[-1].split("/", 1)[-1] if body["absolute"] else body["url"].lstrip("/")
+    assert anonymous.get(f"/{path}").headers["content-type"].startswith("image/")
+    assert anonymous.get(f"/{path[:-2]}xx").status_code == 404
+    assert admin.get(f"/api/v1/artwork/{uuid.uuid4()}/public-link").status_code == 404
+
+
 def test_recently_played_playlist_shows_its_covers(library: dict[str, Any]) -> None:
     admin: ApiClient = library["admin"]
     alpha = library["tracks"]["Alpha"]["id"]
