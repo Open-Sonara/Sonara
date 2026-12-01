@@ -4,6 +4,8 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-01
+
 ### Added
 #### Phase 33 — Completing §48 (recording relationships)
 - **Merging duplicates keeps what Sonara knows about the recording**: the merged track's version types, credits, links to songs, the recordings it was made from and the ones made from it, similarity evidence, a song's original recording, the review history and the local fingerprint database move to the kept track in the same step. A person's decisions win over detection (a type someone confirmed or rejected, a credit someone set); a link the kept track already has is combined, the stronger decision winning; links that would point the kept track at itself or make a derivation loop are dropped and listed in the merge's review entry. A nightcore edit of the merged copy is an edit of the kept track afterwards.
