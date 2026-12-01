@@ -9,7 +9,7 @@ Its terms allow anyone to use the API on two conditions, which Sonara keeps:
    to LRCLIB, where that credit would be lost.
 
 lrc.red applies rate limits without publishing them, so requests are made one at a time and spaced out across
-workers through Redis (one a second), honor ``Retry-After`` on 429 and back off on 5xx.
+workers through Redis (at most two a second), honor ``Retry-After`` on 429 and back off on 5xx.
 
 Endpoints used: ``GET /search.json?q=`` (``{hits: [{isrc, title, artist, album, year, duration}], next}``),
 ``GET /s/{isrc}.json`` (the track, with ``sync``: how it's timed), ``GET /s/{isrc}.lyricsfile.yaml`` (Lyricsfile,
@@ -30,7 +30,7 @@ from sonara.core.redis import get_redis
 from sonara.providers.metadata.musicbrainz import PROJECT_URL
 
 API = "https://lrc.red"
-MIN_INTERVAL_MS = 1000
+MIN_INTERVAL_MS = 500
 MAX_RETRY_AFTER_S = 30
 MAX_HITS = 20
 MAX_TEXT_BYTES = 512 * 1024

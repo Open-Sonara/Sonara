@@ -37,7 +37,7 @@ logger = logging.getLogger(__name__)
 CACHE_TTL_S = 600
 MATCH_DELTA_MS = 3000  # "matches the song's length": LRCLIB's record is within 3 s of the track
 LOCAL = ("embedded", "sidecar")
-LRCRED_ENTRIES = 3  # lrc.red catalog entries asked for their lyrics (each is a request or two)
+LRCRED_ENTRIES = 2  # lrc.red catalog entries asked for their lyrics (two requests each)
 _CACHE = "lyrics:candidates:{}"
 _LRCRED_CACHE = "lyrics:candidates:lrcred:{}"
 

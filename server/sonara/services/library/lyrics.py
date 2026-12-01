@@ -812,10 +812,12 @@ def find_lrcred(ref: matching.TrackRef, contact: str, *, limit: int = 2) -> list
 
 
 def fetch(db: Session, track: Track) -> str:
-    """Ask LRCLIB about one track and keep the result if it beats what is stored.
+    """Look one track up (LRCLIB, lrc.red when it's on and could do better, and for a speed edit its original's
+    lyrics retimed when ``retimed_lyrics`` is ``apply``) and keep the best result if it beats what is stored, in the
+    provider order.
 
-    Returns found | none | instrumental | error | unavailable | skipped. Better local lyrics are never
-    replaced, and a locked (hand-edited) entry is left alone.
+    Returns found | none | instrumental | error | unavailable | skipped. Better lyrics are never replaced, a locked
+    (hand-edited or chosen) entry is left alone, and a failure only counts when nothing was found.
     """
     from sonara.providers.metadata import lrcred
     from sonara.services.metadata.enrichment import track_ref
