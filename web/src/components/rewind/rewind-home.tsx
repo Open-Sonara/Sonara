@@ -16,7 +16,7 @@ import { Switch } from "@/components/ui/switch";
 import { rewindApi } from "@/lib/api/endpoints";
 import { queryKeys } from "@/lib/api/query-keys";
 import type { RewindArchiveItem, RewindWeek } from "@/lib/api/types";
-import { browserTimeZone, customKey, difficultyLabel, monthKey, monthName, periodTitle, plural, quarterKey, rewindPreferences, weekKey, weekKeyOfDay, weekRange, weeksByYear, yearKey } from "@/lib/rewind/rewind";
+import { browserTimeZone, customKey, difficultyLabel, monthKey, monthName, periodTitle, plural, quarterKey, rewindPreferences, toggleHiddenCard, VERSION_INSIGHTS, weekKey, weekKeyOfDay, weekRange, weeksByYear, yearKey } from "@/lib/rewind/rewind";
 import { cn } from "@/lib/utils";
 import { formatDateTime } from "@/lib/utils/format";
 
@@ -375,21 +375,25 @@ function Games() {
   );
 }
 
-/** The listener's Rewind choices: the personality (on by default) and where the time zone is set. */
+/** The listener's Rewind choices: the personality (on by default), each version insight (on by default) and where
+ * the time zone is set. */
 function RewindSettings() {
   const queryClient = useQueryClient();
   const { preferences, save, mutation } = useSavePreferences();
-  const { showPersonality } = rewindPreferences(preferences);
-  const pending = mutation.isPending && mutation.variables?.preferences ? rewindPreferences({ preferences: mutation.variables.preferences }).showPersonality : null;
-  const toggle = async (show: boolean) => {
+  const { showPersonality, hiddenCards } = rewindPreferences(preferences);
+  const pendingPrefs = mutation.isPending && mutation.variables?.preferences ? rewindPreferences({ preferences: mutation.variables.preferences }) : null;
+  const pending = pendingPrefs ? pendingPrefs.showPersonality : null;
+  const hidden = pendingPrefs ? pendingPrefs.hiddenCards : hiddenCards;
+  const saveRewind = async (changes: Record<string, unknown>, successMessage: string) => {
     if (!preferences) return;
     const current = (preferences.preferences.rewind ?? {}) as Record<string, unknown>;
-    const ok = await save(
-      { preferences: { ...preferences.preferences, rewind: { ...current, show_personality: show } } },
-      { successMessage: show ? "Your listening personality is shown again." : "Your listening personality is hidden." },
-    );
+    const ok = await save({ preferences: { ...preferences.preferences, rewind: { ...current, ...changes } } }, { successMessage });
     if (ok) void queryClient.invalidateQueries({ queryKey: queryKeys.rewindAll });
   };
+  const toggle = (show: boolean) =>
+    saveRewind({ show_personality: show }, show ? "Your listening personality is shown again." : "Your listening personality is hidden.");
+  const toggleInsight = (type: string, label: string, show: boolean) =>
+    saveRewind({ hidden_cards: toggleHiddenCard(hiddenCards, type, show) }, show ? `“${label}” is shown again.` : `“${label}” is hidden.`);
   return (
     <section aria-labelledby="rewind-settings-title" className="grid min-w-0 gap-3 rounded-3xl border bg-card p-5 md:p-6" data-testid="rewind-settings">
       <h2 id="rewind-settings-title" className="flex items-center gap-2 text-base font-semibold tracking-tight">
@@ -403,6 +407,29 @@ function RewindSettings() {
           <Switch {...p} checked={pending ?? showPersonality} disabled={!preferences || mutation.isPending} onCheckedChange={(v) => void toggle(v)} data-testid="rewind-show-personality" />
         )}
       />
+      <fieldset className="grid min-w-0 gap-1 border-t pt-3" data-testid="rewind-version-insights">
+        <legend className="pt-3 text-sm font-medium">Version insights</legend>
+        <p className="text-sm text-muted-foreground">
+          Stories about covers, remixes and other versions of songs. Turn off the ones you don’t want; saved Rewinds keep them, so turning one back on shows it again.
+        </p>
+        {VERSION_INSIGHTS.map((insight) => (
+          <SwitchRow
+            key={insight.type}
+            className="py-1"
+            title={insight.label}
+            description={insight.description}
+            control={(p) => (
+              <Switch
+                {...p}
+                checked={!hidden.includes(insight.type)}
+                disabled={!preferences || mutation.isPending}
+                onCheckedChange={(v) => void toggleInsight(insight.type, insight.label, v)}
+                data-testid={`rewind-insight-${insight.type}`}
+              />
+            )}
+          />
+        ))}
+      </fieldset>
       <p className="text-sm text-muted-foreground">
         Time zone: <span className="font-medium text-foreground">{preferences?.timezone ?? "UTC (not set)"}</span>.{" "}
         <Link href="/settings/profile#time-zone" className="underline underline-offset-2">

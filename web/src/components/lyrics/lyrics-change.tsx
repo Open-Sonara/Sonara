@@ -28,6 +28,7 @@ import {
   previewOffsetLabel,
   previewShortcut,
   replaceNote,
+  retimedNote,
   tapOffset,
   tapTarget,
 } from "@/lib/lyrics/preview";
@@ -112,6 +113,8 @@ export function LyricsPreviewBar({ preview, className }: { preview: LyricsPrevie
       <p className="text-xs text-muted-foreground">
         {candidate.synced ? "These lyrics follow the song as it plays. " : ""}The song’s lyrics don’t change until you choose to use these.
       </p>
+      {retimedNote(candidate) && <p className="text-xs text-muted-foreground">{retimedNote(candidate)}</p>}
+      {candidate.link && <LrcredCredit link={candidate.link} />}
       {candidate.synced && target !== null && (
         <>
           <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Timing">
@@ -175,11 +178,25 @@ export function LyricsPreviewBar({ preview, className }: { preview: LyricsPrevie
   );
 }
 
+/** lrc.red's terms: credit it and link back wherever its lyrics are shown. */
+function LrcredCredit({ link }: { link: string }) {
+  return (
+    <p className="text-xs text-muted-foreground">
+      Lyrics from{" "}
+      <a href={link} target="_blank" rel="noreferrer noopener" className="underline underline-offset-2">
+        lrc.red
+      </a>
+      .
+    </p>
+  );
+}
+
 function CandidateCard({ candidate, trackMs, onPick }: { candidate: LyricsCandidate; trackMs: number | null; onPick: () => void }) {
   const length = lengthNote(candidate, trackMs);
   const preview = firstLines(candidate);
+  const retimed = retimedNote(candidate);
   return (
-    <li>
+    <li className="grid gap-1">
       <button
         type="button"
         onClick={onPick}
@@ -199,7 +216,9 @@ function CandidateCard({ candidate, trackMs, onPick }: { candidate: LyricsCandid
           </span>
         )}
         <span className="line-clamp-2 text-sm text-muted-foreground">{preview.length ? preview.join(" / ") : candidate.instrumental ? "No lyrics: the song is instrumental." : "—"}</span>
+        {retimed && <span className="text-xs text-muted-foreground">{retimed}</span>}
       </button>
+      {candidate.link && <LrcredCredit link={candidate.link} />}
     </li>
   );
 }
@@ -273,6 +292,11 @@ function LyricsChooser({ target }: { target: LyricsChangeTarget }) {
             {data && (data.lrclib === "unavailable" || data.lrclib === "error") && (
               <p role="alert" className="rounded-lg bg-warning/15 px-3 py-2 text-xs">
                 Couldn’t reach LRCLIB{data.lrclib_error ? `: ${data.lrclib_error}` : ""}. The file’s lyrics and the stored ones are listed.
+              </p>
+            )}
+            {data && (data.lrcred === "unavailable" || data.lrcred === "error") && (
+              <p role="alert" className="rounded-lg bg-warning/15 px-3 py-2 text-xs">
+                Couldn’t reach lrc.red{data.lrcred_error ? `: ${data.lrcred_error}` : ""}. Its lyrics aren’t listed this time.
               </p>
             )}
             {list.isPending ? (

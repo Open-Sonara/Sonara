@@ -59,6 +59,8 @@ export const LYRICS_SOURCE_LABELS: Record<string, string> = {
   sidecar: "From an .lrc file",
   lrclib: "From LRCLIB",
   lrclib_original: "The original’s lyrics from LRCLIB, retimed to this version (adjust the timing or sync it yourself if it drifts)",
+  retimed: "The original recording’s lyrics, retimed to this version (adjust the timing or sync it yourself if it drifts)",
+  lrcred: "From lrc.red",
 };
 
 /** Rough check that text is LRC: most non-empty lines carry a [mm:ss] timestamp. */

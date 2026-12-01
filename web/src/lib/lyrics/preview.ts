@@ -59,6 +59,8 @@ const SOURCE_NAMES: Record<string, string> = {
   sidecar: "The .lrc file",
   user: "Edited by hand",
   lrclib_original: "The original’s lyrics from LRCLIB, retimed",
+  retimed: "The original recording’s lyrics, retimed",
+  lrcred: "lrc.red",
 };
 
 /** Where a candidate comes from, for its card. */
@@ -101,6 +103,10 @@ export function replaceNote(current: Lyrics | undefined, candidate: Pick<LyricsC
       return "Replaces the lyrics from LRCLIB.";
     case "lrclib_original":
       return "Replaces the original’s lyrics retimed from LRCLIB.";
+    case "retimed":
+      return "Replaces the original recording’s lyrics retimed to this version.";
+    case "lrcred":
+      return "Replaces the lyrics from lrc.red.";
     case "embedded":
       return "Replaces the lyrics from the file’s tags (the file isn’t changed).";
     case "sidecar":
@@ -113,9 +119,20 @@ export function replaceNote(current: Lyrics | undefined, candidate: Pick<LyricsC
 /** How the chosen lyrics will be kept (so people know about sharing and lookups). */
 export function keepNote(candidate: Pick<LyricsCandidate, "source">): string {
   const kept = "They’re kept over lookups and rescans until you reset the lyrics to the file.";
+  if (candidate.source === "lrcred") return `They stay lyrics from lrc.red, credited to it, even if you change their timing; they can’t be shared to LRCLIB. ${kept}`;
   return candidate.source === "lrclib" || candidate.source === "lrclib_original"
     ? `They stay lyrics from LRCLIB, so they can’t be shared back to it. ${kept}`
     : kept;
+}
+
+/** How retimed lyrics were made: "This version plays 1.25 times as fast as the original (by their measured tempo)." */
+export function retimedNote(candidate: Pick<LyricsCandidate, "ratio" | "ratio_basis">): string | null {
+  const ratio = candidate.ratio;
+  if (!ratio || ratio <= 0) return null;
+  const basis = candidate.ratio_basis === "bpm" ? "by their measured tempo" : "by their lengths";
+  if (Math.abs(ratio - 1) < 0.005) return `This version plays at the original’s speed (${basis}), so the timings are the original’s.`;
+  const times = (ratio >= 1 ? ratio : 1 / ratio).toLocaleString("en-US", { maximumFractionDigits: 2 });
+  return `This version plays ${times} times as ${ratio >= 1 ? "fast" : "slow"} as the original (${basis}), so every timing was ${ratio >= 1 ? "brought forward" : "pushed back"} to match.`;
 }
 
 /** A line stays the one to tap for this long after it shows, so a tap right as it starts still times it. */

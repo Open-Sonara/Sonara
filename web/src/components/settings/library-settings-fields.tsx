@@ -22,6 +22,7 @@ import {
   validateOrganizationTemplate,
 } from "@/lib/utils/template";
 import type { FieldErrors } from "@/lib/utils/validation";
+import { VersionTemplates } from "./version-templates";
 
 const ENRICHMENT_PROVIDERS = [
   { id: "embedded", label: "Embedded tags", description: "Metadata already inside your files. Nothing leaves the server." },
@@ -120,6 +121,8 @@ export function LibrarySettingsFields({ value, onChange, errors }: Props) {
           </div>
         </div>
       </div>
+
+      {!inSetup && <VersionTemplates value={value} onChange={onChange} errors={errors} />}
 
       <FormField
         label="Excluded patterns"

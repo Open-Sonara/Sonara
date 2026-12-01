@@ -263,7 +263,16 @@ export function LyricsPanel({ large = false }: { large?: boolean }) {
 
       {(view === "synced" || view === "plain") && data.source && (
         <p className="text-xs text-muted-foreground">
-          {LYRICS_SOURCE_LABELS[data.source] ?? data.source}
+          {data.source === "lrcred" && data.source_url ? (
+            <>
+              From{" "}
+              <a href={data.source_url} target="_blank" rel="noreferrer noopener" className="underline underline-offset-2" data-testid="lyrics-lrcred-credit">
+                lrc.red
+              </a>
+            </>
+          ) : (
+            (LYRICS_SOURCE_LABELS[data.source] ?? data.source)
+          )}
           {data.locked && data.source !== "user" ? " · Chosen" : ""}
           {view === "synced" && data.word_synced ? " · Word by word" : ""}
           {data.language ? ` · ${data.language}` : ""}

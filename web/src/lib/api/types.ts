@@ -426,6 +426,8 @@ export interface AudioSettings {
 
 export interface LibrarySettings {
   organization_template: string;
+  /** Phase 33: a version type's slug → the folder template its recordings use (organizing, downloads, the Inbox). */
+  version_templates?: Record<string, string>;
   excluded_patterns: string[];
   enrichment: {
     enabled: boolean;
@@ -2126,8 +2128,11 @@ export type LyricsLookup = "available" | "later" | "not_needed" | "disabled";
 export interface Lyrics {
   track_id: UUID;
   status: LyricsStatus;
-  /** `lrclib_original`: a speed edit's original lyrics from LRCLIB, retimed to the edit. */
-  source: "user" | "embedded" | "sidecar" | "lrclib" | "lrclib_original" | null;
+  /** `lrclib_original`: a speed edit's original lyrics from LRCLIB, retimed to the edit; `retimed`: the original's own
+   * stored lyrics (it's in the library), retimed; `lrcred`: from lrc.red (Phase 33). */
+  source: "user" | "embedded" | "sidecar" | "lrclib" | "lrclib_original" | "retimed" | "lrcred" | null;
+  /** Phase 33: lrc.red lyrics — the song's page there (credited and linked wherever they're shown). */
+  source_url?: string | null;
   synced: boolean;
   /** At least one line has word timings. */
   word_synced: boolean;
@@ -2151,10 +2156,10 @@ export interface Lyrics {
 
 /** Phase 32a: lyrics a track could use (`GET /tracks/{id}/lyrics/candidates`); listing saves nothing. */
 export interface LyricsCandidate {
-  /** `current` | `embedded` | `sidecar` | `lrclib:<id>`. */
+  /** `current` | `embedded` | `sidecar` | `lrclib:<id>` | `lrcred:<isrc>` | `retimed:library` | `retimed:lrclib:<id>`. */
   id: string;
   /** Where the lyrics come from; for `current`, the stored source. */
-  source: "lrclib" | "embedded" | "sidecar" | "user" | "lrclib_original";
+  source: "lrclib" | "embedded" | "sidecar" | "user" | "lrclib_original" | "retimed" | "lrcred";
   current: boolean;
   provider_id: string | null;
   /** As LRCLIB has them (null for the file's own lyrics). */
@@ -2177,6 +2182,14 @@ export interface LyricsCandidate {
   offset_ms: number;
   /** Current only: a hand edit or an earlier choice. */
   locked: boolean;
+  /** Phase 33, retimed: how much faster (above 1) or slower the edit plays than its original. */
+  ratio?: number | null;
+  /** Phase 33, retimed: from both recordings' measured tempo (`bpm`) or their lengths (`duration`). */
+  ratio_basis?: "bpm" | "duration" | null;
+  /** Phase 33, retimed from the original in the library. */
+  original_track_id?: UUID | null;
+  /** Phase 33, lrc.red: the song's page there. */
+  link?: string | null;
 }
 
 export interface LyricsCandidates {
@@ -2186,6 +2199,9 @@ export interface LyricsCandidates {
   items: LyricsCandidate[];
   lrclib: "ok" | "disabled" | "not_searched" | "unavailable" | "error";
   lrclib_error: string | null;
+  /** Phase 33: the same states for lrc.red. */
+  lrcred?: "ok" | "disabled" | "not_searched" | "unavailable" | "error";
+  lrcred_error?: string | null;
 }
 
 /** `POST /tracks/{id}/lyrics/choose`: without text the candidate is kept as it is. */
@@ -2210,12 +2226,22 @@ export interface LyricsContribution {
   finished_at: ISODateTime | null;
 }
 
+/** Phase 33: where lyrics come from, ranked by `provider_order`. */
+export type LyricsProvider = "embedded" | "sidecar" | "lrclib" | "lrcred" | "retimed";
+
 export interface LyricsSettings {
   lrclib_enabled: boolean;
   prefetch: boolean;
   write_sidecar: boolean;
   /** People with lyrics.share may publish lyrics to LRCLIB and report wrong ones. */
   sharing: boolean;
+  /** Phase 33: synced lyrics beat plain text; among them the earlier source wins. */
+  provider_order?: LyricsProvider[];
+  /** Phase 33: a speed edit's original lyrics, retimed: kept automatically, or only offered in the chooser. */
+  retimed_lyrics?: "apply" | "suggest";
+  /** Phase 33: also ask lrc.red (off by default; needs a contact email address). */
+  lrcred_enabled?: boolean;
+  lrcred_contact?: string | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -2953,10 +2979,16 @@ export type RewindCard =
       versions: number;
       recordings: { track: RewindTrackSnap | null; plays: number; types: string[] }[];
     }
-  | { type: "version_mix"; alternative_share: number; favorite_type: { slug: string; name: string; plays: number } }
+  /** `basis`: the share is of listening time (`listening_time`), or of plays in reports made before Phase 33. */
+  | { type: "version_mix"; alternative_share: number; basis?: "listening_time" | "plays"; favorite_type: { slug: string; name: string; plays: number } }
   | { type: "top_cover" | "top_original"; track: RewindTrackSnap | null; plays: number }
+  /** Phase 33: who performed the covers you played most. */
+  | { type: "favorite_cover_artist"; artist: RewindArtistSnap; plays: number; covers: number }
+  /** Phase 33: the remix you played most. */
+  | { type: "favorite_remix"; track: RewindTrackSnap | null; plays: number; remixers: string[] }
   | { type: "favorite_remixer"; name: string; plays: number }
-  | { type: "most_versions"; title: string; original_artist: string | null; count: number };
+  /** `count`: versions of one song you played or liked in the period (`played`, `liked`); Phase 18 reports counted the library's. */
+  | { type: "most_versions"; title: string; original_artist: string | null; count: number; played?: number; liked?: number };
 
 export type RewindCardType = RewindCard["type"];
 
@@ -2979,6 +3011,8 @@ export interface RewindReport {
   personality: RewindPersonality | null;
   /** Phase 27: the listener hid the personality (`preferences.rewind.show_personality = false`); it stays stored. */
   personality_hidden?: boolean;
+  /** Phase 33: version insights the listener turned off (`preferences.rewind.hidden_cards`); they stay stored. */
+  hidden_cards?: string[];
   metrics?: Record<string, unknown>;
   finalized: boolean;
   stored: boolean;
