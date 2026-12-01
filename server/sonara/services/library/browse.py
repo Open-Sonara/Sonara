@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 import uuid
 from collections.abc import Iterable
@@ -9,7 +10,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal
 
-from sqlalchemy import Numeric, Select, String, and_, cast, func, or_, select, text
+from sqlalchemy import Float, Numeric, Select, String, and_, case, cast, func, or_, select, text
 from sqlalchemy.orm import Session, aliased, selectinload
 
 from sonara.core.errors import BadRequest, NotFound
@@ -403,6 +404,39 @@ class SearchResults:
     tracks: list[Track]
     albums: list[AlbumSummary]
     artists: list[ArtistSummary]
+    # The best result of any kind: ("track" | "album" | "artist", id), or None when nothing matched.
+    top: tuple[str, uuid.UUID] | None = None
+
+
+# How a result's name matches the words searched for, best first. Words in the title count, not words that only appear
+# in an artist's or album's name: searching "broken" puts a song called "Broken" above every song by "A Broken Silence".
+EXACT, STARTS, WORD = 3, 2, 1
+# Plays lift a result: each doubling of a person's plays adds PLAY_STEP, up to PLAY_CAP. An exact match nobody played
+# (3) stays above a word match played a few times (1 + 1.5 for 7 plays), but a song played a lot rises above it.
+PLAY_STEP, PLAY_CAP = 0.5, 2.5
+
+
+def _clean(column: Any) -> Any:
+    """The folded name without punctuation, words separated by single spaces (``search_key`` in SQL)."""
+    no_punct = func.regexp_replace(column, r"[^[:alnum:][:space:]]+", " ", "g")
+    return func.btrim(func.regexp_replace(no_punct, r"\s+", " ", "g"))
+
+
+def _tier(column: Any, folded: str, key: str) -> Any:
+    """EXACT, STARTS or WORD for a folded name column, 0 otherwise."""
+    cleaned = _clean(column)
+    word = r"\m" + re.escape(key).replace("\\ ", " ") if key else None
+    cases: list[Any] = [(or_(column == folded, cleaned == key), EXACT),
+                        (or_(column.startswith(folded, autoescape=True), cleaned.startswith(key, autoescape=True)), STARTS)]  # fmt: skip
+    if word:
+        cases.append((cleaned.op("~")(word), WORD))
+    return case(*cases, else_=0)
+
+
+def _play_boost(plays: Any) -> Any:
+    """``PLAY_STEP`` per doubling of plays, capped at ``PLAY_CAP``."""
+    boost = func.ln(cast(1 + func.coalesce(plays, 0), Float)) / math.log(2) * PLAY_STEP
+    return func.least(boost, PLAY_CAP)
 
 
 def _prefix_tsquery(query: str) -> str | None:
@@ -412,9 +446,7 @@ def _prefix_tsquery(query: str) -> str | None:
     return " & ".join(f"{token}:*" for token in tokens)
 
 
-def _version_order(prefs: Any, rank: Any) -> list[Any]:
-    from sqlalchemy import case
-
+def _version_order(prefs: Any, rank: Any, score: Any = None) -> list[Any]:
     from sonara.models import RecordingVersionAssignment
 
     def has(slugs: list[str]) -> Any:
@@ -425,6 +457,8 @@ def _version_order(prefs: Any, rank: Any) -> list[Any]:
     order: list[Any] = []
     if prefs.excluded_types:
         order.append(case((has(prefs.excluded_types), 1), else_=0))
+    if score is not None:
+        order.append(func.round(score.cast(Numeric), 2).desc())
     # Postgres rounds to decimal places only as numeric (there is no round(double precision, integer)).
     order.append(func.round(rank.cast(Numeric), 2).desc())
     if prefs.mode == "prefer_types" and prefs.preferred_types:
@@ -450,50 +484,110 @@ def _version_order(prefs: Any, rank: Any) -> list[Any]:
     return [*order, Track.id]
 
 
-def search(db: Session, query: str, *, limit: int = 10, prefs: Any = None) -> SearchResults:
+def search(db: Session, query: str, *, limit: int = 10, prefs: Any = None,
+           user_id: uuid.UUID | None = None) -> SearchResults:  # fmt: skip
     """Full-text prefix search with trigram typo tolerance, grouped by type.
 
-    With recording version preferences (``prefs``), excluded versions rank last and, among equally relevant
-    results, preferred versions come first."""
+    Results whose own name matches come first (an exact title, then a title that starts with the words, then one that
+    contains them), then those found through an artist's or album's name, or a near spelling. With ``user_id``, what
+    that person plays most rises within that order (see ``PLAY_STEP``), and ``top`` names the best result of any kind.
+    With recording version preferences (``prefs``), excluded versions rank last and, among equally relevant results,
+    preferred versions come first."""
+    from sonara.models import UserTrackStatistics
+
     normalized = search_key(query)
     if not normalized:
         return SearchResults([], [], [])
+    folded = fold(query)
     tsquery = _prefix_tsquery(query)
     ts = func.to_tsquery(text("'simple'::regconfig"), tsquery) if tsquery else None
+
+    def track_plays(track_id: Any) -> Any:
+        if user_id is None:
+            return None
+        return (select(UserTrackStatistics.play_count)
+                .where(UserTrackStatistics.user_id == user_id, UserTrackStatistics.track_id == track_id)
+                .scalar_subquery())  # fmt: skip
 
     similarity = func.word_similarity(normalized, Track.search_text)
     conditions = [Track.search_text.op("%>")(normalized)]  # word similarity, typo tolerant
     if ts is not None:
         conditions.append(Track.search_vector.op("@@")(ts))
     rank = func.greatest(func.ts_rank(Track.search_vector, ts), similarity) if ts is not None else similarity
-    order: list[Any] = [rank.desc(), Track.id]
+    track_score = _tier(Track.title_normalized, folded, normalized)
+    if user_id is not None:
+        track_score = track_score + _play_boost(track_plays(Track.id))
+    order: list[Any] = [track_score.desc(), rank.desc(), Track.id]
     if prefs is not None and not prefs.neutral:
-        order = _version_order(prefs, rank)
+        order = _version_order(prefs, rank, track_score)
     tracks = list(db.scalars(_track_query().where(or_(*conditions)).order_by(*order).limit(limit)).unique())
 
-    folded = fold(query)
+    album_plays: Any = None
+    artist_plays: Any = None
+    if user_id is not None:
+        album_plays = (select(func.sum(UserTrackStatistics.play_count)).select_from(UserTrackStatistics)
+                       .join(Track, Track.id == UserTrackStatistics.track_id)
+                       .where(UserTrackStatistics.user_id == user_id, Track.album_id == Album.id)
+                       .correlate(Album).scalar_subquery())  # fmt: skip
+        artist_plays = (select(func.sum(UserTrackStatistics.play_count)).select_from(UserTrackStatistics)
+                        .join(TrackArtist, TrackArtist.track_id == UserTrackStatistics.track_id)
+                        .where(UserTrackStatistics.user_id == user_id, TrackArtist.artist_id == Artist.id)
+                        .correlate(Artist).scalar_subquery())  # fmt: skip
+
     album_sim = func.word_similarity(folded, Album.title_normalized)
+    album_score = _tier(Album.title_normalized, folded, normalized)
+    if album_plays is not None:
+        album_score = album_score + _play_boost(album_plays)
     track_count, duration, added_at, has_tracks = _album_stats()
     album_rows = db.execute(
-        select(Album, track_count, duration, added_at)
+        select(Album, track_count, duration, added_at, album_score)
         .where(
             has_tracks,
             or_(Album.title_normalized.op("%>")(folded), Album.title_normalized.startswith(folded)),
         )
-        .order_by(album_sim.desc(), Album.title_normalized)
+        .order_by(album_score.desc(), album_sim.desc(), Album.title_normalized)
         .limit(limit)
     ).all()
     albums = [AlbumSummary(r[0], int(r[1]), int(r[2]), r[3]) for r in album_rows]
 
     artist_sim = func.word_similarity(folded, Artist.name_normalized)
+    artist_score = _tier(Artist.name_normalized, folded, normalized)
+    if artist_plays is not None:
+        artist_score = artist_score + _play_boost(artist_plays)
     artist_rows = db.execute(
         _artist_stats_query()
+        .add_columns(artist_score)
         .where(or_(Artist.name_normalized.op("%>")(folded), Artist.name_normalized.startswith(folded)))
-        .order_by(artist_sim.desc(), Artist.sort_name)
+        .order_by(artist_score.desc(), artist_sim.desc(), Artist.sort_name)
         .limit(limit)
     ).all()
-    artists = [_artist_summary(tuple(r)) for r in artist_rows]
-    return SearchResults(tracks, albums, artists)
+    artists = [_artist_summary(tuple(r)[:4]) for r in artist_rows]
+
+    # The top result: the best-scoring result of any kind. Only names that really match count (not a near spelling
+    # or a match through another name); on a tie an artist comes before a song, and a song before an album.
+    candidates: list[tuple[float, int, str, uuid.UUID]] = []
+    if tracks and _real_tier(tracks[0].title_normalized, folded, normalized):
+        best = tracks[0].id
+        score = db.scalar(select(track_score).where(Track.id == best))
+        candidates.append((float(score or 0), 1, "track", best))
+    if album_rows and _real_tier(album_rows[0][0].title_normalized, folded, normalized):
+        candidates.append((float(album_rows[0][4] or 0), 0, "album", album_rows[0][0].id))
+    if artist_rows and _real_tier(artist_rows[0][0].name_normalized, folded, normalized):
+        candidates.append((float(tuple(artist_rows[0])[4] or 0), 2, "artist", artist_rows[0][0].id))
+    top = max(candidates)[2:] if candidates else None
+    return SearchResults(tracks, albums, artists, top=(top[0], top[1]) if top else None)
+
+
+def _real_tier(name: str, folded: str, key: str) -> int:
+    """``_tier`` in Python, for a name already loaded."""
+    cleaned = search_key(name)
+    if name == folded or cleaned == key:
+        return EXACT
+    if name.startswith(folded) or cleaned.startswith(key):
+        return STARTS
+    if key and re.search(r"\b" + re.escape(key), cleaned):
+        return WORD
+    return 0
 
 
 # --- stats --------------------------------------------------------------------------------------------------

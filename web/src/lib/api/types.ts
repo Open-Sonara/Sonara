@@ -704,6 +704,8 @@ export interface SearchResults {
   tracks: ApiTrack[];
   albums: Album[];
   artists: Artist[];
+  /** The best result of any kind (also in its own list): what's named exactly that, or what you play most. */
+  top?: { kind: "track" | "album" | "artist"; id: UUID } | null;
 }
 
 export type AlbumSort = "title" | "added" | "year" | "artist";

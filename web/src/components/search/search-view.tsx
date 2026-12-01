@@ -19,6 +19,7 @@ import { useCanCreatePlaylists } from "@/lib/library/use-playlists";
 import { cn } from "@/lib/utils";
 import { useDebouncedValue } from "@/lib/utils/use-debounced-value";
 import { ModuleSlot } from "@/components/modules/slots";
+import { TopResult } from "./top-result";
 
 const RESULT_SELECTOR = "[data-testid=track-row], [data-testid=album-card] a[href], [data-testid=artist-card] a[href], [data-search-result]";
 
@@ -340,6 +341,7 @@ export function SearchView() {
           data && (
             <div className="grid min-w-0 gap-8">
               {ex && <Interpretation extras={ex} query={q} onRemove={(words) => setText(queryWithoutChip(text, { words }))} />}
+              {!interpreted && <TopResult data={data} />}
               {data.tracks.length > 0 && (
                 <Group title={interpreted ? "Tracks matching the words" : "Tracks"}>
                   <TrackList tracks={data.tracks} context={{ type: "search", id: null }} label="Tracks" showAlbum showArtwork numbering="index" />

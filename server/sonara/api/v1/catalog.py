@@ -23,6 +23,7 @@ from sonara.schemas.library import (
     ArtistOut,
     ArtworkColors,
     SearchOut,
+    SearchTopOut,
     TrackOut,
 )
 from sonara.schemas.storage import TrackStorageOut
@@ -306,12 +307,13 @@ def search(
 ) -> SearchOut:
     from sonara.services.versions import prefs as version_prefs
 
-    results = browse.search(db, q, limit=limit, prefs=version_prefs.load(db, user))
+    results = browse.search(db, q, limit=limit, prefs=version_prefs.load(db, user), user_id=user.id)
     return SearchOut(
         query=q,
         tracks=track_outs(db, user, results.tracks),
         albums=[AlbumOut.from_summary(a) for a in results.albums],
         artists=[ArtistOut.from_summary(a) for a in results.artists],
+        top=SearchTopOut(kind=results.top[0], id=results.top[1]) if results.top else None,
     )
 
 

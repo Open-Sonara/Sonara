@@ -250,11 +250,19 @@ class ArtistDetail(ArtistOut):
     tracks: list[TrackOut]
 
 
+class SearchTopOut(Schema):
+    """The best result of any kind: its kind and id (it is also in its own list)."""
+
+    kind: Literal["track", "album", "artist"]
+    id: uuid.UUID
+
+
 class SearchOut(Schema):
     query: str
     tracks: list[TrackOut]
     albums: list[AlbumOut]
     artists: list[ArtistOut]
+    top: SearchTopOut | None = None
 
 
 class LibraryStatsOut(Schema):

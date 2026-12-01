@@ -49,4 +49,15 @@ test.describe("library browsing and playback", () => {
     await expect(page.getByRole("region", { name: "Albums" })).toContainText(album!.title);
     await expect(page).toHaveURL(new RegExp(`/search\\?q=${encodeURIComponent(word)}`));
   });
+
+  test("a song called exactly what you search for is the top result and the first song", async ({ page }) => {
+    await page.goto("/search");
+    await page.getByRole("combobox", { name: "Search your library" }).fill("glasshouse");
+    const top = page.getByTestId("top-result");
+    await expect(top).toHaveAttribute("data-kind", "track");
+    await expect(top).toContainText("Glasshouse");
+    await expect(top).toContainText("Song ·");
+    await expect(top.getByRole("link", { name: "Aurora Fields" })).toBeVisible();
+    await expect(page.getByRole("region", { name: "Tracks" }).getByTestId("track-row").first()).toContainText("Glasshouse");
+  });
 });

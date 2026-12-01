@@ -4,6 +4,11 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Changed
+- **Search puts a result's own name first**: a song, album or artist named exactly what you typed comes first, then names that start with it, then names that contain it, and only then songs found through an artist's or album's name. Searching "broken" now lists a song called "Broken" before the songs of every artist with "Broken" in their name (before, those could fill the list and leave the song out).
+- **What you play most rises in search**: within that order, songs, albums and artists you play a lot come first, and one played a lot can come before an exact match you never played. Plays are personal.
+- **Top result**: the search page shows the best match at the top (a song, album or artist named what you typed, or the one you play most) with a play button; `GET /search` returns it as `top`.
+
 ### Fixed
 - Artists without a picture of their own showed a placeholder in "Fans also like", in Your Library and among recently played, while their page showed one of their album covers. These lists now show the same cover as the artist's page.
 
