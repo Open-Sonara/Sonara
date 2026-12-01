@@ -4,6 +4,8 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-11-30
+
 ### Added
 #### Phase 32 — Lyrics, sound and videos
 - **Change lyrics, previewed against the song**: people who edit metadata choose **Change lyrics** in the lyrics side panel, the full lyrics view or a track's menu and see every lyrics the song could use: what's stored now, the file's tags and `.lrc` sidecar, and LRCLIB's records (the exact match and the search results, not just the one an automatic lookup picks), each with its source, whether it's synced word by word, by line or plain, whether its length matches the song, and its first lines. Listing saves nothing. Picking one shows it following the song as it plays, clearly marked as a preview (a song that isn't playing starts after asking, with the queue carrying on after it); the official lyrics don't change.
