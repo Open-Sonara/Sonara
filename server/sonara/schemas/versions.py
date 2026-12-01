@@ -73,13 +73,18 @@ class CreditOut(Schema):
     name: str
     role: str
     artist_id: uuid.UUID | None
-    origin: str
+    origin: str = Field(
+        description="user | title | source_title | tags | musicbrainz | source (what an upload said) | derived "
+        "(an edit keeps its original's performers)"
+    )
     verified: bool
+    confidence: float
+    evidence: str | None
 
     @classmethod
     def from_row(cls, row: RecordingArtistCredit) -> CreditOut:
         return cls(id=row.id, name=row.name, role=row.role, artist_id=row.artist_id, origin=row.origin,
-                   verified=row.verified)  # fmt: skip
+                   verified=row.verified, confidence=row.confidence, evidence=row.evidence)  # fmt: skip
 
 
 class CompositionRef(Schema):

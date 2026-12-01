@@ -339,8 +339,8 @@ def reattribute(db: Session, audio: AudioFile, track: Track, job: DownloadJob) -
     edit = upload_source.from_upload(media.title, media.description, media.uploader, db=db)
     if edit is None:
         return False
-    channel = _TOPIC.sub("", media.uploader or "").strip()
-    artist = edit.artist or channel or job.artist or "Unknown Artist"
+    # The channel is never made the performer (§48.4): without an original artist named, the artist stays as it is.
+    artist = edit.artist or job.artist or "Unknown Artist"
     title = edit.track_title()
     if (title, artist) == (track.title, job.artist):
         return False
@@ -366,6 +366,7 @@ def reattribute(db: Session, audio: AudioFile, track: Track, job: DownloadJob) -
     track.versions_checked_at = None  # version detection takes another look
     job.title, job.artist = title[:500], artist[:500]  # what the download gives it now
     upload_source.credit(db, track.id, edit, media.uploader)
+    upload_source.credit_uploader(db, track.id, media.uploader)
     logger.info(
         "credited an edit download to its original",
         extra={"track_id": str(track.id), "title": title, "artist": artist},

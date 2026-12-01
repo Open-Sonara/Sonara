@@ -1,4 +1,4 @@
-import type { DuplicateAction, DuplicateGroup, DuplicateMember, DuplicateSettings, DuplicateTier, TrackFormat } from "@/lib/api/types";
+import type { DuplicateAction, DuplicateClass, DuplicateGroup, DuplicateMember, DuplicateSettings, DuplicateTier, TrackFormat } from "@/lib/api/types";
 import { codecName } from "./track-mapping";
 
 export const DUPLICATE_KIND_LABELS: Record<string, string> = {
@@ -18,13 +18,21 @@ export interface DuplicateTierInfo {
 /** The four tiers, as the server defines them. Tier 4 is never merged. */
 export const DUPLICATE_TIERS: DuplicateTierInfo[] = [
   { tier: 1, label: "Exact copies", description: "Byte-for-byte identical files (the same checksum)." },
-  { tier: 2, label: "Identical recordings", description: "The same recording by sound (Chromaprint fingerprints at least 95% alike), whatever the name, format or bitrate." },
+  {
+    tier: 2,
+    label: "Identical recordings",
+    description: "The same recording by sound (Chromaprint fingerprints at least 95% alike), whatever the name, format or bitrate. Copies the audio analysis measures as mastered differently are listed as related instead.",
+  },
   {
     tier: 3,
     label: "Probable duplicates",
     description: "The same ISRC or MusicBrainz recording, fingerprints that mostly match, or the same title, artist and length with no fingerprint to confirm.",
   },
-  { tier: 4, label: "Related versions", description: "Other versions of the same song: live, remix, edit or a different length. Not duplicates, so they can only be dismissed." },
+  {
+    tier: 4,
+    label: "Related versions",
+    description: "Other versions of the same song: another mastering, a live or cover performance, a remix or edit, or a different length. Not duplicates, so they can only be dismissed.",
+  },
 ];
 
 export function tierInfo(tier: number): DuplicateTierInfo | undefined {
@@ -48,6 +56,47 @@ export function tierCount(tiers: Record<string, number> | undefined, tier: Dupli
 export function canMerge(group: Pick<DuplicateGroup, "tier" | "status">): boolean {
   return group.status === "open" && group.tier !== 4;
 }
+
+/** Groups with a warning (different confirmed versions or songs) are merged one by one, after a look; bulk leaves them out. */
+export function canMergeInBulk(group: Pick<DuplicateGroup, "tier" | "status" | "warnings">): boolean {
+  return canMerge(group) && (group.warnings ?? []).length === 0;
+}
+
+export interface DuplicateClassInfo {
+  label: string;
+  description: string;
+}
+
+/** Phase 33 (§48.8): what kind of duplicate or related recording a group is, in plain words. */
+export const DUPLICATE_CLASSES: Record<DuplicateClass, DuplicateClassInfo> = {
+  identical_files: { label: "Identical files", description: "The same file contents more than once." },
+  re_encode: { label: "Re-encoded copies", description: "The same recording at about the same quality, maybe in another format." },
+  quality_variant: {
+    label: "Quality variants",
+    description: "The same recording at different qualities (lossless and lossy, a lower bitrate, another sample rate or bit depth). The suggested copy has the best quality.",
+  },
+  mastering: {
+    label: "Different masterings",
+    description: "The same performance mastered differently: the audio analysis measures another loudness, dynamic range or peak, or one is labelled a remaster. Never merged.",
+  },
+  modified_performance: { label: "Modified versions", description: "Edits of the same performance: nightcore, sped up, slowed, a remix or a radio edit." },
+  independent_performance: { label: "Other performances", description: "Different performances of the same song: live, acoustic, a cover or an arrangement." },
+  other_version: { label: "Other versions", description: "Versions of the same song with different version types." },
+  different_recording: { label: "Different recordings", description: "The same title and artist, but they don’t sound like the same recording." },
+  similar_metadata: { label: "Similar details only", description: "The same title, artist and length, with no fingerprint to confirm they sound alike." },
+};
+
+export function duplicateClassInfo(value: string | null | undefined): DuplicateClassInfo | undefined {
+  return value ? DUPLICATE_CLASSES[value as DuplicateClass] : undefined;
+}
+
+/** What merging a group does, one line each, for the merge dialog. */
+export const MERGE_EFFECTS: string[] = [
+  "The kept track keeps its title, album and main file.",
+  "The others’ files become extra files of it; nothing is deleted.",
+  "Their playlists, likes, ratings, play counts and listening history move to it.",
+  "Their version types, credits and links to songs and other recordings move to it too (a person’s decisions win). Links that would point it at itself are dropped.",
+];
 
 export interface DuplicateActionOption {
   value: DuplicateAction;
@@ -93,6 +142,8 @@ export function duplicateReasonLabel(reason: string, similarity: number | null |
       return "A different version";
     case "same_song":
       return "Same song";
+    case "mastering":
+      return "Mastered differently (loudness, dynamics or peak)";
     default:
       return reason.replace(/_/g, " ");
   }
@@ -162,7 +213,12 @@ export function bulkResultText(result: { resolved: number; skipped: number; merg
   if (action === "keep_suggested" && result.files_moved_to_trash) parts.push(`${result.files_moved_to_trash} file${result.files_moved_to_trash === 1 ? "" : "s"} moved to the backup folder.`);
   if (result.files_left_in_place && !result.backup_problem) parts.push(`${result.files_left_in_place} left in place (read-only library).`);
   if (result.backup_problem) parts.push(`The other files stayed in the library: ${result.backup_problem}`);
-  if (result.skipped) parts.push(`${result.skipped} skipped (already resolved, or related versions, which can only be dismissed).`);
+  if (result.skipped)
+    parts.push(
+      action === "keep_suggested"
+        ? `${result.skipped} skipped (already resolved, related versions, which can only be dismissed, or groups with a warning to resolve one by one).`
+        : `${result.skipped} skipped (already resolved).`,
+    );
   return parts.join(" ");
 }
 
@@ -173,13 +229,16 @@ export function orderedMembers(group: Pick<DuplicateGroup, "members" | "suggeste
 
 /** "Kept the copy you chose; 1 other is now part of it. 1 file moved to the backup folder; 1 left in place (read-only library)." */
 export function mergeResultText(
-  result: { merged: number; files_moved_to_trash: number; files_left_in_place: number; backup_problem?: string | null },
+  result: { merged: number; files_moved_to_trash: number; files_left_in_place: number; backup_problem?: string | null; dropped_links?: number },
   removeFiles: boolean,
 ): string {
   const merged = `Kept the copy you chose; ${result.merged === 1 ? "1 other is" : `${result.merged} others are`} now part of it.`;
-  if (!removeFiles) return `${merged} Their files stay in the library as extra files of the kept track.`;
-  if (result.backup_problem) return `${merged} Their files stayed in the library as extra files of it, because the backup folder can’t be used: ${result.backup_problem}`;
+  const dropped = result.dropped_links
+    ? ` ${result.dropped_links === 1 ? "1 confirmed link was" : `${result.dropped_links} confirmed links were`} not carried over: ${result.dropped_links === 1 ? "it" : "they"} would have linked the track to itself or made a loop.`
+    : "";
+  if (!removeFiles) return `${merged} Their files stay in the library as extra files of the kept track.${dropped}`;
+  if (result.backup_problem) return `${merged} Their files stayed in the library as extra files of it, because the backup folder can’t be used: ${result.backup_problem}${dropped}`;
   const moved = `${result.files_moved_to_trash} file${result.files_moved_to_trash === 1 ? "" : "s"} moved to the backup folder`;
   const left = result.files_left_in_place ? `; ${result.files_left_in_place} left in place (read-only library)` : "";
-  return `${merged} ${moved}${left}.`;
+  return `${merged} ${moved}${left}.${dropped}`;
 }

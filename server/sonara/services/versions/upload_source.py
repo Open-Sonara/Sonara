@@ -207,9 +207,29 @@ def credit(db: Session, track_id: object, source: EditSource, uploader: str | No
 
     if service._locked(db, track_id, "credits"):  # type: ignore[arg-type]
         return
+    evidence = f"the upload's {source.evidence}"
     if source.artist:
-        service._add_credit(db, track_id, source.artist, "original_artist", "source")  # type: ignore[arg-type]
+        service._add_credit(db, track_id, source.artist, "original_artist", "source", evidence=evidence)  # type: ignore[arg-type]
     channel = _clean(re.sub(r"\s+-\s+topic$", "", uploader or "", flags=re.IGNORECASE))
     if channel and (source.artist is None or fold(channel) != fold(source.artist)):
-        service._add_credit(db, track_id, channel, "editor", "source")  # type: ignore[arg-type]
+        service._add_credit(db, track_id, channel, "editor", "source",  # type: ignore[arg-type]
+                            evidence="the channel that uploaded the edit")  # fmt: skip
     db.flush()
+
+
+# Providers whose "uploader" is the account that posted the item (elsewhere it repeats the artist).
+UPLOADER_PROVIDERS = ("youtube", "soundcloud")
+
+
+def credit_uploader(db: Session, track_id: object, uploader: str | None) -> bool:
+    """Credit who uploaded a download or subscription item (role ``uploader``, origin ``source``). An uploader is
+    never a performer by itself (§48.4); this keeps the name without making it one. Left alone when credits are
+    locked."""
+    from sonara.services.versions import service
+
+    name = re.sub(r"\s+", " ", uploader or "").strip()
+    if not name or service._locked(db, track_id, "credits"):  # type: ignore[arg-type]
+        return False
+    added = service._add_credit(db, track_id, name, "uploader", "source", evidence="the source's uploader")  # type: ignore[arg-type]
+    db.flush()
+    return added

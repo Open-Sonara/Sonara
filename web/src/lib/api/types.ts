@@ -1690,7 +1690,18 @@ export interface ReviewPage<T> {
 /** Phase 11: tier 1 `exact`, 2 `identical`, 3 `same_recording` / `possible`, 4 `related` (other versions, never merged). */
 export type DuplicateKind = "exact" | "identical" | "same_recording" | "possible" | "related";
 export type DuplicateTier = 1 | 2 | 3 | 4;
-export type DuplicateReason = "checksum" | "isrc" | "musicbrainz" | "fingerprint" | "metadata" | "other_version" | "same_song";
+export type DuplicateReason = "checksum" | "isrc" | "musicbrainz" | "fingerprint" | "metadata" | "other_version" | "same_song" | "mastering";
+/** Phase 33 (§48.8): the finer kind of duplicate or related recording a group is. */
+export type DuplicateClass =
+  | "identical_files"
+  | "re_encode"
+  | "quality_variant"
+  | "mastering"
+  | "modified_performance"
+  | "independent_performance"
+  | "other_version"
+  | "different_recording"
+  | "similar_metadata";
 
 export interface DuplicateMember {
   track: ApiTrack;
@@ -1703,11 +1714,15 @@ export interface DuplicateGroup {
   id: UUID;
   kind: DuplicateKind | (string & {});
   tier: DuplicateTier;
+  /** null for groups found before classes existed. */
+  duplicate_class?: DuplicateClass | (string & {}) | null;
   status: "open" | "resolved";
   resolution: "merged" | "kept_both" | null;
   confidence: number;
   suggested_keep_track_id: UUID;
   members: DuplicateMember[];
+  /** Why these recordings shouldn't be merged without a look; automatic merges skip such groups. */
+  warnings?: string[];
   created_at: ISODateTime;
   resolved_at: ISODateTime | null;
 }
@@ -1732,11 +1747,15 @@ export interface ResolveDuplicateResult {
   files_left_in_place: number;
   /** Why no file could be moved (the backup folder can't be used), if so. */
   backup_problem?: string | null;
+  /** What stood against merging (merged anyway). */
+  warnings?: string[];
+  /** Confirmed or hand-made links the merge couldn't carry over (a link to itself or a derivation loop). */
+  dropped_links?: number;
 }
 
 export interface BulkResolveResult {
   resolved: number;
-  /** Already resolved, gone, or related versions (they can't be merged). */
+  /** Already resolved, gone, related versions (they can't be merged), or groups with a warning (merged one by one). */
   skipped: number;
   merged: number;
   files_moved_to_trash: number;
@@ -2797,6 +2816,8 @@ export interface InboxItemDetails {
   same_device?: boolean | null;
   quarantine_operation?: string;
   duplicate_tier?: number | null;
+  /** Phase 33: it sounds like this library track but is another version of it (imported, not a duplicate). */
+  related_to?: { track_id: UUID; versions: string[]; library_versions: string[] } | null;
   template?: string | null;
   rule?: string | null;
   codec?: string | null;
@@ -3459,8 +3480,11 @@ export interface RecordingCredit {
   name: string;
   role: string;
   artist_id: string | null;
+  /** user | title | source_title | tags | musicbrainz | source (what an upload said) | derived */
   origin: string;
   verified: boolean;
+  confidence?: number;
+  evidence?: string | null;
 }
 
 export interface CompositionRef {

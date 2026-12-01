@@ -13,6 +13,7 @@ import type {
   LibraryRoot,
 } from "@/lib/api/types";
 import { formatBytes } from "@/lib/utils/format";
+import { typeName } from "@/lib/versions/versions";
 
 /** Why a file went to quarantine (or would, in a preview), in plain words. */
 export const INBOX_REASONS: Record<string, { label: string; description: string }> = {
@@ -177,6 +178,12 @@ export const SOURCE_LABELS: Record<string, string> = {
 export function sourceLabel(source: string | null | undefined): string | null {
   if (!source) return null;
   return SOURCE_LABELS[source] ?? source;
+}
+
+/** Phase 33: a file that sounds like a library track but says it is another version of it (a remaster, a clean edit…). */
+export function relatedVersionText(related: { versions: string[]; library_versions: string[] }): string {
+  const names = (slugs: string[]) => (slugs.length ? slugs.map((s) => typeName(s)).join(", ") : "the original");
+  return `It sounds like a track in your library but is another version of it (${names(related.versions)} here, ${names(related.library_versions)} in the library), so it isn’t treated as a duplicate.`;
 }
 
 /** A metadata value from `details.changes`, for display. */

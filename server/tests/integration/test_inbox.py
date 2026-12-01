@@ -328,6 +328,44 @@ def test_unknown_files_are_recognized_from_the_library(env: dict[str, Any], db: 
     assert track is not None and track.title == "Real Name"
 
 
+def test_another_version_of_a_library_track_is_imported(env: dict[str, Any], db: Session,
+                                                        dispatched: list[Any]) -> None:  # fmt: skip
+    """Phase 33 (§48.7): a file that sounds like a library track but says it is another version of it (a remaster
+    here) is a related recording, not a duplicate: it is imported. A copy of the same version is still a duplicate."""
+    root = env["inbox"]
+    make_mp3(
+        env["main"] / "tagged" / "real.mp3", title="Real Name", artist="Somebody", album="Hits", seconds=4.0
+    )
+    assert env["admin"].post("/api/v1/library/scan", json={"kind": "full"}).status_code == 202
+    db.expire_all()
+    for scan_id in list(db.scalars(select(LibraryScan.id).where(LibraryScan.state == "queued"))):
+        scanner.run_scan(scan_id, "test-worker")
+    analysis.run_pending()  # the library file's fingerprint goes into the database
+    library_track = db.scalar(select(Track).where(Track.title == "Real Name"))
+    assert library_track is not None
+    # Both sound exactly like the library file (the fake fingerprint goes by the file name).
+    make_mp3(root / "remaster" / "real.mp3", title="Real Name (2026 Remaster)", artist="Somebody",
+             album="Hits (Remastered)", seconds=4.0)  # fmt: skip
+    make_mp3(
+        root / "copy" / "real.mp3", title="Real Name", artist="Somebody", album="Hits (Deluxe)", seconds=4.0
+    )
+    age_all(root)
+    env["settle"]()
+    inbox.run_pending()
+    remaster = db.scalar(select(InboxItem).where(InboxItem.source_path == "remaster/real.mp3"))
+    assert remaster is not None and remaster.status == "imported", (
+        remaster.status,
+        remaster.reason,
+        remaster.error,
+    )
+    assert remaster.duplicate_of_track_id is None and "duplicate_tier" not in remaster.details
+    assert remaster.details["related_to"] == {"track_id": str(library_track.id), "versions": ["remastered"],
+                                              "library_versions": []}  # fmt: skip
+    copy = db.scalar(select(InboxItem).where(InboxItem.source_path == "copy/real.mp3"))
+    assert copy is not None and (copy.status, copy.reason) == ("quarantined", "duplicate")
+    assert copy.details["duplicate_tier"] == 2 and copy.duplicate_of_track_id == library_track.id
+
+
 def test_templates_routing_and_safety(
     env: dict[str, Any], db: Session, client: TestClient, music_dir: Path
 ) -> None:

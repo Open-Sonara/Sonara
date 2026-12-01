@@ -10,7 +10,7 @@ import { libraryApi, tracksApi } from "@/lib/api/endpoints";
 import { errorMessage } from "@/lib/api/errors";
 import { queryKeys } from "@/lib/api/query-keys";
 import type { InboxItem, LibraryRoot } from "@/lib/api/types";
-import { changeRows, inboxReasonLabel, INBOX_REASONS, sourceLabel } from "@/lib/inbox/inbox";
+import { changeRows, inboxReasonLabel, INBOX_REASONS, relatedVersionText, sourceLabel } from "@/lib/inbox/inbox";
 import { tierInfo } from "@/lib/library/duplicates";
 import { scorePercent } from "@/lib/library/recognition";
 import { cn } from "@/lib/utils";
@@ -93,6 +93,12 @@ export function ItemFacts({ item, roots }: { item: InboxItem; roots: LibraryRoot
         </p>
       )}
       {item.error && <p className="break-words rounded-md border border-destructive/40 bg-destructive/10 px-2 py-1 text-xs">{item.error}</p>}
+      {d.related_to && (
+        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground" data-testid="inbox-related-version">
+          <span className="min-w-0 text-pretty">{relatedVersionText(d.related_to)}</span>
+          <LibraryTrackLink trackId={d.related_to.track_id}>Show it</LibraryTrackLink>
+        </div>
+      )}
       {d.album_group && (
         <p className="text-xs text-muted-foreground" data-testid="inbox-album-group">
           Filed with {d.album_group.files - 1} other file{d.album_group.files === 2 ? "" : "s"} of the album

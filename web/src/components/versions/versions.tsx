@@ -179,7 +179,10 @@ function CreditsDialog({ trackId, versions, onClose }: { trackId: string; versio
       <DialogContent className="max-h-[88dvh] overflow-y-auto sm:max-w-lg" data-testid="credits-dialog">
         <DialogHeader>
           <DialogTitle>Credits</DialogTitle>
-          <DialogDescription>Saving locks the credits so detection won’t change them. An uploader is never shown as the performer.</DialogDescription>
+          <DialogDescription>
+            Saving locks the credits so detection won’t change them. Uploaders and source channels have roles of their own and aren’t made a download’s performer (an
+            artist’s own “- Topic” or VEVO channel names the artist).
+          </DialogDescription>
         </DialogHeader>
         <ul className="grid gap-2">
           {rows.map((r, i) => (

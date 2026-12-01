@@ -472,8 +472,8 @@ def _is_unavailable(media: MediaInfo) -> bool:
 def _metadata(media: MediaInfo) -> tuple[str, list[str]]:
     if media.track and media.artist:
         return media.track, [media.artist.split(",")[0].strip()]
-    artist, title = guess_artist_title(media.title, media.uploader)
-    return title, [artist] if artist else []
+    artist, title = guess_artist_title(media.title, media.uploader, artist=media.artist)
+    return title, [artist] if artist else []  # no artist named: unknown (never the uploader, §48.4)
 
 
 def refresh_acquisitions(db: Session, sub: SourceSubscription) -> bool:

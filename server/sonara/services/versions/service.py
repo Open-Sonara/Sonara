@@ -252,8 +252,28 @@ def _artist_id(db: Session, name: str) -> uuid.UUID | None:
     return db.scalar(select(Artist.id).where(Artist.name_normalized == fold(name)).limit(1))
 
 
+# Where automatic credits come from, and how much each source is trusted. Detection refreshes and prunes only the
+# origins it checked again (MusicBrainz only in a pass that reached it); ``user``, ``source`` (what an upload said)
+# and ``derived`` (an edit keeping its original's performers) credits are never pruned by detection.
+DETECTED_ORIGINS = {"title": detect.TITLE, "source_title": detect.SOURCE, "tags": detect.TAGS,
+                    "musicbrainz": detect.MUSICBRAINZ}  # fmt: skip
+
+
+@dataclass(frozen=True, slots=True)
+class FoundCredit:
+    """A credit hint with where it was found."""
+
+    hint: detect.CreditHint
+    origin: str  # one of DETECTED_ORIGINS
+
+    @property
+    def confidence(self) -> float:
+        return DETECTED_ORIGINS.get(self.origin, 0.5)
+
+
 def _add_credit(db: Session, track_id: uuid.UUID, name: str, role: str, origin: str, *,
-                artist_id: uuid.UUID | None = None, verified: bool = False) -> bool:  # fmt: skip
+                artist_id: uuid.UUID | None = None, verified: bool = False, confidence: float | None = None,
+                evidence: str | None = None) -> bool:  # fmt: skip
     name = name.strip()[:500]
     if not name or role not in CREDIT_ROLES:
         return False
@@ -262,21 +282,43 @@ def _add_credit(db: Session, track_id: uuid.UUID, name: str, role: str, origin: 
         func.lower(RecordingArtistCredit.name) == name.lower()))  # fmt: skip
     if exists is not None:
         return False
+    if confidence is None:
+        confidence = 1.0 if verified or origin == "user" else DETECTED_ORIGINS.get(origin, 0.75)
     db.add(RecordingArtistCredit(track_id=track_id, name=name, role=role, origin=origin, verified=verified,
+                                 confidence=round(confidence, 3), evidence=evidence[:300] if evidence else None,
                                  artist_id=artist_id or _artist_id(db, name)))  # fmt: skip
     return True
 
 
-def _upsert_credits(db: Session, track: Track, hints: list[detect.CreditHint]) -> int:
+def _upsert_credits(db: Session, track: Track, found: list[FoundCredit], checked: set[str]) -> int:
+    """Refresh a recording's automatic credits from what this pass found. ``checked`` are the origins this pass looked
+    at again: their credits that weren't found again go. A credit found again keeps the stronger origin unless its
+    own origin was checked (then it takes what was found now)."""
     if _locked(db, track.id, "credits"):
         return 0
-    wanted = {(h.role, h.name.strip().lower()): h for h in hints if h.name.strip()}
-    existing = list(db.scalars(select(RecordingArtistCredit).where(RecordingArtistCredit.track_id == track.id,
-                                                                   RecordingArtistCredit.origin == "title")))  # fmt: skip
-    for credit in existing:
-        if (credit.role, credit.name.lower()) not in wanted:
-            db.delete(credit)
-    added = sum(_add_credit(db, track.id, h.name, h.role, "title") for h in wanted.values())
+    wanted: dict[tuple[str, str], FoundCredit] = {}
+    for item in found:
+        key = (item.hint.role, item.hint.name.strip()[:500].lower())
+        if (
+            key[1]
+            and item.hint.role in CREDIT_ROLES
+            and (key not in wanted or item.confidence > wanted[key].confidence)
+        ):
+            wanted[key] = item
+    existing = {(c.role, c.name.lower()): c for c in db.scalars(
+        select(RecordingArtistCredit).where(RecordingArtistCredit.track_id == track.id))}  # fmt: skip
+    for key, credit in existing.items():
+        match = wanted.get(key)
+        if credit.origin not in DETECTED_ORIGINS:
+            continue  # a person's, an upload's or an edit's credit: never changed by detection
+        if match is None:
+            if credit.origin in checked:
+                db.delete(credit)
+        elif credit.origin in checked or match.confidence >= credit.confidence:
+            credit.origin, credit.confidence = match.origin, round(match.confidence, 3)
+            credit.evidence = match.hint.evidence[:300] or None
+    added = sum(_add_credit(db, track.id, item.hint.name, item.hint.role, item.origin, confidence=item.confidence,
+                            evidence=item.hint.evidence) for key, item in wanted.items() if key not in existing)  # fmt: skip
     db.flush()
     return added
 
@@ -288,24 +330,27 @@ def detect_track(db: Session, track: Track, *, cfg: Any | None = None, network: 
     watch = _watching_originals(db)
     was_missing = watch and _original_missing(db, track) is not None
     found: list[detect.Detection] = []
-    hints: list[detect.CreditHint] = []
+    hints: list[FoundCredit] = []
+    checked = {"title", "source_title", "tags"}  # the credit origins this pass looks at again
     parsed = detect.parse(track.title, origin="title")
     found += parsed.versions
-    hints += parsed.credits
+    hints += [FoundCredit(h, "title") for h in parsed.credits]
     if track.source_title and track.source_title != track.title:
         source = detect.parse(track.source_title, origin="source_title")
         found += source.versions
-        hints += source.credits
+        hints += [FoundCredit(h, "source_title") for h in source.credits]
     tagged = detect.from_tags(_tags(track))
     found += tagged.versions
-    hints += tagged.credits
+    hints += [FoundCredit(h, "tags") for h in tagged.credits]
     if network and cfg.use_musicbrainz and track.musicbrainz_recording_id:
         mb = musicbrainz_relations(db, track)
         found += mb.versions
-        hints += mb.credits
+        hints += [FoundCredit(h, "musicbrainz") for h in mb.credits]
+        if mb.ok:
+            checked.add("musicbrainz")  # MusicBrainz answered: its credits that are gone can go
     track.title_key = parsed.key or None
     _upsert_types(db, track, found, cfg)
-    credits = _upsert_credits(db, track, hints)
+    credits = _upsert_credits(db, track, hints, checked)
     relationships = relate(db, track, cfg)
     track.versions_checked_at = utcnow()
     db.flush()
@@ -365,6 +410,7 @@ def _announce_relationship(db: Session, row: RecordingRelationship) -> None:
 class MbResult:
     versions: list[detect.Detection]
     credits: list[detect.CreditHint]
+    ok: bool = True  # False when MusicBrainz couldn't be read (the credits it gave before are kept then)
 
 
 def musicbrainz_relations(db: Session, track: Track) -> MbResult:
@@ -379,8 +425,10 @@ def musicbrainz_relations(db: Session, track: Track) -> MbResult:
                            {"inc": "work-rels+recording-rels+artist-rels+work-level-rels+artist-credits"})  # fmt: skip
     except mb.MusicBrainzError:
         logger.info("MusicBrainz relationships unavailable", extra={"track_id": str(track.id)})
+        out.ok = False
         return out
     if not isinstance(data, dict):
+        out.ok = False
         return out
     parsed = parse_mb_relations(data)
     for slug in parsed["versions"]:
@@ -492,8 +540,8 @@ def _link(db: Session, track_id: uuid.UUID, *, composition_id: uuid.UUID | None 
              else query.where(RecordingRelationship.related_track_id == related_track_id))  # fmt: skip
     row = db.scalar(query)
     if row is not None:
-        if row.reviewed_by_id is not None or row.origin == "user" or row.status == "rejected":
-            return row
+        if reviewed(row) or row.origin == "user" or row.status == "rejected":
+            return row  # a person's decision (still one when the reviewer's account is deleted)
         row.confidence = (
             max(row.confidence, round(confidence, 3)) if row.method == method else round(confidence, 3)
         )
@@ -513,6 +561,12 @@ def _link(db: Session, track_id: uuid.UUID, *, composition_id: uuid.UUID | None 
     db.flush()
     _announce_relationship(db, row)
     return row
+
+
+def reviewed(row: RecordingRelationship) -> bool:
+    """A person looked at this link. ``reviewed_at`` stays when the reviewer's account is deleted (``reviewed_by_id``
+    is then null), so both count."""
+    return row.reviewed_at is not None or row.reviewed_by_id is not None
 
 
 def creates_cycle(db: Session, track_id: uuid.UUID, related_track_id: uuid.UUID) -> bool:
@@ -746,19 +800,24 @@ def _performance_credits(db: Session, track: Track, original: Track, types: dict
     if _locked(db, track.id, "credits") or not all(types[s].same_performance for s in mine if s in types):
         return
     performers = {fold(a.name): a for a in original.primary_artists}
+    evidence = f"an edit of {original.title}"
     for artist in original.primary_artists:
-        _add_credit(db, track.id, artist.name, "performer", "derived", artist_id=artist.id)
+        _add_credit(db, track.id, artist.name, "performer", "derived", artist_id=artist.id, confidence=0.8,
+                    evidence=evidence)  # fmt: skip
     for artist in track.primary_artists:
         if fold(artist.name) not in performers:
-            _add_credit(db, track.id, artist.name, "editor", "derived", artist_id=artist.id)
+            _add_credit(db, track.id, artist.name, "editor", "derived", artist_id=artist.id, confidence=0.8,
+                        evidence=evidence)  # fmt: skip
     db.flush()
 
 
 def _drop_stale(db: Session, track: Track, *, keep: set[uuid.UUID]) -> None:
-    """Remove automatic title-based relationships that the current evidence no longer supports."""
+    """Remove automatic title-based relationships that the current evidence no longer supports. Reviewed ones stay
+    (by ``reviewed_at`` too: the reviewer's account may have been deleted since)."""
     db.execute(delete(RecordingRelationship).where(
         RecordingRelationship.track_id == track.id, RecordingRelationship.origin == "auto",
-        RecordingRelationship.reviewed_by_id.is_(None), RecordingRelationship.method == "title",
+        RecordingRelationship.reviewed_at.is_(None), RecordingRelationship.reviewed_by_id.is_(None),
+        RecordingRelationship.method == "title",
         RecordingRelationship.status != "rejected", RecordingRelationship.id.notin_(keep) if keep else text("true"),
     ))  # fmt: skip
 
@@ -898,7 +957,7 @@ def set_credits(db: Session, user: User, track: Track, credits: list[dict[str, A
     db.flush()
     for position, (name, role, artist_id) in enumerate(clean):
         db.add(RecordingArtistCredit(track_id=track.id, name=name, role=role, position=position, origin="user",
-                                     verified=True, artist_id=artist_id or _artist_id(db, name)))  # fmt: skip
+                                     verified=True, confidence=1.0, artist_id=artist_id or _artist_id(db, name)))  # fmt: skip
     if db.get(MetadataLock, ("track", track.id, "credits")) is None:
         db.add(MetadataLock(entity_type="track", entity_id=track.id, field="credits", locked_by_id=user.id))
     _review(db, user, "credits", "edit", track_id=track.id, details={"count": len(clean)})
@@ -1028,7 +1087,10 @@ def prune_compositions(db: Session) -> int:
             or_(
                 RecordingRelationship.origin == "user",
                 (RecordingRelationship.status == "confirmed")
-                & RecordingRelationship.reviewed_by_id.isnot(None),
+                & or_(
+                    RecordingRelationship.reviewed_at.isnot(None),
+                    RecordingRelationship.reviewed_by_id.isnot(None),
+                ),
             ),
         )
         .correlate(Composition)
@@ -1179,7 +1241,7 @@ def merge_compositions(db: Session, user: User, source: Composition, target: Com
             rel.composition_id = target.id
         else:
             if rel.status == "confirmed" and clash.status != "confirmed":
-                clash.status, clash.reviewed_by_id = "confirmed", user.id
+                clash.status, clash.reviewed_by_id, clash.reviewed_at = "confirmed", user.id, utcnow()
             db.delete(rel)
     db.flush()
     for genre in db.scalars(select(CompositionGenre).where(CompositionGenre.composition_id == source.id)):

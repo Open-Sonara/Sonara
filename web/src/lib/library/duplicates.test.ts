@@ -5,7 +5,11 @@ import {
   duplicateChoice,
   DUPLICATE_TIERS,
   canMerge,
+  canMergeInBulk,
   compareQuality,
+  DUPLICATE_CLASSES,
+  duplicateClassInfo,
+  MERGE_EFFECTS,
   confidenceText,
   duplicateKindLabel,
   duplicateReasonLabel,
@@ -55,9 +59,10 @@ describe("duplicate wording", () => {
     const base = { resolved: 3, skipped: 0, merged: 4, files_moved_to_trash: 0, files_left_in_place: 0, backup_problem: null };
     expect(bulkResultText(base, "keep_suggested")).toBe("Resolved 3 groups: each kept its suggested copy.");
     expect(bulkResultText({ ...base, resolved: 1, files_moved_to_trash: 2, skipped: 1 }, "keep_suggested")).toBe(
-      "Resolved 1 group: each kept its suggested copy. 2 files moved to the backup folder. 1 skipped (already resolved, or related versions, which can only be dismissed).",
+      "Resolved 1 group: each kept its suggested copy. 2 files moved to the backup folder. 1 skipped (already resolved, related versions, which can only be dismissed, or groups with a warning to resolve one by one).",
     );
     expect(bulkResultText(base, "keep_both")).toBe("Kept every track of 3 groups.");
+    expect(bulkResultText({ ...base, skipped: 2 }, "keep_both")).toBe("Kept every track of 3 groups. 2 skipped (already resolved).");
   });
 
   it("describes merge results", () => {
@@ -67,6 +72,9 @@ describe("duplicate wording", () => {
     );
     expect(mergeResultText({ merged: 1, files_moved_to_trash: 0, files_left_in_place: 1, backup_problem: "It overlaps the library “Main”." }, true)).toMatch(
       /stayed in the library .* can’t be used: It overlaps the library “Main”\.$/,
+    );
+    expect(mergeResultText({ merged: 1, files_moved_to_trash: 0, files_left_in_place: 0, dropped_links: 2 }, false)).toMatch(
+      /extra files of the kept track\. 2 confirmed links were not carried over: they would have linked the track to itself or made a loop\.$/,
     );
   });
 });
@@ -107,6 +115,13 @@ describe("duplicate tiers", () => {
     expect(canMerge({ tier: 2, status: "resolved" })).toBe(false);
   });
 
+  it("leaves groups with a warning out of bulk merges", () => {
+    expect(canMergeInBulk({ tier: 1, status: "open" })).toBe(true);
+    expect(canMergeInBulk({ tier: 1, status: "open", warnings: [] })).toBe(true);
+    expect(canMergeInBulk({ tier: 1, status: "open", warnings: ["different confirmed version types"] })).toBe(false);
+    expect(canMergeInBulk({ tier: 4, status: "open" })).toBe(false);
+  });
+
   it("explains every automatic action the server accepts", () => {
     expect(DUPLICATE_ACTIONS.map((a) => a.value)).toEqual(["ask", "keep_both", "keep_best", "keep_original", "keep_smallest", "prefer_lossless", "ignore"]);
     expect(DUPLICATE_ACTIONS.every((a) => a.description.length > 20)).toBe(true);
@@ -132,5 +147,31 @@ describe("quality comparison", () => {
   it("puts the suggested track first", () => {
     const member = (id: string) => ({ track: { id } as ApiTrack, reasons: [], similarity: null, file_count: 1 });
     expect(orderedMembers({ members: [member("a"), member("b")], suggested_keep_track_id: "b" }).map((m) => m.track.id)).toEqual(["b", "a"]);
+  });
+});
+
+describe("duplicate classes", () => {
+  it("names every class the server sends", () => {
+    expect(Object.keys(DUPLICATE_CLASSES)).toEqual([
+      "identical_files",
+      "re_encode",
+      "quality_variant",
+      "mastering",
+      "modified_performance",
+      "independent_performance",
+      "other_version",
+      "different_recording",
+      "similar_metadata",
+    ]);
+    expect(duplicateClassInfo("quality_variant")?.label).toBe("Quality variants");
+    expect(duplicateClassInfo("mastering")?.description).toMatch(/Never merged/);
+    expect(duplicateClassInfo(null)).toBeUndefined();
+    expect(duplicateClassInfo("something_new")).toBeUndefined();
+    expect(duplicateReasonLabel("mastering", null)).toMatch(/Mastered differently/);
+  });
+
+  it("says what a merge keeps and moves, recording data included", () => {
+    expect(MERGE_EFFECTS.join(" ")).toMatch(/version types, credits and links/);
+    expect(MERGE_EFFECTS.join(" ")).toMatch(/nothing is deleted/);
   });
 });

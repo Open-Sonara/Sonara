@@ -26,6 +26,7 @@ import {
   usageNote,
   usageWarnings,
   watchLabel,
+  relatedVersionText,
 } from "./inbox";
 
 const rule = (name: string, priority: number): InboxRule => ({ name, priority, field: "codec", operator: "equals", value: "flac", root_id: "r".repeat(36) });
@@ -204,5 +205,14 @@ describe("phase 27: the inbox, completed", () => {
     expect(usageWarnings(undefined)).toEqual([]);
     expect(usageNote(dest({}))).toMatch(/Same disk/);
     expect(usageNote(dest({ additional_bytes: 2048, same_device: false }))).toMatch(/another disk/);
+  });
+});
+
+describe("phase 33: other versions in the inbox", () => {
+  it("says why a file that sounds like a library track wasn't a duplicate", () => {
+    expect(relatedVersionText({ versions: ["remastered"], library_versions: [] })).toBe(
+      "It sounds like a track in your library but is another version of it (Remastered here, the original in the library), so it isn’t treated as a duplicate.",
+    );
+    expect(relatedVersionText({ versions: [], library_versions: ["radio_edit", "clean"] })).toMatch(/\(the original here, Radio edit, Clean in the library\)/);
   });
 });

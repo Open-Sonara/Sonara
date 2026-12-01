@@ -185,8 +185,8 @@ class YouTube(Provider):
         try:
             if ref.kind == "track":
                 media = provider.describe(youtube.video(ref.id))
-                artist, title = youtube.guess_artist_title(media.title, media.uploader)
-                track = ExternalTrack(provider=self.id, id=ref.id, title=title, artists=[artist],
+                artist, title = youtube.guess_artist_title(media.title, media.uploader, artist=media.artist)
+                track = ExternalTrack(provider=self.id, id=ref.id, title=title, artists=[artist] if artist else [],
                                       duration_ms=int(media.duration_s * 1000) if media.duration_s else None,
                                       url=media.ref.canonical_url)  # fmt: skip
                 return ExternalCollection(
@@ -196,8 +196,11 @@ class YouTube(Provider):
                 collection = provider.enumerate(youtube.playlist(ref.id), limit=2000)
                 tracks = []
                 for media in collection.entries:
-                    artist, title = youtube.guess_artist_title(media.title, media.uploader)
-                    tracks.append(ExternalTrack(provider=self.id, id=media.ref.id, title=title, artists=[artist],
+                    artist, title = youtube.guess_artist_title(
+                        media.title, media.uploader, artist=media.artist
+                    )
+                    tracks.append(ExternalTrack(provider=self.id, id=media.ref.id, title=title,
+                                                artists=[artist] if artist else [],
                                                 duration_ms=int(media.duration_s * 1000) if media.duration_s else None,
                                                 url=media.ref.canonical_url))  # fmt: skip
                 return ExternalCollection(self.id, "playlist", ref.id, collection.title or "YouTube playlist",

@@ -12,7 +12,6 @@ import contextlib
 import logging
 import os
 import random
-import re
 import shutil
 import socket
 import time
@@ -825,19 +824,26 @@ def _media_metadata(
     media: MediaInfo, job: DownloadJob, db: Session | None = None
 ) -> tuple[str, str, str | None, EditSource | None]:
     """(artist, title, album, the original of an edit). Structured music metadata wins; an edit upload (nightcore,
-    sped up…) is credited to the song it was made from; otherwise the video title is split."""
+    sped up…) is credited to the song it was made from; otherwise the video title is split.
+
+    The uploader never becomes the performing artist (§48.4) unless the channel is an artist's own ("- Topic",
+    VEVO): with no artist named anywhere the track is "Unknown Artist", which sends it to recognition (metadata
+    review) and version detection. The uploader is credited as such (:func:`upload_source.credit_uploader`)."""
+    from sonara.services.library.catalog import UNKNOWN_ARTIST
+
     if media.track and media.artist:
         return media.artist.split(",")[0].strip(), media.track, media.album, None
     edit = upload_source.from_upload(media.title, media.description, media.uploader, db=db)
-    # Hints that only repeat the video's own title and channel (playlists, subscriptions) aren't curated details.
+    # Hints that only repeat the video's own title and channel (playlists, subscriptions, entries listed before the
+    # uploader rule) aren't curated details.
     raw_title = not job.title or job.title == media.title
-    raw_artist = not job.artist or job.artist == media.uploader
+    raw_artist = not job.artist or job.artist in (media.uploader, UNKNOWN_ARTIST)
     if edit is not None and raw_title:
-        channel = re.sub(r"\s+-\s+topic$", "", media.uploader or "", flags=re.IGNORECASE).strip()
-        artist = (edit.artist or channel or "Unknown Artist") if raw_artist else str(job.artist)
+        artist = (edit.artist or UNKNOWN_ARTIST) if raw_artist else str(job.artist)
         return artist, edit.track_title(), media.album, edit
-    artist, title = guess_artist_title(media.title, media.uploader)
-    return job.artist or artist, job.title or title, media.album, None
+    guessed, title = guess_artist_title(media.title, media.uploader, artist=media.artist)
+    artist = (None if raw_artist else job.artist) or guessed or UNKNOWN_ARTIST
+    return artist, job.title or title, media.album, None
 
 
 def _demo_playlist_item(ref: SourceRef) -> bool:
@@ -1008,6 +1014,10 @@ def _execute(job_id: uuid.UUID, workdir: Path) -> str:
             upload_source.credit(
                 db, track_id, edit, media.uploader
             )  # the original artist; the channel as editor
+        if ref.provider in upload_source.UPLOADER_PROVIDERS:
+            upload_source.credit_uploader(
+                db, track_id, media.uploader
+            )  # who uploaded it, never the performer
         _link_result(db, job, track_id)
         job.state, job.finished_at, job.message = "completed", utcnow(), None
         from sonara.services import events

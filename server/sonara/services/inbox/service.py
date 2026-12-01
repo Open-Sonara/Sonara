@@ -8,7 +8,9 @@ is complete and not handled before:
 2. tell its kind: audio, a music video (it has a video stream), a sidecar left alone, or unsupported,
 3. read its tags and technical details (unreadable files go to quarantine as ``corrupt``),
 4. compute its SHA-256 checksum and Chromaprint fingerprint,
-5. look for the same file or recording in the library (tier 1 and 2 duplicates),
+5. look for the same file or recording in the library (tier 1 and 2 duplicates); a recording that sounds like a
+   library track but says it is another version of it (a remaster, a clean or radio edit…, by its title and tags
+   against the track's versions) is a related recording, not a duplicate, and is imported,
 6. identify it by fingerprint when its tags don't say what it is (uncertain matches go to quarantine as
    ``uncertain_metadata`` with their candidates),
 7. look it up on MusicBrainz by recording id or ISRC, for the album, album artist, release type and year,
@@ -494,6 +496,30 @@ def find_duplicate(
     return None
 
 
+def other_version(
+    db: Session, track_id: uuid.UUID, title: str | None, tags: dict[str, Any]
+) -> dict[str, Any] | None:
+    """Phase 33 (§48.7): when a file that sounds like a library track (tier 2) says it is another version of it, the
+    versions it and the track have; None when they're the same version (a duplicate after all). Its versions come
+    from its title and tags, the track's from its title markers and version types, in one vocabulary."""
+    from sonara.services.library.duplicates import canonical_versions
+    from sonara.services.library.text import version_tags
+    from sonara.services.versions import detect
+    from sonara.services.versions import service as versions
+
+    track = db.get(Track, track_id)
+    if track is None:
+        return None
+    said = detect.parse(title).slugs | {d.slug for d in detect.from_tags(tags or {}).versions}
+    incoming = canonical_versions(version_tags(title), sorted(said))
+    library = canonical_versions(
+        list(track.version_tags or []), versions.known_types(db, [track]).get(track.id, [])
+    )
+    if incoming == library:
+        return None
+    return {"track_id": str(track.id), "versions": list(incoming), "library_versions": list(library)}
+
+
 class _Retry(Exception):
     """A provider is unavailable: leave the file in the inbox and try again next run."""
 
@@ -890,6 +916,13 @@ def analyze(db: Session, ctx: Context, item: InboxItem, found: Found, *, overrid
     facts.genres = canonical_genres(ctx.genres, facts.genres)
     facts.genre_keys = ctx.genres.keys(facts.genres) if ctx.genres is not None else []
     facts.refresh_album_type()
+    if duplicate is not None and duplicate[1] == 2:
+        # Sounds like a library track but says it's another version of it: related, not a duplicate (imported).
+        related = other_version(db, duplicate[0], facts.title, meta.raw)
+        if related is not None:
+            item.duplicate_of_track_id, duplicate = None, None
+            details.pop("duplicate_tier", None)
+            details["related_to"] = related
     details["recognized"] = recognized
     details["changes"] = _changes(meta, facts)
     item.details = details

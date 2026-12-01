@@ -66,11 +66,29 @@ def test_parse_rejects_unsafe_or_foreign_urls(url: str) -> None:
         ("Daft Punk - Get Lucky (Official Video)", "DaftPunkVEVO", ("Daft Punk", "Get Lucky")),
         ("Get Lucky", "Daft Punk - Topic", ("Daft Punk", "Get Lucky")),
         ("Midnight City [Official Audio]", "M83VEVO", ("M83", "Midnight City")),
-        ("Song | Lyrics", "Some Channel", ("Some Channel", "Song")),
+        # §48.4: an uploader is never taken for the performer; with no artist named it is unknown.
+        ("Song | Lyrics", "Some Channel", (None, "Song")),
+        ("Sweet but Psycho (Nightcore)", "Nightcore Venyx", (None, "Sweet but Psycho (Nightcore)")),
     ],
 )
-def test_guess_artist_title(title: str, uploader: str, expected: tuple[str, str]) -> None:
+def test_guess_artist_title(title: str, uploader: str, expected: tuple[str | None, str]) -> None:
     assert guess_artist_title(title, uploader) == expected
+
+
+def test_guess_artist_title_uses_structured_artists() -> None:
+    # yt-dlp's artist/creator fields name the performer even when the title doesn't.
+    assert guess_artist_title("Neon Rain", "Some Channel", artist="Nova Lines, Guest") == (
+        "Nova Lines",
+        "Neon Rain",
+    )
+    assert guess_artist_title("Nova Lines - Neon Rain", "x", artist="Nova Lines") == (
+        "Nova Lines",
+        "Neon Rain",
+    )
+    assert guess_artist_title("Neon Rain - Live", "x", artist="Nova Lines") == (
+        "Nova Lines",
+        "Neon Rain - Live",
+    )
 
 
 def test_error_classification() -> None:
@@ -176,3 +194,30 @@ def test_search_completes_youtube_music_results(monkeypatch: pytest.MonkeyPatch)
     assert [(m.ref.id, m.artist or m.uploader, m.duration_s) for m in found] == [
         ("aaaaaaaaaaa", "Ava Max", 187), ("ddddddddddd", "Lyrics Channel", 188), ("fffffffffff", "Ava Max", 208)]  # fmt: skip
     assert found[0].album == "Heaven & Hell" and found[0].ref == video("aaaaaaaaaaa")
+
+
+def test_subscriptions_imports_and_catalog_never_name_the_uploader(monkeypatch: pytest.MonkeyPatch) -> None:
+    """§48.4 in every path that reads YouTube items without structured metadata."""
+    from sonara.providers.acquisition import registry
+    from sonara.providers.acquisition.base import MediaInfo
+    from sonara.providers.acquisition.youtube import video
+    from sonara.providers.catalog.base import Ref
+    from sonara.providers.catalog.others import YouTube
+    from sonara.services import subscriptions
+    from sonara.services.imports import find
+
+    item = MediaInfo(
+        ref=video("aaaaaaaaaaa"), title="Neon Rain (Official Audio)", uploader="Lyric Hub", duration_s=200
+    )
+    assert subscriptions._metadata(item) == ("Neon Rain", [])
+    assert find._candidate(item).artists == []
+
+    class Stub:
+        def describe(self, ref: object) -> MediaInfo:
+            return item
+
+    monkeypatch.setattr(registry, "get", lambda provider_id: Stub())
+    fetched = YouTube().fetch(Ref("youtube", "track", "aaaaaaaaaaa", "https://youtu.be/aaaaaaaaaaa"))
+    assert fetched.tracks[0].artists == [] and fetched.tracks[0].title == "Neon Rain"
+    topic = MediaInfo(ref=video("aaaaaaaaaaa"), title="Neon Rain", uploader="Nova Lines - Topic")
+    assert subscriptions._metadata(topic) == ("Neon Rain", ["Nova Lines"])
