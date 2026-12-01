@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Credential, Provider } from "@/lib/storage/types";
 import { ProviderDetailPage, credentialIdentity } from "./providers-page";
 
@@ -15,8 +15,16 @@ const api = vi.hoisted(() => ({
   deleteCredential: vi.fn(),
   updateProvider: vi.fn(),
   deleteProvider: vi.fn(),
+  pricingPresets: vi.fn(),
 }));
 const toasts = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
+
+beforeAll(() => {
+  // Radix Select uses pointer capture and scrolling, which jsdom lacks.
+  Element.prototype.hasPointerCapture ??= () => false;
+  Element.prototype.releasePointerCapture ??= () => undefined;
+  Element.prototype.scrollIntoView ??= () => undefined;
+});
 
 vi.mock("sonner", () => ({ toast: toasts }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
@@ -64,6 +72,7 @@ describe("provider credentials", () => {
   beforeEach(() => {
     for (const fn of Object.values(api)) fn.mockReset();
     api.flavors.mockResolvedValue({ items: [] });
+    api.pricingPresets.mockResolvedValue({ items: [], notice: "" });
   });
 
   it("identifies credentials by key hint or names, never values", () => {
@@ -122,5 +131,68 @@ describe("provider credentials", () => {
     expect(await screen.findByTestId("provider-builtin")).toHaveTextContent("can’t be changed or deleted");
     expect(screen.queryByTestId("provider-delete")).not.toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Credentials" })).not.toBeInTheDocument();
+  });
+});
+
+describe("provider prices", () => {
+  const PRESET = {
+    key: "b2",
+    label: "Backblaze B2",
+    flavors: ["b2"],
+    as_of: "2025-06-01",
+    url: "https://www.backblaze.com/cloud-storage/pricing",
+    notes: ["Downloads are free up to three times the average data stored per month."],
+    notice: "Providers change prices and add conditions Sonara doesn't model, so check your provider's current prices.",
+    pricing: { currency: "USD", per_gb_month: 0.006, per_gb_egress: 0.01, per_1k_list: 0.004, per_1k_read: 0.0004, free_egress_multiple_of_stored: 3 },
+  };
+
+  beforeEach(() => {
+    for (const fn of Object.values(api)) fn.mockReset();
+    api.flavors.mockResolvedValue({ items: [] });
+    api.pricingPresets.mockResolvedValue({ items: [PRESET], notice: PRESET.notice });
+  });
+
+  it("starts from a dated price list, labelled to check the provider's current prices, and saves the profile", async () => {
+    const user = userEvent.setup();
+    api.provider.mockResolvedValue({ ...provider([]), pricing: {} });
+    api.updateProvider.mockImplementation(async (_id: string, body: { pricing: Record<string, unknown> }) => ({ ...provider([]), pricing: body.pricing }));
+    renderPage();
+    const editor = await screen.findByTestId("pricing-editor");
+    await user.click(within(editor).getByRole("combobox", { name: /published prices/ }));
+    await user.click(await screen.findByRole("option", { name: "Backblaze B2 (2025-06-01)" }));
+    await user.click(within(editor).getByTestId("pricing-apply-preset"));
+    const notice = await within(editor).findByTestId("pricing-preset-notice");
+    expect(notice).toHaveTextContent("as published on 2025-06-01");
+    expect(notice).toHaveTextContent("check your provider's current prices");
+    expect(within(notice).getByRole("link", { name: "The provider’s price list" })).toHaveAttribute("href", PRESET.url);
+    expect(within(editor).getByLabelText("Downloads per GB (optional)")).toHaveValue("0.01");
+    await user.click(within(editor).getByTestId("pricing-save"));
+    await waitFor(() => expect(api.updateProvider).toHaveBeenCalled());
+    const body = api.updateProvider.mock.calls[0][1] as { pricing: Record<string, unknown> };
+    expect(body.pricing).toMatchObject({ currency: "USD", source: "preset", preset: "b2", preset_as_of: "2025-06-01", per_gb_egress: 0.01, free_egress_multiple_of_stored: 3 });
+  });
+
+  it("asks for a currency, and a price edited by hand makes the profile manual", async () => {
+    const user = userEvent.setup();
+    api.provider.mockResolvedValue({ ...provider([]), pricing: { source: "preset", preset: "b2", preset_as_of: "2025-06-01", currency: "USD", per_1k_class_a: 0.005 } });
+    api.updateProvider.mockImplementation(async (_id: string, body: { pricing: Record<string, unknown> }) => ({ ...provider([]), pricing: body.pricing }));
+    renderPage();
+    const editor = await screen.findByTestId("pricing-editor");
+    // the older class A price fills in both write and list
+    expect(within(editor).getByLabelText("1,000 list requests (optional)")).toHaveValue("0.005");
+    const currency = within(editor).getByLabelText("Currency");
+    await user.clear(currency);
+    await user.click(within(editor).getByTestId("pricing-save"));
+    expect(await within(editor).findByText("Choose the currency of these prices.")).toBeInTheDocument();
+    expect(api.updateProvider).not.toHaveBeenCalled();
+    await user.type(currency, "eur");
+    await user.clear(within(editor).getByLabelText("Storage per GB-month (optional)"));
+    await user.type(within(editor).getByLabelText("Storage per GB-month (optional)"), "0.02");
+    await user.click(within(editor).getByTestId("pricing-save"));
+    await waitFor(() => expect(api.updateProvider).toHaveBeenCalled());
+    const body = api.updateProvider.mock.calls[0][1] as { pricing: Record<string, unknown> };
+    expect(body.pricing).toMatchObject({ currency: "EUR", source: "manual", per_gb_month: 0.02, per_1k_write: 0.005, per_1k_list: 0.005 });
+    expect(body.pricing).not.toHaveProperty("preset");
+    expect(body.pricing).not.toHaveProperty("per_1k_class_a");
   });
 });

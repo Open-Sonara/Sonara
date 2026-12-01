@@ -45,6 +45,7 @@ import {
   type OptionsDraft,
   type WhereDraft,
 } from "@/lib/storage/location-form";
+import { ENFORCEMENT_LABELS } from "@/lib/storage/metering";
 import type { StorageLocation, TestReport } from "@/lib/storage/types";
 import { cn } from "@/lib/utils";
 import { formatDateTime, formatRelativeTime } from "@/lib/utils/format";
@@ -434,6 +435,15 @@ function StreamingTab({ location }: { location: StorageLocation }) {
           </div>
         )}
       </form>
+      {location.enforcement && kind !== "local" && (
+        <StorageNotice
+          tone={location.enforcement.effective === "strict" ? "info" : "warning"}
+          title={`Transfer limits on this location: ${ENFORCEMENT_LABELS[location.enforcement.effective] ?? location.enforcement.effective}`}
+          testId="location-enforcement"
+        >
+          {location.enforcement.effective === "strict" ? location.enforcement.proxied.note : location.enforcement.direct.note}
+        </StorageNotice>
+      )}
       {kind === "s3" && location.capabilities.presigned_urls !== false && <DirectCheck location={location} />}
     </div>
   );

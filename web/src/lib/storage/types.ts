@@ -90,6 +90,8 @@ export interface Provider {
   read_timeout_s: number;
   max_attempts: number;
   options: Record<string, unknown>;
+  /** The provider's pricing profile (Phase 34); its locations' own prices override it key by key. */
+  pricing?: ProviderPricing;
   credential: Credential | null;
   credentials: Credential[];
   locations: number;
@@ -112,23 +114,81 @@ export interface ProviderIn {
   read_timeout_s?: number;
   max_attempts?: number;
   options?: Record<string, unknown>;
+  pricing?: ProviderPricing;
   credential?: CredentialIn;
 }
 
+/** A pricing tier: `price` per GB (or GB-month) up to `up_to` GB of the period's total (null: no limit). */
+export interface PriceTier {
+  up_to: number | null;
+  price: number;
+}
+
+/**
+ * Prices (Phase 34 profiles). On a location they override the provider's profile key by key. `per_1k_class_a`
+ * (write and list) and `per_1k_class_b` (read) are the older request keys, used when the newer ones aren't set.
+ */
 export interface Pricing {
   currency?: string;
+  source?: "manual" | "preset";
+  preset?: string;
+  preset_as_of?: string;
   per_gb_month?: number | null;
   per_gb_egress?: number | null;
   per_gb_ingress?: number | null;
   per_1k_class_a?: number | null;
   per_1k_class_b?: number | null;
+  per_1k_write?: number | null;
+  per_1k_list?: number | null;
+  per_1k_read?: number | null;
+  retrieval_per_gb?: Record<string, number> | null;
+  per_1k_restore?: number | null;
   minimum_storage_days?: number | null;
+  free_storage_gb?: number | null;
+  free_egress_gb?: number | null;
+  free_class_a_requests?: number | null;
+  free_class_b_requests?: number | null;
+  free_egress_multiple_of_stored?: number | null;
+  storage_tiers?: PriceTier[] | null;
+  egress_tiers?: PriceTier[] | null;
+  gateway_per_1m_requests?: number | null;
+  gateway_compute_per_1m_requests?: number | null;
+}
+
+export interface ProviderPricing extends Pricing {
+  /** Overrides the installation's billing cycle start day. */
+  billing_cycle_day?: number | null;
 }
 
 export interface Thresholds {
   monthly_cost_warning?: number | null;
   daily_egress_gb_limit?: number | null;
   restrict_background?: boolean;
+  /** Also count direct streaming's estimated transfer (off: exact bytes only). */
+  count_estimated?: boolean;
+}
+
+export type Measurement = "exact" | "estimated" | "reported" | "billed" | "mixed";
+export type Enforcement = "strict" | "estimated";
+
+/** What one delivery method can enforce (`GET /storage/enforcement`, `enforcement` on locations and flavors). */
+export interface DeliveryCapability {
+  available: boolean;
+  enforcement: Enforcement;
+  metering: "exact" | "estimated" | "reported";
+  revocable: boolean;
+  single_use: false;
+  uses_server_bandwidth: boolean;
+  active: boolean;
+  note: string;
+}
+
+export interface EnforcementMatrix {
+  direct: DeliveryCapability;
+  proxied: DeliveryCapability;
+  gateway: DeliveryCapability | null;
+  mode: string;
+  effective: "strict" | "estimated" | "mixed";
 }
 
 export interface LocationHealth {
@@ -160,9 +220,12 @@ export interface StorageLocation {
   cache_policy: CachePreference;
   fetch_for_analysis: boolean;
   pricing: Pricing;
+  /** The provider's profile with the location's own prices on top. */
+  effective_pricing?: Pricing;
   thresholds: Thresholds;
   background_restricted: boolean;
   restricted_reason: string | null;
+  enforcement?: EnforcementMatrix;
   health: LocationHealth;
   capabilities: Partial<Record<StorageCapability, boolean>>;
   used_bytes: number | null;
@@ -535,24 +598,183 @@ export interface UsageDay {
   cache_misses: number;
   replication_bytes: number;
   migration_bytes: number;
+  /** Phase 34 counters (absent from older servers). */
+  requests_list?: number;
+  requests_restore?: number;
+  requests_background?: number;
+  early_delete_byte_days?: number;
+  direct_estimated_bytes?: number;
+  gateway_bytes?: number;
+  presigns?: number;
+  gateway_requests?: number;
   estimated_cost: number | null;
 }
 
 export interface LocationUsage {
-  location: { id: UUID; name: string; tier: StorageTier };
+  location: { id: UUID; name: string; tier: StorageTier; provider_id?: UUID };
+  currency?: string | null;
   days: UsageDay[];
   totals: Omit<UsageDay, "day" | "stored_bytes"> & { stored_bytes: number | null };
+  breakdown?: Record<string, number> | null;
   month_to_date_estimate: number | null;
   projected_month_estimate: number | null;
+  billing_period?: { start: string; end: string };
+  pricing_source?: "location" | "provider" | null;
   thresholds: Thresholds;
   background_restricted: boolean;
   restricted_reason: string | null;
+  notes?: string[];
 }
 
-export interface UsageReport {
+export type UsagePeriod = "day" | "week" | "month" | "billing" | "custom";
+export type TransferDimension = "day" | "provider" | "location" | "user" | "device" | "media_type" | "traffic_class" | "delivery" | "network";
+
+/** Transfers grouped by one or more dimensions. `labels` are names (null for unknown); `keys` are ids or values. */
+export interface TransferGroup {
+  keys: Partial<Record<TransferDimension, string | null>>;
+  labels: Partial<Record<TransferDimension, string | null>>;
+  exact_bytes: number;
+  estimated_bytes: number;
+  requests: number;
+  presigns: number;
+  measurement: Measurement;
+}
+
+export interface BilledCharge {
+  id: UUID;
+  provider_id: UUID;
+  period_start: string;
+  /** Inclusive. */
+  period_end: string;
+  amount: number;
+  currency: string;
+  note: string | null;
+  created_at: ISODateTime | null;
+  measurement: "billed";
+}
+
+export interface ProviderCosts {
+  id: UUID;
+  name: string;
+  kind: StorageKind;
+  flavor: string;
+  currency: string | null;
+  pricing_source: "manual" | "preset" | null;
+  preset: string | null;
+  preset_as_of: string | null;
+  locations: UUID[];
+  billing_period: { start: string; end: string };
+  estimated_to_date: number | null;
+  projected: number | null;
+  estimated_in_range: number | null;
+  breakdown: Record<string, number> | null;
+  billed_current_period: number | null;
+  billed: BilledCharge[];
+  comparison: { period_start: string; period_end: string; estimated: number | null; billed: number; currency: string | null }[];
+}
+
+export interface TransferAlert {
+  scope: "installation" | "provider" | "location" | "user";
+  scope_id: string | null;
+  period: "day" | "week" | "month" | "billing";
+  limit_gb: number;
+  count_estimated: boolean;
+}
+
+export interface RequestAlert {
+  scope: "installation" | "provider" | "location";
+  scope_id: string | null;
+  period: "day" | "week" | "month" | "billing";
+  limit: number;
+  count_estimated: boolean;
+}
+
+/** The `storage_budget` settings group (`/settings/storage_budget`). Everything is off until set. */
+export interface BudgetSettings {
+  billing_cycle_day: number;
+  currency: string | null;
+  monthly_allowance: number | null;
+  provider_allowances: Record<UUID, number>;
+  warning_percents: number[];
+  emergency_suspend_percent: number | null;
+  max_replication_storage_gb: number | null;
+  max_background_requests: number | null;
+  transfer_alerts: TransferAlert[];
+  request_alerts: RequestAlert[];
+  cache_hit_rate_floor: number | null;
+  cache_hit_rate_days: number;
+  cache_hit_rate_min_lookups: number;
+}
+
+export interface BudgetState {
+  scope: "installation" | "provider";
+  provider_id: UUID | null;
+  name: string | null;
+  period_start: string;
+  period_end: string;
+  estimated_cost: number | null;
+  allowance: number | null;
+  currency: string | null;
+  percent: number | null;
+  suspended: boolean;
+  suspended_at: ISODateTime | null;
+  background_paused: boolean;
+  replication_paused: boolean;
+  checked_at: ISODateTime | null;
+  measurement: "estimated";
+}
+
+export interface BudgetOverview {
+  settings: BudgetSettings;
+  notice: string;
+  states: BudgetState[];
+  suspended: boolean;
+}
+
+export interface EnforcementEntry {
+  location_id: UUID;
+  name: string;
+  provider: string | null;
+  kind: StorageKind | null;
+  mode: string;
+  effective: "strict" | "estimated" | "mixed";
+  capabilities: EnforcementMatrix;
+}
+
+/** Cloud Usage sections (Phase 34): present on servers that have them. */
+export interface CloudUsageSections {
+  measurements: Record<Exclude<Measurement, "mixed">, string>;
+  transfer: {
+    totals: { exact_bytes: number; estimated_bytes: number; requests: number; presigns: number };
+    cloud: { exact_bytes: number; estimated_bytes: number };
+    by_provider: TransferGroup[];
+    by_location: TransferGroup[];
+    by_user: TransferGroup[];
+    by_device: TransferGroup[];
+    by_media_type: TransferGroup[];
+    by_delivery: TransferGroup[];
+    by_network: TransferGroup[];
+    by_traffic_class: TransferGroup[];
+    daily: { day: string; exact_bytes: number; estimated_bytes: number }[];
+  };
+  cache: { hits: number; misses: number; hit_ratio: number | null; served_bytes: number; estimated_bytes_saved: number };
+  operations: { write: number; list: number; read: number; restore: number; background: number; signed_links: number };
+  replication: { replication_bytes: number; migration_bytes: number };
+  providers: ProviderCosts[];
+  budget: BudgetOverview;
+  allowances: { available: boolean; items: ({ scope: string; id: UUID | null; name: string } & Record<string, unknown>)[] };
+  active_streams: { available: boolean; total: number | null; remote: number | null };
+  abnormal: { available: boolean; items: Record<string, unknown>[] };
+  enforcement: EnforcementEntry[];
+}
+
+export interface UsageReport extends Partial<CloudUsageSections> {
   currency: string | null;
   /** Always true: Sonara estimates from its own counts and your prices; it never reads provider billing. */
   estimated: true;
+  notice?: string;
+  days?: number;
+  period?: { kind: UsagePeriod | "days"; start: string; end: string };
   locations: LocationUsage[];
   cache_hit_ratio: number | null;
 }
@@ -560,5 +782,28 @@ export interface UsageReport {
 export interface StorageReportFile {
   id: string;
   url: string;
+  csv_url?: string;
+  transfers_csv_url?: string;
   created_at: ISODateTime;
+  period?: { kind: string; start: string; end: string };
+  dimensions?: TransferDimension[];
+}
+
+export interface ReportIn {
+  period?: UsagePeriod;
+  start?: string;
+  end?: string;
+  days?: number;
+  dimensions?: TransferDimension[];
+}
+
+export interface PricingPreset {
+  key: string;
+  label: string;
+  flavors: string[];
+  as_of: string;
+  url: string;
+  notes: string[];
+  notice: string;
+  pricing: Pricing;
 }

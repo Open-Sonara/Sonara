@@ -429,9 +429,13 @@ export interface OptionsDraft {
   requestsPerSecond: number | null;
   cachePolicy: CachePreference;
   fetchForAnalysis: boolean;
-  pricing: { currency: string; per_gb_month: number | null; per_gb_egress: number | null; per_gb_ingress: number | null; per_1k_class_a: number | null; per_1k_class_b: number | null; minimum_storage_days: number | null };
-  thresholds: { monthly_cost_warning: number | null; daily_egress_gb_limit: number | null; restrict_background: boolean };
+  /** The location's own prices (they override its provider's profile); `extra` keeps keys this form doesn't edit. */
+  pricing: { currency: string; per_gb_month: number | null; per_gb_egress: number | null; per_gb_ingress: number | null; per_1k_class_a: number | null; per_1k_class_b: number | null; minimum_storage_days: number | null; extra?: Pricing };
+  thresholds: { monthly_cost_warning: number | null; daily_egress_gb_limit: number | null; restrict_background: boolean; count_estimated?: boolean };
 }
+
+/** The keys the location form edits; anything else in a location's prices is kept as it is. */
+const FORM_PRICING_KEYS = new Set(["currency", "per_gb_month", "per_gb_egress", "per_gb_ingress", "per_1k_class_a", "per_1k_class_b", "minimum_storage_days"]);
 
 export function initialOptions(flavor?: Pick<Flavor, "flavor"> | null, defaultUrlExpiry = 300): OptionsDraft {
   return {
@@ -487,11 +491,13 @@ export function optionsFromLocation(location: StorageLocation): OptionsDraft {
       per_1k_class_a: num(p.per_1k_class_a),
       per_1k_class_b: num(p.per_1k_class_b),
       minimum_storage_days: num(p.minimum_storage_days),
+      extra: Object.fromEntries(Object.entries(p).filter(([k]) => !FORM_PRICING_KEYS.has(k))) as Pricing,
     },
     thresholds: {
       monthly_cost_warning: num(t.monthly_cost_warning),
       daily_egress_gb_limit: num(t.daily_egress_gb_limit),
       restrict_background: Boolean(t.restrict_background),
+      count_estimated: Boolean(t.count_estimated),
     },
   };
 }
@@ -541,7 +547,7 @@ export function streamingChoices(kind: StorageKind, capabilities: { presigned_ur
 }
 
 function cleanPricing(p: OptionsDraft["pricing"]): Pricing {
-  const out: Pricing = {};
+  const out: Pricing = { ...(p.extra ?? {}) };
   const currency = p.currency.trim().toUpperCase();
   if (currency) out.currency = currency;
   for (const key of ["per_gb_month", "per_gb_egress", "per_gb_ingress", "per_1k_class_a", "per_1k_class_b", "minimum_storage_days"] as const) {
@@ -557,6 +563,7 @@ function cleanThresholds(t: OptionsDraft["thresholds"]): Thresholds {
   const egress = optional(t.daily_egress_gb_limit);
   if (warn !== null) out.monthly_cost_warning = warn;
   if (egress !== null) out.daily_egress_gb_limit = egress;
+  if (t.count_estimated) out.count_estimated = true;
   return out;
 }
 

@@ -794,7 +794,9 @@ export function OptionsForm({
 
       {show.has("costs") && kind !== "local" && (
         <AdvancedSection title="Prices and warnings (optional)" testId="pricing-section" forceOpen={Object.keys(errors).some((k) => k.startsWith("pricing.") || k.startsWith("thresholds."))}>
-          <StorageNotice tone="info">Estimated costs use your prices; Sonara can’t see your bill.</StorageNotice>
+          <StorageNotice tone="info">
+            Estimated costs use your prices; Sonara can’t see your bill. Prices are usually set once on the provider (its pricing profile); prices here override the provider’s for this location only.
+          </StorageNotice>
           <div className="grid gap-4 sm:grid-cols-3">
             <FormField label="Currency" error={errors["pricing.currency"]}>
               {(c) => <Input {...c} {...PLAIN_INPUT} value={options.pricing.currency} onChange={(e) => setPricing("currency", e.target.value.toUpperCase().slice(0, 3))} maxLength={3} className="uppercase" />}
@@ -812,14 +814,25 @@ export function OptionsForm({
             <FormField label="Warn above this monthly cost" optional error={errors["thresholds.monthly_cost_warning"]} hint="Administrators are notified when the estimate for the month passes it.">
               {(c) => <NumberInput {...c} value={options.thresholds.monthly_cost_warning} onValueChange={(v) => setThreshold("monthly_cost_warning", optionalNumber(v))} suffix={options.pricing.currency || undefined} />}
             </FormField>
-            <FormField label="Daily download limit" optional error={errors["thresholds.daily_egress_gb_limit"]}>
+            <FormField
+              label="Daily download limit"
+              optional
+              error={errors["thresholds.daily_egress_gb_limit"]}
+              hint="Counts what Sonara downloads itself. Direct streaming isn’t counted unless you count its estimates below."
+            >
               {(c) => <NumberInput {...c} value={options.thresholds.daily_egress_gb_limit} onValueChange={(v) => setThreshold("daily_egress_gb_limit", optionalNumber(v))} suffix="GB" />}
             </FormField>
           </div>
           <SwitchRow
             className="pb-0"
+            title="Count direct streaming’s estimates"
+            description="Adds what signed links are estimated to have transferred to the limit and the cost warning. Sonara never sees those bytes, so it’s an estimate."
+            control={(p) => <Switch {...p} checked={Boolean(options.thresholds.count_estimated)} onCheckedChange={(v) => setThreshold("count_estimated", v)} data-testid="count-estimated" />}
+          />
+          <SwitchRow
+            className="pb-0"
             title="Pause background work above the limits"
-            description="Scans, prefetching, analysis downloads and copies wait until the next day or month. Playback is never paused."
+            description="Scans, prefetching, analysis downloads and copies wait until the next day or billing period. Playback is never paused."
             control={(p) => <Switch {...p} checked={options.thresholds.restrict_background} onCheckedChange={(v) => setThreshold("restrict_background", v)} />}
           />
         </AdvancedSection>

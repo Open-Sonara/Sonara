@@ -2,13 +2,17 @@
 import { api } from "@/lib/api/client";
 import type { LibraryRoot, UUID } from "@/lib/api/types";
 import type {
+  BilledCharge,
   BrowsePage,
+  BudgetOverview,
+  BudgetSettings,
   CacheEntry,
   CachePolicy,
   CachePolicyIn,
   CacheSummary,
   Credential,
   CredentialIn,
+  EnforcementEntry,
   Flavor,
   HealthRecord,
   IntegrityCheck,
@@ -22,10 +26,12 @@ import type {
   MediaPin,
   MigrationIn,
   MigrationJob,
+  PricingPreset,
   Provider,
   ProviderIn,
   ReplicationIn,
   ReplicationJob,
+  ReportIn,
   RoutingRule,
   RoutingRuleIn,
   RuleField,
@@ -35,6 +41,7 @@ import type {
   StorageReportFile,
   TestReport,
   TrackStorage,
+  UsagePeriod,
   UsageReport,
 } from "./types";
 
@@ -160,10 +167,26 @@ export const storageApi = {
     }),
   integritySummary: () => api.get<IntegritySummary>(`${base}/integrity/summary`),
 
-  // usage and reports
-  usage: (params: { days?: number; location_id?: UUID } = {}) =>
-    api.get<UsageReport>(`${base}/usage`, { query: { days: params.days, location_id: params.location_id } }),
-  createReport: () => api.post<StorageReportFile>(`${base}/reports`),
+  // usage and reports (Cloud Usage)
+  usage: (params: { days?: number; location_id?: UUID; period?: UsagePeriod; start?: string; end?: string } = {}) =>
+    api.get<UsageReport>(`${base}/usage`, {
+      query: { days: params.days, location_id: params.location_id, period: params.period, start: params.start, end: params.end },
+    }),
+  createReport: (body?: ReportIn) => api.post<StorageReportFile>(`${base}/reports`, body),
+
+  // pricing, billed charges, budget, enforcement (Phase 34)
+  pricingPresets: () => api.get<Items<PricingPreset> & { notice: string }>(`${base}/pricing-presets`),
+  billedCharges: (providerId?: UUID) => api.get<Items<BilledCharge>>(`${base}/billed-charges`, { query: { provider_id: providerId } }),
+  addBilledCharge: (body: { provider_id: UUID; period_start: string; amount: string; currency: string; note?: string | null }) =>
+    api.post<BilledCharge>(`${base}/billed-charges`, body),
+  deleteBilledCharge: (id: UUID) => api.delete<void>(`${base}/billed-charges/${enc(id)}`),
+  billingPeriods: (providerId?: UUID, count = 12) =>
+    api.get<Items<{ start: string; end: string }>>(`${base}/billing-periods`, { query: { provider_id: providerId, count } }),
+  budget: () => api.get<BudgetOverview>(`${base}/budget`),
+  checkBudget: () => api.post<BudgetOverview>(`${base}/budget/check`),
+  budgetSettings: () => api.get<BudgetSettings>("/settings/storage_budget"),
+  saveBudgetSettings: (body: BudgetSettings) => api.put<BudgetSettings>("/settings/storage_budget", body),
+  enforcement: () => api.get<Items<{ location: { id: UUID; name: string; provider: string; kind: string } } & Omit<EnforcementEntry, "location_id" | "name" | "provider" | "kind">> & { notes: string[] }>(`${base}/enforcement`),
 };
 
 export const storageKeys = {
@@ -191,5 +214,10 @@ export const storageKeys = {
   replicationItems: (id: UUID, state: string) => ["storage", "replication", id, "items", state] as const,
   integrity: (result: string, locationId: string) => ["storage", "integrity", result, locationId] as const,
   integritySummary: ["storage", "integrity", "summary"] as const,
-  usage: (days: number, locationId: string) => ["storage", "usage", days, locationId] as const,
+  usage: (period: string, locationId: string, start = "", end = "") => ["storage", "usage", period, locationId, start, end] as const,
+  pricingPresets: ["storage", "pricing-presets"] as const,
+  billedCharges: (providerId: string) => ["storage", "billed-charges", providerId] as const,
+  billingPeriods: (providerId: string) => ["storage", "billing-periods", providerId] as const,
+  budget: ["storage", "budget"] as const,
+  budgetSettings: ["storage", "budget", "settings"] as const,
 };

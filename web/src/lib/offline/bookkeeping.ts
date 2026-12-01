@@ -39,6 +39,7 @@ export function collectionKey(kind: OfflineKind, id: string | null): string {
 /**
  * The download URL for a track: a whole file (no Range) at the chosen quality and playable formats. Always through
  * Sonara (`proxy=1`, Phase 31): a redirect to a storage URL on another origin would need that bucket's CORS.
+ * `purpose=offline` (Phase 34) lets the server count it as an offline download rather than playback.
  */
 export function offlineDownloadUrl(streamUrl: string, quality: OfflineQuality, formats: string[]): string {
   const [path, query = ""] = streamUrl.split("?");
@@ -46,6 +47,7 @@ export function offlineDownloadUrl(streamUrl: string, quality: OfflineQuality, f
   params.set("quality", quality);
   if (formats.length) params.set("formats", formats.join(","));
   params.set("proxy", "1");
+  params.set("purpose", "offline");
   return `${path}?${params.toString()}`;
 }
 

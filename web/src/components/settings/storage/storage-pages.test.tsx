@@ -21,6 +21,7 @@ const api = vi.hoisted(() => ({
   unpin: vi.fn(),
   evict: vi.fn(),
   usage: vi.fn(),
+  providers: vi.fn(),
   deleteLocation: vi.fn(),
   directCheck: vi.fn(),
   mediaOrigins: vi.fn(),
@@ -152,7 +153,9 @@ describe("location page", () => {
 
   it("explains a blocked direct check from the web and sets the bucket's CORS addresses", async () => {
     const user = userEvent.setup();
-    api.location.mockResolvedValue(location({ mode: "read_write", streaming_mode: "direct" }));
+    const capability = (enforcement: "strict" | "estimated", note: string) => ({ available: true, enforcement, metering: enforcement === "strict" ? ("exact" as const) : ("estimated" as const), revocable: enforcement === "strict", single_use: false as const, uses_server_bandwidth: enforcement === "strict", active: enforcement === "estimated", note });
+    const enforcement = { direct: capability("estimated", "Anyone who has a link can use it again until it expires; it can't be revoked. CORS settings aren't access control."), proxied: capability("strict", "Every byte passes through Sonara."), gateway: null, mode: "direct", effective: "estimated" as const };
+    api.location.mockResolvedValue(location({ mode: "read_write", streaming_mode: "direct", enforcement }));
     api.health.mockResolvedValue({ items: [] });
     api.directCheck.mockResolvedValue({ url: "https://my-music.r2.example.com/.sonara-check.wav?sig=1", expires_at: new Date().toISOString() });
     api.mediaOrigins.mockResolvedValue({ origins: ["https://my-music.r2.example.com"] });
@@ -160,6 +163,10 @@ describe("location page", () => {
     probe.mockResolvedValue("csp");
     wrap(<LocationDetailPage id="loc1" />);
     await user.click(await screen.findByRole("tab", { name: "Streaming" }));
+    // direct streaming's limits are spelled out: estimated, links can't be revoked, CORS isn't access control
+    const limits = await screen.findByTestId("location-enforcement");
+    expect(limits).toHaveTextContent("Transfer limits on this location: Estimated");
+    expect(limits).toHaveTextContent("until it expires");
     await user.click(await screen.findByTestId("direct-check-run"));
     const help = await screen.findByTestId("csp-help");
     // Sonara lists the address now: the page only needs reloading (no environment variable to set).
@@ -260,12 +267,15 @@ describe("usage page", () => {
       ],
     };
     api.locations.mockResolvedValue({ items: [location()] });
+    api.providers.mockResolvedValue({ items: [] });
     api.usage.mockResolvedValue(report);
     wrap(<UsagePage />);
     expect(await screen.findByTestId("usage-estimated-note")).toHaveTextContent("Estimated costs use your prices; Sonara can’t see your bill.");
     const card = await screen.findByTestId("location-usage-card");
-    expect(within(card).getByTestId("usage-estimates")).toHaveTextContent("Estimated, month to date$1.50");
+    expect(within(card).getByTestId("usage-estimates")).toHaveTextContent("Estimated, this billing period$1.50");
     expect(within(card).getByRole("figure", { name: "Estimated cost per day" })).toBeInTheDocument();
-    expect(api.usage).toHaveBeenCalledWith({ days: 30, location_id: undefined });
+    expect(api.usage).toHaveBeenCalledWith({ period: "month", location_id: undefined, start: undefined, end: undefined });
+    // an older server's report (no Cloud Usage sections) still shows the totals it has
+    expect(screen.getByTestId("usage-totals")).toHaveTextContent("90%");
   });
 });

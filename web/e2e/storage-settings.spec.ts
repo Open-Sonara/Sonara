@@ -451,7 +451,7 @@ test.describe("storage settings (answered here)", () => {
     await page.goto("/settings/storage/usage");
     await expect(page.getByTestId("usage-estimated-note")).toContainText("Estimated costs use your prices; Sonara can’t see your bill.");
     const card = page.getByTestId("location-usage-card");
-    await expect(card.getByTestId("usage-estimates")).toContainText("Estimated, month to date");
+    await expect(card.getByTestId("usage-estimates")).toContainText("Estimated, this billing period");
     await expect(card.getByTestId("usage-estimates")).toContainText("$1.20");
     await expect(card.getByRole("figure", { name: "Estimated cost per day" })).toBeVisible();
     await page.getByTestId("usage-period").getByRole("radio", { name: "7 days", exact: true }).click();
