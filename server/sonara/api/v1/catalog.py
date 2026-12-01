@@ -34,6 +34,12 @@ from sonara.services.storage import media as storage_media
 router = APIRouter(tags=["library"])
 Quality = Annotated[Literal["original", "high", "standard", "data_saver", "custom"] | None, Query()]
 Formats = Annotated[str | None, Query(max_length=100, pattern=r"^[a-z0-9_,]+$")]
+# Why the client wants the bytes (Phase 34): recorded as the traffic class of metered transfers.
+Purpose = Annotated[
+    Literal["stream", "prefetch", "offline", "sync"],
+    Query(description="stream (playing now), prefetch (the next track, preloaded), offline (an offline download) "
+                      "or sync (a library sync)"),
+]  # fmt: skip
 Viewer = Annotated[User, Depends(require("library.view"))]
 Streamer = Annotated[User, Depends(require("library.stream"))]
 StorageManager = Annotated[User, Depends(require("storage.manage"))]
@@ -103,6 +109,7 @@ def stream_track(
     proxy: Annotated[
         bool, Query(description="Never redirect to the storage location (direct streaming)")
     ] = False,
+    purpose: Purpose = "stream",
 ) -> Response:
     """The original file, or a cached transcode when the browser can't play it or a lower quality was asked for.
 
@@ -121,7 +128,7 @@ def stream_track(
         return FileResponse(path, media_type=media_type, content_disposition_type="inline",
                             headers={"Cache-Control": "private, max-age=3600", "Accept-Ranges": "bytes"})  # fmt: skip
     response: Response = streaming.respond(db, track, request, user=user, quality=quality, bitrate=bitrate,
-                                           formats=formats, device_id=device_id, proxy=proxy)  # fmt: skip
+                                           formats=formats, device_id=device_id, proxy=proxy, purpose=purpose)  # fmt: skip
     return response
 
 
@@ -174,9 +181,11 @@ def stream_info(
     bitrate: Annotated[int | None, Query(ge=32, le=512)] = None,
     formats: Formats = None,
     device_id: uuid.UUID | None = None,
+    purpose: Purpose = "stream",
 ) -> StreamInfoOut:
     """What a stream request would send, without sending it (for quality badges in the player, and for the player
-    to decide what to do when a stream fails). Never contacts a storage provider."""
+    to decide what to do when a stream fails). Never contacts a storage provider. ``purpose`` is carried into
+    ``url`` when it isn't ``stream``."""
     track = browse.get_track(db, track_id)
     from sonara.services.compilations import service as compilations
 
@@ -194,8 +203,8 @@ def stream_info(
     choice = transcode.plan(db, user, audio, quality=quality, bitrate=bitrate, accept=accept,
                             device_id=device_id)  # fmt: skip
     info = streaming.delivery(db, track, transcoding=choice.transcode, formats=accept)
-    params = {k: v for k, v in {"quality": quality, "bitrate": bitrate, "formats": formats,
-                                 "device_id": device_id}.items() if v is not None}  # fmt: skip
+    params = {k: v for k, v in {"quality": quality, "bitrate": bitrate, "formats": formats, "device_id": device_id,
+                                 "purpose": purpose if purpose != "stream" else None}.items() if v is not None}  # fmt: skip
     query = ("?" + "&".join(f"{k}={v}" for k, v in params.items())) if params else ""
     return StreamInfoOut(
         url=f"/api/v1/tracks/{track_id}/stream{query}", transcoded=choice.transcode, quality=choice.quality,

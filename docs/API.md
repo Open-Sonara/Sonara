@@ -786,15 +786,16 @@ The match becomes the track's `musicbrainz` source: verified matches rank as `au
 
 ## Streaming & artwork ✅
 
-- `GET /tracks/{id}/stream?quality=&bitrate=&formats=&device_id=` (`library.stream`) — the audio with `Accept-Ranges: bytes`; `Range` requests return `206` with `Content-Range`, unsatisfiable ranges return `416`. Browsers authenticate with the session cookie, so the URL can be used directly as an `<audio>` source.
+- `GET /tracks/{id}/stream?quality=&bitrate=&formats=&device_id=&purpose=` (`library.stream`) — the audio with `Accept-Ranges: bytes`; `Range` requests return `206` with `Content-Range`, unsatisfiable ranges return `416`. Browsers authenticate with the session cookie, so the URL can be used directly as an `<audio>` source.
   - **Direct or transcoded.** The original file is sent whenever possible. Sonara transcodes (FFmpeg, fixed arguments, low priority) only when the client can't play the codec or a lower quality was asked for. Lossy files are never "upgraded" to a higher bitrate, and a transcode is never reported as lossless.
   - `quality` ∈ `original` | `high` | `standard` | `data_saver` | `custom` (with `bitrate` 32–512 kbps, snapped to the nearest of 64, 96, 128, 160, 192, 256 or 320). At most `SONARA_MAX_TRANSCODES` transcodes run at once per API process; when all are busy for 15 s, the original file is sent if the client can play it. Without it, the device's override (`device_id`) applies, then the user's `streaming_quality`, then the server default. Bitrates and the codec (`opus` → Ogg, `aac` → MP4, `mp3`) come from the `audio.transcoding` settings.
   - `formats` lists the codecs the client can play (`flac,opus,aac,mp3`, …). Without it, the codecs every mainstream browser plays are assumed. When the configured codec isn't listed, the first listed one of `opus`, `aac`, `mp3` is used.
   - Transcodes are cached under `<cache>/transcode` per file version, codec and bitrate. Concurrent requests share one FFmpeg run, and later requests (including range requests) are served from the cache. The cache is trimmed hourly to `transcoding.cache_limit_gb`, least recently used first.
   - Headers: `X-Sonara-Transcoded: opus; 160 kbps` on a transcode. `X-Sonara-Transcode-Unavailable: true` when transcoding failed or FFmpeg is missing and the original was sent instead. If the client can't play the original either, the response is `503`.
   - `HEAD` answers with the same headers and no body.
+  - `purpose` (Phase 34) says why the client wants the bytes: `stream` (default, playing now), `prefetch` (the next track, preloaded), `offline` (an offline download) or `sync` (a library sync); anything else is `422`. On servers with an enabled remote storage location it's recorded as the traffic class of the transfer (see "Storage" → "Cloud Usage"); it never changes what is sent. The web player sends `offline` for offline downloads.
   - **Files on remote storage** (Phase 31, see "Storage" → "Streaming remote files") keep this contract: ranges, `206`, `416`, `ETag` and `If-Range` work the same. A location set to stream direct answers `307` to a short-lived link instead; `proxy=1` never redirects. When no copy can be read the answer is `503 media_unavailable` with `details.reason` (`unavailable`, `missing` or `budget`), or `409 media_archived` (`details.reason: "archived"`, and `details.restore: { in_progress, expires_at }` when a restore is known).
-- `GET /tracks/{id}/stream-info` (same parameters, `library.stream`) → `{ url, transcoded, quality, codec, bitrate_kbps, lossless, sample_rate_hz, reason }`. It describes what the stream request would send, without sending it, for quality badges. `url` is the stream URL with the same parameters; `reason` is a short explanation such as `"original file"`, `"standard quality"` or `"FLAC can't be played here"`.
+- `GET /tracks/{id}/stream-info` (same parameters, `library.stream`) → `{ url, transcoded, quality, codec, bitrate_kbps, lossless, sample_rate_hz, reason }`. It describes what the stream request would send, without sending it, for quality badges. `url` is the stream URL with the same parameters (`purpose` included when it isn't `stream`); `reason` is a short explanation such as `"original file"`, `"standard quality"` or `"FLAC can't be played here"`.
   - On servers with an enabled remote storage location (Phase 31) it adds `delivery` ∈ `local` | `cached` (this server's cache of a remote file) | `proxied` (a remote file sent through Sonara) | `direct` (a redirect to a short-lived link), `availability` (as in track summaries) and, for `storage.manage`, `location: { id, name, tier }` of the copy that would be used. It never contacts a storage provider: the database, the locations' health and the cache index decide. When nothing can be read it answers like the stream would (`503 media_unavailable` / `409 media_archived`). Players use it to recover from a failed stream: retry a `direct` stream with `proxy=1`, skip an `unavailable` or `archived` one.
 - `GET /artwork/{id}?size=64|128|256|512` (`library.view`) — WebP thumbnail of the nearest size ≥ the request (or the largest available); without `size` the original image. Responses are immutable (`Cache-Control: private, max-age=31536000, immutable`).
 - `GET /artwork/{id}/public-link` (`library.view`) → `{ url, absolute }`: a link to the cover that works without signing in (`/api/v1/public/artwork/{id}?sig=`, signed with the server's key, covers only), for places that load pictures themselves, such as a Discord status. `url` is absolute (and `absolute: true`) when `SONARA_PUBLIC_URL` is set, otherwise a path on this server. `404` for unknown artwork.
@@ -1306,7 +1307,7 @@ Audio-only playback never depends on videos.
 - `DELETE /tracks/{id}/videos/{video_id}` (`metadata.edit`) → `204`.
 - `GET /videos/review` (`metadata.edit`) → `{ items: [{ track_id, title, videos: [Link] }] }` — suggestions, best first.
 - `GET /videos/{id}` → `Video`.
-- `GET /videos/{id}/stream?quality=original|1080p|720p|480p&proxy=` (`library.stream`; also `HEAD`) → the file with `Range` support.
+- `GET /videos/{id}/stream?quality=original|1080p|720p|480p&proxy=&purpose=` (`library.stream`; also `HEAD`) → the file with `Range` support. `purpose` as for `/tracks/{id}/stream` (Phase 34: recorded as the traffic class, media type `video`).
   - `202 { preparing, retry_after_s }` while a converted copy is made.
   - `409` when it needs converting but FFmpeg is missing or conversion is off.
   - A video on a storage location (Phase 31) streams through Sonara with ranges, or answers `307` to a short-lived link when the location streams direct (`proxy=1` prevents that). Converted copies are made from a staged download and kept locally. `503 media_unavailable` when the location can't be reached or the object is gone (`details.reason`), `409 media_archived` when it's archived.
@@ -2429,6 +2430,11 @@ Each hook event is a trigger `trigger.<event>`, and the same events reach module
 | `storage.replication_completed` | system (`events:subscribe`) | `job {id, name}, location {id, name}, items_done, items_failed, bytes` | A replication job finished. |
 | `storage.migration_completed` | system (`events:subscribe`) | `job {id, name}, destination {id, name}, state, items_done, items_failed, bytes` | A migration job finished (`completed`, `completed_with_errors`, `failed`). |
 | `storage.integrity_failed` | system (`events:subscribe`) | `asset_type, asset_id, track_id, location {id, name}, result, detail` | A stored copy failed its check (`mismatch`, `missing`, `error`). |
+| `storage.bandwidth_threshold_reached` | system (`library:read`) | `scope (installation \| provider \| location \| user), scope_id, period (day \| week \| month \| billing), percent, used_bytes, limit_bytes` | Phase 34: transfer passed a percentage of a transfer alert (`storage_budget.transfer_alerts`), or a location's daily download limit (`percent` = how far over). Once per crossing. |
+| `storage.request_threshold_reached` | system (`library:read`) | `scope, scope_id, period, percent, requests, limit` | Storage requests passed a percentage of a request alert. Once per crossing. |
+| `storage.budget_threshold_reached` | system (`library:read`) | `scope (installation \| provider), scope_id, percent, estimated_cost, allowance, currency` | The billing period's estimated cost passed a warning percentage of an allowance. An estimate, never the bill. Once per crossing and period. |
+| `storage.cache_hit_rate_low` | system (`library:read`) | `rate, threshold, period_days` | The cache's hit rate (percent) fell below `storage_budget.cache_hit_rate_floor`. At most once a day. |
+| `storage.billing_period_reset` | system (`library:read`) | `provider_id (null: the installation), period_start, period_end` | A new billing period started (`period_end` exclusive). |
 | `backup.completed` | system (`events:subscribe`) | `backup_id, kind, filename, size_bytes` | |
 | `integration.unavailable` | system (`events:subscribe`) | `integration, name, kind (module \| provider), detail` | A module turned unhealthy, or a music service's last request failed (checked every 5 minutes; fires on the change). |
 | `module.installed` · `module.updated` | system (`events:subscribe`) | `module_id, name, version, source, status` · `+ previous_version` | |
@@ -2500,6 +2506,7 @@ Sonara Storage keeps media on more than the server's own disks: S3-compatible se
 - `type` ∈ `string`, `secret`, `number`, `boolean`, `select`.
 - `target` says where a field's value goes: a provider field (`provider`), `provider.options` (`options`), or the credential (`credential`).
 - `capabilities` are what Sonara assumes before testing; a connection test detects the real ones.
+- `enforcement` (Phase 34): what each delivery method could enforce on this flavor, before any location exists: `{ "direct", "proxied", "gateway" }`, each a DeliveryCapability (see "Quota enforcement capabilities").
 - Kinds and flavors: `local` (`disk`, `smb`, `nfs`), `s3` (`aws`, `r2`, `b2`, `wasabi`, `minio`, `garage`, `gcs`, `generic`), and `module` (`<module id>:<key>`, from enabled modules).
 
 ### Providers and credentials
@@ -2508,6 +2515,8 @@ Sonara Storage keeps media on more than the server's own disks: S3-compatible se
 { "id": "uuid", "name": "Backblaze", "kind": "s3", "flavor": "b2", "builtin": false,
   "endpoint_url": null, "region": "us-west-004", "addressing_style": "auto", "allow_private_network": false,
   "has_ca_certificate": false, "connect_timeout_s": 5, "read_timeout_s": 30, "max_attempts": 3, "options": {},
+  "pricing": { "currency": "USD", "per_gb_month": 0.006, "per_gb_egress": 0.01, "free_egress_multiple_of_stored": 3,
+               "source": "preset", "preset": "b2", "preset_as_of": "2025-06-01" },
   "credential": Credential, "credentials": [Credential], "locations": 2,
   "last_test_at": "…", "last_test_ok": true, "created_at": "…" }
 ```
@@ -2517,7 +2526,7 @@ Sonara Storage keeps media on more than the server's own disks: S3-compatible se
 - `POST /storage/providers` → `201 Provider`. Body:
   ```
   { "name", "kind", "flavor", "endpoint_url"?, "region"?, "addressing_style"?, "allow_private_network"?, "ca_certificate"?,
-    "connect_timeout_s"?, "read_timeout_s"?, "max_attempts"?, "options"?,
+    "connect_timeout_s"?, "read_timeout_s"?, "max_attempts"?, "options"?, "pricing"?,
     "credential": { "kind": "static", "access_key_id", "secret_access_key", "session_token"? }
                 | { "kind": "env", "access_key_env", "secret_env" }
                 | { "kind": "file", "access_key_file", "secret_file" }
@@ -2528,6 +2537,7 @@ Sonara Storage keeps media on more than the server's own disks: S3-compatible se
   - Flavors derive their endpoint when they can: R2 from `options.account_id` (or send `endpoint_url` = `https://<account id>.r2.cloudflarestorage.com` yourself), B2 and Wasabi from `region`, AWS uses its regional default. `aws`, `b2` and `wasabi` need `region`; `minio`, `garage` and `generic` need `endpoint_url`.
   - `ca_certificate` is a PEM certificate to trust instead of turning TLS checks off (Sonara never does that).
   - `options` accepts `checksum_mode` (`when_required`, the default, or `when_supported`), `payload_signing`, `list_version` (1 or 2), `account_id`, `multipart_threshold_bytes` and `multipart_part_bytes` (5 MiB–5 GiB), and `config` (module adapters).
+  - `pricing` (Phase 34) is the provider's **pricing profile** (see "Pricing profiles"); its locations' own `pricing` overrides it key by key. Null values are dropped; an empty object removes every price.
   - `env` names are environment variables, not Sonara's own `SONARA_*` settings (`SONARA_STORAGE_*` names are fine). `file` paths must be under `/run/secrets`, the config folder or `SONARA_STORAGE_SECRET_PATHS`. Their values are read when used and never stored.
   - Audited as `storage.provider.create`.
 - `GET /storage/providers/{id}` → Provider.
@@ -2547,8 +2557,8 @@ Sonara Storage keeps media on more than the server's own disks: S3-compatible se
   "quota_bytes": null, "priority": 100, "tier": "cold", "media_types": ["audio", "lossless"], "storage_class": null,
   "streaming_mode": "proxied", "url_expiry_s": 300, "max_concurrency": 4, "requests_per_second": null,
   "cache_policy": "default", "fetch_for_analysis": true,
-  "pricing": { "currency": "USD", "per_gb_month": 0.006 }, "thresholds": {},
-  "background_restricted": false, "restricted_reason": null,
+  "pricing": {}, "effective_pricing": { "currency": "USD", "per_gb_month": 0.006 }, "thresholds": {},
+  "background_restricted": false, "restricted_reason": null, "enforcement": EnforcementMatrix,
   "health": { "status": "healthy", "checked_at": "…", "error": null, "unavailable_since": null },
   "capabilities": { "list": true, "presigned_urls": true, "checksum_sha256": false, "…": false },
   "used_bytes": 123456, "object_count": 42, "usage_checked_at": "…",
@@ -2558,12 +2568,14 @@ Sonara Storage keeps media on more than the server's own disks: S3-compatible se
 - `purpose`: a `library` location holds exactly one library root (`library_root`); `general` ones hold copies, backups and artwork.
 - `health.status` ∈ `unknown`, `healthy`, `degraded`, `unavailable`. An open circuit shows as `unavailable` at once.
 - `capabilities` lists every capability: the flavor's declared set, changed by what connection tests detected.
+- `pricing` is the location's own prices (an override); `effective_pricing` its provider's profile with them on top (Phase 34). A location that sets no price of its own keeps its provider's currency, whatever its own `currency` says.
+- `enforcement` (Phase 34): see "Quota enforcement capabilities".
 
 Routes:
 - `GET /storage/locations?purpose=library|general` → `{ "items": [Location] }`, by priority, then name.
 - `POST /storage/locations` → `201 Location`, always **disabled**. Body `{ "provider_id", "name", "purpose"?, "bucket"?, "prefix"?, "base_path"?, "mode"?, "quota_bytes"?, "priority"?, "tier"?, "media_types"?, "storage_class"?, "streaming_mode"?, "url_expiry_s"?, "max_concurrency"?, "requests_per_second"?, "cache_policy"?, "fetch_for_analysis"?, "pricing"?, "thresholds"? }`:
   - `priority` 0–10000 (lower is preferred); `tier` ∈ `hot`, `warm`, `cold`, `archive`; `media_types` are content types (empty: all); `storage_class` is one of the flavor's classes; `streaming_mode` ∈ `proxied`, `direct`, `auto`; `url_expiry_s` 30–604800; `max_concurrency` 1–64; `cache_policy` ∈ `default`, `always`, `never`.
-  - `pricing`: `{ "currency", "per_gb_month", "per_gb_egress", "per_gb_ingress", "per_1k_class_a", "per_1k_class_b", "minimum_storage_days" }`. `thresholds`: `{ "monthly_cost_warning", "daily_egress_gb_limit", "restrict_background" }`. All optional.
+  - `pricing`: any key of a pricing profile except `billing_cycle_day` (see "Pricing profiles"); existing documents with `{ "currency", "per_gb_month", "per_gb_egress", "per_gb_ingress", "per_1k_class_a", "per_1k_class_b", "minimum_storage_days" }` keep working unchanged. `thresholds`: `{ "monthly_cost_warning", "daily_egress_gb_limit", "restrict_background", "count_estimated" }`. All optional.
   - S3 locations need `bucket`; two locations in one bucket can't have overlapping prefixes.
   - Local locations need `base_path`: an existing folder inside a library base, the data folder or `SONARA_STORAGE_LOCAL_BASES`. It can't be the data folder itself, and it never overlaps a library, another location, or Sonara's config, cache, artwork or backup folders (a copy inside a library would be scanned as new music).
   - `purpose: "library"` comes from adding a library, not from this route.
@@ -2586,6 +2598,7 @@ Routes:
 ### Streaming remote files
 `GET /tracks/{id}/stream` (see "Streaming & artwork") works the same for files on remote locations. Its copies are tried in order: the copy preferred for streaming (if its location is healthy), this server's cache, the primary copy, other copies by location priority, backup copies last. A copy whose location is down (circuit open, connection failed), whose object is archived or gone, is skipped for the next one; a provider outage never marks a file missing.
 - **Local copies and cache hits** are sent as files, exactly like local libraries.
+- **Metering** (Phase 34, servers with an enabled remote location only): every `GET` answered is recorded with the user, `device_id`, media type, `purpose` and delivery: proxied streams count the bytes that reached the client, local files, cache hits and transcodes the bytes served (exact); a direct link records an **estimate** when it's signed (the requested range, else the rest of the object, else duration × bitrate), because Sonara never sees those bytes and a signed link can be used again by anyone who has it until it expires. A local-only server records nothing.
 - **Direct**: when the copy's location has `streaming_mode: "direct"` (or `"auto"` and the client can play the original, per `formats`), it can make temporary links, nothing needs transcoding and the request has no `proxy=1`, the answer is `307` to a link valid for the location's `url_expiry_s`, with `Cache-Control: no-store`. Permissions (`library.stream`, and a restricted person's hidden tracks: `404`) are checked before anything is signed. `HEAD` is never redirected. A link that has expired is recovered by requesting the stream URL again, which signs a new one.
 - **Proxied** otherwise: the request's `Range` goes to the provider as is (`206` with `Content-Range`, `416` with `Content-Range: bytes */<size>` for ranges outside the object, several ranges coalesced into one), with `Accept-Ranges: bytes`, the object's `ETag` and `Last-Modified`, and `If-Range` against them. The body is read a few chunks ahead of the client (at most 8 chunks of 256 KiB per stream) and the provider connection is closed when the client goes away or stops reading for a minute. If the provider fails mid-stream, the response ends early and the client continues with a `Range` request.
 - **Transcoding** a remote file never redirects: a transcode already in the cache is sent without touching the provider; otherwise the file is read from this server's cache (when the location's cache policy keeps files) or downloaded to `data_dir/cache/staging` (up to `storage.staging_max_gb`), transcoded, and the staged copy removed. A new version of the object (another ETag) gets a new transcode. FFmpeg only ever reads local files.
@@ -2674,34 +2687,93 @@ Sonara modules can provide storage (the manifest's `storage` section, the module
 - A module whose adapters are used by providers can't be removed: `DELETE /modules/{id}` answers `409` with `details.storage_providers` (move the files and delete those providers first, or switch the module off).
 - Uploads larger than the adapter's `max_object_mb` are refused before anything is sent (`409 storage_quota_exceeded`).
 
-### Usage and estimated costs
-`GET /storage/usage?days=30&location_id=` (`days` 1–366) →
+### Cloud Usage and estimated costs
+`GET /storage/usage?period=&start=&end=&days=30&location_id=` → the Cloud Usage report. `period` ∈ `day` (today), `week` (the last 7 days), `month` (the last 30 days), `billing` (the installation's billing period so far), `custom` (`start` and `end`, ISO dates, at most 366 days; `422` otherwise); without `period`, the last `days` days (1–366). `404` for an unknown `location_id`.
 ```json
-{ "currency": "EUR", "estimated": true, "days": 30,
-  "notice": "Estimated from Sonara's own request and byte counts and the prices entered for each location. It isn't the provider's bill.",
+{ "currency": "EUR", "estimated": true, "days": 30, "notice": "Estimated from Sonara's own request and byte counts, …",
+  "period": { "kind": "month", "start": "2026-11-02", "end": "2026-12-01" },
   "locations": [ {
-    "location": { "id": "uuid", "name": "B2 archive", "tier": "cold" }, "currency": "EUR",
+    "location": { "id": "uuid", "name": "B2 archive", "tier": "cold", "provider_id": "uuid" }, "currency": "EUR",
     "days": [ { "day": "2026-11-30", "stored_bytes": 123456, "uploaded_bytes": 0, "downloaded_bytes": 4096,
                 "requests_class_a": 3, "requests_class_b": 40, "cache_hits": 2, "cache_misses": 1,
-                "replication_bytes": 0, "migration_bytes": 0, "estimated_cost": 0.0021 } ],
-    "totals": { "stored_bytes": 123456, "uploaded_bytes": 0, "downloaded_bytes": 4096, "…": 0, "estimated_cost": 0.06 },
+                "replication_bytes": 0, "migration_bytes": 0, "requests_list": 1, "requests_restore": 0,
+                "requests_background": 2, "early_delete_byte_days": 0, "direct_estimated_bytes": 0, "gateway_bytes": 0,
+                "presigns": 0, "gateway_requests": 0, "estimated_cost": 0.0021 } ],
+    "totals": { "stored_bytes": 123456, "downloaded_bytes": 4096, "…": 0, "estimated_cost": 0.06 },
+    "breakdown": { "storage": 0.05, "egress": 0.01, "ingress": 0, "write": 0, "list": 0, "read": 0, "retrieval": 0,
+                   "restore": 0, "early_deletion": 0, "gateway": 0 },
     "month_to_date_estimate": 0.06, "projected_month_estimate": 0.062,
+    "billing_period": { "start": "2026-11-01", "end": "2026-11-30" }, "pricing_source": "provider",
     "thresholds": { "monthly_cost_warning": 5, "restrict_background": true },
     "background_restricted": false, "restricted_reason": null,
-    "notes": ["The provider charges at least 90 days of storage for every object; files deleted sooner cost more than this estimate shows."] } ],
-  "cache_hit_ratio": 0.67 }
+    "notes": ["The provider charges at least 90 days of storage for every object; the estimate adds the days left when Sonara deletes a file sooner."] } ],
+  "cache_hit_ratio": 0.67,
+  "measurements": { "exact": "…", "estimated": "…", "reported": "…", "billed": "…" },
+  "transfer": { "totals": { "exact_bytes", "estimated_bytes", "requests", "presigns" },
+                "cloud": { "exact_bytes", "estimated_bytes" },
+                "by_provider": [TransferGroup], "by_location": […], "by_user": […], "by_device": […], "by_media_type": […],
+                "by_delivery": […], "by_network": […], "by_traffic_class": […],
+                "daily": [ { "day", "exact_bytes", "estimated_bytes" } ] },
+  "cache": { "hits", "misses", "hit_ratio", "served_bytes", "estimated_bytes_saved", "measurement": {…} },
+  "operations": { "write", "list", "read", "restore", "background", "signed_links", "measurement": "exact" },
+  "replication": { "replication_bytes", "migration_bytes", "measurement": "exact" },
+  "providers": [ProviderCosts], "budget": BudgetOverview,
+  "allowances": { "available": false, "items": [] }, "active_streams": { "available": false, "total": null, "remote": null },
+  "abnormal": { "available": false, "items": [] },
+  "enforcement": [ { "location_id", "name", "provider", "kind", "mode", "effective", "capabilities": EnforcementMatrix } ] }
 ```
-- Counts are Sonara's own: every adapter call counts class A (PUT, COPY, POST, LIST) or class B (GET, HEAD) requests and the bytes moved; they're flushed from Redis every 5 minutes, and today's (and yesterday's) unflushed counts are included. `stored_bytes` comes from usage refreshes (daily, or `POST /storage/locations/{id}/usage/refresh`) and is carried forward to days without one.
-- **Estimates** (GB = 1024³ bytes): stored GB × `per_gb_month` ÷ days in that month, plus downloaded GB × `per_gb_egress`, uploaded GB × `per_gb_ingress`, class A ÷ 1000 × `per_1k_class_a` and class B ÷ 1000 × `per_1k_class_b`. `estimated_cost` is `null` for locations without prices. `projected_month_estimate` = month-to-date ÷ days so far × days in the month. `minimum_storage_days` is shown as a note. `currency` (top level) is set when every priced location uses the same one.
+- **Location counters** are Sonara's own: every adapter call counts class A (PUT, COPY, POST, LIST; `requests_list` is the LIST part) or class B (GET, HEAD) requests and the bytes moved; `requests_restore` counts archive restores, `requests_background` requests made by background work (any class), and `early_delete_byte_days` bytes × days left of the minimum storage duration of objects Sonara deleted sooner. They're flushed from Redis every 5 minutes; today's and yesterday's unflushed counts are included. `stored_bytes` comes from usage refreshes and is carried forward. `direct_estimated_bytes`, `presigns`, `gateway_bytes` and `gateway_requests` come from transfer metering (below).
+- **Transfer metering** (`transfer_usage_records`): bytes delivered to listeners, per day, location, user, device, media type (`audio`, `video`, `artwork`, `other`), traffic class (`interactive`, `prefetch`, `offline`, `sync`, `background`, from `purpose`), delivery (`local`, `cached`, `proxied`, `direct`, `gateway`, `transcoded`) and network (`local`, `remote`, or null when not detected). A **TransferGroup** is `{ "keys": { dimension: id or value }, "labels": { dimension: name }, "exact_bytes", "estimated_bytes", "requests", "presigns", "measurement": "exact"|"estimated"|"reported"|"mixed" }`, largest first. `estimated_bytes` are direct links (estimated when signed); `exact_bytes` were counted as sent, or reported by a gateway (`reported`). Recorded only on servers with an enabled remote location.
+- **Measurements**: every figure says how it was measured: `exact`, `estimated`, `reported` (by a managed gateway) or `billed` (entered from a bill). `cache.estimated_bytes_saved` is the bytes served from the cache: what would otherwise have been downloaded again (estimated).
+- **Estimates** follow each provider's billing period and pricing profile (see "Pricing profiles"): storage GB-months (stored GB ÷ days in the billing period, per day), downloads (Sonara's own, gateway-reported and direct links' estimates), uploads, write, list and read requests (a signed link counts as one read), retrieval fees, restore requests, early deletions and gateway requests; free allowances and tiers apply to the provider account's total in day order through the period, and each day's cost is shared among its locations by usage. `estimated_cost` is `null` for locations without prices (neither their own nor their provider's). `month_to_date_estimate` is the billing period so far; `projected_month_estimate` = that ÷ days so far × days in the period. `breakdown` splits the chosen days by kind. `pricing_source`: `location` (its own prices), `provider`, or null.
+- **ProviderCosts**: `{ "id", "name", "kind", "flavor", "currency", "pricing_source": "manual"|"preset"|null, "preset", "preset_as_of", "locations": [uuid], "billing_period": { "start", "end" }, "estimated_to_date", "projected", "estimated_in_range", "breakdown", "billed_current_period", "billed": [BilledCharge], "comparison": [ { "period_start", "period_end", "estimated", "billed", "currency" } ] }`: the estimate next to what was billed, for the last six billed periods. Local providers without prices are left out.
+- `allowances` (from the quota enforcement's `remaining`), `active_streams` and `abnormal` (its alerts) have `available: false` on servers without it.
 - `cache_hit_ratio`: cache hits ÷ (hits + misses) over the period, `null` without any.
-- `404` for an unknown `location_id`.
 
-**Thresholds** (`thresholds` on a location, checked hourly by `storage.costs`): `monthly_cost_warning` (compared with the month-to-date estimate) and `daily_egress_gb_limit` (bytes downloaded today) notify administrators once per crossing (per month, per day; `data.kind`: `storage_costs`, `storage_egress`). With `restrict_background: true` the location also gets `background_restricted: true` and a `restricted_reason`: prefetching, replication, migration, integrity sampling and downloads for analysis on it pause, playback never does. The restriction lifts when the location is back under its limits: on a new day (traffic), a new month (cost), or when the thresholds change. Changes are audited as `storage.location.update` (`changed: ["background_restricted"]`).
+**Thresholds** (`thresholds` on a location, checked hourly by `storage.costs`): `monthly_cost_warning` (compared with the billing period's estimate) and `daily_egress_gb_limit` (bytes downloaded today) notify administrators once per crossing (per billing period, per day; `data.kind`: `storage_costs`, `storage_egress`); crossing the daily limit also emits `storage.bandwidth_threshold_reached` (scope `location`, period `day`). Both count **exact bytes only** (Sonara's own downloads and gateway-reported traffic) unless `count_estimated: true` adds direct links' estimates. With `restrict_background: true` the location also gets `background_restricted: true` and a `restricted_reason`: prefetching, replication, migration, integrity sampling and downloads for analysis on it pause, playback never does. The restriction lifts when the location is back under its limits: on a new day (traffic), a new billing period (cost), or when the thresholds change. Changes are audited as `storage.location.update` (`changed: ["background_restricted"]`).
+
+### Pricing profiles
+A provider's `pricing` (and, as an override, a location's) holds any of these keys; all optional, null values dropped. No provider's prices are assumed: without a profile there's no estimate.
+- `currency` (three letters), `source` (`manual`, `preset`), `preset`, `preset_as_of`; providers only: `billing_cycle_day` (1–31, overrides the installation's).
+- `per_gb_month` (storage), `per_gb_egress` (downloads), `per_gb_ingress` (uploads).
+- Requests per 1,000: `per_1k_write` (PUT, COPY, POST), `per_1k_list`, `per_1k_read` (GET, HEAD), `per_1k_restore` (archive restores, priced only here, not as writes). The older `per_1k_class_a` (write and list) and `per_1k_class_b` (read) are used when the newer keys aren't set.
+- `retrieval_per_gb`: `{ "<storage class>": price }` for reading from classes that charge retrievals (the location's `storage_class` decides).
+- `minimum_storage_days`: objects Sonara deletes sooner are charged for the days left.
+- Free allowances per billing period (the account's, shared by its locations): `free_storage_gb` (GB-months), `free_egress_gb`, `free_class_a_requests` (write and list; writes use it first), `free_class_b_requests`, `free_egress_multiple_of_stored` (downloads free up to that multiple of the average stored volume).
+- Tiers: `storage_tiers` / `egress_tiers`, `[ { "up_to": GB or null, "price": per GB } ]` going up, only the last unlimited; they apply to the period's total after the free allowance.
+- Gateway: `gateway_per_1m_requests`, `gateway_compute_per_1m_requests` (Sonara can't see the gateway's CPU time: an average per request).
+- A location that sets a price for a category (`per_gb_egress`, `per_1k_class_a`, …) prices that category flat, outside the account's free allowances and tiers; one with another currency (and prices of its own) is priced on its own.
+
+`GET /storage/pricing-presets` → `{ "items": [ { "key", "label", "flavors", "as_of", "url", "notes", "notice", "pricing" } ], "notice" }`: dated copies of providers' published list prices (Cloudflare R2 Standard and Infrequent Access, Backblaze B2, Amazon S3 Standard in US East, Wasabi), to start a profile from. They're labelled "check your provider's current prices" and are never applied by themselves.
+
+### Billing periods and billed charges
+- Billing periods start on `storage_budget.billing_cycle_day` (default 1), or a provider's `pricing.billing_cycle_day`; 29–31 mean the month's last day in shorter months. `GET /storage/billing-periods?provider_id=&count=12` (1–24) → `{ "items": [ { "start", "end" } ] }`, newest first (`end` inclusive).
+- **BilledCharge** = `{ "id", "provider_id", "period_start", "period_end" (inclusive), "amount", "currency", "note", "created_at", "measurement": "billed" }`: what a provider's bill said, entered by an administrator. Sonara never reads billing data itself.
+- `GET /storage/billed-charges?provider_id=` → `{ "items": [BilledCharge] }`, newest period first.
+- `POST /storage/billed-charges` body `{ "provider_id", "period_start": any day of the billing period, "amount" (≥ 0, up to 4 decimals), "currency", "note"? }` → `201 BilledCharge` for the provider's billing period containing that day (`storage.billed_charge.create`). `DELETE /storage/billed-charges/{id}` → `204` (`storage.billed_charge.delete`). Refused to demo guests.
+
+### Budgets and usage alerts
+**Settings group `storage_budget`** (`storage.manage` or `system.manage`; `GET` / `PUT /settings/storage_budget`). Everything is off until set:
+`{ "billing_cycle_day": 1, "currency": null, "monthly_allowance": null, "provider_allowances": {}, "warning_percents": [50, 75, 90, 100], "emergency_suspend_percent": null, "max_replication_storage_gb": null, "max_background_requests": null, "transfer_alerts": [], "request_alerts": [], "cache_hit_rate_floor": null, "cache_hit_rate_days": 7, "cache_hit_rate_min_lookups": 100 }`
+- `monthly_allowance` (in `currency`, for locations priced in it) and `provider_allowances` (`{ provider id: amount }`, in the provider's currency) are **estimated** cost allowances per billing period: an estimate, not a spending cap; a provider's bill can differ and arrive later. Crossing each of `warning_percents` (1–1,000) notifies administrators once per period (`data.kind: storage_budget`) and emits `storage.budget_threshold_reached`.
+- `emergency_suspend_percent` (50–1,000): at that share of an allowance the scope is **suspended** until the period ends or the allowance is raised: the quota enforcement reads it (`costs.suspended`) to stop cloud playback (falling back to local copies where it can; nothing is marked missing or deleted), and background work pauses. Administrators are notified once.
+- `max_replication_storage_gb`: stored copies (`media_asset_locations` present, archived, restoring or copying) at or over it pause replication. `max_background_requests`: requests background work made this billing period at or over it pause background work until the next period. Jobs that waited resume by themselves when a flag lifts.
+- `transfer_alerts`: `[ { "scope": "installation"|"provider"|"location"|"user", "scope_id": uuid or null (user: null = each user separately), "period": "day"|"week"|"month"|"billing", "limit_gb", "count_estimated": false } ]`: report-only allowances; crossings of each warning percentage emit `storage.bandwidth_threshold_reached` and notify once. Bytes are exact (Sonara's own downloads and gateway-reported traffic; for users, the cloud deliveries `proxied`, `direct`, `gateway`); `count_estimated` adds direct links' estimates. `week` starts on Monday, `month` is the calendar month.
+- `request_alerts`: `[ { "scope": "installation"|"provider"|"location", "scope_id", "period", "limit", "count_estimated": false } ]`: class A + class B requests (+ gateway requests; + one per signed link with `count_estimated`); emits `storage.request_threshold_reached`.
+- `cache_hit_rate_floor` (percent): below it over `cache_hit_rate_days` (with at least `cache_hit_rate_min_lookups` lookups) emits `storage.cache_hit_rate_low` and notifies, at most once a day.
+- Evaluated after every usage flush (5 minutes) and hourly (`storage.costs`); nothing is evaluated on a server without remote locations and without these settings. A new billing period emits `storage.billing_period_reset` and clears that scope's suspension and background pause.
+
+`GET /storage/budget` → **BudgetOverview** `{ "settings": {…}, "notice": "An estimate, not a spending cap: …", "suspended": bool, "states": [ { "scope": "installation"|"provider", "provider_id", "name", "period_start", "period_end" (inclusive), "estimated_cost", "allowance", "currency", "percent", "suspended", "suspended_at", "background_paused", "replication_paused", "checked_at", "measurement": "estimated" } ] }`. `POST /storage/budget/check` evaluates now and returns the same (refused to demo guests).
+
+### Quota enforcement capabilities
+`GET /storage/enforcement` → `{ "items": [ { "location": { "id", "name", "provider", "kind" }, "mode", "effective", "capabilities": EnforcementMatrix } ], "notes": [str] }`.
+- **EnforcementMatrix** = `{ "direct": DeliveryCapability, "proxied": DeliveryCapability, "gateway": DeliveryCapability | null, "mode": the location's streaming_mode, "effective": "strict"|"estimated"|"mixed" }`; `gateway` is set only for a location with a managed gateway option. `effective`: `strict` (proxied, gateway, or a local location), `estimated` (direct), `mixed` (`auto`: direct for files the client plays as they are).
+- **DeliveryCapability** = `{ "available", "enforcement": "strict"|"estimated", "metering": "exact"|"estimated"|"reported", "revocable", "single_use": false, "uses_server_bandwidth", "active", "note" }`. Direct links are always `estimated` and never `revocable`: a signed link works for anyone who has it until it expires, and CORS isn't access control. Proxied streaming is `strict` and uses this server's bandwidth.
 
 ### Reports
-- `POST /storage/reports` → `201 { "id", "url": "/api/v1/storage/reports/{id}", "csv_url": "/api/v1/storage/reports/{id}?format=csv", "created_at" }`. Writes `data_dir/exports/storage-reports/<id>.json` and `.csv`: every location (provider name and kind, bucket, prefix or folder, quota, prices, thresholds, restriction) with a health summary of 30 days, usage and estimated costs over 30 days, a cache summary and, when there are any, the last 30 days' migration and replication jobs and integrity results. Never a credential. Audited as `storage.report.create`. Refused to demo guests. Reports older than 30 days are removed when a new one is made.
-- `GET /storage/reports/{id}?format=json|csv` → the file (`Content-Disposition: attachment`). `id` is a random token; anything else is `404`, never a path.
-- The CSV has one row per location and day: `location, location_id, day, stored_bytes, uploaded_bytes, downloaded_bytes, requests_class_a, requests_class_b, cache_hits, cache_misses, replication_bytes, migration_bytes, estimated_cost, currency`.
+- `POST /storage/reports` with an optional body `{ "period"?, "start"?, "end"?, "days"?: 30, "dimensions"?: ["provider", "user", "delivery"] }` (`period` as for `GET /storage/usage`; `dimensions` any of `day`, `provider`, `location`, `user`, `device`, `media_type`, `traffic_class`, `delivery`, `network`; `422` otherwise) → `201 { "id", "url": "/api/v1/storage/reports/{id}", "csv_url": "…?format=csv", "transfers_csv_url": "…?format=csv&table=transfers", "created_at", "period", "dimensions" }`. Writes `data_dir/exports/storage-reports/<id>.json`, `.csv` and `.transfers.csv`: every location (provider name and kind, bucket, prefix or folder, quota, prices and effective prices, thresholds, streaming mode, restriction) with a health summary since the period's start, the period's usage report (as `GET /storage/usage`), transfers grouped by the dimensions, a cache summary and, when there are any, the period's migration and replication jobs and integrity results. Never a credential. Audited as `storage.report.create` (with the period and dimensions). Refused to demo guests. Reports older than 30 days are removed when a new one is made.
+- `GET /storage/reports/{id}?format=json|csv&table=usage|transfers` → the file (`Content-Disposition: attachment`). `id` is a random token; anything else is `404`, never a path.
+- The usage CSV has one row per location and day: `location, location_id, day, stored_bytes, uploaded_bytes, downloaded_bytes, requests_class_a, requests_class_b, cache_hits, cache_misses, replication_bytes, migration_bytes, requests_list, requests_restore, requests_background, early_delete_byte_days, direct_estimated_bytes, gateway_bytes, presigns, gateway_requests, estimated_cost, currency`. The transfers CSV has the chosen dimensions (ids, or values such as `direct`), then `exact_bytes, estimated_bytes, requests, presigns, period_start, period_end`.
 ### Routing rules
 Rules decide where content goes. **Rule** = `{ "id", "name", "enabled", "priority", "action": "place"|"replicate"|"migrate", "content_type", "conditions": tree|null, "location": { "id", "name", "tier" }, "role": "secondary"|"backup"|"replica"|null, "schedule": "on_import"|"hourly"|"daily"|"weekly"|null, "options": { "delete_source"?, "verify"? }, "last_run_at", "created_at" }`.
 

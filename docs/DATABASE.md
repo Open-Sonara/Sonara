@@ -417,6 +417,7 @@ An account or endpoint plus its credentials.
 - Connection: `endpoint_url` (null: derived from the flavor, or AWS's default), `region`, `addressing_style` (`auto`, `path`, `virtual`), `allow_private_network`, `ca_certificate` (PEM text; never `verify=False`).
 - `connect_timeout_s` (1–120, default 5), `read_timeout_s` (1–600, 30), `max_attempts` (1–10, 3), `backoff_base_ms` (0–60000, 200).
 - `options jsonb`: flavor quirks (`checksum_mode`, `payload_signing`, `list_version`, `account_id`, `multipart_threshold_bytes`, `multipart_part_bytes`) and a module adapter's non-secret `config`.
+- `pricing jsonb` (not null, default `{}`; migration 0056): the provider's pricing profile (keys in `docs/API.md` → "Pricing profiles", plus `billing_cycle_day`). Its locations' `pricing` overrides it key by key.
 - `credential_id` (FK storage_credentials, set null; the active credential), `last_test_at`, `last_test_ok`, `created_by_id`, timestamps.
 
 ### `storage_credentials`
@@ -438,7 +439,7 @@ A place inside a provider.
 - Placement: `quota_bytes` (> 0 or null), `priority` (default 100, lower preferred), `tier` (`hot`, `warm`, `cold`, `archive`), `media_types varchar[]` (content types; empty: all), `storage_class`.
 - Streaming: `streaming_mode` (`proxied`, `direct`, `auto`), `url_expiry_s` (30–604800, default 300).
 - Limits: `max_concurrency` (1–64, default 4), `requests_per_second` (double, null: no limit), `cache_policy` (`default`, `always`, `never`), `fetch_for_analysis` (default true).
-- Costs: `pricing jsonb` (`{currency, per_gb_month, per_gb_egress, per_gb_ingress, per_1k_class_a, per_1k_class_b, minimum_storage_days}`), `thresholds jsonb` (`{monthly_cost_warning, daily_egress_gb_limit, restrict_background}`), `background_restricted`, `restricted_reason`.
+- Costs: `pricing jsonb` (the location's own prices, overriding its provider's profile key by key: `{currency, per_gb_month, per_gb_egress, per_gb_ingress, per_1k_class_a, per_1k_class_b, minimum_storage_days}` and, since migration 0056, any other profile key except `billing_cycle_day`), `thresholds jsonb` (`{monthly_cost_warning, daily_egress_gb_limit, restrict_background}`, plus `count_estimated` since Phase 34), `background_restricted`, `restricted_reason`.
 - Provider events: `event_token_hash` (SHA-256 of the token), `events_enabled`.
 - Health: `health_status` (`unknown`, `healthy`, `degraded`, `unavailable`), `health_checked_at`, `health_error`, `consecutive_failures`, `unavailable_since`, `next_probe_at` (partial index where `enabled`, for due probes).
 - Usage: `used_bytes`, `object_count`, `usage_checked_at`. Also `last_test_at`, `last_test_ok`, `created_by_id`, timestamps. Index on `provider_id`.
@@ -488,7 +489,8 @@ How the jobs use these rows (no schema change; `sonara.services.storage.jobs`):
 ### `storage_usage_records`
 One location's day, flushed from Redis counters every five minutes (`storage.usage_flush`) and the daily stored volume (`storage.usage_refresh`).
 - `id`, `location_id` (FK cascade), `day`, `stored_bytes`, `object_count` (null until a refresh), `uploaded_bytes`, `downloaded_bytes`, `requests_class_a` (PUT, COPY, POST, LIST), `requests_class_b` (GET, HEAD), `cache_hits`, `cache_misses`, `replication_bytes`, `migration_bytes`.
-- Unique `(location_id, day)`.
+- Migration 0056 adds (bigint, default 0): `requests_list` (the LIST part of class A), `requests_restore` (archive restores), `requests_background` (requests of any class made by background work, not playback) and `early_delete_byte_days` (bytes × days left of the minimum storage duration of objects Sonara deleted sooner, counted by `objects.delete`).
+- Unique `(location_id, day)`. These are location totals of Sonara's own provider requests and bytes; bytes delivered to listeners per user and device are `transfer_usage_records`.
 
 ### `storage_health_records`
 Probes, connection tests and circuit transitions; kept 30 days (pruned by `maintenance.notifications`).
@@ -503,6 +505,23 @@ A local copy of a remote asset under `data_dir/cache/storage` (never scanned, ne
 
 ### `cache_policies`
 - `id`, `kind` (`frequent`, `favorites`, `playlist`, `artist`, `album`, `recent`), `enabled`, `target_id` (a playlist, artist or album), `params jsonb` (`{min_plays, days, limit, user_id}`…), `location_id` (FK cascade; null: every location), `priority`, `created_by_id`, timestamps. LRU or LFU eviction is the `storage_cache.eviction` setting; manual pins are `cache_entries.pinned`.
+
+### Storage metering and budgets — Phase 34 (migration 0056)
+Transfer accounting with dimensions, provider pricing profiles, billed charges and budget state. Existing data: location `pricing` documents are kept exactly as they are (they become overrides of the new, empty provider profiles, and the older keys keep their meaning); the new counters start at 0; nothing is backfilled. `system_settings` gains the group `storage_budget` (no migration).
+
+**`transfer_usage_records`**: bytes delivered to listeners per day and dimension, flushed from Redis (`storage:transfer:<day>` hashes) by `storage.usage_flush`. Written only on servers with an enabled remote location.
+- `id`, `day`, `location_id` (FK storage_locations, cascade; null for media in the server's folders without a location, such as the videos folder), `user_id`, `device_id` (no foreign keys: totals stay right after an account or device is deleted; the ids then show as deleted).
+- `media_type` (`audio`, `video`, `artwork`, `other`), `traffic_class` (`interactive`, `prefetch`, `offline`, `sync`, `background`), `delivery` (`local`, `cached`, `proxied`, `direct`, `gateway`, `transcoded`), `network` (`local`, `remote`, or null when not detected); check constraints on each.
+- `exact_bytes` (counted as sent, or reported by a gateway), `estimated_bytes` (what a signed link was expected to transfer when it was issued), `requests` (stream requests answered), `presigns` (signed links handed out); bigint, default 0.
+- Unique `uq_transfer_usage_records_dims` on (`day`, `location_id`, `user_id`, `device_id`, `media_type`, `traffic_class`, `delivery`, `network`) with `NULLS NOT DISTINCT` (flushes add to the row). Indexes on `day` and (`user_id`, `day`).
+
+**`storage_billed_charges`**: charges from a provider's bill, entered by an administrator to compare with the estimate.
+- `id`, `provider_id` (FK cascade), `period_start`, `period_end` (exclusive: the next period's start; check `period_end > period_start`), `amount numeric(14,4)` (check ≥ 0), `currency` (3), `note`, `created_by_id` (FK users, set null), `created_at`. Index (`provider_id`, `period_start`).
+
+**`storage_budget_states`**: the last budget evaluation per scope: one row for the installation (`provider_id` null) and one per provider, created when first evaluated.
+- `id`, `provider_id` (FK cascade; unique with `NULLS NOT DISTINCT`), `period_start`, `period_end` (the billing period, end exclusive), `estimated_cost`, `allowance`, `currency`, `percent`.
+- Flags: `suspended` (the emergency suspension the quota enforcement reads through `costs.suspended`) and `suspended_at`, `background_paused` (the background request allowance), `replication_paused` (the replication storage allowance; installation row); `reasons jsonb` (a list), `checked_at`.
+- A billing period that moved on clears `suspended` and `background_paused` (and `storage.billing_period_reset` is emitted); switching the budget off lifts every flag.
 
 ---
 

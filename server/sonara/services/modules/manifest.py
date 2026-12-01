@@ -165,6 +165,12 @@ HOOK_EVENTS: dict[str, tuple[str, str]] = {
     "storage.replication_completed": ("system", "events:subscribe"),
     "storage.migration_completed": ("system", "events:subscribe"),
     "storage.integrity_failed": ("system", "events:subscribe"),
+    # Phase 34 (hybrid storage, bandwidth and cost protection): emitted by transfer metering and budgets
+    "storage.bandwidth_threshold_reached": ("system", "library:read"),
+    "storage.request_threshold_reached": ("system", "library:read"),
+    "storage.budget_threshold_reached": ("system", "library:read"),
+    "storage.cache_hit_rate_low": ("system", "library:read"),
+    "storage.billing_period_reset": ("system", "library:read"),
 }
 
 THEME_COLORS = frozenset({"background", "surface", "surface_alt", "text", "text_muted", "accent", "accent_text",

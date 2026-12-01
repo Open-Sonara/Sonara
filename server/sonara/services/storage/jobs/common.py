@@ -497,10 +497,13 @@ def _restricted(db: Session, job: JobModel, item: StorageJobItem) -> str | None:
     limit (``costs.background_allowed``). The job pauses and resumes by itself once the limit is lifted."""
     from sonara.services.storage import costs
 
+    purpose = "replication" if isinstance(job, StorageReplicationJob) else "migration"
     for location_id in (job.destination_location_id, item.source_location_id):
         location = db.get(StorageLocation, location_id) if location_id else None
-        if location is not None and not costs.background_allowed(db, location):
-            reason = location.restricted_reason or "a cost or traffic limit was reached"
+        reason = (
+            costs.background_block_reason(db, location, purpose=purpose) if location is not None else None
+        )
+        if location is not None and reason is not None:
             return f"{RESTRICTED_PREFIX}“{location.name}” is restricted ({reason.rstrip('.')})."
     return None
 

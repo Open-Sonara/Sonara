@@ -69,7 +69,7 @@ ACTIVE_JOB_STATES = ("estimating", "ready", "scheduled", "running", "pausing", "
 OPTION_KEYS = frozenset({"checksum_mode", "payload_signing", "list_version", "account_id", "multipart_threshold_bytes",
                          "multipart_part_bytes", "config"})  # fmt: skip
 PROVIDER_FIELDS = ("name", "endpoint_url", "region", "addressing_style", "allow_private_network", "ca_certificate",
-                   "connect_timeout_s", "read_timeout_s", "max_attempts", "options")  # fmt: skip
+                   "connect_timeout_s", "read_timeout_s", "max_attempts", "options", "pricing")  # fmt: skip
 LOCATION_FIELDS = ("name", "purpose", "bucket", "prefix", "base_path", "mode", "quota_bytes", "priority", "tier",
                    "media_types", "storage_class", "streaming_mode", "url_expiry_s", "max_concurrency",
                    "requests_per_second", "cache_policy", "fetch_for_analysis", "pricing", "thresholds")  # fmt: skip
@@ -188,6 +188,13 @@ def _ca_certificate(value: str | None) -> str | None:
     if not certs:
         raise ValidationFailed({"ca_certificate": ["isn't a PEM certificate"]})
     return pem
+
+
+def _pricing(value: Any) -> dict[str, Any]:
+    """A pricing profile as stored: validated by the API's schema, without null values (Phase 34)."""
+    if hasattr(value, "model_dump"):
+        value = value.model_dump(exclude_none=True)
+    return {k: v for k, v in dict(value or {}).items() if v is not None}
 
 
 def _options(value: dict[str, Any] | None, *, flavor: flavors.Flavor) -> dict[str, Any]:
@@ -364,7 +371,7 @@ def create_provider(
         ca_certificate=_ca_certificate(data.get("ca_certificate")),
         connect_timeout_s=data.get("connect_timeout_s") or 5, read_timeout_s=data.get("read_timeout_s") or 30,
         max_attempts=data.get("max_attempts") or 3, options=_options(data.get("options"), flavor=flavor),
-        created_by_id=actor.id,
+        pricing=_pricing(data.get("pricing")), created_by_id=actor.id,
     )  # fmt: skip
     if kind == "module":
         from sonara.services.storage import module_adapter
@@ -436,6 +443,8 @@ def update_provider(
             continue
         elif key == "allow_private_network":
             value = bool(value)
+        elif key == "pricing":
+            value = _pricing(value)
         if getattr(provider, key) != value:
             setattr(provider, key, value)
             changed.append(key)
@@ -504,7 +513,7 @@ def _apply_location_fields(location: StorageLocation, data: dict[str, Any]) -> l
         if key == "name":
             value = _name(value)
         elif key in ("pricing", "thresholds"):
-            value = {k: v for k, v in dict(value or {}).items() if v is not None}
+            value = _pricing(value)
         elif key == "media_types":
             value = sorted(set(value or []))
         elif key in ("purpose", "mode", "tier", "streaming_mode", "cache_policy", "priority", "url_expiry_s",

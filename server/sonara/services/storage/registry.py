@@ -439,22 +439,25 @@ class InstrumentedAdapter(StorageAdapter):
             health.record_success(self.location_id)  # the provider answered
 
     def _run(self, call: Callable[[], Any], *, a: int = 0, b: int = 0, up: int = 0, down: int = 0,
-             hold: bool = False) -> Any:  # fmt: skip
+             hold: bool = False, lists: int = 0, restores: int = 0) -> Any:  # fmt: skip
         if self.location_id is not None:
             health.check(self.location_id)
         self._throttle()
         token = self._acquire()
+        background = 0 if self.foreground else a + b
         try:
             result = call()
         except StorageError as exc:
-            usage.count(self.location_id, requests_a=a, requests_b=b)
+            usage.count(self.location_id, requests_a=a, requests_b=b, requests_list=lists, requests_restore=restores,
+                        requests_background=background)  # fmt: skip
             self._failed(exc)
             self._release(token)
             raise
         except BaseException:
             self._release(token)
             raise
-        usage.count(self.location_id, requests_a=a, requests_b=b, uploaded=up, downloaded=down)
+        usage.count(self.location_id, requests_a=a, requests_b=b, uploaded=up, downloaded=down, requests_list=lists,
+                    requests_restore=restores, requests_background=background)  # fmt: skip
         self._ok()
         if hold:
             return result, token
@@ -466,7 +469,7 @@ class InstrumentedAdapter(StorageAdapter):
     def list(self, prefix: str = "", *, cursor: str | None = None, limit: int = 1000,
              delimiter: str | None = None) -> ListPage:  # fmt: skip
         page: ListPage = self._run(
-            lambda: self.inner.list(prefix, cursor=cursor, limit=limit, delimiter=delimiter), a=1
+            lambda: self.inner.list(prefix, cursor=cursor, limit=limit, delimiter=delimiter), a=1, lists=1
         )
         return page
 
@@ -548,18 +551,24 @@ class InstrumentedAdapter(StorageAdapter):
 
     def presign(self, key: str, *, expires_s: int, filename: str | None = None,
                 content_type: str | None = None) -> str:  # fmt: skip
+        """A signed link (no provider request). What it transfers is never seen by Sonara: playback records an
+        estimate with ``metering.record_transfer(delivery="direct")`` when it hands one out."""
         if self.location_id is not None:
             health.check(self.location_id)
         return self.inner.presign(key, expires_s=expires_s, filename=filename, content_type=content_type)
 
     def restore(self, key: str, *, days: int, tier: str | None = None) -> RestoreState:
-        state: RestoreState = self._run(lambda: self.inner.restore(key, days=days, tier=tier), a=1, b=1)
+        state: RestoreState = self._run(
+            lambda: self.inner.restore(key, days=days, tier=tier), a=1, b=1, restores=1
+        )
         return state
 
     def usage(self) -> Usage | None:
         result: Usage | None = self._run(self.inner.usage)
         if result is not None and result.object_count is not None and self.inner.kind != "local":
-            usage.count(self.location_id, requests_a=result.object_count // 1000 + 1)
+            pages = result.object_count // 1000 + 1  # a usage refresh lists every object, 1,000 a page
+            usage.count(self.location_id, requests_a=pages, requests_list=pages,
+                        requests_background=0 if self.foreground else pages)  # fmt: skip
         return result
 
     def local_path(self, key: str) -> Path | None:

@@ -40,7 +40,7 @@ from sonara.schemas.storage import (
     UnsavedTestIn,
     credential_input,
 )
-from sonara.services.storage import credentials, events_intake, flavors, health, locations, media
+from sonara.services.storage import credentials, events_intake, flavors, health, locations, media, metering
 
 router = APIRouter(prefix="/storage", tags=["storage"])
 Manager = Annotated[User, Depends(require("storage.manage"))]
@@ -52,7 +52,18 @@ NO_DEMO = [Depends(no_demo("outbound"))]
 
 @router.get("/flavors")
 def list_flavors(db: DB, _: Manager) -> dict[str, list[dict[str, object]]]:
-    return {"items": [f.to_dict() for f in flavors.listing(db)]}
+    """Every provider flavor, with what each delivery method can enforce on it (``enforcement``, Phase 34)."""
+    return {
+        "items": [
+            {
+                **f.to_dict(),
+                "enforcement": metering.flavor_capabilities(
+                    f.kind, "presigned_urls" in {c.value for c in f.capabilities}
+                ),
+            }
+            for f in flavors.listing(db)
+        ]
+    }
 
 
 # --- providers ----------------------------------------------------------------------------------------------------

@@ -955,10 +955,12 @@ def stream_object(
     allow_direct: bool = True,
     playable: bool = True,
     headers: dict[str, str] | None = None,
+    meter: Any = None,
 ) -> Any:
     """One remote object as a response: a ``307`` to a temporary link when the location streams direct (GET only;
     ``allow_direct`` False for ``proxy=1``), otherwise proxied with ranges. Raises :class:`StorageError` when the
-    object can't be read, before anything is sent."""
+    object can't be read, before anything is sent. With a ``meter`` (``metering.Meter``), a signed link records its
+    estimated transfer and a proxied stream the bytes that reached the client."""
     from starlette.responses import RedirectResponse
 
     from sonara.services.storage import proxy
@@ -972,9 +974,12 @@ def stream_object(
     ):
         require_stream(user)
         url = adapter.presign(key, expires_s=url_expiry(location), content_type=media_type)
+        if meter is not None:
+            meter.direct(location.id, size=size, range_header=request.headers.get("range"))
         return RedirectResponse(url, status_code=307, headers={"Cache-Control": "no-store"})
+    on_done = meter.served(location.id, "proxied") if meter is not None and request.method == "GET" else None
     return proxy.respond(adapter, key, request, size=size, etag=etag, last_modified=last_modified,
-                         media_type=media_type, headers=headers)  # fmt: skip
+                         media_type=media_type, headers=headers, on_done=on_done)  # fmt: skip
 
 
 def _restore_info(db: Session, found: list[Copy]) -> dict[str, Any] | None:
@@ -1006,12 +1011,13 @@ def stream_response(
     allow_direct: bool = True,
     headers: dict[str, str] | None = None,
     found: list[Copy] | None = None,
+    meter: Any = None,
 ) -> Any:
     """The audio file's original bytes as a response (no transcoding): the first readable copy wins. Local copies and
     cache hits are files; remote copies stream direct or proxied (:func:`stream_object`), failing over to the next
     copy when their provider is down or the object is archived or gone. Raises :class:`MediaUnavailable` when no
-    copy can be read."""
-    from starlette.responses import FileResponse
+    copy can be read. ``meter`` (``metering.Meter``) records what was delivered and how."""
+    from sonara.services.storage import metering
 
     found = found if found is not None else copies(db, audio, purpose="stream")
     media_type = media_type_of(audio)
@@ -1023,14 +1029,14 @@ def stream_response(
             continue
         if c.local_path is not None:
             if _local_exists(c.local_path):
-                return FileResponse(
-                    c.local_path, media_type=media_type, headers=base, content_disposition_type="inline"
-                )
+                return metering.file_response(c.local_path, meter=meter, location_id=c.location.id,
+                                              delivery="cached" if c.role == "cache" else "local",
+                                              media_type=media_type, headers=base, content_disposition_type="inline")  # fmt: skip
             continue
         try:
             return stream_object(db, c.location, c.key, request, user=user, media_type=media_type, size=c.size,
                                  etag=c.etag, last_modified=audio.mtime if c.role == "primary" else None,
-                                 allow_direct=allow_direct, playable=playable, headers=base)  # fmt: skip
+                                 allow_direct=allow_direct, playable=playable, headers=base, meter=meter)  # fmt: skip
         except ObjectArchived:
             reason = "archived"
         except StorageError as exc:

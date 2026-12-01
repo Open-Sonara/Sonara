@@ -519,15 +519,20 @@ def storage_health_task(entity_id: str | None = None) -> int:
 
 @celery_app.task(name="storage.usage_flush", queue="default")
 def storage_usage_flush(entity_id: str | None = None) -> int:
-    """Move the storage request and byte counters from Redis into storage_usage_records, and the cache's buffered
-    accesses into cache_entries."""
-    from sonara.services.storage import cache, usage
+    """Move the storage request and byte counters from Redis into storage_usage_records, transfer counters into
+    transfer_usage_records and the cache's buffered accesses into cache_entries; then evaluate the storage budget
+    (nothing on servers without remote locations or budget settings)."""
+    from sonara.services.storage import budgets, cache, metering, usage
 
     def run() -> int:
         with session_scope() as db:
             flushed = usage.flush(db)
         with session_scope() as db:
+            flushed += metering.flush(db)
+        with session_scope() as db:
             cache.flush_access(db)
+        with session_scope() as db:
+            budgets.evaluate(db)
         return flushed
 
     return int(_storage_task("storage.usage_flush", entity_id, run))

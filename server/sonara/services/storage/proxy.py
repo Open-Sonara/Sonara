@@ -11,6 +11,7 @@
 * The provider stream is closed when the response ends, when the client disconnects, or when the client stops
   reading for :data:`STALL_TIMEOUT_S`. A provider error mid-stream ends the response early; the client resumes with
   a ``Range`` request (connection recovery is range support).
+* ``on_done`` (Phase 34 metering) is called once with the bytes that reached the client, however the response ends.
 """
 
 from __future__ import annotations
@@ -20,7 +21,7 @@ import contextlib
 import email.utils
 import logging
 import threading
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -155,6 +156,7 @@ class Pump:
         self._thread: threading.Thread | None = None
         self.pending = 0
         self.max_pending = 0
+        self.sent = 0  # bytes handed to the client
         self.error: StorageError | None = None
 
     def close_stream(self) -> None:
@@ -232,6 +234,7 @@ class Pump:
                     return
                 self.pending -= 1
                 self._slots.release()
+                self.sent += len(item)
                 yield item
         finally:
             self.cancel()
@@ -251,8 +254,10 @@ class Pump:
 class ProxiedResponse(StreamingResponse):
     """A streaming response over a :class:`Pump` that always stops the pump, however the response ends."""
 
-    def __init__(self, stream: ReadStream, *, status_code: int, headers: Mapping[str, str], media_type: str):
+    def __init__(self, stream: ReadStream, *, status_code: int, headers: Mapping[str, str], media_type: str,
+                 on_done: Callable[[int], None] | None = None):  # fmt: skip
         self.pump = Pump(stream)
+        self.on_done = on_done
         super().__init__(self.pump.chunks(), status_code=status_code, headers=headers, media_type=media_type)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
@@ -260,6 +265,11 @@ class ProxiedResponse(StreamingResponse):
             await super().__call__(scope, receive, send)
         finally:
             self.pump.cancel()
+            if self.on_done is not None:
+                try:
+                    self.on_done(self.pump.sent)
+                except Exception:
+                    logger.debug("proxied bytes not recorded", exc_info=True)
 
 
 # --- the response -----------------------------------------------------------------------------------------------
@@ -275,6 +285,7 @@ def respond(
     last_modified: datetime | None,
     media_type: str,
     headers: Mapping[str, str] | None = None,
+    on_done: Callable[[int], None] | None = None,
 ) -> Response:
     """Answer ``request`` with ``key`` read through ``adapter``. ``size``, ``etag`` and ``last_modified`` are what
     the library knows (they decide ranges and ``If-Range`` without a request); the provider's own values go into
@@ -322,7 +333,7 @@ def respond(
         out["Content-Range"] = stream.content_range or (
             f"bytes {span.start}-{span.start + stream.content_length - 1}/{total}"
         )
-    return ProxiedResponse(stream, status_code=status, headers=out, media_type=media_type)
+    return ProxiedResponse(stream, status_code=status, headers=out, media_type=media_type, on_done=on_done)
 
 
 __all__ = [

@@ -114,6 +114,81 @@ class CredentialOut(BaseModel):
 # --- providers ----------------------------------------------------------------------------------------------------
 
 
+class TierIn(_In):
+    """A pricing tier: ``price`` per GB (or GB-month) up to ``up_to`` GB of the period's total (null: no limit)."""
+
+    up_to: float | None = Field(default=None, gt=0, le=10**12)
+    price: float = Field(ge=0, le=100000)
+
+
+def _check_tiers(tiers: list[TierIn] | None) -> list[TierIn] | None:
+    if not tiers:
+        return tiers
+    bounds = [t.up_to for t in tiers]
+    if any(b is None for b in bounds[:-1]):
+        raise ValueError("only the last tier can be unlimited")
+    numbers = [b for b in bounds if b is not None]
+    if numbers != sorted(numbers) or len(set(numbers)) != len(numbers):
+        raise ValueError("tiers must go up")
+    return tiers
+
+
+class PricingIn(_In):
+    """Prices (Phase 34 profiles; see ``services/storage/pricing.py``). On a location, they override its provider's
+    profile key by key. ``per_1k_class_a`` / ``per_1k_class_b`` are the older keys for write+list and read."""
+
+    currency: str | None = Field(default=None, min_length=3, max_length=3, pattern=r"^[A-Za-z]{3}$")
+    source: Literal["manual", "preset"] | None = None
+    preset: str | None = Field(default=None, max_length=64)
+    preset_as_of: str | None = Field(default=None, max_length=10, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    per_gb_month: float | None = Field(default=None, ge=0, le=100000)
+    per_gb_egress: float | None = Field(default=None, ge=0, le=100000)
+    per_gb_ingress: float | None = Field(default=None, ge=0, le=100000)
+    per_1k_class_a: float | None = Field(default=None, ge=0, le=100000)
+    per_1k_class_b: float | None = Field(default=None, ge=0, le=100000)
+    per_1k_write: float | None = Field(default=None, ge=0, le=100000)
+    per_1k_list: float | None = Field(default=None, ge=0, le=100000)
+    per_1k_read: float | None = Field(default=None, ge=0, le=100000)
+    retrieval_per_gb: dict[str, float] | None = Field(default=None, max_length=20)
+    per_1k_restore: float | None = Field(default=None, ge=0, le=100000)
+    minimum_storage_days: int | None = Field(default=None, ge=0, le=3650)
+    free_storage_gb: float | None = Field(default=None, ge=0, le=10**12)
+    free_egress_gb: float | None = Field(default=None, ge=0, le=10**12)
+    free_class_a_requests: int | None = Field(default=None, ge=0, le=10**15)
+    free_class_b_requests: int | None = Field(default=None, ge=0, le=10**15)
+    free_egress_multiple_of_stored: float | None = Field(default=None, ge=0, le=1000)
+    storage_tiers: list[TierIn] | None = Field(default=None, max_length=10)
+    egress_tiers: list[TierIn] | None = Field(default=None, max_length=10)
+    gateway_per_1m_requests: float | None = Field(default=None, ge=0, le=100000)
+    gateway_compute_per_1m_requests: float | None = Field(default=None, ge=0, le=100000)
+
+    @field_validator("currency")
+    @classmethod
+    def _upper(cls, value: str | None) -> str | None:
+        return value.upper() if value else value
+
+    @field_validator("retrieval_per_gb")
+    @classmethod
+    def _retrieval(cls, value: dict[str, float] | None) -> dict[str, float] | None:
+        if value is None:
+            return None
+        for name, price in value.items():
+            if not name or len(name) > 64 or not 0 <= float(price) <= 100000:
+                raise ValueError("use a storage class name and a price of 0 or more")
+        return value
+
+    @field_validator("storage_tiers", "egress_tiers")
+    @classmethod
+    def _tiers(cls, value: list[TierIn] | None) -> list[TierIn] | None:
+        return _check_tiers(value)
+
+
+class ProviderPricingIn(PricingIn):
+    """A provider's pricing profile: also ``billing_cycle_day`` (overrides the installation's)."""
+
+    billing_cycle_day: int | None = Field(default=None, ge=1, le=31)
+
+
 class _ProviderFields(_In):
     endpoint_url: str | None = Field(default=None, max_length=500)
     region: str | None = Field(default=None, max_length=64)
@@ -124,6 +199,7 @@ class _ProviderFields(_In):
     read_timeout_s: int | None = Field(default=None, ge=1, le=600)
     max_attempts: int | None = Field(default=None, ge=1, le=10)
     options: dict[str, Any] | None = Field(default=None, max_length=20)
+    pricing: ProviderPricingIn | None = None
 
 
 class ProviderIn(_ProviderFields):
@@ -152,6 +228,7 @@ class ProviderOut(BaseModel):
     read_timeout_s: int
     max_attempts: int
     options: dict[str, Any]
+    pricing: dict[str, Any]
     credential: CredentialOut | None
     credentials: list[CredentialOut]
     locations: int
@@ -175,7 +252,7 @@ class ProviderOut(BaseModel):
             allow_private_network=provider.allow_private_network, has_ca_certificate=bool(provider.ca_certificate),
             connect_timeout_s=provider.connect_timeout_s, read_timeout_s=provider.read_timeout_s,
             max_attempts=provider.max_attempts, options=dict(provider.options or {}),
-            credential=CredentialOut.of(active) if active else None,
+            pricing=dict(provider.pricing or {}), credential=CredentialOut.of(active) if active else None,
             credentials=[CredentialOut.of(c) for c in creds], locations=count,
             last_test_at=provider.last_test_at, last_test_ok=provider.last_test_ok, created_at=provider.created_at,
         )  # fmt: skip
@@ -184,20 +261,12 @@ class ProviderOut(BaseModel):
 # --- locations ----------------------------------------------------------------------------------------------------
 
 
-class PricingIn(_In):
-    currency: str | None = Field(default=None, min_length=3, max_length=3, pattern=r"^[A-Za-z]{3}$")
-    per_gb_month: float | None = Field(default=None, ge=0, le=100000)
-    per_gb_egress: float | None = Field(default=None, ge=0, le=100000)
-    per_gb_ingress: float | None = Field(default=None, ge=0, le=100000)
-    per_1k_class_a: float | None = Field(default=None, ge=0, le=100000)
-    per_1k_class_b: float | None = Field(default=None, ge=0, le=100000)
-    minimum_storage_days: int | None = Field(default=None, ge=0, le=3650)
-
-
 class ThresholdsIn(_In):
     monthly_cost_warning: float | None = Field(default=None, ge=0, le=10**9)
     daily_egress_gb_limit: float | None = Field(default=None, ge=0, le=10**9)
     restrict_background: bool | None = None
+    # Phase 34: also count direct streaming's estimated transfer (off: exact bytes only)
+    count_estimated: bool | None = None
 
 
 class _LocationFields(_In):
@@ -295,9 +364,11 @@ class LocationOut(BaseModel):
     cache_policy: str
     fetch_for_analysis: bool
     pricing: dict[str, Any]
+    effective_pricing: dict[str, Any]
     thresholds: dict[str, Any]
     background_restricted: bool
     restricted_reason: str | None
+    enforcement: dict[str, Any]
     health: HealthOut
     capabilities: dict[str, bool]
     used_bytes: int | None
@@ -313,7 +384,7 @@ class LocationOut(BaseModel):
     def of(
         cls, db: Session, location: StorageLocation, *, root: LibraryRoot | Literal[False] | None = False
     ) -> LocationOut:
-        from sonara.services.storage import health, locations, registry
+        from sonara.services.storage import health, locations, metering, pricing, registry
 
         provider = location.provider
         if root is False:
@@ -327,8 +398,11 @@ class LocationOut(BaseModel):
             streaming_mode=location.streaming_mode, url_expiry_s=location.url_expiry_s,
             max_concurrency=location.max_concurrency, requests_per_second=location.requests_per_second,
             cache_policy=location.cache_policy, fetch_for_analysis=location.fetch_for_analysis,
-            pricing=dict(location.pricing or {}), thresholds=dict(location.thresholds or {}),
+            pricing=dict(location.pricing or {}),
+            effective_pricing=pricing.effective(provider.pricing, location.pricing),
+            thresholds=dict(location.thresholds or {}),
             background_restricted=location.background_restricted, restricted_reason=location.restricted_reason,
+            enforcement=metering.capabilities(db, location),
             health=HealthOut.model_validate(health.status(location)),
             capabilities=registry.capability_map(db, location, provider),
             used_bytes=location.used_bytes, object_count=location.object_count,
