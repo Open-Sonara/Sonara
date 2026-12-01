@@ -4,7 +4,10 @@ Definitions used throughout:
 * **listening time** is the sum of ``played_ms`` of every listening event in the period, counted or not;
 * a **play** is an event that passed the play-counting rule (see :mod:`sonara.services.playback`);
 * days, hours and weekdays are in the listener's time zone (``tz``, an IANA name; UTC by default);
-* artists are the credited primary and featured artists of a track, so a duet counts for both.
+* artists are the ones credited with the performance (:func:`credited_artists`), so a duet counts for both, a
+  cover counts for whoever performed it and a nightcore edit for the original performers, never its editor;
+* a composition's plays are the plays of every recording with a **confirmed** link to it (suggested links wait for
+  review and don't count); a recording performing several compositions (a mashup, a medley) counts for each.
 """
 
 from __future__ import annotations
@@ -18,15 +21,28 @@ from datetime import date, datetime, time, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from sqlalchemy import ColumnElement, Date, cast, distinct, extract, func, select
+from sqlalchemy import ColumnElement, Date, cast, distinct, exists, extract, func, select
 from sqlalchemy.orm import Session, aliased
 
 from sonara.core.errors import ValidationFailed
 from sonara.core.timeutil import utcnow
-from sonara.models import Album, Artist, ListeningEvent, Track, TrackArtist, User
+from sonara.models import (
+    Album,
+    Artist,
+    ListeningEvent,
+    RecordingArtistCredit,
+    RecordingRelationship,
+    RecordingVersionAssignment,
+    RecordingVersionType,
+    Track,
+    TrackArtist,
+    User,
+)
 
 RANGES = {"7d": 7, "30d": 30, "90d": 90, "365d": 365}
 ARTIST_ROLES = ("primary", "featured")
+# Credits that name who performed a recording (a cover's performer is its cover artist).
+PERFORMER_ROLES = ("performer", "cover_artist")
 MAX_DAY_BUCKETS = 731
 
 
@@ -106,6 +122,85 @@ def _local(p: Period) -> Any:
     return func.timezone(p.tz.key, ListeningEvent.started_at)
 
 
+# --- who a play is credited to ----------------------------------------------------------------------------------
+
+
+def credited_artists(scope: Any | None = None) -> Any:
+    """``(track_id, artist_id)`` pairs: the artists a play of each track is credited to (the actual performance).
+
+    1. The recording's own performer or cover-artist credits (from a person, the file or MusicBrainz), with its
+       featured credits. Credits Sonara derived from a link (``origin = 'derived'``) don't count here: rule 2
+       decides those, so they stop counting when the link is rejected.
+    2. Otherwise, for a same-performance edit (nightcore, sped up, slowed, remaster…: every version type it has keeps
+       the original performance) with a **confirmed** ``derived_from`` link: the primary and featured artists of the
+       recording it was made from. Whoever the file credits instead (the edit's channel) is its editor, never a
+       performer, so the editor isn't counted.
+    3. Otherwise the track's primary and featured artists.
+
+    ``scope`` (a select of track ids) limits the pairs to those tracks, so callers only pay for what they read.
+    """
+    credit, performer = RecordingArtistCredit, aliased(RecordingArtistCredit)
+    performer_tracks = select(performer.track_id).where(
+        performer.role.in_(PERFORMER_ROLES), performer.artist_id.isnot(None), performer.origin != "derived")  # fmt: skip
+    explicit = select(credit.track_id.label("track_id"), credit.artist_id.label("artist_id")).where(
+        credit.role.in_((*PERFORMER_ROLES, "featured")), credit.artist_id.isnot(None), credit.origin != "derived",
+        credit.track_id.in_(performer_tracks))  # fmt: skip
+
+    link = aliased(RecordingRelationship)
+    assignment, kind = aliased(RecordingVersionAssignment), aliased(RecordingVersionType)
+
+    def typed(same: bool) -> Any:
+        return exists(select(assignment.track_id).join(kind, kind.slug == assignment.version_slug).where(
+            assignment.track_id == link.track_id, assignment.status != "rejected",
+            kind.same_performance.is_(same)))  # fmt: skip
+
+    edit_links = (link.kind == "derived_from", link.status == "confirmed", typed(True), ~typed(False),
+                  link.track_id.notin_(performer_tracks))  # fmt: skip
+    edits = select(link.track_id).where(*edit_links)
+    derived = (
+        select(link.track_id.label("track_id"), TrackArtist.artist_id.label("artist_id"))
+        .join(TrackArtist, TrackArtist.track_id == link.related_track_id)
+        .where(*edit_links, TrackArtist.role.in_(ARTIST_ROLES))
+    )
+    own = select(TrackArtist.track_id.label("track_id"), TrackArtist.artist_id.label("artist_id")).where(
+        TrackArtist.role.in_(ARTIST_ROLES), TrackArtist.track_id.notin_(performer_tracks),
+        TrackArtist.track_id.notin_(edits))  # fmt: skip
+    if scope is not None:
+        explicit = explicit.where(credit.track_id.in_(scope))
+        derived = derived.where(link.track_id.in_(scope))
+        own = own.where(TrackArtist.track_id.in_(scope))
+    return explicit.union_all(derived, own).subquery()
+
+
+def artist_track_ids(artist_id: uuid.UUID) -> Any:
+    """A select of the tracks whose plays are credited to ``artist_id`` (see :func:`credited_artists`)."""
+    credited = credited_artists()
+    return select(credited.c.track_id).where(credited.c.artist_id == artist_id)
+
+
+def confirmed_compositions(db: Session, track_ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, list[uuid.UUID]]:
+    """The compositions each track has a confirmed ``recording_of`` link to (several for a mashup or medley)."""
+    if not track_ids:
+        return {}
+    from sonara.core.sql import in_values
+
+    out: dict[uuid.UUID, list[uuid.UUID]] = defaultdict(list)
+    rows = db.execute(select(RecordingRelationship.track_id, RecordingRelationship.composition_id).where(
+        in_values(RecordingRelationship.track_id, list(track_ids)), RecordingRelationship.kind == "recording_of",
+        RecordingRelationship.status == "confirmed").order_by(RecordingRelationship.track_id,
+                                                              RecordingRelationship.confidence.desc()))  # fmt: skip
+    for track_id, composition_id in rows:
+        if composition_id is not None and composition_id not in out[track_id]:
+            out[track_id].append(composition_id)
+    return dict(out)
+
+
+def _played(user: User, p: Period | None = None) -> Any:
+    """A select of the track ids of the user's listening events (in ``p``, or ever)."""
+    conds = _where(user, p) if p is not None else [ListeningEvent.user_id == user.id]
+    return select(ListeningEvent.track_id).where(*conds, ListeningEvent.track_id.isnot(None))
+
+
 # --- building blocks ---------------------------------------------------------------------------------------------
 
 
@@ -121,11 +216,12 @@ def totals(db: Session, user: User, p: Period) -> dict[str, int]:
             func.count(distinct(cast(_local(p), Date))).filter(counted),
         ).where(*_where(user, p))
     ).one()
+    credited = credited_artists(_played(user, p))
     artists = db.scalar(
-        select(func.count(distinct(TrackArtist.artist_id)))
+        select(func.count(distinct(credited.c.artist_id)))
         .select_from(ListeningEvent)
-        .join(TrackArtist, TrackArtist.track_id == ListeningEvent.track_id)
-        .where(*_where(user, p), counted, TrackArtist.role.in_(ARTIST_ROLES))
+        .join(credited, credited.c.track_id == ListeningEvent.track_id)
+        .where(*_where(user, p), counted)
     )
     albums = db.scalar(
         select(func.count(distinct(Track.album_id)))
@@ -181,12 +277,13 @@ def top_tracks(
 
 
 def top_artists(db: Session, user: User, p: Period, *, limit: int = 50) -> list[dict[str, Any]]:
+    credited = credited_artists(_played(user, p))
     pairs = (
-        select(ListeningEvent.id.label("event_id"), TrackArtist.artist_id.label("artist_id"),
+        select(ListeningEvent.id.label("event_id"), credited.c.artist_id.label("artist_id"),
                ListeningEvent.track_id.label("track_id"), ListeningEvent.played_ms.label("played_ms"),
                ListeningEvent.counted.label("counted"))
-        .join(TrackArtist, TrackArtist.track_id == ListeningEvent.track_id)
-        .where(*_where(user, p), TrackArtist.role.in_(ARTIST_ROLES))
+        .join(credited, credited.c.track_id == ListeningEvent.track_id)
+        .where(*_where(user, p))
         .distinct()
         .subquery()
     )  # fmt: skip
@@ -384,23 +481,23 @@ def streaks(db: Session, user: User, p: Period, *, now: datetime | None = None) 
 def discoveries(db: Session, user: User, p: Period, *, limit: int = 50) -> list[dict[str, Any]]:
     """Artists first played (ever) during the period, newest first, with their plays in the period."""
     counted = ListeningEvent.counted.is_(True)
+    ever = credited_artists(_played(user))
     first = (
-        select(
-            TrackArtist.artist_id.label("artist_id"), func.min(ListeningEvent.started_at).label("first_at")
-        )
-        .join(TrackArtist, TrackArtist.track_id == ListeningEvent.track_id)
-        .where(ListeningEvent.user_id == user.id, counted, TrackArtist.role.in_(ARTIST_ROLES))
-        .group_by(TrackArtist.artist_id)
+        select(ever.c.artist_id.label("artist_id"), func.min(ListeningEvent.started_at).label("first_at"))
+        .join(ever, ever.c.track_id == ListeningEvent.track_id)
+        .where(ListeningEvent.user_id == user.id, counted)
+        .group_by(ever.c.artist_id)
         .subquery()
     )
     conds = [first.c.first_at < p.end] + ([first.c.first_at >= p.start] if p.start is not None else [])
+    credited = credited_artists(_played(user, p))
     in_period = (
         select(
-            TrackArtist.artist_id.label("artist_id"), func.count(distinct(ListeningEvent.id)).label("plays")
+            credited.c.artist_id.label("artist_id"), func.count(distinct(ListeningEvent.id)).label("plays")
         )
-        .join(TrackArtist, TrackArtist.track_id == ListeningEvent.track_id)
-        .where(*_where(user, p), counted, TrackArtist.role.in_(ARTIST_ROLES))
-        .group_by(TrackArtist.artist_id)
+        .join(credited, credited.c.track_id == ListeningEvent.track_id)
+        .where(*_where(user, p), counted)
+        .group_by(credited.c.artist_id)
         .subquery()
     )
     rows = db.execute(
@@ -415,14 +512,14 @@ def discoveries(db: Session, user: User, p: Period, *, limit: int = 50) -> list[
 
 
 def new_artist_count(db: Session, user: User, p: Period) -> int:
+    ever = credited_artists(_played(user))
     first = (
         select(func.min(ListeningEvent.started_at).label("first_at"))
-        .join(TrackArtist, TrackArtist.track_id == ListeningEvent.track_id)
-        .where(ListeningEvent.user_id == user.id, ListeningEvent.counted.is_(True),
-               TrackArtist.role.in_(ARTIST_ROLES))
-        .group_by(TrackArtist.artist_id)
+        .join(ever, ever.c.track_id == ListeningEvent.track_id)
+        .where(ListeningEvent.user_id == user.id, ListeningEvent.counted.is_(True))
+        .group_by(ever.c.artist_id)
         .subquery()
-    )  # fmt: skip
+    )
     conds = [first.c.first_at < p.end] + ([first.c.first_at >= p.start] if p.start is not None else [])
     return int(db.scalar(select(func.count()).select_from(first).where(*conds)) or 0)
 

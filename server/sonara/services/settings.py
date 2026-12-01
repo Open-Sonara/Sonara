@@ -126,7 +126,12 @@ class EnrichmentSettings(_Group):
 
 
 class LibrarySettings(_Group):
+    """``version_templates`` maps a version type's slug to the folder template its recordings use (organizing,
+    downloads and the Inbox), e.g. ``{"nightcore": "{original_artist}/Nightcore/{title}"}``; the track's main version
+    type picks it. Everything else keeps ``organization_template`` (or the library's own template)."""
+
     organization_template: str = "{album_artist}/{album}/{disc_track} - {title}"
+    version_templates: dict[str, str] = Field(default_factory=dict, max_length=50)
     excluded_patterns: list[str] = Field(
         default_factory=lambda: ["**/.*", "**/@eaDir/**", "**/#recycle/**", "**/#snapshot/**"],
         max_length=100,
@@ -137,6 +142,21 @@ class LibrarySettings(_Group):
     @classmethod
     def _template(cls, value: str) -> str:
         return validate_template(value)
+
+    @field_validator("version_templates")
+    @classmethod
+    def _version_templates(cls, value: dict[str, str]) -> dict[str, str]:
+        cleaned: dict[str, str] = {}
+        for slug, template in value.items():
+            if not re.fullmatch(r"[a-z0-9_]{1,32}", slug):
+                raise ValueError(f"{slug!r}: a version type's slug (lower-case letters, digits and _)")
+            if template is None or not str(template).strip():
+                continue  # an empty template: that type uses the library's template
+            try:
+                cleaned[slug] = validate_template(str(template))
+            except ValueError as exc:
+                raise ValueError(f"{slug}: {exc}") from exc
+        return cleaned
 
     @field_validator("excluded_patterns")
     @classmethod

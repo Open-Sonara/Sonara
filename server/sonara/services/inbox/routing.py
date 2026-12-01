@@ -170,11 +170,20 @@ def destination_root_id(cfg: InboxSettings, facts: Facts) -> tuple[uuid.UUID | N
     return found[0] if found else (None, None)
 
 
-def template_for(cfg: InboxSettings, facts: Facts) -> tuple[str, str]:
-    """(template kind, template) — the first conditional template that applies, else the default."""
+def template_for(
+    cfg: InboxSettings, facts: Facts, version_templates: dict[str, str] | None = None
+) -> tuple[str, str]:
+    """(template kind, template) — the first conditional template that applies, else the default.
+
+    ``version_templates`` (library settings) come right after "unidentified": a file whose title names a version type
+    with a template of its own (nightcore, cover…) uses it (kind ``version``)."""
     templates = cfg.templates
     if facts.kind == "video":
         return "music_video", templates.music_video
+    if facts.identified and version_templates:
+        slug = organize.version_slug(facts.title)
+        if slug and version_templates.get(slug):
+            return "version", version_templates[slug]
     candidates = [
         ("unidentified", templates.unidentified, not facts.identified),
         ("soundtrack", templates.soundtrack, facts.soundtrack),

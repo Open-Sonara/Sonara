@@ -131,6 +131,13 @@ def settings(db: Session) -> InboxSettings:
     return get_group(db, "inbox", InboxSettings)
 
 
+def _version_templates(db: Session) -> dict[str, str]:
+    """The folder templates of version types (library settings), which the Inbox uses too."""
+    from sonara.services.settings import LibrarySettings, get_group
+
+    return get_group(db, "library", LibrarySettings).version_templates
+
+
 def inbox_dir() -> Path:
     return get_settings().resolved_inbox_dir
 
@@ -966,8 +973,8 @@ def place(db: Session, ctx: Context, item: InboxItem, analysis: Analysis, *, ove
             routed = storage_routing.choose_root(db, _route_context(facts, found), default=root)
             root = routed if _usable(routed) else root
         base, claim_root = Path(root.path), str(root.id)
-        kind, template = routing.template_for(ctx.cfg, facts)
-        if analysis.forced_template is not None and facts.identified:
+        kind, template = routing.template_for(ctx.cfg, facts, _version_templates(db))
+        if analysis.forced_template not in (None, "version") and facts.identified and kind != "version":
             kind = analysis.forced_template
             template = getattr(ctx.cfg.templates, kind, None) or ctx.cfg.templates.default
     relative = routing.render(template, facts, found.path.suffix, added=utcnow().date().isoformat())
@@ -1233,7 +1240,10 @@ def consolidate(db: Session, ctx: Context, analyses: list[Analysis]) -> None:
             if root is not None:
                 choices.append((root.id, rule))
         root_choice = _most_common(choices)
-        template_choice = _most_common([routing.template_for(ctx.cfg, m.facts)[0] for m in members])
+        templates = _version_templates(db)
+        template_choice = _most_common(
+            [routing.template_for(ctx.cfg, m.facts, templates)[0] for m in members]
+        )
         summary = {"files": len(members), "album_artist": ", ".join(shared) or None, "various": various,
                    "compilation": compilation, "discs": discs or None, "year": year, "genre": genre}  # fmt: skip
         for m in members:

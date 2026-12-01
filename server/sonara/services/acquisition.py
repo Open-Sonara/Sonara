@@ -974,8 +974,13 @@ def _execute(job_id: uuid.UUID, workdir: Path) -> str:
         assert job is not None
         dest_root = db.get(LibraryRoot, root_id)
         assert dest_root is not None
+        # the edit's original artist and its channel (the editor) are known now, before the track exists
+        versions = organize.upload_values(title, artist, edit, media.uploader)
         values = organize.template_values(artist=artist, album_artist=artist, album=album, title=title,
-                                          year=media.release_year)  # fmt: skip
+                                          year=media.release_year, versions=versions)  # fmt: skip
+        template = organize.template_for_version(
+            get_group(db, "library", LibrarySettings).version_templates, versions["version_slug"], template
+        )
         if storage_media.is_remote_root(dest_root):
             # a verified upload; tags are read from the downloaded copy, which goes with the work folder
             try:

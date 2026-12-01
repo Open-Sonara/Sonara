@@ -11,7 +11,7 @@ from sqlalchemy import Date, cast, extract, func, select
 from sqlalchemy.orm import Session
 
 from sonara.core.errors import NotFound, ValidationFailed
-from sonara.models import ListeningEvent, Playlist, Track, TrackArtist, User
+from sonara.models import ListeningEvent, Playlist, Track, User
 from sonara.services import statistics as stats
 from sonara.services.rewind.report import NIGHT_HOURS, _counted
 
@@ -58,8 +58,8 @@ def _build_raw(db: Session, user: User, kind: str, p: stats.Period, key: str) ->
     elif key == "favorite_artists":
         ids = []
         for row in stats.top_artists(db, user, p, limit=10):
-            ids += _top_ids(db, user, p, ListeningEvent.track_id.in_(
-                select(TrackArtist.track_id).where(TrackArtist.artist_id == row["artist"].id)), limit=3)  # fmt: skip
+            ids += _top_ids(db, user, p, ListeningEvent.track_id.in_(stats.artist_track_ids(row["artist"].id)),
+                            limit=3)  # fmt: skip
     elif key == "discovered_genre":
         ids = _discovered_genre(db, user, p)
     elif key == "forgotten_favorites":
