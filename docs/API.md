@@ -942,7 +942,7 @@ Everything is built from tracks that are in the library and personal to the list
 - `POST /mixes/refresh` → `204` — forget today's set (it is rebuilt on the next request).
 - `GET /radio/track/{id}?limit=50&exclude=…` → `{ tracks }` — the seed first, then the most similar tracks; pass the ids already queued as `exclude` to continue the station without repeats.
 - `GET /radio/artist/{id}?limit=50&exclude=…` → `{ tracks }` — the artist, related artists and similar tracks.
-- `GET /artists/{id}/related?limit=12` (`library.view`) → `{ items: [{ id, name, artwork_url, score, reasons }] }` — by genre and mood profile, credits on the same tracks and listeners in common.
+- `GET /artists/{id}/related?limit=12` (`library.view`) → `{ items: [{ id, name, artwork_url, score, reasons }] }` — by genre and mood profile, credits on the same tracks and listeners in common. `artwork_url` is the picture the artist's page shows: its own, else one of its album covers.
 - `GET /recommendations/hidden` · `POST /recommendations/hidden` body `{ entity_type: "track" | "artist", entity_id }` · `DELETE /recommendations/hidden/{type}/{id}` — hidden items never appear in recommendations or radio (they stay in the library).
 
 **Preferences** (`PUT /me/preferences`, `preferences.discovery`): `{ "diversity": "low" | "balanced" | "high", "on_repeat_days": 1-365 }` — 4, 2 or 1 tracks per artist in mixes of about 40.

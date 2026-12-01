@@ -198,9 +198,14 @@ def related(
     artist_id: uuid.UUID, db: DB, _: Annotated[User, Depends(require("library.view"))],
     limit: Annotated[int, Query(ge=1, le=50)] = 12,
 ) -> Items[RelatedArtistOut]:  # fmt: skip
+    from sonara.services.library import browse
+
     found = recommend.related_artists(db, artist_id, limit=limit)
     artists = {a.id: a for a in db.scalars(select(Artist).where(Artist.id.in_([a for a, _, _ in found])))}
-    return Items(items=[RelatedArtistOut(id=a, name=artists[a].name, artwork_url=artwork_url(artists[a].artwork_id),
+    art = browse.artist_artwork_ids(
+        db, artists
+    )  # the picture their pages show (an album cover when they have none)
+    return Items(items=[RelatedArtistOut(id=a, name=artists[a].name, artwork_url=artwork_url(art.get(a)),
                                          score=s, reasons=r) for a, s, r in found if a in artists])  # fmt: skip
 
 

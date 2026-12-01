@@ -270,3 +270,36 @@ def test_recommendations_are_personal(lib: ApiClient, client: TestClient, db: Se
     assert theirs["cold_start"] is False
     daily = mix(listener, "daily-1")
     assert artists_of(daily).most_common(1)[0][0] in {"Calm Co", "Blue Room"}
+
+
+def test_related_artists_show_the_picture_their_pages_show(lib: ApiClient, db: Session) -> None:
+    """An artist without a picture of its own shows one of its album covers on its page; "Fans also like" (and Your
+    Library) show that same cover instead of a placeholder."""
+    import hashlib
+
+    from sonara.models import Album, Artist, Artwork
+
+    warm_up(db)
+    grid = db.scalar(select(Artist).where(Artist.name == "Grid Runner"))
+    assert grid is not None and grid.artwork_id is None
+    art = Artwork(sha256=hashlib.sha256(b"grid-runner-cover").digest(), mime_type="image/jpeg", width=10, height=10,
+                  storage_path="covers/grid.jpg", source="embedded")  # fmt: skip
+    db.add(art)
+    db.flush()
+    for album in db.scalars(select(Album).where(Album.album_artist_id == grid.id)):
+        album.artwork_id = art.id
+    db.commit()
+    page = lib.get(f"/api/v1/artists/{grid.id}").json()
+    assert page["artwork_url"] and str(art.id) in page["artwork_url"]
+    neon = db.scalar(select(Artist).where(Artist.name == "Neon Unit"))
+    assert neon is not None
+    related = {r["name"]: r for r in lib.get(f"/api/v1/artists/{neon.id}/related").json()["items"]}
+    assert related["Grid Runner"]["artwork_url"] == page["artwork_url"]
+    # The library's artist entries use the same picture once the artist is followed.
+    assert (
+        lib.post("/api/v1/me/following", json={"name": "Grid Runner", "artist_id": str(grid.id)}).status_code
+        == 201
+    )
+    items = lib.get("/api/v1/me/library").json()["items"]
+    entry = next((i for i in items if i.get("id") == str(grid.id)), None)
+    assert entry is not None and entry["artwork_url"] == page["artwork_url"]

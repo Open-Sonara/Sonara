@@ -4,6 +4,9 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Fixed
+- Artists without a picture of their own showed a placeholder in "Fans also like", in Your Library and among recently played, while their page showed one of their album covers. These lists now show the same cover as the artist's page.
+
 ## [1.5.0] - 2026-12-01
 
 ### Added

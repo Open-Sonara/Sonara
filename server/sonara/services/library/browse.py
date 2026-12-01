@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import uuid
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal
@@ -336,6 +337,28 @@ def _artist_stats_query() -> Select[*tuple[Any, ...]]:
         func.coalesce(track_count, 0),
         func.coalesce(cast(Artist.artwork_id, String), album_artwork),
     ).where(or_(has_tracks, has_albums))
+
+
+def artist_artwork_ids(db: Session, artist_ids: Iterable[uuid.UUID]) -> dict[uuid.UUID, uuid.UUID | None]:
+    """Each artist's picture as its page shows it: its own artwork, else a cover of one of its albums (the fallback
+    ``_artist_stats_query`` uses), so lists of artists elsewhere show the same picture."""
+    ids = list(set(artist_ids))
+    if not ids:
+        return {}
+    own: dict[uuid.UUID, uuid.UUID | None] = dict(
+        db.execute(select(Artist.id, Artist.artwork_id).where(Artist.id.in_(ids))).tuples().all()
+    )
+    missing = [a for a in ids if own.get(a) is None]
+    covers: dict[uuid.UUID, uuid.UUID] = {}
+    if missing:
+        rows = db.execute(
+            select(Album.album_artist_id, func.min(cast(Album.artwork_id, String))).select_from(Album)
+            .join(Track, Track.album_id == Album.id)
+            .where(Album.album_artist_id.in_(missing), Track.available.is_(True), Album.artwork_id.is_not(None))
+            .group_by(Album.album_artist_id)
+        )  # fmt: skip
+        covers = {a: uuid.UUID(str(art)) for a, art in rows if a is not None and art}
+    return {a: own.get(a) or covers.get(a) for a in ids}
 
 
 def _artist_summary(row: tuple[Artist, int, int, object]) -> ArtistSummary:

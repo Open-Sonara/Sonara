@@ -43,6 +43,7 @@ from sonara.models import (
     UserWorkspaceLayout,
 )
 from sonara.services import events
+from sonara.services.library import browse
 
 MAX_PINS = 50
 MAX_LAYOUTS = 20
@@ -681,12 +682,13 @@ def _collect(db: Session, user: User) -> list[Item]:
         return min(d for d in (saved_artists.get(a.id), followed.get(a.id)) if d is not None)
 
     artists.sort(key=lambda a: (a.id not in saved_artists, -artist_added(a).timestamp()))
+    artist_art = browse.artist_artwork_ids(db, [a.id for a in artists])
     for n, artist in enumerate(artists):
         last, count = artist_stats.get(artist.id, (None, 0))
         follows = artist.id in followed
         items.append(Item(key=f"artist:{artist.id}", kind="artist", id=artist.id, title=artist.name,
                           subtitle="Artist · Following" if follows else "Artist", creator=artist.name,
-                          artwork_url=artwork_url(artist.artwork_id), added_at=artist_added(artist), last_played_at=last,
+                          artwork_url=artwork_url(artist_art.get(artist.id)), added_at=artist_added(artist), last_played_at=last,
                           play_count=count, followed=follows, saved=artist.id in saved_artists,
                           actions=["play", "shuffle", "pin", "remove", "open"] + (["edit"] if editor else []),
                           _default=6000 + n))  # fmt: skip
@@ -1158,7 +1160,7 @@ def recent(db: Session, user: User, limit: int = 12) -> list[Item]:
             artist = db.get(Artist, cid)
             if artist is not None:
                 item = Item(key=f"artist:{cid}", kind="artist", id=cid, title=artist.name, creator=artist.name,
-                            artwork_url=artwork_url(artist.artwork_id))  # fmt: skip
+                            artwork_url=artwork_url(browse.artist_artwork_ids(db, [cid]).get(cid)))  # fmt: skip
         if item is not None:
             item.last_played_at = last
             item.actions = ["play", "shuffle", "open"]
