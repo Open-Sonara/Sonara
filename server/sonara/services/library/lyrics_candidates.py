@@ -7,6 +7,13 @@ lookup would pick). Listing saves nothing. They preview one against the song, fi
 came from recorded so the existing rules keep working. Lyrics from LRCLIB keep LRCLIB as their source (they're
 never shared back to it, and can be reported there) unless the person retimed them by hand, which makes them a
 hand edit. LRCLIB's answers are cached per track for a few minutes, so previewing and confirming don't ask again.
+
+Phase 33: lrc.red's lyrics are listed too when it's on (its best few catalog entries; they keep lrc.red as their
+source even when retimed by hand, so lrc.red stays credited and they're never shared to LRCLIB). A speed edit also
+gets its original's lyrics retimed to it: the original's own stored lyrics when it's in the library (``retimed``,
+tempo ratio from both recordings' BPM, else their lengths) and the original's LRCLIB lyrics (``lrclib_original``, by
+the lengths), each with the ratio, so a person can choose them when ``retimed_lyrics`` is ``suggest``. Covers and
+other new performances never get another recording's timing. Groups follow the ``provider_order`` setting.
 """
 
 from __future__ import annotations
@@ -30,7 +37,9 @@ logger = logging.getLogger(__name__)
 CACHE_TTL_S = 600
 MATCH_DELTA_MS = 3000  # "matches the song's length": LRCLIB's record is within 3 s of the track
 LOCAL = ("embedded", "sidecar")
+LRCRED_ENTRIES = 2  # lrc.red catalog entries asked for their lyrics (two requests each)
 _CACHE = "lyrics:candidates:{}"
+_LRCRED_CACHE = "lyrics:candidates:lrcred:{}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,6 +59,14 @@ class Candidate:
     plain: str | None
     offset_ms: int = 0  # the stored timing correction (current only)
     locked: bool = False  # current only: a hand edit or an earlier choice
+    ratio: float | None = (
+        None  # retimed: how much faster (above 1) or slower the edit plays than its original
+    )
+    ratio_basis: str | None = (
+        None  # retimed: bpm (both recordings' measured tempo) | duration (their lengths)
+    )
+    original_track_id: str | None = None  # retimed from the original in the library
+    link: str | None = None  # lrc.red: the song's page there (its terms ask for a link wherever it's shown)
 
     @property
     def kind(self) -> str:
@@ -68,6 +85,8 @@ class Candidates:
     items: list[Candidate]
     lrclib: str  # ok | disabled | not_searched (no title or artist) | unavailable | error
     lrclib_error: str | None = None
+    lrcred: str = "disabled"  # ok | disabled | not_searched | unavailable | error
+    lrcred_error: str | None = None
 
 
 # --- LRCLIB ------------------------------------------------------------------------------------------------------
@@ -163,6 +182,126 @@ def _lrclib_candidates(db: Session, track: Track, refresh: bool) -> tuple[list[C
     return _order(ref, built), "ok", None
 
 
+# --- lrc.red -----------------------------------------------------------------------------------------------------
+
+
+def _lrcred_candidate(track: Track, found: Any) -> Candidate | None:
+    from sonara.providers.metadata import lrcred
+
+    got = lyrics._found(lyrics.LRCRED, found.synced, found.plain, found.isrc)
+    if got is None:
+        return None
+    duration = round(found.duration_s * 1000) if found.duration_s else None
+    return Candidate(
+        id=f"lrcred:{found.isrc}", source=lyrics.LRCRED, current=False, provider_id=found.isrc,
+        title=found.title or None, artist=found.artist or None, album=found.album, duration_ms=duration,
+        duration_match=_duration_match(track, duration), signature=False, instrumental=False, lrc=got.synced,
+        plain=got.plain, link=lrcred.page_url(found.isrc),
+    )  # fmt: skip
+
+
+def _lrcred_cache(track: Track, items: list[Any] | None = None) -> list[Any] | None:
+    from sonara.providers.metadata import lrcred
+
+    key = _LRCRED_CACHE.format(track.id)
+    try:
+        if items is not None:
+            get_redis().set(key, json.dumps([asdict(i) for i in items]), ex=CACHE_TTL_S)
+            return items
+        raw = get_redis().get(key)
+        return [lrcred.Lyrics(**item) for item in json.loads(raw)] if isinstance(raw, str) else None
+    except Exception:  # the cache is a convenience
+        return None
+
+
+def _lrcred_candidates(db: Session, track: Track, refresh: bool) -> tuple[list[Candidate], str, str | None]:
+    from sonara.providers.metadata import lrcred
+    from sonara.services.metadata.enrichment import track_ref
+
+    contact = lyrics.lrcred_contact(lyrics.settings(db))
+    if contact is None:
+        return [], "disabled", None
+    ref = track_ref(db, track)
+    if not ref.artists or not ref.title.strip():
+        return [], "not_searched", None
+    found = None if refresh else _lrcred_cache(track)
+    if found is None:
+        try:
+            hits = lrcred.search(matching.bare_title(ref.title), ref.artists[0], contact)
+            ranked = sorted(hits, key=lambda h: -matching.score(ref, matching.Candidate(
+                title=h.title, artists=[h.artist], album=h.album,
+                duration_ms=round(h.duration_s * 1000) if h.duration_s else None)).score)  # fmt: skip
+            found = [
+                item for h in ranked[:LRCRED_ENTRIES] if (item := lrcred.lyrics(h.isrc, contact)) is not None
+            ]
+        except lrcred.Unavailable as exc:
+            return [], "unavailable", str(exc)
+        except lrcred.LrcredError as exc:
+            return [], "error", str(exc)
+        _lrcred_cache(track, found)
+    return [c for item in found if (c := _lrcred_candidate(track, item)) is not None], "ok", None
+
+
+# --- a speed edit's original, retimed ------------------------------------------------------------------------------
+
+
+def _retimed_candidate(track: Track, retimed: lyrics.Retimed) -> Candidate:
+    found = retimed.found
+    library = found.source == lyrics.RETIMED
+    return Candidate(
+        id="retimed:library" if library else f"retimed:lrclib:{found.provider_id}", source=found.source,
+        current=False, provider_id=found.provider_id, title=retimed.original_title, artist=retimed.original_artist,
+        album=None, duration_ms=track.duration_ms, duration_match=None, signature=False, instrumental=False,
+        lrc=found.synced, plain=found.plain, ratio=retimed.ratio, ratio_basis=retimed.basis,
+        original_track_id=str(retimed.original_track_id) if retimed.original_track_id else None,
+    )  # fmt: skip
+
+
+def _retimed_candidates(db: Session, track: Track) -> list[Candidate]:
+    """The original's lyrics retimed to a speed edit: from the library's original, and from LRCLIB."""
+    from sonara.services.metadata.enrichment import track_ref
+
+    if lyrics.speed_kind(db, track) is None:
+        return []
+    out: list[Candidate] = []
+    if (own := lyrics.retimed_from_library(db, track)) is not None:
+        out.append(_retimed_candidate(track, own))
+    if lyrics.settings(db).lrclib_enabled:
+        try:
+            found = lyrics.retimed_from_lrclib(db, track, track_ref(db, track))
+        except lrclib.LrclibError:
+            found = None  # LRCLIB's own state is reported with its records
+        if found is not None:
+            out.append(_retimed_candidate(track, found))
+    return out
+
+
+def _resolve_retimed(db: Session, track: Track, candidate_id: str) -> Candidate:
+    if candidate_id == "retimed:library":
+        own = lyrics.retimed_from_library(db, track)
+        if own is None:
+            raise NotFound("The original's lyrics can't be retimed to this recording any more.")
+        return _retimed_candidate(track, own)
+    record_id = candidate_id.removeprefix("retimed:lrclib:")
+    kind = lyrics.speed_kind(db, track)
+    if not record_id.isdigit() or kind is None or not track.duration_ms:
+        raise ValidationFailed({"candidate": ["unknown lyrics; list them again"]})
+    if not lyrics.settings(db).lrclib_enabled:
+        raise ServiceUnavailable("Lyrics lookups are turned off on this server.")
+    try:
+        record = lrclib.get_by_id(record_id)
+    except lrclib.LrclibError as exc:
+        raise ServiceUnavailable(f"Couldn't reach LRCLIB: {exc}") from exc
+    low, high = lyrics.SPEED_RATIOS[kind]
+    ratio = record.duration_s * 1000 / track.duration_ms if record is not None and record.duration_s else 0
+    found = (
+        lyrics.retimed_record(record, ratio, kind) if record is not None and low <= ratio <= high else None
+    )
+    if found is None:
+        raise NotFound("LRCLIB doesn't have these lyrics any more.")
+    return _retimed_candidate(track, found)
+
+
 # --- the file and what's stored ----------------------------------------------------------------------------------
 
 
@@ -187,21 +326,34 @@ def _current(row: TrackLyrics | None) -> Candidate | None:
         return None
     if row.status == "found" and not (row.synced_lrc or row.plain_text):
         return None
+    from sonara.providers.metadata import lrcred
+
+    link = lrcred.page_url(row.provider_id) if row.source == lyrics.LRCRED and row.provider_id else None
     return Candidate(
         id="current", source=row.source or "user", current=True, provider_id=row.provider_id, title=None,
         artist=None, album=None, duration_ms=None, duration_match=None, signature=False,
         instrumental=row.status == "instrumental", lrc=row.synced_lrc, plain=row.plain_text,
-        offset_ms=row.offset_ms if row.synced_lrc else 0, locked=row.locked,
+        offset_ms=row.offset_ms if row.synced_lrc else 0, locked=row.locked, link=link,
     )  # fmt: skip
 
 
 def list_for(db: Session, track: Track, *, refresh: bool = False) -> Candidates:
-    """Every lyrics this track could use, best first after what's stored now. Nothing is saved."""
+    """Every lyrics this track could use, best first after what's stored now (grouped by the provider order).
+    Nothing is saved."""
     current = _current(db.get(TrackLyrics, track.id))
     found, state, error = _lrclib_candidates(db, track, refresh)
+    red, red_state, red_error = _lrcred_candidates(db, track, refresh)
+    groups: dict[str, list[Candidate]] = {
+        "lrclib": found,
+        "lrcred": red,
+        "retimed": _retimed_candidates(db, track),
+    }
+    for local in _local_candidates(db, track):
+        groups.setdefault(local.source, []).append(local)
+    ordered = [c for provider in lyrics.settings(db).provider_order for c in groups.get(provider, [])]
     items: list[Candidate] = []
     seen: dict[tuple[str | None, str | None, bool], int] = {}
-    for candidate in [*([current] if current else []), *_local_candidates(db, track), *found]:
+    for candidate in [*([current] if current else []), *ordered]:
         key = candidate.content()
         if key in seen:
             # The same lyrics twice (what's stored came from the file or from this record): listed once, with the
@@ -210,11 +362,14 @@ def list_for(db: Session, track: Track, *, refresh: bool = False) -> Candidates:
             if first.title is None and candidate.title is not None:
                 items[seen[key]] = replace(first, title=candidate.title, artist=candidate.artist,
                                            album=candidate.album, duration_ms=candidate.duration_ms,
-                                           duration_match=candidate.duration_match)  # fmt: skip
+                                           duration_match=candidate.duration_match, link=first.link or candidate.link,
+                                           ratio=first.ratio or candidate.ratio,
+                                           ratio_basis=first.ratio_basis or candidate.ratio_basis,
+                                           original_track_id=first.original_track_id or candidate.original_track_id)  # fmt: skip
             continue
         seen[key] = len(items)
         items.append(candidate)
-    return Candidates(items=items, lrclib=state, lrclib_error=error)
+    return Candidates(items=items, lrclib=state, lrclib_error=error, lrcred=red_state, lrcred_error=red_error)
 
 
 def resolve(db: Session, track: Track, candidate_id: str) -> Candidate:
@@ -229,7 +384,11 @@ def resolve(db: Session, track: Track, candidate_id: str) -> Candidate:
         if found is None:
             raise NotFound("The file doesn't have these lyrics any more.")
         return found
+    if candidate_id.startswith("retimed:"):
+        return _resolve_retimed(db, track, candidate_id)
     kind, _, provider_id = candidate_id.partition(":")
+    if kind == "lrcred":
+        return _resolve_lrcred(db, track, provider_id)
     if kind != "lrclib" or not provider_id.isdigit():
         raise ValidationFailed({"candidate": ["unknown lyrics; list them again"]})
     for cached, signature in _from_cache(track) or []:
@@ -244,6 +403,28 @@ def resolve(db: Session, track: Track, candidate_id: str) -> Candidate:
     candidate = _lrclib_candidate(track, record, False) if record is not None else None
     if candidate is None:
         raise NotFound("LRCLIB doesn't have these lyrics any more.")
+    return candidate
+
+
+def _resolve_lrcred(db: Session, track: Track, isrc: str) -> Candidate:
+    from sonara.providers.metadata import lrcred
+
+    isrc = isrc.upper()
+    if not lrcred.ISRC.match(isrc):
+        raise ValidationFailed({"candidate": ["unknown lyrics; list them again"]})
+    for cached in _lrcred_cache(track) or []:
+        if cached.isrc == isrc and (candidate := _lrcred_candidate(track, cached)):
+            return candidate
+    contact = lyrics.lrcred_contact(lyrics.settings(db))
+    if contact is None:
+        raise ServiceUnavailable("lrc.red lookups are turned off on this server.")
+    try:
+        found = lrcred.lyrics(isrc, contact)
+    except lrcred.LrcredError as exc:
+        raise ServiceUnavailable(f"Couldn't reach lrc.red: {exc}") from exc
+    candidate = _lrcred_candidate(track, found) if found is not None else None
+    if candidate is None:
+        raise NotFound("lrc.red doesn't have these lyrics any more.")
     return candidate
 
 
@@ -281,13 +462,19 @@ def choose(db: Session, track: Track, *, candidate_id: str, lrc: str | None, pla
         plain = candidate.plain
     stored = db.get(TrackLyrics, track.id)
     keep_language = language if language is not None else (stored.language if stored is not None else None)
+    # lrc.red's lyrics stay lrc.red's when retimed by hand: it stays credited, and they're never shared to LRCLIB
+    keep_source = unchanged or candidate.source == lyrics.LRCRED
     row = lyrics.store_locked(
         db, track, lrc=lrc, plain=plain, instrumental=instrumental,
-        source=candidate.source if unchanged else "user", provider_id=candidate.provider_id if unchanged else None,
+        source=candidate.source if keep_source else "user",
+        provider_id=candidate.provider_id if keep_source else None,
         language=(keep_language or "").strip()[:16] or None, offset_ms=offset_ms,
     )  # fmt: skip
     return Choice(row=row, candidate=candidate, retimed=not unchanged)
 
 
 def describe(candidate: Candidate) -> dict[str, Any]:
-    return {"candidate": candidate.id, "source": candidate.source, "kind": candidate.kind}
+    out: dict[str, Any] = {"candidate": candidate.id, "source": candidate.source, "kind": candidate.kind}
+    if candidate.ratio is not None:
+        out.update(ratio=candidate.ratio, ratio_basis=candidate.ratio_basis)
+    return out

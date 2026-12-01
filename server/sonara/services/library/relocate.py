@@ -53,10 +53,13 @@ def _writable(root: LibraryRoot, role: str) -> None:
         raise Conflict(f"The library “{root.name}” is turned off.")
 
 
-def template_for(db: Session, root: LibraryRoot) -> str:
+def template_for(db: Session, root: LibraryRoot, values: dict[str, str] | None = None) -> str:
+    """The library's template (or the server default), or the template of the track's main version type."""
     from sonara.services.settings import LibrarySettings, get_group
 
-    return root.organization_template or get_group(db, "library", LibrarySettings).organization_template
+    cfg = get_group(db, "library", LibrarySettings)
+    default = root.organization_template or cfg.organization_template
+    return organize.template_for_version(cfg.version_templates, (values or {}).get("version_slug"), default)
 
 
 def values_for(db: Session, track: Track, audio: AudioFile) -> dict[str, str]:
@@ -73,6 +76,7 @@ def values_for(db: Session, track: Track, audio: AudioFile) -> dict[str, str]:
         recording_id=str(track.musicbrainz_recording_id) if track.musicbrainz_recording_id else None,
         codec=audio.codec, bitrate=audio.bitrate_kbps, source=None,
         date_added=track.added_at.date().isoformat() if track.added_at else None,
+        versions=organize.version_values(db, track),
     )  # fmt: skip
 
 
@@ -92,7 +96,8 @@ def plan(db: Session, track: Track, target_root: LibraryRoot | None = None) -> P
     source = safe_join(Path(source_root.path), audio.relative_path)
     if not source.is_file():
         raise Conflict("The file is no longer where the library says it is; scan the library first.")
-    relative = organize.render(template_for(db, target), values_for(db, track, audio), source.suffix)
+    values = values_for(db, track, audio)
+    relative = organize.render(template_for(db, target, values), values, source.suffix)
     if target.id == source_root.id and relative == audio.relative_path:
         return Plan(audio, source_root, target, source, relative, True)
     relative = organize.unique_path(Path(os.path.realpath(target.path)), relative)
@@ -110,7 +115,8 @@ def _plan_remote(db: Session, track: Track, audio: AudioFile, source_root: Libra
         raise Conflict("Moving files between a remote library and another library is a storage migration: use "
                        "Settings > Storage > Migrations. Organizing inside one library works here.")  # fmt: skip
     suffix = PurePosixPath(audio.relative_path).suffix
-    relative = organize.render(template_for(db, target), values_for(db, track, audio), suffix)
+    values = values_for(db, track, audio)
+    relative = organize.render(template_for(db, target, values), values, suffix)
     if relative == audio.relative_path:
         return Plan(audio, source_root, target, None, relative, True)
     taken = db.scalar(select(AudioFile.id).where(AudioFile.library_root_id == target.id,

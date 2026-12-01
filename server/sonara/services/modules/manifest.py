@@ -127,6 +127,12 @@ HOOK_EVENTS: dict[str, tuple[str, str]] = {
     "track.file_missing": ("system", "library:read"),
     "track.original_missing": ("system", "library:read"),
     "track.alternative_discovered": ("system", "library:read"),
+    # Phase 33 (recording relationships)
+    "track.alternative_imported": ("system", "library:read"),
+    "track.original_discovered": ("system", "library:read"),
+    "track.alternative_version_discovered": ("system", "library:read"),
+    "track.relationship_established": ("system", "library:read"),
+    "track.relationship_review_requested": ("system", "library:read"),
     "album.added": ("system", "library:read"),
     "artist.added": ("system", "library:read"),
     "download.started": ("system", "downloads:read"),

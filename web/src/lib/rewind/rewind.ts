@@ -164,11 +164,35 @@ export function looksLikeTimeZone(value: string): boolean {
   return value.length > 0 && value.length <= 64 && /^[A-Za-z][A-Za-z0-9_+-]*(\/[A-Za-z0-9_+-]+)*$/.test(value);
 }
 
-/** The Rewind choices kept in `preferences.rewind`: whether to show the listening personality (on by default). */
-export function rewindPreferences(prefs: Pick<Preferences, "preferences"> | null | undefined): { showPersonality: boolean } {
+/** Version insights a listener can turn off one by one (Phase 33), with what each shows. */
+export const VERSION_INSIGHTS: { type: RewindCardType; label: string; description: string }[] = [
+  { type: "top_composition", label: "Top song across versions", description: "The song you played most, counting all its versions." },
+  { type: "version_mix", label: "Your version mix", description: "How much of your listening went to covers, remixes and edits, and your favorite kind." },
+  { type: "top_original", label: "Top original", description: "The original recording you played most." },
+  { type: "top_cover", label: "Top cover", description: "The cover you played most." },
+  { type: "favorite_cover_artist", label: "Favorite cover artist", description: "Who performed the covers you played most." },
+  { type: "favorite_remix", label: "Favorite remix", description: "The remix you played most." },
+  { type: "favorite_remixer", label: "Favorite remixer", description: "The remixer whose remixes you played most." },
+  { type: "most_versions", label: "Most versions", description: "The song with the most versions you played or liked." },
+];
+
+/** The Rewind choices kept in `preferences.rewind`: whether to show the listening personality (on by default) and
+ * which version insights are turned off (`hidden_cards`). */
+export function rewindPreferences(prefs: Pick<Preferences, "preferences"> | null | undefined): { showPersonality: boolean; hiddenCards: string[] } {
   const raw = prefs?.preferences?.rewind;
-  const showPersonality = !(raw && typeof raw === "object" && (raw as { show_personality?: unknown }).show_personality === false);
-  return { showPersonality };
+  const value = raw && typeof raw === "object" ? (raw as { show_personality?: unknown; hidden_cards?: unknown }) : {};
+  const showPersonality = value.show_personality !== false;
+  const known = new Set<string>(VERSION_INSIGHTS.map((v) => v.type));
+  const hiddenCards = Array.isArray(value.hidden_cards) ? value.hidden_cards.filter((c): c is string => typeof c === "string" && known.has(c)) : [];
+  return { showPersonality, hiddenCards };
+}
+
+/** `hidden` with `type` turned on (removed) or off (added), in the order of {@link VERSION_INSIGHTS}. */
+export function toggleHiddenCard(hidden: readonly string[], type: string, show: boolean): string[] {
+  const next = new Set(hidden);
+  if (show) next.delete(type);
+  else next.add(type);
+  return VERSION_INSIGHTS.map((v) => v.type).filter((t) => next.has(t));
 }
 
 /** The browser's IANA time zone, if it reports one. */
@@ -206,6 +230,8 @@ export const CARD_TYPES: RewindCardType[] = [
   "version_mix",
   "top_original",
   "top_cover",
+  "favorite_cover_artist",
+  "favorite_remix",
   "favorite_remixer",
   "most_versions",
 ];
@@ -241,7 +267,10 @@ function cardHasContent(card: RewindCard): boolean {
     case "repeat_day":
     case "top_cover":
     case "top_original":
+    case "favorite_remix":
       return Boolean(card.track);
+    case "favorite_cover_artist":
+      return Boolean(card.artist) && card.plays > 0;
     case "top_composition":
       return card.versions >= 2 && card.recordings.length > 0;
     case "favorite_remixer":
@@ -277,6 +306,8 @@ export const SLIDE_TITLES: Record<RewindCardType | "personality", string> = {
   version_mix: "Your version mix",
   top_original: "Top original",
   top_cover: "Top cover",
+  favorite_cover_artist: "Favorite cover artist",
+  favorite_remix: "Favorite remix",
   favorite_remixer: "Favorite remixer",
   most_versions: "Most versions",
   personality: "Listening personality",

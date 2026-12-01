@@ -243,7 +243,9 @@ def test_edit_offset_reset_and_permissions(
     assert (gone["status"], gone["lookup"]) == ("unknown", "available")
     # Opt-in: save fetched synced lyrics next to the audio, never overwriting.
     settings = lib.get("/api/v1/settings/lyrics").json()
-    assert settings == {"lrclib_enabled": True, "prefetch": True, "write_sidecar": False, "sharing": False}
+    assert settings == {"lrclib_enabled": True, "prefetch": True, "write_sidecar": False, "sharing": False,
+                        "provider_order": ["embedded", "sidecar", "lrclib", "lrcred", "retimed"],
+                        "retimed_lyrics": "apply", "lrcred_enabled": False, "lrcred_contact": None}  # fmt: skip
     assert lib.put("/api/v1/settings/lyrics", json={**settings, "write_sidecar": True}).status_code == 200
     north = by["Northern Lights"].id
     assert lib.post(f"/api/v1/tracks/{north}/lyrics/fetch").json()["source"] == "lrclib"

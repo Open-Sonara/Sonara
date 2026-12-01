@@ -269,7 +269,9 @@ function CardBody({ card, report }: { card: RewindCard; report: Pick<RewindRepor
       return (
         <>
           <Big>{sharePercent(card.alternative_share)}</Big>
-          <Line>of your listening went to covers, remixes, live recordings and other versions.</Line>
+          <Line>
+            of your {card.basis === "listening_time" ? "listening time" : "plays"} went to covers, remixes, live recordings and other versions.
+          </Line>
           <Line muted>
             Your favorite kind: {card.favorite_type.name.toLowerCase()} ({plural(card.favorite_type.plays, "play")}).
           </Line>
@@ -281,6 +283,22 @@ function CardBody({ card, report }: { card: RewindCard; report: Pick<RewindRepor
         <TrackHero track={card.track}>
           <Line muted>
             {plural(card.plays, "play")}: {card.type === "top_cover" ? "the cover you played most." : "the original recording you played most."}
+          </Line>
+        </TrackHero>
+      ) : null;
+    case "favorite_cover_artist":
+      return (
+        <ArtistHero artist={card.artist}>
+          <Line muted>
+            {plural(card.plays, "play")} of {plural(card.covers, "cover")} they performed: the covers you played most.
+          </Line>
+        </ArtistHero>
+      );
+    case "favorite_remix":
+      return card.track ? (
+        <TrackHero track={card.track}>
+          <Line muted>
+            {plural(card.plays, "play")}: the remix you played most{card.remixers.length > 0 ? `, remixed by ${card.remixers.join(", ")}` : ""}.
           </Line>
         </TrackHero>
       ) : null;
@@ -296,8 +314,16 @@ function CardBody({ card, report }: { card: RewindCard; report: Pick<RewindRepor
         <>
           <Big>{card.title}</Big>
           <Line>
-            {card.original_artist ? `by ${card.original_artist} ` : ""}has {plural(card.count, "version")} in the library, more than any other song.
+            {card.original_artist ? `by ${card.original_artist}: ` : ""}
+            {card.played === undefined
+              ? `${plural(card.count, "version")} in the library, more than any other song.`
+              : `you played or liked ${plural(card.count, "version")} of it, more than of any other song.`}
           </Line>
+          {card.played !== undefined && (
+            <Line muted>
+              {plural(card.played, "version")} played{card.liked ? `, ${plural(card.liked, "version")} liked` : ""}.
+            </Line>
+          )}
         </>
       );
     default:

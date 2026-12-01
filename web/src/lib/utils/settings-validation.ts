@@ -36,6 +36,9 @@ export function validateLibrarySettings(value: LibrarySettings): FieldErrors {
   if (value.enrichment.enabled && value.enrichment.providers.length === 0) {
     errors["enrichment.providers"] = "Choose at least one source, or turn enrichment off.";
   }
+  // Phase 33: the folders of version types are checked like the organization template.
+  const badVersion = Object.entries(value.version_templates ?? {}).find(([, t]) => t.trim() && validateOrganizationTemplate(t));
+  if (badVersion) errors.version_templates = `${badVersion[0]}: ${validateOrganizationTemplate(badVersion[1])}`;
   return errors;
 }
 

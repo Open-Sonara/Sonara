@@ -250,11 +250,15 @@ class _Pool:
                 credits: dict[uuid.UUID, list[str]] = defaultdict(list)
                 track_ids = list({t for t, _, _, _ in daily})
                 for start in range(0, len(track_ids), 1000):
+                    # credited like artist statistics: a nightcore edit counts for its original performers
+                    credited = stats.credited_artists(
+                        select(Track.id).where(Track.id.in_(track_ids[start : start + 1000]))
+                    )
                     for track_id, name in self.db.execute(
-                        select(TrackArtist.track_id, Artist.name).join(Artist, Artist.id == TrackArtist.artist_id)
-                        .where(TrackArtist.track_id.in_(track_ids[start : start + 1000]),
-                               TrackArtist.role.in_(stats.ARTIST_ROLES))
-                    ).all():  # fmt: skip
+                        select(credited.c.track_id, Artist.name).join(
+                            Artist, Artist.id == credited.c.artist_id
+                        )
+                    ).all():
                         credits[track_id].append(name)
                 for track_id, day, plays, ms in daily:
                     for name in dict.fromkeys(credits.get(track_id, [])):
@@ -509,11 +513,14 @@ def _first_plays(pool: _Pool, variant: str) -> dict[str, tuple[str, datetime, st
             if times:
                 out[key] = (item.label, min(times), item.core)
         return out
+    ever = stats.credited_artists(
+        select(ListeningEvent.track_id).where(*conds)
+    )  # as artist statistics credit them
     rows = pool.db.execute(
         select(Artist.name, func.min(ListeningEvent.started_at))
-        .join(TrackArtist, TrackArtist.artist_id == Artist.id)
-        .join(ListeningEvent, ListeningEvent.track_id == TrackArtist.track_id)
-        .where(*conds, TrackArtist.role == "primary")
+        .join(ever, ever.c.artist_id == Artist.id)
+        .join(ListeningEvent, ListeningEvent.track_id == ever.c.track_id)
+        .where(*conds)
         .group_by(Artist.id, Artist.name)
     ).all()
     for name, first in rows:

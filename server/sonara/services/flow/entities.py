@@ -23,7 +23,11 @@ kinds and their keys:
   version_tags, available / exists_locally, library {id, name}, library_root_id, codec, bitrate (kbps),
   sample_rate (Hz), bit_depth, file_size (bytes), lossless, audio_quality (:func:`audio_quality`); lazily: bpm,
   key ("A minor"), camelot, energy, danceability, moods, activities, languages, tags, version_types, subgenres,
-  genre_family, is_version, original_exists, original_track_id, has_music_video, has_duplicates, album_complete,
+  genre_family, is_version, original_exists, original_track_id, composition_id (its song: the composition it has a
+  confirmed link to), composition_versions (recordings with a confirmed link to that song, itself included),
+  relationship_confidence (0-100: the most confident of its relationships that weren't rejected),
+  related_available (another recording of the same song, the one it was made from or one made from it, can be
+  played), has_music_video, has_duplicates, album_complete,
   playlist_ids, missing_metadata, fingerprint_confidence, metadata_confidence (0-100), and the owner's listening:
   play_count, skip_count, last_played, listened_time (s), favorite, rating, top_artist. For system workflows the
   listening values are server totals (rating: the average; favorite: liked by anyone). Sonara Storage, lazily:
@@ -397,6 +401,7 @@ def _track_lazy(db: Session, track: Track, audio: AudioFile | None, genre_ids: l
 
     moods = _once(lambda: _moods(db, tid))
     versions = _once(lambda: _version_info(db, track))
+    relations = _once(lambda: _relations(db, track))
     stats = _once(lambda: _listening(db, tid, viewer))
 
     def genre_family() -> list[str]:
@@ -443,6 +448,10 @@ def _track_lazy(db: Session, track: Track, audio: AudioFile | None, genre_ids: l
         "is_version": lambda: versions()[0],
         "original_exists": lambda: versions()[1],
         "original_track_id": lambda: versions()[2],
+        "composition_id": lambda: relations()["composition_id"],
+        "composition_versions": lambda: relations()["composition_versions"],
+        "relationship_confidence": lambda: relations()["relationship_confidence"],
+        "related_available": lambda: relations()["related_available"],
         "has_music_video": has_music_video,
         "has_duplicates": has_duplicates,
         "album_complete": lambda: _album_complete(db, track.album),
@@ -528,6 +537,35 @@ def _version_info(db: Session, track: Track) -> tuple[bool, bool | None, str | N
         return False, None, None
     original = info.original
     return True, not info.original_missing, str(original.id) if original is not None else None
+
+
+def _relations(db: Session, track: Track) -> dict[str, Any]:
+    """Its song (confirmed link), how many recordings that song has (confirmed links, itself included), the most
+    confident relationship that wasn't rejected (0-100), and whether a related recording can be played."""
+    from sonara.models import RecordingRelationship as Rel
+    from sonara.services import statistics
+
+    works = statistics.confirmed_compositions(db, [track.id]).get(track.id, [])
+    composition = works[0] if works else None
+    count = (
+        int(db.scalar(select(func.count(func.distinct(Rel.track_id))).where(
+            Rel.composition_id == composition, Rel.kind == "recording_of", Rel.status == "confirmed")) or 0)
+        if composition is not None else None
+    )  # fmt: skip
+    live = Rel.status != "rejected"
+    best = db.scalar(select(func.max(Rel.confidence)).where(
+        live, (Rel.track_id == track.id) | (Rel.related_track_id == track.id)))  # fmt: skip
+    songs = select(Rel.composition_id).where(Rel.track_id == track.id, Rel.kind == "recording_of", live)
+    related = (
+        select(Rel.track_id).where(Rel.composition_id.in_(songs), Rel.kind == "recording_of", live)
+        .union(select(Rel.related_track_id).where(Rel.track_id == track.id, Rel.kind == "derived_from", live),
+               select(Rel.track_id).where(Rel.related_track_id == track.id, Rel.kind == "derived_from", live))
+    )  # fmt: skip
+    available = db.scalar(select(exists().where(Track.id.in_(related), Track.id != track.id,
+                                                Track.available.is_(True))))  # fmt: skip
+    return {"composition_id": str(composition) if composition else None, "composition_versions": count,
+            "relationship_confidence": round(best * 100) if best is not None else None,
+            "related_available": bool(available)}  # fmt: skip
 
 
 def _album_complete(db: Session, album: Album | None) -> bool | None:

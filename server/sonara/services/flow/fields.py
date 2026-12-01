@@ -194,6 +194,12 @@ for _id, _label, _key in (
 ):
     _track_field(_id, _label, LIBRARY, "boolean", _key)
 _track_field(
+    "track.related_available", "Related recording is available", LIBRARY, "boolean", "related_available"
+)
+_track_field("track.composition_versions", "Versions of its song", LIBRARY, "number", "composition_versions")
+_track_field("track.relationship_confidence", "Relationship confidence (%)", LIBRARY, "number",
+             "relationship_confidence")  # fmt: skip
+_track_field(
     "track.playlist_ids", "Track belongs to playlist", LIBRARY, "list", "playlist_ids", entity="playlist"
 )
 _track_field(

@@ -4,6 +4,12 @@ Matching tracks are materialized as ordinary playlist entries, so playback, shar
 any playlist. A smart playlist is marked *dirty* when the library or its metadata changes, and when its
 owner listens, likes or rates something; dirty playlists refresh in the background within a few minutes and
 right away when opened. Every playlist also refreshes on a schedule (every six hours).
+
+The owner's version preferences apply unless the rules use ``version_type``: excluded versions stay out, and when
+the playlist would hold several recordings of one composition (confirmed links) of which one is the preferred kind
+(``prefer_types``, or the original with ``prefer_original``), only the preferred one is kept. A shuffled playlist
+(sort ``random``) keeps versions of one composition apart when the owner turned on ``separate_versions``, as the
+players' shuffle does.
 """
 
 from __future__ import annotations
@@ -64,32 +70,106 @@ class Evaluation:
 
 
 def evaluate(db: Session, owner_id: uuid.UUID, config: Config, seed: int) -> Evaluation:
+    from sonara.services.versions import prefs as version_prefs
+
     condition = rule_engine.compile_rules(db, config.rules, owner_id)
     base = select(Track.id, Track.duration_ms).where(Track.available.is_(True), condition)
-    if not rule_engine.mentions(config.rules, "version_type"):
+    prefs = version_prefs.load(db, owner_id)
+    versions_ruled = rule_engine.mentions(config.rules, "version_type")
+    if not versions_ruled:
         # The owner's excluded versions stay out unless the rules ask for versions explicitly.
-        from sonara.services.versions import prefs as version_prefs
-
-        excluded = version_prefs.exclusion_filter(version_prefs.load(db, owner_id))
+        excluded = version_prefs.exclusion_filter(prefs)
         if excluded is not None:
             base = base.where(excluded)
     matched = int(db.scalar(select(func.count()).select_from(base.subquery())) or 0)
     cap = min(config.limit_tracks or MAX_TRACKS, MAX_TRACKS)
-    rows = db.execute(
-        base.order_by(*rule_engine.sort_columns(config.sort, config.sort_direction, owner_id, seed)).limit(
-            cap
-        )
-    ).all()
+    prefer = not versions_ruled and prefs.mode in ("prefer_types", "prefer_original")
+    ordered = base.order_by(*rule_engine.sort_columns(config.sort, config.sort_direction, owner_id, seed))
+    # With a preference, some recordings may give way to a preferred version: read further than the cap.
+    rows = db.execute(ordered.limit(MAX_TRACKS if prefer else cap)).all()
+    durations = {track_id: duration or 0 for track_id, duration in rows}
+    order = [track_id for track_id, _ in rows]
+    if prefer:
+        order = prefer_versions(db, order, prefs)
     ids: list[uuid.UUID] = []
     total = 0
     budget = config.limit_minutes * 60_000 if config.limit_minutes else None
-    for track_id, duration in rows:
-        length = duration or 0
+    for track_id in order[:cap]:
+        length = durations[track_id]
         if budget is not None and ids and total + length > budget:
             break
         ids.append(track_id)
         total += length
+    if config.sort == "random" and prefs.separate_versions:
+        ids = spread_versions(db, ids)
     return Evaluation(ids, matched, total)
+
+
+def prefer_versions(db: Session, track_ids: list[uuid.UUID], prefs: Any) -> list[uuid.UUID]:
+    """Where several recordings of one composition (confirmed links) are listed and at least one is of a kind the
+    owner prefers, keep only the preferred one (at the first one's place); other recordings stay as they are."""
+    from sonara.services import statistics as stats
+    from sonara.services.versions.service import active_types
+
+    works = stats.confirmed_compositions(db, track_ids)
+    groups: dict[uuid.UUID, list[uuid.UUID]] = {}
+    for track_id in track_ids:
+        for work in works.get(track_id, [])[:1]:  # a mashup is grouped with the first song it performs
+            groups.setdefault(work, []).append(track_id)
+    crowded = {work: ids for work, ids in groups.items() if len(ids) > 1}
+    if not crowded:
+        return track_ids
+    types = active_types(db, [t for ids in crowded.values() for t in ids])
+    chosen: dict[uuid.UUID, uuid.UUID] = {}
+    for work, ids in crowded.items():
+        ranks = {t: prefs.rank(types.get(t, []))[0] for t in ids}
+        best = min(ranks.values())
+        if (prefs.mode == "prefer_types" and best >= len(prefs.preferred_types)) or (
+            prefs.mode == "prefer_original" and best != 0
+        ):
+            continue  # none of them is the preferred kind: keep them all
+        chosen[work] = min(ids, key=lambda t: (ranks[t], ids.index(t)))
+    member_of = {t: work for work in chosen for t in crowded[work]}
+    out: list[uuid.UUID] = []
+    placed: set[uuid.UUID] = set()
+    for track_id in track_ids:
+        group = member_of.get(track_id)
+        if group is None:
+            out.append(track_id)
+        elif group not in placed:  # the preferred one takes the place of the first recording listed
+            placed.add(group)
+            out.append(chosen[group])
+    return out
+
+
+def spread_versions(db: Session, track_ids: list[uuid.UUID], gap: int = 8) -> list[uuid.UUID]:
+    """The shuffle rule of the players (``spreadVersions`` in the web app): recordings of one composition at least
+    ``gap`` places apart where possible, nothing dropped. Compositions as tracks carry them (``composition_id``)."""
+    from sonara.services.versions.service import primary_compositions
+
+    works = primary_compositions(db, track_ids)
+    if len(set(works.values())) == len(works):
+        return track_ids
+    out: list[uuid.UUID] = []
+    last: dict[uuid.UUID, int] = {}
+    pending = list(track_ids)
+    while pending:
+        pos = len(out)
+        pick, best = 0, -1
+        for i, track_id in enumerate(pending):
+            work = works.get(track_id)
+            at = last.get(work) if work is not None else None
+            if at is None or pos - at >= gap:
+                pick = i
+                break
+            if pos - at > best:
+                pick, best = i, pos - at
+        track_id = pending.pop(pick)
+        work = works.get(track_id)
+        if work is not None:
+            last[work] = pos
+        out.append(track_id)
+    return out
 
 
 def _config(sp: SmartPlaylist) -> Config:

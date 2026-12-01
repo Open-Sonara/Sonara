@@ -287,6 +287,26 @@
       "scope": "system",
       "needs": "library:read"
     },
+    "track.alternative_imported": {
+      "scope": "system",
+      "needs": "library:read"
+    },
+    "track.original_discovered": {
+      "scope": "system",
+      "needs": "library:read"
+    },
+    "track.alternative_version_discovered": {
+      "scope": "system",
+      "needs": "library:read"
+    },
+    "track.relationship_established": {
+      "scope": "system",
+      "needs": "library:read"
+    },
+    "track.relationship_review_requested": {
+      "scope": "system",
+      "needs": "library:read"
+    },
     "album.added": {
       "scope": "system",
       "needs": "library:read"

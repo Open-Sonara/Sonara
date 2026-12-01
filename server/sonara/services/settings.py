@@ -126,7 +126,12 @@ class EnrichmentSettings(_Group):
 
 
 class LibrarySettings(_Group):
+    """``version_templates`` maps a version type's slug to the folder template its recordings use (organizing,
+    downloads and the Inbox), e.g. ``{"nightcore": "{original_artist}/Nightcore/{title}"}``; the track's main version
+    type picks it. Everything else keeps ``organization_template`` (or the library's own template)."""
+
     organization_template: str = "{album_artist}/{album}/{disc_track} - {title}"
+    version_templates: dict[str, str] = Field(default_factory=dict, max_length=50)
     excluded_patterns: list[str] = Field(
         default_factory=lambda: ["**/.*", "**/@eaDir/**", "**/#recycle/**", "**/#snapshot/**"],
         max_length=100,
@@ -137,6 +142,21 @@ class LibrarySettings(_Group):
     @classmethod
     def _template(cls, value: str) -> str:
         return validate_template(value)
+
+    @field_validator("version_templates")
+    @classmethod
+    def _version_templates(cls, value: dict[str, str]) -> dict[str, str]:
+        cleaned: dict[str, str] = {}
+        for slug, template in value.items():
+            if not re.fullmatch(r"[a-z0-9_]{1,32}", slug):
+                raise ValueError(f"{slug!r}: a version type's slug (lower-case letters, digits and _)")
+            if template is None or not str(template).strip():
+                continue  # an empty template: that type uses the library's template
+            try:
+                cleaned[slug] = validate_template(str(template))
+            except ValueError as exc:
+                raise ValueError(f"{slug}: {exc}") from exc
+        return cleaned
 
     @field_validator("excluded_patterns")
     @classmethod
@@ -267,6 +287,10 @@ class AnalysisSettings(_Group):
     max_minutes: int = Field(default=15, ge=1, le=60)
 
 
+LyricsProvider = Literal["embedded", "sidecar", "lrclib", "lrcred", "retimed"]
+LYRICS_PROVIDERS: tuple[LyricsProvider, ...] = ("embedded", "sidecar", "lrclib", "lrcred", "retimed")
+
+
 class LyricsSettings(_Group):
     """Lyrics come from tags and ``.lrc`` files first; LRCLIB fills the gaps. Everything is stored locally.
 
@@ -274,6 +298,14 @@ class LyricsSettings(_Group):
     saves fetched synced lyrics as a ``.lrc`` next to the audio, in managed library roots only. ``sharing`` lets
     people with ``lyrics.share`` publish lyrics to LRCLIB and report wrong ones (off by default: it's public and
     permanent).
+
+    ``provider_order`` (Phase 33) ranks where lyrics come from: synced lyrics always beat plain text, and among them
+    the earlier source wins (word timings beat line timings within a source, and within the file's tags and its
+    ``.lrc`` file when they're next to each other). ``retimed`` is a speed edit's original lyrics retimed to it (the
+    original's stored lyrics when it's in the library, else its LRCLIB lyrics). ``retimed_lyrics``: ``apply`` keeps
+    them automatically when the edit has no synced lyrics of its own; ``suggest`` only offers them in the lyrics
+    chooser. ``lrcred_enabled`` also asks lrc.red (off by default); its terms ask for a contact email address in
+    every request (``lrcred_contact``), and lrc.red is credited and linked wherever its lyrics are shown.
     """
 
     lrclib_enabled: bool = True
@@ -281,6 +313,31 @@ class LyricsSettings(_Group):
     write_sidecar: bool = False
     # People with ``lyrics.share`` may publish lyrics to LRCLIB (public, permanent) and report wrong ones.
     sharing: bool = False
+    provider_order: list[LyricsProvider] = Field(default_factory=lambda: list(LYRICS_PROVIDERS))
+    retimed_lyrics: Literal["apply", "suggest"] = "apply"
+    lrcred_enabled: bool = False
+    lrcred_contact: str | None = Field(default=None, max_length=200)
+
+    @field_validator("provider_order")
+    @classmethod
+    def _order(cls, value: list[str]) -> list[str]:
+        if len(set(value)) != len(value):
+            raise ValueError("each source may appear only once")
+        missing = [p for p in LYRICS_PROVIDERS if p not in value]
+        return [*value, *missing]  # sources left out go last, in their usual order
+
+    @model_validator(mode="after")
+    def _lrcred(self) -> LyricsSettings:
+        from sonara.providers.metadata.lrcred import valid_contact
+
+        self.lrcred_contact = (self.lrcred_contact or "").strip() or None
+        if self.lrcred_contact is not None and not valid_contact(self.lrcred_contact):
+            raise ValueError("lrcred_contact: enter an email address lrc.red can reach you at")
+        if self.lrcred_enabled and self.lrcred_contact is None:
+            raise ValueError(
+                "lrcred_contact: lrc.red asks every app for a contact email address; enter one first"
+            )
+        return self
 
 
 class SubscriptionSettings(_Group):

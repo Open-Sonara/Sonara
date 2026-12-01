@@ -34,12 +34,12 @@ export const TEMPLATE_PLACEHOLDER_HELP: Record<TemplatePlaceholder, string> = {
   title: "Track title (required)",
   recording_id: "MusicBrainz recording ID",
   version_type: "Version type, like Nightcore or Live (empty for originals, so a {version_type}/ folder disappears)",
-  original_artist: "The original artist of a cover or edit",
+  original_artist: "The original artist of a cover or edit (from its song, or the recording it was made from)",
   original_title: "The original song title of a cover or edit",
-  performing_artist: "Who performs this recording",
+  performing_artist: "Who performs this recording (for a nightcore or sped-up edit, the original performers)",
   remix_artist: "The remixer",
   editor: "Who made the edit (nightcore, sped up…)",
-  composition_id: "Sonara song id shared by every version of a song",
+  composition_id: "The song’s MusicBrainz work id (else Sonara’s song id), shared by every version with a confirmed link",
 };
 
 export interface TemplateSample {
@@ -82,6 +82,18 @@ export const DEFAULT_TEMPLATE_SAMPLE: TemplateSample = {
   editor: "",
   composition_id: "0b9e6f52-2c55-4c1e-9d0a-5d1f4a7c2e10",
   extension: "flac",
+};
+
+/** A sample version (a nightcore edit) for previewing the templates of version types. */
+export const VERSION_TEMPLATE_SAMPLE: TemplateSample = {
+  ...DEFAULT_TEMPLATE_SAMPLE,
+  artist: "Edit Channel",
+  title: "Title (Nightcore)",
+  version_type: "Nightcore",
+  original_artist: "Original Artist",
+  original_title: "Title",
+  performing_artist: "Original Artist",
+  editor: "Edit Channel",
 };
 
 const PLACEHOLDER_RE = /\{([^{}]*)\}/g;

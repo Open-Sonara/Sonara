@@ -46,7 +46,9 @@ def lines_of(lrc: str | None) -> list[LyricLine]:
 class LyricsOut(Schema):
     track_id: uuid.UUID
     status: str  # unknown | found | none | instrumental | error
-    source: str | None  # user | embedded | sidecar | lrclib
+    source: str | None  # user | embedded | sidecar | lrclib | lrcred | lrclib_original | retimed
+    # lrc.red lyrics: the song's page there (lrc.red's terms ask apps to credit and link it wherever it's shown)
+    source_url: str | None = None
     synced: bool
     word_synced: bool
     lines: list[LyricLine]
@@ -86,8 +88,11 @@ class LyricsOut(Schema):
                        plain=None, lrc=None, language=None, offset_ms=0, locked=False, fetched_at=None,
                        next_retry_at=None, error=None, lookup=lookup)  # fmt: skip
         out = lines_of(row.synced_lrc)
+        from sonara.providers.metadata import lrcred
+
+        url = lrcred.page_url(row.provider_id) if row.source == service.LRCRED and row.provider_id else None
         return cls(
-            track_id=track.id, status=row.status, source=row.source, synced=bool(out),
+            track_id=track.id, status=row.status, source=row.source, source_url=url, synced=bool(out),
             word_synced=any(line.words for line in out), lines=out, plain=row.plain_text,
             lrc=row.synced_lrc, language=row.language, offset_ms=row.offset_ms, locked=row.locked,
             fetched_at=row.fetched_at, next_retry_at=row.next_retry_at, error=row.error, lookup=lookup,
@@ -106,8 +111,10 @@ class OffsetIn(Schema):
 
 
 class CandidateOut(Schema):
-    id: str  # current | embedded | sidecar | lrclib:<id>
-    source: str  # lrclib | embedded | sidecar; for current, the stored source (user | lrclib | ...)
+    id: str  # current | embedded | sidecar | lrclib:<id> | lrcred:<isrc> | retimed:library | retimed:lrclib:<id>
+    source: (
+        str  # lrclib | lrcred | embedded | sidecar | retimed | lrclib_original; current: the stored source
+    )
     current: bool
     provider_id: str | None
     title: str | None  # as LRCLIB has them (null for the file's own lyrics)
@@ -125,6 +132,12 @@ class CandidateOut(Schema):
     lrc: str | None
     offset_ms: int  # the stored timing correction (current only)
     locked: bool  # current only: a hand edit or an earlier choice
+    ratio: float | None = (
+        None  # retimed: how much faster (above 1) or slower the edit plays than its original
+    )
+    ratio_basis: str | None = None  # retimed: bpm | duration
+    original_track_id: str | None = None  # retimed from the original in the library
+    link: str | None = None  # lrc.red: the song's page there
 
     @classmethod
     def of(cls, c: lyrics_candidates.Candidate) -> CandidateOut:
@@ -133,7 +146,8 @@ class CandidateOut(Schema):
                    artist=c.artist, album=c.album, duration_ms=c.duration_ms, duration_match=c.duration_match,
                    signature=c.signature, kind=c.kind, synced=bool(lines),
                    word_synced=any(line.words for line in lines), instrumental=c.instrumental, lines=lines,
-                   plain=c.plain, lrc=c.lrc, offset_ms=c.offset_ms, locked=c.locked)  # fmt: skip
+                   plain=c.plain, lrc=c.lrc, offset_ms=c.offset_ms, locked=c.locked, ratio=c.ratio,
+                   ratio_basis=c.ratio_basis, original_track_id=c.original_track_id, link=c.link)  # fmt: skip
 
 
 class CandidatesOut(Schema):
@@ -142,6 +156,8 @@ class CandidatesOut(Schema):
     items: list[CandidateOut]
     lrclib: str  # ok | disabled | not_searched | unavailable | error
     lrclib_error: str | None
+    lrcred: str = "disabled"  # the same states, for lrc.red
+    lrcred_error: str | None = None
 
 
 class ChooseIn(Schema):
@@ -192,7 +208,8 @@ def get_lyrics(track_id: uuid.UUID, db: DB, user: Viewer) -> LyricsOut:
 def fetch_lyrics(
     track_id: uuid.UUID, db: DB, user: Viewer, force: Annotated[bool, Query()] = False
 ) -> LyricsOut:
-    """Look the track up on LRCLIB now. Without ``force`` (editors only) the retry schedule is respected."""
+    """Look the track up now (LRCLIB, and lrc.red when it's on). Without ``force`` (editors only) the retry schedule
+    is respected."""
     track = browse.get_track(db, track_id)
     if force and not user.has_permission("metadata.edit"):
         raise Forbidden("You do not have permission to do that.", details={"missing": ["metadata.edit"]})
@@ -231,7 +248,7 @@ def list_candidates(
     found = lyrics_candidates.list_for(db, track, refresh=refresh)
     return CandidatesOut(track_id=track.id, duration_ms=track.duration_ms,
                          items=[CandidateOut.of(c) for c in found.items], lrclib=found.lrclib,
-                         lrclib_error=found.lrclib_error)  # fmt: skip
+                         lrclib_error=found.lrclib_error, lrcred=found.lrcred, lrcred_error=found.lrcred_error)  # fmt: skip
 
 
 @router.post(
