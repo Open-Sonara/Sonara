@@ -36,7 +36,9 @@ export default defineConfig({
     },
     {
       name: "desktop",
-      testMatch: /(auth|admin|activity|library|playlists|imports|downloads|subscriptions|integrations|metadata|review|smart|discovery|lyrics|connect|sharing|stats|security|administration|a11y|offline|operations|recognition|inbox|rewind|developer|services|videos|workspace|versions|modules|compilations|external-discovery|module-directory|microphone|themes|customize|module-components|theme-registry|demo|player-bar|flow|flow-runs|flow-logic|flow-ecosystem|service-keys|storage-settings|storage-ops)\.spec\.ts/,
+      // Every spec except the setup wizard and the phone layouts (a list of names here once left new specs out).
+      testMatch: /\.spec\.ts$/,
+      testIgnore: [/setup-wizard\.spec\.ts$/, /(mobile-layout|layout-regression)\.spec\.ts$/],
       dependencies: ["setup"],
       use: { ...devices["Desktop Chrome"] },
     },
