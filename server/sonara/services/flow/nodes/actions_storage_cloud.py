@@ -388,11 +388,12 @@ class DisablePrefetching(_StorageAction):
 class SuspendCloudPlayback(_StorageAction):
     type = "action.storage.suspend_cloud_playback"
     label = "Suspend cloud playback"
-    description = "Stops streaming from cloud storage for everyone: playback uses local copies and the cache " \
-                  "instead, and files stay in the library (nothing is marked missing). It shows under Usage " \
-                  "protection, where an administrator can lift it."  # fmt: skip
+    description = "Stops streaming from cloud storage (one location, or all of them) for everyone: playback uses " \
+                  "local copies and the cache instead, and files stay in the library (nothing is marked missing). " \
+                  "It shows under Usage protection, where an administrator can lift it."  # fmt: skip
     icon = "cloud-off"
     fields = (
+        Field("location_id", "Storage location", "storage_location", help="Empty: every remote location."),
         Field("hours", "For (hours)", "number", default=0, min=0, max=24 * 30, expressions=False,
               help="0: 30 days, the longest a suspension lasts (resuming ends it sooner)."),
         Field("reason", "Reason", "text", default=""),
@@ -408,18 +409,25 @@ class SuspendCloudPlayback(_StorageAction):
         )
 
     def describe(self, ctx: RunContext, config: dict[str, Any]) -> str:
-        return "Suspend playback from cloud storage"
+        where = (
+            _location_name(ctx, config.get("location_id")) if config.get("location_id") else "cloud storage"
+        )
+        return f"Suspend playback from {where}"
 
     def run(self, ctx: RunContext, config: dict[str, Any]) -> NodeResult:
         from sonara.services.storage import automation
 
         suspend = automation.require_function("protection", "suspend_cloud_playback", "Usage protection")
+        location = (
+            _location(ctx, config.get("location_id"), enabled=False) if config.get("location_id") else None
+        )
         hours = float(config.get("hours") or 0)
         minutes = min(43_200, max(1, round(hours * 60))) if hours else 43_200
         until = utcnow() + timedelta(minutes=minutes)
         reason = str(config.get("reason") or f"workflow “{ctx.workflow.name}”")[:300]
         with service_errors():
-            suspend(ctx.db, minutes=minutes, reason=reason, actor=None, source="flow")
+            suspend(ctx.db, minutes=minutes, reason=reason, actor=None, source="flow",
+                    location_id=location.id if location else None)  # fmt: skip
         return NodeResult(output={"until": until.isoformat()})
 
 
@@ -427,10 +435,10 @@ class SuspendCloudPlayback(_StorageAction):
 class ResumeCloudPlayback(_StorageAction):
     type = "action.storage.resume_cloud_playback"
     label = "Resume cloud playback"
-    description = "Ends every suspension of cloud playback (made by a workflow, an administrator or the " \
-                  "detector). The budget's emergency suspension stays until the budget allows playback again."  # fmt: skip
+    description = "Ends suspensions of cloud playback for everyone (one location's, or all of them), whoever made " \
+                  "them. The budget's emergency suspension stays until the budget allows playback again."  # fmt: skip
     icon = "cloud"
-    fields = ()
+    fields = (Field("location_id", "Storage location", "storage_location", help="Empty: every location."),)
     produces = (Produced("resumed", "boolean", "Resumed"),)
 
     def availability(self, db: Session, user: User | None) -> tuple[bool, str | None]:
@@ -442,14 +450,20 @@ class ResumeCloudPlayback(_StorageAction):
         )
 
     def describe(self, ctx: RunContext, config: dict[str, Any]) -> str:
-        return "Resume playback from cloud storage"
+        where = (
+            _location_name(ctx, config.get("location_id")) if config.get("location_id") else "cloud storage"
+        )
+        return f"Resume playback from {where}"
 
     def run(self, ctx: RunContext, config: dict[str, Any]) -> NodeResult:
         from sonara.services.storage import automation
 
         resume = automation.require_function("protection", "resume_cloud_playback", "Usage protection")
+        location = (
+            _location(ctx, config.get("location_id"), enabled=False) if config.get("location_id") else None
+        )
         with service_errors():
-            lifted = resume(ctx.db, actor=None)
+            lifted = resume(ctx.db, actor=None, location_id=location.id if location else None)
         return NodeResult(output={"resumed": bool(lifted)})
 
 

@@ -364,7 +364,8 @@ def test_playback_events(emitted: Emitted, listening: None, lib: dict[str, Any],
     owner = uuid.UUID(lib["me"])
     assert listen(admin, lib["city"], "skip-1", 4_000)["skipped"] is True
     assert of(emitted, "playback.skipped") == [
-        {"track_id": lib["city"], "event_id": "skip-1", "played_ms": 4000}
+        # Phase 34: where the client is (the test client's address isn't one: it counts as remote)
+        {"track_id": lib["city"], "event_id": "skip-1", "played_ms": 4000, "network": "remote"}
     ]
     assert [u for kind, _, u in emitted if kind == "playback.skipped"] == [owner]
 

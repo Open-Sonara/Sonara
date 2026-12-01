@@ -468,6 +468,27 @@ def test_the_budget_suspension_from_metering_suspends_cloud_playback(
     assert stream(admin, library["Bravo"]).status_code == 200  # this server's own files keep playing
 
 
+def test_a_suspension_of_one_location_stops_only_that_locations_copies(
+    admin: ApiClient, library: dict[str, str], cloud: dict[str, Any], db: Session
+) -> None:
+    from sonara.services.storage import protection
+
+    to_cloud(db, cloud, library["Alpha"])
+    location_id = uuid.UUID(cloud["location"]["id"])
+    protection.suspend_cloud_playback(db, minutes=30, reason="test", source="flow", location_id=location_id)
+    protection.suspend_cloud_playback(db, minutes=30, reason="another location", source="flow",
+                                      location_id=uuid.uuid4())  # fmt: skip
+    db.commit()
+    enforce.invalidate()
+    refused = stream(admin, library["Alpha"]).json()["error"]
+    assert refused["code"] == "cloud_playback_suspended" and refused["details"]["location_id"] == str(location_id)
+    assert stream(admin, library["Bravo"]).status_code == 200  # this server's own files keep playing
+    assert protection.resume_cloud_playback(db, location_id=location_id) == 1
+    db.commit()
+    enforce.invalidate()
+    assert stream(admin, library["Alpha"]).status_code in (200, 206, 307)
+
+
 # --- /stream-info and the API -------------------------------------------------------------------------------------------
 
 

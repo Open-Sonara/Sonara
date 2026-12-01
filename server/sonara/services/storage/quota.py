@@ -937,6 +937,15 @@ def decide(
         return _deny("prefetch_disabled", "Prefetching is turned off for your account right now.", delivery=delivery,
                      prefetch_allowed=False)  # fmt: skip
     provider_id = location.provider_id if location is not None else None
+    held = (
+        protection.location_suspension(db, location.id, user.id if user is not None else None)
+        if is_cloud and location is not None
+        else None
+    )
+    if held is not None and location is not None:
+        return _deny("cloud_suspended", f"Cloud playback from {location.name} is suspended right now.",
+                     delivery=delivery, prefer_local=True, prefetch_allowed=prefetch_allowed,
+                     details={"until": held.until.isoformat(), "reason": held.reason, "location_id": str(location.id)})  # fmt: skip
     if is_cloud and (
         account.cloud_suspended is not None or protection.budget_suspended(db, provider_id=provider_id)
     ):

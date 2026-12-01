@@ -89,6 +89,15 @@ class ActiveAction:
     value: int | None
     until: datetime
     reason: str
+    location_id: uuid.UUID | None = None  # a cloud playback suspension of one storage location
+
+
+def _location_of(details: Any) -> uuid.UUID | None:
+    value = details.get("location_id") if isinstance(details, dict) else None
+    try:
+        return uuid.UUID(str(value)) if value else None
+    except ValueError:
+        return None
 
 
 _active: tuple[float, tuple[ActiveAction, ...]] | None = None
@@ -104,7 +113,8 @@ def active(db: Session) -> tuple[ActiveAction, ...]:
     now = utcnow()
     rows = db.scalars(select(StorageProtectiveAction).where(
         StorageProtectiveAction.lifted_at.is_(None), StorageProtectiveAction.until > now))  # fmt: skip
-    found = tuple(ActiveAction(r.id, r.user_id, r.action, r.value, r.until, r.reason) for r in rows)
+    found = tuple(ActiveAction(r.id, r.user_id, r.action, r.value, r.until, r.reason, _location_of(r.details))
+                  for r in rows)  # fmt: skip
     with _active_lock:
         _active = (time.monotonic(), found)
     return found
@@ -139,7 +149,7 @@ def state_for(db: Session, user_id: uuid.UUID | None) -> AccountState:
             continue
         if a.action == "restrict_account" and a.user_id is not None:
             restricted = a
-        elif a.action == "suspend_cloud":
+        elif a.action == "suspend_cloud" and a.location_id is None:
             suspended = suspended or a
         elif a.action == "force_proxy":
             force = True
@@ -279,21 +289,44 @@ def out(db: Session, row: StorageProtectiveAction) -> dict[str, Any]:
 
 def suspend_cloud_playback(
     db: Session, *, minutes: int, reason: str, actor: User | None = None, source: str = "admin",
-    user_id: uuid.UUID | None = None,
+    user_id: uuid.UUID | None = None, location_id: uuid.UUID | None = None,
 ) -> StorageProtectiveAction:  # fmt: skip
-    """Suspend cloud playback for everyone (or one account): cloud copies stop playing until ``minutes`` pass or
-    it's lifted; music on this server and in the cache keeps playing. For Sonara Flow's "suspend cloud playback"."""
+    """Suspend cloud playback for everyone (or one account), from every remote location or only ``location_id``:
+    those copies stop playing until ``minutes`` pass or it's lifted; music on this server and in the cache keeps
+    playing, and nothing is marked missing. For Sonara Flow's "suspend cloud playback"."""
+    details = {"location_id": str(location_id)} if location_id is not None else None
     return take(db, user_id=user_id, action="suspend_cloud", minutes=minutes, reason=reason, source=source,
-                actor=actor)  # fmt: skip
+                actor=actor, details=details)  # fmt: skip
 
 
-def resume_cloud_playback(db: Session, *, actor: User | None = None, user_id: uuid.UUID | None = None) -> int:
-    """Lift every active cloud playback suspension (everyone's, or one account's). Returns how many."""
+def location_suspension(
+    db: Session, location_id: uuid.UUID, user_id: uuid.UUID | None = None
+) -> ActiveAction | None:
+    """An active suspension of cloud playback from ``location_id`` (for everyone, or for ``user_id``)."""
+    now = utcnow()
+    for a in active(db):
+        if (a.action == "suspend_cloud" and a.location_id == location_id and a.until > now
+                and (a.user_id is None or a.user_id == user_id)):  # fmt: skip
+            return a
+    return None
+
+
+def resume_cloud_playback(
+    db: Session,
+    *,
+    actor: User | None = None,
+    user_id: uuid.UUID | None = None,
+    location_id: uuid.UUID | None = None,
+) -> int:
+    """Lift active cloud playback suspensions (everyone's, or one account's; of every location, or only those of
+    ``location_id``). Returns how many."""
     now = utcnow()
     rows = list(db.scalars(select(StorageProtectiveAction).where(
         StorageProtectiveAction.action == "suspend_cloud", StorageProtectiveAction.lifted_at.is_(None),
         StorageProtectiveAction.until > now,
         StorageProtectiveAction.user_id.is_(None) if user_id is None else StorageProtectiveAction.user_id == user_id)))  # fmt: skip
+    if location_id is not None:
+        rows = [r for r in rows if _location_of(r.details) == location_id]
     for row in rows:
         lift(db, row.id, actor=actor)
     return len(rows)

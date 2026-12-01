@@ -234,6 +234,12 @@ Music and other media can live on more than the server's own disks, while a reco
 - A missing originals collection with bulk review; stricter original validation with the earliest, best-known and direct source; links when an original arrives; reverse discovery with ranking, caps and loop guards; administrator defaults and caps; Other Versions grouped by kind.
 - Statistics and Rewind credit the performance; new Rewind cards; lyrics sources in a chosen order (lrc.red optional) and retimed suggestions; organization templates filled from credits; Sonara Flow triggers, conditions and actions for recording relationships.
 
+## Phase 34 — Completing §50.21 (hybrid storage, bandwidth and cost protection)
+- Network-aware routing (local listeners play local files, remote listeners get a cloud replica), stored streaming variants, lossless-only and remote quality preferences, media keys with 304s, a browser streaming cache and offline copies played from the device.
+- Transfer metering per user, device, media, purpose and delivery (direct links as estimates), provider pricing profiles, billing periods, budgets with warnings and an emergency suspension, billed charges, Cloud Usage.
+- Transfer allowances with atomic reservations and ordered fallbacks, simultaneous stream limits, rate limits, bounded proxying, protective actions and abnormal usage detection; an optional Cloudflare Worker gateway for strict limits on R2.
+- A background transfer manager (bandwidth, jobs, windows, pauses), videos and variants in replication, Sonara Flow nodes and eleven templates for bandwidth and costs.
+
 ## Demo mode
 `SONARA_DEMO_MODE` runs a public demo with temporary guest accounts that can't bring content in, take files out or change what other people see.
 
