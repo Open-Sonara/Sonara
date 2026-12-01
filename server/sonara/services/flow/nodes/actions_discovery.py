@@ -201,27 +201,46 @@ class FindVersions(NodeType):
     group = "Discovery"
     label = "Find covers, nightcore versions and remixes"
     description = "Other versions of the song: those in the library (recording relationships and version types) " \
-                  "and those Sonara's reverse discovery already found on music services for this track (the " \
-                  "track page's list). Sonara has no per-track service search for versions, so none is started."  # fmt: skip
+                  "and those Sonara's reverse discovery found on music services for this track (the track page's " \
+                  "list). With “Search the music services now” on, the enabled music services are searched for " \
+                  "this track's versions first (Sonara's reverse discovery search; nothing is downloaded). Library " \
+                  "items carry track_id (for Add to playlist), found ones recording_id (for Add to wishlist and " \
+                  "Queue acquisition)."  # fmt: skip
     icon = "copy"
     fields = (
         TRACK,
         Field("version_types", "Kinds", "multiselect", default=["cover", "nightcore", "remix"],
               options=_version_options(), expressions=False, help="Empty: every kind of version."),
         Field("source", "Where", "select", default="both", options=SOURCES, expressions=False),
+        Field("search", "Search the music services now", "boolean", default=False, expressions=False,
+              help="Off: only versions found earlier are listed. On: the services are searched first (it counts "
+                   "against the music services' limits)."),
+        Field("limit", "At most (searched now)", "number", default=10, min=1, max=50, expressions=False,
+              show_if={"field": "search", "equals": True}),
         AS_USER,
     )  # fmt: skip
     produces = (*LIST_PRODUCES, Produced("library_count", "number", "In the library"),
-                Produced("suggested_count", "number", "Found on music services"))  # fmt: skip
+                Produced("suggested_count", "number", "Found on music services"),
+                Produced("searched", "number", "Found by this search"))  # fmt: skip
     permission = "library.view"
-    idempotent = True
-    dry_run = "safe"  # reads the library and earlier suggestions only
+    idempotent = True  # suggestions are stored in the step's transaction; the searches only read
+    dry_run = "simulated"  # a dry run lists what's known without searching
+    lease_s = 900
 
     def check(self, config: dict[str, Any], scope: str) -> list[tuple[str | None, str]]:
         return _optional_person(config, scope)
 
     def describe(self, ctx: RunContext, config: dict[str, Any]) -> str:
-        return f"List other versions of {quote(title(ctx, config.get('track_id')))}"
+        name = quote(title(ctx, config.get("track_id")))
+        if config.get("search") and (config.get("source") or "both") != "library":
+            return f"Search the enabled music services for other versions of {name}, then list them"
+        return f"List other versions of {name}"
+
+    def simulate(self, ctx: RunContext, config: dict[str, Any]) -> NodeResult:
+        result = self.run(ctx, {**config, "search": False})
+        result.output = {"simulated": True, "would": self.describe(ctx, config), **result.output}
+        result.simulated = True
+        return result
 
     def run(self, ctx: RunContext, config: dict[str, Any]) -> NodeResult:
         from sonara.services.versions import detect, views
@@ -231,6 +250,15 @@ class FindVersions(NodeType):
         wanted = {str(v) for v in config.get("version_types") or []}
         source = config.get("source") or "both"
         user = _maybe_person(ctx, config)
+        searched = 0
+        if config.get("search") and source in ("services", "both"):
+            from sonara.services import demo
+
+            if ctx.owner is not None:
+                demo.refuse(ctx.owner, "shared_changes")
+            limit = max(1, min(50, int(config.get("limit") or 10)))
+            with service_errors():
+                searched = find_versions_on_services(ctx.db, found, user=user, limit=limit)
 
         def keep(kinds: list[str] | set[str]) -> bool:
             return not wanted or bool(wanted & set(kinds))
@@ -266,7 +294,26 @@ class FindVersions(NodeType):
                 slugs = sorted(detect.parse(rec.title).slugs) if rec is not None else []
                 if rec is not None and keep(slugs):
                     suggested.append(_recording_item(rec, version_types=slugs, candidate_id=str(c.id)))
-        return _result([*library, *suggested], library_count=len(library), suggested_count=len(suggested))
+        return _result(
+            [*library, *suggested],
+            library_count=len(library),
+            suggested_count=len(suggested),
+            searched=searched,
+        )
+
+
+def find_versions_on_services(db: Any, found: Track, *, user: User | None, limit: int) -> int:
+    """Search the enabled music services for other versions of ``found`` (reverse discovery's per-track search,
+    ``external_discovery.originals.find_versions``); what it finds is listed from ``discovery_candidates``. Returns
+    how many it found."""
+    from sonara.services.external_discovery import originals
+
+    finder = getattr(originals, "find_versions", None)
+    if finder is None:
+        raise StepError("unavailable", "Searching music services for a track's versions isn't available on this "
+                        "server.", retry=False)  # fmt: skip
+    result = finder(db, found, user=user, limit=limit)
+    return len(result) if isinstance(result, list | tuple) else int(result or 0)
 
 
 # --- music videos ------------------------------------------------------------------------------------------------

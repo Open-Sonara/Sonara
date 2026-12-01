@@ -57,6 +57,10 @@ ENTITY_PRODUCES: dict[str, tuple[tuple[str, str, str], ...]] = {
               ("audio_quality", "text", "audio quality"), ("exists_locally", "boolean", "exists locally"),
               ("is_version", "boolean", "is an alternative version"),
               ("original_exists", "boolean", "original exists"), ("original_track_id", "text", "original's id"),
+              ("composition_id", "text", "song (composition) id"),
+              ("composition_versions", "number", "versions of its song"),
+              ("relationship_confidence", "number", "relationship confidence (%)"),
+              ("related_available", "boolean", "a related recording is available"),
               ("has_music_video", "boolean", "has a music video"), ("has_duplicates", "boolean", "has duplicates"),
               ("album_complete", "boolean", "album complete"), ("playlist_ids", "list", "playlists"),
               ("missing_metadata", "list", "missing metadata"),
@@ -146,6 +150,31 @@ for _event, _label, _group, _payload, _description in (
       "origin": T, "method": T},
      "A recording was linked to another recording of the same song: made from it (kind derived_from, with "
      "original_track_id) or performing the same composition (recording_of). Status suggested or confirmed."),
+    ("track.alternative_imported", "Alternative recording imported", LIBRARY,
+     {"track_id": T, "version_types": L, "main_type": T, "source": T},
+     "A recording that just arrived (source download, inbox or scan) turned out to be an alternative version "
+     "(cover, remix, nightcore…): version detection gave it a version type other than original. Fires once per "
+     "recording, after detection (Track imported fires before detection has run)."),
+    ("track.original_discovered", "Original recording discovered", LIBRARY,
+     {"track_id": T, "candidate.title": T, "candidate.artist": T, "candidate.provider": T,
+      "candidate.external_id": T, "confidence": N, "resolved": B},
+     "Original-recording discovery identified the original of a version on a music service (resolved is true when "
+     "the original is now in the library)."),
+    ("track.alternative_version_discovered", "New alternative version discovered", LIBRARY,
+     {"track_id": T, "candidate.title": T, "candidate.artist": T, "candidate.provider": T,
+      "candidate.external_id": T, "version_types": L, "confidence": N},
+     "Reverse discovery found another version (cover, remix, nightcore…) of a recording in the library on a music "
+     "service."),
+    ("track.relationship_established", "Recording relationship established", LIBRARY,
+     {"track_id": T, "relationship_id": T, "kind": T, "composition_id": T, "related_track_id": T,
+      "original_track_id": T, "confidence": N, "origin": T, "method": T, "how": T},
+     "A recording relationship became confirmed: someone confirmed a suggestion (how confirmed), recordings were "
+     "linked by hand or by a workflow (linked), or detection was sure enough to confirm it (automatic)."),
+    ("track.relationship_review_requested", "Recording relationship needs review", LIBRARY,
+     {"track_id": T, "subject": T, "relationship_id": T, "kind": T, "composition_id": T, "related_track_id": T,
+      "original_track_id": T, "confidence": N, "version_type": T},
+     "Something waits in the versions review queue: a suggested relationship (subject relationship) or a "
+     "suggested version type (subject version_type, with version_type)."),
     ("album.added", "New album added", LIBRARY, {"album_id": T, "title": T, "artist_id": T},
      "An album appeared in the library for the first time."),
     ("artist.added", "New artist added", LIBRARY, {"artist_id": T, "name": T},

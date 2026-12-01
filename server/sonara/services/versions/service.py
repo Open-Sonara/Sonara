@@ -45,6 +45,7 @@ from sonara.models import (
 )
 from sonara.services.library.text import fold
 from sonara.services.versions import detect
+from sonara.services.versions import events as version_events
 
 logger = logging.getLogger(__name__)
 
@@ -287,6 +288,7 @@ def detect_track(db: Session, track: Track, *, cfg: Any | None = None, network: 
     cfg = cfg or config(db)
     watch = _watching_originals(db)
     was_missing = watch and _original_missing(db, track) is not None
+    before = version_events.snapshot(db, track)
     found: list[detect.Detection] = []
     hints: list[detect.CreditHint] = []
     parsed = detect.parse(track.title, origin="title")
@@ -311,6 +313,7 @@ def detect_track(db: Session, track: Track, *, cfg: Any | None = None, network: 
     db.flush()
     if watch and not was_missing:
         _announce_original_missing(db, track)
+    version_events.after_detection(db, track, before)
     return Summary(types=sorted({d.slug for d in found}), credits=credits, relationships=relationships)
 
 
@@ -347,6 +350,7 @@ def _announce_relationship(db: Session, row: RecordingRelationship) -> None:
     """``track.alternative_discovered``: a recording was linked to another recording of the same song."""
     from sonara.services import hooks
 
+    version_events.relationship_created(db, row)
     original = row.related_track_id
     if original is None and row.composition_id is not None:
         composition = db.get(Composition, row.composition_id)
@@ -498,8 +502,9 @@ def _link(db: Session, track_id: uuid.UUID, *, composition_id: uuid.UUID | None 
             max(row.confidence, round(confidence, 3)) if row.method == method else round(confidence, 3)
         )
         row.method, row.evidence = method, evidence
-        if status == "confirmed":
+        if status == "confirmed" and row.status != "confirmed":
             row.status = "confirmed"
+            version_events.established(db, row, "automatic")
         db.flush()
         return row
     if kind == "derived_from":
@@ -960,6 +965,7 @@ def add_relationship(db: Session, user: User, track: Track, *, kind: str, compos
     db.flush()
     if created:
         _announce_relationship(db, row)
+    version_events.established(db, row, "linked")
     _review(db, user, "relationship", "create", track_id=track.id, relationship_id=row.id,
             composition_id=composition_id, details={"kind": kind, "related_track_id": str(related_track_id) if related_track_id else None})  # fmt: skip
     _touch(db, track.id, related_track_id)
@@ -971,6 +977,7 @@ def review_relationship(
 ) -> RecordingRelationship:
     if status not in ("confirmed", "rejected"):
         raise ValidationFailed({"status": ["confirmed or rejected"]})
+    was_confirmed = row.status == "confirmed"
     if status == "confirmed" and row.kind == "derived_from" and row.related_track_id is not None:
         # Confirming re-checks the chain (other links may have been confirmed since).
         row.status = "rejected"
@@ -981,6 +988,8 @@ def review_relationship(
     db.flush()
     _review(db, user, "relationship", "confirm" if status == "confirmed" else "reject", track_id=row.track_id,
             relationship_id=row.id, composition_id=row.composition_id)  # fmt: skip
+    if status == "confirmed" and not was_confirmed:
+        version_events.established(db, row, "confirmed")
     if status == "confirmed" and row.kind == "derived_from" and row.related_track_id is not None:
         track, original = db.get(Track, row.track_id), db.get(Track, row.related_track_id)
         if track is not None and original is not None:
