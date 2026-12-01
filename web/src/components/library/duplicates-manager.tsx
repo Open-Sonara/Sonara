@@ -24,11 +24,14 @@ import { useCurrentUser } from "@/lib/auth/auth-provider";
 import { hasPermission } from "@/lib/auth/permissions";
 import {
   DUPLICATE_TIERS,
+  MERGE_EFFECTS,
   bulkResultText,
   canMerge,
+  canMergeInBulk,
   compareQuality,
   confidenceText,
   duplicateChoice,
+  duplicateClassInfo,
   duplicateKindLabel,
   memberReasons,
   mergeResultText,
@@ -85,6 +88,26 @@ function copyLabel(m: DuplicateGroup["members"][number]): string {
   return `${m.track.title}${quality ? ` (${quality})` : ""}`;
 }
 
+/** Why a group's recordings shouldn't be merged without a look (automatic merges skip it). */
+function GroupWarnings({ warnings, role }: { warnings: string[]; role?: "alert" }) {
+  if (warnings.length === 0) return null;
+  return (
+    <div role={role} className="flex items-start gap-2 rounded-xl border border-warning/40 bg-warning/10 p-3 text-sm text-pretty" data-testid="duplicate-warnings">
+      <TriangleAlert className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden />
+      <div className="grid min-w-0 gap-1">
+        <p className="font-medium">Check before merging: automatic merges leave this group alone.</p>
+        <ul className="grid gap-0.5">
+          {warnings.map((w) => (
+            <li key={w} className="break-words">
+              {w}
+            </li>
+          ))}
+        </ul>
+      </div>
+    </div>
+  );
+}
+
 function MergeDialog({ group, moveByDefault, onClose }: { group: DuplicateGroup; moveByDefault: boolean; onClose: (result?: string) => void }) {
   const refresh = useRefreshCatalog();
   const queryClient = useQueryClient();
@@ -111,6 +134,7 @@ function MergeDialog({ group, moveByDefault, onClose }: { group: DuplicateGroup;
           <DialogTitle>Resolve duplicates</DialogTitle>
           <DialogDescription>Choose the copy to keep; play them to hear which sounds better. The suggested one has the best quality.</DialogDescription>
         </DialogHeader>
+        <GroupWarnings warnings={group.warnings ?? []} role="alert" />
         <RadioGroup value={keep} onValueChange={setKeep} className="grid gap-2" aria-label="Copy to keep">
           {members.map((m) => (
             <div key={m.track.id} className="flex items-center gap-1 rounded-xl border pr-2 has-[[data-state=checked]]:border-brand has-[[data-state=checked]]:bg-brand/5">
@@ -130,10 +154,14 @@ function MergeDialog({ group, moveByDefault, onClose }: { group: DuplicateGroup;
             </div>
           ))}
         </RadioGroup>
-        <p className="text-sm text-muted-foreground text-pretty">
-          The others become part of “{keptTitle}”: their playlists, likes, ratings, play counts and listening history move to it, and their files stay in your library as
-          extra files of it, so nothing is deleted.
-        </p>
+        <div className="grid gap-1 text-sm text-muted-foreground text-pretty" data-testid="merge-effects">
+          <p>The others become part of “{keptTitle}”:</p>
+          <ul className="grid list-disc gap-0.5 pl-5">
+            {MERGE_EFFECTS.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+        </div>
         <div className="flex items-start gap-2 rounded-xl border bg-background/40 p-3">
           <Checkbox id="remove-files" checked={removeFiles} onCheckedChange={(v) => setRemoveFiles(v === true)} className="mt-0.5" />
           <Label htmlFor="remove-files" className="grid gap-0.5 font-normal">
@@ -174,6 +202,7 @@ function GroupCard({ group, onMerge, selected, onSelect }: { group: DuplicateGro
   const refresh = useRefreshCatalog();
   const related = group.tier === 4;
   const members = related ? group.members : orderedMembers(group);
+  const kind = duplicateClassInfo(group.duplicate_class);
   const quality = compareQuality(members.map((m) => m.track.format).filter((f): f is NonNullable<typeof f> => Boolean(f)));
   const keepBoth = useMutation({
     mutationFn: () => duplicatesApi.resolve(group.id, { action: "keep_both" }),
@@ -203,6 +232,12 @@ function GroupCard({ group, onMerge, selected, onSelect }: { group: DuplicateGro
           {group.status === "resolved" && group.resolved_at ? `Resolved ${formatRelativeTime(group.resolved_at)}` : `Found ${formatRelativeTime(group.created_at)}`}
         </span>
       </header>
+      {kind && (
+        <p className="text-xs text-muted-foreground text-pretty" data-testid="duplicate-class">
+          <span className="font-medium text-foreground">{kind.label}.</span> {kind.description}
+        </p>
+      )}
+      {group.status === "open" && <GroupWarnings warnings={group.warnings ?? []} />}
       <ul className="grid gap-2" aria-label="Tracks in this group">
         {members.map((m, i) => {
           const suggested = !related && m.track.id === group.suggested_keep_track_id;
@@ -287,7 +322,22 @@ function emptyText(status: Status, tier: DuplicateTier | null, relatedOff: boole
 }
 
 /** Resolve several groups at once: each keeps its suggested (best-quality) copy. */
-function BulkResolveDialog({ groups, skipped, moveByDefault, onClose, onDone }: { groups: DuplicateGroup[]; skipped: number; moveByDefault: boolean; onClose: () => void; onDone: (text: string, moved: boolean) => void }) {
+function BulkResolveDialog({
+  groups,
+  related,
+  warned,
+  moveByDefault,
+  onClose,
+  onDone,
+}: {
+  groups: DuplicateGroup[];
+  related: number;
+  warned: number;
+  moveByDefault: boolean;
+  onClose: () => void;
+  onDone: (text: string, moved: boolean) => void;
+}) {
+  const skipped = related + warned;
   const folder = useBackupFolder();
   const [removeFiles, setRemoveFiles] = useState(moveByDefault);
   const resolve = useMutation({
@@ -309,7 +359,8 @@ function BulkResolveDialog({ groups, skipped, moveByDefault, onClose, onDone }: 
           </DialogTitle>
           <DialogDescription>
             Each keeps its suggested copy, the best quality. The others become part of it (playlists, likes, ratings and play counts move to it), and nothing is
-            deleted.{skipped > 0 && ` ${skipped} selected related version${skipped === 1 ? " is" : "s are"} left out: they can only be dismissed.`}
+            deleted.{related > 0 && ` ${related} selected related version${related === 1 ? " is" : "s are"} left out: they can only be dismissed.`}
+            {warned > 0 && ` ${warned} selected group${warned === 1 ? " has a warning and is" : "s have a warning and are"} left out: resolve ${warned === 1 ? "it" : "them"} one by one.`}
           </DialogDescription>
         </DialogHeader>
         <div className="flex items-start gap-2 rounded-xl border bg-background/40 p-3">
@@ -464,7 +515,8 @@ function GroupList({ status, tier, relatedOff, moveByDefault }: { status: Status
   const total = groups.data?.pages[0]?.total ?? 0;
   // Picks only count while their group is listed (resolved ones drop out).
   const selected = items.filter((g) => picked.has(g.id));
-  const mergeable = selected.filter((g) => canMerge(g));
+  const mergeable = selected.filter((g) => canMergeInBulk(g));
+  const warned = selected.filter((g) => canMerge(g) && !canMergeInBulk(g)).length;
   const pick = (id: string, on: boolean) =>
     setPicked((s) => {
       const next = new Set(s);
@@ -525,7 +577,7 @@ function GroupList({ status, tier, relatedOff, moveByDefault }: { status: Status
                 <CheckCheck aria-hidden /> Keep suggested copies…
               </Button>
               <Button size="sm" variant="outline" onClick={() => keepAll.mutate()} disabled={keepAll.isPending}>
-                <Copy aria-hidden /> {mergeable.length === selected.length ? "Keep both" : "Keep both / dismiss"}
+                <Copy aria-hidden /> {selected.every((g) => canMerge(g)) ? "Keep both" : "Keep both / dismiss"}
               </Button>
               <Button size="sm" variant="ghost" onClick={() => setPicked(new Set())}>
                 Clear
@@ -544,7 +596,16 @@ function GroupList({ status, tier, relatedOff, moveByDefault }: { status: Status
           )}
         </>
       )}
-      {bulk && <BulkResolveDialog groups={mergeable} skipped={selected.length - mergeable.length} moveByDefault={moveByDefault} onClose={() => setBulk(false)} onDone={done} />}
+      {bulk && (
+        <BulkResolveDialog
+          groups={mergeable}
+          related={selected.length - mergeable.length - warned}
+          warned={warned}
+          moveByDefault={moveByDefault}
+          onClose={() => setBulk(false)}
+          onDone={done}
+        />
+      )}
       {merging && (
         <MergeDialog
           group={merging}

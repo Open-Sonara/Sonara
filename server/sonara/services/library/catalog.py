@@ -510,7 +510,12 @@ def prune_orphans(db: Session) -> None:
             hooks.emit(
                 db, "track.removed", {"track_id": str(track_id), "title": title, "reason": "files_gone"}
             )
-    db.execute(text("DELETE FROM albums a WHERE NOT EXISTS (SELECT 1 FROM tracks t WHERE t.album_id = a.id)"))
+    db.execute(
+        text(
+            "DELETE FROM albums a WHERE NOT EXISTS (SELECT 1 FROM tracks t WHERE t.album_id = a.id)"
+            " AND NOT EXISTS (SELECT 1 FROM track_releases r WHERE r.album_id = a.id)"
+        )
+    )  # appearances
     db.execute(
         text(
             "DELETE FROM artists ar WHERE NOT EXISTS (SELECT 1 FROM track_artists ta WHERE ta.artist_id = ar.id)"
@@ -526,6 +531,7 @@ def prune_entities(db: Session, *, album_ids: list[uuid.UUID], artist_ids: list[
             text(
                 "DELETE FROM albums a WHERE a.id = ANY(:ids)"
                 " AND NOT EXISTS (SELECT 1 FROM tracks t WHERE t.album_id = a.id)"
+                " AND NOT EXISTS (SELECT 1 FROM track_releases r WHERE r.album_id = a.id)"
             ),
             {"ids": list(album_ids)},
         )

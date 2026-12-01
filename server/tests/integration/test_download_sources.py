@@ -112,7 +112,12 @@ def test_nightcore_downloads_credit_the_original(
         (c.role, c.name)
         for c in db.scalars(select(RecordingArtistCredit).where(RecordingArtistCredit.track_id == track.id))
     }
-    assert credits == {("original_artist", "Ava Max"), ("editor", "Nightcore Venyx")}
+    # The channel made the edit and uploaded it; it is never credited as the performer.
+    assert credits == {
+        ("original_artist", "Ava Max"),
+        ("editor", "Nightcore Venyx"),
+        ("uploader", "Nightcore Venyx"),
+    }
     # A plain upload is split as before.
     fake.add(V2, "Nova Lines - Neon Rain", uploader="Nova Lines")
     plain = download(admin, db, fake, V2)
@@ -181,7 +186,80 @@ def test_edits_downloaded_the_old_way_are_credited_again(setup: dict[str, Any], 
         (c.role, c.name)
         for c in db.scalars(select(RecordingArtistCredit).where(RecordingArtistCredit.track_id == old.id))
     }
-    assert credits == {("original_artist", "Ava Max"), ("editor", "RubyChan's Nightcore")}
+    assert credits == {
+        ("original_artist", "Ava Max"),
+        ("editor", "RubyChan's Nightcore"),
+        ("uploader", "RubyChan's Nightcore"),
+    }
     assert db.get(Track, edited.id).title == "Monster (Nightcore edit)"  # type: ignore[union-attr]
     # Nothing is read again until next month.
     assert sources.reattribute_catch_up(db) == 0
+
+
+def test_an_uploader_is_never_taken_for_the_performer(
+    setup: dict[str, Any], fake: FakeProvider, db: Session
+) -> None:
+    """§48.4: a channel that names no artist doesn't become the artist. The track is "Unknown Artist" (so recognition
+    and version detection take a look) and the channel is credited as the uploader; artists' own channels and
+    yt-dlp's structured artist still name the performer."""
+    from sonara.services.recognition.base import unidentified_reason
+
+    admin = setup["admin"]
+
+    def credits(track: Track) -> set[tuple[str, str, str]]:
+        return {(c.role, c.name, c.origin) for c in db.scalars(select(RecordingArtistCredit)
+                                                               .where(RecordingArtistCredit.track_id == track.id))}  # fmt: skip
+
+    fake.add(V1, "Neon Rain | Lyrics", uploader="Lyric Hub")
+    plain = download(admin, db, fake, V1)
+    assert (plain.title, [a.name for a in plain.primary_artists]) == ("Neon Rain", ["Unknown Artist"])
+    assert credits(plain) == {("uploader", "Lyric Hub", "source")}
+    assert unidentified_reason(db, plain) == "unknown_artist"  # recognition picks it up
+    assert plain.versions_checked_at is None  # and version detection
+    # An edit that names no original artist: the channel is its editor and uploader, not the performer.
+    fake.add(V2, "Nightcore - Lonely Road (Lyrics)", uploader="RubyChan's Nightcore")
+    edit = download(admin, db, fake, V2)
+    assert (edit.title, [a.name for a in edit.primary_artists]) == (
+        "Lonely Road (Nightcore)",
+        ["Unknown Artist"],
+    )
+    assert credits(edit) == {
+        ("editor", "RubyChan's Nightcore", "source"),
+        ("uploader", "RubyChan's Nightcore", "source"),
+    }
+    # An artist's own channel ("- Topic") and the structured artist field do name the performer.
+    fake.add(V3, "Low Tide", uploader="Nova Lines - Topic")
+    topic = download(admin, db, fake, V3)
+    assert [a.name for a in topic.primary_artists] == ["Nova Lines"]
+    assert ("uploader", "Nova Lines - Topic", "source") in credits(topic)
+    fake.add("ddddddddddd", "Glass Hours", uploader="Some Channel", artist="Harbor Lights")
+    structured = download(admin, db, fake, "ddddddddddd")
+    assert (structured.title, [a.name for a in structured.primary_artists]) == (
+        "Glass Hours",
+        ["Harbor Lights"],
+    )
+
+
+def test_old_edits_naming_no_original_keep_their_artist(setup: dict[str, Any], fake: FakeProvider, db: Session,
+                                                        monkeypatch: pytest.MonkeyPatch) -> None:  # fmt: skip
+    from sonara.services.versions import upload_source
+
+    fake.add(V1, "Nightcore - Lonely Road (Lyrics)", uploader="RubyChan's Nightcore")
+    with monkeypatch.context() as m:
+        m.setattr(upload_source, "from_upload", lambda *a, **k: None)
+        old = download(setup["admin"], db, fake, V1)
+    assert (old.title, old.primary_artists[0].name) == ("Lonely Road", "Nightcore")
+    assert sources.reattribute_catch_up(db) == 1
+    db.expire_all()
+    fixed = db.get(Track, old.id)
+    assert fixed is not None
+    # Retitled as the edit it is; the channel isn't made the artist (and the artist isn't rewritten).
+    assert (fixed.title, [a.name for a in fixed.primary_artists]) == (
+        "Lonely Road (Nightcore)",
+        ["Nightcore"],
+    )
+    roles = {
+        (c.role, c.name)
+        for c in db.scalars(select(RecordingArtistCredit).where(RecordingArtistCredit.track_id == old.id))
+    }
+    assert roles == {("editor", "RubyChan's Nightcore"), ("uploader", "RubyChan's Nightcore")}

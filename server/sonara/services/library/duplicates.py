@@ -12,9 +12,20 @@ version types (a remaster and the original, a clean and an explicit edit, a nigh
 even when their fingerprints match closely, so they can never be merged automatically. Only identical files and
 verified copies of the same recording are.
 
+Each group also gets a class (Phase 33, §48.8), the finer distinction a person sees: ``identical_files`` (tier 1),
+``re_encode`` (the same recording at the same quality, maybe in another codec), ``quality_variant`` (the same
+recording at a different quality: lossless and lossy, a much lower bitrate, another sample rate or bit depth),
+``similar_metadata`` (metadata only), and for related recordings ``mastering`` (fingerprints or identifiers say the
+same recording, but the local analysis measures a different loudness, loudness range or peak, so it is another
+mastering: related, never merged automatically), ``modified_performance`` (a nightcore, sped up, remix or edit of
+it), ``independent_performance`` (a live, cover or acoustic performance), ``other_version`` and
+``different_recording`` (the same title and artist, another recording).
+
 Resolving a group either keeps both (the pairs are remembered and not flagged again) or merges the tracks:
 one track stays, the others' files become additional files of it, and playlists, favorites, ratings, play
-statistics and history move to it. Files are never deleted; on request (and for automatic merges with
+statistics and history move to it, as do version types, credits and recording relationships
+(:mod:`sonara.services.versions.merging`). Automatic merges skip groups whose recordings have different confirmed
+version types or confirmed links to different songs; a person merging them sees why first. Files are never deleted; on request (and for automatic merges with
 ``move_files``), the other files in writable libraries move to the backup folder, which nothing scans, and each
 can be put back (:func:`restore`); read-only libraries are left alone. The ``duplicates`` settings can resolve
 tier 1 and tier 2 groups automatically when their confidence is high enough; nothing else is ever automatic.
@@ -35,7 +46,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import numpy as np
-from sqlalchemy import delete, null, select, text, update
+from sqlalchemy import and_, delete, null, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -45,6 +56,7 @@ from sonara.core.paths import paths_overlap, resolve_within_bases, safe_join, sa
 from sonara.core.timeutil import utcnow
 from sonara.models import (
     Artist,
+    AudioFeatures,
     AudioFile,
     AudioFingerprint,
     DuplicateBackup,
@@ -53,6 +65,7 @@ from sonara.models import (
     DuplicateMember,
     LibraryRoot,
     MetadataLock,
+    RecordingVersionType,
     Track,
     TrackArtist,
     User,
@@ -71,6 +84,15 @@ SAME_RECORDING = 0.85
 IDENTICAL = 0.95
 DURATION_WINDOW_S = 3.0
 TIERS = {"exact": 1, "identical": 2, "same_recording": 3, "possible": 3, "related": 4}
+# Another mastering, by the local analysis: integrated loudness (LU), loudness range (LU), or the peak (dB) with some
+# loudness change too. A plain re-encode moves loudness by a few hundredths of a LU and the peak by about a dB.
+MASTERING_LOUDNESS_LU = 1.5
+MASTERING_RANGE_LU = 2.0
+MASTERING_PEAK_DB = 2.0
+# A lossy copy at this bitrate ratio or more is a quality variant rather than a re-encode at the same quality.
+QUALITY_BITRATE_RATIO = 1.25
+DUPLICATE_CLASSES = ("identical_files", "re_encode", "quality_variant", "mastering", "modified_performance",
+                     "independent_performance", "other_version", "different_recording", "similar_metadata")  # fmt: skip
 AUTOMATIC = ("keep_both", "keep_best", "keep_original", "keep_smallest", "prefer_lossless", "quarantine")
 
 
@@ -91,6 +113,10 @@ class _Info:
     fingerprint: np.ndarray | None = None
     content_hash: bytes | None = None
     added: float = 0.0
+    codec: str = ""
+    loudness: float | None = None  # integrated loudness (LUFS), from the local analysis
+    loudness_range: float | None = None
+    peak: float | None = None
 
 
 @dataclass(slots=True)
@@ -120,8 +146,10 @@ def _load(db: Session, track_ids: list[uuid.UUID] | None = None, *, fingerprints
     query = (
         select(Track.id, Track.isrc, Track.musicbrainz_recording_id, Track.title, primary_artist, Track.version_tags,
                Track.duration_ms, AudioFile.size_bytes, AudioFile.lossless, AudioFile.bitrate_kbps,
-               AudioFile.sample_rate_hz, AudioFile.bit_depth, *fp_columns, AudioFile.content_hash, Track.added_at)
+               AudioFile.sample_rate_hz, AudioFile.bit_depth, *fp_columns, AudioFile.content_hash, Track.added_at,
+               AudioFile.codec, AudioFeatures.loudness_lufs, AudioFeatures.loudness_range_lu, AudioFeatures.peak_dbfs)
         .join(AudioFile, AudioFile.id == Track.primary_audio_file_id)
+        .outerjoin(AudioFeatures, and_(AudioFeatures.audio_file_id == AudioFile.id, AudioFeatures.status == "ok"))
         .where(Track.available.is_(True))
     )  # fmt: skip
     if fingerprints:
@@ -136,7 +164,7 @@ def _load(db: Session, track_ids: list[uuid.UUID] | None = None, *, fingerprints
     assigned = active_types(db, [r[0] for r in rows])
     out = []
     for (track_id, isrc, mbid, title, artist, versions, duration_ms, size, lossless, bitrate, rate, depth,
-         raw, fp_status, content_hash, added_at) in rows:  # fmt: skip
+         raw, fp_status, content_hash, added_at, codec, loudness, loudness_range, peak) in rows:  # fmt: skip
         versions = canonical_versions(versions or [], assigned.get(track_id, []))
         out.append(
             _Info(
@@ -145,7 +173,8 @@ def _load(db: Session, track_ids: list[uuid.UUID] | None = None, *, fingerprints
                 duration_s=duration_ms / 1000 if duration_ms else None, size=size, lossless=bool(lossless),
                 bitrate=bitrate or 0, sample_rate=rate or 0, bit_depth=depth or 0,
                 fingerprint=fp.unpack(raw) if raw and fp_status == "ok" else None,
-                content_hash=content_hash, added=added_at.timestamp() if added_at else 0.0,
+                content_hash=content_hash, added=added_at.timestamp() if added_at else 0.0, codec=codec or "",
+                loudness=loudness, loudness_range=loudness_range, peak=peak,
             )
         )  # fmt: skip
     return out
@@ -244,6 +273,88 @@ def find_pairs(
     return {k: v for k, v in pairs.items() if v.reasons and k not in ignored}
 
 
+def mastering_difference(a: _Info, b: _Info) -> dict[str, float] | None:
+    """How two copies of a recording differ in mastering, by the local analysis; None when they don't (or when either
+    isn't analysed)."""
+    if a.loudness is None or b.loudness is None:
+        return None
+    loudness = abs(a.loudness - b.loudness)
+    spread = (
+        abs(a.loudness_range - b.loudness_range)
+        if a.loudness_range is not None and b.loudness_range is not None
+        else 0.0
+    )
+    peak = abs(a.peak - b.peak) if a.peak is not None and b.peak is not None else 0.0
+    if (
+        loudness >= MASTERING_LOUDNESS_LU
+        or spread >= MASTERING_RANGE_LU
+        or (peak >= MASTERING_PEAK_DB and loudness >= MASTERING_LOUDNESS_LU / 2)
+    ):
+        return {"loudness_lu": round(loudness, 1), "range_lu": round(spread, 1), "peak_db": round(peak, 1)}
+    return None
+
+
+def quality_differs(a: _Info, b: _Info) -> bool:
+    """Copies of one recording at a different quality (not just another codec at a similar quality)."""
+    if a.lossless != b.lossless:
+        return True
+    if a.sample_rate and b.sample_rate and a.sample_rate != b.sample_rate:
+        return True
+    if a.lossless:
+        return bool(a.bit_depth and b.bit_depth and a.bit_depth != b.bit_depth)
+    low, high = sorted((a.bitrate, b.bitrate))
+    return bool(low and high / low >= QUALITY_BITRATE_RATIO)
+
+
+def split_mastering(
+    infos: list[_Info], pairs: dict[tuple[uuid.UUID, uuid.UUID], _Pair]
+) -> tuple[dict[tuple[uuid.UUID, uuid.UUID], _Pair], dict[tuple[uuid.UUID, uuid.UUID], _Pair]]:
+    """Take the pairs whose copies are differently mastered out of the duplicates: they're related recordings (and so
+    never merged automatically). Only pairs known to be one recording (fingerprints, ISRC, MusicBrainz) can be another
+    mastering of it; identical files stay duplicates whatever the analysis says, and so do metadata-only pairs."""
+    by_id = {i.id: i for i in infos}
+    duplicates: dict[tuple[uuid.UUID, uuid.UUID], _Pair] = {}
+    mastering: dict[tuple[uuid.UUID, uuid.UUID], _Pair] = {}
+    for key, pair in pairs.items():
+        one_recording = bool(pair.reasons & {"fingerprint", "isrc", "musicbrainz"})
+        difference = (
+            mastering_difference(by_id[key[0]], by_id[key[1]]) if one_recording and not pair.exact else None
+        )
+        if difference is None:
+            duplicates[key] = pair
+        else:
+            mastering[key] = _Pair(reasons={"mastering", *pair.reasons}, similarity=pair.similarity)
+    return duplicates, mastering
+
+
+def classify(
+    kind: str, member_infos: list[_Info], reasons: set[str], categories: dict[str, tuple[str, bool]]
+) -> str:
+    """The duplicate class of a group (see ``DUPLICATE_CLASSES``). ``categories``: version type -> (category, keeps the
+    original performance)."""
+    if kind == "exact":
+        return "identical_files"
+    if kind == "possible":
+        return "similar_metadata"
+    if kind != "related":
+        pairs = itertools.combinations(member_infos, 2)
+        return "quality_variant" if any(quality_differs(a, b) for a, b in pairs) else "re_encode"
+    if "mastering" in reasons:
+        return "mastering"
+    every: list[set[str]] = [set(i.versions) for i in member_infos]
+    differing: set[str] = set().union(*every) - set(every[0]).intersection(*every[1:]) if every else set()
+    if not differing:
+        return "different_recording"
+    if differing <= {"remastered"}:
+        return "mastering"
+    known = [categories[s] for s in differing if s in categories]
+    if any(category in ("performance", "arrangement") for category, _ in known):
+        return "independent_performance"
+    if known and all(same or category in ("edit", "release", "derivative") for category, same in known):
+        return "modified_performance"
+    return "other_version"
+
+
 def find_related(
     infos: list[_Info],
     duplicates: dict[tuple[uuid.UUID, uuid.UUID], _Pair],
@@ -295,7 +406,8 @@ def settings(db: Session) -> DuplicateSettings:
 
 
 def _store_groups(db: Session, pairs: dict[tuple[uuid.UUID, uuid.UUID], _Pair], *, related: bool,
-                  counts: dict[str, int]) -> None:  # fmt: skip
+                  counts: dict[str, int], infos: dict[uuid.UUID, _Info] | None = None,
+                  categories: dict[str, tuple[str, bool]] | None = None, prefix: str | None = None) -> None:  # fmt: skip
     for members in _components(pairs):
         member_pairs = {k: v for k, v in pairs.items() if k[0] in members and k[1] in members}
         reasons = set().union(*(p.reasons for p in member_pairs.values()))
@@ -310,11 +422,14 @@ def _store_groups(db: Session, pairs: dict[tuple[uuid.UUID, uuid.UUID], _Pair], 
             kind, confidence = "same_recording", (max(sims) if sims else 1.0)
         else:
             kind, confidence = "possible", 0.6
-        prefix = "related:" if related else ""
-        signature = hashlib.sha1((prefix + ",".join(sorted(str(m) for m in members))).encode()).hexdigest()  # noqa: S324
-        group = DuplicateGroup(
-            kind=kind, tier=TIERS[kind], confidence=round(confidence, 3), signature=signature
+        label = prefix if prefix is not None else ("related:" if related else "")
+        signature = hashlib.sha1((label + ",".join(sorted(str(m) for m in members))).encode()).hexdigest()  # noqa: S324
+        known = [infos[m] for m in members if infos and m in infos]
+        duplicate_class = (
+            classify(kind, known, reasons, categories or {}) if len(known) == len(members) else None
         )
+        group = DuplicateGroup(kind=kind, tier=TIERS[kind], confidence=round(confidence, 3), signature=signature,
+                               duplicate_class=duplicate_class)  # fmt: skip
         db.add(group)
         db.flush()
         for member in members:
@@ -329,6 +444,7 @@ def _store_groups(db: Session, pairs: dict[tuple[uuid.UUID, uuid.UUID], _Pair], 
             from sonara.services import hooks
 
             hooks.emit(db, "track.duplicate_detected", {"group_id": str(group.id), "kind": kind, "tier": TIERS[kind],
+                                                        "duplicate_class": duplicate_class,
                                                         "confidence": round(confidence, 3),
                                                         "track_ids": sorted(str(m) for m in members)})  # fmt: skip
 
@@ -343,11 +459,18 @@ def detect(db: Session) -> dict[str, int]:
         return {}
     infos = _load(db)
     ignored = {(a, b) for a, b in db.execute(select(DuplicateIgnore.track_a, DuplicateIgnore.track_b)).all()}
-    pairs = find_pairs(infos, ignored)
+    pairs, mastering = split_mastering(infos, find_pairs(infos, ignored))
     counts: dict[str, int] = defaultdict(int)
-    _store_groups(db, pairs, related=False, counts=counts)
+    by_id = {i.id: i for i in infos}
+    categories = {slug: (category, same) for slug, category, same in db.execute(
+        select(RecordingVersionType.slug, RecordingVersionType.category, RecordingVersionType.same_performance))}  # fmt: skip
+    _store_groups(db, pairs, related=False, counts=counts, infos=by_id, categories=categories)
     if cfg.show_related:
-        _store_groups(db, find_related(infos, pairs, ignored), related=True, counts=counts)
+        related = find_related(infos, pairs | mastering, ignored)
+        _store_groups(db, related, related=True, counts=counts, infos=by_id, categories=categories)
+        # Differently mastered copies are groups of their own (other versions of the song are grouped above).
+        _store_groups(db, mastering, related=True, counts=counts, infos=by_id, categories=categories,
+                      prefix="mastering:")  # fmt: skip
     db.flush()
     if cfg.action in AUTOMATIC:
         resolved = auto_resolve(db, cfg)
@@ -373,6 +496,7 @@ def choose(db: Session, track_ids: list[uuid.UUID], rule: str) -> uuid.UUID:
 def auto_resolve(db: Session, cfg: DuplicateSettings) -> int:
     """Resolve open tier 1 and tier 2 groups at or above the confidence threshold with the configured action."""
     from sonara.services import audit, notifications
+    from sonara.services.versions import merging
 
     groups = list(db.scalars(
         select(DuplicateGroup).where(DuplicateGroup.status == "open", DuplicateGroup.tier <= 2,
@@ -387,6 +511,8 @@ def auto_resolve(db: Session, cfg: DuplicateSettings) -> int:
                     keep_both(db, None, group)
                 else:
                     ids = [m.track_id for m, _ in members(db, group)]
+                    if merging.conflicts(db, ids):
+                        continue  # different confirmed versions or songs: a person decides
                     rule = "keep_best" if cfg.action == "quarantine" else cfg.action
                     summary = merge(db, None, group, keep_track_id=choose(db, ids, rule),
                                     remove_files=cfg.action == "quarantine" or cfg.move_files)  # fmt: skip
@@ -461,14 +587,20 @@ def qualities(db: Session, track_ids: list[uuid.UUID]) -> dict[uuid.UUID, _Info]
 def resolve_many(db: Session, user: User, group_ids: list[uuid.UUID], *, action: str,
                  remove_files: bool) -> dict[str, object]:  # fmt: skip
     """Resolve several groups at once: ``keep_suggested`` merges each into its best-quality track (related versions
-    can't be merged and are skipped), ``keep_both`` keeps every track (for related versions: dismisses them). Groups
-    already resolved are skipped. Each group is its own step, so one that can't be resolved doesn't stop the rest."""
+    can't be merged and are skipped, and so are groups with a warning, to be resolved one by one), ``keep_both``
+    keeps every track (for related versions: dismisses them). Groups already resolved are skipped. Each group is its
+    own step, so one that can't be resolved doesn't stop the rest."""
+    from sonara.services.versions import merging
+
     resolved = merged = moved = left = skipped = 0
     problem: str | None = None
     for group_id in group_ids:
         group = db.get(DuplicateGroup, group_id)
         if group is None or group.status != "open" or (action == "keep_suggested" and group.tier >= 4):
             skipped += 1
+            continue
+        if action == "keep_suggested" and merging.conflicts(db, [m.track_id for m, _ in members(db, group)]):
+            skipped += 1  # different confirmed versions or songs: merged only one by one, after a look
             continue
         try:
             with db.begin_nested():
@@ -537,9 +669,27 @@ def keep_both(db: Session, user: User | None, group: DuplicateGroup) -> Duplicat
     return group
 
 
-def merge_track_into(db: Session, source_id: uuid.UUID, target_id: uuid.UUID) -> None:
-    """Fold ``source`` into ``target``: files, playlists, favorites, ratings, statistics and history move."""
+def merge_track_into(db: Session, source_id: uuid.UUID, target_id: uuid.UUID, *, user_id: uuid.UUID | None = None,
+                     group_id: uuid.UUID | None = None, keep_release: bool = False) -> dict[str, object]:  # fmt: skip
+    """Fold ``source`` into ``target``: files, playlists, favorites, ratings, statistics and history move, and so do
+    its version types, credits and recording relationships (returns what happened to those). With ``keep_release``
+    (duplicate merges), the source's album, when it isn't the target's, keeps the recording as an appearance
+    (``track_releases``), as do the albums the source already appeared on."""
+    from sonara.services.versions import merging
+
+    carried = merging.carry_over(db, source_id, target_id, user_id=user_id, group_id=group_id)
     params = {"s": source_id, "t": target_id}
+    if keep_release:
+        kept = db.execute(text(
+            "INSERT INTO track_releases (track_id, album_id, disc_number, track_number, source, created_at)"
+            " SELECT CAST(:t AS uuid), x.album_id, x.disc_number, x.track_number, x.source, x.created_at FROM ("
+            "   SELECT s.album_id, s.disc_number, s.track_number, 'merge' AS source, now() AS created_at"
+            "     FROM tracks s WHERE s.id = :s AND s.album_id IS NOT NULL"
+            "   UNION ALL SELECT r.album_id, r.disc_number, r.track_number, r.source, r.created_at"
+            "     FROM track_releases r WHERE r.track_id = :s) AS x"
+            " WHERE x.album_id IS DISTINCT FROM (SELECT album_id FROM tracks WHERE id = :t)"
+            " ON CONFLICT DO NOTHING"), params)  # fmt: skip
+        carried["releases_kept"] = int(kept.rowcount or 0)  # type: ignore[attr-defined]
     statements = [
         "UPDATE audio_files SET track_id = :t WHERE track_id = :s",
         "UPDATE playlist_entries SET track_id = :t WHERE track_id = :s",
@@ -578,6 +728,7 @@ def merge_track_into(db: Session, source_id: uuid.UUID, target_id: uuid.UUID) ->
 
         hooks.emit(db, "track.removed", {"track_id": str(source_id), "title": title, "reason": "merged",
                                          "merged_into": str(target_id)})  # fmt: skip
+    return carried
 
 
 # --- the backup folder ----------------------------------------------------------------------------------------
@@ -832,9 +983,15 @@ def merge(db: Session, user: User | None, group: DuplicateGroup, *, keep_track_i
     keep = keep_track_id or best_track(db, ids)
     if keep not in ids:
         raise ValidationFailed({"keep_track_id": ["choose one of the group's tracks"]})
+    from sonara.services.versions import merging
+
+    warnings = merging.conflicts(db, ids)  # a person chose to merge anyway; said again in the result
+    dropped: list[object] = []
     for track_id in ids:
         if track_id != keep:
-            merge_track_into(db, track_id, keep)
+            carried = merge_track_into(db, track_id, keep, user_id=user.id if user else None, group_id=group.id,
+                                       keep_release=True)  # fmt: skip
+            dropped += list(carried.get("dropped") or [])  # type: ignore[call-overload]
     db.flush()
     removed, skipped, problem = 0, 0, None
     if remove_files:
@@ -872,4 +1029,5 @@ def merge(db: Session, user: User | None, group: DuplicateGroup, *, keep_track_i
     mark_dirty(db)
     db.flush()
     return {"kept_track_id": keep, "merged": len(ids) - 1, "files_moved_to_trash": removed,
-            "files_left_in_place": skipped, "backup_problem": problem}  # fmt: skip
+            "files_left_in_place": skipped, "backup_problem": problem, "warnings": warnings,
+            "dropped_links": len(dropped)}  # fmt: skip

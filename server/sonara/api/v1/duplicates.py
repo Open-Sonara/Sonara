@@ -33,11 +33,22 @@ class GroupOut(Schema):
     id: uuid.UUID
     kind: str
     tier: int
+    duplicate_class: str | None = Field(
+        default=None,
+        description="identical_files | re_encode | quality_variant | mastering | modified_performance | "
+        "independent_performance | other_version | different_recording | similar_metadata (null: found before "
+        "classes existed).",
+    )
     status: str
     resolution: str | None
     confidence: float
     suggested_keep_track_id: uuid.UUID
     members: list[MemberOut]
+    warnings: list[str] = Field(
+        default_factory=list,
+        description="Why these recordings shouldn't be merged without a look (different confirmed version types, "
+        "confirmed recordings of different songs). Automatic merges skip such groups.",
+    )
     created_at: UTCDateTime
     resolved_at: UTCDateTime | None
 
@@ -61,6 +72,14 @@ class ResolveOut(Schema):
     group: GroupOut
     kept_track_id: uuid.UUID | None = None
     merged: int = 0
+    warnings: list[str] = Field(
+        default_factory=list, description="What stood against merging (merged anyway)."
+    )
+    dropped_links: int = Field(
+        default=0,
+        description="Confirmed or hand-made relationships the merge couldn't carry over (they'd have linked the "
+        "kept track to itself or made a derivation loop); listed in the merge's review row.",
+    )
     files_moved_to_trash: int = Field(default=0, description="Files moved to the backup folder.")
     files_left_in_place: int = 0
     backup_problem: str | None = Field(
@@ -116,13 +135,19 @@ def _groups_out(db: DB, user: User, groups: list[DuplicateGroup]) -> list[GroupO
         ).all()
     ) if ids else {}  # fmt: skip
     infos = duplicates.qualities(db, ids)
+    from sonara.services.versions import merging
+
+    open_groups = {
+        g.id: [t.id for _, t in by_group.get(g.id, [])] for g in groups if g.status == "open" and g.tier < 4
+    }
+    warnings = merging.conflicts_for(db, open_groups)
     result = []
     for group in groups:
         rows = by_group.get(group.id, [])
         members = [t.id for _, t in rows]
         result.append(GroupOut(
-            id=group.id, kind=group.kind, tier=group.tier, status=group.status, resolution=group.resolution,
-            confidence=group.confidence,
+            id=group.id, kind=group.kind, tier=group.tier, duplicate_class=group.duplicate_class, status=group.status,
+            resolution=group.resolution, confidence=group.confidence, warnings=warnings.get(group.id, []),
             suggested_keep_track_id=duplicates.best_of(infos, members) if members else group.id,
             members=[MemberOut(track=outs[t.id], reasons=list(m.reasons or []), similarity=m.similarity,
                                file_count=int(files.get(t.id, 0))) for m, t in rows if t.id in outs],
@@ -146,7 +171,10 @@ class BulkResolveIn(Schema):
 
 class BulkResolveOut(Schema):
     resolved: int
-    skipped: int = Field(description="Already resolved, gone, or related versions (they can't be merged).")
+    skipped: int = Field(
+        description="Already resolved, gone, related versions (they can't be merged), or (keeping suggested copies) "
+        "groups with a warning, which are merged one by one."
+    )
     merged: int
     files_moved_to_trash: int
     files_left_in_place: int
@@ -232,6 +260,8 @@ def resolve(group_id: uuid.UUID, body: ResolveIn, db: DB, user: Manager, ip: Cli
         group=_group_out(db, user, group),
         kept_track_id=summary["kept_track_id"],
         merged=int(str(summary["merged"])),
+        warnings=[str(w) for w in summary.get("warnings") or []],  # type: ignore[attr-defined]
+        dropped_links=int(str(summary.get("dropped_links") or 0)),
         files_moved_to_trash=int(str(summary["files_moved_to_trash"])),
         files_left_in_place=int(str(summary["files_left_in_place"])),
         backup_problem=str(summary["backup_problem"]) if summary.get("backup_problem") else None,

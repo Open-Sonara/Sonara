@@ -98,14 +98,30 @@ _TOPIC = re.compile(r"\s+-\s+topic$", re.IGNORECASE)
 _VEVO = re.compile(r"vevo$", re.IGNORECASE)
 
 
-def guess_artist_title(title: str, uploader: str | None) -> tuple[str, str]:
-    """Best-effort 'Artist - Title' split for videos without structured music metadata."""
+def artist_channel(uploader: str | None) -> str | None:
+    """The artist an uploader stands for, when the channel is an artist's own: YouTube's auto-generated
+    "Artist - Topic" channels and "ArtistVEVO". Any other channel is just who uploaded the video."""
+    name = (uploader or "").strip()
+    if _TOPIC.search(name):
+        return _TOPIC.sub("", name).strip() or None
+    if _VEVO.search(name):
+        return _VEVO.sub("", name).strip() or None
+    return None
+
+
+def guess_artist_title(
+    title: str, uploader: str | None, *, artist: str | None = None
+) -> tuple[str | None, str]:
+    """Best-effort (artist, title) for a video without full structured music metadata: "Artist - Title", the
+    structured ``artist`` yt-dlp reports (its ``artist``/``creator`` fields), or an artist's own channel ("- Topic",
+    VEVO). The uploader is never taken for the performer otherwise (§48.4): the artist is then None (unknown)."""
     clean = _NOISE.sub(" ", title).strip()
+    known = (artist or "").split(",")[0].strip() or None
     for sep in (" - ", " – ", " — "):  # noqa: RUF001 - dashes are intentional
         if sep in clean:
-            artist, _, track = clean.partition(sep)
-            if artist.strip() and track.strip():
-                return artist.strip(), track.strip()
-    artist = _TOPIC.sub("", uploader or "").strip()
-    artist = _VEVO.sub("", artist).strip() or (uploader or "Unknown Artist")
-    return artist, clean or title
+            left, _, track = clean.partition(sep)
+            if left.strip() and track.strip():
+                if known and left.strip().casefold() != known.casefold():
+                    return known, clean  # the structured artist wins; the title stays whole
+                return left.strip(), track.strip()
+    return known or artist_channel(uploader), clean or title

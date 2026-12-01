@@ -246,6 +246,26 @@ class Track(UUIDPrimaryKey, Timestamps, Base):
         return self._artists_with_role("primary") + self._artists_with_role("featured")
 
 
+class TrackRelease(Base):
+    """Phase 33 (§48.2): another release a recording appears on. A ``tracks`` row has one album (``album_id``); when a
+    duplicate merge folds the copy from another album into it, that album keeps the recording as an appearance
+    (``source`` ``merge``) instead of losing it. Albums list their appearances, marked as such."""
+
+    __tablename__ = "track_releases"
+
+    track_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tracks.id", ondelete="CASCADE"), primary_key=True)
+    album_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("albums.id", ondelete="CASCADE"), primary_key=True)
+    disc_number: Mapped[int | None] = mapped_column(SmallInteger)
+    track_number: Mapped[int | None] = mapped_column(SmallInteger)
+    source: Mapped[str] = mapped_column(String(16), nullable=False, server_default="merge")
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now(), nullable=False)
+
+    __table_args__ = (
+        Index("ix_track_releases_album", "album_id", "disc_number", "track_number"),
+        CheckConstraint("source IN ('merge')", name="source"),
+    )
+
+
 class TrackArtist(Base):
     __tablename__ = "track_artists"
 

@@ -202,8 +202,12 @@ class RecordingArtistCredit(UUIDPrimaryKey, Base):
     name: Mapped[str] = mapped_column(String(500), nullable=False)
     role: Mapped[str] = mapped_column(String(20), nullable=False)
     position: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default="0")
+    # user | derived | source | title | source_title | tags | musicbrainz (Phase 33: the real origin of each
+    # automatic credit, so a detection pass only prunes what it checked again)
     origin: Mapped[str] = mapped_column(String(16), nullable=False, server_default="auto")
     verified: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    confidence: Mapped[float] = mapped_column(Float, nullable=False, server_default=text("0"))
+    evidence: Mapped[str | None] = mapped_column(String(300))
     created_at: Mapped[datetime] = mapped_column(server_default=func.now(), nullable=False)
 
     __table_args__ = (
@@ -240,11 +244,12 @@ class RecordingSimilarityScore(Base):
 
 
 class RecordingRelationshipReview(UUIDPrimaryKey, Base):
-    """What a person decided about versions, relationships and credits (an audit trail for corrections)."""
+    """What a person decided about versions, relationships and credits (an audit trail for corrections), and what
+    duplicate merges carried over. Rows outlive their recording (``track_id`` is set to null)."""
 
     __tablename__ = "recording_relationship_reviews"
 
-    track_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("tracks.id", ondelete="CASCADE"))
+    track_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("tracks.id", ondelete="SET NULL"))
     relationship_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("recording_relationships.id", ondelete="SET NULL")
     )
@@ -253,7 +258,7 @@ class RecordingRelationshipReview(UUIDPrimaryKey, Base):
     )
     subject: Mapped[str] = mapped_column(
         String(16), nullable=False
-    )  # relationship | version_types | credits | composition
+    )  # relationship | version_types | credits | composition | recording (a duplicate merge)
     action: Mapped[str] = mapped_column(
         String(16), nullable=False
     )  # confirm | reject | create | delete | edit | merge

@@ -326,10 +326,11 @@ def import_youtube(body: YouTubeImportIn, db: DB, user: Importer) -> dict[str, o
         raise ValidationFailed({"url": [str(exc)]}) from exc
     entries = []
     for media in collection.entries:
+        artist: str | None
         if media.track and media.artist:
             artist, title = media.artist.split(",")[0].strip(), media.track
         else:
-            artist, title = guess_artist_title(media.title, media.uploader)
+            artist, title = guess_artist_title(media.title, media.uploader, artist=media.artist)
         entries.append(
             ImportedEntry(
                 title=title[:500],

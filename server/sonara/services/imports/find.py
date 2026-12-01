@@ -35,10 +35,11 @@ FINDABLE = ("unmatched", "review", "pending")
 
 
 def _candidate(media: MediaInfo) -> matching.Candidate:
+    artist: str | None
     if media.track and media.artist:
         artist, title = media.artist.split(",")[0].strip(), media.track
     else:
-        artist, title = guess_artist_title(media.title, media.uploader)
+        artist, title = guess_artist_title(media.title, media.uploader, artist=media.artist)
     return matching.Candidate(
         title=title,
         artists=[artist] if artist else [],

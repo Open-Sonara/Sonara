@@ -388,10 +388,18 @@ class DuplicateGroup(UUIDPrimaryKey, Timestamps, Base):
     signature: Mapped[str] = mapped_column(String(64), nullable=False)  # stable hash of the member set
     resolved_at: Mapped[datetime | None]
     resolved_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    # Phase 33 (§48.8): which kind of duplicate or related recording this is; see ``DUPLICATE_CLASSES``.
+    duplicate_class: Mapped[str | None] = mapped_column(String(24))
 
     __table_args__ = (
         Index("ix_duplicate_groups_status", "status"),
         Index("ix_duplicate_groups_signature", "signature"),
+        CheckConstraint(
+            "duplicate_class IS NULL OR duplicate_class IN ('identical_files', 're_encode', 'quality_variant', "
+            "'mastering', 'modified_performance', 'independent_performance', 'other_version', "
+            "'different_recording', 'similar_metadata')",
+            name="duplicate_class",
+        ),
     )
 
 

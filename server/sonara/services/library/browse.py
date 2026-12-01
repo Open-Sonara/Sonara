@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session, aliased, selectinload
 
 from sonara.core.errors import BadRequest, NotFound
 from sonara.core.pagination import decode_cursor, encode_cursor
-from sonara.models import Album, Artist, AudioFile, Track, TrackArtist
+from sonara.models import Album, Artist, AudioFile, Track, TrackArtist, TrackRelease
 from sonara.services.library.text import fold, search_key
 
 TrackSort = Literal["title", "added", "album"]
@@ -132,15 +132,30 @@ def _album_stats() -> tuple[Any, Any, Any, Any]:
     """Per-album figures as correlated subqueries, so only the albums actually returned get counted (an
     aggregate over every track would cost the same on every page of a large library)."""
     available = and_(Track.album_id == Album.id, Track.available.is_(True))
-    track_count = select(func.count(Track.id)).where(available).correlate(Album).scalar_subquery()
+    # Phase 33: recordings that appear on the album (kept by a duplicate merge from another album) count too.
+    appearing = and_(TrackRelease.album_id == Album.id, TrackRelease.track_id == Track.id, Track.available.is_(True),
+                     or_(Track.album_id.is_(None), Track.album_id != Album.id))  # fmt: skip
+    own_count = select(func.count(Track.id)).where(available).correlate(Album).scalar_subquery()
+    also_count = select(func.count(Track.id)).where(appearing).correlate(Album).scalar_subquery()
+    track_count = own_count + also_count
     duration = (
         select(func.coalesce(func.sum(Track.duration_ms), 0))
         .where(available)
         .correlate(Album)
         .scalar_subquery()
+        + select(func.coalesce(func.sum(Track.duration_ms), 0))
+        .where(appearing)
+        .correlate(Album)
+        .scalar_subquery()
     )
-    added = select(func.max(Track.added_at)).where(available).correlate(Album).scalar_subquery()
-    has_tracks = select(Track.id).where(available).correlate(Album).exists()
+    added = func.coalesce(
+        select(func.max(Track.added_at)).where(available).correlate(Album).scalar_subquery(),
+        select(func.max(Track.added_at)).where(appearing).correlate(Album).scalar_subquery(),
+    )
+    has_tracks = or_(
+        select(Track.id).where(available).correlate(Album).exists(),
+        select(Track.id).where(appearing).correlate(Album).exists(),
+    )
     return track_count, duration, added, has_tracks
 
 
@@ -237,19 +252,42 @@ def list_albums(
 
 
 def get_album(db: Session, album_id: uuid.UUID) -> tuple[AlbumSummary, list[Track]]:
+    """An album and every recording on it: its own tracks, then the ones that appear on it (Phase 33)."""
+    summary, tracks, appearances = get_album_with_appearances(db, album_id)
+    return summary, tracks + [t for t, _ in appearances]
+
+
+def album_appearances(db: Session, album_id: uuid.UUID) -> list[tuple[Track, TrackRelease]]:
+    """Recordings that appear on an album without being its own tracks (Phase 33: kept by a duplicate merge that
+    folded this album's copy into a track on another album), in disc and track order."""
+    rows = db.execute(
+        select(Track, TrackRelease)
+        .join(TrackRelease, TrackRelease.track_id == Track.id)
+        .where(TrackRelease.album_id == album_id, Track.available.is_(True),
+               or_(Track.album_id.is_(None), Track.album_id != album_id))
+        .order_by(func.coalesce(TrackRelease.disc_number, 1), TrackRelease.track_number.nulls_last(), Track.title)
+    ).unique().all()  # fmt: skip
+    return [(track, release) for track, release in rows]
+
+
+def get_album_with_appearances(
+    db: Session, album_id: uuid.UUID
+) -> tuple[AlbumSummary, list[Track], list[tuple[Track, TrackRelease]]]:
     album = db.get(Album, album_id)
     if album is None:
         raise NotFound("Album not found.")
     tracks, _ = list_tracks(db, sort="album", limit=1000, cursor=None, album_id=album_id)
-    if not tracks:
+    appearances = album_appearances(db, album_id)
+    every = tracks + [t for t, _ in appearances]
+    if not every:
         raise NotFound("Album not found.")
     summary = AlbumSummary(
         album,
-        len(tracks),
-        sum(t.duration_ms or 0 for t in tracks),
-        max(t.added_at for t in tracks),
+        len(every),
+        sum(t.duration_ms or 0 for t in every),
+        max(t.added_at for t in every),
     )
-    return summary, tracks
+    return summary, tracks, appearances
 
 
 # --- artists ------------------------------------------------------------------------------------------------

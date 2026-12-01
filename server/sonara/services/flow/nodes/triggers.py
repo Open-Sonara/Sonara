@@ -132,7 +132,7 @@ for _event, _label, _group, _payload, _description in (
     ("track.analysis_completed", "Audio analysis completed", LIBRARY, {"track_id": T, "bpm": N, "key": T},
      "Sonara's audio analysis measured a track (tempo, key, loudness…)."),
     ("track.duplicate_detected", "Duplicate detected", LIBRARY,
-     {"group_id": T, "kind": T, "tier": T, "confidence": N, "track_ids": L},
+     {"group_id": T, "kind": T, "tier": T, "duplicate_class": T, "confidence": N, "track_ids": L},
      "The duplicate finder grouped tracks that look like copies of each other."),
     ("track.file_missing", "Missing file detected", LIBRARY,
      {"track_id": T, "audio_file_id": T, "file": T, "root_id": T},
