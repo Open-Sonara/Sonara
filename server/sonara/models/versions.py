@@ -51,6 +51,12 @@ class RecordingVersionType(Base):
     browsable: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
     position: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default="100")
     module_id: Mapped[str | None] = mapped_column(String(64))
+    # Phase 33: words and phrases that name the type in a title's decorations ("vaporwave", "phonk remix"), for types
+    # added by administrators and modules (built-in types have their own patterns). Plain text, never a pattern.
+    keywords: Mapped[list[str]] = mapped_column(ARRAY(String(60)), nullable=False, server_default="{}")
+    # False while the module that registered the type is switched off, no longer allowed or removed: its
+    # assignments stay, but it isn't offered, browsed or detected.
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
     created_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     created_at: Mapped[datetime] = mapped_column(server_default=func.now(), nullable=False)
 
@@ -180,6 +186,12 @@ class RecordingVersionAssignment(Base):
     origin: Mapped[str] = mapped_column(String(16), nullable=False, server_default="title")
     confidence: Mapped[float] = mapped_column(Float, nullable=False, server_default=text("0"))
     evidence: Mapped[str | None] = mapped_column(String(300))
+    # Phase 33: every source that agreed ({origin, confidence, evidence, module_id?}), best first; ``evidence`` is the
+    # best one's text. ``module_id``: the module that assigned it (origin ``module``).
+    sources: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'[]'::jsonb")
+    )
+    module_id: Mapped[str | None] = mapped_column(String(64))
     created_at: Mapped[datetime] = mapped_column(server_default=func.now(), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
         server_default=func.now(), onupdate=func.now(), nullable=False
@@ -188,6 +200,33 @@ class RecordingVersionAssignment(Base):
     __table_args__ = (
         CheckConstraint("status IN ('suggested', 'confirmed', 'rejected')", name="status"),
         Index("ix_recording_version_assignments_slug", "version_slug", "status"),
+        Index(
+            "ix_recording_version_assignments_module",
+            "module_id",
+            postgresql_where=text("module_id IS NOT NULL"),
+        ),
+    )
+
+
+class TrackGenreSuggestion(Base):
+    """A genre suggested for a recording from its relationships (Phase 33): the original's genres for a confirmed
+    same-performance edit, or a genre a version type implies (piano or orchestral arrangement → Classical). It's
+    only a suggestion: it never changes the track's genres until someone accepts it, and a dismissed one isn't
+    suggested again."""
+
+    __tablename__ = "track_genre_suggestions"
+
+    track_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tracks.id", ondelete="CASCADE"), primary_key=True)
+    genre_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("genres.id", ondelete="CASCADE"), primary_key=True)
+    reason: Mapped[str] = mapped_column(String(24), nullable=False)  # original_recording | version_type
+    status: Mapped[str] = mapped_column(String(16), nullable=False, server_default="suggested")
+    confidence: Mapped[float] = mapped_column(Float, nullable=False, server_default=text("0.4"))
+    evidence: Mapped[str | None] = mapped_column(String(300))
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now(), nullable=False)
+
+    __table_args__ = (
+        CheckConstraint("status IN ('suggested', 'accepted', 'dismissed')", name="status"),
+        CheckConstraint("reason IN ('original_recording', 'version_type')", name="reason"),
     )
 
 
@@ -222,7 +261,9 @@ class RecordingArtistCredit(UUIDPrimaryKey, Base):
 
 
 class RecordingSimilarityScore(Base):
-    """How alike two recordings are by one method (fingerprint, tempo-adjusted features, title), kept as evidence."""
+    """How alike two recordings are by one method, kept as evidence: ``fingerprint`` (stored Chromaprint
+    fingerprints), ``tempo`` (BPM, key and length ratios from the local analysis) and, Phase 33, ``fp_adjusted`` (the
+    audio compared after undoing a measured speed or pitch change; ``details`` say how)."""
 
     __tablename__ = "recording_similarity_scores"
 
@@ -258,7 +299,7 @@ class RecordingRelationshipReview(UUIDPrimaryKey, Base):
     )
     subject: Mapped[str] = mapped_column(
         String(16), nullable=False
-    )  # relationship | version_types | credits | composition | recording (a duplicate merge)
+    )  # relationship | version_types | credits | composition | genres | source | recording (a duplicate merge)
     action: Mapped[str] = mapped_column(
         String(16), nullable=False
     )  # confirm | reject | create | delete | edit | merge

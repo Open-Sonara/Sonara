@@ -7,6 +7,7 @@ import struct
 import wave
 from pathlib import Path
 
+import numpy as np
 from mutagen.flac import FLAC, Picture
 from mutagen.id3 import APIC, ID3, TALB, TCON, TDRC, TIT2, TPE1, TPE2, TPOS, TRCK, TSRC, TXXX
 from mutagen.wave import WAVE
@@ -115,5 +116,47 @@ def make_wav(path: Path, *, title: str = "Wave", artist: str = "Wave Artist", se
     assert audio.tags is not None
     audio.tags.add(TIT2(encoding=3, text=title))
     audio.tags.add(TPE1(encoding=3, text=artist))
+    audio.save()
+    return path
+
+
+def music_like(seed: int, seconds: float = 60.0, rate: int = 44100) -> np.ndarray:
+    """Music-like test audio (Phase 33): a gliding melody with harmonics, a bass line, a sweeping pad and noise on the
+    beat, so audio comparisons have something to hold on to (silence and steady tones don't)."""
+    rng = np.random.default_rng(seed)
+    t = np.arange(int(seconds * rate)) / rate
+    notes = 220 * 2 ** (rng.integers(0, 24, size=int(seconds * 4) + 2) / 12)
+    step = np.floor(t * 4).astype(int)
+    glide = np.clip((t * 4 - step) * 6, 0, 1)
+    phase = np.cumsum(notes[step + 1] ** glide * notes[step] ** (1 - glide)) / rate
+    envelope = 0.6 + 0.4 * np.sin(2 * np.pi * rng.uniform(2, 5) * t)
+    bass = 55 * 2 ** (rng.integers(0, 12, size=int(seconds) + 2) / 12)
+    pad = 440 * 2 ** (0.5 * np.sin(2 * np.pi * rng.uniform(0.05, 0.2) * t))
+    signal = (0.35 * envelope * np.sin(2 * np.pi * phase) + 0.15 * envelope * np.sin(4 * np.pi * phase)
+              + 0.25 * np.sin(2 * np.pi * np.cumsum(bass[np.floor(t).astype(int)]) / rate)
+              + 0.1 * np.sin(2 * np.pi * np.cumsum(pad) / rate)
+              + 0.2 * (np.mod(t, 0.5) < 0.03) * rng.standard_normal(t.size))  # fmt: skip
+    return np.asarray(signal / np.max(np.abs(signal)) * 0.8)
+
+
+def write_wav(path: Path, signal: np.ndarray, rate: int = 44100) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes((np.clip(signal, -1, 1) * 32767).astype("<i2").tobytes())
+    return path
+
+
+def tag_wav(path: Path, *, title: str, artist: str, album: str | None = None) -> Path:
+    audio = WAVE(path)
+    if audio.tags is None:
+        audio.add_tags()
+    assert audio.tags is not None
+    audio.tags.add(TIT2(encoding=3, text=title))
+    audio.tags.add(TPE1(encoding=3, text=artist))
+    if album is not None:
+        audio.tags.add(TALB(encoding=3, text=album))
     audio.save()
     return path

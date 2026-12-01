@@ -9,6 +9,7 @@ import { useCanEditMetadata } from "@/components/metadata/use-metadata-actions";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ErrorState } from "@/components/ui/states";
+import { GenreCompositions } from "@/components/versions/version-pages";
 import { buildGenreTree, flattenTree, genrePath } from "@/lib/metadata/genre-tree";
 
 export function GenreDetail({ id }: { id: string }) {
@@ -58,27 +59,30 @@ export function GenreDetail({ id }: { id: string }) {
         </>
       }
       extra={
-        (node.children.length > 0 || canEdit) && (
-          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-            {node.children.map((child) => (
-              <Link
-                key={child.id}
-                href={`/genres/${child.id}`}
-                className="inline-flex h-7 items-center gap-1.5 rounded-full border bg-background/50 px-3 text-sm outline-none hover:border-foreground/30 focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                {child.name}
-                {child.subtreeCount > 0 && <span className="font-mono text-xs text-muted-foreground">{child.subtreeCount}</span>}
-              </Link>
-            ))}
-            {canEdit && (
-              <Button asChild variant="ghost" size="sm">
-                <Link href={`/settings/genres?genre=${node.id}`}>
-                  <Settings2 aria-hidden /> Manage
+        <div className="grid min-w-0 gap-3">
+          {(node.children.length > 0 || canEdit) && (
+            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+              {node.children.map((child) => (
+                <Link
+                  key={child.id}
+                  href={`/genres/${child.id}`}
+                  className="inline-flex h-7 items-center gap-1.5 rounded-full border bg-background/50 px-3 text-sm outline-none hover:border-foreground/30 focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  {child.name}
+                  {child.subtreeCount > 0 && <span className="font-mono text-xs text-muted-foreground">{child.subtreeCount}</span>}
                 </Link>
-              </Button>
-            )}
-          </div>
-        )
+              ))}
+              {canEdit && (
+                <Button asChild variant="ghost" size="sm">
+                  <Link href={`/settings/genres?genre=${node.id}`}>
+                    <Settings2 aria-hidden /> Manage
+                  </Link>
+                </Button>
+              )}
+            </div>
+          )}
+          <GenreCompositions genreId={id} genreName={node.name} />
+        </div>
       }
       trackFilter={{ genre_id: id, sort: "title" }}
       albumFilter={{ genre_id: id }}

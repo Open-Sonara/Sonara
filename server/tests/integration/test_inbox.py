@@ -1058,3 +1058,28 @@ def test_genre_rules_follow_the_taxonomy(env: dict[str, Any], db: Session, music
     taxonomy = inbox.Taxonomy.load(db)
     assert inbox.canonical_genres(taxonomy, ["hip hop", "TRAP"]) == ["Hip-hop", "Trap"]
     assert "hiphop" in taxonomy.keys(["Trap"])
+
+
+def test_a_renamed_file_keeps_its_own_title_as_the_source_title(
+    env: dict[str, Any], db: Session, dispatched: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Phase 33: when identifying a file renames it, the title the file gave itself is kept for version detection."""
+    from sonara.services.recognition import service as recognition
+    from sonara.services.recognition.base import Candidate
+
+    admin, root = env["admin"], env["inbox"]
+    found = [Candidate(provider="fake", score=0.72, title="Real Song", artist="Real Artist", album="Real Album",
+                       values={"title": "Real Song", "artists": ["Real Artist"], "album": "Real Album"})]  # fmt: skip
+    monkeypatch.setattr(recognition, "PROVIDERS", [_FakeRecognizer(found)])
+    make_mp3(root / "upload.mp3", title="Real Song (Nightcore) [HQ]", artist=None, album=None, track=None, year=None,
+             seconds=4.0)  # fmt: skip
+    age_all(root)
+    start(admin, dispatched, "run", env["settle"])
+    item = items(admin, status="quarantined")[0]
+    key = item["details"]["candidates"][0]["key"]
+    reviewed = admin.post(f"/api/v1/inbox/items/{item['id']}/review", json={"candidate": key}).json()
+    assert reviewed["status"] == "imported"
+    db.expire_all()
+    track = db.get(Track, reviewed["track_id"])
+    assert track is not None and track.title == "Real Song"
+    assert track.source_title == "Real Song (Nightcore) [HQ]" and track.versions_checked_at is None

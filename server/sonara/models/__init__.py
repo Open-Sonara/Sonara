@@ -147,6 +147,7 @@ from sonara.models.versions import (
     RecordingSimilarityScore,
     RecordingVersionAssignment,
     RecordingVersionType,
+    TrackGenreSuggestion,
     UserVersionPreferences,
 )
 from sonara.models.videos import MusicVideo, TrackVideoLink, VideoCaption, VideoFile, VideoPreferences
@@ -278,6 +279,7 @@ __all__ = [
     "TrackEq",
     "TrackExternalId",
     "TrackGenre",
+    "TrackGenreSuggestion",
     "TrackLanguage",
     "TrackLyrics",
     "TrackMood",

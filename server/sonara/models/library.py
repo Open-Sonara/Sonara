@@ -198,6 +198,9 @@ class Track(UUIDPrimaryKey, Timestamps, Base):
     # Phase 18: the title where the file came from (a video title, say), kept apart from the display title, the
     # folded title without version decorations (to find other versions) and when versions were last detected.
     source_title: Mapped[str | None] = mapped_column(String(500))
+    # Phase 33: the start of the source's description (a video description, at most 2000 characters), read again
+    # by version detection for the credits an uploader wrote ("Original: Artist - Song").
+    source_description: Mapped[str | None] = mapped_column(Text)
     title_key: Mapped[str | None] = mapped_column(String(500))
     versions_checked_at: Mapped[datetime | None]
 

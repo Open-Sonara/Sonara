@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, GitCompare, Link2, ListPlus, Lock, Play, RefreshCw, Search, Trash2, Unlock, X } from "lucide-react";
+import { Check, GitCompare, Link2, ListPlus, Lock, Pencil, Play, RefreshCw, Search, Trash2, Unlock, X } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
@@ -15,6 +15,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ErrorState } from "@/components/ui/states";
+import { Textarea } from "@/components/ui/textarea";
 import { searchApi, versionsApi } from "@/lib/api/endpoints";
 import { errorMessage, isApiError } from "@/lib/api/errors";
 import type { ApiTrack, Relationship, TrackVersions, VersionType } from "@/lib/api/types";
@@ -24,7 +25,7 @@ import { playTracks } from "@/lib/library/play";
 import { isPlayable } from "@/lib/library/track-mapping";
 import { cn } from "@/lib/utils";
 import { formatDuration } from "@/lib/utils/format";
-import { compareRows, confidenceText, CREDIT_ROLES, evidenceWords, orderedBadges, roleLabel, setSeparateVersions, typeName } from "@/lib/versions/versions";
+import { compareRows, confidenceText, CREDIT_ROLES, evidenceWords, orderedBadges, roleLabel, setSeparateVersions, similarityWords, sourceWords, typeName } from "@/lib/versions/versions";
 import { useDialogStore } from "@/stores/dialog-store";
 import { OriginalRecordingCard } from "@/components/discovery/original-card";
 import { usePlayerStore } from "@/stores/player-store";
@@ -76,6 +77,7 @@ function RelationshipRow({ rel, track, label, trackId, canEdit }: { rel: Relatio
     onError: (error) => toast.error(errorMessage(error, "Couldn’t change the link.")),
   });
   const words = evidenceWords(rel.evidence, rel.method);
+  const measured = similarityWords(rel.similarity);
   return (
     <li className="grid min-w-0 gap-1.5 rounded-xl border bg-background/40 p-3" data-testid="version-relationship">
       {track ? (
@@ -89,6 +91,13 @@ function RelationshipRow({ rel, track, label, trackId, canEdit }: { rel: Relatio
       <p className="text-xs text-muted-foreground">
         {[label, rel.status === "suggested" ? "Suggested" : rel.status === "confirmed" ? "Confirmed" : "Rejected", confidenceText(rel.confidence), words.join(" · ")].filter(Boolean).join(" · ")}
       </p>
+      {measured.length > 0 && (
+        <ul className="grid gap-0.5 text-xs text-muted-foreground" aria-label="What Sonara measured" data-testid="relationship-measured">
+          {measured.map((m) => (
+            <li key={m}>{m}</li>
+          ))}
+        </ul>
+      )}
       {canEdit && (
         <div className="flex flex-wrap gap-1">
           {rel.status === "suggested" && (
@@ -124,7 +133,8 @@ function TypesDialog({ trackId, current, catalog, onClose }: { trackId: string; 
     },
     onError: (error) => toast.error(errorMessage(error, "Couldn’t save the types.")),
   });
-  const groups = [...new Set(catalog.map((t) => t.category))];
+  const offered = catalog.filter((t) => t.active !== false || current.includes(t.slug));
+  const groups = [...new Set(offered.map((t) => t.category))];
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="max-h-[88dvh] overflow-y-auto sm:max-w-lg" data-testid="version-types-dialog">
@@ -136,7 +146,7 @@ function TypesDialog({ trackId, current, catalog, onClose }: { trackId: string; 
           <fieldset key={g} className="grid gap-1.5">
             <legend className="mb-1 text-xs font-semibold tracking-wide text-muted-foreground uppercase">{g}</legend>
             <div className="grid gap-1.5 sm:grid-cols-2">
-              {catalog
+              {offered
                 .filter((t) => t.category === g)
                 .map((t) => (
                   <div key={t.slug} className="flex items-center gap-2">
@@ -300,9 +310,101 @@ function LinkDialog({ trackId, title, mode, onClose }: { trackId: string; title:
   );
 }
 
+function SourceDialog({ trackId, versions, onClose }: { trackId: string; versions: TrackVersions; onClose: () => void }) {
+  const refresh = useRefresh(trackId);
+  const [title, setTitle] = useState(versions.source_title ?? "");
+  const [description, setDescription] = useState(versions.source_description ?? "");
+  const save = useMutation({
+    mutationFn: () => versionsApi.setSource(trackId, { source_title: title.trim() || null, source_description: description.trim() || null }),
+    onSuccess: () => {
+      refresh();
+      toast.success("Source saved. Versions are detected again.");
+      onClose();
+    },
+    onError: (error) => toast.error(errorMessage(error, "Couldn’t save the source.")),
+  });
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="max-h-[88dvh] overflow-y-auto sm:max-w-lg" data-testid="source-dialog">
+        <DialogHeader>
+          <DialogTitle>Where it came from</DialogTitle>
+          <DialogDescription>The title and description where this file came from, such as a video. Detection reads them again; the track’s title doesn’t change.</DialogDescription>
+        </DialogHeader>
+        <form
+          className="grid gap-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            save.mutate();
+          }}
+        >
+          <FormField label="Source title" optional>
+            {(control) => <Input {...control} value={title} onChange={(e) => setTitle(e.target.value)} maxLength={500} />}
+          </FormField>
+          <FormField label="Source description" optional hint="Up to 2,000 characters.">
+            {(control) => <Textarea {...control} value={description} onChange={(e) => setDescription(e.target.value)} maxLength={2000} rows={5} />}
+          </FormField>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={onClose}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={save.isPending}>
+              Save source
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function GenreSuggestions({ trackId, versions, canEdit }: { trackId: string; versions: TrackVersions; canEdit: boolean }) {
+  const refresh = useRefresh(trackId);
+  const queryClient = useQueryClient();
+  const decide = useMutation({
+    mutationFn: ({ id, status }: { id: string; status: "accepted" | "dismissed" }) => versionsApi.decideGenre(trackId, id, status),
+    onSuccess: (_, v) => {
+      refresh();
+      void queryClient.invalidateQueries({ queryKey: ["tracks"] });
+      toast.success(v.status === "accepted" ? "Genre added." : "Suggestion dismissed.");
+    },
+    onError: (error) => toast.error(errorMessage(error, "Couldn’t save that.")),
+  });
+  const items = versions.genre_suggestions ?? [];
+  if (items.length === 0) return null;
+  return (
+    <section aria-labelledby="genre-suggestions-title" className="grid gap-2 rounded-xl border border-dashed bg-background/40 p-3" data-testid="genre-suggestions">
+      <h2 id="genre-suggestions-title" className="text-sm font-medium">
+        Genres to check
+      </h2>
+      <p className="text-xs text-muted-foreground">Suggested from this recording’s versions. They’re not added until you accept them.</p>
+      <ul className="grid gap-1.5">
+        {items.map((g) => (
+          <li key={g.id} className="flex min-w-0 flex-wrap items-center gap-2 text-sm">
+            <span className="font-medium">{g.name}</span>
+            <span className="min-w-0 flex-1 text-xs text-muted-foreground">{g.evidence}</span>
+            {canEdit && (
+              <span className="flex gap-1">
+                <Button size="xs" variant="outline" onClick={() => decide.mutate({ id: g.id, status: "accepted" })} disabled={decide.isPending} aria-label={`Add ${g.name} to the genres`}>
+                  <Check aria-hidden /> Add
+                </Button>
+                <Button size="xs" variant="ghost" onClick={() => decide.mutate({ id: g.id, status: "dismissed" })} disabled={decide.isPending} aria-label={`Dismiss ${g.name}`}>
+                  <X aria-hidden /> Dismiss
+                </Button>
+              </span>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 /** Two versions side by side, with A/B switching at the same position. */
 function CompareDialog({ a, b, catalog, onClose }: { a: ApiTrack; b: ApiTrack; catalog: VersionType[]; onClose: () => void }) {
   const current = usePlayerStore((s) => s.queue[s.index]?.track.id);
+  const measured = useQuery({ queryKey: ["versions", "compare", a.id, b.id], queryFn: () => versionsApi.compare(a.id, b.id) });
+  const lines = similarityWords(measured.data?.similarity);
+  const links = (measured.data?.relationships ?? []).map((r) => ({ id: r.id, text: [r.track_id === a.id ? "A is made from B" : "B is made from A", r.status === "confirmed" ? "confirmed" : "suggested", ...evidenceWords(r.evidence, r.method)].join(" · ") }));
   const swap = (target: ApiTrack) => {
     const pos = usePlayerStore.getState().currentTime;
     if (!playTracks([target], 0)) return;
@@ -341,6 +443,27 @@ function CompareDialog({ a, b, catalog, onClose }: { a: ApiTrack; b: ApiTrack; c
             </tbody>
           </table>
         </div>
+        <section aria-labelledby="compare-measured-title" className="grid gap-1.5" data-testid="compare-measured">
+          <h3 id="compare-measured-title" className="text-sm font-medium">
+            What Sonara measured
+          </h3>
+          {measured.isPending ? (
+            <Skeleton className="h-10" />
+          ) : measured.isError ? (
+            <p className="text-sm text-muted-foreground">Couldn’t load the measurements.</p>
+          ) : lines.length === 0 && links.length === 0 ? (
+            <p className="text-sm text-muted-foreground">Nothing measured between these two yet. Sonara compares recordings by sound when it detects versions in the background.</p>
+          ) : (
+            <ul className="grid gap-1 text-sm">
+              {lines.map((line) => (
+                <li key={line}>{line}</li>
+              ))}
+              {links.map((link) => (
+                <li key={link.id}>{link.text}</li>
+              ))}
+            </ul>
+          )}
+        </section>
         <DialogFooter className="flex-wrap">
           <Button variant={current === a.id ? "default" : "outline"} onClick={() => swap(a)} disabled={!isPlayable(a)}>
             <Play aria-hidden /> Play A
@@ -362,7 +485,7 @@ export function TrackVersionsPanel({ trackId, title, track }: { trackId: string;
   const catalog = useVersionTypes().data?.items ?? [];
   const versions = useQuery({ queryKey: versionsKey(trackId), queryFn: () => versionsApi.forTrack(trackId) });
   const refresh = useRefresh(trackId);
-  const [dialog, setDialog] = useState<"types" | "credits" | "composition" | "derived" | null>(null);
+  const [dialog, setDialog] = useState<"types" | "credits" | "composition" | "derived" | "source" | null>(null);
   const [picked, setPicked] = useState<string[]>([]);
   const [comparing, setComparing] = useState<[ApiTrack, ApiTrack] | null>(null);
   const detect = useMutation({
@@ -425,7 +548,45 @@ export function TrackVersionsPanel({ trackId, title, track }: { trackId: string;
             </Button>
           </div>
         )}
+        {badges.some((b) => (b.sources ?? []).length > 0) && (
+          <details className="text-xs text-muted-foreground" data-testid="version-sources">
+            <summary className="cursor-pointer rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">How these were found</summary>
+            <ul className="mt-1.5 grid gap-1">
+              {badges
+                .filter((b) => (b.sources ?? []).length > 0)
+                .map((b) => (
+                  <li key={b.slug}>
+                    <span className="font-medium text-foreground">{typeName(b.slug, catalog)}:</span> {sourceWords(b.sources).join("; ")}
+                  </li>
+                ))}
+            </ul>
+          </details>
+        )}
       </section>
+
+      {(v.source_title || v.source_description || canEdit) && (
+        <section aria-labelledby="source-title-heading" className="grid gap-1.5" data-testid="version-source">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 id="source-title-heading" className="text-base font-semibold">
+              Where it came from
+            </h2>
+            {canEdit && (
+              <Button size="sm" variant="ghost" className="ml-auto" onClick={() => setDialog("source")}>
+                <Pencil aria-hidden /> Edit
+              </Button>
+            )}
+          </div>
+          {v.source_title ? <p className="text-sm break-words">{v.source_title}</p> : <p className="text-sm text-muted-foreground">No source title (the file’s own title is used).</p>}
+          {v.source_description && (
+            <details className="text-xs text-muted-foreground">
+              <summary className="cursor-pointer rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">Source description</summary>
+              <p className="mt-1 whitespace-pre-line break-words">{v.source_description}</p>
+            </details>
+          )}
+        </section>
+      )}
+
+      <GenreSuggestions trackId={trackId} versions={v} canEdit={canEdit} />
 
       <section aria-labelledby="original-title" className="grid gap-2">
         <h2 id="original-title" className="text-base font-semibold">
@@ -497,6 +658,7 @@ export function TrackVersionsPanel({ trackId, title, track }: { trackId: string;
                   {(o.track.genres ?? []).length > 0 && <span>· {(o.track.genres ?? []).map((g) => g.name).join(", ")}</span>}
                   {!isPlayable(o.track) && <span>· not playable here</span>}
                 </div>
+                {similarityWords(o.similarity).length > 0 && <p className="text-xs text-muted-foreground">{similarityWords(o.similarity).join(" · ")}</p>}
               </li>
             ))}
           </ul>
@@ -577,6 +739,7 @@ export function TrackVersionsPanel({ trackId, title, track }: { trackId: string;
 
       {dialog === "types" && <TypesDialog trackId={trackId} current={v.types.filter((t) => t.status === "confirmed").map((t) => t.slug)} catalog={catalog} onClose={() => setDialog(null)} />}
       {dialog === "credits" && <CreditsDialog trackId={trackId} versions={v} onClose={() => setDialog(null)} />}
+      {dialog === "source" && <SourceDialog trackId={trackId} versions={v} onClose={() => setDialog(null)} />}
       {(dialog === "composition" || dialog === "derived") && <LinkDialog trackId={trackId} title={title} mode={dialog === "composition" ? "composition" : "derived"} onClose={() => setDialog(null)} />}
       {comparing && <CompareDialog a={comparing[0]} b={comparing[1]} catalog={catalog} onClose={() => setComparing(null)} />}
     </div>

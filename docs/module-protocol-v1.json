@@ -167,6 +167,15 @@
       "description": "Act as a storage adapter: Sonara keeps media on the module's storage service, and sends the storage location's settings, credentials included, with each storage call.",
       "sonara_permissions": [],
       "scopes": []
+    },
+    "versions:write": {
+      "description": "Add its own version types (the manifest's version_types) and suggest version types for tracks (cover, nightcore, its own types…). Its suggestions are kept as its own; people's decisions always win.",
+      "sonara_permissions": [
+        "library.view"
+      ],
+      "scopes": [
+        "versions:write"
+      ]
     }
   },
   "events": {
@@ -798,7 +807,8 @@
   },
   "module_only_scopes": [
     "analysis:write",
-    "automation:events"
+    "automation:events",
+    "versions:write"
   ],
   "activation": {
     "path": "/activate",
@@ -1274,6 +1284,54 @@
     "max_json_response_bytes": 1000000,
     "presigned_urls": false,
     "streaming": "proxied"
+  },
+  "version_types": {
+    "needs": "versions:write",
+    "keys": [
+      "slug",
+      "name",
+      "description",
+      "category",
+      "same_performance",
+      "keywords"
+    ],
+    "slug_pattern": "^[a-z][a-z0-9_]{1,31}$",
+    "categories": [
+      "edit",
+      "performance",
+      "arrangement",
+      "derivative",
+      "release",
+      "other"
+    ],
+    "max_types": 20,
+    "max_keywords": 20,
+    "keywords": "plain words or phrases (letters, digits, spaces and ' & + . -, up to 60 characters), matched as whole words in a title's decorations; never patterns",
+    "inactive_when": [
+      "disabled",
+      "permission_revoked",
+      "not_declared",
+      "removed"
+    ],
+    "assign": {
+      "path": "/api/v1/tracks/{track_id}/version-types/module",
+      "methods": [
+        "PUT",
+        "DELETE"
+      ],
+      "scope": "versions:write",
+      "fields": [
+        "types"
+      ],
+      "type_fields": [
+        "slug",
+        "confidence",
+        "evidence"
+      ],
+      "max_types": 10,
+      "origin": "module",
+      "confirmed_from": "the type_auto_confirm setting (0.8 by default); below it a suggestion"
+    }
   },
   "block_types": [
     "heading",

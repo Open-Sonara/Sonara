@@ -28,7 +28,7 @@ import { hasPermission } from "@/lib/auth/permissions";
 import { playTracks } from "@/lib/library/play";
 import { cn } from "@/lib/utils";
 import { formatDuration } from "@/lib/utils/format";
-import { confidenceText, evidenceWords, roleLabel, typeName } from "@/lib/versions/versions";
+import { confidenceText, evidenceWords, roleLabel, similarityWords, sourceWords, typeName } from "@/lib/versions/versions";
 import { useMetadataDialogStore } from "@/stores/metadata-dialog-store";
 import { TrackVersionsPanel, TypeBadge, useVersionTypes } from "./versions";
 import { ModuleFields } from "@/components/modules/extension-surfaces";
@@ -596,6 +596,13 @@ export function VersionReview() {
                       </div>
                     </div>
                     <p className="pl-8 text-xs text-muted-foreground">{[confidenceText(r.confidence), ...evidenceWords(r.evidence, r.method)].filter(Boolean).join(" · ")}</p>
+                    {similarityWords(r.similarity).length > 0 && (
+                      <ul className="grid gap-0.5 pl-8 text-xs text-muted-foreground" aria-label="What Sonara measured" data-testid="review-measured">
+                        {similarityWords(r.similarity).map((m) => (
+                          <li key={m}>{m}</li>
+                        ))}
+                      </ul>
+                    )}
                     <div className="flex gap-1 pl-8">
                       <Button size="xs" variant="outline" onClick={() => bulk.mutate({ ids: [r.id], status: "confirmed" })} disabled={bulk.isPending}>
                         <Check aria-hidden /> Confirm
@@ -621,6 +628,7 @@ export function VersionReview() {
                       <MiniTrack track={x.track} />
                     </div>
                     <TypeBadge slug={x.type.slug} catalog={catalog} suggested />
+                    {(x.type.sources ?? []).length > 0 && <span className="w-full text-xs text-muted-foreground sm:w-auto">{sourceWords(x.type.sources).join("; ")}</span>}
                     <Button size="xs" variant="outline" onClick={() => typeDecision.mutate({ trackId: x.track.id, slug: x.type.slug, status: "confirmed" })}>
                       Confirm
                     </Button>
@@ -662,6 +670,32 @@ export function CompositionStats({ params }: { params: Record<string, string | n
           </li>
         ))}
       </ol>
+    </section>
+  );
+}
+
+/** Compositions (songs) whose own genres include this genre or one of its sub-genres, apart from each recording's genres. */
+export function GenreCompositions({ genreId, genreName }: { genreId: string; genreName: string }) {
+  const songs = useQuery({ queryKey: ["versions", "compositions", "genre", genreId], queryFn: () => versionsApi.compositions({ genre_id: genreId, limit: 24 }) });
+  const items = songs.data?.items ?? [];
+  if (items.length === 0) return null;
+  return (
+    <section aria-labelledby={`genre-songs-${genreId}`} className="grid w-full min-w-0 gap-1.5" data-testid="genre-compositions">
+      <h2 id={`genre-songs-${genreId}`} className="text-sm font-medium">
+        Songs whose composition is {genreName}
+      </h2>
+      <ul className="flex min-w-0 flex-wrap gap-1.5">
+        {items.map((c) => (
+          <li key={c.id}>
+            <Link href={`/compositions/${c.id}`} className="inline-flex h-7 max-w-full items-center rounded-full border bg-background/50 px-3 text-sm outline-none hover:border-foreground/30 focus-visible:ring-2 focus-visible:ring-ring">
+              <span className="truncate">
+                {c.title}
+                {c.original_artist ? ` · ${c.original_artist}` : ""}
+              </span>
+            </Link>
+          </li>
+        ))}
+      </ul>
     </section>
   );
 }

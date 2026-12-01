@@ -4,6 +4,7 @@ A module's own rows (versions, permissions, configuration, log, hook deliveries,
 the module itself. What can outlive it, and is removed only on request:
 
 * values of its custom metadata fields and the analysis results it stored;
+* the version types it added (with their assignments; the recordings stay) and its version type suggestions;
 * identifiers at its music service (``mod_…`` provider id): links of library tracks and of recordings found
   through discovery, and its place in people's discovery recommendations and provider choices;
 * recognition candidates only it suggested (open recognitions; applied results stay, they changed the track);
@@ -113,6 +114,9 @@ def remove(db: Session, module_id: str) -> dict[str, int]:
         update(SourceSubscription).where(SourceSubscription.provider == pid, SourceSubscription.enabled.is_(True))
         .values(enabled=False, last_error="Its module was removed, with its data.")))  # fmt: skip
     counts["recognitions"] = _recognitions(db, module_id)
+    from sonara.services.versions import module_types
+
+    counts.update(module_types.remove(db, module_id))
     _forget_disabled(db, pid)
     db.flush()
     return counts

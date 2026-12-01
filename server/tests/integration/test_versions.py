@@ -111,10 +111,12 @@ def test_detection_relationships_and_review(lib: dict[str, Any], db: Session) ->
         and comp.original_artist_name == "Bag Raiders"
     )
 
-    # A cover that names the original artist links on its own; one that doesn't waits for review; a song by
-    # someone else that only shares the title is never linked.
+    # A cover that names the original artist is a confident suggestion, but text alone never confirms a link
+    # (Phase 33); one that doesn't name it waits for review with less confidence; a song by someone else that only
+    # shares the title is never linked.
     (named,) = rel(db, ids["named_cover"])
-    assert named.status == "confirmed" and str(named.composition_id) == comp_id
+    assert named.status == "suggested" and str(named.composition_id) == comp_id
+    assert named.confidence == 0.89 and named.evidence["text_only"] is True
     (acoustic,) = rel(db, ids["acoustic"])
     assert acoustic.status == "suggested" and acoustic.confidence <= 0.5
     assert all(str(r.composition_id) != comp_id for r in rel(db, ids["other_band"]))
@@ -242,7 +244,10 @@ def test_manual_corrections_credits_mashups_and_cycles(lib: dict[str, Any], db: 
         ]
     ] == ["Synthpop"]
 
-    # Artist pages separate own songs, covers by them and covers of their songs.
+    # Artist pages separate own songs, covers by them and covers of their songs (confirmed links; the named cover
+    # was only suggested, so someone confirms it).
+    (named,) = rel(db, ids["named_cover"])
+    assert admin.patch(f"/api/v1/relationships/{named.id}", json={"status": "confirmed"}).status_code == 200
     artists = {a["name"]: a["id"] for a in admin.get("/api/v1/artists", params={"limit": 50}).json()["items"]}
     bag = admin.get(f"/api/v1/artists/{artists['Bag Raiders']}/versions").json()
     assert str(ids["original"]) in {t["id"] for t in bag["own"]}

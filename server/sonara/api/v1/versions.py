@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Query, Response, status
 from sqlalchemy import select
@@ -18,6 +18,7 @@ from sonara.schemas.versions import (
     ArtistVersionsOut,
     AssignmentOut,
     BulkReviewIn,
+    CompareOut,
     CompositionArtistOut,
     CompositionGenreOut,
     CompositionIn,
@@ -26,11 +27,16 @@ from sonara.schemas.versions import (
     CompositionUpdate,
     CreditOut,
     CreditsIn,
+    GenreDecisionIn,
+    GenreSuggestionOut,
     LinkOut,
+    ModuleTypesIn,
     OriginalOut,
     RelationshipIn,
     RelationshipOut,
     ReviewOut,
+    SimilarityOut,
+    SourceIn,
     StatusIn,
     SuggestedTypeOut,
     TrackVersionsOut,
@@ -42,9 +48,9 @@ from sonara.schemas.versions import (
     VersionTypeOut,
     VersionTypeUpdate,
 )
+from sonara.services.versions import module_types, views
 from sonara.services.versions import prefs as prefs_svc
 from sonara.services.versions import service as svc
-from sonara.services.versions import views
 
 router = APIRouter(tags=["versions"])
 Viewer = Annotated[User, Depends(require("library.view"))]
@@ -64,6 +70,11 @@ def _outs(db: DB, user: User, ids: list[uuid.UUID]) -> dict[uuid.UUID, TrackOut]
     return {o.id: o for o in track_outs(db, user, tracks)}
 
 
+def _similarity(rows: list[Any]) -> list[SimilarityOut]:
+    return [SimilarityOut(method=r.method, score=r.score, details=r.details or {}, computed_at=r.computed_at)
+            for r in rows]  # fmt: skip
+
+
 def _relationships(
     db: DB, user: User, rows: list[RecordingRelationship], *, with_track: bool = False
 ) -> list[RelationshipOut]:
@@ -73,10 +84,21 @@ def _relationships(
     tracks = _outs(db, user, list(dict.fromkeys(ids)))
     comps = {c.id: c for c in db.scalars(select(Composition).where(
         Composition.id.in_([r.composition_id for r in rows if r.composition_id])))}  # fmt: skip
+
+    def other(r: RecordingRelationship) -> uuid.UUID | None:
+        """The recording a link compares this one with: the one it's made from, or its composition's original."""
+        if r.related_track_id is not None:
+            return r.related_track_id
+        comp = comps.get(r.composition_id) if r.composition_id else None
+        return comp.original_track_id if comp is not None else None
+
+    measured = svc.similarities(db, [(r.track_id, o) for r in rows if (o := other(r)) is not None])
     return [RelationshipOut.from_row(
         r, composition=CompositionRef.from_row(comps[r.composition_id]) if r.composition_id in comps else None,
         related_track=tracks.get(r.related_track_id) if r.related_track_id else None,
-        track=tracks.get(r.track_id) if with_track else None) for r in rows]  # fmt: skip
+        track=tracks.get(r.track_id) if with_track else None,
+        similarity=_similarity(measured.get(frozenset((r.track_id, o)), [])) if (o := other(r)) else [])
+        for r in rows]  # fmt: skip
 
 
 def _track_versions(db: DB, user: User, track: Track) -> TrackVersionsOut:
@@ -88,19 +110,31 @@ def _track_versions(db: DB, user: User, track: Track) -> TrackVersionsOut:
         ids.append(v.original.id)
     outs = _outs(db, user, list(dict.fromkeys(ids)))
     links = _relationships(db, user, [r for _, r in v.compositions])
+    measured = svc.similarities(db, [(track.id, i) for i in ids])
+
+    def alike(other_id: uuid.UUID) -> list[SimilarityOut]:
+        return _similarity(measured.get(frozenset((track.id, other_id)), []))
+
     return TrackVersionsOut(
         track_id=track.id,
         types=[AssignmentOut.from_row(a) for a in v.types],
         credits=[CreditOut.from_row(c) for c in v.credits],
         credits_locked=v.credits_locked,
         compositions=links,
-        derived_from=[LinkOut(relationship=RelationshipOut.from_row(r), track=outs[t.id]) for r, t in v.derived_from if t.id in outs],
-        derivatives=[LinkOut(relationship=RelationshipOut.from_row(r), track=outs[t.id]) for r, t in v.derivatives if t.id in outs],
+        derived_from=[LinkOut(relationship=RelationshipOut.from_row(r, similarity=alike(t.id)), track=outs[t.id],
+                              similarity=alike(t.id)) for r, t in v.derived_from if t.id in outs],
+        derivatives=[LinkOut(relationship=RelationshipOut.from_row(r, similarity=alike(t.id)), track=outs[t.id],
+                             similarity=alike(t.id)) for r, t in v.derivatives if t.id in outs],
         other_versions=[VersionEntryOut(track=outs[e.track.id], types=e.types, relation=e.relation, status=e.status,
-                                        relationship_id=e.relationship_id, confidence=e.confidence)
+                                        relationship_id=e.relationship_id, confidence=e.confidence,
+                                        similarity=alike(e.track.id))
                         for e in v.others if e.track.id in outs],
         original=OriginalOut(track=outs.get(v.original.id) if v.original else None, missing=v.original_missing,
                              title=v.original_title, artist=v.original_artist),
+        source_title=track.source_title, source_description=track.source_description,
+        genre_suggestions=[GenreSuggestionOut(id=g.id, name=g.name, slug=g.slug, reason=row.reason,
+                                              confidence=row.confidence, evidence=row.evidence)
+                           for g, row in svc.genre_suggestions(db, track.id)],
     )  # fmt: skip
 
 
@@ -114,8 +148,10 @@ def list_types(db: DB, _: Viewer) -> Items[VersionTypeOut]:
 
 @router.post("/version-types", response_model=VersionTypeOut, status_code=status.HTTP_201_CREATED)
 def create_type(body: VersionTypeIn, db: DB, user: Manager) -> VersionTypeOut:
+    """Add a version type. ``keywords`` (plain words or phrases) let detection find it in titles' decorations."""
     return VersionTypeOut.from_row(svc.create_type(db, user, slug=body.slug, name=body.name, description=body.description,
-                                                   category=body.category, same_performance=body.same_performance))  # fmt: skip
+                                                   category=body.category, same_performance=body.same_performance,
+                                                   keywords=body.keywords))  # fmt: skip
 
 
 @router.patch("/version-types/{slug}", response_model=VersionTypeOut)
@@ -133,7 +169,11 @@ def delete_type(slug: str, db: DB, _: Manager) -> Response:
 def tracks_of_type(slug: str, db: DB, user: Viewer, limit: Annotated[int, Query(ge=1, le=200)] = 50,
                    cursor: Annotated[str | None, Query(max_length=20)] = None) -> Page[TrackOut]:  # fmt: skip
     """Browse recordings of one version type (confirmed and suggested), newest first."""
-    svc.get_type(db, slug)
+    kind = svc.get_type(db, slug)
+    if not kind.active:
+        return Page(
+            items=[], next_cursor=None
+        )  # a type of a module that's switched off or removed isn't browsed
     offset = int(cursor) if cursor and cursor.isdigit() else 0
     rows = list(db.scalars(
         select(Track).join(RecordingVersionAssignment, RecordingVersionAssignment.track_id == Track.id)
@@ -170,6 +210,56 @@ def set_types(track_id: uuid.UUID, body: TypesIn, db: DB, user: Editor) -> Track
     track = _track(db, track_id)
     svc.set_types(db, user, track, body.types)
     return _track_versions(db, user, track)
+
+
+@router.put("/tracks/{track_id}/version-types/module", response_model=list[AssignmentOut])
+def module_types_for_track(
+    track_id: uuid.UUID, body: ModuleTypesIn, db: DB, user: Viewer
+) -> list[AssignmentOut]:
+    """The calling module's version types for a track (modules granted ``versions:write`` only), replacing what it
+    said before. Each is kept as the module's source on the assignment (origin ``module``): confirmed from the
+    ``type_auto_confirm`` setting, a suggestion below it. People's decisions are never changed."""
+    rows = module_types.assign(db, user, track_id, [t.model_dump() for t in body.types])
+    return [AssignmentOut.from_row(r) for r in rows]
+
+
+@router.delete("/tracks/{track_id}/version-types/module", status_code=status.HTTP_204_NO_CONTENT)
+def withdraw_module_types(track_id: uuid.UUID, db: DB, user: Viewer) -> Response:
+    module_types.withdraw(db, user, track_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.put("/tracks/{track_id}/source", response_model=TrackVersionsOut)
+def set_source(track_id: uuid.UUID, body: SourceIn, db: DB, user: Editor) -> TrackVersionsOut:
+    """Edit the source title (where the file came from, such as a video title) and the start of the source's
+    description. Detection reads them again; the display title doesn't change."""
+    track = _track(db, track_id)
+    svc.set_source(db, user, track, body.model_dump(exclude_unset=True))
+    return _track_versions(db, user, track)
+
+
+@router.post("/tracks/{track_id}/genre-suggestions/{genre_id}", response_model=TrackVersionsOut)
+def decide_genre(
+    track_id: uuid.UUID, genre_id: uuid.UUID, body: GenreDecisionIn, db: DB, user: Editor
+) -> TrackVersionsOut:
+    """Accept a genre suggestion (it's added to the track's genres, as an edit you can undo) or dismiss it."""
+    track = _track(db, track_id)
+    svc.decide_genre(db, user, track, genre_id, body.status)
+    return _track_versions(db, user, track)
+
+
+@router.get("/tracks/{track_id}/versions/compare", response_model=CompareOut)
+def compare(track_id: uuid.UUID, db: DB, user: Viewer, other: Annotated[uuid.UUID, Query()]) -> CompareOut:
+    """What Sonara measured between two recordings (fingerprints, tempo and key, the audio compared after undoing a
+    speed or pitch change) and the links between them."""
+    track, them = _track(db, track_id), _track(db, other)
+    measured = svc.similarities(db, [(track.id, them.id)]).get(frozenset((track.id, them.id)), [])
+    rows = list(db.scalars(select(RecordingRelationship).where(
+        RecordingRelationship.kind == "derived_from", RecordingRelationship.status != "rejected",
+        ((RecordingRelationship.track_id == track.id) & (RecordingRelationship.related_track_id == them.id))
+        | ((RecordingRelationship.track_id == them.id) & (RecordingRelationship.related_track_id == track.id)))))  # fmt: skip
+    return CompareOut(track_id=track.id, other_id=them.id, similarity=_similarity(measured),
+                      relationships=_relationships(db, user, rows))  # fmt: skip
 
 
 @router.put("/tracks/{track_id}/credits", response_model=TrackVersionsOut)
@@ -267,10 +357,12 @@ def _composition(db: DB, user: User, row: Composition) -> CompositionOut:
 
 @router.get("/compositions", response_model=Page[CompositionRef])
 def list_compositions(db: DB, _: Viewer, q: Annotated[str | None, Query(max_length=200)] = None,
-                      limit: Annotated[int, Query(ge=1, le=200)] = 50,
+                      genre_id: uuid.UUID | None = None, limit: Annotated[int, Query(ge=1, le=200)] = 50,
                       cursor: Annotated[str | None, Query(max_length=20)] = None) -> Page[CompositionRef]:  # fmt: skip
+    """Compositions by title or original artist; ``genre_id`` browses the compositions of a genre (and its
+    sub-genres), which is separate from the genres of each recording."""
     offset = int(cursor) if cursor and cursor.isdigit() else 0
-    rows, total = svc.search_compositions(db, q, limit=limit, offset=offset)
+    rows, total = svc.search_compositions(db, q, limit=limit, offset=offset, genre_id=genre_id)
     return Page(items=[CompositionRef.from_row(c) for c in rows],
                 next_cursor=str(offset + limit) if offset + limit < total else None)  # fmt: skip
 

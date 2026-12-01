@@ -1175,6 +1175,10 @@ def _catalog(db: Session, item: InboxItem, root: LibraryRoot, target: Path, raw:
         from sonara.services.external_discovery import wishlist
 
         wishlist.on_track_imported(db, audio.track_id)
+    own = db.get(Track, audio.track_id) if audio.track_id is not None else None
+    own_title = (
+        own.title if own is not None and not junk_title(own.title) else None
+    )  # what the file called itself
     candidate = dict(recognized) if recognized else None
     if candidate is None and (over.title or over.artist or over.album):
         values = {k: v for k, v in {"title": over.title, "artists": [over.artist] if over.artist else None,
@@ -1187,6 +1191,10 @@ def _catalog(db: Session, item: InboxItem, root: LibraryRoot, target: Path, raw:
         db.add(job)
         db.flush()
         recognition.apply(db, job, None, actor=None)
+        db.flush()
+        if own is not None and own_title and not own.source_title and fold(own.title) != fold(own_title):
+            # Phase 33: renamed by the match: the file's own title is kept as its source title for version detection
+            own.source_title, own.versions_checked_at = own_title[:500], None
     mark_dirty(db)
     storage_routing.after_import(db, audio)  # replication rules that run on import
     db.flush()

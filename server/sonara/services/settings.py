@@ -512,7 +512,9 @@ class VersionSettings(_Group):
     artist named, a MusicBrainz work, a tempo- and pitch-consistent speed change, a fingerprint match); they're
     applied from ``auto_confirm`` and wait for review from ``review_floor``. Titles shared by more than
     ``max_title_group`` recordings ("Intro") never link automatically. MusicBrainz relationships are used when
-    MusicBrainz enrichment is on and ``use_musicbrainz`` is set."""
+    MusicBrainz enrichment is on and ``use_musicbrainz`` is set. Text alone (titles, names, tags) never confirms a
+    link (Phase 33). With ``tempo_detection``, each detection pass compares up to ``audio_matches_per_run`` pairs of
+    recordings by sound after undoing a measured speed or pitch change (FFmpeg; 0 turns that off)."""
 
     enabled: bool = True
     use_musicbrainz: bool = True
@@ -521,6 +523,7 @@ class VersionSettings(_Group):
     auto_confirm: float = Field(default=0.9, ge=0.6, le=1.0)
     review_floor: float = Field(default=0.5, ge=0.3, le=0.9)
     max_title_group: int = Field(default=30, ge=5, le=500)
+    audio_matches_per_run: int = Field(default=40, ge=0, le=1000)  # Phase 33
 
     @model_validator(mode="after")
     def _order(self) -> VersionSettings:
