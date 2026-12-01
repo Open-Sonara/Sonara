@@ -139,7 +139,7 @@ def test_periodic_tasks(admin: Any, moto_s3: str, db: Session) -> None:
     assert tasks.storage_multipart_cleanup() == 0
     assert tasks.storage_health_task() >= 0
     assert tasks.storage_costs()["checked"] == 0  # no location has thresholds
-    assert tasks.storage_jobs_task() == {"reconciled": 0, "rules": 0, "restores": 0}
+    assert tasks.storage_jobs_task() == {"reconciled": 0, "rules": 0, "restores": 0, "resumed": 0}
     assert tasks.storage_integrity_sample() == {}  # nothing stored on a location yet
     assert "prefetched" in tasks.storage_cache_maintain()
     db.expire_all()

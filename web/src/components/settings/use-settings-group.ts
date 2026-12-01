@@ -35,6 +35,7 @@ export const SETTINGS_GROUP_LABELS: Record<AnySettingsGroup, string> = {
   flow: "Flow settings",
   storage: "Storage settings",
   storage_cache: "Cache settings",
+  storage_background: "Background transfer settings",
 };
 
 /**

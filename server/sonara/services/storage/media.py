@@ -45,7 +45,17 @@ from sonara.models import (
     StorageProvider,
     User,
 )
-from sonara.services.storage import cache, config, costs, flavors, health, objects, registry, usage
+from sonara.services.storage import (
+    background,
+    cache,
+    config,
+    costs,
+    flavors,
+    health,
+    objects,
+    registry,
+    usage,
+)
 from sonara.services.storage.base import (
     Capability,
     ObjectArchived,
@@ -397,9 +407,10 @@ def local_file(
     A local primary (or local copy) is used in place; a cached copy is used from the cache; otherwise the file is
     downloaded into ``data_dir/cache/staging`` (bounded by ``storage.staging_max_gb``), or into the cache when the
     location's cache policy says so, and removed afterwards. Background purposes (analysis, fingerprints,
-    recognition, prefetch) honour the location's ``fetch_for_analysis``, the daily fetch budget and a cost or traffic
-    restriction on background work (``costs.background_allowed``). Raises :class:`MediaUnavailable` when nothing
-    works."""
+    recognition, prefetch) honour the location's ``fetch_for_analysis``, the daily fetch budget, a cost or traffic
+    restriction on background work (``costs.background_allowed``) and the background transfer manager (its pauses,
+    windows and bandwidth limits for the purpose's kind, ``background.PURPOSE_KINDS``). Raises
+    :class:`MediaUnavailable` when nothing works."""
     found = copies(db, audio, purpose="read")
     for c in found:
         if c.local_path is not None and c.readable and _local_exists(c.local_path):
@@ -411,15 +422,20 @@ def local_file(
     if not remote or not allow_fetch:
         raise MediaUnavailable(_reason(found, audio) if not remote else "unavailable")
     settings = config.settings(db)
-    background = purpose in BACKGROUND_PURPOSES
+    is_background = purpose in BACKGROUND_PURPOSES
+    kind = background.PURPOSE_KINDS.get(purpose) if is_background else None
+    waiting = background.blocked_reason(db, kind) if kind is not None else None
+    if waiting is not None:
+        detail = waiting.removeprefix(background.WAIT_PREFIX)
+        raise MediaUnavailable("budget", detail[:1].upper() + detail[1:])
     reason, message = "unavailable", None
     for c in remote:
         location = c.location
         size = int(c.size or audio.size_bytes or 0)
-        if background and purpose in ANALYSIS_PURPOSES and not location.fetch_for_analysis:
+        if is_background and purpose in ANALYSIS_PURPOSES and not location.fetch_for_analysis:
             reason, message = "budget", f"“{location.name}” doesn't allow downloads for analysis."
             continue
-        if background and not costs.background_allowed(db, location):
+        if is_background and not costs.background_allowed(db, location):
             # a cost or traffic threshold paused background work on this location (never playback)
             reason, message = "budget", (location.restricted_reason
                                          or f"Background downloads from “{location.name}” are paused.")  # fmt: skip
@@ -427,14 +443,15 @@ def local_file(
         if max_bytes is not None and size > max_bytes:
             raise MediaUnavailable("budget", "This file is larger than this task downloads.")
         budget = settings.background_fetch_daily_gb * 1024**3
-        if background and budget and usage.fetched_today(location.id) + size > budget:
+        if is_background and budget and usage.fetched_today(location.id) + size > budget:
             reason, message = (
                 "budget",
                 f"Today's background download limit for “{location.name}” was reached.",
             )
             continue
         if cache.wants_cache(db, location):
-            entry = cache.ensure(db, audio, reason=purpose, wait=True)
+            with background.transfer(kind):
+                entry = cache.ensure(db, audio, reason=purpose, wait=True)
             if entry is not None and entry.state == "ready":
                 path = config.cache_dir() / entry.relative_path
                 if path.is_file():
@@ -449,7 +466,8 @@ def local_file(
         workdir.mkdir(parents=True, exist_ok=True)
         target = workdir / _staging_name(c.key)
         try:
-            objects.get_to_file(db, location, c.key, target, foreground=not background)
+            with background.transfer(kind):
+                objects.get_to_file(db, location, c.key, target, foreground=not is_background)
         except ObjectArchived:
             shutil.rmtree(workdir, ignore_errors=True)
             reason, message = "archived", None
@@ -459,7 +477,7 @@ def local_file(
             logger.info("remote copy couldn't be downloaded",
                         extra={"audio_file_id": str(audio.id), "location_id": str(location.id), "error": exc.code})  # fmt: skip
             continue
-        if background:
+        if is_background:
             usage.add_fetched(location.id, size)
         try:
             yield target
@@ -633,7 +651,8 @@ def scan_adapter(db: Session, location: StorageLocation) -> registry.Instrumente
     rps = location.requests_per_second or config.settings(db).default_scan_rps or None
     return registry.InstrumentedAdapter(registry.raw_adapter(db, location), location_id=location.id,
                                         requests_per_second=rps, max_concurrency=location.max_concurrency,
-                                        foreground=False, policy=health.policy(db))  # fmt: skip
+                                        foreground=False, policy=health.policy(db),
+                                        transfer_limits=background.limits(db))  # fmt: skip
 
 
 def local_root_path(root: LibraryRoot) -> Path | None:

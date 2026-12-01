@@ -5,6 +5,11 @@ A ``migrate`` rule with a schedule (hourly, daily, weekly) moves the files that 
 ``replicate`` rule copies them there. Files already there are left out. Candidates are taken least recently played
 first and, when the destination's free space is known, only as many as fit. Moving between tiers never changes a
 recording's id. A rule with a job still running doesn't start another.
+
+A run takes at most :data:`MAX_RULE_ITEMS` files; when more match, the job's estimate says ``more`` and, once it has
+finished with files done, the next batch starts at once (``common._next_batch``), so a large library is worked
+through in one go instead of one batch per schedule. ``video`` rules (Phase 34) work on music video files (newest
+first; they have no conditions).
 """
 
 from __future__ import annotations
@@ -24,11 +29,13 @@ from sonara.models import (
     AudioFile,
     LibraryRoot,
     MediaAssetLocation,
+    MusicVideo,
     StorageLocation,
     StorageMigrationJob,
     StorageReplicationJob,
     StorageRoutingRule,
     User,
+    VideoFile,
 )
 from sonara.services.storage import routing
 from sonara.services.storage.jobs import common
@@ -58,6 +65,30 @@ def _base_ids(db: Session, rule: StorageRoutingRule, destination: StorageLocatio
     return list(db.scalars(stmt.order_by(AudioFile.id)))
 
 
+def matching_videos(db: Session, rule: StorageRoutingRule) -> list[VideoFile]:
+    """Present video files not on a ``video`` rule's location yet (nor copied there, for replicate rules), newest
+    first."""
+    destination = db.get(StorageLocation, rule.location_id)
+    stmt = select(VideoFile).where(VideoFile.status == "present")
+    if destination is not None:
+        stmt = stmt.where(VideoFile.storage_location_id.is_distinct_from(destination.id))
+        if rule.action == "replicate":
+            copies = select(MediaAssetLocation.asset_id).where(
+                MediaAssetLocation.asset_type == "video", MediaAssetLocation.location_id == destination.id,
+                MediaAssetLocation.state.in_(("present", "archived", "restoring", "copying")),
+                MediaAssetLocation.verify_ok.is_not(False))  # fmt: skip
+            stmt = stmt.where(VideoFile.id.not_in(copies))
+    return list(db.scalars(stmt.order_by(VideoFile.created_at.desc(), VideoFile.id)))
+
+
+def _video_place(
+    places: dict[uuid.UUID, StorageLocation], location_id: uuid.UUID | None
+) -> dict[str, Any] | None:
+    if location_id is None:
+        return {"id": None, "name": "Videos folder"}
+    return common.location_brief(places.get(location_id))
+
+
 def matching(db: Session, rule: StorageRoutingRule, *, limit: int | None = None
              ) -> list[tuple[AudioFile, routing.RouteContext]]:  # fmt: skip
     """Files a rule's conditions select (with their contexts), least recently played first."""
@@ -80,26 +111,52 @@ def matching(db: Session, rule: StorageRoutingRule, *, limit: int | None = None
 
 def candidates(db: Session, rule: StorageRoutingRule) -> list[uuid.UUID]:
     """What a run of a ``migrate`` or ``replicate`` rule works on: matching files not on its location yet, least
-    recently played first, as many as fit in the destination's known free space (at most 10,000 per run)."""
+    recently played first, as many as fit in the destination's known free space (at most :data:`MAX_RULE_ITEMS` per
+    run). Audio file ids, or video file ids for a ``video`` rule."""
+    found = rule_candidates(db, rule)
+    return list(found.video if rule.content_type == "video" else found.audio)
+
+
+def rule_candidates(db: Session, rule: StorageRoutingRule) -> Any:
+    """:func:`candidates` as ``migration.Candidates``, with ``more`` when the run stopped at its cap."""
+    from sonara.services.storage.jobs.migration import Candidates
+
     destination = db.get(StorageLocation, rule.location_id)
-    found = matching(db, rule)
     room = routing.free_bytes(db, destination) if destination is not None else None
+    found: list[tuple[uuid.UUID, int]]
+    if rule.content_type == "video":
+        found = [(v.id, int(v.size_bytes or 0)) for v in matching_videos(db, rule)]
+    else:
+        found = [(a.id, int(a.size_bytes or 0)) for a, _ctx in matching(db, rule)]
     out: list[uuid.UUID] = []
     used = 0
-    for audio, _ctx in found:
-        size = int(audio.size_bytes or 0)
+    more = False
+    for asset_id, size in found:
         if room is not None and used + size > room:
             continue
-        out.append(audio.id)
-        used += size
         if len(out) >= MAX_RULE_ITEMS:
+            more = True
             break
-    return out
+        out.append(asset_id)
+        used += size
+    if rule.content_type == "video":
+        return Candidates(video=out, more=more)
+    return Candidates(audio=out, more=more)
 
 
 def preview(db: Session, rule: StorageRoutingRule) -> dict[str, Any]:
     """``POST /storage/rules/preview``: how many existing files a rule matches now, their size and a sample. For
     ``place`` rules (which only apply to new files) it shows which existing files would have matched."""
+    if rule.content_type == "video" and rule.action != "place":
+        videos = matching_videos(db, rule)
+        titles: dict[uuid.UUID | None, str] = dict(db.execute(select(MusicVideo.id, MusicVideo.title).where(
+            MusicVideo.id.in_([v.video_id for v in videos[:SAMPLE] if v.video_id]))).all())  # fmt: skip
+        places = {loc.id: loc for loc in db.scalars(select(StorageLocation))}
+        return {"matches": len(videos), "bytes": sum(int(v.size_bytes or 0) for v in videos),
+                "sample": [{"track": {"id": str(v.id), "title": titles.get(v.video_id) or v.relative_path,
+                                      "artists": []},
+                            "from": _video_place(places, v.storage_location_id)}
+                           for v in videos[:SAMPLE]]}  # fmt: skip
     found = matching(db, rule)
     roots = {r.id: r.storage_location_id for r in db.scalars(select(LibraryRoot))}
     locations = {loc.id: loc for loc in db.scalars(select(StorageLocation))}
@@ -130,10 +187,11 @@ def _combined(rule: StorageRoutingRule) -> dict[str, Any] | None:
     return {"all": parts} if parts else None
 
 
-def run_rule(db: Session, rule: StorageRoutingRule, *, actor: User | None = None, manual: bool = False
-             ) -> StorageMigrationJob | StorageReplicationJob | None:  # fmt: skip
+def run_rule(db: Session, rule: StorageRoutingRule, *, actor: User | None = None, manual: bool = False,
+             continuation: bool = False) -> StorageMigrationJob | StorageReplicationJob | None:  # fmt: skip
     """Start a rule's job. ``manual`` (``POST /storage/rules/{id}/run``): the job is estimated in the background and
-    returned; scheduled runs resolve their files first and make no job when nothing matches."""
+    returned; scheduled runs (and ``continuation``, the next batch of a run that stopped at its cap) resolve their
+    files first and make no job when nothing matches."""
     from sonara.services.storage.jobs import migration, replication
 
     if rule.action == "place":
@@ -158,9 +216,11 @@ def run_rule(db: Session, rule: StorageRoutingRule, *, actor: User | None = None
         options["verify"] if options.get("verify") in ("checksum", "size") else "checksum"
     )
     selection: dict[str, Any] = {"kind": "all", "ids": [], "filters": _combined(rule), "all_files": False}
-    ids = None if manual else candidates(db, rule)
+    if rule.content_type == "video":
+        selection = {"kind": "all", "ids": [], "filters": None, "all_files": False, "media": ["video"]}
+    found = None if manual else rule_candidates(db, rule)
     rule.last_run_at = utcnow()
-    if ids is not None and not ids:
+    if found is not None and not found.audio and not found.video:
         db.flush()
         return None
     name = f"{rule.name}"[:200]
@@ -168,11 +228,11 @@ def run_rule(db: Session, rule: StorageRoutingRule, *, actor: User | None = None
     if rule.action == "migrate":
         job = migration.create(db, selection=selection, destination=destination, actor=actor, name=name,
                                delete_source=bool(options.get("delete_source")), verify=verify, trigger="rule",
-                               rule=rule, audio_ids=ids)  # fmt: skip
+                               rule=rule, candidates=found)  # fmt: skip
     else:
         job = replication.create(db, selection=selection, destination=destination, actor=actor,
                                  role=cast(Literal["secondary", "backup", "replica"], rule.role or "replica"), name=name, verify=verify, trigger="rule", rule=rule,
-                                 audio_ids=ids)  # fmt: skip
+                                 candidates=found)  # fmt: skip
     db.flush()
     return job
 
@@ -197,4 +257,4 @@ def run_due() -> int:
     return started
 
 
-__all__ = ["candidates", "matching", "preview", "run_due", "run_rule"]
+__all__ = ["candidates", "matching", "matching_videos", "preview", "rule_candidates", "run_due", "run_rule"]

@@ -333,6 +333,42 @@ export interface StorageCacheSettings {
   max_item_mb: number;
 }
 
+/** Phase 34: kinds of background transfer the background transfer manager limits. */
+export type TransferKind = "replication" | "migration" | "scanning" | "metadata" | "fingerprinting" | "analysis" | "backups" | "cache_warming";
+
+/** What a kind honours: a bandwidth limit, jobs at once, a transfer window, waiting while remote streams are active. */
+export type TransferOption = "mbps" | "max_jobs" | "window" | "pause_streams";
+
+export interface TransferLimits {
+  mbps: number | null;
+  max_jobs: number | null;
+  /** HH:MM in the settings' time zone; both or neither. */
+  window_start: string | null;
+  window_end: string | null;
+  pause_during_remote_streams: boolean;
+}
+
+/** Settings group `storage_background` (GET/PUT /settings/storage_background). Off by default. */
+export interface StorageBackgroundSettings {
+  enabled: boolean;
+  timezone: string;
+  total_mbps: number | null;
+  kinds: Partial<Record<TransferKind, TransferLimits>>;
+}
+
+/** GET /storage/background. */
+export interface BackgroundStatus {
+  enabled: boolean;
+  timezone: string;
+  total_mbps: number | null;
+  kinds: { kind: TransferKind; label: string; options: TransferOption[]; limits: TransferLimits; blocked: string | null; in_window: boolean }[];
+  pauses: { kind: TransferKind | "all"; until: string | null; reason: string; at: string | null }[];
+  /** Streams from outside the home network now; null when the server has no active streams registry. */
+  remote_streams: number | null;
+  waiting_jobs: number;
+  next_billing_period: string;
+}
+
 /** Settings group `storage` (GET/PUT /settings/storage). */
 export interface StorageSettings {
   allow_private_endpoints: boolean;
@@ -408,16 +444,38 @@ export interface RoutingRuleIn {
 export interface RulePreview {
   matches: number;
   bytes: number;
-  sample: { track: { id: UUID; title: string; artists: string[] }; from: { id: UUID; name: string } }[];
+  /** For video rules `track` is the video file; `from.id` is null for the videos folder. */
+  sample: { track: { id: UUID; title: string; artists: string[] }; from: { id: UUID | null; name: string } }[];
 }
 
 export type SelectionKind = "tracks" | "albums" | "artists" | "playlists" | "library_roots" | "locations" | "all";
+
+export type SelectionMedia = "audio" | "video";
 
 export interface Selection {
   kind: SelectionKind;
   ids?: UUID[];
   filters?: ConditionNode | null;
   all_files?: boolean;
+  /** Phase 34: audio (the default), music videos or both. */
+  media?: SelectionMedia[];
+  /** Phase 34, replication: the stored streaming variants of the selected files too. */
+  variants?: boolean;
+}
+
+/** Phase 34: a job's estimated cost from the destination's prices (always an estimate). */
+export interface JobCostEstimate {
+  currency: string | null;
+  upload: number;
+  download: number;
+  requests: number;
+  requests_class_a: number;
+  requests_class_b: number;
+  one_time: number;
+  storage_per_month: number;
+  estimated: true;
+  notice: string;
+  notes: string[];
 }
 
 export type JobState =
@@ -427,11 +485,21 @@ export type JobState =
 export interface JobEstimate {
   items: number;
   bytes: number;
-  by_source: { location: { id: UUID; name: string }; items: number; bytes: number }[];
+  /** `location.id` is null for the videos folder. */
+  by_source: { location: { id: UUID | null; name: string }; items: number; bytes: number }[];
   destination: { free_bytes: number | null; quota_left: number | null; ok: boolean };
   already_there: number;
   problems: string[];
-  sample: { track: { id: UUID; title: string; artists: string[] }; from: { id: UUID; name: string }; to: { id: UUID; name: string } }[];
+  sample: { track: { id: UUID; title: string; artists: string[] } | null; from: { id: UUID | null; name: string } | null; to: { id: UUID; name: string } | null }[];
+  /** Phase 34: audio a replication leaves out because the same content is on the destination already. */
+  identical?: number;
+  media?: { audio: number; video: number; variant: number };
+  /** A rule's run that stopped at its cap: the next batch follows when it finishes. */
+  more?: boolean;
+  cost?: JobCostEstimate | null;
+  /** How long the bytes take at the background bandwidth limit; null without a limit. */
+  duration_s?: number | null;
+  rate_mbps?: number | null;
 }
 
 interface JobBase {
@@ -473,6 +541,8 @@ export interface MigrationIn {
   delete_source?: boolean;
   verify?: "checksum" | "size";
   schedule_at?: ISODateTime | null;
+  /** Phase 34: start when the next billing period begins. */
+  defer_to_next_billing_period?: boolean;
 }
 
 export interface ReplicationIn {
@@ -482,6 +552,7 @@ export interface ReplicationIn {
   role?: ReplicaRole;
   verify?: "checksum" | "size";
   schedule_at?: ISODateTime | null;
+  defer_to_next_billing_period?: boolean;
 }
 
 export type JobItemState = "pending" | "copying" | "verifying" | "switching" | "done" | "skipped" | "failed" | "rolled_back";
@@ -490,9 +561,12 @@ export interface JobItem {
   id: UUID;
   asset_type: string;
   track: { id: UUID; title: string; artists: string[] } | null;
-  source: { id: UUID; name: string };
+  /** Phase 34: video items. */
+  video?: { id: UUID; title: string } | null;
+  /** Null for a video in the videos folder. */
+  source: { id: UUID; name: string } | null;
   source_key: string;
-  dest: { id: UUID; name: string };
+  dest: { id: UUID; name: string } | null;
   dest_key: string | null;
   size_bytes: number | null;
   state: JobItemState;

@@ -400,6 +400,96 @@ field("system.storage_free_bytes", "Free space: storage locations (lowest)", gro
 )
 
 
+# --- bandwidth and cost protection (Phase 34) -------------------------------------------------------------------
+# The allowances, budgets and active streams come from the enforcement and metering services
+# (``services/storage/quota.py``, ``metering.py``, ``streams.py``); on a server without them these fields are
+# empty (``None``: "does not exist"). Connection and client cache are known only in runs started by playback
+# events (they're in those events' payloads); in other runs they're empty too.
+
+_track_field(
+    "track.has_cloud_replica", "Has a copy on cloud storage", STORAGE, "boolean", "has_cloud_replica"
+)
+_track_field("track.has_optimized_variant", "Has a streaming-optimized variant", STORAGE, "boolean",
+             "has_optimized_variant")  # fmt: skip
+
+
+@_system_value("remaining_bandwidth_bytes")
+def _remaining_bandwidth(ctx: EvalContext) -> Any:
+    """What's left of the installation's monthly transfer allowance (None: no allowance, or no enforcement)."""
+    if ctx.db is None:
+        return None
+    from sonara.services.storage import automation
+
+    return automation.remaining_bytes(ctx.db)
+
+
+@_system_value("remaining_budget")
+def _remaining_budget(ctx: EvalContext) -> Any:
+    """What's left of the installation's estimated cost allowance this billing period (an estimate)."""
+    if ctx.db is None:
+        return None
+    from sonara.services.storage import automation
+
+    return automation.remaining_budget(ctx.db)
+
+
+@_system_value("remote_streams")
+def _remote_streams(ctx: EvalContext) -> Any:
+    """Streams from outside the home network now (the active streams registry)."""
+    from sonara.services.storage import background
+
+    return background.remote_streams_active()
+
+
+for _id, _label, _type, _name in (
+    (
+        "system.remaining_bandwidth_bytes",
+        "Remaining bandwidth this month",
+        "bytes",
+        "remaining_bandwidth_bytes",
+    ),
+    ("system.remaining_budget", "Remaining estimated budget", "number", "remaining_budget"),
+    ("system.remote_streams", "Active remote streams", "number", "remote_streams"),
+):
+    field(_id, _label, group=STORAGE, type=_type)(_system_loader(_name))  # type: ignore[arg-type]
+
+
+@field(
+    "user.within_allowance", "User within transfer allowance", group=STORAGE, type="boolean", subject="user"
+)
+def _within_allowance(ctx: EvalContext) -> Any:
+    """Whether the person the run is about (the owner, or the event's person in system workflows) has transfer
+    allowance left. No allowance set counts as within it."""
+    if ctx.db is None:
+        return None
+    person = ctx.owner.id if ctx.owner is not None else as_uuid((ctx.entity("user") or {}).get("id"))
+    if person is None:
+        return None
+    from sonara.services.storage import automation
+
+    return automation.within_allowance(ctx.db, person)
+
+
+def _trigger_value(ctx: EvalContext, key: str) -> Any:
+    trigger = ctx.roots.get("trigger")
+    return trigger.get(key) if trigger is not None and hasattr(trigger, "get") else None
+
+
+@field("playback.connection", "Connection", group=STORAGE, type="enum",
+       options=(("local", "Local (home network)"), ("remote", "Remote")))  # fmt: skip
+def _connection(ctx: EvalContext) -> Any:
+    """Where the client that's playing is: on the home network or outside it (runs started by playback events)."""
+    value = _trigger_value(ctx, "network")
+    return value if value in ("local", "remote") else None
+
+
+@field("playback.client_cached", "Client has cached media", group=STORAGE, type="boolean")
+def _client_cached(ctx: EvalContext) -> Any:
+    """Whether the client played its own cached copy (runs started by playback events, when the client says)."""
+    value = _trigger_value(ctx, "client_cached")
+    return value if isinstance(value, bool) else None
+
+
 @field("user.permissions", "User permissions", group=SYSTEM, type="list", options=_permission_options(),
        subject="user")  # fmt: skip
 def _permissions(ctx: EvalContext) -> Any:

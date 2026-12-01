@@ -13,6 +13,11 @@
   fields can't take a location, so this is a node (the condition field ``system.storage_free_bytes`` is the lowest
   free space among all locations).
 
+Phase 34: move, copy and replicate also take the entire library (``all``) or everything on a storage location
+(``source_location``), music videos (``media``), stored streaming variants (replicate) and filters (lossless only,
+favorites only, or storage rule conditions as JSON, the same as a routing rule's). The bandwidth and cost actions
+are in ``actions_storage_cloud.py``.
+
 Every action needs ``storage.manage`` and runs in system workflows only: it acts on the whole library. Test runs
 simulate them (nothing is created, copied or deleted). Location fields are ``storage_location`` pickers, so exporting
 a workflow removes their value (this server's ids), like other ids. Events the jobs cause later
@@ -43,8 +48,15 @@ _KINDS = {
     "playlist": ("playlist_id", "playlists", "playlist", "playlist"),
     "library": ("library_root_id", "library_roots", "library", "library folder"),
 }
+# Phase 34: the whole library and everything stored on a location (move, copy and replicate only)
+_BULK = {"all": "the entire library", "source_location": "everything on a storage location"}
 MEDIA = (Option("track", "Tracks"), Option("album", "An album"), Option("artist", "An artist"),
          Option("playlist", "A playlist"), Option("library", "A library folder"))  # fmt: skip
+BULK_MEDIA = (
+    *MEDIA,
+    Option("all", "The entire library"),
+    Option("source_location", "Everything on a storage location"),
+)
 
 
 def _shown(what: str) -> dict[str, Any]:
@@ -63,6 +75,26 @@ SELECTION = (
 )  # fmt: skip
 LOCATION = Field("location_id", "Storage location", "storage_location", required=True,
                  help="Removed when the workflow is exported (it's this server's).")  # fmt: skip
+FILES = Field("media", "Files", "select", default="audio", expressions=False,
+              options=(Option("audio", "Audio files"), Option("video", "Music videos"),
+                       Option("both", "Audio files and music videos")),
+              help="Music videos of the chosen tracks, albums, artists or playlists (confirmed links); everything "
+                   "or a location: every video file.")  # fmt: skip
+FILTERS = (
+    Field("lossless_only", "Only lossless files", "boolean", default=False, expressions=False),
+    Field("favorites_only", "Only favorites", "boolean", default=False, expressions=False,
+          help="Tracks someone on this server liked."),
+    Field("conditions", "Storage conditions (JSON)", "textarea", expressions=False,
+          placeholder='{"field": "last_played_at", "op": "in_last", "value": 2592000}',
+          help="Optional, advanced: a condition tree over the storage rule fields (Settings → Storage → Rules), "
+               "the same as a routing rule's."),
+)  # fmt: skip
+BULK_SELECTION = (
+    Field("what", "Media", "select", default="track", options=BULK_MEDIA, expressions=False),
+    *SELECTION[1:],
+    Field("source_location_id", "Stored on", "storage_location", required=True, show_if=_shown("source_location"),
+          help="Everything kept on this location. Removed when the workflow is exported."),
+)  # fmt: skip
 TRACKS = Field("track_id", "Tracks", "track", required=True, default="{{trigger.track.id}}",
                help="A track, or a list of track ids from an earlier step.")  # fmt: skip
 JOB = (Produced("job_id", "text", "Job id"), Produced("job_name", "text", "Job name"),
@@ -72,25 +104,86 @@ JOB = (Produced("job_id", "text", "Job id"), Produced("job_name", "text", "Job n
 # --- helpers ------------------------------------------------------------------------------------------------------
 
 
-def _selection(ctx: RunContext, config: dict[str, Any]) -> dict[str, Any]:
-    """The selection JSON (contract §9) of the chosen media, each item checked to exist."""
+def _selection(ctx: RunContext, config: dict[str, Any], *, bulk: bool = False) -> dict[str, Any]:
+    """The selection JSON (contract §9) of the chosen media, each item checked to exist. ``bulk``: the entire
+    library, a location, music videos, variants and filters are allowed (move, copy and replicate)."""
     what = str(config.get("what") or "track")
-    if what not in _KINDS:
+    if bulk and what == "all":
+        selection: dict[str, Any] = {"kind": "all", "ids": []}
+    elif bulk and what == "source_location":
+        location = _location(ctx, config.get("source_location_id"), enabled=False)
+        selection = {"kind": "locations", "ids": [str(location.id)]}
+    elif what in _KINDS:
+        key, kind, entity, label = _KINDS[what]
+        found = ids(config.get(key), limit=MAX_ITEMS, what=f"{label}s")
+        if not found:
+            raise StepError("config_invalid", f"Choose a {label}.", retry=False)
+        for item in found:
+            if ctx.entity(entity, item) is None:
+                raise StepError("not_found", f"The {label} doesn't exist any more.", retry=False)
+        selection = {"kind": kind, "ids": [str(i) for i in found]}
+    else:
         raise StepError("config_invalid", "Choose tracks, an album, an artist, a playlist or a library folder.",
                         retry=False)  # fmt: skip
-    key, kind, entity, label = _KINDS[what]
-    found = ids(config.get(key), limit=MAX_ITEMS, what=f"{label}s")
-    if not found:
-        raise StepError("config_invalid", f"Choose a {label}.", retry=False)
-    for item in found:
-        if ctx.entity(entity, item) is None:
-            raise StepError("not_found", f"The {label} doesn't exist any more.", retry=False)
-    return {"kind": kind, "ids": [str(i) for i in found]}
+    if not bulk:
+        return selection
+    media = str(config.get("media") or "audio")
+    if media != "audio":
+        selection["media"] = ["video"] if media == "video" else ["audio", "video"]
+    if config.get("variants"):
+        selection["variants"] = True
+    filters = _filters(config)
+    if filters is not None:
+        selection["filters"] = filters
+    return selection
+
+
+def _filters(config: dict[str, Any]) -> dict[str, Any] | None:
+    """The filter tree of "only lossless", "only favorites" and the conditions JSON (None: no filter)."""
+    import json
+
+    from sonara.services.storage import routing
+
+    parts: list[Any] = []
+    if config.get("lossless_only"):
+        parts.append({"field": "lossless", "op": "eq", "value": True})
+    if config.get("favorites_only"):
+        parts.append({"field": "favorite", "op": "eq", "value": True})
+    raw = config.get("conditions")
+    if isinstance(raw, str) and raw.strip():
+        try:
+            tree = json.loads(raw)
+        except ValueError:
+            raise StepError(
+                "config_invalid", "The storage conditions aren't valid JSON.", retry=False
+            ) from None
+        problems = routing.validate_conditions(tree)
+        if problems:
+            raise StepError("config_invalid", f"Storage conditions: {problems[0]}", retry=False)
+        if tree:
+            parts.append(tree)
+    elif isinstance(raw, dict) and raw:
+        parts.append(raw)
+    if not parts:
+        return None
+    return parts[0] if len(parts) == 1 else {"all": parts}
+
+
+def _check_filters(config: dict[str, Any]) -> list[tuple[str | None, str]]:
+    try:
+        _filters(config)
+    except StepError as exc:
+        return [("conditions", exc.message)]
+    return []
 
 
 def _what(ctx: RunContext, config: dict[str, Any]) -> str:
     """The chosen media for dry-run sentences (never fails)."""
     what = str(config.get("what") or "track")
+    if what == "all":
+        return _BULK["all"]
+    if what == "source_location":
+        return f"everything on {_location_name(ctx, config.get('source_location_id'))}"
     key, _kind, entity, label = _KINDS.get(what, _KINDS["track"])
     value = config.get(key)
     if isinstance(value, list):
@@ -190,7 +283,7 @@ class MoveMedia(_StorageAction):
                   "the old copies” is on). Track ids, playlists and history don't change."  # fmt: skip
     icon = "truck"
     fields = (
-        *SELECTION, LOCATION,
+        *BULK_SELECTION, LOCATION, FILES, *FILTERS,
         Field("delete_source", "Delete the old copies", "boolean", default=False, expressions=False,
               help="After each new copy is verified and plays. Never on read-only locations. Imports turn it off."),
         Field("verify", "Verify by", "select", default="checksum", expressions=False,
@@ -201,6 +294,9 @@ class MoveMedia(_StorageAction):
     confirm_fields = ("delete_source",)
     emits = ("storage.migration_completed",)
 
+    def check(self, config: dict[str, Any], scope: str) -> list[tuple[str | None, str]]:
+        return _check_filters(config)
+
     def describe(self, ctx: RunContext, config: dict[str, Any]) -> str:
         tail = ", then delete the old copies" if config.get("delete_source") else ""
         return f"Move {_what(ctx, config)} to {_location_name(ctx, config.get('location_id'))}{tail}"
@@ -208,7 +304,7 @@ class MoveMedia(_StorageAction):
     def run(self, ctx: RunContext, config: dict[str, Any]) -> NodeResult:
         from sonara.services.storage import automation
 
-        selection = _selection(ctx, config)
+        selection = _selection(ctx, config, bulk=True)
         destination = _location(ctx, config.get("location_id"))
         with service_errors():
             job = automation.create_migration(ctx.db, selection=selection, destination=destination,
@@ -229,6 +325,9 @@ class _Replicate(_StorageAction):
     def _role(self, config: dict[str, Any]) -> str:
         return self.role
 
+    def check(self, config: dict[str, Any], scope: str) -> list[tuple[str | None, str]]:
+        return _check_filters(config)
+
     def describe(self, ctx: RunContext, config: dict[str, Any]) -> str:
         return f"{self.verb} {_what(ctx, config)} to {_location_name(ctx, config.get('location_id'))} " \
                f"(role {self._role(config)})"  # fmt: skip
@@ -236,7 +335,7 @@ class _Replicate(_StorageAction):
     def run(self, ctx: RunContext, config: dict[str, Any]) -> NodeResult:
         from sonara.services.storage import automation
 
-        selection = _selection(ctx, config)
+        selection = _selection(ctx, config, bulk=True)
         destination = _location(ctx, config.get("location_id"))
         with service_errors():
             job = automation.create_replication(ctx.db, selection=selection, destination=destination,
@@ -253,7 +352,7 @@ class CopyMedia(_Replicate):
     description = "Starts a replication job that copies the files to the location as secondary copies, verified. " \
                   "Playback can use them when the original's storage is unavailable; no new tracks appear."  # fmt: skip
     icon = "copy"
-    fields = (*SELECTION, LOCATION)
+    fields = (*BULK_SELECTION, LOCATION, FILES, *FILTERS)
 
 
 @node
@@ -262,14 +361,20 @@ class ReplicateMedia(_Replicate):
     label = "Replicate media"
     description = "Starts a replication job that keeps a verified copy on the location: a read replica (used for " \
                   "playback when the original's storage fails), a backup copy (used only when nothing else works) " \
-                  "or a secondary copy. Replicas aren't a backup of the database."  # fmt: skip
+                  "or a secondary copy. Works on tracks, albums, artists, playlists, a library folder, everything on " \
+                  "a location or the entire library; files already there (or with the same content there, verified) " \
+                  "aren't copied again. Replicas aren't a backup of the database."  # fmt: skip
     icon = "layers"
     verb = "Replicate"
     fields = (
-        *SELECTION, LOCATION,
+        *BULK_SELECTION, LOCATION,
         Field("role", "Copy kind", "select", default="replica", expressions=False,
               options=(Option("replica", "Read replica"), Option("backup", "Backup only"),
                        Option("secondary", "Secondary copy"))),
+        FILES,
+        Field("variants", "Streaming variants too", "boolean", default=False, expressions=False,
+              help="Also copy the stored streaming-optimized variants of these files (when this server makes them)."),
+        *FILTERS,
     )  # fmt: skip
 
     def _role(self, config: dict[str, Any]) -> str:

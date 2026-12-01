@@ -2,6 +2,7 @@
 import { api } from "@/lib/api/client";
 import type { LibraryRoot, UUID } from "@/lib/api/types";
 import type {
+  BackgroundStatus,
   BrowsePage,
   CacheEntry,
   CachePolicy,
@@ -34,6 +35,7 @@ import type {
   StorageLocation,
   StorageReportFile,
   TestReport,
+  TransferKind,
   TrackStorage,
   UsageReport,
 } from "./types";
@@ -160,6 +162,12 @@ export const storageApi = {
     }),
   integritySummary: () => api.get<IntegritySummary>(`${base}/integrity/summary`),
 
+  // background transfers (Phase 34)
+  background: () => api.get<BackgroundStatus>(`${base}/background`),
+  pauseBackground: (body: { kinds?: TransferKind[] | null; until?: string | null; until_next_billing_period?: boolean; reason?: string }) =>
+    api.post<BackgroundStatus>(`${base}/background/pause`, body),
+  resumeBackground: (body: { kinds?: TransferKind[] | null } = {}) => api.post<{ resumed: number }>(`${base}/background/resume`, body),
+
   // usage and reports
   usage: (params: { days?: number; location_id?: UUID } = {}) =>
     api.get<UsageReport>(`${base}/usage`, { query: { days: params.days, location_id: params.location_id } }),
@@ -192,4 +200,5 @@ export const storageKeys = {
   integrity: (result: string, locationId: string) => ["storage", "integrity", result, locationId] as const,
   integritySummary: ["storage", "integrity", "summary"] as const,
   usage: (days: number, locationId: string) => ["storage", "usage", days, locationId] as const,
+  background: ["storage", "background"] as const,
 };

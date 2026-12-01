@@ -72,7 +72,10 @@ def test_catalogue_has_the_storage_nodes_and_fields(admin: ApiClient, client: Te
         and "storage.migration_completed" in nodes["action.storage.move"]["emits"]
     )
     location_fields = [f for f in nodes["action.storage.copy"]["fields"] if f["type"] == "storage_location"]
-    assert [f["key"] for f in location_fields] == ["location_id"]
+    assert [f["key"] for f in location_fields] == [
+        "source_location_id",
+        "location_id",
+    ]  # Phase 34: everything on a location
     assert nodes["action.storage.pause_acquisitions"]["group"] == "Storage"
     check = nodes["logic.storage.free_space"]
     assert [p["id"] for p in check["outputs"]] == ["yes", "no", "unknown"] and check["dry_run"] == "safe"

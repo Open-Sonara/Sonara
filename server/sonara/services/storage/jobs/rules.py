@@ -2,10 +2,12 @@
 
 * ``place`` rules have no schedule; any routable content type; ``acquisition_temp`` and ``transcode_cache`` only to
   local locations;
-* ``replicate`` rules copy ``audio`` or ``lossless`` files with a role (``secondary``, ``backup``, ``replica``),
-  right after import (``on_import``) or ``hourly``/``daily``/``weekly``;
-* ``migrate`` rules move ``audio`` or ``lossless`` files ``hourly``/``daily``/``weekly`` (tiering); options
-  ``{delete_source: false, verify: "checksum"|"size"}``.
+* ``replicate`` rules copy ``audio``, ``lossless`` or ``video`` files (music videos, Phase 34) with a role
+  (``secondary``, ``backup``, ``replica``), right after import (``on_import``) or ``hourly``/``daily``/``weekly``;
+* ``migrate`` rules move ``audio``, ``lossless`` or ``video`` files ``hourly``/``daily``/``weekly`` (tiering);
+  options ``{delete_source: false, verify: "checksum"|"size"}``.
+
+``video`` rules have no conditions (the condition fields describe audio files).
 
 Conditions are validated against the storage field catalogue (``routing.validate_conditions``).
 """
@@ -68,10 +70,13 @@ def validate(db: Session, rule: StorageRoutingRule) -> None:
             raise ValidationFailed({"location_id": ["downloads in progress and the transcode cache need a folder on "
                                                     "this server"]})  # fmt: skip
     else:
-        if rule.content_type not in ("audio", "lossless"):
+        if rule.content_type not in ("audio", "lossless", "video"):
             raise ValidationFailed(
-                {"content_type": [f"{rule.action} rules work on audio and lossless files"]}
+                {"content_type": [f"{rule.action} rules work on audio, lossless and video files"]}
             )
+        if rule.content_type == "video" and rule.conditions:
+            raise ValidationFailed({"conditions": ["video rules have no conditions: they apply to every music video "
+                                                   "file"]})  # fmt: skip
         allowed = ("on_import", "hourly", "daily", "weekly") if rule.action == "replicate" else ("hourly", "daily",
                                                                                                   "weekly")  # fmt: skip
         if rule.schedule not in allowed:

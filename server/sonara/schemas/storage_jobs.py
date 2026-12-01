@@ -113,9 +113,16 @@ class RulePreviewIn(_In):
     rule_id: uuid.UUID | None = None
 
 
+class Place(_Out):
+    """A location, or the videos folder (``id`` null)."""
+
+    id: uuid.UUID | None
+    name: str
+
+
 class PreviewSample(_Out):
     track: TrackBrief | None
-    from_: Named | None = Field(alias="from", serialization_alias="from")
+    from_: Place | None = Field(alias="from", serialization_alias="from")
 
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
 
@@ -150,6 +157,8 @@ class MigrationIn(_In):
     delete_source: bool = False
     verify: VerifyMode = "checksum"
     schedule_at: datetime | None = None
+    # Phase 34: start when the next billing period begins (instead of schedule_at)
+    defer_to_next_billing_period: bool = False
 
 
 class ReplicationIn(_In):
@@ -159,6 +168,7 @@ class ReplicationIn(_In):
     role: Role = "replica"
     verify: VerifyMode = "checksum"
     schedule_at: datetime | None = None
+    defer_to_next_billing_period: bool = False
 
 
 class _JobOut(_Out):
@@ -194,10 +204,16 @@ class ReplicationJobOut(_JobOut):
     role: Role
 
 
+class VideoBrief(_Out):
+    id: uuid.UUID
+    title: str
+
+
 class JobItemOut(_Out):
     id: uuid.UUID
     asset_type: str
     track: TrackBrief | None
+    video: VideoBrief | None = None
     source: Named | None
     source_key: str
     dest: Named | None
@@ -247,3 +263,51 @@ class IntegritySummaryOut(_Out):
     checked_7d: int
     failed_7d: int
     last_checked_at: UTCDateTime | None
+
+
+# --- background transfers (Phase 34) ------------------------------------------------------------------------------
+
+TransferKind = Literal["replication", "migration", "scanning", "metadata", "fingerprinting", "analysis", "backups",
+                       "cache_warming"]  # fmt: skip
+
+
+class BackgroundPauseIn(_In):
+    kinds: list[TransferKind] | None = Field(default=None, max_length=8)
+    until: UTCDateTime | None = None
+    until_next_billing_period: bool = False
+    reason: str = Field(default="", max_length=300)
+
+
+class BackgroundResumeIn(_In):
+    kinds: list[TransferKind] | None = Field(default=None, max_length=8)
+
+
+class BackgroundKindOut(_Out):
+    kind: TransferKind
+    label: str
+    options: list[str]
+    limits: dict[str, Any]
+    blocked: str | None
+    in_window: bool
+
+
+class BackgroundPauseOut(_Out):
+    kind: str
+    until: str | None
+    reason: str
+    at: str | None
+
+
+class BackgroundStatusOut(_Out):
+    enabled: bool
+    timezone: str
+    total_mbps: float | None
+    kinds: list[BackgroundKindOut]
+    pauses: list[BackgroundPauseOut]
+    remote_streams: int | None
+    waiting_jobs: int
+    next_billing_period: str
+
+
+class ResumedOut(_Out):
+    resumed: int

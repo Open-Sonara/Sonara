@@ -16,13 +16,21 @@ Per file:
 Track and file ids never change, so playlists, likes and history don't notice. Nothing deletes a source before the
 destination is verified; a failure before the switch removes only the copy Sonara just made. Rollback puts back
 done files whose original copy is still present and deletes the destination copy only when Sonara made it.
+
+Music videos (Phase 34, selections with ``media`` including ``video``) move the same way: the switch changes the
+video file's ``storage_location_id``, ``relative_path`` and ``object_etag``. A video in the videos folder moves only
+when the job deletes sources (a copy left in the folder would be catalogued again by the videos scan); otherwise
+it's skipped with that reason. Estimates (:func:`plan`) add the cost from the destination's prices
+(:func:`estimate_cost`) and the duration at the background transfer manager's bandwidth limit.
 """
 
 from __future__ import annotations
 
 import contextlib
 import logging
+import math
 import uuid
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import PurePosixPath
 from typing import Any, Literal, cast
@@ -44,8 +52,9 @@ from sonara.models import (
     StorageReplicationJob,
     StorageRoutingRule,
     User,
+    VideoFile,
 )
-from sonara.services.storage import objects, registry, routing, usage
+from sonara.services.storage import background, objects, registry, routing, usage
 from sonara.services.storage.base import (
     ChecksumMismatch,
     ObjectInfo,
@@ -93,14 +102,17 @@ def create(
     audio_ids: list[uuid.UUID] | None = None,
     ip: str | None = None,
     origin: dict[str, Any] | None = None,
+    candidates: Candidates | None = None,
 ) -> StorageMigrationJob:
     """A migration job. It's estimated in the background (``estimating`` → ``ready``, or ``scheduled`` with
     ``schedule_at``); jobs not made by a person (rules, Flow) start by themselves once estimated. With ``audio_ids``
-    (rule runs, which already resolved their files) it's estimated right away."""
+    or ``candidates`` (rule runs, which already resolved their files) it's estimated right away."""
     destination = _destination(db, destination.id)
     if verify not in ("checksum", "size"):
         raise ValidationFailed({"verify": ["must be checksum or size"]})
-    normalized = selection if audio_ids is not None else selections.normalize(selection)
+    if audio_ids is not None and candidates is None:
+        candidates = Candidates(audio=audio_ids)
+    normalized = selection if candidates is not None else selections.normalize(selection)
     job = StorageMigrationJob(name=(name or f"Move to {destination.name}")[:200], state="estimating",
                               selection=normalized, destination_location_id=destination.id, verify=verify,
                               schedule_at=schedule_at, rule_id=rule.id if rule else None, trigger=trigger,
@@ -110,8 +122,8 @@ def create(
     db.flush()
     common._audit(db, job, "create", actor, ip, destination=destination.name, delete_source=job.delete_source,
                   trigger=trigger)  # fmt: skip
-    if audio_ids is not None:
-        plan(db, job, audio_ids)
+    if candidates is not None:
+        plan(db, job, candidates.audio, video_ids=candidates.video, more=candidates.more)
     else:
         common.enqueue_estimate(db, job)
     return job
@@ -126,24 +138,84 @@ def estimate(job_id: uuid.UUID) -> str:
         destination = (
             db.get(StorageLocation, job.destination_location_id) if job.destination_location_id else None
         )
-        ids = candidates_for(db, job, destination)
-        plan(db, job, ids)
+        found = candidates_for(db, job, destination)
+        plan(db, job, found.audio, video_ids=found.video, more=found.more)
         return str(job.state)
 
 
+@dataclass
+class Candidates:
+    """What a job works on: audio files, video files, stored variants, and whether a rule's run left files for its
+    next batch (``more``)."""
+
+    audio: list[uuid.UUID] = field(default_factory=list)
+    video: list[uuid.UUID] = field(default_factory=list)
+    variant: list[uuid.UUID] = field(default_factory=list)
+    more: bool = False
+
+
 def candidates_for(db: Session, job: StorageMigrationJob | StorageReplicationJob,
-                   destination: StorageLocation | None) -> list[uuid.UUID]:  # fmt: skip
+                   destination: StorageLocation | None) -> Candidates:  # fmt: skip
     rule = db.get(StorageRoutingRule, job.rule_id) if job.rule_id and job.trigger == "rule" else None
     if rule is not None:
         from sonara.services.storage.jobs import tiering
 
-        return tiering.candidates(db, rule)
-    return selections.resolve(db, job.selection, destination=destination)
+        return cast(Candidates, tiering.rule_candidates(db, rule))
+    selection = job.selection
+    media = selections.media_of(selection)
+    replicating = isinstance(job, StorageReplicationJob)
+    audio = selections.resolve(db, selection, destination=destination)
+    matched = audio
+    if (
+        "video" in media
+        and selection.get("filters")
+        and "audio" not in media
+        and not selection.get("variants")
+    ):
+        matched = selections.resolve(db, {**selection, "media": ["audio"]}, destination=destination)
+    return Candidates(audio=audio if "audio" in media else [],
+                      video=selections.video_ids(db, selection, matched_audio=matched),
+                      variant=selections.variant_ids(db, selection, audio) if replicating else [])  # fmt: skip
 
 
-def plan(db: Session, job: StorageMigrationJob | StorageReplicationJob, audio_ids: list[uuid.UUID]) -> None:
-    """Item rows and the estimate of a job (``{items, bytes, by_source, destination, already_there, problems,
-    sample}``), then ``ready``/``scheduled`` (jobs not made by a person start by themselves)."""
+def _identical_hashes(db: Session, destination: StorageLocation) -> set[bytes]:
+    """Content hashes of audio already on ``destination``: primaries there and verified copies there."""
+    on_root = select(AudioFile.content_hash).join(LibraryRoot, LibraryRoot.id == AudioFile.library_root_id).where(
+        LibraryRoot.storage_location_id == destination.id, AudioFile.content_hash.is_not(None),
+        AudioFile.status == "present")  # fmt: skip
+    copied = select(AudioFile.content_hash).join(MediaAssetLocation, MediaAssetLocation.asset_id == AudioFile.id).where(
+        MediaAssetLocation.asset_type == "audio", MediaAssetLocation.location_id == destination.id,
+        MediaAssetLocation.state == "present", MediaAssetLocation.verify_ok.is_(True),
+        AudioFile.content_hash.is_not(None))  # fmt: skip
+    return {bytes(h) for h in db.scalars(on_root.union(copied)) if h}
+
+
+def has_identical(
+    db: Session, destination: StorageLocation, content_hash: bytes, *, exclude: uuid.UUID
+) -> bool:
+    """Whether audio with this content (another file than ``exclude``) is on ``destination`` already: as its primary,
+    or as a verified copy."""
+    others = select(AudioFile.id).where(AudioFile.content_hash == content_hash, AudioFile.id != exclude,
+                                        AudioFile.status == "present")  # fmt: skip
+    on_root = select(AudioFile.id).join(LibraryRoot, LibraryRoot.id == AudioFile.library_root_id).where(
+        AudioFile.id.in_(others), LibraryRoot.storage_location_id == destination.id)  # fmt: skip
+    copied = select(MediaAssetLocation.id).where(
+        MediaAssetLocation.asset_type == "audio", MediaAssetLocation.asset_id.in_(others),
+        MediaAssetLocation.location_id == destination.id, MediaAssetLocation.state == "present",
+        MediaAssetLocation.verify_ok.is_(True))  # fmt: skip
+    return bool(db.scalar(select(on_root.exists())) or db.scalar(select(copied.exists())))
+
+
+def plan(db: Session, job: StorageMigrationJob | StorageReplicationJob, audio_ids: list[uuid.UUID], *,
+         video_ids: list[uuid.UUID] | None = None, variant_ids: list[uuid.UUID] | None = None,
+         more: bool = False) -> None:  # fmt: skip
+    """Item rows and the estimate of a job (``{items, bytes, by_source, destination, already_there, identical,
+    problems, sample, cost, duration_s, rate_mbps, media, more}``), then ``ready``/``scheduled`` (jobs not made by a
+    person start by themselves).
+
+    Replication leaves out files with a copy on the destination already (unless that copy failed its integrity
+    check: it's replaced) and audio whose content (``audio_files.content_hash``) is there already: as a primary, or
+    as a verified copy of another file. ``more``: a rule's run that stopped at its cap (the next batch follows)."""
     kind = common.kind_of(job)
     replicating = kind.name == "replication"
     destination = (
@@ -151,37 +223,88 @@ def plan(db: Session, job: StorageMigrationJob | StorageReplicationJob, audio_id
     )
     locations = {loc.id: loc for loc in db.scalars(select(StorageLocation))}
     roots = {r.id: r for r in db.scalars(select(LibraryRoot))}
-    on_destination: set[uuid.UUID] = set()
-    if replicating and destination is not None:
-        on_destination = set(db.scalars(select(MediaAssetLocation.asset_id).where(
-            MediaAssetLocation.asset_type == "audio", MediaAssetLocation.location_id == destination.id,
-            MediaAssetLocation.state.in_(("present", "archived", "restoring", "copying")))))  # fmt: skip
-    by_source: dict[uuid.UUID, dict[str, int]] = {}
-    sample: list[tuple[uuid.UUID | None, uuid.UUID]] = []
+    by_source: dict[uuid.UUID | None, dict[str, int]] = {}
+    sample: list[tuple[uuid.UUID | None, uuid.UUID | None]] = []
     rows: list[dict[str, Any]] = []
-    already = total = 0
+    sizes: list[int] = []
+    already = identical = total = 0
+    media_counts = {"audio": 0, "video": 0, "variant": 0}
     fk = "replication_job_id" if replicating else "migration_job_id"
+
+    def on_destination(asset_type: str) -> set[uuid.UUID]:
+        if not replicating or destination is None:
+            return set()
+        return set(db.scalars(select(MediaAssetLocation.asset_id).where(
+            MediaAssetLocation.asset_type == asset_type, MediaAssetLocation.location_id == destination.id,
+            MediaAssetLocation.state.in_(("present", "archived", "restoring", "copying")),
+            MediaAssetLocation.verify_ok.is_not(False))))  # fmt: skip
+
+    def add(asset_type: str, asset_id: uuid.UUID, source: uuid.UUID | None, key: str, size: int | None,
+            track_id: uuid.UUID | None) -> None:  # fmt: skip
+        nonlocal total
+        rows.append({"id": uuid7(), fk: job.id, "asset_type": asset_type, "asset_id": asset_id,
+                     "source_location_id": source, "source_key": key,
+                     "dest_location_id": destination.id if destination else None, "size_bytes": int(size or 0),
+                     "state": "pending", "attempts": 0})  # fmt: skip
+        counts = by_source.setdefault(source, {"items": 0, "bytes": 0})
+        counts["items"] += 1
+        counts["bytes"] += int(size or 0)
+        total += int(size or 0)
+        sizes.append(int(size or 0))
+        media_counts[asset_type] += 1
+        if len(sample) < SAMPLE:
+            sample.append((track_id, source))
+
+    there = on_destination("audio")
+    hashes = _identical_hashes(db, destination) if replicating and destination is not None else set()
     for start in range(0, len(audio_ids), 1000):
         found = db.execute(select(AudioFile.id, AudioFile.track_id, AudioFile.library_root_id, AudioFile.relative_path,
-                                  AudioFile.size_bytes).where(AudioFile.id.in_(audio_ids[start : start + 1000])))  # fmt: skip
-        for audio_id, track_id, root_id, relative, size in found:
+                                  AudioFile.size_bytes, AudioFile.content_hash)
+                           .where(AudioFile.id.in_(audio_ids[start : start + 1000])).order_by(AudioFile.id))  # fmt: skip
+        for audio_id, track_id, root_id, relative, size, content_hash in found:
             root = roots.get(root_id)
             if root is None:
                 continue
             source = root.storage_location_id
-            if destination is not None and (source == destination.id or audio_id in on_destination):
+            if destination is not None and (source == destination.id or audio_id in there):
                 already += 1
                 continue
-            rows.append({"id": uuid7(), fk: job.id, "asset_type": "audio", "asset_id": audio_id,
-                         "source_location_id": source, "source_key": relative,
-                         "dest_location_id": destination.id if destination else None, "size_bytes": int(size or 0),
-                         "state": "pending", "attempts": 0})  # fmt: skip
-            counts = by_source.setdefault(source, {"items": 0, "bytes": 0})
-            counts["items"] += 1
-            counts["bytes"] += int(size or 0)
-            total += int(size or 0)
-            if len(sample) < SAMPLE:
-                sample.append((track_id, source))
+            if content_hash is not None and bytes(content_hash) in hashes:
+                identical += 1
+                continue
+            if replicating and content_hash is not None:
+                hashes.add(
+                    bytes(content_hash)
+                )  # a second file with the same content in this job isn't copied
+            add("audio", audio_id, source, relative, size, track_id)
+    there = on_destination("video")
+    for start in range(0, len(video_ids or []), 1000):
+        video_rows = db.execute(select(VideoFile.id, VideoFile.storage_location_id, VideoFile.relative_path,
+                                       VideoFile.size_bytes)
+                                .where(VideoFile.id.in_((video_ids or [])[start : start + 1000])).order_by(VideoFile.id))  # fmt: skip
+        for video_id, video_source, relative, size in video_rows:
+            if destination is not None and (video_source == destination.id or video_id in there):
+                already += 1
+                continue
+            add("video", video_id, video_source, relative, size, None)
+    there = on_destination("variant")
+    for variant_id in variant_ids or []:
+        if variant_id in there:
+            already += 1
+            continue
+        source_copy = db.scalar(select(MediaAssetLocation).where(
+            MediaAssetLocation.asset_type == "variant", MediaAssetLocation.asset_id == variant_id,
+            MediaAssetLocation.state == "present").order_by(MediaAssetLocation.verify_ok.desc().nulls_last()).limit(1))  # fmt: skip
+        if source_copy is None:
+            continue
+        add(
+            "variant",
+            variant_id,
+            source_copy.location_id,
+            source_copy.object_key,
+            source_copy.size_bytes,
+            None,
+        )
     for start in range(0, len(rows), 1000):
         db.execute(insert(StorageJobItem), rows[start : start + 1000])
     problems: list[str] = []
@@ -212,7 +335,7 @@ def plan(db: Session, job: StorageMigrationJob | StorageReplicationJob, audio_id
                             "are needed.")  # fmt: skip
             ok = False
     for source_id, counts in by_source.items():
-        src = locations.get(source_id)
+        src = locations.get(source_id) if source_id is not None else None
         if src is None:
             continue
         if not routing.healthy(src) and src.enabled:
@@ -224,16 +347,27 @@ def plan(db: Session, job: StorageMigrationJob | StorageReplicationJob, audio_id
     if not rows:
         verb = "copy" if replicating else "move"
         problems.append(f"Nothing to {verb}: every selected file is already on “{destination.name}”."
-                        if destination is not None and already else f"Nothing to {verb}: no files were selected.")  # fmt: skip
+                        if destination is not None and (already or identical)
+                        else f"Nothing to {verb}: no files were selected.")  # fmt: skip
     briefs = common.track_briefs(db, [t for t, _ in sample])
+    transfer_kind = "replication" if replicating else "migration"
+
+    def brief(location_id: uuid.UUID | None) -> dict[str, Any] | None:
+        if location_id is None:
+            return {"id": None, "name": "Videos folder"}
+        return common.location_brief(locations.get(location_id))
+
     job.estimate = {
         "items": len(rows), "bytes": total,
-        "by_source": [{"location": common.location_brief(locations.get(sid)), **counts}
-                      for sid, counts in by_source.items()],
+        "by_source": [{"location": brief(sid), **counts} for sid, counts in by_source.items()],
         "destination": {"free_bytes": free, "quota_left": quota_left, "ok": ok},
-        "already_there": already, "problems": problems,
-        "sample": [{"track": briefs.get(tid) if tid else None, "from": common.location_brief(locations.get(sid)),
+        "already_there": already, "identical": identical, "problems": problems,
+        "sample": [{"track": briefs.get(tid) if tid else None, "from": brief(sid),
                     "to": common.location_brief(destination)} for tid, sid in sample],
+        "media": media_counts, "more": more,
+        "cost": estimate_cost(db, destination, sizes, by_source, locations) if destination is not None else None,
+        "duration_s": background.duration_s(db, transfer_kind, total),
+        "rate_mbps": background.rate_mbps(db, transfer_kind),
     }  # fmt: skip
     job.items_total, job.bytes_total = len(rows), total
     if job.schedule_at is not None and job.schedule_at > utcnow():
@@ -251,6 +385,77 @@ def plan(db: Session, job: StorageMigrationJob | StorageReplicationJob, audio_id
         else:
             common.start(db, job, actor=None)
     db.flush()
+
+
+GB = 1024**3
+COST_NOTICE = ("Estimated from the prices entered for the locations and this job's size; the provider's bill can "
+               "differ.")  # fmt: skip
+
+
+def _price(pricing: dict[str, Any], key: str) -> float:
+    value = pricing.get(key)
+    return float(value) if isinstance(value, int | float) and not isinstance(value, bool) else 0.0
+
+
+def _upload_requests(location: StorageLocation, kind: str | None, size: int) -> int:
+    """Write requests of one upload: one, or a multipart upload's parts plus starting and completing it."""
+    if kind == "local":
+        return 1
+    from sonara.services.storage import s3
+
+    options = location.provider.options if location.provider is not None else {}
+    threshold = int((options or {}).get("multipart_threshold_bytes") or s3.MULTIPART_THRESHOLD)
+    part = max(s3.MIN_PART_SIZE, int((options or {}).get("multipart_part_bytes") or s3.PART_SIZE))
+    return math.ceil(size / part) + 2 if size > threshold else 1
+
+
+def estimate_cost(db: Session, destination: StorageLocation, sizes: list[int],
+                  by_source: dict[uuid.UUID | None, dict[str, int]],
+                  locations: dict[uuid.UUID, StorageLocation]) -> dict[str, Any] | None:  # fmt: skip
+    """The estimated cost of a job from the destination's prices (``pricing``): uploading (``per_gb_ingress``),
+    write requests including multipart parts (``per_1k_class_a``), checks (two reads per file, ``per_1k_class_b``),
+    and what storing the files costs per month (``per_gb_month``); downloads from priced remote sources in the same
+    currency (``per_gb_egress``; none for a server-side copy within one provider). None when the destination has no
+    prices. Always an estimate."""
+    from sonara.services.storage import costs
+
+    pricing = dict(destination.pricing or {})
+    if not costs.priced(pricing):
+        return None
+    kind = destination.provider.kind if destination.provider is not None else None
+    total = sum(sizes)
+    class_a = sum(_upload_requests(destination, kind, size) for size in sizes)
+    class_b = 2 * len(sizes)
+    currency = pricing.get("currency")
+    upload = total / GB * _price(pricing, "per_gb_ingress")
+    requests = class_a / 1000 * _price(pricing, "per_1k_class_a") + class_b / 1000 * _price(
+        pricing, "per_1k_class_b"
+    )
+    download = 0.0
+    notes: list[str] = []
+    for source_id, counts in by_source.items():
+        source = locations.get(source_id) if source_id is not None else None
+        if (
+            source is None
+            or source.provider_id == destination.provider_id
+            or not costs.priced(source.pricing)
+        ):
+            continue
+        source_currency = (source.pricing or {}).get("currency")
+        if source_currency and currency and source_currency != currency:
+            notes.append(
+                f"Downloads from “{source.name}” are priced in {source_currency} and aren't included."
+            )
+            continue
+        download += counts["bytes"] / GB * _price(dict(source.pricing or {}), "per_gb_egress")
+    days = pricing.get("minimum_storage_days")
+    if isinstance(days, int) and days > 0:
+        notes.append(f"Copies deleted within {days} days are charged as if kept that long.")
+    return {"currency": currency, "upload": round(upload, 6), "download": round(download, 6),
+            "requests": round(requests, 6), "requests_class_a": class_a, "requests_class_b": class_b,
+            "one_time": round(upload + download + requests, 6),
+            "storage_per_month": round(total / GB * _price(pricing, "per_gb_month"), 6),
+            "estimated": True, "notice": COST_NOTICE, "notes": notes}  # fmt: skip
 
 
 # --- running ------------------------------------------------------------------------------------------------------
@@ -285,6 +490,8 @@ def _dest_key(db: Session, adapter: StorageAdapter, root_id: uuid.UUID | None, w
 
 def process_item(db: Session, job: StorageMigrationJob, item: StorageJobItem) -> int:
     """Move one file (see the module docstring). Returns its size."""
+    if item.asset_type == "video":
+        return _move_video(db, job, item)
     audio = db.get(AudioFile, item.asset_id)
     if audio is None:
         raise ItemSkipped("The file was removed from the library.")
@@ -379,6 +586,217 @@ def process_item(db: Session, job: StorageMigrationJob, item: StorageJobItem) ->
         _delete_source(db, job, source, str(old["key"]), old_copy, size, creator, item)
     db.commit()
     return size
+
+
+# --- music videos (Phase 34) ----------------------------------------------------------------------------------------
+
+
+def video_content_type(video: VideoFile) -> str:
+    return f"video/{'webm' if video.container == 'webm' else 'mp4'}"
+
+
+def copy_video(db: Session, video: VideoFile, destination: StorageLocation, key: str, *,
+               verify: Verify = "checksum") -> objects.CopyResult:  # fmt: skip
+    """Copy a video's file to ``destination`` under ``key`` and verify it: an upload from the videos folder, or a
+    copy from the storage location holding it. The original is never touched."""
+    if video.storage_location_id is None:
+        from sonara.core.paths import safe_join
+        from sonara.services.videos.service import videos_dir
+
+        path = safe_join(videos_dir(), video.relative_path)
+        if not path.is_file():
+            raise ItemSkipped("The video file is missing from the videos folder.")
+        return objects.put_file(db, destination, key, path, content_type=video_content_type(video),
+                                if_none_match=True)  # fmt: skip
+    source = db.get(StorageLocation, video.storage_location_id)
+    if source is None:
+        raise ItemSkipped("The video's storage location was deleted.")
+    return objects.copy(
+        db, source, video.relative_path, destination, key, verify_mode=verify, if_none_match=True
+    )
+
+
+def _move_video(db: Session, job: StorageMigrationJob, item: StorageJobItem) -> int:
+    """Move a music video's file: copy and verify, switch the video file's location and key in one transaction,
+    keep the old copy as a secondary copy (or delete it when the job deletes sources), and confirm it plays. A video
+    in the videos folder moves only with “delete the old copies”: a second copy left in the folder would be added
+    again by the videos folder scan."""
+    video = db.get(VideoFile, item.asset_id)
+    if video is None:
+        raise ItemSkipped("The video file was removed.")
+    if video.storage_location_id != item.source_location_id or video.relative_path != item.source_key:
+        raise ItemSkipped("The video file moved since the job was planned.")
+    if video.status != "present":
+        raise ItemSkipped("The video file is missing.")
+    if video.storage_location_id is None and not job.delete_source:
+        raise ItemSkipped("It's in the videos folder: moving it would leave a second copy there that the videos scan "
+                          "adds again. Copy it with a replication, or move it with “Delete the old copies”.")  # fmt: skip
+    try:
+        destination = common.check_destination(db, job)
+    except Conflict as exc:
+        raise PauseJob(exc.message) from None
+    source = db.get(StorageLocation, video.storage_location_id) if video.storage_location_id else None
+    dest_adapter = registry.adapter_for(db, destination)
+    promoted: MediaAssetLocation | None = None
+    replica = common.copy_row(db, "video", video.id, destination.id)
+    info: ObjectInfo
+    if replica is not None and replica.state == "present" and replica.verify_ok is not False:
+        try:
+            found = dest_adapter.head(replica.object_key)
+        except ObjectNotFound:
+            replica.state = "missing"
+            db.commit()
+        else:
+            if found.size == video.size_bytes:
+                promoted, info = replica, found
+    if promoted is None:
+        dest_key = common.free_key(dest_adapter, video.relative_path)
+        item.dest_key = dest_key
+        db.commit()
+        result = copy_video(db, video, destination, dest_key, verify=cast(Verify, job.verify))
+        info = result.info
+        item.checksum_sha256 = result.sha256
+        usage.count(destination.id, migration=info.size)
+        db.commit()
+    else:
+        dest_key = promoted.object_key
+    size = int(info.size)
+    item.state = "switching"
+    old_location, old_key, old_etag = video.storage_location_id, video.relative_path, video.object_etag
+    old_copy: MediaAssetLocation | None = None
+    try:
+        _before_switch(db, job, item)
+        video.storage_location_id, video.relative_path, video.object_etag = (
+            destination.id,
+            dest_key,
+            info.etag,
+        )
+        if promoted is not None:
+            promoted.state, promoted.job_item_id, promoted.preferred_for_streaming = "deleted", item.id, False
+        if source is not None:
+            old_copy = common.upsert_copy(
+                db, "video", video.id, source.id, object_key=old_key, role="secondary", state="present",
+                preferred_for_streaming=False, size_bytes=size, checksum_sha256=item.checksum_sha256,
+                etag=old_etag, object_version=None, storage_class=None, verified_at=None, verify_ok=None,
+                last_seen_at=utcnow(), job_item_id=item.id)  # fmt: skip
+        item.dest_key = dest_key
+        db.commit()
+    except BaseException:
+        db.rollback()
+        if promoted is None:
+            _remove_copy(db, destination, dest_key, size, reason="a migration step failed before the switch")
+        raise
+    _forget_video_cache(db, video)
+    try:
+        _confirm_playback(db, destination, dest_key, size)
+    except Exception as exc:
+        video.storage_location_id, video.relative_path, video.object_etag = old_location, old_key, old_etag
+        if old_copy is not None:
+            db.delete(old_copy)
+        if promoted is not None:
+            promoted.state, promoted.job_item_id = "present", None
+        db.commit()
+        if promoted is None:
+            _remove_copy(db, destination, dest_key, size, reason="the copy couldn't be read back")
+        message = exc.message if isinstance(exc, StorageError) else type(exc).__name__
+        raise ChecksumMismatch(f"The copy couldn't be read back for playback ({message}); the video stays where it "
+                               "was.", location_id=destination.id) from None  # fmt: skip
+    if job.delete_source:
+        creator = db.get(User, job.created_by_id) if job.created_by_id else None
+        _delete_video_source(db, job, source, old_key, old_copy, size, creator, item)
+    db.commit()
+    return size
+
+
+def _delete_video_source(db: Session, job: StorageMigrationJob, source: StorageLocation | None, key: str,
+                         old_copy: MediaAssetLocation | None, size: int, actor: User | None,
+                         item: StorageJobItem) -> None:  # fmt: skip
+    """Delete a moved video's original (only with ``delete_source``, after the new copy is verified and plays)."""
+    if source is None:
+        from sonara.core.paths import safe_join
+        from sonara.services import audit
+        from sonara.services.videos.service import videos_dir
+
+        try:
+            safe_join(videos_dir(), key).unlink(missing_ok=True)
+        except OSError as exc:
+            item.error = (
+                f"Moved, but the original in the videos folder couldn't be deleted ({type(exc).__name__})."
+            )
+            return
+        audit.record(db, "storage.object.delete", actor=actor, target_type="video_file", target_id=item.asset_id,
+                     details={"location": "videos folder", "key": key, "reason": f"Moved by the migration “{job.name}”"})  # fmt: skip
+        return
+    if source.mode != "read_write":
+        item.error = f"The original was kept: “{source.name}” is read-only."
+        return
+    try:
+        objects.delete(db, source, key, actor=actor, reason=f"Moved by the migration “{job.name}”", allow_primary=True,
+                       size=size)  # fmt: skip
+    except ObjectNotFound:
+        pass
+    except StorageError as exc:
+        item.error = f"Moved, but the original couldn't be deleted: {exc.message}"
+        return
+    if old_copy is not None:
+        db.delete(old_copy)
+        db.flush()
+
+
+def _forget_video_cache(db: Session, video: VideoFile) -> None:
+    from sonara.services.storage import cache
+
+    with contextlib.suppress(Exception):
+        cache.invalidate(db, "video", video.id)
+
+
+def _rollback_video(db: Session, job: StorageMigrationJob, item: StorageJobItem) -> None:
+    """Put a moved video back on its original location (its old copy must still be recorded there)."""
+    video = db.get(VideoFile, item.asset_id)
+    old = db.scalar(select(MediaAssetLocation).where(MediaAssetLocation.job_item_id == item.id,
+                                                     MediaAssetLocation.location_id == item.source_location_id,
+                                                     MediaAssetLocation.state == "present"))  # fmt: skip
+    if video is None or old is None:
+        item.error = "Not rolled back: the original copy is gone."
+        return
+    if video.storage_location_id != item.dest_location_id or video.relative_path != item.dest_key:
+        item.error = "Not rolled back: the video moved again since."
+        return
+    source = db.get(StorageLocation, old.location_id)
+    if source is None:
+        item.error = "Not rolled back: the original location was removed."
+        return
+    try:
+        info = registry.adapter_for(db, source).head(old.object_key)
+    except StorageError as exc:
+        item.error = f"Not rolled back: the original copy can't be read ({exc.message})."
+        return
+    marker = db.scalar(select(MediaAssetLocation).where(
+        MediaAssetLocation.asset_type == "video", MediaAssetLocation.asset_id == video.id,
+        MediaAssetLocation.location_id == item.dest_location_id, MediaAssetLocation.state == "deleted",
+        MediaAssetLocation.job_item_id == item.id))  # fmt: skip
+    dest_key, size = video.relative_path, video.size_bytes
+    destination = db.get(StorageLocation, item.dest_location_id) if item.dest_location_id else None
+    video.storage_location_id, video.relative_path, video.object_etag = (
+        source.id,
+        old.object_key,
+        old.etag or info.etag,
+    )
+    db.delete(old)
+    if marker is not None:
+        marker.state, marker.job_item_id = "present", None
+    item.state, item.finished_at = "rolled_back", utcnow()
+    db.commit()
+    _forget_video_cache(db, video)
+    if marker is None and destination is not None:
+        creator = db.get(User, job.created_by_id) if job.created_by_id else None
+        try:
+            objects.delete(db, destination, dest_key, actor=creator, reason=f"Rollback of the migration “{job.name}”",
+                           size=size)  # fmt: skip
+        except ObjectNotFound:
+            pass
+        except StorageError as exc:
+            item.error = f"Rolled back; the copy on “{destination.name}” couldn't be deleted ({exc.message})."
 
 
 def _confirm_playback(db: Session, destination: StorageLocation, key: str, size: int) -> None:
@@ -543,6 +961,9 @@ def _rollback_item(job_id: uuid.UUID, item_id: uuid.UUID) -> None:
         item = db.get(StorageJobItem, item_id)
         if job is None or item is None or item.state != "done":
             return
+        if item.asset_type == "video":
+            _rollback_video(db, job, item)
+            return
         audio = db.get(AudioFile, item.asset_id)
         old = db.scalar(select(MediaAssetLocation).where(MediaAssetLocation.job_item_id == item.id,
                                                          MediaAssetLocation.location_id == item.source_location_id,
@@ -602,4 +1023,17 @@ def _rollback_item(job_id: uuid.UUID, item_id: uuid.UUID) -> None:
                 )
 
 
-__all__ = ["candidates_for", "create", "estimate", "plan", "process_item", "rollback", "run", "run_rollback"]
+__all__ = [
+    "Candidates",
+    "candidates_for",
+    "copy_video",
+    "create",
+    "estimate",
+    "estimate_cost",
+    "has_identical",
+    "plan",
+    "process_item",
+    "rollback",
+    "run",
+    "run_rollback",
+]

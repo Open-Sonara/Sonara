@@ -66,6 +66,7 @@ BUILTIN_MODULES = [
     "sonara.services.flow.nodes.actions_notify",
     "sonara.services.flow.nodes.actions_system",
     "sonara.services.flow.nodes.actions_storage",  # Sonara Storage (Phase 31)
+    "sonara.services.flow.nodes.actions_storage_cloud",  # bandwidth and cost protection (Phase 34)
     "sonara.services.flow.nodes.actions_versions",  # recording relationships (Phase 33)
     "sonara.services.flow.nodes.modules",  # module-provided triggers and actions (register_dynamic)
 ]

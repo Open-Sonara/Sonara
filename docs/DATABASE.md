@@ -452,7 +452,7 @@ A place inside a provider.
 - `duplicate_backups.storage_location_id` (FK restrict), `duplicate_backups.object_key`.
 
 ### `media_asset_locations`
-Extra physical copies of an asset (`asset_type` `audio` → audio_files, `video` → video_files, `artwork`, `backup` → backup_records, `archive` → duplicate_backups).
+Extra physical copies of an asset (`asset_type` `audio` → audio_files, `video` → video_files, `artwork`, `backup` → backup_records, `archive` → duplicate_backups; `variant` → audio_variants, migration 0058).
 - `id`, `asset_type`, `asset_id`, `location_id` (FK restrict), `object_key`, `object_version`, `etag`, `checksum_sha256` (bytea), `size_bytes`.
 - `role` (`secondary`, `backup`, `replica`, `archive`), `preferred_for_streaming`.
 - `state` (`copying`, `present`, `missing`, `archived`, `restoring`, `failed`, `deleted`), `storage_class`, `restore_requested_at`, `restore_expires_at`, `verified_at`, `verify_ok`, `last_seen_at`, `job_item_id` (FK storage_job_items, set null), timestamps.
@@ -471,13 +471,14 @@ Durable jobs; workers claim them with a heartbeat.
 - Indexes `(state, schedule_at)` and `(created_at)` on each.
 
 ### `storage_job_items`
-- `id`, exactly one of `migration_job_id` / `replication_job_id` (FK cascade; check constraint), `asset_type`, `asset_id`, `source_location_id`, `source_key`, `dest_location_id` (FKs set null), `dest_key`, `size_bytes`.
+- `id`, exactly one of `migration_job_id` / `replication_job_id` (FK cascade; check constraint), `asset_type` (`audio`, `video`, `artwork`, `backup`, `archive`; `variant` from migration 0058), `asset_id`, `source_location_id` (null for a video in the videos folder), `source_key`, `dest_location_id` (FKs set null), `dest_key`, `size_bytes`.
 - `state` (`pending`, `copying`, `verifying`, `switching`, `done`, `skipped`, `failed`, `rolled_back`), `attempts`, `checksum_sha256`, `error`, `started_at`, `finished_at`.
 - Indexes `(migration_job_id, state)` and `(replication_job_id, state)`.
 
 How the jobs use these rows (no schema change; `sonara.services.storage.jobs`):
 - A **migration** switches `audio_files.library_root_id`, `relative_path`, `object_etag`, `object_version`, `mtime`, `size_bytes` (and `content_hash` to the verified SHA-256) in one transaction; the destination location gets a managed `library_roots` row when it has none (`purpose` becomes `library`). The original becomes a `media_asset_locations` row with `role = 'secondary'` and `job_item_id` = the item (deleted with the original when `delete_source` removed it). When the migration used a replica already on the destination, that row is kept with `state = 'deleted'` and `job_item_id` = the item, so a rollback makes it a replica again instead of deleting the object. Rollback deletes the `secondary` row and sets the item `rolled_back`.
 - **Replication** writes one `media_asset_locations` row per file and location (role from the job, `checksum_sha256` of the verified copy, `verified_at`, `verify_ok = true`, `job_item_id`). Library scans skip files recorded there for the root's own location, so an original or a replica inside a library folder is never indexed as a new file.
+- Phase 34: a selection's `media` adds **video** items (`asset_id` = video_files.id). Replicating one writes a `video` copy row; migrating one switches `video_files.storage_location_id`, `relative_path` and `object_etag` and records the original as a `secondary` `video` copy (a video in the videos folder, `storage_location_id` null, moves only with `delete_source`, and its file is then deleted from the folder). `variant` items copy a stored streaming variant from one of its present copy rows. A present copy with `verify_ok = false` doesn't count as "already there": the new verified copy replaces it (same row, new key; the old object is deleted afterwards). A rule's capped run sets `estimate.more`, and its next batch starts when it finishes. Jobs held back by the background transfer manager have an `error` starting with `Waiting: `.
 - **Integrity checks** set `verified_at`, `verify_ok` and `last_seen_at` on copy rows, record the first full SHA-256 of a copy that had none, and set `state = 'missing'` when the object is gone. **Restores** use `state` `restoring` → `present` (until `restore_expires_at`) → `archived`.
 - `artwork.storage_location_id` is set once artwork routed to a location was uploaded under `artwork/<storage_path>` (original and thumbnails); the local files then live in `data_dir/cache/artwork` as a read cache. `backup_records.storage_location_id` / `object_key` (`backups/<filename>`) name a backup uploaded to a location; `duplicate_backups.storage_location_id` / `object_key` (`archived/duplicates/…`) one of the duplicates backup folder's copies, and `backup_path` then holds that key.
 
@@ -699,6 +700,11 @@ Removing a module's data (`DELETE /modules/{id}?remove_data=true`) deletes its r
 **`discovery_acquisition_rules`**: `id`, `name`, `kind` (`recommendations`, `followed_releases`, `genres`, `originals`, and since migration 0040 `creator_catalogs`), `config jsonb` (`limit_per_week`, `min_score`, `genres`, `catalogs`), `enabled`, `created_by_id`, `last_run_at`, `last_result`, timestamps.
 
 **`user_discovery_preferences`**: `user_id` PK, `enabled`, `interests jsonb`, `providers varchar[]`, `exclude_owned`, `auto_acquire`, `original_mode`, `original_overrides jsonb`, `reverse_enabled`, `reverse_types varchar[]`, `reverse_max_per_composition`, `auto_per_day`, `min_confidence`, `updated_at`. Phase 33 (migration 0054): `auto_per_week` (smallint, default 20; existing rows get `auto_per_day × 7`, at least 20, at most 350), `reverse_acquire` (default false), `original_chosen` (default false: the administrator's default original modes apply; existing rows that changed `original_mode` or `original_overrides` are set to true).
+
+### Background transfers — Phase 34 (migration 0058)
+Migration 0058 extends the `asset_type` check constraints of `media_asset_locations` and `storage_job_items` with `variant` (copies of `audio_variants` rows, made by replication). Existing rows are unchanged; the downgrade deletes `variant` job items and copy rows (the objects themselves stay) and restores the old constraints.
+
+The background transfer manager keeps its configuration in `system_settings` (no table): the public group `storage_background` (`enabled` default false, `timezone`, `total_mbps`, `kinds` per transfer kind: `mbps`, `max_jobs`, `window_start`, `window_end`, `pause_during_remote_streams`) and the internal group `storage_background_state` (`paused`: per kind or `all`, `{until, reason, at}`). Bandwidth buckets (`storage:bg:bucket:<kind>`, `storage:bg:bucket:all`) live in Redis.
 
 ### Missing originals — Phase 33 (migration 0054)
 

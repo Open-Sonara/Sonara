@@ -71,7 +71,9 @@ ENTITY_PRODUCES: dict[str, tuple[tuple[str, str, str], ...]] = {
               ("rating", "number", "rating"), ("top_artist", "boolean", "frequently played artist"),
               ("library.name", "text", "library"), ("library_root_id", "text", "library id"),
               ("added_at", "date", "added"), ("storage_locations", "list", "storage locations"),
-              ("cached", "boolean", "cached locally"), ("has_verified_replica", "boolean", "verified copy elsewhere")),
+              ("cached", "boolean", "cached locally"), ("has_verified_replica", "boolean", "verified copy elsewhere"),
+              ("has_cloud_replica", "boolean", "copy on cloud storage"),
+              ("has_optimized_variant", "boolean", "streaming-optimized variant")),
     "album": (("id", "text", "id"), ("title", "text", "title"), ("artist", "text", "artist"),
               ("year", "number", "year"), ("album_type", "text", "type"), ("total_tracks", "number", "total tracks"),
               ("track_count", "number", "tracks in the library"), ("complete", "boolean", "complete"),
@@ -305,6 +307,39 @@ for _event, _label, _group, _payload, _description in (
      {"asset_type": T, "asset_id": T, "track_id": T, "location.id": T, "location.name": T, "result": T, "detail": T},
      "A stored copy of a file didn't match its checksum (result mismatch), was missing (missing) or couldn't be "
      "checked (error)."),
+    # Bandwidth and cost protection (Phase 34). Amounts are Sonara's own counts and estimates, not provider bills.
+    ("storage.bandwidth_threshold_reached", "Bandwidth threshold reached", SYSTEM,
+     {"scope": T, "scope_id": T, "period": T, "percent": N, "used_bytes": BY, "limit_bytes": BY},
+     "Transfers reached a share of a bandwidth allowance (scope installation, provider, location or user; period "
+     "day, week, month or billing). Fires once per threshold and period: use the filter for daily (period day) or "
+     "monthly (period month) thresholds."),
+    ("storage.request_threshold_reached", "Provider request threshold reached", SYSTEM,
+     {"scope": T, "scope_id": T, "period": T, "percent": N, "requests": N, "limit": N},
+     "Requests to a storage provider reached a share of their allowance in a period. Fires once per threshold and "
+     "period."),
+    ("storage.budget_threshold_reached", "Estimated budget threshold reached", SYSTEM,
+     {"scope": T, "scope_id": T, "percent": N, "estimated_cost": N, "allowance": N, "currency": T},
+     "The estimated cost of storage this period reached a share (50, 75, 90 or 100 %, by default) of a cost "
+     "allowance (scope installation or provider). An estimate from Sonara's own counts, not the provider's bill."),
+    ("storage.cache_hit_rate_low", "Cache hit rate below threshold", SYSTEM,
+     {"rate": N, "threshold": N, "period_days": N},
+     "The share of plays served from the local cache over the last days fell below the threshold."),
+    ("storage.billing_period_reset", "Billing period reset", SYSTEM,
+     {"provider_id": T, "period_start": D, "period_end": D},
+     "A new billing period started (provider_id empty: the installation's period). Allowances counted per billing "
+     "period start again."),
+    ("storage.abnormal_usage_detected", "Abnormal usage detected", SYSTEM,
+     {"user_id": T, "indicators": L, "score": N, "actions": L},
+     "Someone's media requests looked unusual (indicators such as rapid requests across the library or many "
+     "parallel streams) and Sonara took the configured actions. One unusual event never bans anyone."),
+    ("storage.user_quota_exhausted", "User quota exhausted", SYSTEM,
+     {"user_id": T, "scope": T, "period": T, "limit_bytes": BY, "actions": L},
+     "Someone used up a transfer allowance; the configured fallback actions apply (local copies, lower quality, no "
+     "prefetching…)."),
+    ("storage.variant_generated", "Streaming variant generated", SYSTEM,
+     {"track_id": T, "audio_file_id": T, "profile": T, "location_id": T},
+     "A streaming-optimized copy of a recording (for example Opus 128 kbps) was made. The original is never "
+     "changed."),
 ):  # fmt: skip
     describe_event(_event, _label, _group, _payload, _description, resolves=_event != "track.removed")
 

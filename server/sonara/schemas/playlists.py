@@ -304,6 +304,8 @@ class ListeningEventIn(Schema):
     played_ms: int = Field(ge=0, le=24 * 3600 * 1000)
     final: bool = False
     context: QueueContext | None = None
+    # the client played its own cached copy (Phase 34; for Sonara Flow's "client has cached media")
+    cached: bool | None = None
 
 
 class ListeningEventOut(Schema):

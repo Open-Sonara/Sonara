@@ -142,12 +142,24 @@ set ``background_restricted``), ``create_report`` / ``report_path`` (JSON and CS
 using a location: prefetch, replication, migration, integrity sampling and downloads for analysis pause on a
 restricted location; playback never asks. ``media.local_file`` checks it for its background purposes.
 
+Background transfers (Phase 34)
+-------------------------------
+:mod:`background` is the background transfer manager (settings group ``storage_background``, off by default). Work
+that moves data in the background runs inside ``with background.transfer("<kind>"):`` (``replication``,
+``migration``, ``scanning``, ``metadata``, ``fingerprinting``, ``analysis``, ``backups``, ``cache_warming``): adapters
+take its bytes from the kind's Redis token bucket (``background.consume``). Before starting work of a kind, ask
+``background.blocked_reason(db, kind)`` (a pause, its transfer window, remote streams; ``None``: go ahead). Jobs do
+this before each item and pause with an ``error`` starting ``Waiting: ``; ``storage.jobs`` resumes them
+(``background.resume_waiting``). ``background.job_slot`` caps jobs per kind when a worker claims one.
+
 Sonara Flow
 -----------
 :mod:`automation` is what the storage nodes (``flow/nodes/actions_storage.py``) call: ``free_bytes`` /
 ``lowest_free_bytes`` (quota room, and a local folder's disk), the jobs seam (``create_migration``,
 ``create_replication``, ``queue_integrity``, ``restore_track``: the jobs package by its contract names, or
-``NotSupported`` while it's missing) and ``cache_unavailable``.
+``NotSupported`` while it's missing) and ``cache_unavailable``. Phase 34 adds the bandwidth seams
+(``remaining_bytes``, ``remaining_budget``, ``within_allowance``, ``service_function``/``require_function``) the
+nodes in ``flow/nodes/actions_storage_cloud.py`` use to reach the variants, quota and metering services.
 
 Instrumentation
 ---------------

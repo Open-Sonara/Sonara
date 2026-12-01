@@ -430,6 +430,38 @@
     "storage.integrity_failed": {
       "scope": "system",
       "needs": "events:subscribe"
+    },
+    "storage.bandwidth_threshold_reached": {
+      "scope": "system",
+      "needs": "library:read"
+    },
+    "storage.request_threshold_reached": {
+      "scope": "system",
+      "needs": "library:read"
+    },
+    "storage.budget_threshold_reached": {
+      "scope": "system",
+      "needs": "library:read"
+    },
+    "storage.cache_hit_rate_low": {
+      "scope": "system",
+      "needs": "library:read"
+    },
+    "storage.billing_period_reset": {
+      "scope": "system",
+      "needs": "library:read"
+    },
+    "storage.abnormal_usage_detected": {
+      "scope": "system",
+      "needs": "library:read"
+    },
+    "storage.user_quota_exhausted": {
+      "scope": "system",
+      "needs": "library:read"
+    },
+    "storage.variant_generated": {
+      "scope": "system",
+      "needs": "library:read"
     }
   },
   "capabilities": {

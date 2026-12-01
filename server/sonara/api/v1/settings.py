@@ -33,6 +33,7 @@ _GROUP_PERMISSIONS = {
     "flow": "flow.manage",
     "storage": "storage.manage",
     "storage_cache": "storage.manage",
+    "storage_background": "storage.manage",
 }
 
 
@@ -149,6 +150,10 @@ def put_one(
         from sonara.services.storage import cache as storage_cache
 
         storage_cache.invalidate_settings()
+    if group == "storage_background":
+        from sonara.services.storage import background as storage_background
+
+        storage_background.invalidate()
     if group in _SETUP_STEP_FOR_GROUP:
         setup_service.mark_step(db, _SETUP_STEP_FOR_GROUP[group])
     audit.record(

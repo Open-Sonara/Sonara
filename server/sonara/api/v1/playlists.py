@@ -6,7 +6,7 @@ import uuid
 from collections.abc import Iterator
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, File, Query, Response, UploadFile, status
+from fastapi import APIRouter, Depends, File, Query, Request, Response, UploadFile, status
 from fastapi.responses import StreamingResponse
 from pydantic import Field
 
@@ -475,8 +475,22 @@ def update_queue(body: QueueUpdateIn, db: DB, user: Listener) -> QueueOut:
     return _queue_out(db, user, state)
 
 
+def _client_network(request: Request) -> str | None:
+    """``local`` or ``remote`` for the client's address (``sonara.core.network``, when this server has it)."""
+    import importlib
+
+    try:
+        network = importlib.import_module("sonara.core.network")
+    except ModuleNotFoundError:
+        return None
+    try:
+        return str(network.client_network(request))
+    except Exception:
+        return None
+
+
 @router.post("/playback/events", response_model=ListeningEventOut)
-def listening_event(body: ListeningEventIn, db: DB, user: Listener) -> ListeningEventOut:
+def listening_event(body: ListeningEventIn, db: DB, user: Listener, request: Request) -> ListeningEventOut:
     outcome = playback.record_event(
         db,
         user,
@@ -487,6 +501,8 @@ def listening_event(body: ListeningEventIn, db: DB, user: Listener) -> Listening
         final=body.final,
         context_type=body.context.type if body.context else None,
         context_id=body.context.id if body.context else None,
+        network=_client_network(request),
+        client_cached=body.cached,
     )
     return ListeningEventOut(
         recorded=outcome.recorded,

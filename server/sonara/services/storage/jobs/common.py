@@ -10,6 +10,12 @@ copy), and process pending items one at a time, each with up to :data:`MAX_ITEM_
 pause between them. A destination that becomes unavailable or full pauses the job (the item goes back to pending) and
 tells administrators, instead of failing every remaining item. :func:`reconcile` (scheduler loop and
 ``storage.jobs``) gives jobs of dead workers to another worker and resends lost messages.
+
+The background transfer manager (``services.storage.background``, Phase 34) adds: items run inside
+``background.transfer("replication"|"migration")`` (bandwidth limits); a job waits for a slot when its kind's
+``max_jobs`` are running (checked when a worker claims it); and a job pauses before its next item while its kind
+is paused, outside its transfer window or while remote streams are active, resuming by itself
+(``background.resume_waiting``). Waiting jobs carry an ``error`` starting with ``background.WAIT_PREFIX``.
 """
 
 from __future__ import annotations
@@ -45,6 +51,7 @@ from sonara.models import (
     User,
 )
 from sonara.services import audit
+from sonara.services.storage.background import BackgroundBusy
 from sonara.services.storage.base import (
     ChecksumMismatch,
     ObjectNotFound,
@@ -340,6 +347,11 @@ def claim(db: Session, kind: JobKind, job_id: uuid.UUID, worker: str, *, state: 
         .values(worker_id=worker, heartbeat_at=now, started_at=func.coalesce(model.started_at, now))
         .returning(model.id)).first()  # fmt: skip
     if claimed is not None:
+        from sonara.services.storage import background
+
+        # a note that it waited for a slot is over once a worker has it
+        db.execute(update(model).where(model.id == job_id, model.error.startswith(background.WAIT_PREFIX))
+                   .values(error=None))  # fmt: skip
         # items a dead worker left half done go back to pending (nothing was switched for them: a switch commits
         # with the item's "done")
         db.execute(update(StorageJobItem).where(kind.item_fk == job_id, StorageJobItem.state.in_(IN_PROGRESS_ITEMS))
@@ -380,8 +392,18 @@ def run(kind: JobKind, job_id: uuid.UUID, process: ProcessItem, *, worker_id: st
         state: str = "running", on_empty: Callable[[Session, Any], None] | None = None) -> str:  # fmt: skip
     """Claim a job and process its pending items until none are left, the job is paused or cancelled, or another
     worker took it over. ``process(db, job, item)`` does one item and returns its bytes."""
+    from sonara.services.storage import background
+
     worker = worker_id or worker_name()
     with session_scope() as db:
+        if state == "running":
+            waiting = background.job_slot(db, kind.model, job_id)
+            if waiting is not None:
+                # stays queued: woken when a job of its kind finishes, or resent by reconcile
+                db.execute(update(kind.model).where(kind.model.id == job_id, kind.model.state == "running",
+                                                    kind.model.worker_id.is_(None))
+                           .values(error=waiting[:2000], updated_at=utcnow()))  # fmt: skip
+                return "waiting"
         if not claim(db, kind, job_id, worker, state=state):
             return "skipped"
     started = time.monotonic()
@@ -406,7 +428,7 @@ def run(kind: JobKind, job_id: uuid.UUID, process: ProcessItem, *, worker_id: st
                 finish(db, job)
                 return str(job.state)
             item_id = item.id
-        with Heartbeat(kind, job_id, worker):
+        with Heartbeat(kind, job_id, worker), background.transfer(kind.name):
             outcome = run_item(kind, job_id, item_id, process)
         if outcome == "paused":
             return "paused"
@@ -441,6 +463,11 @@ def run_item(kind: JobKind, job_id: uuid.UUID, item_id: uuid.UUID, process: Proc
         except ItemSkipped as exc:
             _end_item(kind, job_id, item_id, "skipped", exc.message)
             return "skipped"
+        except BackgroundBusy as exc:
+            from sonara.services.storage import background
+
+            _pause_for(kind, job_id, item_id, f"{background.WAIT_PREFIX}{exc.message}", attempt_back=True)
+            return "paused"
         except PauseJob as exc:
             _pause_for(kind, job_id, item_id, exc.message)
             return "paused"
@@ -494,15 +521,16 @@ RESTRICTED_PREFIX = "Waiting while background work on "
 
 def _restricted(db: Session, job: JobModel, item: StorageJobItem) -> str | None:
     """Why the next item must wait: background work on its source or destination is restricted by a cost or traffic
-    limit (``costs.background_allowed``). The job pauses and resumes by itself once the limit is lifted."""
-    from sonara.services.storage import costs
+    limit (``costs.background_allowed``), or the background transfer manager holds the job's kind back (a pause, its
+    transfer window, remote streams). The job pauses and resumes by itself once that's over."""
+    from sonara.services.storage import background, costs
 
     for location_id in (job.destination_location_id, item.source_location_id):
         location = db.get(StorageLocation, location_id) if location_id else None
         if location is not None and not costs.background_allowed(db, location):
             reason = location.restricted_reason or "a cost or traffic limit was reached"
             return f"{RESTRICTED_PREFIX}“{location.name}” is restricted ({reason.rstrip('.')})."
-    return None
+    return background.blocked_reason(db, kind_of(job).name)
 
 
 def resume_restricted(db: Session, location_id: uuid.UUID) -> int:
@@ -520,15 +548,23 @@ def resume_restricted(db: Session, location_id: uuid.UUID) -> int:
     return resumed
 
 
-def _pause_for(kind: JobKind, job_id: uuid.UUID, item_id: uuid.UUID, message: str) -> None:
+def _pause_for(kind: JobKind, job_id: uuid.UUID, item_id: uuid.UUID, message: str, *,
+               attempt_back: bool = False) -> None:  # fmt: skip
+    from sonara.services.storage import background
+
     with session_scope() as db:
         item = db.get(StorageJobItem, item_id)
         if item is not None:
             item.state, item.error = "pending", message[:2000]
+            if attempt_back:  # waiting for a slot isn't a failed attempt
+                item.attempts = max(0, item.attempts - 1)
         job = db.get(kind.model, job_id)
         if job is None:
             return
         job.state, job.worker_id, job.error = "paused", None, message[:2000]
+        if message.startswith(background.WAIT_PREFIX):
+            _wake_waiting(db, kind)
+            return  # an expected wait (a window, a pause, remote streams): no notification
         then = ("It resumes by itself when the limit is lifted." if message.startswith(RESTRICTED_PREFIX)
                 else "Resume it when the destination is back.")  # fmt: skip
         notify_admins(db, f"Storage {kind.name} paused", f"“{job.name or kind.name}” was paused. {message} {then}",
@@ -584,6 +620,44 @@ def finish(db: Session, job: JobModel) -> None:
     where = location_brief(destination)
     with _flow_origin(job):
         _announce(db, job, kind.name, name, where, counts)
+    _wake_waiting(db, kind, exclude=job.id)
+    _next_batch(db, job)
+
+
+def _wake_waiting(db: Session, kind: JobKind, *, exclude: uuid.UUID | None = None) -> None:
+    """A job of this kind stopped: send the oldest job that waits for a slot to a worker (``max_jobs``)."""
+    from sonara.services.storage import background
+
+    model = kind.model
+    stmt = select(model).where(model.state == "running", model.worker_id.is_(None),
+                               model.error.startswith(background.WAIT_PREFIX)).order_by(model.created_at).limit(1)  # fmt: skip
+    if exclude is not None:
+        stmt = stmt.where(model.id != exclude)
+    waiting = db.scalar(stmt)
+    if waiting is not None:
+        _enqueue_run(db, waiting)
+
+
+def _next_batch(db: Session, job: JobModel) -> None:
+    """A rule's job that took only its first files (``estimate.more``: a run is capped at ``tiering.MAX_RULE_ITEMS``)
+    starts the rule's next batch at once instead of at its next scheduled run, as long as this batch got files
+    done (a batch where everything failed doesn't repeat itself)."""
+    if job.trigger != "rule" or job.rule_id is None or not (job.estimate or {}).get("more"):
+        return
+    if job.state not in ("completed", "completed_with_errors") or not job.items_done:
+        return
+    from sonara.models import StorageRoutingRule
+    from sonara.services.storage.jobs import tiering
+
+    rule = db.get(StorageRoutingRule, job.rule_id)
+    if rule is None or not rule.enabled:
+        return
+    try:
+        with db.begin_nested():
+            tiering.run_rule(db, rule, continuation=True)
+    except Exception:
+        logger.warning("the next batch of a storage rule didn't start", extra={"rule_id": str(rule.id)},
+                       exc_info=True)  # fmt: skip
 
 
 def _announce(db: Session, job: JobModel, kind: str, name: str, where: dict[str, Any] | None,

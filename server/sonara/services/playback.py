@@ -20,6 +20,7 @@ import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from typing import Any
 
 from sqlalchemy import and_, delete, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
@@ -323,7 +324,12 @@ def record_event(
     final: bool,
     context_type: str | None = None,
     context_id: uuid.UUID | None = None,
+    network: str | None = None,
+    client_cached: bool | None = None,
 ) -> EventOutcome:
+    """Record a listening event. ``network`` (``local``/``remote``, from the client's address) and ``client_cached``
+    (the client played its own cached copy, as it says) go into the playback events' payloads for Sonara Flow; they're
+    left out when unknown."""
     if not user.history_enabled:
         return EventOutcome(False, False, False, False)
     if not client_event_id or len(client_event_id) > 64:
@@ -368,14 +374,20 @@ def record_event(
         return EventOutcome(True, event.counted, event.completed, event.skipped)
     from sonara.services import hooks
 
+    extra: dict[str, Any] = {}
+    if network in ("local", "remote"):
+        extra["network"] = network
+    if client_cached is not None:
+        extra["client_cached"] = bool(client_cached)
     if event.played_ms == 0:
         hooks.emit(db, "playback.started", {"track_id": str(track_id), "event_id": client_event_id,
-                                            "started_at": started_at.isoformat()}, user_id=user.id)  # fmt: skip
+                                            "started_at": started_at.isoformat(), **extra}, user_id=user.id)  # fmt: skip
         if track.primary_audio_file_id is not None:
             from sonara.services.storage import cache
 
-            # Sonara Storage: recency for the local cache, and cache_on_play for remote files (cheap; never raises)
-            cache.record_access(db, "audio", track.primary_audio_file_id)
+            # Sonara Storage: recency for the local cache (cheap; never raises). cache_on_play waits until the play
+            # counts, so skipping a track doesn't download it in full.
+            cache.record_access(db, "audio", track.primary_audio_file_id, queue_download=False)
 
     delta = max(0, played_ms - event.played_ms)
     event.played_ms = max(event.played_ms, played_ms)
@@ -397,6 +409,10 @@ def record_event(
         if overlapping is None:
             event.counted = newly_counted = True
             stats_values["play_count"] = 1
+            if track.primary_audio_file_id is not None:
+                from sonara.services.storage import cache
+
+                cache.cache_on_play(db, track.primary_audio_file_id)
     if final:
         event.ended_at = now
         if event.counted:
@@ -410,10 +426,10 @@ def record_event(
             stats_values["skip_count"] = 1
         hooks.emit(db, "playback.completed", {"track_id": str(track_id), "event_id": client_event_id,
                                               "played_ms": event.played_ms, "counted": event.counted,
-                                              "skipped": event.skipped}, user_id=user.id)  # fmt: skip
+                                              "skipped": event.skipped, **extra}, user_id=user.id)  # fmt: skip
         if event.skipped:
             hooks.emit(db, "playback.skipped", {"track_id": str(track_id), "event_id": client_event_id,
-                                                "played_ms": event.played_ms}, user_id=user.id)  # fmt: skip
+                                                "played_ms": event.played_ms, **extra}, user_id=user.id)  # fmt: skip
         elif event.completed and hooks.wanted(db, "playback.queue_finished"):
             finished = _queue_finished(db, user, track_id)
             if finished is not None:

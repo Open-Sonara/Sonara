@@ -13,9 +13,12 @@ Using it
   (``media.copies`` calls it for remote files). Hits and misses are counted per source location (``usage``); the
   access is buffered in Redis and written to ``hits``/``last_access_at`` by :func:`flush_access` (every five minutes
   with ``storage.usage_flush``, before eviction, before listings).
-* ``record_access(db, asset_type, asset_id)``: something was played (the play-recording path calls it). Cheap: two
-  per-process cached checks on servers without remote storage. With ``cache_on_play`` it queues a download of a
-  remote file that isn't cached (once per file per ten minutes).
+* ``record_access(db, asset_type, asset_id)``: something was played or read. Cheap: two per-process cached checks
+  on servers without remote storage. ``queue_download=False`` (when playback starts) only records the access.
+* ``cache_on_play(db, audio_file_id)``: a play counted (Phase 34: not when playback starts, so a skipped track isn't
+  downloaded in full): with ``cache_on_play`` it queues a download of a remote file that isn't cached (once per file
+  per ten minutes). Locations whose clients stream direct (or through a gateway) aren't cached on play unless their
+  cache policy is ``always``: the server would download a second full copy of every play.
 * ``ensure(db, asset, reason=..., wait=...)``: ``wait=False`` queues ``storage.cache_fetch`` (at most
   ``max_concurrent_downloads`` run at once); ``wait=True`` downloads now (transcoding). ``asset`` is an
   ``AudioFile``, a ``VideoFile`` or an ``Artwork`` on a remote location. Refused (None) when the cache is off, the
@@ -95,7 +98,7 @@ from sonara.models import (
     VideoFile,
 )
 from sonara.services.settings import StorageCacheSettings, get_group
-from sonara.services.storage import config, health, registry, usage
+from sonara.services.storage import background, config, health, registry, usage
 from sonara.services.storage.base import (
     ChecksumMismatch,
     NotSupported,
@@ -616,17 +619,26 @@ def lookup(
     return None
 
 
-def record_access(db: Session, asset_type: str, asset_id: uuid.UUID) -> None:
+def record_access(db: Session, asset_type: str, asset_id: uuid.UUID, *, queue_download: bool = True) -> None:
     """Something was played or read. Cheap: on servers without remote storage it costs two per-process cached
-    checks. Updates the entry's recency and use count (buffered), and with ``cache_on_play`` queues a download of a
-    remote file that isn't cached yet (once per file per ten minutes). Never raises."""
+    checks. Updates the entry's recency and use count (buffered), and (``queue_download``) with ``cache_on_play``
+    queues a download of a remote file that isn't cached yet (once per file per ten minutes). Never raises."""
     try:
         if _has_entries(db):
             _buffer_access(asset_type, asset_id)
-        if asset_type == "audio":
+        if asset_type == "audio" and queue_download:
             _cache_on_play(db, asset_id)
     except Exception:
         logger.debug("cache access not handled", exc_info=True)
+
+
+def cache_on_play(db: Session, audio_id: uuid.UUID) -> None:
+    """A play of a remote file counted (``playback.record_event``): keep it in the cache with ``cache_on_play``.
+    Never raises."""
+    try:
+        _cache_on_play(db, audio_id)
+    except Exception:
+        logger.debug("cache on play not handled", exc_info=True)
 
 
 def _cache_on_play(db: Session, audio_id: uuid.UUID) -> None:
@@ -645,6 +657,8 @@ def _cache_on_play(db: Session, audio_id: uuid.UUID) -> None:
     location = db.get(StorageLocation, audio.library_root.storage_location_id)
     if location is None or not _automatic(cfg, location, on_play=True):
         return
+    if location.cache_policy != "always" and _streams_without_server(db, location, audio):
+        return  # its clients fetch the bytes themselves: caching would download every play a second time
     entry = _entry(db, "audio", audio_id)
     if (
         entry is not None
@@ -655,6 +669,18 @@ def _cache_on_play(db: Session, audio_id: uuid.UUID) -> None:
         return
     with db.begin_nested():
         ensure(db, audio, reason="played", wait=False)
+
+
+def _streams_without_server(db: Session, location: StorageLocation, audio: AudioFile) -> bool:
+    """Whether playback of ``audio`` from ``location`` normally bypasses this server: direct links (``direct``, or
+    ``auto`` for a format browsers play) or a managed gateway."""
+    from sonara.services.storage import media
+
+    if location.streaming_mode == "gateway":
+        return True
+    return media.direct_mode(location, playable=media._playable(audio, None)) and "presigned_urls" in {
+        str(c) for c in registry.capabilities_for(db, location)
+    }
 
 
 def _automatic(cfg: StorageCacheSettings, location: StorageLocation, *, on_play: bool) -> bool:
@@ -915,7 +941,11 @@ def _fetch(db: Session, src: _Source, *, reason: str, pin: bool = False, user_id
             return db.get(CacheEntry, entry_id, populate_existing=True)
         cfg = settings(db)
         foreground = reason in FOREGROUND_REASONS
+        # background downloads are cache warming, unless the caller is other background work (analysis…)
+        kind = background.current_kind.get() or ("cache_warming" if _background(reason) else None)
         try:
+            if kind == "cache_warming" and (waiting := background.blocked_reason(db, kind)) is not None:
+                raise _Refused(waiting.removeprefix(background.WAIT_PREFIX))
             adapter = registry.adapter_for(db, src.location, foreground=foreground)
             info = adapter.head(src.key)
             _check_head(src, info, cfg)
@@ -929,7 +959,8 @@ def _fetch(db: Session, src: _Source, *, reason: str, pin: bool = False, user_id
                 _refresh_lock(src.asset_type, src.asset_id, token)
                 _touch_slot(slot)
 
-            size, _digest = _download(adapter, src, info, rel, keepalive)
+            with background.transfer(kind):
+                size, _digest = _download(adapter, src, info, rel, keepalive)
         except (_Refused, StorageError, OSError, PathNotAllowed) as exc:
             _fail(entry_id)
             logger.info("file not cached", extra={"asset_type": src.asset_type, "asset_id": str(src.asset_id),
@@ -1643,6 +1674,8 @@ def prefetch(db: Session) -> int:
     cfg = settings(db)
     if not cfg.enabled:
         return 0
+    if background.blocked_reason(db, "cache_warming") is not None:
+        return 0  # paused, outside its window or remote streams are active: the next run tries again
     policies = list(db.scalars(select(CachePolicy).where(CachePolicy.enabled.is_(True))
                                .order_by(CachePolicy.priority, CachePolicy.created_at, CachePolicy.id)))  # fmt: skip
     pinned_bytes = int(db.scalar(select(func.coalesce(func.sum(CacheEntry.size_bytes), 0))

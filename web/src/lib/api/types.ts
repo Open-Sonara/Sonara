@@ -4,7 +4,7 @@
  */
 
 import type { FlowSettings } from "@/lib/flow/types";
-import type { Availability, RootStorage, StorageCacheSettings, StorageSettings } from "@/lib/storage/types";
+import type { Availability, RootStorage, StorageBackgroundSettings, StorageCacheSettings, StorageSettings } from "@/lib/storage/types";
 
 export type ISODateTime = string;
 export type UUID = string;
@@ -1164,6 +1164,8 @@ export interface SettingsGroups extends AllSettings {
   storage: StorageSettings;
   /** Phase 31: the local cache of remote media (storage.manage). */
   storage_cache: StorageCacheSettings;
+  /** Phase 34: the background transfer manager (storage.manage). */
+  storage_background: StorageBackgroundSettings;
 }
 
 /** Settings group `subscriptions` (system.manage): the schedule new subscriptions start with. */

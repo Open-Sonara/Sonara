@@ -1,5 +1,6 @@
 """Sonara Storage jobs (Phase 31): routing rules, migrations, replication, copies, archive restores and integrity
-checks (``/api/v1/storage/...`` and ``POST /api/v1/tracks/{id}/storage/restore``).
+checks (``/api/v1/storage/...`` and ``POST /api/v1/tracks/{id}/storage/restore``), and the background transfer
+manager's status, pauses and resumes (Phase 34, ``/api/v1/storage/background``).
 
 Everything needs ``storage.manage``; changes are refused to demo guests. The services are in
 ``sonara.services.storage.jobs`` and ``sonara.services.storage.routing``.
@@ -17,8 +18,10 @@ from sqlalchemy.orm import Session
 from sonara.api.deps import DB, ClientIP, no_demo, require
 from sonara.core.errors import NotFound, ValidationFailed
 from sonara.core.pagination import decode_cursor, encode_cursor
+from sonara.core.timeutil import utcnow
 from sonara.models import (
     AudioFile,
+    MusicVideo,
     StorageIntegrityCheck,
     StorageJobItem,
     StorageLocation,
@@ -27,9 +30,13 @@ from sonara.models import (
     StorageRoutingRule,
     Track,
     User,
+    VideoFile,
 )
 from sonara.schemas.common import Items, Page
 from sonara.schemas.storage_jobs import (
+    BackgroundPauseIn,
+    BackgroundResumeIn,
+    BackgroundStatusOut,
     CopyPatch,
     FieldOut,
     IntegrityCheckOut,
@@ -44,6 +51,7 @@ from sonara.schemas.storage_jobs import (
     ReplicationIn,
     ReplicationJobOut,
     RestoreIn,
+    ResumedOut,
     RuleIn,
     RuleOut,
     RulePatch,
@@ -52,7 +60,7 @@ from sonara.schemas.storage_jobs import (
     RuleRunOut,
     VerifyIn,
 )
-from sonara.services.storage import routing
+from sonara.services.storage import background, routing
 from sonara.services.storage.jobs import (
     common,
     detail,
@@ -120,17 +128,34 @@ def _items_out(db: Session, items: list[StorageJobItem]) -> list[JobItemOut]:
     audio_tracks: dict[uuid.UUID, uuid.UUID | None] = {row[0]: row[1] for row in found}
     briefs = common.track_briefs(db, audio_tracks.values())
     locations = {loc.id: loc for loc in db.scalars(select(StorageLocation))}
+    video_ids = [i.asset_id for i in items if i.asset_type == "video"]
+    videos: dict[uuid.UUID, dict[str, Any]] = {
+        file_id: {"id": file_id, "title": title or relative}
+        for file_id, title, relative in db.execute(
+            select(VideoFile.id, MusicVideo.title, VideoFile.relative_path)
+            .outerjoin(MusicVideo, MusicVideo.id == VideoFile.video_id).where(VideoFile.id.in_(video_ids)))
+    } if video_ids else {}  # fmt: skip
     out = []
     for item in items:
-        track_id = audio_tracks.get(item.asset_id)
+        track_id = audio_tracks.get(item.asset_id) if item.asset_type == "audio" else None
         out.append(JobItemOut.model_validate({
             "id": item.id, "asset_type": item.asset_type, "track": briefs.get(track_id) if track_id else None,
+            "video": videos.get(item.asset_id) if item.asset_type == "video" else None,
             "source": common.location_brief(locations.get(item.source_location_id)) if item.source_location_id else None,
             "source_key": item.source_key,
             "dest": common.location_brief(locations.get(item.dest_location_id)) if item.dest_location_id else None,
             "dest_key": item.dest_key, "size_bytes": item.size_bytes, "state": item.state, "attempts": item.attempts,
             "error": item.error, "started_at": item.started_at, "finished_at": item.finished_at}))  # fmt: skip
     return out
+
+
+def _schedule_at(db: Session, schedule_at: Any, defer: bool) -> Any:
+    """When a new job starts: ``schedule_at``, or the start of the next billing period (``defer``)."""
+    if defer:
+        if schedule_at is not None:
+            raise ValidationFailed({"defer_to_next_billing_period": ["send schedule_at or this, not both"]})
+        return background.next_period_start(db)
+    return schedule_at
 
 
 def _location(db: Session, location_id: uuid.UUID) -> StorageLocation:
@@ -250,7 +275,8 @@ def list_migrations(db: DB, _: Manager, state: JobState | None = None,
 def create_migration(body: MigrationIn, db: DB, user: Manager, ip: ClientIP) -> MigrationJobOut:
     job = migration.create(db, selection=body.selection, destination=_location(db, body.destination_location_id),
                            actor=user, name=body.name, delete_source=body.delete_source, verify=body.verify,
-                           schedule_at=body.schedule_at, ip=ip)  # fmt: skip
+                           schedule_at=_schedule_at(db, body.schedule_at, body.defer_to_next_billing_period),
+                           ip=ip)  # fmt: skip
     return _migration_out(db, job)
 
 
@@ -293,7 +319,8 @@ def list_replications(db: DB, _: Manager, state: JobState | None = None,
 def create_replication(body: ReplicationIn, db: DB, user: Manager, ip: ClientIP) -> ReplicationJobOut:
     job = replication.create(db, selection=body.selection, destination=_location(db, body.destination_location_id),
                              actor=user, role=body.role, name=body.name, verify=body.verify,
-                             schedule_at=body.schedule_at, ip=ip)  # fmt: skip
+                             schedule_at=_schedule_at(db, body.schedule_at, body.defer_to_next_billing_period),
+                             ip=ip)  # fmt: skip
     return _replication_out(db, job)
 
 
@@ -417,3 +444,28 @@ def list_checks(db: DB, _: Manager, result: IntegrityResult | None = None, locat
 @router.get("/integrity/summary", response_model=IntegritySummaryOut)
 def integrity_summary(db: DB, _: Manager) -> IntegritySummaryOut:
     return IntegritySummaryOut.model_validate(integrity.summary(db))
+
+
+# --- background transfers (Phase 34) ------------------------------------------------------------------------------
+
+
+@router.get("/background", response_model=BackgroundStatusOut)
+def background_status(db: DB, _: Manager) -> BackgroundStatusOut:
+    """The background transfer manager: settings (``/settings/storage_background``), what may run now, pauses."""
+    return BackgroundStatusOut.model_validate(background.status(db))
+
+
+@router.post("/background/pause", response_model=BackgroundStatusOut, dependencies=NO_DEMO)
+def background_pause(body: BackgroundPauseIn, db: DB, user: Manager) -> BackgroundStatusOut:
+    if body.until is not None and body.until_next_billing_period:
+        raise ValidationFailed({"until": ["send until or until_next_billing_period, not both"]})
+    if body.until is not None and body.until <= utcnow():
+        raise ValidationFailed({"until": ["must be in the future"]})
+    until = background.next_period_start(db) if body.until_next_billing_period else body.until
+    background.pause(db, list(body.kinds or []) or None, until=until, reason=body.reason.strip(), actor=user)
+    return BackgroundStatusOut.model_validate(background.status(db))
+
+
+@router.post("/background/resume", response_model=ResumedOut, dependencies=NO_DEMO)
+def background_resume(body: BackgroundResumeIn, db: DB, user: Manager) -> ResumedOut:
+    return ResumedOut(resumed=background.resume(db, list(body.kinds or []) or None, actor=user))

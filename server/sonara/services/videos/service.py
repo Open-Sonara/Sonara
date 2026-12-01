@@ -628,8 +628,10 @@ def scan(db: Session) -> dict[str, int]:
                 captions.refresh_file_captions(db, row.video_id, path, root,
                                                candidates=caption_files.get(path.parent, []))  # fmt: skip
             continue
-        process_file(db, path)
+        found = process_file(db, path)
         counts["updated" if row is not None else "added"] += 1
+        if row is None:
+            _after_import(db, found)
     for relative, row in known.items():
         if relative not in seen and row.status == "present":
             row.status = "missing"
@@ -699,6 +701,7 @@ def place_new(db: Session, row: VideoFile, path: Path) -> VideoFile:
         db, storage_routing.RouteContext(content_type="video", size_bytes=row.size_bytes), default=None
     )
     if location is None:
+        _after_import(db, row)
         return row
     content_type = f"video/{'webm' if row.container == 'webm' else 'mp4'}"
     try:
@@ -707,11 +710,29 @@ def place_new(db: Session, row: VideoFile, path: Path) -> VideoFile:
     except StorageError as exc:
         logger.warning("video kept in the videos folder",
                        extra={"video_file_id": str(row.id), "location_id": str(location.id), "error": exc.code})  # fmt: skip
+        _after_import(db, row)
         return row
     row.storage_location_id, row.object_etag = location.id, result.info.etag
     db.flush()
     path.unlink(missing_ok=True)
+    _after_import(db, row)
     return row
+
+
+def _after_import(db: Session, row: VideoFile | None) -> None:
+    """A new video file follows ``on_import`` replication rules for videos (Phase 34; one cached check while there's
+    no such rule). Never fails the upload, download or scan."""
+    if row is None or row.status != "present":
+        return
+    from sonara.services.storage import routing as storage_routing
+
+    try:
+        with db.begin_nested():
+            storage_routing.after_import_video(db, row)
+    except Exception:
+        logger.warning(
+            "on-import replication of a video failed", extra={"video_file_id": str(row.id)}, exc_info=True
+        )
 
 
 def present_file(db: Session, video_id: uuid.UUID) -> VideoFile:

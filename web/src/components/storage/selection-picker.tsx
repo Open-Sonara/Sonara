@@ -74,7 +74,7 @@ export function SelectionPicker({
   return (
     <div className="grid min-w-0 gap-3" data-testid="selection-picker">
       <FormField label="What to include">
-        {(c) => <SelectField<SelectionKind> {...c} value={value.kind} onValueChange={(kind) => onChange({ kind, ids: [], filters: value.filters })} options={kindOptions} />}
+        {(c) => <SelectField<SelectionKind> {...c} value={value.kind} onValueChange={(kind) => onChange({ kind, ids: [], filters: value.filters, media: value.media, variants: value.variants })} options={kindOptions} />}
       </FormField>
 
       {(SEARCHED.has(value.kind) || value.kind === "playlists") && (
