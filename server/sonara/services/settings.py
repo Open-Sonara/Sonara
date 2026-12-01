@@ -450,6 +450,127 @@ class StorageSettings(_Group):
         return self
 
 
+class TransferAlert(BaseModel):
+    """A transfer allowance Sonara reports on (it never blocks anything): crossing each of the budget's
+    ``warning_percents`` emits ``storage.bandwidth_threshold_reached`` and notifies administrators once. ``scope_id``
+    names the provider, location or user; for ``user`` without one, it applies to every user separately. Bytes are
+    counted exactly; ``count_estimated`` adds what direct streaming is estimated to have transferred."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    scope: Literal["installation", "provider", "location", "user"]
+    scope_id: str | None = Field(default=None, max_length=36)
+    period: Literal["day", "week", "month", "billing"] = "month"
+    limit_gb: float = Field(gt=0, le=10**9)
+    count_estimated: bool = False
+
+    @model_validator(mode="after")
+    def _scope_id(self) -> TransferAlert:
+        _check_scope_id(self.scope, self.scope_id, allow_all_users=True)
+        return self
+
+
+class RequestAlert(BaseModel):
+    """A storage request allowance Sonara reports on: requests of every class Sonara made to the provider (plus, with
+    ``count_estimated``, one read per signed link it handed out). Emits ``storage.request_threshold_reached``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    scope: Literal["installation", "provider", "location"]
+    scope_id: str | None = Field(default=None, max_length=36)
+    period: Literal["day", "week", "month", "billing"] = "billing"
+    limit: int = Field(gt=0, le=10**15)
+    count_estimated: bool = False
+
+    @model_validator(mode="after")
+    def _scope_id(self) -> RequestAlert:
+        _check_scope_id(self.scope, self.scope_id, allow_all_users=False)
+        return self
+
+
+def _check_scope_id(scope: str, scope_id: str | None, *, allow_all_users: bool) -> None:
+    import uuid as _uuid
+
+    if scope == "installation":
+        if scope_id:
+            raise ValueError("an installation-wide alert has no scope_id")
+        return
+    if not scope_id:
+        if scope == "user" and allow_all_users:
+            return
+        raise ValueError(f"choose the {scope} this alert is for")
+    try:
+        _uuid.UUID(scope_id)
+    except ValueError as exc:
+        raise ValueError("scope_id must be an id") from exc
+
+
+class StorageBudgetSettings(_Group):
+    """Billing cycles, estimated cost budgets and the transfer and request alerts of Sonara Storage (Phase 34).
+    Everything is off until set.
+
+    ``billing_cycle_day`` is the day of the month billing periods start (installation default; a provider's pricing
+    profile can override it; 29-31 mean the month's last day in shorter months). ``monthly_allowance`` (in
+    ``currency``) and ``provider_allowances`` (provider id → amount, in that provider's currency) are **estimated**
+    cost allowances: an estimate, not a spending cap; a provider's bill can differ and arrive later. Crossing each of
+    ``warning_percents`` notifies administrators once per billing period and emits
+    ``storage.budget_threshold_reached``. At ``emergency_suspend_percent`` (off when null) cloud playback is
+    suspended until the period ends or the allowance is raised (``costs.suspended``; playback falls back to local
+    copies where the quota enforcement allows, and nothing is marked missing) and background work pauses.
+    ``max_replication_storage_gb`` pauses replication when stored copies reach it; ``max_background_requests``
+    pauses background work for the rest of the billing period once background work made that many requests.
+    ``cache_hit_rate_floor`` (percent) emits ``storage.cache_hit_rate_low`` when the cache's hit rate over
+    ``cache_hit_rate_days`` falls below it (with at least ``cache_hit_rate_min_lookups`` lookups)."""
+
+    billing_cycle_day: int = Field(default=1, ge=1, le=31)
+    currency: str | None = Field(default=None, min_length=3, max_length=3, pattern=r"^[A-Z]{3}$")
+    monthly_allowance: float | None = Field(default=None, gt=0, le=10**9)
+    provider_allowances: dict[str, float] = Field(default_factory=dict, max_length=50)
+    warning_percents: list[int] = Field(default_factory=lambda: [50, 75, 90, 100], max_length=10)
+    emergency_suspend_percent: int | None = Field(default=None, ge=50, le=1000)
+    max_replication_storage_gb: float | None = Field(default=None, gt=0, le=10**9)
+    max_background_requests: int | None = Field(default=None, gt=0, le=10**15)
+    transfer_alerts: list[TransferAlert] = Field(default_factory=list, max_length=50)
+    request_alerts: list[RequestAlert] = Field(default_factory=list, max_length=50)
+    cache_hit_rate_floor: float | None = Field(default=None, gt=0, le=100)
+    cache_hit_rate_days: int = Field(default=7, ge=1, le=90)
+    cache_hit_rate_min_lookups: int = Field(default=100, ge=1, le=10**9)
+
+    @field_validator("currency", mode="before")
+    @classmethod
+    def _upper(cls, value: Any) -> Any:
+        return value.upper() if isinstance(value, str) else value
+
+    @field_validator("warning_percents")
+    @classmethod
+    def _percents(cls, values: list[int]) -> list[int]:
+        if any(v < 1 or v > 1000 for v in values):
+            raise ValueError("percentages must be between 1 and 1000")
+        return sorted(set(values))
+
+    @field_validator("provider_allowances")
+    @classmethod
+    def _allowances(cls, values: dict[str, float]) -> dict[str, float]:
+        import uuid as _uuid
+
+        out: dict[str, float] = {}
+        for key, amount in values.items():
+            try:
+                provider_id = str(_uuid.UUID(key))
+            except ValueError as exc:
+                raise ValueError("provider allowances are keyed by provider id") from exc
+            if not 0 < float(amount) <= 10**9:
+                raise ValueError("an allowance must be more than 0")
+            out[provider_id] = float(amount)
+        return out
+
+    def configured(self) -> bool:
+        """Whether anything here needs evaluating (budget checks skip everything otherwise)."""
+        return bool(self.monthly_allowance or self.provider_allowances or self.max_replication_storage_gb
+                    or self.max_background_requests or self.transfer_alerts or self.request_alerts
+                    or self.cache_hit_rate_floor)  # fmt: skip
+
+
 class StorageCacheSettings(_Group):
     """The local cache of remote media (Phase 31, ``data_dir/cache/storage``): what Sonara keeps on this server so
     remote music plays without downloading it again, and keeps playing while its provider is down.
@@ -824,6 +945,7 @@ GROUPS: dict[str, type[_Group]] = {
     "subscriptions": SubscriptionSettings,
     "storage": StorageSettings,
     "storage_cache": StorageCacheSettings,
+    "storage_budget": StorageBudgetSettings,
 }
 _INTERNAL_GROUPS: dict[str, type[_Group]] = {
     "setup": SetupState,

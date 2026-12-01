@@ -7,7 +7,7 @@ import uuid
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile, status
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import JSONResponse, Response
 from pydantic import Field
 
 from sonara.api.deps import DB, ClientIP, require
@@ -141,10 +141,14 @@ def get_video(video_id: uuid.UUID, db: DB, _: Viewer) -> dict[str, Any]:
 @router.get("/videos/{video_id}/stream", response_model=None)
 def stream(video_id: uuid.UUID, request: Request, db: DB, user: Viewer,
            quality: Annotated[Literal["original", "1080p", "720p", "480p"], Query()] = "original",
-           proxy: bool = False) -> Response:  # fmt: skip
+           proxy: bool = False,
+           purpose: Annotated[Literal["stream", "prefetch", "offline", "sync"], Query()] = "stream") -> Response:  # fmt: skip
     """A video with range support. ``202`` while a browser-friendly copy is being prepared. A video on a storage
     location streams through Sonara, or answers ``307`` to a short-lived link when the location streams direct
-    (``proxy=1`` prevents that)."""
+    (``proxy=1`` prevents that). ``purpose`` is recorded as the traffic class on servers that meter transfers."""
+    from sonara.services.storage import media as storage_media
+    from sonara.services.storage import metering
+
     _video(db, video_id)
     found = videos.stream_target(db, video_id, quality)
     if found is None:
@@ -152,13 +156,22 @@ def stream(video_id: uuid.UUID, request: Request, db: DB, user: Viewer,
             {"preparing": True, "retry_after_s": 10}, status_code=202, headers={"Retry-After": "10"}
         )
     headers = {"Cache-Control": "private, max-age=3600"}
+    meter = (
+        metering.meter_for(request, user=user, purpose=purpose, media_type="video",
+                           duration_s=(found.file.duration_ms or 0) / 1000 or None,
+                           bitrate_kbps=found.file.bitrate_kbps)
+        if storage_media.remote_enabled(db)
+        else None
+    )  # fmt: skip
     if found.path is not None:
-        return FileResponse(found.path, media_type=found.media_type, headers=headers)
-    return _remote_original(db, found, request, user, allow_direct=not proxy, headers=headers)
+        return metering.file_response(found.path, meter=meter, location_id=found.file.storage_location_id,
+                                      delivery="local" if quality == "original" else "transcoded",
+                                      media_type=found.media_type, headers=headers)  # fmt: skip
+    return _remote_original(db, found, request, user, allow_direct=not proxy, headers=headers, meter=meter)
 
 
 def _remote_original(db: DB, found: videos.VideoStream, request: Request, user: User, *, allow_direct: bool,
-                     headers: dict[str, str]) -> Response:  # fmt: skip
+                     headers: dict[str, str], meter: Any = None) -> Response:  # fmt: skip
     from sonara.models import StorageLocation
     from sonara.services.storage import media as storage_media
     from sonara.services.storage.base import ObjectArchived, ObjectNotFound, StorageError
@@ -170,7 +183,8 @@ def _remote_original(db: DB, found: videos.VideoStream, request: Request, user: 
     try:
         response: Response = storage_media.stream_object(
             db, location, file.relative_path, request, user=user, media_type=found.media_type, size=file.size_bytes,
-            etag=file.object_etag, last_modified=file.mtime, allow_direct=allow_direct, headers=headers)  # fmt: skip
+            etag=file.object_etag, last_modified=file.mtime, allow_direct=allow_direct, headers=headers,
+            meter=meter)  # fmt: skip
     except ObjectArchived as exc:
         raise storage_media.MediaUnavailable("archived") from exc
     except ObjectNotFound as exc:

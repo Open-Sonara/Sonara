@@ -74,7 +74,7 @@ export const STREAMING_LABELS: Record<StreamingMode, string> = {
 
 export const STREAMING_DESCRIPTIONS: Record<StreamingMode, string> = {
   proxied: "Sonara reads the file from the provider and streams it to the listener. Works everywhere; the music passes through this server, so the provider charges Sonara’s downloads.",
-  direct: "Sonara checks the listener’s permission, then sends the player to a short-lived signed link at the provider. Less traffic through this server, but the browser must be allowed to load media from the provider.",
+  direct: "Sonara checks the listener’s permission, then sends the player to a short-lived signed link at the provider. Less traffic through this server, but the browser must be allowed to load media from the provider. Sonara never sees that traffic, so it can only estimate it, and anyone who has a link can use it until it expires. CORS settings aren’t access control.",
   auto: "Direct when the original file plays in the listener’s browser as it is, through Sonara when it needs converting.",
 };
 

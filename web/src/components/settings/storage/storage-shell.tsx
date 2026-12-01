@@ -11,7 +11,7 @@ export const STORAGE_SECTIONS = [
   { href: "/settings/storage", label: "Overview" },
   { href: "/settings/storage/providers", label: "Providers" },
   { href: "/settings/storage/cache", label: "Cache" },
-  { href: "/settings/storage/usage", label: "Usage and costs" },
+  { href: "/settings/storage/usage", label: "Cloud Usage" },
   { href: "/settings/storage/rules", label: "Rules" },
   { href: "/settings/storage/migrations", label: "Migrations" },
   { href: "/settings/storage/replications", label: "Replication" },

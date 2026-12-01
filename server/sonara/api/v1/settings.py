@@ -33,6 +33,7 @@ _GROUP_PERMISSIONS = {
     "flow": "flow.manage",
     "storage": "storage.manage",
     "storage_cache": "storage.manage",
+    "storage_budget": "storage.manage",
 }
 
 

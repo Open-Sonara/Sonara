@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import date, datetime
+from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import (
@@ -20,6 +21,7 @@ from sqlalchemy import (
     Index,
     Integer,
     LargeBinary,
+    Numeric,
     SmallInteger,
     String,
     Text,
@@ -113,6 +115,8 @@ class StorageProvider(UUIDPrimaryKey, Timestamps, Base):
     max_attempts: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default="3")
     backoff_base_ms: Mapped[int] = mapped_column(Integer, nullable=False, server_default="200")
     options: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
+    # Phase 34 (migration 0056): the provider's pricing profile (locations' ``pricing`` overrides it key by key)
+    pricing: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
     credential_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("storage_credentials.id", ondelete="SET NULL", use_alter=True)
     )
@@ -501,8 +505,125 @@ class StorageUsageRecord(UUIDPrimaryKey, Base):
     cache_misses: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="0")
     replication_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="0")
     migration_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="0")
+    # Phase 34 (migration 0056): list requests (part of class A), archive restore requests, requests made by
+    # background work (any class), and bytes * days left of the minimum storage duration of objects deleted early
+    requests_list: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="0")
+    requests_restore: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="0")
+    requests_background: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="0")
+    early_delete_byte_days: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="0")
 
     __table_args__ = (Index("uq_storage_usage_records_day", "location_id", "day", unique=True),)
+
+
+# Phase 34 (migration 0056): transfer accounting with dimensions, billed charges and budget state.
+TRANSFER_MEDIA_TYPES = ("audio", "video", "artwork", "other")
+TRAFFIC_CLASSES = ("interactive", "prefetch", "offline", "sync", "background")
+DELIVERIES = ("local", "cached", "proxied", "direct", "gateway", "transcoded")
+NETWORKS = ("local", "remote")
+
+
+class TransferUsageRecord(UUIDPrimaryKey, Base):
+    """Bytes delivered to listeners per day and dimension (flushed from Redis by ``storage.usage_flush``).
+
+    ``exact_bytes`` were counted as they were sent (through Sonara, from the cache, or reported by a gateway);
+    ``estimated_bytes`` are what a signed link was expected to transfer when it was issued (direct streaming:
+    Sonara never sees those bytes). ``user_id`` and ``device_id`` have no foreign key, so totals stay right after
+    an account or device is deleted. ``location_id`` is null for media in the server's own folders that have no
+    storage location (the videos folder)."""
+
+    __tablename__ = "transfer_usage_records"
+
+    day: Mapped[date] = mapped_column(Date, nullable=False)
+    location_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("storage_locations.id", ondelete="CASCADE")
+    )
+    user_id: Mapped[uuid.UUID | None]
+    device_id: Mapped[uuid.UUID | None]
+    media_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    traffic_class: Mapped[str] = mapped_column(String(16), nullable=False)
+    delivery: Mapped[str] = mapped_column(String(16), nullable=False)
+    network: Mapped[str | None] = mapped_column(String(8))
+    exact_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="0")
+    estimated_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="0")
+    requests: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="0")
+    presigns: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="0")
+
+    __table_args__ = (
+        CheckConstraint(_in("media_type", TRANSFER_MEDIA_TYPES), name="media_type"),
+        CheckConstraint(_in("traffic_class", TRAFFIC_CLASSES), name="traffic_class"),
+        CheckConstraint(_in("delivery", DELIVERIES), name="delivery"),
+        CheckConstraint(f"network IS NULL OR {_in('network', NETWORKS)}", name="network"),
+        UniqueConstraint(
+            *(
+                "day",
+                "location_id",
+                "user_id",
+                "device_id",
+                "media_type",
+                "traffic_class",
+                "delivery",
+                "network",
+            ),
+            name="uq_transfer_usage_records_dims",
+            postgresql_nulls_not_distinct=True,
+        ),
+        Index("ix_transfer_usage_records_day", "day"),
+        Index("ix_transfer_usage_records_user", "user_id", "day"),
+    )
+
+
+class StorageBilledCharge(UUIDPrimaryKey, CreatedAt, Base):
+    """A charge from a provider's bill, entered by an administrator, to compare with Sonara's estimate.
+    ``period_end`` is exclusive (the next period's start)."""
+
+    __tablename__ = "storage_billed_charges"
+
+    provider_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("storage_providers.id", ondelete="CASCADE"), nullable=False
+    )
+    period_start: Mapped[date] = mapped_column(Date, nullable=False)
+    period_end: Mapped[date] = mapped_column(Date, nullable=False)
+    amount: Mapped[Decimal] = mapped_column(Numeric(14, 4), nullable=False)
+    currency: Mapped[str] = mapped_column(String(3), nullable=False)
+    note: Mapped[str | None] = mapped_column(Text)
+    created_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+
+    __table_args__ = (
+        CheckConstraint("amount >= 0", name="amount"),
+        CheckConstraint("period_end > period_start", name="period"),
+        Index("ix_storage_billed_charges_provider", "provider_id", "period_start"),
+    )
+
+
+class StorageBudgetState(UUIDPrimaryKey, Base):
+    """The last budget evaluation of the installation (``provider_id`` null) or of one provider: its billing period,
+    the estimate against the allowance, and the flags it set. ``suspended`` is the emergency suspension the quota
+    enforcement reads (``costs.suspended``); ``background_paused`` and ``replication_paused`` pause background work
+    (``costs.background_allowed``). A new billing period clears them."""
+
+    __tablename__ = "storage_budget_states"
+
+    provider_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("storage_providers.id", ondelete="CASCADE")
+    )
+    period_start: Mapped[date] = mapped_column(Date, nullable=False)
+    period_end: Mapped[date] = mapped_column(Date, nullable=False)
+    estimated_cost: Mapped[float | None] = mapped_column(Float)
+    allowance: Mapped[float | None] = mapped_column(Float)
+    currency: Mapped[str | None] = mapped_column(String(3))
+    percent: Mapped[float | None] = mapped_column(Float)
+    suspended: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    suspended_at: Mapped[datetime | None]
+    background_paused: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    replication_paused: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    reasons: Mapped[list[str]] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
+    checked_at: Mapped[datetime] = mapped_column(server_default=func.now(), nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint(
+            "provider_id", name="uq_storage_budget_states_provider", postgresql_nulls_not_distinct=True
+        ),
+    )
 
 
 class StorageHealthRecord(UUIDPrimaryKey, Base):

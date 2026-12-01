@@ -4,6 +4,10 @@ Files in local libraries are sent with Starlette's ``FileResponse`` (ranges, ETa
 Sonara Storage. Files on remote locations (Phase 31) go through :mod:`sonara.services.storage.media`: a cached copy
 is sent as a file, a remote copy streams direct (a redirect to a short-lived link) or proxied, and copies fail over
 in order. Transcoding a remote file works from the cache or a staged copy.
+
+On servers with an enabled remote location, every stream request is metered (Phase 34,
+:mod:`sonara.services.storage.metering`): who it was for, its ``purpose`` as the traffic class, and how it was delivered.
+A local-only server meters nothing and answers exactly as before.
 """
 
 from __future__ import annotations
@@ -152,18 +156,26 @@ def respond(
     formats: str | None = None,
     device_id: uuid.UUID | None = None,
     proxy: bool = False,
+    purpose: str = "stream",
 ) -> Any:
     """Answer ``GET``/``HEAD /tracks/{id}/stream``: the original (local file, cached copy, direct link or proxied
-    stream), or a cached transcode. ``proxy`` (``?proxy=1``) never redirects."""
-    from starlette.responses import FileResponse
-
+    stream), or a cached transcode. ``proxy`` (``?proxy=1``) never redirects. ``purpose`` (``stream``, ``prefetch``,
+    ``offline``, ``sync``) is recorded as the traffic class when the server meters transfers."""
     from sonara.services.library import transcode
+    from sonara.services.storage import metering
 
     audio = primary_file(db, track)
     found = media.copies(db, audio, purpose="stream")
     accept = _accept(formats)
     headers = {"Cache-Control": "private, max-age=3600", "Accept-Ranges": "bytes"}
+    meter = (
+        metering.meter_for(request, user=user, purpose=purpose, device_id=device_id, media_type="audio",
+                           duration_s=(audio.duration_ms or 0) / 1000 or None, bitrate_kbps=audio.bitrate_kbps)
+        if media.remote_enabled(db)
+        else None
+    )  # fmt: skip
     if _local_only(audio, found):
+        location_id = found[0].location.id
         target = resolve(db, track)
         choice = transcode.plan(db, user, target.audio_file, quality=quality, bitrate=bitrate, accept=accept,
                                 device_id=device_id)  # fmt: skip
@@ -176,13 +188,13 @@ def respond(
                 headers["X-Sonara-Transcode-Unavailable"] = "true"  # fall back to the original
             else:
                 headers["X-Sonara-Transcoded"] = f"{choice.codec}; {choice.bitrate_kbps} kbps"
-                return FileResponse(
-                    path, media_type=choice.media_type, headers=headers, content_disposition_type="inline"
-                )
+                return metering.file_response(path, meter=meter, location_id=location_id, delivery="transcoded",
+                                              media_type=choice.media_type, headers=headers,
+                                              content_disposition_type="inline")  # fmt: skip
         # FileResponse implements single and multi-range requests (206) and If-Range/ETag handling.
-        return FileResponse(
-            target.path, media_type=target.media_type, headers=headers, content_disposition_type="inline"
-        )
+        return metering.file_response(target.path, meter=meter, location_id=location_id, delivery="local",
+                                      media_type=target.media_type, headers=headers,
+                                      content_disposition_type="inline")  # fmt: skip
 
     choice = transcode.plan(
         db, user, audio, quality=quality, bitrate=bitrate, accept=accept, device_id=device_id
@@ -199,11 +211,11 @@ def respond(
             headers["X-Sonara-Transcode-Unavailable"] = "true"
         else:
             headers["X-Sonara-Transcoded"] = f"{choice.codec}; {choice.bitrate_kbps} kbps"
-            return FileResponse(
-                transcoded, media_type=choice.media_type, headers=headers, content_disposition_type="inline"
-            )
+            return metering.file_response(transcoded, meter=meter, location_id=audio.library_root.storage_location_id,
+                                          delivery="transcoded", media_type=choice.media_type, headers=headers,
+                                          content_disposition_type="inline")  # fmt: skip
     return media.stream_response(db, audio, request, user=user, formats=accept, allow_direct=not proxy,
-                                 headers=headers, found=found)  # fmt: skip
+                                 headers=headers, found=found, meter=meter)  # fmt: skip
 
 
 @dataclass(frozen=True)

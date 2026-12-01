@@ -34,6 +34,7 @@ import { formatDateTime, formatRelativeTime } from "@/lib/utils/format";
 import { hasErrors, type FieldErrors } from "@/lib/utils/validation";
 import { PageIntro, SettingsSection } from "../settings-section";
 import { AdvancedSection, S3CredentialFields } from "./location-fields";
+import { PricingEditor } from "./pricing-editor";
 import { NEW_LOCATION_HREF } from "./storage-overview";
 import { Fact, StorageNotice, TestReportView, useStorageFlavors } from "./storage-parts";
 
@@ -608,6 +609,7 @@ export function ProviderDetailPage({ id }: { id: string }) {
         <>
           <ConnectionEditor key={`${p.id}-${p.name}-${p.endpoint_url}`} provider={p} flavor={flavor} />
           {(p.kind === "s3" || p.kind === "module") && <Credentials provider={p} flavor={flavor} />}
+          <PricingEditor key={`${p.id}-pricing`} provider={p} />
         </>
       )}
       <ConfirmDialog

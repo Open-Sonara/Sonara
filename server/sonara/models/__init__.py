@@ -124,6 +124,8 @@ from sonara.models.storage import (
     CacheEntry,
     CachePolicy,
     MediaAssetLocation,
+    StorageBilledCharge,
+    StorageBudgetState,
     StorageCapability,
     StorageCredential,
     StorageHealthRecord,
@@ -135,6 +137,7 @@ from sonara.models.storage import (
     StorageReplicationJob,
     StorageRoutingRule,
     StorageUsageRecord,
+    TransferUsageRecord,
 )
 from sonara.models.subscriptions import SourceSubscription, SourceSyncRun, SubscriptionEntry
 from sonara.models.system import AuditLog, BackupRecord, Notification, ScheduledTask, SystemSetting, Webhook
@@ -262,6 +265,8 @@ __all__ = [
     "SmartPlaylist",
     "SourceSubscription",
     "SourceSyncRun",
+    "StorageBilledCharge",
+    "StorageBudgetState",
     "StorageCapability",
     "StorageCredential",
     "StorageHealthRecord",
@@ -292,6 +297,7 @@ __all__ = [
     "TrackSource",
     "TrackTag",
     "TrackVideoLink",
+    "TransferUsageRecord",
     "TwoFactor",
     "User",
     "UserDiscoveryPreferences",

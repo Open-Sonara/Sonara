@@ -142,6 +142,15 @@ set ``background_restricted``), ``create_report`` / ``report_path`` (JSON and CS
 using a location: prefetch, replication, migration, integrity sampling and downloads for analysis pause on a
 restricted location; playback never asks. ``media.local_file`` checks it for its background purposes.
 
+Phase 34 (metering): :mod:`metering` records bytes delivered to listeners per user, device, media type, traffic
+class (``purpose``) and delivery (``record_transfer``, Redis-buffered, flushed with ``storage.usage_flush``; direct
+links as estimates), gives billing periods (``billing_period``) and what each delivery can enforce
+(``capabilities``). :mod:`pricing` holds provider pricing profiles, presets and the cost engine (free allowances,
+tiers, per account); :mod:`budgets` evaluates the ``storage_budget`` settings after every flush (allowances, the
+emergency suspension read through ``costs.suspended``, background and replication allowances, transfer and
+request alerts, the cache hit rate floor); :mod:`billing` keeps billed charges; :mod:`cloud_usage` builds the
+Cloud Usage sections of ``GET /storage/usage``. A local-only server records and evaluates nothing.
+
 Sonara Flow
 -----------
 :mod:`automation` is what the storage nodes (``flow/nodes/actions_storage.py``) call: ``free_bytes`` /

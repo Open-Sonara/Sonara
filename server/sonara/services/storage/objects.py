@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import logging
 import os
 import uuid
 from collections.abc import Iterator
@@ -28,7 +29,8 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from sonara.core.redis import get_redis
-from sonara.models import AudioFile, LibraryRoot, StorageLocation, User
+from sonara.core.timeutil import utcnow
+from sonara.models import AudioFile, LibraryRoot, MediaAssetLocation, StorageLocation, User
 from sonara.services import audit
 from sonara.services.storage import config, registry
 from sonara.services.storage.base import (
@@ -40,6 +42,8 @@ from sonara.services.storage.base import (
     StorageAdapter,
     validate_key,
 )
+
+logger = logging.getLogger("sonara.storage.objects")
 
 CHUNK = 1024 * 1024
 VerifyMethod = Literal["sha256", "provider_checksum", "content_md5", "size"]
@@ -326,6 +330,34 @@ def is_primary(db: Session, location: StorageLocation, key: str) -> bool:
                                                  AudioFile.relative_path == key).limit(1)) is not None  # fmt: skip
 
 
+def _count_early_deletion(db: Session, location: StorageLocation, key: str, size: int | None) -> None:
+    """Count the days left of the minimum storage duration when an object goes sooner (Phase 34 cost estimates):
+    bytes * days left, from the copy row or library file that recorded when it was stored. Never raises."""
+    from sonara.services.storage import costs, usage
+
+    try:
+        days = costs.effective_pricing(db, location).get("minimum_storage_days")
+        if not isinstance(days, int) or isinstance(days, bool) or days <= 0:
+            return
+        row = db.execute(select(MediaAssetLocation.created_at, MediaAssetLocation.size_bytes).where(
+            MediaAssetLocation.location_id == location.id, MediaAssetLocation.object_key == key)
+            .order_by(MediaAssetLocation.created_at.desc()).limit(1)).first()  # fmt: skip
+        if row is None:
+            root_id = db.scalar(select(LibraryRoot.id).where(LibraryRoot.storage_location_id == location.id))
+            if root_id is not None:
+                row = db.execute(select(AudioFile.created_at, AudioFile.size_bytes).where(
+                    AudioFile.library_root_id == root_id, AudioFile.relative_path == key).limit(1)).first()  # fmt: skip
+        if row is None or row[0] is None:
+            return
+        stored_days = max(0, (utcnow() - row[0]).days)
+        left = days - stored_days
+        nbytes = int(size or row[1] or 0)
+        if left > 0 and nbytes > 0:
+            usage.count(location.id, early_delete_byte_days=nbytes * left)
+    except Exception:
+        logger.debug("early deletion not counted", exc_info=True)
+
+
 def delete(
     db: Session,
     location: StorageLocation,
@@ -349,6 +381,7 @@ def delete(
             "This is a library file's primary copy; Sonara doesn't delete it.", location_id=location.id
         )
     registry.adapter_for(db, location).delete(key, version=version)
+    _count_early_deletion(db, location, key, size)
     audit.record(db, "storage.object.delete", actor=actor, target_type="storage_location", target_id=location.id,
                  ip_address=ip_address, details={"location": location.name, "key": key, "reason": reason,
                                                  "version": version})  # fmt: skip

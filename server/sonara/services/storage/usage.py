@@ -3,6 +3,12 @@ flushed into ``storage_usage_records`` every five minutes (``storage.usage_flush
 
 Class A requests are PUT, COPY, POST and LIST; class B are GET and HEAD (how most providers bill). Counts are
 Sonara's own: cost reports built on them are estimates, never the provider's bill.
+
+Phase 34 adds ``requests_list`` (the LIST part of class A, priced separately when a profile asks), ``requests_restore``
+(archive restore requests), ``requests_background`` (requests of any class made by background work, for the budget's
+``max_background_requests``) and ``early_delete_byte_days`` (bytes * days left of the minimum storage duration of
+objects Sonara deleted early). Bytes delivered to listeners per user, device and delivery are
+:mod:`~sonara.services.storage.metering`'s.
 """
 
 from __future__ import annotations
@@ -24,7 +30,8 @@ from sonara.models import StorageUsageRecord
 logger = logging.getLogger("sonara.storage.usage")
 
 FIELDS = ("uploaded_bytes", "downloaded_bytes", "requests_class_a", "requests_class_b", "cache_hits",
-          "cache_misses", "replication_bytes", "migration_bytes")  # fmt: skip
+          "cache_misses", "replication_bytes", "migration_bytes", "requests_list", "requests_restore",
+          "requests_background", "early_delete_byte_days")  # fmt: skip
 _DIRTY = "storage:usage:dirty"
 _FETCH = "storage:fetch:{location}:{day}"
 
@@ -44,13 +51,19 @@ def count(
     cache_misses: int = 0,
     replication: int = 0,
     migration: int = 0,
+    requests_list: int = 0,
+    requests_restore: int = 0,
+    requests_background: int = 0,
+    early_delete_byte_days: int = 0,
 ) -> None:
     """Add to today's counters of a location. Never raises (counting must not break storage calls)."""
     if location_id is None:
         return
     values = {"requests_class_a": requests_a, "requests_class_b": requests_b, "uploaded_bytes": uploaded,
               "downloaded_bytes": downloaded, "cache_hits": cache_hits, "cache_misses": cache_misses,
-              "replication_bytes": replication, "migration_bytes": migration}  # fmt: skip
+              "replication_bytes": replication, "migration_bytes": migration, "requests_list": requests_list,
+              "requests_restore": requests_restore, "requests_background": requests_background,
+              "early_delete_byte_days": early_delete_byte_days}  # fmt: skip
     values = {k: int(v) for k, v in values.items() if v}
     if not values:
         return

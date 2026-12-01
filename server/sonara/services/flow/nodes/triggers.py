@@ -305,6 +305,25 @@ for _event, _label, _group, _payload, _description in (
      {"asset_type": T, "asset_id": T, "track_id": T, "location.id": T, "location.name": T, "result": T, "detail": T},
      "A stored copy of a file didn't match its checksum (result mismatch), was missing (missing) or couldn't be "
      "checked (error)."),
+    # Phase 34 (transfer metering and budgets)
+    ("storage.bandwidth_threshold_reached", "Bandwidth threshold reached", SYSTEM,
+     {"scope": T, "scope_id": T, "period": T, "percent": N, "used_bytes": BY, "limit_bytes": BY},
+     "Transfer passed a percentage of a transfer allowance Sonara reports on (scope installation, provider, location "
+     "or user; period day, week, month or billing), or a location's daily download limit. Fires once per crossing."),
+    ("storage.request_threshold_reached", "Storage request threshold reached", SYSTEM,
+     {"scope": T, "scope_id": T, "period": T, "percent": N, "requests": N, "limit": N},
+     "Storage requests passed a percentage of a request allowance. Fires once per crossing."),
+    ("storage.budget_threshold_reached", "Estimated budget threshold reached", SYSTEM,
+     {"scope": T, "scope_id": T, "percent": N, "estimated_cost": N, "allowance": N, "currency": T},
+     "The estimated cost of the installation or a provider passed a percentage of its allowance this billing "
+     "period. An estimate, not the provider's bill. Fires once per crossing."),
+    ("storage.cache_hit_rate_low", "Cache hit rate below threshold", SYSTEM,
+     {"rate": N, "threshold": N, "period_days": N},
+     "The cache of remote music answered fewer lookups than the floor set in the budget settings. At most once a "
+     "day."),
+    ("storage.billing_period_reset", "Billing period reset", SYSTEM,
+     {"provider_id": T, "period_start": D, "period_end": D},
+     "A new billing period started for the installation (provider_id empty) or a provider."),
 ):  # fmt: skip
     describe_event(_event, _label, _group, _payload, _description, resolves=_event != "track.removed")
 
