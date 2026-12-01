@@ -245,7 +245,8 @@ test.describe("recognition and duplicates", () => {
       await expect(page.getByTestId("duplicate-settings").getByText(/Use an absolute path/)).toBeVisible(); // the field, not the toast
       await page.getByLabel("Backup folder").fill("");
       await page.getByRole("button", { name: "Save changes" }).click();
-      await expect(page.getByText("Duplicate settings saved")).toBeVisible();
+      // The first save's toast can still be on screen: the newest one is this save's.
+      await expect(page.getByText("Duplicate settings saved").last()).toBeVisible();
       expect(await get(page, "/settings/duplicates")).toMatchObject({ action: "keep_best", move_files: true, backup_folder: null });
     } finally {
       expect((await page.request.put("/api/v1/settings/recognition", { data: recognition, headers })).ok()).toBeTruthy();
