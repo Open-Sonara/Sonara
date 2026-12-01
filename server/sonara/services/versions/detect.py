@@ -16,6 +16,8 @@ from dataclasses import dataclass, field
 from sonara.services.library.text import fold, search_key
 
 TITLE, SOURCE, TAGS, MUSICBRAINZ = 0.8, 0.75, 0.9, 0.95
+# Phase 33: tags from external providers (Last.fm) are weak evidence: never enough to confirm a type on their own.
+PROVIDER = 0.45
 
 
 @dataclass(frozen=True, slots=True)
@@ -23,7 +25,7 @@ class Detection:
     slug: str
     confidence: float
     evidence: str
-    origin: str  # title | source_title | tags | musicbrainz | audio
+    origin: str  # title | source_title | tags | musicbrainz | audio | provider | module
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,6 +79,7 @@ _RULES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
         ("clean", r"\bclean(?:\s+(?:version|edit))?\b|\bradio\s+clean\b"),
         ("explicit", r"\bexplicit(?:\s+version)?\b"),
         ("demo", r"\bdemo\b"),
+        ("unreleased", r"\bunreleased(?:\s+(?:version|song|track|demo))?\b|\bleak(?:ed)?\b"),
         ("fan_edit", r"\bfan[\s-]?(?:edit|made)\b"),
         ("translation", r"\btranslat(?:ed|ion)\b|\b(?:english|spanish|french|german|japanese|korean|italian|"
                         r"portuguese|russian|chinese)\s+(?:version|ver\.?|cover)\b"),
@@ -103,8 +106,12 @@ _NOT_ORIGINAL_ARTISTS = {"acoustic", "piano", "rock", "metal", "live", "a", "the
                          "band", "official", "guitar", "violin", "cello", "orchestral", "instrumental"}  # fmt: skip
 
 
-def decorations(title: str) -> tuple[list[str], str]:
-    """(decorated parts, the title with them removed)."""
+Rules = tuple[tuple[str, re.Pattern[str]], ...]
+
+
+def decorations(title: str, extra: Rules = ()) -> tuple[list[str], str]:
+    """(decorated parts, the title with them removed). ``extra``: the keyword rules of custom types, which also make a
+    trailing " - …" part a decoration."""
     parts: list[str] = []
     rest = title
     prefix = _PREFIX.match(rest)
@@ -115,7 +122,7 @@ def decorations(title: str) -> tuple[list[str], str]:
         parts.append(match.group(1))
     rest = _BRACKETED.sub(" ", rest)
     trailing = _TRAILING.search(rest)
-    if trailing and any(rule.search(trailing.group(1)) for _, rule in _RULES):
+    if trailing and any(rule.search(trailing.group(1)) for _, rule in (*_RULES, *extra)):
         parts.append(trailing.group(1))
         rest = rest[: trailing.start()]
     return [p.strip() for p in parts if p and p.strip()], re.sub(r"\s+", " ", rest).strip(" -–—|")  # noqa: RUF001
@@ -146,16 +153,19 @@ def _credits(part: str, slugs: set[str]) -> list[CreditHint]:
     return hints
 
 
-def parse(title: str | None, *, origin: str = "title", confidence: float | None = None) -> Parsed:
-    """Version types and credit hints written in a title."""
+def parse(
+    title: str | None, *, origin: str = "title", confidence: float | None = None, extra: Rules = ()
+) -> Parsed:
+    """Version types and credit hints written in a title. ``extra``: keyword rules of custom and module types
+    (:func:`keyword_rules`), checked like the built-in patterns."""
     text = title or ""
     weight = confidence if confidence is not None else (SOURCE if origin == "source_title" else TITLE)
-    parts, rest = decorations(_FEAT.sub(" ", text))
+    parts, rest = decorations(_FEAT.sub(" ", text), extra)
     found: dict[str, Detection] = {}
     credits: list[CreditHint] = []
     for part in parts:
         slugs: set[str] = set()
-        for slug, rule in _RULES:
+        for slug, rule in (*_RULES, *extra):
             if rule.search(part):
                 slugs.add(slug)
         if "slowed_reverb" in slugs:
@@ -192,11 +202,11 @@ NAMES = {"original": "Original", "cover": "Cover", "nightcore": "Nightcore", "da
          "lofi": "Lo-Fi", "chiptune": "Chiptune", "extended_mix": "Extended Mix", "radio_edit": "Radio Edit",
          "remastered": "Remastered", "re_recorded": "Re-recorded", "clean": "Clean", "explicit": "Explicit",
          "demo": "Demo", "fan_edit": "Fan Edit", "translation": "Translation", "medley": "Medley",
-         "8d_audio": "8D Audio", "other": "Other", "unknown": "Unknown"}  # fmt: skip
+         "8d_audio": "8D Audio", "unreleased": "Unreleased", "other": "Other", "unknown": "Unknown"}  # fmt: skip
 PRECEDENCE = ("nightcore", "daycore", "slowed_reverb", "sped_up", "slowed", "8d_audio", "mashup", "medley", "remix",
               "cover", "karaoke", "instrumental", "live", "acoustic", "piano", "orchestral", "vocal_arrangement",
-              "music_box", "lofi", "chiptune", "translation", "re_recorded", "demo", "fan_edit", "extended_mix",
-              "radio_edit", "clean", "explicit", "remastered")  # fmt: skip
+              "music_box", "lofi", "chiptune", "translation", "re_recorded", "unreleased", "demo", "fan_edit",
+              "extended_mix", "radio_edit", "clean", "explicit", "remastered")  # fmt: skip
 
 
 def main_type(slugs: set[str] | list[str]) -> str | None:
@@ -226,7 +236,7 @@ def template_fields(title: str, artists: list[str], tags: dict[str, object] | No
 
 
 # Tags some taggers use for versions (Picard's ``SUBTITLE``/``VERSION``, ID3 ``TIT3``, ``MIXARTIST``/``REMIXER``).
-def from_tags(tags: dict[str, object]) -> Parsed:
+def from_tags(tags: dict[str, object], extra: Rules = ()) -> Parsed:
     lowered = {str(k).lower(): v for k, v in (tags or {}).items()}
     out = Parsed(base_title="", key="")
     for key in ("version", "subtitle", "tit3", "mixname"):
@@ -234,7 +244,7 @@ def from_tags(tags: dict[str, object]) -> Parsed:
         if isinstance(value, list):
             value = value[0] if value else None
         if value:
-            parsed = parse(f"x ({value})", origin="tags", confidence=TAGS)
+            parsed = parse(f"x ({value})", origin="tags", confidence=TAGS, extra=extra)
             out.versions.extend(parsed.versions)
             out.credits.extend(parsed.credits)
     for key in ("remixer", "mixartist", "tpe4"):
@@ -296,3 +306,130 @@ def tempo_relation(
     ):
         return None  # it says it was sped up but it is slower, or the other way round
     return found
+
+
+# --- Phase 33: custom keywords, mashup titles, work identifiers and provider tags --------------------------------
+
+MAX_KEYWORDS = 20
+KEYWORD = re.compile(r"^[^\W_](?:[\w '&+.-]{0,58}[^\W_])?$")
+
+
+def clean_keywords(values: Collection[str]) -> list[str]:
+    """The keywords of a custom type, checked: plain words or phrases (letters, digits, spaces, ' & + . -), 1 to 60
+    characters, at most 20, duplicates dropped. They're matched as whole words, never as patterns. Raises
+    ``ValueError`` with a message for people."""
+    out: list[str] = []
+    for value in values:
+        text = " ".join(str(value).split())
+        if not text:
+            continue
+        if not KEYWORD.fullmatch(text):
+            raise ValueError(
+                f"“{text[:60]}”: use letters, numbers, spaces and ' & + . - (up to 60 characters)"
+            )
+        if text.casefold() not in {k.casefold() for k in out}:
+            out.append(text)
+    if len(out) > MAX_KEYWORDS:
+        raise ValueError(f"at most {MAX_KEYWORDS} keywords")
+    return out
+
+
+def keyword_pattern(keywords: Collection[str]) -> re.Pattern[str] | None:
+    """One case-insensitive pattern matching any of the keywords as whole words (spaces match any spacing). Built
+    from escaped literals only, so it can't backtrack badly whatever people type."""
+    parts = [r"\s+".join(re.escape(word) for word in k.split()) for k in keywords if k.split()]
+    if not parts:
+        return None
+    return re.compile(
+        r"(?<!\w)(?:" + "|".join(sorted(parts, key=len, reverse=True)) + r")(?!\w)", re.IGNORECASE
+    )
+
+
+def keyword_rules(types: Collection[tuple[str, Collection[str]]]) -> Rules:
+    """Detection rules for custom and module types: (slug, keywords) pairs → (slug, pattern)."""
+    out = []
+    for slug, keywords in types:
+        pattern = keyword_pattern(keywords)
+        if pattern is not None:
+            out.append((slug, pattern))
+    return tuple(out)
+
+
+_MASHUP_SPLIT = re.compile(r"\s+(?:x|×|vs\.?|versus|/)\s+", re.IGNORECASE)  # noqa: RUF001
+_MASHUP_WORD = re.compile(r"^\s*(?:mash[\s-]?up|medley)\s*[:" + _DASHES + r"]\s*", re.IGNORECASE)
+
+
+def mashup_parts(title: str | None) -> list[str]:
+    """The songs a mashup title names: "A x B", "A vs. B", "A / B" (on the base title, without its decorations, and
+    without a leading "Mashup:"). Each part may still be "Artist - Song". Empty unless at least two parts."""
+    if not title:
+        return []
+    _, rest = decorations(_FEAT.sub(" ", title))
+    rest = _MASHUP_WORD.sub("", rest)
+    parts = [p.strip(" -–—|") for p in _MASHUP_SPLIT.split(rest)]  # noqa: RUF001
+    parts = [p for p in parts if len(p) >= 2]
+    return parts[:6] if len(parts) >= 2 else []
+
+
+def song_of(part: str) -> list[str]:
+    """The song a mashup part names: "Artist - Song" gives ["Song", "Artist"] (either side may be the song), a bare
+    title gives itself."""
+    pieces = [p.strip() for p in re.split(r"\s+[" + _DASHES + r"]\s+", part, maxsplit=1) if p.strip()]
+    return [pieces[1], pieces[0]] if len(pieces) == 2 else pieces
+
+
+_ISWC = re.compile(r"^T-?(\d{3})\.?(\d{3})\.?(\d{3})-?(\d)$", re.IGNORECASE)
+_WORK_KEYS = ("musicbrainz_workid", "musicbrainz work id", "txxx:musicbrainz work id",
+              "----:com.apple.itunes:musicbrainz work id")  # fmt: skip
+_ISWC_KEYS = ("iswc", "txxx:iswc", "----:com.apple.itunes:iswc")
+
+
+def normalize_iswc(value: str | None) -> str | None:
+    """ "T0345246801", "T-034.524.680-1" → "T-034.524.680-1"; None when it isn't an ISWC."""
+    match = _ISWC.fullmatch((value or "").strip())
+    return f"T-{match.group(1)}.{match.group(2)}.{match.group(3)}-{match.group(4)}" if match else None
+
+
+def work_identifiers(tags: dict[str, object]) -> tuple[str | None, str | None]:
+    """(MusicBrainz work id, ISWC) from a file's raw tags (Picard writes ``MUSICBRAINZ_WORKID`` /
+    ``TXXX:MusicBrainz Work Id``; ``ISWC``), checked; (None, None) when absent."""
+    import uuid
+
+    lowered = {str(k).lower(): v for k, v in (tags or {}).items()}
+
+    def first(keys: tuple[str, ...]) -> str | None:
+        for key in keys:
+            value = lowered.get(key)
+            if isinstance(value, list):
+                value = value[0] if value else None
+            if value:
+                return str(value).strip()
+        return None
+
+    work = first(_WORK_KEYS)
+    try:
+        work = str(uuid.UUID(work)) if work else None
+    except ValueError:
+        work = None
+    return work, normalize_iswc(first(_ISWC_KEYS))
+
+
+# Tags people give versions on Last.fm (folded with spaces removed) → version types.
+PROVIDER_TAGS = {"nightcore": "nightcore", "daycore": "daycore", "spedup": "sped_up", "slowed": "slowed",
+                 "slowedandreverb": "slowed_reverb", "slowedreverb": "slowed_reverb", "cover": "cover",
+                 "covers": "cover", "coversong": "cover", "remix": "remix", "remixes": "remix", "mashup": "mashup",
+                 "live": "live", "acoustic": "acoustic", "acousticcover": "acoustic", "instrumental": "instrumental",
+                 "karaoke": "karaoke", "pianocover": "piano", "pianoversion": "piano", "orchestral": "orchestral",
+                 "musicbox": "music_box", "chiptune": "chiptune", "8bit": "chiptune", "demo": "demo",
+                 "unreleased": "unreleased", "leaked": "unreleased"}  # fmt: skip
+
+
+def from_provider_tags(tags: Collection[str], provider: str = "Last.fm") -> list[Detection]:
+    """Weak evidence from community tags of the recording itself (never artist tags): suggestions at most."""
+    found: dict[str, Detection] = {}
+    for tag in tags:
+        key = re.sub(r"[^a-z0-9]", "", fold(str(tag)).replace("&", "and").replace("+", "and"))
+        slug = PROVIDER_TAGS.get(key)
+        if slug and slug not in found:
+            found[slug] = Detection(slug, PROVIDER, f"{provider} tag: {str(tag)[:100]}", "provider")
+    return list(found.values())

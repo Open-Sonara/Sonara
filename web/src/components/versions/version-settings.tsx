@@ -17,15 +17,21 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { ErrorState } from "@/components/ui/states";
 import { Switch } from "@/components/ui/switch";
 import { versionsApi } from "@/lib/api/endpoints";
-import { errorMessage } from "@/lib/api/errors";
+import { errorMessage, isApiError } from "@/lib/api/errors";
 import type { VersionPreferences, VersionsSettings, VersionType } from "@/lib/api/types";
 import { useCurrentUser } from "@/lib/auth/auth-provider";
 import { hasPermission } from "@/lib/auth/permissions";
 import type { FieldErrors } from "@/lib/utils/validation";
-import { preferenceProblems } from "@/lib/versions/versions";
+import { preferenceProblems, splitKeywords } from "@/lib/versions/versions";
 import { useVersionTypes } from "./versions";
 
 const PREFS = ["me", "version-preferences"] as const;
+
+/** The server's reason for a refused field (such as a keyword), else the general message. */
+function fieldOrMessage(error: unknown, fallback: string): string {
+  const field = isApiError(error) ? Object.values(error.fieldErrors)[0] : undefined;
+  return field ?? errorMessage(error, fallback);
+}
 
 function PreferencesForm({ initial, catalog }: { initial: VersionPreferences; catalog: VersionType[] }) {
   const queryClient = useQueryClient();
@@ -185,6 +191,8 @@ function validate(v: VersionsSettings): FieldErrors {
   if (!range(v.type_auto_confirm)) e.type_auto_confirm = "Use 0–1.";
   if (range(v.review_floor) && range(v.auto_confirm) && v.review_floor >= v.auto_confirm) e.review_floor = "Must be below the automatic confirmation score.";
   if (!Number.isInteger(v.max_title_group) || v.max_title_group < 2) e.max_title_group = "Use a whole number of 2 or more.";
+  const audio = v.audio_matches_per_run ?? 40;
+  if (!Number.isInteger(audio) || audio < 0 || audio > 1000) e.audio_matches_per_run = "Use a whole number from 0 to 1,000.";
   return e;
 }
 
@@ -231,13 +239,16 @@ function DetectionSettings() {
             <div className="grid gap-3" data-testid="versions-settings">
               <SwitchRow className="pt-0" title="Detect versions" description="Reads titles, tags and (optionally) MusicBrainz for new or retitled tracks every 15 minutes." control={(c) => <Switch {...c} checked={v.enabled} onCheckedChange={(x) => set({ enabled: x })} />} />
               <SwitchRow title="Use MusicBrainz relationships" description="When MusicBrainz enrichment is on: works, covers, remixes and credits." control={(c) => <Switch {...c} checked={v.use_musicbrainz} onCheckedChange={(x) => set({ use_musicbrainz: x })} />} />
-              <SwitchRow title="Detect tempo changes" description="Uses local analysis (BPM, key) to spot nightcore and slowed edits that fingerprints miss." control={(c) => <Switch {...c} checked={v.tempo_detection} onCheckedChange={(x) => set({ tempo_detection: x })} />} />
+              <SwitchRow title="Detect tempo changes" description="Uses local analysis (BPM, key) and compares recordings by sound after undoing a speed or pitch change, to spot nightcore and slowed edits that fingerprints miss." control={(c) => <Switch {...c} checked={v.tempo_detection} onCheckedChange={(x) => set({ tempo_detection: x })} />} />
               <div className="grid gap-3 sm:grid-cols-2">
                 {num("auto_confirm", "Confirm links automatically from", "0–1. Links this certain are applied.")}
                 {num("review_floor", "Suggest links from", "0–1, below the automatic score. Weaker ones are dropped.")}
                 {num("type_auto_confirm", "Confirm version types from", "0–1.")}
                 <FormField label="Largest title group" hint="Titles shared by more recordings than this (like “Intro”) never link automatically." error={s.errors.max_title_group}>
                   {(control) => <NumberInput {...control} className="max-w-32" value={v.max_title_group} onValueChange={(x) => set({ max_title_group: x })} />}
+                </FormField>
+                <FormField label="Sound comparisons per pass" hint="Pairs of recordings compared by sound every 15 minutes, with FFmpeg. 0 turns it off." error={s.errors.audio_matches_per_run}>
+                  {(control) => <NumberInput {...control} className="max-w-32" value={v.audio_matches_per_run ?? 40} onValueChange={(x) => set({ audio_matches_per_run: x })} disabled={!v.tempo_detection} />}
                 </FormField>
               </div>
             </div>
@@ -254,25 +265,28 @@ function CustomTypes() {
   const [name, setName] = useState("");
   const [category, setCategory] = useState("other");
   const [same, setSame] = useState(false);
+  const [keywords, setKeywords] = useState("");
+  const [editingKeywords, setEditingKeywords] = useState<{ slug: string; text: string } | null>(null);
   const [deleting, setDeleting] = useState<VersionType | null>(null);
   const refresh = () => void queryClient.invalidateQueries({ queryKey: ["versions", "types"] });
   const create = useMutation({
-    mutationFn: () => versionsApi.createType({ name: name.trim(), category, same_performance: same }),
+    mutationFn: () => versionsApi.createType({ name: name.trim(), category, same_performance: same, keywords: splitKeywords(keywords) }),
     onSuccess: () => {
       setName("");
+      setKeywords("");
       toast.success("Version type created.");
       refresh();
     },
-    onError: (error) => toast.error(errorMessage(error, "Couldn’t create the type.")),
+    onError: (error) => toast.error(fieldOrMessage(error, "Couldn’t create the type.")),
   });
   const update = useMutation({
     mutationFn: ({ slug, body }: { slug: string; body: Parameters<typeof versionsApi.updateType>[1] }) => versionsApi.updateType(slug, body),
     onSuccess: refresh,
-    onError: (error) => toast.error(errorMessage(error, "Couldn’t change the type.")),
+    onError: (error) => toast.error(fieldOrMessage(error, "Couldn’t change the type.")),
   });
   const [renaming, setRenaming] = useState<{ slug: string; name: string } | null>(null);
   return (
-    <SettingsSection title="Version types" description="Built-in types can be renamed or hidden from browsing; your own can also be deleted.">
+    <SettingsSection title="Version types" description="Built-in types can be renamed or hidden from browsing; your own can also be deleted, and their keywords let detection find them in titles. Types from modules are named by the module.">
       {types.isPending ? (
         <Skeleton className="h-40" />
       ) : (
@@ -293,15 +307,49 @@ function CustomTypes() {
                     Save
                   </Button>
                 </form>
+              ) : t.module_id ? (
+                <span className="min-w-0 flex-1 truncate">
+                  {t.name}{" "}
+                  <span className="text-xs text-muted-foreground">
+                    · {t.category} · {t.track_count.toLocaleString("en-US")} · from the module {t.module_id}
+                    {t.active === false ? " (switched off: kept, not offered)" : ""}
+                  </span>
+                </span>
               ) : (
                 <button type="button" className="min-w-0 flex-1 truncate text-left hover:underline" onClick={() => setRenaming({ slug: t.slug, name: t.name })} aria-label={`Rename ${t.name}`}>
                   {t.name} <span className="text-xs text-muted-foreground">· {t.category} · {t.track_count.toLocaleString("en-US")}</span>
                 </button>
               )}
+              {!t.builtin && !t.module_id && (
+                <Button size="xs" variant="ghost" onClick={() => setEditingKeywords({ slug: t.slug, text: (t.keywords ?? []).join(", ") })} aria-label={`Keywords of ${t.name}`}>
+                  {(t.keywords ?? []).length > 0 ? `Keywords: ${(t.keywords ?? []).join(", ")}` : "Add keywords"}
+                </Button>
+              )}
+              {t.module_id && (t.keywords ?? []).length > 0 && <span className="text-xs text-muted-foreground">Keywords: {(t.keywords ?? []).join(", ")}</span>}
+              {editingKeywords?.slug === t.slug && (
+                <form
+                  className="flex w-full min-w-0 flex-wrap items-end gap-2"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    update.mutate({ slug: t.slug, body: { keywords: splitKeywords(editingKeywords.text) } });
+                    setEditingKeywords(null);
+                  }}
+                >
+                  <FormField label="Keywords, separated by commas" hint="Whole words in a title’s brackets or after a dash, like “(Vaporwave)”." className="min-w-48 flex-1">
+                    {(control) => <Input {...control} value={editingKeywords.text} onChange={(e) => setEditingKeywords({ slug: t.slug, text: e.target.value })} maxLength={600} autoFocus />}
+                  </FormField>
+                  <Button size="sm" type="submit">
+                    Save keywords
+                  </Button>
+                  <Button size="sm" type="button" variant="ghost" onClick={() => setEditingKeywords(null)}>
+                    Cancel
+                  </Button>
+                </form>
+              )}
               <Button size="icon-xs" variant="ghost" aria-label={t.browsable ? `Hide ${t.name} from browsing` : `Show ${t.name} when browsing`} onClick={() => update.mutate({ slug: t.slug, body: { browsable: !t.browsable } })}>
                 {t.browsable ? <Eye aria-hidden /> : <EyeOff aria-hidden />}
               </Button>
-              {!t.builtin && (
+              {!t.builtin && (!t.module_id || t.active === false) && (
                 <Button size="icon-xs" variant="ghost" className="text-destructive" aria-label={`Delete ${t.name}`} onClick={() => setDeleting(t)}>
                   <Trash2 aria-hidden />
                 </Button>
@@ -324,6 +372,9 @@ function CustomTypes() {
           {(control) => (
             <SelectField {...control} value={category} onValueChange={setCategory} options={["edit", "performance", "arrangement", "derivative", "release", "other"].map((c) => ({ value: c, label: c[0].toUpperCase() + c.slice(1) }))} />
           )}
+        </FormField>
+        <FormField label="Keywords" optional hint="Separated by commas." className="min-w-48 flex-1">
+          {(control) => <Input {...control} value={keywords} onChange={(e) => setKeywords(e.target.value)} maxLength={600} placeholder="vaporwave, slushwave" />}
         </FormField>
         <div className="flex items-center gap-2 pb-2">
           <Checkbox id="vt-same" checked={same} onCheckedChange={(v) => setSame(v === true)} />

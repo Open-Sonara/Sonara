@@ -90,9 +90,12 @@ PERMISSIONS: dict[str, tuple[str, tuple[str, ...], tuple[str, ...]]] = {
                            "declares.", (), ()),
     "storage:adapter": ("Act as a storage adapter: Sonara keeps media on the module's storage service, and sends the "
                         "storage location's settings, credentials included, with each storage call.", (), ()),
+    "versions:write": ("Add its own version types (the manifest's version_types) and suggest version types for tracks "
+                       "(cover, nightcore, its own types…). Its suggestions are kept as its own; people's decisions "
+                       "always win.", ("library.view",), ("versions:write",)),
 }  # fmt: skip
 # Scopes only modules' service keys get (personal API keys can't use the endpoints behind them).
-MODULE_ONLY_SCOPES = ("analysis:write", "automation:events")
+MODULE_ONLY_SCOPES = ("analysis:write", "automation:events", "versions:write")
 
 # Events modules (and event webhooks) can receive. scope: system events, or user events (one person's activity).
 HOOK_EVENTS: dict[str, tuple[str, str]] = {
@@ -237,6 +240,12 @@ STORAGE_REQUIRED_CAPABILITIES = ("list", "head", "read")
 MAX_STORAGE_PROVIDERS, STORAGE_NAME_MAX, STORAGE_DESCRIPTION_MAX = 10, 80, 300
 MAX_OBJECT_MB = 10_000_000  # the largest max_object_mb (0: no limit)
 STORAGE_FLAVOR_MAX = 64
+# Recording versions (Phase 33): the manifest's "version_types" (with the versions:write permission).
+VERSIONS_PERMISSION = "versions:write"
+VERSION_TYPE_SLUG = r"^[a-z][a-z0-9_]{1,31}$"
+VERSION_TYPE_CATEGORIES = ("edit", "performance", "arrangement", "derivative", "release", "other")
+VERSION_TYPE_KEYS = ("slug", "name", "description", "category", "same_performance", "keywords")
+MAX_VERSION_TYPES, MAX_VERSION_KEYWORDS = 20, 20
 
 
 class _Strict(BaseModel):
@@ -637,6 +646,24 @@ class Storage(_Strict):
         return value
 
 
+class VersionTypeSpec(_Strict):
+    """A version type the module adds (slug, name, category; keywords find it in titles)."""
+
+    slug: str = Field(pattern=VERSION_TYPE_SLUG)
+    name: str = Field(min_length=1, max_length=60)
+    description: str | None = Field(default=None, max_length=300)
+    category: Literal["edit", "performance", "arrangement", "derivative", "release", "other"] = "other"
+    same_performance: bool = False
+    keywords: list[str] = Field(default_factory=list, max_length=MAX_VERSION_KEYWORDS)
+
+    @field_validator("keywords")
+    @classmethod
+    def _keywords(cls, value: list[str]) -> list[str]:
+        from sonara.services.versions.detect import clean_keywords
+
+        return clean_keywords(value)
+
+
 class Automation(_Strict):
     triggers: list[AutomationTrigger] = Field(default_factory=list, max_length=MAX_AUTOMATION_TRIGGERS)
     actions: list[AutomationAction] = Field(default_factory=list, max_length=MAX_AUTOMATION_ACTIONS)
@@ -676,6 +703,9 @@ class Manifest(_Strict):
     assets: Assets | None = None
     automation: Automation | None = None  # Sonara Flow triggers and actions (Phase 29)
     storage: Storage | None = None  # storage adapters (Phase 31)
+    version_types: list[VersionTypeSpec] = Field(
+        default_factory=list, max_length=MAX_VERSION_TYPES
+    )  # Phase 33
 
     @field_validator("id")
     @classmethod
@@ -751,6 +781,11 @@ class Manifest(_Strict):
             if self.automation.actions and "automation:actions" not in self.permissions:
                 raise ValueError("automation.actions need the automation:actions permission")
         self._storage()
+        if self.version_types:
+            if VERSIONS_PERMISSION not in self.permissions:
+                raise ValueError(f"version_types need the {VERSIONS_PERMISSION} permission")
+            if len({t.slug for t in self.version_types}) != len(self.version_types):
+                raise ValueError("version_types: a slug is used twice")
         return self
 
     def _storage(self) -> None:

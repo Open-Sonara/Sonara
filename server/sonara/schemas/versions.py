@@ -27,12 +27,18 @@ class VersionTypeOut(Schema):
     builtin: bool
     browsable: bool
     track_count: int = 0
+    keywords: list[str] = Field(
+        default_factory=list, description="Words that name the type in titles (custom types)."
+    )
+    module_id: str | None = Field(default=None, description="The module that registered the type.")
+    active: bool = Field(default=True, description="False while the module that registered it can't be used.")
 
     @classmethod
     def from_row(cls, row: RecordingVersionType, count: int = 0) -> VersionTypeOut:
         return cls(slug=row.slug, name=row.name, description=row.description, category=row.category,
                    same_performance=row.same_performance, builtin=row.builtin, browsable=row.browsable,
-                   track_count=count)  # fmt: skip
+                   track_count=count, keywords=list(row.keywords or []), module_id=row.module_id,
+                   active=row.active)  # fmt: skip
 
 
 class VersionTypeIn(Schema):
@@ -43,6 +49,7 @@ class VersionTypeIn(Schema):
         "other"
     )
     same_performance: bool = False
+    keywords: list[str] = Field(default_factory=list, max_length=20)
 
 
 class VersionTypeUpdate(Schema):
@@ -53,6 +60,14 @@ class VersionTypeUpdate(Schema):
     ) = None
     same_performance: bool | None = None
     browsable: bool | None = None
+    keywords: list[str] | None = Field(default=None, max_length=20)
+
+
+class EvidenceOut(Schema):
+    origin: str
+    confidence: float
+    evidence: str | None = None
+    module_id: str | None = None
 
 
 class AssignmentOut(Schema):
@@ -61,11 +76,29 @@ class AssignmentOut(Schema):
     origin: str
     confidence: float
     evidence: str | None
+    sources: list[EvidenceOut] = Field(
+        default_factory=list, description="Every source that agreed, best first."
+    )
+    module_id: str | None = None
 
     @classmethod
     def from_row(cls, row: RecordingVersionAssignment) -> AssignmentOut:
+        sources = [EvidenceOut(origin=str(e.get("origin")), confidence=float(e.get("confidence") or 0),
+                               evidence=e.get("evidence"), module_id=e.get("module_id"))
+                   for e in row.sources or [] if isinstance(e, dict) and e.get("origin")]  # fmt: skip
         return cls(slug=row.version_slug, status=row.status, origin=row.origin, confidence=row.confidence,
-                   evidence=row.evidence)  # fmt: skip
+                   evidence=row.evidence, sources=sources, module_id=row.module_id)  # fmt: skip
+
+
+class SimilarityOut(Schema):
+    """How alike two recordings are by one method: ``fingerprint`` (stored audio fingerprints), ``tempo`` (BPM, key
+    and length from the local analysis) or ``fp_adjusted`` (compared by sound after undoing a speed or pitch change;
+    ``details`` has ``transform``, ``ratio``, ``semitones``)."""
+
+    method: str
+    score: float
+    details: dict[str, Any]
+    computed_at: UTCDateTime
 
 
 class CreditOut(Schema):
@@ -108,6 +141,7 @@ class RelationshipOut(Schema):
     related_track: TrackOut | None = None
     track: TrackOut | None = None
     created_at: UTCDateTime
+    similarity: list[SimilarityOut] = Field(default_factory=list)
 
     @classmethod
     def from_row(cls, row: RecordingRelationship, **extra: Any) -> RelationshipOut:
@@ -124,6 +158,7 @@ class VersionEntryOut(Schema):
     relationship_id: uuid.UUID | None
     confidence: float | None
     plays: int | None = None
+    similarity: list[SimilarityOut] = Field(default_factory=list)
 
 
 class OriginalOut(Schema):
@@ -136,6 +171,16 @@ class OriginalOut(Schema):
 class LinkOut(Schema):
     relationship: RelationshipOut
     track: TrackOut
+    similarity: list[SimilarityOut] = Field(default_factory=list)
+
+
+class GenreSuggestionOut(Schema):
+    id: uuid.UUID
+    name: str
+    slug: str
+    reason: str = Field(description="original_recording or version_type")
+    confidence: float
+    evidence: str | None
 
 
 class TrackVersionsOut(Schema):
@@ -148,6 +193,39 @@ class TrackVersionsOut(Schema):
     derivatives: list[LinkOut]
     other_versions: list[VersionEntryOut]
     original: OriginalOut
+    source_title: str | None = None
+    source_description: str | None = None
+    genre_suggestions: list[GenreSuggestionOut] = Field(default_factory=list)
+
+
+class CompareOut(Schema):
+    """What Sonara measured about two recordings, and how they're linked."""
+
+    track_id: uuid.UUID
+    other_id: uuid.UUID
+    similarity: list[SimilarityOut]
+    relationships: list[RelationshipOut]
+
+
+class SourceIn(Schema):
+    source_title: str | None = Field(default=None, max_length=500)
+    source_description: str | None = Field(default=None, max_length=2000)
+
+
+class GenreDecisionIn(Schema):
+    status: Literal["accepted", "dismissed"]
+
+
+class ModuleTypeIn(Schema):
+    slug: str = Field(max_length=32)
+    confidence: float = Field(ge=0, le=1)
+    evidence: str | None = Field(default=None, max_length=300)
+
+
+class ModuleTypesIn(Schema):
+    """The calling module's version types for a track (replacing what it said before)."""
+
+    types: list[ModuleTypeIn] = Field(max_length=10)
 
 
 class CompositionArtistOut(Schema):

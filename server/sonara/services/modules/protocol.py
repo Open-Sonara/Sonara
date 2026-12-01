@@ -293,6 +293,29 @@ def describe() -> dict[str, Any]:
             "presigned_urls": False,
             "streaming": "proxied",
         },
+        # Recording versions (Phase 33): version types a module adds (manifest "version_types") and its suggestions of
+        # version types for tracks; both need versions:write. A slug Sonara already has isn't taken over.
+        "version_types": {
+            "needs": mf.VERSIONS_PERMISSION,
+            "keys": list(mf.VERSION_TYPE_KEYS),
+            "slug_pattern": mf.VERSION_TYPE_SLUG,
+            "categories": list(mf.VERSION_TYPE_CATEGORIES),
+            "max_types": mf.MAX_VERSION_TYPES,
+            "max_keywords": mf.MAX_VERSION_KEYWORDS,
+            "keywords": "plain words or phrases (letters, digits, spaces and ' & + . -, up to 60 characters), matched "
+            "as whole words in a title's decorations; never patterns",
+            "inactive_when": ["disabled", "permission_revoked", "not_declared", "removed"],
+            "assign": {
+                "path": "/api/v1/tracks/{track_id}/version-types/module",
+                "methods": ["PUT", "DELETE"],
+                "scope": "versions:write",
+                "fields": ["types"],
+                "type_fields": ["slug", "confidence", "evidence"],
+                "max_types": 10,
+                "origin": "module",
+                "confirmed_from": "the type_auto_confirm setting (0.8 by default); below it a suggestion",
+            },
+        },
         "block_types": [_literal(b, "type")[0] for b in blocks],
         "badge_tones": _literal(ext.Badge, "tone"),
         "theme_colors": sorted(mf.THEME_COLORS),

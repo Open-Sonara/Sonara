@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ApiTrack, TrackVersionType, VersionPreferences, VersionType } from "@/lib/api/types";
-import { compareRows, evidenceWords, orderedBadges, preferenceProblems, spreadVersions } from "./versions";
+import { changeWords, compareRows, evidenceWords, orderedBadges, preferenceProblems, similarityWords, sourceWords, spreadVersions } from "./versions";
 
 const vt = (slug: string, status: string): TrackVersionType => ({ slug, status, origin: "auto", confidence: null, evidence: null });
 const catalog = [
@@ -29,6 +29,53 @@ describe("evidence in words", () => {
     expect(evidenceWords({ title: "afterglow", same_artist: true }, "title")).toEqual(["Same song title (“afterglow”)", "Same artist"]);
     expect(evidenceWords(null, "musicbrainz")).toEqual(["MusicBrainz links them"]);
     expect(evidenceWords(null, "user")).toEqual(["Linked by a person"]);
+  });
+});
+
+describe("Phase 33 evidence", () => {
+  it("names identifiers, sound and text-only links", () => {
+    expect(evidenceWords({ found_by: "isrc", isrc: "USUM70300001", same_artist: true }, "title")).toEqual([
+      "Found by its ISRC or MusicBrainz recording, not its title",
+      "Same ISRC (USUM70300001)",
+      "Same artist",
+    ]);
+    expect(evidenceWords({ title: "hurt", original_artist_named: ["Johnny Cash"], text_only: true }, "title")).toEqual([
+      "Same song title (“hurt”)",
+      "The title names the original artist (Johnny Cash)",
+      "Only text so far, so it waits for review",
+    ]);
+    expect(evidenceWords({ title: "night ride", audio: { transform: "resample", ratio: 1.25, score: 0.93 } }, "title")).toEqual([
+      "Same song title (“night ride”)",
+      "Matches by sound once the change is undone (25% faster, pitch moved with it, 93%)",
+    ]);
+    expect(evidenceWords({ musicbrainz_link: "mashes up", musicbrainz_recording: "x" }, "musicbrainz")).toEqual(["MusicBrainz says it’s a mash-up of this recording"]);
+    expect(evidenceWords({ musicbrainz_work_id: "w", iswc: "T-070.000.526-1" }, "work_id")).toEqual(["The file’s tags name the work (ISWC T-070.000.526-1)"]);
+    expect(evidenceWords({ mashup_title: "Toxic", title: "toxic" }, "mashup_title")).toEqual(["The mashup’s title names this song (“Toxic”)"]);
+  });
+
+  it("describes changes and measurements in plain words", () => {
+    expect(changeWords("resample", 0.8, 0)).toBe("20% slower, pitch moved with it");
+    expect(changeWords("stretch", 1.2, 0)).toBe("20% faster, same pitch");
+    expect(changeWords("pitch", 1, -2)).toBe("2 semitones lower");
+    const measured = similarityWords([
+      { method: "fingerprint", score: 0.97, details: {}, computed_at: "" },
+      { method: "fp_adjusted", score: 0.91, details: { transform: "resample", ratio: 1.25, match: true }, computed_at: "" },
+      { method: "fp_adjusted", score: 0.52, details: { transform: "stretch", ratio: 1.25, match: false }, computed_at: "" },
+    ]);
+    expect(measured).toEqual([
+      "Audio fingerprints: 97% alike (the same recording)",
+      "Compared by sound after undoing a change (25% faster, pitch moved with it): matches, 91%",
+      "Compared by sound after undoing a change (25% faster, same pitch): no match",
+    ]);
+    expect(similarityWords(undefined)).toEqual([]);
+  });
+
+  it("lists every source of a version type", () => {
+    expect(sourceWords([{ origin: "title", confidence: 0.8, evidence: "Nightcore" }, { origin: "module", confidence: 0.6, module_id: "m.x" }, { origin: "provider", confidence: 0.45, evidence: "Last.fm tag: nightcore" }], { "m.x": "Version Finder" })).toEqual([
+      "Title: Nightcore · 80%",
+      "Version Finder · 60%",
+      "Last.fm tag: nightcore · 45%",
+    ]);
   });
 });
 

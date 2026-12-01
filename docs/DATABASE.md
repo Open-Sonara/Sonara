@@ -542,7 +542,7 @@ Folder membership of a user's own playlists and folders stays in `playlists.fold
 - `slug` PK, `name`, `description`.
 - `category`: `original`, `edit`, `performance`, `arrangement`, `derivative`, `release` or `other`.
 - `same_performance`: the type keeps the original performance and its credits.
-- `builtin` (32 types are seeded), `browsable`, `position`, `module_id`, `created_by_id`, `created_at`.
+- `builtin` (32 types are seeded; 33 with `unreleased` from migration 0053), `browsable`, `position`, `module_id`, `created_by_id`, `created_at`; `keywords` and `active` from migration 0053.
 
 **`compositions`**
 - `id`, `title`, `title_normalized` (indexed).
@@ -575,7 +575,7 @@ Folder membership of a user's own playlists and folders stays in `playlists.fold
 - Unique on (track, role, lower(name)).
 - A `metadata_locks` row (`track`, `credits`) stops automatic credits.
 
-**`recording_similarity_scores`**: (`track_a_id` < `track_b_id`, `method`) PK, `score`, `details`, `computed_at`. Methods: `fingerprint`, `tempo`.
+**`recording_similarity_scores`**: (`track_a_id` < `track_b_id`, `method`) PK, `score`, `details`, `computed_at`. Methods: `fingerprint`, `tempo`, and (Phase 33) `fp_adjusted`: the audio compared after undoing a speed or pitch change, `details` = `{ transform, ratio, semitones, offset_s, pieces, aligned, edit }` (`edit` is the recording that was changed back), or `{ error, edit }` with score 0 when the files couldn't be compared (tried again after 30 days).
 
 **`recording_relationship_reviews`**: an audit trail of people's decisions. Columns: `id`, `track_id`, `relationship_id`, `composition_id`, `subject`, `action`, `details`, `user_id`, `created_at`.
 
@@ -585,6 +585,15 @@ Folder membership of a user's own playlists and folders stays in `playlists.fold
 - `source_title`: where the file came from, such as a video title;
 - `title_key`: the folded base title without version decorations (indexed);
 - `versions_checked_at`: null means detection is due (partial index).
+
+### Recording matching — Phase 33 (migration 0053)
+
+- **`recording_version_types`** gains `keywords varchar(60)[]` (default `{}`: words and phrases that name a custom or module type in titles, plain text) and `active boolean` (default true; false while the module that registered the type can't be used). The built-in `unreleased` type is added (position 305, category `performance`); a type someone already made with that slug becomes the built-in one in place, keeping its name and assignments.
+- **`recording_version_assignments`** gains `sources jsonb` (default `[]`: every source that agreed, best first, `[{ origin, confidence, evidence?, module_id? }]`; existing automatic rows get their one source) and `module_id varchar(64)` (the module that assigned it; partial index where not null). `origin` may now also be `provider` (Last.fm tags).
+- **`tracks.source_description text`**: the start of a download's description (at most 2000 characters).
+- **`compositions.origin`** may be `tags` (made from a work id or ISWC in a file's tags); **`recording_relationships.origin`** may be `tags`, and `method` `work_id`, `iswc` or `mashup_title`.
+- **`track_genre_suggestions`**: (`track_id` cascade, `genre_id` cascade) PK, `reason` (`original_recording` | `version_type`), `status` (`suggested` | `accepted` | `dismissed`), `confidence` (0.4), `evidence`, `created_at`. Suggestions never change a track's genres until accepted.
+- Downgrade: drops the new columns and table; the `unreleased` type goes unless recordings use it (then it stays as a custom type).
 
 ### Modules and event webhooks — Phase 19 (migration 0031)
 

@@ -108,6 +108,11 @@ def test_nightcore_downloads_credit_the_original(
     assert body["title"] == "Sweet but Psycho (Nightcore)"
     assert [a["name"] for a in body["artists"]] == ["Ava Max"]
     assert track.source_title == "「Nightcore」 Sweet but Psycho - Ava Max ♡ (Lyrics)"
+    # Phase 33: the start of the description is kept for detection, and both are shown.
+    assert track.source_description is not None and track.source_description.startswith("Artist ➥ Ava Max")
+    assert body["source_title"] == track.source_title
+    versions = admin.get(f"/api/v1/tracks/{track.id}/versions").json()
+    assert versions["source_description"] == track.source_description
     credits = {
         (c.role, c.name)
         for c in db.scalars(select(RecordingArtistCredit).where(RecordingArtistCredit.track_id == track.id))

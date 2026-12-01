@@ -50,6 +50,7 @@ def test_protocol_phase27_additions() -> None:
     assert data["settings_panels"]["source"] == "optional" and data["module_only_scopes"] == [
         "analysis:write",
         "automation:events",
+        "versions:write",
     ]
     assert data["config_schema"]["max_fields"] == 40 and data["activation"]["signed"] is True
     assert data["realtime"]["module_channels"] == {"playback": "playback:read", "playlist": "playlists:read"}
@@ -101,3 +102,15 @@ def test_protocol_storage_adapters() -> None:
     assert storage["flavor_max_length"] == 64
     for event in ("storage.provider_unavailable", "storage.integrity_failed"):
         assert data["events"][event] == {"scope": "system", "needs": "events:subscribe"}
+
+
+def test_protocol_version_types() -> None:
+    """Phase 33: modules add version types (manifest version_types) and suggest types for tracks (versions:write)."""
+    data = protocol.describe()
+    section = data["version_types"]
+    assert section["needs"] == "versions:write" and data["permissions"]["versions:write"]["scopes"] == [
+        "versions:write"
+    ]
+    assert section["keys"] == ["slug", "name", "description", "category", "same_performance", "keywords"]
+    assert section["assign"]["path"] == "/api/v1/tracks/{track_id}/version-types/module"
+    assert "original" not in section["categories"] and section["max_types"] == 20

@@ -1003,6 +1003,9 @@ def _execute(job_id: uuid.UUID, workdir: Path) -> str:
         if acquired is not None and source_title and source_title != acquired.title:
             acquired.source_title = source_title[:500]  # e.g. the video title, kept for version detection
             acquired.versions_checked_at = None
+        description = (getattr(media, "description", None) or "").strip()
+        if acquired is not None and description:
+            acquired.source_description = description[:2000]  # read again by version detection (Phase 33)
         job.result_track_id, job.result_path = track_id, relative
         if edit is not None:
             upload_source.credit(

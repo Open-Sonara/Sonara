@@ -94,6 +94,7 @@ FIELDS: dict[str, FieldSpec] = {f.name: f for f in (
     FieldSpec("explicit", "Explicit", "bool", ("eq", "empty", "not_empty")),
     FieldSpec("version_type", "Version type (cover, nightcore, live…)", "version", SET_OPS),
     FieldSpec("original_missing", "Original recording not in the library", "bool", ("eq",)),
+    FieldSpec("composition_genre", "Song genre (the composition's, includes sub-genres)", "genre", SET_OPS),
 )}  # fmt: skip
 CODECS = ("flac", "alac", "wav", "aiff", "mp3", "aac", "opus", "vorbis", "wma", "ape", "wavpack")
 CAMELOT = tuple(f"{n}{m}" for n in range(1, 13) for m in ("A", "B"))
@@ -349,6 +350,21 @@ def _negate(op: str, positive: ColumnElement[bool]) -> ColumnElement[bool]:
     return not_(positive) if op in ("ne", "empty") else positive
 
 
+def _composition_genre(db: Session, op: str, value: Any) -> ColumnElement[bool]:
+    """Recordings whose composition (a link that isn't rejected) has the genre or one of its sub-genres. The genres of
+    the song itself, kept apart from each recording's own genres (spec §48.5)."""
+    from sonara.models import CompositionGenre, RecordingRelationship
+
+    performs = select(RecordingRelationship.track_id).join(
+        CompositionGenre, CompositionGenre.composition_id == RecordingRelationship.composition_id).where(
+        RecordingRelationship.track_id == Track.id, RecordingRelationship.kind == "recording_of",
+        RecordingRelationship.status != "rejected")  # fmt: skip
+    if op in ("empty", "not_empty"):
+        return ~performs.exists() if op == "empty" else performs.exists()
+    ids = genres.GenreIndex.load(db).descendants(uuid.UUID(value))
+    return _negate(op, performs.where(CompositionGenre.genre_id.in_(ids)).exists())
+
+
 def _condition_sql(db: Session, c: dict[str, Any], user_id: uuid.UUID) -> ColumnElement[bool]:
     name, op, value = c["field"], c["op"], c.get("value")
     spec = FIELDS[name]
@@ -419,6 +435,8 @@ def _condition_sql(db: Session, c: dict[str, Any], user_id: uuid.UUID) -> Column
             RecordingRelationship.status != "rejected", Composition.original_track_id.is_not(None)).exists()  # fmt: skip
         missing = and_(is_version, ~has_original)
         return missing if value else not_(missing)
+    if name == "composition_genre":
+        return _composition_genre(db, op, value)
     if name == "version_type":
         from sonara.models import RecordingVersionAssignment
 

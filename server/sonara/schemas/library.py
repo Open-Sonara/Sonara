@@ -104,6 +104,9 @@ class TrackOut(Schema):
     # Phase 31: where the file can be read from (available | cached | unavailable | archived | missing). Left out on
     # servers without remote storage, so clients there behave exactly as before.
     availability: str | None = Field(default=None, exclude_if=lambda v: v is None)
+    # Phase 33: the title where the file came from (a video title, say), when it differs from the title; left out
+    # otherwise.
+    source_title: str | None = Field(default=None, exclude_if=lambda v: v is None)
 
     @classmethod
     def from_track(
@@ -150,6 +153,9 @@ class TrackOut(Schema):
             genres=genres or [],
             loudness=loudness_for(audio, lufs),
             lyrics=track.lyrics_status,
+            source_title=track.source_title
+            if track.source_title and track.source_title != track.title
+            else None,
         )
 
 

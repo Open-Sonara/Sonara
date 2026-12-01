@@ -548,6 +548,8 @@ Remote libraries (Phase 31) are scanned from a listing of their bucket: see [Sto
 
 `loudness` (null when unknown) is the gain for volume normalization. It comes from ReplayGain tags when the file has them (`source: "replaygain"`); otherwise it is `-18 − lufs` from local analysis (`source: "analysis"`, the ReplayGain 2.0 target). `lyrics` ∈ `unknown` | `available` (plain) | `synced` | `none` (instrumental or nothing found). `has_video` is true when a confirmed music video is linked.
 
+`source_title` (Phase 33) is added when the recording came from somewhere with another title (a video title, or the file's own title before the Inbox identified it) and is left out otherwise.
+
 `availability` (Phase 31) is added on servers with an enabled remote storage location, wherever tracks are listed (track lists, albums, playlists, search, the queue, history, recommendations): `available` (a copy can be read now), `cached` (only this server's cache of a remote file can), `unavailable` (every copy is on a location that can't be reached right now; nothing is deleted and it plays again when the location is back), `archived` (only copies that need a restore) or `missing`. It costs one query per response. On servers that store everything locally the field is left out and costs no query (a cached check every 30 seconds), so clients there behave as before. Parts of a compilation don't carry it.
 
 - `GET /tracks?sort=title|added&album_id=&artist_id=&genre_id=&uncategorized=&era=&mood_id=&tag_id=&language=&limit=&cursor=` → paginated `Track`. With `ids=…` (repeatable, up to 200) it returns exactly those tracks in that order instead (unknown or hidden ids are left out). `genre_id` includes sub-genres; `uncategorized=true` lists tracks without any genre; `era` is `before-1950`, a decade such as `1990s`, or `unknown`; `mood_id` takes a mood or activity; `language` a BCP 47 code (`zxx` instrumental).
@@ -1526,46 +1528,68 @@ Phase 18. Sonara keeps four things apart:
 **Detection** runs in the background (`versions.detect`, every 15 minutes, for new or retitled tracks) and on request.
 
 What it reads:
-- The title and the **source title** (such as a video title, kept apart from the display title). Titles are never rewritten.
-- Tags: `SUBTITLE`/`VERSION`/`TIT3`, `REMIXER`/`MIXARTIST`.
-- MusicBrainz relationships, when MusicBrainz enrichment is on: work links with cover/live/instrumental attributes, remix/edit links, remixer/producer/arranger credits, composers and lyricists.
+- The title and the **source title** (such as a video title, kept apart from the display title). Titles are never rewritten. Downloads keep their source title and the start of their description (`source_description`, at most 2000 characters, read again for the original artist an edit upload names); a file the Inbox renamed after identifying it keeps its own title as the source title (Phase 33).
+- Tags: `SUBTITLE`/`VERSION`/`TIT3`, `REMIXER`/`MIXARTIST`, and (Phase 33) the MusicBrainz work id (`MUSICBRAINZ_WORKID`, `TXXX:MusicBrainz Work Id`) and `ISWC`.
+- The ISRC and MusicBrainz recording id of the recording (Phase 33).
+- MusicBrainz relationships, when MusicBrainz enrichment is on: work links with cover/live/instrumental attributes, remix/edit/DJ-mix/mash-up links, remixer/producer/arranger credits, composers and lyricists.
+- Last.fm tags of the recording itself (`nightcore`, `cover`, `slowed and reverb`…), as weak evidence: a type found only there is a suggestion (Phase 33).
+- The audio, in the background pass (Phase 33): see Audio compared after undoing a speed or pitch change below.
 
 How titles are read:
 - Only decorations count: bracketed parts, a trailing "- …", or a leading "Nightcore - ". "Live Forever" is not a live version.
+- Custom and module types are found by their `keywords` (whole words in decorations, any case: "Song (Vaporwave)").
+- A mashup or medley title naming its songs ("A x B", "A vs. B", "A / B") suggests a `derived_from` link to each song's recording in the library and to its composition (`method: "mashup_title"`), never confirmed on the title alone.
 - Names in decorations become credits: "(X Remix)" names the remixer, "(cover by Y)" the cover artist, "(X cover)" or "(originally by X)" the original artist.
 
 How other versions are linked:
 - Detection looks for other recordings with the same base title. A shared title alone never links two songs by different artists.
 - A recording that says it is a cover, or another independent performance, is the exception, and then only as a suggestion.
+- Candidates are the recordings with the same base title, recordings with the same ISRC or MusicBrainz recording id (whatever their title; `evidence.found_by: "isrc"`), and, for a same-performance edit whose title matches nothing, a bounded set of recordings by its artist (or the original artist it credits) with a plausible length (`found_by: "audio"`).
 - Evidence raises confidence:
   - the same performer;
   - the original artist named in the title;
-  - a MusicBrainz work;
+  - a MusicBrainz work (a link from MusicBrainz, or the work id or ISWC in the file's tags: confirmed, `origin: "tags"`);
+  - the same ISRC or MusicBrainz recording id;
   - a fingerprint match;
-  - a speed change in which tempo, length and pitch move together. This comes from the local analysis (BPM, key) and catches nightcore and slowed edits that fingerprints miss.
+  - a speed change in which tempo, length and pitch move together. This comes from the local analysis (BPM, key) and catches nightcore and slowed edits that fingerprints miss;
+  - the audio matching once a measured speed or pitch change is undone (`evidence.audio`).
+- **Text alone never confirms a link** (Phase 33): without an independent signal (a fingerprint, the tempo relation, the adjusted audio comparison, the same ISRC or MusicBrainz recording, or a person) a link stays a suggestion, capped just below `auto_confirm`, and its evidence says `text_only: true`. A cover that names the original artist ("Song (X cover)") used to be confirmed on its title; it's now a confident suggestion.
 - Links at or above `auto_confirm` are applied; uncertain ones wait for review.
 - Titles shared by many recordings ("Intro") never link automatically.
 - A person's confirmations, rejections and edits are never overwritten, and rejected links are not suggested again.
 
+**MusicBrainz recording links** (Phase 33). When MusicBrainz says a recording is a remix, an edit, a DJ-mix or a mash-up "of" other recordings, each of them that is in the library (by MusicBrainz recording id) becomes a confirmed `derived_from` link (`origin: "musicbrainz"`, `evidence: { musicbrainz_link, musicbrainz_recording }`); a mash-up gets one per recording.
+
+**Audio compared after undoing a speed or pitch change** (Phase 33). A plain fingerprint misses a nightcore, sped-up, slowed or pitched edit, so the background pass compares candidate pairs by sound after undoing the change the analysis measured (tempo ratio, length ratio, key shift): FFmpeg decodes a window of each file (a resampled edit is slowed back with its pitch, a time-stretched one with `atempo`, a pitch shift is shifted back), each window gets a bit fingerprint, and pieces that agree on one alignment count. Up to `audio_matches_per_run` pairs per pass; files in remote libraries follow their location's "fetch for analysis" rule and the daily budget (pairs that can't run now wait for a later pass). Results are kept in `recording_similarity_scores` (method `fp_adjusted`, `details: { transform: resample | stretch | pitch, ratio, semitones, offset_s, pieces, aligned }`) and are never redone unless they failed. A match adds `evidence.audio: { transform, ratio, semitones, offset_s, score, match }` and is an independent signal. When neither recording says it's an edit, the audio proposes the type (nightcore, daycore, sped up, slowed; `origin: "audio"`, always a suggestion) for the one that isn't the release (the other has an ISRC or MusicBrainz id, or is on an album); its `derived_from` link then waits for review. Audio similarity embeddings need machine-learning models that aren't part of Sonara; nothing claims them.
+
 **Credits on same-performance edits.** When a nightcore, sped-up or remastered recording is confirmed as derived from another, the original performers are credited as `performer`. The artist the file names instead becomes the `editor`, never a performer. Performing artists (`track_artists`) are not changed automatically.
 
+**Genre suggestions** (Phase 33). A recording never inherits genres blindly. Two kinds of suggestions wait for someone to accept or dismiss them: the original's genres for a confirmed same-performance edit (`reason: "original_recording"`), and genres a version type implies (orchestral → Classical, piano → Classical or Instrumental, music box → Instrumental, lo-fi → Lo-fi, chiptune → Chiptune; `reason: "version_type"`), only when that genre exists in the library. Accepting adds the genre to the track's genres as an edit (undoable in the history; the genres are then kept as chosen); dismissing stops it being suggested again.
+
 **Version types.**
-- `GET /version-types` (`library.view`) → `{ items: [{ slug, name, description, category, same_performance, builtin, browsable, track_count }] }`.
+- `GET /version-types` (`library.view`) → `{ items: [{ slug, name, description, category, same_performance, builtin, browsable, track_count, keywords, module_id, active }] }`.
   - `category` is one of `original`, `edit`, `performance`, `arrangement`, `derivative`, `release`, `other`.
-  - There are 32 built-in types, from `cover`, `nightcore`, `slowed_reverb` and `8d_audio` to `remastered`, `clean` and `unknown`.
-- `POST /version-types { name, slug?, description?, category, same_performance }`, `PATCH /version-types/{slug}` and `DELETE /version-types/{slug}` (`library.manage`). Built-in types can only be renamed or hidden.
-- `GET /version-types/{slug}/tracks?limit&cursor` browses recordings of a type.
+  - There are 33 built-in types, from `cover`, `nightcore`, `slowed_reverb` and `8d_audio` to `remastered`, `clean`, `unreleased` (Phase 33: "Unreleased", "Leaked") and `unknown`.
+  - `keywords`: words and phrases that name a custom or module type in titles (plain text, never patterns).
+  - `module_id`: the module that registered the type; `active` is false while that module is switched off, no longer allowed, no longer declares it, or was removed without its data. An inactive type keeps its assignments but isn't offered, browsed or detected.
+- `POST /version-types { name, slug?, description?, category, same_performance, keywords? }`, `PATCH /version-types/{slug}` (`keywords` too) and `DELETE /version-types/{slug}` (`library.manage`). Keywords: up to 20, each 1–60 letters, digits, spaces and `' & + . -` (`422` otherwise); titles that mention new keywords are detected again. Built-in types can only be renamed or hidden (no keywords: they have their own patterns). A module's type can only be hidden (`409` otherwise), and deleted only while it's inactive.
+- `GET /version-types/{slug}/tracks?limit&cursor` browses recordings of a type (empty for an inactive type).
 
 **One recording.**
-- `GET /tracks/{id}/versions` (`library.view`) → `{ track_id, types: [{ slug, status, origin, confidence, evidence }], credits: [{ id, name, role, artist_id, origin, verified }], credits_locked, compositions: [Relationship], derived_from: [{ relationship, track }], derivatives: [{ relationship, track }], other_versions: [{ track, types, relation (original | version), status, relationship_id, confidence }], original: { track, missing, title, artist } }`.
+- `GET /tracks/{id}/versions` (`library.view`) → `{ track_id, types: [{ slug, status, origin, confidence, evidence, sources, module_id }], credits: [{ id, name, role, artist_id, origin, verified }], credits_locked, compositions: [Relationship], derived_from: [{ relationship, track, similarity }], derivatives: [{ relationship, track, similarity }], other_versions: [{ track, types, relation (original | version), status, relationship_id, confidence, similarity }], original: { track, missing, title, artist }, source_title, source_description, genre_suggestions: [{ id, name, slug, reason, confidence, evidence }] }`.
   - `original.missing` is true for a version whose original recording isn't in the library.
-  - A type's `evidence` is a short string (`title`, `tag`, `source_title`, `musicbrainz`, `tempo`); a relationship's `evidence` is an object (`{ "title": …, "tempo": { "kind", "ratio", "semitones" }, "fingerprint": 0.97 }`).
+  - A type's `evidence` is the best source's text; `sources` (Phase 33) lists every source that agreed, best first: `[{ origin (title | source_title | tags | musicbrainz | provider | audio | module), confidence, evidence, module_id? }]`. A type found only by weak sources (`provider`, `audio`) is a suggestion.
+  - A relationship's `evidence` is an object (`{ "title": …, "same_artist": true, "original_artist_named": […], "isrc": …, "musicbrainz_recording": …, "tempo": { "kind", "bpm_ratio", "duration_ratio" }, "fingerprint": 0.97, "audio": {…}, "found_by": "isrc" | "audio", "text_only": true, "musicbrainz_work_id": …, "iswc": …, "mashup_title": … }`).
+  - `similarity` (Phase 33): what was measured between this recording and that one: `[{ method (fingerprint | tempo | fp_adjusted), score, details, computed_at }]`.
   - In `other_versions`, `status`, `relationship_id` and `confidence` describe that other recording's own link to the song (or to this recording), not this recording's link.
-- Tracks also carry `version_types` and `composition_id` everywhere they are listed.
+- `GET /tracks/{id}/versions/compare?other=` (`library.view`) → `{ track_id, other_id, similarity: [Similarity], relationships: [Relationship] }`: what was measured between two recordings and the `derived_from` links between them (either way).
+- Tracks also carry `version_types` and `composition_id` everywhere they are listed, and `source_title` when it differs from the title (left out otherwise).
 
 Editing (`metadata.edit`):
 - `POST /tracks/{id}/versions/detect` detects now.
-- `PUT /tracks/{id}/version-types { types }` sets exactly these types, confirmed; the others are rejected.
+- `PUT /tracks/{id}/version-types { types }` sets exactly these types, confirmed; the others are rejected. An inactive module type can't be added (`422`) unless the track already has it.
+- `PUT /tracks/{id}/source { source_title?, source_description? }` (≤ 500 and ≤ 2000 characters) edits where the recording came from; detection reads them again, the title doesn't change. → the versions payload.
+- `POST /tracks/{id}/genre-suggestions/{genre_id} { status: accepted | dismissed }` → the versions payload; `404` without such a suggestion.
 - `PUT /tracks/{id}/credits { credits: [{ name, role, artist_id? }] }` replaces the credits and locks them against detection.
   - Roles: `original_artist`, `performer`, `cover_artist`, `remixer`, `editor`, `producer`, `featured`, `composer`, `songwriter`, `arranger`, `uploader`, `source_channel`.
   - `DELETE /tracks/{id}/credits/lock` unlocks them.
@@ -1574,15 +1598,15 @@ Editing (`metadata.edit`):
 - `DELETE /relationships/{id}` removes a link made by hand; automatic links are rejected instead, so detection doesn't suggest them again. `?forget=true` deletes an automatic link too, and a later detection pass may suggest it again.
 - Automatic songs left with at most one recording are removed by the next `versions.detect` pass. Songs made or verified by hand, songs with a MusicBrainz work id, and songs with a hand-made or confirmed link are kept.
 
-A Relationship is `{ id, kind, status (suggested | confirmed | rejected), origin (auto | user | musicbrainz), method, confidence, evidence, track_id, composition, related_track, track, created_at }`.
+A Relationship is `{ id, kind, status (suggested | confirmed | rejected), origin (auto | user | musicbrainz | tags), method, confidence, evidence, track_id, composition, related_track, track, created_at, similarity }`. `method`: `title` (detection), `defines` (the recording a composition was made from), `musicbrainz`, `work_id`, `iswc`, `mashup_title`, `manual`. `similarity` compares the recording with the one it's made from, or with its composition's original.
 
 **Review** (`metadata.edit`):
-- `GET /versions/review?limit&offset` → `{ relationships (best first, with both tracks), total, types: [{ track, type }] }`.
+- `GET /versions/review?limit&offset` → `{ relationships (best first, with both tracks and their `similarity`), total, types: [{ track, type }] }`.
 - `POST /versions/review { relationship_ids, status }`.
 - `POST /versions/review/types { track_id, slug, status }`.
 
 **Compositions.**
-- `GET /compositions?q&limit&cursor` → `{ id, title, original_artist, musicbrainz_work_id, verified }`.
+- `GET /compositions?q&genre_id&limit&cursor` → `{ id, title, original_artist, musicbrainz_work_id, verified }`. `genre_id` browses the compositions of a genre and its sub-genres (Phase 33).
 - `GET /compositions/{id}` → `{ …, iswc, language, notes, origin, original_track, artists: [{ name, role, artist_id }], genres: [{ id, name, slug, source }], recordings: [{ track, types, relation, status, plays }], plays }`. `plays` are yours, across all recordings.
 - `POST /compositions { title, original_artist?, musicbrainz_work_id?, genre_ids?, original_track_id? }`.
 - `PATCH /compositions/{id}`: title, original artist, work id, original track, ISWC, language, notes, and `artists` with the roles composer, songwriter, lyricist or arranger.
@@ -1616,7 +1640,7 @@ Where they apply:
 - `favorite_remixer`: `{ name, artist_id, plays }` (`artist_id` is null for a remixer who isn't a library artist);
 - `most_versions`: the song with the most versions in the library, with `composition_id`.
 
-**Smart playlists** have a `version_type` field: `eq`/`ne` a type, `empty` for no version type, `not_empty` for any.
+**Smart playlists** have a `version_type` field: `eq`/`ne` a type, `empty` for no version type, `not_empty` for any. Phase 33 adds `composition_genre` (kind `genre`): recordings whose composition has the genre or one of its sub-genres (`empty`: no composition genre), whatever the recording's own genres.
 
 **Folder templates** (library, acquisition and Inbox) know these placeholders:
 - `{version_type}`: empty for originals, so a `{version_type}/` folder disappears;
@@ -1624,7 +1648,9 @@ Where they apply:
 
 Inbox routing rules can match `version_type`, for example to send nightcore edits to their own library. By default recordings are filed by their performing artist and release, never copied into several folders.
 
-**Settings group `versions`** (`metadata.edit`): `{ "enabled": true, "use_musicbrainz": true, "tempo_detection": true, "type_auto_confirm": 0.8, "auto_confirm": 0.9, "review_floor": 0.5, "max_title_group": 30 }`. Version types written in titles count as confirmed from `type_auto_confirm`; source titles (0.75) and weaker evidence wait for review.
+**Settings group `versions`** (`metadata.edit`): `{ "enabled": true, "use_musicbrainz": true, "tempo_detection": true, "type_auto_confirm": 0.8, "auto_confirm": 0.9, "review_floor": 0.5, "max_title_group": 30, "audio_matches_per_run": 40 }`. Version types written in titles count as confirmed from `type_auto_confirm`; source titles (0.75) and weaker evidence wait for review. `audio_matches_per_run` (0–1000, Phase 33): how many pairs each pass compares by sound (with `tempo_detection`; 0 turns it off).
+
+**Version types from modules** (Phase 33): see Modules → "Version types from modules".
 
 ## Modules ✅
 
@@ -1675,7 +1701,10 @@ A Module is `{ id, name, description, author, license, homepage, repository, ver
 **Data from modules** (also for API keys with the matching scope):
 - `POST /inbox/uploads` multipart `file`, optional `batch` (a folder name; files of one album share it; default `upload-<module id or user name>`) and `complete` (default `true`: writes the batch's marker file when the Inbox waits for one) (`inbox.upload`; modules: `inbox:upload`; API keys: `inbox:write`) → `201 { path, batch, size_bytes, sha256, readiness, complete }`. The file is streamed into a hidden temporary file inside the inbox folder and moved to `<inbox>/<batch>/` without replacing anything (`name (2).flac`…); the Inbox then processes it like any file in its folder. `409` while the Inbox is off; `422` for a type the Inbox doesn't import, an empty file, more than 2 GB, or an unsafe batch name.
 - `PUT /tracks/{id}/analysis/module` body `{ bpm? (20–400), key? (A–G with # or b), mode? (major | minor), energy?, danceability?, valence?, acousticness?, instrumentalness?, speechiness?, confidence? (each 0–1), loudness_lufs? (−70–10), labels? (up to 20, 1–60 characters), extra? (up to 20 named text, number or boolean values) }` (modules granted `analysis:write` only; `403` for anyone else) → `{ module_id, module, module_version, values, conflicts: [{ field, module, sonara }], updated_at }`. It replaces that module's previous result for the track. `DELETE` the same path → `204`.
+- `PUT /tracks/{id}/version-types/module { types: [{ slug, confidence (0–1), evidence? (≤ 300) }] }` (up to 10; modules granted `versions:write` only, scope `versions:write`; `403` for anyone else) → the track's assignments `[{ slug, status, origin, confidence, evidence, sources, module_id }]`. It replaces what the module said about the track before. Each type must be active (`422`). The module's word is kept as its source on the assignment (origin `module`): confirmed from `type_auto_confirm`, a suggestion below it; a person's decision (or a rejection) is never changed. `DELETE` the same path withdraws everything the module said about the track → `204`.
 - `GET /tracks/{id}/analysis/modules` (`library.view`) → `{ items: [same shape] }`. Sonara's own analysis is never changed and stays what Sonara uses; `conflicts` lists where a module's bpm (more than 2 apart), key, mode, energy or danceability (more than 0.15) or loudness (more than 1.5 LU) differs from it. Results stay when a module is removed, unless its data is removed too.
+
+**Version types from modules** (Phase 33). A manifest's `version_types: [{ slug, name, description?, category (edit | performance | arrangement | derivative | release | other), same_performance?, keywords? }]` (up to 20; slug 2–32 of `[a-z0-9_]` starting with a letter; keywords as for administrators' types) needs the permission `versions:write`. The types exist while the module is enabled and the permission granted (`active: true`); switched off, the permission revoked, a type no longer declared, or the module removed without its data: the type stays with its assignments but is inactive. Removing the module with its data deletes its types (their assignments with them; recordings stay) and withdraws its suggestions on other types. A slug Sonara already has (built-in, an administrator's or another module's) isn't taken over: the module's type is skipped and its log says so. Suggesting types for tracks: `PUT /tracks/{id}/version-types/module` above.
 
 **The module directories** (`GET /modules/registry`) → `{ configured, server_version, directories: [Directory], modules: [Entry] }`.
 - A Directory is `{ kind (registry | official | community), configured, url, name, verified, signature_required, fetched_at, error, module_count, theme_count, template_count, skipped: [{ position, id, problems }], newer }`: the Sonara registry (`SONARA_REGISTRY_URL`) first, then the older official and community directories. An id an earlier directory lists is reported in a later one's `skipped` and ignored. `newer` counts the registry entries whose type or template kind this version of Sonara doesn't know (a newer Sonara's, such as a new template kind): they are left out without being reported as unreadable.

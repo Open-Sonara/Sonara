@@ -618,6 +618,8 @@ export interface ApiTrack {
   segment?: TrackSegment | null;
   /** Phase 31: whether the file can be read now. Absent on servers that store everything locally. */
   availability?: Availability;
+  /** Phase 33: the title where the file came from (a video title), when it differs from the title. */
+  source_title?: string | null;
 }
 
 export interface TrackLoudness {
@@ -3444,6 +3446,20 @@ export interface VersionType {
   builtin: boolean;
   browsable: boolean;
   track_count: number;
+  /** Phase 33: words that name a custom or module type in titles. */
+  keywords?: string[];
+  /** Phase 33: the module that registered the type. */
+  module_id?: string | null;
+  /** Phase 33: false while that module is switched off or removed (kept, but not offered). */
+  active?: boolean;
+}
+
+/** Phase 33: one source that agreed on a version type. */
+export interface VersionEvidence {
+  origin: "title" | "source_title" | "tags" | "musicbrainz" | "provider" | "audio" | "module" | (string & {});
+  confidence: number;
+  evidence?: string | null;
+  module_id?: string | null;
 }
 
 export interface TrackVersionType {
@@ -3452,6 +3468,17 @@ export interface TrackVersionType {
   origin: string;
   confidence: number | null;
   evidence: unknown;
+  /** Phase 33: every source that agreed, best first. */
+  sources?: VersionEvidence[];
+  module_id?: string | null;
+}
+
+/** Phase 33: something Sonara measured between two recordings. */
+export interface Similarity {
+  method: "fingerprint" | "tempo" | "fp_adjusted" | (string & {});
+  score: number;
+  details: Record<string, unknown>;
+  computed_at: string;
 }
 
 export interface RecordingCredit {
@@ -3484,6 +3511,23 @@ export interface Relationship {
   related_track: ApiTrack | null;
   track: ApiTrack | null;
   created_at: string;
+  similarity?: Similarity[];
+}
+
+export interface GenreSuggestion {
+  id: string;
+  name: string;
+  slug: string;
+  reason: "original_recording" | "version_type" | (string & {});
+  confidence: number;
+  evidence: string | null;
+}
+
+export interface VersionCompare {
+  track_id: string;
+  other_id: string;
+  similarity: Similarity[];
+  relationships: Relationship[];
 }
 
 export interface TrackVersions {
@@ -3492,10 +3536,14 @@ export interface TrackVersions {
   credits: RecordingCredit[];
   credits_locked: boolean;
   compositions: Relationship[];
-  derived_from: { relationship: Relationship; track: ApiTrack | null }[];
-  derivatives: { relationship: Relationship; track: ApiTrack | null }[];
-  other_versions: { track: ApiTrack; types: string[]; relation: "original" | "version" | (string & {}); status: string; relationship_id: string | null; confidence: number | null }[];
+  derived_from: { relationship: Relationship; track: ApiTrack | null; similarity?: Similarity[] }[];
+  derivatives: { relationship: Relationship; track: ApiTrack | null; similarity?: Similarity[] }[];
+  other_versions: { track: ApiTrack; types: string[]; relation: "original" | "version" | (string & {}); status: string; relationship_id: string | null; confidence: number | null; similarity?: Similarity[] }[];
   original: { track: ApiTrack | null; missing: boolean; title: string | null; artist: string | null };
+  /** Phase 33: where the recording came from, and genres suggested from its relationships. */
+  source_title?: string | null;
+  source_description?: string | null;
+  genre_suggestions?: GenreSuggestion[];
 }
 
 export interface CompositionDetail extends CompositionRef {
@@ -3535,6 +3583,8 @@ export interface VersionsSettings {
   auto_confirm: number;
   review_floor: number;
   max_title_group: number;
+  /** Phase 33: pairs compared by sound each pass (0: off). */
+  audio_matches_per_run?: number;
 }
 
 export interface CompositionStat {

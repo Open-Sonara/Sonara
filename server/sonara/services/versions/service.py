@@ -57,6 +57,14 @@ DERIVED_CATEGORIES = ("edit", "release", "derivative")
 INDEPENDENT_CATEGORIES = ("performance", "arrangement")
 SPEED_TYPES = {"nightcore", "daycore", "sped_up", "slowed", "slowed_reverb"}
 _PITCH = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
+# Phase 33: evidence that doesn't come from text (titles, tags, artist names). A link needs at least one of these
+# (or a person) to be confirmed automatically; text alone stays a suggestion (spec §48.6).
+INDEPENDENT_EVIDENCE = ("fingerprint", "tempo", "audio", "isrc", "musicbrainz_recording")
+STRONG_EVIDENCE = ("same_artist", "original_artist_named", *INDEPENDENT_EVIDENCE)
+# Where automatic version types come from; ``audio`` types are proposed by relate(), ``module`` ones by modules.
+DETECTED_ORIGINS = ("title", "source_title", "tags", "musicbrainz", "provider")
+# Sources that can only suggest a version type, never confirm it.
+WEAK_ORIGINS = ("provider", "audio")
 
 
 def config(db: Session) -> Any:
@@ -91,8 +99,16 @@ def _slug(value: str) -> str:
     return slug
 
 
+def _keywords(values: list[str] | None) -> list[str]:
+    try:
+        return detect.clean_keywords(values or [])
+    except ValueError as exc:
+        raise ValidationFailed({"keywords": [str(exc)]}) from exc
+
+
 def create_type(db: Session, user: User | None, *, slug: str | None, name: str, description: str | None,
-                category: str, same_performance: bool, module_id: str | None = None) -> RecordingVersionType:  # fmt: skip
+                category: str, same_performance: bool, module_id: str | None = None,
+                keywords: list[str] | None = None) -> RecordingVersionType:  # fmt: skip
     value = _slug(slug or name)
     if db.get(RecordingVersionType, value) is not None:
         raise ValidationFailed({"slug": ["a version type with this name already exists"]})
@@ -100,10 +116,32 @@ def create_type(db: Session, user: User | None, *, slug: str | None, name: str, 
         raise ValidationFailed({"category": [f"one of {', '.join(CATEGORIES)}"]})
     row = RecordingVersionType(slug=value, name=name.strip()[:60], description=(description or None),
                                category=category, same_performance=same_performance, builtin=False, position=1000,
-                               module_id=module_id, created_by_id=user.id if user else None)  # fmt: skip
+                               module_id=module_id, created_by_id=user.id if user else None,
+                               keywords=_keywords(keywords))  # fmt: skip
     db.add(row)
     db.flush()
+    if row.keywords:
+        _redetect_keywords(db, row.keywords)
     return row
+
+
+def _redetect_keywords(db: Session, keywords: list[str]) -> None:
+    """Titles that mention new keywords get their versions detected again (bounded to the first 5000 matches)."""
+    pattern = detect.keyword_pattern(keywords)
+    if pattern is None:
+        return
+    likes = [Track.title.ilike(f"%{k}%") for k in keywords] + [
+        Track.source_title.ilike(f"%{k}%") for k in keywords
+    ]
+    ids = [t for t, title, source in db.execute(select(Track.id, Track.title, Track.source_title).where(or_(*likes))
+                                               .limit(5000))
+           if pattern.search(title or "") or pattern.search(source or "")]  # fmt: skip
+    request_detection(db, ids)
+
+
+def detection_rules(types: dict[str, RecordingVersionType]) -> detect.Rules:
+    """Keyword rules of the active custom and module types (built-in types have their own patterns)."""
+    return detect.keyword_rules([(t.slug, t.keywords) for t in types.values() if t.keywords and t.active])
 
 
 def get_type(db: Session, slug: str) -> RecordingVersionType:
@@ -115,6 +153,8 @@ def get_type(db: Session, slug: str) -> RecordingVersionType:
 
 def update_type(db: Session, slug: str, fields: dict[str, Any]) -> RecordingVersionType:
     row = get_type(db, slug)
+    if row.module_id is not None and set(fields) - {"browsable"}:
+        raise Conflict("This type belongs to a module: the module names it; you can hide it from browsing.")
     if fields.get("name"):
         row.name = str(fields["name"]).strip()[:60]
     if "description" in fields:
@@ -128,6 +168,24 @@ def update_type(db: Session, slug: str, fields: dict[str, Any]) -> RecordingVers
             row.category = fields["category"]
         if fields.get("same_performance") is not None:
             row.same_performance = bool(fields["same_performance"])
+        if fields.get("keywords") is not None:
+            added = [
+                k
+                for k in _keywords(fields["keywords"])
+                if k.casefold() not in {x.casefold() for x in row.keywords}
+            ]
+            removed = bool(
+                set(map(str.casefold, row.keywords)) - set(map(str.casefold, _keywords(fields["keywords"])))
+            )
+            row.keywords = _keywords(fields["keywords"])
+            if added:
+                _redetect_keywords(db, added)
+            if removed:  # recordings detected by a removed keyword lose the type on their next detection
+                request_detection(db, list(db.scalars(select(RecordingVersionAssignment.track_id).where(
+                    RecordingVersionAssignment.version_slug == row.slug,
+                    RecordingVersionAssignment.origin.in_(DETECTED_ORIGINS)).limit(5000))))  # fmt: skip
+    elif fields.get("keywords"):
+        raise ValidationFailed({"keywords": ["built-in types have their own patterns"]})
     db.flush()
     return row
 
@@ -136,6 +194,10 @@ def delete_type(db: Session, slug: str) -> None:
     row = get_type(db, slug)
     if row.builtin:
         raise Conflict("Built-in version types can't be deleted; hide them from browsing instead.")
+    if row.module_id is not None and row.active:
+        raise Conflict(
+            "This type belongs to a module that is switched on; switch the module off or remove it first."
+        )
     db.delete(row)  # assignments go with it; recordings stay
     db.flush()
 
@@ -219,28 +281,82 @@ def _tags(track: Track) -> dict[str, Any]:
     return dict(audio.tags_raw or {}) if audio is not None else {}
 
 
-def _upsert_types(db: Session, track: Track, found: list[detect.Detection], cfg: Any) -> None:
-    known = types_map(db)
+def _entry(
+    origin: str, confidence: float, evidence: str | None, module_id: str | None = None
+) -> dict[str, Any]:
+    out: dict[str, Any] = {"origin": origin, "confidence": round(float(confidence), 3)}
+    if evidence:
+        out["evidence"] = evidence[:300]
+    if module_id:
+        out["module_id"] = module_id
+    return out
+
+
+def _row_sources(row: RecordingVersionAssignment) -> list[dict[str, Any]]:
+    """A row's sources (rows from before Phase 33 that have none count their one known source)."""
+    if row.sources:
+        return [dict(e) for e in row.sources if isinstance(e, dict) and e.get("origin")]
+    if row.origin == "user":
+        return []
+    return [_entry(row.origin, row.confidence, row.evidence, row.module_id)]
+
+
+def apply_sources(db: Session, track_id: uuid.UUID, slug: str, entries: list[dict[str, Any]], *,
+                  replaces: Any, cfg: Any, row: RecordingVersionAssignment | None = None,
+                  lookup: bool = True) -> RecordingVersionAssignment | None:  # fmt: skip
+    """Merge one writer's evidence for a version type into the assignment (every agreeing source is kept, best
+    first). ``replaces(entry)`` says which of the stored entries belong to this writer (they're replaced by
+    ``entries``). A person's decision (origin ``user``, or rejected) is never changed. A row left without sources is
+    removed; one whose only sources are weak (Last.fm tags, audio) or below ``type_auto_confirm`` is a suggestion."""
+    if row is None and lookup:
+        row = db.get(RecordingVersionAssignment, (track_id, slug))
+    if row is not None and (row.origin == "user" or row.status == "rejected"):
+        return row
+    kept = [e for e in (_row_sources(row) if row is not None else []) if not replaces(e)]
+    best_per: dict[tuple[str, str | None], dict[str, Any]] = {}
+    for e in [*kept, *entries]:
+        key = (str(e["origin"]), e.get("module_id"))
+        if key not in best_per or float(e["confidence"]) > float(best_per[key]["confidence"]):
+            best_per[key] = e
+    merged = sorted(best_per.values(), key=lambda e: -float(e["confidence"]))
+    if not merged:
+        if row is not None:
+            db.delete(row)
+        return None
+    best = merged[0]
+    confident = any(float(e["confidence"]) >= cfg.type_auto_confirm and e["origin"] not in WEAK_ORIGINS
+                    for e in merged)  # fmt: skip
+    module = next((e.get("module_id") for e in merged if e.get("module_id")), None)
+    if row is None:
+        row = RecordingVersionAssignment(track_id=track_id, version_slug=slug,
+                                         status="confirmed" if confident else "suggested", origin=best["origin"],
+                                         confidence=float(best["confidence"]), evidence=best.get("evidence"),
+                                         sources=merged, module_id=module)  # fmt: skip
+        db.add(row)
+    else:
+        row.sources, row.origin, row.confidence = merged, best["origin"], float(best["confidence"])
+        row.evidence, row.module_id = best.get("evidence"), module
+        row.status = "confirmed" if confident else "suggested"
+    return row
+
+
+def _upsert_types(db: Session, track: Track, found: list[detect.Detection], cfg: Any,
+                  known: dict[str, RecordingVersionType] | None = None, *,
+                  refreshed: tuple[str, ...] = ("title", "source_title", "tags", "provider")) -> None:  # fmt: skip
+    """Store what detection found. ``refreshed``: the origins this run looked at; their old entries are replaced (an
+    origin that wasn't looked at, such as MusicBrainz without the network, keeps its entries)."""
+    known = known if known is not None else types_map(db)
     rows = {r.version_slug: r for r in db.scalars(select(RecordingVersionAssignment)
                                                   .where(RecordingVersionAssignment.track_id == track.id))}  # fmt: skip
-    best: dict[str, detect.Detection] = {}
+    entries: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for d in found:
-        if d.slug in known and (d.slug not in best or d.confidence > best[d.slug].confidence):
-            best[d.slug] = d
-    for slug, d in best.items():
-        row = rows.get(slug)
-        status = "confirmed" if d.confidence >= cfg.type_auto_confirm else "suggested"
-        if row is None:
-            db.add(RecordingVersionAssignment(track_id=track.id, version_slug=slug, status=status, origin=d.origin,
-                                              confidence=d.confidence, evidence=d.evidence))  # fmt: skip
-        elif row.origin not in ("user", "module") and row.status != "rejected":
-            row.confidence, row.evidence, row.origin = max(row.confidence, d.confidence), d.evidence, d.origin
-            if row.status == "suggested" and status == "confirmed":
-                row.status = "confirmed"
-    # Automatic types that are no longer found (the title was corrected) go; people's decisions stay.
-    for slug, row in rows.items():
-        if slug not in best and row.origin in ("title", "source_title", "tags") and row.status != "rejected":
-            db.delete(row)
+        kind = known.get(d.slug)
+        if kind is not None and kind.active:
+            entries[d.slug].append(_entry(d.origin, d.confidence, d.evidence))
+    # Assignments of inactive types (a module that's switched off) are kept as they are until it's back.
+    for slug in set(entries) | {s for s in rows if s in known and known[s].active}:
+        apply_sources(db, track.id, slug, entries.get(slug, []), cfg=cfg, row=rows.get(slug), lookup=False,
+                      replaces=lambda e: e.get("origin") in refreshed)  # fmt: skip
     db.flush()
 
 
@@ -281,33 +397,67 @@ def _upsert_credits(db: Session, track: Track, hints: list[detect.CreditHint]) -
     return added
 
 
-def detect_track(db: Session, track: Track, *, cfg: Any | None = None, network: bool = False) -> Summary:
+def _provider_detections(db: Session, track: Track) -> list[detect.Detection]:
+    """Last.fm tags of the recording itself (not artist tags) as weak evidence (Phase 33)."""
+    from sonara.models import TrackSource
+
+    values = db.scalar(select(TrackSource.values).where(TrackSource.track_id == track.id,
+                                                        TrackSource.source == "lastfm"))  # fmt: skip
+    if not isinstance(values, dict) or values.get("tag_scope") not in (None, "track"):
+        return []
+    return detect.from_provider_tags([str(t) for t in values.get("tags") or []][:30])
+
+
+def _description_hints(track: Track) -> list[detect.CreditHint]:
+    """The original artist an edit upload's description names ("Original: Artist - Song"), read again on each
+    detection from the kept source description (Phase 33)."""
+    if not track.source_title or not track.source_description:
+        return []
+    from sonara.services.versions import upload_source
+
+    found = upload_source.from_upload(track.source_title, track.source_description, None)
+    if found is None or not found.artist or found.evidence != "description":
+        return []
+    return [detect.CreditHint(found.artist, "original_artist", "source description")]
+
+
+def detect_track(db: Session, track: Track, *, cfg: Any | None = None, network: bool = False,
+                 audio: Any | None = None) -> Summary:  # fmt: skip
     """Detect version types, credits and relationships of one track (local evidence; MusicBrainz with
-    ``network``). Safe to run again: it only refreshes automatic results."""
+    ``network``; tempo- and pitch-adjusted audio comparisons with an ``audio`` budget, in the background pass).
+    Safe to run again: it only refreshes automatic results."""
     cfg = cfg or config(db)
     watch = _watching_originals(db)
     was_missing = watch and _original_missing(db, track) is not None
+    known = types_map(db)
+    extra = detection_rules(known)
     found: list[detect.Detection] = []
     hints: list[detect.CreditHint] = []
-    parsed = detect.parse(track.title, origin="title")
+    parsed = detect.parse(track.title, origin="title", extra=extra)
     found += parsed.versions
     hints += parsed.credits
     if track.source_title and track.source_title != track.title:
-        source = detect.parse(track.source_title, origin="source_title")
+        source = detect.parse(track.source_title, origin="source_title", extra=extra)
         found += source.versions
         hints += source.credits
-    tagged = detect.from_tags(_tags(track))
+    tagged = detect.from_tags(_tags(track), extra=extra)
     found += tagged.versions
     hints += tagged.credits
+    found += _provider_detections(db, track)
+    hints += _description_hints(track)
+    refreshed: tuple[str, ...] = ("title", "source_title", "tags", "provider")
     if network and cfg.use_musicbrainz and track.musicbrainz_recording_id:
         mb = musicbrainz_relations(db, track)
         found += mb.versions
         hints += mb.credits
+        refreshed = (*refreshed, "musicbrainz")
     track.title_key = parsed.key or None
-    _upsert_types(db, track, found, cfg)
+    _upsert_types(db, track, found, cfg, known, refreshed=refreshed)
     credits = _upsert_credits(db, track, hints)
-    relationships = relate(db, track, cfg)
-    track.versions_checked_at = utcnow()
+    relationships = relate(db, track, cfg, audio=audio)
+    _suggest_type_genres(db, track)
+    if audio is None or track.id not in audio.deferred:
+        track.versions_checked_at = utcnow()  # deferred audio comparisons keep it due for the next pass
     db.flush()
     if watch and not was_missing:
         _announce_original_missing(db, track)
@@ -391,7 +541,28 @@ def musicbrainz_relations(db: Session, track: Track) -> MbResult:
         composition = _composition_for_work(db, work)
         _link(db, track.id, composition_id=composition.id, confidence=detect.MUSICBRAINZ, method="musicbrainz",
               evidence={"musicbrainz_work_id": work["id"]}, status="confirmed", origin="musicbrainz")  # fmt: skip
+    musicbrainz_parents(db, track, parsed["recordings"])
     return out
+
+
+def musicbrainz_parents(db: Session, track: Track, links: list[dict[str, str]]) -> int:
+    """MusicBrainz says this recording is a remix, an edit, a DJ-mix or a mash-up of other recordings: each of them that
+    is in the library becomes a confirmed ``derived_from`` link (a mash-up gets several). Returns the links made."""
+    made = 0
+    for link in links:
+        try:
+            target = uuid.UUID(link["id"])
+        except (KeyError, ValueError):
+            continue
+        parent = db.scalar(select(Track).where(Track.musicbrainz_recording_id == target, Track.id != track.id)
+                           .order_by(Track.added_at).limit(1))  # fmt: skip
+        if parent is None:
+            continue
+        row = _link(db, track.id, related_track_id=parent.id, confidence=detect.MUSICBRAINZ, method="musicbrainz",
+                    evidence={"musicbrainz_link": link.get("type"), "musicbrainz_recording": link["id"]},
+                    status="confirmed", origin="musicbrainz")  # fmt: skip
+        made += row is not None
+    return made
 
 
 def parse_mb_relations(data: dict[str, Any]) -> dict[str, Any]:
@@ -399,6 +570,7 @@ def parse_mb_relations(data: dict[str, Any]) -> dict[str, Any]:
     versions: set[str] = set()
     credits: list[tuple[str, str]] = []
     works: list[dict[str, Any]] = []
+    recordings: list[dict[str, str]] = []
     disambiguation = str(data.get("disambiguation") or "")
     if disambiguation:
         versions |= detect.parse(f"x ({disambiguation})").slugs
@@ -429,7 +601,13 @@ def parse_mb_relations(data: dict[str, Any]) -> dict[str, Any]:
         elif (
             target == "recording" and rtype in detect.MB_RECORDING_LINKS and rel.get("direction") == "forward"
         ):
+            # forward: this recording is the remix / edit / DJ-mix / mash-up "of" the target
             versions.add(detect.MB_RECORDING_LINKS[str(rtype)])
+            other = rel.get("recording")
+            if isinstance(other, dict) and other.get("id"):
+                recordings.append(
+                    {"id": str(other["id"]), "type": str(rtype), "title": str(other.get("title") or "")}
+                )
         elif target == "artist" and isinstance(rel.get("artist"), dict):
             role = {"remixer": "remixer", "producer": "producer", "arranger": "arranger",
                     "orchestrator": "arranger"}.get(str(rtype))  # fmt: skip
@@ -439,6 +617,7 @@ def parse_mb_relations(data: dict[str, Any]) -> dict[str, Any]:
         "versions": sorted(versions),
         "credits": [c for c in credits if c[0]],
         "works": [w for w in works if w["id"]],
+        "recordings": recordings,
     }
 
 
@@ -578,24 +757,235 @@ def _looks_original(slugs: set[str], types: dict[str, RecordingVersionType]) -> 
     return all(types[s].category == "original" for s in slugs if s in types) if slugs else True
 
 
-def relate(db: Session, track: Track, cfg: Any) -> int:
-    """Link a recording to its composition and to the recording it was made from, when the evidence allows."""
+def _anchored(track: Track) -> tuple[bool, bool]:
+    """How firmly a recording is a release of its own: (it has an ISRC or a MusicBrainz recording id, it's on an
+    album). Used to tell which of two speed-related recordings is the edit."""
+    return bool(track.isrc or track.musicbrainz_recording_id), track.album_id is not None
+
+
+def _identifier_matches(db: Session, track: Track, exclude: set[uuid.UUID], limit: int = 10) -> list[Track]:
+    """Recordings with the same ISRC or MusicBrainz recording id whose title differs (the same recording under another
+    title, a translated title, a typo); bounded."""
+    conditions = []
+    if track.isrc:
+        conditions.append(Track.isrc == track.isrc)
+    if track.musicbrainz_recording_id:
+        conditions.append(Track.musicbrainz_recording_id == track.musicbrainz_recording_id)
+    if not conditions:
+        return []
+    rows = db.scalars(select(Track).where(or_(*conditions), Track.id != track.id).order_by(Track.added_at)
+                      .limit(limit + len(exclude)))  # fmt: skip
+    return [t for t in rows if t.id not in exclude][:limit]
+
+
+def _audio_candidates(db: Session, track: Track, mine: set[str], types: dict[str, RecordingVersionType],
+                      limit: int = 20) -> list[Track]:  # fmt: skip
+    """For a same-performance edit whose title matches nothing: recordings by the same artist (or by the original
+    artist it credits) with a plausible length, to compare by sound. Bounded; never the whole library."""
+    from sonara.models import TrackArtist
+
+    if not mine or not all(types[s].same_performance for s in mine if s in types) or not track.duration_ms:
+        return []
+    names = {fold(a.name) for a in track.primary_artists}
+    names |= {fold(c.name) for c in db.scalars(select(RecordingArtistCredit).where(
+        RecordingArtistCredit.track_id == track.id, RecordingArtistCredit.role.in_(("original_artist", "performer"))))}  # fmt: skip
+    if not names:
+        return []
+    artist_ids = list(db.scalars(select(Artist.id).where(Artist.name_normalized.in_(names))))
+    if not artist_ids:
+        return []
+    if mine & detect.FASTER_EDITS:
+        low, high = 1.05, 1.6  # the original is longer
+    elif mine & detect.SLOWER_EDITS:
+        low, high = 0.6, 0.95
+    else:
+        low, high = 0.9, 1.1
+    duration = track.duration_ms
+    return list(db.scalars(
+        select(Track).join(TrackArtist, TrackArtist.track_id == Track.id)
+        .where(TrackArtist.artist_id.in_(artist_ids), TrackArtist.role == "primary", Track.id != track.id,
+               Track.duration_ms.between(int(duration * low), int(duration * high)))
+        .distinct().limit(limit)
+    ))  # fmt: skip
+
+
+def _adjusted(db: Session, track: Track, cand: Track, ratios: tuple[float | None, float | None, float | None],
+              audio: Any | None) -> dict[str, Any] | None:  # fmt: skip
+    """The tempo- or pitch-adjusted audio comparison of ``track`` (as the edit) with ``cand``: the stored result, or
+    one run now when a background budget allows. None when there's nothing to compare yet."""
+    from sonara.services.versions import audio_match
+
+    found = audio_match.stored(db, track.id, cand.id)
+    if found is None:
+        plans = audio_match.plans(*ratios)
+        if not plans or audio is None:
+            return None
+        found = audio_match.run(db, track.id, cand.id, plans, audio)
+        if found is None:
+            return None
+    score, details = found
+    if details.get("error"):
+        return None
+    return {
+        **{k: v for k, v in details.items() if k in ("transform", "ratio", "semitones", "offset_s")},
+        "score": round(score, 3),
+        "match": score >= audio_match.MATCH,
+    }
+
+
+def _work_link(db: Session, track: Track, types: dict[str, RecordingVersionType]) -> int:
+    """A MusicBrainz work id or ISWC in the file's tags names the composition: link to it (confirmed, origin
+    ``tags``), creating it — or giving the recording's automatic composition the identifier — when it's new."""
+    work, iswc = detect.work_identifiers(_tags(track))
+    if work is None and iswc is None:
+        return 0
+    target = None
+    if work is not None:
+        target = db.scalar(select(Composition).where(Composition.musicbrainz_work_id == uuid.UUID(work)))
+    if target is None and iswc is not None:
+        target = db.scalar(
+            select(Composition).where(Composition.iswc == iswc).order_by(Composition.created_at).limit(1)
+        )
+    if target is None:
+        current_id = primary_compositions(db, [track.id]).get(track.id)
+        current = db.get(Composition, current_id) if current_id else None
+        if (current is not None and current.musicbrainz_work_id is None and current.iswc in (None, iswc)
+                and current.origin == "auto"):  # fmt: skip
+            current.musicbrainz_work_id = uuid.UUID(work) if work else None
+            current.iswc = current.iswc or iswc
+            current.origin = "tags"
+            target = current
+        else:
+            parsed = detect.parse(track.title)
+            original = _looks_original(set(active_types(db, [track.id]).get(track.id, [])), types)
+            lead = track.primary_artists[0].name if track.primary_artists else None
+            target = Composition(title=(parsed.base_title or track.title)[:500],
+                                 title_normalized=track.title_key or parsed.key or detect.title_key(track.title),
+                                 musicbrainz_work_id=uuid.UUID(work) if work else None, iswc=iswc, origin="tags",
+                                 original_track_id=track.id if original else None,
+                                 original_artist_name=lead if original else None)  # fmt: skip
+            db.add(target)
+            db.flush()
+            if original and lead:
+                _composition_artist(db, target, lead, "original_artist")
+                _inherit_genres(db, target, track)
+    elif target.original_track_id is None and _looks_original(
+        set(active_types(db, [track.id]).get(track.id, [])), types
+    ):
+        target.original_track_id = track.id
+    db.flush()
+    evidence = {"musicbrainz_work_id": work} if work else {}
+    if iswc:
+        evidence["iswc"] = iswc
+    row = _link(db, track.id, composition_id=target.id, confidence=detect.MUSICBRAINZ,
+                method="work_id" if work else "iswc", evidence=evidence, status="confirmed", origin="tags")  # fmt: skip
+    if row is not None and row.reviewed_by_id is None and row.origin == "auto" and row.status != "rejected":
+        row.origin, row.method, row.evidence, row.status = (
+            "tags",
+            "work_id" if work else "iswc",
+            evidence,
+            "confirmed",
+        )
+    db.flush()
+    return 1 if row is not None else 0
+
+
+def _mashup_links(db: Session, track: Track, cfg: Any, mine: set[str], types: dict[str, RecordingVersionType],
+                  decided: set[tuple[str, Any]]) -> int:  # fmt: skip
+    """A mashup or medley names the songs it combines ("A x B", "A vs. B", "A / B"): suggest a link to each song's
+    recording in the library (and to its composition). Never confirmed on the title alone."""
+    keep: set[uuid.UUID] = set()
+    if mine & {"mashup", "medley"}:
+        parts = detect.mashup_parts(track.title) or detect.mashup_parts(track.source_title)
+        confidence = min(0.6, cfg.auto_confirm - 0.01)
+        for part in parts:
+            names = detect.song_of(part)
+            for name in names:
+                key = detect.title_key(name)
+                if not key or key == track.title_key:
+                    continue
+                rows = list(db.scalars(select(Track).where(Track.title_key == key, Track.id != track.id)
+                                       .order_by(Track.added_at).limit(cfg.max_title_group)))  # fmt: skip
+                kinds = known_types(db, rows)
+                originals = [r for r in rows if _looks_original(set(kinds.get(r.id, [])), types)]
+                if not originals:
+                    continue
+                others = {fold(n) for n in names if n != name}
+                parent = next(
+                    (r for r in originals if others & {fold(a.name) for a in r.primary_artists}), originals[0]
+                )
+                evidence = {"mashup_title": part[:200], "title": key}
+                if ("derived_from", parent.id) not in decided:
+                    row = _link(db, track.id, related_track_id=parent.id, confidence=confidence, method="mashup_title",
+                                evidence=evidence, status="suggested")  # fmt: skip
+                    if row is not None:
+                        keep.add(row.id)
+                composition = primary_compositions(db, [parent.id]).get(parent.id)
+                if composition is not None and ("recording_of", composition) not in decided:
+                    row = _link(db, track.id, composition_id=composition, confidence=confidence, method="mashup_title",
+                                evidence=evidence, status="suggested")  # fmt: skip
+                    if row is not None:
+                        keep.add(row.id)
+                break
+    db.execute(delete(RecordingRelationship).where(
+        RecordingRelationship.track_id == track.id, RecordingRelationship.origin == "auto",
+        RecordingRelationship.reviewed_by_id.is_(None), RecordingRelationship.method == "mashup_title",
+        RecordingRelationship.status != "rejected", RecordingRelationship.id.notin_(keep) if keep else text("true")))  # fmt: skip
+    return len(keep)
+
+
+def _speed_ratios(track: Track, cand: Track, features: dict[uuid.UUID, tuple[float | None, str | None, str | None]]
+                  ) -> tuple[float | None, float | None, float | None]:  # fmt: skip
+    """(tempo ratio, length ratio, key shift) of ``track`` over ``cand`` from the local analysis and durations."""
+    bpm_a, key_a, mode_a = features.get(track.id, (None, None, None))
+    bpm_b, key_b, mode_b = features.get(cand.id, (None, None, None))
+    ratio_bpm = (bpm_a / bpm_b) if bpm_a and bpm_b else None
+    ratio_dur = (track.duration_ms / cand.duration_ms) if track.duration_ms and cand.duration_ms else None
+    return ratio_bpm, ratio_dur, _key_shift(key_a, key_b, mode_a, mode_b)
+
+
+def text_cap(cfg: Any) -> float:
+    """The highest score text alone (titles, artist names, tags) can give a link: just below automatic confirmation."""
+    return round(float(cfg.auto_confirm) - 0.01, 3)
+
+
+def relate(db: Session, track: Track, cfg: Any, *, audio: Any | None = None) -> int:
+    """Link a recording to its composition and to the recording it was made from, when the evidence allows.
+
+    Candidates are the recordings with the same base title, plus those with the same ISRC or MusicBrainz recording id
+    and, for a same-performance edit whose title matches nothing, recordings by its artist with a plausible length.
+    Each is scored from evidence; text alone (titles, artist names) is capped below ``auto_confirm``, so a link is
+    confirmed automatically only with an independent signal: a fingerprint, a tempo or pitch relation, the audio
+    matching after undoing a speed or pitch change, the same ISRC or MusicBrainz recording, or a person."""
     if not track.title_key:
         return 0
     types = types_map(db)
     mine = set(active_types(db, [track.id]).get(track.id, []))
+    # what the recording says it is, not counting types only the audio suggested (they're re-checked below)
+    declared = mine - set(db.scalars(select(RecordingVersionAssignment.version_slug).where(
+        RecordingVersionAssignment.track_id == track.id, RecordingVersionAssignment.origin == "audio")))  # fmt: skip
     existing = _existing(db, track.id)
     decided = {(r.kind, r.composition_id or r.related_track_id) for r in existing
                if r.status == "rejected" or r.reviewed_by_id is not None or r.origin == "user"}  # fmt: skip
-    if any(r.kind == "recording_of" and r.status == "confirmed" and r.origin in ("user", "musicbrainz")
+    made = _work_link(db, track, types)
+    made += _mashup_links(db, track, cfg, mine, types, decided)
+    if made:
+        existing = _existing(db, track.id)
+    if any(r.kind == "recording_of" and r.status == "confirmed" and r.origin in ("user", "musicbrainz", "tags")
            for r in existing):  # fmt: skip
-        return 0  # a person or MusicBrainz already said which work this is
-    candidates = list(db.scalars(select(Track).where(Track.title_key == track.title_key, Track.id != track.id)
-                                 .order_by(Track.added_at).limit(cfg.max_title_group + 1)))  # fmt: skip
+        return made  # a person, MusicBrainz or the file's own work id already said which work this is
+    by_title = list(db.scalars(select(Track).where(Track.title_key == track.title_key, Track.id != track.id)
+                               .order_by(Track.added_at).limit(cfg.max_title_group + 1)))  # fmt: skip
+    generic = len(by_title) > cfg.max_title_group
+    titled = {c.id for c in by_title}
+    candidates = by_title + _identifier_matches(db, track, titled)
+    found_by: dict[uuid.UUID, str] = {c.id: "isrc" for c in candidates if c.id not in titled}
+    if not candidates:
+        candidates = _audio_candidates(db, track, mine, types)
+        found_by = {c.id: "audio" for c in candidates}
     if not candidates:
         _drop_stale(db, track, keep=set())
-        return 0
-    generic = len(candidates) > cfg.max_title_group
+        return made
     ids = [c.id for c in candidates]
     their_types = known_types(db, candidates)
     if _looks_original(mine, types):
@@ -608,40 +998,53 @@ def relate(db: Session, track: Track, cfg: Any) -> int:
         candidates = [c for c in candidates if _looks_original(set(their_types.get(c.id, [])), types)]
         if not candidates:
             _drop_stale(db, track, keep=set())
-            return 0
+            return made
     features = _features(db, [track.id, *ids]) if (mine & SPEED_TYPES or cfg.tempo_detection) else {}
-    prints = _fingerprints(db, [track.id, *ids]) if mine and mine <= {t for t, v in types.items()
-                                                                     if v.same_performance} else {}  # fmt: skip
+    prints = _fingerprints(db, [track.id, *ids])
     my_artists = {fold(a.name) for a in track.primary_artists}
     named = {fold(c.name) for c in db.scalars(select(RecordingArtistCredit).where(
         RecordingArtistCredit.track_id == track.id, RecordingArtistCredit.role == "original_artist"))}  # fmt: skip
     independent = any(types[s].category in INDEPENDENT_CATEGORIES for s in mine if s in types)
+    same_performance = all(types[s].same_performance for s in mine if s in types)
+    same_kinds = {t for t, v in types.items() if v.same_performance}
+    audio_types: dict[str, dict[str, Any]] = {}
 
     scored: list[tuple[float, Track, dict[str, Any], bool]] = []
     for cand in candidates:
         theirs = set(their_types.get(cand.id, []))
         their_artists = {fold(a.name) for a in cand.primary_artists}
-        evidence: dict[str, Any] = {"title": track.title_key}
-        score = 0.45
+        theirs_independent = any(types[s].category in INDEPENDENT_CATEGORIES for s in theirs if s in types)
+        if cand.id in found_by:
+            evidence: dict[str, Any] = {"found_by": found_by[cand.id]}
+            score = 0.3
+        else:
+            evidence = {"title": track.title_key}
+            score = 0.45
         if my_artists & their_artists:
             score += 0.3
             evidence["same_artist"] = True
         if named & their_artists:
             score += 0.4
             evidence["original_artist_named"] = sorted(named & their_artists)
-        if (mine | theirs) & SPEED_TYPES and track.id in features and cand.id in features:
-            bpm_a, key_a, mode_a = features[track.id]
-            bpm_b, key_b, mode_b = features[cand.id]
-            ratio_bpm = (bpm_a / bpm_b) if bpm_a and bpm_b else None
-            ratio_dur = (
-                (track.duration_ms / cand.duration_ms) if track.duration_ms and cand.duration_ms else None
-            )
-            tempo = detect.tempo_relation(
-                ratio_bpm, ratio_dur, _key_shift(key_a, key_b, mode_a, mode_b), mine
-            )
+        if track.isrc and cand.isrc == track.isrc:
+            score += 0.45
+            evidence["isrc"] = track.isrc
+        if track.musicbrainz_recording_id and cand.musicbrainz_recording_id == track.musicbrainz_recording_id:
+            score += 0.45
+            evidence["musicbrainz_recording"] = str(track.musicbrainz_recording_id)
+        ratios = _speed_ratios(track, cand, features)
+        speed_related = (mine | theirs) & SPEED_TYPES or not (mine | theirs)
+        if (
+            speed_related
+            and not independent
+            and not theirs_independent
+            and track.id in features
+            and cand.id in features
+        ):
+            tempo = detect.tempo_relation(*ratios, declared)
             if tempo is not None:
                 score += 0.25 * tempo[1]
-                evidence["tempo"] = {"kind": tempo[0], "bpm_ratio": ratio_bpm, "duration_ratio": ratio_dur}
+                evidence["tempo"] = {"kind": tempo[0], "bpm_ratio": ratios[0], "duration_ratio": ratios[1]}
                 _similarity(db, track.id, cand.id, "tempo", tempo[1], evidence["tempo"])
         if track.id in prints and cand.id in prints:
             from sonara.services.analysis import fingerprint as fp
@@ -651,20 +1054,62 @@ def relate(db: Session, track: Track, cfg: Any) -> int:
             if sim >= 0.85:
                 score += 0.3
                 evidence["fingerprint"] = round(sim, 3)
+        # the candidate is the original or a same-performance edit
+        edits_only = not (theirs - {"original"}) - same_kinds
+        comparable = (
+            cfg.tempo_detection
+            and same_performance
+            and edits_only
+            and not independent
+            and not theirs_independent
+        )
+        if comparable and "fingerprint" not in evidence:
+            adjusted = _adjusted(db, track, cand, ratios, audio)
+            if adjusted is not None and adjusted["match"]:
+                score += 0.45  # the same performance once the speed or pitch change is undone
+                evidence["audio"] = adjusted
+        kind = (evidence.get("audio") or {}).get("transform")
+        speed_evidence = ("audio" in evidence and kind != "pitch") or "tempo" in evidence
+        both_originals = _looks_original(mine, types) and _looks_original(theirs, types)
+        if speed_evidence and both_originals and _anchored(track) > _anchored(cand):
+            # The other one is a speed-changed edit of this release: it links itself to this one (and this one
+            # defines the composition), so it's asked to look again rather than being linked from here.
+            request_detection(db, [cand.id])
+            continue
+        if "audio" in evidence or "tempo" in evidence:
+            from sonara.services.versions import audio_match
+
+            if kind:
+                slug = audio_match.kind_of(
+                    audio_match.Transform(kind, float(evidence["audio"].get("ratio") or 1))
+                )
+            else:
+                slug = evidence["tempo"]["kind"]
+            # the other one is the release (it has an ISRC or MusicBrainz id, or it's on an album)
+            release = _looks_original(theirs, types) and _anchored(cand) > _anchored(track)
+            if slug and slug in types and types[slug].active and release and not declared & SPEED_TYPES:
+                strength = 0.65 if "audio" in evidence else 0.55
+                audio_types[slug] = _entry("audio", strength, f"Compared by sound with “{cand.title}”"[:300])
         if not _looks_original(theirs, types) and _looks_original(mine, types):
             score -= 0.1  # the candidate is itself a version; this one looks like the original
         elif _looks_original(theirs, types) and not _looks_original(mine, types):
             score += 0.05
-        strong = {"same_artist", "original_artist_named", "tempo", "fingerprint"} & set(evidence)
-        if not strong:
+        if not set(STRONG_EVIDENCE) & set(evidence):
             # Only the title is shared: someone else's song with the same name, unless this says it is a cover
             # (or another independent performance) — then it is worth a look, never more.
             if not independent:
                 continue
             score = min(score, cfg.review_floor)
-        if generic:
+        if not set(INDEPENDENT_EVIDENCE) & set(evidence):
+            score = min(score, text_cap(cfg))  # keywords and names alone never confirm a link (spec §48.6)
+            evidence["text_only"] = True
+        if generic and cand.id in titled:
             score = min(score, 0.6)
         scored.append((min(score, 0.98), cand, evidence, _looks_original(theirs, types)))
+    _apply_audio_types(db, track, audio_types, cfg)
+    heard = bool(audio_types) and not declared & set(audio_types)  # the type comes from the audio alone
+    if audio_types:
+        mine |= set(audio_types)
     # Prefer an original; join another version only when it already belongs to a composition (a composition is
     # never made from a version that may still find its original).
     eligible = [s for s in scored if s[0] >= cfg.review_floor]
@@ -676,13 +1121,12 @@ def relate(db: Session, track: Track, cfg: Any) -> int:
         versions_ok = [s for s in eligible if s[1].id in joined]
         if not versions_ok:
             _drop_stale(db, track, keep=set())
-            return 0
+            return made
         pick = max(versions_ok, key=lambda s: s[0])
     score, original, evidence, _ = pick
     status = "confirmed" if score >= cfg.auto_confirm else "suggested"
     composition = _composition_of(db, original, types)
     keep: set[uuid.UUID] = set()
-    made = 0
     if ("recording_of", composition.id) not in decided:
         row = _link(db, track.id, composition_id=composition.id, confidence=score, method="title", evidence=evidence,
                     status=status)  # fmt: skip
@@ -692,15 +1136,29 @@ def relate(db: Session, track: Track, cfg: Any) -> int:
     derived = mine and all(types[s].category in DERIVED_CATEGORIES for s in mine if s in types) and \
         "medley" not in mine and _looks_original(set(their_types.get(original.id, [])), types)  # fmt: skip
     if derived and ("derived_from", original.id) not in decided:
+        # which of the two is the edit is only inferred when the audio alone says it's one: suggest, don't confirm
         row = _link(db, track.id, related_track_id=original.id, confidence=score, method="title", evidence=evidence,
-                    status=status)  # fmt: skip
+                    status="suggested" if heard else status)  # fmt: skip
         if row is not None:
             keep.add(row.id)
             made += 1
             if row.status == "confirmed":
                 _performance_credits(db, track, original, types, mine)
+                _suggest_original_genres(db, track, original, types, mine)
     _drop_stale(db, track, keep=keep)
     return made
+
+
+def _apply_audio_types(db: Session, track: Track, proposals: dict[str, dict[str, Any]], cfg: Any) -> None:
+    """Version types the audio points to (a recording 25 % faster with the pitch raised is a nightcore edit): kept as
+    suggestions with origin ``audio`` (Phase 33); ones the audio no longer supports lose that source."""
+    current = set(db.scalars(select(RecordingVersionAssignment.version_slug).where(
+        RecordingVersionAssignment.track_id == track.id,
+        RecordingVersionAssignment.sources.contains([{"origin": "audio"}]))))  # fmt: skip
+    for slug in set(proposals) | current:
+        apply_sources(db, track.id, slug, [proposals[slug]] if slug in proposals else [], cfg=cfg,
+                      replaces=lambda e: e.get("origin") == "audio")  # fmt: skip
+    db.flush()
 
 
 def _composition_of(db: Session, track: Track, types: dict[str, RecordingVersionType]) -> Composition:
@@ -737,6 +1195,131 @@ def _inherit_genres(db: Session, composition: Composition, track: Track) -> None
             db.add(CompositionGenre(composition_id=composition.id, genre_id=genre.id, source="original_recording",
                                     confidence=0.8))  # fmt: skip
     db.flush()
+
+
+# Genres a version type implies, by genre key (only genres that exist in the library are suggested; none are created).
+TYPE_GENRES: dict[str, tuple[str, ...]] = {"orchestral": ("classical", "orchestral"), "piano": ("classical", "instrumental"),
+                                           "music_box": ("instrumental",), "lofi": ("lofi",), "chiptune": ("chiptune",)}  # fmt: skip
+
+
+def _offer_genres(
+    db: Session, track_id: uuid.UUID, genre_ids: list[uuid.UUID], reason: str, evidence: str
+) -> None:
+    """Add genre suggestions the track doesn't have yet (nothing already accepted, dismissed or suggested)."""
+    from sonara.models import TrackGenreSuggestion
+    from sonara.services.metadata import genres as genre_service
+
+    have = {g.id for g, _, _ in genre_service.track_genres(db, [track_id]).get(track_id, [])}
+    seen = set(
+        db.scalars(select(TrackGenreSuggestion.genre_id).where(TrackGenreSuggestion.track_id == track_id))
+    )
+    for genre_id in dict.fromkeys(genre_ids):
+        if genre_id not in have and genre_id not in seen:
+            db.add(TrackGenreSuggestion(track_id=track_id, genre_id=genre_id, reason=reason, confidence=0.4,
+                                        evidence=evidence[:300]))  # fmt: skip
+    db.flush()
+
+
+def _suggest_type_genres(db: Session, track: Track) -> None:
+    """Genres the recording's version types imply (a piano arrangement: Classical or Instrumental; a lo-fi
+    adaptation: Lo-fi), as suggestions; pending ones whose type went are withdrawn."""
+    from sonara.models import TrackGenreSuggestion
+    from sonara.services.metadata.genres import GenreIndex
+
+    slugs = [s for s in active_types(db, [track.id]).get(track.id, []) if s in TYPE_GENRES]
+    wanted: dict[uuid.UUID, str] = {}
+    if slugs:
+        index = GenreIndex.load(db)
+        for slug in slugs:
+            for key in TYPE_GENRES[slug]:
+                genre_id = index.keys.get(key)
+                if genre_id is not None:
+                    wanted.setdefault(genre_id, slug)
+    db.execute(delete(TrackGenreSuggestion).where(
+        TrackGenreSuggestion.track_id == track.id, TrackGenreSuggestion.reason == "version_type",
+        TrackGenreSuggestion.status == "suggested",
+        TrackGenreSuggestion.genre_id.notin_(list(wanted)) if wanted else text("true")))  # fmt: skip
+    names = types_map(db)
+    for genre_id, slug in wanted.items():
+        kind = names.get(slug)
+        _offer_genres(
+            db, track.id, [genre_id], "version_type", f"It's a {(kind.name if kind else slug).lower()}"
+        )
+
+
+def _suggest_original_genres(db: Session, track: Track, original: Track, types: dict[str, RecordingVersionType],
+                             mine: set[str]) -> None:  # fmt: skip
+    """A confirmed same-performance edit (nightcore, sped up, remaster…) may share its original's genres: suggest
+    them (low confidence; the edit's own genres are never changed)."""
+    if not mine or not all(types[s].same_performance for s in mine if s in types):
+        return
+    from sonara.services.metadata import genres as genre_service
+
+    items = genre_service.track_genres(db, [original.id]).get(original.id, [])
+    _offer_genres(
+        db,
+        track.id,
+        [g.id for g, _, _ in items[:5]],
+        "original_recording",
+        f"Genre of the original recording “{original.title}”",
+    )
+
+
+def genre_suggestions(db: Session, track_id: uuid.UUID) -> list[tuple[Genre, Any]]:
+    """Pending genre suggestions of a recording (not ones it already has)."""
+    from sonara.models import TrackGenreSuggestion
+    from sonara.services.metadata import genres as genre_service
+
+    have = {g.id for g, _, _ in genre_service.track_genres(db, [track_id]).get(track_id, [])}
+    rows = db.execute(select(Genre, TrackGenreSuggestion).join(TrackGenreSuggestion, TrackGenreSuggestion.genre_id == Genre.id)
+                      .where(TrackGenreSuggestion.track_id == track_id, TrackGenreSuggestion.status == "suggested")
+                      .order_by(TrackGenreSuggestion.confidence.desc(), Genre.name)).all()  # fmt: skip
+    return [(genre, row) for genre, row in rows if genre.id not in have]
+
+
+def decide_genre(db: Session, user: User, track: Track, genre_id: uuid.UUID, status: str) -> None:
+    """Accept (the genre is added to the track's genres, like an edit in the editor: undoable, and the genres are then
+    kept as chosen) or dismiss (never suggested again) a genre suggestion."""
+    from sonara.models import TrackGenreSuggestion
+    from sonara.services.metadata import editor
+    from sonara.services.metadata import genres as genre_service
+
+    row = db.get(TrackGenreSuggestion, (track.id, genre_id))
+    if row is None:
+        raise NotFound("Genre suggestion not found.")
+    if status not in ("accepted", "dismissed"):
+        raise ValidationFailed({"status": ["accepted or dismissed"]})
+    row.status = status
+    if status == "accepted":
+        current = [g.id for g, _, _ in genre_service.track_genres(db, [track.id]).get(track.id, [])]
+        if genre_id not in current:
+            editor.edit_one(
+                db,
+                user,
+                track,
+                {"genres": [*current, genre_id][: genre_service.MAX_GENRES_PER_TRACK]},
+                [],
+                [],
+            )
+    _review(db, user, "genres", "confirm" if status == "accepted" else "reject", track_id=track.id,
+            details={"genre_id": str(genre_id), "reason": row.reason})  # fmt: skip
+    db.flush()
+
+
+def set_source(db: Session, user: User, track: Track, fields: dict[str, Any]) -> Track:
+    """Edit where a recording came from (its source title, such as a video title, and the start of the source's
+    description). Detection reads them again; the display title doesn't change."""
+    if "source_title" in fields:
+        value = " ".join(str(fields["source_title"] or "").split())[:500]
+        track.source_title = value or None
+    if "source_description" in fields:
+        value = str(fields["source_description"] or "").strip()[:2000]
+        track.source_description = value or None
+    track.versions_checked_at = None
+    _review(db, user, "source", "edit", track_id=track.id, details={"fields": sorted(fields)})
+    _touch(db, track.id)
+    db.flush()
+    return track
 
 
 def _performance_credits(db: Session, track: Track, original: Track, types: dict[str, RecordingVersionType],
@@ -782,6 +1365,7 @@ def run_pending(*, max_tracks: int = 2000, budget_s: float = 540.0) -> dict[str,
                                                                          updated_at=Track.updated_at))  # fmt: skip
         db.commit()
         ids = list(db.scalars(select(Track.id).where(Track.versions_checked_at.is_(None)).limit(max_tracks)))
+        audio = _audio_budget(db, cfg, started + budget_s * 0.8)
     for track_id in ids:
         if time.monotonic() - started > budget_s:
             break
@@ -790,7 +1374,7 @@ def run_pending(*, max_tracks: int = 2000, budget_s: float = 540.0) -> dict[str,
             if track is None:
                 continue
             try:
-                summary = detect_track(db, track, cfg=cfg, network=network)
+                summary = detect_track(db, track, cfg=cfg, network=network, audio=audio)
             except Exception:
                 logger.exception("version detection failed", extra={"track_id": str(track_id)})
                 db.rollback()
@@ -809,6 +1393,17 @@ def run_pending(*, max_tracks: int = 2000, budget_s: float = 540.0) -> dict[str,
         with session_scope() as db:
             mark_dirty(db)  # smart playlists with version rules see the new types
     return counts
+
+
+def _audio_budget(db: Session, cfg: Any, deadline: float) -> Any | None:
+    """This pass's budget of tempo- and pitch-adjusted audio comparisons (None when they're off or FFmpeg is missing)."""
+    from sonara.services.analysis.service import deferred_roots
+    from sonara.services.versions import audio_match
+
+    if not cfg.tempo_detection or cfg.audio_matches_per_run <= 0 or not audio_match.available():
+        return None
+    return audio_match.Budget(remaining=cfg.audio_matches_per_run, deadline=deadline,
+                              blocked=set(deferred_roots(db, "analysis")))  # fmt: skip
 
 
 def musicbrainz_enabled(db: Session) -> bool:
@@ -854,6 +1449,13 @@ def set_types(db: Session, user: User, track: Track, slugs: list[str]) -> list[s
     unknown = [s for s in slugs if s not in known]
     if unknown:
         raise ValidationFailed({"types": [f"unknown version types: {', '.join(unknown)}"]})
+    has = set(db.scalars(select(RecordingVersionAssignment.version_slug).where(
+        RecordingVersionAssignment.track_id == track.id)))  # fmt: skip
+    inactive = [s for s in slugs if not known[s].active and s not in has]
+    if inactive:
+        raise ValidationFailed(
+            {"types": [f"the module behind these types is switched off: {', '.join(inactive)}"]}
+        )
     watch = _watching_originals(db)
     was_missing = watch and _original_missing(db, track) is not None
     rows = {r.version_slug: r for r in db.scalars(select(RecordingVersionAssignment)
@@ -984,8 +1586,9 @@ def review_relationship(
     if status == "confirmed" and row.kind == "derived_from" and row.related_track_id is not None:
         track, original = db.get(Track, row.track_id), db.get(Track, row.related_track_id)
         if track is not None and original is not None:
-            _performance_credits(db, track, original, types_map(db),
-                                 set(active_types(db, [track.id]).get(track.id, [])))  # fmt: skip
+            kinds = set(active_types(db, [track.id]).get(track.id, []))
+            _performance_credits(db, track, original, types_map(db), kinds)
+            _suggest_original_genres(db, track, original, types_map(db), kinds)
     _touch(db, row.track_id, row.related_track_id)
     return row
 
@@ -1233,9 +1836,17 @@ def composition_genres(db: Session, composition_id: uuid.UUID) -> list[tuple[Gen
 
 
 def search_compositions(
-    db: Session, query: str | None, *, limit: int, offset: int
+    db: Session, query: str | None, *, limit: int, offset: int, genre_id: uuid.UUID | None = None
 ) -> tuple[list[Composition], int]:
     base = select(Composition)
+    if genre_id is not None:
+        from sonara.services.metadata.genres import GenreIndex
+
+        if db.get(Genre, genre_id) is None:
+            raise NotFound("Genre not found.")
+        ids = {genre_id} | GenreIndex.load(db).descendants(genre_id)
+        base = base.where(select(CompositionGenre.composition_id).where(
+            CompositionGenre.composition_id == Composition.id, CompositionGenre.genre_id.in_(ids)).exists())  # fmt: skip
     if query:
         key = detect.title_key(query)
         base = base.where(or_(Composition.title_normalized.contains(key), func.lower(Composition.original_artist_name)
@@ -1245,3 +1856,26 @@ def search_compositions(
         db.scalars(base.order_by(Composition.title_normalized, Composition.id).limit(limit).offset(offset))
     )
     return rows, int(total)
+
+
+# --- similarity evidence (Phase 33) -----------------------------------------------------------------------------------
+
+
+def similarities(
+    db: Session, pairs: list[tuple[uuid.UUID, uuid.UUID]]
+) -> dict[frozenset[uuid.UUID], list[RecordingSimilarityScore]]:
+    """What was measured between pairs of recordings (fingerprint, tempo, adjusted audio), keyed by the pair. Failed
+    comparisons are left out."""
+    wanted = {frozenset(p) for p in pairs if p[0] != p[1]}
+    if not wanted:
+        return {}
+    ids = {i for p in wanted for i in p}
+    out: dict[frozenset[uuid.UUID], list[RecordingSimilarityScore]] = defaultdict(list)
+    rows = db.scalars(select(RecordingSimilarityScore).where(RecordingSimilarityScore.track_a_id.in_(ids),
+                                                             RecordingSimilarityScore.track_b_id.in_(ids))
+                      .order_by(RecordingSimilarityScore.method))  # fmt: skip
+    for row in rows:
+        key = frozenset((row.track_a_id, row.track_b_id))
+        if key in wanted and not (row.details or {}).get("error"):
+            out[key].append(row)
+    return dict(out)
