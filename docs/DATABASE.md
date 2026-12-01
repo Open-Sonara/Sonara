@@ -420,7 +420,8 @@ An account or endpoint plus its credentials.
 - `credential_id` (FK storage_credentials, set null; the active credential), `last_test_at`, `last_test_ok`, `created_by_id`, timestamps.
 
 ### `storage_credentials`
-- `id`, `provider_id` (FK cascade), `label`, `kind` (`static`, `env`, `file`, `none`, `module`), `state` (`pending`, `active`, `retired`; partial unique index: one active per provider).
+- `id`, `provider_id` (FK cascade), `label`, `kind` (`static`, `env`, `file`, `none`, `module`, and `gateway` since migration 0059), `state` (`pending`, `active`, `retired`; partial unique index `uq_storage_credentials_active`: one active per provider, not counting `gateway` rows since migration 0059).
+- `kind = 'gateway'` (Phase 34, migration 0059): the secret a location shares with its cloud gateway, in `secret_encrypted`; `reference = {location_id}` names the location, `key_hint` is `sha256:` and the first eight hex digits of the secret's SHA-256 (a fingerprint). A location has at most two that aren't retired (the current one and, during a rotation, the previous one; `storage_locations.options.gateway` names them). They're never the provider's own credential: not listed with it, tested or activated, and deleted with their location.
 - `access_key_encrypted`, `secret_encrypted`, `extra_encrypted` (bytea, Fernet like other credentials; `extra` is JSON: a session token, or a module adapter's secret fields).
 - `reference jsonb`: names only, never values (`{access_key_env, secret_env}` or `{access_key_file, secret_file}`); those values are read when used and never stored.
 - `key_hint` (≤ 16, the access key's last four characters), `created_by_id`, `created_at`, `activated_at`, `retired_at`, `last_used_at` (updated at most hourly). Index `(provider_id, state)`.
@@ -436,7 +437,8 @@ A place inside a provider.
 - Where: `bucket` (S3), `prefix` (normalized: no leading `/`, ends with `/` when set), `base_path` (local: absolute, inside a library base, the data folder or `SONARA_STORAGE_LOCAL_BASES`).
 - `mode` (`read_write`, `read_only`), `enabled` (default false; enabling needs a passing connection test in the last 24 hours).
 - Placement: `quota_bytes` (> 0 or null), `priority` (default 100, lower preferred), `tier` (`hot`, `warm`, `cold`, `archive`), `media_types varchar[]` (content types; empty: all), `storage_class`.
-- Streaming: `streaming_mode` (`proxied`, `direct`, `auto`), `url_expiry_s` (30–604800, default 300).
+- Streaming: `streaming_mode` (`proxied`, `direct`, `auto`, and `gateway` since migration 0059: through the location's cloud gateway, which needs `options.gateway`), `url_expiry_s` (30–604800, default 300; also the lifetime of a gateway playback token).
+- `options jsonb` (not null, default `{}`; migration 0059): settings that aren't columns. `gateway` = `{url, credential_id, previous_credential_id, max_streams_per_user}` (Phase 34): the Worker's https address, the `storage_credentials` row holding the current shared secret and the previous one still accepted during a rotation (null otherwise), and a per-user simultaneous stream limit at the gateway (0: none).
 - Limits: `max_concurrency` (1–64, default 4), `requests_per_second` (double, null: no limit), `cache_policy` (`default`, `always`, `never`), `fetch_for_analysis` (default true).
 - Costs: `pricing jsonb` (`{currency, per_gb_month, per_gb_egress, per_gb_ingress, per_1k_class_a, per_1k_class_b, minimum_storage_days}`), `thresholds jsonb` (`{monthly_cost_warning, daily_egress_gb_limit, restrict_background}`), `background_restricted`, `restricted_reason`.
 - Provider events: `event_token_hash` (SHA-256 of the token), `events_enabled`.
@@ -503,6 +505,16 @@ A local copy of a remote asset under `data_dir/cache/storage` (never scanned, ne
 
 ### `cache_policies`
 - `id`, `kind` (`frequent`, `favorites`, `playlist`, `artist`, `album`, `recent`), `enabled`, `target_id` (a playlist, artist or album), `params jsonb` (`{min_plays, days, limit, user_id}`…), `location_id` (FK cascade; null: every location), `priority`, `created_by_id`, timestamps. LRU or LFU eviction is the `storage_cache.eviction` setting; manual pins are `cache_entries.pinned`.
+
+### Cloud gateway — Phase 34 (migration 0059)
+The optional managed cloud gateway (`deploy/cloud-gateway`, `sonara.services.storage.gateway`). Migration 0059 adds `storage_locations.options` (when it isn't there yet), the `gateway` streaming mode and credential kind (CHECK constraints `ck_storage_locations_streaming_mode` and `ck_storage_credentials_kind` replaced), lets gateway credentials sit beside a provider's active credential (`uq_storage_credentials_active` now `WHERE state = 'active' AND kind <> 'gateway'`), and creates the table below. Existing rows don't change: every location keeps its streaming mode and gets `options = {}`. The downgrade sets locations streaming through a gateway back to `proxied`, removes `options.gateway`, deletes gateway credentials, restores the constraints and drops `options` when no location uses it.
+
+#### `storage_gateway_callbacks`
+A call a location's gateway made to `POST /api/v1/storage/gateway/{location}/{usage|reserve}`, kept a week so a repeated id gets the first answer and changes nothing.
+- (`location_id` FK storage_locations cascade, `callback_id` uuid) PK, `kind` (`usage`, `reserve`; check `ck_storage_gateway_callbacks_kind`), `result jsonb` (the answer given), `received_at`. Index `ix_storage_gateway_callbacks_received` (pruned hourly by the callbacks themselves, rows older than 7 days).
+- The row is inserted first, in the request's transaction (`ON CONFLICT DO NOTHING`), so two copies of one call can't both be processed.
+
+Playback tokens aren't stored in PostgreSQL: Redis keeps a record per token (`sonara:gateway:token:<jti>`: user, location, budget granted, bytes used, and the allowance reservations to settle) until its final usage report or until `storage.usage_flush` settles it a day after it expired (`sonara:gateway:expiry` sorted set).
 
 ---
 

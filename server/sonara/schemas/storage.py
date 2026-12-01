@@ -19,7 +19,7 @@ Addressing = Literal["auto", "path", "virtual"]
 Purpose = Literal["library", "general"]
 Mode = Literal["read_write", "read_only"]
 Tier = Literal["hot", "warm", "cold", "archive"]
-StreamingMode = Literal["proxied", "direct", "auto"]
+StreamingMode = Literal["proxied", "direct", "auto", "gateway"]
 CachePreference = Literal["default", "always", "never"]
 ContentType = Literal["audio", "lossless", "archived", "video", "album_artwork", "artist_artwork", "backups", "lyrics",
                       "analysis", "waveform", "acquisition_temp", "transcode_cache", "module_assets"]  # fmt: skip
@@ -234,8 +234,20 @@ class LocationIn(_LocationFields):
     name: str = Field(min_length=1, max_length=100)
 
 
+class GatewayIn(_In):
+    """The location's cloud gateway (Phase 34). ``secret`` is write-only: a new one becomes the secret Sonara signs
+    with, and the previous one stays accepted until ``retire_previous``."""
+
+    url: str = Field(min_length=9, max_length=2048)
+    secret: SecretStr | None = Field(default=None, min_length=32, max_length=512)
+    retire_previous: bool = False
+    max_streams_per_user: int | None = Field(default=None, ge=0, le=100)
+
+
 class LocationPatch(_LocationFields):
     name: str | None = Field(default=None, min_length=1, max_length=100)
+    # null removes the gateway (the streaming mode must be something else by then)
+    gateway: GatewayIn | None = None
 
 
 class LocationSpecIn(_LocationFields):
@@ -273,6 +285,29 @@ class EventsOut(BaseModel):
     configured: bool
 
 
+class GatewaySecretOut(BaseModel):
+    id: uuid.UUID
+    fingerprint: str | None
+    set_at: UTCDateTime | None
+    last_used_at: UTCDateTime | None
+
+
+class GatewayWorkerOut(BaseModel):
+    location_id: str
+    bucket: str | None
+    key_prefix: str
+
+
+class GatewayOut(BaseModel):
+    """The cloud gateway's settings: never a secret, only its fingerprint."""
+
+    url: str
+    secret: GatewaySecretOut | None
+    previous_secret: GatewaySecretOut | None
+    max_streams_per_user: int
+    worker: GatewayWorkerOut
+
+
 class LocationOut(BaseModel):
     id: uuid.UUID
     name: str
@@ -305,6 +340,7 @@ class LocationOut(BaseModel):
     usage_checked_at: UTCDateTime | None
     library_root: NamedRef | None
     events: EventsOut
+    gateway: GatewayOut | None = None
     last_test_at: UTCDateTime | None
     last_test_ok: bool | None
     created_at: UTCDateTime
@@ -313,7 +349,7 @@ class LocationOut(BaseModel):
     def of(
         cls, db: Session, location: StorageLocation, *, root: LibraryRoot | Literal[False] | None = False
     ) -> LocationOut:
-        from sonara.services.storage import health, locations, registry
+        from sonara.services.storage import gateway, health, locations, registry
 
         provider = location.provider
         if root is False:
@@ -335,6 +371,7 @@ class LocationOut(BaseModel):
             usage_checked_at=location.usage_checked_at,
             library_root=NamedRef(id=root.id, name=root.name) if root else None,
             events=EventsOut(enabled=location.events_enabled, configured=location.event_token_hash is not None),
+            gateway=GatewayOut.model_validate(gw) if (gw := gateway.describe(db, location)) else None,
             last_test_at=location.last_test_at, last_test_ok=location.last_test_ok, created_at=location.created_at,
         )  # fmt: skip
 

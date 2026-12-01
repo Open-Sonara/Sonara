@@ -40,7 +40,7 @@ from sonara.schemas.storage import (
     UnsavedTestIn,
     credential_input,
 )
-from sonara.services.storage import credentials, events_intake, flavors, health, locations, media
+from sonara.services.storage import credentials, events_intake, flavors, gateway, health, locations, media
 
 router = APIRouter(prefix="/storage", tags=["storage"])
 Manager = Annotated[User, Depends(require("storage.manage"))]
@@ -282,6 +282,14 @@ def direct_check(location_id: uuid.UUID, db: DB, _: Manager) -> DirectCheckOut:
     """A temporary link to a short silent WAV on the location, for the browser to try direct playback."""
     link = media.direct_check(db, locations.get_location(db, location_id))
     return DirectCheckOut(url=link.url, expires_at=link.expires_at)
+
+
+@router.post("/locations/{location_id}/gateway-check", response_model=DirectCheckOut, dependencies=NO_DEMO)
+def gateway_check(location_id: uuid.UUID, db: DB, user: Manager) -> DirectCheckOut:
+    """The cloud gateway's address for a short silent WAV on the location, for the browser to try playback through
+    the gateway (Phase 34)."""
+    url, expires_at = gateway.check_link(db, locations.get_location(db, location_id), user=user)
+    return DirectCheckOut(url=url, expires_at=expires_at)
 
 
 # --- provider event notifications (no sign-in: the secret token in the address authenticates) -------------------

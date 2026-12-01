@@ -2137,14 +2137,14 @@ export interface StreamInfo {
   lossless: boolean;
   sample_rate_hz: number | null;
   reason: string;
-  /** Phase 31: how the stream is delivered (absent on older servers). "direct" answers with a redirect to a short-lived storage URL. */
+  /** Phase 31: how the stream is delivered (absent on older servers). "direct" answers with a redirect to a short-lived storage URL; "gateway" (Phase 34) with a redirect to the location's cloud gateway. */
   delivery?: StreamDelivery;
   availability?: Availability;
   /** Where the copy that streams is stored; only for `storage.manage`. */
   location?: { id: UUID; name: string; tier: string } | null;
 }
 
-export type StreamDelivery = "local" | "cached" | "proxied" | "direct";
+export type StreamDelivery = "local" | "cached" | "proxied" | "direct" | "gateway";
 
 export interface LyricsWord {
   time_ms: number;

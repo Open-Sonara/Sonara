@@ -5,6 +5,8 @@
  *   blocked by the page's CSP, or by the bucket's CORS — is retried once through Sonara with `proxy=1`.
  * - A direct stream that fails after it started (its URL expired) asks the API again, which signs a fresh URL, and
  *   carries on from the same position; if that fails too, it falls back to `proxy=1`.
+ * - A stream through a cloud gateway (Phase 34) is handled like a direct one: its playback token expires or its
+ *   budget runs out like a signed URL, and the API makes a new one (deciding again against the allowances).
  * - A proxied stream that drops mid-way is reconnected once.
  * - A track that can't be read at all (503 `media_unavailable`, or archived) is skipped with a toast.
  * - Everything else (local files, decode errors) keeps the existing error.
@@ -69,7 +71,7 @@ export type Recovery =
 export function decideRecovery(f: FailureFacts): Recovery {
   if (f.availability === "unavailable" || f.availability === "archived") return { kind: "skip", reason: f.availability };
   if (f.attempts >= MAX_RECOVERIES) return { kind: "fail" };
-  if (f.delivery === "direct" && !f.proxied) return f.started && f.attempts === 0 ? { kind: "reload" } : { kind: "proxy" };
+  if ((f.delivery === "direct" || f.delivery === "gateway") && !f.proxied) return f.started && f.attempts === 0 ? { kind: "reload" } : { kind: "proxy" };
   if ((f.delivery === "proxied" || f.proxied) && f.started && f.attempts === 0) return { kind: "reload" };
   return { kind: "fail" };
 }

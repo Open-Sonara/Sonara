@@ -7,7 +7,7 @@ Thanks for helping. This document covers the development setup, workflow and cod
 ```
 server/     Python: FastAPI API, Celery worker, scheduler, Alembic migrations, tests
 web/        Next.js (TypeScript) user interface
-deploy/     Gateway (Caddy) image and deployment templates
+deploy/     Gateway (Caddy) image, deployment templates, and the optional cloud gateway (deploy/cloud-gateway, a Cloudflare Worker)
 docs/       API, installation, configuration, database, troubleshooting, progress
 ```
 
@@ -49,6 +49,9 @@ SONARA_TEST_DATABASE_URL=postgresql+psycopg://sonara:sonara@localhost:5432/sonar
 
 cd web
 pnpm lint && pnpm typecheck && pnpm test && pnpm build
+
+cd deploy/cloud-gateway   # only when you change the cloud gateway (no dependencies, no Cloudflare account)
+npm test
 ```
 
 The test database is **dropped and recreated** by the test suite — never point `SONARA_TEST_DATABASE_URL` at real data.

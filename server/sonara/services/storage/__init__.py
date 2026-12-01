@@ -97,6 +97,10 @@ next one; nothing readable raises ``media.nothing_readable(...)``.
   circuit state and the cache index only (``/stream-info``).
 * ``media.presigned_url(db, audio, user=...)``, ``media.direct_check(db, location)`` (a silent WAV for the browser's
   direct playback check), ``media.storage_detail(db, audio, actor=...)`` (``GET /tracks/{id}/storage``).
+* :mod:`gateway` (Phase 34): a location with ``streaming_mode: "gateway"`` answers ``307`` to its cloud gateway
+  (``deploy/cloud-gateway``, a Cloudflare Worker) with a signed playback token (``gateway.token_for``) instead of a
+  presigned link; the Worker enforces the token's byte budget and reports usage to
+  ``POST /storage/gateway/{location}/{usage|reserve}`` (HMAC-signed, idempotent by callback id).
 
 Provider events: :mod:`events_intake` (``POST /storage/locations/{id}/events?token=…``) authenticates the token,
 reads S3 event JSON or SNS envelopes and queues ``library.scan_object(root_id, key)`` per changed key.

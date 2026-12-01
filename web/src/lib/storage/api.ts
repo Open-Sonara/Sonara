@@ -18,6 +18,7 @@ import type {
   JobItemState,
   JobState,
   LocationIn,
+  LocationPatch,
   LocationPurpose,
   MediaPin,
   MigrationIn,
@@ -73,7 +74,7 @@ export const storageApi = {
   locations: (purpose?: LocationPurpose) => api.get<Items<StorageLocation>>(`${base}/locations`, { query: { purpose } }),
   location: (id: UUID) => api.get<StorageLocation>(`${base}/locations/${enc(id)}`),
   createLocation: (body: LocationIn) => api.post<StorageLocation>(`${base}/locations`, body),
-  updateLocation: (id: UUID, body: Partial<Omit<LocationIn, "provider_id">>) =>
+  updateLocation: (id: UUID, body: LocationPatch) =>
     api.patch<StorageLocation>(`${base}/locations/${enc(id)}`, body),
   deleteLocation: (id: UUID) => api.delete<void>(`${base}/locations/${enc(id)}`),
   testLocation: (id: UUID) => api.post<TestReport>(`${base}/locations/${enc(id)}/test`),
@@ -92,6 +93,8 @@ export const storageApi = {
   mediaOrigins: () => api.get<{ origins: string[] }>(`${base}/media-origins`),
   /** A presigned URL of a tiny silent WAV: load it in an <audio> element to see whether direct playback works here. */
   directCheck: (id: UUID) => api.post<{ url: string; expires_at: string }>(`${base}/locations/${enc(id)}/direct-check`),
+  /** Phase 34: the cloud gateway's address for a short silent test file, for the browser to try. */
+  gatewayCheck: (id: UUID) => api.post<{ url: string; expires_at: string }>(`${base}/locations/${enc(id)}/gateway-check`),
 
   /** A library folder on an enabled storage location (POST /library/roots with `storage_location_id`). */
   addLibraryRoot: (body: { storage_location_id: UUID; name: string }) => api.post<LibraryRoot>("/library/roots", body),

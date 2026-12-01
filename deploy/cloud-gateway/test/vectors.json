@@ -1,0 +1,30 @@
+{
+  "comment": "Shared by the gateway's tests (test/token.test.js) and Sonara's (server/tests/unit/test_storage_gateway_unit.py): both sides must produce and accept exactly these.",
+  "secret": "vector-secret-for-sonara-gateway-tests-0001",
+  "claims": {
+    "b": 4194304,
+    "ct": "audio/flac",
+    "d": "0193a4f0-0000-7000-8000-0000000000d1",
+    "exp": 1893456300,
+    "iat": 1893456000,
+    "jti": "bm9uY2Utbm9uY2Utbm9uYw",
+    "k": "music/Ärtist/Song – 1.flac",
+    "loc": "0193a4f0-0000-7000-8000-00000000abcd",
+    "ms": 2,
+    "mt": "audio",
+    "p": "stream",
+    "sid": "c3RyZWFtLWlkLTAwMDAwMQ",
+    "sz": 10485760,
+    "top": true,
+    "u": "0193a4f0-0000-7000-8000-0000000000a1",
+    "v": 1
+  },
+  "token": "v1.eyJiIjo0MTk0MzA0LCJjdCI6ImF1ZGlvL2ZsYWMiLCJkIjoiMDE5M2E0ZjAtMDAwMC03MDAwLTgwMDAtMDAwMDAwMDAwMGQxIiwiZXhwIjoxODkzNDU2MzAwLCJpYXQiOjE4OTM0NTYwMDAsImp0aSI6ImJtOXVZMlV0Ym05dVkyVXRibTl1WXciLCJrIjoibXVzaWMvw4RydGlzdC9Tb25nIOKAkyAxLmZsYWMiLCJsb2MiOiIwMTkzYTRmMC0wMDAwLTcwMDAtODAwMC0wMDAwMDAwMGFiY2QiLCJtcyI6MiwibXQiOiJhdWRpbyIsInAiOiJzdHJlYW0iLCJzaWQiOiJjM1J5WldGdExXbGtMVEF3TURBd01RIiwic3oiOjEwNDg1NzYwLCJ0b3AiOnRydWUsInUiOiIwMTkzYTRmMC0wMDAwLTcwMDAtODAwMC0wMDAwMDAwMDAwYTEiLCJ2IjoxfQ.mxmNvL06fydJNUFvLmBHGImUQTjF_COaSWrb5duGBGw",
+  "callback": {
+    "kind": "usage",
+    "location_id": "0193a4f0-0000-7000-8000-00000000abcd",
+    "timestamp": "1893456400",
+    "body": "{\"id\":\"11111111-2222-4333-8444-555555555555\",\"location_id\":\"0193a4f0-0000-7000-8000-00000000abcd\",\"sent_at\":1893456400,\"entries\":[]}",
+    "signature": "bd38fb2b56b1bde35f9654c3192098c764301e4fe91344d3e85e3643b0a67fdb"
+  }
+}

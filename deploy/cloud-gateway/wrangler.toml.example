@@ -1,0 +1,51 @@
+# Sonara cloud gateway: copy this file to wrangler.toml (git ignores it), fill it in, then `npx wrangler deploy`.
+#
+# Secrets never go in this file. Set them with wrangler:
+#   npx wrangler secret put GATEWAY_SECRET            # the secret you enter in Sonara (at least 32 characters)
+#   npx wrangler secret put GATEWAY_SECRET_PREVIOUS   # only while rotating the secret; delete it afterwards
+#
+# One Worker serves one Sonara storage location. For a second location, deploy this again under another name.
+
+name = "sonara-gateway"
+main = "src/index.js"
+compatibility_date = "2025-09-01"
+
+# The R2 bucket of the storage location. The gateway reads it through this binding, so the bucket stays private:
+# don't turn on its public r2.dev address or connect a custom domain to the bucket itself, or people could
+# fetch files around the gateway.
+[[r2_buckets]]
+binding = "MEDIA"
+bucket_name = "your-bucket"
+
+# Byte budgets, simultaneous streams and usage reports: one Durable Object per Sonara user.
+[[durable_objects.bindings]]
+name = "LIMITER"
+class_name = "GatewayLimiter"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["GatewayLimiter"]
+
+[vars]
+# Sonara's public https address (the gateway reports usage there and asks it for budget top-ups).
+SONARA_URL = "https://music.example.com"
+# The storage location's id (Settings > Storage > the location > Streaming shows it).
+SONARA_LOCATION_ID = "00000000-0000-0000-0000-000000000000"
+# The location's prefix, for example "music/": the gateway refuses keys outside it. Empty for the whole bucket.
+KEY_PREFIX = ""
+# Origins allowed to read responses from scripts (Sonara's address). "*" allows any; CORS isn't access control.
+ALLOWED_ORIGINS = "https://music.example.com"
+
+# Optional limits (the defaults are shown):
+# CLOCK_SKEW_SECONDS = "30"         # clock difference allowed on token expiry
+# MAX_STREAMS_PER_USER = "0"        # devices streaming at once per user; 0 leaves it to Sonara's limit
+# STREAM_IDLE_SECONDS = "30"        # a device stops counting as streaming this long after its last request
+# REPEAT_FACTOR = "2"               # bytes sent per token, repeats included, stay under this × its budget
+# MAX_REQUESTS_PER_TOKEN = "2000"
+# FLUSH_INTERVAL_SECONDS = "30"     # how often usage is reported to Sonara
+# LEASE_TTL_SECONDS = "900"         # a response not finished by then counts as fully sent
+# MIN_RESPONSE_BYTES = "262144"     # an open-ended range is cut at the budget only if this much is left
+# TOPUP_TIMEOUT_MS = "5000"
+
+# Serve the gateway on your own domain (optional; workers.dev works too):
+# routes = [{ pattern = "media.example.com", custom_domain = true }]

@@ -35,13 +35,14 @@ from sonara.db.base import Base, CreatedAt, Timestamps, UUIDPrimaryKey
 # Vocabularies shared by the CHECK constraints below, the services and the API (keep them in step with 0049).
 PROVIDER_KINDS = ("local", "s3", "module")
 ADDRESSING_STYLES = ("auto", "path", "virtual")
-CREDENTIAL_KINDS = ("static", "env", "file", "none", "module")
+# "gateway": the secret a location shares with its cloud gateway (Phase 34), never a provider's own credential.
+CREDENTIAL_KINDS = ("static", "env", "file", "none", "module", "gateway")
 CREDENTIAL_STATES = ("pending", "active", "retired")
 CAPABILITY_SOURCES = ("declared", "detected", "override")
 LOCATION_PURPOSES = ("library", "general")
 LOCATION_MODES = ("read_write", "read_only")
 TIERS = ("hot", "warm", "cold", "archive")
-STREAMING_MODES = ("proxied", "direct", "auto")
+STREAMING_MODES = ("proxied", "direct", "auto", "gateway")
 CACHE_PREFERENCES = ("default", "always", "never")
 HEALTH_STATUSES = ("unknown", "healthy", "degraded", "unavailable")
 ASSET_TYPES = ("audio", "video", "artwork", "backup", "archive")
@@ -165,7 +166,7 @@ class StorageCredential(UUIDPrimaryKey, Base):
             "uq_storage_credentials_active",
             "provider_id",
             unique=True,
-            postgresql_where=text("state = 'active'"),
+            postgresql_where=text("state = 'active' AND kind <> 'gateway'"),
         ),
     )
 
@@ -231,6 +232,9 @@ class StorageLocation(UUIDPrimaryKey, Timestamps, Base):
     requests_per_second: Mapped[float | None] = mapped_column(Float)
     cache_policy: Mapped[str] = mapped_column(String(16), nullable=False, server_default="default")
     fetch_for_analysis: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
+    # Phase 34: options that aren't columns; "gateway" = {"url", "credential_id", "previous_credential_id",
+    # "max_streams_per_user"} (services/storage/gateway.py; the secret itself is a "gateway" credential).
+    options: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
     pricing: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
     thresholds: Mapped[dict[str, Any]] = mapped_column(
         JSONB, nullable=False, server_default=text("'{}'::jsonb")
@@ -574,4 +578,27 @@ class CacheEntry(UUIDPrimaryKey, CreatedAt, Base):
         Index("uq_cache_entries_asset", "asset_type", "asset_id", unique=True),
         Index("ix_cache_entries_access", "state", "last_access_at"),
         Index("ix_cache_entries_location", "source_location_id"),
+    )
+
+
+GATEWAY_CALLBACK_KINDS = ("usage", "reserve")
+
+
+class StorageGatewayCallback(Base):
+    """A call from a location's cloud gateway (Phase 34), remembered for a week so a repeated id (a retry, or a
+    replay) gets the first answer and changes nothing."""
+
+    __tablename__ = "storage_gateway_callbacks"
+
+    location_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("storage_locations.id", ondelete="CASCADE"), primary_key=True
+    )
+    callback_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    result: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
+    received_at: Mapped[datetime] = mapped_column(server_default=func.now(), nullable=False)
+
+    __table_args__ = (
+        CheckConstraint(_in("kind", GATEWAY_CALLBACK_KINDS), name="kind"),
+        Index("ix_storage_gateway_callbacks_received", "received_at"),
     )

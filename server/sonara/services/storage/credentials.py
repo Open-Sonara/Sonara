@@ -8,6 +8,9 @@
   or ``SONARA_STORAGE_SECRET_PATHS``.
 * ``none``: anonymous access (public buckets only; Sonara never makes a bucket public).
 * ``module``: a module adapter's secret config fields, encrypted as JSON.
+* ``gateway`` (Phase 34): the secret a location shares with its cloud gateway, encrypted in ``secret_encrypted``
+  (``reference.location_id`` names the location). Never a provider's own credential: it isn't listed, tested or
+  activated here (``services/storage/gateway.py`` manages it).
 
 Rotation: add a credential (``pending``) and test it; :func:`activate` makes it active and retires the previous
 one; a retired or pending credential can be deleted, the active one can't.
@@ -214,6 +217,9 @@ def resolve(cred: StorageCredential | None) -> ResolvedCredential | None:
         if cred.kind == "module":
             extra = json.loads(decrypt_secret(cred.extra_encrypted)) if cred.extra_encrypted else {}
             return ResolvedCredential(id=cred.id, kind=cred.kind, extra=extra)
+        if cred.kind == "gateway":
+            secret = decrypt_secret(cred.secret_encrypted) if cred.secret_encrypted else None
+            return ResolvedCredential(id=cred.id, kind=cred.kind, secret=secret)
     except (CredentialDecryptionError, ValueError):
         raise AccessDenied("The stored credentials can't be decrypted (was the secret key changed?). "
                            "Add them again.") from None  # fmt: skip
@@ -250,7 +256,9 @@ def active(db: Session, provider: StorageProvider) -> StorageCredential | None:
 
 
 def list_for(db: Session, provider: StorageProvider) -> list[StorageCredential]:
-    return list(db.scalars(select(StorageCredential).where(StorageCredential.provider_id == provider.id)
+    """The provider's own credentials (gateway secrets belong to locations and aren't listed)."""
+    return list(db.scalars(select(StorageCredential)
+                           .where(StorageCredential.provider_id == provider.id, StorageCredential.kind != "gateway")
                            .order_by(StorageCredential.created_at, StorageCredential.id)))  # fmt: skip
 
 
@@ -258,7 +266,7 @@ def get(db: Session, provider: StorageProvider, credential_id: Any) -> StorageCr
     from sonara.core.errors import NotFound
 
     cred = db.get(StorageCredential, credential_id)
-    if cred is None or cred.provider_id != provider.id:
+    if cred is None or cred.provider_id != provider.id or cred.kind == "gateway":
         raise NotFound("Credential not found.")
     return cred
 

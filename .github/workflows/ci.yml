@@ -91,6 +91,20 @@ jobs:
       - run: pnpm test
       - run: pnpm build
 
+  cloud-gateway:
+    name: Cloud gateway (Worker tests)
+    runs-on: *runner
+    defaults:
+      run:
+        working-directory: deploy/cloud-gateway
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      # No dependencies: the tests run on Node with fakes of R2 and Durable Objects (no network, no account).
+      - run: npm test
+
   e2e:
     name: End-to-end (composed stack, part ${{ matrix.shard }})
     runs-on: *runner

@@ -237,6 +237,8 @@ def delivery(
             if c.local_path.is_file():
                 return DeliveryInfo("cached" if c.role == "cache" else "local", state, c.location)
             continue
+        if not transcoding and media.gateway_allowed(c):
+            return DeliveryInfo("gateway", state, c.location)
         if not transcoding and media.direct_allowed(db, c, audio, formats=formats):
             return DeliveryInfo("direct", state, c.location)
         return DeliveryInfo("proxied", state, c.location)
