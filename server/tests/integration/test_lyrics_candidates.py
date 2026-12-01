@@ -179,7 +179,8 @@ def test_candidates_list_everything_without_saving(
     assert fake_lrclib.calls[calls:] == ["/api/get", "/api/search"]
     # A track with no lyrics anywhere.
     assert candidates(lib, track(db, "Untitled").id) | {"track_id": None} == {
-        "track_id": None, "duration_ms": 4000, "items": [], "lrclib": "ok", "lrclib_error": None}  # fmt: skip
+        "track_id": None, "duration_ms": 4000, "items": [], "lrclib": "ok", "lrclib_error": None, "lrcred": "disabled",
+        "lrcred_error": None}  # fmt: skip
 
 
 def test_candidates_permissions_lrclib_off_and_down(

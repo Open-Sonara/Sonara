@@ -1,13 +1,22 @@
-"""Lyrics: what is kept for each track, where it came from, and LRCLIB lookups.
+"""Lyrics: what is kept for each track, where it came from, and lookups (LRCLIB, and lrc.red when it's on).
 
-Everything is stored in ``track_lyrics`` so lyrics keep working offline. Sources, best first:
+Everything is stored in ``track_lyrics`` so lyrics keep working offline. Sources are ranked by the
+``provider_order`` setting (Phase 33); by default, best first:
 
-    embedded synced lyrics > a sidecar ``.lrc`` file > LRCLIB word-synced > LRCLIB synced
-    > the original's LRCLIB lyrics retimed (speed edits) > embedded plain lyrics > sidecar plain > LRCLIB plain
+    embedded synced lyrics > a sidecar ``.lrc`` file > LRCLIB word-synced > LRCLIB synced > lrc.red synced
+    > the original's lyrics retimed (speed edits) > embedded plain lyrics > sidecar plain > LRCLIB plain
+    > lrc.red plain
+
+Synced lyrics always beat plain text; among them the earlier source wins, and within a source (and within the
+file's tags and its ``.lrc`` file when they're next to each other in the order) word timings beat line timings.
 
 A speed edit (nightcore, sped up, slowed, daycore…) is rarely on LRCLIB itself, but its original usually is: its
-synced lyrics (word timings too) are retimed by how much faster or slower the edit is, worked out from the two
-lengths and checked against the kind of edit. Sonara keeps asking LRCLIB for the edit's own lyrics, which win.
+synced lyrics (word timings too) are retimed by how much faster or slower the edit is. When the original is in
+the library (a confirmed ``derived_from`` link), its own stored lyrics are used, with the tempo ratio from both
+recordings' measured BPM (their lengths otherwise); else the original's LRCLIB lyrics, by the two lengths. The ratio
+is checked against the kind of edit, and covers and other new performances never borrow another recording's
+timing. ``retimed_lyrics: suggest`` only offers them in the lyrics chooser instead of keeping them. Sonara keeps
+asking for the edit's own lyrics, which win.
 
 Within the same kind of source, lyrics with word timings (enhanced LRC, ``<mm:ss.xx>`` before each word) beat
 lyrics timed by line. A hand-edited entry is locked and always wins. Tags and sidecar files are read during
@@ -24,6 +33,7 @@ import os
 import re
 import time
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path, PurePosixPath
@@ -57,24 +67,17 @@ MIN_SCORE = 80
 MAX_DURATION_DELTA_S = 5
 LOCAL_SOURCES = ("embedded", "sidecar")
 ORIGINAL = "lrclib_original"  # the original's LRCLIB lyrics, retimed for a speed edit
+RETIMED = "retimed"  # the original's own stored lyrics (it's in the library), retimed for a speed edit
+LRCRED = "lrcred"  # lrc.red (credited and linked wherever shown)
 # How much faster (above 1) or slower an edit plays than its original: original length / edit length.
 SPEED_RATIOS = {"nightcore": (1.05, 1.6), "sped_up": (1.05, 1.6), "daycore": (0.6, 0.95), "slowed": (0.6, 0.95),
                 "slowed_reverb": (0.6, 0.95), "8d_audio": (0.97, 1.03)}  # fmt: skip
-# (source, level) where level is 2 for word timings, 1 for line timings and 0 for plain text.
-_RANK = {
-    ("embedded", 2): 20,
-    ("sidecar", 2): 18,
-    ("embedded", 1): 16,
-    ("sidecar", 1): 14,
-    ("lrclib", 2): 12,
-    ("lrclib", 1): 10,
-    (ORIGINAL, 2): 9,  # the original's lyrics, retimed for a speed edit: approximate, so below the edit's own
-    (ORIGINAL, 1): 8,
-    ("embedded", 0): 6,
-    ("sidecar", 0): 4,
-    ("lrclib", 0): 2,
-}
-LOOKUP_SOURCES = ("lrclib", ORIGINAL)  # stored lyrics LRCLIB may still improve on
+# The provider_order entry each stored source belongs to (the retimed sources are approximate, so last by default).
+PROVIDER_OF = {"embedded": "embedded", "sidecar": "sidecar", "lrclib": "lrclib", LRCRED: "lrcred",
+               ORIGINAL: "retimed", RETIMED: "retimed"}  # fmt: skip
+DEFAULT_ORDER = ("embedded", "sidecar", "lrclib", "lrcred", "retimed")
+NO_RANK = (-1, 0, 0, 0)
+LOOKUP_SOURCES = ("lrclib", ORIGINAL, RETIMED, LRCRED)  # stored lyrics a lookup may still improve on
 _RUNNER_LOCK = "lyrics:runner"
 _STAMP = re.compile(r"\[(\d{1,3}):(\d{1,2}(?:[.:]\d{1,3})?)\]")
 _META = re.compile(r"^\[([A-Za-z#][A-Za-z0-9#]*):(.*)\]$")
@@ -253,8 +256,33 @@ def _level(synced: str | None) -> int:
     return 2 if has_words(synced) else 1 if synced else 0
 
 
-def _rank(source: str | None, synced: str | None) -> int:
-    return _RANK.get((source or "", _level(synced)), 0)
+def _tiers(order: tuple[str, ...]) -> dict[str, tuple[int, int]]:
+    """provider -> (tier, position). The file's tags and its ``.lrc`` file share a tier when they're next to each
+    other, so word timings in either beat line timings in the other."""
+    out: dict[str, tuple[int, int]] = {}
+    tier, previous = -1, None
+    for position, provider in enumerate(order):
+        if not (previous in LOCAL_SOURCES and provider in LOCAL_SOURCES):
+            tier += 1
+        out[provider] = (tier, position)
+        previous = provider
+    return out
+
+
+def rank_of(source: str | None, level: int, order: Sequence[str] = DEFAULT_ORDER) -> tuple[int, ...]:
+    """How good lyrics from ``source`` are at ``level`` (2 word timings, 1 line timings, 0 plain text): higher is
+    better. Synced beats plain; then the provider order; then word timings."""
+    provider = PROVIDER_OF.get(source or "")
+    tiers = _tiers(tuple(order))
+    if provider is None or provider not in tiers:
+        return NO_RANK
+    tier, position = tiers[provider]
+    n = len(tiers)
+    return (1 if level else 0, n - tier, level, n - position)
+
+
+def _rank(source: str | None, synced: str | None, order: Sequence[str] = DEFAULT_ORDER) -> tuple[int, ...]:
+    return rank_of(source, _level(synced), order)
 
 
 def sync_status(track: Track, row: TrackLyrics | None) -> None:
@@ -345,8 +373,9 @@ def record_local(db: Session, track: Track, audio: AudioFile, meta: AudioMetadat
 
     Returns the stored entry, if any. The session is flushed so the entry is visible to later lookups.
     """
+    order = settings(db).provider_order
     candidates = [found for found in local_lyrics(audio, meta) if found is not None]
-    best = max(candidates, key=lambda f: _rank(f.source, f.synced), default=None)
+    best = max(candidates, key=lambda f: _rank(f.source, f.synced, order), default=None)
     row = db.get(TrackLyrics, track.id)
     if row is not None and row.locked:
         sync_status(track, row)
@@ -375,7 +404,9 @@ def record_local(db: Session, track: Track, audio: AudioFile, meta: AudioMetadat
             and same_lines(best.synced, row.synced_lrc)
             and _level(best.synced) <= _level(row.synced_lrc)
         )
-        better = row.status != "found" or _rank(best.source, best.synced) > _rank(row.source, row.synced_lrc)
+        better = row.status != "found" or _rank(best.source, best.synced, order) > _rank(
+            row.source, row.synced_lrc, order
+        )
         if better and not same_lyrics:
             _store(row, best)
     sync_status(track, row)
@@ -431,16 +462,47 @@ def settings(db: Session) -> LyricsSettings:
     return get_group(db, "lyrics", LyricsSettings)
 
 
+def lrcred_contact(cfg: LyricsSettings) -> str | None:
+    """The contact address lrc.red is asked with, when lrc.red is on (None: don't ask it)."""
+    return cfg.lrcred_contact if cfg.lrcred_enabled and cfg.lrcred_contact else None
+
+
+def lookups_enabled(cfg: LyricsSettings) -> bool:
+    return cfg.lrclib_enabled or lrcred_contact(cfg) is not None
+
+
+def _best_lookup(cfg: LyricsSettings) -> tuple[int, ...]:
+    """The best a lookup could find: word-timed lyrics from the best-ranked lookup source that's on."""
+    sources = [s for s, on in (("lrclib", cfg.lrclib_enabled), (LRCRED, lrcred_contact(cfg) is not None),
+                               (ORIGINAL, cfg.lrclib_enabled), (RETIMED, True)) if on]  # fmt: skip
+    return max((rank_of(s, 2, cfg.provider_order) for s in sources), default=NO_RANK)
+
+
+def _final(cfg: LyricsSettings, row: TrackLyrics) -> bool:
+    """Synced lyrics no lookup could improve on: they rank at least as high as word-timed lyrics from the best
+    lookup source that's on (by default the file's own synced lyrics always do). Lyrics from elsewhere (a hand
+    edit) are final."""
+    if not row.synced_lrc:
+        return False
+    if row.source not in PROVIDER_OF:
+        return True
+    return _rank(row.source, row.synced_lrc, cfg.provider_order) >= _best_lookup(cfg)
+
+
+def _improvable_local(cfg: LyricsSettings) -> list[str]:
+    """The file's own sources that a lookup could beat (only when the provider order puts a lookup first)."""
+    best = _best_lookup(cfg)
+    return [source for source in LOCAL_SOURCES if rank_of(source, 1, cfg.provider_order) < best]
+
+
 def lookup_state(db: Session, row: TrackLyrics | None, now: datetime | None = None) -> str:
     """Whether a lookup would run now: available | disabled | not_needed | later."""
-    if not settings(db).lrclib_enabled:
+    cfg = settings(db)
+    if not lookups_enabled(cfg):
         return "disabled"
     if row is None:
         return "available"
-    if row.locked or (
-        row.synced_lrc
-        and (row.source not in LOOKUP_SOURCES or (row.source == "lrclib" and has_words(row.synced_lrc)))
-    ):
+    if row.locked or _final(cfg, row):
         return "not_needed"
     if row.fetched_at is None:
         return "available"
@@ -568,23 +630,107 @@ def speed_edit(track: Track) -> str | None:
     return next((kind for kind in SPEED_RATIOS if kind in slugs), None)
 
 
-def retime(lrc: str, ratio: float) -> str | None:
-    """LRC with every line and word time divided by ``ratio`` (a faster edit's lyrics come sooner)."""
+def speed_kind(db: Session, track: Track) -> str | None:
+    """The kind of speed edit a track is: its version types first, else its title (types someone rejected don't
+    count). None for a cover or any other new performance or arrangement: their timing is their own."""
+    from sonara.models import RecordingVersionAssignment
+    from sonara.services.versions.service import types_map
+
+    rows = db.execute(select(RecordingVersionAssignment.version_slug, RecordingVersionAssignment.status)
+                      .where(RecordingVersionAssignment.track_id == track.id)).all()  # fmt: skip
+    active = {slug for slug, status in rows if status != "rejected"}
+    rejected = {slug for slug, status in rows if status == "rejected"}
+    known = types_map(db)
+    if any(known[slug].category in ("performance", "arrangement") for slug in active if slug in known):
+        return None
+    typed = next((kind for kind in SPEED_RATIOS if kind in active), None)
+    titled = speed_edit(track)
+    return typed or (titled if titled not in rejected else None)
+
+
+def retime(lrc: str, ratio: float, offset_ms: int = 0) -> str | None:
+    """LRC with every line and word time divided by ``ratio`` (a faster edit's lyrics come sooner), after the
+    original's timing correction (``offset_ms``: positive shows lines later) is applied."""
+
+    def at(ms: int) -> int:
+        return max(0, round((ms + offset_ms) / ratio))
+
     lines = [
-        lyricsfile.Line(line.text, round(line.time_ms / ratio), None,
-                        tuple(lyricsfile.Word(w.text, round(w.time_ms / ratio),
-                                              None if w.end_ms is None else round(w.end_ms / ratio)) for w in line.words))
+        lyricsfile.Line(line.text, at(line.time_ms), None,
+                        tuple(lyricsfile.Word(w.text, at(w.time_ms), None if w.end_ms is None else at(w.end_ms))
+                              for w in line.words))
         for line in parse_lrc(lrc)
     ]  # fmt: skip
     return lyricsfile.to_lrc(lyricsfile.Document(lines=tuple(lines), plain=None, instrumental=False))
 
 
-def _from_original(db: Session, track: Track, ref: matching.TrackRef) -> Found | None:
-    """For a speed edit without lyrics of its own: the original's synced lyrics from LRCLIB, retimed to it."""
+@dataclass(frozen=True, slots=True)
+class Retimed:
+    """A speed edit's original lyrics, retimed to it, and how."""
+
+    found: Found  # source RETIMED (the library's original) or ORIGINAL (LRCLIB's)
+    kind: str  # nightcore, sped_up, …
+    ratio: float  # how much faster the edit plays (above 1) or slower
+    basis: str  # bpm (both recordings' measured tempo) | duration (their lengths)
+    original_track_id: uuid.UUID | None = None  # the original in the library
+    original_title: str | None = None
+    original_artist: str | None = None
+
+
+def _bpm(db: Session, track: Track) -> float | None:
+    from sonara.models import AudioFeatures
+
+    if track.primary_audio_file_id is None:
+        return None
+    value = db.scalar(select(AudioFeatures.bpm).where(AudioFeatures.audio_file_id == track.primary_audio_file_id,
+                                                      AudioFeatures.status == "ok"))  # fmt: skip
+    return float(value) if value else None
+
+
+def speed_ratio(db: Session, edit: Track, original: Track, kind: str) -> tuple[float, str] | None:
+    """How much faster the edit plays than the original: their measured BPM when both have it and it fits the kind
+    of edit, else their lengths; None when neither fits (not the same recording sped up or slowed down)."""
+    low, high = SPEED_RATIOS[kind]
+    edit_bpm, original_bpm = _bpm(db, edit), _bpm(db, original)
+    if edit_bpm and original_bpm and low <= edit_bpm / original_bpm <= high:
+        return round(edit_bpm / original_bpm, 4), "bpm"
+    if edit.duration_ms and original.duration_ms and low <= original.duration_ms / edit.duration_ms <= high:
+        return round(original.duration_ms / edit.duration_ms, 4), "duration"
+    return None
+
+
+def retimed_from_library(db: Session, track: Track) -> Retimed | None:
+    """For a speed edit whose original is in the library (a confirmed ``derived_from`` link): the original's own
+    stored synced lyrics, retimed to the edit."""
+    from sonara.models import RecordingRelationship
+
+    kind = speed_kind(db, track)
+    if kind is None:
+        return None
+    for original_id in db.scalars(select(RecordingRelationship.related_track_id).where(
+            RecordingRelationship.track_id == track.id, RecordingRelationship.kind == "derived_from",
+            RecordingRelationship.status == "confirmed").order_by(RecordingRelationship.confidence.desc())):  # fmt: skip
+        original = db.get(Track, original_id) if original_id else None
+        stored = db.get(TrackLyrics, original_id) if original_id else None
+        if original is None or stored is None or stored.status != "found" or not stored.synced_lrc:
+            continue
+        ratio = speed_ratio(db, track, original, kind)
+        if ratio is None:
+            continue
+        retimed = retime(stored.synced_lrc, ratio[0], stored.offset_ms or 0)
+        if retimed:
+            artists = ", ".join(a.name for a in original.primary_artists) or None
+            return Retimed(Found(RETIMED, retimed, stored.plain_text, str(original.id)), kind, ratio[0], ratio[1],
+                           original.id, original.title, artists)  # fmt: skip
+    return None
+
+
+def retimed_from_lrclib(db: Session, track: Track, ref: matching.TrackRef) -> Retimed | None:
+    """For a speed edit: the original's synced lyrics from LRCLIB, retimed by the two lengths."""
     from sonara.models import RecordingArtistCredit
     from sonara.services.versions import detect
 
-    kind = speed_edit(track)
+    kind = speed_kind(db, track)
     if kind is None or not track.duration_ms or not ref.artists:
         return None
     named = db.scalar(select(RecordingArtistCredit.name).where(RecordingArtistCredit.track_id == track.id,
@@ -610,11 +756,59 @@ def _from_original(db: Session, track: Track, ref: matching.TrackRef) -> Found |
     if best is None:
         return None
     _, record, ratio = best
+    return retimed_record(record, ratio, kind)
+
+
+def retimed_record(record: lrclib.Record, ratio: float, kind: str) -> Retimed | None:
+    """An original's LRCLIB record retimed for a speed edit ``ratio`` times as fast."""
     source = _from_record(record)
     if source is None or not source.synced:
         return None
     retimed = retime(source.synced, ratio)
-    return Found(ORIGINAL, retimed, source.plain, record.id) if retimed else None
+    if not retimed:
+        return None
+    return Retimed(Found(ORIGINAL, retimed, source.plain, record.id), kind, round(ratio, 4), "duration",
+                   original_title=record.title or None, original_artist=record.artist or None)  # fmt: skip
+
+
+def _from_original(db: Session, track: Track, ref: matching.TrackRef) -> Found | None:
+    """For a speed edit without lyrics of its own: the original's lyrics retimed to it (the library's original
+    first, else LRCLIB's)."""
+    found = retimed_from_library(db, track)
+    if found is None and settings(db).lrclib_enabled:
+        found = retimed_from_lrclib(db, track, ref)
+    return found.found if found is not None else None
+
+
+# --- lrc.red ---------------------------------------------------------------------------------------------------
+
+
+def find_lrcred(ref: matching.TrackRef, contact: str, *, limit: int = 2) -> list[Found]:
+    """lrc.red's lyrics for a track: its best-scored catalog entries (an edit only takes an edit's lyrics, and the
+    other way round), at most ``limit`` asked for their lyrics. Raises ``lrcred.LrcredError``."""
+    from sonara.providers.metadata import lrcred
+
+    if not ref.artists or not ref.title.strip():
+        return []
+    duration_ok = MAX_DURATION_DELTA_S
+    edit = bool(_speed_kinds(ref.title))
+    scored: list[tuple[int, lrcred.Hit]] = []
+    for hit in lrcred.search(matching.bare_title(ref.title), ref.artists[0], contact):
+        if bool(_speed_kinds(hit.title)) != edit:
+            continue
+        candidate = matching.Candidate(title=hit.title, artists=[hit.artist], album=hit.album,
+                                       duration_ms=round(hit.duration_s * 1000) if hit.duration_s else None)  # fmt: skip
+        result = matching.score(ref, candidate)
+        delta = result.factors.get("duration_delta_s")
+        if result.score < MIN_SCORE or (isinstance(delta, int | float) and delta > duration_ok):
+            continue
+        scored.append((result.score, hit))
+    out: list[Found] = []
+    for _, hit in sorted(scored, key=lambda item: -item[0])[:limit]:
+        found = lrcred.lyrics(hit.isrc, contact)
+        if found is not None and (got := _found(LRCRED, found.synced, found.plain, found.isrc)) is not None:
+            out.append(got)
+    return out
 
 
 def fetch(db: Session, track: Track) -> str:
@@ -623,40 +817,63 @@ def fetch(db: Session, track: Track) -> str:
     Returns found | none | instrumental | error | unavailable | skipped. Better local lyrics are never
     replaced, and a locked (hand-edited) entry is left alone.
     """
+    from sonara.providers.metadata import lrcred
     from sonara.services.metadata.enrichment import track_ref
 
     row = db.get(TrackLyrics, track.id)
     if row is not None and row.locked:
         return "skipped"
+    cfg = settings(db)
+    order = cfg.provider_order
     now = utcnow()
     ref = track_ref(db, track)
-    try:
-        record = find(ref) if ref.artists and ref.title.strip() else None
-    except lrclib.Unavailable as exc:
-        _failed(db, track, str(exc), now)
-        return "unavailable"
-    except lrclib.LrclibError as exc:
-        _failed(db, track, str(exc), now)
-        return "error"
-    row = _row(db, track)
-    row.fetched_at = now
-    found = _from_record(record) if record is not None else None
-    if (found is None or found.synced is None) and not (record is not None and record.instrumental):
+    searchable = bool(ref.artists and ref.title.strip())
+    record: lrclib.Record | None = None
+    failures: list[tuple[str, str]] = []  # (unavailable | error, message)
+    if cfg.lrclib_enabled and searchable:
+        try:
+            record = find(ref)
+        except lrclib.Unavailable as exc:
+            failures.append(("unavailable", str(exc)))
+        except lrclib.LrclibError as exc:
+            failures.append(("error", str(exc)))
+    candidates: list[Found] = []
+    if record is not None and (own := _from_record(record)) is not None:
+        candidates.append(own)
+
+    def best_found() -> Found | None:
+        return max(candidates, key=lambda f: _rank(f.source, f.synced, order), default=None)
+
+    contact = lrcred_contact(cfg)
+    if contact and searchable:
+        best = best_found()
+        if best is None or _rank(best.source, best.synced, order) < rank_of(LRCRED, 2, order):
+            try:
+                candidates += find_lrcred(ref, contact, limit=1)
+            except lrcred.Unavailable as exc:
+                failures.append(("unavailable", f"lrc.red: {exc}"))
+            except lrcred.LrcredError as exc:
+                failures.append(("error", f"lrc.red: {exc}"))
+    instrumental = record is not None and record.instrumental
+    if not any(f.synced for f in candidates) and not instrumental and cfg.retimed_lyrics == "apply":
         try:
             retimed = _from_original(db, track, ref)
         except lrclib.LrclibError:
             retimed = None
         if retimed is not None:
-            found = Found(
-                ORIGINAL,
-                retimed.synced,
-                retimed.plain or (found.plain if found else None),
-                retimed.provider_id,
-            )
+            plain = retimed.plain or next((f.plain for f in candidates if f.plain), None)
+            candidates.append(Found(retimed.source, retimed.synced, plain, retimed.provider_id))
+    found = best_found()
+    if found is None and not instrumental and failures:
+        kind, message = next((f for f in failures if f[0] == "unavailable"), failures[0])
+        _failed(db, track, message, now)
+        return kind
+    row = _row(db, track)
+    row.fetched_at = now
     if found is not None:
         outcome = "found"
-        current = _rank(row.source, row.synced_lrc) if row.status == "found" else 0
-        new = _rank(found.source, found.synced)
+        current = _rank(row.source, row.synced_lrc, order) if row.status == "found" else NO_RANK
+        new = _rank(found.source, found.synced, order)
         # Better lyrics replace what's stored; a newer LRCLIB record replaces an older one unless it has less
         # (word timings aren't lost to a record timed by line).
         if new > current or (new == current and row.source == found.source):
@@ -665,8 +882,7 @@ def fetch(db: Session, track: Track) -> str:
                 _write_sidecar(db, track, strip_words(found.synced))
         row.error = None
         level = _level(row.synced_lrc)
-        final = row.source == "lrclib" and level == 2
-        row.next_retry_at = None if final else now + (RETRY_WORDS if level else RETRY_NONE)
+        row.next_retry_at = None if _final(cfg, row) else now + (RETRY_WORDS if level else RETRY_NONE)
     elif record is not None and record.instrumental:
         outcome = "instrumental"
         if row.status != "found":
@@ -687,6 +903,7 @@ def fetch(db: Session, track: Track) -> str:
 
 def due_track_ids(db: Session, limit: int) -> list[uuid.UUID]:
     now = utcnow()
+    local = _improvable_local(settings(db))
     stmt = (
         select(Track.id)
         .outerjoin(TrackLyrics, TrackLyrics.track_id == Track.id)
@@ -702,8 +919,14 @@ def due_track_ids(db: Session, limit: int) -> list[uuid.UUID]:
                 # LRCLIB lyrics timed by line, checked again for word timings (none is due once they have them)
                 and_(
                     TrackLyrics.locked.is_(False),
-                    TrackLyrics.source.in_(LOOKUP_SOURCES),
+                    TrackLyrics.source.in_([*LOOKUP_SOURCES, *local]),
                     TrackLyrics.next_retry_at <= now,
+                ),
+                # the file's own lyrics, when the provider order ranks a lookup above them: asked once, then as above
+                and_(
+                    TrackLyrics.locked.is_(False),
+                    TrackLyrics.source.in_(local or ["-"]),
+                    TrackLyrics.fetched_at.is_(None),
                 ),
             ),
         )
@@ -724,7 +947,7 @@ def run_pending(*, max_tracks: int = 300, budget_s: float = 270) -> dict[str, in
     try:
         with session_factory() as db:
             cfg = settings(db)
-            if not (cfg.lrclib_enabled and cfg.prefetch):
+            if not (lookups_enabled(cfg) and cfg.prefetch):
                 return {"disabled": 1}
             ids = due_track_ids(db, max_tracks)
         for track_id in ids:
