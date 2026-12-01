@@ -16,6 +16,8 @@ export const STORAGE_SECTIONS = [
   { href: "/settings/storage/migrations", label: "Migrations" },
   { href: "/settings/storage/replications", label: "Replication" },
   { href: "/settings/storage/integrity", label: "Integrity" },
+  { href: "/settings/storage/allowances", label: "Allowances" },
+  { href: "/settings/storage/protection", label: "Usage protection" },
 ] as const;
 
 /** Which storage section a path belongs to: a location's pages and the wizard are part of the overview. */

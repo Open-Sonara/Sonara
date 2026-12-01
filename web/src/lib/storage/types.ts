@@ -163,6 +163,8 @@ export interface StorageLocation {
   thresholds: Thresholds;
   background_restricted: boolean;
   restricted_reason: string | null;
+  /** Phase 34: an exhausted allowance may switch playback to this location (absent on older servers). */
+  paid_fallback?: boolean;
   health: LocationHealth;
   capabilities: Partial<Record<StorageCapability, boolean>>;
   used_bytes: number | null;
@@ -178,6 +180,8 @@ export interface StorageLocation {
 export interface LocationIn {
   provider_id: UUID;
   name: string;
+  /** Phase 34: an exhausted allowance may switch playback to this location. */
+  paid_fallback?: boolean;
   purpose?: LocationPurpose;
   bucket?: string | null;
   prefix?: string;
@@ -331,6 +335,39 @@ export interface StorageCacheSettings {
   max_concurrent_downloads: number;
   auto_cleanup: boolean;
   max_item_mb: number;
+}
+
+/** Phase 34: per account and detection window, what counts as unusual streaming. */
+export interface AbnormalUsageThresholds {
+  transfer_mb: number;
+  distinct_tracks: number;
+  full_downloads: number;
+  parallel_streams: number;
+  signed_urls: number;
+  requests: number;
+  sessions: number;
+  seeks: number;
+}
+
+export type ProtectiveActionKind = "notify" | "reduce_concurrency" | "disable_prefetch" | "suspend_cloud" | "require_reauth" | "force_proxy" | "restrict_account";
+
+/** Settings group `storage_protection` (Phase 34, storage.manage): playback limits, proxied transfer bounds, abnormal usage detection. 0 turns a limit off. */
+export interface StorageProtectionSettings {
+  stream_requests_per_minute: number;
+  signed_urls_per_minute: number;
+  stream_lease_s: number;
+  proxy_open_range_cap_mb: number;
+  proxy_min_read_kb: number;
+  reservation_step_kb: number;
+  detection_enabled: boolean;
+  detection_window_minutes: number;
+  detection_persistence: number;
+  detection_score: number;
+  household_devices: number;
+  thresholds: AbnormalUsageThresholds;
+  responses: ProtectiveActionKind[];
+  response_minutes: number;
+  reduced_streams: number;
 }
 
 /** Settings group `storage` (GET/PUT /settings/storage). */

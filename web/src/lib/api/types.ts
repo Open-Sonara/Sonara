@@ -4,7 +4,7 @@
  */
 
 import type { FlowSettings } from "@/lib/flow/types";
-import type { Availability, RootStorage, StorageCacheSettings, StorageSettings } from "@/lib/storage/types";
+import type { Availability, RootStorage, StorageCacheSettings, StorageProtectionSettings, StorageSettings } from "@/lib/storage/types";
 
 export type ISODateTime = string;
 export type UUID = string;
@@ -61,6 +61,8 @@ export type Permission = (typeof PERMISSIONS)[number];
 export type RoleCode = "admin" | "library_manager" | "user" | "restricted";
 
 export interface Role {
+  /** Phase 34 (absent on older servers): role allowances name the role by id. */
+  id?: UUID;
   code: RoleCode | string;
   name: string;
   description: string;
@@ -1164,6 +1166,8 @@ export interface SettingsGroups extends AllSettings {
   storage: StorageSettings;
   /** Phase 31: the local cache of remote media (storage.manage). */
   storage_cache: StorageCacheSettings;
+  /** Phase 34: playback limits, proxied transfer bounds and abnormal usage detection (storage.manage). */
+  storage_protection: StorageProtectionSettings;
 }
 
 /** Settings group `subscriptions` (system.manage): the schedule new subscriptions start with. */
@@ -2142,6 +2146,14 @@ export interface StreamInfo {
   availability?: Availability;
   /** Where the copy that streams is stored; only for `storage.manage`. */
   location?: { id: UUID; name: string; tier: string } | null;
+  /** Phase 34, only while the server enforces playback limits: whether the player may preload the next track. */
+  prefetch_allowed?: boolean;
+  /** A lower quality an allowance that's running low asks for. */
+  quality_hint?: "high" | "standard" | "data_saver";
+  /** How the tightest allowance counts this stream: exactly (strict) or from estimates (direct links). */
+  enforcement?: "strict" | "estimated";
+  /** Bytes left of the tightest allowance. */
+  remaining_bytes?: number;
 }
 
 export type StreamDelivery = "local" | "cached" | "proxied" | "direct";

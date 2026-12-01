@@ -5,7 +5,19 @@ import { toast } from "sonner";
 import { playbackApi, tracksApi } from "@/lib/api/endpoints";
 import { isApiError } from "@/lib/api/errors";
 import { skipToast, type SkipReason } from "@/lib/storage/availability";
-import { availabilityFromError, decideRecovery, isProxied, shouldInvestigate, streamTrackId, withProxy } from "@/lib/player/stream-recovery";
+import {
+  availabilityFromError,
+  decideRecovery,
+  denialFromError,
+  denialToast,
+  isProxied,
+  preloadAllowed,
+  rememberStreamLimits,
+  shouldInvestigate,
+  streamTrackId,
+  withProxy,
+  type Denial,
+} from "@/lib/player/stream-recovery";
 import { endedWithoutPlaying } from "@/lib/player/ended";
 import { ListeningReporter } from "@/lib/player/listening-reporter";
 import {
@@ -409,7 +421,8 @@ export function AudioEngine() {
       const state = store();
       const next = nextEntry(state);
       const d = deck();
-      if (!next || transitioning) return;
+      // Phase 34: the server said not to load ahead (an allowance or a protective action turned prefetching off).
+      if (!next || transitioning || !preloadAllowed()) return;
       const shown = times(d);
       const remaining = (Number.isFinite(shown.duration) ? shown.duration : Infinity) - shown.position;
       if (!force && remaining > preloadLeadSeconds(settings().prefs.crossfade_s)) return;
@@ -692,6 +705,21 @@ export function AudioEngine() {
       store().setPlaying(false);
       store().setStatus("error", `${text.message}.`);
     };
+    /** Phase 34: a stream the server refused on purpose: say why, never retry; move on when another track may play. */
+    const deny = (entry: QueueEntry, denial: Denial, skippable: boolean) => {
+      finishReport();
+      consecutiveSkips += 1;
+      const moveOn = skippable && selectCanNext(store()) && consecutiveSkips < store().queue.length;
+      const text = denialToast(entry.track.title, denial, moveOn);
+      toast.error(text.message, { description: text.description });
+      if (moveOn) {
+        store().next();
+        return;
+      }
+      consecutiveSkips = 0;
+      store().setPlaying(false);
+      store().setStatus("error", denial.message);
+    };
     /** Asks /stream-info how the failed stream is delivered and whether it can be read, then retries, skips or fails. */
     const recover = (d: Deck, entry: QueueEntry) => {
       const uid = entry.uid;
@@ -705,14 +733,21 @@ export function AudioEngine() {
       void tracksApi
         .streamInfo(streamTrackId(src) ?? entry.track.id, { formats: formats || undefined, device_id: deviceId ?? undefined })
         .then(
-          (info) => ({ delivery: info.delivery ?? null, availability: info.availability ?? null }),
-          (error: unknown) => ({ delivery: null, availability: availabilityFromError(isApiError(error) ? error : null) }),
+          (info) => {
+            rememberStreamLimits(info);
+            return { delivery: info.delivery ?? null, availability: info.availability ?? null, denial: null };
+          },
+          (error: unknown) => {
+            const apiError = isApiError(error) ? error : null;
+            return { delivery: null, availability: availabilityFromError(apiError), denial: denialFromError(apiError) };
+          },
         )
-        .then(({ delivery, availability }) => {
+        .then(({ delivery, availability, denial }) => {
           // The listener moved on meanwhile: nothing to do for this deck.
           if (d !== deck() || d.uid !== uid) return;
           d.recovering = false;
-          const action = decideRecovery({ proxied: isProxied(src), started, attempts: d.recoveries, delivery, availability: availability ?? entry.track.availability ?? null });
+          const action = decideRecovery({ proxied: isProxied(src), started, attempts: d.recoveries, delivery, availability: availability ?? entry.track.availability ?? null, denial });
+          if (action.kind === "denied") return deny(entry, action.denial, action.skip);
           if (action.kind === "skip") return skip(entry, action.reason);
           if (action.kind === "fail") return fail(d);
           // Retry the same stream URL (the API signs a fresh storage URL), through Sonara when it's the fallback,

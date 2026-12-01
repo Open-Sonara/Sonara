@@ -9,10 +9,11 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { CopyButton } from "@/components/ui/copy-button";
-import { FormField } from "@/components/ui/form-field";
+import { FormField, SwitchRow } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ErrorState } from "@/components/ui/states";
+import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ToneBadge } from "@/components/ui/tone-badge";
 import { errorMessage, isApiError } from "@/lib/api/errors";
@@ -435,6 +436,29 @@ function StreamingTab({ location }: { location: StorageLocation }) {
         )}
       </form>
       {kind === "s3" && location.capabilities.presigned_urls !== false && <DirectCheck location={location} />}
+      {kind !== "local" && <PaidFallback location={location} />}
+    </div>
+  );
+}
+
+/** Phase 34: whether an exhausted allowance elsewhere may switch playback to this location. */
+function PaidFallback({ location }: { location: StorageLocation }) {
+  const update = useLocationCache(location.id);
+  const save = useMutation({
+    mutationFn: (on: boolean) => storageApi.updateLocation(location.id, { paid_fallback: on }),
+    onSuccess: (l) => {
+      update(l);
+      toast.success(l.paid_fallback ? "This location may serve as a paid fallback." : "This location is no longer a paid fallback.");
+    },
+    onError: (e) => toast.error(errorMessage(e, "Couldn’t save the setting.")),
+  });
+  return (
+    <div className="rounded-xl border px-4" data-testid="paid-fallback">
+      <SwitchRow
+        title="May serve as a paid fallback"
+        description="When an allowance for another location runs out and its actions include “Use a paid fallback location”, music plays from here instead (and counts against this location’s own allowances). Without this, Sonara never switches here because an allowance ran out. Failover during an outage doesn’t need it."
+        control={(p) => <Switch {...p} checked={location.paid_fallback ?? false} onCheckedChange={(on) => save.mutate(on)} disabled={save.isPending} />}
+      />
     </div>
   );
 }

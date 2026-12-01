@@ -11,6 +11,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Switch } from "@/components/ui/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { tracksApi } from "@/lib/api/endpoints";
+import { isApiError } from "@/lib/api/errors";
 import type { TrackEq } from "@/lib/api/types";
 import { queryKeys } from "@/lib/api/query-keys";
 import { EQ_PRESETS, SAVED_PRESET, SLEEP_OPTIONS, SPEEDS, matchEqPreset, qualityBadge, sleepRemaining, type NormalizationMode } from "@/lib/player/sound";
@@ -21,6 +22,7 @@ import { selectCurrentEntry, usePlayerStore } from "@/stores/player-store";
 import { usePlaybackSettings } from "@/stores/playback-settings-store";
 import { selectRemoteDevice, useConnectStore } from "@/stores/connect-store";
 import { isHiRes, qualityShort } from "@/lib/player/bar-layout";
+import { noteStreamInfoError, rememberStreamLimits } from "@/lib/player/stream-recovery";
 import { usePlaybackPrefs } from "./use-playback-prefs";
 
 /** What is actually streamed for the current track ("FLAC 24/96", "Opus 160 kbps · transcoded"). */
@@ -36,6 +38,9 @@ export function StreamQualityBadge({ className }: { className?: string }) {
     staleTime: 5 * 60_000,
     retry: false,
   });
+  // Phase 34: the player learns the server's playback limits (whether to preload the next track) from here.
+  useEffect(() => rememberStreamLimits(info.data), [info.data]);
+  useEffect(() => noteStreamInfoError(isApiError(info.error) ? info.error : null), [info.error]);
   if (!entry || !info.data || remote) return null;
   const quality = { ...info.data, bit_depth: info.data.transcoded ? null : entry.track.bit_depth };
   // A quiet chip with the short form; never truncated (the player bar hides it when there's no room). The full
