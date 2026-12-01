@@ -29,7 +29,6 @@ from __future__ import annotations
 
 import base64
 import contextlib
-import dataclasses
 import hashlib
 import hmac
 import importlib
@@ -599,8 +598,9 @@ def redirect(
         if getattr(decision, "allow", getattr(decision, "allowed", True)) is False:
             raise GatewayRefused(getattr(decision, "message", None) or "Your streaming allowance doesn't cover "
                                  "this right now.", details={"code": getattr(decision, "code", None)})  # fmt: skip
-        limit = getattr(decision, "max_streams", None)
-        max_streams = int(limit) if isinstance(limit, int) and limit > 0 else None
+        # the tightest "streams at once" of the allowances that count this stream (enforcement's stream groups)
+        limits = [n for _, n in getattr(decision, "stream_groups", ()) if isinstance(n, int) and n > 0]
+        max_streams = min(limits) if limits else None
     if cfg.max_streams_per_user:
         max_streams = min(max_streams or cfg.max_streams_per_user, cfg.max_streams_per_user)
     from sonara.services.storage.media import url_expiry
@@ -637,66 +637,48 @@ class Ledger(Protocol):
     def refund(self, db: Session, handle: dict[str, Any]) -> None: ...
 
 
-def _jsonable(value: Any) -> Any:
-    if isinstance(value, dict):
-        return {k: _jsonable(v) for k, v in value.items()}
-    if isinstance(value, list | tuple):
-        return [_jsonable(v) for v in value]
-    if isinstance(value, uuid.UUID):
-        return str(value)
-    return value
-
-
 class QuotaLedger:
-    """The ledger on enforcement's ``storage.quota`` (contracts: ``reserve(db, *, key, nbytes, strict)``,
-    ``commit(reservation, used)``, ``refund(reservation)``). A reservation is kept as JSON between requests:
-    ``quota.dump_reservation``/``load_reservation`` when the module has them, else its dataclass fields."""
+    """The ledger on enforcement's ``storage.quota``: a token's key is ``quota.key_for(..., delivery="gateway")`` (every
+    enabled allowance that counts the transfer); a strict reservation is all-or-nothing, a non-strict one records the
+    bytes even past the limits (usage reported late is still charged). Reservations are kept as JSON between requests
+    (``quota.dump_reservation``/``load_reservation``)."""
 
     def __init__(self, quota: ModuleType) -> None:
         self.quota = quota
 
-    def key(self, record: dict[str, Any]) -> Any:
-        fields = {"user_id": _uuid(record["user_id"]), "location_id": _uuid(record["location_id"]),
-                  "device_id": _uuid(record.get("device_id")), "traffic_class": TRAFFIC_CLASS[record["purpose"]],
-                  "media_type": record["media_type"]}  # fmt: skip
-        make = getattr(self.quota, "key_for", None)
-        return make(**fields) if callable(make) else self.quota.QuotaKey(**fields)
+    def key(self, db: Session, record: dict[str, Any]) -> Any:
+        from sonara.models import StorageLocation, User
+
+        user_id, location_id = _uuid(record.get("user_id")), _uuid(record.get("location_id"))
+        return self.quota.key_for(
+            db,
+            user=db.get(User, user_id) if user_id else None,
+            device_id=_uuid(record.get("device_id")),
+            location=db.get(StorageLocation, location_id) if location_id else None,
+            media_type=record.get("media_type") or "audio",
+            purpose=record.get("purpose") or "stream",
+            delivery="gateway",
+        )
 
     def reserve(
         self, db: Session, *, record: dict[str, Any], nbytes: int, strict: bool
     ) -> dict[str, Any] | None:
-        reservation = self.quota.reserve(db, key=self.key(record), nbytes=nbytes, strict=strict)
-        if reservation is None:
+        result = self.quota.try_reserve(db, self.key(db, record), nbytes, strict=strict, record=not strict)
+        if not isinstance(result, self.quota.Reservation):
             return None
-        dump = getattr(self.quota, "dump_reservation", None)
-        if callable(dump):
-            data = dump(reservation)
-        elif dataclasses.is_dataclass(reservation) and not isinstance(reservation, type):
-            data = _jsonable(dataclasses.asdict(reservation))
-        else:
-            data = _jsonable(reservation)
-        return {"nbytes": nbytes, "data": data}
-
-    def _load(self, handle: dict[str, Any]) -> Any:
-        load = getattr(self.quota, "load_reservation", None)
-        if callable(load):
-            return load(handle["data"])
-        cls = getattr(self.quota, "Reservation", None)
-        if isinstance(cls, type) and dataclasses.is_dataclass(cls) and isinstance(handle["data"], dict):
-            return cls(**handle["data"])
-        return handle["data"]
+        return {"nbytes": nbytes, "data": self.quota.dump_reservation(result)}
 
     def commit(self, db: Session, handle: dict[str, Any], used: int) -> None:
-        self.quota.commit(self._load(handle), used)
+        self.quota.commit(self.quota.load_reservation(handle["data"]), used)
 
     def refund(self, db: Session, handle: dict[str, Any]) -> None:
-        self.quota.refund(self._load(handle))
+        self.quota.refund(self.quota.load_reservation(handle["data"]))
 
 
 def ledger() -> Ledger | None:
     """The allowances ledger, or None when enforcement isn't installed (then a token's budget is the only bound)."""
     quota = _optional("sonara.services.storage.quota")
-    return QuotaLedger(quota) if quota is not None and hasattr(quota, "reserve") else None
+    return QuotaLedger(quota) if quota is not None and hasattr(quota, "try_reserve") else None
 
 
 def _record_transfer(**fields: Any) -> None:

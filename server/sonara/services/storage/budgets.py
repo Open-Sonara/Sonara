@@ -33,7 +33,7 @@ import uuid
 from datetime import date, timedelta
 from typing import Any
 
-from sqlalchemy import ColumnElement, func, or_, select
+from sqlalchemy import ColumnElement, exists, func, or_, select
 from sqlalchemy.orm import Session
 
 from sonara.core.redis import get_redis
@@ -74,6 +74,11 @@ def _flagged(db: Session, provider_id: uuid.UUID | None) -> list[StorageBudgetSt
 def suspended(db: Session, *, provider_id: uuid.UUID | None = None) -> bool:
     """Whether cloud playback is suspended by the budget (installation-wide, or for ``provider_id``)."""
     return any(s.suspended for s in _flagged(db, provider_id))
+
+
+def any_suspended(db: Session) -> bool:
+    """Whether the budget suspended cloud playback anywhere (installation-wide or for any provider)."""
+    return bool(db.scalar(select(exists().where(StorageBudgetState.suspended.is_(True)))))
 
 
 def background_reason(

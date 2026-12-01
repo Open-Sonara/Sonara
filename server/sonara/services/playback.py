@@ -324,6 +324,10 @@ def record_event(
     context_type: str | None = None,
     context_id: uuid.UUID | None = None,
 ) -> EventOutcome:
+    from sonara.services.storage import enforce
+
+    # Phase 34: a playback report keeps the device's stream lease alive (ends it with the play); cheap, never raises
+    enforce.heartbeat_playback(db, user, track_id, final=final)
     if not user.history_enabled:
         return EventOutcome(False, False, False, False)
     if not client_event_id or len(client_event_id) > 64:

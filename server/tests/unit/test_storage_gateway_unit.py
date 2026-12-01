@@ -5,9 +5,8 @@ and the allowance ledger on a stand-in for enforcement's ``storage.quota``."""
 from __future__ import annotations
 
 import json
-import types
 import uuid
-from dataclasses import dataclass, field
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -103,65 +102,50 @@ def test_budgets_and_fingerprints() -> None:
     assert gateway.media_class("video/mp4") == "video" and gateway.media_class("audio/flac") == "audio"
 
 
-# --- the ledger on enforcement's quota module (a stand-in with the contract's names) -----------------------------
+# --- the ledger on enforcement's quota module (fakeredis with Lua; allowances stand in for the database) ----------
 
 
-@dataclass(frozen=True)
-class QuotaKey:
-    user_id: uuid.UUID | None
-    location_id: uuid.UUID | None
-    device_id: uuid.UUID | None
-    traffic_class: str
-    media_type: str
+def test_quota_ledger_keeps_reservations_as_json_between_requests(monkeypatch: pytest.MonkeyPatch) -> None:
+    from sonara.core.redis import get_redis
+    from sonara.services.storage import quota
 
+    counter = quota.Counter(allowance_id=uuid.uuid4(), subject="*", period_start=date(2026, 12, 1),
+                            period_end=date(2027, 1, 1), byte_limit=1000)  # fmt: skip
+    seen: list[dict[str, Any]] = []
 
-@dataclass
-class Reservation:
-    id: str
-    nbytes: int
-    key: dict[str, Any] = field(default_factory=dict)
+    def key_for(db: Any, **kw: Any) -> quota.QuotaKey:
+        seen.append(kw)
+        return quota.QuotaKey((counter,))
 
+    def seed(db: Any, c: quota.Counter) -> None:  # the real seed reads the counters' Postgres mirror
+        quota._script("seed", quota._SEED)(keys=[c.key, quota.REGISTRY_KEY], args=[0, 0, 0, 3600])
 
-def fake_quota(limit: int) -> types.ModuleType:
-    state: dict[str, Any] = {"reserved": 0, "committed": 0, "refunded": 0, "n": 0}
+    monkeypatch.setattr(quota, "key_for", key_for)
+    monkeypatch.setattr(quota, "seed", seed)
 
-    def reserve(db: Any, *, key: QuotaKey, nbytes: int, strict: bool) -> Reservation | None:
-        if state["reserved"] + nbytes > limit:
+    class NoRows:
+        def get(self, model: Any, ident: Any) -> None:
             return None
-        state["reserved"] += nbytes
-        state["n"] += 1
-        return Reservation(id=f"r{state['n']}", nbytes=nbytes, key={"user": str(key.user_id)})
 
-    def commit(reservation: Reservation, used: int) -> None:
-        assert isinstance(reservation, Reservation), "loaded back from JSON"
-        state["committed"] += used
-        state["reserved"] -= reservation.nbytes
-
-    def refund(reservation: Reservation) -> None:
-        state["refunded"] += reservation.nbytes
-        state["reserved"] -= reservation.nbytes
-
-    module = types.ModuleType("sonara.services.storage.quota")
-    module.QuotaKey = QuotaKey  # type: ignore[attr-defined]
-    module.Reservation = Reservation  # type: ignore[attr-defined]
-    module.reserve = reserve  # type: ignore[attr-defined]
-    module.commit = commit  # type: ignore[attr-defined]
-    module.refund = refund  # type: ignore[attr-defined]
-    module.state = state  # type: ignore[attr-defined]
-    return module
-
-
-def test_quota_ledger_keeps_reservations_as_json_between_requests() -> None:
-    quota = fake_quota(limit=1000)
+    db: Any = NoRows()
     book = gateway.QuotaLedger(quota)
     record = {"user_id": str(uuid.uuid4()), "location_id": str(uuid.uuid4()), "device_id": None, "purpose": "prefetch",
               "media_type": "audio"}  # fmt: skip
-    first = book.reserve(None, record=record, nbytes=600, strict=True)  # type: ignore[arg-type]
+    first = book.reserve(db, record=record, nbytes=600, strict=True)
     assert first is not None
     json.dumps(first)  # what's kept in Redis
-    assert book.reserve(None, record=record, nbytes=600, strict=True) is None  # type: ignore[arg-type]
-    second = book.reserve(None, record=record, nbytes=300, strict=True)  # type: ignore[arg-type]
+    assert book.reserve(db, record=record, nbytes=600, strict=True) is None  # all or nothing
+    second = book.reserve(db, record=record, nbytes=300, strict=True)
     assert second is not None
-    book.commit(None, json.loads(json.dumps(first)), 450)  # type: ignore[arg-type]
-    book.refund(None, json.loads(json.dumps(second)))  # type: ignore[arg-type]
-    assert quota.state == {"reserved": 0, "committed": 450, "refunded": 300, "n": 2}  # type: ignore[attr-defined]
+    assert seen[0]["delivery"] == "gateway" and seen[0]["purpose"] == "prefetch"
+    used = lambda: int(get_redis().hget(counter.key, "used") or 0)  # noqa: E731
+    assert used() == 900
+    book.commit(db, json.loads(json.dumps(first)), 450)
+    book.refund(db, json.loads(json.dumps(second)))
+    assert used() == 450
+    late = book.reserve(
+        db, record=record, nbytes=900, strict=False
+    )  # usage reported late: charged past the limit
+    assert late is not None
+    book.commit(db, late, 900)
+    assert used() == 1350

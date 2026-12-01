@@ -458,13 +458,17 @@ def usage_report(db: Session, *, days: int = 30, location_id: uuid.UUID | None =
 def background_block_reason(
     db: Session, location: StorageLocation, *, purpose: str | None = None
 ) -> str | None:
-    """Why background work may not use ``location`` now (None when it may): the location's restriction, or a budget
-    flag (:mod:`budgets`)."""
+    """Why background work may not use ``location`` now (None when it may): the location's restriction, a budget
+    flag (:mod:`budgets`), or an exhausted transfer allowance with the ``pause_background`` action (until its period
+    ends)."""
     if location.background_restricted:
         return location.restricted_reason or "a cost or traffic limit was reached"
-    from sonara.services.storage import budgets
+    from sonara.services.storage import budgets, quota
 
-    return budgets.background_reason(db, provider_id=location.provider_id, purpose=purpose)
+    reason = budgets.background_reason(db, provider_id=location.provider_id, purpose=purpose)
+    if reason is None and quota.background_paused(db, location):
+        reason = "a transfer allowance ran out and pauses background work until its period ends"
+    return reason
 
 
 def background_allowed(db: Session, location: StorageLocation, *, purpose: str | None = None) -> bool:

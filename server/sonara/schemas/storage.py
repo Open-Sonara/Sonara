@@ -288,6 +288,8 @@ class _LocationFields(_In):
     fetch_for_analysis: bool | None = None
     pricing: PricingIn | None = None
     thresholds: ThresholdsIn | None = None
+    # Phase 34: an exhausted allowance may switch playback to this location (outage failover never needs it)
+    paid_fallback: bool | None = None
 
     def changes(self) -> dict[str, Any]:
         """The fields the request set (pricing and thresholds as plain dicts)."""
@@ -404,6 +406,7 @@ class LocationOut(BaseModel):
     background_restricted: bool
     restricted_reason: str | None
     enforcement: dict[str, Any]
+    paid_fallback: bool = False
     health: HealthOut
     capabilities: dict[str, bool]
     used_bytes: int | None
@@ -439,6 +442,7 @@ class LocationOut(BaseModel):
             thresholds=dict(location.thresholds or {}),
             background_restricted=location.background_restricted, restricted_reason=location.restricted_reason,
             enforcement=metering.capabilities(db, location),
+            paid_fallback=location.paid_fallback,
             health=HealthOut.model_validate(health.status(location)),
             capabilities=registry.capability_map(db, location, provider),
             used_bytes=location.used_bytes, object_count=location.object_count,

@@ -18,6 +18,7 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { isApiError } from "@/lib/api/errors";
 import { storageApi, storageKeys } from "@/lib/storage/api";
+import { linkLifetimeWarning } from "@/lib/storage/protection";
 import {
   CACHE_PREFERENCE_LABELS,
   CONTENT_TYPE_LABELS,
@@ -753,6 +754,11 @@ export function OptionsForm({
               <FormField label="Signed link lifetime" error={errors.urlExpiryS} hint={`How long a direct link or a gateway playback link works, ${URL_EXPIRY_MIN}–${URL_EXPIRY_MAX.toLocaleString("en-US")} seconds. The player asks for a new one when a link expires.`}>
                 {(c) => <NumberInput {...c} value={options.urlExpiryS} onValueChange={(v) => set("urlExpiryS", v)} suffix="seconds" className="sm:max-w-56" />}
               </FormField>
+              {linkLifetimeWarning(options.urlExpiryS, options.streamingMode) && (
+                <StorageNotice tone="warning" testId="link-lifetime-warning">
+                  {linkLifetimeWarning(options.urlExpiryS, options.streamingMode)}
+                </StorageNotice>
+              )}
             </>
           ) : (
             <p className="text-sm text-muted-foreground">{choices.find((c) => c.mode === "direct")?.reason}</p>

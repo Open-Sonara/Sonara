@@ -66,3 +66,58 @@ describe("what the player does when a stream fails", () => {
     expect(availabilityFromError(null)).toBeNull();
   });
 });
+
+describe("Phase 34: streams the server refused", () => {
+  it("reads refusals from /stream-info errors and never retries them", async () => {
+    const { denialFromError } = await import("./stream-recovery");
+    const denial = denialFromError({ code: "quota_exhausted", message: "The streaming allowance “Family” is used up for this month. It resets on 2027-01-01." });
+    expect(denial).toEqual({ code: "quota_exhausted", message: expect.stringContaining("resets on 2027-01-01") });
+    expect(denialFromError({ code: "media_unavailable", message: "x" })).toBeNull();
+    expect(denialFromError(null)).toBeNull();
+    // refused even when a proxy retry or reload would otherwise be tried
+    expect(decideRecovery(facts({ denial, started: true }))).toEqual({ kind: "denied", denial, skip: true });
+    expect(decideRecovery(facts({ denial: denialFromError({ code: "stream_limit", message: "Too many" }) })).kind).toBe("denied");
+  });
+
+  it("skips to the next track only when another one may still play", async () => {
+    const { denialFromError } = await import("./stream-recovery");
+    const skip = (code: string) => {
+      const r = decideRecovery(facts({ denial: denialFromError({ code, message: "m" }) }));
+      return r.kind === "denied" && r.skip;
+    };
+    expect(skip("quota_exhausted")).toBe(true);
+    expect(skip("cloud_playback_suspended")).toBe(true);
+    expect(skip("approval_required")).toBe(true);
+    expect(skip("stream_limit")).toBe(false);
+    expect(skip("playback_restricted")).toBe(false);
+    expect(skip("rate_limited")).toBe(false);
+  });
+
+  it("says why, with the server's explanation and what the player did", async () => {
+    const { denialToast } = await import("./stream-recovery");
+    const text = denialToast("Song", { code: "stream_limit", message: "You’re already streaming on 2 devices, the most allowed." }, false);
+    expect(text.message).toBe("Too many devices streaming: “Song”");
+    expect(text.description).toBe("You’re already streaming on 2 devices, the most allowed. Playback stopped.");
+  });
+
+  it("learns the limits from /stream-info: preloading and investigating failures", async () => {
+    const { forgetStreamLimits, preloadAllowed, rememberStreamLimits, streamLimits } = await import("./stream-recovery");
+    forgetStreamLimits();
+    expect(preloadAllowed()).toBe(true);
+    rememberStreamLimits({ prefetch_allowed: false, quality_hint: "data_saver" });
+    expect(preloadAllowed()).toBe(false);
+    expect(streamLimits()).toEqual({ enforcing: true, prefetchAllowed: false, qualityHint: "data_saver" });
+    expect(shouldInvestigate({}, `/api/v1/tracks/${ID}/stream`)).toBe(true); // a local-only server that enforces limits
+    rememberStreamLimits({}); // a server that enforces nothing leaves the fields out
+    expect(preloadAllowed()).toBe(true);
+    expect(shouldInvestigate({}, `/api/v1/tracks/${ID}/stream`)).toBe(false);
+    rememberStreamLimits(undefined); // no answer: nothing changes
+    expect(streamLimits().enforcing).toBe(false);
+    const { noteStreamInfoError } = await import("./stream-recovery");
+    noteStreamInfoError({ code: "not_found", message: "x" });
+    expect(streamLimits().enforcing).toBe(false);
+    noteStreamInfoError({ code: "quota_exhausted", message: "Used up" }); // refused already: the server enforces limits
+    expect(streamLimits().enforcing).toBe(true);
+    forgetStreamLimits();
+  });
+});

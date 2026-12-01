@@ -4,7 +4,7 @@ transfers grouped by dimensions for reports.
 Every figure says how it was measured (:data:`MEASUREMENTS`): ``exact`` (counted as it passed through Sonara),
 ``estimated`` (calculated: direct links, costs, bytes saved), ``reported`` (counted by a gateway) or ``billed``
 (entered from a provider's bill). Remaining allowances, active streams and abnormal usage alerts come from the quota
-enforcement (``services.storage.quota``, ``streams`` and ``abnormal``) when this server has it; their sections say
+enforcement (``services.storage.quota``, ``streams`` and ``protection``) when this server has it; their sections say
 ``available: false`` otherwise.
 """
 
@@ -157,7 +157,7 @@ def _active_streams() -> dict[str, Any]:
 
 
 def _abnormal(db: Session) -> dict[str, Any]:
-    recent = _optional("sonara.services.storage.abnormal", "recent_alerts")
+    recent = _optional("sonara.services.storage.protection", "recent_alerts")
     if recent is None:
         return {"available": False, "items": []}
     try:

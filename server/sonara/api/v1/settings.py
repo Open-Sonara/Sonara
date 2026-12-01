@@ -34,6 +34,7 @@ _GROUP_PERMISSIONS = {
     "storage": "storage.manage",
     "storage_cache": "storage.manage",
     "storage_budget": "storage.manage",
+    "storage_protection": "storage.manage",
 }
 
 
@@ -150,6 +151,10 @@ def put_one(
         from sonara.services.storage import cache as storage_cache
 
         storage_cache.invalidate_settings()
+    if group == "storage_protection":
+        from sonara.services.storage import enforce
+
+        enforce.invalidate()
     if group in _SETUP_STEP_FOR_GROUP:
         setup_service.mark_step(db, _SETUP_STEP_FOR_GROUP[group])
     audit.record(

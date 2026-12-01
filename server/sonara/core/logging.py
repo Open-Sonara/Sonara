@@ -23,6 +23,15 @@ _INLINE_PATTERNS = [
         r"\1[REDACTED]",
     ),
     (re.compile(r"(?i)([a-z][a-z0-9+.-]*://[^:/@\s]+:)[^@/\s]+(@)"), r"\1[REDACTED]\2"),
+    # Temporary (presigned) links: their signature, credential and session token are bearer credentials until the
+    # link expires. S3 (SigV4 and V2), Google Cloud Storage, Azure SAS, CloudFront and B2 query parameters.
+    (
+        re.compile(
+            r"(?i)([?&](?:x-amz-signature|x-amz-credential|x-amz-security-token|x-goog-signature|x-goog-credential"
+            r"|awsaccesskeyid|signature|sig|key-pair-id|policy|authorization)=)[^&\s\"'<>]+"
+        ),
+        r"\1[REDACTED]",
+    ),
 ]
 
 _STANDARD_ATTRS = set(logging.LogRecord("", 0, "", 0, "", None, None).__dict__.keys()) | {

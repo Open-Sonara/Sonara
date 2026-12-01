@@ -16,6 +16,7 @@ from sonara.models import MusicVideo, Track, User
 from sonara.models.videos import VIDEO_KINDS
 from sonara.schemas.common import Schema
 from sonara.services import audit
+from sonara.services.storage import enforce
 from sonara.services.videos import captions
 from sonara.services.videos import service as videos
 from sonara.worker import dispatch
@@ -163,15 +164,22 @@ def stream(video_id: uuid.UUID, request: Request, db: DB, user: Viewer,
         if storage_media.remote_enabled(db)
         else None
     )  # fmt: skip
+    # Phase 34: the stream authorization step (None without anything to enforce and without remote storage)
+    guard = enforce.guard_for(db, request, user=user, device_id=None, asset=found.file, track_id=None,
+                              media_type="video")  # fmt: skip
     if found.path is not None:
-        return metering.file_response(found.path, meter=meter, location_id=found.file.storage_location_id,
-                                      delivery="local" if quality == "original" else "transcoded",
-                                      media_type=found.media_type, headers=headers)  # fmt: skip
-    return _remote_original(db, found, request, user, allow_direct=not proxy, headers=headers, meter=meter)
+        response: Response = metering.file_response(
+            found.path, meter=meter, location_id=found.file.storage_location_id,
+            delivery="local" if quality == "original" else "transcoded", media_type=found.media_type,
+            headers=headers)  # fmt: skip
+        return guard.serve_file(response, None, "local", cloud=False) if guard is not None else response
+    return _remote_original(db, found, request, user, allow_direct=not proxy, headers=headers, meter=meter,
+                            guard=guard)  # fmt: skip
 
 
 def _remote_original(db: DB, found: videos.VideoStream, request: Request, user: User, *, allow_direct: bool,
-                     headers: dict[str, str], meter: Any = None) -> Response:  # fmt: skip
+                     headers: dict[str, str], meter: Any = None,
+                     guard: enforce.Guard | None = None) -> Response:  # fmt: skip
     from sonara.models import StorageLocation
     from sonara.services.storage import media as storage_media
     from sonara.services.storage.base import ObjectArchived, ObjectNotFound, StorageError
@@ -184,7 +192,7 @@ def _remote_original(db: DB, found: videos.VideoStream, request: Request, user: 
         response: Response = storage_media.stream_object(
             db, location, file.relative_path, request, user=user, media_type=found.media_type, size=file.size_bytes,
             etag=file.object_etag, last_modified=file.mtime, allow_direct=allow_direct, headers=headers,
-            meter=meter)  # fmt: skip
+            meter=meter, guard=guard)  # fmt: skip
     except ObjectArchived as exc:
         raise storage_media.MediaUnavailable("archived") from exc
     except ObjectNotFound as exc:

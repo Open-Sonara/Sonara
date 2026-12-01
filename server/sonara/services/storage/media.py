@@ -964,15 +964,21 @@ def stream_object(
     playable: bool = True,
     headers: dict[str, str] | None = None,
     meter: Any = None,
+    guard: Any = None,
+    copy: Copy | None = None,
 ) -> Any:
     """One remote object as a response: a ``307`` to a temporary link when the location streams direct (GET only;
     ``allow_direct`` False for ``proxy=1``), a ``307`` to its cloud gateway with a playback token when it streams
     through one (Phase 34), otherwise proxied with ranges. Raises :class:`StorageError` when the object can't be
     read, before anything is sent. With a ``meter`` (``metering.Meter``), a signed link records its estimated
-    transfer and a proxied stream the bytes that reached the client."""
+    transfer and a proxied stream the bytes that reached the client.
+
+    Phase 34: ``guard`` (``storage.enforce.Guard``) authorizes it first: no link when the account or a nearly used up
+    allowance must stream through Sonara, the link rate limit and an estimate before a link, a bounded reservation
+    for a proxied stream."""
     from starlette.responses import RedirectResponse
 
-    from sonara.services.storage import gateway, proxy
+    from sonara.services.storage import enforce, gateway, proxy
 
     if allow_direct and request.method == "GET" and gateway.streams_through(location):
         return gateway.redirect(db, location, key, request, user=user, media_type=media_type, size=size)
@@ -982,15 +988,22 @@ def stream_object(
         and request.method == "GET"
         and direct_mode(location, playable=playable)
         and adapter.supports("presigned_urls")
+        and (guard is None or guard.direct_ok(location, copy))
     ):
         require_stream(user)
-        url = adapter.presign(key, expires_s=url_expiry(location), content_type=media_type)
+        expires = url_expiry(location)
+        if guard is not None:
+            guard.on_direct(location, key=key, size=size, expires_s=expires, copy=copy)
+        url = adapter.presign(key, expires_s=expires, content_type=media_type)
         if meter is not None:
             meter.direct(location.id, size=size, range_header=request.headers.get("range"))
         return RedirectResponse(url, status_code=307, headers={"Cache-Control": "no-store"})
     on_done = meter.served(location.id, "proxied") if meter is not None and request.method == "GET" else None
+    budget = guard.budget(location, "proxied", copy=copy) if guard is not None else None
+    options = enforce.proxy_options(db) if guard is not None else {}
     return proxy.respond(adapter, key, request, size=size, etag=etag, last_modified=last_modified,
-                         media_type=media_type, headers=headers, on_done=on_done)  # fmt: skip
+                         media_type=media_type, headers=headers, on_done=on_done, budget=budget,
+                         **options)  # fmt: skip
 
 
 def _restore_info(db: Session, found: list[Copy]) -> dict[str, Any] | None:
@@ -1023,11 +1036,13 @@ def stream_response(
     headers: dict[str, str] | None = None,
     found: list[Copy] | None = None,
     meter: Any = None,
+    guard: Any = None,
 ) -> Any:
     """The audio file's original bytes as a response (no transcoding): the first readable copy wins. Local copies and
     cache hits are files; remote copies stream direct or proxied (:func:`stream_object`), failing over to the next
     copy when their provider is down or the object is archived or gone. Raises :class:`MediaUnavailable` when no
-    copy can be read. ``meter`` (``metering.Meter``) records what was delivered and how."""
+    copy can be read. ``meter`` (``metering.Meter``) records what was delivered and how; ``guard`` (Phase 34)
+    skips copies it didn't authorize and counts what's sent."""
     from sonara.services.storage import metering
 
     found = found if found is not None else copies(db, audio, purpose="stream")
@@ -1036,18 +1051,23 @@ def stream_response(
     playable = _playable(audio, formats)
     reason: str | None = None
     for c in found:
-        if not c.readable:
+        if not c.readable or (guard is not None and not guard.admits(c)):
             continue
         if c.local_path is not None:
             if _local_exists(c.local_path):
-                return metering.file_response(c.local_path, meter=meter, location_id=c.location.id,
-                                              delivery="cached" if c.role == "cache" else "local",
-                                              media_type=media_type, headers=base, content_disposition_type="inline")  # fmt: skip
+                delivery = "cached" if c.role == "cache" else "local"
+                response = metering.file_response(c.local_path, meter=meter, location_id=c.location.id,
+                                                  delivery=delivery, media_type=media_type, headers=base,
+                                                  content_disposition_type="inline")  # fmt: skip
+                if guard is None:
+                    return response
+                return guard.serve_file(response, c.location, delivery, cloud=False, copy=c)
             continue
         try:
             return stream_object(db, c.location, c.key, request, user=user, media_type=media_type, size=c.size,
                                  etag=c.etag, last_modified=audio.mtime if c.role == "primary" else None,
-                                 allow_direct=allow_direct, playable=playable, headers=base, meter=meter)  # fmt: skip
+                                 allow_direct=allow_direct, playable=playable, headers=base, meter=meter,
+                                 guard=guard, copy=c)  # fmt: skip
         except ObjectArchived:
             reason = "archived"
         except StorageError as exc:

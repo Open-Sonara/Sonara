@@ -442,6 +442,7 @@ A place inside a provider.
 - `options jsonb` (not null, default `{}`; migration 0059): settings that aren't columns. `gateway` = `{url, credential_id, previous_credential_id, max_streams_per_user}` (Phase 34): the Worker's https address, the `storage_credentials` row holding the current shared secret and the previous one still accepted during a rotation (null otherwise), and a per-user simultaneous stream limit at the gateway (0: none).
 - Limits: `max_concurrency` (1–64, default 4), `requests_per_second` (double, null: no limit), `cache_policy` (`default`, `always`, `never`), `fetch_for_analysis` (default true).
 - Costs: `pricing jsonb` (the location's own prices, overriding its provider's profile key by key: `{currency, per_gb_month, per_gb_egress, per_gb_ingress, per_1k_class_a, per_1k_class_b, minimum_storage_days}` and, since migration 0056, any other profile key except `billing_cycle_day`), `thresholds jsonb` (`{monthly_cost_warning, daily_egress_gb_limit, restrict_background}`, plus `count_estimated` since Phase 34), `background_restricted`, `restricted_reason`.
+- Phase 34 (migration 0057): `paid_fallback` (boolean, default false): an exhausted transfer allowance whose actions include `other_location` may switch playback to this location. Outage failover never needs it.
 - Provider events: `event_token_hash` (SHA-256 of the token), `events_enabled`.
 - Health: `health_status` (`unknown`, `healthy`, `degraded`, `unavailable`), `health_checked_at`, `health_error`, `consecutive_failures`, `unavailable_since`, `next_probe_at` (partial index where `enabled`, for due probes).
 - Usage: `used_bytes`, `object_count`, `usage_checked_at`. Also `last_test_at`, `last_test_ok`, `created_by_id`, timestamps. Index on `provider_id`.
@@ -536,6 +537,32 @@ A call a location's gateway made to `POST /api/v1/storage/gateway/{location}/{us
 Playback tokens aren't stored in PostgreSQL: Redis keeps a record per token (`sonara:gateway:token:<jti>`: user, location, budget granted, bytes used, and the allowance reservations to settle) until its final usage report or until `storage.usage_flush` settles it a day after it expired (`sonara:gateway:expiry` sorted set).
 
 ---
+
+## Storage enforcement — Phase 34 (migration 0057)
+
+Transfer allowances, their persistent counters, and protective actions against abnormal usage (spec §50.21.5–7, §50.21.11). Migration 0057 creates the three tables empty and adds `storage_locations.paid_fallback` (false everywhere), so existing installations stream exactly as before. The services are `services/storage/quota.py`, `streams.py`, `enforce.py` and `protection.py`.
+
+### `transfer_allowances`
+How much one scope may stream in a period, and what happens when it runs out.
+- `id`, `name` (1–100), `enabled` (default true; a server has none until an administrator adds one), `notes`, `created_by_id` (FK users, set null), timestamps.
+- Scope: `scope` (`installation`, `role`, `user`, `device`, `provider`, `location`, `library`, `media_type`), `scope_id` (the role, user, device, provider, location or library root; no foreign key, since it points at different tables: the service checks it exists, and an allowance whose target was deleted simply matches nothing), `media_type` (`audio`, `video`; only for the `media_type` scope). CHECK `scope_target`: the installation scope has neither, the media type scope only `media_type`, the others only `scope_id`. Index `(scope, scope_id)`.
+- `per_user`: everyone covered by a shared scope gets their own counter instead of one pool.
+- What counts: `traffic_class` (`interactive`: playback and prefetching; `offline`: offline downloads and sync; `all`), `deliveries` (`cloud`: cloud copies only; `all`: music on this server and in its cache too).
+- `period` (`day` UTC, `week` Monday to Monday, `month` calendar, `billing` metering's billing period).
+- Limits, each optional (> 0): `transfer_bytes`, `emergency_bytes`, `requests_per_minute`, `requests_per_period`, `max_streams` (smallint), `max_rate_kbps` (≥ 64).
+- `low_percent` (0–99, default 20: below it `reduce_quality` and `force_proxy` apply), `reduced_quality` (`high`, `standard`, `data_saver`), `actions jsonb` (the ordered exhaustion actions: `prefer_local`, `other_location`, `reduce_quality`, `force_proxy`, `emergency`, `require_approval`, `block_cloud`, `disable_prefetch`, `block_offline`, `restrict_video`, `pause_background`).
+
+### `transfer_allowance_counters`
+What one allowance's subject used in one period: the Postgres mirror of the Redis counters (`storage.enforcement` copies them every minute; a counter missing from Redis is seeded again from here before it's used), so allowances survive restarts and the loss of Redis.
+- Primary key `(allowance_id, subject, period_start)`; `allowance_id` FK transfer_allowances (cascade); `subject` (≤ 64: `*` for a shared pool, `user:<id>`); `period_end` (exclusive; index, for pruning: counters of periods that ended more than 400 days ago are removed daily).
+- `used_bytes`, `requests`, `granted_bytes` (what administrators added this period), all ≥ 0; `exhausted_at`, `approval_requested_at` (a `require_approval` allowance asked administrators), `updated_at`.
+
+### `storage_protective_actions`
+A protective action on one account, or on the whole installation (`suspend_cloud` only).
+- `id`, `user_id` (FK users, cascade; null only for `suspend_cloud`, CHECK `installation_action`), `action` (`notify`, `reduce_concurrency`, `disable_prefetch`, `suspend_cloud`, `require_reauth`, `force_proxy`, `restrict_account`), `value` (`reduce_concurrency`: the streams allowed), `until` (every action ends), `reason`, `source` (`detector`, `admin`, `flow`, `budget`), `details jsonb` (the detector's indicators, values, thresholds, devices and score; `sessions_ended` for `require_reauth`), `created_by_id`, `created_at`, `lifted_at`, `lifted_by_id` (FK users, set null).
+- Partial index `(user_id, until)` where `lifted_at IS NULL` (actions in force).
+
+Redis holds what changes on every request and never needs Postgres on the hot path: counters (`sonara:quota:c:<allowance>|<subject>|<start>|<end>`, a hash of `used`, `req`, `grant`, expiring two days after the period), per-minute request counts, stream leases (`sonara:streams:z:<group>` sorted sets scored by expiry, `sonara:streams:i:<id>` details), the "estimated once per link" markers, background pauses (`sonara:quota:bgpause:*`) and the detector's windows (`sonara:abuse:w:<window>:<user>`).
 
 ## Administration
 

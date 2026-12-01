@@ -245,6 +245,9 @@ class StorageLocation(UUIDPrimaryKey, Timestamps, Base):
     )
     background_restricted: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
     restricted_reason: Mapped[str | None] = mapped_column(Text)
+    # Phase 34: an exhausted allowance may switch playback to this location ("may serve as a paid fallback").
+    # Outage failover never needs it.
+    paid_fallback: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
     event_token_hash: Mapped[bytes | None] = mapped_column(LargeBinary(32))
     events_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
     health_status: Mapped[str] = mapped_column(String(16), nullable=False, server_default="unknown")

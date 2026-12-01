@@ -140,6 +140,11 @@ from sonara.models.storage import (
     StorageUsageRecord,
     TransferUsageRecord,
 )
+from sonara.models.storage_enforcement import (
+    StorageProtectiveAction,
+    TransferAllowance,
+    TransferAllowanceCounter,
+)
 from sonara.models.subscriptions import SourceSubscription, SourceSyncRun, SubscriptionEntry
 from sonara.models.system import AuditLog, BackupRecord, Notification, ScheduledTask, SystemSetting, Webhook
 from sonara.models.themes import Theme
@@ -276,6 +281,7 @@ __all__ = [
     "StorageJobItem",
     "StorageLocation",
     "StorageMigrationJob",
+    "StorageProtectiveAction",
     "StorageProvider",
     "StorageReplicationJob",
     "StorageRoutingRule",
@@ -299,6 +305,8 @@ __all__ = [
     "TrackSource",
     "TrackTag",
     "TrackVideoLink",
+    "TransferAllowance",
+    "TransferAllowanceCounter",
     "TransferUsageRecord",
     "TwoFactor",
     "User",
