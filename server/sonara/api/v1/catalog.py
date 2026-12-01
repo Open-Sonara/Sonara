@@ -323,3 +323,20 @@ def get_artwork(
     return FileResponse(
         path, media_type=media_type, headers={"Cache-Control": "private, max-age=31536000, immutable"}
     )
+
+
+class PublicArtworkLinkOut(Schema):
+    url: str
+    absolute: bool
+
+
+@router.get("/artwork/{artwork_id}/public-link", response_model=PublicArtworkLinkOut)
+def artwork_public_link(artwork_id: uuid.UUID, db: DB, _: Viewer) -> PublicArtworkLinkOut:
+    """A link to this cover that works without signing in (signed, covers only), for places that load pictures
+    themselves, such as a Discord status. Absolute when the server knows its public address (``SONARA_PUBLIC_URL``)."""
+    from sonara.services import now_playing
+
+    if db.get(Artwork, artwork_id) is None:
+        raise NotFound("Artwork not found.")
+    url = now_playing.artwork_link(artwork_id, public=True) or ""
+    return PublicArtworkLinkOut(url=url, absolute=url.startswith(("https://", "http://")))

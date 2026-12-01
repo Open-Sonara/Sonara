@@ -656,6 +656,12 @@ export interface ArtworkColors {
   palette: string[];
 }
 
+/** A signed link to a cover that works without signing in; `absolute` when the server knows its public address. */
+export interface PublicArtworkLink {
+  url: string;
+  absolute: boolean;
+}
+
 export interface AlbumDetail extends Album {
   release_date: string | null;
   label: string | null;

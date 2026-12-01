@@ -4,6 +4,9 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Added
+- `GET /artwork/{id}/public-link`: a signed link to a cover that works without signing in, so Sonara Desktop's Discord status can show the album cover (Discord loads the picture itself). Absolute when `SONARA_PUBLIC_URL` is set.
+
 ## [1.4.0] - 2026-11-30
 
 ### Added
