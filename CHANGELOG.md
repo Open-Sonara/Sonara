@@ -4,12 +4,19 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Added
+- **Choose a version's original yourself**: the Original recording card on a track page has **Choose the original** for people who review versions. Pick a track in your library (the version is linked to it at once, confirmed in your name), search your enabled services with your own words and pick any result (Sonara's automatic checks don't filter what you see there), or paste a link to the track on a service. A recording you choose becomes the confirmed candidate, listed first, and searches stop replacing it. `POST /tracks/{id}/original/lookup`, `POST /tracks/{id}/original/choose`.
+- **This is the original** on every candidate, not only the best one (before, only the best candidate could be confirmed). When only the title was known, the card then names the chosen artist and says it was chosen by a person (`identity: person`).
+
 ### Changed
 - **Search puts a result's own name first**: a song, album or artist named exactly what you typed comes first, then names that start with it, then names that contain it, and only then songs found through an artist's or album's name. Searching "broken" now lists a song called "Broken" before the songs of every artist with "Broken" in their name (before, those could fill the list and leave the song out).
 - **What you play most rises in search**: within that order, songs, albums and artists you play a lot come first, and one played a lot can come before an exact match you never played. Plays are personal.
 - **Top result**: the search page shows the best match at the top (a song, album or artist named what you typed, or the one you play most) with a play button; `GET /search` returns it as `top`.
 
 ### Fixed
+- **Your own music videos play first**: the music video button played the YouTube video even when you had a local or uploaded copy, because a track's first confirmed video stayed its default. A video file confirmed for a track (uploaded for it, matched from the videos folder, confirmed in review, or a downloaded copy of the YouTube video) now takes the default over a YouTube, Vimeo or Dailymotion video. A service video you set as the default again stays the default. For videos linked before this change, use **Set as default** once in the track's Videos panel.
+- After downloading a YouTube video, its row said nothing about the copy and still offered Download. It now shows **Local copy** and the Download button is gone.
+- A person's confirmed original was dropped by the next weekly search when that search ranked another candidate first. Searches now keep a confirmed candidate and only check whether it has reached the library.
 - Artists without a picture of their own showed a placeholder in "Fans also like", in Your Library and among recently played, while their page showed one of their album covers. These lists now show the same cover as the artist's page.
 
 ## [1.5.0] - 2026-12-01

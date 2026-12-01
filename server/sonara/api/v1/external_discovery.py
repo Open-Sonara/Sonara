@@ -12,7 +12,7 @@ from sqlalchemy import select
 
 from sonara.api.deps import DB, CurrentUser, no_demo, require
 from sonara.api.v1._tracks import track_outs
-from sonara.core.errors import NotFound
+from sonara.core.errors import Conflict, NotFound
 from sonara.models import DiscoveryCandidate, ExternalRecording, FollowedArtist, Track, User, WishlistItem
 from sonara.schemas.common import Items, Schema, UTCDateTime
 from sonara.schemas.library import TrackOut
@@ -565,7 +565,8 @@ class OriginalOut(Schema):
     identity: str | None = Field(
         default=None,
         description="Where the original's identity comes from: musicbrainz, "
-        "cover_artist, credit, performer, or none (only the title: not established).",
+        "cover_artist, credit, performer, person (someone confirmed or chose the original when only the title "
+        "was known), or none (only the title: not established).",
     )
     established: bool = False
     confirmed: bool = Field(
@@ -658,7 +659,10 @@ def original_action(track_id: uuid.UUID, body: OriginalAction, db: DB, user: Lis
     if body.action in ("confirm", "reject", "ignore", "unignore"):
         missing.sync_record(db, track)
         if body.action == "confirm":
-            missing.confirm(db, user, track.id)
+            chosen = db.get(DiscoveryCandidate, body.candidate_id) if body.candidate_id else None
+            if body.candidate_id and (chosen is None or chosen.related_track_id != track.id):
+                raise NotFound("Candidate not found.")
+            missing.confirm(db, user, track.id, chosen.recording_id if chosen is not None else None)
         elif body.action == "reject":
             candidate = db.get(DiscoveryCandidate, body.candidate_id) if body.candidate_id else None
             missing.reject(db, user, track.id, candidate.recording_id if candidate is not None else None)
@@ -677,6 +681,70 @@ def original_action(track_id: uuid.UUID, body: OriginalAction, db: DB, user: Lis
         if body.action == "acquire":
             wishlist.acquire(db, user, item)
             missing.touch(db, track.id)
+    return _original(db, user, track)
+
+
+Reviewer = Annotated[User, Depends(require("metadata.edit"))]
+
+
+class OriginalLookupIn(Schema):
+    q: str = Field(min_length=1, max_length=200, description="Your own words, such as “artist title”.")
+    limit: int = Field(default=10, ge=1, le=25, description="Results asked of each service.")
+
+
+@router.post(
+    "/tracks/{track_id}/original/lookup",
+    response_model=Items[RecordingOut],
+    dependencies=[Depends(no_demo("shared_changes"))],
+)
+def lookup_original(
+    track_id: uuid.UUID, body: OriginalLookupIn, db: DB, user: Reviewer
+) -> Items[RecordingOut]:
+    """Search the enabled services with your own words to choose the original by hand: every result is offered (the
+    automatic checks don't filter them), except the version itself. Nothing becomes a candidate until it's chosen."""
+    found = originals.lookup(db, _track(db, track_id), body.q.strip(), limit=body.limit)
+    recs = _recordings(db, [r.id for r in found])
+    return Items(items=[recs[r.id] for r in found if r.id in recs])
+
+
+class OriginalChoiceIn(Schema):
+    track_id: uuid.UUID | None = Field(default=None, description="A track in the library.")
+    recording_id: uuid.UUID | None = Field(
+        default=None, description="A recording from a lookup or a candidate."
+    )
+    url: str | None = Field(
+        default=None, max_length=500, description="A link to a track on an enabled service."
+    )
+
+    @model_validator(mode="after")
+    def _one(self) -> OriginalChoiceIn:
+        if sum(v is not None for v in (self.track_id, self.recording_id, self.url)) != 1:
+            raise ValueError("send one of track_id, recording_id or url")
+        return self
+
+
+@router.post("/tracks/{track_id}/original/choose", response_model=OriginalOut)
+def choose_original(track_id: uuid.UUID, body: OriginalChoiceIn, db: DB, user: Reviewer) -> OriginalOut:
+    """Choose this version's original by hand (people who review versions): a library track links the version to it
+    now (confirmed, in your name); a recording on a service (from a lookup or a pasted link) becomes the confirmed
+    candidate, kept before the others, which searches no longer replace."""
+    from sonara.services.external_discovery import missing
+
+    track = _track(db, track_id)
+    if not originals.original_info(db, track)["is_version"]:
+        raise Conflict("This recording isn't an alternative version.")
+    if body.track_id is not None:
+        originals.choose_track(db, user, track, _track(db, body.track_id))
+        missing.sync_record(db, track)
+    else:
+        rec = (
+            originals.resolve_link(db, body.url)
+            if body.url is not None
+            else db.get(ExternalRecording, body.recording_id)
+        )
+        if rec is None:
+            raise NotFound("Recording not found.")
+        missing.choose(db, user, track, rec.id)
     return _original(db, user, track)
 
 

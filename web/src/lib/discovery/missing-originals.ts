@@ -33,6 +33,7 @@ export const IDENTITY_TEXT: Record<OriginalIdentity, string> = {
   cover_artist: "Made from a cover named in its credits",
   credit: "The original artist is credited",
   performer: "Assumed to be by the same artist",
+  person: "Chosen by a person",
   none: "Only the title is known, so the original isn’t established",
 };
 

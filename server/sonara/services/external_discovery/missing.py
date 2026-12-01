@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any
 
-from sqlalchemy import and_, case, exists, func, or_, select, text, update
+from sqlalchemy import and_, case, delete, exists, func, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -259,26 +259,79 @@ def reject(
     return record
 
 
-def confirm(db: Session, user: User, track_id: uuid.UUID) -> MissingOriginalRecord:
-    """A person confirms the candidate is this version's original: it counts as certain (automatic modes may
-    acquire it), and the link made when it arrives is confirmed in their name."""
+def confirm(
+    db: Session, user: User, track_id: uuid.UUID, recording_id: uuid.UUID | None = None
+) -> MissingOriginalRecord:
+    """A person confirms a candidate (``recording_id``, else the record's best one) is this version's original: it
+    becomes the record's candidate and counts as certain (automatic modes may acquire it, searches stop replacing
+    it), and the link made when it arrives is confirmed in their name. Confirming a candidate lifts its rejections."""
     record = _record(db, track_id)
+    if record.status == "resolved":
+        raise Conflict("The original is in the library already.")
+    if recording_id is not None and recording_id != record.candidate_recording_id:
+        row = db.scalar(select(DiscoveryCandidate).where(
+            DiscoveryCandidate.user_id.is_(None), DiscoveryCandidate.related_track_id == track_id,
+            DiscoveryCandidate.section == "original_recordings", DiscoveryCandidate.recording_id == recording_id))  # fmt: skip
+        if row is None:
+            raise NotFound("Candidate not found.")
+        ident = db.scalar(select(ExternalRecordingIdentifier).where(
+            ExternalRecordingIdentifier.recording_id == recording_id).limit(1))  # fmt: skip
+        record.candidate_recording_id, record.confidence = recording_id, row.confidence
+        record.candidate_provider = ident.provider if ident is not None else None
+        record.candidate_external_id = ident.external_id if ident is not None else None
     if record.candidate_recording_id is None:
         raise Conflict("There is no candidate to confirm.")
+    db.execute(delete(OriginalCandidateRejection).where(
+        OriginalCandidateRejection.track_id == track_id,
+        OriginalCandidateRejection.recording_id == record.candidate_recording_id,
+        or_(OriginalCandidateRejection.user_id.is_(None), OriginalCandidateRejection.user_id == user.id)))  # fmt: skip
     record.confirmed_by_id, record.confirmed_at = user.id, utcnow()
     _audit(db, user, track_id, "confirm", {"recording_id": str(record.candidate_recording_id)})
     rec = db.get(ExternalRecording, record.candidate_recording_id)
+    if rec is not None and record.identity_source in (None, "none"):
+        # Only the title was known: a person has now said who the original is.
+        record.identity_source = "person"
+        record.original_artist = rec.artists[0][:500] if rec.artists else record.original_artist
     track = db.get(Track, track_id)
-    if rec is not None and rec.local_track_id is not None and track is not None:
-        original = db.get(Track, rec.local_track_id)
-        if original is not None:  # it is in the library already: link it now
-            from sonara.services.external_discovery import originals
+    if rec is not None and track is not None:
+        from sonara.services.external_discovery import engine, originals
 
+        local = rec.local_track_id or engine.match_local(db, rec)
+        original = db.get(Track, local) if local is not None and local != track_id else None
+        if original is not None:  # it is in the library already: link it now
             originals.link(db, track, original, confidence=1.0, method=originals.METHOD_IN_LIBRARY,
                            evidence={"confirmed": True}, reviewer=user.id)  # fmt: skip
             sync_record(db, track)
+    refresh(db, record)
     db.flush()
     return record
+
+
+def choose(db: Session, user: User, track: Track, recording_id: uuid.UUID) -> MissingOriginalRecord:
+    """A person names a recording found on a service (by a search of their own or a pasted link) as this version's
+    original: it is kept as a candidate for everyone, before the others, and confirmed in their name."""
+    record = sync_record(db, track)
+    if record is None:
+        raise Conflict("This recording isn't an alternative version.")
+    rec = db.get(ExternalRecording, recording_id)
+    if rec is None:
+        raise NotFound("Recording not found.")
+    if rec.local_track_id == track.id:
+        raise ValidationFailed({"recording_id": ["that is this recording"]})
+    row = db.scalar(select(DiscoveryCandidate).where(
+        DiscoveryCandidate.user_id.is_(None), DiscoveryCandidate.related_track_id == track.id,
+        DiscoveryCandidate.section == "original_recordings", DiscoveryCandidate.recording_id == rec.id))  # fmt: skip
+    if row is None:
+        providers = list(dict.fromkeys(db.scalars(select(ExternalRecordingIdentifier.provider).where(
+            ExternalRecordingIdentifier.recording_id == rec.id))))  # fmt: skip
+        row = DiscoveryCandidate(user_id=None, recording_id=rec.id, section="original_recordings",
+                                 related_track_id=track.id, providers=providers[:10],
+                                 reasons=[{"code": "original", "text": f"The original of “{track.title}”."},
+                                          {"code": "chosen", "text": "Chosen by a person."}])  # fmt: skip
+        db.add(row)
+    row.score, row.confidence = 1.0, 1.0
+    db.flush()
+    return confirm(db, user, track.id, rec.id)
 
 
 def ignore(db: Session, user: User, track_id: uuid.UUID, ignored: bool = True) -> MissingOriginalRecord:
