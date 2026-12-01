@@ -294,7 +294,7 @@ class RecordingRelationshipReview(UUIDPrimaryKey, Base):
     )
     subject: Mapped[str] = mapped_column(
         String(16), nullable=False
-    )  # relationship | version_types | credits | composition
+    )  # relationship | version_types | credits | composition | genres | source
     action: Mapped[str] = mapped_column(
         String(16), nullable=False
     )  # confirm | reject | create | delete | edit | merge
