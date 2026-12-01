@@ -17,7 +17,8 @@ import { devicesApi } from "@/lib/api/endpoints";
 import { errorMessage, isApiError } from "@/lib/api/errors";
 import { reregisterThisDevice } from "@/components/connect/connect-bridge";
 import { queryKeys } from "@/lib/api/query-keys";
-import type { Device, DeviceType, ItemList, ServerStreamingQuality, StreamingQuality } from "@/lib/api/types";
+import type { Device, DeviceType, ItemList, ServerStreamingQuality } from "@/lib/api/types";
+import { QUALITY_LABELS } from "@/lib/player/quality";
 import { useAuth, useCurrentUser } from "@/lib/auth/auth-provider";
 import { hasPermission } from "@/lib/auth/permissions";
 import { formatDate, formatRelativeTime } from "@/lib/utils/format";
@@ -37,15 +38,7 @@ const TYPE_LABELS: Record<DeviceType, string> = {
   other: "Device",
 };
 
-const QUALITY_LABELS: Record<StreamingQuality, string> = {
-  original: "Original",
-  high: "High",
-  standard: "Standard",
-  data_saver: "Data saver",
-  custom: "Custom",
-};
-
-const OVERRIDES: ServerStreamingQuality[] = ["original", "high", "standard", "data_saver"];
+const OVERRIDES: ServerStreamingQuality[] = ["original", "lossless", "high", "standard", "data_saver"];
 
 function RenameDialog({ device, onOpenChange }: { device: Device | null; onOpenChange: (open: boolean) => void }) {
   return (
@@ -115,7 +108,8 @@ function DeviceItem({
 }) {
   const queryClient = useQueryClient();
   const quality = useMutation({
-    mutationFn: (value: ServerStreamingQuality | null) => devicesApi.update(device.id, { quality_override: value }),
+    mutationFn: ({ remote, value }: { remote: boolean; value: ServerStreamingQuality | null }) =>
+      devicesApi.update(device.id, remote ? { remote_quality_override: value } : { quality_override: value }),
     onSuccess: (saved) => {
       queryClient.setQueryData<ItemList<Device>>(queryKeys.devices, (old) => (old ? { items: old.items.map((d) => (d.id === saved.id ? saved : d)) } : old));
       void queryClient.invalidateQueries({ queryKey: queryKeys.streamInfoAll });
@@ -128,6 +122,10 @@ function DeviceItem({
   });
   const options = [
     { value: "default", label: `Use my default (${defaultLabel})` },
+    ...OVERRIDES.map((q) => ({ value: q, label: QUALITY_LABELS[q] })),
+  ];
+  const remoteOptions = [
+    { value: "default", label: device.quality_override ? `Same as on local networks (${QUALITY_LABELS[device.quality_override]})` : "Use my remote default" },
     ...OVERRIDES.map((q) => ({ value: q, label: QUALITY_LABELS[q] })),
   ];
   const client = [device.client_name, device.client_version].filter(Boolean).join(" ");
@@ -162,17 +160,30 @@ function DeviceItem({
           </div>
         </div>
       </div>
-      <FormField label="Streaming quality" className="min-w-0">
-        {(control) => (
-          <SelectField
-            {...control}
-            value={device.quality_override ?? "default"}
-            onValueChange={(v) => quality.mutate(v === "default" ? null : (v as ServerStreamingQuality))}
-            options={options}
-            disabled={quality.isPending}
-          />
-        )}
-      </FormField>
+      <div className="grid min-w-0 gap-3">
+        <FormField label="Streaming quality" className="min-w-0">
+          {(control) => (
+            <SelectField
+              {...control}
+              value={device.quality_override ?? "default"}
+              onValueChange={(v) => quality.mutate({ remote: false, value: v === "default" ? null : (v as ServerStreamingQuality) })}
+              options={options}
+              disabled={quality.isPending}
+            />
+          )}
+        </FormField>
+        <FormField label="On remote connections" className="min-w-0">
+          {(control) => (
+            <SelectField
+              {...control}
+              value={device.remote_quality_override ?? "default"}
+              onValueChange={(v) => quality.mutate({ remote: true, value: v === "default" ? null : (v as ServerStreamingQuality) })}
+              options={remoteOptions}
+              disabled={quality.isPending}
+            />
+          )}
+        </FormField>
+      </div>
     </li>
   );
 }

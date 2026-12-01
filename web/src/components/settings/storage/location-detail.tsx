@@ -403,14 +403,23 @@ function StreamingTab({ location }: { location: StorageLocation }) {
   const [options, setOptions] = useState<OptionsDraft>(() => optionsFromLocation(location));
   const errors = validateOptions(options, kind);
   const save = useMutation({
-    mutationFn: () => storageApi.updateLocation(location.id, { streaming_mode: options.streamingMode, url_expiry_s: options.urlExpiryS }),
+    mutationFn: () =>
+      storageApi.updateLocation(location.id, {
+        ...(kind === "s3" ? { streaming_mode: options.streamingMode, url_expiry_s: options.urlExpiryS } : {}),
+        route_local: options.routeLocal,
+        route_remote: options.routeRemote,
+      }),
     onSuccess: (l) => {
       update(l);
       toast.success("Streaming settings saved.");
     },
     onError: (e) => toast.error(errorMessage(e, "Couldn’t save the streaming settings.")),
   });
-  const dirty = options.streamingMode !== location.streaming_mode || options.urlExpiryS !== location.url_expiry_s;
+  const dirty =
+    options.streamingMode !== location.streaming_mode ||
+    options.urlExpiryS !== location.url_expiry_s ||
+    options.routeLocal !== (location.route_local ?? "allow") ||
+    options.routeRemote !== (location.route_remote ?? "allow");
   return (
     <div className="grid gap-6">
       <form
@@ -426,13 +435,11 @@ function StreamingTab({ location }: { location: StorageLocation }) {
         }}
       >
         <OptionsForm kind={kind} flavor={undefined} capabilities={location.capabilities} options={options} onChange={setOptions} errors={errors.urlExpiryS ? { urlExpiryS: errors.urlExpiryS } : {}} sections={["streaming"]} />
-        {kind === "s3" && (
-          <div className="flex justify-end">
-            <Button type="submit" disabled={!dirty || save.isPending}>
-              {save.isPending ? "Saving…" : "Save streaming settings"}
-            </Button>
-          </div>
-        )}
+        <div className="flex justify-end">
+          <Button type="submit" disabled={!dirty || save.isPending}>
+            {save.isPending ? "Saving…" : "Save streaming settings"}
+          </Button>
+        </div>
       </form>
       {kind === "s3" && location.capabilities.presigned_urls !== false && <DirectCheck location={location} />}
     </div>
@@ -707,7 +714,7 @@ export function LocationDetailPage({ id }: { id: string }) {
             <SettingsTab key={l.id + l.created_at} location={l} />
           </TabsContent>
           <TabsContent value="streaming">
-            <StreamingTab key={`${l.streaming_mode}-${l.url_expiry_s}`} location={l} />
+            <StreamingTab key={`${l.streaming_mode}-${l.url_expiry_s}-${l.route_local}-${l.route_remote}`} location={l} />
           </TabsContent>
           <TabsContent value="events">
             <EventsTab location={l} />

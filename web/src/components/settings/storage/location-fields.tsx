@@ -20,6 +20,7 @@ import { isApiError } from "@/lib/api/errors";
 import { storageApi, storageKeys } from "@/lib/storage/api";
 import {
   CACHE_PREFERENCE_LABELS,
+  ROUTE_PREFERENCE_LABELS,
   CONTENT_TYPE_LABELS,
   STREAMING_DESCRIPTIONS,
   STREAMING_LABELS,
@@ -754,6 +755,31 @@ export function OptionsForm({
           ) : (
             <p className="text-sm text-muted-foreground">{choices.find((c) => c.mode === "direct")?.reason}</p>
           )}
+          <div className="grid gap-4 sm:grid-cols-2" data-testid="route-preferences">
+            <FormField label="For clients on your local network" hint="Which copy plays first when a file is stored in more than one place.">
+              {(c) => (
+                <SelectField
+                  {...c}
+                  value={options.routeLocal}
+                  onValueChange={(v) => set("routeLocal", v)}
+                  options={(Object.keys(ROUTE_PREFERENCE_LABELS) as (keyof typeof ROUTE_PREFERENCE_LABELS)[]).map((k) => ({ value: k, label: ROUTE_PREFERENCE_LABELS[k] }))}
+                />
+              )}
+            </FormField>
+            <FormField label="For remote clients" hint={kind === "s3" ? "Prefer works best with direct streaming: remote listeners then download from the provider, not through this server." : "Remote listeners download copies here through this server."}>
+              {(c) => (
+                <SelectField
+                  {...c}
+                  value={options.routeRemote}
+                  onValueChange={(v) => set("routeRemote", v)}
+                  options={(Object.keys(ROUTE_PREFERENCE_LABELS) as (keyof typeof ROUTE_PREFERENCE_LABELS)[]).map((k) => ({ value: k, label: ROUTE_PREFERENCE_LABELS[k] }))}
+                />
+              )}
+            </FormField>
+          </div>
+          <p className="text-xs text-muted-foreground">
+            The local networks are set in Storage → Streaming. This only changes which copy is tried first; a copy that’s avoided still plays when nothing else can be read.
+          </p>
         </fieldset>
       )}
 

@@ -22,8 +22,9 @@ const FORMAT_LABELS: Record<AudioFormat, string> = {
 
 const LOSSLESS = new Set<AudioFormat>(["flac", "alac", "wav"]);
 
-export const QUALITY_OPTIONS: Option<"original" | "high" | "standard" | "data_saver">[] = [
+export const QUALITY_OPTIONS: Option<"original" | "lossless" | "high" | "standard" | "data_saver">[] = [
   { value: "original", label: "Original", description: "The file as stored, when the browser can play it" },
+  { value: "lossless", label: "Lossless only", description: "Lossless files stay lossless (FLAC when the browser can’t play them); lossy files play as they are" },
   { value: "high", label: "High", description: "Transcoded at the high bitrate" },
   { value: "standard", label: "Standard", description: "Transcoded at the standard bitrate" },
   { value: "data_saver", label: "Data saver", description: "Transcoded at the data-saver bitrate" },
@@ -112,11 +113,12 @@ export function AudioSettingsFields({ value, onChange, errors }: Props) {
   const t = value.transcoding;
   const setTranscoding = (patch: Partial<AudioSettings["transcoding"]>) =>
     onChange((c) => ({ ...c, transcoding: { ...c.transcoding, ...patch } }));
-  const quality = (["original", "high", "standard", "data_saver"] as const).includes(
+  const quality = (["original", "lossless", "high", "standard", "data_saver"] as const).includes(
     value.default_streaming_quality as "original",
   )
-    ? (value.default_streaming_quality as "original" | "high" | "standard" | "data_saver")
+    ? (value.default_streaming_quality as "original" | "lossless" | "high" | "standard" | "data_saver")
     : "original";
+  const remoteQuality = value.default_remote_streaming_quality ?? "same";
 
   return (
     <div className="grid gap-6">
@@ -138,6 +140,22 @@ export function AudioSettingsFields({ value, onChange, errors }: Props) {
             value={quality}
             onValueChange={(v) => onChange((c) => ({ ...c, default_streaming_quality: v }))}
             options={QUALITY_OPTIONS}
+          />
+        )}
+      </FormField>
+
+      <FormField
+        label="Default quality on remote connections"
+        hint="For listeners outside the local networks (Storage → Streaming) who haven’t chosen a remote quality of their own."
+        error={errors.default_remote_streaming_quality}
+      >
+        {(control) => (
+          <SelectField
+            {...control}
+            className="sm:max-w-xs"
+            value={remoteQuality}
+            onValueChange={(v) => onChange((c) => ({ ...c, default_remote_streaming_quality: v === "same" ? null : v }))}
+            options={[{ value: "same", label: "Same as the default" }, ...QUALITY_OPTIONS]}
           />
         )}
       </FormField>

@@ -36,6 +36,8 @@ import type {
   TestReport,
   TrackStorage,
   UsageReport,
+  NetworkInfo,
+  VariantsOverview,
 } from "./types";
 
 const enc = encodeURIComponent;
@@ -99,6 +101,12 @@ export const storageApi = {
   // track storage
   trackStorage: (trackId: UUID) => api.get<TrackStorage>(`/tracks/${enc(trackId)}/storage`),
   restoreTrack: (trackId: UUID, days: number) => api.post<TrackStorage>(`/tracks/${enc(trackId)}/storage/restore`, { days }),
+
+  // Phase 34: where clients are, and stored streaming variants
+  network: () => api.get<NetworkInfo>(`${base}/network`),
+  variants: () => api.get<VariantsOverview>(`${base}/variants`),
+  generateVariants: (body: { profile: string; all?: boolean; track_ids?: UUID[] }) => api.post<{ queued: number }>(`${base}/variants/generate`, body),
+  sweepVariants: () => api.post<{ outdated: number; requeued: number; deleted: number; orphans: number }>(`${base}/variants/sweep`),
 
   // cache
   cache: () => api.get<CacheSummary>(`${base}/cache`),
@@ -178,6 +186,8 @@ export const storageKeys = {
   browse: (id: UUID, prefix: string) => ["storage", "locations", id, "browse", prefix] as const,
   mediaOrigins: ["storage", "media-origins"] as const,
   trackStorage: (trackId: UUID) => ["storage", "track", trackId] as const,
+  network: ["storage", "network"] as const,
+  variants: ["storage", "variants"] as const,
   cache: ["storage", "cache"] as const,
   cacheEntries: (pinned: boolean | undefined, q: string) => ["storage", "cache", "entries", pinned ?? "all", q] as const,
   cachePolicies: ["storage", "cache", "policies"] as const,

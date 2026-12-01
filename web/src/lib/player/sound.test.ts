@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { Lyrics } from "@/lib/api/types";
 import { activeLineIndex, looksLikeLrc, lyricsView, nudgeOffset, offsetLabel, seekTimeForLine } from "./lyrics";
 import { graphicBands } from "./eq";
@@ -12,9 +12,11 @@ import {
   matchPreset,
   normalizationGain,
   playableFormats,
+  preloadAllowed,
   presetChain,
   qualityBadge,
   readPlaybackPrefs,
+  releaseMedia,
   shouldCrossfade,
   sleepRemaining,
   streamUrlWith,
@@ -73,6 +75,40 @@ describe("playback preferences", () => {
   });
 });
 
+describe("buffering the next track (Phase 34)", () => {
+  it("reads the setting, auto by default", () => {
+    expect(DEFAULT_PLAYBACK.preload_next).toBe("auto");
+    expect(readPlaybackPrefs({ playback: { preload_next: "off" } }).preload_next).toBe("off");
+    expect(readPlaybackPrefs({ playback: { preload_next: "always" } }).preload_next).toBe("always");
+    expect(readPlaybackPrefs({ playback: { preload_next: "sometimes" } }).preload_next).toBe("auto");
+    expect(applyPlaybackPatch(DEFAULT_PLAYBACK, { preload_next: "off" }).preload_next).toBe("off");
+  });
+
+  it("holds back on metered connections in auto, only where the browser reports one", () => {
+    // Safari and Firefox have no navigator.connection: auto buffers.
+    expect(preloadAllowed("auto", null)).toBe(true);
+    expect(preloadAllowed("auto", {})).toBe(true);
+    expect(preloadAllowed("auto", { type: "wifi", saveData: false })).toBe(true);
+    expect(preloadAllowed("auto", { type: "cellular" })).toBe(false);
+    expect(preloadAllowed("auto", { saveData: true })).toBe(false);
+    expect(preloadAllowed("always", { type: "cellular", saveData: true })).toBe(true);
+    expect(preloadAllowed("off", null)).toBe(false);
+    expect(preloadAllowed("off", { type: "wifi" })).toBe(false);
+  });
+
+  it("releases a media element's source so the browser stops downloading it", () => {
+    const el = document.createElement("audio");
+    el.setAttribute("src", "/api/v1/tracks/t/stream");
+    const order: string[] = [];
+    vi.spyOn(el, "pause").mockImplementation(() => void order.push("pause"));
+    vi.spyOn(el, "load").mockImplementation(() => void order.push(`load:${el.getAttribute("src") ?? "none"}`));
+    releaseMedia(el);
+    expect(el.hasAttribute("src")).toBe(false);
+    // Paused first, and loaded with no source (which aborts the transfer).
+    expect(order).toEqual(["pause", "load:none"]);
+  });
+});
+
 describe("normalization", () => {
   const loud = { track_gain_db: -6, album_gain_db: -8, peak: 0.9 };
   it("uses track or album gain and the preamp", () => {
@@ -121,6 +157,13 @@ describe("formats and quality", () => {
     expect(streamUrlWith("/api/v1/tracks/t/stream", { formats: ["opus", "mp3"] })).toBe("/api/v1/tracks/t/stream?formats=opus%2Cmp3");
     expect(streamUrlWith("/s?quality=high", { formats: ["mp3"] })).toBe("/s?quality=high&formats=mp3");
     expect(streamUrlWith("/s", {})).toBe("/s");
+  });
+
+  it("marks buffering ahead with purpose=prefetch (Phase 34)", () => {
+    expect(streamUrlWith("/s", { formats: ["opus"], purpose: "prefetch" })).toBe("/s?formats=opus&purpose=prefetch");
+    expect(streamUrlWith("/s?proxy=1", { purpose: "prefetch" })).toBe("/s?proxy=1&purpose=prefetch");
+    // `stream` is the default and isn't sent.
+    expect(streamUrlWith("/s", { purpose: "stream" })).toBe("/s");
   });
 
   it("describes what is streamed", () => {

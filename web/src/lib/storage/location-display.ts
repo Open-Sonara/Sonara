@@ -6,6 +6,7 @@ import { formatBytes, formatRelativeTime } from "@/lib/utils/format";
 import type {
   CachePolicyKind,
   CachePreference,
+  RoutePreference,
   HealthRecord,
   HealthStatus,
   LocationHealth,
@@ -76,6 +77,13 @@ export const STREAMING_DESCRIPTIONS: Record<StreamingMode, string> = {
   proxied: "Sonara reads the file from the provider and streams it to the listener. Works everywhere; the music passes through this server, so the provider charges Sonara’s downloads.",
   direct: "Sonara checks the listener’s permission, then sends the player to a short-lived signed link at the provider. Less traffic through this server, but the browser must be allowed to load media from the provider.",
   auto: "Direct when the original file plays in the listener’s browser as it is, through Sonara when it needs converting.",
+};
+
+/** Phase 34: a location's routing preference for local or remote clients. */
+export const ROUTE_PREFERENCE_LABELS: Record<RoutePreference, string> = {
+  prefer: "Prefer: try copies here first",
+  allow: "Allow: the usual order",
+  avoid: "Avoid: only when nothing else can be read",
 };
 
 export const CACHE_PREFERENCE_LABELS: Record<CachePreference, string> = {

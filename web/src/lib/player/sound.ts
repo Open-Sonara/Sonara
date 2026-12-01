@@ -7,6 +7,12 @@ import { DEFAULT_EQ, GRAPHIC_FREQS, GRAPHIC_RANGE_DB, graphicBands, graphicGains
 
 export type NormalizationMode = "off" | "track" | "album";
 
+/**
+ * Phase 34: buffering the next track while the current one plays (gapless playback and crossfades need it).
+ * `auto` buffers except on a connection the browser reports as cellular or with Data Saver on.
+ */
+export type PreloadNext = "auto" | "always" | "off";
+
 export interface PlaybackPrefs {
   /** Seconds, 0 = off. */
   crossfade_s: number;
@@ -22,6 +28,8 @@ export interface PlaybackPrefs {
   speed: number;
   /** Keep playing similar tracks when the queue runs out. */
   autoplay: boolean;
+  /** Phase 34: when the next track is buffered ahead. */
+  preload_next: PreloadNext;
 }
 
 export const EQ_BANDS = GRAPHIC_FREQS;
@@ -51,6 +59,7 @@ export const DEFAULT_PLAYBACK: PlaybackPrefs = {
   eq: DEFAULT_EQ,
   speed: 1,
   autoplay: true,
+  preload_next: "auto",
 };
 
 export const SAVED_PRESET = "saved:";
@@ -75,6 +84,7 @@ export function readPlaybackPrefs(prefs: Record<string, unknown> | null | undefi
     eq,
     speed: num(raw.speed) ? clamp(raw.speed, 0.5, 2) : 1,
     autoplay: typeof raw.autoplay === "boolean" ? raw.autoplay : true,
+    preload_next: raw.preload_next === "always" || raw.preload_next === "off" ? raw.preload_next : "auto",
   };
 }
 
@@ -171,6 +181,42 @@ export function preloadLeadSeconds(crossfadeS: number): number {
 }
 
 // ---------------------------------------------------------------------------
+// Buffering ahead (Phase 34)
+
+/** What the browser says about the connection (the Network Information API; Chromium only, mostly on Android). */
+export interface ConnectionHints {
+  saveData?: boolean;
+  /** "wifi", "cellular", "ethernet", … where reported. */
+  type?: string;
+}
+
+/** `navigator.connection` where the browser has it (Safari and Firefox don't), else null. */
+export function currentConnection(): ConnectionHints | null {
+  if (typeof navigator === "undefined") return null;
+  return (navigator as Navigator & { connection?: ConnectionHints }).connection ?? null;
+}
+
+/**
+ * Whether the next track may be buffered now. `auto` holds back on a metered connection: one the browser reports as
+ * cellular, or with Data Saver on. Without a report (no `navigator.connection`) `auto` buffers, like `always`.
+ */
+export function preloadAllowed(pref: PreloadNext, connection: ConnectionHints | null | undefined): boolean {
+  if (pref === "off") return false;
+  if (pref === "always" || !connection) return true;
+  return connection.saveData !== true && connection.type !== "cellular";
+}
+
+/**
+ * Stops a media element's transfer for good: without its source the browser stops buffering it (pausing alone lets
+ * it carry on). Emits "emptied" (and "abort" while loading), never "error".
+ */
+export function releaseMedia(el: HTMLMediaElement): void {
+  el.pause();
+  el.removeAttribute("src");
+  el.load();
+}
+
+// ---------------------------------------------------------------------------
 // Streaming formats and quality badge
 
 export const FORMAT_PROBES: { codec: string; mime: string }[] = [
@@ -194,14 +240,20 @@ export function playableFormats(canPlayType: (mime: string) => string): string[]
   }).map((p) => p.codec);
 }
 
-/** Adds `formats=` to a stream URL (keeping any other parameters). */
-export function streamUrlWith(url: string, params: { formats?: string[]; deviceId?: string | null }): string {
-  if (!params.formats?.length && !params.deviceId) return url;
+/** Phase 34: why a stream is requested (`purpose=`): playing it, buffering it ahead, an offline download, a sync. */
+export type StreamPurpose = "stream" | "prefetch" | "offline" | "sync";
+
+/** Adds `formats=` (and `device_id=`, `purpose=`) to a stream URL, keeping any other parameters. */
+export function streamUrlWith(url: string, params: { formats?: string[]; deviceId?: string | null; purpose?: StreamPurpose }): string {
+  const purpose = params.purpose && params.purpose !== "stream" ? params.purpose : null;
+  if (!params.formats?.length && !params.deviceId && !purpose) return url;
   const [path, query = ""] = url.split("?");
   const search = new URLSearchParams(query);
   if (params.formats?.length) search.set("formats", params.formats.join(","));
   // The device's quality override (Settings → Devices) applies to streams that carry its id.
   if (params.deviceId) search.set("device_id", params.deviceId);
+  // `stream` is the default and isn't sent.
+  if (purpose) search.set("purpose", purpose);
   return `${path}?${search.toString()}`;
 }
 

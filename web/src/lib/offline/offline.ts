@@ -1,6 +1,7 @@
 import type { Track } from "@/lib/player/types";
 import { artworkUrl } from "@/lib/library/track-mapping";
-import { collectionKey, hasRoom, offlineDownloadUrl, planSync, tracksOnlyIn, type OfflineCollection, type OfflineKind, type OfflineQuality, type OfflineTrackRecord } from "./bookkeeping";
+import { changedTracks, collectionKey, hasRoom, offlineDownloadUrl, planSync, tracksOnlyIn, type OfflineCollection, type OfflineKind, type OfflineQuality, type OfflineTrackRecord } from "./bookkeeping";
+import { clearAllStreamCaches } from "./stream-cache";
 
 /**
  * Offline listening: audio in Cache Storage (read back by the service worker, which also answers Range
@@ -115,8 +116,17 @@ export async function claimOffline(user: OfflineUser): Promise<void> {
   await put("meta", { key: "user", value: { id: user.id, username: user.username, display_name: user.display_name } });
 }
 
-/** Everything goes: on sign-out, or when another person signs in on this browser. */
+/**
+ * Everything goes: on sign-out, or when another person signs in on this browser. Phase 34: the streaming cache too
+ * (every account's, with its settings on this device).
+ */
 export async function clearOffline(): Promise<void> {
+  await clearAllStreamCaches();
+  await clearOfflineCopies();
+}
+
+/** The offline copies and their records (the streaming cache stays). */
+async function clearOfflineCopies(): Promise<void> {
   try {
     await caches.delete(OFFLINE_CACHE);
   } catch {
@@ -128,6 +138,8 @@ export async function clearOffline(): Promise<void> {
     const req = indexedDB.deleteDatabase(DB_NAME);
     req.onsuccess = req.onerror = req.onblocked = () => resolve();
   });
+  // The worker stops answering streams from copies that are gone.
+  tellWorker();
 }
 
 export async function storageEstimate(): Promise<{ usage?: number; quota?: number; persisted: boolean } | null> {
@@ -163,7 +175,12 @@ async function saveTrack(cache: Cache, track: Track, quality: OfflineQuality, fo
   if (!response.ok) return null;
   const blob = await response.blob();
   const type = response.headers.get("Content-Type") ?? blob.type ?? "audio/mpeg";
-  await cache.put(offlineTrackKey(track.id), new Response(blob, { headers: { "Content-Type": type, "Content-Length": String(blob.size) } }));
+  // Phase 34: the key of what was sent. The copy carries it, so the service worker can ask the server whether the copy
+  // is still current (If-None-Match) instead of downloading the track again on every play.
+  const sentKey = response.headers.get("X-Sonara-Media-Key");
+  const headers: Record<string, string> = { "Content-Type": type, "Content-Length": String(blob.size) };
+  if (sentKey) headers["X-Sonara-Media-Key"] = sentKey;
+  await cache.put(offlineTrackKey(track.id), new Response(blob, { headers }));
   // Artwork at the sizes the rows and the player ask for (best effort).
   if (track.artwork_url) {
     for (const size of [64, 128, 512] as const) {
@@ -171,7 +188,8 @@ async function saveTrack(cache: Cache, track: Track, quality: OfflineQuality, fo
       if (url) await cache.add(url).catch(() => undefined);
     }
   }
-  const record: StoredTrack = { id: track.id, size: blob.size, quality, savedAt: Date.now(), track };
+  // The track's own key is a fallback for telling later whether the file changed (its source part is the same).
+  const record: StoredTrack = { id: track.id, size: blob.size, quality, savedAt: Date.now(), media_key: sentKey ?? track.media_key ?? null, track };
   await put("tracks", record);
   tellWorker();
   return blob.size;
@@ -212,7 +230,8 @@ export async function saveCollection(
   const key = collectionKey(input.kind, input.id);
   const { collections, tracks } = await loadOffline();
   const trackIds = input.tracks.map((t) => t.id);
-  const plan = planSync(collections, key, trackIds, new Set(tracks.keys()));
+  // Phase 34: saved tracks whose file changed on the server since are downloaded again.
+  const plan = planSync(collections, key, trackIds, new Set(tracks.keys()), changedTracks(tracks, input.tracks));
   const previous = collections.find((c) => c.key === key);
   // The record first, so a partly saved collection shows up (and can be removed) even if the tab closes.
   await put("collections", {
@@ -254,9 +273,9 @@ export async function removeCollection(key: string): Promise<void> {
   await remove("collections", key);
 }
 
-/** Removes every offline copy but keeps knowing who the device belongs to. */
+/** Removes every offline copy but keeps knowing who the device belongs to (and keeps the streaming cache). */
 export async function removeAllOffline(): Promise<void> {
   const user = await offlineUser();
-  await clearOffline();
+  await clearOfflineCopies();
   if (user) await claimOffline(user);
 }
