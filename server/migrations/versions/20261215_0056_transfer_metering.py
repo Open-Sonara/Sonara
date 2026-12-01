@@ -2,7 +2,7 @@
 counters, billed charges and budget state
 
 Revision ID: 0056
-Revises: 0054
+Revises: 0055
 Create Date: 2026-12-15 00:00:00.000000+00:00
 
 Existing data: location ``pricing`` documents are kept exactly as they are (they become overrides of the new, empty
@@ -18,7 +18,7 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision: str = "0056"
-down_revision: str | None = "0054"
+down_revision: str | None = "0055"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

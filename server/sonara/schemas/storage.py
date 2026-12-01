@@ -21,6 +21,7 @@ Mode = Literal["read_write", "read_only"]
 Tier = Literal["hot", "warm", "cold", "archive"]
 StreamingMode = Literal["proxied", "direct", "auto", "gateway"]
 CachePreference = Literal["default", "always", "never"]
+RoutePreference = Literal["prefer", "allow", "avoid"]
 ContentType = Literal["audio", "lossless", "archived", "video", "album_artwork", "artist_artwork", "backups", "lyrics",
                       "analysis", "waveform", "acquisition_temp", "transcode_cache", "module_assets"]  # fmt: skip
 
@@ -286,6 +287,9 @@ class _LocationFields(_In):
     requests_per_second: float | None = Field(default=None, gt=0, le=10000)
     cache_policy: CachePreference | None = None
     fetch_for_analysis: bool | None = None
+    # Phase 34: how this location's copies rank for clients on a local network and for remote clients.
+    route_local: RoutePreference | None = None
+    route_remote: RoutePreference | None = None
     pricing: PricingIn | None = None
     thresholds: ThresholdsIn | None = None
     # Phase 34: an exhausted allowance may switch playback to this location (outage failover never needs it)
@@ -400,6 +404,8 @@ class LocationOut(BaseModel):
     requests_per_second: float | None
     cache_policy: str
     fetch_for_analysis: bool
+    route_local: str = "allow"
+    route_remote: str = "allow"
     pricing: dict[str, Any]
     effective_pricing: dict[str, Any]
     thresholds: dict[str, Any]
@@ -437,6 +443,7 @@ class LocationOut(BaseModel):
             streaming_mode=location.streaming_mode, url_expiry_s=location.url_expiry_s,
             max_concurrency=location.max_concurrency, requests_per_second=location.requests_per_second,
             cache_policy=location.cache_policy, fetch_for_analysis=location.fetch_for_analysis,
+            route_local=location.route_local or "allow", route_remote=location.route_remote or "allow",
             pricing=dict(location.pricing or {}),
             effective_pricing=pricing.effective(provider.pricing, location.pricing),
             thresholds=dict(location.thresholds or {}),

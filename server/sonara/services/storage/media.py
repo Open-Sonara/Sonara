@@ -73,9 +73,10 @@ logger = logging.getLogger("sonara.storage.media")
 
 REMOTE_ROOT_PREFIX = "storage://"
 CopyRole = Literal["primary", "secondary", "backup", "replica", "archive", "cache"]
+Network = Literal["local", "remote"]  # where a client is (core.network.client_network), Phase 34
 Availability = Literal["available", "cached", "unavailable", "archived", "missing"]
 # Purposes whose downloads count against storage.background_fetch_daily_gb and honour fetch_for_analysis.
-BACKGROUND_PURPOSES = frozenset({"analysis", "fingerprint", "recognition", "prefetch", "waveform"})
+BACKGROUND_PURPOSES = frozenset({"analysis", "fingerprint", "recognition", "prefetch", "waveform", "variant"})
 ANALYSIS_PURPOSES = frozenset({"analysis", "fingerprint", "recognition", "waveform"})
 
 
@@ -253,14 +254,22 @@ def _secondary(db: Session, audio: AudioFile) -> list[Copy]:
 
 
 def copies(
-    db: Session, audio: AudioFile, *, purpose: Literal["stream", "read", "verify"] = "read"
+    db: Session,
+    audio: AudioFile,
+    *,
+    purpose: Literal["stream", "read", "verify"] = "read",
+    network: Network | None = None,
 ) -> list[Copy]:
     """Every copy of an audio file, best first.
 
     For ``stream``/``read``: the preferred streaming copy (if healthy), then the cache (ready and fresh), then the
     primary (if healthy and not archived), then other present copies by location priority, then backup copies;
     unhealthy and archived copies go last (readers skip them). ``verify`` lists the primary and the stored copies in
-    that order, without the cache."""
+    that order, without the cache.
+
+    Phase 34: ``network`` (where the client is, ``core.network.client_network``) reorders a ``stream`` list by each
+    location's routing preference for such clients (:func:`route_by_network`); without it, or with every location at
+    "allow" (the default), the order is exactly as above."""
     primary = _primary(db, audio)
     others = _secondary(db, audio)
     if purpose == "verify":
@@ -285,7 +294,31 @@ def copies(
     unreadable = [c for c in rest if not c.readable]
     head = [primary] if primary.readable else []
     tail = [] if primary.readable else [primary]
-    return [*preferred, *cached, *head, *regular, *backups, *tail, *unreadable]
+    ordered = [*preferred, *cached, *head, *regular, *backups, *tail, *unreadable]
+    if purpose == "stream" and network is not None:
+        return route_by_network(ordered, network)
+    return ordered
+
+
+_ROUTE_RANK = {"prefer": 0, "allow": 1, "avoid": 2}
+
+
+def route_rank(location: StorageLocation, network: Network) -> int:
+    """0 (prefer), 1 (allow) or 2 (avoid): the location's routing preference for clients on ``network``."""
+    value = location.route_local if network == "local" else location.route_remote
+    return _ROUTE_RANK.get(str(value or "allow"), 1)
+
+
+def route_by_network(found: list[Copy], network: Network) -> list[Copy]:
+    """Readable copies ordered by routing preference (a stable sort: the usual order within each rank), unreadable
+    ones last. A cached copy is on this server, whatever its source location prefers, so it ranks as "allow".
+    Only the order changes: "avoid" copies still play when nothing else can be read."""
+    readable = [c for c in found if c.readable]
+    rest = [c for c in found if not c.readable]
+    return [
+        *sorted(readable, key=lambda c: 1 if c.role == "cache" else route_rank(c.location, network)),
+        *rest,
+    ]
 
 
 def _local_exists(path: Path | None) -> bool:
@@ -985,6 +1018,7 @@ def stream_object(
     meter: Any = None,
     guard: Any = None,
     copy: Copy | None = None,
+    entity_tag: str | None = None,
 ) -> Any:
     """One remote object as a response: a ``307`` to a temporary link when the location streams direct (GET only;
     ``allow_direct`` False for ``proxy=1``), a ``307`` to its cloud gateway with a playback token when it streams
@@ -994,7 +1028,7 @@ def stream_object(
 
     Phase 34: ``guard`` (``storage.enforce.Guard``) authorizes it first: no link when the account or a nearly used up
     allowance must stream through Sonara, the link rate limit and an estimate before a link, a bounded reservation
-    for a proxied stream."""
+    for a proxied stream. ``entity_tag``: the proxied response's ETag (the media key)."""
     from starlette.responses import RedirectResponse
 
     from sonara.services.storage import enforce, gateway, proxy
@@ -1022,7 +1056,7 @@ def stream_object(
     options = enforce.proxy_options(db) if guard is not None else {}
     return proxy.respond(adapter, key, request, size=size, etag=etag, last_modified=last_modified,
                          media_type=media_type, headers=headers, on_done=on_done, budget=budget,
-                         **options)  # fmt: skip
+                         entity_tag=entity_tag, **options)  # fmt: skip
 
 
 def _restore_info(db: Session, found: list[Copy]) -> dict[str, Any] | None:
@@ -1056,6 +1090,7 @@ def stream_response(
     found: list[Copy] | None = None,
     meter: Any = None,
     guard: Any = None,
+    entity_tag: str | None = None,
 ) -> Any:
     """The audio file's original bytes as a response (no transcoding): the first readable copy wins. Local copies and
     cache hits are files; remote copies stream direct or proxied (:func:`stream_object`), failing over to the next
@@ -1086,7 +1121,7 @@ def stream_response(
             return stream_object(db, c.location, c.key, request, user=user, media_type=media_type, size=c.size,
                                  etag=c.etag, last_modified=audio.mtime if c.role == "primary" else None,
                                  allow_direct=allow_direct, playable=playable, headers=base, meter=meter,
-                                 guard=guard, copy=c)  # fmt: skip
+                                 guard=guard, copy=c, entity_tag=entity_tag)  # fmt: skip
         except ObjectArchived:
             reason = "archived"
         except StorageError as exc:
@@ -1308,6 +1343,8 @@ __all__ = [
     "require_stream",
     "rewrite_file",
     "root_location",
+    "route_by_network",
+    "route_rank",
     "scan_adapter",
     "staged_object",
     "storage_detail",

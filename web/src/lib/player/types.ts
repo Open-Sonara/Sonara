@@ -42,6 +42,8 @@ export interface Track {
   segment?: PlayerSegment | null;
   /** Phase 31: whether the file can be read now (absent when the server stores everything locally). */
   availability?: Availability;
+  /** Phase 34: the original file's stable media key (absent on older servers). */
+  media_key?: string;
 }
 
 /** What a queue was started from, reported with queue sync and listening events. */

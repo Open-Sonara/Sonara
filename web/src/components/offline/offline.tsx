@@ -38,6 +38,7 @@ import { usePlayerStore } from "@/stores/player-store";
 import { usePlaybackSettings } from "@/stores/playback-settings-store";
 import { useOfflineStore } from "@/stores/offline-store";
 import { useDeviceWords } from "@/lib/desktop/use-device-words";
+import { StreamCacheManager } from "./stream-cache";
 
 /** Reloads the offline records into the store. */
 export async function refreshOffline(): Promise<void> {
@@ -145,7 +146,8 @@ export function OfflineManager() {
       window.removeEventListener("offline", off);
     };
   }, []);
-  return null;
+  // Phase 34: the streaming cache's settings and protected tracks, told to the service worker.
+  return <StreamCacheManager />;
 }
 
 /** "Available offline" on an album or playlist (and Liked Songs). */

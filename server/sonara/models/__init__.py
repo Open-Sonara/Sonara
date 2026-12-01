@@ -121,6 +121,7 @@ from sonara.models.playlists import (
 from sonara.models.rewind import RewindAchievement, RewindChallenge, RewindQuiz, RewindReport
 from sonara.models.sound import EqPreset, TrackEq
 from sonara.models.storage import (
+    AudioVariant,
     CacheEntry,
     CachePolicy,
     MediaAssetLocation,
@@ -180,6 +181,7 @@ __all__ = [
     "AudioFeatures",
     "AudioFile",
     "AudioFingerprint",
+    "AudioVariant",
     "AuditLog",
     "AuthSession",
     "BackupRecord",

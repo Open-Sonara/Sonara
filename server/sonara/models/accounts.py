@@ -120,6 +120,12 @@ class UserPreferences(Base):
     theme_id: Mapped[str | None] = mapped_column(ForeignKey("themes.id", ondelete="SET NULL"))
     streaming_quality: Mapped[str] = mapped_column(String(16), nullable=False, server_default="original")
     custom_bitrate_kbps: Mapped[int | None] = mapped_column(Integer)
+    # Phase 34: the codec of custom quality (None: the server's transcoding codec), and the quality used on remote
+    # connections (None: the same as above).
+    custom_codec: Mapped[str | None] = mapped_column(String(8))
+    remote_streaming_quality: Mapped[str | None] = mapped_column(String(16))
+    remote_custom_bitrate_kbps: Mapped[int | None] = mapped_column(Integer)
+    remote_custom_codec: Mapped[str | None] = mapped_column(String(8))
     # IANA time zone for things computed on the server on the user's behalf (Rewind periods); None = UTC.
     timezone: Mapped[str | None] = mapped_column(String(64))
     preferences: Mapped[dict[str, Any]] = mapped_column(
@@ -138,8 +144,20 @@ class UserPreferences(Base):
     __table_args__ = (
         CheckConstraint("theme IN ('dark', 'light', 'system')", name="theme"),
         CheckConstraint(
-            "streaming_quality IN ('original', 'high', 'standard', 'data_saver', 'custom')",
+            "streaming_quality IN ('original', 'lossless', 'high', 'standard', 'data_saver', 'custom')",
             name="streaming_quality",
+        ),
+        CheckConstraint(
+            "remote_streaming_quality IS NULL OR remote_streaming_quality IN ('original', 'lossless', 'high', "
+            "'standard', 'data_saver', 'custom')",
+            name="remote_streaming_quality",
+        ),
+        CheckConstraint(
+            "custom_codec IS NULL OR custom_codec IN ('opus', 'aac', 'mp3')", name="custom_codec"
+        ),
+        CheckConstraint(
+            "remote_custom_codec IS NULL OR remote_custom_codec IN ('opus', 'aac', 'mp3')",
+            name="remote_custom_codec",
         ),
         CheckConstraint("accent_color IS NULL OR accent_color ~ '^#[0-9a-f]{6}$'", name="accent_color"),
     )
@@ -160,6 +178,8 @@ class Device(UUIDPrimaryKey, CreatedAt, Base):
         JSONB, nullable=False, server_default=text("'{}'::jsonb")
     )
     quality_override: Mapped[str | None] = mapped_column(String(16))
+    # Phase 34: the device's quality on remote connections (None: its quality_override, else the user's).
+    remote_quality_override: Mapped[str | None] = mapped_column(String(16))
 
     __table_args__ = (
         CheckConstraint(

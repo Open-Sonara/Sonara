@@ -300,6 +300,8 @@ describe("options and location bodies", () => {
       requests_per_second: null,
       cache_policy: "default",
       fetch_for_analysis: true,
+      route_local: "allow",
+      route_remote: "allow",
       pricing: { currency: "EUR", per_gb_month: 0.015 },
       thresholds: { restrict_background: true, monthly_cost_warning: 5 },
     });

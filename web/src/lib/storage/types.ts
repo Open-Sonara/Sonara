@@ -14,6 +14,8 @@ export type StorageTier = "hot" | "warm" | "cold" | "archive";
 /** "gateway" (Phase 34): through the location's cloud gateway, which enforces transfer limits strictly. */
 export type StreamingMode = "proxied" | "direct" | "auto" | "gateway";
 export type CachePreference = "default" | "always" | "never";
+/** Phase 34: how a location's copies rank for clients on a local network, and for remote clients. */
+export type RoutePreference = "prefer" | "allow" | "avoid";
 export type HealthStatus = "unknown" | "healthy" | "degraded" | "unavailable";
 export type Availability = "available" | "cached" | "unavailable" | "archived" | "missing";
 
@@ -220,6 +222,9 @@ export interface StorageLocation {
   requests_per_second: number | null;
   cache_policy: CachePreference;
   fetch_for_analysis: boolean;
+  /** Phase 34 (absent on older servers: "allow"). */
+  route_local?: RoutePreference;
+  route_remote?: RoutePreference;
   pricing: Pricing;
   /** The provider's profile with the location's own prices on top. */
   effective_pricing?: Pricing;
@@ -292,6 +297,8 @@ export interface LocationIn {
   requests_per_second?: number | null;
   cache_policy?: CachePreference;
   fetch_for_analysis?: boolean;
+  route_local?: RoutePreference;
+  route_remote?: RoutePreference;
   pricing?: Pricing;
   thresholds?: Thresholds;
 }
@@ -417,6 +424,54 @@ export interface CachePolicyIn {
   params?: Record<string, unknown>;
   location_id?: UUID | null;
   priority?: number;
+}
+
+/** Phase 34: one stored streaming variant profile (settings group `storage_streaming`). */
+export interface VariantProfile {
+  key: string;
+  label: string;
+  codec: "opus" | "aac" | "mp3";
+  bitrate_kbps: number;
+  /** null: the source's (Opus is always 48 kHz). */
+  sample_rate_hz: 44100 | 48000 | null;
+  channels: 1 | 2;
+  /** The streaming quality it serves while variants are on (its codec and bitrate replace the transcoding settings'). */
+  quality: "high" | "standard" | "data_saver" | null;
+  /** A general-purpose location the variants are uploaded to; null keeps them on this server. */
+  location_id: UUID | null;
+  enabled: boolean;
+}
+
+/** Phase 34: settings group `storage_streaming` (GET/PUT /settings/storage_streaming). */
+export interface StorageStreamingSettings {
+  local_networks: string[];
+  variants_enabled: boolean;
+  variant_profiles: VariantProfile[];
+  variants_on_import: boolean;
+  variants_on_request: boolean;
+  variant_daily_limit: number;
+}
+
+/** Phase 34: GET /storage/variants. */
+export interface VariantsOverview {
+  enabled: boolean;
+  made_today: number;
+  daily_limit: number;
+  profiles: {
+    key: string;
+    label: string;
+    enabled: boolean;
+    quality: string | null;
+    encoding_key: string | null;
+    counts: Partial<Record<"pending" | "generating" | "present" | "failed" | "outdated", number>>;
+    stored_bytes: number;
+  }[];
+}
+
+/** Phase 34: GET /storage/network. */
+export interface NetworkInfo {
+  network: "local" | "remote";
+  client_ip: string | null;
 }
 
 /** Settings group `storage_cache` (GET/PUT /settings/storage_cache). */

@@ -657,6 +657,14 @@ def storage_cache_fetch(self: Any, asset_type: str, asset_id: str, reason: str =
     return outcome
 
 
+@celery_app.task(name="storage.variants", queue="default")
+def storage_variants(entity_id: str | None = None) -> dict[str, int]:
+    """Stored streaming variants (Phase 34): outdated detection and cleanup, then a batch of pending generations."""
+    from sonara.services.storage import variants
+
+    return dict(_storage_task("storage.variants", entity_id, variants.maintain))
+
+
 @celery_app.task(name="storage.cache_maintain", queue="default")
 def storage_cache_maintain(entity_id: str | None = None) -> dict[str, int]:
     """The storage cache's upkeep: reconcile with the folder, expire and shrink, queue pinned files, prefetch."""

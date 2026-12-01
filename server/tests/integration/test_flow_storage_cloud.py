@@ -41,7 +41,7 @@ ACTIONS = ("action.storage.generate_variant", "action.storage.set_streaming_qual
            "action.storage.prefer_location", "action.storage.pause_background", "action.storage.resume_background",
            "action.storage.disable_prefetching", "action.storage.suspend_cloud_playback",
            "action.storage.resume_cloud_playback", "action.storage.user_bandwidth")  # fmt: skip
-SEAMED = ("action.storage.generate_variant",)  # needs routing's variants
+SEAMED: tuple[str, ...] = ()  # every service these nodes use is on this server
 
 
 @pytest.fixture
@@ -113,7 +113,6 @@ def test_catalogue_has_the_new_triggers_fields_and_actions(admin: ApiClient) -> 
         spec = nodes[type_name]
         assert spec["permission"] == "storage.manage" and spec["scopes"] == ["system"], type_name
         assert spec["available"] is (type_name not in SEAMED), (type_name, spec["unavailable_reason"])
-    assert "isn't available on this server" in nodes["action.storage.generate_variant"]["unavailable_reason"]
     assert [p["id"] for p in nodes["logic.storage.strict_enforcement"]["outputs"]] == ["strict", "estimated"]
     replicate = {f["key"]: f for f in nodes["action.storage.replicate"]["fields"]}
     assert {o["value"] for o in replicate["what"]["options"]} >= {"all", "source_location"}

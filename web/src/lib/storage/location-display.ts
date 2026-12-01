@@ -6,6 +6,7 @@ import { formatBytes, formatRelativeTime } from "@/lib/utils/format";
 import type {
   CachePolicyKind,
   CachePreference,
+  RoutePreference,
   HealthRecord,
   HealthStatus,
   LocationHealth,
@@ -78,6 +79,13 @@ export const STREAMING_DESCRIPTIONS: Record<StreamingMode, string> = {
   direct: "Sonara checks the listener’s permission, then sends the player to a short-lived signed link at the provider. Less traffic through this server, but the browser must be allowed to load media from the provider. Sonara never sees that traffic, so it can only estimate it, and anyone who has a link can use it until it expires. CORS settings aren’t access control.",
   auto: "Direct when the original file plays in the listener’s browser as it is, through Sonara when it needs converting.",
   gateway: "Sonara checks the listener’s permission and allowance, then sends the player to your cloud gateway with a playback link that carries a byte budget. The gateway reads the private bucket and stops at the budget, so transfer limits hold strictly. You deploy and pay for the gateway yourself.",
+};
+
+/** Phase 34: a location's routing preference for local or remote clients. */
+export const ROUTE_PREFERENCE_LABELS: Record<RoutePreference, string> = {
+  prefer: "Prefer: try copies here first",
+  allow: "Allow: the usual order",
+  avoid: "Avoid: only when nothing else can be read",
 };
 
 export const CACHE_PREFERENCE_LABELS: Record<CachePreference, string> = {

@@ -2,7 +2,7 @@
 import { createRequire } from "node:module";
 import { describe, expect, it } from "vitest";
 import { isMaintenanceError } from "@/lib/api/client";
-import { collectionBytes, collectionKey, hasRoom, offlineDownloadUrl, planSync, savedCount, totalBytes, tracksOnlyIn } from "@/lib/offline/bookkeeping";
+import { changedTracks, collectionBytes, collectionKey, hasRoom, mediaSource, offlineDownloadUrl, planSync, savedCount, totalBytes, tracksOnlyIn } from "@/lib/offline/bookkeeping";
 import { installState, isIosSafari } from "./install";
 
 interface SwLib {
@@ -11,7 +11,7 @@ interface SwLib {
   offlineIdsFrom(urls: string[]): Set<string>;
   offlineTrackKey(id: string): string;
   parseRange(header: string | null, size: number): { start: number; end: number } | "unsatisfiable" | null;
-  rangeResponse(cached: Response, range: string | null): Promise<Response>;
+  rangeResponse(cached: Response, range: string | null, mediaKey?: string | null): Promise<Response>;
 }
 const sw = createRequire(import.meta.url)("../../../public/sw-lib.js") as SwLib;
 
@@ -72,6 +72,34 @@ describe("offline storage bookkeeping", () => {
     expect(planSync([], "liked", ["t1"], new Set())).toEqual({ download: ["t1"], orphaned: [] });
   });
 
+  it("downloads saved tracks again when their file changed on the server (Phase 34)", () => {
+    const v1 = "0123456789abcdef0123456789abcdef.00000000000000a1";
+    const v2 = "0123456789abcdef0123456789abcdef.00000000000000b2";
+    expect(mediaSource(`${v1}.opus-128-48000-2-1a2b3c4d`)).toBe(v1);
+    expect(mediaSource(`${v1}.orig`)).toBe(v1);
+    expect(mediaSource("not-a-key")).toBeNull();
+    expect(mediaSource(null)).toBeNull();
+    const stored = new Map([
+      // Saved as a transcode of v1; the track's original is now v2: changed.
+      ["t1", { media_key: `${v1}.opus-128-48000-2-1a2b3c4d` }],
+      // Same source, other encoding: unchanged.
+      ["t2", { media_key: `${v1}.flac-1a2b3c4d` }],
+      // Saved before Phase 34 (no key): left alone.
+      ["t3", {}],
+    ]);
+    const current = [
+      { id: "t1", media_key: `${v2}.orig` },
+      { id: "t2", media_key: `${v1}.orig` },
+      { id: "t3", media_key: `${v2}.orig` },
+      // An older server sends no key.
+      { id: "t4" },
+    ];
+    expect(changedTracks(stored, current)).toEqual(["t1"]);
+    expect(planSync(collections, "album:a", ["t1", "t2", "t5"], new Set(["t1", "t2", "t3"]), ["t1"])).toEqual({ download: ["t1", "t5"], orphaned: [] });
+    // A changed track that left the collection isn't fetched.
+    expect(planSync(collections, "album:a", ["t2"], new Set(["t1", "t2"]), ["t1"]).download).toEqual([]);
+  });
+
   it("removes only tracks no other collection needs", () => {
     expect(tracksOnlyIn(collections, "album:a")).toEqual(["t1"]);
     expect(tracksOnlyIn(collections, "playlist:p")).toEqual(["t3"]);
@@ -91,6 +119,7 @@ describe("offline storage bookkeeping", () => {
 
   it("builds whole-file download URLs and respects the quota", () => {
     // Always proxied through Sonara (Phase 31): a redirect to a storage URL would need that bucket's CORS.
+    // Phase 34: marked as a download (`purpose=offline`), not playback.
     expect(offlineDownloadUrl(`/api/v1/tracks/${ID}/stream`, "standard", ["opus", "mp3"])).toBe(`/api/v1/tracks/${ID}/stream?quality=standard&formats=opus%2Cmp3&proxy=1&purpose=offline`);
     expect(hasRoom(null, 1e9)).toBe(true);
     expect(hasRoom({ usage: 50, quota: 100 }, 30)).toBe(true);

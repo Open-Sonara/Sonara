@@ -2,7 +2,7 @@
 "gateway", and the callbacks a gateway made (for idempotency)
 
 Revision ID: 0059
-Revises: 0058
+Revises: 0057
 Create Date: 2026-12-15 00:00:00.000000+00:00
 """
 
@@ -15,7 +15,7 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision: str = "0059"
-down_revision: str | None = "0058"
+down_revision: str | None = "0057"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

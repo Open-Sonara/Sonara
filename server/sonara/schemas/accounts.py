@@ -68,8 +68,18 @@ class PreferencesIn(Schema):
     accent_color: str | None = None
     # An installed theme (GET /themes); None for Sonara's own colors. Left unchanged when not sent.
     theme_id: str | None = Field(default=None, max_length=64)
-    streaming_quality: Literal["original", "high", "standard", "data_saver", "custom"] = "original"
+    streaming_quality: Literal["original", "lossless", "high", "standard", "data_saver", "custom"] = (
+        "original"
+    )
     custom_bitrate_kbps: int | None = Field(default=None, ge=32, le=512)
+    # Phase 34: custom quality's codec (None: the server's), and the quality on remote connections (None: the same as
+    # streaming_quality). Left unchanged when not sent.
+    custom_codec: Literal["opus", "aac", "mp3"] | None = None
+    remote_streaming_quality: (
+        Literal["original", "lossless", "high", "standard", "data_saver", "custom"] | None
+    ) = None
+    remote_custom_bitrate_kbps: int | None = Field(default=None, ge=32, le=512)
+    remote_custom_codec: Literal["opus", "aac", "mp3"] | None = None
     # IANA time zone (e.g. "Europe/Berlin") used for Rewind periods; left unchanged when not sent.
     timezone: str | None = Field(default=None, max_length=64)
     preferences: dict[str, Any] = Field(default_factory=dict)
@@ -125,6 +135,14 @@ class PreferencesIn(Schema):
             raise ValueError("custom_bitrate_kbps is required when streaming_quality is 'custom'")
         if self.streaming_quality != "custom":
             self.custom_bitrate_kbps = None
+            self.custom_codec = None
+        if self.remote_streaming_quality == "custom" and self.remote_custom_bitrate_kbps is None:
+            raise ValueError(
+                "remote_custom_bitrate_kbps is required when remote_streaming_quality is 'custom'"
+            )
+        if self.remote_streaming_quality != "custom":
+            self.remote_custom_bitrate_kbps = None
+            self.remote_custom_codec = None
         return self
 
 
@@ -144,6 +162,10 @@ class PreferencesOut(PreferencesIn):
             theme_id=prefs.theme_id,
             streaming_quality=prefs.streaming_quality,
             custom_bitrate_kbps=prefs.custom_bitrate_kbps,
+            custom_codec=prefs.custom_codec,
+            remote_streaming_quality=prefs.remote_streaming_quality,
+            remote_custom_bitrate_kbps=prefs.remote_custom_bitrate_kbps,
+            remote_custom_codec=prefs.remote_custom_codec,
             timezone=prefs.timezone,
             preferences=prefs.preferences or {},
         )

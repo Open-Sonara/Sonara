@@ -83,7 +83,10 @@ def export(db: Session, user_id: uuid.UUID) -> Iterator[str]:
                     "history_enabled": user.history_enabled},
         "preferences": {
             "theme": prefs.theme, "accent_color": prefs.accent_color, "streaming_quality": prefs.streaming_quality,
-            "custom_bitrate_kbps": prefs.custom_bitrate_kbps, "muted_notifications": prefs.muted_notifications,
+            "custom_bitrate_kbps": prefs.custom_bitrate_kbps, "custom_codec": prefs.custom_codec,
+            "remote_streaming_quality": prefs.remote_streaming_quality,
+            "remote_custom_bitrate_kbps": prefs.remote_custom_bitrate_kbps,
+            "remote_custom_codec": prefs.remote_custom_codec, "muted_notifications": prefs.muted_notifications,
             "preferences": prefs.preferences,
         } if prefs else None,
     }  # fmt: skip

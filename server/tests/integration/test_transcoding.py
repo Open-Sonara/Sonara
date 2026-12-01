@@ -124,7 +124,11 @@ def test_stream_transcodes_once_and_supports_ranges(
     info = lib.get(f"/api/v1/tracks/{track_id}/stream-info", params={"quality": "standard"}).json()
     assert info == {"url": f"/api/v1/tracks/{track_id}/stream?quality=standard", "transcoded": True,
                     "quality": "standard", "codec": "opus", "bitrate_kbps": 160, "lossless": False,
-                    "sample_rate_hz": 48000, "reason": "standard quality"}  # fmt: skip
+                    "sample_rate_hz": 48000, "reason": "standard quality",
+                    "media_key": r.headers["x-sonara-media-key"]}  # fmt: skip
+    assert r.headers["etag"] == f'"{info["media_key"]}"' and info["media_key"].split(".")[2].startswith(
+        "opus-160-"
+    )
     files, size = transcode.cache_usage()
     assert files == 1 and size > 0
     assert transcode.trim(0) == 1 and transcode.cache_usage() == (0, 0)

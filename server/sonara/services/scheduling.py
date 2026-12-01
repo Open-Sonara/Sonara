@@ -98,6 +98,7 @@ def system_schedules(db: Session) -> list[SystemSchedule]:
         SystemSchedule("storage.jobs", 60),
         SystemSchedule("storage.integrity_sample", 86400),
         SystemSchedule("storage.cache_maintain", cache_interval),  # prefetch, expiry, eviction, reconcile
+        SystemSchedule("storage.variants", 600),  # stored streaming variants: sweep, then pending generations
         SystemSchedule(
             "metadata.enrich", 600, enabled=enrichment.enabled and "musicbrainz" in enrichment.providers
         ),

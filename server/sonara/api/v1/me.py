@@ -125,7 +125,10 @@ def _preference_snapshot(prefs: UserPreferences | None) -> dict[str, object]:
     if prefs is None:
         return {}
     out: dict[str, object] = {name: getattr(prefs, name) for name in ("theme", "accent_color", "streaming_quality",
-                                                                      "custom_bitrate_kbps", "timezone", "theme_id")}  # fmt: skip
+                                                                      "custom_bitrate_kbps", "timezone", "theme_id",
+                                                                      "custom_codec", "remote_streaming_quality",
+                                                                      "remote_custom_bitrate_kbps",
+                                                                      "remote_custom_codec")}  # fmt: skip
     out.update(
         (f"preferences.{k}", v) for k, v in (prefs.preferences or {}).items() if k not in SERVER_MANAGED
     )
@@ -143,6 +146,14 @@ def put_preferences(body: PreferencesIn, db: DB, user: CurrentUser) -> Preferenc
     prefs.accent_color = body.accent_color
     prefs.streaming_quality = body.streaming_quality
     prefs.custom_bitrate_kbps = body.custom_bitrate_kbps
+    # Phase 34 fields: older clients send the whole object without them, which keeps what's stored.
+    sent = body.model_fields_set
+    if "custom_codec" in sent or body.streaming_quality != "custom":
+        prefs.custom_codec = body.custom_codec
+    if "remote_streaming_quality" in sent:
+        prefs.remote_streaming_quality = body.remote_streaming_quality
+        prefs.remote_custom_bitrate_kbps = body.remote_custom_bitrate_kbps
+        prefs.remote_custom_codec = body.remote_custom_codec
     # Keys other endpoints manage (module sharing, recent searches) can't be overwritten from a stale copy.
     kept = {k: v for k, v in (prefs.preferences or {}).items() if k in SERVER_MANAGED}
     incoming = sound.keep_default_eq(prefs.preferences, body.preferences)  # older players can't drop the EQ

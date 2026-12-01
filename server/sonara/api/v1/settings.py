@@ -36,6 +36,7 @@ _GROUP_PERMISSIONS = {
     "storage_budget": "storage.manage",
     "storage_protection": "storage.manage",
     "storage_background": "storage.manage",
+    "storage_streaming": "storage.manage",
 }
 
 
@@ -134,6 +135,7 @@ def put_one(
         "recognition",
         "inbox",
         "storage_cache",
+        "storage_streaming",
     ):
         scheduling.ensure_system_schedules(db)
     if group == "maintenance":
@@ -160,6 +162,14 @@ def put_one(
         from sonara.services.storage import background as storage_background
 
         storage_background.invalidate()
+    if group == "storage_streaming":
+        from sonara.core import network
+        from sonara.services.storage import variants
+
+        network.invalidate()
+        variants.invalidate()
+        dispatch.after_commit(db, network.invalidate)
+        dispatch.after_commit(db, variants.invalidate)
     if group in _SETUP_STEP_FOR_GROUP:
         setup_service.mark_step(db, _SETUP_STEP_FOR_GROUP[group])
     audit.record(

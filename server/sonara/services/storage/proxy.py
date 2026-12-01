@@ -383,10 +383,13 @@ def respond(
     budget: Any = None,
     open_range_cap: int = 0,
     min_read: int = 0,
+    entity_tag: str | None = None,
 ) -> Response:
     """Answer ``request`` with ``key`` read through ``adapter``. ``size``, ``etag`` and ``last_modified`` are what
     the library knows (they decide ranges and ``If-Range`` without a request); the provider's own values go into
-    the response. Raises :class:`StorageError` before anything is sent when the object can't be read.
+    the response. ``entity_tag`` (the media key) is the response's ETag instead of the provider's, and an
+    ``If-Range`` naming it matches too. Raises :class:`StorageError` before anything is sent when the object
+    can't be read.
 
     Phase 34 (all off by default): ``budget`` (a ``storage.enforce.StreamBudget``) bounds the transfer to what an
     allowance has left: a range is shortened to it up front, and the body stops exactly where it runs out.
@@ -402,8 +405,8 @@ def respond(
         size, etag, last_modified = info.size, info.etag or etag, info.last_modified or last_modified
         if request.method == "HEAD":
             out = {**base, "Content-Length": str(size)}
-            if etag:
-                out["ETag"] = quote_etag(etag)
+            if entity_tag or etag:
+                out["ETag"] = quote_etag(str(entity_tag or etag))
             if last_modified:
                 out["Last-Modified"] = http_date(last_modified)
             return Response(status_code=200, headers=out, media_type=media_type)
@@ -412,7 +415,11 @@ def respond(
     header = request.headers.get("range")
     if header:
         condition = request.headers.get("if-range")
-        if condition is None or if_range_matches(condition, etag, last_modified):
+        if (
+            condition is None
+            or if_range_matches(condition, etag, last_modified)
+            or (entity_tag is not None and condition.strip() == quote_etag(entity_tag))
+        ):
             try:
                 span = parse_range(header, size)
             except RangeNotSatisfiable:
@@ -450,8 +457,8 @@ def respond(
                 budget.close()
         out = {**base, "Content-Length": str(len(data)),
                "Content-Range": f"bytes {span.start}-{span.start + len(data) - 1}/{size}"}  # fmt: skip
-        if etag:
-            out["ETag"] = quote_etag(etag)
+        if entity_tag or etag:
+            out["ETag"] = quote_etag(str(entity_tag or etag))
         if last_modified:
             out["Last-Modified"] = http_date(last_modified)
         if on_done is not None:
@@ -465,7 +472,7 @@ def respond(
     except PreconditionFailed:  # the object is shorter than the library thought
         return Response(status_code=416, headers={**base, "Content-Range": f"bytes */{size}"})
     out = {**base, "Content-Length": str(stream.content_length)}
-    tag = stream.etag or etag
+    tag = entity_tag or stream.etag or etag
     if tag:
         out["ETag"] = quote_etag(tag)
     modified = stream.last_modified or last_modified

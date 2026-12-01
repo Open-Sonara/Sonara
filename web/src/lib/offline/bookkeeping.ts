@@ -19,6 +19,11 @@ export interface OfflineTrackRecord {
   size: number;
   quality: OfflineQuality;
   savedAt: number;
+  /**
+   * Phase 34: the media key of the saved file (`<audio file id>.<content version>.<encoding>`, from the download's
+   * `X-Sonara-Media-Key`, else the track's own key). Absent on copies saved before.
+   */
+  media_key?: string | null;
 }
 
 export type OfflineQuality = Exclude<StreamingQuality, "custom">;
@@ -51,16 +56,45 @@ export function offlineDownloadUrl(streamUrl: string, quality: OfflineQuality, f
   return `${path}?${params.toString()}`;
 }
 
-/** What syncing a collection means: tracks to fetch now, and tracks no collection needs any more. */
+/**
+ * Phase 34: the source part of a media key (`<audio file id>.<content version>`, its first two parts). It changes
+ * when the file's content changes, whatever encoding a copy was made in. Null for anything else.
+ */
+export function mediaSource(key: string | null | undefined): string | null {
+  if (!key) return null;
+  const parts = key.split(".");
+  return parts.length >= 3 && parts[0] && parts[1] ? `${parts[0]}.${parts[1]}` : null;
+}
+
+/**
+ * Phase 34: saved tracks whose file changed on the server since (the source of the saved copy's key differs from the
+ * track's). Copies or tracks without a key are left alone: nothing tells they changed.
+ */
+export function changedTracks(stored: Map<string, Pick<OfflineTrackRecord, "media_key">>, current: { id: string; media_key?: string | null }[]): string[] {
+  const out: string[] = [];
+  for (const track of current) {
+    const now = mediaSource(track.media_key);
+    const saved = mediaSource(stored.get(track.id)?.media_key);
+    if (now && saved && now !== saved && !out.includes(track.id)) out.push(track.id);
+  }
+  return out;
+}
+
+/**
+ * What syncing a collection means: tracks to fetch now (missing ones, and `changed` ones whose file changed on the
+ * server), and tracks no collection needs any more.
+ */
 export function planSync(
   collections: Pick<OfflineCollection, "key" | "trackIds">[],
   key: string,
   nextTrackIds: string[],
   stored: Set<string>,
+  changed: Iterable<string> = [],
 ): { download: string[]; orphaned: string[] } {
   const others = new Set(collections.filter((c) => c.key !== key).flatMap((c) => c.trackIds));
   const next = new Set(nextTrackIds);
-  const download = [...next].filter((id) => !stored.has(id));
+  const stale = new Set(changed);
+  const download = [...next].filter((id) => !stored.has(id) || stale.has(id));
   const previous = collections.find((c) => c.key === key)?.trackIds ?? [];
   const orphaned = previous.filter((id) => !next.has(id) && !others.has(id));
   return { download, orphaned };

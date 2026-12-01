@@ -29,6 +29,7 @@ import { FlowRunItems } from "@/components/flow/run-menu";
 import { useSplitTrack } from "@/components/compilations/use-split-track";
 import { useCompilationOptions } from "@/components/compilations/use-compilation-options";
 import { StorageMenuItems } from "@/components/storage/storage-menu";
+import { StreamCacheMenuItem } from "@/components/offline/stream-cache";
 
 /** Menu items: "New playlist…" plus the user’s own playlists. */
 export function AddToPlaylistItems({ kit, payload, label }: { kit: MenuKit; payload: AddPayload; label?: string }) {
@@ -263,6 +264,7 @@ export function TrackMenuItems({ kit, track, extra, inQueue = false }: { kit: Me
           <Scissors aria-hidden /> Split into tracks…
         </kit.Item>
       )}
+      {playable && <StreamCacheMenuItem kit={kit} track={track} />}
       <StorageMenuItems kit={kit} target={{ type: "track", ids: [track.id], label: track.title }} />
       <ModuleActionItems kit={kit} targetType="track" ids={[track.id]} />
       <FlowRunItems kit={kit} entityType="track" entityId={track.id} />

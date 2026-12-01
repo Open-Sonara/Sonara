@@ -8,7 +8,7 @@ import { SelectField } from "@/components/ui/fields";
 import { FormField, SwitchRow } from "@/components/ui/form-field";
 import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
-import { MAX_CROSSFADE_S, SPEEDS, type NormalizationMode } from "@/lib/player/sound";
+import { MAX_CROSSFADE_S, SPEEDS, type NormalizationMode, type PreloadNext } from "@/lib/player/sound";
 import { SettingsSection } from "./settings-section";
 
 const db = (v: number) => `${v > 0 ? "+" : ""}${v} dB`;
@@ -19,18 +19,44 @@ const NORMALIZATION: { value: NormalizationMode; label: string }[] = [
   { value: "album", label: "Per album (when playing an album)" },
 ];
 
+const PRELOAD: { value: PreloadNext; label: string; hint: string }[] = [
+  {
+    value: "auto",
+    label: "Automatically",
+    hint: "Buffered while the current track plays, except on a connection your browser reports as cellular or with Data Saver on. Browsers that don’t report the connection (Safari, Firefox) always buffer it.",
+  },
+  { value: "always", label: "Always", hint: "Buffered while the current track plays, on every connection." },
+  {
+    value: "off",
+    label: "Never",
+    hint: "Each track starts downloading when it begins, so there can be a short gap between tracks, and crossfades into the next track don’t happen.",
+  },
+];
+
 /** Crossfade, normalization, equalizer, speed, sleep timer and autoplay (saved to preferences.playback). */
 export function SoundSettings() {
   const { prefs, update, ready } = usePlaybackPrefs();
   return (
     <>
-      <SettingsSection title="Transitions" description="Tracks always play back to back without a gap: the next one is buffered while the current one plays.">
+      <SettingsSection title="Transitions" description="Tracks play back to back without a gap when the next one is buffered while the current one plays.">
+        <FormField label="Buffer the next track" hint={PRELOAD.find((p) => p.value === prefs.preload_next)?.hint}>
+          {(control) => (
+            <SelectField
+              {...control}
+              className="max-w-xs"
+              value={prefs.preload_next}
+              onValueChange={(preload_next) => update({ preload_next })}
+              options={PRELOAD.map(({ value, label }) => ({ value, label }))}
+              disabled={!ready}
+            />
+          )}
+        </FormField>
         <FormField
           label="Crossfade"
           hint={
             prefs.crossfade_s === 0
               ? "Off. Consecutive tracks of an album played in order are never crossfaded."
-              : `${prefs.crossfade_s} s overlap between tracks. Consecutive tracks of an album played in order still play gaplessly.`
+              : `${prefs.crossfade_s} s overlap between tracks. Consecutive tracks of an album played in order still play gaplessly.${prefs.preload_next === "off" ? " Buffering the next track is off, so tracks don’t crossfade." : ""}`
           }
         >
           {(control) => (

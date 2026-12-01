@@ -48,6 +48,8 @@ def update_device(device_id: uuid.UUID, body: DeviceUpdateIn, db: DB, user: List
         device.name = body.name.strip() or device.name
     if "quality_override" in body.model_fields_set:
         device.quality_override = body.quality_override
+    if "remote_quality_override" in body.model_fields_set:
+        device.remote_quality_override = body.remote_quality_override
     db.flush()
     _announce(db, user)
     return _out(db, user, device.id)

@@ -9,7 +9,7 @@ from sonara.schemas.common import Schema, UTCDateTime
 from sonara.services.devices import DeviceView
 
 DeviceType = Literal["browser", "desktop", "mobile", "tablet", "tv", "speaker", "other"]
-QualityOverride = Literal["original", "high", "standard", "data_saver"]
+QualityOverride = Literal["original", "lossless", "high", "standard", "data_saver"]
 
 
 class DeviceOut(Schema):
@@ -19,6 +19,7 @@ class DeviceOut(Schema):
     client_name: str | None
     client_version: str | None
     quality_override: str | None
+    remote_quality_override: str | None = None  # Phase 34: on remote connections (None: quality_override)
     last_active_at: UTCDateTime | None
     created_at: UTCDateTime
     online: bool
@@ -29,6 +30,7 @@ class DeviceOut(Schema):
         d = view.device
         return cls(id=d.id, name=d.name, device_type=d.device_type, client_name=d.client_name,
                    client_version=d.client_version, quality_override=d.quality_override,
+                   remote_quality_override=d.remote_quality_override,
                    last_active_at=d.last_active_at, created_at=d.created_at, online=view.online,
                    active=view.active)  # fmt: skip
 
@@ -60,6 +62,7 @@ class DeviceIn(Schema):
 class DeviceUpdateIn(Schema):
     name: str | None = Field(default=None, min_length=1, max_length=64)
     quality_override: QualityOverride | None = None
+    remote_quality_override: QualityOverride | None = None
 
 
 class ConnectOut(Schema):

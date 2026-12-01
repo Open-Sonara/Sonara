@@ -334,10 +334,10 @@ for _event, _label, _group, _payload, _description in (
      {"user_id": T, "scope": T, "period": T, "limit_bytes": BY, "actions": L},
      "Someone used up a transfer allowance; the configured fallback actions apply (local copies, lower quality, no "
      "prefetching…)."),
-    ("storage.variant_generated", "Streaming variant generated", SYSTEM,
+    ("storage.variant_generated", "Streaming variant made", SYSTEM,
      {"track_id": T, "audio_file_id": T, "profile": T, "location_id": T},
-     "A streaming-optimized copy of a recording (for example Opus 128 kbps) was made. The original is never "
-     "changed."),
+     "A stored streaming variant (a reusable transcode, such as Opus 128 kbps for remote playback) was made for a "
+     "track's file. location_id is empty when it's kept on this server."),
 ):  # fmt: skip
     describe_event(_event, _label, _group, _payload, _description, resolves=_event != "track.removed")
 

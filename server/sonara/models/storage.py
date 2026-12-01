@@ -45,11 +45,14 @@ LOCATION_PURPOSES = ("library", "general")
 LOCATION_MODES = ("read_write", "read_only")
 TIERS = ("hot", "warm", "cold", "archive")
 STREAMING_MODES = ("proxied", "direct", "auto", "gateway")
+# Phase 34: how a location's copies rank for clients on a local network and for remote clients.
+ROUTE_PREFERENCES = ("prefer", "allow", "avoid")
 CACHE_PREFERENCES = ("default", "always", "never")
 HEALTH_STATUSES = ("unknown", "healthy", "degraded", "unavailable")
-ASSET_TYPES = ("audio", "video", "artwork", "backup", "archive")
-# Stored copies and job items also hold streaming variants (Phase 34, migration 0058: copies of ``audio_variants``).
-COPY_ASSET_TYPES = (*ASSET_TYPES, "variant")
+# "variant" (Phase 34, migration 0055): a stored streaming variant's copy (asset_id = audio_variants.id).
+ASSET_TYPES = ("audio", "video", "artwork", "backup", "archive", "variant")
+# Stored copies and job items: every asset type (replication copies variants too).
+COPY_ASSET_TYPES = ASSET_TYPES
 COPY_ROLES = ("secondary", "backup", "replica", "archive")
 COPY_STATES = ("copying", "present", "missing", "archived", "restoring", "failed", "deleted")
 # Content types a routing rule can target (contract §10). lyrics, analysis, waveform and module_assets aren't
@@ -237,6 +240,10 @@ class StorageLocation(UUIDPrimaryKey, Timestamps, Base):
     max_concurrency: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default="4")
     requests_per_second: Mapped[float | None] = mapped_column(Float)
     cache_policy: Mapped[str] = mapped_column(String(16), nullable=False, server_default="default")
+    # Phase 34 (network-aware routing): "prefer" puts this location's copies first for such clients, "avoid" last
+    # (still used when nothing else can be read); "allow" keeps the usual order.
+    route_local: Mapped[str] = mapped_column(String(8), nullable=False, server_default="allow")
+    route_remote: Mapped[str] = mapped_column(String(8), nullable=False, server_default="allow")
     fetch_for_analysis: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
     # Phase 34: options that aren't columns; "gateway" = {"url", "credential_id", "previous_credential_id",
     # "max_streams_per_user"} (services/storage/gateway.py; the secret itself is a "gateway" credential).
@@ -273,6 +280,8 @@ class StorageLocation(UUIDPrimaryKey, Timestamps, Base):
         CheckConstraint(_in("tier", TIERS), name="tier"),
         CheckConstraint(_in("streaming_mode", STREAMING_MODES), name="streaming_mode"),
         CheckConstraint(_in("cache_policy", CACHE_PREFERENCES), name="cache_policy"),
+        CheckConstraint(_in("route_local", ROUTE_PREFERENCES), name="route_local"),
+        CheckConstraint(_in("route_remote", ROUTE_PREFERENCES), name="route_remote"),
         CheckConstraint(_in("health_status", HEALTH_STATUSES), name="health_status"),
         CheckConstraint("url_expiry_s BETWEEN 30 AND 604800", name="url_expiry"),
         CheckConstraint("max_concurrency BETWEEN 1 AND 64", name="max_concurrency"),
@@ -727,4 +736,54 @@ class StorageGatewayCallback(Base):
     __table_args__ = (
         CheckConstraint(_in("kind", GATEWAY_CALLBACK_KINDS), name="kind"),
         Index("ix_storage_gateway_callbacks_received", "received_at"),
+    )
+
+
+VARIANT_STATES = ("pending", "generating", "present", "failed", "outdated")
+VARIANT_ORIGINS = ("import", "request", "bulk", "flow", "playback")
+VARIANT_CODECS = ("opus", "aac", "mp3")
+
+
+class AudioVariant(UUIDPrimaryKey, Timestamps, Base):
+    """A stored streaming-optimized encoding of an audio file (Phase 34), e.g. Opus 128 kbps for remote playback.
+
+    Same logical recording as its file (``audio_file_id``; never another AudioFile or Track). ``encoding_key`` names
+    the codec, bitrate, sample rate, channels and a hash of the encoder version and arguments; with the source's
+    checksum (or size, modification time and ETag) it tells whether the variant is still current. The bytes are a
+    file under the server's variant folder (``local_path``) and/or ``media_asset_locations`` rows with
+    ``asset_type = 'variant'``. Originals are never changed; cleanup only ever deletes variant objects."""
+
+    __tablename__ = "audio_variants"
+
+    audio_file_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("audio_files.id", ondelete="CASCADE"), nullable=False
+    )
+    profile_key: Mapped[str] = mapped_column(String(32), nullable=False)
+    codec: Mapped[str] = mapped_column(String(16), nullable=False)
+    bitrate_kbps: Mapped[int] = mapped_column(Integer, nullable=False)
+    sample_rate_hz: Mapped[int | None] = mapped_column(Integer)
+    channels: Mapped[int] = mapped_column(SmallInteger, nullable=False)
+    encoding_key: Mapped[str] = mapped_column(String(96), nullable=False)
+    source_sha256: Mapped[bytes | None] = mapped_column(LargeBinary(32))
+    source_size: Mapped[int | None] = mapped_column(BigInteger)
+    source_mtime: Mapped[datetime | None]
+    source_etag: Mapped[str | None] = mapped_column(String(200))
+    state: Mapped[str] = mapped_column(String(16), nullable=False, server_default="pending")
+    origin: Mapped[str] = mapped_column(String(16), nullable=False, server_default="request")
+    local_path: Mapped[str | None] = mapped_column(Text)
+    size_bytes: Mapped[int | None] = mapped_column(BigInteger)
+    sha256: Mapped[bytes | None] = mapped_column(LargeBinary(32))
+    attempts: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default="0")
+    error: Mapped[str | None] = mapped_column(Text)
+    requested_at: Mapped[datetime | None]
+    generated_at: Mapped[datetime | None]
+
+    __table_args__ = (
+        CheckConstraint(_in("state", VARIANT_STATES), name="state"),
+        CheckConstraint(_in("origin", VARIANT_ORIGINS), name="origin"),
+        CheckConstraint(_in("codec", VARIANT_CODECS), name="codec"),
+        CheckConstraint("bitrate_kbps BETWEEN 32 AND 512", name="bitrate"),
+        CheckConstraint("channels IN (1, 2)", name="channels"),
+        Index("uq_audio_variants_profile", "audio_file_id", "profile_key", unique=True),
+        Index("ix_audio_variants_state", "state", "requested_at"),
     )

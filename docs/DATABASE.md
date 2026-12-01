@@ -49,7 +49,7 @@ This document is the design for the whole schema. Tables are created in the phas
 `user_id` FK → users (cascade), `role_id` FK → roles (restrict). PK (user_id, role_id).
 
 ### `user_preferences` — Phase 1
-`user_id` PK/FK → users (cascade), `theme` (`dark`/`light`/`system`), `accent_color` (hex), `streaming_quality` (`original`/`high`/`standard`/`data_saver`/`custom`), `custom_bitrate_kbps` null, `timezone` null (IANA name for Rewind periods; migration 0024), `preferences jsonb` (forward-compatible UI preferences; `rewind.show_personality` = false hides the Rewind personality), `updated_at`.
+`user_id` PK/FK → users (cascade), `theme` (`dark`/`light`/`system`), `accent_color` (hex), `streaming_quality` (`original`/`lossless`/`high`/`standard`/`data_saver`/`custom`; `lossless` from migration 0055), `custom_bitrate_kbps` null, `custom_codec` null (`opus`/`aac`/`mp3`: custom quality's codec; null = the server's; migration 0055), `remote_streaming_quality` null (same values; the quality on remote connections, null = the same as `streaming_quality`; migration 0055), `remote_custom_bitrate_kbps` null, `remote_custom_codec` null, `timezone` null (IANA name for Rewind periods; migration 0024), `preferences jsonb` (forward-compatible UI preferences; `rewind.show_personality` = false hides the Rewind personality), `updated_at`.
 
 ### `sessions` — Phase 1
 | Column | Type | Notes |
@@ -69,7 +69,7 @@ This document is the design for the whole schema. Tables are created in the phas
 Index: `(user_id) WHERE revoked_at IS NULL`.
 
 ### `devices` — Phase 1 (used from Phase 8c: Sonara Connect)
-`id`, `user_id` FK (cascade), `name`, `device_type` (`browser`/`desktop`/`mobile`/`tablet`/`tv`/`speaker`/`other`), `client_name`, `client_version`, `last_active_at`, `capabilities jsonb` (volume control, codecs), `quality_override` null, `created_at`.
+`id`, `user_id` FK (cascade), `name`, `device_type` (`browser`/`desktop`/`mobile`/`tablet`/`tv`/`speaker`/`other`), `client_name`, `client_version`, `last_active_at`, `capabilities jsonb` (volume control, codecs), `quality_override` null, `remote_quality_override` null (the device's quality on remote connections; migration 0055), `created_at`.
 
 ### `invites` — Phase 1
 `id`, `token_hash` bytea unique, `created_by` FK → users (set null), `role_id` FK → roles, `email` null, `expires_at`, `used_at` null, `used_by` FK → users null, `revoked_at` null, `created_at`.
@@ -440,6 +440,7 @@ A place inside a provider.
 - Placement: `quota_bytes` (> 0 or null), `priority` (default 100, lower preferred), `tier` (`hot`, `warm`, `cold`, `archive`), `media_types varchar[]` (content types; empty: all), `storage_class`.
 - Streaming: `streaming_mode` (`proxied`, `direct`, `auto`, and `gateway` since migration 0059: through the location's cloud gateway, which needs `options.gateway`), `url_expiry_s` (30–604800, default 300; also the lifetime of a gateway playback token).
 - `options jsonb` (not null, default `{}`; migration 0059): settings that aren't columns. `gateway` = `{url, credential_id, previous_credential_id, max_streams_per_user}` (Phase 34): the Worker's https address, the `storage_credentials` row holding the current shared secret and the previous one still accepted during a rotation (null otherwise), and a per-user simultaneous stream limit at the gateway (0: none).
+- Routing (migration 0055): `route_local`, `route_remote` (`prefer`, `allow`, `avoid`; default `allow`): how this location's copies rank for clients on the `storage_streaming.local_networks` and for remote clients. Every existing location starts at `allow`, which keeps the copy order as it was.
 - Limits: `max_concurrency` (1–64, default 4), `requests_per_second` (double, null: no limit), `cache_policy` (`default`, `always`, `never`), `fetch_for_analysis` (default true).
 - Costs: `pricing jsonb` (the location's own prices, overriding its provider's profile key by key: `{currency, per_gb_month, per_gb_egress, per_gb_ingress, per_1k_class_a, per_1k_class_b, minimum_storage_days}` and, since migration 0056, any other profile key except `billing_cycle_day`), `thresholds jsonb` (`{monthly_cost_warning, daily_egress_gb_limit, restrict_background}`, plus `count_estimated` since Phase 34), `background_restricted`, `restricted_reason`.
 - Phase 34 (migration 0057): `paid_fallback` (boolean, default false): an exhausted transfer allowance whose actions include `other_location` may switch playback to this location. Outage failover never needs it.
@@ -456,11 +457,20 @@ A place inside a provider.
 - `duplicate_backups.storage_location_id` (FK restrict), `duplicate_backups.object_key`.
 
 ### `media_asset_locations`
-Extra physical copies of an asset (`asset_type` `audio` → audio_files, `video` → video_files, `artwork`, `backup` → backup_records, `archive` → duplicate_backups; `variant` → audio_variants, migration 0058).
+Extra physical copies of an asset (`asset_type` `audio` → audio_files, `video` → video_files, `artwork`, `backup` → backup_records, `archive` → duplicate_backups, `variant` → audio_variants (migration 0055; the same value is allowed in `storage_job_items`, `storage_integrity_checks` and `cache_entries`)).
 - `id`, `asset_type`, `asset_id`, `location_id` (FK restrict), `object_key`, `object_version`, `etag`, `checksum_sha256` (bytea), `size_bytes`.
 - `role` (`secondary`, `backup`, `replica`, `archive`), `preferred_for_streaming`.
 - `state` (`copying`, `present`, `missing`, `archived`, `restoring`, `failed`, `deleted`), `storage_class`, `restore_requested_at`, `restore_expires_at`, `verified_at`, `verify_ok`, `last_seen_at`, `job_item_id` (FK storage_job_items, set null), timestamps.
 - Unique `(asset_type, asset_id, location_id)`; unique `(location_id, object_key)` where `state <> 'deleted'` (how scans recognize a known copy, so it never becomes a new file).
+
+### `audio_variants` — Phase 34 (migration 0055)
+Stored streaming variants: reusable transcodes of an audio file (Opus 128 kbps for remote playback, say), served instead of transcoding on every request. A variant belongs to its audio file and so to the same track; it's never another file or track.
+- `id`, `audio_file_id` (FK audio_files, cascade), `profile_key` (≤ 32, a profile of the `storage_streaming` settings group), `codec` (`opus`, `aac`, `mp3`), `bitrate_kbps` (32–512), `sample_rate_hz` (null: the source's), `channels` (1 or 2).
+- `encoding_key` (≤ 96, e.g. `opus-128-48000-2-1a2b3c4d`: codec, bitrate, sample rate, channels and a hash of the FFmpeg version and arguments; it's also the encoding part of the media key).
+- The source it was made from: `source_sha256` (the file's checksum; generation computes `audio_files.content_hash` when it's missing), `source_size`, `source_mtime`, `source_etag`. A variant is current while its encoding key matches its profile's and the source still matches (checksum when known, else size, modification time and ETag).
+- `state` (`pending`, `generating`, `present`, `failed`, `outdated`), `origin` (`import`, `request`, `bulk`, `flow`, `playback`), `local_path` (relative to `<data dir>/variants`, when the profile keeps variants on this server), `size_bytes`, `sha256`, `attempts`, `error`, `requested_at`, `generated_at`, timestamps.
+- Copies on storage locations are `media_asset_locations` rows with `asset_type = 'variant'` and `asset_id` = the variant's id (no foreign key: the variants sweep deletes the objects of copies whose variant is gone, and nothing else).
+- Unique `(audio_file_id, profile_key)`; index `(state, requested_at)` (the generation queue).
 
 ### `storage_routing_rules`
 - `id`, `name`, `enabled`, `priority` (lower first), `action` (`place`, `replicate`, `migrate`), `content_type` (routable types only: `audio`, `lossless`, `archived`, `video`, `album_artwork`, `artist_artwork`, `backups`, `acquisition_temp`, `transcode_cache`).
@@ -475,7 +485,7 @@ Durable jobs; workers claim them with a heartbeat.
 - Indexes `(state, schedule_at)` and `(created_at)` on each.
 
 ### `storage_job_items`
-- `id`, exactly one of `migration_job_id` / `replication_job_id` (FK cascade; check constraint), `asset_type` (`audio`, `video`, `artwork`, `backup`, `archive`; `variant` from migration 0058), `asset_id`, `source_location_id` (null for a video in the videos folder), `source_key`, `dest_location_id` (FKs set null), `dest_key`, `size_bytes`.
+- `id`, exactly one of `migration_job_id` / `replication_job_id` (FK cascade; check constraint), `asset_type` (`audio`, `video`, `artwork`, `backup`, `archive`; `variant` from migration 0055), `asset_id`, `source_location_id` (null for a video in the videos folder), `source_key`, `dest_location_id` (FKs set null), `dest_key`, `size_bytes`.
 - `state` (`pending`, `copying`, `verifying`, `switching`, `done`, `skipped`, `failed`, `rolled_back`), `attempts`, `checksum_sha256`, `error`, `started_at`, `finished_at`.
 - Indexes `(migration_job_id, state)` and `(replication_job_id, state)`.
 
@@ -759,8 +769,8 @@ Removing a module's data (`DELETE /modules/{id}?remove_data=true`) deletes its r
 
 **`user_discovery_preferences`**: `user_id` PK, `enabled`, `interests jsonb`, `providers varchar[]`, `exclude_owned`, `auto_acquire`, `original_mode`, `original_overrides jsonb`, `reverse_enabled`, `reverse_types varchar[]`, `reverse_max_per_composition`, `auto_per_day`, `min_confidence`, `updated_at`. Phase 33 (migration 0054): `auto_per_week` (smallint, default 20; existing rows get `auto_per_day × 7`, at least 20, at most 350), `reverse_acquire` (default false), `original_chosen` (default false: the administrator's default original modes apply; existing rows that changed `original_mode` or `original_overrides` are set to true).
 
-### Background transfers — Phase 34 (migration 0058)
-Migration 0058 extends the `asset_type` check constraints of `media_asset_locations` and `storage_job_items` with `variant` (copies of `audio_variants` rows, made by replication). Existing rows are unchanged; the downgrade deletes `variant` job items and copy rows (the objects themselves stay) and restores the old constraints.
+### Background transfers — Phase 34 (no migration)
+The background transfer manager keeps its settings and pauses in `system_settings` (groups `storage_background` and the internal `storage_background_state`). Replication's `variant` items and copies use the `variant` asset type migration 0055 added.
 
 The background transfer manager keeps its configuration in `system_settings` (no table): the public group `storage_background` (`enabled` default false, `timezone`, `total_mbps`, `kinds` per transfer kind: `mbps`, `max_jobs`, `window_start`, `window_end`, `pause_during_remote_streams`) and the internal group `storage_background_state` (`paused`: per kind or `all`, `{until, reason, at}`). Bandwidth buckets (`storage:bg:bucket:<kind>`, `storage:bg:bucket:all`) live in Redis.
 

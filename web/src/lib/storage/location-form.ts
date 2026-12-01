@@ -17,6 +17,7 @@ import type {
   Pricing,
   Provider,
   ProviderIn,
+  RoutePreference,
   StorageCacheSettings,
   StorageContentType,
   StorageKind,
@@ -429,6 +430,9 @@ export interface OptionsDraft {
   requestsPerSecond: number | null;
   cachePolicy: CachePreference;
   fetchForAnalysis: boolean;
+  /** Phase 34: routing preferences for local and remote clients. */
+  routeLocal: RoutePreference;
+  routeRemote: RoutePreference;
   /** The location's own prices (they override its provider's profile); `extra` keeps keys this form doesn't edit. */
   pricing: { currency: string; per_gb_month: number | null; per_gb_egress: number | null; per_gb_ingress: number | null; per_1k_class_a: number | null; per_1k_class_b: number | null; minimum_storage_days: number | null; extra?: Pricing };
   thresholds: { monthly_cost_warning: number | null; daily_egress_gb_limit: number | null; restrict_background: boolean; count_estimated?: boolean };
@@ -451,6 +455,8 @@ export function initialOptions(flavor?: Pick<Flavor, "flavor"> | null, defaultUr
     requestsPerSecond: null,
     cachePolicy: "default",
     fetchForAnalysis: true,
+    routeLocal: "allow",
+    routeRemote: "allow",
     pricing: {
       currency: "USD",
       per_gb_month: null,
@@ -483,6 +489,8 @@ export function optionsFromLocation(location: StorageLocation): OptionsDraft {
     requestsPerSecond: location.requests_per_second,
     cachePolicy: location.cache_policy,
     fetchForAnalysis: location.fetch_for_analysis,
+    routeLocal: location.route_local ?? "allow",
+    routeRemote: location.route_remote ?? "allow",
     pricing: {
       currency: p.currency ?? "USD",
       per_gb_month: num(p.per_gb_month),
@@ -599,6 +607,8 @@ export function buildOptionsBody(options: OptionsDraft, kind: StorageKind): Omit
     requests_per_second: rps,
     cache_policy: options.cachePolicy,
     fetch_for_analysis: options.fetchForAnalysis,
+    route_local: options.routeLocal,
+    route_remote: options.routeRemote,
     pricing: cleanPricing(options.pricing),
     thresholds: cleanThresholds(options.thresholds),
   };

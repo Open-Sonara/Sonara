@@ -73,7 +73,7 @@ PROVIDER_FIELDS = ("name", "endpoint_url", "region", "addressing_style", "allow_
 LOCATION_FIELDS = ("name", "purpose", "bucket", "prefix", "base_path", "mode", "quota_bytes", "priority", "tier",
                    "media_types", "storage_class", "streaming_mode", "url_expiry_s", "max_concurrency",
                    "requests_per_second", "cache_policy", "fetch_for_analysis", "pricing", "thresholds",
-                   "paid_fallback")  # fmt: skip
+                   "paid_fallback", "route_local", "route_remote")  # fmt: skip
 WHERE_FIELDS = ("bucket", "prefix", "base_path")
 
 
@@ -522,7 +522,8 @@ def _apply_location_fields(location: StorageLocation, data: dict[str, Any]) -> l
         elif key == "media_types":
             value = sorted(set(value or []))
         elif key in ("purpose", "mode", "tier", "streaming_mode", "cache_policy", "priority", "url_expiry_s",
-                     "max_concurrency", "fetch_for_analysis", "paid_fallback") and value is None:  # fmt: skip
+                     "max_concurrency", "fetch_for_analysis", "paid_fallback", "route_local",
+                     "route_remote") and value is None:  # fmt: skip
             continue
         elif key == "prefix" and value is None:
             value = ""

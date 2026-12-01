@@ -4,7 +4,7 @@
  */
 
 import type { FlowSettings } from "@/lib/flow/types";
-import type { Availability, RootStorage, StorageBackgroundSettings, StorageCacheSettings, StorageProtectionSettings, StorageSettings } from "@/lib/storage/types";
+import type { Availability, RootStorage, StorageBackgroundSettings, StorageCacheSettings, StorageProtectionSettings, StorageSettings, StorageStreamingSettings } from "@/lib/storage/types";
 
 export type ISODateTime = string;
 export type UUID = string;
@@ -100,7 +100,8 @@ export interface UserRestrictions {
 }
 
 export type ThemeMode = "dark" | "light" | "system";
-export type StreamingQuality = "original" | "high" | "standard" | "data_saver" | "custom";
+/** Phase 34 adds "lossless": lossless files stay lossless (FLAC when the client can't play their codec); lossy files play as they are. */
+export type StreamingQuality = "original" | "lossless" | "high" | "standard" | "data_saver" | "custom";
 
 export interface Preferences {
   theme: ThemeMode;
@@ -109,6 +110,12 @@ export interface Preferences {
   theme_id?: string | null;
   streaming_quality: StreamingQuality;
   custom_bitrate_kbps: number | null;
+  /** Phase 34: custom quality's codec (null: the server's). Kept when a PUT leaves it out. */
+  custom_codec?: TranscodeCodec | null;
+  /** Phase 34: the quality on remote connections (null: the same as streaming_quality). Kept when a PUT leaves it out. */
+  remote_streaming_quality?: StreamingQuality | null;
+  remote_custom_bitrate_kbps?: number | null;
+  remote_custom_codec?: TranscodeCodec | null;
   /** Phase 13: IANA zone for Rewind days (null = UTC). Kept when a PUT leaves it out. */
   timezone?: string | null;
   preferences: Record<string, unknown>;
@@ -412,6 +419,8 @@ export type ServerStreamingQuality = Exclude<StreamingQuality, "custom">;
 export interface AudioSettings {
   preferred_formats: AudioFormat[];
   default_streaming_quality: ServerStreamingQuality | StreamingQuality;
+  /** Phase 34: the default on remote connections (null: the same as default_streaming_quality). */
+  default_remote_streaming_quality?: ServerStreamingQuality | null;
   transcoding: {
     enabled: boolean;
     codec: TranscodeCodec;
@@ -624,6 +633,11 @@ export interface ApiTrack {
   availability?: Availability;
   /** Phase 33: the title where the file came from (a video title), when it differs from the title. */
   source_title?: string | null;
+  /**
+   * Phase 34: the original file's stable media key, `<audio file id>.<content version>.orig`. Changes when the file's
+   * content changes; never a URL. Compare `mediaSource(key)` (the first two parts) with a stored copy's key.
+   */
+  media_key?: string;
 }
 
 export interface TrackLoudness {
@@ -1170,6 +1184,8 @@ export interface SettingsGroups extends AllSettings {
   storage_protection: StorageProtectionSettings;
   /** Phase 34: the background transfer manager (storage.manage). */
   storage_background: StorageBackgroundSettings;
+  /** Phase 34: local networks and stored streaming variants (storage.manage). */
+  storage_streaming: StorageStreamingSettings;
 }
 
 /** Settings group `subscriptions` (system.manage): the schedule new subscriptions start with. */
@@ -2156,6 +2172,13 @@ export interface StreamInfo {
   enforcement?: "strict" | "estimated";
   /** Bytes left of the tightest allowance. */
   remaining_bytes?: number;
+  /** Phase 34: the key of what a stream request sends (`<audio file id>.<content version>.<encoding>`); stream
+   *  responses carry it as their strong ETag and in `X-Sonara-Media-Key`. */
+  media_key?: string;
+  /** Phase 34: a stored streaming variant's profile key when one is sent instead of a transcode. */
+  variant?: string | null;
+  /** Phase 34: where the server thinks the client is (only on servers with remote storage). */
+  network?: "local" | "remote";
 }
 
 export type StreamDelivery = "local" | "cached" | "proxied" | "direct" | "gateway";
@@ -2310,6 +2333,8 @@ export interface Device {
   client_version: string | null;
   /** Streams requested with this device's id use it unless the request names a quality. */
   quality_override: ServerStreamingQuality | null;
+  /** Phase 34: the device's quality on remote connections (null: quality_override, else the account's). */
+  remote_quality_override?: ServerStreamingQuality | null;
   last_active_at: ISODateTime | null;
   created_at: ISODateTime;
   online: boolean;
@@ -2327,6 +2352,7 @@ export interface DeviceCreateRequest {
 export interface DeviceUpdateRequest {
   name?: string;
   quality_override?: ServerStreamingQuality | null;
+  remote_quality_override?: ServerStreamingQuality | null;
 }
 
 /** What a device reports it is playing (`state` messages); the server adds `device_id` and `updated_at`. */

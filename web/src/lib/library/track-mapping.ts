@@ -33,6 +33,7 @@ export function toPlayerTrack(track: ApiTrack): Track {
     segment: track.segment ?? null,
     // Phase 31: only when the server reports it (servers that store everything locally leave it out).
     ...(track.availability ? { availability: track.availability } : {}),
+    ...(track.media_key ? { media_key: track.media_key } : {}),
   };
 }
 
