@@ -481,7 +481,9 @@ def test_a_suspension_of_one_location_stops_only_that_locations_copies(
     db.commit()
     enforce.invalidate()
     refused = stream(admin, library["Alpha"]).json()["error"]
-    assert refused["code"] == "cloud_playback_suspended" and refused["details"]["location_id"] == str(location_id)
+    assert refused["code"] == "cloud_playback_suspended" and refused["details"]["location_id"] == str(
+        location_id
+    )
     assert stream(admin, library["Bravo"]).status_code == 200  # this server's own files keep playing
     assert protection.resume_cloud_playback(db, location_id=location_id) == 1
     db.commit()
