@@ -7,6 +7,7 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 ### Fixed
 - Adding an R2 or other S3 location as a music library from Settings → Storage → Add a storage location failed with "library locations are made by adding a library": the wizard creates the location first and adds the library after it's enabled, but the server refused the music library choice. Remote library locations can be made there now. For a folder on this server, the wizard offers only general storage and points to Library folders (it refused there too, with a message naming a page that doesn't exist).
 - A remote general location that stores nothing yet can be switched to a music library location; one that already holds copies, backups, artwork or videos is refused with what it holds.
+- When the keys can't change the bucket's CORS settings (an R2 API token with object permissions can't, only Admin Read & Write tokens can), the location's Streaming tab hid "Configure CORS" without saying why. It now says why and gives the CORS rule to copy into the provider's console (for R2: your bucket → Settings → CORS policy), with this site's address filled in.
 
 ## [1.6.0] - 2026-12-01
 

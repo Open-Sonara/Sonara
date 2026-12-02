@@ -203,6 +203,21 @@ describe("location page", () => {
     expect(screen.queryByTestId("cors-settings")).not.toBeInTheDocument();
   });
 
+  it("gives the CORS rule to add by hand when the keys can't set it (an R2 token with object permissions)", async () => {
+    const user = userEvent.setup();
+    api.location.mockResolvedValue(location({ mode: "read_write", capabilities: { list: true, read: true, presigned_urls: true, cors_config: false } }));
+    api.health.mockResolvedValue({ items: [] });
+    wrap(<LocationDetailPage id="loc1" />);
+    await user.click(await screen.findByRole("tab", { name: "Streaming" }));
+    const help = await screen.findByTestId("cors-help");
+    expect(screen.queryByTestId("cors-settings")).not.toBeInTheDocument();
+    expect(help).toHaveTextContent("Admin Read & Write");
+    expect(help).toHaveTextContent("R2 → your bucket → Settings → CORS policy");
+    const rule = JSON.parse(within(help).getByTestId("cors-rule").textContent ?? "[]") as { AllowedOrigins: string[]; AllowedMethods: string[] }[];
+    expect(rule[0]).toMatchObject({ AllowedOrigins: [window.location.origin], AllowedMethods: ["GET", "HEAD"] });
+    expect(within(help).getByRole("button", { name: "Copy the CORS rule" })).toBeInTheDocument();
+  });
+
   it("can't be enabled before a passing test", async () => {
     api.location.mockResolvedValue(location({ enabled: false, last_test_at: null, last_test_ok: null }));
     api.health.mockResolvedValue({ items: [] });

@@ -267,6 +267,50 @@ function SettingsTab({ location }: { location: StorageLocation }) {
 
 // --- streaming ----------------------------------------------------------------------------------------------------
 
+/** The CORS rule direct playback needs, as the S3 API and R2's dashboard take it, for ``origins``. */
+export function corsRuleJson(origins: string[]): string {
+  return JSON.stringify(
+    [
+      {
+        AllowedOrigins: origins,
+        AllowedMethods: ["GET", "HEAD"],
+        AllowedHeaders: ["Range", "If-Range"],
+        ExposeHeaders: ["Content-Length", "Content-Range", "Accept-Ranges", "ETag"],
+        MaxAgeSeconds: 3600,
+      },
+    ],
+    null,
+    2,
+  );
+}
+
+/** When Sonara can't set the bucket's CORS itself: why, and the rule to add in the provider's console. */
+function ManualCors({ location, highlight }: { location: StorageLocation; highlight: boolean }) {
+  const origin = typeof window === "undefined" ? "https://music.example.com" : window.location.origin;
+  const rule = corsRuleJson([origin]);
+  const r2 = location.provider.flavor === "r2";
+  return (
+    <div className={cn("grid gap-3 rounded-xl border p-3", highlight && "border-warning/40 bg-warning/5")} data-testid="cors-help">
+      <h4 className="text-sm font-semibold">Bucket CORS</h4>
+      <p className="text-sm text-muted-foreground">
+        {location.mode === "read_only"
+          ? "The location is read-only, so Sonara doesn’t change the bucket’s settings."
+          : r2
+            ? "The connection test found that these keys can’t read or change the bucket’s CORS settings: R2 API tokens with object permissions can’t, only Admin Read & Write tokens can."
+            : "The connection test found that these credentials can’t read or change the bucket’s CORS settings."}{" "}
+        Add this rule in the provider’s console{r2 ? " (R2 → your bucket → Settings → CORS policy)" : ""}, with every address you open Sonara from (at home and from outside), then check direct playback again.
+        {r2 && location.mode !== "read_only" ? " Or use an Admin Read & Write token, test the connection again, and Sonara can set it here." : ""}
+      </p>
+      <div className="flex min-w-0 items-start gap-2">
+        <pre className="min-w-0 flex-1 overflow-x-auto rounded-md bg-muted px-2 py-1.5 font-mono text-xs" data-testid="cors-rule">
+          {rule}
+        </pre>
+        <CopyButton value={rule} label="Copy the CORS rule" />
+      </div>
+    </div>
+  );
+}
+
 function CorsSettings({ location, highlight }: { location: StorageLocation; highlight: boolean }) {
   const [text, setText] = useState(() => (typeof window === "undefined" ? "" : window.location.origin));
   const [shown, setShown] = useState(false);
@@ -390,14 +434,7 @@ function DirectCheck({ location }: { location: StorageLocation }) {
           </p>
         </div>
       )}
-      {result && result.corsProblem && !canCors && (
-        <p className="text-sm text-muted-foreground" data-testid="cors-help">
-          {location.mode === "read_only"
-            ? "The location is read-only, so Sonara doesn’t change the bucket’s settings. Add a CORS rule in the provider’s console: allow GET and HEAD from this site’s address."
-            : "This provider doesn’t let Sonara set CORS. Add the rule in the provider’s console: allow GET and HEAD from this site’s address."}
-        </p>
-      )}
-      {canCors && <CorsSettings location={location} highlight={Boolean(result?.corsProblem)} />}
+      {canCors ? <CorsSettings location={location} highlight={Boolean(result?.corsProblem)} /> : <ManualCors location={location} highlight={Boolean(result?.corsProblem)} />}
     </div>
   );
 }
