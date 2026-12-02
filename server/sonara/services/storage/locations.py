@@ -65,6 +65,9 @@ logger = logging.getLogger("sonara.storage.locations")
 BUILTIN_PROVIDER_ID = uuid.UUID("0193a4f0-0000-7000-8000-000000000001")  # seeded by migration 0049
 BUILTIN_PROVIDER_NAME = "This server"
 TEST_VALID_FOR = timedelta(hours=24)
+LOCAL_LIBRARY_MESSAGE = (
+    "a folder on this server becomes a music library by adding it in Settings > Library folders"
+)
 ACTIVE_JOB_STATES = ("estimating", "ready", "scheduled", "running", "pausing", "paused", "rolling_back")
 OPTION_KEYS = frozenset({"checksum_mode", "payload_signing", "list_version", "account_id", "multipart_threshold_bytes",
                          "multipart_part_bytes", "config"})  # fmt: skip
@@ -544,10 +547,10 @@ def create_location(
                                url_expiry_s=300, max_concurrency=4, cache_policy="default", fetch_for_analysis=True,
                                pricing={}, thresholds={}, health_status="unknown", created_by_id=actor.id)  # fmt: skip
     _apply_location_fields(location, {k: v for k, v in data.items() if k != "name"})
-    if location.purpose == "library":
-        raise ValidationFailed(
-            {"purpose": ["library locations are made by adding a library (Settings > Libraries)"]}
-        )
+    if location.purpose == "library" and provider.kind == "local":
+        # a folder on this server becomes a library by adding it as one; a remote location is made first (here),
+        # tested and enabled, then added as a library (library_roots.create_remote_root)
+        raise ValidationFailed({"purpose": [LOCAL_LIBRARY_MESSAGE]})
     flavor = flavors.get(provider.kind, provider.flavor)
     if flavor and flavor.pricing_defaults and not location.pricing:
         location.pricing = dict(flavor.pricing_defaults)
@@ -584,9 +587,12 @@ def update_location(
         if changes.get("purpose") not in (None, "library"):
             raise Conflict(f"This location holds the library “{root.name}”.")
     elif changes.get("purpose") == "library" and location.purpose != "library":
-        raise ValidationFailed(
-            {"purpose": ["library locations are made by adding a library (Settings > Libraries)"]}
-        )
+        if provider.kind == "local":
+            raise ValidationFailed({"purpose": [LOCAL_LIBRARY_MESSAGE]})
+        refs = references(db, location)
+        if any(v for k, v in refs.items() if k != "library_root"):
+            raise Conflict("This location already stores other things (copies, backups, artwork or videos), so it "
+                           "can't become a music library. Use an unused location.", details={"references": refs})  # fmt: skip
     where_before = tuple(getattr(location, k) for k in WHERE_FIELDS)
     changed = _apply_location_fields(location, changes)
     if "gateway" in changes:  # the cloud gateway (Phase 34): its address and secret, or None to remove it

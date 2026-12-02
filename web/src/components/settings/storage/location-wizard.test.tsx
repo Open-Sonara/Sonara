@@ -209,6 +209,17 @@ describe("the Add a storage location wizard", () => {
     expect(screen.getByText("The test failed. Fix the problem and test again.")).toBeInTheDocument();
   });
 
+  it("makes a folder on this server general storage and points to Library folders for music", async () => {
+    const user = userEvent.setup();
+    renderWizard();
+    await user.click(await screen.findByRole("radio", { name: /This server/ }));
+    await user.click(screen.getByTestId("wizard-next"));
+    await user.click(screen.getByTestId("wizard-next"));
+    const note = await screen.findByTestId("local-purpose-note");
+    expect(within(note).getByRole("link", { name: "Settings → Library folders" })).toHaveAttribute("href", "/settings/library");
+    expect(screen.queryByRole("radio", { name: /Music library/ })).not.toBeInTheDocument();
+  });
+
   it("shows the connection's errors only after trying to continue", async () => {
     const user = userEvent.setup();
     renderWizard();

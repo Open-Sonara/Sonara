@@ -162,6 +162,44 @@ def test_remote_library_creation(admin: Any, moto_s3: str, db: Session, music_di
     assert add_root(admin, made["location"]["id"])["storage"]["location_id"] == made["location"]["id"]
 
 
+def test_the_wizards_library_location_on_r2_becomes_a_library(admin: Any, moto_s3: str, db: Session,
+                                                              music_dir: Path) -> None:  # fmt: skip
+    """Settings > Storage > Add a storage location with "Music library": the remote location is made with purpose
+    library (switched off), tested and enabled, then added as a library. Folders on this server still go through
+    Settings > Library folders."""
+    provider = create_s3_provider(admin, moto_s3)
+    location = create_s3_location(
+        admin, provider["id"], make_bucket(moto_s3), purpose="library", mode="read_only"
+    )
+    assert (
+        location["purpose"] == "library" and location["library_root"] is None and location["enabled"] is False
+    )
+    test_and_enable(admin, location["id"])
+    root = add_root(admin, location["id"], name="Music on R2")
+    assert root["read_only"] is True and root["storage"]["location_id"] == location["id"]
+    builtin = next(p for p in admin.get("/api/v1/storage/providers").json()["items"] if p["builtin"])
+    r = admin.post("/api/v1/storage/locations", json={"provider_id": builtin["id"], "name": "Folder library",
+                                                      "base_path": str(music_dir), "purpose": "library"})  # fmt: skip
+    assert (
+        r.status_code == 422
+        and "Settings > Library folders" in r.json()["error"]["details"]["fields"]["purpose"][0]
+    )
+    # an unused general location may become a library location; one that stores copies may not
+    general = create_s3_location(admin, provider["id"], make_bucket(moto_s3))
+    r = admin.patch(f"/api/v1/storage/locations/{general['id']}", json={"purpose": "library"})
+    assert r.status_code == 200 and r.json()["purpose"] == "library"
+    busy = create_s3_location(admin, provider["id"], make_bucket(moto_s3))
+    audio = AudioFile(library_root_id=uuid.UUID(root["id"]), relative_path="y.mp3", size_bytes=3, mtime=utcnow(),
+                      codec="mp3", container="mp3")  # fmt: skip
+    db.add(audio)
+    db.flush()
+    db.add(MediaAssetLocation(asset_type="audio", asset_id=audio.id, location_id=uuid.UUID(busy["id"]),
+                              object_key="y.mp3", role="replica", state="present"))  # fmt: skip
+    db.commit()
+    r = admin.patch(f"/api/v1/storage/locations/{busy['id']}", json={"purpose": "library"})
+    assert r.status_code == 409 and r.json()["error"]["details"]["references"]["copies"] == 1
+
+
 def test_general_location_with_copies_cant_hold_a_library(admin: Any, moto_s3: str, db: Session) -> None:
     made = cloud_location(admin, moto_s3)
     root = add_root(admin, made["location"]["id"])

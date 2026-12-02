@@ -2,6 +2,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight, CornerLeftUp, File, Folder, FolderOpen, ListTree } from "lucide-react";
+import Link from "next/link";
 import { useId, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -577,17 +578,26 @@ export function WhereForm({
           )}
         </FormField>
       )}
-      {showPurpose && (
+      {showPurpose && kind !== "local" && (
         <ChoiceCards
           label="What it’s for"
           showLabel
           value={where.purpose}
           onChange={(purpose) => onChange((w) => ({ ...w, purpose, mode: purpose === "general" ? "read_write" : w.mode }))}
           options={[
-            { value: "library", title: "Music library", description: "Sonara indexes and plays the music here." },
+            { value: "library", title: "Music library", description: "Sonara indexes and plays the music here. After saving, enable it and add it as a music library." },
             { value: "general", title: "Storage for backups, artwork, archives and copies", description: "Sonara writes files here; it isn’t scanned for music." },
           ]}
         />
+      )}
+      {showPurpose && kind === "local" && (
+        <p className="text-sm text-muted-foreground" data-testid="local-purpose-note">
+          A folder location on this server holds backups, artwork, archives and copies. To play music from a folder here, add it in{" "}
+          <Link href="/settings/library" className="underline underline-offset-2">
+            Settings → Library folders
+          </Link>
+          .
+        </p>
       )}
       {accessNote ? (
         <p className="text-sm text-muted-foreground" data-testid="access-note">

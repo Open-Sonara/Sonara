@@ -322,6 +322,8 @@ export function LocationWizard() {
 
   const chooseSource = (s: ProviderSource) => {
     setSource(s);
+    // A folder on this server becomes a music library in Library folders, so its location here is general storage.
+    if (sourceKind(s) === "local") setWhere((w) => ({ ...w, purpose: "general", mode: "read_write" }));
     const f = flavorFor(s, flavors.data?.items, s.mode === "new" && s.kind === "local" ? (s.flavor as LocalFlavor) : "disk");
     setConnection(initialConnection(f));
     setOptions(initialOptions(f, storageSettings.data?.default_url_expiry_s ?? 300));
