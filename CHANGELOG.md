@@ -4,6 +4,8 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-01
+
 ### Added
 #### Phase 34 — Completing §50.21 (hybrid storage, bandwidth and cost protection)
 - Network-aware playback routing: Sonara tells local clients from remote ones by their address (honouring `SONARA_TRUSTED_PROXIES`) against a list of local networks (Settings → Storage → Streaming; loopback, private IPv4, unique local IPv6 and link-local by default). Each storage location says how its copies rank for local and for remote clients (prefer, allow or avoid, on its Streaming tab). A remote listener can get a cloud replica straight from the provider while people at home play the local file. An avoided copy still plays when nothing else can be read, and the network never decides what anyone may play. Every location starts at "allow", so nothing changes until you set it.
