@@ -8,7 +8,8 @@ import { SelectField } from "@/components/ui/fields";
 import { FormField, SwitchRow } from "@/components/ui/form-field";
 import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
-import { MAX_CROSSFADE_S, SPEEDS, type NormalizationMode, type PreloadNext } from "@/lib/player/sound";
+import { useState, useSyncExternalStore } from "react";
+import { chooseSoundProcessing, MAX_CROSSFADE_S, soundProcessingChosen, SPEEDS, webAudioStopsInBackground, type NormalizationMode, type PreloadNext } from "@/lib/player/sound";
 import { SettingsSection } from "./settings-section";
 
 const db = (v: number) => `${v > 0 ? "+" : ""}${v} dB`;
@@ -33,11 +34,52 @@ const PRELOAD: { value: PreloadNext; label: string; hint: string }[] = [
   },
 ];
 
+const noop = () => () => undefined;
+
+/**
+ * iPhone and iPad only: iOS stops processed sound (Web Audio) when the browser leaves the screen, so by default this
+ * device plays the music as it is and keeps playing in the background. Kept on the device, not the account.
+ */
+function BackgroundPlayback() {
+  const ios = useSyncExternalStore(noop, () => webAudioStopsInBackground(), () => false);
+  const [chosen, setChosen] = useState(() => soundProcessingChosen());
+  const [changed, setChanged] = useState(false);
+  if (!ios) return null;
+  return (
+    <SettingsSection
+      title="On this iPhone or iPad"
+      description="iOS stops processed sound as soon as your browser leaves the screen. So by default the music plays as it is here, and keeps playing when you switch apps or lock the screen."
+    >
+      <SwitchRow
+        title="Equalizer, crossfades and volume normalization"
+        description="On: they work here, but the music stops when you switch apps or lock the screen. Off: the music keeps playing in the background, without them; use the phone’s buttons for the volume."
+        control={(p) => (
+          <Switch
+            {...p}
+            checked={chosen}
+            onCheckedChange={(on) => {
+              chooseSoundProcessing(on);
+              setChosen(on);
+              setChanged(true);
+            }}
+          />
+        )}
+      />
+      {changed && (
+        <p className="text-sm text-muted-foreground" role="status" data-testid="sound-processing-reload">
+          Reload Sonara for this to take effect.
+        </p>
+      )}
+    </SettingsSection>
+  );
+}
+
 /** Crossfade, normalization, equalizer, speed, sleep timer and autoplay (saved to preferences.playback). */
 export function SoundSettings() {
   const { prefs, update, ready } = usePlaybackPrefs();
   return (
     <>
+      <BackgroundPlayback />
       <SettingsSection title="Transitions" description="Tracks play back to back without a gap when the next one is buffered while the current one plays.">
         <FormField label="Buffer the next track" hint={PRELOAD.find((p) => p.value === prefs.preload_next)?.hint}>
           {(control) => (

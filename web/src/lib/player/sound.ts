@@ -1,6 +1,7 @@
 import type { EqChain, EqPreset, StreamInfo, TrackLoudness } from "@/lib/api/types";
 import { codecName } from "@/lib/library/track-mapping";
 import { DEFAULT_EQ, GRAPHIC_FREQS, GRAPHIC_RANGE_DB, graphicBands, graphicGains, readEqSettings, sameChain, type EqSettings } from "@/lib/player/eq";
+import { safeStorage } from "@/lib/utils/safe-storage";
 
 // ---------------------------------------------------------------------------
 // Playback preferences (stored in preferences.playback)
@@ -204,6 +205,41 @@ export function preloadAllowed(pref: PreloadNext, connection: ConnectionHints | 
   if (pref === "off") return false;
   if (pref === "always" || !connection) return true;
   return connection.saveData !== true && connection.type !== "cellular";
+}
+
+// ---------------------------------------------------------------------------
+// iPhone and iPad: playing in the background
+
+/**
+ * iPhone and iPad, in every browser (they all use WebKit there): iOS stops sound that goes through Web Audio as soon as
+ * the browser leaves the screen (another app, the lock screen), and a media element's volume is fixed there. A plain
+ * `<audio>` element keeps playing. iPads that ask for desktop sites report a Mac with a touch screen.
+ */
+export function webAudioStopsInBackground(
+  nav: Pick<Navigator, "userAgent" | "platform" | "maxTouchPoints"> | undefined = typeof navigator === "undefined" ? undefined : navigator,
+): boolean {
+  if (!nav) return false;
+  if (/iPad|iPhone|iPod/.test(nav.userAgent)) return true;
+  return nav.platform === "MacIntel" && (nav.maxTouchPoints ?? 0) > 1;
+}
+
+const SOUND_PROCESSING_KEY = "sonara:sound-processing-in-foreground";
+
+/** On iPhone and iPad: whether this device processes the sound anyway (EQ, crossfades, levelling), which stops the
+ *  music in the background. Off by default; kept on the device. */
+export function soundProcessingChosen(storage: Pick<Storage, "getItem"> = safeStorage): boolean {
+  return storage.getItem(SOUND_PROCESSING_KEY) === "1";
+}
+
+export function chooseSoundProcessing(on: boolean, storage: Pick<Storage, "setItem" | "removeItem"> = safeStorage): void {
+  if (on) storage.setItem(SOUND_PROCESSING_KEY, "1");
+  else storage.removeItem(SOUND_PROCESSING_KEY);
+}
+
+/** Whether the player routes the sound through Web Audio (the equalizer, crossfades, volume levelling, the in-app
+ *  volume and the spectrum): everywhere except iPhone and iPad, where only when chosen on the device. */
+export function usesSoundProcessing(): boolean {
+  return !webAudioStopsInBackground() || soundProcessingChosen();
 }
 
 /**

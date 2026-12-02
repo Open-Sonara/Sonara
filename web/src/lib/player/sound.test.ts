@@ -6,6 +6,7 @@ import {
   DEFAULT_PLAYBACK,
   EQ_PRESETS,
   applyPlaybackPatch,
+  chooseSoundProcessing,
   crossfadeStartAt,
   isAlbumContinuation,
   matchEqPreset,
@@ -19,7 +20,9 @@ import {
   releaseMedia,
   shouldCrossfade,
   sleepRemaining,
+  soundProcessingChosen,
   streamUrlWith,
+  webAudioStopsInBackground,
 } from "./sound";
 
 describe("playback preferences", () => {
@@ -106,6 +109,29 @@ describe("buffering the next track (Phase 34)", () => {
     expect(el.hasAttribute("src")).toBe(false);
     // Paused first, and loaded with no source (which aborts the transfer).
     expect(order).toEqual(["pause", "load:none"]);
+  });
+});
+
+describe("background playback on iPhone and iPad", () => {
+  const nav = (userAgent: string, platform = "", maxTouchPoints = 0) => ({ userAgent, platform, maxTouchPoints });
+  it("knows the devices where Web Audio stops in the background (every browser on iOS)", () => {
+    expect(webAudioStopsInBackground(nav("Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0 Mobile/15E148 Safari/604.1"))).toBe(true);
+    expect(webAudioStopsInBackground(nav("Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X) AppleWebKit/605.1.15"))).toBe(true);
+    // an iPad asking for desktop sites reports a Mac with a touch screen
+    expect(webAudioStopsInBackground(nav("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15", "MacIntel", 5))).toBe(true);
+    expect(webAudioStopsInBackground(nav("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15", "MacIntel", 0))).toBe(false);
+    expect(webAudioStopsInBackground(nav("Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36", "Linux armv8l", 5))).toBe(false);
+    expect(webAudioStopsInBackground(undefined)).toBe(false);
+  });
+
+  it("keeps the choice to process the sound on the device", () => {
+    const store = new Map<string, string>();
+    const storage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v), removeItem: (k: string) => void store.delete(k) };
+    expect(soundProcessingChosen(storage)).toBe(false);
+    chooseSoundProcessing(true, storage);
+    expect(soundProcessingChosen(storage)).toBe(true);
+    chooseSoundProcessing(false, storage);
+    expect(soundProcessingChosen(storage)).toBe(false);
   });
 });
 

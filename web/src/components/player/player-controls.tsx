@@ -14,7 +14,8 @@ import {
   Volume2,
   VolumeX,
 } from "lucide-react";
-import { useId, useRef, useState, type ReactNode } from "react";
+import { useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { usesSoundProcessing, webAudioStopsInBackground } from "@/lib/player/sound";
 import { useQuery } from "@tanstack/react-query";
 import { tracksApi } from "@/lib/api/endpoints";
 import { waveformKey, WAVEFORM_STALE_MS } from "@/lib/player/waveform";
@@ -335,7 +336,15 @@ export function LineSlider({
  * Mute and the volume, as a slim line like the seek bar (the thumb shows on hover or keyboard focus). `slider`
  * false leaves only the mute button (the player bar moved the slider into "More"); `onlySlider` is that slider alone.
  */
+const noSubscription = () => () => undefined;
+
+/** iPhone and iPad playing without sound processing: a media element's volume is fixed there (the phone's buttons). */
+function useFixedVolume(): boolean {
+  return useSyncExternalStore(noSubscription, () => webAudioStopsInBackground() && !usesSoundProcessing(), () => false);
+}
+
 export function VolumeControl({ className, slider = true, onlySlider = false, sliderClassName = "w-[72px]" }: { className?: string; slider?: boolean; onlySlider?: boolean; sliderClassName?: string }) {
+  const fixedVolume = useFixedVolume();
   const volume = usePlayerStore((s) => s.volume);
   const localMuted = usePlayerStore((s) => s.muted);
   const { setVolume, toggleMute } = usePlayerStore.getState();
@@ -369,7 +378,10 @@ export function VolumeControl({ className, slider = true, onlySlider = false, sl
         <Icon className="size-4" aria-hidden />
       </PlayerButton>
       )}
-      {(slider || onlySlider) && (
+      {(slider || onlySlider) && fixedVolume && !remote && onlySlider && (
+        <p className="text-xs text-muted-foreground" data-testid="fixed-volume">Use your device’s volume buttons.</p>
+      )}
+      {(slider || onlySlider) && !(fixedVolume && !remote) && (
       <LineSlider
         className={sliderClassName}
         value={Math.round(effective * 100)}

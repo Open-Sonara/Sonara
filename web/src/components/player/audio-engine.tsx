@@ -36,6 +36,8 @@ import {
   readPlaybackPrefs,
   releaseMedia,
   shouldCrossfade,
+  usesSoundProcessing,
+  webAudioStopsInBackground,
   streamUrlWith,
   AUTOPLAY_BLOCKED_EVENT,
   type PlaybackPrefs,
@@ -266,9 +268,13 @@ export function AudioEngine() {
       applyLevels();
     };
 
-    /** Builds the Web Audio graph on the first user-initiated play; decks are attached once the context runs. */
+    /**
+     * Builds the Web Audio graph on the first user-initiated play; decks are attached once the context runs. Not on
+     * iPhone and iPad unless chosen there: iOS stops Web Audio when the browser leaves the screen, so the music would
+     * stop on another app or the lock screen; plain media elements keep playing.
+     */
     const ensureGraph = () => {
-      if (graph.ctx || typeof window === "undefined" || !("AudioContext" in window)) return;
+      if (graph.ctx || typeof window === "undefined" || !("AudioContext" in window) || !usesSoundProcessing()) return;
       try {
         const ctx = new AudioContext();
         graph.ctx = ctx;
@@ -404,6 +410,15 @@ export function AudioEngine() {
 
     const playSafely = (d: Deck) => {
       ensureGraph();
+      // iOS 17+: a media app's audio session (keeps playing with the ringer switch on silent and in the background).
+      const session = (navigator as Navigator & { audioSession?: { type: string } }).audioSession;
+      if (session && webAudioStopsInBackground() && session.type !== "playback") {
+        try {
+          session.type = "playback";
+        } catch {
+          // older WebKit: the default session
+        }
+      }
       if (graph.ctx?.state === "suspended") void graph.ctx.resume();
       if (store().status === "error" && d === deck()) {
         // Retrying a track that failed: start from a fresh load, so a file that can't be decoded
@@ -575,6 +590,8 @@ export function AudioEngine() {
       const current = selectCurrentEntry(state);
       const next = nextEntry(state);
       if (!current || !next || sleep?.kind === "track" || !shouldCrossfade(prefs.crossfade_s, current.track, next.track)) return;
+      // Without the graph on iPhone and iPad nothing can fade (the volume is fixed there): play back to back instead.
+      if (!graph.attached && webAudioStopsInBackground()) return;
       const startAt = crossfadeStartAt(shown.duration, prefs.crossfade_s);
       if (startAt !== null && shown.position >= startAt && idle().uid === next.uid && idle().el.readyState >= 2) {
         startCrossfade(next, Math.min(prefs.crossfade_s, Math.max(0.5, shown.duration - shown.position)));

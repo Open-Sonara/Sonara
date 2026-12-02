@@ -165,3 +165,46 @@ describe("the audio engine's transfers", () => {
     expect(b.hasAttribute("src")).toBe(false);
   });
 });
+
+describe("playing in the background on iPhone and iPad", () => {
+  const IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0 Mobile/15E148 Safari/604.1";
+  let contexts = 0;
+  const original = Object.getOwnPropertyDescriptor(window.navigator, "userAgent");
+
+  beforeEach(() => {
+    contexts = 0;
+    // A constructor that counts and then fails: the engine keeps plain playback when Web Audio can't start.
+    vi.stubGlobal("AudioContext", function FakeAudioContext() {
+      contexts += 1;
+      throw new Error("no Web Audio in this test");
+    });
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    if (original) Object.defineProperty(window.navigator, "userAgent", original);
+    else delete (window.navigator as { userAgent?: string }).userAgent;
+    delete (window.navigator as Navigator & { audioSession?: unknown }).audioSession;
+    window.localStorage.clear();
+  });
+
+  const asIphone = () => Object.defineProperty(window.navigator, "userAgent", { configurable: true, get: () => IPHONE });
+
+  it("plays without Web Audio there (iOS stops it in the background) and asks for a media audio session", () => {
+    asIphone();
+    const session = { type: "auto" };
+    Object.defineProperty(window.navigator, "audioSession", { configurable: true, value: session });
+    start();
+    act(() => usePlayerStore.getState().play());
+    expect(contexts).toBe(0);
+    expect(session.type).toBe("playback");
+  });
+
+  it("processes the sound when chosen on the device, and everywhere else", () => {
+    asIphone();
+    window.localStorage.setItem("sonara:sound-processing-in-foreground", "1");
+    start();
+    act(() => usePlayerStore.getState().play());
+    expect(contexts).toBe(1);
+  });
+});
