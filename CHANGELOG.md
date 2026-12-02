@@ -4,6 +4,8 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [1.6.2] - 2026-12-02
+
 ### Fixed
 - On iPhone and iPad (every browser there, Chrome included), the music stopped when you switched to another app or locked the screen. iOS stops sound that goes through Web Audio as soon as the browser leaves the screen, and the player routed everything through it for the equalizer, crossfades and volume normalization. There the player now plays the music as it is, so it keeps playing in the background, and asks iOS for a media audio session (iOS 17 and later). Settings → Playback → Sound → On this iPhone or iPad can turn the equalizer, crossfades and volume normalization back on for that device, which stops the music in the background again. Without them, tracks play back to back instead of crossfading, and the volume slider gives way to the device's own buttons, since iOS fixes a web page's volume.
 
