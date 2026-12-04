@@ -68,10 +68,11 @@ def set_favorite(db: Session, user: User, entity_type: str, entity_id: uuid.UUID
             .on_conflict_do_nothing()
             .returning(Favorite.entity_id)
         ).first()
-        if added is not None and entity_type == "track":
+        if added is not None and entity_type in ("track", "album", "artist"):
             from sonara.services import hooks
 
-            hooks.emit(db, "track.liked", {"track_id": str(entity_id)}, user_id=user.id)
+            # track.liked, and since Phase 35 album.liked / artist.liked (Collections enrollment, Flow templates)
+            hooks.emit(db, f"{entity_type}.liked", {f"{entity_type}_id": str(entity_id)}, user_id=user.id)
     else:
         db.execute(
             delete(Favorite).where(
@@ -226,6 +227,7 @@ def _validate_state(repeat_mode: str | None, context_type: str | None) -> None:
         "liked",
         "search",
         "queue",
+        "collection",  # Phase 35: played from a collection (its available recordings)
     ):
         raise ValidationFailed({"context_type": ["unknown context type"]})
 

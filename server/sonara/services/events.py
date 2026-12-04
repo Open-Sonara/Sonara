@@ -35,9 +35,12 @@ TYPES = (
     "library.track_added", "library.track_removed", "playlist.updated",
     "download.progress", "download.completed", "download.failed",
     "workspace.updated",
+    # Phase 35 (Sonara Collections): throttled progress snapshots of scans, previews and completions, completeness
+    # changes (batched per run), review queue and monitoring changes; never one event per requirement
+    "collection.progress", "collection.updated", "collection.review_changed", "collection.monitoring_changed",
 )  # fmt: skip
 CHANNEL_SCOPES = {"playback": "playback:read", "library": "library:read", "playlist": "playlists:read",
-                  "download": "downloads:read", "workspace": "library:read"}  # fmt: skip
+                  "download": "downloads:read", "workspace": "library:read", "collection": "library:read"}  # fmt: skip
 _CHANNEL = "events:"
 _SEQ = "events:seq:"
 _LOG = "events:log:"

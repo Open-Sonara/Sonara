@@ -1028,7 +1028,7 @@ Several API replicas share Connect events through Redis pub/sub.
 ## Playback queue & history ✅ (`library.stream`)
 
 - `GET /playback/queue` → `{ tracks: [Track], current_index, position_ms, shuffle, repeat_mode, context: { type, id } | null, version, updated_at }`. Unavailable tracks are dropped automatically.
-- `PUT /playback/queue` body `{ track_ids (≤ 2000), current_index, position_ms, shuffle, repeat_mode, context?, expected_version? }` — replace the remembered queue.
+- `PUT /playback/queue` body `{ track_ids (≤ 2000), current_index, position_ms, shuffle, repeat_mode, context?, expected_version? }` — replace the remembered queue. `context.type` is `album`, `artist`, `playlist`, `liked`, `search`, `queue` or (Phase 35) `collection`.
 - `PATCH /playback/queue` body any of `{ current_index, position_ms, shuffle, repeat_mode, expected_version }`. Saving only `position_ms` leaves `version` unchanged, so `version` (and Connect's `queue_version`) changes only when the queue itself does. A new `current_index` without `position_ms` sets `position_ms` to 0: the saved position was the previous track's.
 - `POST /playback/events` body `{ client_event_id, track_id, started_at, played_ms, final, context?, cached? }` → `{ recorded, counted, completed, skipped }`. `cached` (Phase 34, optional): the client played its own cached copy; it goes into the playback events' payloads (`client_cached`), with `network` (`local`/`remote`, from the client's address when the server knows its home networks), for Sonara Flow. A remote file is kept in the server's cache on play (`cache_on_play`) only once the play counts, not when it starts. Send progress during playback and once more with `final: true`. Rules: a play counts once `played_ms ≥ min(30 s, 50 % of duration)`; complete ≥ 90 %; a final report under 30 s that never counted is a skip; reports are idempotent per `client_event_id`; reported time is capped by the wall-clock time since `started_at`; overlapping plays of the same track are counted once. Nothing is stored when the user disabled history (`recorded: false`).
 - `GET /me/history?limit&cursor` → paginated `{ played_at, played_ms, completed, track }` (counted plays, newest first).
@@ -1815,6 +1815,8 @@ A Module is `{ id, name, description, author, license, homepage, repository, ver
 | `organization` | `template` | the library's folder template | `system.manage` |
 | `inbox_rules` | `rules` | Inbox rules added to the existing ones (same names skipped) | `system.manage` |
 | `workflow` | a Sonara Flow workflow file (`format: "sonara-flow"`) | a workflow, switched off and unpublished, with the import review (see Sonara Flow → Import, export and templates) | `flow.use` |
+| `collection_profile` | a portable collection profile (Phase 35) | a personal collection profile, automatic acquisition off, marked for review (see Sonara Collections) | `collections.use` |
+| `collection` | a portable collection file (Phase 35) | a paused collection with monitoring and acquisition off, marked for review | `collections.use` |
 
 A template may carry up to 10 `tags` (1–40 characters each); the registry lists them as the entry's `categories`. Workflow template entries may also carry `requires: { permissions, modules }`.
 
@@ -2518,6 +2520,91 @@ Flow notifications use the category `flow` ("Automations"). Their `data`: `kind`
 ### Settings group `flow` (`flow.manage` or `system.manage`)
 
 `GET` / `PUT /settings/flow`: `{ "enabled": true, "suspended": false, "max_concurrent": 4, "max_depth": 3, "max_actions": 200, "max_minutes": 60, "max_runs_per_hour": 60, "chain_events": false, "max_loop_items": 500, "daily_acquisitions": 25, "history_days": 30 }`. `enabled` off: no trigger fires and no run starts (waiting runs stay waiting). `suspended` is the emergency stop: like off, and running executions stop as `cancelled` (reason `suspended`) after their current node; queued ones are cancelled. `max_concurrent` counts running executions (not waiting ones; test runs and sub-workflows aren't held back). `max_runs_per_hour`, `chain_events` and `daily_acquisitions` are per-workflow defaults; `max_actions`, `max_minutes`, `max_loop_items` and `max_depth` are limits. Finished runs are kept `history_days` days, failures twice as long.
+
+## Sonara Collections (Phase 35; `collections.use`, shared and system collections: `collections.manage`)
+
+Collections list what someone wants complete — an artist's discography, an album, a set of covers, a list they keep — and show what the library owns and what's missing. They never move, copy or delete media, and they never grant acquisition: requests go through the wishlist and the acquisition engine with their usual permissions (`acquisition.request`, `acquisition.approve`). Everything that acts on its own (monitoring, automatic acquisition, enrollment) is off until an administrator turns it on (settings group `collections`). API keys use `library:read` / `library:write` for `/collections` and `/collection-profiles`.
+
+Parts of Phase 35 that aren't built yet answer **`501 not_supported`** (`details.feature`). Other codes:
+
+| Code | Status | When |
+|------|--------|------|
+| `collections_disabled` | 409 | An administrator turned Collections off (`settings.collections.enabled`); existing collections stay readable. |
+| `not_supported` | 501 | That part of Collections isn't built yet, or a module collection kind (`module:<id>:<key>`) before modules can declare one. |
+| `conflict` | 409 | The per-person limit of collections (`details.limit`), changing an archived collection, an impossible state change, cancelling a finished job. |
+
+Lists use cursor pagination (`{ items, next_cursor }`). Long operations answer **202** with `{ job }` (a collection job, below).
+
+### Who may do what
+
+- **Personal** collections: their owner only (nobody else sees them, managers included).
+- **Shared** collections: the owner; people and roles they're shared with get `view` (read-only) or `edit` (collaborative; definition and requirements). `collections.manage` manages them.
+- **System** collections (`owner_id` null): everyone with `collections.use` views them; `collections.manage` creates, changes and deletes them (audited).
+- Monitoring, the acquisition mode, the profile, sharing, archiving and deleting need the owner or a manager (`access` `owner` or `manage`).
+
+### Collections
+
+- `GET /collections?scope=all|mine|personal|shared|system&state=current|active|paused|archived|all&kind=&q=&sort=name|updated|completion&limit=&cursor=` → `{ items: [Collection], next_cursor }`. `state=current` (default) is active and paused; `completion` sorts lowest first, not-applicable last.
+- `POST /collections { kind, name, description?, scope?: personal | system, definition?, profile_id?, monitoring?, acquisition_mode?, artwork_url? }` → 201 Collection. `kind`: `artist`, `release`, `release_group`, `recording_set`, `version_set`, `video_set`, `dynamic`, `custom`; `definition` per kind (validated; 422 / 404 for ids that don't exist):
+  - `artist`: `{ artist_id | musicbrainz_artist_id, release_types: [album, single, ep, broadcast, other, live, compilation, soundtrack, remix, …], include_appearances, include_unofficial }`
+  - `release`: `{ album_id | edition_id }` · `release_group`: `{ release_group_id, preferred_edition_id?, edition_ids? }`
+  - `version_set`: `{ version_types: [1-8 slugs], artist_id? | composition_id?, include_missing_originals }` · `video_set`: `{ video_kinds, artist_id? | album_id? }`
+  - `dynamic`: `{ rules }` (a smart playlist rule tree) · `recording_set`: `{}` · `custom`: `{ notes? }`
+- `GET /collections/{id}` → Collection: `{ id, kind, name, description, scope, owner_id, owner_name, access (owner | manage | edit | view), state, state_changed_at, definition, artist_id, album_id, release_group_id, edition_id, profile_id, monitoring, acquisition_mode, artwork_id, artwork_url, origin, needs_review, stats, refreshed_at, created_at, updated_at }`. `stats`: `{ eligible, satisfied, owned, playable, quality_ok, replicated, unverified, missing, excluded, completion (null: not applicable), provisional, extra, computed_at }`.
+- `PATCH /collections/{id} { name?, description?, definition?, artwork_url?, profile_id?, monitoring?, acquisition_mode? }` → Collection. Not on archived collections (409).
+- `DELETE /collections/{id}` → `{ id, name, requirements_removed, media_removed: 0 }`. The definition, its requirements and shares go; history stays; recordings, playlists, favorites and listening history are never touched.
+- `POST /collections/{id}/pause`, `/resume`, `/archive`, `/restore` → Collection.
+- `GET /collections/config` → `{ enabled, monitoring_enabled, auto_acquire_enabled, enrollment_enabled, max_collections_per_user }`.
+
+### Requirements, statistics and catalog (identity)
+
+- `GET /collections/{id}/requirements?state=&satisfaction=&q=&edition_id=&limit=&cursor=`; `POST /collections/{id}/requirements { items: [{ track_id | external_recording_id | musicbrainz_recording_id | isrc | edition_track_id | composition_id (+ versions), version_constraint?, quality_constraint? }] }`; `DELETE /collections/{id}/requirements/{requirement_id}`.
+- `GET /collections/{id}/statistics` → the independent measures (ownership, playable, quality, originals, alternatives, videos, replication).
+- `POST /collections/{id}/scan` → 202 `{ job }` (rebuild requirements and re-check).
+- `GET /artists/{id}/discography?release_type=&ownership=owned|partial|missing&completion=complete|incomplete&year=&monitored=&limit=&cursor=` (`library.view`): stored catalog rows next to owned albums.
+- `GET /albums/{id}/completeness`, `GET /albums/{id}/missing`, `GET /albums/{id}/editions`, `GET /release-groups/{id}`, `GET /release-editions/{id}`, `GET /release-editions/compare?ids=` (`library.view`).
+- `GET /recording-matches?state=review|possible|conflicting&collection_id=` and `POST /recording-matches/{id}/confirm|reject` (`metadata.edit`); `POST /recording-matches { identity_key, track_id, requirement_id? }` (manual match).
+
+### Monitoring and profiles
+
+- `GET /artists/{id}/monitoring`, `POST /artists/{id}/monitor { mode, profile_id?, release_types?, existing?, future?, alternatives?, videos?, acquisition_mode?, notify? }`, `PATCH /artists/{id}/monitoring`, `DELETE /artists/{id}/monitor` (the follow stays; nothing acquired is removed), `POST /artists/{id}/refresh-discography` (202).
+- `POST /albums/{id}/monitor { preferred_edition_id?, mode, acquisition_mode?, profile_id? }` → 201 Collection (kind `release_group`); `DELETE /albums/{id}/monitor`.
+- `GET /me/monitored-artists`, `GET /releases/upcoming` (announced releases, never available recordings), `GET` / `PUT /me/collection-preferences`.
+- `POST /collections/{id}/requirements/actions { requirement_ids, action: exclude | ignore | restore, reason? }`.
+- `GET /collection-profiles`, `POST /collection-profiles { name, description?, scope: personal | system, settings }`, `GET` / `PATCH` / `DELETE /collection-profiles/{id}`, `POST /collection-profiles/import { content, name? }` (automatic acquisition off, marked for review), `GET /collection-profiles/{id}/export`, `POST /collection-profiles/{id}/apply { artist_ids, album_ids, collection_ids, library }`.
+
+### Missing recordings and acquisition
+
+- `GET /library/missing-recordings?status=open|all|<status>&collection_id=&q=&sort=priority|discovered|title&limit=&cursor=`, `GET /library/missing-recordings/counts?collection_id=`, `GET /library/missing-recordings/{id}`, `PATCH /library/missing-recordings/{id} { priority_override }`.
+- `POST /library/missing-recordings/{id}/{action}` and `POST /library/missing-recordings/actions { ids, action }` with `action` `search`, `acquire` (`acquisition.request`; without it a wishlist entry), `approve` (`acquisition.approve`), `reject`, `ignore`, `restore`, `wishlist`.
+- `GET /collections/{id}/missing` (the same list for one collection).
+- `POST /collections/{id}/preview { requirement_ids?, include_replication }` → 202 `{ job }` (a preview; every estimate labelled estimated); `POST /collection-jobs/{id}/confirm` → 202; `POST /collections/{id}/complete { preview_job_id?, requirement_ids? }` → 202.
+- `GET /collections/review`, `GET /collections/review/counts`.
+
+### Storage, sharing, history and the rest
+
+- `POST /collections/{id}/replicate { location_id, options }` (`storage.manage`): a replication job of the collection's recordings.
+- `GET` / `PUT /collections/{id}/shares { shares: [{ user_id | role, access: view | edit }] }`.
+- `GET /collections/{id}/history?action=&limit=&cursor=`, `GET /collections/milestones`, `GET /collections/overview`, `GET /collections/{id}/matrix?release_type=&status=&limit=&cursor=`.
+- `GET /collections/{id}/listen?mode=in_order|album_marathon|discography_journey|evolution|original_and_cover|version_explorer|newly_completed|rediscover&limit=` (owned, available tracks; play them with queue context `collection`).
+- `GET /collections/{id}/export`, `POST /collections/import { content, name? }` (created paused, automation off, for review).
+- `POST /collections/{id}/cleanup-preview` → 202; `POST /collections/{id}/cleanup { preview_job_id, track_ids, confirm: true }` (moves to quarantine, never deletes).
+
+### Collection jobs
+
+`GET /collections/{id}/jobs` (newest 20), `GET /collection-jobs/{id}`, `POST /collection-jobs/{id}/cancel` → Job: `{ id, kind (scan | refresh | preview | complete | replicate | report | import | export | cleanup_preview | cleanup | reconcile), collection_id, state (queued | running | ready | completed | failed | cancelled), progress, params, result, error, expires_at, created_at, started_at, finished_at }`. Asking for the same job twice while one is active returns that job. A `ready` preview expires after a day.
+
+### Events
+
+- Hook events (modules, event webhooks, Flow triggers, group "Collections"): `collection.created`, `collection.updated`, `collection.completed`, `collection.incomplete`, `collection.archived`, `collection.threshold_reached`, `collection.quota_reached`, `collection.requirement_discovered`, `collection.requirement_satisfied`, `collection.requirement_unavailable`, `collection.review_required`, `artist.monitoring_enabled`, `artist.monitoring_disabled` (scope `user`: the collection's owner; system collections reach system workflows only), `artist.discography_updated`, `release.discovered`, `release.edition_discovered`, `album.completed`, `album.incomplete` (scope `system`), and `album.liked`, `artist.liked` (favorites). Payloads carry ids, names and counts (see `docs/module-protocol-v1.json` and the Flow trigger descriptions), never URLs or secrets. Missing originals, imports, downloads and replications keep their existing events (`track.original_missing`, `track.imported`, `download.completed`, `storage.replication_completed`).
+- Real-time (`/ws`, `/events`), channel `collection` (`library:read`): `collection.progress` (throttled snapshots), `collection.updated` (batched per run), `collection.review_changed`, `collection.monitoring_changed`. After a reconnect, refetch the REST state.
+- Notifications: category `collections` (`collections.use`).
+
+### Settings group `collections` (`acquisition.manage` or `system.manage`)
+
+`GET` / `PUT /settings/collections`: `{ "enabled": true, "monitoring_enabled": false, "auto_acquire_enabled": false, "enrollment_enabled": false, "refresh_interval_hours": 168, "catalog_requests_per_run": 60, "catalog_requests_per_day": 2000, "max_collections_per_user": 200, "max_monitored_artists_per_user": 50, "max_monitored_releases_per_user": 200, "max_requirements_per_collection": 5000, "max_auto_acquisitions_per_day": 25, "max_auto_acquisitions_per_week": 100, "max_auto_acquisitions_per_user_day": 10, "max_auto_acquisitions_per_user_week": 40, "max_concurrent_acquisitions": 2, "max_storage_gb": 25, "max_video_storage_gb": 10, "max_download_mbps": 0, "max_versions_per_composition": 3, "min_free_space_gb": 20, "min_cloud_free_gb": 0, "min_match_confidence": 0.9, "priority_weights": { "explicit_request": 50, "favorite_artist": 30, "almost_complete": 25, "wishlist": 20, "missing_original": 15, "frequently_played_artist": 15, "frequently_played_release": 10, "recent_release": 10, "collection_importance": 10, "high_confidence": 10, "source_available": 5, "large_file": -10, "low_storage": -15, "low_bandwidth": -10, "age_per_day": 1 }, "confirm_over_requirements": 50, "confirm_over_gb": 5, "digest_frequency": "daily", "history_days": 365 }`. A person's limits can't exceed the server's; `max_storage_gb`, `max_video_storage_gb` and `max_download_mbps` 0 mean no extra limit (the acquisition engine's and Sonara Storage's own limits always apply). Turning `monitoring_enabled`, `auto_acquire_enabled` or `enrollment_enabled` on switches on the matching scheduled pass.
+
+---
 
 ## Planned endpoints
 

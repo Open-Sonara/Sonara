@@ -5,6 +5,11 @@ from sonara.api.v1 import (
     auth,
     catalog,
     categories,
+    collection_profiles,
+    collections,
+    collections_catalog,
+    collections_missing,
+    collections_monitoring,
     compilations,
     developer,
     devices,
@@ -99,6 +104,13 @@ for module in (
     storage_gateway,
     storage_protection,
     storage_streaming,
+    # Phase 35 (Sonara Collections): after the library's routers (their /artists/{id}/… and /albums/{id}/… paths are
+    # more specific and never shadow them)
+    collections,
+    collections_catalog,
+    collections_monitoring,
+    collection_profiles,
+    collections_missing,
 ):
     router.include_router(module.router)
 router.include_router(storage_jobs.tracks_router)

@@ -462,6 +462,86 @@
     "storage.variant_generated": {
       "scope": "system",
       "needs": "library:read"
+    },
+    "collection.created": {
+      "scope": "user",
+      "needs": "library:read"
+    },
+    "collection.updated": {
+      "scope": "user",
+      "needs": "library:read"
+    },
+    "collection.completed": {
+      "scope": "user",
+      "needs": "library:read"
+    },
+    "collection.incomplete": {
+      "scope": "user",
+      "needs": "library:read"
+    },
+    "collection.archived": {
+      "scope": "user",
+      "needs": "library:read"
+    },
+    "collection.threshold_reached": {
+      "scope": "user",
+      "needs": "library:read"
+    },
+    "collection.quota_reached": {
+      "scope": "user",
+      "needs": "library:read"
+    },
+    "collection.requirement_discovered": {
+      "scope": "user",
+      "needs": "library:read"
+    },
+    "collection.requirement_satisfied": {
+      "scope": "user",
+      "needs": "library:read"
+    },
+    "collection.requirement_unavailable": {
+      "scope": "user",
+      "needs": "library:read"
+    },
+    "collection.review_required": {
+      "scope": "user",
+      "needs": "library:read"
+    },
+    "artist.monitoring_enabled": {
+      "scope": "user",
+      "needs": "library:read"
+    },
+    "artist.monitoring_disabled": {
+      "scope": "user",
+      "needs": "library:read"
+    },
+    "artist.discography_updated": {
+      "scope": "system",
+      "needs": "library:read"
+    },
+    "release.discovered": {
+      "scope": "system",
+      "needs": "library:read"
+    },
+    "release.edition_discovered": {
+      "scope": "system",
+      "needs": "library:read"
+    },
+    "album.completed": {
+      "scope": "system",
+      "needs": "library:read"
+    },
+    "album.incomplete": {
+      "scope": "system",
+      "needs": "library:read"
+    },
+    "album.liked": {
+      "scope": "user",
+      "needs": "library:read"
+    },
+    "artist.liked": {
+      "scope": "user",
+      "needs": "library:read"
     }
   },
   "capabilities": {
@@ -544,7 +624,11 @@
     "music_videos",
     "audio_previews",
     "recommendations",
-    "tracklists"
+    "tracklists",
+    "artist_discography",
+    "release_groups",
+    "release_tracklists",
+    "upcoming_releases"
   ],
   "provider_operations": [
     "search_tracks",
@@ -557,7 +641,11 @@
     "get_recommendations",
     "get_preview",
     "get_tracklist",
-    "get_music_videos"
+    "get_music_videos",
+    "get_artist_discography",
+    "get_release_group",
+    "get_release",
+    "get_upcoming_releases"
   ],
   "music_videos": {
     "operation": "get_music_videos",
@@ -926,7 +1014,8 @@
       "library": "library:read",
       "playlist": "playlists:read",
       "download": "downloads:read",
-      "workspace": "library:read"
+      "workspace": "library:read",
+      "collection": "library:read"
     },
     "module_channels": {
       "playback": "playback:read",
@@ -990,6 +1079,101 @@
       "artist"
     ],
     "max_chapters": 1000
+  },
+  "catalog": {
+    "operations": {
+      "get_artist_discography": {
+        "capability": "artist_discography",
+        "request_fields": [
+          "id",
+          "release_types",
+          "limit",
+          "offset"
+        ],
+        "response": "collections"
+      },
+      "get_release_group": {
+        "capability": "release_groups",
+        "request_fields": [
+          "id"
+        ],
+        "response": "collection"
+      },
+      "get_release": {
+        "capability": "release_tracklists",
+        "request_fields": [
+          "id"
+        ],
+        "response": "collection"
+      },
+      "get_upcoming_releases": {
+        "capability": "upcoming_releases",
+        "request_fields": [
+          "id",
+          "limit"
+        ],
+        "response": "collections"
+      }
+    },
+    "collection_fields": [
+      "id",
+      "kind",
+      "name",
+      "owner",
+      "description",
+      "url",
+      "artwork_url",
+      "tracks",
+      "total",
+      "release_date",
+      "release_type",
+      "secondary_types",
+      "status",
+      "country",
+      "barcode",
+      "release_group_id",
+      "disc_count",
+      "edition_label",
+      "editions"
+    ],
+    "track_fields": [
+      "id",
+      "title",
+      "artists",
+      "album",
+      "duration_ms",
+      "isrc",
+      "explicit",
+      "release_year",
+      "url",
+      "artwork_url",
+      "preview_url",
+      "disc_number",
+      "position",
+      "musicbrainz_recording_id"
+    ],
+    "kinds": [
+      "release_group",
+      "album"
+    ],
+    "release_types": [
+      "album",
+      "single",
+      "ep",
+      "broadcast",
+      "other"
+    ],
+    "statuses": [
+      "official",
+      "promotion",
+      "bootleg",
+      "pseudo",
+      "withdrawn",
+      "cancelled"
+    ],
+    "date_pattern": "YYYY, YYYY-MM or YYYY-MM-DD",
+    "max_editions": 200,
+    "max_collections": 500
   },
   "automation": {
     "permissions": {

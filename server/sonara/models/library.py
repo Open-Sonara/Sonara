@@ -135,6 +135,15 @@ class Album(UUIDPrimaryKey, Timestamps, Base):
     musicbrainz_release_id: Mapped[uuid.UUID | None]
     musicbrainz_release_group_id: Mapped[uuid.UUID | None]
     artwork_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("artwork.id", ondelete="SET NULL"))
+    # Phase 35 (Sonara Collections, migration 0060): the catalog release group this album is an edition of, and what
+    # the catalog says about the edition (label such as "Deluxe Edition", MusicBrainz status, country, barcode).
+    release_group_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("release_groups.id", ondelete="SET NULL")
+    )
+    edition_label: Mapped[str | None] = mapped_column(String(200))
+    release_status: Mapped[str | None] = mapped_column(String(16))
+    release_country: Mapped[str | None] = mapped_column(String(8))
+    barcode: Mapped[str | None] = mapped_column(String(32))
 
     album_artist: Mapped[Artist] = relationship(lazy="joined")
 
@@ -149,6 +158,8 @@ class Album(UUIDPrimaryKey, Timestamps, Base):
         Index("uq_albums_mb_release", "musicbrainz_release_id", unique=True),
         Index("ix_albums_title", "title_normalized", "id"),
         Index("ix_albums_artist", "album_artist_id"),
+        Index("ix_albums_mb_release_group", "musicbrainz_release_group_id"),
+        Index("ix_albums_release_group", "release_group_id"),
         Index(
             "ix_albums_title_trgm",
             "title_normalized",
@@ -156,7 +167,7 @@ class Album(UUIDPrimaryKey, Timestamps, Base):
             postgresql_ops={"title_normalized": "gin_trgm_ops"},
         ),
         CheckConstraint(
-            "album_type IN ('album', 'single', 'ep', 'compilation', 'live', 'soundtrack', 'other')",
+            "album_type IN ('album', 'single', 'ep', 'compilation', 'live', 'soundtrack', 'remix', 'other')",
             name="album_type",
         ),
     )
@@ -203,6 +214,9 @@ class Track(UUIDPrimaryKey, Timestamps, Base):
     source_description: Mapped[str | None] = mapped_column(Text)
     title_key: Mapped[str | None] = mapped_column(String(500))
     versions_checked_at: Mapped[datetime | None]
+    # Phase 35: null means Sonara Collections hasn't checked this track against expected recordings since it arrived
+    # or its identity changed (the batched collections.reconcile pass picks these up).
+    collections_checked_at: Mapped[datetime | None]
 
     album: Mapped[Album | None] = relationship(lazy="joined")
     artist_links: Mapped[list[TrackArtist]] = relationship(
@@ -223,6 +237,9 @@ class Track(UUIDPrimaryKey, Timestamps, Base):
         Index("ix_tracks_mb_recording", "musicbrainz_recording_id"),
         Index("ix_tracks_title_key", "title_key"),
         Index("ix_tracks_versions_unchecked", "id", postgresql_where=text("versions_checked_at IS NULL")),
+        Index(
+            "ix_tracks_collections_unchecked", "id", postgresql_where=text("collections_checked_at IS NULL")
+        ),
         Index("ix_tracks_search_vector", "search_vector", postgresql_using="gin"),
         Index(
             "ix_tracks_search_trgm",

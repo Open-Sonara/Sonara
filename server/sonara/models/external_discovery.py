@@ -51,10 +51,13 @@ class ExternalRecording(UUIDPrimaryKey, Timestamps, Base):
     genres: Mapped[list[str]] = mapped_column(ARRAY(String(100)), nullable=False, server_default="{}")
     local_track_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("tracks.id", ondelete="SET NULL"))
     matched_at: Mapped[datetime | None]
+    # Phase 35 (migration 0060): the MusicBrainz recording, when known (catalog tracklists give it).
+    musicbrainz_recording_id: Mapped[uuid.UUID | None]
 
     __table_args__ = (
         Index("ix_external_recordings_isrc", "isrc"),
         Index("ix_external_recordings_key", "artist_key", "title_key"),
+        Index("ix_external_recordings_mb_recording", "musicbrainz_recording_id"),
     )
 
 
@@ -171,9 +174,14 @@ class WishlistItem(UUIDPrimaryKey, Timestamps, Base):
     automatic: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default=text("false")
     )  # requested by a rule or automatic originals (counts toward the storage quota)
+    # Phase 35: the shared missing recording this entry asks for (Sonara Collections)
+    missing_recording_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("missing_recordings.id", ondelete="SET NULL")
+    )
 
     __table_args__ = (
         Index("ix_discovery_wishlist_user", "user_id", "status"),
+        Index("ix_discovery_wishlist_missing", "missing_recording_id"),
         Index(
             "uq_discovery_wishlist_recording",
             "user_id",
@@ -199,8 +207,36 @@ class FollowedArtist(UUIDPrimaryKey, Base):
     notify: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
     last_checked_at: Mapped[datetime | None]
     created_at: Mapped[datetime] = mapped_column(server_default=func.now(), nullable=False)
+    # Phase 35 (Sonara Collections, migration 0060): following is monitoring with a mode. "disabled" (every existing
+    # follow) keeps today's behaviour: new releases in Discover, nothing else. The stable identity is the MusicBrainz
+    # artist when known (names collide).
+    monitoring: Mapped[str] = mapped_column(String(16), nullable=False, server_default="disabled")
+    profile_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("collection_profiles.id", ondelete="SET NULL")
+    )
+    collection_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("collections.id", ondelete="SET NULL"))
+    musicbrainz_artist_id: Mapped[uuid.UUID | None]
+    release_types: Mapped[list[str]] = mapped_column(
+        ARRAY(String(16)), nullable=False, server_default=text("'{}'::varchar[]")
+    )
+    monitor_existing: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    monitor_future: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    monitor_alternatives: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    monitor_videos: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    acquisition_mode: Mapped[str] = mapped_column(String(16), nullable=False, server_default="disabled")
+    monitoring_started_at: Mapped[datetime | None]
+    monitoring_paused_at: Mapped[datetime | None]
 
-    __table_args__ = (Index("uq_followed_artists", "user_id", "name_key", unique=True),)
+    __table_args__ = (
+        Index("uq_followed_artists", "user_id", "name_key", unique=True),
+        Index("uq_followed_artists_mb", "user_id", "musicbrainz_artist_id", unique=True,
+              postgresql_where=text("musicbrainz_artist_id IS NOT NULL")),
+        Index("ix_followed_artists_monitored", "artist_id", postgresql_where=text("monitoring <> 'disabled'")),
+        CheckConstraint("monitoring IN ('disabled', 'manual', 'selected', 'studio', 'existing', 'future', 'full', "
+                        "'completionist', 'custom')", name="monitoring"),
+        CheckConstraint("acquisition_mode IN ('disabled', 'suggest', 'ask', 'wishlist', 'auto')",
+                        name="acquisition_mode"),
+    )  # fmt: skip
 
 
 class DiscoveryAcquisitionRule(UUIDPrimaryKey, Timestamps, Base):

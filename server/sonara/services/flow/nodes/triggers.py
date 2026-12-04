@@ -11,8 +11,8 @@ and the person's fields. To describe a new event::
                    "An album appeared in the library for the first time.")
 
 and add it to ``HOOK_EVENTS`` with an emission point (``hooks.emit(db, "album.added", {...})``). Groups follow the
-specification: Library, Acquisition, Playback, User, System. ``resolves=False`` keeps entity fields out of
-``produces`` when the ids name something already gone (``track.removed``).
+specification: Library, Acquisition, Playback, User, System (and Collections, Phase 35). ``resolves=False`` keeps
+entity fields out of ``produces`` when the ids name something already gone (``track.removed``).
 """
 
 from __future__ import annotations
@@ -110,6 +110,7 @@ def describe_event(
 
 T, N, B, D, L, BY = "text", "number", "boolean", "date", "list", "bytes"
 LIBRARY, ACQUISITION, PLAYBACK, USER, SYSTEM = "Library", "Acquisition", "Playback", "User", "System"
+COLLECTIONS = "Collections"  # Phase 35
 
 for _event, _label, _group, _payload, _description in (
     # Library
@@ -338,6 +339,78 @@ for _event, _label, _group, _payload, _description in (
      {"track_id": T, "audio_file_id": T, "profile": T, "location_id": T},
      "A stored streaming variant (a reusable transcode, such as Opus 128 kbps for remote playback) was made for a "
      "track's file. location_id is empty when it's kept on this server."),
+    # Phase 35 (Sonara Collections)
+    ("collection.created", "Collection created", COLLECTIONS,
+     {"collection_id": T, "name": T, "kind": T, "scope": T, "origin": T},
+     "A collection was created: by you, from a template or an import, by a workflow or by automatic enrollment "
+     "(origin). System collections reach only system workflows."),
+    ("collection.updated", "Collection changed", COLLECTIONS, {"collection_id": T, "name": T, "changed": L},
+     "A collection's definition changed (changed lists the fields: name, definition, monitoring, profile…), or it "
+     "was paused, resumed or restored."),
+    ("collection.completed", "Collection completed", COLLECTIONS,
+     {"collection_id": T, "name": T, "kind": T, "eligible": N, "satisfied": N},
+     "Every eligible requirement of a collection is satisfied by a verified recording in the library. Fires when it "
+     "becomes complete, not on every check; never for a collection without eligible requirements."),
+    ("collection.incomplete", "Collection became incomplete", COLLECTIONS,
+     {"collection_id": T, "name": T, "kind": T, "eligible": N, "satisfied": N, "missing": N},
+     "A complete collection gained requirements it doesn't satisfy (a new release, a changed rule). An unavailable "
+     "file or storage location never makes a collection incomplete."),
+    ("collection.archived", "Collection archived", COLLECTIONS, {"collection_id": T, "name": T},
+     "A collection was archived: monitoring stops and nothing is acquired for it. Its recordings stay."),
+    ("collection.threshold_reached", "Collection threshold reached", COLLECTIONS,
+     {"collection_id": T, "name": T, "measure": T, "value": N, "threshold": N},
+     "A collection's completeness passed a percentage (measure ownership, playable, quality, replication or "
+     "videos; value and threshold in %). Fires once per crossing."),
+    ("collection.quota_reached", "Collection limit reached", COLLECTIONS,
+     {"collection_id": T, "limit": T, "scope": T, "value": N, "maximum": N},
+     "A limit stopped collection work for now (limit such as daily_acquisitions, storage_gb or requirements; scope "
+     "server, user or collection). Deferred work waits until the limit allows it again."),
+    ("collection.requirement_discovered", "Collection requirements discovered", COLLECTIONS,
+     {"collection_id": T, "count": N, "requirement_ids": L, "source": T},
+     "A collection gained requirements (source catalog, user, rule, import, module or flow). One event per collection "
+     "and run: requirement_ids holds at most 100 of them."),
+    ("collection.requirement_satisfied", "Collection requirement satisfied", COLLECTIONS,
+     {"collection_id": T, "requirement_id": T, "track_id": T, "job_id": T, "missing_recording_id": T, "count": N},
+     "A requirement is satisfied by a verified recording in the library (job_id when a download brought it). When "
+     "many are satisfied at once (after a scan), one event carries their count and no requirement or track id."),
+    ("collection.requirement_unavailable", "Collection requirement unavailable", COLLECTIONS,
+     {"collection_id": T, "requirement_id": T, "missing_recording_id": T, "title": T, "artist": T, "reason": T},
+     "Repeated searches found no authorized source for a missing recording (reason no_source), or it isn't "
+     "released yet (not_released). A provider outage never counts."),
+    ("collection.review_required", "Collection needs review", COLLECTIONS,
+     {"collection_id": T, "count": N, "kind": T},
+     "Something in a collection waits for a decision: recording matches (kind match), acquisition candidates "
+     "(candidate), an imported definition (import) or acquisitions (acquisition)."),
+    ("artist.monitoring_enabled", "Artist monitoring started", COLLECTIONS,
+     {"artist_id": T, "name": T, "mode": T, "followed_artist_id": T, "profile_id": T},
+     "You started monitoring an artist (mode existing, future, full, studio, selected, completionist, custom or "
+     "manual), or changed the mode."),
+    ("artist.monitoring_disabled", "Artist monitoring stopped", COLLECTIONS,
+     {"artist_id": T, "name": T, "followed_artist_id": T, "previous_mode": T},
+     "You stopped monitoring an artist (or unfollowed them). Their music stays in the library."),
+    ("artist.discography_updated", "Artist discography updated", COLLECTIONS,
+     {"artist_id": T, "name": T, "musicbrainz_artist_id": T, "release_groups": N, "new_release_groups": N,
+      "provider": T},
+     "A monitored artist's catalog was refreshed: release_groups counts what the catalog lists, new_release_groups "
+     "what's new since the last refresh. A refresh that failed never fires this."),
+    ("release.discovered", "New release discovered", COLLECTIONS,
+     {"release_group_id": T, "title": T, "artist_id": T, "artist": T, "release_type": T, "release_date": D,
+      "upcoming": B, "provider": T},
+     "A catalog refresh found a release of a monitored artist that Sonara didn't know (upcoming true when it's "
+     "announced but not out yet: it isn't treated as available)."),
+    ("release.edition_discovered", "New edition discovered", COLLECTIONS,
+     {"release_group_id": T, "edition_id": T, "title": T, "edition_label": T, "country": T, "release_date": D},
+     "A catalog refresh found another edition (deluxe, regional, remastered…) of a known release."),
+    ("album.completed", "Album completed", COLLECTIONS,
+     {"album_id": T, "title": T, "artist_id": T, "expected": N, "owned": N, "edition_id": T},
+     "Every track of an album's edition is in the library (verified against its catalog tracklist). Fires when it "
+     "becomes complete, not on every check."),
+    ("album.incomplete", "Album became incomplete", COLLECTIONS,
+     {"album_id": T, "title": T, "artist_id": T, "expected": N, "owned": N, "missing": N, "edition_id": T},
+     "A complete album lost a recording (it was removed from the library) or its tracklist gained one. An "
+     "unavailable file never counts."),
+    ("album.liked", "Album liked", USER, {"album_id": T}, "You added an album to your favorites."),
+    ("artist.liked", "Artist liked", USER, {"artist_id": T}, "You added an artist to your favorites."),
 ):  # fmt: skip
     describe_event(_event, _label, _group, _payload, _description, resolves=_event != "track.removed")
 

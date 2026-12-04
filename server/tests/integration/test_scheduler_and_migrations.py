@@ -42,6 +42,12 @@ def test_ensure_system_schedules_is_idempotent(db: Session) -> None:
     assert list(by_name) == [
         "acquisition.sources",
         "analysis.run",
+        "collections.acquire",
+        "collections.catalog_refresh",
+        "collections.cleanup",
+        "collections.digest",
+        "collections.enroll",
+        "collections.reconcile",
         "demo.purge",
         "discovery.originals",
         "discovery.refresh",
@@ -83,6 +89,11 @@ def test_ensure_system_schedules_is_idempotent(db: Session) -> None:
     assert (by_name["metadata.enrich"].interval_seconds, by_name["metadata.enrich"].enabled) == (600, True)
     assert (by_name["analysis.run"].interval_seconds, by_name["analysis.run"].enabled) == (900, True)
     assert by_name["smart_playlists.refresh"].interval_seconds == 300
+    # Phase 35: Collections' passes that act on their own are off until their settings turn them on
+    collections_on = {n: r.enabled for n, r in by_name.items() if n.startswith("collections.")}
+    assert collections_on == {"collections.acquire": False, "collections.catalog_refresh": False,
+                              "collections.cleanup": True, "collections.digest": True, "collections.enroll": False,
+                              "collections.reconcile": True}  # fmt: skip
 
 
 def test_claim_due_advances_and_skips_locked(db: Session) -> None:

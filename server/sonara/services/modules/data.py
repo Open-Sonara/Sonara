@@ -8,6 +8,8 @@ the module itself. What can outlive it, and is removed only on request:
 * identifiers at its music service (``mod_…`` provider id): links of library tracks and of recordings found
   through discovery, and its place in people's discovery recommendations and provider choices;
 * recognition candidates only it suggested (open recognitions; applied results stay, they changed the track);
+* Sonara Collections (Phase 35): its catalog references (artists, release groups, releases at its service) and the
+  recording matches it suggested that nobody reviewed;
 * references to it in people's data, which is kept but unlinked: followed artists keep the artist, compilation
   sources keep their address, playlist subscriptions are paused (they can't sync without the module).
 """
@@ -22,10 +24,12 @@ from sqlalchemy.orm import Session
 from sonara.models import (
     CompilationSource,
     DiscoveryCandidate,
+    ExternalCatalogReference,
     ExternalRecordingIdentifier,
     FollowedArtist,
     ModuleAnalysisResult,
     ModuleFieldValue,
+    RecordingMatch,
     SourceSubscription,
     TrackExternalId,
     TrackRecognition,
@@ -107,6 +111,12 @@ def remove(db: Session, module_id: str) -> dict[str, int]:
                .values(providers=func.array_remove(UserDiscoveryPreferences.providers, pid)))  # fmt: skip
     counts["followed_artists"] = _rowcount(db.execute(update(FollowedArtist).where(FollowedArtist.provider == pid)
                                                       .values(provider=None, external_id=None)))  # fmt: skip
+    # Phase 35 (Sonara Collections): its catalog references, and recording matches it suggested that nobody reviewed
+    counts["catalog_references"] = _rowcount(
+        db.execute(delete(ExternalCatalogReference).where(ExternalCatalogReference.provider == pid))
+    )
+    counts["recording_matches"] = _rowcount(db.execute(delete(RecordingMatch).where(
+        RecordingMatch.module_id == module_id, RecordingMatch.reviewed_at.is_(None))))  # fmt: skip
     counts["compilation_sources"] = _rowcount(
         db.execute(update(CompilationSource).where(CompilationSource.provider == pid).values(provider=None))
     )

@@ -25,8 +25,15 @@ from sonara.providers.catalog.base import (
 
 _HTTPS = re.compile(r"^https://[^\s]{1,2000}$")
 _ISRC = re.compile(r"^[A-Z]{2}[A-Z0-9]{3}\d{7}$")
+_UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+_DATE = re.compile(r"^\d{4}(-\d{2}(-\d{2})?)?$")
+_WORD = re.compile(r"^[a-z][a-z0-9_]{0,23}$")
 MAX_VIDEOS = 10
 VIDEO_KINDS = ("official", "lyric", "live", "acoustic", "visualizer", "user", "alternate")
+# Phase 35 (Sonara Collections): what catalog answers may say about a release
+RELEASE_TYPES = ("album", "single", "ep", "broadcast", "other")
+RELEASE_STATUSES = ("official", "promotion", "bootleg", "pseudo", "withdrawn", "cancelled")
+MAX_EDITIONS, MAX_DISCOGRAPHY = 200, 500
 
 
 def provider_id(module_id: str) -> str:
@@ -56,25 +63,48 @@ def parse_track(provider: str, data: Any) -> ExternalTrack | None:
         return None
     artists = [a for a in (_text(x, 300) for x in (data.get("artists") or [])[:20]) if a]
     isrc = _text(data.get("isrc"), 15)
+    mbid = _text(data.get("musicbrainz_recording_id"), 36)
     return ExternalTrack(provider=provider, id=track_id, title=title, artists=artists, album=_text(data.get("album"), 500),
                          duration_ms=_int(data.get("duration_ms"), 1, 24 * 3600 * 1000),
                          isrc=isrc.upper() if isrc and _ISRC.fullmatch(isrc.upper()) else None,
                          explicit=data.get("explicit") if isinstance(data.get("explicit"), bool) else None,
                          release_year=_int(data.get("release_year"), 1000, 2200), url=_url(data.get("url")),
-                         artwork_url=_url(data.get("artwork_url")), preview_url=_url(data.get("preview_url")))  # fmt: skip
+                         artwork_url=_url(data.get("artwork_url")), preview_url=_url(data.get("preview_url")),
+                         disc_number=_int(data.get("disc_number"), 1, 999), position=_int(data.get("position"), 1, 9999),
+                         musicbrainz_recording_id=mbid.lower() if mbid and _UUID.fullmatch(mbid.lower()) else None)  # fmt: skip
 
 
-def parse_collection(provider: str, kind: str, data: Any) -> ExternalCollection | None:
+def _choice(value: Any, allowed: tuple[str, ...]) -> str | None:
+    return value if isinstance(value, str) and value in allowed else None
+
+
+def parse_collection(
+    provider: str, kind: str, data: Any, *, editions: bool = True
+) -> ExternalCollection | None:
     if not isinstance(data, dict):
         return None
     ident, name = _text(data.get("id"), 200), _text(data.get("name"), 500)
     if not ident or not name:
         return None
     tracks = [t for t in (parse_track(provider, x) for x in (data.get("tracks") or [])[:10_000]) if t]
+    date = _text(data.get("release_date"), 10)
+    raw_secondary = data.get("secondary_types")
+    secondary: list[Any] = raw_secondary if isinstance(raw_secondary, list) else []
+    found = [e for e in (parse_collection(provider, "album", x, editions=False)
+                         for x in (data.get("editions") or [])[:MAX_EDITIONS]) if e] if editions else []  # fmt: skip
+    country = _text(data.get("country"), 8)
     return ExternalCollection(provider=provider, kind=_text(data.get("kind"), 16) or kind, id=ident, name=name,
                               owner=_text(data.get("owner"), 300), description=_text(data.get("description"), 2000) or "",
                               url=_url(data.get("url")), artwork_url=_url(data.get("artwork_url")), tracks=tracks,
-                              total=_int(data.get("total"), 0, 10_000_000))  # fmt: skip
+                              total=_int(data.get("total"), 0, 10_000_000),
+                              release_date=date if date and _DATE.fullmatch(date) else None,
+                              release_type=_choice(data.get("release_type"), RELEASE_TYPES),
+                              secondary_types=[s for s in secondary[:10] if isinstance(s, str) and _WORD.fullmatch(s)],
+                              status=_choice(data.get("status"), RELEASE_STATUSES),
+                              country=country.upper() if country else None, barcode=_text(data.get("barcode"), 32),
+                              release_group_id=_text(data.get("release_group_id"), 200),
+                              disc_count=_int(data.get("disc_count"), 1, 999),
+                              edition_label=_text(data.get("edition_label"), 200), editions=found)  # fmt: skip
 
 
 def parse_video(data: Any) -> dict[str, Any] | None:
@@ -215,6 +245,42 @@ class ModuleProvider(Provider):
         if not isinstance(chapters, list):
             raise NotFoundError(f"{self.name} has no tracklist for this recording.")
         return [c for c in chapters[:1000] if isinstance(c, dict)]
+
+    # --- Phase 35 (Sonara Collections): catalog work ----------------------------------------------------------
+
+    def _collections(self, data: dict[str, Any], kind: str, limit: int) -> list[ExternalCollection]:
+        found = (
+            parse_collection(self.id, kind, x, editions=False)
+            for x in (data.get("collections") or [])[:limit]
+        )
+        return [c for c in found if c]
+
+    def get_artist_discography(self, artist_id: str, *, release_types: list[str] | None = None,
+                               limit: int = 100, offset: int = 0) -> list[ExternalCollection]:  # fmt: skip
+        """``{"collections": [release groups or releases, no tracks]}`` for ``{id, release_types, limit, offset}``."""
+        self._need(Capability.ARTIST_DISCOGRAPHY, "get_artist_discography")
+        limit = max(1, min(limit, MAX_DISCOGRAPHY))
+        body = {"id": artist_id, "release_types": [t for t in release_types or [] if t in RELEASE_TYPES],
+                "limit": limit, "offset": max(0, offset)}  # fmt: skip
+        return self._collections(self._call("get_artist_discography", body), "release_group", limit)
+
+    def get_release_group(self, group_id: str) -> ExternalCollection:
+        """``{"collection": {…, "kind": "release_group", "editions": [releases without tracks]}}``."""
+        self._need(Capability.RELEASE_GROUPS, "get_release_group")
+        return self._collection("get_release_group", "release_group", group_id)
+
+    def get_release(self, release_id: str) -> ExternalCollection:
+        """``{"collection": {…, "kind": "album", "tracks": [{…, disc_number, position}]}}``."""
+        self._need(Capability.RELEASE_TRACKLISTS, "get_release")
+        return self._collection("get_release", "album", release_id)
+
+    def get_upcoming_releases(self, artist_id: str, *, limit: int = 50) -> list[ExternalCollection]:
+        """``{"collections": [announced releases, no tracks]}`` for ``{id, limit}``."""
+        self._need(Capability.UPCOMING_RELEASES, "get_upcoming_releases")
+        limit = max(1, min(limit, MAX_DISCOGRAPHY))
+        return self._collections(
+            self._call("get_upcoming_releases", {"id": artist_id, "limit": limit}), "album", limit
+        )
 
     def get_music_videos(self, track: ExternalTrack, *, recording_id: str | None = None,
                          limit: int = 5) -> list[dict[str, Any]]:  # fmt: skip

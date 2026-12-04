@@ -850,3 +850,85 @@ Workflows, their immutable versions, the trigger index, the event intake, execut
 
 ### `backup_records` — Phase 10 (implemented, migration 0020)
 `id`, `kind` (`manual`/`scheduled`), `status` (`queued`/`running`/`completed`/`failed`), `filename` (in `SONARA_BACKUP_DIR`; never a path), `size_bytes`, `details jsonb` (table and row counts, what was included, migration revision), `error`, `created_by_id` FK users null, `created_at`, `started_at`, `finished_at`. Runs interrupted by a worker restart are marked failed after six hours.
+
+---
+
+## Sonara Collections — Phase 35 (migration 0060)
+
+Collections (spec §51) add catalog knowledge that **links to** the owned library, collections of requirements, shared recording matches and missing recordings. `artists`, `albums`, `tracks` and `audio_files` stay the only owned catalog: nothing external is inserted into them, and nothing here owns or deletes media. The migration also adds the permissions `collections.use` (roles admin, library_manager, user) and `collections.manage` (admin, library_manager), and the settings group `collections` in `system_settings`.
+
+Identity strings are built only by `services/collections/keys.py`: `identity_key` names an expected recording (`mbrec:<uuid>`, `isrc:<ISRC>`, `ext:<external recording>`, `comp:<composition>[:v=<slugs>]`, `pos:<edition>:<disc>:<position>`, `track:<track>`, or `sha:<sha256>` when too long); `requirement_key` is stable per collection (tracklist positions keep their `pos:` key). Foreign keys into `tracks`, `albums` and `artists` are `SET NULL` or `CASCADE` (scans prune orphans with raw SQL); duplicate merges and the editor's album and artist merges re-key them (`services/collections/merges.py`); removing a module's data removes its catalog references and its unreviewed recording matches.
+
+### Catalog
+
+**`release_groups`**: an album as a work (MusicBrainz release groups; other providers' editions grouped by folded title, artist and barcode).
+- `id`, `title`, `title_key` (folded, without edition decorations; indexed), `artist_id` (FK artists, set null) + `artist_name`, `musicbrainz_artist_id` (indexed), `musicbrainz_release_group_id` (unique where set).
+- `primary_type` (`album`, `single`, `ep`, `broadcast`, `other`; check), `secondary_types varchar[]` (provider words in lower case: `compilation`, `soundtrack`, `live`, `remix`…), `first_release_date` (`YYYY`, `YYYY-MM` or `YYYY-MM-DD`), `first_release_year`.
+- `provenance jsonb` (which provider said what), `user_overrides jsonb`, `verified_at`, `refreshed_at` (the last refresh that succeeded), timestamps. Index (`artist_id`, `first_release_year`).
+
+**`release_editions`**: one edition (release) of a group.
+- `id`, `release_group_id` (set null), `album_id` (FK albums, set null; **unique where set**: "this owned album is this edition"), `title`, `artist_name`, `edition_label` ("Deluxe Edition", a disambiguation), `edition_kinds varchar[]` (deluxe, expanded, anniversary, remastered, regional, explicit, clean, digital, physical, bonus, standard, original).
+- `status` (`official`, `promotion`, `bootleg`, `pseudo`, `withdrawn`, `cancelled`; check), `country`, `language`, `release_date`, `release_year`, `barcode` (indexed), `formats varchar[]`, `disc_count`, `track_count`, `artwork_url`, `musicbrainz_release_id` (unique where set).
+- `catalog_state` (`complete`: the whole tracklist is known; `partial`; `provisional`: only counts, such as an owned album's `total_tracks`; `error`: the last refresh failed and nothing was ever verified), `provenance jsonb`, `user_overrides jsonb`, `verified_at`, `refreshed_at`, timestamps.
+
+**`release_edition_tracks`**: a position on an edition's tracklist and the recording expected there.
+- `id`, `edition_id` (cascade), `disc_number` (default 1), `position` (1-based on its disc; unique with edition and disc), `number_text` ("A1"), `title`, `artist_name`, `length_ms`.
+- `isrc` (the first of `isrcs`, indexed), `isrcs varchar[]`, `musicbrainz_recording_id` (indexed), `musicbrainz_track_id` (the release-track id: tags sometimes store it as a recording id), `external_recording_id` (set null), `is_bonus`, `media_kind` (`audio`, `video`), `identity_key` (indexed), `created_at`.
+
+**`external_catalog_references`**: a provider's id for an artist, release group or release, with its refresh state (refreshed once however many people follow it; Sonara Watch will extend these rows).
+- Primary key (`provider`, `kind` — `artist`, `release_group`, `release` —, `external_id`). `provider` is a catalog provider id (`mod_<hash>` for modules).
+- What it names: `artist_id` (FK artists, set null; none for an artist only known from a service), `release_group_id` (cascade), `edition_id` (cascade); `name`, `url`.
+- `state` (`pending`, `ok`, `not_found`, `error`), `fetched_at` (last success), `last_attempt_at`, `next_refresh_at`, `etag`, `last_error`, `failures`, `created_at`. Index (`kind`, `next_refresh_at`) for the batched refresh (claimed with `FOR UPDATE SKIP LOCKED`).
+
+**`release_edition_stats`**: library-wide completeness of an edition or an owned album, updated incrementally.
+- `id`, `edition_id` (cascade; unique where set), `album_id` (cascade; unique where set; one of both required), `expected`, `owned`, `missing`, `unverified`, `quality_fail`, `playable`, `replicated`, `provisional`, `dirty` (partial index: due for recount), `computed_at`. Restricted people get counts computed for them (stored aggregates bypass content restrictions).
+
+### Matches and missing recordings
+
+**`recording_matches`**: an owned track proposed or confirmed as an expected recording; one row per (expected recording, track), shared by every collection, surviving refreshes.
+- `id`, `identity_key`, `external_recording_id` (set null), `edition_track_id` (set null), `track_id` (FK tracks, cascade; re-keyed on merges, a reviewed match winning). Unique (`identity_key`, `track_id`); index on `track_id`.
+- `state` (`verified`, `high_confidence`, `possible`, `conflicting`, `rejected`, `review`), `confidence` (0–1), `method`, `evidence jsonb`, `origin` (`auto`, `user`, `module`), `module_id`, `reviewed_by_id` (set null), `reviewed_at` (reviewed rows are never changed by automatic matching), timestamps. Partial index (`state`, `updated_at`) for the review queue.
+
+**`missing_recordings`**: an expected recording that isn't in the library; one row per identity (`identity_key` unique), shared by every collection and person, so acquisition is requested once.
+- What it is: `title`, `artist_name`, `release_title`, `length_ms`, `isrc`, `musicbrainz_recording_id` (both indexed; also used to find a row when the identity key differs), `external_recording_id`, `composition_id`, `artist_id`, `edition_id`, `edition_track_id` (all set null), `required_version`, `quality_constraint jsonb`.
+- `status` (`missing`, `searching`, `candidate_found`, `review`, `awaiting_approval`, `wishlisted`, `queued`, `acquiring`, `processing`, `verifying`, `completed`, `unavailable`, `temporarily_unavailable`, `failed`, `ignored`, `excluded`; check), `priority_score`, `priority_override`.
+- `source_candidates jsonb` (the wishlist's shape), `candidate_confidence`, `download_job_id` (set null), `resolved_track_id` (FK tracks, set null; re-keyed on merges), `resolved_at`.
+- `discovered_at`, `discovery_source`, `last_searched_at`, `next_retry_at`, `search_count`, `empty_searches`, `failure jsonb` (`{kind, message, at}`), `deferred_reason`, `decision` (`approved`, `rejected`, `ignored`, `restored`), `decided_by_id`, `decided_at`, timestamps.
+- `missing_original_records` stays the store of missing originals.
+
+### Collections
+
+**`collections`**: a collection definition (logical requirements, never a folder).
+- `id`, `owner_id` (FK users, cascade; null exactly for `scope = 'system'`, check), `created_by_id` (set null), `scope` (`personal`, `shared`, `system`), `kind` (`artist`, `release`, `release_group`, `recording_set`, `version_set`, `video_set`, `dynamic`, `custom`, or `module:<module id>:<key>`; check), `name`, `description`, `artwork_id` (set null), `artwork_url`.
+- Subject: `artist_id`, `album_id`, `release_group_id`, `edition_id` (the preferred edition) — all set null, indexed, re-keyed on merges; `definition jsonb` (validated per kind, `services/collections/definitions.py`).
+- `profile_id` (FK collection_profiles, set null), `monitoring` (`disabled`, `manual`, `selected`, `studio`, `existing`, `future`, `full`, `completionist`, `custom`; default `disabled`), `acquisition_mode` (`disabled`, `suggest`, `ask`, `wishlist`, `auto`; default `disabled`), `state` (`active`, `paused`, `archived`), `state_changed_at`, `origin` (`user`, `template`, `import`, `registry`, `flow`, `module`, `enrollment`), `needs_review`.
+- Cached statistics (the completeness service writes them): `eligible_count`, `satisfied_count`, `owned_count`, `playable_count`, `quality_ok_count`, `replicated_count`, `unverified_count`, `missing_count`, `excluded_count`, `stats jsonb` (the other measures), `provisional`, `stats_at`, `refreshed_at`, timestamps. Completion is satisfied / eligible; none eligible means "not applicable".
+- Deleting a collection removes it, its requirements and shares; its history stays (unlinked) and no media is touched.
+
+**`collection_shares`**: `id`, `collection_id` (cascade), exactly one of `user_id` (cascade) or `role_code` (FK roles.code, cascade on delete and update), `access` (`view`, `edit`), `created_at`. Partial unique indexes per (collection, user) and (collection, role).
+
+**`collection_requirements`**: one thing a collection needs.
+- `id`, `collection_id` (cascade), `requirement_key` (unique per collection), `identity_key` (indexed), `kind` (`recording`, `edition_track`, `composition`, `video`).
+- `edition_id`, `edition_track_id`, `external_recording_id`, `composition_id`, `track_id` (an owned recording chosen by hand), `artist_id` — all set null.
+- `title`, `artist_name`, `release_title`, `disc_number`, `position`, `length_ms`, `sort_key`; `version_constraint jsonb` (`{allowed: [slugs], substitution}`), `quality_constraint jsonb`.
+- `state` (`eligible`, `excluded`, `ignored`), `exclusion_reason`, `state_changed_at`, `decided_by_id`; `satisfaction` (`owned`, `owned_quality_fail`, `unverified`, `missing`), `satisfied_track_id` (set null; re-keyed on merges), `satisfied_at`, `match_id` (FK recording_matches, set null), `playable`, `replicated`, `missing_recording_id` (set null), `priority_override`, `source` (`catalog`, `user`, `rule`, `import`, `module`, `flow`), `checked_at`, timestamps.
+- Indexes: (`collection_id`, `state`, `satisfaction`), `satisfied_track_id`, `track_id`, `missing_recording_id`, `edition_id`.
+
+**`collection_profiles`**: reusable monitoring profiles. `id`, `owner_id` (cascade; null exactly for `scope = 'system'`), `created_by_id`, `scope` (`personal`, `system`), `name`, `description`, `settings jsonb` (validated by the profiles service; never credentials or storage secrets), `official_key` (unique where set: the read-only official examples), `origin` (`user`, `official`, `template`, `import`, `registry`), `needs_review`, `reviewed_at`, timestamps.
+
+**`collection_history`**: `id`, `collection_id` (set null: rows outlive the collection, its name kept in `details`), `user_id` (whose history, cascade), `actor_id` (set null; null = Sonara), `action`, `verified` (milestones count only verified events), `count` (bursts merged), `details jsonb` (ids, names and counts; never paths, keys or URLs), timestamps. Indexes per collection, person and action by time.
+
+**`collection_milestones`**: `id`, `user_id` (cascade), `code` (unique per person), `collection_id` (set null), `history_id` (set null), `details jsonb`, `achieved_at`.
+
+**`collection_jobs`**: durable Collections jobs (Celery carries the id).
+- `id`, `kind` (`scan`, `refresh`, `preview`, `complete`, `replicate`, `report`, `import`, `export`, `cleanup_preview`, `cleanup`, `reconcile`), `collection_id` (cascade), `created_by_id` (set null), `state` (`queued`, `running`, `ready` — a preview waiting for confirmation —, `completed`, `failed`, `cancelled`).
+- `job_key` (unique while queued, running or ready: asking twice returns the same job), `progress`, `params jsonb`, `result jsonb`, `origin jsonb` (the Sonara Flow step that started it), `attempts`, `next_attempt_at`, `worker_id`, `heartbeat_at`, `error`, `expires_at`, `created_at`, `started_at`, `finished_at`, `updated_at`. The scheduler requeues jobs whose worker stopped and cancels previews nobody confirmed.
+
+### Columns on existing tables
+
+- **`albums`**: `release_group_id` (FK release_groups, set null; indexed), `edition_label`, `release_status`, `release_country`, `barcode`; an index on `musicbrainz_release_group_id`. The `album_type` check now allows `remix` (enrichment and the metadata editor produce it; before, saving it failed). Downgrading turns `remix` albums into `other`.
+- **`tracks.collections_checked_at`**: null means the batched `collections.reconcile` pass hasn't checked the track against expected recordings since it arrived or its identity changed (partial index where null). Existing tracks are set to the migration time; new ones start null.
+- **`external_recordings.musicbrainz_recording_id`** (indexed), filled from `external_recording_identifiers` of provider `musicbrainz` or `listenbrainz`.
+- **`followed_artists`**: following is monitoring with a mode. `monitoring` (as `collections.monitoring`, default `disabled`: every existing follow keeps today's behaviour), `profile_id` (set null), `collection_id` (set null), `musicbrainz_artist_id` (unique per person where set; filled for follows of library artists that have one, the oldest follow per person and artist), `release_types varchar[]`, `monitor_existing`, `monitor_future`, `monitor_alternatives`, `monitor_videos`, `acquisition_mode` (default `disabled`), `monitoring_started_at`, `monitoring_paused_at`. Partial index on `artist_id` where monitored.
+- **`discovery_wishlist.missing_recording_id`** (FK missing_recordings, set null; indexed): the shared missing recording an entry asks for. Its `origin` may be `collection`.
+- **`download_jobs.origin jsonb`**: who asked beyond the person (`{"kind": "collection", "collection_id", "missing_recording_id"}`, and for Sonara Flow the step's `execution_id`, `workflow_id`, `correlation_id`, `depth`, `ancestry`, `test`), so completion events run inside the Flow origin.

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
+from typing import Any
 
 from sqlalchemy import (
     BigInteger,
@@ -17,6 +18,7 @@ from sqlalchemy import (
     func,
     text,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from sonara.db.base import Base, UUIDPrimaryKey
@@ -103,6 +105,10 @@ class DownloadJob(UUIDPrimaryKey, Base):
     result_video_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("music_videos.id", ondelete="SET NULL")
     )
+    # Phase 35 (migration 0060): who asked, beyond the person: {"kind": "collection" | "flow" | …, "collection_id",
+    # "missing_recording_id"} and, for Sonara Flow, the step's origin (execution_id, workflow_id, correlation_id,
+    # depth, ancestry, test), so completion events run inside it and Flow's chain limits apply.
+    origin: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     created_at: Mapped[datetime] = mapped_column(server_default=func.now(), nullable=False)
     started_at: Mapped[datetime | None]
     finished_at: Mapped[datetime | None]

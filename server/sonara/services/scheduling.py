@@ -31,6 +31,7 @@ def system_schedules(db: Session) -> list[SystemSchedule]:
         AnalysisSettings,
         BackgroundSettings,
         BackupSettings,
+        CollectionSettings,
         InboxSettings,
         LibrarySettings,
         LyricsSettings,
@@ -53,6 +54,7 @@ def system_schedules(db: Session) -> list[SystemSchedule]:
     video = get_group(db, "videos", VideoSettings)
     versions = get_group(db, "versions", VersionSettings)
     storage_cache = get_group(db, "storage_cache", StorageCacheSettings)
+    collections = get_group(db, "collections", CollectionSettings)
     # the cache's prefetch runs every prefetch_interval_minutes; without prefetch, cleanup and reconcile run hourly
     cache_interval = storage_cache.prefetch_interval_minutes * 60 if storage_cache.prefetch else 3600
     inbox_interval = {"continuous": 60, "every_5_minutes": 300, "hourly": 3600, "daily": 86400}.get(
@@ -105,6 +107,22 @@ def system_schedules(db: Session) -> list[SystemSchedule]:
         SystemSchedule(
             "library.scan_scheduled", background.scan_interval_minutes * 60, enabled=background.scan_enabled
         ),
+        # Sonara Collections (Phase 35): one batched pass each; off with the settings that turn their work on, and a
+        # single indexed lookup per run while nothing is monitored or no collection exists
+        SystemSchedule(
+            "collections.catalog_refresh", 600, enabled=collections.enabled and collections.monitoring_enabled
+        ),
+        SystemSchedule("collections.reconcile", 600, enabled=collections.enabled),
+        SystemSchedule(
+            "collections.acquire", 900, enabled=collections.enabled and collections.auto_acquire_enabled
+        ),
+        SystemSchedule(
+            "collections.enroll", 86400, enabled=collections.enabled and collections.enrollment_enabled
+        ),
+        SystemSchedule(
+            "collections.digest", 3600, enabled=collections.enabled and collections.digest_frequency != "off"
+        ),
+        SystemSchedule("collections.cleanup", 86400),
     ]
 
 

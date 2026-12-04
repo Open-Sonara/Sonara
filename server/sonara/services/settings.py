@@ -1131,6 +1131,84 @@ class FlowSettings(_Group):
     history_days: int = Field(default=30, ge=1, le=365)
 
 
+class CollectionPriorityWeights(BaseModel):
+    """Points added to (or taken from) a missing recording's acquisition priority (§51.19). ``age_per_day`` is added
+    for every day a recording has waited, so lower-priority recordings are never starved."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    explicit_request: int = Field(default=50, ge=-100, le=100)
+    favorite_artist: int = Field(default=30, ge=-100, le=100)
+    almost_complete: int = Field(default=25, ge=-100, le=100)  # the release is at least 90 % complete
+    wishlist: int = Field(default=20, ge=-100, le=100)
+    missing_original: int = Field(default=15, ge=-100, le=100)
+    frequently_played_artist: int = Field(default=15, ge=-100, le=100)
+    frequently_played_release: int = Field(default=10, ge=-100, le=100)
+    recent_release: int = Field(default=10, ge=-100, le=100)
+    collection_importance: int = Field(default=10, ge=-100, le=100)
+    high_confidence: int = Field(default=10, ge=-100, le=100)
+    source_available: int = Field(default=5, ge=-100, le=100)
+    large_file: int = Field(default=-10, ge=-100, le=100)  # music videos and other large downloads
+    low_storage: int = Field(default=-15, ge=-100, le=100)
+    low_bandwidth: int = Field(default=-10, ge=-100, le=100)
+    age_per_day: int = Field(default=1, ge=0, le=20)
+
+
+class CollectionSettings(_Group):
+    """Sonara Collections (Phase 35). Everything that acts on its own is off by default: monitoring (catalog refreshes
+    of monitored artists and releases), automatic acquisition and automatic enrollment. With ``enabled`` off nobody
+    can create collections and no Collections background work runs (existing collections stay readable).
+
+    Catalog requests (MusicBrainz allows one per second for the whole server) are capped per run and per day;
+    ``refresh_interval_hours`` is how long a monitored artist's or release's catalog stays fresh. Limits apply on
+    top of the acquisition engine's and Sonara Storage's own (they never replace them): per server and per person
+    for automatic acquisitions, per person for monitored artists and releases, per collection for requirements.
+    0 means "no extra limit" only where noted. ``confirm_over_requirements`` / ``confirm_over_gb``: completion
+    previews above these need explicit confirmation. ``digest_frequency`` is the default for people who didn't
+    choose. History is kept ``history_days``."""
+
+    enabled: bool = True
+    monitoring_enabled: bool = False
+    auto_acquire_enabled: bool = False
+    enrollment_enabled: bool = False
+    refresh_interval_hours: int = Field(default=168, ge=6, le=24 * 90)
+    catalog_requests_per_run: int = Field(default=60, ge=1, le=3600)
+    catalog_requests_per_day: int = Field(default=2000, ge=0, le=86_400)
+    max_collections_per_user: int = Field(default=200, ge=1, le=10_000)
+    max_monitored_artists_per_user: int = Field(default=50, ge=0, le=10_000)
+    max_monitored_releases_per_user: int = Field(default=200, ge=0, le=100_000)
+    max_requirements_per_collection: int = Field(default=5000, ge=10, le=100_000)
+    max_auto_acquisitions_per_day: int = Field(default=25, ge=0, le=10_000)  # server-wide
+    max_auto_acquisitions_per_week: int = Field(default=100, ge=0, le=50_000)
+    max_auto_acquisitions_per_user_day: int = Field(default=10, ge=0, le=10_000)
+    max_auto_acquisitions_per_user_week: int = Field(default=40, ge=0, le=50_000)
+    max_concurrent_acquisitions: int = Field(default=2, ge=1, le=32)
+    max_storage_gb: int = Field(default=25, ge=0, le=1_000_000)  # 0: no extra limit
+    max_video_storage_gb: int = Field(default=10, ge=0, le=1_000_000)  # 0: no extra limit
+    max_download_mbps: int = Field(default=0, ge=0, le=10_000)  # 0: no limit
+    max_versions_per_composition: int = Field(default=3, ge=1, le=50)
+    min_free_space_gb: int = Field(default=20, ge=0, le=100_000)
+    min_cloud_free_gb: int = Field(default=0, ge=0, le=1_000_000)
+    min_match_confidence: float = Field(default=0.9, ge=0.5, le=1.0)
+    priority_weights: CollectionPriorityWeights = Field(default_factory=CollectionPriorityWeights)
+    confirm_over_requirements: int = Field(default=50, ge=1, le=100_000)
+    confirm_over_gb: int = Field(default=5, ge=0, le=100_000)
+    digest_frequency: Literal["off", "daily", "weekly"] = "daily"
+    history_days: int = Field(default=365, ge=30, le=3650)
+
+    @model_validator(mode="after")
+    def _person_within_server(self) -> CollectionSettings:
+        if self.max_auto_acquisitions_per_user_day > self.max_auto_acquisitions_per_day:
+            raise ValueError("max_auto_acquisitions_per_user_day can't exceed max_auto_acquisitions_per_day")
+        if self.max_auto_acquisitions_per_user_week > self.max_auto_acquisitions_per_week:
+            raise ValueError(
+                "max_auto_acquisitions_per_user_week can't exceed max_auto_acquisitions_per_week"
+            )
+        if self.max_auto_acquisitions_per_day > self.max_auto_acquisitions_per_week:
+            raise ValueError("max_auto_acquisitions_per_day can't exceed max_auto_acquisitions_per_week")
+        return self
+
+
 class ServiceKeyStore(_Group):
     """API keys for other services saved in Settings → Integrations (internal; see ``services.service_keys``).
     ``values`` holds ids and other non-secret values, ``secrets`` Fernet tokens of the secret ones."""
@@ -1189,6 +1267,7 @@ GROUPS: dict[str, type[_Group]] = {
     "compilations": CompilationSettings,
     "discovery": DiscoverySettings,
     "flow": FlowSettings,
+    "collections": CollectionSettings,
     "subscriptions": SubscriptionSettings,
     "storage": StorageSettings,
     "storage_cache": StorageCacheSettings,

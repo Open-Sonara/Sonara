@@ -28,7 +28,11 @@ QUEUES = ("interactive", "default", "acquisition", "analysis", "flow")
 
 def create_celery() -> Celery:
     settings = get_settings()
-    app = Celery("sonara", broker=settings.redis_url, include=["sonara.worker.tasks"])
+    app = Celery(
+        "sonara",
+        broker=settings.redis_url,
+        include=["sonara.worker.tasks", "sonara.worker.tasks_collections"],
+    )
     app.conf.update(
         task_default_queue="default",
         task_queues=[Queue(name) for name in QUEUES],

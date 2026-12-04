@@ -30,6 +30,11 @@ class Capability(StrEnum):
     HISTORY_IMPORT = "history_import"
     OAUTH = "oauth"
     TRACKLISTS = "tracklists"  # tracklists (chapters) of long recordings, for the compilation importer
+    # Phase 35 (Sonara Collections): catalog work. Catalog availability is never permission to download.
+    ARTIST_DISCOGRAPHY = "artist_discography"  # an artist's releases (release groups, or albums as editions)
+    RELEASE_GROUPS = "release_groups"  # a release group and its editions
+    RELEASE_TRACKLISTS = "release_tracklists"  # an edition's full tracklist with disc numbers and positions
+    UPCOMING_RELEASES = "upcoming_releases"  # announced releases with a future date
 
 
 class ProviderError(Exception):
@@ -86,6 +91,10 @@ class ExternalTrack:
     url: str | None = None
     artwork_url: str | None = None
     preview_url: str | None = None
+    # Phase 35: the position on a release's tracklist (release_tracklists), and the MusicBrainz recording when known
+    disc_number: int | None = None
+    position: int | None = None
+    musicbrainz_recording_id: str | None = None
 
     def to_json(self) -> dict[str, Any]:
         return {f: getattr(self, f) for f in self.__slots__}
@@ -93,7 +102,8 @@ class ExternalTrack:
 
 @dataclass(slots=True)
 class ExternalCollection:
-    """An album, artist (top tracks) or playlist with its tracks."""
+    """An album, artist (top tracks) or playlist with its tracks. Phase 35: also a release group (``kind``
+    ``release_group``, ``editions`` listed) or a release (``kind`` ``album``) with what the catalog says about it."""
 
     provider: str
     kind: str
@@ -105,6 +115,25 @@ class ExternalCollection:
     artwork_url: str | None = None
     tracks: list[ExternalTrack] = field(default_factory=list)
     total: int | None = None
+    # Phase 35 (catalog work): dates are YYYY, YYYY-MM or YYYY-MM-DD; release_type is album, single, ep, broadcast
+    # or other; secondary_types use the provider's words in lower case (compilation, soundtrack, live, remix…);
+    # status is official, promotion, bootleg, pseudo, withdrawn or cancelled; country an ISO 3166 code
+    release_date: str | None = None
+    release_type: str | None = None
+    secondary_types: list[str] = field(default_factory=list)
+    status: str | None = None
+    country: str | None = None
+    barcode: str | None = None
+    release_group_id: str | None = None  # the provider's id of its release group, for a release
+    disc_count: int | None = None
+    edition_label: str | None = None  # "Deluxe Edition", a disambiguation
+    editions: list[ExternalCollection] = field(default_factory=list)  # a release group's editions (no tracks)
+
+    def to_json(self) -> dict[str, Any]:
+        out: dict[str, Any] = {f: getattr(self, f) for f in self.__slots__ if f not in ("tracks", "editions")}
+        out["tracks"] = [t.to_json() for t in self.tracks]
+        out["editions"] = [e.to_json() for e in self.editions]
+        return out
 
 
 class Provider:
@@ -180,6 +209,30 @@ class Provider:
                       artist: str | None) -> list[dict[str, Any]]:  # fmt: skip
         """Chapters (start, end, title, artist) of a long recording, from a link or its title."""
         raise self._unsupported("get_tracklist")
+
+    # --- Phase 35 (Sonara Collections): catalog work. Every call costs provider requests: callers budget them
+    # (settings group ``collections``) and store what they learn; nothing here is called while serving a page.
+
+    def get_artist_discography(self, artist_id: str, *, release_types: list[str] | None = None,
+                               limit: int = 100, offset: int = 0) -> list[ExternalCollection]:  # fmt: skip
+        """An artist's releases (``artist_discography``): release groups (``kind`` ``release_group``) where the service
+        has them, otherwise releases (``kind`` ``album``, each its own edition), without tracks. ``release_types``
+        filters by ``release_type`` / ``secondary_types``; paged with ``limit`` and ``offset``."""
+        raise self._unsupported("get_artist_discography")
+
+    def get_release_group(self, group_id: str) -> ExternalCollection:
+        """A release group with its editions in ``editions`` (``release_groups``), without tracklists."""
+        raise self._unsupported("get_release_group")
+
+    def get_release(self, release_id: str) -> ExternalCollection:
+        """An edition with its whole tracklist (``release_tracklists``): every track has ``disc_number`` and
+        ``position``, and ISRCs and MusicBrainz recording ids where the service knows them."""
+        raise self._unsupported("get_release")
+
+    def get_upcoming_releases(self, artist_id: str, *, limit: int = 50) -> list[ExternalCollection]:
+        """Releases of an artist announced with a future date (``upcoming_releases``), without tracks. Announced
+        releases are never treated as available recordings."""
+        raise self._unsupported("get_upcoming_releases")
 
     def resolve_playback(self, track_id: str) -> str:
         raise self._unsupported("resolve_playback")

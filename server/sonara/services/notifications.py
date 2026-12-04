@@ -69,6 +69,13 @@ CATEGORIES: dict[str, Category] = {
             "Approvals your workflows ask for, their messages, and workflows that were suspended.",
         ),
         Category(
+            "collections",
+            "Collections",
+            "New releases of artists you monitor, completed albums and collections, missing recordings found, "
+            "collections waiting for your review, and monitoring that was paused.",
+            "collections.use",
+        ),
+        Category(
             "account",
             "Account and security",
             "New sign-ins, password and two-factor changes, and webhooks that stopped working.",

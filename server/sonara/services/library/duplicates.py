@@ -717,6 +717,11 @@ def merge_track_into(db: Session, source_id: uuid.UUID, target_id: uuid.UUID, *,
     ]
     for statement in statements:
         db.execute(text(statement), params)
+    from sonara.services.collections import merges as collection_merges
+
+    collection_merges.on_track_merge(
+        db, source_id, target_id
+    )  # Phase 35: matches, requirements, missing recordings
     db.execute(
         delete(MetadataLock).where(MetadataLock.entity_type == "track", MetadataLock.entity_id == source_id)
     )

@@ -31,6 +31,7 @@ _GROUP_PERMISSIONS = {
     "compilations": "library.manage",
     "discovery": "acquisition.manage",
     "flow": "flow.manage",
+    "collections": "acquisition.manage",
     "storage": "storage.manage",
     "storage_cache": "storage.manage",
     "storage_budget": "storage.manage",
@@ -136,6 +137,7 @@ def put_one(
         "inbox",
         "storage_cache",
         "storage_streaming",
+        "collections",
     ):
         scheduling.ensure_system_schedules(db)
     if group == "maintenance":

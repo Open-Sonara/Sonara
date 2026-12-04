@@ -109,6 +109,13 @@ DESTINATIONS: tuple[Destination, ...] = (
         "library.view",
         "Versions whose original isn't in the library.",
     ),
+    Destination(
+        "collections",
+        "Collections",
+        "library",
+        "collections.use",
+        "Albums, discographies and recording sets you're completing.",
+    ),
     # Settings (always the user's own)
     Destination("settings-playback", "Playback", "settings"),
     Destination("settings-appearance", "Appearance", "settings"),

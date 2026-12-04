@@ -174,6 +174,28 @@ HOOK_EVENTS: dict[str, tuple[str, str]] = {
     "storage.abnormal_usage_detected": ("system", "library:read"),
     "storage.user_quota_exhausted": ("system", "library:read"),
     "storage.variant_generated": ("system", "library:read"),
+    # Phase 35 (Sonara Collections): a person's collections (user; system collections emit without a person),
+    # monitoring, catalog discoveries, owned-album completeness, and album and artist favorites
+    "collection.created": ("user", "library:read"),
+    "collection.updated": ("user", "library:read"),
+    "collection.completed": ("user", "library:read"),
+    "collection.incomplete": ("user", "library:read"),
+    "collection.archived": ("user", "library:read"),
+    "collection.threshold_reached": ("user", "library:read"),
+    "collection.quota_reached": ("user", "library:read"),
+    "collection.requirement_discovered": ("user", "library:read"),
+    "collection.requirement_satisfied": ("user", "library:read"),
+    "collection.requirement_unavailable": ("user", "library:read"),
+    "collection.review_required": ("user", "library:read"),
+    "artist.monitoring_enabled": ("user", "library:read"),
+    "artist.monitoring_disabled": ("user", "library:read"),
+    "artist.discography_updated": ("system", "library:read"),
+    "release.discovered": ("system", "library:read"),
+    "release.edition_discovered": ("system", "library:read"),
+    "album.completed": ("system", "library:read"),
+    "album.incomplete": ("system", "library:read"),
+    "album.liked": ("user", "library:read"),
+    "artist.liked": ("user", "library:read"),
 }
 
 THEME_COLORS = frozenset({"background", "surface", "surface_alt", "text", "text_muted", "accent", "accent_text",
@@ -226,7 +248,9 @@ COMPONENT_HEIGHT = (40, 1200, 160)  # minimum, maximum, default (embeds)
 REFRESH_S = (30, 86400, 300)  # minimum, maximum, default
 ASSET_PATH = r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,80}(/[A-Za-z0-9][A-Za-z0-9_.-]{0,80}){0,3}$"
 PROVIDER_CAPABILITIES = ("track_search", "album_search", "artist_search", "playlist_import", "catalog_metadata",
-                         "artwork", "music_videos", "audio_previews", "recommendations", "tracklists")  # fmt: skip
+                         "artwork", "music_videos", "audio_previews", "recommendations", "tracklists",
+                         # Phase 35 (Sonara Collections): catalog work
+                         "artist_discography", "release_groups", "release_tracklists", "upcoming_releases")  # fmt: skip
 CONFIG_KEY = r"^[a-z][a-z0-9_]{0,39}$"
 MAX_CONFIG_FIELDS = 40
 NETWORK_NOTE = ("Sonara can't enforce this: it doesn't run modules. Limit the module's network access where it runs "
