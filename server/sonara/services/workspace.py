@@ -49,7 +49,8 @@ MAX_PINS = 50
 MAX_LAYOUTS = 20
 MAX_DIVIDERS = 100
 KEY = re.compile(
-    r"^(?:liked|wishlist|(?:playlist|folder|album|artist|genre|divider):[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-"
+    r"^(?:liked|wishlist|(?:playlist|folder|album|artist|genre|divider|collection):[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-"
+    r"[0-9a-f]{4}-"
     r"[0-9a-f]{12}|page:[a-z0-9-]{1,40}|module:[a-z0-9._-]{1,64}:[a-z0-9._-]{1,40})$"
 )
 FILTERS = ("all", "playlists", "albums", "artists", "genres", "folders", "downloads", "smart")
@@ -292,10 +293,32 @@ class TopNavPanel(_Strict):
     show_device_indicator: bool = True
 
 
+# Phase 35 (B5): the Collections dashboard's widgets, in the order shown; ``hidden`` ones aren't shown.
+COLLECTION_WIDGETS = ("counters", "recently_completed", "recently_discovered", "active_jobs", "milestones")
+
+
+class CollectionsDashboardPanel(_Strict):
+    widgets: list[str] = Field(
+        default_factory=lambda: list(COLLECTION_WIDGETS), max_length=len(COLLECTION_WIDGETS)
+    )
+    hidden: list[str] = Field(default_factory=list, max_length=len(COLLECTION_WIDGETS))
+
+    @field_validator("widgets", "hidden")
+    @classmethod
+    def _known(cls, value: list[str]) -> list[str]:
+        unknown = [w for w in value if w not in COLLECTION_WIDGETS]
+        if unknown:
+            raise ValueError(f"unknown widgets: {', '.join(unknown)}")
+        if len(set(value)) != len(value):
+            raise ValueError("widgets must not repeat")
+        return value
+
+
 PANELS: dict[str, type[_Strict]] = {
     "library": LibraryPanel,
     "mobile_nav": MobileNavPanel,
     "top_nav": TopNavPanel,
+    "collections_dashboard": CollectionsDashboardPanel,
 }
 
 
@@ -716,6 +739,23 @@ def _collect(db: Session, user: User) -> list[Item]:
                           description=dest.description or None, destination=dest, added_at=rows[key].created_at,
                           actions=["pin", "remove", "open"], _default=8000 + n))  # fmt: skip
 
+    # Phase 35 (B5): collections added to the library (pinned from a collection's page) that the user can still see
+    collection_keys = {_key_id(k): r for k, r in rows.items() if k.startswith("collection:") and r.added}
+    if collection_keys:
+        from sonara.models import Collection
+        from sonara.services.collections import access as collection_access
+
+        visible_collections = db.scalars(
+            select(Collection).where(
+                Collection.id.in_(list(collection_keys)), collection_access.visible(user)
+            )
+        )
+        for n, collection in enumerate(sorted(visible_collections, key=lambda c: c.name.casefold())):
+            items.append(Item(key=f"collection:{collection.id}", kind="collection", id=collection.id, title=collection.name,
+                              subtitle="Collection", description=collection.description, artwork_url=collection.artwork_url,
+                              added_at=collection_keys[collection.id].created_at, actions=["pin", "remove", "open"],
+                              _default=8500 + n))  # fmt: skip
+
     from sonara.models import WishlistItem
 
     open_items = db.scalar(select(func.count()).where(WishlistItem.user_id == user.id,
@@ -1023,6 +1063,15 @@ def add(db: Session, user: User, key: str) -> None:
     elif kind == "wishlist":
         row = _row(db, user, key)
         row.added, row.hidden = True, False
+    elif kind == "collection":  # Phase 35 (B5)
+        from sonara.models import Collection
+        from sonara.services.collections import access as collection_access
+
+        collection = db.get(Collection, _key_id(key))
+        if collection is None or collection_access.access(db, user, collection) is None:
+            raise NotFound("Collection not found.")
+        row = _row(db, user, key)
+        row.added, row.hidden = True, False
     elif kind == "module":
         from sonara.services.modules import extensions
 
@@ -1086,7 +1135,7 @@ def remove(db: Session, user: User, key: str) -> None:
         db.execute(
             delete(UserSidebarItem).where(UserSidebarItem.user_id == user.id, UserSidebarItem.item_key == key)
         )
-    elif kind in ("genre", "page", "module", "divider"):
+    elif kind in ("genre", "page", "module", "divider", "collection"):
         db.execute(
             delete(UserSidebarItem).where(UserSidebarItem.user_id == user.id, UserSidebarItem.item_key == key)
         )

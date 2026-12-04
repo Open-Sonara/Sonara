@@ -350,6 +350,78 @@ def templates(db: Session) -> list[dict[str, Any]]:
     out.append({"name": "Workout Mix", "description": "High energy at workout tempos.", "sort": "random",
                 "rules": {"match": "all", "rules": [{"field": "energy", "op": "gt", "value": 0.7},
                                                     {"field": "bpm", "op": "between", "value": 115, "value2": 165}]}})  # fmt: skip
+    out.extend(collection_templates(db))
     for item in out:
         item.setdefault("sort_direction", "desc")
+    return out
+
+
+def collection_templates(db: Session) -> list[dict[str, Any]]:
+    """Phase 35 (§51.28): the official smart playlists over Sonara Collections. Each is offered only when the rule
+    fields it uses exist on this server and its rules validate (album completeness, album type, collections and cloud
+    copies come with the collection fields), so nothing that can't work is listed. Smart playlists hold library
+    tracks only, so recordings that aren't in the library never reach a queue. Offline copies live on each device,
+    so "Available Offline Collection" can't be a server-side smart playlist and isn't offered."""
+    from sonara.core.errors import ValidationFailed
+    from sonara.services.discovery import rules as rule_engine
+
+    year = utcnow().year
+    completion = rule_engine.FIELDS.get("album_completion")
+    scale = (
+        1.0
+        if completion is not None and completion.maximum is not None and completion.maximum <= 1
+        else 100.0
+    )
+
+    def cond(field: str, op: str, value: Any = None, value2: Any = None) -> dict[str, Any]:
+        out: dict[str, Any] = {"field": field, "op": op}
+        if value is not None:
+            out["value"] = value
+        if value2 is not None:
+            out["value2"] = value2
+        return out
+
+    candidates: list[dict[str, Any]] = [
+        {"name": "Recently Completed Albums", "sort": "added",
+         "description": "Tracks added in the last 30 days to albums you now own completely.",
+         "rules": [cond("album_complete", "eq", True), cond("added", "in_last", 30)]},
+        {"name": "Almost Complete Albums", "sort": "album", "sort_direction": "asc",
+         "description": "Albums you own at least three quarters of, but not all.",
+         "rules": [cond("album_completion", "between", 0.75 * scale, 0.99 * scale), cond("album_complete", "eq", False)]},
+        {"name": "Recently Acquired Missing Songs", "sort": "added",
+         "description": "Recordings added in the last 30 days that one of your collections wanted.",
+         "rules": [cond("collection", "not_empty"), cond("added", "in_last", 30)]},
+        {"name": "Original Recordings", "sort": "artist", "sort_direction": "asc",
+         "description": "Recordings marked as the original version of their song.",
+         "rules": [cond("version_type", "eq", "original")]},
+        {"name": "Favorite Artists' Discographies", "sort": "year", "sort_direction": "asc",
+         "description": "Everything in the library by artists you liked, oldest release first.",
+         "rules": [cond("artist_liked", "eq", True)]},
+        {"name": "Newly Released Music", "sort": "added",
+         "description": f"Music released in {year - 1} or {year}.",
+         "rules": [cond("year", "between", year - 1, year)]},
+        {"name": "Exclusive Bonus Tracks", "sort": "album", "sort_direction": "asc",
+         "description": "Bonus tracks that only some editions of an album have.",
+         "rules": [cond("bonus_track", "eq", True)]},
+        {"name": "Alternative Versions Collection", "sort": "random",
+         "description": "Covers, remixes, live recordings and other versions.",
+         "rules": [cond("version_type", "not_empty")]},
+        {"name": "Complete Soundtracks", "sort": "album", "sort_direction": "asc",
+         "description": "Soundtrack albums you own completely.",
+         "rules": [cond("album_type", "eq", "soundtrack"), cond("album_complete", "eq", True)]},
+        {"name": "Available Cloud Collection", "sort": "added",
+         "description": "Recordings with a verified copy on cloud storage.",
+         "rules": [cond("cloud_replica", "eq", True)]},
+    ]  # fmt: skip
+    out = []
+    for item in candidates:
+        tree = {"match": "all", "rules": item.pop("rules")}
+        if any(c["field"] not in rule_engine.FIELDS for c in tree["rules"]):
+            continue
+        try:
+            item["rules"] = rule_engine.validate(tree, db)
+        except ValidationFailed:
+            continue
+        item["collections"] = True
+        out.append(item)
     return out

@@ -210,7 +210,9 @@ def test_jobs_run_dedupe_and_reconcile(db: Session, client: TestClient, dispatch
     again, created_again = jobs.create(db, "report", collection=collection, user=owner, job_key="report:x")
     db.commit()
     assert created and not created_again and again.id == first.id
-    # without a handler (its builder hasn't built it): failed, not_supported
+    # without a handler (a kind nobody registered): failed, not_supported (B5 built "report": no handlers here)
+    monkeypatch.setattr(jobs, "_load_handlers", lambda: None)
+    monkeypatch.setattr(jobs, "_HANDLERS", {})
     assert jobs.run(first.id) == "failed"
     db.expire_all()
     failed = db.get(CollectionJob, first.id)

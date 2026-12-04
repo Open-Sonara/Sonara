@@ -786,13 +786,15 @@ def backup_folder_problem(db: Session, folder: str | None) -> str | None:
     return None
 
 
-def _back_up(db: Session, audio: AudioFile, root: LibraryRoot, base: Path, *, group: DuplicateGroup,
-             kept: Track, user: User | None) -> DuplicateBackup:  # fmt: skip
-    """Move a merged copy into the backup folder (``base/date/library/its path``) and remember where it was."""
+def _back_up(db: Session, audio: AudioFile, root: LibraryRoot, base: Path, *, group: DuplicateGroup | None,
+             kept: Track, user: User | None, reason: str = "duplicate_merge") -> DuplicateBackup:  # fmt: skip
+    """Move a merged copy into the backup folder (``base/date/library/its path``) and remember where it was.
+    Phase 35: Sonara Collections' confirmed media cleanup moves files here too (no group; ``kept`` is the track the
+    file belonged to), so they're restorable the same way."""
     from sonara.services.storage import media
 
     if media.is_remote_root(root):
-        return _back_up_remote(db, audio, root, base, group=group, kept=kept, user=user)
+        return _back_up_remote(db, audio, root, base, group=group, kept=kept, user=user, reason=reason)
     path = safe_join(Path(root.path), audio.relative_path)
     stamp = datetime.now().strftime("%Y%m%d")
     destination = safe_join(
@@ -811,7 +813,8 @@ def _back_up(db: Session, audio: AudioFile, root: LibraryRoot, base: Path, *, gr
         )
     except ValueError:
         remote = None
-    backup = DuplicateBackup(group_id=group.id, track_id=kept.id, library_root_id=root.id, root_name=root.name[:200],
+    backup = DuplicateBackup(group_id=group.id if group else None, track_id=kept.id, library_root_id=root.id,
+                             root_name=root.name[:200],
                              relative_path=audio.relative_path, backup_path=remote[1] if remote else str(destination),
                              title=kept.title[:500], artist=_artist_name(db, kept)[:500], size_bytes=audio.size_bytes,
                              moved_by_id=user.id if user else None,
@@ -821,8 +824,8 @@ def _back_up(db: Session, audio: AudioFile, root: LibraryRoot, base: Path, *, gr
     return backup
 
 
-def _back_up_remote(db: Session, audio: AudioFile, root: LibraryRoot, base: Path, *, group: DuplicateGroup,
-                    kept: Track, user: User | None) -> DuplicateBackup:  # fmt: skip
+def _back_up_remote(db: Session, audio: AudioFile, root: LibraryRoot, base: Path, *, group: DuplicateGroup | None,
+                    kept: Track, user: User | None, reason: str = "duplicate_merge") -> DuplicateBackup:  # fmt: skip
     """Phase 31: a merged copy in a remote library. Storage routing chooses where archived files go
     (``storage.routing.choose_location(content_type="archived")``; none means the backup folder, as for folder
     libraries). The copy there is verified before the object leaves the library."""
@@ -839,7 +842,7 @@ def _back_up_remote(db: Session, audio: AudioFile, root: LibraryRoot, base: Path
     context = storage_routing.context_for(db, audio)
     context.content_type = "archived"
     location = storage_routing.choose_location(db, context, default=None)
-    common = {"group_id": group.id, "track_id": kept.id, "library_root_id": root.id, "root_name": root.name[:200],
+    common = {"group_id": group.id if group else None, "track_id": kept.id, "library_root_id": root.id, "root_name": root.name[:200],
               "relative_path": audio.relative_path, "title": kept.title[:500],
               "artist": _artist_name(db, kept)[:500], "size_bytes": audio.size_bytes,
               "moved_by_id": user.id if user else None}  # fmt: skip
@@ -856,7 +859,7 @@ def _back_up_remote(db: Session, audio: AudioFile, root: LibraryRoot, base: Path
                      sha256=audio.content_hash, if_none_match=True)  # fmt: skip
         backup = DuplicateBackup(**common, backup_path=f"{location.name}: {key}",
                                  storage_location_id=location.id, object_key=key)  # fmt: skip
-    media.delete_primary(db, audio, actor=user, reason="duplicate_merge")
+    media.delete_primary(db, audio, actor=user, reason=reason)
     db.add(backup)
     return backup
 

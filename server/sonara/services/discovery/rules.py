@@ -95,6 +95,8 @@ FIELDS: dict[str, FieldSpec] = {f.name: f for f in (
     FieldSpec("version_type", "Version type (cover, nightcore, live…)", "version", SET_OPS),
     FieldSpec("original_missing", "Original recording not in the library", "bool", ("eq",)),
     FieldSpec("composition_genre", "Song genre (the composition's, includes sub-genres)", "genre", SET_OPS),
+    # Phase 35 (B5): a performer of the track is an artist the playlist's owner liked
+    FieldSpec("artist_liked", "Artist you liked", "bool", ("eq",), personal=True),
 )}  # fmt: skip
 CODECS = ("flac", "alac", "wav", "aiff", "mp3", "aac", "opus", "vorbis", "wma", "ape", "wavpack")
 CAMELOT = tuple(f"{n}{m}" for n in range(1, 13) for m in ("A", "B"))
@@ -469,6 +471,11 @@ def _condition_sql(db: Session, c: dict[str, Any], user_id: uuid.UUID) -> Column
         liked = select(Favorite.entity_id).where(Favorite.user_id == user_id, Favorite.entity_type == "track",
                                                  Favorite.entity_id == Track.id).exists()  # fmt: skip
         return liked if value else ~liked
+    if name == "artist_liked":
+        by_liked = (select(TrackArtist.track_id)
+                    .join(Favorite, and_(Favorite.entity_type == "artist", Favorite.entity_id == TrackArtist.artist_id))
+                    .where(TrackArtist.track_id == Track.id, Favorite.user_id == user_id).exists())  # fmt: skip
+        return by_liked if value else ~by_liked
     if name == "added":
         return _date(Track.added_at, op, value)
     if name == "last_played":

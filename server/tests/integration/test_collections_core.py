@@ -294,10 +294,8 @@ def test_parts_not_built_yet_answer_not_supported(app: Any, people: dict[str, An
     admin: ApiClient = people["admin"]
     cid = admin.post(BASE, json={"kind": "custom", "name": "Later"}).json()["id"]
     for method, path in (("get", f"{BASE}/{cid}/requirements"), ("get", f"{BASE}/{cid}/statistics"),
-                         ("get", f"{BASE}/{cid}/history"), ("post", f"{BASE}/{cid}/scan"),
-                         ("get", f"{BASE}/{cid}/missing"), ("get", f"{BASE}/{cid}/listen"),
-                         ("get", "/api/v1/library/missing-recordings"), ("get", "/api/v1/collection-profiles"),
-                         ("get", "/api/v1/collections/overview")):  # fmt: skip
+                         ("post", f"{BASE}/{cid}/scan"), ("get", f"{BASE}/{cid}/missing"),
+                         ("get", "/api/v1/library/missing-recordings"), ("get", "/api/v1/collection-profiles")):  # fmt: skip
         r = getattr(admin, method)(path)
         assert r.status_code == 501, (path, r.status_code, r.text)
         assert r.json()["error"]["code"] == "not_supported"

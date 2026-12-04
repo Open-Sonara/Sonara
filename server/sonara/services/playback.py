@@ -81,7 +81,7 @@ def set_favorite(db: Session, user: User, entity_type: str, entity_id: uuid.UUID
                 Favorite.entity_id == entity_id,
             )
         )
-    if entity_type == "track":
+    if entity_type in ("track", "artist"):  # artist: smart playlists with "Artist you liked" (Phase 35)
         _listening_changed(db, user)
 
 
