@@ -217,7 +217,7 @@ def limit_acquisition(user: User | None, cfg: CollectionSettings, eff: dict[str,
     if acq.value in ("ask", "auto") and user is not None and not user.has_permission("acquisition.request"):
         acq = Setting("wishlist", acq.source, "acquisition_permission")
     elif acq.value == "auto" and not cfg.auto_acquire_enabled:
-        acq = Setting("wishlist", acq.source, "auto_acquire_disabled")
+        acq = Setting("ask", acq.source, "auto_acquire_disabled")  # as acquire.effective_mode lowers it
     eff["acquisition_mode"] = acq
 
 

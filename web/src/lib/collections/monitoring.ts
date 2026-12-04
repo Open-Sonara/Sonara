@@ -636,7 +636,7 @@ export function limitedText(reason: LimitedReason | null | undefined): string | 
     case "acquisition_permission":
       return "Lowered to Add to wishlist: your account can’t request downloads.";
     case "auto_acquire_disabled":
-      return "Lowered to Add to wishlist: automatic acquisition is off on this server.";
+      return "Lowered to Ask for approval: automatic acquisition is off on this server.";
     case "manual_mode":
       return "Lowered to Suggest only: manual monitoring never requests recordings.";
     default:

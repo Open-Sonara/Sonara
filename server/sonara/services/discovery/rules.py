@@ -540,7 +540,9 @@ def _collections_condition(
             Collection.scope == "system",
             and_(Collection.scope == "shared", Collection.id.in_(shared)),
         )
-        which = [] if op in ("empty", "not_empty") else [CollectionRequirement.collection_id == uuid.UUID(value)]
+        which = (
+            [] if op in ("empty", "not_empty") else [CollectionRequirement.collection_id == uuid.UUID(value)]
+        )
         member = select(CollectionRequirement.id).join(Collection, Collection.id == CollectionRequirement.collection_id).where(
             *which, CollectionRequirement.satisfied_track_id == Track.id,
             CollectionRequirement.state == "eligible", visible).exists()  # fmt: skip

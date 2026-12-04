@@ -82,7 +82,7 @@ def test_profiles_never_refresh_more_often_than_the_server() -> None:
     ("manual", "auto", ("acquisition.request",), True, "suggest", "manual_mode"),
     ("full", "auto", (), True, "wishlist", "acquisition_permission"),
     ("full", "ask", (), True, "wishlist", "acquisition_permission"),
-    ("full", "auto", ("acquisition.request",), False, "wishlist", "auto_acquire_disabled"),
+    ("full", "auto", ("acquisition.request",), False, "ask", "auto_acquire_disabled"),
     ("full", "auto", ("acquisition.request",), True, "auto", None),
     ("full", "wishlist", (), False, "wishlist", None),
 ])  # fmt: skip

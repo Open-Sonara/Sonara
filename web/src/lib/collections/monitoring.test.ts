@@ -122,7 +122,7 @@ describe("where settings come from", () => {
     expect(limitedText("auto_acquire_disabled")).toMatch(/automatic acquisition is off/);
     expect(limitedText("manual_mode")).toMatch(/Suggest only/);
     expect(limitedText("something_new")).toBe("Lowered by a server limit.");
-    expect(settingNote({ source: "library", limited: "auto_acquire_disabled" })).toBe("Your library default. Lowered to Add to wishlist: automatic acquisition is off on this server.");
+    expect(settingNote({ source: "library", limited: "auto_acquire_disabled" })).toBe("Your library default. Lowered to Ask for approval: automatic acquisition is off on this server.");
     expect(settingNote(undefined)).toBe("");
   });
 });

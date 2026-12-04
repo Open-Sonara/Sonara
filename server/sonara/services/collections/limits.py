@@ -133,7 +133,7 @@ def _caps(db: Session, user_id: uuid.UUID | None, collection_id: uuid.UUID | Non
         caps += [("daily_acquisitions", "user", cfg.max_auto_acquisitions_per_user_day, DAY, user_id, None),
                  ("weekly_acquisitions", "user", cfg.max_auto_acquisitions_per_user_week, WEEK, user_id, None)]  # fmt: skip
     profile = _profile_settings(db, collection_id)
-    per_collection = _positive_int(profile.get("max_acquisitions"))
+    per_collection = _positive_int(profile.get("max_acquisitions_per_week"))
     if per_collection is not None and collection_id is not None:
         caps.append(("weekly_acquisitions", "collection", per_collection, WEEK, None, collection_id))
     return caps
@@ -146,7 +146,7 @@ def _positive_int(value: object) -> int | None:
 
 
 def _profile_settings(db: Session, collection_id: uuid.UUID | None) -> dict[str, Any]:
-    """The collection's profile settings (``max_acquisitions``: automatic acquisitions a week; ``max_storage_gb``)."""
+    """The collection's profile settings (``max_acquisitions_per_week``, ``max_storage_gb``)."""
     if collection_id is None:
         return {}
     from sonara.models import Collection

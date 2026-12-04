@@ -604,6 +604,19 @@ def test_automatic_acquisition_respects_limits_and_the_shared_limiter(
               max_auto_acquisitions_per_user_day=5, max_auto_acquisitions_per_user_week=1)  # fmt: skip
     room = limits.acquisition_room(db, user_id=owner.id, collection_id=cid)
     assert room.allowed == 0 and room.reason == "weekly_acquisitions" and room.scope == "user"
+    # and the collection's profile caps its own week (the key a profile stores)
+    from sonara.models import CollectionProfile
+
+    _settings(admin, max_auto_acquisitions_per_user_week=5)
+    profile = CollectionProfile(
+        owner_id=owner.id, name="One a week", settings={"max_acquisitions_per_week": 1}
+    )
+    db.add(profile)
+    db.flush()
+    db.execute(Collection.__table__.update().where(Collection.id == cid).values(profile_id=profile.id))  # type: ignore[attr-defined]
+    db.commit()
+    room = limits.acquisition_room(db, user_id=owner.id, collection_id=cid)
+    assert room.allowed == 0 and room.reason == "weekly_acquisitions" and room.scope == "collection"
 
 
 def test_unavailable_storage_never_triggers_a_replacement(lib: dict[str, Any], db: Session, fake: FakeProvider,

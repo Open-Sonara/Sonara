@@ -71,7 +71,7 @@ function monitoring(over: Partial<ArtistMonitoring> = {}): ArtistMonitoring {
       future: setting(true, "mode"),
       alternatives: setting(false, "mode"),
       videos: setting(false, "mode"),
-      acquisition_mode: setting("wishlist", "profile", "auto_acquire_disabled"),
+      acquisition_mode: setting("ask", "profile", "auto_acquire_disabled"),
       notify: setting(true, "server"),
       refresh_interval_hours: setting(168, "server"),
     },
@@ -159,7 +159,7 @@ describe("Monitor button on an artist page", () => {
     const dialog = await screen.findByTestId("monitor-artist-dialog");
     expect(within(dialog).getByText(/Set for this artist/)).toBeInTheDocument();
     expect(within(dialog).getByText(/Your library default/)).toBeInTheDocument();
-    expect(within(dialog).getByText(/From profile Album Collector\. Lowered to Add to wishlist: automatic acquisition is off/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/From profile Album Collector\. Lowered to Ask for approval: automatic acquisition is off/)).toBeInTheDocument();
     expect(within(dialog).getAllByText(/From the mode/).length).toBeGreaterThanOrEqual(4);
     expect(within(dialog).getByText("3 of 50 monitored artists")).toBeInTheDocument();
     expect(within(dialog).getByTestId("monitor-catalog")).toHaveTextContent("12 releases known · 1 announced");

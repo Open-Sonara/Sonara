@@ -52,7 +52,7 @@ test.describe("Sonara Collections experience", () => {
       await page.getByTestId("collections-customize").click();
       const dialog = page.getByTestId("widgets-dialog");
       await noSeriousViolations(page, '[data-testid="widgets-dialog"]');
-      await dialog.getByLabel("Recently discovered releases").uncheck();
+      await dialog.getByRole("checkbox", { name: "Recently discovered releases" }).uncheck();
       await dialog.getByRole("button", { name: "Save" }).click();
       await expect(page.getByTestId("widget-recently_discovered")).toHaveCount(0);
       await page.reload();
@@ -166,7 +166,8 @@ test.describe("Sonara Collections experience", () => {
       await b.getByLabel("Username or email").fill(username);
       await b.getByLabel("Password", { exact: true }).fill(password);
       await b.getByRole("button", { name: "Sign in" }).click();
-      await expect(b.getByRole("heading", { level: 1 })).toBeVisible();
+      // the sign-in page has a heading too: wait for home's greeting, so the session cookie is set
+      await expect(b.getByRole("heading", { level: 1, name: /(Good (morning|afternoon|evening)|Up late|Welcome), / })).toBeVisible();
       const notes = (await (await b.request.get("/api/v1/notifications")).json()) as { items: { title: string; data: { collection_id?: string } }[] };
       expect(notes.items.some((n) => n.data.collection_id === id)).toBeTruthy();
       await b.goto(`/collections/${id}`);

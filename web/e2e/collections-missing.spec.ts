@@ -89,7 +89,8 @@ async function mockMissing(page: Page, items: Record<string, unknown>[], acted: 
         acted.push(`${parts[1]}:${parts[0]}`);
         return route.fulfill({ json: { id: parts[0], status: "queued", message: "Requested.", outcome: "requested", job_id: "j1" } });
       }
-      if (parts.length === 1 && method === "GET") {
+      // `/history` is the real one (the phone test checks the stack's own history)
+      if (parts.length === 1 && parts[0] !== "history" && method === "GET") {
         const found = items.find((i) => i.id === parts[0]) ?? items[0];
         return route.fulfill({
           json: {

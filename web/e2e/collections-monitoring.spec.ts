@@ -99,7 +99,8 @@ test.describe("Sonara Collections monitoring", () => {
       await form.getByTestId("profile-name").fill(name);
       await form.getByTestId("profile-mode").click();
       await page.getByRole("option", { name: "Studio albums" }).click();
-      await form.getByLabel("Karaoke").check();
+      // "Leave out" (the exclusion presets); "Versions to include" may list a Karaoke version type too
+      await form.getByTestId("profile-presets").getByLabel("Karaoke").check();
       await noSeriousViolations(page, '[data-testid="profile-dialog"]');
       const created = page.waitForResponse((r) => r.url().endsWith("/api/v1/collection-profiles") && r.request().method() === "POST");
       await form.getByTestId("profile-save").click();
