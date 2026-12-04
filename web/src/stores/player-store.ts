@@ -53,6 +53,16 @@ export interface PlayerActions {
     index: number,
     options: { positionSeconds: number; shuffle: boolean; repeat: RepeatMode; context: PlaybackContext | null },
   ) => void;
+  /**
+   * Takes a remembered queue (another device changed it) without touching playback: `tracks[keepAt]` is the song
+   * playing here, and the current entry stays in its place as it is, so the song plays on without loading again.
+   * Does nothing when `tracks[keepAt]` isn't the current song.
+   */
+  rebaseQueue: (
+    tracks: Track[],
+    keepAt: number,
+    options: { shuffle: boolean; repeat: RepeatMode; context: PlaybackContext | null },
+  ) => void;
   playNext: (tracks: Track | Track[]) => void;
   addToQueue: (tracks: Track | Track[]) => void;
   removeFromQueue: (uid: string) => void;
@@ -161,6 +171,15 @@ export const createPlayerStore = (random: () => number = Math.random) =>
             currentTime: time,
             seekRequest: time > 0 ? seekTo(time) : null,
           });
+        },
+
+        rebaseQueue: (tracks, keepAt, { shuffle, repeat, context }) => {
+          const { queue, index } = get();
+          const current = index >= 0 ? queue[index] : undefined;
+          if (!current || keepAt < 0 || keepAt >= tracks.length || tracks[keepAt].id !== current.track.id) return;
+          const entries = toEntries(tracks);
+          entries[keepAt] = current;
+          set({ queue: entries, baseOrder: entries.map((e) => e.uid), index: keepAt, shuffle, repeat, context });
         },
 
         playNext: (tracks) => {

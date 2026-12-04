@@ -30,18 +30,21 @@ export async function startRadio(kind: RadioKind, id: string, label: string): Pr
 /**
  * Keeps a radio station going: when the queue is within a few tracks of the
  * end, fetch more (excluding everything queued) and append. Stops once the
- * server has nothing new for this station.
+ * server has nothing new for this station. Only while this device plays: a
+ * device that only opened Sonara holds the station paused, and extending it
+ * there would save its copy over the queue of the device that plays.
  */
 export function RadioContinuation() {
   const context = usePlayerStore((s) => s.context);
   const index = usePlayerStore((s) => s.index);
   const length = usePlayerStore((s) => s.queue.length);
+  const isPlaying = usePlayerStore((s) => s.isPlaying);
   const pending = useRef(false);
   const exhausted = useRef<string | null>(null);
   const station = context?.type === "radio" ? context.id : null;
 
   useEffect(() => {
-    if (!station || !shouldExtendRadio({ context, index, length, pending: pending.current, exhausted: exhausted.current === station })) return;
+    if (!station || !isPlaying || !shouldExtendRadio({ context, index, length, pending: pending.current, exhausted: exhausted.current === station })) return;
     const parsed = parseRadioContext(context);
     if (!parsed) return;
     pending.current = true;
@@ -61,7 +64,7 @@ export function RadioContinuation() {
       .finally(() => {
         pending.current = false;
       });
-  }, [station, context, index, length]);
+  }, [station, context, index, length, isPlaying]);
 
   return null;
 }

@@ -89,6 +89,8 @@ interface Deck extends Fadable {
   /** The furthest position (seconds) this deck reached while playing its current source. Some browsers report
    *  currentTime 0 when an Ogg/Opus file ends, so "ended" can't be judged by currentTime alone. */
   reached: number;
+  /** The current source has played (a "playing" event since it was loaded). */
+  played: boolean;
   /** Phase 31: the source carries `proxy=1` (a direct stream from storage failed, so it plays through Sonara). */
   proxy: boolean;
   /** Phase 31: recoveries made for the entry in this deck (see lib/player/stream-recovery). */
@@ -154,7 +156,7 @@ export function AudioEngine() {
 
   useEffect(() => {
     if (!aRef.current || !bRef.current) return;
-    const decks: [Deck, Deck] = [aRef.current, bRef.current].map((el) => ({ el, uid: null, source: null, gain: null, norm: 1, fade: 1, fadeTimer: null, span: null, spanStop: false, reached: 0, proxy: false, recoveries: 0, recovering: false, trackId: null, eqDefault: null, eqSong: null, trim: null })) as [Deck, Deck];
+    const decks: [Deck, Deck] = [aRef.current, bRef.current].map((el) => ({ el, uid: null, source: null, gain: null, norm: 1, fade: 1, fadeTimer: null, span: null, spanStop: false, reached: 0, played: false, proxy: false, recoveries: 0, recovering: false, trackId: null, eqDefault: null, eqSong: null, trim: null })) as [Deck, Deck];
     let active = 0;
     const deck = () => decks[active];
     const idle = () => decks[1 - active];
@@ -373,6 +375,7 @@ export function AudioEngine() {
       d.span = spanOf(entry.track.segment);
       d.spanStop = false;
       d.reached = 0;
+      d.played = false;
       d.norm = normFor(entry);
       d.fade = fade;
       d.el.src = urlFor(entry, d.proxy, purpose);
@@ -385,6 +388,7 @@ export function AudioEngine() {
     const unload = (d: Deck) => {
       stopFade(d);
       d.uid = null;
+      d.played = false;
       d.trackId = null;
       applyDeckEq(d);
       d.span = null;
@@ -402,6 +406,7 @@ export function AudioEngine() {
     const release = (d: Deck) => {
       stopFade(d);
       d.uid = null;
+      d.played = false;
       d.fade = 1;
       d.span = null;
       d.recovering = false;
@@ -624,6 +629,17 @@ export function AudioEngine() {
       const after = store();
       if (deck() === d && d.el.ended && after.isPlaying && selectCurrentEntry(after)?.uid === d.uid) playSafely(d);
     };
+    /** Puts a deck that isn't playing back at the start of its song (of its span for a part of a compilation). */
+    const cueToStart = (d: Deck) => {
+      const start = d.span?.start ?? 0;
+      try {
+        d.el.currentTime = start;
+      } catch {
+        // not seekable: play() on an ended element starts from the beginning anyway
+      }
+      d.reached = start;
+      store().setProgress(0);
+    };
     /** A part of a compilation reached its end: stop before the next song in the file and move on. */
     const finishSpan = (d: Deck) => {
       if (d !== deck() || transitioning) return;
@@ -635,6 +651,14 @@ export function AudioEngine() {
     const onEnded = (d: Deck) => () => {
       if (d !== deck() || videoOwner) return;
       finishReport();
+      if (!d.played && !store().isPlaying) {
+        // The song reached its end without playing: a position restored at or past its end (another device's saved
+        // position, say), and a media element at its end fires "ended" even paused. Nobody pressed play, so don't
+        // move on and start the next song by itself (the device playing for the account would stop for it): stay
+        // paused, back at the start of the song.
+        cueToStart(d);
+        return;
+      }
       if (endedWithoutPlaying(d.el.duration, d.el.currentTime, d.reached, Boolean(d.span))) {
         // The browser couldn't decode the audio. That's an error, not a finished track, so don't move on (or let
         // autoplay take over) as if it had played.
@@ -678,6 +702,7 @@ export function AudioEngine() {
       setMediaPlaybackState("playing");
     };
     const onPlaying = (d: Deck) => () => {
+      d.played = true;
       if (d !== deck() || videoOwner) return;
       consecutiveSkips = 0;
       store().setStatus("ready");

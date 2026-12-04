@@ -333,6 +333,26 @@ def test_queue_roundtrip(library: dict[str, Any], db: Session) -> None:
     assert [x["title"] for x in admin.get("/api/v1/playback/queue").json()["tracks"]] == ["Bravo", "Charlie"]
 
 
+def test_queue_new_current_track_starts_at_zero(library: dict[str, Any]) -> None:
+    """Moving to another track without a position doesn't keep the last track's position: a device that restores the
+    queue then would seek the new track to where the old one was (past its end for a shorter track)."""
+    admin: ApiClient = library["admin"]
+    t = library["tracks"]
+    ids = [t[n]["id"] for n in ("Alpha", "Bravo", "Charlie")]
+    q = admin.put("/api/v1/playback/queue", json={"track_ids": ids, "current_index": 0, "position_ms": 58_000,
+                                                   "repeat_mode": "off"}).json()  # fmt: skip
+    moved = admin.patch(
+        "/api/v1/playback/queue", json={"current_index": 1, "expected_version": q["version"]}
+    ).json()
+    assert moved["current_index"] == 1
+    assert moved["position_ms"] == 0
+    # With a position, that position is kept; the same index again leaves the position alone.
+    given = admin.patch("/api/v1/playback/queue", json={"current_index": 2, "position_ms": 1_500}).json()
+    assert given["position_ms"] == 1_500
+    same = admin.patch("/api/v1/playback/queue", json={"current_index": 2, "shuffle": True}).json()
+    assert same["position_ms"] == 1_500
+
+
 def _event(
     api: ApiClient, track_id: str, cid: str, played_ms: int, *, final: bool, ago_s: int = 600
 ) -> dict[str, Any]:

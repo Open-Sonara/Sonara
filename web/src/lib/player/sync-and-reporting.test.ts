@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { PlaybackEventRequest, PlaybackEventResponse } from "@/lib/api/types";
 import { ListeningReporter } from "./listening-reporter";
-import { planQueueSync, putBodyFor, snapshotOf, windowForServer, type QueueSnapshot } from "./queue-sync";
+import { planQueueSync, putBodyFor, serverHolds, snapshotOf, windowForServer, type QueueSnapshot } from "./queue-sync";
 
 const snap = (over: Partial<QueueSnapshot> = {}): QueueSnapshot => ({
   trackIds: ["a", "b", "c"],
@@ -44,6 +44,16 @@ describe("queue sync planning", () => {
     expect(end.trackIds.at(-1)).toBe("t4999");
     expect(end.trackIds[end.index]).toBe("t4999");
     expect(windowForServer(["a"], 5)).toEqual({ trackIds: ["a"], index: 0 });
+  });
+
+  it("knows when the server holds the local queue (a long one as its window)", () => {
+    expect(serverHolds(snap(), snap())).toBe(true);
+    expect(serverHolds(snap(), snap({ index: 1 }))).toBe(false);
+    expect(serverHolds(snap(), snap({ trackIds: ["a", "b"] }))).toBe(false);
+    const ids = Array.from({ length: 5000 }, (_, i) => `t${i}`);
+    const w = windowForServer(ids, 4000);
+    expect(serverHolds(snap({ trackIds: w.trackIds, index: w.index }), snap({ trackIds: ids, index: 4000 }))).toBe(true);
+    expect(serverHolds(snap({ trackIds: w.trackIds, index: w.index }), snap({ trackIds: ids, index: 4001 }))).toBe(false);
   });
 
   it("builds PUT bodies from the store state", () => {

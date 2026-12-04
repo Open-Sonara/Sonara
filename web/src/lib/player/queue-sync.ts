@@ -52,6 +52,15 @@ export function windowForServer(trackIds: string[], index: number, limit = SERVE
   return { trackIds: trackIds.slice(start, start + limit), index: index - start };
 }
 
+/**
+ * Whether the server's queue is this local one: the same as much of it as the server keeps (a long queue is saved as
+ * a window around the current track), with the same index, shuffle and repeat.
+ */
+export function serverHolds(server: QueueSnapshot, local: QueueSnapshot): boolean {
+  const windowed = windowForServer(local.trackIds, local.index);
+  return planQueueSync(server, { ...local, trackIds: windowed.trackIds, index: windowed.index }).kind === "none";
+}
+
 export function putBodyFor(
   snapshot: QueueSnapshot,
   positionMs: number,

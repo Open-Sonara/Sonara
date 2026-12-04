@@ -122,4 +122,84 @@ test.describe("Sonara Connect", () => {
       await contextB.close();
     }
   });
+
+  test("opening Sonara in another browser never stops, skips or replaces what the playing one plays", async ({ browser, baseURL }) => {
+    // A's position is saved every 15 s; a conflict with B's writes used to stop A then.
+    test.setTimeout(120_000);
+    const contextA = await browser.newContext({ baseURL, viewport: { width: 1280, height: 800 } });
+    const contextB = await browser.newContext({ baseURL, viewport: { width: 1280, height: 800 } });
+    const a = await contextA.newPage();
+    const b = await contextB.newPage();
+    const devices: string[] = [];
+    let token = "";
+    try {
+      await login(a);
+      token = await csrf(a);
+      const barA = a.getByTestId("player-bar");
+      await expect(barA.getByTestId("device-picker"), "Connect needs the gateway, which routes /ws/*").toHaveAttribute("data-status", "connected", { timeout: 20_000 });
+      devices.push(await storedDeviceId(a));
+
+      const album = await findAlbum(a.request, 3);
+      test.skip(!album, "Needs an album with three tracks. Set E2E_LIBRARY_PATH when running the setup project.");
+      const tracks = ((await (await a.request.get(`/api/v1/albums/${album!.id}`)).json()) as { tracks: { id: string; title: string; artists: unknown[]; stream_url: string }[] }).tracks;
+
+      // A plays the album.
+      await a.goto(`/albums/${album!.id}`);
+      await expect(barA.getByTestId("device-picker")).toHaveAttribute("data-status", "connected", { timeout: 20_000 });
+      await a.getByTestId("collection-play").click();
+      const playA = barA.getByTestId("player-play-pause");
+      await expect(playA).toHaveAttribute("aria-label", "Pause");
+      const title = (await barA.getByTestId("now-playing").locator("a, p").first().textContent())!.trim();
+      const before = (await (await a.request.get("/api/v1/playback/queue")).json()) as { tracks: { id: string }[]; version: number };
+
+      // B last played something else, and its saved position is past the end of that song (as when the server kept the
+      // previous song's position after the index moved on). It seeds that copy just before its page loads.
+      await contextB.addInitScript((persisted: string) => {
+        if (window.sessionStorage.getItem("e2e-seed-player") !== "pending") return;
+        window.sessionStorage.setItem("e2e-seed-player", "done");
+        window.localStorage.setItem("sonara.player", persisted);
+      }, JSON.stringify({
+        state: {
+          queue: tracks.slice(-2).map((t, i) => ({ uid: `e2e-old-${i}`, track: t })),
+          baseOrder: ["e2e-old-0", "e2e-old-1"],
+          index: 0,
+          volume: 0.8,
+          muted: false,
+          shuffle: false,
+          repeat: "off",
+          context: null,
+          currentTime: 86_000,
+        },
+        version: 1,
+      }));
+      await login(b);
+      await b.evaluate(() => window.sessionStorage.setItem("e2e-seed-player", "pending"));
+      await b.reload();
+      const barB = b.getByTestId("player-bar");
+      await expect(barB.getByTestId("device-picker")).toHaveAttribute("data-status", "connected", { timeout: 20_000 });
+      devices.push(await storedDeviceId(b));
+      // B becomes a remote for A, and plays nothing itself.
+      await expect(barB.getByTestId("connect-remote-banner")).toContainText("Playing on");
+
+      // Past A's next position save.
+      await a.waitForTimeout(17_000);
+      await expect(playA).toHaveAttribute("aria-label", "Pause");
+      await expect(barA.getByTestId("now-playing")).toContainText(title);
+      await expect(barB.getByTestId("connect-remote-banner")).toContainText("Playing on");
+      const bPlaying = await b.evaluate(() => [...document.querySelectorAll<HTMLAudioElement>('[data-testid="audio-deck"]')].some((el) => !el.paused));
+      expect(bPlaying, "B starts nothing by itself").toBe(false);
+      // The server still remembers A's queue: B didn't write its old copy over it.
+      const after = (await (await a.request.get("/api/v1/playback/queue")).json()) as { tracks: { id: string }[] };
+      expect(after.tracks.map((t) => t.id)).toEqual(before.tracks.map((t) => t.id));
+    } finally {
+      await a.goto("about:blank").catch(() => {});
+      await b.goto("about:blank").catch(() => {});
+      for (const id of devices) {
+        const response = await contextA.request.delete(`/api/v1/devices/${id}`, { headers: { "X-CSRF-Token": token } });
+        expect([204, 404]).toContain(response.status());
+      }
+      await contextA.close();
+      await contextB.close();
+    }
+  });
 });
