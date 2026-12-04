@@ -226,6 +226,8 @@ export const DESTINATION_ROUTES: Record<string, string> = {
   versions: "/versions",
   "version-review": "/library/version-review",
   "missing-originals": "/library/missing-originals",
+  // Phase 35 (Sonara Collections)
+  collections: "/collections",
   compilations: "/compilations",
   discover: "/discover",
   history: "/recent",

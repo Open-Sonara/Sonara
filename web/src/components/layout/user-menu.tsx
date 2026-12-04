@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { BarChart3, Gift, History, Library, LogOut, Settings, ShieldCheck, SlidersHorizontal, Sparkles, Tags, UserRound, Workflow, Wrench } from "lucide-react";
+import { BarChart3, Gift, History, Library, LibraryBig, LogOut, Settings, ShieldCheck, SlidersHorizontal, Sparkles, Tags, UserRound, Workflow, Wrench } from "lucide-react";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import {
   DropdownMenu,
@@ -27,6 +27,8 @@ const LIBRARY_PAGES: { href: string; label: string; icon: typeof Library; permis
   { href: "/rewind", label: "Rewind", icon: Gift, permission: "library.stream" },
   { href: "/genres", label: "Genres", icon: Tags, permission: "library.view" },
   { href: "/smart-playlists", label: "Smart playlists", icon: Sparkles, permission: "playlists.create" },
+  // Phase 35: Sonara Collections (pinnable as the page destination "collections")
+  { href: "/collections", label: "Collections", icon: LibraryBig, permission: "collections.use" },
 ];
 
 const MANAGEMENT: Permission[] = ["imports.create", "acquisition.request", "library.manage", "metadata.edit"];

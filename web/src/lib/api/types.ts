@@ -54,6 +54,9 @@ export const PERMISSIONS = [
   "flow.manage",
   // Phase 31 (Sonara Storage): storage locations, providers, routing, the cache, migrations and replication.
   "storage.manage",
+  // Phase 35 (Sonara Collections): personal collections and monitoring; shared and system collections, profiles.
+  "collections.use",
+  "collections.manage",
 ] as const;
 
 export type Permission = (typeof PERMISSIONS)[number];

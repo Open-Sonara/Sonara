@@ -1,6 +1,6 @@
 import type { Permission, TemplateApplyResult } from "@/lib/api/types";
 
-export const TEMPLATE_KINDS = ["layout", "smart_playlist", "widget", "organization", "inbox_rules"] as const;
+export const TEMPLATE_KINDS = ["layout", "smart_playlist", "widget", "organization", "inbox_rules", "collection_profile", "collection"] as const;
 
 export const TEMPLATE_KIND_LABELS: Record<string, string> = {
   layout: "Layout",
@@ -8,6 +8,8 @@ export const TEMPLATE_KIND_LABELS: Record<string, string> = {
   widget: "Now Playing widget",
   organization: "Folder template",
   inbox_rules: "Inbox rules",
+  collection_profile: "Collection profile",
+  collection: "Collection",
 };
 
 /** Plural headings for the kind filter. */
@@ -18,6 +20,8 @@ export const TEMPLATE_KIND_FILTERS: { value: string; label: string }[] = [
   { value: "widget", label: "Widgets" },
   { value: "organization", label: "Folder templates" },
   { value: "inbox_rules", label: "Inbox rules" },
+  { value: "collection_profile", label: "Collection profiles" },
+  { value: "collection", label: "Collections" },
 ];
 
 export function templateKindLabel(kind: string): string {
@@ -31,6 +35,8 @@ export const TEMPLATE_PERMISSIONS: Record<string, Permission | null> = {
   widget: "library.stream",
   organization: "system.manage",
   inbox_rules: "system.manage",
+  collection_profile: "collections.use",
+  collection: "collections.use",
 };
 
 /** What applying a template of this kind creates. */
@@ -40,6 +46,8 @@ export const TEMPLATE_CREATES: Record<string, string> = {
   widget: "Applying creates a Now Playing widget in your developer settings.",
   organization: "Applying replaces the library’s folder template for files Sonara acquires (existing files aren’t moved).",
   inbox_rules: "Applying adds these Inbox rules to the existing ones (rules with the same name are skipped).",
+  collection_profile: "Applying adds the profile to your collection profiles, with automatic acquisition off, for you to review.",
+  collection: "Applying creates a paused collection for you, with monitoring and acquisition off, for you to review. No music is downloaded.",
 };
 
 export function parseKindFilter(value: string | null): string {
@@ -130,6 +138,12 @@ export function appliedLink(result: TemplateApplyResult): { href: string; label:
         label: "Open Inbox settings",
         message: result.added ? `Added ${result.added} Inbox rule${result.added === 1 ? "" : "s"}.` : "No rules were added: the Inbox already has rules with these names.",
       };
+    case "collection_profile":
+      return { href: "/collections/profiles", label: "Open your profiles", message: `Added the profile ${name}. Review it before you use it.` };
+    case "collection": {
+      const id = (result as TemplateApplyResult & { collection_id?: string }).collection_id;
+      return { href: id ? `/collections/${id}` : "/collections", label: "Open the collection", message: `Created the collection ${name}. Review it before you turn anything on.` };
+    }
     default:
       return { href: "/templates", label: "Back to templates", message: "Applied." };
   }

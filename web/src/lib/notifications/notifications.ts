@@ -13,6 +13,8 @@ export function notificationTarget(n: Pick<AppNotification, "data"> & Partial<Pi
   };
   const flow = flowTarget(n, id);
   if (flow) return flow;
+  // Phase 35: Sonara Collections notifications open the collection, else the Collections center.
+  if (n.category === "collections" || n.data?.kind === "collections") return id("collection_id") ? `/collections/${id("collection_id")}` : "/collections";
   if (id("playlist_id")) return `/playlists/${id("playlist_id")}`;
   if (id("import_id")) return `/imports/${id("import_id")}`;
   if (id("subscription_id")) return `/subscriptions/${id("subscription_id")}`;
