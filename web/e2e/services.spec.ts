@@ -176,7 +176,7 @@ test.describe("music services", () => {
     await expect(imported.getByRole("link", { name: "E2E Imported Mix (Sonara)" })).toHaveAttribute("href", "/playlists/00000000-0000-4000-8000-000000000001");
     await expect(imported.getByRole("button", { name: "Import again E2E Imported Mix" })).toBeEnabled();
     const halfDone = rows.filter({ hasText: "Import not finished" });
-    await expect(halfDone.getByRole("link", { name: "E2E Half Done" })).toHaveAttribute("href", "/imports/00000000-0000-4000-8000-000000000003");
+    await expect(halfDone.getByRole("link", { name: "E2E Half Done", exact: true })).toHaveAttribute("href", "/imports/00000000-0000-4000-8000-000000000003");
     const blocking = (await new AxeBuilder({ page }).include('[data-testid="tidal-playlists"]').withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"]).analyze()).violations.filter(
       (v) => v.impact === "serious" || v.impact === "critical",
     );

@@ -178,7 +178,7 @@ export default function PlaylistPage() {
       : entries.length + 1
     : entries.length;
 
-  const { hasNextPage, isFetchingNextPage, fetchNextPage } = entriesQuery;
+  const { hasNextPage, isFetchingNextPage, fetchNextPage, refetch: refetchEntries } = entriesQuery;
   const needMore = useCallback(() => {
     if (hasNextPage && !isFetchingNextPage) void fetchNextPage();
   }, [hasNextPage, isFetchingNextPage, fetchNextPage]);
@@ -186,12 +186,17 @@ export default function PlaylistPage() {
   /** Loads every remaining page (for Play / Shuffle on long playlists). */
   const loadAllTracks = useCallback(async (): Promise<ApiTrack[]> => {
     let data = queryClient.getQueryData<EntriesData>(entriesKey);
+    // Saved for offline right after opening the page: the first page may not have arrived yet.
+    if (!data) {
+      await refetchEntries();
+      data = queryClient.getQueryData<EntriesData>(entriesKey);
+    }
     while (data?.pages.at(-1)?.next_cursor) {
       await fetchNextPage();
       data = queryClient.getQueryData<EntriesData>(entriesKey);
     }
     return (data?.pages.flatMap((p) => p.items) ?? []).map((e) => e.track).filter((t): t is ApiTrack => Boolean(t));
-  }, [queryClient, entriesKey, fetchNextPage]);
+  }, [queryClient, entriesKey, fetchNextPage, refetchEntries]);
 
   useEffect(() => {
     loadAllTracksRef.current = loadAllTracks;

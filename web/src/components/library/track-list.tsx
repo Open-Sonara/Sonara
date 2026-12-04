@@ -84,7 +84,7 @@ const ROW_CONTROLS = "a, button, input, select, textarea, label, [role='button']
 /**
  * One track row: double-click or Enter plays, right-click or the "More"
  * button opens the same actions menu. With touch, and on phones, one tap plays
- * (the track that's playing keeps playing, or resumes when paused), and the
+ * (the track that's playing keeps playing instead of starting over), and the
  * menu is a bottom sheet on phones (the "More" button, or touch and hold).
  */
 export function TrackRow({
@@ -126,8 +126,10 @@ export function TrackRow({
     if (control && control !== event.currentTarget && event.currentTarget.contains(control)) return;
     if (press.current && event.timeStamp - press.current.at >= LONG_PRESS_MS) return;
     const player = usePlayerStore.getState();
-    if (selectCurrentEntry(player)?.track.id !== track.id) onPlay();
-    else if (!player.isPlaying) player.togglePlay();
+    // The track playing now keeps playing. A paused one starts this list from it: it may be the same song left from
+    // another list (a queue restored when Sonara opened), and the listener tapped it in this one.
+    if (player.isPlaying && selectCurrentEntry(player)?.track.id === track.id) return;
+    onPlay();
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {

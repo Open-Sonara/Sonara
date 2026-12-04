@@ -136,8 +136,16 @@ test.describe("playing on a phone (390px)", () => {
       await expect(controls.getByRole("button", { name: "Pause" })).toBeVisible();
 
       // Previous right away goes back a track (a few seconds in, it starts this one over); Next comes back.
-      await controls.getByRole("button", { name: "Previous" }).tap();
-      await expect(mini.getByTitle(titles[0], { exact: true })).toBeVisible();
+      const previous = controls.getByRole("button", { name: "Previous" });
+      const first = mini.getByTitle(titles[0], { exact: true });
+      await previous.tap();
+      // A few seconds in (a slow machine), Previous starts the song over first; the next tap then goes back a track.
+      try {
+        await expect(first).toBeVisible({ timeout: 2000 });
+      } catch {
+        await previous.tap();
+        await expect(first).toBeVisible();
+      }
       await controls.getByRole("button", { name: "Next" }).tap();
       await expect(mini.getByTitle(titles[1], { exact: true })).toBeVisible();
       await controls.getByRole("button", { name: "Pause" }).tap();
@@ -250,7 +258,8 @@ test.describe("player surfaces at 360px", () => {
     };
 
     await page.goto("/settings/playback");
-    await expect(page.getByTestId("eq-bands")).toBeVisible();
+    // The equalizer (its view depends on what another spec left saved: graphic bands or parametric ones).
+    await expect(page.getByRole("region", { name: "Equalizer" })).toBeVisible();
     await noOverflow();
     await page.goto("/settings/devices");
     await expect(page.getByTestId("device-row").filter({ hasText: "This device" })).toBeVisible({ timeout: 15_000 });

@@ -184,7 +184,7 @@ describe("TrackRow with touch and on phones", () => {
     expect(screen.getByTestId("track-sheet")).toBeInTheDocument();
   });
 
-  it("keeps the playing track playing on a tap instead of starting it over, and resumes it when paused", () => {
+  it("keeps the playing track playing on a tap instead of starting it over; a paused one plays this list from it", () => {
     setPhone(true);
     usePlayerStore.getState().setQueue([queued], 0);
     usePlayerStore.getState().play();
@@ -192,10 +192,11 @@ describe("TrackRow with touch and on phones", () => {
     render(<TrackRow track={api} number={1} onPlay={onPlay} />);
     tap(row());
     expect(usePlayerStore.getState().isPlaying).toBe(true);
+    expect(onPlay).not.toHaveBeenCalled();
+    // Paused (for example a queue from another list restored when Sonara opened): the tap plays this list from here.
     act(() => usePlayerStore.getState().pause());
     tap(row());
-    expect(usePlayerStore.getState().isPlaying).toBe(true);
-    expect(onPlay).not.toHaveBeenCalled();
+    expect(onPlay).toHaveBeenCalledTimes(1);
   });
 
   it("doesn't play a track that isn't saved on this device while offline", () => {

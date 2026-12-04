@@ -216,14 +216,14 @@ function LibraryTrackActions({ trackId, title }: { trackId: string; title: strin
   };
   return (
     <span className="flex flex-wrap items-center gap-1">
-      <Button size="xs" variant="ghost" disabled={busy} aria-label={`Play the library copy of ${title}`} onClick={() => void withTrack((t) => playTracks([t]))}>
+      <Button size="xs" variant="ghost" disabled={busy} aria-label={`Play library copy of ${title}`} onClick={() => void withTrack((t) => playTracks([t]))}>
         <Play aria-hidden /> Play library copy
       </Button>
       <Button
         size="xs"
         variant="ghost"
         disabled={busy}
-        aria-label={`Show ${title} in your library`}
+        aria-label={`Show in library: ${title}`}
         onClick={() =>
           void withTrack((t) => {
             if (t.album) router.push(`/albums/${t.album.id}`);
