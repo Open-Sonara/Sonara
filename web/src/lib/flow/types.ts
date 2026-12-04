@@ -133,7 +133,10 @@ export type FlowFieldType =
   | "users"
   /** One of the person's external playlist subscriptions (Imports → Subscriptions). */
   | "subscription"
-  | "storage_location";
+  | "storage_location"
+  /** Sonara Collections (Phase 35): a collection the person can see, or a collection profile they can use. */
+  | "collection"
+  | "collection_profile";
 
 /** Someone to choose in step settings (`GET /flow/people`). */
 export interface FlowPerson {

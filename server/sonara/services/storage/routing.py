@@ -28,6 +28,12 @@ and :func:`after_import` return at once while no enabled rule of that action exi
 
 Phase 34: files a library scan finds follow ``on_import`` replication rules too (:func:`after_import_many`, called
 by the scanner per checkpoint), and so do new music video files (:func:`after_import_video`, ``video`` rules).
+
+Phase 35 (Sonara Collections): the fields ``collection`` (the file's recording belongs to a collection: it satisfies
+one of its eligible requirements), ``album_complete`` (its album is complete as Collections counts it) and
+``monitored_artist`` (someone monitors one of its artists) make collection replication policies ordinary rules: "copy
+this collection's new recordings to R2 on import", "keep completed albums on two providers". The ``collection``
+options are system and shared collections (personal ones are private).
 """
 
 from __future__ import annotations
@@ -99,6 +105,10 @@ class RouteContext:
     track_id: uuid.UUID | None = None
     # Added by the jobs builder (optional, so the contract's callers are unaffected): when the track was added.
     added_at: datetime | None = None
+    # Phase 35 (B4): the collections the recording belongs to (ids as text), its album complete, a monitored artist
+    collections: list[str] = field(default_factory=list)
+    album_complete: bool | None = None
+    monitored_artist: bool | None = None
 
 
 # --- the field catalogue ------------------------------------------------------------------------------------------
@@ -142,6 +152,16 @@ def _location_options(db: Session) -> list[tuple[str, str]]:
     return [
         (str(loc.id), loc.name) for loc in db.scalars(select(StorageLocation).order_by(StorageLocation.name))
     ]
+
+
+def _collection_options(db: Session) -> list[tuple[str, str]]:
+    """System and shared collections (personal collections are private, so server rules can't name them)."""
+    from sonara.models import Collection
+
+    rows = db.execute(select(Collection.id, Collection.name, Collection.scope)
+                      .where(Collection.scope.in_(("system", "shared")), Collection.state != "archived")
+                      .order_by(Collection.name).limit(500))  # fmt: skip
+    return [(str(cid), name if scope == "system" else f"{name} (shared)") for cid, name, scope in rows]
 
 
 def _version_options(db: Session) -> list[tuple[str, str]]:
@@ -196,6 +216,14 @@ _FIELD_LIST = (
               ("gt", "gte", "lt", "lte", "exists", "not_exists"),
               "The rule's location: its quota left, or the free disk space of a folder. Unknown for remote "
               "locations without a quota."),
+    # Phase 35 (B4): Sonara Collections
+    RuleField("collection", "Collection", "enum", "enum", ENUM_OPS,
+              "The recording belongs to the collection (it satisfies one of its requirements). System and shared "
+              "collections are listed; replicate a personal collection from its page.", _collection_options),
+    RuleField("album_complete", "Album is complete", "boolean", "boolean", BOOLEAN_OPS,
+              "Every track of its album is in the library, as Sonara Collections counts it."),
+    RuleField("monitored_artist", "Artist is monitored", "boolean", "boolean", BOOLEAN_OPS,
+              "Someone on this server monitors one of its artists (Collections)."),
 )  # fmt: skip
 FIELDS: dict[str, RuleField] = {f.id: f for f in _FIELD_LIST}
 
@@ -385,6 +413,8 @@ class Evaluator:
             return list(ctx.artists)
         if field_id == "tags":
             return list(ctx.tags)
+        if field_id == "collection":
+            return list(ctx.collections)
         if field_id == "library":
             return str(ctx.library_root_id) if ctx.library_root_id else None
         if field_id in ("location", "tier"):
@@ -398,7 +428,8 @@ class Evaluator:
             return self.free_bytes(destination)
         attr = {"bitrate_kbps": "bitrate_kbps", "size_bytes": "size_bytes", "lossless": "lossless",
                 "album": "album", "version_type": "version_type", "play_count": "play_count",
-                "last_played_at": "last_played_at", "favorite": "favorite", "added_at": "added_at"}.get(field_id)  # fmt: skip
+                "last_played_at": "last_played_at", "favorite": "favorite", "added_at": "added_at",
+                "album_complete": "album_complete", "monitored_artist": "monitored_artist"}.get(field_id)  # fmt: skip
         return getattr(ctx, attr) if attr else None
 
     def matches(self, tree: Any, ctx: RouteContext, *, destination: StorageLocation | None = None) -> bool:
@@ -754,7 +785,8 @@ def _base_context(audio: AudioFile) -> RouteContext:
 
 _FIELD_SOURCES = {"artist": "artists", "genre": "genres", "tags": "tags", "version_type": "version_type",
                   "play_count": "play_count", "last_played_at": "last_played_at", "favorite": "favorite",
-                  "album": "album", "age_days": "added_at", "added_at": "added_at"}  # fmt: skip
+                  "album": "album", "age_days": "added_at", "added_at": "added_at", "collection": "collections",
+                  "album_complete": "album_complete", "monitored_artist": "monitored_artist"}  # fmt: skip
 
 
 def _track_values(
@@ -796,6 +828,7 @@ def _track_values(
     if "favorite" in wanted:
         columns.append(exists().where(Favorite.entity_type == "track", Favorite.entity_id == Track.id)
                        .correlate(Track).label("favorite"))  # fmt: skip
+    columns.extend(_collection_columns(wanted))  # Phase 35 (B4)
     out: dict[uuid.UUID, dict[str, Any]] = {}
     for row in db.execute(select(*columns).where(Track.id.in_(track_ids))).mappings():
         values: dict[str, Any] = {"added_at": row["added_at"]}
@@ -809,8 +842,38 @@ def _track_values(
             values["play_count"] = int(row["play_count"] or 0)
         if "favorite" in row:
             values["favorite"] = bool(row["favorite"])
+        if "collections" in row:
+            values["collections"] = [str(v) for v in (row["collections"] or []) if v]
+        for key in ("album_complete", "monitored_artist"):
+            if key in row:
+                values[key] = bool(row[key])
         out[row["id"]] = values
     return out
+
+
+def _collection_columns(wanted: Collection[str]) -> list[Any]:
+    """Phase 35 (B4): the Sonara Collections values of a track, as correlated subqueries (indexed lookups)."""
+    from sonara.models import CollectionRequirement, FollowedArtist, ReleaseEditionStats
+
+    columns: list[Any] = []
+    if "collections" in wanted:
+        columns.append(select(func.array_agg(distinct(CollectionRequirement.collection_id)))
+                       .where(CollectionRequirement.satisfied_track_id == Track.id,
+                              CollectionRequirement.state == "eligible",
+                              CollectionRequirement.satisfaction.in_(("owned", "owned_quality_fail")),
+                              CollectionRequirement.kind != "video")
+                       .correlate(Track).scalar_subquery().label("collections"))  # fmt: skip
+    if "album_complete" in wanted:
+        columns.append(exists().where(ReleaseEditionStats.album_id == Track.album_id, ReleaseEditionStats.expected > 0,
+                                      ReleaseEditionStats.missing == 0)
+                       .correlate(Track).label("album_complete"))  # fmt: skip
+    if "monitored_artist" in wanted:
+        columns.append(exists().where(TrackArtist.track_id == Track.id,
+                                      TrackArtist.role.in_(("primary", "featured")),
+                                      FollowedArtist.artist_id == TrackArtist.artist_id,
+                                      FollowedArtist.monitoring != "disabled")
+                       .correlate(Track).label("monitored_artist"))  # fmt: skip
+    return columns
 
 
 # --- local-only content (downloads in progress, the transcode cache) ---------------------------------------------

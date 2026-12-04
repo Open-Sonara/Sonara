@@ -209,7 +209,21 @@ origin to the jobs they create so the completion events keep recursion protectio
 dotted keys (``location.name``).
 
 
-7. Portable files and templates
+7. Sonara Collections nodes (Phase 35)
+======================================
+
+``nodes/actions_collections.py``: the collection actions (create, update, pause, resume, requirements, scan, catalog
+refreshes, monitoring, profiles, what's missing, acquisition, previews, completion, replication, playback preference,
+variants, reports). They call ``services/collections`` as the API routes do (access ``view``/``edit``/``manage``),
+for the owner or the system workflow's ``as_user``; long work returns a job id or, with ``wait``, parks the step and
+checks the job every minute (``Wait`` / ``resume``). The ``collection``, ``requirement`` and ``missing_recording``
+entities and the Collections fields read ``services/collections/flow.py``; ``collection`` and
+``collection_profile`` are picker types (export strips them). Download jobs keep the requesting step's origin
+(``download_jobs.origin``, ``collections.flow.stamp_origin``) and ``acquisition.run`` executes inside it, so a
+workflow's downloads can't start a loop.
+
+
+8. Portable files and templates
 ===============================
 
 ``portable.py``: ``export`` (secrets, this server's ids and owner data removed and listed in ``needs_setup``),

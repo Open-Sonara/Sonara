@@ -47,11 +47,14 @@ _KINDS = {
     "artist": ("artist_id", "artists", "artist", "artist"),
     "playlist": ("playlist_id", "playlists", "playlist", "playlist"),
     "library": ("library_root_id", "library_roots", "library", "library folder"),
+    # Phase 35: a collection's owned recordings
+    "collection": ("collection_id", "collections", "collection", "collection"),
 }
 # Phase 34: the whole library and everything stored on a location (move, copy and replicate only)
 _BULK = {"all": "the entire library", "source_location": "everything on a storage location"}
 MEDIA = (Option("track", "Tracks"), Option("album", "An album"), Option("artist", "An artist"),
-         Option("playlist", "A playlist"), Option("library", "A library folder"))  # fmt: skip
+         Option("playlist", "A playlist"), Option("library", "A library folder"),
+         Option("collection", "A collection's recordings"))  # fmt: skip
 BULK_MEDIA = (
     *MEDIA,
     Option("all", "The entire library"),
@@ -72,6 +75,8 @@ SELECTION = (
     Field("artist_id", "Artist", "artist", required=True, show_if=_shown("artist")),
     Field("playlist_id", "Playlist", "playlist", required=True, show_if=_shown("playlist")),
     Field("library_root_id", "Library folder", "library_root", required=True, show_if=_shown("library")),
+    Field("collection_id", "Collection", "collection", required=True, show_if=_shown("collection"),
+          help="Its owned recordings (Sonara Collections); a recording in several collections is copied once."),
 )  # fmt: skip
 LOCATION = Field("location_id", "Storage location", "storage_location", required=True,
                  help="Removed when the workflow is exported (it's this server's).")  # fmt: skip
@@ -123,8 +128,8 @@ def _selection(ctx: RunContext, config: dict[str, Any], *, bulk: bool = False) -
                 raise StepError("not_found", f"The {label} doesn't exist any more.", retry=False)
         selection = {"kind": kind, "ids": [str(i) for i in found]}
     else:
-        raise StepError("config_invalid", "Choose tracks, an album, an artist, a playlist or a library folder.",
-                        retry=False)  # fmt: skip
+        raise StepError("config_invalid", "Choose tracks, an album, an artist, a playlist, a library folder or a "
+                        "collection.", retry=False)  # fmt: skip
     if not bulk:
         return selection
     media = str(config.get("media") or "audio")

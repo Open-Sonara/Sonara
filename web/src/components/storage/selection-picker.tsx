@@ -11,6 +11,8 @@ import { FormField } from "@/components/ui/form-field";
 import { Label } from "@/components/ui/label";
 import { libraryApi, playlistsApi, searchApi } from "@/lib/api/endpoints";
 import { queryKeys } from "@/lib/api/query-keys";
+import { collectionKeys, collectionsApi } from "@/lib/collections/api";
+import { kindLabel } from "@/lib/collections/labels";
 import { SELECTION_KINDS } from "@/lib/storage/jobs";
 import type { Selection, SelectionKind } from "@/lib/storage/types";
 import { useDebouncedValue } from "@/lib/utils/use-debounced-value";
@@ -39,9 +41,13 @@ function useSearchOptions(kind: SelectionKind, query: string): { options: Select
   return { options, loading: search.isFetching && options.length === 0 };
 }
 
+/** The collections a selection lists: everything the person can see that isn't archived. */
+const COLLECTION_LIST = { scope: "all", state: "current", sort: "name", limit: 200 } as const;
+
 /**
  * What a migration, replication or integrity check covers: tracks, albums, artists or playlists (searched or listed,
- * shown as removable chips), library folders or storage locations (checkboxes), or everything.
+ * shown as removable chips), collections (their owned recordings), library folders or storage locations
+ * (checkboxes), or everything.
  */
 export function SelectionPicker({
   value,
@@ -62,6 +68,7 @@ export function SelectionPicker({
   const playlists = useQuery({ queryKey: queryKeys.playlists, queryFn: playlistsApi.list, enabled: value.kind === "playlists", staleTime: 60_000 });
   const roots = useQuery({ queryKey: queryKeys.libraryRoots, queryFn: libraryApi.roots, enabled: value.kind === "library_roots", staleTime: 60_000 });
   const locations = useStorageLocations(value.kind === "locations");
+  const collections = useQuery({ queryKey: collectionKeys.list(COLLECTION_LIST), queryFn: () => collectionsApi.list(COLLECTION_LIST), enabled: value.kind === "collections", staleTime: 60_000, retry: false });
   const ids = value.ids ?? [];
   const setIds = (next: string[]) => onChange({ ...value, ids: next });
   const toggle = (id: string, on: boolean) => setIds(on ? [...ids, id] : ids.filter((x) => x !== id));
@@ -126,6 +133,19 @@ export function SelectionPicker({
           checked={ids}
           onToggle={toggle}
         />
+      )}
+      {value.kind === "collections" && (
+        <>
+          <CheckList
+            label="Collections"
+            loading={collections.isLoading}
+            error={collections.isError}
+            items={(collections.data?.items ?? []).map((c) => ({ id: c.id, name: c.name, hint: c.scope === "system" ? `${kindLabel(c.kind)} · for everyone` : kindLabel(c.kind) }))}
+            checked={ids}
+            onToggle={toggle}
+          />
+          <p className="text-sm text-muted-foreground">The recordings each collection owns; one in several collections is copied once.</p>
+        </>
       )}
       {value.kind === "all" && <p className="text-sm text-muted-foreground">Every file in the library{value.filters ? " that matches the conditions below" : ""}.</p>}
     </div>

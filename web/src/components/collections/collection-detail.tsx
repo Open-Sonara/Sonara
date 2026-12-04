@@ -27,6 +27,7 @@ import { CollectionCleanupDialog } from "./collection-cleanup-dialog";
 import { CollectionFormDialog } from "./collection-form-dialog";
 import { CollectionListen } from "./collection-listen";
 import { CollectionMatrix } from "./collection-matrix";
+import { CollectionReplication } from "./collection-replication";
 import { CollectionShareDialog } from "./collection-share-dialog";
 import { CompletionPreviewDialog } from "./completion-preview-dialog";
 
@@ -343,6 +344,7 @@ export function CollectionDetail({ id }: { id: UUID }) {
           </Button>
         )}
       </div>
+      <CollectionReplication collection={collection} />
       <Tabs defaultValue="matrix">
         <TabsList>
           <TabsTrigger value="matrix">Recordings</TabsTrigger>

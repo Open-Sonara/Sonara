@@ -637,7 +637,8 @@ export interface RulePreview {
   sample: { track: { id: UUID; title: string; artists: string[] }; from: { id: UUID | null; name: string } }[];
 }
 
-export type SelectionKind = "tracks" | "albums" | "artists" | "playlists" | "library_roots" | "locations" | "all";
+/** `collections` (Phase 35): the owned recordings of Sonara Collections. */
+export type SelectionKind = "tracks" | "albums" | "artists" | "playlists" | "collections" | "library_roots" | "locations" | "all";
 
 export type SelectionMedia = "audio" | "video";
 

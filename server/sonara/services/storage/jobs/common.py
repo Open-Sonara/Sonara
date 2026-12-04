@@ -623,6 +623,7 @@ def finish(db: Session, job: JobModel) -> None:
     where = location_brief(destination)
     with _flow_origin(job):
         _announce(db, job, kind.name, name, where, counts)
+        _collections_after(db, job, kind.name)
     _wake_waiting(db, kind, exclude=job.id)
     _next_batch(db, job)
 
@@ -676,12 +677,29 @@ def _announce(db: Session, job: JobModel, kind: str, name: str, where: dict[str,
                       f"{job.items_skipped} skipped.", data={"job_id": str(job.id), "kind": kind},
                       group_key=f"storage-job:{job.id}")  # fmt: skip
     else:
+        # Phase 35 (B4): a replication asked for a collection names it (collection_id resolves trigger.collection)
+        asked = (job.origin or {}).get("collection_id")
         hooks.emit(db, "storage.replication_completed", {"job": {"id": str(job.id), "name": job.name},
-                                                         "location": where, **counts})  # fmt: skip
+                                                         "location": where, **counts,
+                                                         **({"collection_id": str(asked)} if asked else {})})  # fmt: skip
         if job.items_failed:
             notify_admins(db, "Replication finished with errors", f"“{name}”: {job.items_done} copied, "
                           f"{job.items_failed} failed.", data={"job_id": str(job.id), "kind": kind},
                           group_key=f"storage-job:{job.id}")  # fmt: skip
+
+
+def _collections_after(db: Session, job: JobModel, kind: str) -> None:
+    """Phase 35 (B4): Sonara Collections' replication completeness follows the copies this job made or moved
+    (``services/collections/storage.after_storage_job``). Never fails the job."""
+    try:
+        from sonara.services.collections import storage as collection_storage
+
+        with db.begin_nested():
+            collection_storage.after_storage_job(db, job, kind)
+    except Exception:
+        logger.warning(
+            "collection replication status not updated", extra={"job_id": str(job.id)}, exc_info=True
+        )
 
 
 # --- reconciling --------------------------------------------------------------------------------------------------
