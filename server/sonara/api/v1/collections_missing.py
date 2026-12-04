@@ -1,7 +1,9 @@
 """Sonara Collections (Phase 35), acquisition (B3): the missing recordings manager
 (``/api/v1/library/missing-recordings``), next to ``/library/missing-originals``. Cursor pagination with a separate
-counts call. Each action checks its own permission in the service (``acquire``: ``acquisition.request``, otherwise a
-wishlist entry; ``approve``: ``acquisition.approve``)."""
+counts call, and the acquisition history. Each action checks its own permission in the service (``acquire``:
+``acquisition.request``, otherwise a wishlist entry; ``approve``: ``acquisition.approve`` for downloads awaiting
+approval; deciding for everyone who wants a recording: a manager, or someone who can edit every collection that
+wants it)."""
 
 from __future__ import annotations
 
@@ -35,6 +37,14 @@ def missing_list(db: DB, user: Member, status: str | None = "open", collection_i
 @router.get("/counts")
 def missing_counts(db: DB, user: Member, collection_id: uuid.UUID | None = None) -> dict[str, int]:
     return missing.counts(db, user, collection_id=collection_id)
+
+
+@router.get("/history")
+def missing_history(db: DB, user: Member, collection_id: uuid.UUID | None = None, limit: Limit = 50,
+                    cursor: str | None = None) -> dict[str, Any]:  # fmt: skip
+    """Acquisitions for collections you can see: requested, acquired (verified), failed, duplicates avoided."""
+    items, nxt = missing.history_page(db, user, collection_id=collection_id, limit=limit, cursor=cursor)
+    return {"items": items, "next_cursor": nxt}
 
 
 @router.post("/actions")

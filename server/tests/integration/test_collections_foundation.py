@@ -258,7 +258,8 @@ def test_scheduled_passes_cost_nothing_until_used(db: Session, client: TestClien
     assert tasks.enroll.run() == {"skipped": "not_built"}
     _collection(db, _admin(db), monitoring="full")
     db.commit()
-    assert tasks.reconcile.run() == {"skipped": "not_built"}
+    reconciled = tasks.reconcile.run()  # B3 built it (B1's matching may still be missing)
+    assert "skipped" not in reconciled and reconciled["tracks"] == 0
     assert tasks.catalog_refresh.run() == {"skipped": "not_built"}
     with get_engine().connect() as conn:
         errors = conn.execute(

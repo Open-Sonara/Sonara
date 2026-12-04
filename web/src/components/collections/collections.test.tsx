@@ -95,7 +95,7 @@ describe("Collections shell", () => {
     wrap(<CollectionsShell>inside</CollectionsShell>);
     const nav = screen.getByRole("navigation", { name: "Collections" });
     const links = within(nav).getAllByRole("link");
-    expect(links.map((l) => l.textContent)).toEqual(["My collections", "Albums", "Missing originals"]);
+    expect(links.map((l) => l.textContent)).toEqual(["My collections", "Albums", "Missing recordings", "Missing originals", "Review queue", "Acquisition history", "Ignored items"]);
     expect(within(nav).getByRole("link", { name: "My collections" })).toHaveAttribute("aria-current", "page");
     expect(screen.getByText("inside")).toBeInTheDocument();
   });

@@ -250,15 +250,27 @@ def request(
     subscription_entry_id: uuid.UUID | None = None,
     media: str = "audio",
     automatic: bool = False,
+    origin: dict[str, object] | None = None,
 ) -> RequestResult:
     """Queue (or bring back) the download of one video or track.
 
     ``automatic``: an automation (Sonara Flow) asks, not a person. The authorized sources then always apply, even
     when ``user`` (the workflow's owner) may skip them (:func:`admin_any_source`); the job remembers it, so the
-    check at download time applies the list too."""
+    check at download time applies the list too. While Sonara Collections' automatic acquisition is on, automatic
+    requests also count against its shared limiter (so a workflow can't go past a collection's caps).
+
+    ``origin`` (Phase 35): who asked beyond the person, kept on the job (``download_jobs.origin``): a collection's
+    ``{"kind": "collection", "collection_id", "missing_recording_id", "automatic"}``, plus a Sonara Flow step's origin
+    when a workflow asked. An identical download already on its way keeps its own origin."""
     cfg = settings(db)
     if not cfg.enabled:
         raise Forbidden("Acquisition is disabled in the server settings.")
+    if automatic:
+        from sonara.services.collections import limits as collection_limits
+
+        problem = collection_limits.automatic_problem(db, user.id if user is not None else None)
+        if problem:
+            raise Conflict(problem, details={"reason": "limit"})
     try:
         provider, ref = registry.parse(url)
     except InvalidSource as exc:
@@ -310,7 +322,8 @@ def request(
             "source_id": ref.id, "source_url": ref.canonical_url, "via_playlist_id": via_playlist_id,
             "requested_by_id": user.id if user else None, "import_entry_id": import_entry_id,
             "target_playlist_id": target_playlist_id, "subscription_entry_id": subscription_entry_id,
-            "media": media, "priority": max(-10, min(10, priority)), "automatic": automatic, "progress": None,
+            "media": media, "priority": max(-10, min(10, priority)), "automatic": automatic, "origin": origin,
+            "progress": None,
             "bytes_done": None,
             "bytes_total": None, "speed_bps": None, "eta_s": None, "attempts": 0, "next_attempt_at": None,
             "worker_id": None, "heartbeat_at": now, "created_at": now, "started_at": None,
@@ -331,7 +344,7 @@ def request(
             db, job_key=job_key, state=state, provider_id=provider.id, ref=ref, title_hint=title_hint,
             artist_hint=artist_hint, via_playlist_id=via_playlist_id, user=user, import_entry_id=import_entry_id,
             target_playlist_id=target_playlist_id, subscription_entry_id=subscription_entry_id, media=media,
-            priority=priority, have=have, automatic=automatic,
+            priority=priority, have=have, automatic=automatic, origin=origin,
         )  # fmt: skip
         if not created:  # lost a race with an identical request
             return RequestResult(job, False)
@@ -371,6 +384,7 @@ def _insert_job(
     priority: int,
     have: AudioFile | None,
     automatic: bool = False,
+    origin: dict[str, object] | None = None,
 ) -> tuple[DownloadJob, bool]:
     """Insert a new job; ``(the active job with this key, False)`` when an identical request won the race."""
     job_id = uuid7()
@@ -394,6 +408,7 @@ def _insert_job(
             media=media,
             priority=max(-10, min(10, priority)),
             automatic=automatic,
+            origin=origin,
             heartbeat_at=utcnow(),
             message="Already in your library." if have is not None or state == "skipped" else None,
             result_track_id=have.track_id if have is not None else None,
@@ -927,6 +942,7 @@ def _execute(job_id: uuid.UUID, workdir: Path) -> str:
             job.attempts = max(0, job.attempts - 1)
             db.commit()
             return "deferred"
+        rate_bps = _download_rate(db, job)
         job.state = "downloading"
         db.commit()
 
@@ -950,14 +966,17 @@ def _execute(job_id: uuid.UUID, workdir: Path) -> str:
             })  # fmt: skip
         return state != "cancelled"
 
+    from sonara.providers.acquisition.base import DOWNLOAD_RATE_BPS
     from sonara.providers.acquisition.direct import ARCHIVE_OPEN_LICENSE_ONLY
 
     license_rule = ARCHIVE_OPEN_LICENSE_ONLY.set(
         cfg.archive_open_license_only and not _demo_playlist_item(ref)
     )
+    rate_rule = DOWNLOAD_RATE_BPS.set(rate_bps)
     try:
         downloaded = provider.acquire(ref, workdir, on_progress, max_bytes=cfg.max_file_size_mb * 1024 * 1024)
     finally:
+        DOWNLOAD_RATE_BPS.reset(rate_rule)
         ARCHIVE_OPEN_LICENSE_ONLY.reset(license_rule)
     with session_factory() as db:
         over = _automatic_quota_problem(db, job_id, downloaded.stat().st_size)
@@ -1046,6 +1065,11 @@ def _execute(job_id: uuid.UUID, workdir: Path) -> str:
         wishlist.on_track_imported(
             db, track_id
         )  # entries and playlist slots waiting for it resolve right away
+        from sonara.services.collections import missing as collection_missing
+
+        collection_missing.on_tracks_imported(
+            db, [track_id], job_id=job.id
+        )  # verified against what was wanted
         storage_routing.after_import(db, audio)  # replication rules that run on import
         audio_id = audio.id
         db.commit()
@@ -1135,6 +1159,21 @@ def _atomic_move(source: Path, target: Path) -> None:
         with contextlib.suppress(FileNotFoundError):
             temp.unlink()
     source.unlink(missing_ok=True)
+
+
+def _download_rate(db: Session, job: DownloadJob) -> int | None:
+    """Sonara Collections' bandwidth cap for automatic downloads (``collections.max_download_mbps``; bytes/s), for jobs
+    an automation asked for; None for a person's own downloads and when there's no cap."""
+    automatic = job.automatic or bool((job.origin or {}).get("automatic"))
+    if not automatic:
+        from sonara.services.external_discovery import quota
+
+        automatic = quota.is_automatic(db, job.id)
+    if not automatic:
+        return None
+    from sonara.services.collections import limits as collection_limits
+
+    return collection_limits.download_rate_bps(db)
 
 
 def _ingest(

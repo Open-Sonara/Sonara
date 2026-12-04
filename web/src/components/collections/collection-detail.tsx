@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Archive, ArchiveRestore, Pause, Pencil, Play, Trash2 } from "lucide-react";
+import { Archive, ArchiveRestore, Download, ListX, Pause, Pencil, Play, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
@@ -16,6 +16,7 @@ import { collectionKeys, collectionsApi } from "@/lib/collections/api";
 import { ACCESS_LABELS, canEditCollection, canManageCollection, completionText, countsText, kindLabel, SCOPE_LABELS, STATE_LABELS } from "@/lib/collections/labels";
 import type { Collection } from "@/lib/collections/types";
 import { CollectionFormDialog } from "./collection-form-dialog";
+import { CompletionPreviewDialog } from "./completion-preview-dialog";
 
 export const DELETE_PROMISE = "Deleting removes the collection’s definition only. Your recordings, playlists, favorites and listening history stay as they are.";
 
@@ -47,6 +48,7 @@ export function CollectionDetail({ id }: { id: UUID }) {
   const queryClient = useQueryClient();
   const [editing, setEditing] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [previewing, setPreviewing] = useState(false); // Phase 35 (B3)
   const detail = useQuery({ queryKey: collectionKeys.detail(id), queryFn: () => collectionsApi.get(id) });
   const act = useMutation({
     mutationFn: (action: "pause" | "resume" | "archive" | "restore") => collectionsApi[action](id),
@@ -96,6 +98,17 @@ export function CollectionDetail({ id }: { id: UUID }) {
           </div>
         </div>
         <div className="flex flex-wrap gap-2">
+          {/* Phase 35 (B3): the collection's missing recordings and completing it */}
+          <Button variant="outline" asChild>
+            <Link href={`/collections/missing?collection=${collection.id}`} data-testid="collection-missing">
+              <ListX aria-hidden /> Missing recordings
+            </Link>
+          </Button>
+          {manage && !archived && (
+            <Button variant="outline" onClick={() => setPreviewing(true)} data-testid="collection-preview">
+              <Download aria-hidden /> Preview completion
+            </Button>
+          )}
           {edit && !archived && (
             <Button variant="outline" onClick={() => setEditing(true)} data-testid="collection-edit">
               <Pencil aria-hidden /> Edit
@@ -132,6 +145,7 @@ export function CollectionDetail({ id }: { id: UUID }) {
       {archived && <p className="text-sm text-muted-foreground">Archived: nothing is monitored or acquired for it. Restore it to change it again.</p>}
       <Facts collection={collection} />
       <CollectionFormDialog open={editing} onOpenChange={setEditing} collection={collection} />
+      {manage && !archived && <CompletionPreviewDialog open={previewing} onOpenChange={setPreviewing} collection={collection} />}
       <ConfirmDialog
         open={deleting}
         onOpenChange={setDeleting}

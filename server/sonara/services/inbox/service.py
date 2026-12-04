@@ -1182,6 +1182,9 @@ def _catalog(db: Session, item: InboxItem, root: LibraryRoot, target: Path, raw:
         from sonara.services.external_discovery import wishlist
 
         wishlist.on_track_imported(db, audio.track_id)
+        from sonara.services.collections import missing as collection_missing
+
+        collection_missing.on_tracks_imported(db, [audio.track_id])  # missing recordings it verifiably is
     own = db.get(Track, audio.track_id) if audio.track_id is not None else None
     own_title = (
         own.title if own is not None and not junk_title(own.title) else None

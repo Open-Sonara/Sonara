@@ -375,6 +375,10 @@ class ScanRunner:
                     dispatch.enqueue_after_commit(db, "library.duplicates", queue="default")
                 if self.counters.added:  # wishlist entries and playlist slots waiting for new music
                     dispatch.enqueue_after_commit(db, "wishlist.reconcile", queue="default")
+                    from sonara.services.collections.base import any_collections
+
+                    if any_collections(db):  # Sonara Collections: the new tracks against missing recordings
+                        dispatch.enqueue_after_commit(db, "collections.reconcile", queue="default")
                 if self.counters.added or self.counters.missing or self.counters.errors:
                     self._notify("Library scan finished", self._summary())
                 if self.counters.added or self.counters.missing:
