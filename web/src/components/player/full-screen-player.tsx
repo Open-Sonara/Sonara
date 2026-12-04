@@ -6,6 +6,7 @@ import { Dialog as DialogPrimitive } from "radix-ui";
 import { ExplicitBadge } from "@/components/library/explicit-badge";
 import { artistNames } from "@/lib/player/types";
 import { cn } from "@/lib/utils";
+import { useMediaQuery } from "@/lib/utils/use-media-query";
 import { DevicePicker, RemoteBanner } from "@/components/connect/device-picker";
 import { VideoToggle } from "@/components/videos/video-toggle";
 import { useDisplayedTrack } from "@/components/connect/use-remote";
@@ -25,13 +26,17 @@ export function FullScreenPlayer() {
   const { track, remote } = useDisplayedTrack();
   const [side, setSide] = useState<"queue" | "lyrics" | null>(null);
   const showQueue = side !== null;
+  // Below 1024px (lg) the queue or the lyrics take the place of the artwork and the controls, and a slim bar keeps the
+  // seek bar, previous, play/pause and next at the bottom. Wider, they sit beside the controls.
+  const wide = useMediaQuery("(min-width: 64rem)");
+  const strip = showQueue && !wide;
 
   return (
     <DialogPrimitive.Root open={open && Boolean(track)} onOpenChange={setOpen}>
       <DialogPrimitive.Portal>
         <DialogPrimitive.Content
           className={cn(
-            "fixed inset-0 z-50 flex flex-col bg-background outline-none",
+            "fixed inset-0 z-50 flex flex-col bg-background pt-safe outline-none",
             "data-open:animate-in data-open:fade-in-0 data-open:slide-in-from-bottom-4 data-closed:animate-out data-closed:fade-out-0 duration-200",
           )}
           aria-describedby={undefined}
@@ -68,33 +73,36 @@ export function FullScreenPlayer() {
 
           {track && (
             <div className="relative mx-auto flex min-h-0 w-full max-w-5xl flex-1 flex-col gap-6 overflow-y-auto px-5 pb-8 sm:px-8 lg:flex-row lg:items-center lg:gap-12" data-np-panel style={nowPlayingArtStyle(track.artwork_url)}>
-              <div className={cn("flex flex-1 flex-col justify-center gap-6", showQueue && "max-lg:hidden")}>
-                <NowPlayingArtwork track={track} className="mx-auto aspect-square w-full max-w-[min(26rem,70vh)]" rounded="rounded-2xl" sizes="420px" remote={Boolean(remote)} />
-                <VisualizerComponent className="mx-auto h-24 max-w-[26rem]" />
-                <div className="mx-auto grid w-full max-w-[26rem] gap-5">
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0">
-                      <div className="flex min-w-0 items-center gap-2">
-                        <p className="min-w-0 truncate text-xl font-semibold tracking-tight">{track.title}</p>
-                        {track.explicit && <ExplicitBadge />}
+              {!strip && (
+                <div className="flex flex-1 flex-col justify-center gap-6">
+                  <NowPlayingArtwork track={track} className="mx-auto aspect-square w-full max-w-[min(26rem,70vh)]" rounded="rounded-2xl" sizes="420px" remote={Boolean(remote)} />
+                  <VisualizerComponent className="mx-auto h-24 max-w-[26rem]" />
+                  {/* One column no wider than the screen: a long title truncates instead of widening the controls. */}
+                  <div className="mx-auto grid w-full max-w-[26rem] grid-cols-[minmax(0,1fr)] gap-5">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="flex min-w-0 items-center gap-2">
+                          <p className="min-w-0 truncate text-xl font-semibold tracking-tight">{track.title}</p>
+                          {track.explicit && <ExplicitBadge />}
+                        </div>
+                        <p className="truncate text-sm text-muted-foreground">{artistNames(track)}</p>
                       </div>
-                      <p className="truncate text-sm text-muted-foreground">{artistNames(track)}</p>
+                      <div className="flex items-center gap-1">
+                        <AddCurrentToPlaylist size="md" />
+                        <FavoriteButton size="md" />
+                      </div>
                     </div>
-                    <div className="flex items-center gap-1">
-                      <AddCurrentToPlaylist size="md" />
-                      <FavoriteButton size="md" />
+                    <SeekBar />
+                    <div className="flex justify-center">
+                      <StreamQualityBadge />
                     </div>
+                    <TransportControls />
+                    <VolumeControl className="justify-center" sliderClassName="w-40" />
+                    <RemoteBanner className="rounded-lg" />
+                    <ModuleSlot slot="full_screen.bottom" context={{ track_id: track.id }} />
                   </div>
-                  <SeekBar />
-                  <div className="flex justify-center">
-                    <StreamQualityBadge />
-                  </div>
-                  <TransportControls />
-                  <VolumeControl className="justify-center" sliderClassName="w-40" />
-                  <RemoteBanner className="rounded-lg" />
-                  <ModuleSlot slot="full_screen.bottom" context={{ track_id: track.id }} />
                 </div>
-              </div>
+              )}
               {side === "queue" && (
                 <div className="min-h-0 flex-1 lg:max-h-[70vh] lg:overflow-y-auto">
                   <QueueList />
@@ -105,6 +113,13 @@ export function FullScreenPlayer() {
                   <LyricsPanel large />
                 </div>
               )}
+            </div>
+          )}
+          {track && strip && (
+            <div className="relative grid gap-1 border-t border-border/60 px-5 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))]" data-testid="fullscreen-mini-controls">
+              <SeekBar />
+              <TransportControls compact />
+              <RemoteBanner className="rounded-lg" />
             </div>
           )}
         </DialogPrimitive.Content>

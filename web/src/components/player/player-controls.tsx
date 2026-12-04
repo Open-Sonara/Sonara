@@ -93,7 +93,7 @@ export function PlayerButton({
           data-testid={testId}
           onClick={disabled ? undefined : onClick}
           className={cn(
-            "relative grid shrink-0 place-items-center rounded-full outline-none transition-[color,background-color,transform] duration-150",
+            "relative grid shrink-0 touch-manipulation place-items-center rounded-full outline-none transition-[color,background-color,transform] duration-150",
             "focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
             sizes,
             variant === "primary"
@@ -147,7 +147,8 @@ export function PlayPauseButton({ size = "lg", className }: { size?: "md" | "lg"
   );
 }
 
-export function TransportControls({ className, compact = false }: { className?: string; compact?: boolean }) {
+/** Previous, next, shuffle and repeat for this device's queue, or for the device that's playing (Connect). */
+function useTransport() {
   const localHasQueue = usePlayerStore(selectHasQueue);
   const localCanNext = usePlayerStore(selectCanNext);
   const localShuffle = usePlayerStore((s) => s.shuffle);
@@ -160,11 +161,47 @@ export function TransportControls({ className, compact = false }: { className?: 
   const shuffle = remote ? Boolean(remoteState?.shuffle) : localShuffle;
   const repeat: RepeatMode = remote ? (remoteState?.repeat ?? "off") : localRepeat;
   const nextRepeat = REPEAT_ORDER[(REPEAT_ORDER.indexOf(repeat) + 1) % REPEAT_ORDER.length];
-  const toggleShuffle = remote ? () => sendRemoteCommand("shuffle", !shuffle) : local.toggleShuffle;
-  const cycleRepeat = remote ? () => sendRemoteCommand("repeat", nextRepeat) : local.cycleRepeat;
-  const previous = remote ? () => sendRemoteCommand("previous") : local.previous;
-  const next = remote ? () => sendRemoteCommand("next") : local.next;
-  const idleReason = remote ? remoteIdleReason(remote.name) : EMPTY_QUEUE_REASON;
+  return {
+    hasQueue,
+    canNext,
+    shuffle,
+    repeat,
+    toggleShuffle: remote ? () => sendRemoteCommand("shuffle", !shuffle) : local.toggleShuffle,
+    cycleRepeat: remote ? () => sendRemoteCommand("repeat", nextRepeat) : local.cycleRepeat,
+    previous: remote ? () => sendRemoteCommand("previous") : local.previous,
+    next: remote ? () => sendRemoteCommand("next") : local.next,
+    idleReason: remote ? remoteIdleReason(remote.name) : EMPTY_QUEUE_REASON,
+  };
+}
+
+export function PreviousButton({ size = "md" }: { size?: "sm" | "md" | "lg" }) {
+  const { hasQueue, previous, idleReason } = useTransport();
+  return (
+    <PlayerButton label="Previous" tooltip="Previous (Shift+←)" onClick={previous} disabled={!hasQueue} disabledReason={idleReason} size={size} testId="player-previous">
+      <SkipBack className="size-[1.1rem]" fill="currentColor" aria-hidden />
+    </PlayerButton>
+  );
+}
+
+export function NextButton({ size = "md" }: { size?: "sm" | "md" | "lg" }) {
+  const { hasQueue, canNext, next, idleReason } = useTransport();
+  return (
+    <PlayerButton
+      label="Next"
+      tooltip="Next (Shift+→)"
+      onClick={next}
+      disabled={!canNext}
+      disabledReason={hasQueue ? "This is the last track in the queue." : idleReason}
+      size={size}
+      testId="player-next"
+    >
+      <SkipForward className="size-[1.1rem]" fill="currentColor" aria-hidden />
+    </PlayerButton>
+  );
+}
+
+export function TransportControls({ className, compact = false }: { className?: string; compact?: boolean }) {
+  const { hasQueue, shuffle, repeat, toggleShuffle, cycleRepeat, idleReason } = useTransport();
   const RepeatIcon = repeat === "one" ? Repeat1 : Repeat;
   const repeatLabel = { off: "Repeat: off", all: "Repeat: all", one: "Repeat: one track" }[repeat];
 
@@ -183,19 +220,9 @@ export function TransportControls({ className, compact = false }: { className?: 
           <Shuffle className="size-4" aria-hidden />
         </PlayerButton>
       )}
-      <PlayerButton label="Previous" tooltip="Previous (Shift+←)" onClick={previous} disabled={!hasQueue} disabledReason={idleReason}>
-        <SkipBack className="size-[1.1rem]" fill="currentColor" aria-hidden />
-      </PlayerButton>
+      <PreviousButton />
       <PlayPauseButton />
-      <PlayerButton
-        label="Next"
-        tooltip="Next (Shift+→)"
-        onClick={next}
-        disabled={!canNext}
-        disabledReason={hasQueue ? "This is the last track in the queue." : idleReason}
-      >
-        <SkipForward className="size-[1.1rem]" fill="currentColor" aria-hidden />
-      </PlayerButton>
+      <NextButton />
       {!compact && (
         <PlayerButton
           label={repeatLabel}
@@ -289,7 +316,8 @@ export function SeekBar({ className }: { className?: string }) {
 
 /**
  * A slim 0–100 line in the seek bar's language: the text color on a muted track, the accent and a small round thumb
- * on hover or keyboard focus. The same Radix slider underneath (arrow keys, Page Up/Down, Home/End).
+ * on hover or keyboard focus (always with touch, and a taller area to touch). The same Radix slider underneath
+ * (arrow keys, Page Up/Down, Home/End).
  */
 export function LineSlider({
   value,
@@ -317,7 +345,7 @@ export function LineSlider({
       disabled={disabled}
       onValueChange={([v]) => onValueChange(v)}
       onValueCommit={([v]) => onValueCommit?.(v)}
-      className={cn("group/line relative flex h-4 shrink-0 cursor-pointer touch-none items-center select-none data-disabled:cursor-default data-disabled:opacity-50", className)}
+      className={cn("group/line relative flex h-4 shrink-0 cursor-pointer touch-none items-center select-none pointer-coarse:h-8 data-disabled:cursor-default data-disabled:opacity-50", className)}
       data-testid="line-slider"
     >
       <SliderPrimitive.Track className="relative h-1 grow overflow-hidden rounded-full bg-[var(--seek-rest)]">
@@ -326,7 +354,7 @@ export function LineSlider({
       <SliderPrimitive.Thumb
         aria-label={label}
         aria-valuetext={valueText}
-        className="relative block size-3 rounded-full bg-foreground opacity-0 shadow-sm outline-none ring-ring/50 transition-opacity group-hover/line:opacity-100 focus-visible:opacity-100 focus-visible:ring-3 motion-reduce:transition-none after:absolute after:-inset-2"
+        className="relative block size-3 rounded-full bg-foreground opacity-0 shadow-sm outline-none ring-ring/50 transition-opacity group-hover/line:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100 focus-visible:ring-3 motion-reduce:transition-none after:absolute after:-inset-2"
       />
     </SliderPrimitive.Root>
   );

@@ -199,7 +199,8 @@ export function SeekSlider({
       }}
       className={cn(
         "group/seek relative flex w-full cursor-pointer touch-none items-center select-none data-disabled:cursor-default data-disabled:opacity-50",
-        tall ? "h-8" : style === "thin" ? "h-3" : "h-4",
+        // A finger needs more than the line's height to land on (the line stays the same).
+        tall ? "h-8" : style === "thin" ? "h-3 pointer-coarse:h-8" : "h-4 pointer-coarse:h-8",
         className,
       )}
       data-testid={TEST_IDS[drawn || style === "module" || style === "plain" || style === "thin" ? style : "plain"]}
@@ -231,11 +232,11 @@ export function SeekSlider({
         className={cn(
           "relative z-[2] block shrink-0 outline-none ring-ring/50 focus-visible:ring-3",
           drawn || style === "module"
-            ? "h-6 w-1 rounded-full bg-foreground opacity-0 shadow-sm transition-opacity group-hover/seek:opacity-100 focus-visible:opacity-100 motion-reduce:transition-none"
+            ? "h-6 w-1 rounded-full bg-foreground opacity-0 shadow-sm transition-opacity group-hover/seek:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100 motion-reduce:transition-none"
             : style === "thin"
-              ? "size-2.5 rounded-full bg-foreground opacity-0 shadow-sm transition-opacity group-hover/seek:opacity-100 focus-visible:opacity-100 motion-reduce:transition-none after:absolute after:-inset-2"
-              : // No thumb at rest; a small round one on hover or keyboard focus.
-                "size-3 rounded-full bg-foreground opacity-0 shadow-sm transition-opacity group-hover/seek:opacity-100 focus-visible:opacity-100 motion-reduce:transition-none after:absolute after:-inset-2",
+              ? "size-2.5 rounded-full bg-foreground opacity-0 shadow-sm transition-opacity group-hover/seek:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100 motion-reduce:transition-none after:absolute after:-inset-2"
+              : // No thumb at rest; a small round one on hover or keyboard focus (always with touch: there's no hover).
+                "size-3 rounded-full bg-foreground opacity-0 shadow-sm transition-opacity group-hover/seek:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100 motion-reduce:transition-none after:absolute after:-inset-2",
         )}
       />
     </SliderPrimitive.Root>

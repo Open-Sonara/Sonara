@@ -56,7 +56,7 @@ export function AlbumCard({ album, priority = false }: { album: Album; priority?
             await playAlbum(album.id);
             setBusy(false);
           }}
-          className="absolute bottom-2 right-2 z-10 grid size-11 place-items-center rounded-full bg-brand text-brand-foreground opacity-0 shadow-lg outline-none transition-[opacity,transform] duration-200 hover:scale-105 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background group-hover:opacity-100 max-md:opacity-100"
+          className="absolute bottom-2 right-2 z-10 grid size-11 place-items-center rounded-full bg-brand text-brand-foreground opacity-0 shadow-lg outline-none transition-[opacity,transform] duration-200 hover:scale-105 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background group-hover:opacity-100 max-md:opacity-100 pointer-coarse:opacity-100"
         >
           {busy ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Play className="size-4 translate-x-px" fill="currentColor" aria-hidden />}
         </button>

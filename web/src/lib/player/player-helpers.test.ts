@@ -146,6 +146,42 @@ describe("media session", () => {
     expect(session.setActionHandler).toHaveBeenLastCalledWith("play", null);
   });
 
+  it("keeps the seek actions everywhere but iPhone and iPad", () => {
+    const { handlers } = installMediaSession();
+    const seekforward = vi.fn();
+    registerMediaSessionHandlers({ nexttrack: vi.fn(), seekforward }, { lockScreenTracks: false });
+    expect(handlers.get("seekforward")).toBe(seekforward);
+  });
+
+  it("on iPhone and iPad leaves out the 10-second skips so the lock screen shows previous and next, and sets the handlers again when playback starts", () => {
+    const { session, handlers } = installMediaSession();
+    const next = vi.fn();
+    const previous = vi.fn();
+    const cleanup = registerMediaSessionHandlers(
+      { nexttrack: next, previoustrack: previous, seekbackward: vi.fn(), seekforward: vi.fn(), seekto: vi.fn() },
+      { lockScreenTracks: true },
+    );
+    expect(handlers.get("nexttrack")).toBe(next);
+    expect(handlers.get("previoustrack")).toBe(previous);
+    expect(handlers.get("seekto")).toBeTypeOf("function");
+    expect(handlers.get("seekbackward")).toBeNull();
+    expect(handlers.get("seekforward")).toBeNull();
+
+    // iOS forgets handlers set before its audio became what's playing: a media element starting sets them again.
+    handlers.clear();
+    const audio = document.createElement("audio");
+    document.body.appendChild(audio);
+    audio.dispatchEvent(new Event("playing"));
+    expect(handlers.get("nexttrack")).toBe(next);
+    expect(handlers.get("seekforward")).toBeNull();
+
+    cleanup();
+    expect(handlers.get("nexttrack")).toBeNull();
+    session.setActionHandler.mockClear();
+    audio.dispatchEvent(new Event("playing"));
+    expect(session.setActionHandler).not.toHaveBeenCalled();
+  });
+
   it("clamps position state and skips unknown durations", () => {
     const { session } = installMediaSession();
     setMediaPositionState(0, 10);

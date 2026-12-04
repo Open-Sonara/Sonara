@@ -218,7 +218,7 @@ export function PlaylistEntryList({ entries, count, onNeedMore, affordances, meI
         <div
           role="toolbar"
           aria-label="Selected tracks"
-          className="sticky top-14 z-10 flex flex-wrap items-center gap-2 rounded-xl border bg-popover/95 px-3 py-2 shadow-sm backdrop-blur md:top-16"
+          className="sticky top-2 z-10 flex flex-wrap items-center gap-2 rounded-xl border bg-popover/95 px-3 py-2 shadow-sm backdrop-blur"
         >
           <span className="text-sm font-medium" aria-live="polite">
             {selectedIds.length} selected
@@ -305,7 +305,7 @@ export function PlaylistEntryList({ entries, count, onNeedMore, affordances, meI
                           }}
                           onKeyDown={(e) => e.stopPropagation()}
                           onCheckedChange={() => undefined}
-                          className="opacity-100 md:opacity-0 md:group-hover:opacity-100 md:group-focus-visible:opacity-100 md:group-has-[:focus-visible]:opacity-100 data-[state=checked]:opacity-100"
+                          className="opacity-100 md:opacity-0 md:group-hover:opacity-100 md:group-focus-visible:opacity-100 md:group-has-[:focus-visible]:opacity-100 md:pointer-coarse:opacity-100 data-[state=checked]:opacity-100"
                         />
                       </div>
                     ) : affordances.canChangeEntries ? (

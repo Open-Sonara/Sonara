@@ -64,7 +64,7 @@ function Shell({ children }: { children: ReactNode }) {
   const desktop = useMediaQuery("(min-width: 768px)");
   const { layout } = useLayout();
   return (
-    <div className="flex h-dvh flex-col overflow-hidden">
+    <div className="flex h-dvh flex-col overflow-hidden pt-safe">
       <MaintenanceBanner />
       <DemoBanner />
       <OfflineBanner />

@@ -87,6 +87,51 @@ describe("touch and hold", () => {
     vi.useRealTimers();
   });
 
+  it("drops the click a browser sends when the held finger lifts (over the menu), but not the next tap", () => {
+    vi.useFakeTimers();
+    const onOpen = vi.fn();
+    const onItem = vi.fn();
+    render(
+      <>
+        <Pressable enabled onOpen={onOpen} />
+        <button type="button" onClick={onItem}>
+          Go to album
+        </button>
+      </>,
+    );
+    const item = screen.getByRole("button", { name: "Go to album" });
+    fireEvent.pointerDown(screen.getByTestId("row"), { pointerType: "touch", clientX: 10, clientY: 10 });
+    vi.advanceTimersByTime(600);
+    expect(onOpen).toHaveBeenCalledTimes(1);
+    fireEvent.pointerUp(screen.getByTestId("row"), { pointerType: "touch" });
+    fireEvent.click(item);
+    expect(onItem).not.toHaveBeenCalled();
+    fireEvent.pointerDown(item, { pointerType: "touch" });
+    fireEvent.click(item);
+    expect(onItem).toHaveBeenCalledTimes(1);
+    vi.useRealTimers();
+  });
+
+  it("lets a key through after a long press that sent no click", () => {
+    vi.useFakeTimers();
+    const onItem = vi.fn();
+    render(
+      <>
+        <Pressable enabled onOpen={vi.fn()} />
+        <button type="button" onClick={onItem}>
+          Play next
+        </button>
+      </>,
+    );
+    fireEvent.pointerDown(screen.getByTestId("row"), { pointerType: "touch", clientX: 10, clientY: 10 });
+    vi.advanceTimersByTime(600);
+    const item = screen.getByRole("button", { name: "Play next" });
+    fireEvent.keyDown(item, { key: "Enter" });
+    fireEvent.click(item);
+    expect(onItem).toHaveBeenCalledTimes(1);
+    vi.useRealTimers();
+  });
+
   it("does nothing when off (desktop)", () => {
     const onOpen = vi.fn();
     render(<Pressable enabled={false} onOpen={onOpen} />);

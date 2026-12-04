@@ -1,5 +1,29 @@
-import { expect, test, type Locator } from "@playwright/test";
-import { findAlbum, login, removeModule, unique } from "./helpers";
+import { expect, test, type APIRequestContext, type Locator, type Page } from "@playwright/test";
+import { findAlbum, login, removeModule, titleFromRowLabel, unique } from "./helpers";
+
+/** Tracks that decode, from albums with two or more (the one-track fixture album holds a stub that "ends" at 0:00). */
+async function decodableTracks(request: APIRequestContext, count: number): Promise<{ id: string }[]> {
+  const { items } = (await (await request.get("/api/v1/albums?sort=title&limit=100")).json()) as { items: { id: string; track_count: number }[] };
+  const tracks: { id: string }[] = [];
+  for (const album of items.filter((a) => a.track_count >= 2)) {
+    tracks.push(...((await (await request.get(`/api/v1/albums/${album.id}`)).json()) as { tracks: { id: string }[] }).tracks);
+    if (tracks.length >= count) break;
+  }
+  return tracks.slice(0, count);
+}
+
+/** A playlist holding `tracks` (removed again by the returned function). */
+async function makePlaylist(page: Page, tracks: { id: string }[]): Promise<{ id: string; remove: () => Promise<void> }> {
+  const headers = { "X-CSRF-Token": (await page.context().cookies()).find((c) => c.name === "sonara_csrf")?.value ?? "" };
+  const made = await page.request.post("/api/v1/playlists", { data: { name: unique("E2E tap to play") }, headers });
+  expect(made.ok()).toBeTruthy();
+  const { id } = (await made.json()) as { id: string };
+  expect((await page.request.post(`/api/v1/playlists/${id}/tracks`, { data: { track_ids: tracks.map((t) => t.id) }, headers })).ok()).toBeTruthy();
+  return { id, remove: async () => void (await page.request.delete(`/api/v1/playlists/${id}`, { headers })) };
+}
+
+const seconds = (text: string) => text.split(":").reduce((total, part) => total * 60 + Number(part), 0);
+const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 test.describe("mobile layout (390px)", () => {
   test("shows the bottom tab bar and mini-player instead of the sidebar", async ({ page }) => {
@@ -71,6 +95,146 @@ test.describe("mobile layout (390px)", () => {
   });
 });
 
+test.describe("playing on a phone (390px)", () => {
+  test("a tap on a playlist row plays that track with the rest after it; the mini-player skips back and forward; the full-screen player seeks and keeps its controls under the queue", async ({ page }) => {
+    await login(page);
+    const tracks = await decodableTracks(page.request, 4);
+    test.skip(tracks.length < 3, "Needs three tracks. Set E2E_LIBRARY_PATH when running the setup project.");
+    const playlist = await makePlaylist(page, tracks);
+    const width = page.viewportSize()!.width;
+    const onScreen = async (locator: Locator) => {
+      await expect(locator).toBeVisible();
+      const box = (await locator.boundingBox())!;
+      expect(box.x).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width).toBeLessThanOrEqual(width);
+    };
+    // The third track gets a title too long for a phone: the full-screen player has to truncate it.
+    const long = "A title long enough that a phone has to cut it short, and then some more words after that";
+    await page.route(`**/api/v1/playlists/${playlist.id}/entries**`, async (route) => {
+      const response = await route.fetch();
+      const body = (await response.json()) as { items: { track: { title: string } | null }[] };
+      if (body.items[2]?.track) body.items[2].track.title = long;
+      await route.fulfill({ response, json: body });
+    });
+    // The player reads a track's details again when it starts.
+    await page.route(`**/api/v1/tracks/${tracks[2].id}`, async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({ response, json: { ...((await response.json()) as object), title: long } });
+    });
+    try {
+      await page.goto(`/playlists/${playlist.id}`);
+      const rows = page.getByTestId("track-row");
+      await expect(rows).toHaveCount(tracks.length);
+      const titles = (await rows.evaluateAll((els) => els.map((el) => el.getAttribute("aria-label")))).map(titleFromRowLabel);
+
+      // One tap on the second row plays that track (phones have no double-click, and no hover to show its Play button).
+      await rows.nth(1).getByText(titles[1], { exact: true }).tap();
+      await expect(rows.nth(1)).toHaveAttribute("aria-current", "true");
+      const mini = page.getByTestId("mini-player");
+      await expect(mini.getByTitle(titles[1], { exact: true })).toBeVisible();
+      const controls = mini.getByRole("group", { name: "Playback" });
+      await expect(controls.getByRole("button", { name: "Pause" })).toBeVisible();
+
+      // Previous right away goes back a track (a few seconds in, it starts this one over); Next comes back.
+      await controls.getByRole("button", { name: "Previous" }).tap();
+      await expect(mini.getByTitle(titles[0], { exact: true })).toBeVisible();
+      await controls.getByRole("button", { name: "Next" }).tap();
+      await expect(mini.getByTitle(titles[1], { exact: true })).toBeVisible();
+      await controls.getByRole("button", { name: "Pause" }).tap();
+      await expect(controls.getByRole("button", { name: "Play" })).toBeVisible();
+
+      // The queue is the playlist, from the tapped track on.
+      await mini.getByRole("button", { name: /^Open full-screen player/ }).tap();
+      const player = page.getByRole("dialog", { name: "Now playing" });
+      await expect(player).toBeVisible();
+      const queueToggle = player.getByRole("button", { name: "Queue", exact: true });
+      await queueToggle.tap();
+      await expect(player.getByRole("region", { name: "Now playing" })).toContainText(titles[1]);
+      const upNext = player.getByRole("region", { name: "Up next" }).getByRole("listitem");
+      for (const [i, title] of titles.slice(2).entries()) await expect(upNext.nth(i)).toContainText(title);
+      // Long titles truncate: the rows' buttons stay on screen and nothing scrolls sideways.
+      expect(await player.locator("[data-np-panel]").evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+      await onScreen(upNext.first().getByRole("button", { name: /^Remove .* from the queue$/ }));
+
+      // Under the queue (which takes the controls' place): the seek bar, previous, play/pause and next.
+      const strip = player.getByTestId("fullscreen-mini-controls");
+      await expect(strip.getByRole("slider", { name: "Seek" })).toBeVisible();
+      await strip.getByRole("button", { name: "Play" }).tap();
+      await expect(strip.getByRole("button", { name: "Pause" })).toBeVisible();
+      // A queued track plays with one tap.
+      await upNext.first().getByRole("button", { name: new RegExp(`^Play ${escapeRegExp(titles[2])}`) }).tap();
+      await expect(player.getByRole("region", { name: "Now playing" })).toContainText(titles[2]);
+
+      // Back to the controls, which fit the screen with the long title (it used to push the heart and Next off it).
+      await queueToggle.tap();
+      await expect(strip).toBeHidden();
+      await expect(player.getByText(long, { exact: true })).toBeVisible();
+      await onScreen(player.getByTestId("like-button"));
+      await onScreen(player.getByRole("button", { name: "Next" }));
+      // A tap three quarters along the seek bar moves there.
+      const bar = player.locator("[data-seek-style]");
+      await onScreen(bar);
+      const box = (await bar.boundingBox())!;
+      expect(box.height).toBeGreaterThanOrEqual(24);
+      await page.touchscreen.tap(box.x + box.width * 0.75, box.y + box.height / 2);
+      await expect.poll(async () => seconds(await player.getByTestId("seek-elapsed").innerText())).toBeGreaterThan(10);
+      const playPause = player.getByTestId("player-play-pause");
+      if ((await playPause.getAttribute("aria-label")) === "Pause") await playPause.tap();
+      await expect(playPause).toHaveAttribute("aria-label", "Play");
+    } finally {
+      await playlist.remove();
+    }
+  });
+
+  test("a touch and hold on a row opens its menu instead of playing it", async ({ page }) => {
+    await login(page);
+    const album = await findAlbum(page.request, 2);
+    test.skip(!album, "Needs an album. Set E2E_LIBRARY_PATH when running the setup project.");
+    await page.goto(`/albums/${album!.id}`);
+    await expect(page.getByTestId("track-row").first()).toBeVisible();
+    // A row that isn't the remembered queue's current track.
+    const row = page.locator('[data-testid="track-row"]:not([aria-current])').first();
+    const title = titleFromRowLabel(await row.getAttribute("aria-label"));
+    await row.scrollIntoViewIfNeeded();
+    const box = (await row.boundingBox())!;
+    // Touch down on the row, hold, lift (Playwright has no touch and hold of its own).
+    const cdp = await page.context().newCDPSession(page);
+    const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] });
+    await page.waitForTimeout(800);
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    const sheet = page.getByRole("dialog", { name: title });
+    await expect(sheet).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(sheet).toBeHidden();
+    await expect(page.getByTestId("track-row").filter({ has: page.getByText(title, { exact: true }) }).first()).not.toHaveAttribute("aria-current", "true");
+  });
+});
+
+test.describe("a tablet (820px, touch)", () => {
+  test.use({ viewport: { width: 820, height: 1180 } });
+
+  test("plays a row on one tap and shows each row's heart, with the wide layout", async ({ page }) => {
+    await login(page);
+    const album = await findAlbum(page.request, 2);
+    test.skip(!album, "Needs an album. Set E2E_LIBRARY_PATH when running the setup project.");
+    await page.goto(`/albums/${album!.id}`);
+    await expect(page.getByTestId("player-bar")).toBeVisible();
+    const row = page.getByTestId("track-row").nth(1);
+    // No hover on a touch screen: the heart can't wait for one.
+    await expect(row.getByTestId("like-button")).toHaveCSS("opacity", "1");
+    const title = titleFromRowLabel(await row.getAttribute("aria-label"));
+    // On the title: the album and artist names beside it are links here.
+    await row.getByText(title, { exact: true }).tap();
+    await expect(row).toHaveAttribute("aria-current", "true");
+    const bar = page.getByTestId("player-bar");
+    await expect(bar.getByTitle(title, { exact: true })).toBeVisible();
+    const playPause = bar.getByTestId("player-play-pause");
+    if ((await playPause.getAttribute("aria-label")) === "Pause") await playPause.tap();
+    await expect(playPause).toHaveAttribute("aria-label", "Play");
+  });
+});
+
 test.describe("player surfaces at 360px", () => {
   test.use({ viewport: { width: 360, height: 780 } });
 
@@ -113,11 +277,17 @@ test.describe("player surfaces at 360px", () => {
     await player.getByTestId("sound-menu").click();
     await onScreen(page.getByTestId("sound-popover"));
     await page.keyboard.press("Escape");
-    // On a phone the lyrics replace the controls; close them to pause.
+    // On a phone the lyrics take the controls' place; the bar under them still has the seek bar and play/pause.
+    const strip = player.getByTestId("fullscreen-mini-controls");
+    await onScreen(strip.getByRole("slider", { name: "Seek" }));
+    const stripPlayPause = strip.getByTestId("player-play-pause");
+    if ((await stripPlayPause.getAttribute("aria-label")) === "Pause") await stripPlayPause.click();
+    await expect(stripPlayPause).toHaveAttribute("aria-label", "Play");
+    // Closing the lyrics brings the controls back.
     await player.getByTestId("fullscreen-lyrics-toggle").click();
+    await expect(strip).toBeHidden();
     const playPause = player.getByTestId("player-play-pause");
     await expect(playPause).toBeVisible();
-    if ((await playPause.getAttribute("aria-label")) === "Pause") await playPause.click();
     await expect(playPause).toHaveAttribute("aria-label", "Play");
   });
 });

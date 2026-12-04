@@ -6,9 +6,12 @@ import { useUiStore } from "@/stores/ui-store";
 import { DevicePicker, RemoteBanner } from "@/components/connect/device-picker";
 import { useDisplayedTrack, useRemotePosition, useRemoteState } from "@/components/connect/use-remote";
 import { NowPlayingInfo } from "./now-playing-info";
-import { PlayPauseButton } from "./player-controls";
+import { NextButton, PlayPauseButton, PreviousButton } from "./player-controls";
 
-/** Compact player above the mobile tab bar (< 768px). */
+/**
+ * Compact player above the mobile tab bar (< 768px): the track (a tap opens the full-screen player, with the seek bar,
+ * shuffle, repeat, the queue, lyrics and the sound settings), the device menu, and previous, play/pause and next.
+ */
 export function MiniPlayer({ className }: { className?: string }) {
   const { track, remote } = useDisplayedTrack();
   const localProgress = usePlayerStore((s) => {
@@ -45,7 +48,11 @@ export function MiniPlayer({ className }: { className?: string }) {
           <NowPlayingInfo className="flex-1" artworkClassName="size-10" />
         )}
         <DevicePicker size="md" />
-        <PlayPauseButton size="md" />
+        <div className="flex shrink-0 items-center" role="group" aria-label="Playback">
+          <PreviousButton />
+          <PlayPauseButton size="md" />
+          <NextButton />
+        </div>
       </div>
       <RemoteBanner />
     </section>

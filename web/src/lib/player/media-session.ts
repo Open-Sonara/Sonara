@@ -1,4 +1,5 @@
 import { artworkUrl } from "@/lib/library/track-mapping";
+import { webAudioStopsInBackground } from "./sound";
 import { artistNames, type Track } from "./types";
 
 /** Thin, feature-detected wrappers around the Media Session API. */
@@ -49,25 +50,45 @@ export function setMediaPositionState(duration: number, position: number, playba
 
 export type MediaSessionHandlers = Partial<Record<MediaSessionAction, MediaSessionActionHandler>>;
 
-/** Registers action handlers and returns a cleanup function that unregisters them. */
-export function registerMediaSessionHandlers(handlers: MediaSessionHandlers): () => void {
+/** The lock screen's 10-second skips: on iPhone and iPad they take the place of previous and next track. */
+const SKIP_ACTIONS: readonly MediaSessionAction[] = ["seekbackward", "seekforward"];
+
+/**
+ * Registers action handlers and returns a cleanup function that unregisters them.
+ *
+ * iPhone and iPad (`lockScreenTracks`): the lock screen, Control Center and the Dynamic Island show either previous and
+ * next track or the 10-second skips, and they show the skips whenever the page handles `seekbackward` or
+ * `seekforward`, so those two are left out there (dragging the scrubber still seeks, through `seekto`). iOS also
+ * ignores handlers set before the page's audio becomes what's playing, so they're set again each time a media element
+ * in the page starts playing.
+ */
+export function registerMediaSessionHandlers(
+  handlers: MediaSessionHandlers,
+  { lockScreenTracks = webAudioStopsInBackground() }: { lockScreenTracks?: boolean } = {},
+): () => void {
   if (!supportsMediaSession()) return () => {};
-  const registered: MediaSessionAction[] = [];
-  for (const [action, handler] of Object.entries(handlers) as [MediaSessionAction, MediaSessionActionHandler][]) {
+  const registered = new Set<MediaSessionAction>();
+  const set = (action: MediaSessionAction, handler: MediaSessionActionHandler | null) => {
     try {
       navigator.mediaSession.setActionHandler(action, handler);
-      registered.push(action);
+      return true;
     } catch {
       // Action not supported by this browser.
+      return false;
     }
-  }
+  };
+  const apply = () => {
+    for (const [action, handler] of Object.entries(handlers) as [MediaSessionAction, MediaSessionActionHandler][]) {
+      if (lockScreenTracks && SKIP_ACTIONS.includes(action)) continue;
+      if (set(action, handler)) registered.add(action);
+    }
+    if (lockScreenTracks) for (const action of SKIP_ACTIONS) set(action, null);
+  };
+  apply();
+  // Media events don't bubble, but a listener on the document sees them on the way down (the capture phase).
+  if (lockScreenTracks && typeof document !== "undefined") document.addEventListener("playing", apply, true);
   return () => {
-    for (const action of registered) {
-      try {
-        navigator.mediaSession.setActionHandler(action, null);
-      } catch {
-        // ignore
-      }
-    }
+    if (lockScreenTracks && typeof document !== "undefined") document.removeEventListener("playing", apply, true);
+    for (const action of registered) set(action, null);
   };
 }

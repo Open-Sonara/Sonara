@@ -61,7 +61,7 @@ export function TopResult({ data }: { data: SearchResults }) {
             aria-label={`Play ${title}`}
             disabled={busy}
             onClick={() => void play()}
-            className="absolute bottom-5 right-5 z-10 grid size-12 place-items-center rounded-full bg-brand text-brand-foreground opacity-0 shadow-lg outline-none transition-[opacity,transform] duration-200 hover:scale-105 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background group-hover:opacity-100 max-md:opacity-100"
+            className="absolute bottom-5 right-5 z-10 grid size-12 place-items-center rounded-full bg-brand text-brand-foreground opacity-0 shadow-lg outline-none transition-[opacity,transform] duration-200 hover:scale-105 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background group-hover:opacity-100 max-md:opacity-100 pointer-coarse:opacity-100"
           >
             {busy ? <Loader2 className="size-5 animate-spin" aria-hidden /> : <Play className="size-5 fill-current" aria-hidden />}
           </button>

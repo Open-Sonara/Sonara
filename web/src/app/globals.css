@@ -212,6 +212,12 @@
   padding-bottom: env(safe-area-inset-bottom);
 }
 
+/* The status bar and the notch of an iPhone running Sonara from its home screen (viewport-fit=cover, black-translucent
+   status bar): the page starts below them. Zero everywhere else. */
+@utility pt-safe {
+  padding-top: env(safe-area-inset-top);
+}
+
 /* Phase 17: compact density (Settings → Sidebar and layout). */
 [data-density="compact"] [data-testid="track-row"] {
   min-height: 2.5rem;

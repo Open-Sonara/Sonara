@@ -40,7 +40,7 @@ export function OfflineBoot({ fallback, onRetry }: { fallback: ReactNode; onRetr
   if (state === "checking") return null;
   if (state === "none") return <>{fallback}</>;
   return (
-    <div className="flex h-dvh flex-col overflow-hidden" data-testid="offline-shell">
+    <div className="flex h-dvh flex-col overflow-hidden pt-safe" data-testid="offline-shell">
       <header className="flex h-14 items-center justify-between gap-3 border-b px-4">
         <SonaraLogo markClassName="size-5" />
         <Button variant="outline" size="sm" onClick={onRetry}>

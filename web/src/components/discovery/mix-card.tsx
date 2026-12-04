@@ -42,7 +42,7 @@ export function MixCard({ mix, className }: { mix: MixSummary; className?: strin
           onClick={() => void play()}
           disabled={busy}
           aria-label={`Play ${mix.title}`}
-          className="absolute bottom-2 right-2 z-10 grid size-10 place-items-center rounded-full bg-brand text-brand-foreground opacity-100 shadow-lg outline-none transition-opacity duration-150 focus-visible:ring-2 focus-visible:ring-ring md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100"
+          className="absolute bottom-2 right-2 z-10 grid size-10 place-items-center rounded-full bg-brand text-brand-foreground opacity-100 shadow-lg outline-none transition-opacity duration-150 focus-visible:ring-2 focus-visible:ring-ring md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 md:pointer-coarse:opacity-100"
         >
           <Play className="size-4" fill="currentColor" aria-hidden />
         </button>

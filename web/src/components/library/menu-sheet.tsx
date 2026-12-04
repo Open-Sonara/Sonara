@@ -116,6 +116,31 @@ export function MenuSheet({ open, onOpenChange, title, description, children, te
   );
 }
 
+/** How long a touch and hold lasts: a press this long isn't a tap. */
+export const LONG_PRESS_MS = 500;
+
+/**
+ * The finger that held still to open a menu lifts over that menu, and the browser may send a click for that (Chrome's
+ * touch emulation does), which would run the row under the finger: it isn't a choice, so it's dropped. The next press
+ * (or key) ends the watch, so a click that never comes can't eat a real one.
+ */
+function dropTheReleaseClick(): void {
+  if (typeof document === "undefined") return;
+  const drop = (event: Event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    stop();
+  };
+  const stop = () => {
+    document.removeEventListener("click", drop, true);
+    document.removeEventListener("pointerdown", stop, true);
+    document.removeEventListener("keydown", stop, true);
+  };
+  document.addEventListener("click", drop, true);
+  document.addEventListener("pointerdown", stop, true);
+  document.addEventListener("keydown", stop, true);
+}
+
 /** Touch and hold (about half a second, without moving) opens a phone's menu; right-click does too. */
 export function useLongPress(onLongPress: () => void, enabled: boolean) {
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -132,8 +157,9 @@ export function useLongPress(onLongPress: () => void, enabled: boolean) {
       start.current = { x: e.clientX, y: e.clientY };
       timer.current = setTimeout(() => {
         timer.current = null;
+        dropTheReleaseClick();
         onLongPress();
-      }, 500);
+      }, LONG_PRESS_MS);
     },
     onPointerMove: (e: PointerEvent) => {
       if (start.current && Math.hypot(e.clientX - start.current.x, e.clientY - start.current.y) > 10) cancel();

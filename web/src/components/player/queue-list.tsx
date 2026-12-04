@@ -41,7 +41,7 @@ function QueueRow({
   const row = (
     <li
       className={cn(
-        "group flex items-center gap-3 rounded-lg px-2 py-1.5 transition-colors duration-150 hover:bg-accent/60",
+        "group flex min-w-0 items-center gap-3 rounded-lg px-2 py-1.5 transition-colors duration-150 hover:bg-accent/60",
         current && "bg-accent/60",
       )}
       aria-current={current ? "true" : undefined}
@@ -65,7 +65,7 @@ function QueueRow({
         </span>
       </button>
       {!current && (
-        <div className="flex items-center opacity-100 transition-opacity duration-150 md:opacity-0 md:group-focus-visible:opacity-100 md:group-has-[:focus-visible]:opacity-100 md:group-hover:opacity-100">
+        <div className="flex items-center opacity-100 transition-opacity duration-150 md:opacity-0 md:group-focus-visible:opacity-100 md:group-has-[:focus-visible]:opacity-100 md:group-hover:opacity-100 md:pointer-coarse:opacity-100">
           <Button
             variant="ghost"
             size="icon-sm"
@@ -121,6 +121,8 @@ function QueueRow({
   );
 }
 
+/** Grid items are as wide as their longest title unless told otherwise (`min-w-0`): long titles truncate instead of
+ *  pushing the row's buttons out of a narrow panel or a phone's screen. */
 export function QueueList({ className }: { className?: string }) {
   const queue = usePlayerStore((s) => s.queue);
   const index = usePlayerStore((s) => s.index);
@@ -142,16 +144,16 @@ export function QueueList({ className }: { className?: string }) {
     <div className={cn("grid gap-5", className)}>
       <ModuleSlot slot="queue.top" />
       {current && (
-        <section aria-labelledby="queue-now" className="grid gap-1">
+        <section aria-labelledby="queue-now" className="grid min-w-0 gap-1">
           <h3 id="queue-now" className="px-2 text-xs font-semibold uppercase tracking-[0.08em] text-muted-foreground">
             Now playing
           </h3>
-          <ul>
+          <ul className="min-w-0">
             <QueueRow entry={current} position={index} current canMoveUp={false} canMoveDown={false} />
           </ul>
         </section>
       )}
-      <section aria-labelledby="queue-next" className="grid gap-1">
+      <section aria-labelledby="queue-next" className="grid min-w-0 gap-1">
         <div className="flex items-center justify-between px-2">
           <h3 id="queue-next" className="text-xs font-semibold uppercase tracking-[0.08em] text-muted-foreground">
             Up next
@@ -163,7 +165,7 @@ export function QueueList({ className }: { className?: string }) {
         {upNext.length === 0 ? (
           <p className="px-2 py-3 text-sm text-muted-foreground">Nothing queued after this track.</p>
         ) : (
-          <ol className="grid gap-0.5">
+          <ol className="grid min-w-0 gap-0.5">
             {upNext.map((entry, i) => {
               const position = index + 1 + i;
               return (

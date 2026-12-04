@@ -3,7 +3,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 /** Placeholder with the app shell's shape while gating resolves. */
 export function AppShellSkeleton() {
   return (
-    <div role="status" aria-busy="true" className="flex h-dvh flex-col overflow-hidden">
+    <div role="status" aria-busy="true" className="flex h-dvh flex-col overflow-hidden pt-safe">
       <span className="sr-only">Loading Sonara…</span>
       <div className="flex min-h-0 flex-1">
         <aside className="hidden w-64 shrink-0 flex-col gap-3 border-r bg-sidebar p-4 md:flex" aria-hidden>

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { MoreHorizontal, Pause, Play } from "lucide-react";
-import { Fragment, useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
+import { Fragment, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { useCanEditMetadata } from "@/components/metadata/use-metadata-actions";
 import { Artwork } from "@/components/player/artwork";
 import { ListVersionBadge } from "@/components/versions/versions";
@@ -21,7 +21,7 @@ import { selectCurrentEntry, usePlayerStore } from "@/stores/player-store";
 import { ExplicitBadge } from "./explicit-badge";
 import { LikeButton } from "./like-button";
 import { contextKit, dropdownKit, type MenuKit } from "./menu-kit";
-import { MenuSheet, sheetKit, useLongPress, usePhone } from "./menu-sheet";
+import { LONG_PRESS_MS, MenuSheet, sheetKit, useLongPress, usePhone } from "./menu-sheet";
 import { TrackMenuItems } from "./track-menu";
 import { AvailabilityBadge } from "@/components/storage/availability-badge";
 import { availabilityMark } from "@/lib/storage/availability";
@@ -78,10 +78,14 @@ export interface TrackRowProps {
   trailingMeta?: ReactNode;
 }
 
+/** Controls inside a row (links, buttons, the checkbox): a tap on one of them is theirs, not the row's. */
+const ROW_CONTROLS = "a, button, input, select, textarea, label, [role='button'], [role='checkbox'], [role='link']";
+
 /**
  * One track row: double-click or Enter plays, right-click or the "More"
- * button opens the same actions menu. On phones that menu is a bottom sheet
- * (the "More" button, or touch and hold).
+ * button opens the same actions menu. With touch, and on phones, one tap plays
+ * (the track that's playing keeps playing, or resumes when paused), and the
+ * menu is a bottom sheet on phones (the "More" button, or touch and hold).
  */
 export function TrackRow({
   track,
@@ -107,6 +111,24 @@ export function TrackRow({
   const phone = usePhone();
   const [sheet, setSheet] = useState(false);
   const longPress = useLongPress(() => setSheet(true), phone);
+  // How the last press on the row began (touch, pen or mouse) and when: a touch and hold isn't a tap.
+  const press = useRef<{ type: string; at: number } | null>(null);
+  const { draggable: rowDraggable = true, ...restRowProps } = rowProps ?? {};
+  // Touch has no double-click (a double tap zooms, or never arrives), and there's no hover to show the Play button.
+  const tapPlays = () => phone || press.current?.type === "touch" || press.current?.type === "pen";
+
+  const onClick = (event: MouseEvent<HTMLDivElement>) => {
+    if (!tapPlays() || !playable) return;
+    const target = event.target as Element;
+    // Menus and tooltips the row opens are portals: their clicks reach the row through React, not the page.
+    if (!event.currentTarget.contains(target)) return;
+    const control = target.closest(ROW_CONTROLS);
+    if (control && control !== event.currentTarget && event.currentTarget.contains(control)) return;
+    if (press.current && event.timeStamp - press.current.at >= LONG_PRESS_MS) return;
+    const player = usePlayerStore.getState();
+    if (selectCurrentEntry(player)?.track.id !== track.id) onPlay();
+    else if (!player.isPlaying) player.togglePlay();
+  };
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.target !== event.currentTarget) return;
@@ -122,14 +144,19 @@ export function TrackRow({
       <ContextMenu>
         <ContextMenuTrigger asChild disabled={phone}>
           <div
-            // Drag onto a playlist in Your Library to add it (a playlist’s own reordering overrides this).
-            draggable={!phone}
             onDragStart={(e) => {
               e.dataTransfer.setData("application/x-sonara-tracks", JSON.stringify([track.id]));
               e.dataTransfer.effectAllowed = "copy";
             }}
-            {...rowProps}
+            {...restRowProps}
+            // Drag onto a playlist in Your Library to add it (a playlist’s own reordering overrides this). Not on
+            // phones, where a touch and hold opens the menu instead.
+            draggable={!phone && rowDraggable !== false && rowDraggable !== "false"}
             {...longPress}
+            onPointerDownCapture={(e) => {
+              press.current = { type: e.pointerType, at: e.timeStamp };
+            }}
+            onClick={onClick}
             role="listitem"
             tabIndex={0}
             aria-label={`${track.title} by ${track.artists.map((a) => a.name).join(", ")}${offlineBlocked ? ", not available offline" : playable ? "" : ", needs transcoding"}${mark ? `, ${mark.label}` : ""}`}
@@ -137,17 +164,18 @@ export function TrackRow({
             aria-current={isCurrent ? "true" : undefined}
             data-selected={selected || undefined}
             data-testid="track-row"
-            onDoubleClick={() => playable && onPlay()}
+            onDoubleClick={() => !tapPlays() && playable && onPlay()}
             onKeyDown={onKeyDown}
             className={cn(
-              "group grid min-w-0 items-center gap-3 rounded-lg px-2 py-1.5 outline-none transition-colors duration-150",
+              // touch-manipulation: no double-tap zoom on the row, so a tap is answered at once.
+              "group grid min-w-0 touch-manipulation items-center gap-3 rounded-lg px-2 py-1.5 outline-none transition-colors duration-150",
               "grid-cols-[auto_2rem_minmax(0,1fr)_auto] md:grid-cols-[auto_2rem_minmax(0,1.5fr)_minmax(0,1fr)_auto]",
               !showAlbum && "md:grid-cols-[auto_2rem_minmax(0,1fr)_auto]",
               "hover:bg-accent/60 focus-visible:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring",
               selected && "bg-brand/10 hover:bg-brand/15",
               (!playable || mark?.dim) && "text-muted-foreground",
               className,
-              rowProps?.className,
+              restRowProps.className,
             )}
           >
             <div className="flex items-center">{leading}</div>
@@ -197,7 +225,12 @@ export function TrackRow({
                   {needsTranscoding(track) && <UnplayableBadge />}
                   <AvailabilityBadge availability={track.availability} />
                 </div>
-                <ArtistLinks artists={track.artists} className="block text-xs text-muted-foreground" />
+                {phone ? (
+                  // On a phone the names aren't links: a tap anywhere on the row plays it ("Go to artist" is in the menu).
+                  <span className="block truncate text-xs text-muted-foreground">{track.artists.map((a) => a.name).join(", ")}</span>
+                ) : (
+                  <ArtistLinks artists={track.artists} className="block text-xs text-muted-foreground" />
+                )}
               </div>
             </div>
             {showAlbum && (
@@ -206,6 +239,7 @@ export function TrackRow({
                   <Link
                     href={`/albums/${track.album.id}`}
                     className="block truncate rounded-sm text-sm text-muted-foreground outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+                    onClick={(e) => e.stopPropagation()}
                     onDoubleClick={(e) => e.stopPropagation()}
                   >
                     {track.album.title}
@@ -220,7 +254,7 @@ export function TrackRow({
               <span className="hidden w-24 truncate text-right font-mono text-[0.7rem] text-muted-foreground lg:inline-block" title={formatLabel(track.format)}>
                 {formatLabel(track.format)}
               </span>
-              <LikeButton trackId={track.id} initial={track.liked ?? false} title={track.title} className="opacity-100 md:opacity-0 md:group-hover:opacity-100 md:group-focus-visible:opacity-100 md:group-has-[:focus-visible]:opacity-100 md:aria-pressed:opacity-100" />
+              <LikeButton trackId={track.id} initial={track.liked ?? false} title={track.title} className="opacity-100 md:opacity-0 md:group-hover:opacity-100 md:group-focus-visible:opacity-100 md:group-has-[:focus-visible]:opacity-100 md:aria-pressed:opacity-100 md:pointer-coarse:opacity-100" />
               <span className="w-11 text-right font-mono text-xs tabular-nums text-muted-foreground">{formatDuration(track.duration_ms / 1000)}</span>
               {phone ? (
                 <button
