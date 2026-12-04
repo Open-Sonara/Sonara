@@ -158,8 +158,8 @@ describe("Collections overview", () => {
     const originals = screen.getByTestId("counter-missing_originals").closest("a");
     expect(originals).toHaveAttribute("href", "/library/missing-originals");
     expect(within(originals!).getByText("Whole library")).toBeInTheDocument();
-    // counters for pages that don't exist yet don't link anywhere
-    expect(screen.getByTestId("counter-monitored_artists").closest("a")).toBeNull();
+    // counters link to their Collections page
+    expect(screen.getByTestId("counter-monitored_artists").closest("a")).toHaveAttribute("href", "/collections/artists");
     expect(screen.getByTestId("milestone-first_completed_album")).toHaveTextContent("First album completed");
     const user = userEvent.setup();
     await user.click(screen.getByTestId("collections-customize"));
