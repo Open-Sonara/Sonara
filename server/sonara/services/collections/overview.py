@@ -145,7 +145,8 @@ def counts(db: Session, user: User) -> dict[str, Any]:
         "missing_originals": int(originals),
         "missing_videos": int(videos),
         "pending_acquisitions": int(pending),
-        "awaiting_review": sum(int(v) for v in review_counts.values()) if isinstance(review_counts, dict) else None,
+        "awaiting_review": sum(int(v) for k, v in review_counts.items() if k in review.KINDS)
+        if isinstance(review_counts, dict) else None,
         "temporarily_unavailable": int(unavailable),
         "temporarily_unavailable_sources": int(missing_counts.get("temporarily_unavailable", 0))
         if isinstance(missing_counts, dict) else None,
