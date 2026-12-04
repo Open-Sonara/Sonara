@@ -809,6 +809,7 @@ class _Satisfied:
     job_id: uuid.UUID | None
     title: str | None = None
     artist: str | None = None
+    recorded: bool = False  # satisfied by the matching pass that ran first (its history entry is written)
 
 
 def resolve(db: Session, m: MissingRecording, track_id: uuid.UUID, *, job_id: uuid.UUID | None = None,
@@ -841,6 +842,15 @@ def resolve(db: Session, m: MissingRecording, track_id: uuid.UUID, *, job_id: uu
             req.match_id = match_id
         satisfied[req.collection_id].append(
             _Satisfied(req.id, track_id, m.id, job_id, m.title, m.artist_name)
+        )
+    # requirements of this recording that the matching pass (``matching.match_tracks``, run first on the same tracks)
+    # already satisfied with this track: still announced once, as nothing said so while the recording was open
+    for req in db.scalars(select(CollectionRequirement).where(
+            CollectionRequirement.missing_recording_id == m.id, CollectionRequirement.state == "eligible",
+            CollectionRequirement.satisfaction.in_(("owned", "owned_quality_fail")),
+            CollectionRequirement.satisfied_track_id == track_id, CollectionRequirement.kind != "video")):  # fmt: skip
+        satisfied[req.collection_id].append(
+            _Satisfied(req.id, track_id, m.id, job_id, m.title, m.artist_name, recorded=True)
         )
     for item in db.scalars(select(WishlistItem).where(WishlistItem.missing_recording_id == m.id,
                                                       WishlistItem.status.not_in(_CLOSED_WISHLIST))):  # fmt: skip
@@ -904,7 +914,7 @@ def announce(db: Session, satisfied: dict[uuid.UUID, list[_Satisfied]], *, acqui
                     "missing_recording_id": str(item.missing_id), "track_id": str(item.track_id),
                     "job_id": str(item.job_id), "requirement_id": str(item.requirement_id), "title": item.title,
                     "artist": item.artist})  # fmt: skip
-        matched = [i for i in items if i.job_id is None]
+        matched = [i for i in items if i.job_id is None and not i.recorded]
         if matched:
             history.record(db, collection, "requirement_matched", verified=True, merge=True,
                            details={"count": len(matched)})  # fmt: skip
