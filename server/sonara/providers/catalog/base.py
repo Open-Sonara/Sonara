@@ -95,6 +95,12 @@ class ExternalTrack:
     disc_number: int | None = None
     position: int | None = None
     musicbrainz_recording_id: str | None = None
+    # Phase 35 (B1), filled by the built-in MusicBrainz and Deezer adapters (not part of the module protocol): every
+    # ISRC of the recording, MusicBrainz's release-track id (tags sometimes carry it as a recording id: trap T1), the
+    # position as printed ("A1", "1-03")
+    isrcs: list[str] = field(default_factory=list)
+    musicbrainz_track_id: str | None = None
+    number_text: str | None = None
 
     def to_json(self) -> dict[str, Any]:
         return {f: getattr(self, f) for f in self.__slots__}

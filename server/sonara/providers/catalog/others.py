@@ -26,6 +26,33 @@ _MB_URL = re.compile(
 _SPOTIFY_URL = re.compile(
     r"^https?://open\.spotify\.com/(?:intl-[a-z]{2}/)?(track|album|artist|playlist)/([A-Za-z0-9]{22})", re.I
 )
+_PRIMARY = ("album", "single", "ep", "broadcast", "other")
+_STATUSES = ("official", "promotion", "bootleg", "pseudo", "withdrawn", "cancelled")
+_DATE = re.compile(r"^\d{4}(-\d{2}(-\d{2})?)?$")
+
+
+def _date(value: Any) -> str | None:
+    text = str(value or "").strip()
+    return text if _DATE.fullmatch(text) else None
+
+
+def _date_after(value: str, today: str) -> bool:
+    """Whether a YYYY[-MM[-DD]] date is after ``today`` (a partial date counts from its last day)."""
+    if len(value) == 4:
+        return value > today[:4]
+    if len(value) == 7:
+        return value > today[:7]
+    return value > today
+
+
+def _status(value: Any) -> str | None:
+    word = mb.type_word(value).replace("pseudo_release", "pseudo")
+    return word if word in _STATUSES else None
+
+
+def _country(value: Any) -> str | None:
+    text = str(value or "").strip().upper()
+    return text if re.fullmatch(r"[A-Z]{2}|XW|XE", text) else None
 
 
 class MusicBrainz(Provider):
@@ -34,10 +61,13 @@ class MusicBrainz(Provider):
     description = (
         "The open music encyclopedia: recordings, releases and artists with identifiers (ISRC, MBIDs)."
     )
-    capabilities = frozenset(
-        {Capability.TRACK_SEARCH, Capability.CATALOG_METADATA, Capability.PLAYLIST_IMPORT}
-    )
+    capabilities = frozenset({Capability.TRACK_SEARCH, Capability.CATALOG_METADATA, Capability.PLAYLIST_IMPORT,
+                              Capability.ARTIST_DISCOGRAPHY, Capability.RELEASE_GROUPS, Capability.RELEASE_TRACKLISTS,
+                              Capability.UPCOMING_RELEASES})  # fmt: skip
     terms = "CC0 core data; one request per second with a descriptive User-Agent."
+    MAX_EDITION_PAGES = (
+        3  # a release group's editions: at most 300 (the biggest groups have more; most have few)
+    )
     url_hosts = ("musicbrainz.org",)
 
     def parse_url(self, url: str) -> Ref | None:
@@ -93,6 +123,142 @@ class MusicBrainz(Provider):
                 ))  # fmt: skip
         return ExternalCollection(self.id, "album", album_id, data.get("title") or "", owner=credit.strip() or None,
                                   url=f"https://musicbrainz.org/release/{album_id}", tracks=tracks, total=len(tracks))  # fmt: skip
+
+    # --- catalog work (Phase 35): discographies, release groups and their editions, tracklists with positions ------
+    # Each method says how many MusicBrainz requests it costs; callers budget them and store the answers.
+
+    @staticmethod
+    def _group(obj: dict[str, Any]) -> ExternalCollection:
+        """A release group (browse or lookup object) without editions."""
+        credit = mb.credit_text(obj.get("artist-credit"))
+        primary = mb.type_word(obj.get("primary-type")) or None
+        return ExternalCollection(
+            "musicbrainz", "release_group", str(obj.get("id")), str(obj.get("title") or ""), owner=credit or None,
+            url=f"https://musicbrainz.org/release-group/{obj.get('id')}",
+            release_date=_date(obj.get("first-release-date")),
+            release_type=primary if primary in _PRIMARY else ("other" if primary else None),
+            secondary_types=[w for w in (mb.type_word(t) for t in obj.get("secondary-types") or []) if w][:10],
+            edition_label=(str(obj.get("disambiguation") or "").strip() or None),
+        )  # fmt: skip
+
+    @staticmethod
+    def _release(obj: dict[str, Any], *, tracks: bool) -> ExternalCollection:
+        """A release (an edition), with its tracklist when ``tracks``."""
+        group = obj.get("release-group") or {}
+        media = [m for m in obj.get("media") or [] if isinstance(m, dict)]
+        primary = mb.type_word(group.get("primary-type")) or None
+        cover = obj.get("cover-art-archive") or {}
+        release_id = str(obj.get("id"))
+        found = ExternalCollection(
+            "musicbrainz", "album", release_id, str(obj.get("title") or ""),
+            owner=mb.credit_text(obj.get("artist-credit")) or None, url=f"https://musicbrainz.org/release/{release_id}",
+            artwork_url=f"https://coverartarchive.org/release/{release_id}/front-250" if cover.get("front") is True else None,
+            total=sum(int(m.get("track-count") or 0) for m in media) or None, release_date=_date(obj.get("date")),
+            release_type=primary if primary in _PRIMARY else ("other" if primary else None),
+            secondary_types=[w for w in (mb.type_word(t) for t in group.get("secondary-types") or []) if w][:10],
+            status=_status(obj.get("status")), country=_country(obj.get("country")),
+            barcode=(str(obj.get("barcode") or "").strip()[:32] or None), release_group_id=group.get("id"),
+            disc_count=len(media) or None, edition_label=(str(obj.get("disambiguation") or "").strip()[:200] or None),
+        )  # fmt: skip
+        if not tracks:
+            return found
+        release_credit = [c.get("name", "") for c in obj.get("artist-credit") or [] if isinstance(c, dict)]
+        for index, medium in enumerate(media, start=1):
+            disc = mb.int_or_none(medium.get("position")) or index
+            for order, item in enumerate(medium.get("tracks") or [], start=1):
+                if not isinstance(item, dict):
+                    continue
+                rec = item.get("recording") or {}
+                isrcs = sorted({str(i).upper() for i in rec.get("isrcs") or [] if isinstance(i, str)})
+                credit = [c.get("name", "") for c in item.get("artist-credit") or rec.get("artist-credit") or []
+                          if isinstance(c, dict)] or release_credit  # fmt: skip
+                found.tracks.append(ExternalTrack(
+                    provider="musicbrainz", id=str(rec.get("id") or item.get("id")),
+                    title=str(item.get("title") or rec.get("title") or ""), artists=[a for a in credit if a],
+                    album=found.name, duration_ms=mb.int_or_none(item.get("length")) or mb.int_or_none(rec.get("length")),
+                    isrc=isrcs[0] if isrcs else None, url=f"https://musicbrainz.org/recording/{rec.get('id')}",
+                    disc_number=disc, position=mb.int_or_none(item.get("position")) or order,
+                    musicbrainz_recording_id=str(rec["id"]) if rec.get("id") else None, isrcs=isrcs,
+                    musicbrainz_track_id=str(item["id"]) if item.get("id") else None,
+                    number_text=(str(item.get("number") or "").strip()[:16] or None),
+                ))  # fmt: skip
+        found.total = len(found.tracks) or found.total
+        return found
+
+    def get_artist_discography(self, artist_id: str, *, release_types: list[str] | None = None,
+                               limit: int = 100, offset: int = 0) -> list[ExternalCollection]:  # fmt: skip
+        """One browse page of the artist's release groups (``artist_id`` is a MusicBrainz artist id). One request;
+        ``release_types`` filters on MusicBrainz's side (primary and secondary types)."""
+        try:
+            items, _ = mb.browse_release_groups(
+                artist_id, release_types=release_types, offset=offset, limit=limit
+            )
+        except mb.Unavailable as exc:
+            raise Unavailable(str(exc)) from exc
+        except mb.MusicBrainzError as exc:
+            raise ProviderError(str(exc)) from exc
+        return [self._group(g) for g in items]
+
+    def get_release_group(self, group_id: str) -> ExternalCollection:
+        """The group and its editions (without tracklists). One request per hundred editions (at most three); one
+        more for a group without any release yet."""
+        editions: list[ExternalCollection] = []
+        group: dict[str, Any] | None = None
+        try:
+            offset, total = 0, 1
+            for _ in range(self.MAX_EDITION_PAGES):
+                if offset >= total:
+                    break
+                items, total = mb.browse_releases(group_id, offset=offset)
+                if not items:
+                    break
+                for item in items:
+                    group = group or (
+                        item.get("release-group") if isinstance(item.get("release-group"), dict) else None
+                    )
+                    editions.append(self._release(item, tracks=False))
+                offset += len(items)
+            if group is None:
+                group = mb.lookup_release_group(group_id)
+        except mb.Unavailable as exc:
+            raise Unavailable(str(exc)) from exc
+        except mb.MusicBrainzError as exc:
+            raise ProviderError(str(exc)) from exc
+        if group is None:
+            raise NotFoundError("MusicBrainz has no such release group")
+        found = self._group({**group, "id": group.get("id") or group_id})
+        found.editions = editions
+        found.total = len(editions)
+        return found
+
+    def get_release(self, release_id: str) -> ExternalCollection:
+        """An edition with its whole tracklist (discs, positions, release-track and recording ids, every ISRC).
+        One request."""
+        try:
+            data = mb.lookup_release_tracklist(release_id)
+        except mb.Unavailable as exc:
+            raise Unavailable(str(exc)) from exc
+        except mb.MusicBrainzError as exc:
+            raise ProviderError(str(exc)) from exc
+        if data is None:
+            raise NotFoundError("MusicBrainz has no such release")
+        return self._release(data, tracks=True)
+
+    def get_upcoming_releases(self, artist_id: str, *, limit: int = 50) -> list[ExternalCollection]:
+        """Release groups dated after today (editors enter announced releases; they're placeholders, never
+        recordings). Browses the artist's release groups: one request per hundred groups (at most five)."""
+        from datetime import date
+
+        today = date.today().isoformat()
+        found: list[ExternalCollection] = []
+        offset = 0
+        for _ in range(5):
+            page = self.get_artist_discography(artist_id, limit=100, offset=offset)
+            found += [g for g in page if g.release_date and _date_after(g.release_date, today)]
+            if len(page) < 100 or len(found) >= limit:
+                break
+            offset += 100
+        return found[:limit]
 
 
 class ListenBrainz(Provider):

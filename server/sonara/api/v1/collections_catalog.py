@@ -15,7 +15,7 @@ from sonara.api.deps import DB, require
 from sonara.core.pagination import MAX_LIMIT
 from sonara.models import User
 from sonara.schemas.collections import MatchIn
-from sonara.services.collections import catalog, completeness, matching
+from sonara.services.collections import catalog, completeness, matching, requirements
 
 router = APIRouter(tags=["collections"])
 Viewer = Annotated[User, Depends(require("library.view"))]
@@ -45,6 +45,33 @@ def artist_discography(
 @router.get("/albums/{album_id}/completeness")
 def album_completeness(album_id: uuid.UUID, db: DB, user: Viewer) -> dict[str, Any]:
     return completeness.album_completeness(db, user, album_id)
+
+
+@router.post("/albums/{album_id}/completeness/refresh", status_code=status.HTTP_202_ACCEPTED)
+def album_completeness_refresh(album_id: uuid.UUID, db: DB, user: Member) -> dict[str, Any]:
+    """Link the album to its catalog edition, fetch the edition's tracklist when a provider knows it (within the
+    catalog request budget) and recompute its completeness (a job)."""
+    from sonara.api.v1.collections import job_out
+
+    return {"job": job_out(requirements.scan_album(db, user, album_id)).model_dump(mode="json")}
+
+
+@router.get("/library/album-completeness")
+def album_completeness_list(db: DB, user: Viewer,
+                            state: Literal["complete", "incomplete", "unknown", "all"] = "incomplete",
+                            q: str | None = Query(default=None, max_length=200),
+                            sort: Literal["completion", "title"] = "completion", limit: Limit = 50,
+                            cursor: str | None = None) -> dict[str, Any]:  # fmt: skip
+    """Owned albums with their completeness (Collections → Albums), from stored statistics."""
+    return completeness.album_list(db, user, state=state, q=q, sort=sort, limit=limit, cursor=cursor)
+
+
+@router.post("/library/album-completeness/check", status_code=status.HTTP_202_ACCEPTED)
+def album_completeness_check(db: DB, user: Member) -> dict[str, Any]:
+    """Evaluate every owned album now (a job; no provider requests: tracklists come from refreshes)."""
+    from sonara.api.v1.collections import job_out
+
+    return {"job": job_out(requirements.scan_albums(db, user)).model_dump(mode="json")}
 
 
 @router.get("/albums/{album_id}/missing")

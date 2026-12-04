@@ -293,8 +293,7 @@ def test_pagination_and_sorting(app: Any, people: dict[str, Any], db: Session) -
 def test_parts_not_built_yet_answer_not_supported(app: Any, people: dict[str, Any], db: Session) -> None:
     admin: ApiClient = people["admin"]
     cid = admin.post(BASE, json={"kind": "custom", "name": "Later"}).json()["id"]
-    for method, path in (("get", f"{BASE}/{cid}/requirements"), ("get", f"{BASE}/{cid}/statistics"),
-                         ("get", f"{BASE}/{cid}/history"), ("post", f"{BASE}/{cid}/scan"),
+    for method, path in (("get", f"{BASE}/{cid}/history"),
                          ("get", f"{BASE}/{cid}/missing"), ("get", f"{BASE}/{cid}/listen"),
                          ("get", "/api/v1/library/missing-recordings"), ("get", "/api/v1/collection-profiles"),
                          ("get", "/api/v1/collections/overview")):  # fmt: skip
@@ -320,7 +319,10 @@ def test_jobs_api(
     assert created and ("collections.job", {"job_id": str(job.id)}) in dispatched
     got = admin.get(f"/api/v1/collection-jobs/{job.id}").json()
     assert got["state"] == "queued" and got["kind"] == "report"
-    assert [j["id"] for j in admin.get(f"{BASE}/{cid}/jobs").json()["items"]] == [str(job.id)]
+    listed = admin.get(f"{BASE}/{cid}/jobs").json()["items"]
+    # newest first: this report, then the scan creating the collection queued (requirements.on_definition_changed)
+    assert (listed[0]["id"], listed[0]["kind"]) == (str(job.id), "report")
+    assert [j["kind"] for j in listed] == ["report", "scan"]
     sam_c, sam = _as(app, "sam")
     try:
         assert sam.get(f"/api/v1/collection-jobs/{job.id}").status_code == 404

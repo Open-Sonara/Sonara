@@ -46,7 +46,7 @@ SOURCES = (
 ALBUM_SERVICES = (
     Option("none", "None: track numbers in the library only"),
     Option("deezer", "Deezer"),
-    Option("apple", "Apple Music"),
+    Option("apple_music", "Apple Music"),
     Option("tidal", "TIDAL"),
     Option("jamendo", "Jamendo"),
     Option("soundcloud", "SoundCloud"),
@@ -588,6 +588,8 @@ class FindMissingAlbumTracks(NodeType):
         album = self._album(ctx, config)
         numbers = self._numbers(ctx, album)
         service = str(config.get("service") or "none")
+        if service == "apple":  # workflows saved before the option named the provider's id (apple_music)
+            service = "apple_music"
         if service == "none":
             return _result([], missing_numbers=numbers, album=album.title, service_album_url=None)
         user = person(ctx, config)

@@ -26,6 +26,15 @@ _URL = re.compile(
     r"^https?://(?:www\.)?deezer\.com/(?:[a-z]{2}(?:-[a-z]{2})?/)?(track|album|artist|playlist)/(\d+)", re.I
 )
 MAX_TRACKS = 2000
+MAX_DISCOGRAPHY_PAGES = 10  # an artist's albums, a hundred per page
+# Deezer's record_type -> (release type, secondary types)
+_RECORD_TYPES = {
+    "album": ("album", ()),
+    "ep": ("ep", ()),
+    "single": ("single", ()),
+    "compile": ("album", ("compilation",)),
+}
+_DATE = re.compile(r"^\d{4}(-\d{2}(-\d{2})?)?$")
 
 
 def _check(data: Any) -> Any:
@@ -37,6 +46,11 @@ def _check(data: Any) -> Any:
             raise Unavailable("Deezer is busy; try again in a moment")
         raise ProviderError(f"Deezer error: {data['error'].get('message', 'unknown')}")
     return data
+
+
+def _date(value: Any) -> str | None:
+    text = str(value or "").strip()
+    return text if _DATE.fullmatch(text) and not text.startswith("0000") else None
 
 
 def _year(date: Any) -> int | None:
@@ -66,7 +80,8 @@ class Deezer(Provider):
     description = "Search the Deezer catalog, import public playlists, albums and artists' top tracks, and hear 30-second previews."
     capabilities = frozenset({Capability.TRACK_SEARCH, Capability.ALBUM_SEARCH, Capability.ARTIST_SEARCH,
                               Capability.PLAYLIST_IMPORT, Capability.CATALOG_METADATA, Capability.ARTWORK,
-                              Capability.AUDIO_PREVIEWS})  # fmt: skip
+                              Capability.AUDIO_PREVIEWS, Capability.ARTIST_DISCOGRAPHY,
+                              Capability.RELEASE_TRACKLISTS})  # fmt: skip
     terms = "Deezer API terms; metadata and previews only, no full-track streaming or downloads."
     url_hosts = ("deezer.com", "www.deezer.com")
 
@@ -123,6 +138,80 @@ class Deezer(Provider):
         return ExternalCollection(self.id, "artist", artist_id, f"{artist.get('name', 'Artist')}: top tracks", owner=artist.get("name"),
                                   url=artist.get("link"), artwork_url=artist.get("picture_big"),
                                   tracks=[_track(i) for i in top.get("data") or []])  # fmt: skip
+
+    # --- catalog work (Phase 35): an artist's albums and tracklists with discs and positions. Deezer lists every
+    # edition as its own album (no release groups); Sonara groups them by artist and title.
+
+    def _release_summary(self, item: dict[str, Any]) -> ExternalCollection:
+        release_type, secondary = _RECORD_TYPES.get(str(item.get("record_type") or "album"), ("other", ()))
+        upc = str(item.get("upc") or "").strip()
+        return ExternalCollection(self.id, "album", str(item.get("id")), str(item.get("title") or ""),
+                                  owner=(item.get("artist") or {}).get("name"), url=item.get("link"),
+                                  artwork_url=item.get("cover_big") or item.get("cover_medium"),
+                                  total=item.get("nb_tracks"), release_date=_date(item.get("release_date")),
+                                  release_type=release_type, secondary_types=list(secondary), status="official",
+                                  barcode=upc[:32] or None)  # fmt: skip
+
+    def get_artist_discography(self, artist_id: str, *, release_types: list[str] | None = None,
+                               limit: int = 100, offset: int = 0) -> list[ExternalCollection]:  # fmt: skip
+        """The artist's albums, EPs, singles and compilations, newest first, each its own edition. Without
+        ``release_types``: one request per page. Deezer can't filter by type, so with ``release_types`` the list is
+        walked from its start (a hundred per request, at most ten) and ``offset`` counts matching albums."""
+        wanted = set(release_types or ())
+        if not wanted:
+            data = self._get(
+                f"/artist/{int(artist_id)}/albums",
+                {"limit": max(1, min(limit, 100)), "index": max(0, offset)},
+            )
+            return [
+                self._release_summary(a)
+                for a in data.get("data") or []
+                if isinstance(a, dict) and a.get("id")
+            ]
+        found: list[ExternalCollection] = []
+        skipped = index = 0
+        for _ in range(MAX_DISCOGRAPHY_PAGES):
+            data = self._get(f"/artist/{int(artist_id)}/albums", {"limit": 100, "index": index})
+            items = [a for a in data.get("data") or [] if isinstance(a, dict) and a.get("id")]
+            for item in items:
+                release = self._release_summary(item)
+                if release.release_type not in wanted and not wanted & set(release.secondary_types):
+                    continue
+                if skipped < offset:
+                    skipped += 1
+                    continue
+                found.append(release)
+                if len(found) >= limit:
+                    return found
+            if len(items) < 100 or not data.get("next"):
+                break
+            index += 100
+        return found
+
+    def get_release(self, release_id: str) -> ExternalCollection:
+        """An album with its whole tracklist (``disk_number``, ``track_position``, ISRCs) and barcode (UPC). Two
+        requests, one more per further hundred tracks."""
+        data = self._get(f"/album/{int(release_id)}")
+        album = {"title": data.get("title"), "cover_big": data.get("cover_big")}
+        page = self._get(f"/album/{int(release_id)}/tracks", {"limit": 100})
+        items = [i for i in page.get("data") or [] if isinstance(i, dict)]
+        url = page.get("next")
+        while url and len(items) < MAX_TRACKS:
+            more = _check(http.get_json(self.id, str(url), interval_ms=110))
+            items += [i for i in more.get("data") or [] if isinstance(i, dict)]
+            url = more.get("next")
+        found = self._release_summary({**data, "id": data.get("id") or release_id})
+        year = _year(data.get("release_date"))
+        for order, item in enumerate(items[:MAX_TRACKS], start=1):
+            track = _track(item, album)
+            track.release_year = track.release_year or year
+            track.disc_number = int(item.get("disk_number") or 1)
+            track.position = int(item.get("track_position") or order)
+            track.isrcs = [track.isrc.upper()] if track.isrc else []
+            found.tracks.append(track)
+        found.disc_count = max((t.disc_number or 1 for t in found.tracks), default=None)
+        found.total = int(data.get("nb_tracks") or 0) or len(found.tracks)
+        return found
 
     def get_playlist(self, playlist_id: str) -> ExternalCollection:
         data = self._get(f"/playlist/{int(playlist_id)}")
