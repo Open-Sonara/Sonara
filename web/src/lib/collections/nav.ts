@@ -28,7 +28,11 @@ export interface CollectionSection {
 
 export const COLLECTION_SECTIONS: CollectionSection[] = [
   { href: "/collections/mine", label: "My collections" },
+  { href: "/collections/missing", label: "Missing recordings" },
   { href: "/library/missing-originals", label: "Missing originals", permission: "library.view" },
+  { href: "/collections/review", label: "Review queue" },
+  { href: "/collections/history", label: "Acquisition history" },
+  { href: "/collections/ignored", label: "Ignored items" },
 ];
 
 const UUID_PATH = /^\/collections\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(\/|$)/i;
