@@ -249,11 +249,12 @@ def test_turned_off_limits_and_modes(app: Any, people: dict[str, Any], db: Sessi
     assert admin.get(f"{BASE}/{cid}").status_code == 200  # existing collections stay readable
     assert admin.get(f"{BASE}/config").json()["enabled"] is False
     assert admin.put("/api/v1/settings/collections", json=settings).status_code == 200
-    # monitoring and acquisition modes are checked by their builders' services (not built yet: refused)
+    # monitoring and acquisition modes are checked by their builders' services (monitoring not built yet: refused;
+    # automatic acquisition needs the server switch)
     r = admin.patch(f"{BASE}/{cid}", json={"monitoring": "full"})
     assert r.status_code == 501 and r.json()["error"]["code"] == "not_supported"
     r = admin.patch(f"{BASE}/{cid}", json={"acquisition_mode": "auto"})
-    assert r.status_code == 501
+    assert r.status_code == 409 and r.json()["error"]["details"]["reason"] == "auto_acquire_disabled"
     assert admin.get(f"{BASE}/{cid}").json()["monitoring"] == "disabled"
 
 
@@ -295,8 +296,7 @@ def test_parts_not_built_yet_answer_not_supported(app: Any, people: dict[str, An
     cid = admin.post(BASE, json={"kind": "custom", "name": "Later"}).json()["id"]
     for method, path in (("get", f"{BASE}/{cid}/requirements"), ("get", f"{BASE}/{cid}/statistics"),
                          ("get", f"{BASE}/{cid}/history"), ("post", f"{BASE}/{cid}/scan"),
-                         ("get", f"{BASE}/{cid}/missing"), ("get", f"{BASE}/{cid}/listen"),
-                         ("get", "/api/v1/library/missing-recordings"), ("get", "/api/v1/collection-profiles"),
+                         ("get", f"{BASE}/{cid}/listen"), ("get", "/api/v1/collection-profiles"),
                          ("get", "/api/v1/collections/overview")):  # fmt: skip
         r = getattr(admin, method)(path)
         assert r.status_code == 501, (path, r.status_code, r.text)

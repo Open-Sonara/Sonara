@@ -271,6 +271,12 @@ def apply_metadata(
     return track
 
 
+def _recording_identity(track: Track) -> tuple[object, ...]:
+    """What decides which recording a track is for Sonara Collections: title, ISRC, MusicBrainz recording id and the
+    primary artists."""
+    return (track.title, track.isrc, track.musicbrainz_recording_id, tuple(role_ids(track, "primary")))
+
+
 def _identity(values: dict[str, Any]) -> tuple[object, ...]:
     """The tag values that decide which recording a file is."""
     return tuple(
@@ -291,7 +297,11 @@ def resolve_and_apply(
     resolved = sources.resolve(loaded, cache.precedence(db))
     if any(s.source == "embedded" for s in loaded):
         locks = locked_fields(db, "track", track.id)
+        before = _recording_identity(track)
         _apply_resolved(db, track, resolved, locks, cache, artwork_id)
+        if track.collections_checked_at is not None and _recording_identity(track) != before:
+            # Sonara Collections looks at it again: it may now be a recording a collection is missing (or not)
+            track.collections_checked_at = None
     classify_tracks(db, [track.id], cache.genres(db))
     from sonara.services.metadata import categories
 

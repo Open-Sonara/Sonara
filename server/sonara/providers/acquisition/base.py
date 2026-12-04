@@ -8,6 +8,7 @@ never raw user input.
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal, Protocol
@@ -15,6 +16,10 @@ from typing import Any, Literal, Protocol
 SourceKind = Literal["video", "track", "playlist", "channel"]
 SINGLE_KINDS = ("video", "track")  # one item that can be acquired
 FailureKind = Literal["transient", "unavailable", "policy", "invalid", "disk_full", "internal", "cancelled"]
+# Phase 35: a bandwidth cap (bytes per second) for the download being made, set by the acquisition engine for
+# automatic downloads (Sonara Collections' ``max_download_mbps``); None: no cap. A fixed number Sonara computes,
+# never user input.
+DOWNLOAD_RATE_BPS: ContextVar[int | None] = ContextVar("download_rate_bps", default=None)
 
 
 class InvalidSource(ValueError):

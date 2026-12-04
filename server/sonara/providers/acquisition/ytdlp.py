@@ -25,6 +25,7 @@ from urllib.parse import quote_plus
 
 from sonara.providers.acquisition import youtube
 from sonara.providers.acquisition.base import (
+    DOWNLOAD_RATE_BPS,
     AcquisitionError,
     CollectionInfo,
     MediaInfo,
@@ -94,6 +95,12 @@ class YtDlpProvider:
             "--ignore-config", "--no-cache-dir", "--no-warnings", "--no-color",
             "--socket-timeout", "30", "--retries", "3", "--fragment-retries", "3",
         ]  # fmt: skip
+
+    @staticmethod
+    def _rate_args() -> list[str]:
+        """``--limit-rate`` for an automatic download with a bandwidth cap (a number Sonara computed)."""
+        rate = DOWNLOAD_RATE_BPS.get()
+        return ["--limit-rate", str(max(1024, int(rate)))] if rate else []
 
     def _run_json(self, args: list[str], workdir: Path) -> dict[str, Any]:
         workdir.mkdir(parents=True, exist_ok=True)
@@ -255,7 +262,7 @@ class YtDlpProvider:
             *self._base_args(),
             "--no-playlist", "--no-mtime", "--restrict-filenames", "--no-part",
             "--match-filter", "!is_live & live_status!=is_upcoming",
-            "--max-filesize", str(max_bytes),
+            "--max-filesize", str(max_bytes), *self._rate_args(),
             "-f", "bestaudio/best",
             "--extract-audio", "--audio-format", "best",  # keep the original codec; never re-encode lossy→lossy
             "-o", "%(id)s.%(ext)s", "-P", str(workdir),
@@ -312,7 +319,7 @@ class YtDlpProvider:
             *self._base_args(),
             "--no-playlist", "--no-mtime", "--restrict-filenames", "--no-part",
             "--match-filter", "!is_live & live_status!=is_upcoming",
-            "--max-filesize", str(max_bytes),
+            "--max-filesize", str(max_bytes), *self._rate_args(),
             "-f", "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/b[height<=1080][ext=mp4]/bv*[height<=1080]+ba/b",
             "--merge-output-format", "mp4",
             "-o", "%(id)s.%(ext)s", "-P", str(workdir),

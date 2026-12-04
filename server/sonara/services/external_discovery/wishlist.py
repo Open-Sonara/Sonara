@@ -61,8 +61,11 @@ def list_items(db: Session, user: User, status: str | None = None) -> list[Wishl
 
 def add(db: Session, user: User, *, recording_id: uuid.UUID | None = None, title: str | None = None,
         artists: list[str] | None = None, album: str | None = None, origin: str = "discovery",
-        related_track_id: uuid.UUID | None = None, note: str | None = None) -> WishlistItem:  # fmt: skip
-    """Add a recording found by discovery, or something typed in by hand."""
+        related_track_id: uuid.UUID | None = None, note: str | None = None,
+        missing_recording_id: uuid.UUID | None = None, duration_ms: int | None = None,
+        isrc: str | None = None) -> WishlistItem:  # fmt: skip
+    """Add a recording found by discovery, or something typed in by hand. Phase 35: ``origin="collection"`` entries
+    point at the shared missing recording they ask for (``missing_recording_id``)."""
     from sonara.models import DiscoveryCandidate
 
     if recording_id is not None:
@@ -89,7 +92,8 @@ def add(db: Session, user: User, *, recording_id: uuid.UUID | None = None, title
             raise ValidationFailed({"title": ["a title and an artist"]})
         item = WishlistItem(user_id=user.id, title=title.strip()[:500], artists=[a.strip()[:300] for a in artists if a.strip()][:10],
                             album=(album or None) and album.strip()[:500], origin="manual" if origin == "discovery" else origin,
-                            note=note)  # fmt: skip
+                            note=note, missing_recording_id=missing_recording_id, duration_ms=duration_ms,
+                            isrc=isrc)  # fmt: skip
     db.add(item)
     db.flush()
     resolve(db, item)
@@ -154,6 +158,7 @@ def resolve(db: Session, item: WishlistItem) -> bool:
         if rec is not None:
             rec.local_track_id = found
     _arrived(db, item)
+    _collection_arrived(db, item)
     db.flush()
     _changed(db, item)
     return True
@@ -249,10 +254,16 @@ def acquire(
     *,
     automatic: bool = False,
     strict_sources: bool = False,
+    origin: dict[str, Any] | None = None,
+    priority: int = 0,
+    force_approval: bool = False,
 ) -> WishlistItem:
     """Request the recording from an authorized source (approvals and limits apply; for automatic requests also the
     storage quota). ``strict_sources``: an automation (Sonara Flow) asks, so the source is searched again among
-    authorized sources only and the download never skips them (``acquisition.request(automatic=True)``)."""
+    authorized sources only and the download never skips them (``acquisition.request(automatic=True)``).
+    Phase 35: ``origin`` is kept on the download job (who asked: a collection, a workflow); ``priority`` orders it;
+    ``force_approval`` makes it wait for approval (a collection's "request approval" mode). Automatic requests also
+    count against Sonara Collections' shared limiter while its automatic acquisition is on."""
     from sonara.services import acquisition
     from sonara.services.external_discovery import finding, quota
 
@@ -266,6 +277,11 @@ def acquire(
         problem = quota.problem(db)
         if problem:
             raise Conflict(problem, details={"reason": "quota"})
+        from sonara.services.collections import limits as collection_limits
+
+        problem = collection_limits.automatic_problem(db, user.id)
+        if problem:
+            raise Conflict(problem, details={"reason": "limit"})
     if url is None:
         if (
             strict_sources
@@ -283,6 +299,9 @@ def acquire(
         title_hint=item.title,
         artist_hint=item.artists[0] if item.artists else None,
         automatic=strict_sources,
+        origin=origin,
+        priority=priority,
+        force_approval=force_approval,
     )
     item.download_job_id, item.source_url = result.job.id, url
     item.automatic = item.automatic or automatic
@@ -305,6 +324,7 @@ def follow(db: Session, item: WishlistItem) -> None:
             None,
         )
         _arrived(db, item)
+        _collection_arrived(db, item)
     elif job.state in ("failed", "cancelled", "rejected"):
         item.status, item.message = (
             "unavailable",
@@ -326,6 +346,25 @@ def _arrived(db: Session, item: WishlistItem) -> None:
 
     originals.arrived(db, item)
     request_detection(db, [item.related_track_id])
+
+
+def _collection_arrived(db: Session, item: WishlistItem) -> None:
+    """Phase 35: an entry that asks for a collection's missing recording arrived: Sonara Collections checks the track
+    against what the collection expects (it counts only when verified)."""
+    if item.missing_recording_id is None or item.track_id is None:
+        return
+    from sonara.models import MissingRecording
+    from sonara.services.collections import missing
+
+    row = db.get(MissingRecording, item.missing_recording_id)
+    if row is not None and row.status != "completed":
+        try:
+            with db.begin_nested():
+                missing.verify_result(db, row, item.track_id, job_id=item.download_job_id)
+        except Exception:
+            logger.warning(
+                "could not check a collection's wishlist entry", extra={"item": str(item.id)}, exc_info=True
+            )
 
 
 def _changed(db: Session, item: WishlistItem) -> None:
