@@ -10,9 +10,12 @@ Processing happens in the worker (``compilations.process``):
   original keeps its continuous listening experience. Virtual tracks can be turned into files later; once a part
   is a file, its virtual track is folded into it (playlists, likes and history move) so nothing is listed twice.
 
-Either way a playlist in the original order and a report are made. The original is kept unless the import says
-otherwise, and only after every chapter was made and verified (a cancelled or partly failed run keeps it). A file
-the library already owned is never deleted: only the file this import's own download created can be removed.
+Either way a playlist in the original order (optional) and a report are made. Phase 35: the parts can also take the
+original's place in playlists that hold it (``replace_in_playlists``, :mod:`.placement`) once every chapter was
+made, and a download marked "it's a whole album or mix" starts an import by itself (:mod:`.downloads`). The original
+is kept unless the import says otherwise, and only after every chapter was made and verified (a cancelled or partly
+failed run keeps it). A file the library already owned is never deleted: only the file this import's own download
+created can be removed.
 
 A chapter's artist is the one its tracklist, CUE sheet or chapter data names. Without one, it is the album artist
 only when someone said every song is by them (``same_artist``); otherwise the track is "Unknown Artist" and is
@@ -51,6 +54,7 @@ from sonara.models import (
     CompilationSource,
     DownloadJob,
     LibraryRoot,
+    Playlist,
     Track,
     User,
     VirtualTrack,
@@ -603,7 +607,12 @@ def update_details(db: Session, imp: CompilationImport, fields: dict[str, Any]) 
 
 
 def start(db: Session, user: User, imp: CompilationImport, *, mode: str, root_id: uuid.UUID | None,
-          original: str, create_playlist: bool, accurate: bool, skip_duplicates: bool) -> CompilationImport:  # fmt: skip
+          original: str, create_playlist: bool, accurate: bool, skip_duplicates: bool,
+          replace_in_playlists: list[uuid.UUID] | None = None) -> CompilationImport:  # fmt: skip
+    """Start processing. ``replace_in_playlists`` (Phase 35): playlists holding the recording where the parts take
+    its place once every chapter is made (only playlists ``user`` can change; see :mod:`.placement`)."""
+    from sonara.services.compilations import downloads, placement
+
     require_enabled(db)
     if imp.status not in ("draft", "failed"):
         raise Conflict("This import is already processing or done.")
@@ -636,15 +645,23 @@ def start(db: Session, user: User, imp: CompilationImport, *, mode: str, root_id
         root_id = root.id
     if original == "archive" and not user.has_permission("library.manage"):
         raise Forbidden("Archiving the original needs permission to manage the library.")
-    imp.mode, imp.status, imp.error, imp.started_at = mode, "processing", None, utcnow()
     materialize_of = (imp.options or {}).get("materialize_of")  # a split of a virtual import's parts
+    replacing = (
+        [] if materialize_of else placement.check(db, user, source.track_id, replace_in_playlists or [])
+    )
+    imp.mode, imp.status, imp.error, imp.started_at = mode, "processing", None, utcnow()
+    download_job_id = (imp.options or {}).get("download_job_id")  # started from a download (Phase 35)
     imp.options = {"root_id": str(root_id) if root_id else None, "original": original, "create_playlist": create_playlist,
-                   "accurate": accurate, "skip_duplicates": skip_duplicates}  # fmt: skip
+                   "accurate": accurate, "skip_duplicates": skip_duplicates,
+                   "replace_in_playlists": [str(p) for p in replacing]}  # fmt: skip
     if materialize_of:
         imp.options = {**imp.options, "materialize_of": materialize_of, "create_playlist": False}
+    if download_job_id:
+        imp.options = {**imp.options, "download_job_id": download_job_id}
     db.execute(update(CompilationChapter).where(CompilationChapter.import_id == imp.id)
                .values(status="pending", error=None, track_id=None))  # fmt: skip
     db.flush()
+    downloads.sync(db, imp, "processing")
     dispatch.enqueue_after_commit(db, "compilations.process", queue="default", import_id=str(imp.id))
     return imp
 
@@ -665,10 +682,15 @@ def _destination(db: Session, root_id: uuid.UUID | None) -> LibraryRoot:
 
 
 def cancel(db: Session, imp: CompilationImport) -> CompilationImport:
+    from sonara.services.compilations import downloads
+
+    # Locked: a run that is finishing holds the row, so a cancel never lands on an import that just completed.
+    db.refresh(imp, attribute_names=["status"], with_for_update=True)
     if imp.status == "processing":
         imp.status, imp.finished_at, imp.error = "cancelled", utcnow(), "Cancelled."
     elif imp.status == "draft":
         imp.status = "cancelled"
+        downloads.sync(db, imp, "cancelled", "The split was cancelled; it stays one track.")
     db.flush()
     return imp
 
@@ -678,6 +700,10 @@ def delete_import(db: Session, imp: CompilationImport, *, remove_virtual_tracks:
     removed too when asked."""
     if imp.status == "processing":
         raise Conflict("Cancel the import first.")
+    if imp.status in ("draft", "failed"):
+        from sonara.services.compilations import downloads
+
+        downloads.sync(db, imp, "cancelled", "The split was deleted; it stays one track.")
     if remove_virtual_tracks:
         made = list(db.scalars(select(VirtualTrack.track_id).where(VirtualTrack.import_id == imp.id)))
         if made:
@@ -706,6 +732,7 @@ def delete_import(db: Session, imp: CompilationImport, *, remove_virtual_tracks:
 def run(import_id: uuid.UUID) -> str:
     """Worker: process an import (split or virtual). Returns the final status."""
     from sonara.db.session import session_scope
+    from sonara.services.compilations import downloads
 
     with session_scope() as db:
         imp = db.get(CompilationImport, import_id)
@@ -719,15 +746,53 @@ def run(import_id: uuid.UUID) -> str:
             imp = db.get(CompilationImport, import_id)
             assert imp is not None
             imp.status, imp.error, imp.finished_at = "failed", str(exc)[:1000], utcnow()
+            downloads.sync(
+                db, imp, "failed", "Making the tracks failed; it stays one track until it's processed again."
+            )
             return "failed"
         db.flush()
-        db.refresh(imp, attribute_names=["status"])
+        # Locked from here to the commit, so a cancel can't arrive after the parts went into playlists.
+        db.refresh(imp, attribute_names=["status"], with_for_update=True)
         if imp.status == "cancelled":
             imp.report = {**report, "cancelled": True}
+            downloads.sync(
+                db, imp, "cancelled", "The split was cancelled; the playlist keeps the whole recording."
+            )
             return "cancelled"
+        report = {**report, **_place(db, imp, report)}
         imp.report, imp.status, imp.finished_at = report, "completed", utcnow()
         _notify(db, imp)
+        downloads.sync(db, imp, "done")
         return "completed"
+
+
+def _place(db: Session, imp: CompilationImport, report: dict[str, Any]) -> dict[str, Any]:
+    """The parts take the recording's place in the chosen playlists (Phase 35), only when every chapter that isn't
+    excluded was made: otherwise the playlists keep the recording as they were."""
+    from sonara.services.compilations import placement
+
+    chosen = [uuid.UUID(p) for p in (imp.options or {}).get("replace_in_playlists") or []]
+    if not chosen:
+        return {}
+    source = db.get(CompilationSource, imp.source_id)
+    rows = [c for c in chapters_of(db, imp) if not c.excluded]
+    parts = [c.track_id for c in rows if c.status in ("done", "duplicate") and c.track_id]
+    user = db.get(User, imp.user_id)
+    if (
+        source is None
+        or source.track_id is None
+        or user is None
+        or report.get("verified") is False
+        or len(parts) != len(rows)
+    ):
+        names = {
+            row.id: row.name
+            for row in db.execute(select(Playlist.id, Playlist.name).where(Playlist.id.in_(chosen)))
+        }
+        return {"playlists": [{"playlist_id": str(p), "name": names.get(p), "replaced": False, "added": 0,
+                               "reason": "Not every chapter was made, so the playlist keeps the whole recording."}
+                              for p in chosen]}  # fmt: skip
+    return {"playlists": placement.replace(db, user, source.track_id, parts, chosen)}
 
 
 def _notify(db: Session, imp: CompilationImport) -> None:
@@ -1051,6 +1116,7 @@ def _retire_virtual(
     )
     artists = list(db.scalars(select(TrackArtist.artist_id).where(TrackArtist.track_id.in_(old_ids)).distinct())) if old_ids else []  # fmt: skip
     for chapter, old, target in pairs:
+        _drop_doubles(db, old, target)
         merge_track_into(db, old, target)
         chapter.track_id = target
     db.flush()
@@ -1063,6 +1129,24 @@ def _retire_virtual(
     }
     db.flush()
     return len(pairs), virtual.playlist_id
+
+
+def _drop_doubles(db: Session, old: uuid.UUID, target: uuid.UUID) -> None:
+    """A playlist that already holds the file (a part found as a duplicate) keeps it once: the virtual part's entries
+    there go instead of moving to the file, so nothing is listed twice (Phase 35)."""
+    from sonara.models import PlaylistEntry
+    from sonara.services import playlists
+
+    holding = select(PlaylistEntry.playlist_id).where(PlaylistEntry.track_id == target)
+    doubled = list(db.scalars(select(PlaylistEntry.playlist_id).distinct()
+                              .where(PlaylistEntry.track_id == old, PlaylistEntry.playlist_id.in_(holding))))  # fmt: skip
+    if not doubled:
+        return
+    db.execute(
+        delete(PlaylistEntry).where(PlaylistEntry.track_id == old, PlaylistEntry.playlist_id.in_(doubled))
+    )
+    for playlist in db.scalars(select(Playlist).where(Playlist.id.in_(doubled))):
+        playlists._touch(db, playlist)
 
 
 def _fingerprint(path: Path) -> tuple[Any, float]:

@@ -9,13 +9,15 @@ import { FormAlert } from "@/components/auth/form-alert";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { SelectField } from "@/components/ui/fields";
-import { FormField } from "@/components/ui/form-field";
+import { FormField, SwitchRow } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
-import { downloadsApi } from "@/lib/api/endpoints";
+import { Switch } from "@/components/ui/switch";
+import { IMPORTER_OFF, useCompilationOptions } from "@/components/compilations/use-compilation-options";
 import { errorMessage, isApiError } from "@/lib/api/errors";
 import { queryKeys } from "@/lib/api/query-keys";
 import { useAuth } from "@/lib/auth/auth-provider";
 import { hasPermission } from "@/lib/auth/permissions";
+import { splitApi, type SplitDownload } from "@/lib/compilations/split";
 import { usePlaylistsIndex } from "@/lib/library/use-playlists";
 
 const NO_PLAYLIST = "none";
@@ -23,7 +25,7 @@ const NO_PLAYLIST = "none";
 export function AddDownloadDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md">{open && <AddDownloadForm onDone={() => onOpenChange(false)} />}</DialogContent>
+      <DialogContent className="max-h-[92dvh] overflow-y-auto sm:max-w-md">{open && <AddDownloadForm onDone={() => onOpenChange(false)} />}</DialogContent>
     </Dialog>
   );
 }
@@ -32,19 +34,34 @@ function AddDownloadForm({ onDone }: { onDone: () => void }) {
   const queryClient = useQueryClient();
   const { user } = useAuth();
   const playlists = usePlaylistsIndex();
-  const own = (playlists.data?.playlists ?? []).filter((p) => p.is_owner && p.kind !== "source_managed");
+  // Smart and synced playlists choose their own tracks: a download can't be added to them.
+  const own = (playlists.data?.playlists ?? []).filter((p) => p.is_owner && p.kind !== "source_managed" && p.kind !== "smart");
+  const canSplit = hasPermission(user, "imports.create");
+  const importer = useCompilationOptions().data;
+  const importerOff = importer?.enabled === false;
   const [url, setUrl] = useState("");
   const [playlistId, setPlaylistId] = useState(NO_PLAYLIST);
+  const [split, setSplit] = useState(false);
+  const [replace, setReplace] = useState(true);
+  const [sameArtist, setSameArtist] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [notAuthorized, setNotAuthorized] = useState<string | null>(null);
+  const splitting = canSplit && !importerOff && split;
 
   const add = useMutation({
-    mutationFn: () => downloadsApi.create({ url: url.trim(), playlist_id: playlistId === NO_PLAYLIST ? null : playlistId }),
-    onSuccess: (job) => {
+    mutationFn: () =>
+      splitApi.download({
+        url: url.trim(),
+        playlist_id: playlistId === NO_PLAYLIST ? null : playlistId,
+        split: splitting ? { replace_in_playlist: replace, same_artist: sameArtist } : null,
+      }),
+    onSuccess: (job: SplitDownload) => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.downloads });
-      if (job.state === "skipped") toast.info(job.message ?? "Already in your library.");
-      else if (job.state === "awaiting_approval") toast.success("Requested. It starts once an administrator approves it.");
-      else toast.success("Download queued");
+      const then = job.split?.state === "waiting" ? " It’s split into tracks once it’s in your library." : "";
+      if (job.state === "skipped") toast.info(`${job.message ?? "Already in your library."}${then}`);
+      else if (job.state === "awaiting_approval") toast.success(`Requested. It starts once an administrator approves it.${then}`);
+      else toast.success(`Download queued.${then}`);
+      if (job.split && job.split.state === "skipped" && job.split.message) toast.info(job.split.message);
       onDone();
     },
     onError: (error) => {
@@ -114,6 +131,36 @@ function AddDownloadForm({ onDone }: { onDone: () => void }) {
           />
         )}
       </FormField>
+      {canSplit && (
+        <div className="grid rounded-xl border px-3" data-testid="download-split">
+          <SwitchRow
+            title="It’s a whole album or mix: split it into tracks"
+            description={
+              importerOff
+                ? IMPORTER_OFF
+                : "Once it’s downloaded, Sonara reads its chapters: the video’s chapters, chapters in the file or timestamps in its description. Clear chapters become tracks right away; anything else waits for you to check it, and you get a notification."
+            }
+            disabled={importerOff}
+            control={(p) => <Switch {...p} checked={splitting} disabled={importerOff} onCheckedChange={setSplit} />}
+          />
+          {splitting && (
+            <div className="grid border-t" data-testid="download-split-options">
+              {playlistId !== NO_PLAYLIST && (
+                <SwitchRow
+                  title="The tracks take its place in the playlist"
+                  description="In order, where the recording was. Off: the playlist keeps the recording and the tracks get a playlist of their own."
+                  control={(p) => <Switch {...p} checked={replace} onCheckedChange={setReplace} />}
+                />
+              )}
+              <SwitchRow
+                title="Every song is by the same artist"
+                description="An album by one artist. Leave it off for a mix: songs whose artist isn’t named are identified later."
+                control={(p) => <Switch {...p} checked={sameArtist} onCheckedChange={setSameArtist} />}
+              />
+            </div>
+          )}
+        </div>
+      )}
       <DialogFooter>
         <Button type="button" variant="outline" onClick={onDone}>
           Cancel

@@ -33,6 +33,13 @@ describe("notifications", () => {
     expect(notificationTarget({ data: { kind: "rewind", period: "../admin" } })).toBe("/rewind");
   });
 
+  it("opens the compilation import, not the playlist imports, for splits (Phase 35)", () => {
+    expect(notificationTarget({ category: "imports", data: { kind: "compilation", import_id: PID } })).toBe(`/compilations/${PID}`);
+    expect(notificationTarget({ data: { kind: "compilation", import_id: "../admin" } })).toBe("/compilations");
+    expect(notificationTarget({ category: "imports", data: { import_id: PID } })).toBe(`/imports/${PID}`);
+    expect(notificationTarget({ data: { kind: "download", download_id: PID } })).toBe("/downloads");
+  });
+
   it("opens Flow pages from flow notifications (Phase 29)", () => {
     expect(notificationTarget({ category: "flow", data: { kind: "flow_approval", approval_id: PID, execution_id: PID } })).toBe("/flow/approvals");
     expect(notificationTarget({ data: { kind: "flow_approval" } })).toBe("/flow/approvals");

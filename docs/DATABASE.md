@@ -737,6 +737,11 @@ Removing a module's data (`DELETE /modules/{id}?remove_data=true`) deletes its r
 - Pruning tracks without audio files leaves virtual tracks alone. If their original goes, they go too.
 - Their availability follows the original's.
 
+**Split a download into tracks — Phase 35 (migration 0066)**
+- **`download_jobs.split jsonb`** (null: a plain download; existing rows stay null): the person said "it's a whole album or mix". `{ state: waiting | processing | review | done | failed | cancelled | skipped, replace_in_playlist, same_artist, import_id, message }`, and while `waiting`, what the source said about its chapters (`chapters`, `description`, `artist`), dropped once the import exists (its `compilation_sources` row has them).
+- Partial index `ix_download_jobs_split_waiting` on `finished_at` where `split ->> 'state' = 'waiting'`: the acquisition reconcile pass sends again the splits of finished downloads whose task was lost.
+- `compilation_imports.options` gains `replace_in_playlists` (playlist ids where the parts take the recording's place once every chapter is made), `download_job_id` (the download that started it) and, while it waits for review, `review` (why it wasn't processed on its own). `report.playlists` records what happened in each playlist.
+
 ### External discovery — Phase 21 (migration 0033)
 
 **`external_recordings`**: recordings known from outside the library.

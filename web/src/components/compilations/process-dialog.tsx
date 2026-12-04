@@ -3,18 +3,21 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { SelectField } from "@/components/ui/fields";
 import { FormField, SwitchRow } from "@/components/ui/form-field";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Switch } from "@/components/ui/switch";
-import { compilationsApi, libraryApi } from "@/lib/api/endpoints";
+import { libraryApi } from "@/lib/api/endpoints";
 import { errorMessage, isApiError } from "@/lib/api/errors";
 import type { CompilationImport } from "@/lib/api/types";
 import { useCurrentUser } from "@/lib/auth/auth-provider";
 import { hasPermission } from "@/lib/auth/permissions";
 import { fixChoices, initialMode, processRules, type OriginalChoice, type ProcessMode } from "@/lib/compilations/compilations";
+import { reviewOf, sourcePlaylistsKey, splitApi, type SourcePlaylist } from "@/lib/compilations/split";
+import { cn } from "@/lib/utils";
 import { useCompilationOptions } from "./use-compilation-options";
 
 const ORIGINAL_HELP: Record<OriginalChoice, string> = {
@@ -37,7 +40,18 @@ export function ProcessDialog({ imp, onClose, onStarted }: { imp: CompilationImp
   const [mode, setMode] = useState<ProcessMode>(() => initialMode(options?.default_mode, ctx));
   const [original, setOriginal] = useState<OriginalChoice>("keep");
   const [rootId, setRootId] = useState<string>("");
-  const [playlist, setPlaylist] = useState(true);
+  // Started from a download into a playlist (Phase 35): the tracks go there, so no extra playlist by default.
+  const [playlist, setPlaylist] = useState(() => reviewOf(imp).createPlaylist ?? true);
+  const places = useQuery({ queryKey: sourcePlaylistsKey(imp.id), queryFn: () => splitApi.playlists(imp.id), enabled: Boolean(imp.source.track_id) });
+  const [picked, setPicked] = useState<Set<string> | null>(null);
+  const holding = places.data?.items ?? [];
+  const replacing = picked ?? new Set(holding.filter((p) => p.replaceable && p.suggested).map((p) => p.id));
+  const toggle = (id: string, on: boolean) => {
+    const next = new Set(replacing);
+    if (on) next.add(id);
+    else next.delete(id);
+    setPicked(next);
+  };
   const [accurate, setAccurate] = useState(false);
   const [skipDuplicates, setSkipDuplicates] = useState(true);
   const [problem, setProblem] = useState<string | null>(null);
@@ -49,7 +63,16 @@ export function ProcessDialog({ imp, onClose, onStarted }: { imp: CompilationImp
     setOriginal(fixed.original);
   };
   const start = useMutation({
-    mutationFn: () => compilationsApi.process(imp.id, { mode, root_id: mode === "split" ? rootId || null : null, original, create_playlist: playlist, accurate: mode === "split" && accurate, skip_duplicates: skipDuplicates }),
+    mutationFn: () =>
+      splitApi.process(imp.id, {
+        mode,
+        root_id: mode === "split" ? rootId || null : null,
+        original,
+        create_playlist: playlist,
+        accurate: mode === "split" && accurate,
+        skip_duplicates: skipDuplicates,
+        replace_in_playlists: [...replacing],
+      }),
     onSuccess: (started) => onStarted(started),
     onError: (e) => {
       if (isApiError(e) && e.status === 503) setProblem(e.message || "Splitting needs FFmpeg, which isn’t installed on the server. Virtual tracks don’t need it.");
@@ -116,8 +139,13 @@ export function ProcessDialog({ imp, onClose, onStarted }: { imp: CompilationImp
             ))}
           </RadioGroup>
         </fieldset>
+        {holding.length > 0 && <ReplaceInPlaylists playlists={holding} chosen={replacing} onToggle={toggle} />}
         <div className="grid gap-1">
-          <SwitchRow title="Make a playlist" description="The new tracks in their original order." control={(p) => <Switch {...p} checked={playlist} onCheckedChange={setPlaylist} />} />
+          <SwitchRow
+            title="Make a playlist"
+            description={replacing.size > 0 ? "Optional: the tracks already go into the playlists you chose." : "The new tracks in their original order."}
+            control={(p) => <Switch {...p} checked={playlist} onCheckedChange={setPlaylist} />}
+          />
           {mode === "split" && (
             <SwitchRow title="Exact boundaries" description="Re-encodes lossy files so cuts land exactly; lossless files always become FLAC." control={(p) => <Switch {...p} checked={accurate} onCheckedChange={setAccurate} />} />
           )}
@@ -138,5 +166,30 @@ export function ProcessDialog({ imp, onClose, onStarted }: { imp: CompilationImp
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** Phase 35: the playlists holding the recording, where the tracks can take its place. */
+function ReplaceInPlaylists({ playlists, chosen, onToggle }: { playlists: SourcePlaylist[]; chosen: Set<string>; onToggle: (id: string, on: boolean) => void }) {
+  return (
+    <fieldset className="grid gap-2" data-testid="replace-in-playlists">
+      <legend className="pb-1 text-sm font-medium">Put the tracks in its place</legend>
+      <p className="text-xs text-muted-foreground">
+        In the playlists you tick, the tracks replace the recording, in order, once every chapter is made. If the tracks aren’t all made, the playlists stay as they are.
+      </p>
+      <div className="grid gap-1.5">
+        {playlists.map((p) => (
+          <Label key={p.id} htmlFor={`replace-${p.id}`} className={cn("flex min-h-6 items-start gap-3 rounded-lg px-2 py-1.5 font-normal", p.replaceable ? "cursor-pointer" : "opacity-60")}>
+            <Checkbox id={`replace-${p.id}`} checked={chosen.has(p.id)} disabled={!p.replaceable} onCheckedChange={(on) => onToggle(p.id, on === true)} className="mt-0.5" />
+            <span className="grid min-w-0 gap-0.5">
+              <span className="truncate text-sm font-medium">{p.name}</span>
+              <span className="text-xs text-muted-foreground">
+                {p.reason ?? (p.entries > 1 ? `It’s in there ${p.entries} times; the tracks go where it first is.` : p.owned ? "Your playlist." : "A playlist shared with you.")}
+              </span>
+            </span>
+          </Label>
+        ))}
+      </div>
+    </fieldset>
   );
 }
