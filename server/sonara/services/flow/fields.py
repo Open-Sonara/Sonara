@@ -498,3 +498,135 @@ def _permissions(ctx: EvalContext) -> Any:
         return sorted(ctx.owner.permission_codes)
     person = ctx.entity("user")
     return person.get("permissions") if person else None
+
+
+# --- Sonara Collections (Phase 35) --------------------------------------------------------------------------------
+# Fields over the ``collection``, ``requirement`` and ``missing_recording`` entities (``services/collections/flow.py``),
+# plus monitored artists and releases. Counts are the stored statistics: workflows never recount a collection.
+
+COLLECTIONS = "Collections"
+
+
+def _kind_options() -> tuple[tuple[str, str], ...]:
+    from sonara.services.collections.flow import KIND_LABELS
+
+    return tuple(KIND_LABELS.items())
+
+
+def _labelled(values: tuple[str, ...], labels: dict[str, str]) -> tuple[tuple[str, str], ...]:
+    return tuple((v, labels.get(v, v.replace("_", " ").capitalize())) for v in values)
+
+
+def _collection_options() -> dict[str, tuple[tuple[str, str], ...]]:
+    from sonara.models.collections import (
+        ACQUISITION_MODES,
+        COLLECTION_SCOPES,
+        COLLECTION_STATES,
+        MISSING_STATUSES,
+        MONITORING_MODES,
+        REQUIREMENT_STATES,
+        SATISFACTIONS,
+    )
+
+    return {
+        "kind": _kind_options(),
+        "scope": _labelled(COLLECTION_SCOPES, {"personal": "Private", "system": "For everyone"}),
+        "state": _labelled(COLLECTION_STATES, {}),
+        "monitoring": _labelled(MONITORING_MODES, MONITORING_LABELS),
+        "acquisition_mode": _labelled(ACQUISITION_MODES, ACQUISITION_LABELS),
+        "requirement_state": _labelled(REQUIREMENT_STATES, {}),
+        "satisfaction": _labelled(SATISFACTIONS, {"owned_quality_fail": "Owned, below the quality wanted",
+                                                  "unverified": "Owned, not verified yet"}),
+        "missing_status": _labelled(MISSING_STATUSES, {"temporarily_unavailable": "Temporarily unavailable",
+                                                       "candidate_found": "Candidate found",
+                                                       "awaiting_approval": "Awaiting approval"}),
+    }  # fmt: skip
+
+
+MONITORING_LABELS = {"disabled": "Off", "manual": "Manual", "selected": "Selected releases", "studio": "Studio albums",
+                     "existing": "Existing discography", "future": "Future releases", "full": "Full discography",
+                     "completionist": "Completionist", "custom": "Custom"}  # fmt: skip
+ACQUISITION_LABELS = {"disabled": "Off", "suggest": "Suggest only", "ask": "Request approval", "wishlist": "Wishlist",
+                      "auto": "Automatic"}  # fmt: skip
+_OPTIONS = _collection_options()
+
+
+def _entity_value(kind: str, key: str) -> FieldLoader:
+    def load(ctx: EvalContext) -> Any:
+        found = ctx.entity(kind)
+        return found.get(key) if found else None
+
+    return load
+
+
+for _id, _label, _type, _key, _opts, _entity in (
+    ("collection.name", "Collection name", "text", "name", None, None),
+    ("collection.kind", "Collection kind", "enum", "kind", _OPTIONS["kind"], None),
+    ("collection.scope", "Collection visibility", "enum", "scope", _OPTIONS["scope"], None),
+    ("collection.state", "Collection state", "enum", "state", _OPTIONS["state"], None),
+    ("collection.completion", "Collection completeness (%)", "number", "completion", None, None),
+    ("collection.complete", "Collection is complete", "boolean", "complete", None, None),
+    ("collection.monitored", "Collection is monitored", "boolean", "monitored", None, None),
+    ("collection.monitoring", "Collection monitoring mode", "enum", "monitoring", _OPTIONS["monitoring"], None),
+    ("collection.acquisition_mode", "Collection acquisition mode", "enum", "acquisition_mode",
+     _OPTIONS["acquisition_mode"], None),
+    ("collection.eligible", "Recordings the collection needs", "number", "eligible", None, None),
+    ("collection.missing", "Missing recordings in the collection", "number", "missing", None, None),
+    ("collection.unverified", "Recordings to verify in the collection", "number", "unverified", None, None),
+    ("collection.replication", "Collection replication (%)", "number", "replication", None, None),
+    ("collection.profile_id", "Collection profile", "text", "profile_id", None, "collection_profile"),
+    ("collection.preferred_edition_available", "Preferred edition is available", "boolean",
+     "preferred_edition_available", None, None),
+    ("collection.acquisition_allowed", "Collection limits permit acquisition", "boolean", "acquisition_allowed", None,
+     None),
+    ("collection.acquisition_room", "Acquisitions the collection limits allow now", "number", "acquisition_room",
+     None, None),
+):  # fmt: skip
+    field(_id, _label, group=COLLECTIONS, type=_type, options=_opts, entity=_entity, subject="collection")(  # type: ignore[arg-type]
+        _entity_value("collection", _key)
+    )
+
+for _id, _label, _type, _key, _opts, _entity in (
+    ("requirement.missing", "Recording is missing", "boolean", "missing", None, None),
+    ("requirement.state", "Requirement state", "enum", "state", _OPTIONS["requirement_state"], None),
+    ("requirement.satisfaction", "Requirement satisfied by", "enum", "satisfaction", _OPTIONS["satisfaction"], None),
+    ("requirement.match_confidence", "Match confidence (%)", "number", "match_confidence", None, None),
+    ("requirement.quality_ok", "Recording satisfies quality requirements", "boolean", "quality_ok", None, None),
+    ("requirement.allowed_versions", "Recording versions the requirement allows", "list", "allowed_versions", None,
+     "version_type"),
+):  # fmt: skip
+    field(_id, _label, group=COLLECTIONS, type=_type, options=_opts, entity=_entity, subject="requirement")(  # type: ignore[arg-type]
+        _entity_value("requirement", _key)
+    )
+
+field("missing_recording.status", "Missing recording status", group=COLLECTIONS, type="enum",
+      options=_OPTIONS["missing_status"], subject="missing_recording")(_entity_value("missing_recording", "status"))  # fmt: skip
+field("missing_recording.required_version", "Missing recording's version", group=COLLECTIONS, type="text",
+      entity="version_type", subject="missing_recording")(_entity_value("missing_recording", "required_version"))  # fmt: skip
+field("artist.monitored", "Artist is monitored", group=COLLECTIONS, type="boolean", subject="artist")(
+    _entity_value("artist", "monitored")
+)
+field("album.monitored", "Release is monitored", group=COLLECTIONS, type="boolean", subject="album")(
+    _entity_value("album", "monitored")
+)
+field("album.complete", "Album is complete", group=LIBRARY, type="boolean", subject="album")(
+    _entity_value("album", "complete")
+)
+_track_field("track.collection_ids", "Track belongs to collection", COLLECTIONS, "list", "collection_ids",
+             entity="collection")  # fmt: skip
+
+
+@_system_value("replication_allowed")
+def _replication_allowed(ctx: EvalContext) -> Any:
+    """Whether background replication may run now: no budget allowance reached, no pause, inside its transfer
+    window (Sonara Storage's budgets and background transfer manager)."""
+    if ctx.db is None:
+        return None
+    from sonara.services.storage import background, budgets
+
+    return budgets.background_reason(ctx.db, purpose="replication") is None and \
+        background.blocked_reason(ctx.db, "replication") is None  # fmt: skip
+
+
+field("system.replication_allowed", "Replication can run now (budget, pauses, window)", group=STORAGE,
+      type="boolean")(_system_loader("replication_allowed"))  # fmt: skip

@@ -27,7 +27,9 @@ kinds and their keys:
   confirmed link to), composition_versions (recordings with a confirmed link to that song, itself included),
   relationship_confidence (0-100: the most confident of its relationships that weren't rejected),
   related_available (another recording of the same song, the one it was made from or one made from it, can be
-  played), has_music_video, has_duplicates, album_complete,
+  played), has_music_video, has_duplicates, album_complete (Sonara Collections' count of its album when it has one,
+  otherwise its track numbers against the tagged track count), collection_ids (the collections it belongs to that the
+  owner can see; Phase 35),
   playlist_ids, missing_metadata, fingerprint_confidence, metadata_confidence (0-100), and the owner's listening:
   play_count, skip_count, last_played, listened_time (s), favorite, rating, top_artist. For system workflows the
   listening values are server totals (rating: the average; favorite: liked by anyone). Sonara Storage, lazily:
@@ -36,9 +38,11 @@ kinds and their keys:
   stored copy on a remote location; Phase 34), has_optimized_variant (a current streaming variant; None on servers
   without variants).
 * ``album`` (``album_id``): id, title, artist, artist_id, year, release_date, album_type, label, compilation,
-  total_tracks, track_count (tracks in the library), complete, has_artwork; lazily: genres, favorite.
+  total_tracks, track_count (tracks in the library), complete, complete_source (``collections``: Sonara Collections
+  counted it against the edition's tracklist; ``tags``: track numbers against the tagged track count), has_artwork;
+  lazily: genres, favorite, monitored (a monitored release collection of the owner's covers it).
 * ``artist`` (``artist_id``): id, name, sort_name, musicbrainz_id, has_artwork; lazily: track_count, album_count,
-  followed, favorite, play_count.
+  followed, monitored (the owner monitors it; Phase 35), favorite, play_count.
 * ``playlist`` (``playlist_id``): id, name, description, owner {id, name}, kind, smart, track_count, duration
   (s), visibility, collaborative, folder_id, created_at, updated_at.
 * ``download`` (``job_id``, ``download_id``): id, state, provider, media, title, artist, uploader, source_url,
@@ -53,6 +57,19 @@ kinds and their keys:
   managed, enabled, files, last_scan_completed_at, remote (on a remote storage location); lazily: free_bytes,
   total_bytes (a remote library: what's left of its quota, and the quota), and its path for system workflows and
   people with library.manage.
+* ``collection`` (``collection_id``; Sonara Collections, Phase 35): id, name, kind, kind_label, scope, state,
+  owner_id, monitoring, acquisition_mode, monitored, origin, needs_review, profile_id, artist_id, album_id,
+  release_group_id, edition_id, the stored counts (eligible, satisfied, owned, playable, quality_ok, replicated,
+  unverified, missing, excluded), completion (%, None when nothing is eligible), complete, replication (% of owned
+  recordings with a verified copy elsewhere), provisional, stats_at; lazily: profile (its name),
+  preferred_edition_available, acquisition_room, acquisition_allowed. Hidden collections resolve to nothing; counts
+  are None for people with content restrictions (``services/collections/flow.py``).
+* ``requirement`` (``requirement_id``): one thing a collection needs — kind, state, satisfaction, missing, owned,
+  quality_ok, title, artist, release, disc_number, position, duration, track_id, missing_recording_id,
+  allowed_versions, substitution, playable, replicated, source; lazily: match_confidence (0-100), match_state.
+* ``missing_recording`` (``missing_recording_id``): title, artist, release, status, priority, required_version,
+  isrc, musicbrainz_recording_id, duration, candidate_confidence, candidates, track_id, download_job_id,
+  deferred_reason, failure_kind, discovered_at, last_searched_at.
 
 Secrets are never part of an entity: no tokens, passwords, webhook addresses or email addresses.
 """
@@ -457,6 +474,7 @@ def _track_lazy(db: Session, track: Track, audio: AudioFile | None, genre_ids: l
         "has_music_video": has_music_video,
         "has_duplicates": has_duplicates,
         "album_complete": lambda: _album_complete(db, track.album),
+        "collection_ids": lambda: _collection_ids(db, tid, viewer),
         "playlist_ids": lambda: _playlists_with(db, tid, viewer),
         "missing_metadata": lambda: _missing_metadata(db, track, audio, genre_ids),
         "fingerprint_confidence": lambda: _fingerprint_confidence(db, tid),
@@ -600,11 +618,16 @@ def _relations(db: Session, track: Track) -> dict[str, Any]:
 
 
 def _album_complete(db: Session, album: Album | None) -> bool | None:
-    if album is None or not album.total_tracks:
-        return None
-    present = db.scalar(select(func.count(func.distinct(func.coalesce(Track.disc_number, 1) * 1000 + Track.track_number)))
-                        .where(Track.album_id == album.id, Track.available.is_(True), Track.track_number.isnot(None)))  # fmt: skip
-    return int(present or 0) >= album.total_tracks
+    """Sonara Collections' count of the album when it knows it, else its track numbers against its track count."""
+    from sonara.services.collections import flow as collections_flow
+
+    return collections_flow.album_complete(db, album)[0]
+
+
+def _collection_ids(db: Session, track_id: uuid.UUID, viewer: User | None) -> list[str]:
+    from sonara.services.collections import flow as collections_flow
+
+    return collections_flow.collections_of_track(db, track_id, viewer)
 
 
 def _playlists_with(db: Session, track_id: uuid.UUID, viewer: User | None) -> list[str]:
@@ -739,18 +762,22 @@ def _album(db: Session, album_id: uuid.UUID, viewer: User | None) -> dict[str, A
         return None
     count = int(db.scalar(select(func.count()).select_from(Track).where(Track.album_id == album.id,
                                                                         Track.available.is_(True))) or 0)  # fmt: skip
+    from sonara.services.collections import flow as collections_flow
+
+    complete, complete_source = collections_flow.album_complete(db, album)
     base = {
         "id": str(album.id), "title": album.title, "artist": album.album_artist.name if album.album_artist else None,
         "artist_id": str(album.album_artist_id), "year": album.release_year, "release_date": _iso(album.release_date),
         "album_type": album.album_type, "label": album.label, "compilation": album.compilation,
-        "total_tracks": album.total_tracks, "track_count": count, "complete": _album_complete(db, album),
-        "has_artwork": album.artwork_id is not None,
+        "total_tracks": album.total_tracks, "track_count": count, "complete": complete,
+        "complete_source": complete_source, "has_artwork": album.artwork_id is not None,
     }  # fmt: skip
     return LazyDict(base, {
         "genres": lambda: list(db.scalars(select(Genre.name).join(TrackGenre, TrackGenre.genre_id == Genre.id)
                                           .join(Track, Track.id == TrackGenre.track_id).where(Track.album_id == album.id)
                                           .group_by(Genre.name).order_by(func.count().desc(), Genre.name).limit(20))),
         "favorite": lambda: _favorite(db, "album", album.id, viewer),
+        "monitored": lambda: collections_flow.album_monitored(db, album, viewer),
     })  # fmt: skip
 
 
@@ -782,9 +809,16 @@ def _artist(db: Session, artist_id: uuid.UUID, viewer: User | None) -> dict[str,
         "album_count": lambda: int(db.scalar(select(func.count()).select_from(Album)
                                              .where(Album.album_artist_id == artist.id)) or 0),
         "followed": followed,
+        "monitored": lambda: _artist_monitored(db, artist.id, viewer),
         "favorite": lambda: _favorite(db, "artist", artist.id, viewer),
         "play_count": play_count,
     })  # fmt: skip
+
+
+def _artist_monitored(db: Session, artist_id: uuid.UUID, viewer: User | None) -> bool:
+    from sonara.services.collections import flow as collections_flow
+
+    return collections_flow.artist_monitored(db, artist_id, viewer)
 
 
 # --- playlist, download, device, subscription ------------------------------------------------------------------
@@ -917,3 +951,30 @@ def _disk(path: str) -> tuple[int | None, int | None]:
 
     health = directory_health(Path(path))
     return health.free_bytes, health.total_bytes
+
+
+# --- Sonara Collections (Phase 35) -----------------------------------------------------------------------------
+
+
+@entity("collection", keys=("collection_id",))
+def _collection(db: Session, collection_id: uuid.UUID, viewer: User | None) -> dict[str, Any] | None:
+    from sonara.services.collections import flow as collections_flow
+
+    found = collections_flow.visible_collection(db, viewer, collection_id)
+    return None if found is None else collections_flow.entity_values(db, found, viewer=viewer)
+
+
+@entity("requirement", keys=("requirement_id",), label="Collection requirement")
+def _requirement(db: Session, requirement_id: uuid.UUID, viewer: User | None) -> dict[str, Any] | None:
+    from sonara.services.collections import flow as collections_flow
+
+    found = collections_flow.visible_requirement(db, viewer, requirement_id)
+    return None if found is None else collections_flow.requirement_values(db, found)
+
+
+@entity("missing_recording", keys=("missing_recording_id",), label="Missing recording")
+def _missing_recording(db: Session, missing_id: uuid.UUID, viewer: User | None) -> dict[str, Any] | None:
+    from sonara.services.collections import flow as collections_flow
+
+    found = collections_flow.visible_missing(db, viewer, missing_id)
+    return None if found is None else collections_flow.missing_values(db, found)

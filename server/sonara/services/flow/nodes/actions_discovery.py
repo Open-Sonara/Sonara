@@ -519,9 +519,11 @@ class FindMissingAlbumTracks(NodeType):
     category = "action"
     group = "Discovery"
     label = "Find missing album tracks"
-    description = "Which tracks of an album aren't in the library: track numbers missing below the album's track " \
-                  "count, and, with a music service chosen, the songs of the album's tracklist on that service " \
-                  "that don't match a library track (Sonara's link preview and matching)."  # fmt: skip
+    description = "Which tracks of an album aren't in the library: the positions of its edition's tracklist no " \
+                  "owned recording satisfies when Sonara Collections knows the album (source collections), " \
+                  "otherwise track numbers missing below the album's track count (source tags); and, with a music " \
+                  "service chosen, the songs of the album's tracklist on that service that don't match a library " \
+                  "track (Sonara's link preview and matching)."  # fmt: skip
     icon = "disc"
     fields = (
         Field("album_id", "Album", "album", required=True, default="{{trigger.track.album_id}}"),
@@ -529,6 +531,8 @@ class FindMissingAlbumTracks(NodeType):
         AS_USER,
     )  # fmt: skip
     produces = (*LIST_PRODUCES, Produced("missing_numbers", "list", "Missing track numbers"),
+                Produced("missing_positions", "list", "Missing positions (disc, position, title)"),
+                Produced("source", "text", "Counted from (collections or tags)"),
                 Produced("album", "text", "Album"), Produced("service_album_url", "text", "Album on the service"))  # fmt: skip
     permission = "library.view"
     idempotent = True
@@ -563,6 +567,25 @@ class FindMissingAlbumTracks(NodeType):
                                                                    Track.available.is_(True))))  # fmt: skip
         return [n for n in range(1, min(album.total_tracks, 999) + 1) if n not in have]
 
+    def _missing(self, ctx: RunContext, config: dict[str, Any], album: Album) -> dict[str, Any]:
+        """Phase 35: Sonara Collections' missing positions when it knows the album's tracklist (``source``
+        ``collections``), otherwise the tagged track numbers (``tags``)."""
+        from sonara.models import User as Person
+        from sonara.services.collections import flow as collections_flow
+
+        viewer = ctx.owner
+        if viewer is None and as_uuid(config.get("as_user")) is not None:
+            viewer = ctx.db.get(Person, as_uuid(config.get("as_user")))
+        if viewer is None and ctx.workflow.created_by_id is not None:
+            viewer = ctx.db.get(Person, ctx.workflow.created_by_id)
+        positions = collections_flow.album_missing(ctx.db, viewer, album)
+        if positions is not None:
+            numbers = [p["position"] for p in positions if p["disc_number"] == 1 and p["position"]]
+            return {"missing_numbers": numbers, "missing_positions": positions, "source": "collections"}
+        numbers = self._numbers(ctx, album)
+        return {"missing_numbers": numbers, "source": "tags" if album.total_tracks else None,
+                "missing_positions": [{"disc_number": 1, "position": n, "title": None} for n in numbers]}  # fmt: skip
+
     def describe(self, ctx: RunContext, config: dict[str, Any]) -> str:
         service = next((o.label for o in ALBUM_SERVICES if o.value == config.get("service")), None)
         tail = (
@@ -574,10 +597,9 @@ class FindMissingAlbumTracks(NodeType):
 
     def simulate(self, ctx: RunContext, config: dict[str, Any]) -> NodeResult:
         album = self._album(ctx, config)
-        numbers = self._numbers(ctx, album)
         return NodeResult(output={"simulated": True, "would": self.describe(ctx, config), "items": [], "count": 0,
-                                  "missing_numbers": numbers, "album": album.title, "service_album_url": None},
-                          simulated=True)  # fmt: skip
+                                  **self._missing(ctx, config, album), "album": album.title,
+                                  "service_album_url": None}, simulated=True)  # fmt: skip
 
     def run(self, ctx: RunContext, config: dict[str, Any]) -> NodeResult:
         from sonara.providers.catalog.base import ExternalTrack
@@ -586,17 +608,17 @@ class FindMissingAlbumTracks(NodeType):
         from sonara.services.library.text import fold
 
         album = self._album(ctx, config)
-        numbers = self._numbers(ctx, album)
+        missing = self._missing(ctx, config, album)
         service = str(config.get("service") or "none")
         if service == "none":
-            return _result([], missing_numbers=numbers, album=album.title, service_album_url=None)
+            return _result([], **missing, album=album.title, service_album_url=None)
         user = person(ctx, config)
         artist = album.album_artist.name if album.album_artist else ""
         try:
             hits = providers.search(ctx.db, user, service, f"{artist} {album.title}".strip(), "album", 5)
             best = next((h for h in hits if fold(str(h.get("name") or "")) == fold(album.title)), None)
             if best is None or not best.get("url"):
-                return _result([], missing_numbers=numbers, album=album.title, service_album_url=None)
+                return _result([], **missing, album=album.title, service_album_url=None)
             preview = providers.preview(ctx.db, user, str(best["url"]))
         except providers.ProviderProblem as exc:
             raise StepError(f"provider_{exc.code}", exc.message,
@@ -610,7 +632,7 @@ class FindMissingAlbumTracks(NodeType):
             with service_errors():
                 row = engine.upsert_recording(ctx.db, ext)
             items.append(_recording_item(row, provider=ext.provider, url=ext.url))
-        return _result(items, missing_numbers=numbers, album=album.title, service_album_url=best["url"])
+        return _result(items, **missing, album=album.title, service_album_url=best["url"])
 
 
 # --- wishlist ----------------------------------------------------------------------------------------------------

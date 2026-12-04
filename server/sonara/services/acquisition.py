@@ -337,6 +337,7 @@ def request(
             return RequestResult(job, False)
     if have is not None and have.track_id:
         _link_result(db, job, have.track_id)
+    _keep_flow_origin(job)
     if state == "queued":
         dispatch.enqueue_after_commit(db, "acquisition.run", queue="acquisition", job_id=str(job.id))
     elif state == "awaiting_approval":
@@ -449,9 +450,18 @@ def retry(db: Session, job: DownloadJob, *, automatic: bool = False) -> Download
     job.state, job.failure_kind, job.message = "queued", None, None
     job.attempts, job.next_attempt_at, job.finished_at, job.heartbeat_at = 0, None, None, utcnow()
     job.automatic = job.automatic or automatic
+    _keep_flow_origin(job)
     dispatch.enqueue_after_commit(db, "acquisition.run", queue="acquisition", job_id=str(job.id))
     db.flush()
     return job
+
+
+def _keep_flow_origin(job: DownloadJob) -> None:
+    """Phase 35 (B4): a download a Sonara Flow step requests (or re-queues) keeps the step's origin in
+    ``download_jobs.origin``, so the events it causes when it finishes stay within Flow's chain limits."""
+    from sonara.services.collections.flow import stamp_origin
+
+    stamp_origin(job)
 
 
 def retry_failed(db: Session) -> int:
@@ -607,6 +617,19 @@ def _backoff(attempt: int) -> timedelta:
 
 
 def run(job_id: uuid.UUID, worker_id: str | None = None) -> str:
+    """``acquisition.run``: download one job. Phase 35 (B4): it runs inside the Sonara Flow origin the job keeps
+    (``download_jobs.origin``, when a workflow asked for it), so ``download.started``, ``download.completed``,
+    ``download.failed``, ``track.imported`` and whatever their import causes carry that origin and Flow's chain and
+    depth limits apply: a workflow can't start a loop of downloads."""
+    from sonara.services.collections.jobs import inside_origin
+
+    with get_sessionmaker()() as db:
+        origin = db.scalar(select(DownloadJob.origin).where(DownloadJob.id == job_id))
+    with inside_origin(origin):
+        return _run(job_id, worker_id)
+
+
+def _run(job_id: uuid.UUID, worker_id: str | None = None) -> str:
     worker = (worker_id or socket.gethostname())[:128]
     session_factory = get_sessionmaker()
     with session_factory() as db:

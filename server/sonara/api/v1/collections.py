@@ -342,11 +342,20 @@ def collections_complete(
 def collections_replicate(
     collection_id: CollectionId, body: ReplicateIn, db: DB, user: Member
 ) -> dict[str, Any]:
-    """B4: replicate the collection's recordings to a storage location (``storage.manage``)."""
+    """B4: replicate the collection's owned recordings to a storage location with Sonara Storage (``storage.manage``):
+    a replication job, estimated first, that the person starts from Settings → Storage → Replications."""
     collection, _ = access.get_collection(db, user, collection_id, "manage")
     return collection_storage.replicate(
         db, user, collection, location_id=body.location_id, options=body.options
     )
+
+
+@router.get("/collections/{collection_id}/replication")
+def collections_replication(collection_id: CollectionId, db: DB, user: Member) -> dict[str, Any]:
+    """B4: replication completeness, apart from ownership: owned recordings, those with a verified copy elsewhere
+    (and in the cloud), per location, and the latest replications asked for it."""
+    collection, _ = access.get_collection(db, user, collection_id)
+    return collection_storage.replication(db, collection)
 
 
 # --- sharing, export, listening, matrix, cleanup (B5) ---------------------------------------------------------

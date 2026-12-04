@@ -1,17 +1,21 @@
 """Selections: what a migration, replication or integrity check works on (contract §9).
 
-``{"kind": "tracks|albums|artists|playlists|library_roots|locations|all", "ids": [uuid], "filters": {conditions},
-"all_files": false, "media": ["audio"], "variants": false}``
+``{"kind": "tracks|albums|artists|playlists|collections|library_roots|locations|all", "ids": [uuid],
+"filters": {conditions}, "all_files": false, "media": ["audio"], "variants": false}``
 
 * ``tracks``, ``albums``, ``artists`` (primary and featured artists, and album artists) and ``playlists`` resolve to
   each track's primary audio file; with ``all_files`` every present file of those tracks;
+* ``collections`` (Phase 35, Sonara Collections) resolve to their owned recordings: the tracks that satisfy their
+  eligible requirements (``services/collections/storage.member_tracks``), like ``tracks``; a recording in several
+  collections is selected once;
 * ``library_roots``, ``locations`` (the library on each location) and ``all`` resolve to every present file there.
 
 ``filters`` is a condition tree over the storage field catalogue (``routing.FIELDS``), evaluated per file. Missing
 files are never selected (there's nothing to copy).
 
 Phase 34: ``media`` says what is selected: ``audio`` (the default), ``video`` (music videos with a file) or both.
-Videos of ``tracks``, ``albums``, ``artists`` and ``playlists`` are the confirmed videos of those tracks;
+Videos of ``tracks``, ``albums``, ``artists``, ``playlists`` and ``collections`` are the confirmed videos of those
+tracks;
 ``locations`` are the video files kept on those locations; ``all`` is every video file; ``library_roots`` hold no
 videos. With ``filters``, videos are those of the tracks whose audio matches. ``variants`` adds the stored
 streaming variants of the selected audio files (when this server has them, ``services.storage.variants``). Both keys
@@ -41,7 +45,8 @@ from sonara.models import (
 )
 from sonara.services.storage import routing
 
-KINDS = ("tracks", "albums", "artists", "playlists", "library_roots", "locations", "all")
+KINDS = ("tracks", "albums", "artists", "playlists", "collections", "library_roots", "locations", "all")
+TRACK_KINDS = ("tracks", "albums", "artists", "playlists", "collections")
 MEDIA = ("audio", "video")
 MAX_IDS = 10_000
 BATCH = 1000
@@ -105,6 +110,10 @@ def _track_ids(kind: str, ids: list[uuid.UUID]) -> Select[Any]:
             select(Track.id).join(Album, Album.id == Track.album_id).where(Album.album_artist_id.in_(ids))
         )
         return select(Track.id).where(or_(Track.id.in_(linked), Track.id.in_(album_artist)))
+    if kind == "collections":  # Phase 35: a collection's owned recordings
+        from sonara.services.collections.storage import member_tracks
+
+        return member_tracks(ids)
     return select(PlaylistEntry.track_id).where(PlaylistEntry.playlist_id.in_(ids),
                                                 PlaylistEntry.track_id.is_not(None))  # fmt: skip
 
@@ -113,7 +122,7 @@ def audio_query(selection: dict[str, Any]) -> Select[Any]:
     """The audio files of a selection before filters (ids, present files only)."""
     kind = selection["kind"]
     ids = routing.ids_in(selection.get("ids") or [])
-    if kind in ("tracks", "albums", "artists", "playlists"):
+    if kind in TRACK_KINDS:
         tracks = _track_ids(kind, ids)
         if selection.get("all_files"):
             stmt = select(AudioFile.id).where(AudioFile.track_id.in_(tracks))
@@ -187,7 +196,7 @@ def video_ids(db: Session, selection: dict[str, Any], *, matched_audio: list[uui
         stmt = stmt.where(VideoFile.video_id.in_(videos))
         if kind == "locations":
             stmt = stmt.where(VideoFile.storage_location_id.in_(ids))
-    elif kind in ("tracks", "albums", "artists", "playlists"):
+    elif kind in TRACK_KINDS:
         videos = select(TrackVideoLink.video_id).where(TrackVideoLink.track_id.in_(_track_ids(kind, ids)),
                                                        TrackVideoLink.status == "confirmed")  # fmt: skip
         stmt = stmt.where(VideoFile.video_id.in_(videos))

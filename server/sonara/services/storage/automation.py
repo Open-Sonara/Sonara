@@ -35,7 +35,9 @@ logger = logging.getLogger("sonara.storage.automation")
 DISK_TIMEOUT_S = 5.0
 _POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="storage-free")
 NETWORK_FLAVORS = ("smb", "nfs")
-SELECTION_KINDS = ("tracks", "albums", "artists", "playlists", "library_roots", "locations", "all")
+# what Flow's storage nodes select (``collections``: a collection's owned recordings; Sonara Collections, Phase 35)
+SELECTION_KINDS = ("tracks", "albums", "artists", "playlists", "collections", "library_roots", "locations",
+                   "all")  # fmt: skip
 
 
 # --- free space ---------------------------------------------------------------------------------------------------
