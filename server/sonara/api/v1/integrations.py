@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import Annotated
+import uuid
+from typing import Annotated, Literal
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Query, Request, Response, status
@@ -15,6 +16,7 @@ from sonara.models import User
 from sonara.providers import spotify
 from sonara.schemas.common import Items, Schema
 from sonara.services import spotify as svc
+from sonara.services.imports import in_sonara
 
 router = APIRouter(prefix="/integrations/spotify", tags=["integrations"])
 Importer = Annotated[User, Depends(require("imports.create"))]
@@ -43,6 +45,24 @@ class CompleteIn(Schema):
     url: str = Field(min_length=10, max_length=4096)
 
 
+class InSonaraOut(Schema):
+    """A listed playlist this person already brought into Sonara (see ``services/imports/in_sonara.py``)."""
+
+    status: Literal["monitored", "imported", "importing"]
+    # The Sonara playlist's name; without a playlist yet (or any more), the import's or the subscription's name.
+    name: str
+    playlist_id: uuid.UUID | None
+    import_id: uuid.UUID | None
+    subscription_id: uuid.UUID | None
+
+    @classmethod
+    def of(cls, found: in_sonara.InSonara | None) -> InSonaraOut | None:
+        if found is None:
+            return None
+        return cls(status=found.status, name=found.name, playlist_id=found.playlist_id, import_id=found.import_id,
+                   subscription_id=found.subscription_id)  # fmt: skip
+
+
 class SpotifyPlaylistOut(Schema):
     id: str
     name: str
@@ -53,6 +73,7 @@ class SpotifyPlaylistOut(Schema):
     image_url: str | None
     url: str
     can_monitor: bool
+    in_sonara: InSonaraOut | None = None
 
 
 def _status(db: DB, user: User) -> SpotifyStatusOut:
@@ -137,6 +158,7 @@ def my_playlists(db: DB, user: Importer) -> Items[SpotifyPlaylistOut]:
         raise ValidationFailed({"spotify": [str(exc)]}) from exc
     except spotify.SpotifyError as exc:
         raise ValidationFailed({"spotify": [str(exc)]}) from exc
+    known = in_sonara.find(db, user, "spotify", [p.id for p in playlists])
     return Items(
         items=[
             SpotifyPlaylistOut(
@@ -149,6 +171,7 @@ def my_playlists(db: DB, user: Importer) -> Items[SpotifyPlaylistOut]:
                 image_url=p.image_url,
                 url=p.url,
                 can_monitor=p.owner_id == me_id or p.collaborative,
+                in_sonara=InSonaraOut.of(known.get(p.id)),
             )
             for p in playlists
         ]

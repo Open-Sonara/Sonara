@@ -105,6 +105,8 @@ function NewSubscriptionForm({
     void queryClient.invalidateQueries({ queryKey: queryKeys.subscriptions });
     void queryClient.invalidateQueries({ queryKey: queryKeys.playlists });
     void queryClient.invalidateQueries({ queryKey: queryKeys.acquisitionSources });
+    // Settings → Integrations marks (and hides) the Spotify playlists you monitor.
+    void queryClient.invalidateQueries({ queryKey: queryKeys.spotifyPlaylists });
   };
 
   const create = useMutation({

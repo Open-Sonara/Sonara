@@ -1381,7 +1381,7 @@ People can connect their own TIDAL account (OAuth with PKCE, scopes `playlists.r
 - `POST /integrations/tidal/authorize` (`imports.create`) → `{ authorize_url }` — open it; TIDAL sends the browser back to the callback, which returns to `/settings/integrations?tidal=connected` (or `?tidal=error&message=`).
 - `POST /integrations/tidal/complete` body `{ url }` (`imports.create`) — when the browser couldn't reach the callback, paste the address it ended on.
 - `DELETE /integrations/tidal` → `204` — disconnect and forget the tokens.
-- `GET /integrations/tidal/playlists` (`imports.create`) → `{ items: [{ id, name, description, track_count, image_url, url }] }`. Import one with `POST /integrations/import { url }`: links to TIDAL playlists are read with your account when you've connected one, so private playlists work too.
+- `GET /integrations/tidal/playlists` (`imports.create`) → `{ items: [{ id, name, description, track_count, image_url, url, in_sonara }] }`. Import one with `POST /integrations/import { url }`: links to TIDAL playlists are read with your account when you've connected one, so private playlists work too. `in_sonara` says whether you already imported the playlist (see [Already in Sonara](#already-in-sonara) under the Spotify integration).
 
 ## Spotify integration ✅
 
@@ -1398,7 +1398,21 @@ Endpoints (prefix `/integrations/spotify`):
 - `GET /callback?code&state&error` — where Spotify sends the browser back. Completes the connection and redirects (`303`) to `/settings/integrations?spotify=connected`, or `/settings/integrations?spotify=error&message=…`. Not signed in → `/login?next=/settings/integrations`.
 - `POST /complete` (`imports.create`) body `{ url }` (the full redirect address) → the status object above. `400` when the address has no code, the sign-in was cancelled, or the state is unknown or expired (states are single-use); `403` when a different user started the sign-in; `422` when Spotify rejects the code.
 - `DELETE` → `204` — disconnect and forget the stored tokens (Spotify subscriptions stop syncing until you reconnect).
-- `GET /playlists` (`imports.create`) → `{ items: [{ id, name, owner_name, is_owner, collaborative, track_count, image_url, url, can_monitor }] }` — your playlists (owned and followed). `can_monitor` is true for owned and collaborative playlists; only those can be imported or subscribed to.
+- `GET /playlists` (`imports.create`) → `{ items: [{ id, name, owner_name, is_owner, collaborative, track_count, image_url, url, can_monitor, in_sonara }] }` — your playlists (owned and followed). `can_monitor` is true for owned and collaborative playlists; only those can be imported or subscribed to.
+
+### Already in Sonara
+
+Each playlist listed by `GET /integrations/spotify/playlists` and `GET /integrations/tidal/playlists` has `in_sonara`: `null` when you haven't brought it into Sonara, otherwise
+
+```json
+{ "status": "imported", "name": "Road Trip", "playlist_id": "uuid", "import_id": "uuid", "subscription_id": null }
+```
+
+- `status` is `monitored` when you subscribe to it, `imported` when one of your imports of it still has its Sonara playlist, or `importing` when an import of it hasn't made its playlist yet (queued, matching or ready for review). When several apply, `monitored` wins over `imported`, and `imported` over `importing`; of several imports, the newest one is linked.
+- `name` is the Sonara playlist's name; without a playlist (an import not finished, or a subscription whose playlist was deleted), the import's or the subscription's name. `playlist_id` is `null` then.
+- `import_id` (for `imported` and `importing`) or `subscription_id` (for `monitored`) says which one, to link to it.
+- An import whose playlist was deleted, or that failed or was cancelled before making one, doesn't count; a subscription counts while it exists, even if its playlist was deleted (subscribing again is refused until it's removed). Only your own imports and subscriptions count.
+- Imports are matched by the service's playlist id, read from the link the import was made from (so `?si=…`, `/intl-de/`, `spotify:playlist:…` or `listen.tidal.com` links all match); file imports such as a Spotify data export have no playlist id and never match. The web app hides these playlists until you choose to show them.
 
 ## Notifications ✅
 

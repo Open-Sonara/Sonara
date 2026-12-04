@@ -1,3 +1,4 @@
+import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page, type Route } from "@playwright/test";
 import { findAlbum, login } from "./helpers";
 
@@ -135,6 +136,54 @@ test.describe("music services", () => {
     await expect(page).toHaveURL(/\/settings\/integrations$/);
     await page.goto("/settings/integrations?tidal=error&message=Access%20was%20denied");
     await expect(page.locator("#tidal-account")).toContainText("TIDAL didn’t connect: Access was denied");
+  });
+
+  test("TIDAL playlists already imported are hidden until shown, and link to their playlist or unfinished import", async ({ page }) => {
+    await page.route("**/api/v1/integrations/tidal", (route) =>
+      route.request().method() === "GET"
+        ? json(route, {
+            configured: true,
+            redirect_uri: "https://music.example/api/v1/integrations/tidal/callback",
+            connected: true,
+            account: { display_name: "E2E Listener", external_user_id: "123", status: "connected", last_error: null },
+            scopes: ["playlists.read", "user.read"],
+          })
+        : route.fallback(),
+    );
+    const playlist = (id: string, name: string, in_sonara: unknown) => ({ id, name, description: "", track_count: 8, image_url: null, url: `https://tidal.com/browse/playlist/${id}`, in_sonara });
+    await page.route("**/api/v1/integrations/tidal/playlists", (route) =>
+      json(route, {
+        items: [
+          playlist("p1", "E2E Imported Mix", { status: "imported", name: "E2E Imported Mix (Sonara)", playlist_id: "00000000-0000-4000-8000-000000000001", import_id: "00000000-0000-4000-8000-000000000002", subscription_id: null }),
+          playlist("p2", "E2E Half Done", { status: "importing", name: "E2E Half Done", playlist_id: null, import_id: "00000000-0000-4000-8000-000000000003", subscription_id: null }),
+          playlist("p3", "E2E Still New", null),
+        ],
+      }),
+    );
+
+    await page.goto("/settings/integrations?settings=tidal");
+    const card = page.locator("#tidal-account");
+    const rows = card.getByTestId("tidal-playlist");
+    await expect(rows).toHaveCount(1);
+    await expect(rows.first()).toContainText("E2E Still New");
+    const toggle = card.getByRole("switch", { name: "Show imported playlists (2)" });
+    await expect(toggle).not.toBeChecked();
+
+    await toggle.click();
+    await expect(rows).toHaveCount(3);
+    const imported = rows.filter({ hasText: "E2E Imported Mix (Sonara)" });
+    await expect(imported.getByTestId("in-sonara")).toHaveText("Imported as E2E Imported Mix (Sonara)");
+    await expect(imported.getByRole("link", { name: "E2E Imported Mix (Sonara)" })).toHaveAttribute("href", "/playlists/00000000-0000-4000-8000-000000000001");
+    await expect(imported.getByRole("button", { name: "Import again E2E Imported Mix" })).toBeEnabled();
+    const halfDone = rows.filter({ hasText: "Import not finished" });
+    await expect(halfDone.getByRole("link", { name: "E2E Half Done" })).toHaveAttribute("href", "/imports/00000000-0000-4000-8000-000000000003");
+    const blocking = (await new AxeBuilder({ page }).include('[data-testid="tidal-playlists"]').withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"]).analyze()).violations.filter(
+      (v) => v.impact === "serious" || v.impact === "critical",
+    );
+    expect(blocking).toEqual([]);
+
+    await toggle.click();
+    await expect(rows).toHaveCount(1);
   });
 
   test("a pasted link is previewed with its matches and imported; errors are explained", async ({ page }) => {
