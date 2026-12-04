@@ -85,6 +85,7 @@ describe("the audio engine's transfers", () => {
   it("lets go of the finished track after a gapless switch", () => {
     start();
     const [a, b] = decks();
+    act(() => usePlayerStore.getState().play());
     preloadNow();
     act(() => {
       a.dispatchEvent(new Event("ended"));
@@ -97,12 +98,14 @@ describe("the audio engine's transfers", () => {
   it("keeps the source when repeat one plays the song again on the same deck", () => {
     start([track(1), track(2)], { repeat: "one" });
     const [a, b] = decks();
+    act(() => usePlayerStore.getState().play());
     preloadNow();
     expect(b.hasAttribute("src")).toBe(false);
     act(() => {
       a.dispatchEvent(new Event("ended"));
     });
     expect(usePlayerStore.getState().index).toBe(0);
+    expect(usePlayerStore.getState().isPlaying).toBe(true);
     expect(a.getAttribute("src")).toContain("/tracks/t1/stream");
   });
 
@@ -206,5 +209,66 @@ describe("playing in the background on iPhone and iPad", () => {
     start();
     act(() => usePlayerStore.getState().play());
     expect(contexts).toBe(1);
+  });
+});
+
+describe("a song that was only restored, never played", () => {
+  /** The deck's currentTime, recording what the engine sets (jsdom doesn't seek). */
+  function seekable(el: HTMLMediaElement, initial: number) {
+    const sets: number[] = [];
+    let now = initial;
+    Object.defineProperty(el, "currentTime", {
+      configurable: true,
+      get: () => now,
+      set: (value: number) => {
+        sets.push(value);
+        now = value;
+      },
+    });
+    return sets;
+  }
+
+  it("stays paused at its start when its saved position is past its end, instead of starting the next song", () => {
+    render(<AudioEngine />);
+    // Another device's saved position (from the song before: the server kept it when the index moved on) is past
+    // the end of this 150 s song.
+    act(() => usePlayerStore.getState().restoreQueue([track(1), track(2), track(3)], 0, { positionSeconds: 230, shuffle: false, repeat: "off", context: null }));
+    const [a] = decks();
+    const sets = seekable(a, 0);
+    media(a, { paused: true, duration: 150, readyState: 4 });
+    act(() => {
+      a.dispatchEvent(new Event("loadedmetadata"));
+    });
+    expect(sets).toEqual([230]);
+    // The browser clamps the seek to the end, and a media element at its end fires "ended", even paused.
+    media(a, { ended: true });
+    act(() => {
+      a.dispatchEvent(new Event("timeupdate"));
+      a.dispatchEvent(new Event("ended"));
+    });
+
+    const state = usePlayerStore.getState();
+    expect(state.isPlaying).toBe(false);
+    expect(state.index).toBe(0);
+    expect(HTMLMediaElement.prototype.play).not.toHaveBeenCalled();
+    // Back at the start of the song, ready for play.
+    expect(sets.at(-1)).toBe(0);
+    expect(state.currentTime).toBe(0);
+  });
+
+  it("still moves on to the next song when one that played reaches its end", () => {
+    start();
+    const [a] = decks();
+    act(() => usePlayerStore.getState().play());
+    media(a, { paused: false, duration: 200, currentTime: 200, readyState: 4 });
+    act(() => {
+      a.dispatchEvent(new Event("playing"));
+    });
+    media(a, { paused: true, ended: true });
+    act(() => {
+      a.dispatchEvent(new Event("ended"));
+    });
+    expect(usePlayerStore.getState().index).toBe(1);
+    expect(usePlayerStore.getState().isPlaying).toBe(true);
   });
 });

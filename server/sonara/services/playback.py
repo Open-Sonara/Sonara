@@ -283,6 +283,10 @@ def update_queue_state(
         index = int(fields["current_index"])  # type: ignore[call-overload]
         if state.tracks and not 0 <= index < len(state.tracks):
             raise ValidationFailed({"current_index": ["out of range"]})
+        if index != queue.current_index and "position_ms" not in fields:
+            # Another track: the saved position was the previous track's. A device restoring the queue would seek the
+            # new track there (past its end when it's shorter), so it starts at 0 unless a position comes with it.
+            queue.position_ms = 0
         queue.current_index = index
     if "position_ms" in fields:
         queue.position_ms = max(0, int(fields["position_ms"]))  # type: ignore[call-overload]

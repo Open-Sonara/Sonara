@@ -147,7 +147,8 @@ async function takeOver(event: Extract<ServerEvent, { type: "transfer" }>): Prom
   const now = Date.now();
   const validAt = state && connect.state?.updated_at === state.updated_at ? connect.stateAt : stateValidAt(state, now, false);
   const positionMs = state ? Math.round(interpolatePosition(state, validAt, now)) : undefined;
-  const loaded = await reloadServerQueue({ trackId: state?.track_id ?? null, positionMs });
+  // Playback moves here: this device's index goes back to the server (following another device writes nothing).
+  const loaded = await reloadServerQueue({ trackId: state?.track_id ?? null, positionMs, claim: true });
   if (!loaded) {
     toast.error("Couldn’t load the queue to continue playback here. Try again.");
     return;

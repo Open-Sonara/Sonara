@@ -324,3 +324,28 @@ describe("volume, seek and persistence", () => {
     }
   });
 });
+
+describe("taking another device's queue while playing", () => {
+  it("keeps the playing entry and playback, and takes the rest", () => {
+    state().setQueue(tracks("a", "b", "c"), 1);
+    state().setProgress(42, 180);
+    const playing = selectCurrentEntry(state());
+    state().rebaseQueue(tracks("x", "b", "y"), 1, { shuffle: true, repeat: "all", context: null });
+    expect(order()).toEqual(["x", "b", "y"]);
+    expect(selectCurrentEntry(state())).toBe(playing);
+    expect(state().index).toBe(1);
+    expect(state().isPlaying).toBe(true);
+    expect(state().currentTime).toBe(42);
+    expect(state().shuffle).toBe(true);
+    expect(state().repeat).toBe("all");
+    expect(state().baseOrder).toEqual(state().queue.map((e) => e.uid));
+  });
+
+  it("does nothing when the given place isn't the playing song", () => {
+    state().setQueue(tracks("a", "b", "c"), 1);
+    const before = state().queue;
+    state().rebaseQueue(tracks("x", "y"), 0, { shuffle: false, repeat: "off", context: null });
+    state().rebaseQueue(tracks("b"), 3, { shuffle: false, repeat: "off", context: null });
+    expect(state().queue).toBe(before);
+  });
+});
