@@ -5,6 +5,7 @@ import { useParams } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { Disc3, ImageOff, ImageUp, Merge, Mic2, PencilLine } from "lucide-react";
 import { useMemo, useState } from "react";
+import { MonitorReleaseButton } from "@/components/collections/monitor-release";
 import { CollectionActions } from "@/components/library/collection-actions";
 import type { MenuKit } from "@/components/library/menu-kit";
 import { OfflineToggle } from "@/components/offline/offline";
@@ -135,11 +136,14 @@ function AlbumBody({ album }: { album: AlbumDetail }) {
           addPayload={{ album_id: album.id }}
           moduleTarget={{ type: "album", id: album.id }}
           extraButtons={
-            canEdit ? (
-              <Button variant="outline" className="h-11 rounded-full px-4" onClick={() => setEditing(true)}>
-                <PencilLine aria-hidden /> Edit album
-              </Button>
-            ) : undefined
+            <>
+              <MonitorReleaseButton albumId={album.id} title={album.title} />
+              {canEdit && (
+                <Button variant="outline" className="h-11 rounded-full px-4" onClick={() => setEditing(true)}>
+                  <PencilLine aria-hidden /> Edit album
+                </Button>
+              )}
+            </>
           }
           extraMenu={
             album.artist || canEdit ? (kit: MenuKit) => (
