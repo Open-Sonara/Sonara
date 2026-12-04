@@ -2,7 +2,7 @@
 mix") and how far it got, with a partial index for the downloads whose split hasn't started yet
 
 Revision ID: 0066
-Revises: 0060
+Revises: 0062
 Create Date: 2026-12-17 00:00:00.000000+00:00
 """
 
@@ -15,7 +15,7 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision: str = "0066"
-down_revision: str | None = "0060"
+down_revision: str | None = "0062"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
