@@ -28,6 +28,8 @@ MIN_INTERVAL_MS = 1100  # a little over MusicBrainz's 1 request/second
 CACHE_TTL_S = 86400
 MAX_IMAGE_BYTES = 20 * 1024 * 1024
 _THROTTLE_KEY = "mb:throttle"
+_BACKGROUND_KEY = "mb:throttle:background"
+CATALOG_PAGE = 100  # MusicBrainz's largest browse page
 _LUCENE_SPECIAL = set('+-&|!(){}[]^"~*?:\\/')
 
 # Tests replace this with httpx.MockTransport.
@@ -44,6 +46,23 @@ class Unavailable(MusicBrainzError):
 
 def user_agent(contact: str | None = None) -> str:
     return f"Sonara/{__version__} ( {contact or PROJECT_URL} )"
+
+
+def _background_slot() -> None:
+    """Catalog work (Sonara Collections) ranks below interactive lookups: it waits for a second, longer slot as well,
+    so at most every other MusicBrainz request of the server is a catalog request."""
+    if MIN_INTERVAL_MS <= 0:
+        return
+    client = get_redis()
+    deadline = time.monotonic() + 120
+    while time.monotonic() < deadline:
+        try:
+            if client.set(_BACKGROUND_KEY, "1", nx=True, px=2 * MIN_INTERVAL_MS):
+                return
+        except Exception:  # Redis down: the shared throttle still applies
+            return
+        time.sleep(0.2)
+    raise Unavailable("timed out waiting for a MusicBrainz request slot for catalog work")
 
 
 def _throttle() -> None:
@@ -86,10 +105,10 @@ def _cache_put(key: str, value: Any) -> None:
         logger.debug("musicbrainz cache write failed", exc_info=True)
 
 
-def get_json(
-    path: str, params: dict[str, str], *, contact: str | None = None, cache: bool = True
-) -> Any | None:
-    """GET a ws/2 resource as JSON. Returns None for 404 (unknown id)."""
+def get_json(path: str, params: dict[str, str], *, contact: str | None = None, cache: bool = True,
+             background: bool = False) -> Any | None:  # fmt: skip
+    """GET a ws/2 resource as JSON. Returns None for 404 (unknown id). ``background``: catalog work, which yields
+    every other request slot to interactive lookups (see :func:`_background_slot`)."""
     query = {**params, "fmt": "json"}
     key = "mb:cache:" + path + "?" + "&".join(f"{k}={query[k]}" for k in sorted(query))
     if cache and (hit := _cache_get(key)) is not None:
@@ -97,6 +116,8 @@ def get_json(
     delay = 1.0
     with _client(contact) as http:
         for attempt in range(4):
+            if background:
+                _background_slot()
             _throttle()
             try:
                 response = http.get(f"{API}/{path}", params=query)
@@ -384,3 +405,75 @@ def front_cover(
             except httpx.HTTPError as exc:
                 raise Unavailable(f"the Cover Art Archive is unreachable ({type(exc).__name__})") from exc
     return None
+
+
+# --- catalog work (Sonara Collections, Phase 35) ----------------------------------------------------------------
+# Browse and lookup calls for discographies, editions and tracklists. Callers store the answers in the database
+# (release groups, editions, tracklists), so these skip the Redis cache and run as background requests.
+
+# Our release-type words -> MusicBrainz's ``type`` filter values (primary and secondary types)
+_MB_TYPES = {"album": "album", "single": "single", "ep": "ep", "broadcast": "broadcast", "other": "other",
+             "live": "live", "compilation": "compilation", "soundtrack": "soundtrack", "remix": "remix",
+             "dj_mix": "dj-mix", "mixtape": "mixtape/street", "demo": "demo", "spokenword": "spokenword",
+             "interview": "interview", "audiobook": "audiobook", "audio_drama": "audio drama",
+             "field_recording": "field recording"}  # fmt: skip
+
+
+def int_or_none(value: Any) -> int | None:
+    return _int(value)
+
+
+def credit_text(items: Any) -> str:
+    """An artist credit as printed ("A feat. B")."""
+    return "".join(f"{c.name}{c.joinphrase}" for c in _credits(items)).strip()
+
+
+def type_word(value: Any) -> str:
+    """A MusicBrainz type ("DJ-mix", "Mixtape/Street", "Audio drama") as a lower-case word with underscores."""
+    text = str(value or "").strip().lower()
+    if text == "mixtape/street":
+        return "mixtape"
+    return re.sub(r"[^a-z0-9]+", "_", text).strip("_")[:24]
+
+
+def browse_release_groups(artist_mbid: str, *, release_types: list[str] | None = None, offset: int = 0,
+                          limit: int = CATALOG_PAGE, contact: str | None = None) -> tuple[list[dict[str, Any]], int]:  # fmt: skip
+    """One page of an artist's release groups (raw MusicBrainz objects) and the total count. One request."""
+    params = {"artist": artist_mbid, "limit": str(max(1, min(limit, CATALOG_PAGE))), "offset": str(max(0, offset)),
+              "inc": "artist-credits"}  # fmt: skip
+    types = [_MB_TYPES[t] for t in release_types or () if t in _MB_TYPES]
+    if types:
+        params["type"] = "|".join(dict.fromkeys(types))
+    data = get_json("release-group", params, contact=contact, cache=False, background=True)
+    if not isinstance(data, dict):
+        return [], 0
+    items = [g for g in data.get("release-groups") or [] if isinstance(g, dict) and g.get("id")]
+    return items, _int(data.get("release-group-count")) or len(items)
+
+
+def browse_releases(release_group_id: str, *, offset: int = 0, limit: int = CATALOG_PAGE,
+                    contact: str | None = None) -> tuple[list[dict[str, Any]], int]:  # fmt: skip
+    """One page of a release group's releases (editions, with media and the group) and the total count. One
+    request; None-like ``([], 0)`` when the group doesn't exist."""
+    params = {"release-group": release_group_id, "limit": str(max(1, min(limit, CATALOG_PAGE))),
+              "offset": str(max(0, offset)), "inc": "media+release-groups+artist-credits+labels"}  # fmt: skip
+    data = get_json("release", params, contact=contact, cache=False, background=True)
+    if not isinstance(data, dict):
+        return [], 0
+    items = [r for r in data.get("releases") or [] if isinstance(r, dict) and r.get("id")]
+    return items, _int(data.get("release-count")) or len(items)
+
+
+def lookup_release_group(release_group_id: str, *, contact: str | None = None) -> dict[str, Any] | None:
+    """A release group (raw), for groups that have no release yet (announced). One request."""
+    data = get_json(f"release-group/{release_group_id}", {"inc": "artist-credits"}, contact=contact, cache=False,
+                    background=True)  # fmt: skip
+    return data if isinstance(data, dict) else None
+
+
+def lookup_release_tracklist(release_id: str, *, contact: str | None = None) -> dict[str, Any] | None:
+    """A release with its whole tracklist: media with their positions, tracks with positions and release-track
+    ids, recordings with ISRCs and artist credits, the release group. One request; None for an unknown id."""
+    data = get_json(f"release/{release_id}", {"inc": "recordings+isrcs+media+artist-credits+release-groups+labels"},
+                    contact=contact, cache=False, background=True)  # fmt: skip
+    return data if isinstance(data, dict) else None

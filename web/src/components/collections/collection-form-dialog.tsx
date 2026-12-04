@@ -1,6 +1,6 @@
 "use client";
 
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -9,11 +9,14 @@ import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { SingleSelect, type SelectOption } from "@/components/smart/single-select";
 import { Textarea } from "@/components/ui/textarea";
+import { searchApi } from "@/lib/api/endpoints";
 import { errorMessage } from "@/lib/api/errors";
 import { collectionKeys, collectionsApi } from "@/lib/collections/api";
 import { CREATABLE_KINDS, KIND_DESCRIPTIONS, kindLabel } from "@/lib/collections/labels";
 import type { Collection, CollectionKind } from "@/lib/collections/types";
+import { useDebouncedValue } from "@/lib/utils/use-debounced-value";
 
 interface Props {
   open: boolean;
@@ -44,12 +47,16 @@ function CollectionForm({ collection, system, onDone, onSaved }: { collection: C
   const [name, setName] = useState(collection?.name ?? "");
   const [description, setDescription] = useState(collection?.description ?? "");
   const [kind, setKind] = useState<CollectionKind>(collection?.kind ?? CREATABLE_KINDS[0]);
+  const [album, setAlbum] = useState<{ id: string; label: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [albumError, setAlbumError] = useState<string | null>(null);
   const editing = collection !== null;
   const save = useMutation({
     mutationFn: () => {
       const body = { name: name.trim(), description: description.trim() || null };
-      return editing ? collectionsApi.update(collection.id, body) : collectionsApi.create({ ...body, kind, scope: system ? "system" : "personal" });
+      if (editing) return collectionsApi.update(collection.id, body);
+      const definition = kind === "release" && album ? { album_id: album.id } : undefined;
+      return collectionsApi.create({ ...body, kind, scope: system ? "system" : "personal", ...(definition ? { definition } : {}) });
     },
     onSuccess: (saved) => {
       void queryClient.invalidateQueries({ queryKey: collectionKeys.all });
@@ -63,11 +70,14 @@ function CollectionForm({ collection, system, onDone, onSaved }: { collection: C
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
+    const needsAlbum = !editing && kind === "release" && !album;
+    setAlbumError(needsAlbum ? "Choose an album." : null);
     if (!name.trim()) {
       setError("Enter a name.");
       return;
     }
     setError(null);
+    if (needsAlbum) return;
     save.mutate();
   };
 
@@ -104,6 +114,17 @@ function CollectionForm({ collection, system, onDone, onSaved }: { collection: C
           </RadioGroup>
         </fieldset>
       )}
+      {!editing && kind === "release" && (
+        <AlbumPicker
+          value={album}
+          error={albumError}
+          onPick={(picked) => {
+            setAlbum(picked);
+            setAlbumError(null);
+            if (!name.trim()) setName(picked.label.slice(0, NAME_MAX));
+          }}
+        />
+      )}
       <FormField label="Description" optional>
         {(control) => (
           <Textarea {...control} value={description} onChange={(e) => setDescription(e.target.value)} maxLength={DESCRIPTION_MAX} rows={3} data-testid="collection-description" />
@@ -118,5 +139,37 @@ function CollectionForm({ collection, system, onDone, onSaved }: { collection: C
         </Button>
       </DialogFooter>
     </form>
+  );
+}
+
+/** Choose the owned album a release collection follows (its edition's tracklist becomes the requirements). */
+function AlbumPicker({ value, error, onPick }: { value: { id: string; label: string } | null; error: string | null; onPick: (album: { id: string; label: string }) => void }) {
+  const [query, setQuery] = useState("");
+  const q = useDebouncedValue(query.trim(), 250);
+  const results = useQuery({ queryKey: ["search", "collections", "album", q], queryFn: ({ signal }) => searchApi.search(q, 15, signal), enabled: q.length > 0 });
+  const options: SelectOption[] = (results.data?.albums ?? []).map((a) => ({ value: a.id, label: a.title, hint: a.artist?.name ?? undefined }));
+  return (
+    <div className="grid gap-1.5" data-testid="collection-album">
+      <span className="text-sm font-medium" id="collection-album-label">
+        Album
+      </span>
+      <SingleSelect
+        value={value?.id ?? null}
+        onChange={(id, option) => onPick({ id, label: option.label })}
+        options={options}
+        selectedLabel={value?.label}
+        placeholder="Search your albums"
+        label="Album"
+        loading={results.isFetching && options.length === 0}
+        onQueryChange={setQuery}
+        invalid={Boolean(error)}
+        nameWithValue
+      />
+      {error && (
+        <p className="text-sm text-destructive" role="alert">
+          {error}
+        </p>
+      )}
+    </div>
   );
 }

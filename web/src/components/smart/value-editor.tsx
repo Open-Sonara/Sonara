@@ -6,8 +6,10 @@ import { useGenres } from "@/components/metadata/genre-picker";
 import { useMoods } from "@/components/metadata/mood-picker";
 import { useTags } from "@/components/metadata/use-tags";
 import { useVersionTypes } from "@/components/versions/versions";
+import { ALBUM_TYPE_LABELS } from "@/components/metadata/entity-editors";
 import { Input } from "@/components/ui/input";
 import { searchApi } from "@/lib/api/endpoints";
+import { collectionKeys, collectionsApi } from "@/lib/collections/api";
 import type { SmartField, SmartFieldCatalog } from "@/lib/api/types";
 import { codecName } from "@/lib/library/track-mapping";
 import { buildGenreTree, flattenTree } from "@/lib/metadata/genre-tree";
@@ -106,6 +108,26 @@ function EntitySearch({
       label={kind === "artist" ? "Artist" : "Album"}
       loading={results.isFetching && options.length === 0}
       onQueryChange={setQuery}
+      invalid={invalid}
+      className="flex-1"
+    />
+  );
+}
+
+/** Phase 35: one of the collections the playlist's owner can see (its owned recordings). */
+function CollectionPick({ value, onPick, invalid }: { value: unknown; onPick: (id: string) => void; invalid?: boolean }) {
+  const params = { state: "current" as const, limit: 200 };
+  const collections = useQuery({ queryKey: collectionKeys.list(params), queryFn: () => collectionsApi.list(params), retry: false });
+  const options: SelectOption[] = (collections.data?.items ?? []).map((c) => ({ value: c.id, label: c.name }));
+  return (
+    <SingleSelect
+      value={typeof value === "string" ? value : null}
+      onChange={onPick}
+      options={options}
+      placeholder="Choose a collection"
+      label="Collection"
+      loading={collections.isPending}
+      emptyText={collections.isError ? "Collections aren’t available for your account." : "No collections yet."}
       invalid={invalid}
       className="flex-1"
     />
@@ -245,6 +267,20 @@ export function ValueEditor({
             set(id);
           }}
           invalid={invalid}
+        />
+      );
+    case "collection":
+      return <CollectionPick value={value} onPick={set} invalid={invalid} />;
+    case "album_type":
+      return (
+        <SingleSelect
+          value={typeof value === "string" ? value : null}
+          onChange={set}
+          options={Object.entries(ALBUM_TYPE_LABELS).map(([v, l]) => ({ value: v, label: l }))}
+          placeholder="Choose an album type"
+          label="Album type"
+          invalid={invalid}
+          className="flex-1"
         />
       );
     case "format":

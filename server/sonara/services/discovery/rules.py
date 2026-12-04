@@ -95,7 +95,14 @@ FIELDS: dict[str, FieldSpec] = {f.name: f for f in (
     FieldSpec("version_type", "Version type (cover, nightcore, live…)", "version", SET_OPS),
     FieldSpec("original_missing", "Original recording not in the library", "bool", ("eq",)),
     FieldSpec("composition_genre", "Song genre (the composition's, includes sub-genres)", "genre", SET_OPS),
+    # Phase 35 (B1, Sonara Collections): fields over collections and the stored album completeness
+    FieldSpec("collection", "In collection (owned recordings it needs)", "collection", REF_OPS),
+    FieldSpec("album_completion", "Album completeness", "number", NUMBER_OPS, unit="%", minimum=0, maximum=100),
+    FieldSpec("album_complete", "Album complete", "bool", ("eq",)),
+    FieldSpec("album_type", "Album type", "album_type", REF_OPS),
+    FieldSpec("cloud_replica", "Has a verified cloud copy", "bool", ("eq",)),
 )}  # fmt: skip
+ALBUM_TYPES = ("album", "single", "ep", "compilation", "live", "soundtrack", "remix", "other")
 CODECS = ("flac", "alac", "wav", "aiff", "mp3", "aac", "opus", "vorbis", "wma", "ape", "wavpack")
 CAMELOT = tuple(f"{n}{m}" for n in range(1, 13) for m in ("A", "B"))
 SORTS = ("added", "title", "artist", "album", "year", "last_played", "play_count", "rating", "bpm", "energy",
@@ -174,6 +181,20 @@ def _condition(raw: dict[str, Any], path: str, db: Session) -> dict[str, Any]:
 
         if db.get(RecordingVersionType, str(value)) is None:
             raise _fail(path, f"{spec.label}: unknown version type")
+        out["value"] = str(value)
+    elif spec.kind == "collection":
+        from sonara.models import Collection
+
+        try:
+            ident = uuid.UUID(str(value))
+        except ValueError as exc:
+            raise _fail(path, f"{spec.label}: choose one") from exc
+        if db.get(Collection, ident) is None:
+            raise _fail(path, f"{spec.label}: no longer exists")
+        out["value"] = str(ident)
+    elif spec.kind == "album_type":
+        if str(value) not in ALBUM_TYPES:
+            raise _fail(path, f"{spec.label}: one of {', '.join(ALBUM_TYPES)}")
         out["value"] = str(value)
     elif spec.kind == "key":
         if str(value).upper() not in CAMELOT:
@@ -437,6 +458,8 @@ def _condition_sql(db: Session, c: dict[str, Any], user_id: uuid.UUID) -> Column
         return missing if value else not_(missing)
     if name == "composition_genre":
         return _composition_genre(db, op, value)
+    if name in ("collection", "album_completion", "album_complete", "album_type", "cloud_replica"):
+        return _collections_condition(name, op, value, c.get("value2"), user_id)
     if name == "version_type":
         from sonara.models import RecordingVersionAssignment
 
@@ -476,6 +499,70 @@ def _condition_sql(db: Session, c: dict[str, Any], user_id: uuid.UUID) -> Column
     if spec.kind == "number":
         return _number_sql(_number_expr(name, user_id), op, value, c.get("value2"))
     raise ValidationFailed({"rules": [f"unsupported field {name}"]})  # pragma: no cover
+
+
+def _collections_condition(
+    name: str, op: str, value: Any, value2: Any, user_id: uuid.UUID
+) -> ColumnElement[bool]:
+    """Phase 35 fields. ``collection``: an owned recording that satisfies an eligible requirement of a collection the
+    playlist's owner can see (a private collection of someone else never matches). Album fields read the stored
+    album completeness (``release_edition_stats``, one indexed row per album)."""
+    from sonara.models import (
+        Collection,
+        CollectionRequirement,
+        CollectionShare,
+        LibraryRoot,
+        MediaAssetLocation,
+        ReleaseEditionStats,
+        Role,
+        StorageLocation,
+        StorageProvider,
+        UserRole,
+    )
+
+    if name == "collection":
+        roles = (
+            select(Role.code).join(UserRole, UserRole.role_id == Role.id).where(UserRole.user_id == user_id)
+        )
+        shared = select(CollectionShare.collection_id).where(
+            or_(CollectionShare.user_id == user_id, CollectionShare.role_code.in_(roles))
+        )
+        visible = or_(
+            Collection.owner_id == user_id,
+            Collection.scope == "system",
+            and_(Collection.scope == "shared", Collection.id.in_(shared)),
+        )
+        member = select(CollectionRequirement.id).join(Collection, Collection.id == CollectionRequirement.collection_id).where(
+            CollectionRequirement.collection_id == uuid.UUID(value), CollectionRequirement.satisfied_track_id == Track.id,
+            CollectionRequirement.state == "eligible", visible).exists()  # fmt: skip
+        return member if op == "eq" else ~member
+    if name == "album_type":
+        kind = select(Album.album_type).where(Album.id == Track.album_id).scalar_subquery()
+        return kind == str(value) if op == "eq" else or_(kind != str(value), kind.is_(None))
+    if name in ("album_completion", "album_complete"):
+        if name == "album_complete":
+            complete = (select(ReleaseEditionStats.id)
+                        .where(ReleaseEditionStats.album_id == Track.album_id, ReleaseEditionStats.computed_at.isnot(None),
+                               ReleaseEditionStats.expected > 0, ReleaseEditionStats.owned >= ReleaseEditionStats.expected)
+                        .correlate(Track).exists())  # fmt: skip
+            return complete if value else not_(complete)
+        percent = (select(ReleaseEditionStats.owned * 100.0 / ReleaseEditionStats.expected)
+                   .where(ReleaseEditionStats.album_id == Track.album_id, ReleaseEditionStats.computed_at.isnot(None),
+                          ReleaseEditionStats.expected > 0).correlate(Track).scalar_subquery())  # fmt: skip
+        return _number_sql(percent, op, value, value2)
+    copy = (select(AudioFile.id).join(MediaAssetLocation, and_(MediaAssetLocation.asset_type == "audio",
+                                                               MediaAssetLocation.asset_id == AudioFile.id))
+            .join(StorageLocation, StorageLocation.id == MediaAssetLocation.location_id)
+            .join(StorageProvider, StorageProvider.id == StorageLocation.provider_id)
+            .where(AudioFile.track_id == Track.id, MediaAssetLocation.state == "present",
+                   MediaAssetLocation.verify_ok.is_(True), StorageProvider.kind != "local").exists())  # fmt: skip
+    remote = (select(AudioFile.id).join(LibraryRoot, LibraryRoot.id == AudioFile.library_root_id)
+              .join(StorageLocation, StorageLocation.id == LibraryRoot.storage_location_id)
+              .join(StorageProvider, StorageProvider.id == StorageLocation.provider_id)
+              .where(AudioFile.track_id == Track.id, AudioFile.status == "present",
+                     StorageProvider.kind != "local").exists())  # fmt: skip
+    replica = or_(copy, remote)
+    return replica if value else not_(replica)
 
 
 def mentions(rules: dict[str, Any], field: str) -> bool:

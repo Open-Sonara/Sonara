@@ -11,6 +11,7 @@ import { ModuleFields } from "@/components/modules/extension-surfaces";
 import { ModuleSlot } from "@/components/modules/slots";
 import { headerArt } from "@/lib/theme/header-art";
 import { useState } from "react";
+import { ArtistDiscography } from "@/components/collections/discography";
 import { AlbumCard, CARD_GRID } from "@/components/library/cards";
 import { CollectionActions } from "@/components/library/collection-actions";
 import type { MenuKit } from "@/components/library/menu-kit";
@@ -21,6 +22,7 @@ import { useCanEditMetadata } from "@/components/metadata/use-metadata-actions";
 import { Artwork } from "@/components/player/artwork";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { EmptyState, ErrorState } from "@/components/ui/states";
 import { artistsApi } from "@/lib/api/endpoints";
 import { isApiError } from "@/lib/api/errors";
@@ -152,19 +154,35 @@ function ArtistBody({ artist }: { artist: ArtistDetail }) {
       </header>
       <ModuleSlot slot="artist.header" context={{ artist_id: artist.id }} />
 
-      {artist.tracks.length > 0 ? (
-        <section aria-label="Latest tracks" className="grid min-w-0 gap-3">
-          <h2 className="text-lg font-semibold tracking-tight">Latest tracks</h2>
-          <TrackList tracks={artist.tracks} context={context} label="Latest tracks" showAlbum showArtwork numbering="index" />
-        </section>
-      ) : (
-        <EmptyState icon={Mic2} title="No tracks for this artist" />
-      )}
-      <AlbumSection title="Albums" albums={artist.albums} />
-      <ArtistVersions artistId={artist.id} name={artist.name} />
-      <ModuleFields entityType="artist" entityId={artist.id} />
-      <RelatedArtists artistId={artist.id} />
-      <AlbumSection title="Appears on" albums={artist.appears_on} />
+      {/* Phase 35: the Discography view loads only when it's opened (Radix unmounts inactive tabs). */}
+      <Tabs defaultValue="overview" className="min-w-0 gap-6">
+        <TabsList aria-label="Artist views" className="h-10">
+          <TabsTrigger value="overview" className="h-9 px-4" data-testid="artist-tab-overview">
+            Overview
+          </TabsTrigger>
+          <TabsTrigger value="discography" className="h-9 px-4" data-testid="artist-tab-discography">
+            Discography
+          </TabsTrigger>
+        </TabsList>
+        <TabsContent value="overview" className="grid min-w-0 gap-8 text-base">
+          {artist.tracks.length > 0 ? (
+            <section aria-label="Latest tracks" className="grid min-w-0 gap-3">
+              <h2 className="text-lg font-semibold tracking-tight">Latest tracks</h2>
+              <TrackList tracks={artist.tracks} context={context} label="Latest tracks" showAlbum showArtwork numbering="index" />
+            </section>
+          ) : (
+            <EmptyState icon={Mic2} title="No tracks for this artist" />
+          )}
+          <AlbumSection title="Albums" albums={artist.albums} />
+          <ArtistVersions artistId={artist.id} name={artist.name} />
+          <ModuleFields entityType="artist" entityId={artist.id} />
+          <RelatedArtists artistId={artist.id} />
+          <AlbumSection title="Appears on" albums={artist.appears_on} />
+        </TabsContent>
+        <TabsContent value="discography" className="min-w-0 text-base">
+          <ArtistDiscography artistId={artist.id} />
+        </TabsContent>
+      </Tabs>
       <ModuleSlot slot="artist.footer" context={{ artist_id: artist.id }} />
       {canEdit && <ArtistEditorDialog artist={artist} open={editing} onOpenChange={setEditing} />}
       {canEdit && merging && <MergeDialog kind="artist" current={{ id: artist.id, name: artist.name }} open onOpenChange={setMerging} />}

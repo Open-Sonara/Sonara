@@ -28,6 +28,7 @@ export interface CollectionSection {
 
 export const COLLECTION_SECTIONS: CollectionSection[] = [
   { href: "/collections/mine", label: "My collections" },
+  { href: "/collections/albums", label: "Albums", permission: "library.view" },
   { href: "/library/missing-originals", label: "Missing originals", permission: "library.view" },
 ];
 
