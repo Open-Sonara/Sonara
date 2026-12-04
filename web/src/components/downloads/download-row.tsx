@@ -25,10 +25,12 @@ import {
   retryCountdown,
   sizeLabel,
 } from "@/lib/downloads/format";
+import type { SplitDownload } from "@/lib/compilations/split";
 import { providerName } from "@/lib/services/services";
 import { playTracks } from "@/lib/library/play";
 import { formatDuration, formatRelativeTime } from "@/lib/utils/format";
 import { cn } from "@/lib/utils";
+import { DownloadSplitLine } from "./download-split";
 
 const STATE_TONE: Partial<Record<Download["state"], string>> = {
   completed: "border-success/40 text-success",
@@ -139,6 +141,7 @@ export function DownloadRow({
           </div>
         )}
         {job.message && job.state !== "failed" && <p className="text-xs text-muted-foreground">{job.message}</p>}
+        {(job as SplitDownload).split && <DownloadSplitLine split={(job as SplitDownload).split!} state={job.state} />}
         {failure && (
           <div className="flex min-w-0 items-start gap-1.5 text-xs">
             <span className={job.failure_kind === "disk_full" || failure.retriesAutomatically ? "text-warning" : "text-destructive"}>{failure.title}</span>

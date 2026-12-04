@@ -109,6 +109,11 @@ class DownloadJob(UUIDPrimaryKey, Base):
     # "missing_recording_id"} and, for Sonara Flow, the step's origin (execution_id, workflow_id, correlation_id,
     # depth, ancestry, test), so completion events run inside it and Flow's chain limits apply.
     origin: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    # Phase 35 (migration 0066): "it's a whole album or mix", split into tracks once it's in the library (the
+    # compilation importer, services/compilations/downloads.py): {"state": waiting | processing | review | done |
+    # failed | cancelled | skipped, "replace_in_playlist", "same_artist", "import_id", "message"} and, until the import
+    # is made, what the source said ("chapters", "description", "artist"). Null: a plain download.
+    split: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     created_at: Mapped[datetime] = mapped_column(server_default=func.now(), nullable=False)
     started_at: Mapped[datetime | None]
     finished_at: Mapped[datetime | None]
@@ -125,6 +130,11 @@ class DownloadJob(UUIDPrimaryKey, Base):
         ),
         Index("ix_download_jobs_state_priority", "state", "priority", "created_at"),
         Index("ix_download_jobs_created", "created_at"),
+        Index(
+            "ix_download_jobs_split_waiting",
+            "finished_at",
+            postgresql_where=text("(split ->> 'state') = 'waiting'"),
+        ),
         CheckConstraint(
             "state IN ('queued', 'awaiting_approval', 'resolving', 'downloading', 'paused', 'verifying', "
             "'importing', 'completed', 'failed', 'cancelled', 'skipped')",

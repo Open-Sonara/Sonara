@@ -273,6 +273,14 @@ def compilations_process(import_id: str) -> str:
     return service.run(uuid.UUID(import_id))
 
 
+@celery_app.task(name="compilations.after_download", queue="default")
+def compilations_after_download(job_id: str) -> str:
+    """Phase 35: a download marked "it's a whole album or mix" is in the library; split it into tracks."""
+    from sonara.services.compilations import downloads
+
+    return downloads.run(uuid.UUID(job_id))
+
+
 @celery_app.task(name="hooks.deliver", queue="default")
 def hooks_deliver(delivery_id: str) -> str:
     from sonara.services import hooks

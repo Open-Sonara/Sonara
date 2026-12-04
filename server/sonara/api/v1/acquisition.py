@@ -16,6 +16,7 @@ from sonara.providers.acquisition.base import AcquisitionError, InvalidSource
 from sonara.providers.acquisition.youtube import guess_artist_title
 from sonara.schemas.common import Items, Schema, UTCDateTime
 from sonara.services import acquisition as svc
+from sonara.services.compilations import downloads as split_downloads
 from sonara.services.imports import service as import_service
 from sonara.services.imports.parsers import ImportedEntry, ImportedPlaylist
 
@@ -29,6 +30,23 @@ JobState = Literal[
     "queued", "awaiting_approval", "resolving", "downloading", "paused", "verifying", "importing",
     "completed", "failed", "cancelled", "skipped",
 ]  # fmt: skip
+
+
+class SplitOut(Schema):
+    """Phase 35: the download is a whole album or mix, split into tracks once it's in the library."""
+
+    state: Literal["waiting", "processing", "review", "done", "failed", "cancelled", "skipped"] = Field(
+        description="waiting (for the download), processing (making the tracks), review (the chapters need a look: "
+        "nothing was cut), done, failed, cancelled, or skipped (it stays one track; message says why)."
+    )
+    replace_in_playlist: bool = Field(
+        description="The tracks take the recording's place in the download's playlist."
+    )
+    same_artist: bool = Field(
+        description="Every song without an artist of its own is by the recording's artist."
+    )
+    import_id: uuid.UUID | None = Field(description="The compilation import (GET /compilations/{id}).")
+    message: str | None
 
 
 class DownloadOut(Schema):
@@ -55,12 +73,14 @@ class DownloadOut(Schema):
     result_track_id: uuid.UUID | None
     import_entry_id: uuid.UUID | None
     target_playlist_id: uuid.UUID | None
+    split: SplitOut | None = None
     created_at: UTCDateTime
     started_at: UTCDateTime | None
     finished_at: UTCDateTime | None
 
     @classmethod
     def from_job(cls, j: DownloadJob) -> DownloadOut:
+        split = split_downloads.public(j.split)
         return cls(
             id=j.id, state=j.state, failure_kind=j.failure_kind, provider=j.provider,
             source_id=j.source_id, source_url=j.source_url, title=j.title, artist=j.artist, uploader=j.uploader,
@@ -68,8 +88,8 @@ class DownloadOut(Schema):
             bytes_total=j.bytes_total, speed_bps=j.speed_bps, eta_s=j.eta_s, attempts=j.attempts,
             max_attempts=j.max_attempts, next_attempt_at=j.next_attempt_at, message=j.message,
             result_track_id=j.result_track_id, import_entry_id=j.import_entry_id,
-            target_playlist_id=j.target_playlist_id, created_at=j.created_at, started_at=j.started_at,
-            finished_at=j.finished_at,
+            target_playlist_id=j.target_playlist_id, split=SplitOut(**split) if split else None,
+            created_at=j.created_at, started_at=j.started_at, finished_at=j.finished_at,
         )  # fmt: skip
 
 
@@ -79,10 +99,26 @@ class DownloadsOut(Schema):
     paused: bool
 
 
+class SplitIn(Schema):
+    replace_in_playlist: bool = Field(
+        default=True,
+        description="With playlist_id: the tracks take the recording's place in that playlist, in order, and no "
+        "extra playlist is made.",
+    )
+    same_artist: bool = Field(
+        default=False, description="Every song is by the recording's artist (an album rather than a mix)."
+    )
+
+
 class DownloadRequestIn(Schema):
     url: str = Field(min_length=1, max_length=2048)
     playlist_id: uuid.UUID | None = None
     priority: int = Field(default=0, ge=-10, le=10)
+    split: SplitIn | None = Field(
+        default=None,
+        description="Phase 35: it's a whole album or mix. Once downloaded it's split into tracks with the compilation "
+        "importer (needs imports.create; otherwise it stays one track and split.state is skipped).",
+    )
 
 
 class PriorityIn(Schema):
@@ -174,7 +210,8 @@ def list_downloads(
 
 @router.post("/downloads", response_model=DownloadOut, status_code=status.HTTP_201_CREATED)
 def request_download(body: DownloadRequestIn, db: DB, user: Requester) -> DownloadOut:
-    result = svc.request(db, user, body.url, target_playlist_id=body.playlist_id, priority=body.priority)
+    result = svc.request(db, user, body.url, target_playlist_id=body.playlist_id, priority=body.priority,
+                         split=body.split.model_dump() if body.split else None)  # fmt: skip
     return DownloadOut.from_job(result.job)
 
 

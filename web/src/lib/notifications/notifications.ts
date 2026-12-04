@@ -15,6 +15,8 @@ export function notificationTarget(n: Pick<AppNotification, "data"> & Partial<Pi
   if (flow) return flow;
   // Phase 35: Sonara Collections notifications open the collection, else the Collections center.
   if (n.category === "collections" || n.data?.kind === "collections") return id("collection_id") ? `/collections/${id("collection_id")}` : "/collections";
+  // Compilation imports (a split that is done, or waits for review) open the import, not the playlist imports.
+  if (n.data?.kind === "compilation") return id("import_id") ? `/compilations/${id("import_id")}` : "/compilations";
   if (id("playlist_id")) return `/playlists/${id("playlist_id")}`;
   if (id("import_id")) return `/imports/${id("import_id")}`;
   if (id("subscription_id")) return `/subscriptions/${id("subscription_id")}`;

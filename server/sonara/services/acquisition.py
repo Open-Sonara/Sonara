@@ -251,6 +251,7 @@ def request(
     media: str = "audio",
     automatic: bool = False,
     origin: dict[str, object] | None = None,
+    split: dict[str, bool] | None = None,
 ) -> RequestResult:
     """Queue (or bring back) the download of one video or track.
 
@@ -261,7 +262,10 @@ def request(
 
     ``origin`` (Phase 35): who asked beyond the person, kept on the job (``download_jobs.origin``): a collection's
     ``{"kind": "collection", "collection_id", "missing_recording_id", "automatic"}``, plus a Sonara Flow step's origin
-    when a workflow asked. An identical download already on its way keeps its own origin."""
+    when a workflow asked. An identical download already on its way keeps its own origin.
+
+    ``split`` (Phase 35, ``{"replace_in_playlist", "same_artist"}``): it's a whole album or mix, split it into tracks
+    once it's in the library (:mod:`sonara.services.compilations.downloads`)."""
     cfg = settings(db)
     if not cfg.enabled:
         raise Forbidden("Acquisition is disabled in the server settings.")
@@ -287,6 +291,14 @@ def request(
         )
     if media == "audio":
         destination_root(db, cfg)  # fail early with a helpful message if nothing can store the file
+    split_options = None
+    if split is not None:  # without the compilation importer it stays a plain download, and the job says why
+        from sonara.services.compilations import downloads as split_downloads
+
+        split_options = split_downloads.request_options(
+            db, user, media=media, playlist_id=target_playlist_id,
+            replace_in_playlist=split.get("replace_in_playlist", True), same_artist=split.get("same_artist", False),
+        )  # fmt: skip
     job_key = f"acquire:{ref.key}" if media == "audio" else f"acquire-video:{ref.key}"
     existing = db.scalar(
         select(DownloadJob).where(DownloadJob.job_key == job_key, DownloadJob.state.in_(ACTIVE_JOB_STATES))
@@ -323,8 +335,7 @@ def request(
             "requested_by_id": user.id if user else None, "import_entry_id": import_entry_id,
             "target_playlist_id": target_playlist_id, "subscription_entry_id": subscription_entry_id,
             "media": media, "priority": max(-10, min(10, priority)), "automatic": automatic, "origin": origin,
-            "progress": None,
-            "bytes_done": None,
+            "progress": None, "split": split_options, "bytes_done": None,
             "bytes_total": None, "speed_bps": None, "eta_s": None, "attempts": 0, "next_attempt_at": None,
             "worker_id": None, "heartbeat_at": now, "created_at": now, "started_at": None,
             "message": "Already in your library." if state == "skipped" else None,
@@ -344,7 +355,7 @@ def request(
             db, job_key=job_key, state=state, provider_id=provider.id, ref=ref, title_hint=title_hint,
             artist_hint=artist_hint, via_playlist_id=via_playlist_id, user=user, import_entry_id=import_entry_id,
             target_playlist_id=target_playlist_id, subscription_entry_id=subscription_entry_id, media=media,
-            priority=priority, have=have, automatic=automatic, origin=origin,
+            priority=priority, have=have, automatic=automatic, origin=origin, split=split_options,
         )  # fmt: skip
         if not created:  # lost a race with an identical request
             return RequestResult(job, False)
@@ -385,6 +396,7 @@ def _insert_job(
     have: AudioFile | None,
     automatic: bool = False,
     origin: dict[str, object] | None = None,
+    split: dict[str, object] | None = None,
 ) -> tuple[DownloadJob, bool]:
     """Insert a new job; ``(the active job with this key, False)`` when an identical request won the race."""
     job_id = uuid7()
@@ -409,6 +421,7 @@ def _insert_job(
             priority=max(-10, min(10, priority)),
             automatic=automatic,
             origin=origin,
+            split=split,
             heartbeat_at=utcnow(),
             message="Already in your library." if have is not None or state == "skipped" else None,
             result_track_id=have.track_id if have is not None else None,
@@ -900,6 +913,11 @@ def _execute(job_id: uuid.UUID, workdir: Path) -> str:
         scope = authorization(db, ref, channel_id=media.channel_id, via_playlist=job.via_playlist_id)
         if scope is None and not _requester_any_source(db, job):
             raise _Stop("failed", "policy", "This source is not authorized for acquisition.")
+        # To be split into tracks (Phase 35): keep what the source says of its chapters.
+        if job.split and job.split.get("state") == "waiting":
+            from sonara.services.compilations import downloads as split_downloads
+
+            job.split = split_downloads.remember_source(job.split, media)
         artist, title, album, edit = _media_metadata(media, job, db)
         # Phase 31: storage routing may place it in another library (a remote one included)
         routed = storage_routing.choose_root(
@@ -1224,13 +1242,23 @@ def _link_result(db: Session, job: DownloadJob, track_id: uuid.UUID) -> None:
                 import_service.recount(db, batch)
                 import_service._sync_playlist(db, batch)
     if job.target_playlist_id:
+        from sonara.services import playlists as playlist_service
+
         playlist = db.get(Playlist, job.target_playlist_id)
         requester = db.get(User, job.requested_by_id) if job.requested_by_id else None
-        if playlist is not None and requester is not None and playlist.owner_id == requester.id:
-            from sonara.services import playlists as playlist_service
-
+        # Only the requester's own manual playlists: adding to a smart or source-managed one is refused, and that
+        # must not fail a download whose file is already in the library.
+        if (
+            playlist is not None
+            and requester is not None
+            and playlist.owner_id == requester.id
+            and playlist.kind in playlist_service.MANUAL_KINDS
+        ):
             playlist_service.add_tracks(db, playlist, requester, track_ids=[track_id], skip_duplicates=True)
     db.flush()
+    from sonara.services.compilations import downloads as split_downloads
+
+    split_downloads.after_link(db, job)  # "it's a whole album or mix": split it now that it's in the library
 
 
 # --- reconciliation ----------------------------------------------------------------------------------------------
@@ -1258,5 +1286,8 @@ def reconcile(db: Session) -> int:
         # worker log with "deferred". A finished download starts the next one itself (_start_next).
         db.flush()
         actions += _dispatch_queued(db, slots=min(50, _free_slots(db)), idle_for=REENQUEUE_AFTER)
+    from sonara.services.compilations import downloads as split_downloads
+
+    actions += split_downloads.reconcile(db)  # finished downloads whose split was lost with a worker
     db.flush()
     return actions

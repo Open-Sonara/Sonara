@@ -20,6 +20,7 @@ import { queryKeys } from "@/lib/api/query-keys";
 import type { Download as DownloadJob, DownloadState } from "@/lib/api/types";
 import { useCurrentUser } from "@/lib/auth/auth-provider";
 import { hasPermission } from "@/lib/auth/permissions";
+import { splitPending } from "@/lib/compilations/split";
 import { ACTIVE_DOWNLOAD_STATES, DOWNLOAD_STATE_LABELS, FINISHED_DOWNLOAD_STATES, downloadsPollInterval } from "@/lib/downloads/format";
 
 type BulkAction = "cancel" | "retry" | "remove" | "approve";
@@ -64,7 +65,8 @@ function DownloadManager() {
     queryKey: [...queryKeys.downloads, filter],
     queryFn: () => downloadsApi.list(current.states),
     placeholderData: (previous) => previous,
-    refetchInterval: (q) => downloadsPollInterval(q.state.data?.counts ?? {}),
+    // A finished download that is being split into tracks keeps the list fresh too (Phase 35).
+    refetchInterval: (q) => (splitPending(q.state.data?.items ?? []) ? 2000 : downloadsPollInterval(q.state.data?.counts ?? {})),
   });
 
   const bulk = async (key: string, label: string, action: () => Promise<unknown>, success: string) => {

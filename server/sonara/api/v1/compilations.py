@@ -280,6 +280,38 @@ class ProcessIn(Schema):
     create_playlist: bool = True
     accurate: bool = False
     skip_duplicates: bool = True
+    replace_in_playlists: list[uuid.UUID] = Field(
+        default_factory=list,
+        max_length=200,
+        description="Playlists holding the recording where the tracks take its place, in order, once every chapter "
+        "is made (GET …/playlists lists the ones you can change).",
+    )
+
+
+class SourcePlaylistOut(Schema):
+    id: uuid.UUID
+    name: str
+    kind: str
+    owned: bool
+    entries: int = Field(description="How many times the recording is in it.")
+    replaceable: bool
+    reason: str | None = Field(description="Why its entries can't be replaced (smart, kept in sync, rights).")
+    suggested: bool = Field(description="Chosen when the import was made (the download's playlist).")
+
+
+@router.get("/{import_id}/playlists", response_model=Items[SourcePlaylistOut])
+def source_playlists(import_id: uuid.UUID, db: DB, user: Importer) -> Items[SourcePlaylistOut]:
+    """Your playlists (and ones you can add to) that hold the recording: where the tracks can take its place."""
+    from sonara.services.compilations import placement
+
+    imp = svc.get_import(db, user, import_id)
+    source = db.get(CompilationSource, imp.source_id)
+    if source is None or source.track_id is None:
+        return Items(items=[])
+    suggested = set((imp.options or {}).get("replace_in_playlists") or [])
+    return Items(items=[SourcePlaylistOut(id=p.id, name=p.name, kind=p.kind, owned=p.owned, entries=p.entries,
+                                          replaceable=p.replaceable, reason=p.reason, suggested=str(p.id) in suggested)
+                        for p in placement.source_playlists(db, user, source.track_id)])  # fmt: skip
 
 
 @router.post(
@@ -290,10 +322,10 @@ class ProcessIn(Schema):
 )
 def process(import_id: uuid.UUID, body: ProcessIn, db: DB, user: Importer) -> ImportOut:
     """Make the tracks: ``virtual`` (parts that play the original; no copies) or ``split`` (files, needs FFmpeg and
-    ``library.manage``)."""
+    ``library.manage``). With ``replace_in_playlists`` the tracks take the recording's place in those playlists."""
     imp = svc.start(db, user, svc.get_import(db, user, import_id), mode=body.mode, root_id=body.root_id,
                     original=body.original, create_playlist=body.create_playlist, accurate=body.accurate,
-                    skip_duplicates=body.skip_duplicates)  # fmt: skip
+                    skip_duplicates=body.skip_duplicates, replace_in_playlists=body.replace_in_playlists)  # fmt: skip
     return _out(db, imp)
 
 

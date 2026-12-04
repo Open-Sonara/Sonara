@@ -48,6 +48,7 @@ import { usePlayerStore } from "@/stores/player-store";
 import { ToneBadge } from "@/components/ui/tone-badge";
 import { useDemoRestriction } from "@/lib/auth/use-demo";
 import { ProcessDialog, useWritableRoots } from "./process-dialog";
+import { PlacementReport, ReviewNotice } from "./split-notices";
 import { Timeline } from "./timeline";
 import { IMPORTER_OFF, useCompilationOptions } from "./use-compilation-options";
 
@@ -474,6 +475,7 @@ function Report({ imp }: { imp: CompilationImport }) {
           ) : null}
         </p>
       )}
+      <PlacementReport imp={imp} />
       {(r.retired_virtual ?? 0) > 0 && <p className="text-sm text-muted-foreground">{r.retired_virtual} virtual track{r.retired_virtual === 1 ? " was" : "s were"} replaced by the new files; playlists, likes and history moved to them.</p>}
       {r.materialized_into && (
         <p className="text-sm text-muted-foreground">
@@ -663,6 +665,8 @@ export function CompilationEditor({ id }: { id: string }) {
           )}
         </div>
       )}
+
+      {editable && <ReviewNotice imp={c} />}
 
       <DetailsForm key={`${c.name}|${c.album}|${c.album_artist}|${c.same_artist}`} imp={c} editable={editable} />
 
