@@ -1008,17 +1008,20 @@ def _resolve_tracks(db: Session, track_ids: list[uuid.UUID], done: dict[uuid.UUI
     """Open missing recordings these tracks verifiably are (identifier joins and verified matches, indexed)."""
     if not track_ids:
         return 0
-    pairs: list[tuple[uuid.UUID, uuid.UUID]] = []
     not_done = MissingRecording.status != "completed"
-    pairs += list(db.execute(select(MissingRecording.id, Track.id).join(
-        Track, Track.isrc == MissingRecording.isrc).where(in_values(Track.id, track_ids), not_done,
-                                                          MissingRecording.isrc.is_not(None))).tuples())  # fmt: skip
-    pairs += list(db.execute(select(MissingRecording.id, Track.id).join(
-        Track, Track.musicbrainz_recording_id == MissingRecording.musicbrainz_recording_id).where(
-        in_values(Track.id, track_ids), not_done, MissingRecording.musicbrainz_recording_id.is_not(None))).tuples())  # fmt: skip
-    pairs += list(db.execute(select(MissingRecording.id, RecordingMatch.track_id).join(
-        RecordingMatch, RecordingMatch.identity_key == MissingRecording.identity_key).where(
-        in_values(RecordingMatch.track_id, track_ids), RecordingMatch.state == "verified", not_done)).tuples())  # fmt: skip
+    queries = [
+        select(MissingRecording.id, Track.id).join(Track, Track.isrc == MissingRecording.isrc).where(
+            in_values(Track.id, track_ids), not_done, MissingRecording.isrc.is_not(None)),
+        select(MissingRecording.id, Track.id).join(
+            Track, Track.musicbrainz_recording_id == MissingRecording.musicbrainz_recording_id).where(
+            in_values(Track.id, track_ids), not_done, MissingRecording.musicbrainz_recording_id.is_not(None)),
+        select(MissingRecording.id, RecordingMatch.track_id).join(
+            RecordingMatch, RecordingMatch.identity_key == MissingRecording.identity_key).where(
+            in_values(RecordingMatch.track_id, track_ids), RecordingMatch.state == "verified", not_done),
+    ]  # fmt: skip
+    pairs: list[tuple[uuid.UUID, uuid.UUID]] = [
+        (row[0], row[1]) for query in queries for row in db.execute(query)
+    ]
     resolved = 0
     seen: set[uuid.UUID] = set()
     for mid, tid in pairs:
