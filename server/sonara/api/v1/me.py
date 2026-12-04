@@ -112,7 +112,13 @@ def get_activity(db: DB, user: CurrentUser) -> ActivityOut:
     return ActivityOut.model_validate(activity.summary(db, user))
 
 
-SERVER_MANAGED = ("modules", "recent_searches")  # PUT /me/module-sharing, search history
+SERVER_MANAGED = (
+    "modules",
+    "recent_searches",
+    "collections",
+    "notification_frequency",
+)  # PUT /me/module-sharing,
+# search history, PUT /me/collection-preferences (Phase 35, B2)
 
 
 @router.get("/preferences", response_model=PreferencesOut)

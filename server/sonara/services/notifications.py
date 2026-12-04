@@ -4,6 +4,11 @@ Services call :func:`notify` (one user) or :func:`notify_permission` (everyone h
 their transaction. Unread notifications that share a ``group_key`` are merged, so a burst of similar events
 shows up as one entry with a count. After the transaction commits, the user's connected devices get a
 ``notification`` event over Sonara Connect.
+
+Categories marked ``digest`` (Collections) can come instantly or as one daily or weekly digest (:func:`frequency`:
+the person's choice, else the server's default; a server that turned digests off sends everything instantly). While
+a person gets a category as a digest, :func:`notify` holds its notifications (returns None) and the category's
+digest pass sends one summary per period (``notify(..., digest=True)``).
 """
 
 from __future__ import annotations
@@ -39,6 +44,7 @@ class Category:
     description: str
     permission: str | None = None  # who can receive it; None = everyone
     mutable: bool = True
+    digest: bool = False  # people may get it as a daily or weekly digest instead (Phase 35, B2)
 
 
 CATEGORIES: dict[str, Category] = {
@@ -74,6 +80,7 @@ CATEGORIES: dict[str, Category] = {
             "New releases of artists you monitor, completed albums and collections, missing recordings found, "
             "collections waiting for your review, and monitoring that was paused.",
             "collections.use",
+            digest=True,
         ),
         Category(
             "account",
@@ -111,6 +118,60 @@ def set_muted(db: Session, user: User, categories: Sequence[str]) -> set[str]:
     return set(prefs.muted_notifications)
 
 
+# --- digests (Phase 35, B2) ------------------------------------------------------------------------------------
+
+FREQUENCIES = ("instant", "daily", "weekly")
+
+
+def default_frequency(db: Session, category: str) -> str:
+    """The server's default for a digest category: ``instant`` when digests are off on the server."""
+    if category == "collections":
+        from sonara.services.settings import CollectionSettings, get_group
+
+        value = get_group(db, "collections", CollectionSettings).digest_frequency
+        return "instant" if value == "off" else value
+    return "instant"
+
+
+def chosen_frequency(db: Session, user_id: uuid.UUID, category: str) -> str | None:
+    """What the person chose for a category (None: the server's default)."""
+    prefs = db.get(UserPreferences, user_id)
+    chosen = ((prefs.preferences or {}).get("notification_frequency") or {}).get(category) if prefs else None
+    return chosen if chosen in FREQUENCIES else None
+
+
+def frequency(db: Session, user_id: uuid.UUID, category: str) -> str:
+    """How the person gets a category now: ``instant``, ``daily`` or ``weekly`` (digest categories only)."""
+    spec = CATEGORIES.get(category)
+    if spec is None or not spec.digest:
+        return "instant"
+    default = default_frequency(db, category)
+    if default == "instant":
+        return "instant"
+    return chosen_frequency(db, user_id, category) or default
+
+
+def set_frequency(db: Session, user: User, category: str, value: str | None) -> None:
+    """Choose a digest category's frequency (None: back to the server's default)."""
+    spec = CATEGORIES.get(category)
+    if spec is None or not spec.digest:
+        raise ValidationFailed({"category": ["this category has no digest"]})
+    if value is not None and value not in FREQUENCIES:
+        raise ValidationFailed({"frequency": [f"one of {', '.join(FREQUENCIES)}"]})
+    prefs = user.preferences
+    if prefs is None:
+        prefs = UserPreferences(user_id=user.id)
+        user.preferences = prefs
+        db.add(prefs)
+    chosen = dict((prefs.preferences or {}).get("notification_frequency") or {})
+    if value is None:
+        chosen.pop(category, None)
+    else:
+        chosen[category] = value
+    prefs.preferences = {**(prefs.preferences or {}), "notification_frequency": chosen}
+    db.flush()
+
+
 def notify(
     db: Session,
     user_id: uuid.UUID,
@@ -120,13 +181,17 @@ def notify(
     *,
     data: dict[str, Any] | None = None,
     group_key: str | None = None,
+    digest: bool = False,
 ) -> Notification | None:
-    """Add a notification (or merge it into an unread one with the same ``group_key``)."""
+    """Add a notification (or merge it into an unread one with the same ``group_key``). In a category the person
+    gets as a digest, it's held for the digest (None) unless it *is* the digest (``digest``)."""
     spec = CATEGORIES[category]
     user = db.get(User, user_id)
     if user is None or not user.is_active or not available(user, spec):
         return None
     if spec.mutable and category in muted(db, user_id):
+        return None
+    if spec.digest and not digest and frequency(db, user_id, category) != "instant":
         return None
     now = utcnow()
     title, body = title[:200], body[:2000]
