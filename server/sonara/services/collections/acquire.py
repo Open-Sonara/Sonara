@@ -242,6 +242,10 @@ def search(db: Session, m: MissingRecording, *, any_source: bool = False) -> str
     m.source_candidates = [{**c, "fits": candidate_fits(m, c.get("title")), "rejected": c.get("url") in rejected}
                            for c in found] + kept  # fmt: skip
     best = best_candidate(m)
+    if m.status == "review" and (m.failure or {}).get("kind") == "verification":
+        # a downloaded recording waits for a person: the new sources are kept, the decision stays theirs
+        db.flush()
+        return "Sources updated; the downloaded recording still waits for a decision."
     keep = {k: v for k, v in (m.failure or {}).items() if k == "rejected_track_ids"} or None
     if best is not None:
         m.candidate_confidence = round(int(best.get("score") or 0) / 100, 3)
@@ -580,14 +584,6 @@ def approve(db: Session, user: User, m: MissingRecording) -> dict[str, Any]:
         track_id = uuid.UUID(str(failure["track_id"]))
         job_id = m.download_job_id
         missing_service.resolve(db, m, track_id, job_id=job_id, method="person", decided_by=user)
-        from sonara.services.collections import matching
-        from sonara.services.collections.base import NotSupported
-
-        try:
-            with db.begin_nested():
-                matching.manual(db, user, identity_key=m.identity_key, track_id=track_id)
-        except (NotSupported, SonaraError):
-            pass
         missing_service.review_changed(db, m)
         return _answer(m, "Accepted: the recording counts as found.", outcome="already_owned")
     if m.status in ("review", "candidate_found"):

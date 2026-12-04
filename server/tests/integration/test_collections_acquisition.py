@@ -316,6 +316,10 @@ def test_acquisition_through_the_wishlist_and_engine_verifies_the_result(
     assert row.status == "completed", row.failure
     db.refresh(req)
     assert req.satisfaction == "owned" and req.satisfied_track_id == row.resolved_track_id
+    # the verdict is kept as a verified recording match, so catalog rebuilds agree with it
+    match = db.scalar(select(RecordingMatch).where(RecordingMatch.identity_key == row.identity_key))
+    assert match is not None and match.state == "verified" and match.method == "acquisition_verified"
+    assert match.track_id == row.resolved_track_id and match.origin == "auto" and req.match_id == match.id
     acquired = db.scalar(select(CollectionHistory).where(CollectionHistory.action == "recording_acquired"))
     assert acquired is not None and acquired.verified and acquired.details["job_id"] == str(job.id)
     assert {r.action for r in db.scalars(select(CollectionHistory))} >= {
@@ -355,6 +359,12 @@ def test_verification_rejects_a_wrong_download_and_a_person_decides(
     assert any(c.get("rejected") for c in row.source_candidates)
     queue = admin.get(f"{BASE}/review", params={"kind": "candidate"}).json()["items"]
     assert [i["id"] for i in queue] == [str(row.id)] and queue[0]["actions"] == ["approve", "reject"]
+    # searching again doesn't take the pending decision away from the person
+    row.last_searched_at = utcnow() - timedelta(hours=1)
+    db.commit()
+    assert admin.post(f"{MISSING}/{row.id}/search").status_code == 200
+    row = _row(db, req)
+    assert row.status == "review" and row.failure is not None and row.failure["kind"] == "verification"
     # rejecting keeps the downloaded recording in the library; the recording is missing again
     r = admin.post(f"{MISSING}/{row.id}/reject")
     assert r.status_code == 200 and r.json()["status"] == "missing"
@@ -379,6 +389,12 @@ def test_verification_rejects_a_wrong_download_and_a_person_decides(
     assert other.satisfaction == "owned"
     row2 = _row(db, other)
     assert row2.decision == "approved" and row2.decided_by_id is not None
+    accepted_match = db.scalar(select(RecordingMatch).where(RecordingMatch.identity_key == row2.identity_key))
+    assert (
+        accepted_match is not None
+        and accepted_match.origin == "user"
+        and accepted_match.reviewed_at is not None
+    )
 
 
 def test_failed_acquisition_preserves_collection_state(lib: dict[str, Any], db: Session, fake: FakeProvider,

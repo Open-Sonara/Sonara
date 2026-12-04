@@ -226,6 +226,10 @@ def _settle(db: Session, missing_ids: list[uuid.UUID]) -> None:
     person): open rows without a download on its way become ``excluded``."""
     if not missing_ids:
         return
+    if len(missing_ids) > CHUNK:
+        for start in range(0, len(missing_ids), CHUNK):
+            _settle(db, missing_ids[start : start + CHUNK])
+        return
     wanted = _wanted(db, missing_ids)
     rows = list(db.scalars(select(MissingRecording).where(in_values(MissingRecording.id, missing_ids))))
     for row in rows:
@@ -262,7 +266,7 @@ def for_collection(db: Session, collection: Collection) -> int:
     # requirements a person excluded or ignored keep their link (the Ignored page shows where they came from)
     others = list(db.scalars(select(CollectionRequirement.missing_recording_id).where(
         CollectionRequirement.collection_id == collection.id, CollectionRequirement.missing_recording_id.is_not(None),
-        or_(CollectionRequirement.state != "eligible", CollectionRequirement.satisfaction != "missing"))))  # fmt: skip
+        CollectionRequirement.state != "eligible")))  # fmt: skip
     _settle(db, list(dict.fromkeys([*touched, *[m for m in others if m is not None]])))
     from sonara.services.collections import priority
 
@@ -272,11 +276,19 @@ def for_collection(db: Session, collection: Collection) -> int:
 
 
 def _link_unlinked(db: Session, limit: int = LINK_BATCH) -> int:
-    """The scheduled pass's safety net: eligible missing requirements no missing recording is linked to yet."""
-    reqs = list(db.scalars(select(CollectionRequirement).where(
-        CollectionRequirement.missing_recording_id.is_(None), CollectionRequirement.state == "eligible",
-        CollectionRequirement.satisfaction == "missing", CollectionRequirement.kind != "video",
-    ).order_by(CollectionRequirement.created_at).limit(limit)))  # fmt: skip
+    """The scheduled pass's safety net: eligible missing requirements no missing recording is linked to yet. Found per
+    collection through the (collection, state, satisfaction) index, so owned requirements (never linked) cost
+    nothing."""
+    unlinked = and_(CollectionRequirement.state == "eligible", CollectionRequirement.satisfaction == "missing",
+                    CollectionRequirement.missing_recording_id.is_(None), CollectionRequirement.kind != "video")  # fmt: skip
+    collection_ids = list(db.scalars(select(Collection.id).where(exists().where(
+        CollectionRequirement.collection_id == Collection.id, unlinked)).limit(50)))  # fmt: skip
+    reqs: list[CollectionRequirement] = []
+    for collection_id in collection_ids:
+        reqs += list(db.scalars(select(CollectionRequirement).where(
+            CollectionRequirement.collection_id == collection_id, unlinked).limit(limit - len(reqs))))  # fmt: skip
+        if len(reqs) >= limit:
+            break
     if not reqs:
         return 0
     touched = _link(db, reqs)
@@ -800,11 +812,12 @@ class _Satisfied:
 
 
 def resolve(db: Session, m: MissingRecording, track_id: uuid.UUID, *, job_id: uuid.UUID | None = None,
-            method: str = "identifier", decided_by: User | None = None,
+            method: str = "identifier", decided_by: User | None = None, score: int | None = None,
             done: dict[uuid.UUID, list[_Satisfied]] | None = None) -> int:  # fmt: skip
     """Mark the recording found (``completed``) and the requirements that wanted it satisfied in every collection;
     returns how many requirements. ``done`` collects them per collection for one batch of events (see
-    :func:`announce`); without it they're announced now."""
+    :func:`announce`); without it they're announced now. A result verified by the matching score or by a person is
+    kept as a verified recording match too, so later catalog rebuilds see the same verdict."""
     now = utcnow()
     m.status, m.resolved_track_id, m.resolved_at = "completed", track_id, now
     m.failure = None
@@ -812,6 +825,8 @@ def resolve(db: Session, m: MissingRecording, track_id: uuid.UUID, *, job_id: uu
     if decided_by is not None:
         m.decision, m.decided_by_id, m.decided_at = "approved", decided_by.id, now
     satisfied: dict[uuid.UUID, list[_Satisfied]] = done if done is not None else defaultdict(list)
+    if method in ("score", "person"):
+        _verified_match(db, m, track_id, method=method, score=score, job_id=job_id, person=decided_by)
     match_id = db.scalar(select(RecordingMatch.id).where(RecordingMatch.identity_key == m.identity_key,
                                                          RecordingMatch.track_id == track_id))  # fmt: skip
     reqs = list(db.scalars(select(CollectionRequirement).where(
@@ -840,6 +855,34 @@ def resolve(db: Session, m: MissingRecording, track_id: uuid.UUID, *, job_id: uu
     if done is None:
         announce(db, satisfied, acquired=job_id is not None)
     return len(reqs)
+
+
+def _verified_match(db: Session, m: MissingRecording, track_id: uuid.UUID, *, method: str, score: int | None,
+                    job_id: uuid.UUID | None, person: User | None) -> None:  # fmt: skip
+    """Record the verdict in ``recording_matches`` (one per expected recording and track): a person's acceptance as a
+    reviewed match, Sonara's verification of a download as an automatic one. A reviewed row is never overwritten."""
+    now = utcnow()
+    evidence = {
+        "source": "collections_acquisition",
+        "score": score,
+        "job_id": str(job_id) if job_id else None,
+    }
+    values: dict[str, Any] = {"state": "verified", "confidence": round((score or 100) / 100, 3),
+                              "method": "person" if method == "person" else "acquisition_verified",
+                              "evidence": evidence, "origin": "user" if person is not None else "auto",
+                              "edition_track_id": m.edition_track_id,
+                              "external_recording_id": m.external_recording_id}  # fmt: skip
+    if person is not None:
+        values.update(reviewed_by_id=person.id, reviewed_at=now)
+    existing = db.scalar(select(RecordingMatch).where(RecordingMatch.identity_key == m.identity_key,
+                                                      RecordingMatch.track_id == track_id))  # fmt: skip
+    if existing is None:
+        db.execute(insert(RecordingMatch).values(id=uuid.uuid4(), identity_key=m.identity_key, track_id=track_id,
+                                                 **values).on_conflict_do_nothing())  # fmt: skip
+    elif existing.reviewed_at is None or person is not None:
+        for key, value in values.items():
+            setattr(existing, key, value)
+    db.flush()
 
 
 def announce(db: Session, satisfied: dict[uuid.UUID, list[_Satisfied]], *, acquired: bool) -> None:
@@ -931,7 +974,7 @@ def verify_result(db: Session, m: MissingRecording, track_id: uuid.UUID, *, job_
     m.status = "verifying"
     verdict = verify(db, m, track)
     if verdict.state == "verified":
-        resolve(db, m, track.id, job_id=job_id, method=verdict.method, done=done)
+        resolve(db, m, track.id, job_id=job_id, method=verdict.method, score=verdict.score, done=done)
         return "verified"
     job = db.get(DownloadJob, job_id) if job_id else None
     url = job.source_url if job is not None else None
