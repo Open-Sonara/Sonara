@@ -117,4 +117,4 @@ def _notify_new(db: Session, user: User, collection: Collection, added: list[Col
         notifications.notify(db, share.user_id, "collections", f"{who} shared a collection with you",
                              f"“{collection.name}” ({'you can edit it' if share.access == 'edit' else 'view only'}).",
                              data={"kind": "collection_shared", "collection_id": str(collection.id)},
-                             group_key=f"collection-share:{collection.id}")  # fmt: skip
+                             group_key=f"collection-share:{collection.id}", instant=True)  # fmt: skip

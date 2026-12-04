@@ -411,6 +411,10 @@ def test_actions_delegate_to_the_collections_services(admin: ApiClient, db: Sess
     )
     assert call(exclusions, "apply")[0][4] == "restore"
 
+    # the scan queued when the collection was created is done, so the step's scan is a new job
+    for queued in db.scalars(select(CollectionJob).where(CollectionJob.collection_id == uuid.UUID(cid))):
+        queued.state = "completed"
+    db.commit()
     scan = one_action(admin, dispatched, "action.collection.scan", collection_id=cid)
     assert (
         scan["output"]["kind"] == "scan"
@@ -592,6 +596,7 @@ def test_dry_runs_change_nothing(
 ) -> None:
     cid = _collection(admin)["id"]
     before = db.scalar(select(func.count()).select_from(Collection))
+    jobs_before = db.scalar(select(func.count()).select_from(CollectionJob))  # its first scan
     for type_name, config in (("action.collection.create", {"kind": "custom", "name": "Simulated"}),
                               ("action.collection.pause", {"collection_id": cid}),
                               ("action.collection.scan", {"collection_id": cid}),
@@ -604,7 +609,7 @@ def test_dry_runs_change_nothing(
     db.expire_all()
     assert db.scalar(select(func.count()).select_from(Collection)) == before
     assert db.get(Collection, uuid.UUID(cid)).state == "active"  # type: ignore[union-attr]
-    assert db.scalar(select(func.count()).select_from(CollectionJob)) == 0
+    assert db.scalar(select(func.count()).select_from(CollectionJob)) == jobs_before
     assert db.scalar(select(func.count()).select_from(CollectionRequirement)) == 0
 
 

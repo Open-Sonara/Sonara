@@ -408,7 +408,7 @@ def quota_reached(db: Session, collection: Collection | None, room: limits.Room)
 
         notifications.notify(db, collection.owner_id, "collections", "Automatic acquisition is waiting",
                              room.message or "A limit was reached.", data={"collection_id": str(collection.id)},
-                             group_key=f"collections-quota:{utcnow().date().isoformat()}")  # fmt: skip
+                             group_key=f"collections-quota:{utcnow().date().isoformat()}", instant=True)  # fmt: skip
 
 
 def _origin(collection: Collection | None, m: MissingRecording, automatic: bool) -> dict[str, Any]:

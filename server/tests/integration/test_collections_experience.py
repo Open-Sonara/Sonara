@@ -167,7 +167,11 @@ def test_sharing_scopes_permissions_and_notifications(app: Any, people: dict[str
         assert ivy.patch(f"{BASE}/{cid}", json={"name": "Hijacked"}).status_code == 403
         assert ivy.get(f"{BASE}/{cid}/shares").status_code == 403  # only managers see and change shares
         assert ivy.put(f"{BASE}/{cid}/shares", json={"shares": []}).status_code == 403
-        # the person it was shared with is told; sharing again doesn't notify twice
+        # the person it was shared with is told right away, even though Collections notifications come as a daily
+        # digest by default (the digest doesn't summarize shares); sharing again doesn't notify twice
+        from sonara.services import notifications
+
+        assert notifications.frequency(db, uuid.UUID(ids["ivy"]), "collections") == "daily"
         note = db.scalar(select(Notification).where(Notification.user_id == uuid.UUID(ids["ivy"]),
                                                     Notification.category == "collections"))  # fmt: skip
         assert note is not None and note.data["collection_id"] == cid
@@ -295,6 +299,7 @@ def test_milestones_only_from_verified_events(app: Any, people: dict[str, Any], 
         and by_code["longest_monitored_artist"]["ongoing"]
     )
     assert all("listen" not in m["description"].lower() for m in items)
+    # milestones are told right away (not held for the Collections digest, which doesn't summarize them)
     assert db.scalar(select(func.count()).select_from(Notification).where(
         Notification.user_id == owner.id, Notification.category == "collections")) >= 4  # fmt: skip
 
@@ -635,8 +640,11 @@ def test_archive_and_delete_cancel_own_jobs_and_keep_everything_else(app: Any, p
     db.commit()
     cid = uuid.UUID(_create(admin, kind="recording_set", name="Temp")["id"])
     _req(db, cid, track=track)
-    job = CollectionJob(kind="scan", collection_id=cid, state="queued", job_key=f"scan:{cid}")
-    db.add(job)
+    # creating it queued its first scan
+    job = db.scalar(
+        select(CollectionJob).where(CollectionJob.collection_id == cid, CollectionJob.kind == "scan")
+    )
+    assert job is not None and job.state == "queued"
     mine = _download(db, cid, "mine")
     wished = _download(db, cid, "wished")
     db.add(WishlistItem(user_id=owner.id, title="Wanted", download_job_id=wished.id))
@@ -1033,15 +1041,11 @@ def test_smart_playlist_templates_and_artist_liked(app: Any, people: dict[str, A
     names = {t["name"] for t in smart.templates(db) if t.get("collections")}
     assert {"Original Recordings", "Alternative Versions Collection", "Favorite Artists' Discographies",
             "Newly Released Music"} <= names  # fmt: skip
-    # templates over the collection fields appear once the fields exist (stand-ins here)
-    assert "Complete Soundtracks" not in names and "Available Offline Collection" not in names
-    stubs = {"album_complete": rules.FieldSpec("album_complete", "Album complete", "bool", ("eq",)),
-             "album_completion": rules.FieldSpec("album_completion", "Album completion", "number", rules.NUMBER_OPS,
-                                                 minimum=0, maximum=100),
-             "album_type": rules.FieldSpec("album_type", "Album type", "text", rules.TEXT_OPS),
-             "cloud_replica": rules.FieldSpec("cloud_replica", "Cloud copy", "bool", ("eq",)),
-             "collection": rules.FieldSpec("collection", "In a collection", "text", ("empty", "not_empty"))}  # fmt: skip
-    monkeypatch.setattr(rules, "FIELDS", {**rules.FIELDS, **stubs})
+    # templates over the collection rule fields are offered because those fields exist; offline copies live on
+    # devices, so there's no "Available Offline Collection"
+    assert "Available Offline Collection" not in names
+    fields = {"album_complete", "album_completion", "album_type", "cloud_replica", "collection"}
+    assert fields <= set(rules.FIELDS)
     templates = {t["name"]: t for t in smart.templates(db) if t.get("collections")}
     assert {"Recently Completed Albums", "Almost Complete Albums", "Recently Acquired Missing Songs",
             "Complete Soundtracks", "Available Cloud Collection"} <= set(templates)  # fmt: skip

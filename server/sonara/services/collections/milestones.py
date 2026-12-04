@@ -75,7 +75,7 @@ def _notify(db: Session, user_id: uuid.UUID, code: str, collection: Collection |
     notifications.notify(db, user_id, "collections", f"Milestone: {title.lower()}", description,
                          data={"kind": "collection_milestone", "code": code,
                                **({"collection_id": str(collection.id)} if collection else {})},
-                         group_key=f"collections-milestone:{code}")  # fmt: skip
+                         group_key=f"collections-milestone:{code}", instant=True)  # fmt: skip
 
 
 def _soundtrack(db: Session, collection: Collection) -> bool:

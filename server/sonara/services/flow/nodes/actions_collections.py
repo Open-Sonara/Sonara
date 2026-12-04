@@ -1236,11 +1236,13 @@ class CollectionReport(_Action):
                     **({"collection_id": str(collection.id)} if collection is not None else {})}  # fmt: skip
             if user is not None:
                 sent = 1 if notifications.notify(ctx.db, user.id, "collections", title, report["text"], data=data,
-                                                 group_key=f"flow-collections-report:{ctx.workflow.id}") else 0  # fmt: skip
+                                                 group_key=f"flow-collections-report:{ctx.workflow.id}",
+                                                 instant=True) else 0  # fmt: skip
             else:
                 sent = notifications.notify_permission(ctx.db, "collections.manage", "collections", title,
                                                        report["text"], data=data,
-                                                       group_key=f"flow-collections-report:{ctx.workflow.id}")  # fmt: skip
+                                                       group_key=f"flow-collections-report:{ctx.workflow.id}",
+                                                       instant=True)  # fmt: skip
         return NodeResult(output={**report, "sent": sent})
 
 

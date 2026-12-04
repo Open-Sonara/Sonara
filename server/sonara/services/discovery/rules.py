@@ -96,7 +96,7 @@ FIELDS: dict[str, FieldSpec] = {f.name: f for f in (
     FieldSpec("original_missing", "Original recording not in the library", "bool", ("eq",)),
     FieldSpec("composition_genre", "Song genre (the composition's, includes sub-genres)", "genre", SET_OPS),
     # Phase 35 (B1, Sonara Collections): fields over collections and the stored album completeness
-    FieldSpec("collection", "In collection (owned recordings it needs)", "collection", REF_OPS),
+    FieldSpec("collection", "In collection (owned recordings it needs)", "collection", SET_OPS),
     FieldSpec("album_completion", "Album completeness", "number", NUMBER_OPS, unit="%", minimum=0, maximum=100),
     FieldSpec("album_complete", "Album complete", "bool", ("eq",)),
     FieldSpec("album_type", "Album type", "album_type", REF_OPS),
@@ -512,7 +512,8 @@ def _collections_condition(
     name: str, op: str, value: Any, value2: Any, user_id: uuid.UUID
 ) -> ColumnElement[bool]:
     """Phase 35 fields. ``collection``: an owned recording that satisfies an eligible requirement of a collection the
-    playlist's owner can see (a private collection of someone else never matches). Album fields read the stored
+    playlist's owner can see (a private collection of someone else never matches); ``empty`` / ``not_empty``: of none
+    / any of the collections they can see. Album fields read the stored
     album completeness (``release_edition_stats``, one indexed row per album)."""
     from sonara.models import (
         Collection,
@@ -539,10 +540,11 @@ def _collections_condition(
             Collection.scope == "system",
             and_(Collection.scope == "shared", Collection.id.in_(shared)),
         )
+        which = [] if op in ("empty", "not_empty") else [CollectionRequirement.collection_id == uuid.UUID(value)]
         member = select(CollectionRequirement.id).join(Collection, Collection.id == CollectionRequirement.collection_id).where(
-            CollectionRequirement.collection_id == uuid.UUID(value), CollectionRequirement.satisfied_track_id == Track.id,
+            *which, CollectionRequirement.satisfied_track_id == Track.id,
             CollectionRequirement.state == "eligible", visible).exists()  # fmt: skip
-        return member if op == "eq" else ~member
+        return member if op in ("eq", "not_empty") else ~member
     if name == "album_type":
         kind = select(Album.album_type).where(Album.id == Track.album_id).scalar_subquery()
         return kind == str(value) if op == "eq" else or_(kind != str(value), kind.is_(None))

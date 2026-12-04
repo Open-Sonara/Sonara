@@ -182,16 +182,18 @@ def notify(
     data: dict[str, Any] | None = None,
     group_key: str | None = None,
     digest: bool = False,
+    instant: bool = False,
 ) -> Notification | None:
     """Add a notification (or merge it into an unread one with the same ``group_key``). In a category the person
-    gets as a digest, it's held for the digest (None) unless it *is* the digest (``digest``)."""
+    gets as a digest, it's held for the digest (None) unless it *is* the digest (``digest``) or the digest doesn't
+    summarize it (``instant``: a share, a milestone, a limit reached, a workflow's report), which is sent now."""
     spec = CATEGORIES[category]
     user = db.get(User, user_id)
     if user is None or not user.is_active or not available(user, spec):
         return None
     if spec.mutable and category in muted(db, user_id):
         return None
-    if spec.digest and not digest and frequency(db, user_id, category) != "instant":
+    if spec.digest and not digest and not instant and frequency(db, user_id, category) != "instant":
         return None
     now = utcnow()
     title, body = title[:200], body[:2000]
@@ -239,8 +241,9 @@ def _to_modules(db: Session, user_id: uuid.UUID, row: Notification) -> None:
 
 
 def notify_permission(db: Session, permission: str, category: str, title: str, body: str = "", *,
-                      data: dict[str, Any] | None = None, group_key: str | None = None) -> int:  # fmt: skip
-    """Notify every active user who holds ``permission``."""
+                      data: dict[str, Any] | None = None, group_key: str | None = None,
+                      instant: bool = False) -> int:  # fmt: skip
+    """Notify every active user who holds ``permission`` (``instant``: as :func:`notify`)."""
     user_ids = list(
         db.scalars(
             select(UserRole.user_id)
@@ -254,7 +257,10 @@ def notify_permission(db: Session, permission: str, category: str, title: str, b
     )
     sent = 0
     for user_id in user_ids:
-        if notify(db, user_id, category, title, body, data=data, group_key=group_key) is not None:
+        if (
+            notify(db, user_id, category, title, body, data=data, group_key=group_key, instant=instant)
+            is not None
+        ):
             sent += 1
     return sent
 

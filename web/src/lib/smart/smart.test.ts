@@ -127,6 +127,7 @@ describe("labels, values and summaries", () => {
     expect(opLabel("ne")).toBe("is not");
     expect(opLabel("gt")).toBe("greater than");
     expect(opLabel("in_last")).toBe("in the last … days");
+    expect(opLabel("not_empty", { name: "collection", kind: "collection" })).toBe("is any of yours");
     expect(opLabel("empty")).toBe("is empty");
     expect(opLabel("empty", { name: "last_played", kind: "date" })).toBe("never");
     expect(opLabel("empty", { name: "genre", kind: "genre" })).toBe("has none");

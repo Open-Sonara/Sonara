@@ -429,7 +429,7 @@ def test_personal_preferences(app: Any, people: dict[str, Any], db: Session) -> 
 
 def _requirement(db: Session, collection: Collection, title: str, *, slot: ReleaseEditionTrack | None = None,
                  source: str = "catalog") -> CollectionRequirement:  # fmt: skip
-    row = CollectionRequirement(collection_id=collection.id, requirement_key=f"k:{title}", identity_key=f"t:{title}",
+    row = CollectionRequirement(collection_id=collection.id, requirement_key=f"k:{title}", identity_key=f"pos:{collection.id}:{title}",
                                 kind="edition_track", title=title, source=source,
                                 edition_id=slot.edition_id if slot else None, edition_track_id=slot.id if slot else None)  # fmt: skip
     db.add(row)
