@@ -173,7 +173,7 @@ class CleanupIn(Schema):
 
 
 class MonitorIn(Schema):
-    mode: Monitoring = "full"
+    mode: Monitoring | None = None  # left out: inherited (the profile, your library defaults, the server)
     profile_id: uuid.UUID | None = None
     release_types: list[str] | None = Field(default=None, max_length=20)
     existing: bool | None = None
@@ -214,6 +214,7 @@ class ProfilePatch(Schema):
     name: str | None = Field(default=None, min_length=1, max_length=100)
     description: str | None = Field(default=None, max_length=2000)
     settings: dict[str, Any] | None = None
+    reviewed: bool | None = None  # true: an imported profile was reviewed (clears needs_review)
 
 
 class ProfileApplyIn(Schema):

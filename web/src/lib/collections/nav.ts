@@ -28,12 +28,18 @@ export interface CollectionSection {
 
 export const COLLECTION_SECTIONS: CollectionSection[] = [
   { href: "/collections/mine", label: "My collections" },
+  { href: "/collections/artists", label: "Artists" },
+  { href: "/collections/releases", label: "Monitored releases" },
+  { href: "/collections/upcoming", label: "Upcoming releases" },
   { href: "/collections/albums", label: "Albums", permission: "library.view" },
   { href: "/collections/missing", label: "Missing recordings" },
   { href: "/library/missing-originals", label: "Missing originals", permission: "library.view" },
   { href: "/collections/review", label: "Review queue" },
   { href: "/collections/history", label: "Acquisition history" },
   { href: "/collections/ignored", label: "Ignored items" },
+  { href: "/collections/profiles", label: "Collection profiles" },
+  // Everyone sees their own preferences here; the server's limits are editable only with acquisition.manage.
+  { href: "/collections/settings", label: "Settings" },
 ];
 
 const UUID_PATH = /^\/collections\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(\/|$)/i;

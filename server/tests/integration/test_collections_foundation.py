@@ -254,13 +254,14 @@ def test_scheduled_passes_cost_nothing_until_used(db: Session, client: TestClien
     complete_setup(client)
     for task in (tasks.catalog_refresh, tasks.reconcile, tasks.acquire, tasks.digest, tasks.cleanup):
         assert task.run() == {"skipped": "nothing_to_do"}, task.name
-    # enrollment has no cheap guard of its own (its settings switch keeps its schedule off): not built yet
-    assert tasks.enroll.run() == {"skipped": "not_built"}
+    # enrollment has no cheap guard of its own: its settings switch (off by default) keeps it a no-op
+    assert tasks.enroll.run() == {"skipped": "enrollment_disabled"}
     _collection(db, _admin(db), monitoring="full")
     db.commit()
-    reconciled = tasks.reconcile.run()  # B3 built it (B1's matching may still be missing)
+    reconciled = tasks.reconcile.run()
     assert "skipped" not in reconciled and reconciled["tracks"] == 0
-    assert tasks.catalog_refresh.run() == {"skipped": "not_built"}
+    # something is monitored, but monitoring is off on the server: no catalog request
+    assert tasks.catalog_refresh.run() == {"skipped": "monitoring_disabled"}
     with get_engine().connect() as conn:
         errors = conn.execute(
             text("SELECT count(*) FROM scheduled_tasks WHERE last_error IS NOT NULL")

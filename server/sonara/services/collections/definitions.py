@@ -22,6 +22,9 @@ kind                definition
 ``custom``          ``notes`` (text up to 2000 characters); members are requirements, as for recording sets
 ==================  =========================================================================================
 
+Every kind may also carry ``exclusions``: exclusion rules (presets, artists, releases, genres, tags and a condition
+tree; ``services/collections/exclusions.py``), applied to its catalog requirements.
+
 Module kinds (``module:<module id>:<key>``) are accepted by the database but refused here until modules can declare
 collection types in their manifest.
 """
@@ -50,6 +53,18 @@ VIDEO_KINDS = ("official", "lyric", "live", "acoustic", "visualizer", "user", "a
 
 class _Def(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+    # Phase 35 (B2): exclusion rules of any kind (services/collections/exclusions.py); left out when unset
+    exclusions: dict[str, Any] | None = None
+
+    @field_validator("exclusions")
+    @classmethod
+    def _exclusions(cls, value: dict[str, Any] | None) -> dict[str, Any] | None:
+        if value is None:
+            return None
+        from sonara.services.collections import exclusions
+
+        return exclusions.clean(value) or None
 
 
 class ArtistDefinition(_Def):
@@ -210,5 +225,8 @@ def validate(db: Session, kind: str, definition: Any) -> Validated:
     if isinstance(parsed, DynamicDefinition):
         from sonara.services.discovery import rules as rule_engine
 
-        parsed = DynamicDefinition(rules=rule_engine.validate(parsed.rules, db))
-    return Validated(parsed.model_dump(mode="json"), subject)
+        parsed = DynamicDefinition(rules=rule_engine.validate(parsed.rules, db), exclusions=parsed.exclusions)
+    dumped = parsed.model_dump(mode="json")
+    if dumped.get("exclusions") is None:
+        dumped.pop("exclusions", None)
+    return Validated(dumped, subject)

@@ -56,12 +56,18 @@ def artist_refresh_discography(artist_id: uuid.UUID, db: DB, user: Member) -> di
     return {"job": job_out(found).model_dump(mode="json")}
 
 
+@router.get("/albums/{album_id}/monitoring")
+def album_monitoring(album_id: uuid.UUID, db: DB, user: Member) -> dict[str, Any]:
+    """Whether you monitor the album's release, and its effective settings."""
+    return monitoring.release_monitoring(db, user, album_id)
+
+
 @router.post("/albums/{album_id}/monitor", status_code=status.HTTP_201_CREATED)
 def album_monitor(album_id: uuid.UUID, body: ReleaseMonitorIn, db: DB, user: Member) -> dict[str, Any]:
     """Monitor the album's release group (a ``release_group`` collection with a preferred edition)."""
     from sonara.api.v1.collections import collection_out
 
-    collection = monitoring.monitor_release(db, user, album_id, body.model_dump(exclude_none=True))
+    collection = monitoring.monitor_release(db, user, album_id, body.model_dump(exclude_unset=True))
     return collection_out(db, collection, "owner").model_dump(mode="json")
 
 
@@ -74,6 +80,12 @@ def album_unmonitor(album_id: uuid.UUID, db: DB, user: Member) -> Response:
 @router.get("/me/monitored-artists")
 def monitored_artists(db: DB, user: Member, limit: Limit = 50, cursor: str | None = None) -> dict[str, Any]:
     items, nxt = monitoring.monitored_artists(db, user, limit=limit, cursor=cursor)
+    return {"items": items, "next_cursor": nxt}
+
+
+@router.get("/me/monitored-releases")
+def monitored_releases(db: DB, user: Member, limit: Limit = 50, cursor: str | None = None) -> dict[str, Any]:
+    items, nxt = monitoring.monitored_releases(db, user, limit=limit, cursor=cursor)
     return {"items": items, "next_cursor": nxt}
 
 

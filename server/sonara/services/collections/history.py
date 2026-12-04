@@ -7,7 +7,8 @@ Actions (``collection_history.action``), with the builder that records them:
 * B1: ``requirement_discovered``, ``requirement_matched``, ``requirement_removed``, ``completed``, ``incomplete``,
   ``preferred_edition_changed``;
 * B2: ``artist_monitored``, ``artist_unmonitored``, ``release_discovered``, ``requirement_excluded``,
-  ``requirement_restored``, ``monitoring_paused``, ``monitoring_resumed``, ``profile_changed``;
+  ``requirement_restored``, ``monitoring_paused``, ``monitoring_resumed``, ``profile_changed``,
+  ``provider_unavailable``;
 * B3: ``recording_acquired``, ``acquisition_requested``, ``acquisition_failed``, ``duplicate_avoided``;
 * B4: ``replication_completed``;
 * B5: ``shared``, ``imported``, ``exported``, ``cleanup``.

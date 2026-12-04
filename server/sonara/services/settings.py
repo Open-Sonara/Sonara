@@ -1154,6 +1154,29 @@ class CollectionPriorityWeights(BaseModel):
     age_per_day: int = Field(default=1, ge=0, le=20)
 
 
+# Phase 35 (B2): the server's monitoring defaults.
+class CollectionMonitoringDefaults(BaseModel):
+    """The last level of monitoring inheritance (an artist or release → its profile → a person's library defaults →
+    these). ``existing``, ``future``, ``alternatives`` and ``videos`` apply when ``mode`` is ``custom``; the other
+    modes preset them (and ``studio`` presets ``release_types``)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    mode: Literal["manual", "selected", "studio", "existing", "future", "full", "completionist", "custom"] = (
+        "full"
+    )
+    release_types: list[
+        Literal["album", "single", "ep", "broadcast", "other", "live", "compilation", "soundtrack", "remix", "dj_mix",
+                "mixtape", "demo", "spokenword", "interview", "audiobook", "audio_drama", "field_recording"]
+    ] = Field(default_factory=lambda: ["album", "ep"], min_length=1, max_length=17)  # type: ignore[arg-type]  # fmt: skip
+    existing: bool = True
+    future: bool = True
+    alternatives: bool = False
+    videos: bool = False
+    acquisition_mode: Literal["disabled", "suggest", "ask", "wishlist", "auto"] = "disabled"
+    notify: bool = True
+
+
 class CollectionSettings(_Group):
     """Sonara Collections (Phase 35). Everything that acts on its own is off by default: monitoring (catalog refreshes
     of monitored artists and releases), automatic acquisition and automatic enrollment. With ``enabled`` off nobody
@@ -1195,6 +1218,8 @@ class CollectionSettings(_Group):
     confirm_over_gb: int = Field(default=5, ge=0, le=100_000)
     digest_frequency: Literal["off", "daily", "weekly"] = "daily"
     history_days: int = Field(default=365, ge=30, le=3650)
+    # Phase 35 (B2): monitoring defaults for people who didn't choose (their library defaults and profiles win).
+    monitoring_defaults: CollectionMonitoringDefaults = Field(default_factory=CollectionMonitoringDefaults)
 
     @model_validator(mode="after")
     def _person_within_server(self) -> CollectionSettings:

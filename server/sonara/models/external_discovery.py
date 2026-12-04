@@ -226,6 +226,11 @@ class FollowedArtist(UUIDPrimaryKey, Base):
     acquisition_mode: Mapped[str] = mapped_column(String(16), nullable=False, server_default="disabled")
     monitoring_started_at: Mapped[datetime | None]
     monitoring_paused_at: Mapped[datetime | None]
+    # Phase 35 (B2, migration 0062): the monitoring settings the person set for this artist (mode, release_types,
+    # existing, future, alternatives, videos, acquisition_mode, notify); the columns above hold the effective values.
+    overrides: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'{}'::jsonb")
+    )
 
     __table_args__ = (
         Index("uq_followed_artists", "user_id", "name_key", unique=True),

@@ -514,7 +514,17 @@ def _tracks_for(
 
 
 def _collect(db: Session, user: User, t: Taste, sources: list[src.Source], cfg: Any) -> list[Found]:
+    from sonara.services.collections import refresh as collection_refresh
+
+    stored_for = collection_refresh.covered(db, t.followed)
     found: list[Found] = []
+    for followed, track in collection_refresh.stored_new_releases(db, [f for f in t.followed if f.id in stored_for],
+                                                                  days=cfg.new_release_days):  # fmt: skip
+        reason = {
+            "code": "followed_release",
+            "text": f"A new release from {followed.name}, an artist you follow.",
+        }
+        found.append(Found(track, "new_releases", reason, 1.0))
     picked = t.pick(6)
     library_seeds = [s for s in t.pick(8, ("hearted", "played", "recent", "liked_tracks", "sounds_like"))
                      if fold(s.name) in t.library_artists][:3]  # fmt: skip
@@ -549,7 +559,9 @@ def _collect(db: Session, user: User, t: Taste, sources: list[src.Source], cfg: 
                             found.append(Found(track, "hidden_gems", {"code": "hidden_gem",
                                                                      "text": f"{artist.name} is less known and close to {seed.name}."},
                                                weight, via=via))  # fmt: skip
-        for followed in t.followed[:10]:
+        # Artists whose catalog Sonara Collections keeps fresh come from stored releases (above); the music service
+        # is asked only about the others (Phase 35, trap T13).
+        for followed in [f for f in t.followed if f.id not in stored_for][:10]:
             ext = src.ExtArtist(name=followed.name, provider=followed.provider or source.id,
                                 external_id=followed.external_id if followed.provider == source.id else None)  # fmt: skip
             for track in source.new_releases(ext, days=cfg.new_release_days):

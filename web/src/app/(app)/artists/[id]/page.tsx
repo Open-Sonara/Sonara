@@ -7,6 +7,7 @@ import { startRadio } from "@/components/discovery/radio";
 import { RelatedArtists } from "@/components/discovery/related-artists";
 import { ArtistVersions } from "@/components/versions/version-pages";
 import { FollowButton } from "@/components/discovery/follow-button";
+import { MonitorArtistButton } from "@/components/collections/monitor-artist";
 import { ModuleFields } from "@/components/modules/extension-surfaces";
 import { ModuleSlot } from "@/components/modules/slots";
 import { headerArt } from "@/lib/theme/header-art";
@@ -112,6 +113,7 @@ function ArtistBody({ artist }: { artist: ArtistDetail }) {
           extraButtons={
             <>
               <FollowButton artistId={artist.id} name={artist.name} />
+              <MonitorArtistButton artistId={artist.id} name={artist.name} />
               <Button variant="outline" className="h-11 rounded-full px-4" onClick={() => void startRadio("artist", artist.id, artist.name)} disabled={artist.track_count === 0}>
                 <Radio aria-hidden /> Start radio
               </Button>
