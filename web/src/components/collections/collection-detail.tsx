@@ -16,6 +16,7 @@ import { collectionKeys, collectionsApi } from "@/lib/collections/api";
 import { ACCESS_LABELS, canEditCollection, canManageCollection, completionText, countsText, kindLabel, SCOPE_LABELS, STATE_LABELS } from "@/lib/collections/labels";
 import type { Collection } from "@/lib/collections/types";
 import { CollectionFormDialog } from "./collection-form-dialog";
+import { CollectionReplication } from "./collection-replication";
 
 export const DELETE_PROMISE = "Deleting removes the collection’s definition only. Your recordings, playlists, favorites and listening history stay as they are.";
 
@@ -131,6 +132,7 @@ export function CollectionDetail({ id }: { id: UUID }) {
       {collection.description && <p className="max-w-3xl text-sm text-pretty whitespace-pre-line">{collection.description}</p>}
       {archived && <p className="text-sm text-muted-foreground">Archived: nothing is monitored or acquired for it. Restore it to change it again.</p>}
       <Facts collection={collection} />
+      <CollectionReplication collection={collection} />
       <CollectionFormDialog open={editing} onOpenChange={setEditing} collection={collection} />
       <ConfirmDialog
         open={deleting}

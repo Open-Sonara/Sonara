@@ -226,6 +226,7 @@ export const SELECTION_KINDS: { value: SelectionKind; label: string; one: string
   { value: "albums", label: "Albums", one: "album", many: "albums" },
   { value: "artists", label: "Artists", one: "artist", many: "artists" },
   { value: "playlists", label: "Playlists", one: "playlist", many: "playlists" },
+  { value: "collections", label: "Collections", one: "collection", many: "collections" },
   { value: "library_roots", label: "Library folders", one: "library folder", many: "library folders" },
   { value: "locations", label: "Storage locations", one: "storage location", many: "storage locations" },
   { value: "all", label: "Everything", one: "everything", many: "everything" },

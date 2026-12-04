@@ -24,6 +24,8 @@ const ENTITY_TYPES = new Set([
   "notification_webhook",
   "subscription",
   "storage_location",
+  "collection",
+  "collection_profile",
   "users",
 ]);
 
