@@ -14,10 +14,12 @@ import { EmptyState, ErrorState, ListSkeleton } from "@/components/ui/states";
 import { importsApi, spotifyApi } from "@/lib/api/endpoints";
 import { queryKeys } from "@/lib/api/query-keys";
 import type { PlaylistFolder, SpotifyPlaylist } from "@/lib/api/types";
+import { listedPlaylists } from "@/lib/integrations/in-sonara";
 import { MONITOR_RESTRICTION, playlistOwnerLabel, spotifyErrorMessage } from "@/lib/integrations/spotify";
 import { usePlaylistsIndex } from "@/lib/library/use-playlists";
 import { NO_FOLDER, folderFields, folderLabel, targetFor, type FolderChoice, type FolderTarget } from "@/lib/playlists/folders";
 import { cn } from "@/lib/utils";
+import { InSonaraNote, ShowImportedSwitch } from "./in-sonara";
 
 const RESTRICTION_ID = "spotify-playlist-restriction";
 
@@ -43,6 +45,8 @@ function PlaylistRow({
   onMonitor: () => void;
 }) {
   const blocked = !playlist.can_monitor;
+  const known = playlist.in_sonara ?? null;
+  const monitored = known?.status === "monitored";
   const meta = [
     playlistOwnerLabel(playlist),
     playlist.track_count === null ? null : `${playlist.track_count.toLocaleString()} track${playlist.track_count === 1 ? "" : "s"}`,
@@ -90,6 +94,7 @@ function PlaylistRow({
           {meta}
           {blocked && " · followed, can’t be read"}
         </span>
+        {known && <InSonaraNote value={known} />}
         {folderName && (
           <span className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground" data-testid="spotify-playlist-folder">
             <Folder className="size-3.5 shrink-0" aria-hidden />
@@ -109,9 +114,10 @@ function PlaylistRow({
           aria-describedby={blocked ? RESTRICTION_ID : undefined}
           onClick={onImport}
         >
-          <FileDown aria-hidden /> {importing ? "Importing…" : "Import"}
+          <FileDown aria-hidden /> {importing ? "Importing…" : known && !monitored ? "Import again" : "Import"}
         </Button>
-        <Button type="button" size="sm" variant="outline" disabled={blocked || busy} aria-describedby={blocked ? RESTRICTION_ID : undefined} onClick={onMonitor}>
+        {/* A playlist is monitored once: its note links to the subscription's playlist. */}
+        <Button type="button" size="sm" variant="outline" disabled={blocked || busy || monitored} aria-describedby={blocked ? RESTRICTION_ID : undefined} onClick={onMonitor}>
           <Rss aria-hidden /> Monitor
         </Button>
       </div>
@@ -126,6 +132,9 @@ export function SpotifyPlaylists() {
   const folders = usePlaylistsIndex().data?.folders ?? [];
   const [choice, setChoice] = useState<FolderChoice>(NO_FOLDER);
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  // Playlists already imported or monitored are hidden on every visit until shown (not remembered: the list is for
+  // what's left to bring in).
+  const [showImported, setShowImported] = useState(false);
   const [monitor, setMonitor] = useState<SubscriptionSource[] | null>(null);
   const [progress, setProgress] = useState(0);
   const playlists = useQuery({
@@ -153,6 +162,7 @@ export function SpotifyPlaylists() {
     mutationFn: (playlist: SpotifyPlaylist) => importsApi.spotify({ url: playlist.url, ...folderFields(target(playlist)) }),
     onSuccess: (created) => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.imports });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.spotifyPlaylists });
       toast.success(`Importing “${created.name}”`);
       router.push(`/imports/${created.id}`);
     },
@@ -174,6 +184,7 @@ export function SpotifyPlaylists() {
     },
     onSuccess: ({ started, failed }) => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.imports });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.spotifyPlaylists });
       setSelected(new Set());
       if (failed.length) toast.error(`Couldn’t import ${failed.length}: ${failed.join(" · ")}`);
       if (started) {
@@ -196,9 +207,15 @@ export function SpotifyPlaylists() {
   }
 
   const items = [...playlists.data.items].sort((a, b) => Number(b.can_monitor) - Number(a.can_monitor));
-  const readable = items.filter((p) => p.can_monitor);
-  const blocked = items.length - readable.length;
+  const { shown, imported } = listedPlaylists(items, showImported);
+  // Selection, "select all", bulk actions and folder hints cover only the playlists shown.
+  const readable = shown.filter((p) => p.can_monitor);
+  const blocked = shown.length - readable.length;
   const chosen = readable.filter((p) => selected.has(p.id));
+  const toggleImported = (on: boolean) => {
+    setShowImported(on);
+    if (!on) setSelected((current) => new Set([...current].filter((id) => !items.some((p) => p.id === id && p.in_sonara))));
+  };
   const toggle = (id: string, on: boolean) =>
     setSelected((current) => {
       const next = new Set(current);
@@ -220,11 +237,14 @@ export function SpotifyPlaylists() {
     <div className="grid min-w-0 gap-3" data-testid="spotify-playlists">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-sm text-muted-foreground">
-          {items.length.toLocaleString()} playlist{items.length === 1 ? "" : "s"} · {readable.length.toLocaleString()} can be imported or monitored
+          {items.length.toLocaleString()} playlist{items.length === 1 ? "" : "s"} · {items.filter((p) => p.can_monitor).length.toLocaleString()} can be imported or monitored
         </p>
-        <Button type="button" size="sm" variant="ghost" onClick={() => void playlists.refetch()} disabled={playlists.isFetching}>
-          <RefreshCw className={cn(playlists.isFetching && "animate-spin")} aria-hidden /> Refresh
-        </Button>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          {imported > 0 && <ShowImportedSwitch count={imported} checked={showImported} onCheckedChange={toggleImported} />}
+          <Button type="button" size="sm" variant="ghost" onClick={() => void playlists.refetch()} disabled={playlists.isFetching}>
+            <RefreshCw className={cn(playlists.isFetching && "animate-spin")} aria-hidden /> Refresh
+          </Button>
+        </div>
       </div>
       <FormField
         label="Put new playlists in"
@@ -269,8 +289,13 @@ export function SpotifyPlaylists() {
           )}
         </div>
       )}
+      {shown.length === 0 && (
+        <p className="rounded-xl border border-dashed px-3 py-6 text-center text-sm text-muted-foreground" data-testid="spotify-all-imported">
+          Every playlist on this account is already imported or monitored.
+        </p>
+      )}
       <ul className="grid gap-2">
-        {items.map((playlist) => (
+        {shown.map((playlist) => (
           <PlaylistRow
             key={playlist.id}
             playlist={playlist}

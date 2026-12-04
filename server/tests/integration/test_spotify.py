@@ -361,3 +361,34 @@ def test_spotify_subscription_errors_are_recorded(connected: ApiClient, db: Sess
         assert subscriptions.run_sync(run_id) == "failed"
     info = connected.get(f"/api/v1/subscriptions/{sub['id']}").json()
     assert "own or collaborate" in info["last_error"]
+
+
+def test_listed_playlists_say_which_are_already_in_sonara(connected: ApiClient, db: Session) -> None:
+    def listed() -> dict[str, Any]:
+        r = connected.get("/api/v1/integrations/spotify/playlists")
+        assert r.status_code == 200, r.text
+        return {p["name"]: p["in_sonara"] for p in r.json()["items"]}
+
+    assert listed() == {"Mine": None, "Theirs": None}
+    # Imported from a link pasted in another shape: being imported until its playlist is made, then imported as it.
+    pasted = f"https://open.spotify.com/intl-de/playlist/{OWNED}?si=abc"
+    r = connected.post("/api/v1/integrations/import", json={"url": pasted})
+    assert r.status_code == 201, r.text
+    batch_id = str(r.json()["batch_id"])
+    assert listed() == {"Mine": {"status": "importing", "name": "Mine", "playlist_id": None, "import_id": batch_id,
+                                 "subscription_id": None}, "Theirs": None}  # fmt: skip
+    db.expire_all()
+    import_service.run_matching(uuid.UUID(batch_id))
+    applied = connected.post(f"/api/v1/imports/{batch_id}/apply", json={"name": "Mine in Sonara"})
+    assert applied.status_code == 200, applied.text
+    playlist_id = applied.json()["playlist"]["id"]
+    assert listed()["Mine"] == {"status": "imported", "name": "Mine in Sonara", "playlist_id": playlist_id,
+                                "import_id": batch_id, "subscription_id": None}  # fmt: skip
+    # Its playlist deleted: no longer counts.
+    assert connected.delete(f"/api/v1/playlists/{playlist_id}").status_code == 204
+    assert listed()["Mine"] is None
+    # Monitored: the subscription and the playlist it keeps.
+    sub = connected.post("/api/v1/subscriptions", json={"url": f"https://open.spotify.com/playlist/{OWNED}",
+                                                        "name": "Mine, synced"}).json()  # fmt: skip
+    assert listed() == {"Mine": {"status": "monitored", "name": "Mine, synced", "playlist_id": sub["playlist_id"],
+                                 "import_id": None, "subscription_id": sub["id"]}, "Theirs": None}  # fmt: skip

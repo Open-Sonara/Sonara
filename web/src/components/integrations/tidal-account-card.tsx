@@ -25,10 +25,12 @@ import { queryKeys } from "@/lib/api/query-keys";
 import type { IntegrationSettings, TidalPlaylist, TidalStatus } from "@/lib/api/types";
 import { useCurrentUser } from "@/lib/auth/auth-provider";
 import { hasPermission } from "@/lib/auth/permissions";
+import { listedPlaylists } from "@/lib/integrations/in-sonara";
 import { TIDAL_CALLBACK_PATH, TIDAL_NOT_SET_UP, tidalAccountState, tidalErrorMessage, tidalPlaylistMeta, validateTidalCallback, validateTidalRedirect } from "@/lib/integrations/tidal";
 import { linkError } from "@/lib/services/services";
 import { cn } from "@/lib/utils";
 import type { FieldErrors } from "@/lib/utils/validation";
+import { InSonaraNote, ShowImportedSwitch } from "./in-sonara";
 
 function useRefreshTidal() {
   const queryClient = useQueryClient();
@@ -232,10 +234,12 @@ function DisconnectButton({ name }: { name: string }) {
   );
 }
 
-/** "Your TIDAL playlists", private ones included, each imported as a normal playlist import. */
-function TidalPlaylists() {
+/** "Your TIDAL playlists", private ones included, each imported as a normal playlist import. Imported ones are hidden until shown. */
+export function TidalPlaylists() {
   const router = useRouter();
   const queryClient = useQueryClient();
+  // Not remembered: each visit lists what's left to import (see SpotifyPlaylists).
+  const [showImported, setShowImported] = useState(false);
   const playlists = useQuery({
     queryKey: queryKeys.tidalPlaylists,
     queryFn: async () => {
@@ -253,6 +257,7 @@ function TidalPlaylists() {
     mutationFn: (playlist: TidalPlaylist) => servicesApi.importLink(playlist.url),
     onSuccess: (batch) => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.imports });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.tidalPlaylists });
       toast.success(`Importing “${batch.name}”. Review the matches next.`);
       router.push(`/imports/${batch.batch_id}`);
     },
@@ -265,18 +270,29 @@ function TidalPlaylists() {
   }
   const items = playlists.data.items;
   if (items.length === 0) return <EmptyState icon={ListMusic} title="No playlists on this TIDAL account" description="Playlists you create on TIDAL appear here." />;
+  const { shown, imported } = listedPlaylists(items, showImported);
+  // The accessible name starts with what the button shows ("Import again Night Drive").
+  const importLabel = (p: TidalPlaylist) => (importPlaylist.isPending && importPlaylist.variables?.id === p.id ? "Importing…" : p.in_sonara ? "Import again" : "Import");
   return (
     <div className="grid min-w-0 gap-3" data-testid="tidal-playlists">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-sm text-muted-foreground">
           {items.length.toLocaleString("en-US")} playlist{items.length === 1 ? "" : "s"}, private ones included
         </p>
-        <Button type="button" size="sm" variant="ghost" onClick={() => void playlists.refetch()} disabled={playlists.isFetching}>
-          <RefreshCw className={cn(playlists.isFetching && "animate-spin motion-reduce:animate-none")} aria-hidden /> Refresh
-        </Button>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          {imported > 0 && <ShowImportedSwitch count={imported} checked={showImported} onCheckedChange={setShowImported} />}
+          <Button type="button" size="sm" variant="ghost" onClick={() => void playlists.refetch()} disabled={playlists.isFetching}>
+            <RefreshCw className={cn(playlists.isFetching && "animate-spin motion-reduce:animate-none")} aria-hidden /> Refresh
+          </Button>
+        </div>
       </div>
+      {shown.length === 0 && (
+        <p className="rounded-xl border border-dashed px-3 py-6 text-center text-sm text-muted-foreground" data-testid="tidal-all-imported">
+          Every playlist on this account is already imported.
+        </p>
+      )}
       <ul className="grid gap-2">
-        {items.map((p) => (
+        {shown.map((p) => (
           <li key={p.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border bg-background/40 px-3 py-2.5" data-testid="tidal-playlist">
             {/* Cover art isn't shown: the gateway's CSP doesn't allow TIDAL's image host. */}
             <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground" aria-hidden>
@@ -300,9 +316,10 @@ function TidalPlaylists() {
                 )}
               </span>
               {tidalPlaylistMeta(p) && <span className="truncate text-xs text-muted-foreground">{tidalPlaylistMeta(p)}</span>}
+              {p.in_sonara && <InSonaraNote value={p.in_sonara} />}
             </div>
-            <Button type="button" size="sm" variant="outline" disabled={!p.url || importPlaylist.isPending} onClick={() => importPlaylist.mutate(p)} aria-label={`Import ${p.name}`}>
-              <FileDown aria-hidden /> {importPlaylist.isPending && importPlaylist.variables?.id === p.id ? "Importing…" : "Import"}
+            <Button type="button" size="sm" variant="outline" disabled={!p.url || importPlaylist.isPending} onClick={() => importPlaylist.mutate(p)} aria-label={`${importLabel(p)} ${p.name}`}>
+              <FileDown aria-hidden /> {importLabel(p)}
             </Button>
           </li>
         ))}

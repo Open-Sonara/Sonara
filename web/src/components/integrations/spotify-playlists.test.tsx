@@ -3,7 +3,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api/errors";
-import type { SpotifyPlaylist } from "@/lib/api/types";
+import type { InSonara, SpotifyPlaylist } from "@/lib/api/types";
 import { SpotifyPlaylists } from "./spotify-playlists";
 
 const spotifyImport = vi.fn();
@@ -30,9 +30,26 @@ const PLAYLISTS = [
   playlist("road", "Road trip"),
   playlist("theirs", "Someone’s mix", false),
 ];
+const known = (status: InSonara["status"], name: string, ids: Partial<InSonara>): InSonara => ({
+  status,
+  name,
+  playlist_id: null,
+  import_id: null,
+  subscription_id: null,
+  ...ids,
+});
+// December imported, November monitored, January still being imported; Road trip and Someone’s mix aren't in Sonara.
+const IN_SONARA = [
+  { ...PLAYLISTS[0], in_sonara: known("imported", "December in Sonara", { playlist_id: "pl-dec", import_id: "imp-dec" }) },
+  { ...PLAYLISTS[1], in_sonara: known("monitored", "November synced", { playlist_id: "pl-nov", subscription_id: "sub-nov" }) },
+  { ...PLAYLISTS[2], in_sonara: known("importing", "January 2027 Playlist", { import_id: "imp-jan" }) },
+  { ...PLAYLISTS[3], in_sonara: null },
+  PLAYLISTS[4],
+];
+let listed: SpotifyPlaylist[] = PLAYLISTS;
 
 vi.mock("@/lib/api/endpoints", () => ({
-  spotifyApi: { playlists: () => Promise.resolve({ items: PLAYLISTS }) },
+  spotifyApi: { playlists: () => Promise.resolve({ items: listed }) },
   importsApi: { spotify: (body: unknown) => spotifyImport(body) },
   subscriptionsApi: { create: (body: unknown) => subscribe(body) },
   playlistsApi: {
@@ -50,18 +67,19 @@ beforeAll(() => {
 });
 
 beforeEach(() => {
+  listed = PLAYLISTS;
   spotifyImport.mockReset().mockImplementation((body: { url: string }) => Promise.resolve({ id: `imp-${body.url.slice(-22, -19)}`, name: "x" }));
   subscribe.mockReset().mockResolvedValue({ id: "s", name: "x" });
   push.mockReset();
 });
 
-async function renderList() {
+async function renderList(first = "December 2026 Playlist") {
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <SpotifyPlaylists />
     </QueryClientProvider>,
   );
-  await screen.findByText("December 2026 Playlist");
+  await screen.findByText(first);
 }
 
 const row = (name: string) => screen.getByText(name).closest("li")!;
@@ -135,5 +153,89 @@ describe("SpotifyPlaylists folders", () => {
 
     await waitFor(() => expect(subscribe).toHaveBeenCalledTimes(1));
     expect(subscribe.mock.calls[0][0]).toMatchObject({ url: link("jan"), folder_name: "2027 Playlist" });
+  });
+});
+
+describe("SpotifyPlaylists already in Sonara", () => {
+  const names = () => screen.getAllByTestId("spotify-playlist").map((li) => li.querySelector("[title]")?.textContent);
+  // By the row's title: a note may repeat the name in its link.
+  const row = (name: string) => screen.getAllByTestId("spotify-playlist").find((li) => li.querySelector("[title]")?.textContent === name)!;
+
+  it("hides imported, monitored and still-importing playlists until shown, then links each to what it became", async () => {
+    const user = userEvent.setup();
+    listed = IN_SONARA;
+    await renderList("Road trip");
+    expect(names()).toEqual(["Road trip", "Someone’s mix"]);
+    const toggle = screen.getByRole("switch", { name: "Show imported playlists (3)" });
+    expect(toggle).not.toBeChecked();
+
+    await user.click(toggle);
+    expect(names()).toEqual(["December 2026 Playlist", "November 2026 Playlist", "January 2027 Playlist", "Road trip", "Someone’s mix"]);
+    const december = within(row("December 2026 Playlist"));
+    expect(december.getByTestId("in-sonara")).toHaveTextContent("Imported as December in Sonara");
+    expect(december.getByRole("link", { name: "December in Sonara" })).toHaveAttribute("href", "/playlists/pl-dec");
+    expect(december.getByRole("button", { name: /Import again/ })).toBeEnabled();
+    const november = within(row("November 2026 Playlist"));
+    expect(november.getByTestId("in-sonara")).toHaveTextContent("Monitored as November synced");
+    expect(november.getByRole("link", { name: "November synced" })).toHaveAttribute("href", "/playlists/pl-nov");
+    expect(november.getByRole("button", { name: /Monitor/ })).toBeDisabled();
+    const january = within(row("January 2027 Playlist"));
+    expect(january.getByTestId("in-sonara")).toHaveTextContent("Import not finished: January 2027 Playlist");
+    expect(january.getByRole("link", { name: "January 2027 Playlist" })).toHaveAttribute("href", "/imports/imp-jan");
+    expect(within(row("Road trip")).queryByTestId("in-sonara")).toBeNull();
+    expect(within(row("Road trip")).getByRole("button", { name: /^Import$/ })).toBeInTheDocument();
+
+    await user.click(toggle);
+    expect(names()).toEqual(["Road trip", "Someone’s mix"]);
+  });
+
+  it("selects and imports only the playlists shown", async () => {
+    const user = userEvent.setup();
+    listed = IN_SONARA;
+    await renderList("Road trip");
+    const all = screen.getByRole("checkbox", { name: "Select every playlist that can be imported" });
+    await user.click(all);
+    expect(screen.getByText("1 selected")).toBeInTheDocument();
+    expect(all).toBeChecked();
+
+    // Shown: select all takes every readable one shown; a ticked imported one is dropped when they're hidden again.
+    await user.click(screen.getByRole("switch", { name: /Show imported playlists/ }));
+    expect(all).not.toBeChecked();
+    await user.click(screen.getByRole("checkbox", { name: "Select “December 2026 Playlist”" }));
+    expect(screen.getByText("2 selected")).toBeInTheDocument();
+    await user.click(screen.getByRole("switch", { name: /Show imported playlists/ }));
+    expect(screen.getByText("1 selected")).toBeInTheDocument();
+    await user.click(screen.getByRole("switch", { name: /Show imported playlists/ }));
+    expect(screen.getByRole("checkbox", { name: "Select “December 2026 Playlist”" })).not.toBeChecked();
+    await user.click(screen.getByRole("switch", { name: /Show imported playlists/ }));
+
+    await user.click(screen.getByRole("button", { name: "Import 1" }));
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/imports"));
+    expect(spotifyImport.mock.calls.map(([body]) => body)).toEqual([{ url: link("road") }]);
+  });
+
+  it("selects every shown playlist once imported ones are shown", async () => {
+    const user = userEvent.setup();
+    listed = IN_SONARA;
+    await renderList("Road trip");
+    await user.click(screen.getByRole("switch", { name: /Show imported playlists/ }));
+    await user.click(screen.getByRole("checkbox", { name: "Select every playlist that can be imported" }));
+    expect(screen.getByText("4 selected")).toBeInTheDocument();
+  });
+
+  it("says so when every playlist is already in Sonara", async () => {
+    const user = userEvent.setup();
+    listed = IN_SONARA.slice(0, 3);
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <SpotifyPlaylists />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByTestId("spotify-all-imported")).toHaveTextContent("Every playlist on this account is already imported or monitored.");
+    expect(screen.queryByTestId("spotify-selection")).toBeNull();
+    expect(screen.queryAllByTestId("spotify-playlist")).toHaveLength(0);
+    await user.click(screen.getByRole("switch", { name: "Show imported playlists (3)" }));
+    expect(screen.getAllByTestId("spotify-playlist")).toHaveLength(3);
+    expect(screen.queryByTestId("spotify-all-imported")).toBeNull();
   });
 });

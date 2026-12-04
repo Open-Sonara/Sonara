@@ -10,12 +10,14 @@ from fastapi.responses import RedirectResponse
 from pydantic import Field
 
 from sonara.api.deps import DB, ClientIP, CurrentUser, OptionalAuth, no_demo, require
+from sonara.api.v1.integrations import InSonaraOut
 from sonara.core.errors import SonaraError, ValidationFailed
 from sonara.models import User
 from sonara.providers.catalog import tidal
 from sonara.providers.catalog.base import AuthRequired, ProviderError
 from sonara.schemas.common import Items, Schema
 from sonara.services import tidal_account as svc
+from sonara.services.imports import in_sonara
 
 router = APIRouter(prefix="/integrations/tidal", tags=["integrations"])
 Importer = Annotated[User, Depends(require("imports.create"))]
@@ -51,6 +53,7 @@ class TidalPlaylistOut(Schema):
     track_count: int | None
     image_url: str | None
     url: str
+    in_sonara: InSonaraOut | None = None
 
 
 def _status(db: DB, user: User) -> TidalStatusOut:
@@ -133,5 +136,7 @@ def my_playlists(db: DB, user: Importer) -> Items[TidalPlaylistOut]:
         raise ValidationFailed({"tidal": [str(exc)]}) from exc
     except ProviderError as exc:
         raise ValidationFailed({"tidal": [str(exc)]}) from exc
+    known = in_sonara.find(db, user, "tidal", [p.id for p in playlists])
     return Items(items=[TidalPlaylistOut(id=p.id, name=p.name, description=p.description, track_count=p.total,
-                                         image_url=p.artwork_url, url=p.url or "") for p in playlists])  # fmt: skip
+                                         image_url=p.artwork_url, url=p.url or "",
+                                         in_sonara=InSonaraOut.of(known.get(p.id))) for p in playlists])  # fmt: skip

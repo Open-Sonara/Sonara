@@ -325,7 +325,7 @@ def test_tidal_account_and_private_playlists(setup: dict[str, Any], services: Fa
     accounts.user_expired_once = True
     items = admin.get("/api/v1/integrations/tidal/playlists").json()["items"]
     assert items == [{"id": "priv-1", "name": "Secret Mix", "description": "just mine", "track_count": 1, "image_url": None,
-                      "url": "https://tidal.com/browse/playlist/priv-1"}]  # fmt: skip
+                      "url": "https://tidal.com/browse/playlist/priv-1", "in_sonara": None}]  # fmt: skip
     assert [g["grant_type"][0] for g in accounts.grants] == ["authorization_code", "refresh_token"]
     preview = admin.post(
         "/api/v1/integrations/resolve", json={"url": "https://tidal.com/browse/playlist/priv-1"}
@@ -334,6 +334,14 @@ def test_tidal_account_and_private_playlists(setup: dict[str, Any], services: Fa
         "Open Road"
     ]
     assert all(r.headers["authorization"] == "Bearer user-token-2" for r in accounts.requests[-3:])
+    # Imported from a link in another shape: the list says so and links to the import until its playlist is made.
+    started = admin.post(
+        "/api/v1/integrations/import", json={"url": "https://listen.tidal.com/playlist/priv-1?u"}
+    )
+    assert started.status_code == 201, started.text
+    listed = admin.get("/api/v1/integrations/tidal/playlists").json()["items"][0]["in_sonara"]
+    assert listed == {"status": "importing", "name": "Secret Mix", "playlist_id": None,
+                      "import_id": str(started.json()["batch_id"]), "subscription_id": None}  # fmt: skip
 
     assert admin.delete("/api/v1/integrations/tidal").status_code == 204
     gone = admin.post(
