@@ -240,6 +240,13 @@ Music and other media can live on more than the server's own disks, while a reco
 - Transfer allowances with atomic reservations and ordered fallbacks, simultaneous stream limits, rate limits, bounded proxying, protective actions and abnormal usage detection; an optional Cloudflare Worker gateway for strict limits on R2.
 - A background transfer manager (bandwidth, jobs, windows, pauses), videos and variants in replication, Sonara Flow nodes and eleven templates for bandwidth and costs.
 
+## Phase 35 — Sonara Collections (§51)
+- Collections of what you want complete (discographies, albums and releases, recording sets, versions, videos, rules) with requirements, stored recording matches, album completeness against the edition's tracklist, edition comparison and a Discography view; MusicBrainz and Deezer catalogs within a request budget.
+- Monitoring with modes and inheritance (artist, release, profile, library, server), exclusion rules, collection profiles, a batched catalog refresh for new and upcoming releases, optional automatic enrollment and digests.
+- Missing recordings shared by every collection, verified arrivals, acquisition through the wishlist and the acquisition engine with previews, priorities and one limiter shared with Flow and Discover.
+- The Collections center (overview, matrix, listening modes, sharing, history and milestones, import and export, previewed cleanup, missing videos, Rewind insights), Flow actions and templates, replication with Sonara Storage.
+- Downloads that go into a playlist and are split into tracks when they're a whole album or mix.
+
 ## Demo mode
 `SONARA_DEMO_MODE` runs a public demo with temporary guest accounts that can't bring content in, take files out or change what other people see.
 
