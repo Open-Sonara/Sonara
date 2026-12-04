@@ -1,4 +1,5 @@
 import type { Preferences, QuizDifficulty, RewindCard, RewindCardType, RewindKind, RewindPeriods, RewindPersonality, RewindQuiz, RewindReport, RewindWeek } from "@/lib/api/types";
+import { COLLECTION_INSIGHTS } from "@/lib/collections/insights";
 
 // --- periods ------------------------------------------------------------------------------------------------------
 
@@ -177,22 +178,25 @@ export const VERSION_INSIGHTS: { type: RewindCardType; label: string; descriptio
 ];
 
 /** The Rewind choices kept in `preferences.rewind`: whether to show the listening personality (on by default) and
- * which version insights are turned off (`hidden_cards`). */
+ * which version and (Phase 35) collection insights are turned off (`hidden_cards`). */
 export function rewindPreferences(prefs: Pick<Preferences, "preferences"> | null | undefined): { showPersonality: boolean; hiddenCards: string[] } {
   const raw = prefs?.preferences?.rewind;
   const value = raw && typeof raw === "object" ? (raw as { show_personality?: unknown; hidden_cards?: unknown }) : {};
   const showPersonality = value.show_personality !== false;
-  const known = new Set<string>(VERSION_INSIGHTS.map((v) => v.type));
+  const known = new Set<string>(HIDEABLE_CARDS);
   const hiddenCards = Array.isArray(value.hidden_cards) ? value.hidden_cards.filter((c): c is string => typeof c === "string" && known.has(c)) : [];
   return { showPersonality, hiddenCards };
 }
 
-/** `hidden` with `type` turned on (removed) or off (added), in the order of {@link VERSION_INSIGHTS}. */
+/** Insight cards a listener can turn off: version insights, then collection insights (Phase 35). */
+export const HIDEABLE_CARDS: string[] = [...VERSION_INSIGHTS.map((v) => v.type as string), ...COLLECTION_INSIGHTS.map((c) => c.type)];
+
+/** `hidden` with `type` turned on (removed) or off (added), in the order of {@link HIDEABLE_CARDS}. */
 export function toggleHiddenCard(hidden: readonly string[], type: string, show: boolean): string[] {
   const next = new Set(hidden);
   if (show) next.delete(type);
   else next.add(type);
-  return VERSION_INSIGHTS.map((v) => v.type).filter((t) => next.has(t));
+  return HIDEABLE_CARDS.filter((t) => next.has(t));
 }
 
 /** The browser's IANA time zone, if it reports one. */

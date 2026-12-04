@@ -472,7 +472,7 @@ function BackupList() {
         <EmptyState
           icon={ArchiveRestore}
           title="No backed-up files"
-          description="When you merge duplicates and choose to move the other copies (or Sonara does it automatically), they’re listed here so you can put them back."
+          description="When you merge duplicates and choose to move the other copies (or Sonara does it automatically), or confirm a collection’s media cleanup, the files are listed here so you can put them back."
         />
       ) : (
         <>

@@ -34,7 +34,10 @@ test.describe("Sonara Collections", () => {
     const name = unique("E2E collection");
     let id: string | null = null;
     try {
+      // The center opens on its overview (B5); My collections is one of its sections.
       await page.goto("/collections");
+      await expect(page.getByTestId("collections-overview")).toBeVisible();
+      await page.getByRole("navigation", { name: "Collections" }).getByRole("link", { name: "My collections" }).click();
       await expect(page).toHaveURL(/\/collections\/mine$/);
       await expect(page.getByTestId("collections-shell")).toBeVisible();
       await expect(page.getByRole("navigation", { name: "Collections" }).getByRole("link", { name: "My collections" })).toHaveAttribute("aria-current", "page");

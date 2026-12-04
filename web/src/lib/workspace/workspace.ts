@@ -302,6 +302,8 @@ export function entryHref(e: Pick<LibraryEntry, "kind" | "id" | "destination"> &
       return moduleKeyHref(e.key);
     case "wishlist":
       return "/wishlist";
+    case "collection": // Phase 35: a collection pinned from its page
+      return e.id ? `/collections/${e.id}` : null;
     default:
       return null;
   }

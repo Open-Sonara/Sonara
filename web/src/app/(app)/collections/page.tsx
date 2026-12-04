@@ -1,6 +1,8 @@
-import { redirect } from "next/navigation";
+"use client";
 
-/** The Collections overview (B5) replaces this; until then the center opens on My collections. */
+import { CollectionsOverview } from "@/components/collections/collections-overview";
+
+/** The Collections center's overview (§51.25). */
 export default function CollectionsIndexPage() {
-  redirect("/collections/mine");
+  return <CollectionsOverview />;
 }

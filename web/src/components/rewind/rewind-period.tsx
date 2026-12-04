@@ -23,6 +23,7 @@ import { KIND_LABELS, parsePeriodKey, periodTitle, plural, storySlides, withModu
 import { loadTracks } from "@/lib/rewind/tracks";
 import { formatDateTime } from "@/lib/utils/format";
 import { formatDay } from "@/lib/stats/stats";
+import { RewindCollectionInsights } from "@/components/collections/rewind-insights";
 import { SharePanel } from "./share-panel";
 import { Story } from "./story";
 
@@ -211,6 +212,7 @@ export function RewindPeriodView({ period }: { period: string }) {
             </p>
           )}
           <Playlists period={r.period.key} />
+          <RewindCollectionInsights report={r} />
           <SharePanel report={r} periodTitle={title} />
         </>
       )}

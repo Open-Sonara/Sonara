@@ -88,7 +88,13 @@ describe("collections sections", () => {
     expect(activeCollectionSection("/collections/mine")).toBe("/collections/mine");
     expect(activeCollectionSection("/collections/0193a2b4-0000-7000-8000-000000000001")).toBe("/collections/mine");
     expect(activeCollectionSection("/collections/somewhere-else")).toBeNull();
-    expect(COLLECTION_SECTIONS.map((s) => s.label)).toEqual(["My collections", "Missing originals"]);
+    expect(COLLECTION_SECTIONS.map((s) => s.label)).toEqual(["Overview", "My collections", "Missing originals", "Missing videos"]);
+  });
+
+  it("marks the overview only on /collections itself", () => {
+    expect(activeCollectionSection("/collections")).toBe("/collections");
+    expect(activeCollectionSection("/collections/videos")).toBe("/collections/videos");
+    expect(activeCollectionSection("/collections", [{ href: "/collections/mine", label: "Mine" }])).toBeNull();
   });
 
   it("matches the longest section that a path starts with", () => {
