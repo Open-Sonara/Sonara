@@ -767,9 +767,10 @@ def import_file(db: Session, user: User, content: Any, *, origin: str = "import"
                                 artwork_url=parsed.artwork_url, origin=origin, needs_review=True, state="paused")  # fmt: skip
     entries = [e.model_dump(mode="json") for e in parsed.requirements]
     if kind not in SET_KINDS:
+        # requirements someone added by hand come along; catalog ones come back from the catalog scan
         hand = [e for e in entries if (e.get("source") or "user") in HAND_SOURCES]
         catalog_states = [
-            e for e in entries if e.get("source") not in HAND_SOURCES and e["state"] != "eligible"
+            e for e in entries if (e.get("source") or "user") not in HAND_SOURCES and e["state"] != "eligible"
         ]
     else:
         hand, catalog_states = entries, []
