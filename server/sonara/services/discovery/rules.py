@@ -101,6 +101,8 @@ FIELDS: dict[str, FieldSpec] = {f.name: f for f in (
     FieldSpec("album_complete", "Album complete", "bool", ("eq",)),
     FieldSpec("album_type", "Album type", "album_type", REF_OPS),
     FieldSpec("cloud_replica", "Has a verified cloud copy", "bool", ("eq",)),
+    # Phase 35 (B5): a performer of the track is an artist the playlist's owner liked
+    FieldSpec("artist_liked", "Artist you liked", "bool", ("eq",), personal=True),
 )}  # fmt: skip
 ALBUM_TYPES = ("album", "single", "ep", "compilation", "live", "soundtrack", "remix", "other")
 CODECS = ("flac", "alac", "wav", "aiff", "mp3", "aac", "opus", "vorbis", "wma", "ape", "wavpack")
@@ -492,6 +494,11 @@ def _condition_sql(db: Session, c: dict[str, Any], user_id: uuid.UUID) -> Column
         liked = select(Favorite.entity_id).where(Favorite.user_id == user_id, Favorite.entity_type == "track",
                                                  Favorite.entity_id == Track.id).exists()  # fmt: skip
         return liked if value else ~liked
+    if name == "artist_liked":
+        by_liked = (select(TrackArtist.track_id)
+                    .join(Favorite, and_(Favorite.entity_type == "artist", Favorite.entity_id == TrackArtist.artist_id))
+                    .where(TrackArtist.track_id == Track.id, Favorite.user_id == user_id).exists())  # fmt: skip
+        return by_liked if value else ~by_liked
     if name == "added":
         return _date(Track.added_at, op, value)
     if name == "last_played":

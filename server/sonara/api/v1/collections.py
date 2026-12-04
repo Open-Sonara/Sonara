@@ -55,6 +55,7 @@ from sonara.services.collections import (
     sharing,
 )
 from sonara.services.collections import storage as collection_storage
+from sonara.services.collections import videos as collection_videos
 
 router = APIRouter(tags=["collections"])
 Member = Annotated[User, Depends(require("collections.use"))]
@@ -131,9 +132,56 @@ def collections_review_counts(db: DB, user: Member) -> dict[str, int]:
 
 @router.post("/collections/import", status_code=status.HTTP_201_CREATED)
 def collections_import(body: PortableIn, db: DB, user: Member) -> dict[str, Any]:
-    """B5: import a portable collection (created paused, automation off, for review)."""
-    collection, report = portable.import_file(db, user, body.content, origin="import", name=body.name)
-    return {"collection": collection_out(db, collection, "owner").model_dump(mode="json"), "review": report}
+    """B5: import a collection file, a playlist file (CSV, M3U, text, playlist JSON) or a link to a service's playlist
+    or album. Created paused, with monitoring and acquisition off, for review."""
+    if body.content is not None:
+        collection, report = portable.import_file(db, user, body.content, origin="import", name=body.name)
+    else:
+        from sonara.api.v1.providers import _structured
+
+        with _structured():
+            collection, report = portable.import_source(db, user, text=body.text, filename=body.filename,
+                                                        url=body.url, name=body.name)  # fmt: skip
+    level = access.access(db, user, collection) or "owner"
+    return {"collection": collection_out(db, collection, level).model_dump(mode="json"), "review": report}
+
+
+@router.get("/collections/videos")
+def collections_videos(
+    db: DB,
+    user: Member,
+    state: Literal["missing", "suggested", "no_copy", "all"] = "missing",
+    kind: list[str] | None = Query(default=None),
+    collection_id: uuid.UUID | None = None,
+    artist_id: uuid.UUID | None = None,
+    q: str | None = Query(default=None, max_length=200),
+    limit: Limit = 50,
+    cursor: str | None = None,
+) -> dict[str, Any]:
+    """B5: owned recordings and their music videos: missing ones, suggestions to review, videos without a local
+    copy (§51.16)."""
+    items, nxt = collection_videos.page(db, user, state=state, kinds=kind, collection_id=collection_id,
+                                        artist_id=artist_id, q=q, limit=limit, cursor=cursor)  # fmt: skip
+    return {"items": items, "next_cursor": nxt}
+
+
+@router.get("/collections/videos/summary")
+def collections_videos_summary(db: DB, user: Member, kind: list[str] | None = Query(default=None),
+                               collection_id: uuid.UUID | None = None,
+                               artist_id: uuid.UUID | None = None) -> dict[str, Any]:  # fmt: skip
+    """B5: video completeness (separate from audio completeness) and the video limits."""
+    return collection_videos.summary(db, user, kinds=kind, collection_id=collection_id, artist_id=artist_id)
+
+
+@router.post("/collections/videos/{video_id}/download", status_code=status.HTTP_202_ACCEPTED)
+def collections_video_download(video_id: uuid.UUID, db: DB,
+                               user: Annotated[User, Depends(require("acquisition.request"))]) -> dict[str, Any]:  # fmt: skip
+    """B5: keep a local copy of a confirmed video, within the video limits (authorized sources only)."""
+    if not user.has_permission("collections.use"):
+        from sonara.core.errors import Forbidden
+
+        raise Forbidden("Collections need collections.use.", details={"missing": ["collections.use"]})
+    return collection_videos.download(db, user, video_id)
 
 
 # --- collections --------------------------------------------------------------------------------------------------
@@ -307,7 +355,7 @@ def collections_history(collection_id: CollectionId, db: DB, user: Member, limit
     """B5: what happened to the collection, newest first."""
     collection, _ = access.get_collection(db, user, collection_id)
     rows, nxt = history.page(db, collection, limit=limit, cursor=cursor, actions=action)
-    return {"items": rows, "next_cursor": nxt}
+    return {"items": history.out(db, rows), "next_cursor": nxt}
 
 
 @router.get("/collections/{collection_id}/missing")
@@ -366,10 +414,23 @@ def collections_set_shares(
     return {"items": sharing.set_shares(db, user, collection, [s.model_dump() for s in body.shares])}
 
 
-@router.get("/collections/{collection_id}/export")
-def collections_export(collection_id: CollectionId, db: DB, user: Member) -> dict[str, Any]:
-    collection, _ = access.get_collection(db, user, collection_id)
-    return portable.export(db, user, collection)
+@router.get("/collections/{collection_id}/export", response_model=None)
+def collections_export(collection_id: CollectionId, db: DB, user: Member,
+                       format: Literal["json", "csv"] = "json", public: bool = True) -> dict[str, Any] | Response:  # fmt: skip
+    """B5: the collection as a portable file (``public``: without this server's ids; ``public=false`` is a backup
+    for this server), or its requirements as CSV. Never file paths, storage keys, signed URLs or credentials."""
+    collection, level = access.get_collection(db, user, collection_id)
+    if not public and not access.can_manage(level):
+        from sonara.core.errors import Forbidden
+
+        raise Forbidden("Backups with this server's ids are for the collection's owner and managers.",
+                        details={"access": level})  # fmt: skip
+    name = portable.export_filename(collection, format)
+    disposition = {"Content-Disposition": f'attachment; filename="{name}"'}
+    if format == "csv":
+        return Response(portable.export_csv(db, user, collection), media_type="text/csv; charset=utf-8",
+                        headers=disposition)  # fmt: skip
+    return portable.export(db, user, collection, public=public)
 
 
 @router.get("/collections/{collection_id}/listen")

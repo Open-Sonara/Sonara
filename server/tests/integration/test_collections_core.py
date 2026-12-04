@@ -291,15 +291,17 @@ def test_pagination_and_sorting(app: Any, people: dict[str, Any], db: Session) -
     assert admin.get(BASE, params={"cursor": "not-a-cursor"}).status_code == 400
 
 
-def test_parts_not_built_yet_answer_not_supported(app: Any, people: dict[str, Any], db: Session) -> None:
+def test_every_part_is_built(app: Any, people: dict[str, Any], db: Session) -> None:
     admin: ApiClient = people["admin"]
     cid = admin.post(BASE, json={"kind": "custom", "name": "Later"}).json()["id"]
-    for method, path in (("get", f"{BASE}/{cid}/history"), ("get", f"{BASE}/{cid}/listen"),
+    for method, path in (("get", f"{BASE}/{cid}/requirements"), ("get", f"{BASE}/{cid}/statistics"),
+                         ("get", f"{BASE}/{cid}/history"), ("get", f"{BASE}/{cid}/missing"),
+                         ("get", f"{BASE}/{cid}/listen"), ("get", f"{BASE}/{cid}/matrix"),
+                         ("get", "/api/v1/library/missing-recordings"), ("get", "/api/v1/collection-profiles"),
                          ("get", "/api/v1/collections/overview")):  # fmt: skip
         r = getattr(admin, method)(path)
-        assert r.status_code == 501, (path, r.status_code, r.text)
-        assert r.json()["error"]["code"] == "not_supported"
-    # nothing was written by the refused calls
+        assert r.status_code == 200, (path, r.status_code, r.text)
+    # reading them writes nothing
     assert db.scalar(select(func.count()).select_from(CollectionRequirement)) == 0
 
 

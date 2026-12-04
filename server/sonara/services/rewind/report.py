@@ -369,20 +369,27 @@ def show_personality(user: User) -> bool:
 
 
 def hidden_cards(user: User) -> set[str]:
-    """Version insights the user turned off (``preferences.rewind.hidden_cards``; only version cards can be)."""
+    """Insights the user turned off (``preferences.rewind.hidden_cards``): version cards and, Phase 35, collection
+    cards (``collection_insights``)."""
+    from sonara.services.collections.insights import CARDS as COLLECTION_CARDS
+
     raw = _rewind_prefs(user).get("hidden_cards")
-    return {c for c in raw if isinstance(c, str) and c in VERSION_CARDS} if isinstance(raw, list) else set()
+    allowed = {*VERSION_CARDS, *COLLECTION_CARDS}
+    return {c for c in raw if isinstance(c, str) and c in allowed} if isinstance(raw, list) else set()
 
 
 def _present(user: User, data: dict[str, Any]) -> dict[str, Any]:
-    """A report as the user sees it: without the personality when they hid it, and without the version insights
-    they turned off (both stay stored, so turning them back on shows them again)."""
+    """A report as the user sees it: without the personality when they hid it, and without the version and
+    collection insights they turned off (all stay stored, so turning them back on shows them again)."""
     hidden = hidden_cards(user)
     if hidden and isinstance(data.get("cards"), list):
         data = {
             **data,
             "cards": [c for c in data["cards"] if not (isinstance(c, dict) and c.get("type") in hidden)],
         }
+    if hidden and isinstance(data.get("collection_insights"), list):
+        data = {**data, "collection_insights": [c for c in data["collection_insights"]
+                                                if not (isinstance(c, dict) and c.get("type") in hidden)]}  # fmt: skip
     data = {**data, "hidden_cards": sorted(hidden)}
     if show_personality(user):
         return {**data, "personality_hidden": False}
@@ -475,6 +482,11 @@ def build(db: Session, user: User, kind: str, p: stats.Period) -> dict[str, Any]
             cards.append({"type": "new_favorites",
                           "artists": [{"artist": _artist_card(d["artist"]), "plays": d["plays"]} for d in newcomers[:5]]})  # fmt: skip
     cards.extend(version_cards(db, user, p))
+    # Phase 35: what the person completed collecting, apart from the listening cards (never "collections": that
+    # key is Rewind's playlists)
+    from sonara.services.collections.insights import collection_cards
+
+    base["collection_insights"] = collection_cards(db, user, p)
     metrics = _metrics(db, user, p, t, top, genre_stats, decades, repeat)
     base["metrics"] = metrics
     base["personality"] = personality(metrics)

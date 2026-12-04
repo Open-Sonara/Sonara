@@ -88,11 +88,17 @@ describe("collections sections", () => {
     expect(activeCollectionSection("/collections/mine")).toBe("/collections/mine");
     expect(activeCollectionSection("/collections/0193a2b4-0000-7000-8000-000000000001")).toBe("/collections/mine");
     expect(activeCollectionSection("/collections/somewhere-else")).toBeNull();
-    expect(COLLECTION_SECTIONS.map((s) => s.label)).toEqual(["My collections", "Artists", "Monitored releases", "Upcoming releases", "Albums", "Missing recordings", "Missing originals", "Review queue", "Acquisition history", "Ignored items", "Collection profiles", "Settings"]);
+    expect(COLLECTION_SECTIONS.map((s) => s.label)).toEqual(["Overview", "My collections", "Artists", "Albums", "Missing recordings", "Missing originals", "Missing videos", "Monitored releases", "Upcoming releases", "Review queue", "Acquisition history", "Ignored items", "Collection profiles", "Settings"]);
     expect(activeCollectionSection("/collections/albums")).toBe("/collections/albums");
     expect(activeCollectionSection("/collections/missing")).toBe("/collections/missing");
     expect(activeCollectionSection("/collections/ignored")).toBe("/collections/ignored");
     expect(activeCollectionSection("/collections/settings")).toBe("/collections/settings");
+  });
+
+  it("marks the overview only on /collections itself", () => {
+    expect(activeCollectionSection("/collections")).toBe("/collections");
+    expect(activeCollectionSection("/collections/videos")).toBe("/collections/videos");
+    expect(activeCollectionSection("/collections", [{ href: "/collections/mine", label: "Mine" }])).toBeNull();
   });
 
   it("matches the longest section that a path starts with", () => {

@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from typing import Any, Literal
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from sonara.schemas.common import Schema, UTCDateTime
 
@@ -225,8 +225,24 @@ class ProfileApplyIn(Schema):
 
 
 class PortableIn(Schema):
-    content: dict[str, Any]
+    """A collection file (``content``, also template kind ``collection``), or (Phase 35 B5) a playlist file's text
+    (``text`` with its ``filename``: CSV, M3U, plain text, Spotify or Sonara playlist JSON) or a link to a service's
+    playlist or album (``url``). Exactly one of the three."""
+
+    content: dict[str, Any] | None = None
+    text: str | None = Field(default=None, max_length=10 * 1024 * 1024)
+    filename: str | None = Field(default=None, max_length=255)
+    url: str | None = Field(default=None, max_length=2000)
     name: str | None = Field(default=None, max_length=200)
+
+    @model_validator(mode="after")
+    def _one_source(self) -> PortableIn:
+        given = [v for v in (self.content, self.text, self.url) if v is not None]
+        if len(given) != 1:
+            raise ValueError(
+                "send one of content (a collection file), text (a playlist file) or url (a link)"
+            )
+        return self
 
 
 class MatchIn(Schema):

@@ -21,17 +21,34 @@ acquisition whose result was verified, a completion computed from a complete cat
 from __future__ import annotations
 
 import uuid
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import delete, select, tuple_
 from sqlalchemy.orm import Session
 
+from sonara.core.errors import BadRequest
+from sonara.core.pagination import decode_cursor, encode_cursor
 from sonara.core.timeutil import utcnow
-from sonara.models import Collection, CollectionHistory
-from sonara.services.collections.base import not_built
+from sonara.models import Collection, CollectionHistory, CollectionMilestone, User
 
 MERGE_WINDOW = timedelta(minutes=10)
+# What each action reads as in the web app's activity list (B5); unknown actions show their name.
+LABELS = {
+    "created": "Collection created", "updated": "Collection updated", "paused": "Monitoring paused",
+    "resumed": "Monitoring resumed", "archived": "Archived", "restored": "Restored", "deleted": "Deleted",
+    "requirement_discovered": "Requirements discovered", "requirement_matched": "Requirements matched",
+    "requirement_removed": "Requirements removed", "completed": "Collection completed",
+    "incomplete": "Collection became incomplete", "preferred_edition_changed": "Preferred edition changed",
+    "artist_monitored": "Artist monitored", "artist_unmonitored": "Artist no longer monitored",
+    "release_discovered": "Release discovered", "requirement_excluded": "Recordings excluded",
+    "requirement_restored": "Recordings restored", "monitoring_paused": "Monitoring paused",
+    "monitoring_resumed": "Monitoring resumed", "profile_changed": "Profile changed",
+    "recording_acquired": "Recordings acquired", "acquisition_requested": "Acquisition requested",
+    "acquisition_failed": "Acquisition failed", "duplicate_avoided": "Duplicate acquisitions avoided",
+    "replication_completed": "Cloud replication completed", "shared": "Sharing changed", "imported": "Imported",
+    "exported": "Exported", "cleanup": "Media cleanup",
+}  # fmt: skip
 
 
 def record(db: Session, collection: Collection | None, action: str, *, actor_id: uuid.UUID | None = None,
@@ -58,21 +75,84 @@ def record(db: Session, collection: Collection | None, action: str, *, actor_id:
             row.verified = row.verified or verified
             row.updated_at = utcnow()
             db.flush()
+            if verified:
+                _milestones(db, row)
             return row
     row = CollectionHistory(collection_id=collection.id if collection is not None else None, user_id=owner,
                             actor_id=actor_id, action=action, verified=verified, details=data)  # fmt: skip
     db.add(row)
     db.flush()
+    if verified:
+        _milestones(db, row)
     return row
+
+
+def _milestones(db: Session, row: CollectionHistory) -> None:
+    """Verified rows may reach a milestone (B5): cheap, only for the few actions milestones read."""
+    from sonara.services.collections import milestones
+
+    if row.user_id is not None and row.action in milestones.ACTIONS:
+        milestones.evaluate(db, row)
+
+
+def _uuid(value: object) -> uuid.UUID:
+    try:
+        return uuid.UUID(str(value))
+    except ValueError as exc:
+        raise BadRequest("Invalid cursor.") from exc
+
+
+def _when(value: object) -> datetime:
+    try:
+        return datetime.fromisoformat(str(value))
+    except ValueError as exc:
+        raise BadRequest("Invalid cursor.") from exc
 
 
 def page(db: Session, collection: Collection, *, limit: int, cursor: str | None,
          actions: list[str] | None = None) -> tuple[list[CollectionHistory], str | None]:  # fmt: skip
     """B5: a collection's history, newest first (cursor on ``created_at``, ``id``); ``actions`` filters."""
-    not_built("Collection history")
+    stmt = select(CollectionHistory).where(CollectionHistory.collection_id == collection.id)
+    wanted = [a for a in (actions or []) if a]
+    if wanted:
+        stmt = stmt.where(CollectionHistory.action.in_(wanted[:50]))
+    if cursor:
+        at, ident = decode_cursor(cursor, 2)
+        stmt = stmt.where(
+            tuple_(CollectionHistory.created_at, CollectionHistory.id) < tuple_(_when(at), _uuid(ident))
+        )
+    rows = list(db.scalars(stmt.order_by(CollectionHistory.created_at.desc(), CollectionHistory.id.desc())
+                           .limit(limit + 1)))  # fmt: skip
+    nxt = None
+    if len(rows) > limit:
+        last = rows[limit - 1]
+        nxt = encode_cursor([last.created_at.isoformat(), str(last.id)])
+    return rows[:limit], nxt
+
+
+def out(db: Session, rows: list[CollectionHistory]) -> list[dict[str, Any]]:
+    """History rows as the API shows them: who did it (a name, or Sonara), what, how often, and its details (ids,
+    names and counts only: ``record`` never stores paths, keys or secrets)."""
+    actor_ids = {r.actor_id for r in rows if r.actor_id is not None}
+    names = (
+        {u.id: (u.display_name or u.username) for u in db.scalars(select(User).where(User.id.in_(actor_ids)))}
+        if actor_ids
+        else {}
+    )
+    return [{"id": str(r.id), "collection_id": str(r.collection_id) if r.collection_id else None,
+             "action": r.action, "label": LABELS.get(r.action, r.action.replace("_", " ").capitalize()),
+             "verified": r.verified, "count": r.count, "details": dict(r.details or {}),
+             "actor": {"id": str(r.actor_id), "name": names.get(r.actor_id)} if r.actor_id else None,
+             "created_at": r.created_at.isoformat(), "updated_at": r.updated_at.isoformat()}
+            for r in rows]  # fmt: skip
 
 
 def cleanup(db: Session, *, keep_days: int) -> int:
     """B5: delete history older than ``keep_days`` (settings ``history_days``) that no milestone references; returns
     how many rows went. Called daily by ``collections.cleanup``."""
-    not_built("Collection history retention")
+    cutoff = utcnow() - timedelta(days=max(1, int(keep_days)))
+    referenced = select(CollectionMilestone.history_id).where(CollectionMilestone.history_id.isnot(None))
+    result = db.execute(delete(CollectionHistory).where(CollectionHistory.updated_at < cutoff,
+                                                        CollectionHistory.id.notin_(referenced))
+                        .returning(CollectionHistory.id)).all()  # fmt: skip
+    return len(result)

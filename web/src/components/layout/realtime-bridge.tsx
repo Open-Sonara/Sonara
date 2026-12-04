@@ -6,6 +6,7 @@ import { queryKeys } from "@/lib/api/query-keys";
 import type { NowPlaying } from "@/lib/api/types";
 import { useAuth } from "@/lib/auth/auth-provider";
 import { hasPermission } from "@/lib/auth/permissions";
+import { collectionEventHandler } from "@/lib/collections/realtime";
 import { RealtimeClient, type RealtimeEvent } from "@/lib/realtime/client";
 
 export const NOW_PLAYING_KEY = ["me", "now-playing"] as const;
@@ -21,15 +22,21 @@ export function RealtimeBridge() {
   const canStream = hasPermission(user, "library.stream");
   const canView = hasPermission(user, "library.view");
   const canDownload = hasPermission(user, "acquisition.request");
+  const canCollect = hasPermission(user, "collections.use") || hasPermission(user, "collections.manage");
 
   useEffect(() => {
     if (!userId) return;
-    const channels = ["workspace", canStream && "playback", canView && "library", canView && "playlist", canDownload && "download"].filter((c): c is string => Boolean(c));
+    const channels = ["workspace", canStream && "playback", canView && "library", canView && "playlist", canDownload && "download", canCollect && "collection"].filter(
+      (c): c is string => Boolean(c),
+    );
+    // Phase 35: collection snapshots refresh the affected queries in batches; a reconnect refetches them all.
+    const collections = collectionEventHandler(queryClient);
     if (channels.length === 0) return;
     const refreshAll = () => {
       void queryClient.invalidateQueries({ queryKey: NOW_PLAYING_KEY });
       void queryClient.invalidateQueries({ queryKey: queryKeys.downloads });
       void queryClient.invalidateQueries({ queryKey: queryKeys.playlists });
+      if (canCollect) collections.resync();
     };
     const client = new RealtimeClient(channels, {
       onSnapshot: (message) => {
@@ -49,11 +56,15 @@ export function RealtimeBridge() {
           if (typeof id === "string") void queryClient.invalidateQueries({ queryKey: queryKeys.playlist(id) });
           void queryClient.invalidateQueries({ queryKey: queryKeys.playlists, exact: true });
         } else if (type.startsWith("library.")) void queryClient.invalidateQueries({ queryKey: queryKeys.libraryStats });
+        else if (type.startsWith("collection.")) collections.handle(event);
       },
     });
     client.start();
-    return () => client.stop();
-  }, [userId, canStream, canView, canDownload, queryClient]);
+    return () => {
+      client.stop();
+      collections.stop();
+    };
+  }, [userId, canStream, canView, canDownload, canCollect, queryClient]);
 
   return null;
 }

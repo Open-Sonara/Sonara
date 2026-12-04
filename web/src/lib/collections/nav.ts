@@ -2,7 +2,7 @@
  * Sonara Collections (Phase 35): the sections of the Collections center (§51.25), in the spec's order. A section is
  * listed only once its page works; each builder adds its own entries at their place (contracts.md "Web"):
  *
- *   Overview            /collections            B5 (until then /collections opens My collections)
+ *   Overview            /collections            B5
  *   My collections      /collections/mine       core
  *   Artists             /collections/artists    B2
  *   Albums              /collections/albums     B1
@@ -27,13 +27,15 @@ export interface CollectionSection {
 }
 
 export const COLLECTION_SECTIONS: CollectionSection[] = [
+  { href: "/collections", label: "Overview" },
   { href: "/collections/mine", label: "My collections" },
   { href: "/collections/artists", label: "Artists" },
-  { href: "/collections/releases", label: "Monitored releases" },
-  { href: "/collections/upcoming", label: "Upcoming releases" },
   { href: "/collections/albums", label: "Albums", permission: "library.view" },
   { href: "/collections/missing", label: "Missing recordings" },
   { href: "/library/missing-originals", label: "Missing originals", permission: "library.view" },
+  { href: "/collections/videos", label: "Missing videos" },
+  { href: "/collections/releases", label: "Monitored releases" },
+  { href: "/collections/upcoming", label: "Upcoming releases" },
   { href: "/collections/review", label: "Review queue" },
   { href: "/collections/history", label: "Acquisition history" },
   { href: "/collections/ignored", label: "Ignored items" },
@@ -44,9 +46,10 @@ export const COLLECTION_SECTIONS: CollectionSection[] = [
 
 const UUID_PATH = /^\/collections\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(\/|$)/i;
 
-/** Which section a path belongs to: a collection's own page is part of My collections. */
+/** Which section a path belongs to: a collection's own page is part of My collections; the overview is `/collections` exactly. */
 export function activeCollectionSection(pathname: string, sections: CollectionSection[] = COLLECTION_SECTIONS): string | null {
   if (UUID_PATH.test(pathname)) return "/collections/mine";
+  if (pathname === "/collections" || pathname === "/collections/") return sections.some((s) => s.href === "/collections") ? "/collections" : null;
   const match = sections
     .filter((s) => pathname === s.href || (s.href !== "/collections" && pathname.startsWith(`${s.href}/`)))
     .sort((a, b) => b.href.length - a.href.length)[0];
