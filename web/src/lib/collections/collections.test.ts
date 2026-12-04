@@ -69,7 +69,7 @@ describe("collection words", () => {
     expect(kindLabel("artist")).toBe("Artist discography");
     expect(kindLabel("module:io.example:set")).toBe("From a module");
     expect(kindLabel("brand_new")).toBe("Brand new");
-    expect(CREATABLE_KINDS).toEqual(["recording_set", "custom"]);
+    expect(CREATABLE_KINDS).toEqual(["recording_set", "custom", "release"]);
   });
 
   it("follows the access levels", () => {
@@ -88,12 +88,54 @@ describe("collections sections", () => {
     expect(activeCollectionSection("/collections/mine")).toBe("/collections/mine");
     expect(activeCollectionSection("/collections/0193a2b4-0000-7000-8000-000000000001")).toBe("/collections/mine");
     expect(activeCollectionSection("/collections/somewhere-else")).toBeNull();
-    expect(COLLECTION_SECTIONS.map((s) => s.label)).toEqual(["My collections", "Missing originals"]);
+    expect(COLLECTION_SECTIONS.map((s) => s.label)).toEqual(["My collections", "Albums", "Missing originals"]);
+    expect(activeCollectionSection("/collections/albums")).toBe("/collections/albums");
   });
 
   it("matches the longest section that a path starts with", () => {
     const sections = [{ href: "/collections/missing", label: "Missing" }, { href: "/collections/missing-videos", label: "Videos" }];
     expect(activeCollectionSection("/collections/missing-videos/x", sections)).toBe("/collections/missing-videos");
     expect(activeCollectionSection("/collections/missing", sections)).toBe("/collections/missing");
+  });
+});
+
+describe("catalog client (identity)", () => {
+  it("calls the documented endpoints", async () => {
+    const { catalogApi } = await import("./catalog");
+    const id = "0193a2b4-0000-7000-8000-000000000001";
+    await catalogApi.discography(id, { release_type: "single", monitored: false, cursor: null });
+    await catalogApi.albumCompleteness(id);
+    await catalogApi.refreshAlbum(id);
+    await catalogApi.albumEditions(id);
+    await catalogApi.albumList({ state: "complete", q: "abba" });
+    await catalogApi.checkAlbums();
+    await catalogApi.matches({ state: "possible" });
+    await catalogApi.confirmMatch(id);
+    await catalogApi.rejectMatch(id);
+    expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual([
+      `get /artists/${id}/discography?release_type=single&monitored=false`,
+      `get /albums/${id}/completeness`,
+      `post /albums/${id}/completeness/refresh`,
+      `get /albums/${id}/editions`,
+      "get /library/album-completeness?state=complete&q=abba",
+      "post /library/album-completeness/check",
+      "get /recording-matches?state=possible",
+      `post /recording-matches/${id}/confirm`,
+      `post /recording-matches/${id}/reject`,
+    ]);
+  });
+
+  it("words completeness honestly", async () => {
+    const { completenessText, ownedText, ownershipOf, positionLabel } = await import("./catalog");
+    expect(completenessText({ completion: 86.67, provisional: false, expected: 15 })).toBe("86.67 %");
+    expect(completenessText({ completion: 100, provisional: true, expected: 3 })).toBe("100 % (provisional)");
+    expect(completenessText({ completion: null, provisional: true, expected: null })).toBe("Unknown until the tracklist is known");
+    expect(completenessText({ completion: null, provisional: false, expected: null })).toBe("Not applicable");
+    expect(ownedText({ owned: 13, expected: 15 })).toBe("13 of 15 tracks");
+    expect(ownedText({ owned: null, expected: null })).toBe("Not in your library");
+    expect(ownershipOf({ external: true, owned: null, expected: 10 })).toBe("catalog");
+    expect(ownershipOf({ external: true, owned: 3, expected: 10 })).toBe("partial");
+    expect(ownershipOf({ external: false, owned: 10, expected: 10 })).toBe("owned");
+    expect(positionLabel({ disc_number: 2, position: 3 }, true)).toBe("2-03");
   });
 });

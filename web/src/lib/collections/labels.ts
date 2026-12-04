@@ -29,7 +29,7 @@ export const KIND_DESCRIPTIONS: Record<string, string> = {
  * Kinds the "New collection" dialog can make on its own. The others need an artist, album, release or rules picked
  * first; their builders add them here with their pickers (contracts.md "Web").
  */
-export const CREATABLE_KINDS: CollectionKind[] = ["recording_set", "custom"];
+export const CREATABLE_KINDS: CollectionKind[] = ["recording_set", "custom", "release"];
 
 export function kindLabel(kind: CollectionKind): string {
   if (KIND_LABELS[kind]) return KIND_LABELS[kind];

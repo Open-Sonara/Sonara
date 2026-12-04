@@ -5,6 +5,7 @@ import { useParams } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { Disc3, ImageOff, ImageUp, Merge, Mic2, PencilLine } from "lucide-react";
 import { useMemo, useState } from "react";
+import { AlbumCompletenessPanel } from "@/components/collections/album-completeness";
 import { CollectionActions } from "@/components/library/collection-actions";
 import type { MenuKit } from "@/components/library/menu-kit";
 import { OfflineToggle } from "@/components/offline/offline";
@@ -216,6 +217,7 @@ function AlbumBody({ album }: { album: AlbumDetail }) {
           </div>
         </section>
       )}
+      <AlbumCompletenessPanel albumId={album.id} />
       <ModuleFields entityType="album" entityId={album.id} />
       <ModuleSlot slot="album.footer" context={{ album_id: album.id }} />
       {canEdit && <AlbumEditorDialog album={album} open={editing} onOpenChange={setEditing} />}
