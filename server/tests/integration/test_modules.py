@@ -974,7 +974,11 @@ def test_module_service_accounts_receive_events(lib: dict[str, Any], net: FakeNe
     # A key with only library:read (no playback) can use the event stream too; one without any channel can't.
     reader = admin.post("/api/v1/me/api-keys", json={"name": "r", "scopes": ["library:read"]}).json()["token"]
     with admin.client.websocket_connect("/api/v1/ws", headers={"Authorization": f"Bearer {reader}"}) as ws:
-        assert ws.receive_json()["channels"] == ["library", "workspace"]
+        assert ws.receive_json()["channels"] == [
+            "collection",
+            "library",
+            "workspace",
+        ]  # the admin may use Collections
     library_only = db.scalar(select(ApiKeyModel).where(ApiKeyModel.name == "r"))
     assert library_only is not None
     api_keys.check(library_only, "GET", "/api/v1/events")  # no longer needs playback:read
