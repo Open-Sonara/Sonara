@@ -9,6 +9,7 @@ import { usePhone } from "@/components/library/menu-sheet";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { SelectField } from "@/components/ui/fields";
+import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { EmptyState, ErrorState, ListSkeleton } from "@/components/ui/states";
 import type { UUID } from "@/lib/api/types";
 import { CELL_STATES, cellName, experienceApi, experienceKeys, stateCounts, type CellState, type MatrixCell, type MatrixParams, type MatrixRow } from "@/lib/collections/experience";
@@ -226,6 +227,53 @@ export function MatrixList({ rows, onInspect }: { rows: MatrixRow[]; onInspect: 
   );
 }
 
+/** The matrix as a table: one row per recording, with its release, position, title and state (screen readers, sorting by eye). */
+export function MatrixTable({ rows, onInspect }: { rows: MatrixRow[]; onInspect: (row: MatrixRow, cell: MatrixCell) => void }) {
+  return (
+    <div className="min-w-0 overflow-x-auto rounded-2xl border bg-card" data-testid="collection-matrix-table">
+      <Table>
+        <TableCaption className="sr-only">The collection’s recordings by release, with their state</TableCaption>
+        <TableHeader>
+          <TableRow>
+            <TableHead scope="col">Release</TableHead>
+            <TableHead scope="col">Track</TableHead>
+            <TableHead scope="col">Title</TableHead>
+            <TableHead scope="col">State</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {rows.flatMap((row) =>
+            row.cells.map((cell, i) => (
+              <TableRow key={cell.requirement_id}>
+                {i === 0 && (
+                  <TableHead scope="rowgroup" rowSpan={row.cells.length} className="align-top font-medium whitespace-normal">
+                    {row.title}
+                    <span className="block text-xs font-normal text-muted-foreground">{rowSummary(row)}</span>
+                  </TableHead>
+                )}
+                <TableCell className="tabular-nums">{cell.label ?? ""}</TableCell>
+                <TableCell className="whitespace-normal">
+                  <button type="button" className="min-h-6 text-left underline-offset-4 hover:underline focus-visible:underline" onClick={() => onInspect(row, cell)}>
+                    {cell.title ?? "Untitled"}
+                  </button>
+                </TableCell>
+                <TableCell>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span aria-hidden className={cn("grid size-5 place-items-center rounded border text-xs font-semibold", STATE_CLASSES[cell.state])}>
+                      {CELL_STATES[cell.state]?.symbol}
+                    </span>
+                    {CELL_STATES[cell.state]?.label}
+                  </span>
+                </TableCell>
+              </TableRow>
+            )),
+          )}
+        </TableBody>
+      </Table>
+    </div>
+  );
+}
+
 function CellDialog({ open, row, cell, onClose }: { open: boolean; row: MatrixRow | null; cell: MatrixCell | null; onClose: () => void }) {
   const state = cell ? CELL_STATES[cell.state] : null;
   return (
@@ -285,7 +333,7 @@ function CellDialog({ open, row, cell, onClose }: { open: boolean; row: MatrixRo
 /** §51.27: the collection as a matrix (or lists), with a legend, filters by release type and completion, and pages. */
 export function CollectionMatrix({ id }: { id: UUID }) {
   const phone = usePhone();
-  const [picked, setPicked] = useState<"grid" | "list" | null>(null);
+  const [picked, setPicked] = useState<"grid" | "list" | "table" | null>(null);
   const view = picked ?? (phone ? "list" : "grid");
   const [releaseType, setReleaseType] = useState("all");
   const [status, setStatus] = useState<"all" | "complete" | "incomplete">("all");
@@ -333,6 +381,9 @@ export function CollectionMatrix({ id }: { id: UUID }) {
           <Button variant={view === "list" ? "secondary" : "ghost"} size="sm" aria-pressed={view === "list"} onClick={() => setPicked("list")} data-testid="matrix-view-list">
             <List aria-hidden /> List
           </Button>
+          <Button variant={view === "table" ? "secondary" : "ghost"} size="sm" aria-pressed={view === "table"} onClick={() => setPicked("table")} data-testid="matrix-view-table">
+            <Table2 aria-hidden /> Table
+          </Button>
         </div>
       </div>
       <ul className="flex flex-wrap gap-x-4 gap-y-1 text-xs" aria-label="What the symbols mean" data-testid="matrix-legend">
@@ -356,6 +407,8 @@ export function CollectionMatrix({ id }: { id: UUID }) {
         />
       ) : view === "grid" ? (
         <MatrixGrid rows={rows} columns={columns} onInspect={(row, cell) => setInspected({ row, cell })} />
+      ) : view === "table" ? (
+        <MatrixTable rows={rows} onInspect={(row, cell) => setInspected({ row, cell })} />
       ) : (
         <MatrixList rows={rows} onInspect={(row, cell) => setInspected({ row, cell })} />
       )}

@@ -229,6 +229,12 @@ describe("Collection matrix", () => {
     expect(within(dialog).getByText("Missing")).toBeInTheDocument();
     expect(within(dialog).getByText("3:05")).toBeInTheDocument();
     expect(within(dialog).getByRole("link", { name: "Open the album" })).toHaveAttribute("href", "/albums/album-0");
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByTestId("matrix-view-table"));
+    const table = await screen.findByRole("table");
+    expect(within(table).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Release", "Track", "Title", "State"]);
+    expect(within(table).getByRole("rowheader", { name: /Release 0/ })).toHaveAttribute("rowspan", "3");
+    expect(within(table).getAllByRole("row")).toHaveLength(1 + 5);
   });
 
   it("starts as a list on a 360 px phone", async () => {
