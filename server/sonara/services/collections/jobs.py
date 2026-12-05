@@ -23,7 +23,7 @@ from collections.abc import Callable, Iterator
 from datetime import timedelta
 from typing import Any
 
-from sqlalchemy import select, update
+from sqlalchemy import select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -40,6 +40,12 @@ MAX_ATTEMPTS = 3
 PREVIEW_TTL = timedelta(hours=24)
 QUEUE = "default"
 Handler = Callable[[Session, CollectionJob], dict[str, Any]]
+# The partial unique index on ``job_key`` as literal SQL: with bound parameters, Postgres can't match the ON CONFLICT
+# clause to the index once a pooled connection runs the statement as a prepared generic plan (psycopg prepares a
+# query after five runs; the error then is "no unique or exclusion constraint matching the ON CONFLICT").
+_ACTIVE_KEY = text(
+    "job_key IS NOT NULL AND state IN (" + ", ".join(f"'{state}'" for state in JOB_ACTIVE) + ")"
+)
 _HANDLERS: dict[str, Handler] = {}
 
 
@@ -88,7 +94,7 @@ def create(db: Session, kind: str, *, collection: Collection | None, user: User 
     if job_key is not None:
         stmt = stmt.on_conflict_do_nothing(
             index_elements=[CollectionJob.job_key],
-            index_where=CollectionJob.job_key.isnot(None) & CollectionJob.state.in_(JOB_ACTIVE),
+            index_where=_ACTIVE_KEY,
         )
     inserted = db.execute(stmt.returning(CollectionJob.id)).scalar()
     if inserted is None:
