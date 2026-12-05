@@ -915,31 +915,6 @@ def as_effective(profile: QualityProfile, source: Any, *, shared: bool, allowed:
                             limited=_limited(profile, allowed))  # fmt: skip
 
 
-def _collection_profile(db: Session, collection_id: uuid.UUID) -> tuple[QualityProfile | None, bool]:
-    """A collection's quality profile (its assignment, else its collection profile's ``quality.profile_id``) and
-    whether the collection is a system one."""
-    from sonara.models import Collection, CollectionProfile
-
-    collection = db.get(Collection, collection_id)
-    if collection is None:
-        return None, False
-    shared = collection.scope == "system"
-    assigned = db.scalar(select(QualityProfileAssignment.profile_id).where(
-        QualityProfileAssignment.target_kind == "collection", QualityProfileAssignment.target_id == collection_id))  # fmt: skip
-    ident: Any = assigned
-    if ident is None and collection.profile_id is not None:
-        holder = db.get(CollectionProfile, collection.profile_id)
-        quality = (holder.settings or {}).get("quality") if holder is not None else None
-        ident = quality.get("profile_id") if isinstance(quality, dict) else None
-    try:
-        profile = db.get(QualityProfile, uuid.UUID(str(ident))) if ident else None
-    except ValueError:
-        profile = None
-    if profile is None or profile.needs_review:
-        return None, shared
-    return profile, shared
-
-
 def effective(db: Session, track_ids: list[uuid.UUID], *, user: User | None = None,
               collection_id: uuid.UUID | None = None) -> dict[uuid.UUID, EffectiveProfile]:  # fmt: skip
     """The effective profile per track (every id present; ``EffectiveProfile.none()`` when nothing applies). With
@@ -951,12 +926,18 @@ def effective(db: Session, track_ids: list[uuid.UUID], *, user: User | None = No
     if not ids:
         return out
     if collection_id is not None:
-        found, shared = _collection_profile(db, collection_id)
-        if found is None:
+        # one resolver for a collection's quality profile: QC's (assignment, its collection profile's choice, the
+        # official it references; profiles awaiting review or someone else's are skipped)
+        from sonara.models import Collection
+        from sonara.services.quality import collections as quality_collections
+
+        collection = db.get(Collection, collection_id)
+        chosen = quality_collections.effective(db, collection) if collection is not None else None
+        found = db.get(QualityProfile, chosen.profile_id) if chosen and chosen.profile_id else None
+        if found is None or chosen is None:
             return out
-        one = as_effective(
-            found, "collection", shared=shared, allowed=quality_settings(db).replace_without_backup_allowed
-        )
+        allowed = quality_settings(db).replace_without_backup_allowed
+        one = as_effective(found, "collection", shared=chosen.shared, allowed=allowed)
         return dict.fromkeys(ids, one)
     if user is not None:
         own = personal(db, user)
