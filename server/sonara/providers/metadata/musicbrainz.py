@@ -477,3 +477,59 @@ def lookup_release_tracklist(release_id: str, *, contact: str | None = None) -> 
     data = get_json(f"release/{release_id}", {"inc": "recordings+isrcs+media+artist-credits+release-groups+labels"},
                     contact=contact, cache=False, background=True)  # fmt: skip
     return data if isinstance(data, dict) else None
+
+
+# --- Sonara Watch (Phase 37, WS): labels, discovery searches and an artist's credits --------------------------------
+# Watch's monitoring targets (services/watch/labels.py, searches.py, collaborations.py) call these inside the
+# monitoring pass, which budgets every request; answers are stored, so they skip the Redis cache and run as background
+# requests like the rest of the catalog work. Searches are documented Lucene searches with page caps: nothing here
+# walks a whole catalog.
+
+SEARCH_RESULTS = {"label": "labels", "release": "releases", "release-group": "release-groups",
+                  "recording": "recordings"}  # fmt: skip
+
+
+def lucene(value: str) -> str:
+    """``value`` as one quoted Lucene term (special characters escaped)."""
+    return _lucene(value)
+
+
+def search_entities(entity: str, query: str, *, limit: int = 25, offset: int = 0,
+                    contact: str | None = None) -> tuple[list[dict[str, Any]], int]:  # fmt: skip
+    """One page of a search (``entity``: label, release, release-group or recording) and the total count. One
+    request."""
+    if entity not in SEARCH_RESULTS:
+        raise ValueError(f"unsupported search entity {entity}")
+    params = {"query": query, "limit": str(max(1, min(limit, CATALOG_PAGE))), "offset": str(max(0, offset))}
+    data = get_json(entity, params, contact=contact, cache=False, background=True)
+    if not isinstance(data, dict):
+        return [], 0
+    items = [x for x in data.get(SEARCH_RESULTS[entity]) or [] if isinstance(x, dict) and x.get("id")]
+    return items, _int(data.get("count")) or len(items)
+
+
+def lookup_label(label_id: str, *, contact: str | None = None) -> dict[str, Any] | None:
+    """A label (raw: name, country, type, disambiguation). One request; None for an unknown id."""
+    data = get_json(f"label/{label_id}", {}, contact=contact, cache=False, background=True)
+    return data if isinstance(data, dict) else None
+
+
+def artist_relations(artist_id: str, *, contact: str | None = None) -> dict[str, Any] | None:
+    """An artist with its relationships to recordings, releases, release groups and works (producer, remixer,
+    composer, vocals …). One request; None for an unknown id."""
+    data = get_json(f"artist/{artist_id}", {"inc": "recording-rels+release-rels+release-group-rels+work-rels"},
+                    contact=contact, cache=False, background=True)  # fmt: skip
+    return data if isinstance(data, dict) else None
+
+
+def browse_track_artist_releases(artist_id: str, *, offset: int = 0, limit: int = CATALOG_PAGE,
+                                 contact: str | None = None) -> tuple[list[dict[str, Any]], int]:  # fmt: skip
+    """One page of the releases an artist appears on as a track artist (their own and other people's, with the
+    release group and the release's artist credit) and the total count. One request."""
+    params = {"track_artist": artist_id, "limit": str(max(1, min(limit, CATALOG_PAGE))),
+              "offset": str(max(0, offset)), "inc": "release-groups+artist-credits"}  # fmt: skip
+    data = get_json("release", params, contact=contact, cache=False, background=True)
+    if not isinstance(data, dict):
+        return [], 0
+    items = [r for r in data.get("releases") or [] if isinstance(r, dict) and r.get("id")]
+    return items, _int(data.get("release-count")) or len(items)

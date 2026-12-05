@@ -153,6 +153,8 @@ export interface TargetView {
   next_check_at: string | null;
   last_error: string | null;
   matches: number | null;
+  /** WS: the address a feed or channel target watches (its owner's view only). */
+  url?: string | null;
 }
 
 // --- Discovery Inbox ------------------------------------------------------------------------------------------------

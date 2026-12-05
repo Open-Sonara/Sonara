@@ -22,7 +22,7 @@ from __future__ import annotations
 import logging
 import re
 import uuid
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -97,10 +97,26 @@ def names_artist(ext: ExternalTrack, artist: str) -> str | None:
 
 @dataclass(slots=True)
 class Seed:
-    track: Track
+    track: Track | None  # None for a composition seed (Sonara Watch): the song needn't be in the library
     title: str
     artist: str | None
     weight: float = 0.5  # how much the person plays the original, 0-1
+    # Without a track (a composition target): what's known about the original, and how reasons name the song
+    isrc: str | None = None
+    duration_ms: int | None = None
+    name: str | None = None
+
+    @property
+    def original_isrc(self) -> str | None:
+        return self.track.isrc if self.track is not None else self.isrc
+
+    @property
+    def original_ms(self) -> int | None:
+        return self.track.duration_ms if self.track is not None else self.duration_ms
+
+    @property
+    def song(self) -> str:
+        return self.track.title if self.track is not None else (self.name or self.title)
 
     @property
     def key(self) -> str:
@@ -124,14 +140,14 @@ def assess(ext: ExternalTrack, seed: Seed, slug: str, word: str) -> Assessment |
     how = names_artist(ext, seed.artist)
     if how is None:
         return None  # possibly another song with the same title
-    if seed.track.isrc and ext.isrc and ext.isrc.upper() == seed.track.isrc.upper():
+    if seed.original_isrc and ext.isrc and ext.isrc.upper() == seed.original_isrc.upper():
         return None
     slugs = (detect.parse(ext.title).slugs - PLAIN) or {slug}
     out = Assessment(0.8 if how == "artist" else 0.75, slugs)
     name = detect.NAMES.get(slug, word).lower()
-    out.reasons.append({"code": "version", "text": f"A {name} version of “{seed.track.title}”"
+    out.reasons.append({"code": "version", "text": f"A {name} version of “{seed.song}”"
                         + (f", crediting {seed.artist}." if how == "artist" else f", naming {seed.artist}.")})  # fmt: skip
-    fits, ratio = length_fits(slugs, ext.duration_ms, seed.track.duration_ms)
+    fits, ratio = length_fits(slugs, ext.duration_ms, seed.original_ms)
     if fits is False:
         return None
     if fits and slugs & (detect.FASTER_EDITS | detect.SLOWER_EDITS):
@@ -224,6 +240,7 @@ def _search(db: Session, user: User, seed: Seed, slugs: list[str], p: Policy, t:
             srcs: list[sources.Source], *, limit: int) -> list[DiscoveryCandidate]:  # fmt: skip
     from sonara.services.versions.service import types_map
 
+    assert seed.track is not None  # a person's candidates are about one of their tracks
     types = types_map(db)
     found: dict[uuid.UUID, DiscoveryCandidate] = {}
     for rank, slug in enumerate(slugs):
@@ -260,6 +277,113 @@ def _search(db: Session, user: User, seed: Seed, slugs: list[str], p: Policy, t:
         db.add(row)
     db.flush()
     return sorted(found.values(), key=lambda c: -c.score)
+
+
+# --- shared searches (Sonara Watch, Phase 37) ------------------------------------------------------------------------
+# A composition target (services/watch/compositions.py) watches one song for its versions whatever the library holds.
+# The search runs once per composition however many people watch it: no person's preferences, feedback or Discover
+# candidates are involved here; each person's filters (types, confidence, limits) apply when Watch records matches.
+
+SEARCH_CACHE_S = (
+    86_400  # a provider's answer to one query is reused for a day (shared by every composition target)
+)
+_CACHE_KEY = "watch:versions:{provider}:{query}"
+
+
+@dataclass(slots=True)
+class Version:
+    """A version found for a seed, before anyone's preferences: the recording, how sure the match is, the version type
+    searched for (``slug``, its position in the search order ``rank``), the providers that listed it, and the owned
+    track that *is* this version (the same version, never its original: related versions aren't duplicates)."""
+
+    recording: ExternalRecording
+    assessment: Assessment
+    slug: str
+    rank: int
+    providers: list[str] = field(default_factory=list)
+    owned_track_id: uuid.UUID | None = None
+
+
+def _cached_search(
+    source: sources.Source, query: str, spend: Callable[[str], bool] | None
+) -> list[ExternalTrack] | None:
+    """A provider's results for ``query`` (cached for :data:`SEARCH_CACHE_S`); None when ``spend`` refused the request."""
+    import hashlib
+    import json
+
+    from sonara.core.redis import get_redis
+
+    assert source.provider is not None
+    provider = source.provider.id
+    key = _CACHE_KEY.format(provider=provider, query=hashlib.sha256(fold(query).encode()).hexdigest()[:32])
+    try:
+        hit = get_redis().get(key)
+    except Exception:
+        hit = None
+    if hit:
+        try:
+            return [ExternalTrack(**t) for t in json.loads(hit)]
+        except (TypeError, ValueError):
+            pass
+    if spend is not None and not spend(provider):
+        return None
+    found = source.search(query, limit=8)
+    try:
+        get_redis().setex(key, SEARCH_CACHE_S, json.dumps([t.to_json() for t in found]))
+    except Exception:
+        logger.debug("version search cache unavailable", exc_info=True)
+    return found
+
+
+def owned_version(db: Session, rec: ExternalRecording, slugs: set[str]) -> uuid.UUID | None:
+    """The library track that is this version: a match that is itself a version of one of ``slugs``. A match with
+    the original (a plain title) is not this recording, so the version is never treated as a duplicate of it."""
+    track_id = engine.match_local(db, rec)
+    if track_id is None:
+        return None
+    track = db.get(Track, track_id)
+    if track is None:
+        return None
+    return track_id if detect.parse(track.title).slugs & slugs else None
+
+
+def search_versions(db: Session, seed: Seed, wanted: list[tuple[str, str]], srcs: list[sources.Source], *,
+                    limit: int, spend: Callable[[str], bool] | None = None) -> tuple[list[Version], bool]:  # fmt: skip
+    """Search ``srcs`` for versions of the seed's song, one query per version type in ``wanted`` (``(slug, search
+    word)`` pairs) and provider, validated like every reverse discovery result (:func:`assess`: the same song, says
+    it is that kind of version, names the original artist, a length that fits a speed change). Shared: no person's
+    preferences apply. ``spend(provider)`` is asked before each request that isn't cached (False: stop there).
+    Returns the versions, best first, and whether the search was cut short by ``spend``."""
+    found: dict[uuid.UUID, Version] = {}
+    short = False
+    for rank, (slug, word) in enumerate(wanted):
+        if len(found) >= limit or short:
+            break
+        for source in srcs:
+            if source.provider is None:
+                continue
+            results = _cached_search(source, f"{seed.title} {word}", spend)
+            if results is None:
+                short = True
+                break
+            for ext in results:
+                if len(found) >= limit:
+                    break
+                a = assess(ext, seed, slug, word)
+                if a is None:
+                    continue
+                rec = engine.upsert_recording(db, ext)
+                current = found.get(rec.id)
+                if current is not None:
+                    if ext.provider not in current.providers:
+                        current.providers.append(ext.provider)
+                        current.assessment.confidence = round(
+                            min(0.98, current.assessment.confidence + 0.04), 3
+                        )
+                    continue
+                found[rec.id] = Version(rec, a, slug, rank, [ext.provider], owned_version(db, rec, a.slugs))
+    db.flush()
+    return sorted(found.values(), key=lambda v: (-v.assessment.confidence, v.rank)), short
 
 
 def _previous(db: Session, user: User, track_ids: Iterable[uuid.UUID]) -> set[uuid.UUID]:

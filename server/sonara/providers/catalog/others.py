@@ -29,6 +29,7 @@ _SPOTIFY_URL = re.compile(
 _PRIMARY = ("album", "single", "ep", "broadcast", "other")
 _STATUSES = ("official", "promotion", "bootleg", "pseudo", "withdrawn", "cancelled")
 _DATE = re.compile(r"^\d{4}(-\d{2}(-\d{2})?)?$")
+_UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 
 
 def _date(value: Any) -> str | None:
@@ -63,7 +64,8 @@ class MusicBrainz(Provider):
     )
     capabilities = frozenset({Capability.TRACK_SEARCH, Capability.CATALOG_METADATA, Capability.PLAYLIST_IMPORT,
                               Capability.ARTIST_DISCOGRAPHY, Capability.RELEASE_GROUPS, Capability.RELEASE_TRACKLISTS,
-                              Capability.UPCOMING_RELEASES})  # fmt: skip
+                              Capability.UPCOMING_RELEASES, Capability.LABEL_RELEASES,
+                              Capability.CATALOG_SEARCH})  # fmt: skip
     terms = "CC0 core data; one request per second with a descriptive User-Agent."
     MAX_EDITION_PAGES = (
         3  # a release group's editions: at most 300 (the biggest groups have more; most have few)
@@ -259,6 +261,146 @@ class MusicBrainz(Provider):
                 break
             offset += 100
         return found[:limit]
+
+    # --- Sonara Watch (Phase 37, WS): labels, discovery searches and an artist's credits -------------------------
+    # Each method is one request (MusicBrainz's documented search, browse and lookup calls with page caps); the
+    # monitoring pass budgets them and stores the answers. Ids are checked before they go into a query.
+
+    @staticmethod
+    def _mbid(value: str) -> str:
+        text = str(value or "").strip().lower()
+        if not _UUID.fullmatch(text):
+            raise NotFoundError("Not a MusicBrainz id")
+        return text
+
+    @staticmethod
+    def _label(obj: dict[str, Any]) -> dict[str, Any]:
+        return {"id": str(obj.get("id")), "name": str(obj.get("name") or "")[:300],
+                "country": _country(obj.get("country")), "type": (str(obj.get("type") or "").strip()[:40] or None),
+                "disambiguation": (str(obj.get("disambiguation") or "").strip()[:200] or None)}  # fmt: skip
+
+    def _search(
+        self, entity: str, query: str, *, limit: int, offset: int
+    ) -> tuple[list[dict[str, Any]], int]:
+        try:
+            return mb.search_entities(entity, query, limit=limit, offset=offset)
+        except mb.Unavailable as exc:
+            raise Unavailable(str(exc)) from exc
+        except mb.MusicBrainzError as exc:
+            raise ProviderError(str(exc)) from exc
+
+    def search_labels(self, query: str, *, limit: int = 10) -> list[dict[str, Any]]:
+        """Labels matching ``query``: ``[{id, name, country, type, disambiguation}]``. One request."""
+        items, _ = self._search("label", f"label:{mb.lucene(query.strip()[:200])}", limit=limit, offset=0)
+        return [self._label(i) for i in items][:limit]
+
+    def get_label(self, label_id: str) -> dict[str, Any]:
+        """One label (``{id, name, country, type, disambiguation}``). One request."""
+        try:
+            data = mb.lookup_label(self._mbid(label_id))
+        except mb.Unavailable as exc:
+            raise Unavailable(str(exc)) from exc
+        except mb.MusicBrainzError as exc:
+            raise ProviderError(str(exc)) from exc
+        if data is None:
+            raise NotFoundError("MusicBrainz has no such label")
+        return self._label(data)
+
+    def search_editions(self, query: str, *, limit: int = 100,
+                        offset: int = 0) -> tuple[list[ExternalCollection], int]:  # fmt: skip
+        """Releases (editions, kind ``album``, each with its ``release_group_id``) matching a Lucene query of
+        MusicBrainz's release search (``laid``, ``tag``, ``primarytype``, ``secondarytype``, ``country``, ``date`` …)
+        and the total count. One request."""
+        items, total = self._search("release", query, limit=limit, offset=offset)
+        return [self._release(i, tracks=False) for i in items], total
+
+    def search_release_groups(self, query: str, *, limit: int = 100,
+                              offset: int = 0) -> tuple[list[ExternalCollection], int]:  # fmt: skip
+        """Release groups (kind ``release_group`` with their first release date and types, no editions) matching a
+        Lucene query of MusicBrainz's release-group search (``tag``, ``primarytype``, ``secondarytype``,
+        ``firstreleasedate`` …) and the total count. One request."""
+        items, total = self._search("release-group", query, limit=limit, offset=offset)
+        return [self._group(i) for i in items], total
+
+    def label_releases(self, label_id: str, *, since: str, limit: int = 100,
+                       offset: int = 0) -> tuple[list[ExternalCollection], int]:  # fmt: skip
+        """A label's releases dated on or after ``since`` (YYYY, YYYY-MM or YYYY-MM-DD; announced ones included) and
+        the total count. One request: MusicBrainz's release search by label id and date, so a big label's back
+        catalog is never walked."""
+        since = since if _DATE.fullmatch(since or "") else "1900"
+        return self.search_editions(f"laid:{self._mbid(label_id)} AND date:[{since} TO 9999]", limit=limit,
+                                    offset=offset)  # fmt: skip
+
+    def search_recordings_query(self, query: str, *, limit: int = 25,
+                                offset: int = 0) -> tuple[list[ExternalTrack], int]:  # fmt: skip
+        """Recordings matching a Lucene query of MusicBrainz's recording search and the total count. One request."""
+        items, total = self._search("recording", query, limit=limit, offset=offset)
+        return [self._track(mb.parse_recording(i)) for i in items], total
+
+    def release_group_info(self, group_id: str) -> ExternalCollection:
+        """A release group with its first release date and types, without editions. One request."""
+        try:
+            data = mb.lookup_release_group(self._mbid(group_id))
+        except mb.Unavailable as exc:
+            raise Unavailable(str(exc)) from exc
+        except mb.MusicBrainzError as exc:
+            raise ProviderError(str(exc)) from exc
+        if data is None:
+            raise NotFoundError("MusicBrainz has no such release group")
+        return self._group(data)
+
+    def artist_relations(self, artist_id: str) -> list[dict[str, Any]]:
+        """An artist's credits on recordings, releases and works: ``[{type, target_type, id, title, date,
+        attributes}]`` with MusicBrainz's relationship type (producer, remixer, mix, engineer, vocal, instrument,
+        performer, arranger, conductor, composer, lyricist, writer …). One request."""
+        try:
+            data = mb.artist_relations(self._mbid(artist_id))
+        except mb.Unavailable as exc:
+            raise Unavailable(str(exc)) from exc
+        except mb.MusicBrainzError as exc:
+            raise ProviderError(str(exc)) from exc
+        if data is None:
+            raise NotFoundError("MusicBrainz has no such artist")
+        out: list[dict[str, Any]] = []
+        for rel in data.get("relations") or []:
+            if not isinstance(rel, dict):
+                continue
+            target_type = str(rel.get("target-type") or "").replace("_", "-")
+            target = (
+                rel.get(target_type)
+                if target_type in ("recording", "release", "release-group", "work")
+                else None
+            )
+            if not isinstance(target, dict) or not target.get("id") or rel.get("direction") == "backward":
+                continue
+            out.append({"type": str(rel.get("type") or "").strip().lower()[:40], "target_type": target_type,
+                        "id": str(target["id"]), "title": str(target.get("title") or "")[:500],
+                        "date": _date(target.get("date") or target.get("first-release-date") or rel.get("begin")),
+                        "attributes": [str(a)[:40] for a in rel.get("attributes") or [] if isinstance(a, str)][:5]})  # fmt: skip
+        return out
+
+    def artist_appearances(self, artist_id: str, *, limit: int = 100,
+                           offset: int = 0) -> tuple[list[dict[str, Any]], int]:  # fmt: skip
+        """Releases the artist appears on as a track artist and the total count, each ``{release, group, credit}``:
+        the edition (kind ``album``), its release group (kind ``release_group`` with its first release date and
+        types, no editions) and the release's artist credit (``[{id, name}]``). One request."""
+        try:
+            items, total = mb.browse_track_artist_releases(self._mbid(artist_id), offset=offset, limit=limit)
+        except mb.Unavailable as exc:
+            raise Unavailable(str(exc)) from exc
+        except mb.MusicBrainzError as exc:
+            raise ProviderError(str(exc)) from exc
+        out: list[dict[str, Any]] = []
+        for item in items:
+            group = item.get("release-group")
+            if not isinstance(group, dict) or not group.get("id"):
+                continue
+            credit = [{"id": str((c.get("artist") or {}).get("id") or "") or None,
+                       "name": str(c.get("name") or (c.get("artist") or {}).get("name") or "")[:300]}
+                      for c in item.get("artist-credit") or [] if isinstance(c, dict)]  # fmt: skip
+            out.append({"release": self._release(item, tracks=False), "group": self._group(group),
+                        "credit": [c for c in credit if c["name"]]})  # fmt: skip
+        return out, total
 
 
 class ListenBrainz(Provider):

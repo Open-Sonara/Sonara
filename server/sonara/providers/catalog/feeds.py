@@ -297,3 +297,111 @@ class Feeds(Provider):
 
     def check_health(self) -> dict[str, Any]:
         return {"ok": True}
+
+
+# --- Sonara Watch (Phase 37, WS): announcement feeds -----------------------------------------------------------------
+# Label news, artist blogs and "new release" posts: items without audio matter too. services/watch/feeds.py keeps them
+# as unconfirmed announcements (plain text, never release records). Same protections as above (core/outbound, private
+# networks refused, every redirect checked; defusedxml), plus conditional requests and a smaller size cap.
+
+ANNOUNCEMENT_MAX_BYTES = 5 * 1024 * 1024
+ANNOUNCEMENT_REDIRECTS = 3
+
+
+@dataclass(slots=True, frozen=True)
+class Entry:
+    """One item of a feed as written (text may still hold markup: callers make it plain text)."""
+
+    guid: str | None
+    title: str | None
+    summary: str | None
+    link: str | None
+    published: str | None  # the feed's date text (RFC 822 in RSS, ISO 8601 in Atom)
+    audio: bool  # it has an audio enclosure (a podcast or music item, not an announcement)
+
+
+@dataclass(slots=True)
+class Conditional:
+    """A conditional fetch: ``status`` 304 means nothing changed since ``etag``/``last_modified``."""
+
+    status: int
+    content: bytes
+    etag: str | None
+    last_modified: str | None
+
+
+def _all_text(node: Element | None, limit: int) -> str | None:
+    if node is None:
+        return None
+    text = "".join(node.itertext()).strip()
+    return text[:limit] or None
+
+
+def entries(content: bytes, *, max_items: int = 50) -> tuple[str | None, list[Entry]]:
+    """The feed's title and its first ``max_items`` items, audio or not. Raises ProviderError for anything that
+    isn't an RSS or Atom document (external entities and entity expansion are refused)."""
+    try:
+        root = fromstring(content, forbid_dtd=False, forbid_entities=True, forbid_external=True)
+    except (ParseError, DefusedXmlException, ValueError) as exc:
+        raise ProviderError("That address isn't an RSS or Atom feed.") from exc
+    kind = _local(root.tag)
+    out: list[Entry] = []
+    if kind == "rss":
+        channel = root.find("channel")
+        if channel is None:
+            raise ProviderError("That RSS document has no channel.")
+        for node in channel.findall("item")[:max_items]:
+            target = node.find("enclosure")
+            target = target if target is not None else node.find("media:content", NS)
+            audio = target is not None and _audio(target.get("url"), target.get("type"))
+            out.append(Entry(guid=_text(node.find("guid"), 1000), title=_all_text(node.find("title"), 2000),
+                             summary=_all_text(_child(node, "description", "itunes:summary"), 20_000),
+                             link=_text(node.find("link"), 2000), published=_text(_child(node, "pubDate", "dc:date"), 100),
+                             audio=audio))  # fmt: skip
+        return _all_text(channel.find("title"), 2000), out
+    if kind == "feed":
+        for node in root.findall("atom:entry", NS)[:max_items]:
+            links = node.findall("atom:link", NS)
+            audio = any(e.get("rel") == "enclosure" and _audio(e.get("href"), e.get("type")) for e in links)
+            page = next((e.get("href") for e in links if e.get("rel") in (None, "alternate")), None)
+            out.append(Entry(guid=_text(node.find("atom:id", NS), 1000), title=_all_text(node.find("atom:title", NS), 2000),
+                             summary=_all_text(_child(node, "atom:summary", "atom:content"), 20_000),
+                             link=(str(page).strip()[:2000] or None) if page else None,
+                             published=_text(_child(node, "atom:published", "atom:updated"), 100), audio=audio))  # fmt: skip
+        return _all_text(root.find("atom:title", NS), 2000), out
+    raise ProviderError("That address isn't an RSS or Atom feed.")
+
+
+def fetch_conditional(url: str, *, etag: str | None = None, last_modified: str | None = None,
+                      max_bytes: int = ANNOUNCEMENT_MAX_BYTES) -> Conditional:  # fmt: skip
+    """GET a feed with ``If-None-Match``/``If-Modified-Since`` through :mod:`sonara.core.outbound` (private networks
+    refused, at most three redirects, each checked; at most ``max_bytes``). Raises ProviderError for a refused address
+    or answer, Unavailable when the server is down or busy, NotFoundError when the feed is gone."""
+    headers = {
+        "Accept": "application/rss+xml, application/atom+xml, application/xml;q=0.9, text/xml;q=0.8, */*;q=0.1"
+    }
+    if etag:
+        headers["If-None-Match"] = etag
+    if last_modified:
+        headers["If-Modified-Since"] = last_modified
+    try:
+        _, response = outbound.fetch(base(url), headers=headers, allow_private=False, allow_http=True, timeout=20.0,
+                                     max_bytes=max_bytes, max_redirects=ANNOUNCEMENT_REDIRECTS)  # fmt: skip
+    except outbound.UnsafeDestination as exc:
+        http.record("feeds", ok=False, error=str(exc))
+        raise ProviderError(str(exc)) from exc
+    except httpx.HTTPError as exc:
+        http.record("feeds", ok=False, error=f"unreachable ({type(exc).__name__})")
+        raise Unavailable("The feed's server is unreachable.") from exc
+    if response.status_code == 304:
+        http.record("feeds", ok=True)
+        return Conditional(304, b"", etag, last_modified)
+    if response.status_code in (404, 410):
+        raise NotFoundError("The feed doesn't exist (any more).")
+    if response.status_code in (429, 500, 502, 503, 504):
+        raise Unavailable(f"The feed's server is busy (HTTP {response.status_code}).")
+    if response.status_code >= 400:
+        raise ProviderError(f"The feed's server refused the request (HTTP {response.status_code}).")
+    http.record("feeds", ok=True)
+    return Conditional(response.status_code, response.content, (response.headers.get("etag") or "").strip()[:200] or None,
+                       (response.headers.get("last-modified") or "").strip()[:64] or None)  # fmt: skip

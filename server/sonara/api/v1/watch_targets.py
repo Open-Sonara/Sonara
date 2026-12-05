@@ -12,7 +12,7 @@ from fastapi import APIRouter, Query, Response, status
 from sonara.api.deps import DB
 from sonara.api.watch_common import DEFAULT, Cursor, Limit, Listener, Member, accepted, out
 from sonara.schemas.watch import TargetKindIn, WatchTargetIn, WatchTargetPatch
-from sonara.services.watch import collaborations, targets
+from sonara.services.watch import collaborations, labels, targets
 
 router = APIRouter(prefix="/watch", tags=["watch"])
 
@@ -21,6 +21,13 @@ router = APIRouter(prefix="/watch", tags=["watch"])
 def watch_target_kinds(db: DB, user: Member) -> dict[str, Any]:
     """Every kind of target (and installed module target type): available or why not, your count and the cap."""
     return {"items": out(targets.kinds(db, user))}
+
+
+@router.get("/labels/search")
+def watch_label_search(db: DB, user: Member, q: Annotated[str, Query(min_length=1, max_length=200)],
+                       limit: Annotated[int, Query(ge=1, le=25)] = 10) -> dict[str, Any]:  # fmt: skip
+    """Labels for a label target's form (one MusicBrainz search)."""
+    return {"items": labels.search(db, q, limit=limit)}
 
 
 @router.get("/targets")

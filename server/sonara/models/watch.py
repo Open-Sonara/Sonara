@@ -155,6 +155,9 @@ class CatalogChangeEvent(UUIDPrimaryKey, Base):
         Index("ix_catalog_change_events_track", "track_id"),
         Index("ix_catalog_change_events_recording", "external_recording_id"),
         Index("ix_catalog_change_events_video", "music_video_id"),
+        Index(
+            "ix_catalog_change_events_source", "source_kind", "source_id", "observed_at"
+        ),  # WS, migration 0072
     )
 
 
