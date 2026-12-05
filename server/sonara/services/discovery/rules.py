@@ -103,6 +103,10 @@ FIELDS: dict[str, FieldSpec] = {f.name: f for f in (
     FieldSpec("cloud_replica", "Has a verified cloud copy", "bool", ("eq",)),
     # Phase 35 (B5): a performer of the track is an artist the playlist's owner liked
     FieldSpec("artist_liked", "Artist you liked", "bool", ("eq",), personal=True),
+    # Phase 36 (Sonara Quality): the recording's status under its shared quality profile
+    FieldSpec("quality_tier", "Quality tier (kind)", "quality_tier", SET_OPS),
+    FieldSpec("quality_compliance", "Quality profile compliance", "quality_compliance", REF_OPS),
+    FieldSpec("temporary_fallback", "Temporary quality fallback", "bool", ("eq",)),
 )}  # fmt: skip
 ALBUM_TYPES = ("album", "single", "ep", "compilation", "live", "soundtrack", "remix", "other")
 CODECS = ("flac", "alac", "wav", "aiff", "mp3", "aac", "opus", "vorbis", "wma", "ape", "wavpack")
@@ -197,6 +201,13 @@ def _condition(raw: dict[str, Any], path: str, db: Session) -> dict[str, Any]:
     elif spec.kind == "album_type":
         if str(value) not in ALBUM_TYPES:
             raise _fail(path, f"{spec.label}: one of {', '.join(ALBUM_TYPES)}")
+        out["value"] = str(value)
+    elif spec.kind in ("quality_tier", "quality_compliance"):
+        from sonara.models.quality import COMPLIANCE, TIER_KINDS
+
+        allowed = TIER_KINDS if spec.kind == "quality_tier" else COMPLIANCE
+        if str(value) not in allowed:
+            raise _fail(path, f"{spec.label}: one of {', '.join(allowed)}")
         out["value"] = str(value)
     elif spec.kind == "key":
         if str(value).upper() not in CAMELOT:
@@ -462,6 +473,8 @@ def _condition_sql(db: Session, c: dict[str, Any], user_id: uuid.UUID) -> Column
         return _composition_genre(db, op, value)
     if name in ("collection", "album_completion", "album_complete", "album_type", "cloud_replica"):
         return _collections_condition(name, op, value, c.get("value2"), user_id)
+    if name in ("quality_tier", "quality_compliance", "temporary_fallback"):
+        return _quality_condition(name, op, value)
     if name == "version_type":
         from sonara.models import RecordingVersionAssignment
 
@@ -574,6 +587,33 @@ def _collections_condition(
                      StorageProvider.kind != "local").exists())  # fmt: skip
     replica = or_(copy, remote)
     return replica if value else not_(replica)
+
+
+def _quality_condition(name: str, op: str, value: Any) -> ColumnElement[bool]:
+    """Phase 36 fields over ``recording_quality_status`` (one row per assessed recording, kept by Sonara Quality).
+    A recording without a row has no quality profile: its compliance counts as ``no_profile`` and it has no tier."""
+    from sonara.models import RecordingQualityStatus
+
+    def column(attr: Any) -> ColumnElement[Any]:
+        return (
+            select(attr).where(RecordingQualityStatus.track_id == Track.id).correlate(Track).scalar_subquery()
+        )
+
+    if name == "temporary_fallback":
+        temporary = (
+            select(RecordingQualityStatus.track_id)
+            .where(RecordingQualityStatus.track_id == Track.id, RecordingQualityStatus.temporary.is_(True))
+            .correlate(Track)
+            .exists()
+        )
+        return temporary if value else not_(temporary)
+    if name == "quality_compliance":
+        compliance = func.coalesce(column(RecordingQualityStatus.compliance), "no_profile")
+        return compliance == str(value) if op == "eq" else compliance != str(value)
+    kind = column(RecordingQualityStatus.tier_kind)
+    if op in ("empty", "not_empty"):
+        return kind.is_(None) if op == "empty" else kind.isnot(None)
+    return kind == str(value) if op == "eq" else or_(kind != str(value), kind.is_(None))
 
 
 def mentions(rules: dict[str, Any], field: str) -> bool:
