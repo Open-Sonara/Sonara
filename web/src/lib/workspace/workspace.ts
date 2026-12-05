@@ -230,6 +230,8 @@ export const DESTINATION_ROUTES: Record<string, string> = {
   collections: "/collections",
   // Phase 36 (Sonara Quality)
   quality: "/quality",
+  // Phase 37 (Sonara Watch)
+  watch: "/watch",
   compilations: "/compilations",
   discover: "/discover",
   history: "/recent",

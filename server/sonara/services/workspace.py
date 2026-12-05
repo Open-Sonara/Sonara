@@ -120,6 +120,13 @@ DESTINATIONS: tuple[Destination, ...] = (
         "collections.use",
         "Albums, discographies and recording sets you're completing.",
     ),
+    Destination(
+        "watch",
+        "Watch",
+        "library",
+        "library.stream",
+        "Followed artists, upcoming releases and new discoveries.",
+    ),
     # Settings (always the user's own)
     Destination("settings-playback", "Playback", "settings"),
     Destination("settings-appearance", "Appearance", "settings"),
@@ -317,11 +324,35 @@ class CollectionsDashboardPanel(_Strict):
         return value
 
 
+# Phase 37 (§53.33): the Watch overview's widgets = its metrics (services/watch/types.METRICS), in the order shown;
+# ``hidden`` ones aren't shown. A widget whose metric isn't available on the server is left out by the page.
+WATCH_WIDGETS = ("monitored_artists", "upcoming_releases", "releases_this_week", "newly_discovered_recordings",
+                 "pending_approvals", "acquisition_opportunities", "recently_completed_releases",
+                 "temporary_quality_fallbacks", "active_monitoring_jobs", "provider_failures", "deferred_jobs",
+                 "monitoring_request_usage")  # fmt: skip
+
+
+class WatchDashboardPanel(_Strict):
+    widgets: list[str] = Field(default_factory=lambda: list(WATCH_WIDGETS), max_length=len(WATCH_WIDGETS))
+    hidden: list[str] = Field(default_factory=list, max_length=len(WATCH_WIDGETS))
+
+    @field_validator("widgets", "hidden")
+    @classmethod
+    def _known(cls, value: list[str]) -> list[str]:
+        unknown = [w for w in value if w not in WATCH_WIDGETS]
+        if unknown:
+            raise ValueError(f"unknown widgets: {', '.join(unknown)}")
+        if len(set(value)) != len(value):
+            raise ValueError("widgets must not repeat")
+        return value
+
+
 PANELS: dict[str, type[_Strict]] = {
     "library": LibraryPanel,
     "mobile_nav": MobileNavPanel,
     "top_nav": TopNavPanel,
     "collections_dashboard": CollectionsDashboardPanel,
+    "watch_dashboard": WatchDashboardPanel,
 }
 
 

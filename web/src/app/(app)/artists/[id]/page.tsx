@@ -8,6 +8,7 @@ import { RelatedArtists } from "@/components/discovery/related-artists";
 import { ArtistVersions } from "@/components/versions/version-pages";
 import { FollowButton } from "@/components/discovery/follow-button";
 import { MonitorArtistButton } from "@/components/collections/monitor-artist";
+import { ArtistWatchPanel } from "@/components/watch/artist/artist-watch-panel";
 import { ModuleFields } from "@/components/modules/extension-surfaces";
 import { ModuleSlot } from "@/components/modules/slots";
 import { headerArt } from "@/lib/theme/header-art";
@@ -176,6 +177,7 @@ function ArtistBody({ artist }: { artist: ArtistDetail }) {
             <EmptyState icon={Mic2} title="No tracks for this artist" />
           )}
           <AlbumSection title="Albums" albums={artist.albums} />
+          <ArtistWatchPanel artistId={artist.id} name={artist.name} />
           <ArtistVersions artistId={artist.id} name={artist.name} />
           <ModuleFields entityType="artist" entityId={artist.id} />
           <RelatedArtists artistId={artist.id} />

@@ -10,6 +10,7 @@ import { collectionEventHandler } from "@/lib/collections/realtime";
 import { canUseQuality } from "@/lib/quality/nav";
 import { qualityEventHandler } from "@/lib/quality/realtime";
 import { RealtimeClient, type RealtimeEvent } from "@/lib/realtime/client";
+import { watchEventHandler } from "@/lib/watch/realtime";
 
 export const NOW_PLAYING_KEY = ["me", "now-playing"] as const;
 
@@ -29,13 +30,15 @@ export function RealtimeBridge() {
 
   useEffect(() => {
     if (!userId) return;
-    const channels = ["workspace", canStream && "playback", canView && "library", canView && "playlist", canDownload && "download", canCollect && "collection", canQuality && "quality"].filter(
+    const channels = ["workspace", canStream && "playback", canView && "library", canView && "playlist", canDownload && "download", canCollect && "collection", canQuality && "quality", canStream && "watch"].filter(
       (c): c is string => Boolean(c),
     );
     // Phase 35: collection snapshots refresh the affected queries in batches; a reconnect refetches them all.
     const collections = collectionEventHandler(queryClient);
     // Phase 36: the same for Sonara Quality's snapshots (jobs, status changes, candidates, reviews, backups).
     const quality = qualityEventHandler(queryClient);
+    // Phase 37: Sonara Watch (monitoring, release changes, the Discovery Inbox, reminders, Release Radar).
+    const watch = watchEventHandler(queryClient);
     if (channels.length === 0) return;
     const refreshAll = () => {
       void queryClient.invalidateQueries({ queryKey: NOW_PLAYING_KEY });
@@ -43,6 +46,7 @@ export function RealtimeBridge() {
       void queryClient.invalidateQueries({ queryKey: queryKeys.playlists });
       if (canCollect) collections.resync();
       if (canQuality) quality.resync();
+      if (canStream) watch.resync();
     };
     const client = new RealtimeClient(channels, {
       onSnapshot: (message) => {
@@ -64,6 +68,7 @@ export function RealtimeBridge() {
         } else if (type.startsWith("library.")) void queryClient.invalidateQueries({ queryKey: queryKeys.libraryStats });
         else if (type.startsWith("collection.")) collections.handle(event);
         else if (type.startsWith("quality.")) quality.handle(event);
+        else if (type.startsWith("watch.")) watch.handle(event);
       },
     });
     client.start();
@@ -71,6 +76,7 @@ export function RealtimeBridge() {
       client.stop();
       collections.stop();
       quality.stop();
+      watch.stop();
     };
   }, [userId, canStream, canView, canDownload, canCollect, canQuality, queryClient]);
 

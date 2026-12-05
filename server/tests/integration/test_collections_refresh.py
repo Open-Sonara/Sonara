@@ -32,6 +32,7 @@ from sonara.models import (
 )
 from sonara.providers.catalog.base import Capability, ExternalCollection, NotFoundError, Unavailable
 from sonara.services.collections import monitoring, refresh
+from sonara.services.watch import clock
 from tests.helpers import complete_setup
 
 pytestmark = pytest.mark.integration
@@ -275,7 +276,9 @@ def test_first_refresh_records_the_discography_and_a_new_release_runs_the_whole_
         )
     )
     assert (
-        note is not None and note.group_key == f"collections-release:{artist.id}:{date.today().isoformat()}"
+        # Phase 37: shared group keys use Watch's UTC day (services/watch/clock.py)
+        note is not None
+        and note.group_key == f"collections-release:{artist.id}:{clock.today_utc().isoformat()}"
     )
     history = db.scalar(select(CollectionHistory).where(CollectionHistory.action == "release_discovered",
                                                         CollectionHistory.details["title"].astext == "Fresh"))  # fmt: skip

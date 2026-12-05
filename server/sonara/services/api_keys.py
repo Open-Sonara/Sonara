@@ -43,12 +43,18 @@ SCOPE_RULES: tuple[tuple[re.Pattern[str], str, str | None], ...] = tuple(
         (r"^/(statistics|rewind)(/|$)", "statistics:read", None),
         (r"^/(playlists|playlist-folders|smart-playlists|people)(/|$)", "playlists:read", "playlists:write"),
         (r"^/(acquisition|downloads)(/|$)", "downloads:read", "downloads:write"),
+        # Phase 37: acquiring a wishlist item is a download request (before the wishlist's library rule)
+        (r"^/me/wishlist/[^/]+/acquire$", "downloads:read", "downloads:write"),
         (r"^/(imports|subscriptions|integrations/resolve|integrations/import)(/|$)", "imports:write", "imports:write"),
         (r"^/(tracks|albums|artists|genres|moods|eras|languages|tags|search|artwork|library|lyrics|"
          r"recommendations|mixes|radio|metadata|recognition|me/favorites|me/ratings|version-types|versions|"
          r"compositions|relationships|collections|collection-profiles|collection-jobs|release-groups|"
          r"release-editions|recording-matches|releases/upcoming|me/monitored-artists|me/monitored-releases|"
-         r"me/collection-preferences|quality|audio-files)(/|$)", "library:read", "library:write"),
+         r"me/collection-preferences|quality|audio-files|"
+         # Phase 37: Sonara Watch, and the personal discovery routes keys couldn't reach (WX15); the administrators'
+         # acquisition rules (/discover/acquisition-rules) stay out of reach of keys
+         r"watch|discover/external|me/wishlist|me/following|me/discovery-preferences)(/|$)",
+         "library:read", "library:write"),
     )
 )  # fmt: skip
 

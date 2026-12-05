@@ -223,6 +223,11 @@ Quality profiles; ``services/quality/profiles.py``). Download jobs keep the requ
 (``download_jobs.origin``, ``collections.flow.stamp_origin``) and ``acquisition.run`` executes inside it, so a
 workflow's downloads can't start a loop.
 
+Sonara Watch (Phase 37) adds two picker types, ``release_group`` (a release group of the shared catalog, owned or
+not; searched through ``GET /watch/releases``) and ``monitoring_target`` (one of the person's monitoring targets,
+``GET /watch/targets``); export strips both. Its actions live in ``nodes/actions_watch.py`` and its events
+(``watch.*``) in ``nodes/triggers.py``.
+
 
 8. Portable files and templates
 ===============================

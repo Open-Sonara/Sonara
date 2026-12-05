@@ -41,7 +41,20 @@ RELEASE_PRIMARY_TYPES = ("album", "single", "ep", "broadcast", "other")
 EDITION_STATUSES = ("official", "promotion", "bootleg", "pseudo", "withdrawn", "cancelled")
 CATALOG_STATES = ("complete", "partial", "provisional", "error")
 MEDIA_KINDS = ("audio", "video")
-REFERENCE_KINDS = ("artist", "release_group", "release")
+# Phase 37 (Sonara Watch): label, work (composition), feed, channel, search and module references, watched through
+# monitoring_targets and refreshed by the same pass
+REFERENCE_KINDS = (
+    "artist",
+    "release_group",
+    "release",
+    "label",
+    "work",
+    "credits",
+    "feed",
+    "channel",
+    "search",
+    "module",
+)
 REFERENCE_STATES = ("pending", "ok", "not_found", "error")
 MATCH_STATES = ("verified", "high_confidence", "possible", "conflicting", "rejected", "review")
 MATCH_ORIGINS = ("auto", "user", "module")
@@ -68,13 +81,23 @@ MISSING_STATUSES = ("missing", "searching", "candidate_found", "review", "awaiti
 MISSING_OPEN = tuple(s for s in MISSING_STATUSES if s not in ("completed", "ignored", "excluded"))
 MISSING_DECISIONS = ("approved", "rejected", "ignored", "restored")
 JOB_KINDS = ("scan", "refresh", "preview", "complete", "replicate", "report", "import", "export", "cleanup_preview",
-             "cleanup", "reconcile")  # fmt: skip
+             "cleanup", "reconcile",
+             # Phase 37 (Sonara Watch): target refreshes, enrollment previews, monitoring reports
+             "watch_refresh", "watch_preview", "watch_report")  # fmt: skip
 JOB_STATES = ("queued", "running", "ready", "completed", "failed", "cancelled")
 JOB_ACTIVE = ("queued", "running", "ready")
 
 
 def _in(column: str, values: tuple[str, ...]) -> str:
     return f"{column} IN ({', '.join(repr(v) for v in values)})"
+
+
+# Sonara Watch's release vocabularies (models/watch.py imports this module, so they are repeated here; a unit test
+# keeps the copies equal)
+_WATCH_LIFECYCLES = ("unconfirmed", "announced", "scheduled", "pre_release", "partially_released", "released",
+                     "available", "delayed", "cancelled", "withdrawn", "unavailable", "archived")  # fmt: skip
+_WATCH_PRECISIONS = ("day", "month", "year", "window", "unknown")
+_WATCH_CONFIDENCES = ("official", "catalog", "unconfirmed", "conflicting")
 
 
 def _uuid_fk(target: str, ondelete: str) -> Any:
@@ -111,9 +134,27 @@ class ReleaseGroup(UUIDPrimaryKey, Timestamps, Base):
     )
     verified_at: Mapped[datetime | None]
     refreshed_at: Mapped[datetime | None]  # the last refresh that succeeded
+    # Phase 37 (Sonara Watch, migration 0069): release intelligence on the shared row (catalog level only; per-person
+    # states such as "acquired" are derived, never stored here). Vocabularies in models/watch.py.
+    lifecycle: Mapped[str] = mapped_column(String(24), nullable=False, server_default="unconfirmed")
+    lifecycle_changed_at: Mapped[datetime | None]
+    date_precision: Mapped[str] = mapped_column(String(8), nullable=False, server_default="unknown")
+    release_timezone: Mapped[str | None] = mapped_column(String(64))  # IANA, only when a source states one
+    date_confidence: Mapped[str | None] = mapped_column(String(12))
+    announced_at: Mapped[datetime | None]  # first seen as a release to come
+    released_at: Mapped[datetime | None]  # first seen released (a date passing alone isn't availability)
+    checked_at: Mapped[datetime | None]  # the last successful check, changed or not
+    genres: Mapped[list[str]] = mapped_column(
+        ARRAY(String(64)), nullable=False, server_default=text("'{}'::varchar[]")
+    )
 
     __table_args__ = (
         CheckConstraint(f"primary_type IS NULL OR {_in('primary_type', RELEASE_PRIMARY_TYPES)}", name="primary_type"),
+        CheckConstraint(_in("lifecycle", _WATCH_LIFECYCLES), name="lifecycle"),
+        CheckConstraint(_in("date_precision", _WATCH_PRECISIONS), name="date_precision"),
+        CheckConstraint(f"date_confidence IS NULL OR {_in('date_confidence', _WATCH_CONFIDENCES)}",
+                        name="date_confidence"),
+        Index("ix_release_groups_lifecycle", "lifecycle"),
         Index("uq_release_groups_mb", "musicbrainz_release_group_id", unique=True,
               postgresql_where=text("musicbrainz_release_group_id IS NOT NULL")),
         Index("ix_release_groups_artist", "artist_id", "first_release_year"),
@@ -161,6 +202,11 @@ class ReleaseEdition(UUIDPrimaryKey, Timestamps, Base):
     )
     verified_at: Mapped[datetime | None]
     refreshed_at: Mapped[datetime | None]
+    # Phase 37 (Sonara Watch): the record label, its catalog number, and the catalog date from which the edition
+    # counts as released (YYYY, YYYY-MM or YYYY-MM-DD; precision kept)
+    label: Mapped[str | None] = mapped_column(String(300))
+    catalog_number: Mapped[str | None] = mapped_column(String(100))
+    available_since: Mapped[str | None] = mapped_column(String(10))
 
     __table_args__ = (
         CheckConstraint(f"status IS NULL OR {_in('status', EDITION_STATUSES)}", name="status"),
@@ -201,6 +247,9 @@ class ReleaseEditionTrack(UUIDPrimaryKey, CreatedAt, Base):
     identity_key: Mapped[str] = mapped_column(
         String(200), nullable=False
     )  # keys.identity_key of the recording
+    # Phase 37 (Sonara Watch): the earliest catalog date a released edition carried this recording (a single out
+    # before its album), YYYY, YYYY-MM or YYYY-MM-DD
+    available_since: Mapped[str | None] = mapped_column(String(10))
 
     __table_args__ = (
         CheckConstraint(_in("media_kind", MEDIA_KINDS), name="media_kind"),
@@ -236,6 +285,14 @@ class ExternalCatalogReference(Base):
     last_error: Mapped[str | None] = mapped_column(Text)
     failures: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default="0")
     created_at: Mapped[datetime] = mapped_column(server_default=func.now(), nullable=False)
+    # Phase 37 (Sonara Watch): explicit targets before speculative ones (higher first), the last successful check
+    # (changed or not), conditional requests (etag, last_modified) and a hash of the last answer where there's none,
+    # and what a non-catalog reference names (display name, filters of a search, a feed's title)
+    priority: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default="0")
+    checked_at: Mapped[datetime | None]
+    content_hash: Mapped[str | None] = mapped_column(String(64))
+    last_modified: Mapped[str | None] = mapped_column(String(64))
+    details: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
 
     __table_args__ = (
         CheckConstraint(_in("kind", REFERENCE_KINDS), name="kind"),
@@ -560,9 +617,12 @@ class CollectionHistory(UUIDPrimaryKey, Timestamps, Base):
     verified: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
     count: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
     details: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
+    # Phase 37 (Sonara Watch): the release an entry is about (date changes, cancellations, reminders…)
+    release_group_id: Mapped[uuid.UUID | None] = _uuid_fk("release_groups.id", "SET NULL")
 
     __table_args__ = (
         Index("ix_collection_history_collection", "collection_id", "created_at"),
+        Index("ix_collection_history_release_group", "release_group_id"),
         Index("ix_collection_history_user", "user_id", "created_at"),
         Index("ix_collection_history_action", "action", "created_at"),
     )

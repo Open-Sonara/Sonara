@@ -6,7 +6,18 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import Boolean, ForeignKey, Index, Integer, String, Text, func, text
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    ForeignKey,
+    Index,
+    Integer,
+    SmallInteger,
+    String,
+    Text,
+    func,
+    text,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -31,8 +42,19 @@ class SmartPlaylist(Base):
     matched: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
     refreshed_at: Mapped[datetime | None]
     error: Mapped[str | None] = mapped_column(Text)
+    # Phase 37 (Sonara Watch): a playlist Watch generates for one person (``release_radar``, ``new_releases``…), found
+    # and re-created by its key (one per person and key); its own refresh period (None: the refresh pass decides)
+    generator: Mapped[str | None] = mapped_column(String(32))
+    generated_for_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    refresh_hours: Mapped[int | None] = mapped_column(SmallInteger)
 
-    __table_args__ = (Index("ix_smart_playlists_dirty", "dirty"),)
+    __table_args__ = (
+        Index("ix_smart_playlists_dirty", "dirty"),
+        Index("uq_smart_playlists_generator", "generated_for_id", "generator", unique=True,
+              postgresql_where=text("generator IS NOT NULL")),
+        CheckConstraint("(generator IS NULL) = (generated_for_id IS NULL)", name="generator"),
+        CheckConstraint("refresh_hours IS NULL OR refresh_hours BETWEEN 1 AND 720", name="refresh_hours"),
+    )  # fmt: skip
 
 
 class Tag(UUIDPrimaryKey, Base):

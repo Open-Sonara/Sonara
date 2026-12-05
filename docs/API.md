@@ -3066,6 +3066,100 @@ All three read only what the person may see: content restrictions apply (a restr
 
 ---
 
+## Sonara Watch (Phase 37; `library.stream`, monitoring: `collections.use`)
+
+Sonara Watch follows artists, upcoming and new releases, labels, compositions, credits, channels, feeds, discovery searches and external playlists, and turns what it finds into a release calendar, reminders, Release Radar and the Discovery Inbox. It extends Sonara Collections (monitored artists are follows, monitored releases are `release_group` collections, the catalog is the shared `release_groups`), so the Collections monitoring routes keep their paths and keep working. Monitoring never deletes or replaces music, automatic acquisition stays opt-in and goes through the shared limiter and the authorized sources, and a server that never uses Watch makes no new provider requests. Dates keep their precision (`day`, `month`, `year`, `window`, `unknown`) and confidence (`official`, `catalog`, `unconfirmed`, `conflicting`); a date passing isn't availability and a catalog listing isn't a download source.
+
+Parts of Phase 37 that aren't built yet answer **`501 not_supported`** (`details.feature`); the web app lists only the pages that work. Other codes:
+
+| Code | Status | When |
+|------|--------|------|
+| `not_supported` | 501 | That part of Watch isn't built on this server yet. |
+| `conflict` | 409 | A per-person cap is reached (`details`: `{ limit, maximum }`, the `watch` setting that sets it), or the state doesn't allow it. |
+| `not_found` | 404 | Not yours, or hidden by your content restrictions (release groups and external recordings are filtered like the library). |
+| `forbidden` | 403 | Missing the permission below (`details.missing`). |
+
+Lists use cursor pagination (`{ items, next_cursor }`; cursors are opaque). Refreshes answer **202** with `{ job }` (a collection job of kind `watch_refresh`, `GET /collection-jobs/{id}`) or `{ refreshed_at }` when nothing had to wait. Responses never carry another person's follows, targets, reminders, inbox decisions, relevance reasons or listening signals, and never URLs to private APIs, file paths, tokens or signed links. External text (feed items, titles from providers) is plain text.
+
+### Who may do what
+
+- `library.stream`: following, your preferences, releases and their history, the calendar and upcoming list, reminders, calendar feeds, Release Radar and generated playlists, the Discovery Inbox, videos, activity, artist activity.
+- `collections.use`: monitoring (an artist's monitoring, monitored releases, monitoring targets), pausing, resuming and refreshing them, provider status, the enrollment preview, the effective profile and profile copies.
+- `imports.create`: external playlists (they are subscriptions).
+- `acquisition.manage`: the settings group `watch` and server-wide provider usage. Acquiring anything still needs the acquisition permissions it needs today; Watch never bypasses acquisition restrictions.
+
+### Overview, activity and preferences (WX)
+
+- `GET /watch/overview`: `{ metrics: { <key>: { available, value, … } }, unavailable, pages }`; metric keys `monitored_artists`, `upcoming_releases`, `releases_this_week`, `newly_discovered_recordings`, `pending_approvals`, `acquisition_opportunities`, `recently_completed_releases`, `temporary_quality_fallbacks`, `active_monitoring_jobs`, `provider_failures`, `deferred_jobs`, `monitoring_request_usage` (the `watch_dashboard` panel's widgets).
+- `GET /watch/activity?kind=&artist_id=&release_group_id=&since=&until=&limit=&cursor=`: your own history (`collection_history`, Watch and Collections actions) and catalog changes about what you follow or monitor, newest first.
+- `GET /watch/preferences` (implemented): your Watch preferences, defaults filled in. `PUT /watch/preferences` (implemented): fields left out keep their value; nested objects (`quiet_hours`, `radar`, `calendar`) are replaced whole. `{ regions: ["DE", …] (ISO 3166-1, at most 30), languages: ["de", …] (at most 20), reminders, reminder_offsets: [7, 1, 0] | null (days before; null: the server's), quiet_hours: { enabled, start: "22:00", end: "07:00" } (your time zone; defers webhooks and module delivery, never the in-app row), personalization, default_sort: chronological | relevance, default_profile_id (a monitoring profile you can see), radar: { enabled, size, age_days, refresh_hours, max_per_artist, explicit, owned_only, include_suggestions, exclude_played, snapshots, snapshot_weeks }, generated_playlists: { <key>: bool }, calendar: { view: month | week | agenda | timeline, week_starts: monday | sunday, show_provisional, include_videos, followed_only }, relevance_weights: { <factor>: 0–5 }, events: { <event>: bool } }`. Stored as `preferences.watch` (server-managed: `PUT /me/preferences` keeps it).
+
+### Following and monitoring (WE)
+
+- `GET /watch/artists?followed=&monitored=&paused=&q=&limit=&cursor=`: artists you follow or monitor, with their monitoring state (by name).
+- `POST /watch/artists` (201): `{ artist_id | musicbrainz_artist_id | provider + external_id, name (required outside the library), follow: true, monitor: MonitorIn | null }`. An artist outside the library can be followed and monitored; `monitor` needs `collections.use`. Caps: `watch.max_followed_artists_per_user` and Collections' monitoring caps.
+- `GET /watch/artists/{follow_id}`, `PATCH /watch/artists/{follow_id}`: `{ followed, notify, monitoring: MonitorPatch }` (`monitoring.mode` `disabled` stops monitoring; the follow stays). `DELETE /watch/artists/{follow_id}` (204): stop following and monitoring; nothing acquired is removed.
+- `POST /watch/artists/{follow_id}/pause` · `/resume` (`collections.use`): nothing is checked or notified while paused; nothing is removed. `POST /watch/artists/{follow_id}/refresh` (202): soon, within the request budget.
+- `POST /watch/releases/{release_group_id}/monitor` (201, `collections.use`): monitor a release group, owned or not (a `release_group` collection; body as `ReleaseMonitorIn`); `DELETE` (204); `POST …/pause`, `…/resume`, `…/refresh` (202).
+- `GET /watch/providers` (`collections.use`): each catalog provider's capabilities, what it can't do and why, health, today's requests against its cap, errors, throttling and blocks.
+- `GET /watch/provider-usage?days=7` (`acquisition.manage`): monitoring requests per provider and day.
+- `GET /watch/enrollment/candidates?limit=` (`collections.use`): who automatic enrollment would enroll or propose for you, and why (a preview; nothing changes).
+
+### Releases (WR)
+
+- `GET /watch/releases?lifecycle=&upcoming=&confirmed=&primary_type=&secondary_type=&followed=&monitored=&owned=&missing=&artist_id=&musicbrainz_artist_id=&album_id=&label=&genre=&date_from=&date_to=&q=&sort=date|-date|title|changed&limit=&cursor=`: release groups you may see, each a release summary (`release_group_id`, `title`, artist, `primary_type`, `secondary_types`, `date` as the catalog gives it, `date_precision`, `date_confidence`, `release_timezone`, `lifecycle`, `lifecycle_changed_at`, `announced_at`, `released_at`, `checked_at`, `genres`, `album_id`, `artwork_url`, and for you `followed`, `monitored`, `owned`). `album_id` finds the release group of a local album.
+- `GET /watch/releases/{id}`: `{ summary, editions, sources, date_history, changes, tracks, completion, collection_id, acquisition, quality, storage, regions }` (sections another part owns are null until it's built).
+- `GET /watch/releases/{id}/history`: `{ dates: [DateChange] (oldest first), changes: [ChangeEvent] (newest first) }`.
+- `GET /watch/releases/{id}/availability`: `{ items: [{ region, state, available_from, providers, edition_ids, preferred }] }`, your regions first; regions nobody stated aren't listed (unknown).
+- Lifecycle: `unconfirmed`, `announced`, `scheduled`, `pre_release`, `partially_released`, `released`, `available`, `delayed`, `cancelled`, `withdrawn`, `unavailable`, `archived` (catalog level; whether you acquired or completed a release is derived, never stored on the shared row).
+
+### Monitoring targets (WS)
+
+- `GET /watch/target-kinds`: each kind (`label`, `composition`, `credit_role`, `channel`, `feed`, `search`, `module`) and each installed module target type: available or why not, your count and the cap.
+- `GET /watch/targets?kind=&state=active|paused|archived&q=&limit=&cursor=`, `POST /watch/targets` (201): `{ kind, subject: {…kind-specific}, filters: {…}, name, module_type (kind module only: "<module id>:<type>"), profile_id, overrides, monitoring (default future), acquisition_mode (default disabled), priority (−100–100) }`. Caps per kind (`watch.max_<kind>s_per_user`) and in total (`watch.max_targets_per_user`).
+- `GET` / `PATCH` / `DELETE /watch/targets/{id}` (delete archives; nothing acquired is removed), `POST /watch/targets/{id}/pause` · `/resume`, `POST /watch/targets/{id}/refresh` (202), `GET /watch/targets/{id}/matches?limit=&cursor=` (change events the target found, newest first).
+- `GET /watch/artist-activity?artist_id=|musicbrainz_artist_id=` (`library.stream`): an artist's releases, appearances on other releases (compilations apart) and collaborators, from stored data.
+
+### Videos and external playlists (WM)
+
+- `GET /watch/videos?kind=&state=&artist_id=&limit=&cursor=`: music videos discovered for what you monitor (newest discovery first; videos have no reliable release dates).
+- `POST /watch/videos/{id}/action`: `{ action: link | unlink | wishlist | acquire | dismiss, params }` (acquiring needs the video permissions).
+- `GET /watch/playlists/external?limit=&cursor=` (`imports.create`): your playlist subscriptions with their last changes. `PATCH /watch/playlists/external/{subscription_id}`: `{ notify_changes, acquisition_mode: none | manual_approval | wishlist | automatic, discovery_playlist, playlist_id }`. `GET /watch/playlists/external/{subscription_id}/changes?limit=&cursor=`: per sync, what was added, removed, reordered, newly available, changed in metadata or replaced. Removals there never delete your music.
+
+### Calendar, reminders and calendar feeds (WN)
+
+- `GET /watch/upcoming?days=90&followed=&monitored=&genre=&label=&primary_type=&confirmed=&artist_id=&limit=`: upcoming releases, soonest first (provisional dates after the dated ones of their period). The old `GET /releases/upcoming` returns the same query.
+- `GET /watch/calendar?start=&end=&followed=&monitored=&genre=&label=&primary_type=&confirmed=&acquired=&missing=&videos=&artist_id=`: `{ start, end, timezone, days: [{ day, releases, videos }], bands: [{ precision, label: "Sometime in May 2026", releases }], local_only }` (inclusive, in your time zone; at most 400 days, else 422).
+- `GET /watch/reminders?state=&release_group_id=`, `POST /watch/reminders` (201): `{ release_group_id, offsets: [days before] | null }` (your defaults when null; only day-precise dates get dated reminders), `DELETE /watch/reminders/{id}` (204).
+- `GET /watch/calendar-feeds`, `POST /watch/calendar-feeds` (201): `{ name, filters }` → the feed with `token` and `url` (in this answer only), `DELETE /watch/calendar-feeds/{id}` (204: revoked at once). Cap `watch.max_calendar_feeds_per_user`; off with `watch.calendar_feeds_enabled` false and in demo mode.
+- `GET /public/calendar/{token}.ics` (no session; the public limiter): `text/calendar` all-day events of releases with a known day (UID per release group, SEQUENCE bumped on date changes); no artwork and no stream, download or storage links. Unknown and revoked tokens answer 404 alike.
+
+### Release Radar, generated playlists and the Discovery Inbox (WD)
+
+- `GET /watch/radar`: your Release Radar (a smart playlist with generator `release_radar`, off until you turn it on in your preferences) and, beside it, what isn't in your library yet. `POST /watch/radar/refresh`. `GET /watch/radar/snapshots`: weekly snapshots you kept, newest first.
+- `GET /watch/playlists/generated`: the playlists Watch can keep for you (`release_radar`, `new_releases`, `followed_artists`, `monitored_artists`, `this_week`, `this_month`, `recently_added_releases`, `new_covers`, `new_remixes`, `new_nightcore`, `newly_available_originals`, `newly_completed_albums`, `older_discoveries`, `unplayed_new_music`) and whether they're on. `PUT /watch/playlists/generated/{key}`: `{ enabled, keep: true (turning off keeps it as an ordinary smart playlist), refresh_hours }`. `POST /watch/playlists/generated/{key}/refresh`.
+- `GET /watch/discoveries?kind=&state=open|snoozed|dismissed|ignored|done|all&sort=chronological|relevance&since=&artist_id=&q=&limit=&cursor=`: `{ items, next_cursor, counts, unavailable }`. An item: `{ item_key, kind, title, subtitle, source, observed_at, reasons: [{ code, text }], actions, playable, release_group_id, artist_id, musicbrainz_artist_id, track_id, external_recording_id, music_video_id, target_id, collection_id, missing_recording_id, change_event_id, score, state, snooze_until, details }`. Kinds: `announcement`, `new_release`, `catalog_addition`, `older_release`, `upcoming`, `collaboration`, `artist_proposal`, `alternative_version`, `search_match`, `label_release`, `music_video`, `playlist_change`, `acquisition_opportunity`, `approval`, `monitoring_issue`. Reasons are yours only.
+- `GET /watch/discoveries/{item_key}` (the key percent-encoded), `POST /watch/discoveries/{item_key}/approve` (`{ params }`), `…/dismiss`, `…/snooze` (`{ until }`), `…/ignore`, `…/done`, `…/restore`. `POST /watch/discoveries/actions`: `{ item_keys (≤ 100), action, params, snooze_until }` → which were done and which failed, and why.
+
+### Monitoring profiles (WP)
+
+Monitoring profiles are collection profiles (`/collection-profiles`). Effective settings resolve, most specific first: the target's or follow's overrides → their profile → the collection's profile → your default monitoring profile (`preferences.watch.default_profile_id`) → library defaults → the server's; administrator limits apply last.
+- `GET /collection-profiles/effective?follow_id=|target_id=|collection_id=` (`collections.use`): each setting with its value, where it comes from and whether a limit applied.
+- `POST /collection-profiles/{id}/copy` (201): `{ name }`, your own copy of a profile you can see (official ones included) to edit.
+
+### Events
+
+- Hook events (modules, event webhooks, Flow triggers, group "Watch"). System scope (shared catalog; people also need `collections.use`; modules `library:read`): `watch.release_date_changed`, `watch.release_delayed`, `watch.release_cancelled`, `watch.release_available`, `watch.catalog_changed`, `watch.collaboration_discovered`, `watch.music_video_discovered`, `watch.monitoring_failed`, `watch.quota_reached`. User scope (to the person concerned only): `watch.monitoring_paused`, `watch.monitoring_resumed`, `watch.release_approaching`, `watch.release_due`, `watch.discovery_matched`, `watch.playlist_changed`. Payloads carry ids, names, dates and states, never URLs, paths, tokens or listening data. The existing `artist.followed`, `artist.monitoring_enabled`, `artist.monitoring_disabled`, `release.discovered` (the announcement), `release.edition_discovered`, `artist.discography_updated` and `album.completed` stay.
+- Real-time (`/ws`, `/events`), channel `watch` (`library.stream`; API keys `library:read`), to the people concerned only: `watch.progress` (`{ job_id, kind, state, progress }`, throttled), `watch.release_changed` (`{ release_group_ids, count, change }`, batched per pass), `watch.discoveries_changed` (`{ count, kinds }`), `watch.reminder_due`, `watch.monitoring_changed`, `watch.radar_updated`. They are hints to refetch; after a reconnect, refetch the REST state.
+- Notifications: category `watch` (`library.stream`, digest-capable; the server default is `watch.digest_frequency`): release announced, date changed, delayed, cancelled, release day, out, reminders, discoveries, collaborations, music videos, playlist changes and monitoring problems, each once per person (`watch_notification_ledger`). Email and Web Push are available through a notification module.
+- API keys: `/watch/*` is `library:read` / `library:write`, like the library.
+
+### Settings group `watch` (`acquisition.manage`)
+
+`GET` / `PUT /settings/watch` (new knobs; monitoring's existing caps stay in `collections`): `{ "batch_detection": true, "batch_detection_days": 30, "provider_requests_per_day": { "musicbrainz": 2000, "deezer": 2000, "listenbrainz": 24 } (under the total collections.catalog_requests_per_day), "interval_due_hours": 4, "due_window_days": 3, "interval_near_hours": 24, "near_days": 30, "interval_far_hours": 168, "active_days": 180, "interval_inactive_hours": 336, "jitter_pct": 15, "backoff_min_minutes": 60, "backoff_max_hours": 168, "release_retry_hours": [1, 6, 24, 72], "max_followed_artists_per_user": 500, "max_targets_per_user": 100, "max_compositions_per_user": 50, "max_labels_per_user": 25, "max_credit_targets_per_user": 10, "max_searches_per_user": 10, "max_feeds_per_user": 25, "max_channels_per_user": 25, "max_module_targets_per_user": 25, "max_discoveries_per_refresh": 50, "search_results_per_run": 25, "search_min_interval_hours": 24, "feed_interval_minutes": 360, "channel_feeds_enabled": true, "enrollment_confirm_over": 10, "calendar_feeds_enabled": true, "max_calendar_feeds_per_user": 5, "reminder_offsets_days": [7, 1, 0], "radar_refresh_hours": 24, "radar_size": 50, "radar_age_days": 14, "snapshot_keep_weeks": 8, "digest_frequency": "daily", "change_events_days": 400, "ledger_days": 400, "inbox_state_days": 365, "usage_days": 90 }`. Schedules (`/settings/schedules`): `watch.detect` (daily; with monitoring and batched detection on), `watch.targets` (10 min), `watch.reminders` (10 min), `watch.digest` (hourly), `watch.radar` (hourly), `watch.cleanup` (daily); each pass skips cheaply while nothing uses it. `collections.history_days` now defaults to 400.
+
+---
+
 ## Planned endpoints
 
 | Area | Endpoints | Phase |

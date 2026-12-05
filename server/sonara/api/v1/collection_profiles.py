@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, Response, status
 from sonara.api.deps import DB, require
 from sonara.models import CollectionProfile, User
 from sonara.schemas.collections import PortableIn, ProfileApplyIn, ProfileIn, ProfilePatch
+from sonara.schemas.watch import WatchProfileCopyIn
 from sonara.services.collections import profiles
 
 router = APIRouter(prefix="/collection-profiles", tags=["collections"])
@@ -33,6 +34,19 @@ def profiles_options(db: DB, user: Member) -> dict[str, Any]:
     return profiles.options(db, user)
 
 
+@router.get("/effective")
+def profiles_effective(db: DB, user: Member, follow_id: uuid.UUID | None = None, target_id: uuid.UUID | None = None,
+                       collection_id: uuid.UUID | None = None) -> dict[str, Any]:  # fmt: skip
+    """Sonara Watch (Phase 37, WP): the effective monitoring settings of one of your follows, targets or
+    collections, each with where it comes from (target, follow, profile, your default, library, server) and the
+    administrator limits that applied."""
+    from sonara.services.watch import profiles as watch_profiles
+
+    return watch_profiles.explain(
+        db, user, follow_id=follow_id, target_id=target_id, collection_id=collection_id
+    )
+
+
 @router.post("", status_code=status.HTTP_201_CREATED)
 def profiles_create(body: ProfileIn, db: DB, user: Member) -> dict[str, Any]:
     return _full(db, user, profiles.create(db, user, body.model_dump()))
@@ -48,6 +62,14 @@ def profiles_import(body: PortableIn, db: DB, user: Member) -> dict[str, Any]:
 @router.get("/{profile_id}")
 def profiles_get(profile_id: uuid.UUID, db: DB, user: Member) -> dict[str, Any]:
     return profiles.get(db, user, profile_id)
+
+
+@router.post("/{profile_id}/copy", status_code=status.HTTP_201_CREATED)
+def profiles_copy(profile_id: uuid.UUID, body: WatchProfileCopyIn, db: DB, user: Member) -> dict[str, Any]:
+    """Sonara Watch (Phase 37, WP): your own copy of a profile you can see (official ones included), to edit."""
+    from sonara.services.watch import profiles as watch_profiles
+
+    return _full(db, user, watch_profiles.copy(db, user, profile_id, name=body.name))
 
 
 @router.patch("/{profile_id}")

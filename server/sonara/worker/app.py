@@ -31,7 +31,12 @@ def create_celery() -> Celery:
     app = Celery(
         "sonara",
         broker=settings.redis_url,
-        include=["sonara.worker.tasks", "sonara.worker.tasks_collections", "sonara.worker.tasks_quality"],
+        include=[
+            "sonara.worker.tasks",
+            "sonara.worker.tasks_collections",
+            "sonara.worker.tasks_quality",
+            "sonara.worker.tasks_watch",
+        ],
     )
     app.conf.update(
         task_default_queue="default",

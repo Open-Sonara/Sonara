@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { AudioWaveform, BarChart3, Gift, History, Library, LibraryBig, LogOut, Settings, ShieldCheck, SlidersHorizontal, Sparkles, Tags, UserRound, Workflow, Wrench } from "lucide-react";
+import { AudioWaveform, BarChart3, Gift, History, Library, LibraryBig, LogOut, Radar, Settings, ShieldCheck, SlidersHorizontal, Sparkles, Tags, UserRound, Workflow, Wrench } from "lucide-react";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import {
   DropdownMenu,
@@ -31,6 +31,8 @@ const LIBRARY_PAGES: { href: string; label: string; icon: typeof Library; permis
   { href: "/collections", label: "Collections", icon: LibraryBig, permission: "collections.use" },
   // Phase 36: Sonara Quality (pinnable as the page destination "quality")
   { href: "/quality", label: "Quality", icon: AudioWaveform, permission: "quality.use" },
+  // Phase 37: Sonara Watch (pinnable as the page destination "watch")
+  { href: "/watch", label: "Watch", icon: Radar, permission: "library.stream" },
 ];
 
 const MANAGEMENT: Permission[] = ["imports.create", "acquisition.request", "library.manage", "metadata.edit"];

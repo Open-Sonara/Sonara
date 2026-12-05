@@ -1,4 +1,5 @@
-"""Re-keying Collections' references when tracks, albums or artists are merged (trap T6).
+"""Re-keying Collections' (and Sonara Watch's) references when tracks, albums, artists or compositions are merged
+(trap T6, WC23).
 
 Duplicate merges (``library.duplicates.merge_track_into``) and the metadata editor's album and artist merges move
 references by an explicit list of statements and then delete the source row. These functions are called from those
@@ -36,6 +37,8 @@ _TRACK = (
     " CAST(:t AS text) AND d.track_id = m.track_id)",
     # The target's identity may have changed: the batched reconcile checks it again.
     "UPDATE tracks SET collections_checked_at = NULL WHERE id = :t",
+    # Phase 37 (Sonara Watch): change events about the source track
+    "UPDATE catalog_change_events SET track_id = :t WHERE track_id = :s",
 )
 _ALBUM = (
     # An owned album is at most one edition: the target keeps its own; otherwise the source's edition moves.
@@ -56,6 +59,17 @@ _ARTIST = (
     "UPDATE missing_recordings SET artist_id = :t WHERE artist_id = :s",
     # follows of the source keep pointing at the artist (monitoring needs its identity)
     "UPDATE followed_artists SET artist_id = :t WHERE artist_id = :s",
+    # Phase 37 (Sonara Watch): change events and monitoring targets (credit roles) about the source artist
+    "UPDATE catalog_change_events SET artist_id = :t WHERE artist_id = :s",
+    "UPDATE monitoring_targets SET artist_id = :t WHERE artist_id = :s",
+)
+_COMPOSITION = (
+    # Phase 37 (Sonara Watch): a person watching both compositions keeps the target's target; a target keyed by the
+    # local composition id ("local", "work", <id>) follows it
+    "DELETE FROM monitoring_targets s USING monitoring_targets d WHERE s.composition_id = :s AND d.composition_id = :t"
+    " AND d.user_id = s.user_id AND d.kind = s.kind",
+    "UPDATE monitoring_targets SET composition_id = :t, ref_external_id = CASE WHEN ref_provider = 'local'"
+    " THEN CAST(:t AS text) ELSE ref_external_id END WHERE composition_id = :s",
 )
 
 
@@ -78,3 +92,9 @@ def on_album_merge(db: Session, source_id: uuid.UUID, target_id: uuid.UUID) -> N
 def on_artist_merge(db: Session, source_id: uuid.UUID, target_id: uuid.UUID) -> None:
     """Artist ``source`` is about to be merged into ``target`` and deleted."""
     _run(db, _ARTIST, source_id, target_id)
+
+
+def on_composition_merge(db: Session, source_id: uuid.UUID, target_id: uuid.UUID) -> None:
+    """Composition ``source`` is about to be merged into ``target`` and deleted (Sonara Watch's composition
+    targets)."""
+    _run(db, _COMPOSITION, source_id, target_id)

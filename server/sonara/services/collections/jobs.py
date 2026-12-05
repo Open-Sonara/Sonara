@@ -63,7 +63,7 @@ def handler(kind: str) -> Callable[[Handler], Handler]:
 
 # Who registers which kind: scan (requirements, B1), refresh (refresh, B2), reconcile (missing, B3), preview
 # (preview, B3), complete (acquire, B3), replicate (storage, B4), report, cleanup_preview, cleanup (lifecycle, B5),
-# import, export (portable, B5).
+# import, export (portable, B5); watch_refresh, watch_preview, watch_report (services/watch/jobs.py, Phase 37).
 def _load_handlers() -> None:
     """Import the modules that register handlers (each builder's module registers its kinds at import)."""
     from sonara.services.collections import (  # noqa: F401 - imported for their @handler registrations
@@ -76,6 +76,7 @@ def _load_handlers() -> None:
         requirements,
         storage,
     )
+    from sonara.services.watch import jobs as watch_jobs  # noqa: F401 - Sonara Watch's kinds (Phase 37)
 
 
 def create(db: Session, kind: str, *, collection: Collection | None, user: User | None,

@@ -59,6 +59,13 @@ from sonara.api.v1 import (
     users,
     versions,
     videos,
+    watch,
+    watch_calendar,
+    watch_discovery,
+    watch_engine,
+    watch_media,
+    watch_releases,
+    watch_targets,
     workspace,
 )
 
@@ -126,6 +133,15 @@ for module in (
     quality_lifecycle,
     quality_streaming,
     quality_automation,
+    # Phase 37 (Sonara Watch): one router per area under /watch (foundation + WX, WE, WR, WS, WM, WN, WD); profile
+    # copies stay on /collection-profiles and the calendar feed on /public
+    watch,
+    watch_engine,
+    watch_releases,
+    watch_targets,
+    watch_media,
+    watch_calendar,
+    watch_discovery,
 ):
     router.include_router(module.router)
 router.include_router(storage_jobs.tracks_router)

@@ -88,6 +88,7 @@ def describe() -> dict[str, Any]:
             "get_release_group",
             "get_release",
             "get_upcoming_releases",
+            "watch_check",
         ],
         "music_videos": {
             "operation": "get_music_videos",
@@ -387,6 +388,34 @@ def describe() -> dict[str, Any]:
                 "origin": "module",
                 "confirmed_from": "the type_auto_confirm setting (0.8 by default); below it a suggestion",
             },
+        },
+        # Sonara Watch (Phase 37): monitoring target types a module adds (manifest "watch_targets"; permission
+        # watch:targets, provider capability watch_targets). Sonara calls watch_check for due targets inside Watch's
+        # request budget (one request of the module's provider each) and stores the items as plain text.
+        "watch_targets": {
+            "needs": mf.WATCH_TARGETS_PERMISSION,
+            "capability": mf.WATCH_TARGETS_CAPABILITY,
+            "operation": "watch_check",
+            "keys": list(mf.WATCH_TARGET_KEYS),
+            "key_pattern": mf.WATCH_TARGET_KEY,
+            "field_types": _literal(mf.ConfigField, "type"),
+            "max_types": mf.MAX_WATCH_TARGETS,
+            "max_fields": mf.MAX_WATCH_TARGET_FIELDS,
+            "interval_minutes": {
+                "minimum": mf.WATCH_INTERVAL_MINUTES[0],
+                "maximum": mf.WATCH_INTERVAL_MINUTES[1],
+                "default": mf.WATCH_INTERVAL_MINUTES[2],
+            },
+            "request_fields": ["type", "filters", "since", "cursor"],
+            "response_fields": ["items", "cursor"],
+            "item_fields": list(mf.WATCH_ITEM_FIELDS),
+            "item_kinds": list(mf.WATCH_ITEM_KINDS),
+            "max_items": mf.MAX_WATCH_ITEMS,
+            "target_kind": "module",
+            "module_type": "<module id>:<key>",
+            "text": "titles and names are kept as plain text (markup removed, lengths capped); url must be https and is "
+            "shown as the item's source, never fetched or followed; nothing in an item is executed",
+            "privacy": "requests carry the target's settings only, never who watches it",
         },
         "block_types": [_literal(b, "type")[0] for b in blocks],
         "badge_tones": _literal(ext.Badge, "tone"),

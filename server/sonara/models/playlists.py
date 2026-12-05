@@ -65,7 +65,8 @@ class Playlist(UUIDPrimaryKey, Timestamps, Base):
     __table_args__ = (
         Index("ix_playlists_owner", "owner_id", "folder_id", "position"),
         Index("ix_playlists_visibility", "visibility"),
-        CheckConstraint("kind IN ('custom', 'smart', 'imported', 'source_managed')", name="kind"),
+        # snapshot (Phase 37): a dated copy of a generated playlist (the Release Radar archive)
+        CheckConstraint("kind IN ('custom', 'smart', 'imported', 'source_managed', 'snapshot')", name="kind"),
         CheckConstraint("visibility IN ('private', 'shared', 'authenticated')", name="visibility"),
     )
 

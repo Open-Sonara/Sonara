@@ -165,6 +165,7 @@ T, N, B, D, L, BY = "text", "number", "boolean", "date", "list", "bytes"
 LIBRARY, ACQUISITION, PLAYBACK, USER, SYSTEM = "Library", "Acquisition", "Playback", "User", "System"
 COLLECTIONS = "Collections"  # Phase 35
 QUALITY = "Quality"  # Phase 36
+WATCH = "Watch"  # Phase 37
 
 for _event, _label, _group, _payload, _description in (
     # Library
@@ -556,6 +557,70 @@ for _event, _label, _group, _payload, _description in (
     ("quality.rollback_completed", "Previous asset restored", QUALITY,
      {"track_id": T, "quality_job_id": T, "audio_file_id": T, "previous_audio_file_id": T, "backup_id": T},
      "A recording's previous asset was brought back from its backup and is preferred again."),
+    # Phase 37 (Sonara Watch). Shared catalog events fire once however many people monitor the release; dates keep
+    # their precision (YYYY, YYYY-MM or YYYY-MM-DD) and confidence (official, catalog, unconfirmed, conflicting).
+    ("watch.release_date_changed", "Release date changed", WATCH,
+     {"release_group_id": T, "title": T, "artist_id": T, "musicbrainz_artist_id": T, "old_date": T, "new_date": T,
+      "old_precision": T, "new_precision": T, "confidence": T, "provider": T},
+     "A catalog changed the expected date of a release (earlier, later or more precise). Both dates stay in the "
+     "release's date history."),
+    ("watch.release_delayed", "Release delayed", WATCH,
+     {"release_group_id": T, "title": T, "artist_id": T, "musicbrainz_artist_id": T, "old_date": T, "new_date": T,
+      "old_precision": T, "new_precision": T, "confidence": T, "provider": T},
+     "A release's expected date moved later."),
+    ("watch.release_cancelled", "Release cancelled or withdrawn", WATCH,
+     {"release_group_id": T, "title": T, "artist_id": T, "musicbrainz_artist_id": T, "previous_lifecycle": T,
+      "lifecycle": T, "provider": T},
+     "A release was cancelled or withdrawn (lifecycle cancelled or withdrawn). Music already in the library stays."),
+    ("watch.release_available", "Release out", WATCH,
+     {"release_group_id": T, "title": T, "artist_id": T, "musicbrainz_artist_id": T, "lifecycle": T,
+      "release_date": T, "date_precision": T, "provider": T},
+     "A release became released (its day began) or available (a catalog lists its tracklist). A catalog listing "
+     "isn't a download source: acquisition still searches authorized sources."),
+    ("watch.catalog_changed", "Catalog changed", WATCH,
+     {"change_event_id": T, "change_type": T, "subject_kind": T, "field": T, "release_group_id": T,
+      "edition_id": T, "artist_id": T, "musicbrainz_artist_id": T, "provider": T, "confidence": T,
+      "is_new_release": B},
+     "Something changed in the catalog of what people monitor: an addition, update, removal, correction, an "
+     "announcement from a feed (confidence unconfirmed), or a newly found older release (is_new_release false)."),
+    ("watch.collaboration_discovered", "Collaboration discovered", WATCH,
+     {"change_event_id": T, "artist_id": T, "musicbrainz_artist_id": T, "collaborator_musicbrainz_artist_id": T,
+      "collaborator": T, "role": T, "release_group_id": T, "title": T},
+     "A monitored artist appears on someone else's release (featured, joint, producer, songwriter or remixer)."),
+    ("watch.music_video_discovered", "Music video discovered", WATCH,
+     {"change_event_id": T, "music_video_id": T, "artist_id": T, "track_id": T, "kind": T, "title": T,
+      "provider": T},
+     "A music video of a monitored artist or watched channel was found (videos have no reliable release dates: "
+     "they're dated when found)."),
+    ("watch.monitoring_failed", "Monitoring check failed", WATCH,
+     {"provider": T, "reference_kind": T, "reference_id": T, "failures": N, "error_code": T, "next_attempt_at": D},
+     "A provider kept failing for something monitored; Sonara keeps the last verified state and tries again later."),
+    ("watch.quota_reached", "Monitoring budget reached", WATCH,
+     {"quota": T, "provider": T, "limit": N, "used": N, "deferred": N, "resets_at": D},
+     "A monitoring budget ran out (a provider's daily requests, the catalog total, discoveries per refresh): the "
+     "rest waits for the next run. At most once a day per budget."),
+    ("watch.monitoring_paused", "Your monitoring paused", WATCH,
+     {"followed_artist_id": T, "target_id": T, "artist_id": T, "musicbrainz_artist_id": T, "name": T, "reason": T},
+     "You paused monitoring an artist or target (reason person), or it was paused because you're over the server's "
+     "limit (reason cap). Nothing was removed."),
+    ("watch.monitoring_resumed", "Your monitoring resumed", WATCH,
+     {"followed_artist_id": T, "target_id": T, "artist_id": T, "musicbrainz_artist_id": T, "name": T},
+     "Monitoring of an artist or target you paused (or that was over the limit) runs again."),
+    ("watch.release_approaching", "Release coming up", WATCH,
+     {"release_group_id": T, "reminder_id": T, "title": T, "artist_id": T, "release_date": T,
+      "date_precision": T, "days_before": N},
+     "One of your release reminders is due (days_before days ahead; only releases with a day date get these)."),
+    ("watch.release_due", "Release day", WATCH,
+     {"release_group_id": T, "reminder_id": T, "title": T, "artist_id": T, "release_date": T},
+     "A release you're reminded of comes out today where you are."),
+    ("watch.discovery_matched", "Discovery search match", WATCH,
+     {"target_id": T, "target_kind": T, "item_key": T, "release_group_id": T, "external_recording_id": T,
+      "music_video_id": T, "title": T, "confidence": N},
+     "One of your monitoring targets (a discovery search, a label, a composition…) found something new for you."),
+    ("watch.playlist_changed", "External playlist changed", WATCH,
+     {"subscription_id": T, "playlist_id": T, "sync_run_id": T, "added": N, "removed": N, "reordered": N,
+      "metadata_changed": N, "replaced": N, "newly_available": N},
+     "An external playlist you watch changed. Removals there never delete your music."),
 ):  # fmt: skip
     describe_event(_event, _label, _group, _payload, _description, resolves=_event != "track.removed")
 

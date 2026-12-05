@@ -176,6 +176,11 @@
       "scopes": [
         "versions:write"
       ]
+    },
+    "watch:targets": {
+      "description": "Add its own kinds of monitoring targets to Sonara Watch (the manifest's watch_targets): Sonara sends a target's settings (never who watches it) to the module's watch_check call within Watch's request budget, and keeps what comes back as plain text.",
+      "sonara_permissions": [],
+      "scopes": []
     }
   },
   "events": {
@@ -622,6 +627,66 @@
     "quality.rollback_completed": {
       "scope": "system",
       "needs": "library:read"
+    },
+    "watch.release_date_changed": {
+      "scope": "system",
+      "needs": "library:read"
+    },
+    "watch.release_delayed": {
+      "scope": "system",
+      "needs": "library:read"
+    },
+    "watch.release_cancelled": {
+      "scope": "system",
+      "needs": "library:read"
+    },
+    "watch.release_available": {
+      "scope": "system",
+      "needs": "library:read"
+    },
+    "watch.catalog_changed": {
+      "scope": "system",
+      "needs": "library:read"
+    },
+    "watch.collaboration_discovered": {
+      "scope": "system",
+      "needs": "library:read"
+    },
+    "watch.music_video_discovered": {
+      "scope": "system",
+      "needs": "library:read"
+    },
+    "watch.monitoring_failed": {
+      "scope": "system",
+      "needs": "library:read"
+    },
+    "watch.quota_reached": {
+      "scope": "system",
+      "needs": "library:read"
+    },
+    "watch.monitoring_paused": {
+      "scope": "user",
+      "needs": "library:read"
+    },
+    "watch.monitoring_resumed": {
+      "scope": "user",
+      "needs": "library:read"
+    },
+    "watch.release_approaching": {
+      "scope": "user",
+      "needs": "library:read"
+    },
+    "watch.release_due": {
+      "scope": "user",
+      "needs": "library:read"
+    },
+    "watch.discovery_matched": {
+      "scope": "user",
+      "needs": "library:read"
+    },
+    "watch.playlist_changed": {
+      "scope": "user",
+      "needs": "library:read"
     }
   },
   "capabilities": {
@@ -708,7 +773,14 @@
     "artist_discography",
     "release_groups",
     "release_tracklists",
-    "upcoming_releases"
+    "upcoming_releases",
+    "catalog_changes",
+    "release_availability",
+    "regional_availability",
+    "event_notifications",
+    "label_releases",
+    "catalog_search",
+    "watch_targets"
   ],
   "provider_operations": [
     "search_tracks",
@@ -725,7 +797,8 @@
     "get_artist_discography",
     "get_release_group",
     "get_release",
-    "get_upcoming_releases"
+    "get_upcoming_releases",
+    "watch_check"
   ],
   "music_videos": {
     "operation": "get_music_videos",
@@ -1096,7 +1169,8 @@
       "download": "downloads:read",
       "workspace": "library:read",
       "collection": "library:read",
-      "quality": "library:read"
+      "quality": "library:read",
+      "watch": "library:read"
     },
     "module_channels": {
       "playback": "playback:read",
@@ -1649,6 +1723,68 @@
       "origin": "module",
       "confirmed_from": "the type_auto_confirm setting (0.8 by default); below it a suggestion"
     }
+  },
+  "watch_targets": {
+    "needs": "watch:targets",
+    "capability": "watch_targets",
+    "operation": "watch_check",
+    "keys": [
+      "key",
+      "label",
+      "description",
+      "fields",
+      "min_interval_minutes"
+    ],
+    "key_pattern": "^[a-z][a-z0-9_]{1,31}$",
+    "field_types": [
+      "string",
+      "integer",
+      "number",
+      "boolean"
+    ],
+    "max_types": 10,
+    "max_fields": 10,
+    "interval_minutes": {
+      "minimum": 60,
+      "maximum": 10080,
+      "default": 360
+    },
+    "request_fields": [
+      "type",
+      "filters",
+      "since",
+      "cursor"
+    ],
+    "response_fields": [
+      "items",
+      "cursor"
+    ],
+    "item_fields": [
+      "id",
+      "kind",
+      "title",
+      "artist",
+      "release_title",
+      "release_date",
+      "published_at",
+      "musicbrainz_artist_id",
+      "musicbrainz_release_group_id",
+      "isrc",
+      "url",
+      "confidence"
+    ],
+    "item_kinds": [
+      "release",
+      "recording",
+      "video",
+      "announcement",
+      "event"
+    ],
+    "max_items": 25,
+    "target_kind": "module",
+    "module_type": "<module id>:<key>",
+    "text": "titles and names are kept as plain text (markup removed, lengths capped); url must be https and is shown as the item's source, never fetched or followed; nothing in an item is executed",
+    "privacy": "requests carry the target's settings only, never who watches it"
   },
   "block_types": [
     "heading",

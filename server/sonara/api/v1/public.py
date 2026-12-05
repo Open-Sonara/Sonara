@@ -99,6 +99,19 @@ def _cors(response: Response, widget: Any, origin: str | None) -> None:
         response.headers["Vary"] = "Origin"
 
 
+@router.get("/calendar/{token}.ics")
+def calendar_feed(token: str, db: DB, limiter: Limiter, ip: ClientIP) -> Response:
+    """Sonara Watch (Phase 37, WN): a person's private release calendar (all-day events of releases with a known
+    day; no artwork and no stream, download or storage links). Unknown and revoked tokens answer 404 alike."""
+    _limit(limiter, ip, "calendar")
+    from sonara.services.watch import calendar_feeds
+
+    body = calendar_feeds.ics(db, token)
+    return Response(body, media_type="text/calendar; charset=utf-8",
+                    headers={"Cache-Control": "private, max-age=900", "X-Content-Type-Options": "nosniff",
+                             "Referrer-Policy": "no-referrer"})  # fmt: skip
+
+
 @router.get("/widgets/{token}.json")
 def widget_json(token: str, request: Request, db: DB, limiter: Limiter, ip: ClientIP) -> JSONResponse:
     _limit(limiter, ip, "widget")

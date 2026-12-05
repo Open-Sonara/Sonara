@@ -113,13 +113,18 @@ def get_activity(db: DB, user: CurrentUser) -> ActivityOut:
     return ActivityOut.model_validate(activity.summary(db, user))
 
 
+# Preference keys other endpoints own; PUT /me/preferences keeps what's stored for them (a stale copy can't clobber
+# them): PUT /me/module-sharing, search history, PUT /me/collection-preferences and digest frequencies (Phase 35),
+# Quality's personal profile and notification choices (Phase 36, WX14), PUT /watch/preferences (Phase 37).
 SERVER_MANAGED = (
     "modules",
     "recent_searches",
     "collections",
     "notification_frequency",
-)  # PUT /me/module-sharing,
-# search history, PUT /me/collection-preferences (Phase 35, B2)
+    "quality",
+    "quality_notifications",
+    "watch",
+)
 
 
 @router.get("/preferences", response_model=PreferencesOut)

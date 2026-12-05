@@ -42,10 +42,13 @@ TYPES = (
     # candidates and the review queue, backups (services/quality/events.py)
     "quality.progress", "quality.job_updated", "quality.status_changed", "quality.candidates_changed",
     "quality.review_changed", "quality.backup_updated",
+    # Phase 37 (Sonara Watch): hints to refetch, to the people concerned only (services/watch/events.py)
+    "watch.progress", "watch.release_changed", "watch.discoveries_changed", "watch.reminder_due",
+    "watch.monitoring_changed", "watch.radar_updated",
 )  # fmt: skip
 CHANNEL_SCOPES = {"playback": "playback:read", "library": "library:read", "playlist": "playlists:read",
                   "download": "downloads:read", "workspace": "library:read", "collection": "library:read",
-                  "quality": "library:read"}  # fmt: skip
+                  "quality": "library:read", "watch": "library:read"}  # fmt: skip
 _CHANNEL = "events:"
 _SEQ = "events:seq:"
 _LOG = "events:log:"

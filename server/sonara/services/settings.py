@@ -1217,7 +1217,8 @@ class CollectionSettings(_Group):
     confirm_over_requirements: int = Field(default=50, ge=1, le=100_000)
     confirm_over_gb: int = Field(default=5, ge=0, le=100_000)
     digest_frequency: Literal["off", "daily", "weekly"] = "daily"
-    history_days: int = Field(default=365, ge=30, le=3650)
+    # Phase 37: 400 days, so Rewind in January still reads the whole previous year (WX25)
+    history_days: int = Field(default=400, ge=30, le=3650)
     # Phase 35 (B2): monitoring defaults for people who didn't choose (their library defaults and profiles win).
     monitoring_defaults: CollectionMonitoringDefaults = Field(default_factory=CollectionMonitoringDefaults)
 
@@ -1231,6 +1232,118 @@ class CollectionSettings(_Group):
             )
         if self.max_auto_acquisitions_per_day > self.max_auto_acquisitions_per_week:
             raise ValueError("max_auto_acquisitions_per_day can't exceed max_auto_acquisitions_per_week")
+        return self
+
+
+# Provider ids in Watch's per-provider maps: catalog providers and modules' (mod_<hash>)
+WATCH_PROVIDER_KEY = re.compile(r"^[a-z][a-z0-9_]{1,23}$")
+
+
+class WatchSettings(_Group):
+    """Sonara Watch (Phase 37): the new monitoring knobs. Existing monitoring caps and switches stay in
+    ``collections`` (``monitoring_enabled``, ``catalog_requests_per_day`` — the total every provider's requests count
+    against —, ``max_monitored_artists_per_user`` …); the Watch settings page edits both groups.
+
+    * Batched detection (``batch_detection``): ListenBrainz's fresh releases once a day, only while an automatic
+      monitor with a MusicBrainz artist exists (a server that never monitors makes no requests), looking
+      ``batch_detection_days`` back and ahead.
+    * ``provider_requests_per_day``: per-provider daily caps under the total (a provider missing from the map has
+      only the total; 0 keeps Watch from asking that provider).
+    * Adaptive refresh intervals (hours): ``interval_due_hours`` around a release date (within
+      ``due_window_days``), ``interval_near_hours`` while something is announced within ``near_days``,
+      ``interval_far_hours`` otherwise for active artists (a release within ``active_days``),
+      ``interval_inactive_hours`` for the rest; ``jitter_pct`` spreads them; failures back off from
+      ``backoff_min_minutes`` to ``backoff_max_hours`` keeping the last verified state.
+    * ``release_retry_hours``: the release-week retry curve for freshly released requirements (then the normal
+      weekly retry), within Collections' searches per run.
+    * Per-person caps (``max_*_per_user``; ``max_targets_per_user`` counts every monitoring target), discoveries per
+      refresh, discovery search results per run and their minimum interval, feed and channel check intervals.
+    * Enrollment: above ``enrollment_confirm_over`` candidates, automatic enrollment proposes (Discovery Inbox)
+      instead of enrolling.
+    * Calendar feeds (``calendar_feeds_enabled``, per-person cap), reminder offsets in days, Release Radar and
+      snapshot defaults, the Watch digest's default frequency, and retention (days) of change events, the notification
+      ledger, Discovery Inbox decisions and provider usage."""
+
+    batch_detection: bool = True
+    batch_detection_days: int = Field(default=30, ge=1, le=90)
+    provider_requests_per_day: dict[str, int] = Field(
+        default_factory=lambda: {"musicbrainz": 2000, "deezer": 2000, "listenbrainz": 24}
+    )
+    interval_due_hours: int = Field(default=4, ge=1, le=48)
+    due_window_days: int = Field(default=3, ge=0, le=14)
+    interval_near_hours: int = Field(default=24, ge=2, le=24 * 7)
+    near_days: int = Field(default=30, ge=1, le=365)
+    interval_far_hours: int = Field(default=24 * 7, ge=6, le=24 * 30)
+    active_days: int = Field(default=180, ge=7, le=3650)
+    interval_inactive_hours: int = Field(default=24 * 14, ge=24, le=24 * 90)
+    jitter_pct: int = Field(default=15, ge=0, le=50)
+    backoff_min_minutes: int = Field(default=60, ge=5, le=24 * 60)
+    backoff_max_hours: int = Field(default=24 * 7, ge=1, le=24 * 30)
+    release_retry_hours: list[int] = Field(default_factory=lambda: [1, 6, 24, 72], min_length=1, max_length=6)
+    max_followed_artists_per_user: int = Field(default=500, ge=0, le=100_000)
+    max_targets_per_user: int = Field(default=100, ge=0, le=10_000)
+    max_compositions_per_user: int = Field(default=50, ge=0, le=10_000)
+    max_labels_per_user: int = Field(default=25, ge=0, le=10_000)
+    max_credit_targets_per_user: int = Field(default=10, ge=0, le=1000)
+    max_searches_per_user: int = Field(default=10, ge=0, le=1000)
+    max_feeds_per_user: int = Field(default=25, ge=0, le=1000)
+    max_channels_per_user: int = Field(default=25, ge=0, le=1000)
+    max_module_targets_per_user: int = Field(default=25, ge=0, le=1000)
+    max_discoveries_per_refresh: int = Field(default=50, ge=1, le=1000)
+    search_results_per_run: int = Field(default=25, ge=1, le=100)
+    search_min_interval_hours: int = Field(default=24, ge=24, le=24 * 30)
+    feed_interval_minutes: int = Field(default=360, ge=60, le=24 * 60 * 7)
+    channel_feeds_enabled: bool = True
+    enrollment_confirm_over: int = Field(default=10, ge=0, le=1000)  # 0: always propose
+    calendar_feeds_enabled: bool = True
+    max_calendar_feeds_per_user: int = Field(default=5, ge=0, le=100)
+    reminder_offsets_days: list[int] = Field(default_factory=lambda: [7, 1, 0], max_length=5)
+    radar_refresh_hours: int = Field(default=24, ge=1, le=24 * 7)
+    radar_size: int = Field(default=50, ge=10, le=500)
+    radar_age_days: int = Field(default=14, ge=1, le=90)
+    snapshot_keep_weeks: int = Field(default=8, ge=1, le=104)
+    digest_frequency: Literal["off", "daily", "weekly"] = "daily"
+    change_events_days: int = Field(default=400, ge=30, le=3650)
+    ledger_days: int = Field(default=400, ge=30, le=3650)
+    inbox_state_days: int = Field(default=365, ge=30, le=3650)
+    usage_days: int = Field(default=90, ge=7, le=3650)
+
+    @field_validator("provider_requests_per_day")
+    @classmethod
+    def _providers(cls, value: dict[str, int]) -> dict[str, int]:
+        if len(value) > 50:
+            raise ValueError("at most 50 providers")
+        for key, cap in value.items():
+            if not WATCH_PROVIDER_KEY.fullmatch(key):
+                raise ValueError(f"{key!r}: a provider id (lower case letters, digits and _)")
+            if not 0 <= cap <= 86_400:
+                raise ValueError(f"{key}: between 0 and 86400 requests a day")
+        return dict(sorted(value.items()))
+
+    @field_validator("release_retry_hours")
+    @classmethod
+    def _retry_curve(cls, value: list[int]) -> list[int]:
+        if any(not 1 <= h <= 24 * 14 for h in value):
+            raise ValueError("each retry between 1 and 336 hours after release")
+        if value != sorted(set(value)):
+            raise ValueError("retries in increasing order, each once")
+        return value
+
+    @field_validator("reminder_offsets_days")
+    @classmethod
+    def _offsets(cls, value: list[int]) -> list[int]:
+        if any(not 0 <= d <= 365 for d in value):
+            raise ValueError("each reminder between 0 and 365 days before")
+        return sorted(set(value), reverse=True)
+
+    @model_validator(mode="after")
+    def _intervals(self) -> WatchSettings:
+        if not self.interval_due_hours <= self.interval_near_hours <= self.interval_far_hours:
+            raise ValueError("interval_due_hours ≤ interval_near_hours ≤ interval_far_hours")
+        if self.interval_far_hours > self.interval_inactive_hours:
+            raise ValueError("interval_far_hours can't exceed interval_inactive_hours")
+        if self.backoff_min_minutes > self.backoff_max_hours * 60:
+            raise ValueError("backoff_min_minutes can't exceed backoff_max_hours")
         return self
 
 
@@ -1422,6 +1535,7 @@ GROUPS: dict[str, type[_Group]] = {
     "flow": FlowSettings,
     "collections": CollectionSettings,
     "quality": QualitySettings,
+    "watch": WatchSettings,
     "subscriptions": SubscriptionSettings,
     "storage": StorageSettings,
     "storage_cache": StorageCacheSettings,

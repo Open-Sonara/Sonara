@@ -38,6 +38,13 @@ class SourceSubscription(UUIDPrimaryKey, Timestamps, Base):
     last_sync_at: Mapped[datetime | None]
     last_success_at: Mapped[datetime | None]
     last_error: Mapped[str | None] = mapped_column(Text)
+    # Phase 37 (Sonara Watch, external playlist monitoring): tell the owner what changed (category ``watch``), and keep
+    # a separate playlist of new entries not in the library yet. ``acquisition_mode`` ``wishlist`` adds eligible
+    # entries to the owner's wishlist.
+    notify_changes: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    discovery_playlist_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("playlists.id", ondelete="SET NULL")
+    )
 
     __table_args__ = (
         Index(
@@ -50,7 +57,8 @@ class SourceSubscription(UUIDPrimaryKey, Timestamps, Base):
         ),
         CheckConstraint("mode IN ('sync', 'snapshot', 'metadata_only')", name="mode"),
         CheckConstraint(
-            "acquisition_mode IN ('none', 'manual_approval', 'automatic')", name="acquisition_mode"
+            "acquisition_mode IN ('none', 'manual_approval', 'automatic', 'wishlist')",
+            name="acquisition_mode",
         ),
         CheckConstraint(
             "schedule IN ('hourly', 'every_6_hours', 'every_12_hours', 'daily', 'weekly', 'manual', 'custom')",
@@ -99,13 +107,19 @@ class SubscriptionEntry(UUIDPrimaryKey, Base):
     first_seen_at: Mapped[datetime] = mapped_column(server_default=func.now(), nullable=False)
     last_seen_at: Mapped[datetime] = mapped_column(server_default=func.now(), nullable=False)
     removed_at: Mapped[datetime | None]
+    # Phase 37 (Sonara Watch): a hash of the entry's metadata (title, artists, album, duration, ISRC) to notice edits,
+    # when it last changed, the item that replaced it at its position, and when it became available
+    metadata_hash: Mapped[str | None] = mapped_column(String(64))
+    metadata_changed_at: Mapped[datetime | None]
+    replaced_by_item_id: Mapped[str | None] = mapped_column(String(200))
+    available_at: Mapped[datetime | None]
 
     __table_args__ = (
         Index("uq_subscription_entries_item", "subscription_id", "item_id", unique=True),
         Index("ix_subscription_entries_status", "subscription_id", "status"),
         CheckConstraint(
             "status IN ('pending', 'matched', 'unmatched', 'acquiring', 'awaiting_approval', 'unavailable', "
-            "'filtered', 'failed', 'removed')",
+            "'filtered', 'failed', 'removed', 'wishlisted')",
             name="status",
         ),
     )
@@ -125,6 +139,10 @@ class SourceSyncRun(UUIDPrimaryKey, Base):
     matched: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
     queued: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
     unavailable: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    # Phase 37 (Sonara Watch): entries whose metadata changed, replaced entries, newly available ones
+    metadata_changed: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    replaced: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    newly_available: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
     error: Mapped[str | None] = mapped_column(Text)
     report: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
     heartbeat_at: Mapped[datetime | None]

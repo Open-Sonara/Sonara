@@ -87,6 +87,12 @@ def test_ensure_system_schedules_is_idempotent(db: Session) -> None:
         "storage.variants",
         "versions.detect",
         "videos.scan",
+        "watch.cleanup",
+        "watch.detect",
+        "watch.digest",
+        "watch.radar",
+        "watch.reminders",
+        "watch.targets",
         "wishlist.reconcile",
     ]
     assert all(r.next_run_at > utcnow() for r in rows)
@@ -104,6 +110,12 @@ def test_ensure_system_schedules_is_idempotent(db: Session) -> None:
     assert quality_on == {"quality.backups": (86400, False), "quality.digest": (3600, False),
                           "quality.monitor": (3600, False), "quality.reconcile": (600, True),
                           "quality.run": (900, False)}  # fmt: skip
+    # Phase 37: Watch's passes; detection and targets wait for monitoring, the others are one indexed lookup while
+    # nothing uses them
+    watch_on = {n: (r.interval_seconds, r.enabled) for n, r in by_name.items() if n.startswith("watch.")}
+    assert watch_on == {"watch.cleanup": (86400, True), "watch.detect": (86400, False),
+                        "watch.digest": (3600, True), "watch.radar": (3600, True), "watch.reminders": (600, True),
+                        "watch.targets": (600, False)}  # fmt: skip
 
 
 def test_claim_due_advances_and_skips_locked(db: Session) -> None:

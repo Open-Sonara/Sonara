@@ -7,6 +7,7 @@ import { Disc3, ImageOff, ImageUp, Merge, Mic2, PencilLine } from "lucide-react"
 import { useMemo, useState } from "react";
 import { AlbumCompletenessPanel } from "@/components/collections/album-completeness";
 import { MonitorReleaseButton } from "@/components/collections/monitor-release";
+import { ReleaseWatchPanel } from "@/components/watch/release/release-watch-panel";
 import { CollectionActions } from "@/components/library/collection-actions";
 import type { MenuKit } from "@/components/library/menu-kit";
 import { OfflineToggle } from "@/components/offline/offline";
@@ -221,6 +222,7 @@ function AlbumBody({ album }: { album: AlbumDetail }) {
           </div>
         </section>
       )}
+      <ReleaseWatchPanel albumId={album.id} title={album.title} surface="album" />
       <AlbumCompletenessPanel albumId={album.id} />
       <ModuleFields entityType="album" entityId={album.id} />
       <ModuleSlot slot="album.footer" context={{ album_id: album.id }} />

@@ -93,6 +93,9 @@ PERMISSIONS: dict[str, tuple[str, tuple[str, ...], tuple[str, ...]]] = {
     "versions:write": ("Add its own version types (the manifest's version_types) and suggest version types for tracks "
                        "(cover, nightcore, its own types…). Its suggestions are kept as its own; people's decisions "
                        "always win.", ("library.view",), ("versions:write",)),
+    "watch:targets": ("Add its own kinds of monitoring targets to Sonara Watch (the manifest's watch_targets): Sonara "
+                      "sends a target's settings (never who watches it) to the module's watch_check call within "
+                      "Watch's request budget, and keeps what comes back as plain text.", (), ()),
 }  # fmt: skip
 # Scopes only modules' service keys get (personal API keys can't use the endpoints behind them).
 MODULE_ONLY_SCOPES = ("analysis:write", "automation:events", "versions:write")
@@ -218,6 +221,24 @@ HOOK_EVENTS: dict[str, tuple[str, str]] = {
     "quality.backup_expired": ("system", "library:read"),
     "quality.backup_quota_reached": ("system", "library:read"),
     "quality.rollback_completed": ("system", "library:read"),
+    # Phase 37 (Sonara Watch): the shared catalog (system: a release's date, lifecycle and changes, collaborations,
+    # music videos, failing providers, monitoring budgets) and one person's monitoring (user: pauses, reminders,
+    # discovery search matches, external playlist changes); stable ids only (services/watch/events.py)
+    "watch.release_date_changed": ("system", "library:read"),
+    "watch.release_delayed": ("system", "library:read"),
+    "watch.release_cancelled": ("system", "library:read"),
+    "watch.release_available": ("system", "library:read"),
+    "watch.catalog_changed": ("system", "library:read"),
+    "watch.collaboration_discovered": ("system", "library:read"),
+    "watch.music_video_discovered": ("system", "library:read"),
+    "watch.monitoring_failed": ("system", "library:read"),
+    "watch.quota_reached": ("system", "library:read"),
+    "watch.monitoring_paused": ("user", "library:read"),
+    "watch.monitoring_resumed": ("user", "library:read"),
+    "watch.release_approaching": ("user", "library:read"),
+    "watch.release_due": ("user", "library:read"),
+    "watch.discovery_matched": ("user", "library:read"),
+    "watch.playlist_changed": ("user", "library:read"),
 }
 
 THEME_COLORS = frozenset({"background", "surface", "surface_alt", "text", "text_muted", "accent", "accent_text",
@@ -272,7 +293,12 @@ ASSET_PATH = r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,80}(/[A-Za-z0-9][A-Za-z0-9_.-]{0,80}
 PROVIDER_CAPABILITIES = ("track_search", "album_search", "artist_search", "playlist_import", "catalog_metadata",
                          "artwork", "music_videos", "audio_previews", "recommendations", "tracklists",
                          # Phase 35 (Sonara Collections): catalog work
-                         "artist_discography", "release_groups", "release_tracklists", "upcoming_releases")  # fmt: skip
+                         "artist_discography", "release_groups", "release_tracklists", "upcoming_releases",
+                         # Phase 37 (Sonara Watch): catalog changes, availability (and per region), event
+                         # notifications, a label's releases, structured catalog search; module target types
+                         # (manifest "watch_targets") are checked through the provider's watch_check call
+                         "catalog_changes", "release_availability", "regional_availability", "event_notifications",
+                         "label_releases", "catalog_search", "watch_targets")  # fmt: skip
 CONFIG_KEY = r"^[a-z][a-z0-9_]{0,39}$"
 MAX_CONFIG_FIELDS = 40
 NETWORK_NOTE = ("Sonara can't enforce this: it doesn't run modules. Limit the module's network access where it runs "
@@ -307,6 +333,17 @@ VERSION_TYPE_SLUG = r"^[a-z][a-z0-9_]{1,31}$"
 VERSION_TYPE_CATEGORIES = ("edit", "performance", "arrangement", "derivative", "release", "other")
 VERSION_TYPE_KEYS = ("slug", "name", "description", "category", "same_performance", "keywords")
 MAX_VERSION_TYPES, MAX_VERSION_KEYWORDS = 20, 20
+# Sonara Watch (Phase 37): the manifest's "watch_targets", kinds of monitoring targets the module checks (its provider's
+# watch_check call; permission watch:targets, provider capability watch_targets). Targets of a type are
+# monitoring_targets rows of kind "module" with module_type "<module id>:<key>".
+WATCH_TARGETS_PERMISSION, WATCH_TARGETS_CAPABILITY = "watch:targets", "watch_targets"
+WATCH_TARGET_KEY = r"^[a-z][a-z0-9_]{1,31}$"
+WATCH_TARGET_KEYS = ("key", "label", "description", "fields", "min_interval_minutes")
+WATCH_ITEM_KINDS = ("release", "recording", "video", "announcement", "event")
+WATCH_ITEM_FIELDS = ("id", "kind", "title", "artist", "release_title", "release_date", "published_at",
+                     "musicbrainz_artist_id", "musicbrainz_release_group_id", "isrc", "url", "confidence")  # fmt: skip
+MAX_WATCH_TARGETS, MAX_WATCH_TARGET_FIELDS, MAX_WATCH_ITEMS = 10, 10, 25
+WATCH_INTERVAL_MINUTES = (60, 10_080, 360)  # minimum, maximum, default
 
 
 class _Strict(BaseModel):
@@ -725,6 +762,30 @@ class VersionTypeSpec(_Strict):
         return clean_keywords(value)
 
 
+class WatchTargetSpec(_Strict):
+    """A kind of monitoring target the module adds (Sonara Watch): its settings form (``fields``, like config_schema
+    but never secret) and how often a target may be checked at most."""
+
+    key: str = Field(pattern=WATCH_TARGET_KEY)
+    label: str = Field(min_length=1, max_length=60)
+    description: str | None = Field(default=None, max_length=300)
+    fields: dict[str, ConfigField] = Field(default_factory=dict, max_length=MAX_WATCH_TARGET_FIELDS)
+    min_interval_minutes: int = Field(default=WATCH_INTERVAL_MINUTES[2], ge=WATCH_INTERVAL_MINUTES[0],
+                                      le=WATCH_INTERVAL_MINUTES[1])  # fmt: skip
+
+    @field_validator("fields")
+    @classmethod
+    def _fields(cls, value: dict[str, ConfigField]) -> dict[str, ConfigField]:
+        for name, spec in value.items():
+            if not re.fullmatch(CONFIG_KEY, name):
+                raise ValueError(f"field {name!r}: lower case letters, digits and _")
+            if spec.secret:
+                raise ValueError(
+                    f"field {name!r}: target settings are never secret (they belong to a person)"
+                )
+        return value
+
+
 class Automation(_Strict):
     triggers: list[AutomationTrigger] = Field(default_factory=list, max_length=MAX_AUTOMATION_TRIGGERS)
     actions: list[AutomationAction] = Field(default_factory=list, max_length=MAX_AUTOMATION_ACTIONS)
@@ -767,6 +828,9 @@ class Manifest(_Strict):
     version_types: list[VersionTypeSpec] = Field(
         default_factory=list, max_length=MAX_VERSION_TYPES
     )  # Phase 33
+    watch_targets: list[WatchTargetSpec] = Field(
+        default_factory=list, max_length=MAX_WATCH_TARGETS
+    )  # Phase 37
 
     @field_validator("id")
     @classmethod
@@ -847,7 +911,26 @@ class Manifest(_Strict):
                 raise ValueError(f"version_types need the {VERSIONS_PERMISSION} permission")
             if len({t.slug for t in self.version_types}) != len(self.version_types):
                 raise ValueError("version_types: a slug is used twice")
+        self._watch_targets()
         return self
+
+    def _watch_targets(self) -> None:
+        """watch_targets, the watch:targets permission and the provider's watch_targets capability go together."""
+        capable = self.provider is not None and WATCH_TARGETS_CAPABILITY in self.provider.capabilities
+        if not self.watch_targets:
+            if WATCH_TARGETS_PERMISSION in self.permissions:
+                raise ValueError(f"permissions: {WATCH_TARGETS_PERMISSION} needs watch_targets")
+            if capable:
+                raise ValueError(f"provider.capabilities: {WATCH_TARGETS_CAPABILITY} needs watch_targets")
+            return
+        if self.runtime == "static":
+            raise ValueError("watch_targets: a static module has no service to check targets")
+        if WATCH_TARGETS_PERMISSION not in self.permissions:
+            raise ValueError(f"watch_targets need the {WATCH_TARGETS_PERMISSION} permission")
+        if not capable:
+            raise ValueError(f"watch_targets need a provider with the {WATCH_TARGETS_CAPABILITY} capability")
+        if len({t.key for t in self.watch_targets}) != len(self.watch_targets):
+            raise ValueError("watch_targets: a key is used twice")
 
     def _storage(self) -> None:
         """The storage section and its permission and capability go together; static modules can't have it."""

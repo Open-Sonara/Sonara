@@ -66,6 +66,12 @@ USER_PERMISSIONS = {"library:read": "library.view", "downloads:read": "acquisiti
 EVENT_PERMISSIONS: dict[str, tuple[str, ...]] = {
     event: ("quality.use",) for event in HOOK_EVENTS if event.startswith("quality.")
 }
+# Phase 37: Sonara Watch's system events are about monitored catalog (collections.use, like monitoring itself); its user
+# events reach only the person they're about, so they need nothing more.
+EVENT_PERMISSIONS.update(
+    {event: ("collections.use",) for event, (scope, _) in HOOK_EVENTS.items()
+     if event.startswith("watch.") and scope == "system"}
+)  # fmt: skip
 
 
 def person_permissions(event_type: str) -> tuple[str, ...]:

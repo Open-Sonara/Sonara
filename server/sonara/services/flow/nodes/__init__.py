@@ -70,6 +70,7 @@ BUILTIN_MODULES = [
     "sonara.services.flow.nodes.actions_versions",  # recording relationships (Phase 33)
     "sonara.services.flow.nodes.actions_collections",  # Sonara Collections (Phase 35)
     "sonara.services.flow.nodes.actions_quality",  # Sonara Quality (Phase 36)
+    "sonara.services.flow.nodes.actions_watch",  # Sonara Watch (Phase 37)
     "sonara.services.flow.nodes.modules",  # module-provided triggers and actions (register_dynamic)
 ]
 

@@ -20,13 +20,15 @@ import type { FlowCatalog, FlowFieldType } from "@/lib/flow/types";
 import { buildGenreTree, flattenTree } from "@/lib/metadata/genre-tree";
 import { roleLabel } from "@/lib/auth/permissions";
 import { useDebouncedValue } from "@/lib/utils/use-debounced-value";
+import { watchPickerApi, watchPickerKeys } from "@/lib/watch/api";
+import { LIFECYCLE_LABELS, TARGET_KIND_LABELS } from "@/lib/watch/types";
 
 export { ENTITY_FIELD_TYPES } from "@/lib/flow/editor/fields";
 
 /** The collections a picker lists: everything the person can see that isn't archived (the API's maximum). */
 const PICKER_COLLECTIONS = { scope: "all", state: "current", sort: "name", limit: 200 } as const;
 
-const SEARCHED: ReadonlySet<string> = new Set(["track", "album", "artist", "user"]);
+const SEARCHED: ReadonlySet<string> = new Set(["track", "album", "artist", "user", "release_group"]);
 
 const PLACEHOLDERS: Record<string, string> = {
   track: "Search for a track",
@@ -49,6 +51,8 @@ const PLACEHOLDERS: Record<string, string> = {
   collection: "Choose a collection",
   collection_profile: "Choose a collection profile",
   quality_profile: "Choose a quality profile",
+  release_group: "Search for a release",
+  monitoring_target: "Choose a monitoring target",
 };
 
 /** Lists the pickers (and node summaries) read; each loads only when `need` includes its type. */
@@ -64,6 +68,7 @@ export function useEntityLists(need: ReadonlySet<string>, catalog: FlowCatalog |
   const collectionsList = useQuery({ queryKey: collectionKeys.list(PICKER_COLLECTIONS), queryFn: () => collectionsApi.list(PICKER_COLLECTIONS), enabled: need.has("collection"), staleTime: 60_000, retry: false });
   const profiles = useQuery({ queryKey: collectionProfileKeys.list, queryFn: collectionProfilesApi.list, enabled: need.has("collection_profile"), staleTime: 60_000, retry: false });
   const qualityProfiles = useQuery({ queryKey: qualityProfileOptionKeys.list, queryFn: qualityProfileOptionsApi.list, enabled: need.has("quality_profile"), staleTime: 60_000, retry: false });
+  const targets = useQuery({ queryKey: watchPickerKeys.targets, queryFn: watchPickerApi.targets, enabled: need.has("monitoring_target"), staleTime: 60_000, retry: false });
   const genres = useGenres();
   const moods = useMoods();
   const versionTypes = useVersionTypes();
@@ -82,6 +87,7 @@ export function useEntityLists(need: ReadonlySet<string>, catalog: FlowCatalog |
       collection: (collectionsList.data?.items ?? []).map((c) => ({ value: c.id, label: c.name, hint: c.scope === "system" ? `${kindLabel(c.kind)} · for everyone` : kindLabel(c.kind) })),
       collection_profile: (profiles.data?.items ?? []).map((p) => ({ value: p.id, label: p.name, hint: p.scope === "system" ? "Server profile" : undefined })),
       quality_profile: flowQualityProfiles(qualityProfiles.data?.items ?? []).map((p) => ({ value: p.id, label: p.name, hint: qualityProfileHint(p) })),
+      monitoring_target: (targets.data?.items ?? []).filter((t) => t.state !== "archived").map((t) => ({ value: t.id, label: t.name, hint: t.state === "paused" ? `${TARGET_KIND_LABELS[t.kind]} · paused` : TARGET_KIND_LABELS[t.kind] })),
       genre: flattenTree(buildGenreTree(genres.data?.items ?? [])).map((g) => ({ value: g.id, label: g.name, depth: g.depth - 1 })),
       mood: [
         ...(moods.data?.moods ?? []).map((m) => ({ value: m.id, label: m.name, group: "Moods" })),
@@ -105,13 +111,14 @@ export function useEntityLists(need: ReadonlySet<string>, catalog: FlowCatalog |
       collection: collectionsList.isLoading,
       collection_profile: profiles.isLoading,
       quality_profile: qualityProfiles.isLoading,
+      monitoring_target: targets.isLoading,
       genre: genres.isLoading,
       mood: moods.isLoading,
       version_type: versionTypes.isLoading,
     };
-    const errors: Record<string, unknown> = { role: roles.error, library_root: roots.error, notification_webhook: webhooks.error, workflow: workflows.error, subscription: subscriptions.error, storage_location: locations.error, collection: collectionsList.error, collection_profile: profiles.error, quality_profile: qualityProfiles.error };
+    const errors: Record<string, unknown> = { role: roles.error, library_root: roots.error, notification_webhook: webhooks.error, workflow: workflows.error, subscription: subscriptions.error, storage_location: locations.error, collection: collectionsList.error, collection_profile: profiles.error, quality_profile: qualityProfiles.error, monitoring_target: targets.error };
     return { options, loading, errors };
-  }, [catalog, collectionsList.data, collectionsList.error, collectionsList.isLoading, profiles.data, profiles.error, profiles.isLoading, qualityProfiles.data, qualityProfiles.error, qualityProfiles.isLoading, devices.data, devices.isLoading, excludeWorkflowId, genres.data, genres.isLoading, locations.data, locations.error, locations.isLoading, moods.data, moods.isLoading, playlists.data, playlists.isLoading, roles.data, roles.error, roles.isLoading, roots.data, roots.error, roots.isLoading, subscriptions.data, subscriptions.error, subscriptions.isLoading, versionTypes.data, versionTypes.isLoading, webhooks.data, webhooks.error, webhooks.isLoading, workflows.data, workflows.error, workflows.isLoading]);
+  }, [catalog, collectionsList.data, collectionsList.error, collectionsList.isLoading, profiles.data, profiles.error, profiles.isLoading, qualityProfiles.data, qualityProfiles.error, qualityProfiles.isLoading, targets.data, targets.error, targets.isLoading, devices.data, devices.isLoading, excludeWorkflowId, genres.data, genres.isLoading, locations.data, locations.error, locations.isLoading, moods.data, moods.isLoading, playlists.data, playlists.isLoading, roles.data, roles.error, roles.isLoading, roots.data, roots.error, roots.isLoading, subscriptions.data, subscriptions.error, subscriptions.isLoading, versionTypes.data, versionTypes.isLoading, webhooks.data, webhooks.error, webhooks.isLoading, workflows.data, workflows.error, workflows.isLoading]);
 }
 
 export type EntityLists = ReturnType<typeof useEntityLists>;
@@ -128,12 +135,19 @@ function useSearchOptions(type: string, query: string): { options: SelectOption[
     queryFn: ({ signal }) => flowApi.people({ q }, signal),
     enabled: q.length > 0 && type === "user",
   });
+  const releases = useQuery({
+    queryKey: watchPickerKeys.releases(q),
+    queryFn: ({ signal }) => watchPickerApi.releases(q, signal),
+    enabled: q.length > 0 && type === "release_group",
+    retry: false,
+  });
   let options: SelectOption[] = [];
   if (type === "track") options = (library.data?.tracks ?? []).map((t) => ({ value: t.id, label: t.title, hint: t.artists.map((a) => a.name).join(", ") }));
   if (type === "album") options = (library.data?.albums ?? []).map((a) => ({ value: a.id, label: a.title, hint: a.artist?.name ?? undefined }));
   if (type === "artist") options = (library.data?.artists ?? []).map((a) => ({ value: a.id, label: a.name }));
   if (type === "user") options = (people.data?.items ?? []).map((p) => ({ value: p.id, label: p.display_name, hint: `@${p.username}` }));
-  return { options, loading: (library.isFetching || people.isFetching) && options.length === 0 };
+  if (type === "release_group") options = (releases.data?.items ?? []).map((r) => ({ value: r.release_group_id, label: r.title, hint: [r.artist_name, LIFECYCLE_LABELS[r.lifecycle]].filter(Boolean).join(" · ") }));
+  return { options, loading: (library.isFetching || people.isFetching || releases.isFetching) && options.length === 0 };
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -152,19 +166,21 @@ function usePeopleNames(ids: string[]): Record<string, string> {
   return useMemo(() => Object.fromEntries((people.data?.items ?? []).map((p) => [p.id, p.display_name])), [people.data]);
 }
 
-/** The name of a searched entity that's already chosen (tracks, albums, artists and people are read by id). */
+/** The name of a searched entity that's already chosen (tracks, albums, artists, people and releases are read by id). */
 function useChosenName(type: string, id: string | null, known: string | undefined): string | undefined {
   const enabled = Boolean(id) && !known;
   const track = useQuery({ queryKey: queryKeys.track(id ?? ""), queryFn: () => tracksApi.get(id as string), enabled: enabled && type === "track", staleTime: 300_000, retry: false });
   const album = useQuery({ queryKey: queryKeys.album(id ?? ""), queryFn: () => albumsApi.get(id as string), enabled: enabled && type === "album", staleTime: 300_000, retry: false });
   const artist = useQuery({ queryKey: queryKeys.artist(id ?? ""), queryFn: () => artistsApi.get(id as string), enabled: enabled && type === "artist", staleTime: 300_000, retry: false });
+  const release = useQuery({ queryKey: watchPickerKeys.release(id ?? ""), queryFn: () => watchPickerApi.release(id as string), enabled: enabled && type === "release_group", staleTime: 300_000, retry: false });
   const people = usePeopleNames(enabled && type === "user" && id ? [id] : []);
-  return known ?? track.data?.title ?? album.data?.title ?? artist.data?.name ?? (id ? people[id] : undefined);
+  return known ?? track.data?.title ?? album.data?.title ?? artist.data?.name ?? release.data?.summary.title ?? (id ? people[id] : undefined);
 }
 
 /**
  * A searchable picker for an entity field. Lists come from the existing APIs (playlists, roles, library folders,
- * devices, webhooks, workflows, genres, moods, version types); tracks, albums, artists and people are searched.
+ * devices, webhooks, workflows, genres, moods, version types, monitoring targets); tracks, albums, artists, people and
+ * releases (Sonara Watch's release groups) are searched.
  */
 export function EntityPicker({
   type,

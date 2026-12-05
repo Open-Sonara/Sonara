@@ -41,6 +41,7 @@ def system_schedules(db: Session) -> list[SystemSchedule]:
         StorageCacheSettings,
         VersionSettings,
         VideoSettings,
+        WatchSettings,
         get_group,
     )
 
@@ -57,6 +58,7 @@ def system_schedules(db: Session) -> list[SystemSchedule]:
     storage_cache = get_group(db, "storage_cache", StorageCacheSettings)
     collections = get_group(db, "collections", CollectionSettings)
     quality = get_group(db, "quality", QualitySettings)
+    watch = get_group(db, "watch", WatchSettings)
     # the cache's prefetch runs every prefetch_interval_minutes; without prefetch, cleanup and reconcile run hourly
     cache_interval = storage_cache.prefetch_interval_minutes * 60 if storage_cache.prefetch else 3600
     inbox_interval = {"continuous": 60, "every_5_minutes": 300, "hourly": 3600, "daily": 86400}.get(
@@ -134,6 +136,18 @@ def system_schedules(db: Session) -> list[SystemSchedule]:
         SystemSchedule("quality.backups", 86400, enabled=quality.backup_maintenance_enabled),
         SystemSchedule("quality.digest", 3600, enabled=quality.digest_frequency != "off"),
         SystemSchedule("quality.reconcile", 600),
+        # Sonara Watch (Phase 37): one batched pass each, every one a single indexed lookup (or skipped) while nothing
+        # uses it (services/watch/; worker/tasks_watch.py). Batched detection and targets need monitoring on.
+        SystemSchedule(
+            "watch.detect",
+            86400,
+            enabled=collections.enabled and collections.monitoring_enabled and watch.batch_detection,
+        ),
+        SystemSchedule("watch.targets", 600, enabled=collections.enabled and collections.monitoring_enabled),
+        SystemSchedule("watch.reminders", 600),
+        SystemSchedule("watch.digest", 3600, enabled=watch.digest_frequency != "off"),
+        SystemSchedule("watch.radar", 3600),
+        SystemSchedule("watch.cleanup", 86400),
     ]
 
 

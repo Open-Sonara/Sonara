@@ -11,7 +11,9 @@ Actions (``collection_history.action``), with the builder that records them:
   ``provider_unavailable``;
 * B3: ``recording_acquired``, ``acquisition_requested``, ``acquisition_failed``, ``duplicate_avoided``;
 * B4: ``replication_completed``;
-* B5: ``shared``, ``imported``, ``exported``, ``cleanup``.
+* B5: ``shared``, ``imported``, ``exported``, ``cleanup``;
+* Sonara Watch (Phase 37): the actions of ``services/watch/history.ACTIONS``, recorded through
+  ``services/watch/history.record`` (which also sets ``release_group_id``).
 
 ``verified`` is true only for events backed by verified data (a requirement satisfied by a verified match, an
 acquisition whose result was verified, a completion computed from a complete catalog): milestones count only those.
@@ -48,6 +50,19 @@ LABELS = {
     "acquisition_failed": "Acquisition failed", "duplicate_avoided": "Duplicate acquisitions avoided",
     "replication_completed": "Cloud replication completed", "shared": "Sharing changed", "imported": "Imported",
     "exported": "Exported", "cleanup": "Media cleanup",
+    # Phase 37 (Sonara Watch, services/watch/history.py)
+    "followed": "Artist followed", "unfollowed": "Artist unfollowed", "enrolled": "Monitoring started automatically",
+    "enrollment_proposed": "Monitoring suggested", "quota_reached": "Monitoring limit reached",
+    "release_announced": "Release announced", "release_date_changed": "Release date changed",
+    "release_delayed": "Release delayed", "release_cancelled": "Release cancelled",
+    "release_available": "Release out", "older_release_discovered": "Older release found",
+    "target_created": "Monitoring target added", "target_updated": "Monitoring target changed",
+    "target_paused": "Monitoring target paused", "target_resumed": "Monitoring target resumed",
+    "target_archived": "Monitoring target archived", "target_matched": "Monitoring target found something",
+    "collaboration_discovered": "Collaboration found", "video_discovered": "Music video found",
+    "playlist_changed": "External playlist changed", "reminder_created": "Reminder set",
+    "reminder_sent": "Reminder sent", "reminder_rescheduled": "Reminder moved",
+    "reminder_cancelled": "Reminder cancelled",
 }  # fmt: skip
 
 

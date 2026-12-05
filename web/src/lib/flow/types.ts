@@ -138,7 +138,10 @@ export type FlowFieldType =
   | "collection"
   | "collection_profile"
   /** Sonara Quality (Phase 36): a quality profile the person can use (official, server or their own). */
-  | "quality_profile";
+  | "quality_profile"
+  /** Sonara Watch (Phase 37): a release group of the shared catalog (owned or not), or one of the person's monitoring targets. */
+  | "release_group"
+  | "monitoring_target";
 
 /** Someone to choose in step settings (`GET /flow/people`). */
 export interface FlowPerson {

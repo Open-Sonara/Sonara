@@ -99,6 +99,18 @@ CATEGORIES: dict[str, Category] = {
             "quality.use",
             digest=True,
         ),
+        # Phase 37: Sonara Watch (release announcements, date changes, cancellations, release day, reminders,
+        # discoveries and monitoring problems); one Watch digest (services/watch/notify.py; server default
+        # watch.digest_frequency). Until that digest is built nothing is sent in this category.
+        Category(
+            "watch",
+            "Watch",
+            "Releases of artists you follow or monitor (announced, date changed, delayed, cancelled, out), your release "
+            "reminders, new discoveries from your monitoring targets and external playlists, and monitoring that "
+            "needs attention.",
+            "library.stream",
+            digest=True,
+        ),
         Category(
             "account",
             "Account and security",
@@ -141,7 +153,7 @@ FREQUENCIES = ("instant", "daily", "weekly")
 
 
 # digest category → the settings group whose ``digest_frequency`` ("off", "daily" or "weekly") is its server default
-DIGEST_DEFAULTS = {"collections": "collections", "quality": "quality"}
+DIGEST_DEFAULTS = {"collections": "collections", "quality": "quality", "watch": "watch"}
 
 
 def default_frequency(db: Session, category: str) -> str:

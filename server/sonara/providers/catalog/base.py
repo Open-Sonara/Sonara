@@ -35,6 +35,20 @@ class Capability(StrEnum):
     RELEASE_GROUPS = "release_groups"  # a release group and its editions
     RELEASE_TRACKLISTS = "release_tracklists"  # an edition's full tracklist with disc numbers and positions
     UPCOMING_RELEASES = "upcoming_releases"  # announced releases with a future date
+    # Phase 37 (Sonara Watch). A listing is never availability for download, and never permission to acquire.
+    CATALOG_CHANGES = "catalog_changes"  # what changed since a point in time (edits, additions, removals)
+    RELEASE_AVAILABILITY = (
+        "release_availability"  # whether a release is out on the service (pre-order, available)
+    )
+    REGIONAL_AVAILABILITY = "regional_availability"  # per-country release dates or availability
+    EVENT_NOTIFICATIONS = (
+        "event_notifications"  # the service pushes changes (Sonara still polls within its rules)
+    )
+    LABEL_RELEASES = "label_releases"  # a record label's releases
+    CATALOG_SEARCH = (
+        "catalog_search"  # structured search (tag, type, label, date, country) for discovery searches
+    )
+    WATCH_TARGETS = "watch_targets"  # modules: their own monitoring target types (watch_check)
 
 
 class ProviderError(Exception):

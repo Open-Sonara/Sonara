@@ -27,6 +27,8 @@ const ENTITY_TYPES = new Set([
   "collection",
   "collection_profile",
   "quality_profile",
+  "release_group",
+  "monitoring_target",
   "users",
 ]);
 

@@ -23,6 +23,8 @@ export const ENTITY_FIELD_TYPES: ReadonlySet<FlowFieldType> = new Set([
   "collection",
   "collection_profile",
   "quality_profile",
+  "release_group",
+  "monitoring_target",
 ]);
 
 /** Comparisons whose value is one item, so a picker fits (`is`, `is not`, a list that `contains` it). */

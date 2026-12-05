@@ -1882,6 +1882,9 @@ def merge_compositions(db: Session, user: User, source: Composition, target: Com
         composition_id=target.id,
         details={"from": str(source.id), "title": source.title},
     )
+    from sonara.services.collections import merges as collection_merges
+
+    collection_merges.on_composition_merge(db, source.id, target.id)  # Phase 37: Watch's composition targets
     db.delete(source)
     db.flush()
     if work is not None and target.musicbrainz_work_id is None:
