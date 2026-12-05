@@ -64,7 +64,35 @@ jobs:
       - name: Tests
         env:
           SONARA_TEST_DATABASE_URL: postgresql+psycopg://sonara:sonara@localhost:${{ job.services.postgres.ports['5432'] }}/sonara_test
-        run: uv run pytest --cov=sonara --cov-report=term --cov-report=xml
+        run: uv run pytest --cov=sonara --cov-report=term --cov-report=xml --junitxml=pytest-results.xml
+      # Failed tests as annotations on the run, so they can be read without opening the log.
+      - name: Name the failed tests
+        if: failure() && hashFiles('server/pytest-results.xml') != ''
+        run: |
+          python3 - <<'EOF'
+          import xml.etree.ElementTree as ET
+
+          def clean(text, limit):
+              text = (text or "").strip()[:limit]
+              return text.replace("%", "%25").replace(chr(13), "%0D").replace(chr(10), "%0A")
+
+          def title(text):
+              return clean(text, 200).replace(":", "%3A").replace(",", "%2C")
+
+          failed = []
+          for case in ET.parse("pytest-results.xml").iter("testcase"):
+              problem = case.find("failure")
+              if problem is None:
+                  problem = case.find("error")
+              if problem is not None:
+                  failed.append((f"{case.get('classname')}::{case.get('name')}", problem))
+          if failed:
+              names = chr(10).join(name for name, _ in failed[:100])
+              print(f"::error title={len(failed)} failed tests::{clean(names, 20000)}")
+              for name, problem in failed[:8]:
+                  detail = (problem.get("message") or "") + chr(10) + (problem.text or "")
+                  print(f"::error title={title(name)}::{clean(detail[-3000:], 3000)}")
+          EOF
 
   web:
     name: Web (lint, types, unit tests, build)
