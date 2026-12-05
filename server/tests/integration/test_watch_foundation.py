@@ -148,7 +148,6 @@ def test_routes_enforce_permissions_and_answer_not_supported_until_built(app: An
         # Routes over stubs, by owner. Each builder deletes its own line once its routes work (one line per area, so
         # the parallel branches don't conflict); the integrator removes this check when the list is empty.
         not_built: dict[str, list[tuple[str, str, dict[str, Any] | None]]] = {
-            "WX": [("GET", "/watch/overview", None), ("GET", "/watch/activity", None)],
             "WE": [("GET", "/watch/artists", None), ("POST", "/watch/artists", {"musicbrainz_artist_id": str(uuid.uuid4()), "name": "Someone"})],
             "WR": [("GET", "/watch/releases", None), ("GET", f"/watch/releases/{group.id}", None), ("GET", f"/watch/releases/{group.id}/history", None)],
             "WS": [("GET", "/watch/targets", None), ("POST", "/watch/targets", {"kind": "label", "subject": {"musicbrainz_label_id": str(uuid.uuid4())}})],
