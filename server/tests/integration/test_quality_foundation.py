@@ -162,7 +162,7 @@ def test_routes_enforce_permissions_and_answer_not_supported_until_built(app: An
     try:
         assert sam.get(f"{API}/quality/jobs").json() == {"items": [], "next_cursor": None}
         for path in ("/quality/profiles", f"/tracks/{track.id}/quality", f"/audio-files/{audio.id}/analysis",
-                     "/quality/overview", "/quality/upgrades", "/quality/backups", "/quality/health"):  # fmt: skip
+                     "/quality/upgrades", "/quality/backups", "/quality/health"):  # fmt: skip
             r = sam.get(f"{API}{path}")
             assert r.status_code == 501, (path, r.status_code, r.text)
             assert r.json()["error"]["code"] == "not_supported", path

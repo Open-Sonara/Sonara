@@ -2852,11 +2852,87 @@ Lists use cursor pagination (`{ items, next_cursor }`, newest first; cursors are
 - `GET` / `HEAD /audio-files/{id}/stream?quality=` (`quality.use` and `library.stream`): one specific asset of a recording (never a retired asset or a backup-only copy).
 - `GET /quality/optimization` (Storage Optimization), `POST /quality/optimization/preview` (202, `quality.manage`): `{ action, filters }`, a preview job to confirm.
 
-### Overview, history and comparison
+### Overview, history and comparison (implemented)
 
-- `GET /quality/overview?library_root_id=&artist_id=&album_id=&collection_id=&codec=&tier_kind=&location_id=`: the Quality center's metrics, each `{ available, value }`.
-- `GET /quality/history?track_id=&action=&actor_id=&outcome=&verified=&since=&until=&limit=&cursor=`, `GET /quality/history/export?format=csv|json&…` (streamed; no paths), `GET /tracks/{id}/quality/history`.
-- `GET /quality/compare?audio_file_id=…` (2–6 assets): side by side, claimed and measured values labelled.
+All three read only what the person may see: content restrictions apply (a restricted person's counts, comparisons and history leave out recordings they can't see).
+
+**Overview.** `GET /quality/overview?library_root_id=&artist_id=&album_id=&collection_id=&codec=&tier_kind=&location_id=` (every filter optional; `collection_id` must be a collection you can see, else 404; `tier_kind` is one of `preferred | acceptable | temporary | emergency | rejected` and answers 501 until quality profiles are built; a malformed id or tier is 422):
+
+```json
+{
+  "metrics": {
+    "analyzed": { "available": true, "value": 812, "total": 1040 },
+    "awaiting_analysis": { "available": true, "value": 221, "total": 1040, "failed": 7 },
+    "preferred_compliance": { "available": true, "value": 640, "total": 990, "not_assessable": 12 },
+    "acceptable_compliance": { "available": true, "value": 300, "total": 990, "not_assessable": 12 },
+    "temporary_fallbacks": { "available": true, "value": 18 },
+    "suspected_transcodes": { "available": true, "value": 9, "likely": 4, "possible": 5 },
+    "integrity_failures": { "available": true, "value": 2 },
+    "available_upgrades": { "available": true, "value": 31 },
+    "active_upgrades": { "available": true, "value": 3, "waiting_for_approval": 1, "scope": "all" },
+    "backup_bytes": { "available": true, "value": 5368709120, "count": 40, "protected_bytes": 4294967296 },
+    "estimated_savings_bytes": { "available": false, "value": null, "reason": "not_built", "feature": "optimization", "estimated": true }
+  },
+  "filters": { "codec": "flac" },
+  "parts": { "analysis": true, "integrity": true, "spectrogram": true, "profiles": true, "evaluator": true, "upgrades": true, "lifecycle": true, "backups": true, "preference": true, "optimization": false, "streaming": true },
+  "recordings": 1040,
+  "compliance": { "preferred": 640, "acceptable": 300, "temporary": 18, "below_minimum": 20, "not_assessable": 12, "unavailable": 0, "no_profile": 0, "unassessed": 50 },
+  "formats": [{ "codec": "flac", "lossless": true, "count": 700 }, { "codec": "mp3", "lossless": false, "count": 340 }],
+  "options": { "library_roots": [{ "id": "…", "name": "Music" }], "collections": [{ "id": "…", "name": "Favourites" }], "locations": [{ "id": "…", "name": "Bucket", "provider": "Cloud" }], "tier_kinds": ["preferred", "acceptable", "temporary", "emergency", "rejected"] }
+}
+```
+
+- A metric whose part of Quality isn't built on this server is `{ "available": false, "value": null, "reason": "not_built", "feature": <part> }`, never a zero; `parts` says which parts are built. `reason: "not_computed"`: built, but nothing computed yet (the storage estimate).
+- Counts are of recordings (tracks), by their playing asset: `analyzed` has a current analysis (status ok, this algorithm, the file's bytes); `awaiting_analysis` has none, a stale one or a deferred one (failed analyses are `failed`, listed in Audio Health). Compliance counts come from the recordings' quality status; `total` is the recordings governed by a profile and `compliance.unassessed` the recordings Quality hasn't assessed (`compliance` is null until profiles are built). `suspected_transcodes` and `integrity_failures` count assets (retired ones aside). `active_upgrades` counts your own upgrades (`scope: "yours"`), or everyone's with `quality.manage` (`"all"`). `backup_bytes` sums live backups (`count`, `protected_bytes`). `estimated_savings_bytes` is always an estimate, of the whole library (`unfiltered: true` when filters are set).
+- `formats` lists recordings by the codec of their playing asset (the `codec` filter doesn't narrow it, so every choice stays listed). `options` feeds the filters: library folders (a restricted person sees only theirs), your collections that aren't archived, storage locations (only with `quality.manage` or `storage.manage`) and tier kinds (with profiles). Artists and albums are searched (`/search`).
+
+**History.** `GET /quality/history?track_id=&action=&actor_id=&outcome=&verified=&since=&until=&limit=&cursor=`, newest first (`action` may repeat: `?action=asset_replaced&action=rollback_completed`; actions are `history.ACTIONS`: `analysis_completed`, `analysis_failed`, `classified`, `integrity_verified`, `integrity_failed`, `authenticity_overridden`, `fallback_accepted`, `fallback_approved`, `upgrade_requested`, `upgrade_discovered`, `upgrade_approved`, `upgrade_rejected`, `upgrade_started`, `upgrade_failed`, `upgrade_cancelled`, `asset_attached`, `asset_replaced`, `asset_retired`, `asset_restored`, `backup_created`, `backup_verified`, `backup_failed`, `backup_expired`, `backup_deleted`, `rollback_completed`, `rollback_failed`, `preference_changed`, `mastering_pinned`, `monitoring_changed`, `profile_created`, `profile_changed`, `profile_deleted`, `profile_assigned`, `variant_regenerated`; outcomes `ok | failed | cancelled | skipped | pending`; `since` inclusive, `until` exclusive; an unknown action or outcome is 422). `GET /tracks/{id}/quality/history?limit=&cursor=`: one recording's (404 for a recording you can't see). Entry:
+
+```json
+{ "id": "…", "created_at": "2026-05-01T10:00:00+00:00", "action": "asset_replaced", "outcome": "ok", "verified": true, "count": 1,
+  "track_id": "…", "track_title": "Song", "artist_name": "Artist", "audio_file_id": "…",
+  "actor": { "kind": "person", "id": "…", "name": "Lea" }, "origin": { "kind": "flow", "workflow_id": "…", "execution_id": "…" },
+  "before": { "codec": "mp3", "bitrate_kbps": 320, "lossless": false, "tier": "acceptable" }, "after": { "codec": "flac", "lossless": true, "tier": "lossless" },
+  "details": { "reason": "upgrade" } }
+```
+
+- `actor.kind` is `sonara` (automation), `you` or `person`; `id` and `name` only with `quality.manage`. `origin.kind` is `flow` (a Sonara Flow step), the origin's own kind (`schedule`, `module`, …) or `other`; its ids only with `quality.manage`.
+- Without `quality.manage`: other people's profile changes are left out (personal profiles are private), other people's entries keep only plain details (`reason`, `step`, `level`, `failure`, `count` …, never names), and `actor_id` other than your own is 403. A restricted person sees entries about recordings they can see, and their own.
+- Entries survive deletions and storage changes: they hold ids, quality characteristics, and the recording's title and artist (kept after the recording is gone, `track_id` null), never a path, a location or a URL.
+- `GET /quality/history/export?format=csv|json&<the same filters>`: the whole filtered history as a download (`Content-Disposition: attachment; filename="sonara-quality-history-YYYYMMDD.csv"`, `Cache-Control: no-store`), streamed in batches, with the same visibility as the list. Filters are checked before anything is sent (422 / 403). JSON is an array of the entries above; CSV has the columns `created_at, action, outcome, verified, count, track_id, track_title, artist_name, audio_file_id, actor, origin, before_codec, before_bitrate_kbps, before_sample_rate_hz, before_bit_depth, before_lossless, before_tier, after_… (the same six), details` (`details` as JSON). A cell starting with `=`, `+`, `-`, `@`, a tab or a carriage return gets a leading `'`, so a spreadsheet never runs it as a formula.
+
+**Comparison.** `GET /quality/compare?audio_file_id=…` (repeat 2–6 different assets, of one recording or several: masterings, versions), or `GET /quality/compare?track_id=…` (a recording's own assets, one to six: the playing one first; retired ones only with `quality.manage`). An asset that isn't found, is retired (without `quality.manage`) or belongs to a recording you can't see is 404 (`details.audio_file_id`); fewer than 2 or more than 6 is 422. Read-only: nothing is analysed or rendered (spectrograms come from `GET /audio-files/{id}/spectrogram`, on demand).
+
+```json
+{
+  "assets": [{
+    "audio_file_id": "…", "track_id": "…", "status": "present", "primary": true, "preferred": false, "playable": true,
+    "identity": { "title": "Song", "artists": ["Artist"], "album": "Album", "isrc": "…", "version_types": [{ "slug": "remaster", "name": "Remaster" }], "same_recording": true },
+    "mastering": { "state": "reference", "pinned": null },
+    "codec": { "codec": { "value": "flac", "provenance": "claimed", "source": "tags", "confidence": null }, "codec_profile": {…}, "container": {…}, "encoder": {…}, "lossless": {…}, "lossless_basis": "decoded", "verified_lossless": true },
+    "bitrate": { "bitrate_kbps": {…}, "bitrate_mode": {…} }, "sample_rate": { "sample_rate_hz": {…} }, "bit_depth": { "bit_depth": {…}, "effective_bit_depth": {…} },
+    "channel_layout": { "channels": {…}, "channel_layout": {…} }, "duration": { "duration_ms": {…}, "leading_silence_ms": 120 }, "size": { "size_bytes": {…} },
+    "provenance": { "source": "qobuz", "acquired_at": "…", "added_at": "…", "authenticity": {…}, "analysis_current": true },
+    "integrity": { "available": true, "status": "ok", "level": "full_decode", "checked_at": "…" },
+    "loudness": { "integrated_lufs": {…}, "loudness_range_lu": {…}, "true_peak_dbtp": {…}, "source": "quality_analysis", "level_lufs": -9.1, "gain_db": -4.9, "sources": ["quality_analysis"] },
+    "spectrogram": { "available": true, "cutoff_hz": {…}, "summary": null },
+    "tier": { "available": true, "profile": { "id": "…", "name": "Lossless", "source": "server", "shared": true }, "tier": { "key": "lossless", "label": "Lossless", "rank": 0, "kind": "preferred" }, "desired": {…}, "compliance": "preferred", "reasons": [] },
+    "storage": { "copies": [{ "kind": "library", "state": "present", "protected": false, "provider_kind": "local", "health": "healthy", "playback_allowed": true, "location_id": "…", "location": "Music" }] }
+  }],
+  "reference_audio_file_id": "…", "same_recording": true, "track_ids": ["…"],
+  "level_match_lufs": -14.0, "level_match_source": "quality_analysis",
+  "playback": { "available": true, "reason": null },
+  "preference": { "available": true, "allowed": true },
+  "parts": { … }
+}
+```
+
+- The fifteen dimensions: identity, mastering, codec, bitrate, sample rate, bit depth, channel layout, duration, size, provenance, integrity, loudness, spectrogram, tier and storage. Values are facts `{ value, provenance (measured | claimed | estimated), source, confidence }`. Measurements never say which version sounds better.
+- Level matching: `level_match_lufs` is the integrated loudness (EBU R128) of the quietest asset, and each asset's `loudness.gain_db` (≤ 0) turns it down to that. The loudness comes from Quality's analysis when every asset has a current one, else from feature analysis when every asset has one that still describes its bytes (`level_match_source`); null when not every asset has the same kind.
+- `mastering` compares each asset with the first (`reference`) using the duplicate finder's thresholds (`similar`, `different` with `loudness_lu`, `range_lu`, `peak_db`, or `unknown`; `basis` names the source): a hint, never proof. `pinned` is the recording's pinned mastering.
+- `tier` is QP's evaluation under the effective profile (your personal one for display); `{ "available": false, "reason": "not_built" }` until profiles are built, `compliance: "no_profile"` without one. `integrity.available` and `spectrogram.available` say whether those parts are built.
+- `storage.copies`: the library copy and the asset's other copies (replicas, backups, archives); location names and ids only with `quality.manage` or `storage.manage`; never a path, an object key or a URL.
+- `playback.available`: whether an asset can be streamed here (`GET /audio-files/{id}/stream`, which needs `library.stream`; `reason` `not_built` or `no_permission`). `preference`: whether the preferred asset can be chosen here (`available`: `PUT /tracks/{id}/preferred-audio-file` is built; `allowed`: you have `quality.manage` and the assets are of one recording).
 
 ### Events
 
