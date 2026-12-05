@@ -30,15 +30,13 @@ raise to mark the reference failed — the caller isolates failures per referenc
 budget ran out, which keeps what was stored and leaves the reference due). A kind's module may also expose
 ``clean_filters(filters) -> dict`` so a target's filters can change without a new reference; searches and module
 targets, whose filters *are* the reference, move to the new reference instead. Caps: ``usage.check_cap`` (WE).
-Profiles: WP's ``profiles.resolve(db, user, target=…)`` (until it's built: notify, never acquire on a profile's
-say-so). Each owner of a reference gets their own matches through :func:`deliver` (their filters, their content
+Profiles: WP's ``profiles.resolve(db, user, target=…)`` and ``profiles.action_for``. Each owner of a reference gets their own matches through :func:`deliver` (their filters, their content
 restrictions, ``watch.discovery_matched``, one notification per target and check). History: ``target_*`` actions;
 real-time ``watch.monitoring_changed``. Nothing here deletes music.
 """
 
 from __future__ import annotations
 
-import contextlib
 import importlib
 import random
 import re
@@ -66,7 +64,7 @@ from sonara.models import (
 from sonara.models.collections import ACQUISITION_MODES, MONITORING_MODES
 from sonara.providers.catalog.base import NotFoundError
 from sonara.services.watch import base, clock, events, history, usage
-from sonara.services.watch.base import NotSupported, Page
+from sonara.services.watch.base import Page
 from sonara.services.watch.types import (
     ChangeEventView,
     InboxItem,
@@ -79,8 +77,7 @@ from sonara.services.watch.types import (
 Executor = Callable[[Session, ExternalCatalogReference, list[MonitoringTarget], RequestBudget], int]
 Preparer = Callable[[Session, User, dict[str, Any], dict[str, Any]], "TargetDraft"]
 
-# kind -> (module under sonara.services.watch, prepare function, check function); fixed here so no builder edits
-# another's file. A kind whose module raises NotSupported is listed as unavailable.
+# kind -> (module under sonara.services.watch, prepare function, check function)
 KIND_MODULES: dict[str, tuple[str, str, str]] = {
     "label": ("labels", "prepare", "check"),
     "composition": ("compositions", "prepare", "check"),
@@ -120,6 +117,8 @@ RECENT_CHECK = timedelta(minutes=10)  # a manual refresh right after a check ans
 ACQUIRING_KINDS = ("composition", "channel")  # kinds whose matches can be wishlisted or acquired
 _PAGES = {"composition": "/watch/compositions", "search": "/watch/searches"}
 _URLISH = re.compile(r"\b(?:https?|ftp)://\S+", re.IGNORECASE)
+# what external text (feed items, module items) must not carry into change events, events and notifications
+_LINKISH = re.compile(r"(?:\b[a-z][a-z0-9+.\-]*://|\bwww\.)\S*", re.IGNORECASE)
 MAX_OVERRIDES = 50
 
 
@@ -230,6 +229,13 @@ def reference_of(db: Session, row: MonitoringTarget) -> ExternalCatalogReference
     return db.get(ExternalCatalogReference, (row.ref_provider, row.ref_kind, row.ref_external_id))
 
 
+def without_links(value: object, max_len: int) -> str:
+    """External text as plain text with anything shaped like an address removed (``https://…``, ``www.…``): feed and
+    module items reach change events, Discovery Inbox items, hook payloads and notifications, which never carry
+    links. Empty when nothing else is left."""
+    return plain_text(_LINKISH.sub(" ", plain_text(value, max(max_len * 4, 2000))), max_len)
+
+
 def safe_error(message: object) -> str:
     """An error as people see it: plain text without addresses, at most 300 characters."""
     return plain_text(_URLISH.sub("(address)", str(message or "")), 300) or "The check failed."
@@ -268,28 +274,51 @@ def _explicit(db: Session, recording_ids: Iterable[uuid.UUID | None]) -> set[uui
 
 
 def allowed_events(db: Session, user: User, rows: list[CatalogChangeEvent]) -> list[CatalogChangeEvent]:
-    """``rows`` without what the person's content restrictions hide (restricted artists; explicit recordings when
-    explicit music is hidden). Change events have no loader criteria, so this is applied explicitly."""
+    """``rows`` without what the person's content restrictions hide: restricted library artists (by id, or by the
+    MusicBrainz id of a hidden library artist), release groups they may not see (``releases.visible_clause``:
+    all-explicit ones under ``hide_explicit`` too), explicit recordings when explicit music is hidden. Change events
+    have no loader criteria, so this is applied explicitly."""
     from sonara.services import restrictions
+    from sonara.services.watch import releases
 
     r = restrictions.of(user)
     if not r.active or not rows:
         return rows
     seen = visible_artists(db, user, [e.artist_id for e in rows])
+    hidden_mbids = releases.hidden_mbids(
+        db, user, [e.musicbrainz_artist_id for e in rows if e.artist_id is None]
+    )
+    groups = releases.visible_ids(db, user, [e.release_group_id for e in rows])
     explicit = _explicit(db, [e.external_recording_id for e in rows]) if r.hide_explicit else set()
     return [e for e in rows if (e.artist_id is None or e.artist_id in seen)
+            and (e.artist_id is not None or e.musicbrainz_artist_id not in hidden_mbids)
+            and (e.release_group_id is None or e.release_group_id in groups)
             and (e.external_recording_id is None or e.external_recording_id not in explicit)]  # fmt: skip
 
 
 def _allowed_matches(db: Session, user: User, matches: list[Match]) -> list[Match]:
+    """What one check found, without what the person's restrictions hide (as :func:`allowed_events`)."""
     from sonara.services import restrictions
+    from sonara.services.watch import releases
 
     r = restrictions.of(user)
     if not r.active or not matches:
         return matches
     seen = visible_artists(db, user, [m.artist_id for m in matches])
+    groups = releases.visible_ids(db, user, [m.release_group_id for m in matches])
+    events_by_id = {e.id: e for e in db.scalars(select(CatalogChangeEvent).where(
+        CatalogChangeEvent.id.in_([m.event_id for m in matches])))}  # fmt: skip
+    hidden_mbids = releases.hidden_mbids(db, user, [e.musicbrainz_artist_id for e in events_by_id.values()
+                                                    if e.artist_id is None])  # fmt: skip
     explicit = _explicit(db, [m.external_recording_id for m in matches]) if r.hide_explicit else set()
-    return [m for m in matches if (m.artist_id is None or m.artist_id in seen) and not m.explicit
+
+    def mbid_ok(m: Match) -> bool:
+        event = events_by_id.get(m.event_id)
+        return event is None or event.artist_id is not None or event.musicbrainz_artist_id not in hidden_mbids
+
+    return [m for m in matches if (m.artist_id is None or m.artist_id in seen)
+            and not (r.hide_explicit and m.explicit)
+            and (m.release_group_id is None or m.release_group_id in groups) and mbid_ok(m)
             and (m.external_recording_id is None or m.external_recording_id not in explicit)]  # fmt: skip
 
 
@@ -443,6 +472,10 @@ def _profile(db: Session, user: User, profile_id: Any) -> uuid.UUID | None:
 
 def _changed(db: Session, row: MonitoringTarget) -> None:
     events.publish(db, [row.user_id], "watch.monitoring_changed", {"target_id": row.id, "state": row.state})
+    if row.kind == "composition":  # smart playlists may filter on "Composition you monitor"
+        from sonara.services.discovery import smart
+
+        smart.mark_dirty(db, owner_id=row.user_id)
 
 
 # --- kinds --------------------------------------------------------------------------------------------------------
@@ -460,20 +493,6 @@ def _musicbrainz_off(db: Session) -> str | None:
     return None
 
 
-def _built(db: Session, user: User, kind: str) -> bool:
-    """Whether another builder's kind is on this server: its ``prepare`` answers anything but NotSupported."""
-    nested = db.begin_nested()
-    try:
-        preparer(kind)(db, user, {}, {})
-    except NotSupported:
-        return False
-    except Exception:
-        return True
-    finally:
-        nested.rollback()
-    return True
-
-
 def kinds(db: Session, user: User) -> list[KindInfo]:
     """Every target kind (and installed module target type) with availability, the person's count and cap."""
     from sonara.services.watch import module_targets
@@ -488,11 +507,8 @@ def kinds(db: Session, user: User) -> list[KindInfo]:
             reason = mb_off
         elif kind == "composition" and not _version_sources(db):
             reason = "No music service that can search recordings is set up."
-        elif kind == "channel":
-            if not cfg.channel_feeds_enabled:
-                reason = "An administrator turned video channels off."
-            elif not _built(db, user, "channel"):
-                reason = "Video channels aren't built on this server yet."
+        elif kind == "channel" and not cfg.channel_feeds_enabled:
+            reason = "An administrator turned video channels off."
         label, description = KIND_TEXT[kind]
         out.append(KindInfo(kind, None, label, description, reason is None, reason,
                             usage.count(db, user.id, kind), int(getattr(cfg, usage.CAP_SETTINGS[kind]))))  # fmt: skip
@@ -520,11 +536,12 @@ def _version_sources(db: Session) -> bool:
 # --- CRUD ---------------------------------------------------------------------------------------------------------
 
 
-def create(db: Session, user: User, data: dict[str, Any]) -> TargetView:
+def create(db: Session, user: User, data: dict[str, Any], *, origin: str = "user") -> TargetView:
     """Create a target from ``TargetIn`` (``kind``, ``subject``, ``filters``, ``name``, ``profile_id``,
     ``overrides``, ``monitoring``, ``acquisition_mode``, ``priority``; ``module_type`` for kind module). Needs
-    ``collections.use``; within the caps; idempotent per (person, reference): an archived one is revived. Records
-    ``target_created``."""
+    ``collections.use``; within the caps; idempotent per (person, reference): an archived one is revived (keeping
+    its first origin). ``origin``: who made it (``user``, or ``flow`` for a workflow's action; never from the
+    request body). Records ``target_created``."""
     _need(user)
     kind = str(data.get("kind") or "")
     if kind not in KIND_MODULES:
@@ -563,12 +580,13 @@ def create(db: Session, user: User, data: dict[str, Any]) -> TargetView:
     )
     row.priority = int(data.get("priority") or 0)
     row.state, row.paused_reason, row.paused_at, row.archived_at = "active", None, None, None
-    row.origin = row.origin or "user"
+    row.origin = row.origin or origin
     db.flush()
     ref = _reference(db, draft)
     _sync_priority(db, ref)
     history.record(db, "target_created", user_id=user.id, actor_id=user.id,
-                   details={"target_id": str(row.id), "kind": kind, "name": name})  # fmt: skip
+                   details={"target_id": str(row.id), "kind": kind, "target_kind": kind, "name": name,
+                            "origin": row.origin})  # fmt: skip
     _changed(db, row)
     return _view(db, row, ref, count=_count(db, row))
 
@@ -805,13 +823,10 @@ def matches(db: Session, user: User, target_id: uuid.UUID, *, limit: int = 50,
 
 
 def _action(db: Session, user: User, row: MonitoringTarget, discovery_type: str) -> str:
-    """What the target's profile says to do with a discovery (WP); until profiles resolve: notify."""
+    """What the target's profile chain says to do with a discovery (WP's ``profiles.action_for``)."""
     from sonara.services.watch import profiles
 
-    try:
-        return str(profiles.action_for(profiles.resolve(db, user, target=row), discovery_type))
-    except NotSupported:
-        return "notify"
+    return str(profiles.action_for(profiles.resolve(db, user, target=row), discovery_type))
 
 
 def _notify(db: Session, user: User, row: MonitoringTarget, mine: list[Match], kind: str) -> None:
@@ -827,9 +842,8 @@ def _notify(db: Session, user: User, row: MonitoringTarget, mine: list[Match], k
         data["release_group_id"] = str(first.release_group_id)
     link = f"/watch/releases/{first.release_group_id}" if first.release_group_id else _PAGES.get(row.kind,
                                                                                                     "/watch/targets")  # fmt: skip
-    with contextlib.suppress(NotSupported):
-        notify.send(db, user, kind, subject_key=first.item_key, title=title, body=body, variant=f"target:{row.id}",
-                    link=link, data=data)  # fmt: skip
+    notify.send(db, user, kind, subject_key=first.item_key, title=title, body=body, variant=f"target:{row.id}",
+                link=link, data=data)  # fmt: skip
 
 
 def deliver(db: Session, targets: list[MonitoringTarget], found: list[Match], *, discovery_type: str = "release",
@@ -867,7 +881,8 @@ def deliver(db: Session, targets: list[MonitoringTarget], found: list[Match], *,
                 "music_video_id": m.music_video_id, "title": m.title, "confidence": m.confidence})  # fmt: skip
         row.last_matched_at = clock.now()
         history.record(db, "target_matched", user_id=user.id,
-                       details={"target_id": str(row.id), "kind": row.kind, "name": row.name, "count": len(mine)})  # fmt: skip
+                       details={"target_id": str(row.id), "target_kind": row.kind, "kind": row.kind,
+                                "name": row.name, "count": len(mine)})  # fmt: skip
         if _action(db, user, row, discovery_type) != "ignore":
             _notify(db, user, row, mine, notify_kind)
         events.publish(db, [user.id], "watch.discoveries_changed",
@@ -949,11 +964,6 @@ def check_reference(db: Session, ref: ExternalCatalogReference, budget: RequestB
         out["deferred"] += 1
         out["matched"] += stop.matched
         return out
-    except NotSupported:
-        savepoint.rollback()
-        ref.last_attempt_at, ref.next_refresh_at = now, now + timedelta(days=1)
-        out["deferred"] += 1
-        return out
     except NotFoundError as exc:
         savepoint.rollback()
         ref.state, ref.last_error, ref.last_attempt_at = "not_found", safe_error(exc), now
@@ -1034,40 +1044,12 @@ def run_due(db: Session, budget: RequestBudget) -> dict[str, int]:
     return result
 
 
-class _CatalogBudget:
-    """The request budget of a manual check when WE's per-provider budget isn't on the server: Collections' shared
-    catalog budget (``collections.catalog_requests_per_run``/``_per_day``) for every provider."""
-
-    def __init__(self, db: Session) -> None:
-        from sonara.services.collections import catalog
-
-        self._db = db
-        self._budget = catalog.budget(db)
-
-    def spend(self, provider: str, n: int = 1) -> bool:
-        from sonara.services.collections import catalog
-
-        return bool(catalog._spend(self._db, self._budget, n))
-
-    def left(self, provider: str) -> int:
-        return max(0, min(int(self._budget.run_left), int(self._budget.day_left)))
-
-    def blocked(self, provider: str) -> bool:
-        return False
-
-    @property
-    def empty(self) -> bool:
-        return self.left("") <= 0
-
-
 def request_budget(db: Session) -> RequestBudget:
-    """WE's monitoring budget, or Collections' catalog budget until WE's is on the server."""
+    """A manual check's request budget: the monitoring pass's (``schedule.budget``: the global catalog budget,
+    per-provider daily caps and 429 blocks)."""
     from sonara.services.watch import schedule
 
-    try:
-        return schedule.budget(db)
-    except NotSupported:
-        return _CatalogBudget(db)
+    return schedule.budget(db)
 
 
 def run_job(db: Session, job: CollectionJob) -> dict[str, Any]:

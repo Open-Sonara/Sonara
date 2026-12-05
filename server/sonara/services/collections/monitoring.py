@@ -806,6 +806,7 @@ def _monitor_row(db: Session, user: User, follow: FollowedArtist, artist: Artist
         events.emit(db, "artist.monitoring_enabled", collection, {
             "artist_id": ident, "name": name, "mode": follow.monitoring, "followed_artist_id": str(follow.id),
             "profile_id": str(follow.profile_id) if follow.profile_id else None}, user_id=user.id)  # fmt: skip
+        _smart_changed(db, user.id)
     elif previous_profile != follow.profile_id:
         history.record(db, collection, "profile_changed", actor_id=actor, user_id=user.id,
                        details={"artist_id": ident, "profile_id": str(follow.profile_id) if follow.profile_id
@@ -919,7 +920,15 @@ def stop(db: Session, user: User, follow: FollowedArtist, *, actor_id: uuid.UUID
                       {"artist_id": str(follow.artist_id) if follow.artist_id else None, "monitored": False,
                        "mode": "disabled"})  # fmt: skip
     _decline(db, user.id, follow.artist_id, add=True)
+    _smart_changed(db, user.id)
     db.flush()
+
+
+def _smart_changed(db: Session, user_id: uuid.UUID) -> None:
+    """The person's smart playlists may filter on "Artist you monitor" (Phase 37, Watch): refresh them."""
+    from sonara.services.discovery import smart
+
+    smart.mark_dirty(db, owner_id=user_id)
 
 
 def unmonitor_artist(db: Session, user: User, artist_id: uuid.UUID) -> None:
@@ -1145,12 +1154,11 @@ def monitor_release_group(
     ``release_group`` collection (``settings``: ``preferred_edition_id`` (one of its editions), ``mode``,
     ``acquisition_mode``, ``profile_id``). Within ``max_monitored_releases_per_user``."""
     from sonara.services.collections import service
+    from sonara.services.watch import releases
 
     cfg = require_enabled(db)
     _require_monitoring(cfg)
-    group = db.get(ReleaseGroup, group_id)
-    if group is None:
-        raise NotFound("Release not found.")
+    group = releases.visible_group(db, user, group_id)  # 404 when the person's restrictions hide it
     existing = group_collection(db, user, group.id)
     mode = settings.get("mode") or (
         existing.monitoring if existing is not None and existing.monitoring != "disabled" else "selected"

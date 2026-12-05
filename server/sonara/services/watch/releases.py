@@ -174,6 +174,31 @@ def may_see(db: Session, user: User, group: ReleaseGroup) -> bool:
     return db.scalar(select(ReleaseGroup.id).where(ReleaseGroup.id == group.id, clause)) is not None
 
 
+def visible_ids(db: Session, user: User, release_group_ids: Any) -> set[uuid.UUID]:
+    """Which of these release groups the person may see (all of them without restrictions)."""
+    ids = {i for i in release_group_ids if i is not None}
+    clause = visible_clause(user)
+    if not ids or clause is None:
+        return ids
+    return set(db.scalars(select(ReleaseGroup.id).where(ReleaseGroup.id.in_(ids), clause)))
+
+
+def hidden_mbids(db: Session, user: User, musicbrainz_artist_ids: Any) -> set[uuid.UUID]:
+    """Of these MusicBrainz artist ids, those of library artists the person's restrictions hide (an artist only the
+    catalog knows isn't hidden: it isn't library content, as in :func:`visible_clause`)."""
+    ids = {i for i in musicbrainz_artist_ids if i is not None}
+    r = restrictions.of(user)
+    if not ids or not r.active:
+        return set()
+    known = select(_ARTISTS.c.id, _ARTISTS.c.musicbrainz_id).where(_ARTISTS.c.musicbrainz_id.in_(ids))
+    rows = db.execute(known).all()
+    if not rows:
+        return set()
+    seen = set(db.scalars(select(_ARTISTS.c.musicbrainz_id).where(
+        _ARTISTS.c.musicbrainz_id.in_(ids), _artist_visible(_ARTISTS.c.id, r))))  # fmt: skip
+    return {mbid for _, mbid in rows if mbid not in seen}
+
+
 def visible_group(db: Session, user: User, release_group_id: uuid.UUID) -> ReleaseGroup:
     """The release group, or NotFound when it doesn't exist or the person's restrictions hide it."""
     group = db.get(ReleaseGroup, release_group_id)

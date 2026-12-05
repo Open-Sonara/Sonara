@@ -255,7 +255,7 @@ def _follow(db: Session, user_id: uuid.UUID, artist_id: uuid.UUID | None,
 def ensure_for_follow(db: Session, user: User | uuid.UUID, *, artist_id: uuid.UUID | None = None,
                       musicbrainz_artist_id: uuid.UUID | None = None) -> int:  # fmt: skip
     """Automatic reminders for an artist's upcoming releases after the person follows or monitors them (when their
-    reminders are on). Returns the reminders created. WE calls it, NotSupported-safe."""
+    reminders are on). Returns the reminders created. WE calls it."""
     person = _person(db, user)
     if person is None or (artist_id is None and musicbrainz_artist_id is None):
         return 0

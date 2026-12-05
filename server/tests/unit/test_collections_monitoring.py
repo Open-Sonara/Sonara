@@ -110,7 +110,8 @@ def test_release_types_and_dates() -> None:
     today = "2026-12-04"
     upcoming = [refresh.is_upcoming(v, today) for v in ("2027", "2026", "2026-12", "2027-01", "2026-12-05",
                                                         "2026-12-04", None)]  # fmt: skip
-    assert upcoming == [True, False, False, True, True, False, False]
+    # a month or a year is still to come until it has ended (WC11), whatever its first day
+    assert upcoming == [True, True, True, True, True, False, False]
 
 
 def test_exclusion_rules_validate() -> None:

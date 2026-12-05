@@ -1080,14 +1080,20 @@ def _missing_recording(db: Session, missing_id: uuid.UUID, viewer: User | None) 
 
 @entity("release", keys=("release_group_id",), label="Release")
 def _release(db: Session, release_group_id: uuid.UUID, viewer: User | None) -> dict[str, Any] | None:
-    """A release group of the shared catalog (Watch's releases), for people with ``collections.use``: dates keep
-    their precision and confidence (a month or a year is never shown as a day)."""
+    """A release group of the shared catalog (Watch's releases), for people with ``collections.use`` whose content
+    restrictions let them see it (``watch/releases.may_see``, as the release routes): dates keep their precision and
+    confidence (a month or a year is never shown as a day)."""
     from sonara.models import ReleaseGroup
     from sonara.models.watch import LIFECYCLES_UPCOMING
     from sonara.services.watch import profiles as watch_profiles
+    from sonara.services.watch import releases as watch_releases
 
     group = db.get(ReleaseGroup, release_group_id)
-    if group is None or (viewer is not None and not viewer.has_permission("collections.use")):
+    if group is None:
+        return None
+    if viewer is not None and (
+        not viewer.has_permission("collections.use") or not watch_releases.may_see(db, viewer, group)
+    ):
         return None
     base = {
         "id": str(group.id), "title": group.title, "artist": group.artist_name,

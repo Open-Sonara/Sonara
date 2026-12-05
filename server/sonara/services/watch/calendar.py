@@ -11,10 +11,10 @@ Dates stay as the catalog gives them (``YYYY``, ``YYYY-MM``, ``YYYY-MM-DD``): a 
 on a day; it counts as upcoming until its whole period has passed (WC11). Windows are days in the person's calendar;
 "today" is the person's (``clock.today_for``).
 
-Restrictions (WX22): the catalog tables have no loader criteria, so for a person with content restrictions a release
-shows only when its artist is a library artist they may see (by id or MusicBrainz id); with ``hide_explicit``,
-releases whose editions are all explicit are left out too. Owned albums are read through the ORM (restrictions
-apply).
+Restrictions (WX22): the catalog tables have no loader criteria, so they're applied explicitly with the one definition
+of a visible release (``releases.visible_clause``): a release by a library artist shows when that artist is visible to
+the person (by id or MusicBrainz id), a release of an artist only the catalog knows shows, and with ``hide_explicit``
+releases whose editions are all explicit are left out. Owned albums are read through the ORM (restrictions apply).
 """
 
 from __future__ import annotations
@@ -28,7 +28,7 @@ from typing import Any
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
-from sonara.core.errors import NotFound, ValidationFailed
+from sonara.core.errors import ValidationFailed
 from sonara.core.pagination import decode_cursor, encode_cursor
 from sonara.core.sql import in_values
 from sonara.models import (
@@ -277,35 +277,15 @@ class _Row:
         return period_end(value).isoformat(), _RANK.get(self.precision, 3), value, str(self.group.id)
 
 
-def _explicit(editions: list[ReleaseEdition]) -> bool:
-    kinds = [set(e.edition_kinds or []) for e in editions]
-    return any("explicit" in k for k in kinds) and not any("clean" in k for k in kinds)
+def _hidden(db: Session, user: User, groups: list[ReleaseGroup]) -> set[uuid.UUID]:
+    """Release groups the person's content restrictions hide (WX22), by the one definition of a visible release
+    (``releases.visible_clause``, as the release pages, reminders and notifications use)."""
+    from sonara.services.watch import releases
 
-
-def _hidden(db: Session, user: User, groups: list[ReleaseGroup],
-            editions: dict[uuid.UUID, list[ReleaseEdition]]) -> set[uuid.UUID]:  # fmt: skip
-    """Release groups the person's content restrictions hide (WX22): only releases of library artists they may see,
-    and no all-explicit ones with ``hide_explicit``."""
-    rules = restrictions.of(user)
-    if not rules.active:
+    if not groups or not restrictions.of(user).active:
         return set()
-    artist_ids = {g.artist_id for g in groups if g.artist_id is not None}
-    mbids = {g.musicbrainz_artist_id for g in groups if g.artist_id is None and g.musicbrainz_artist_id}
-    with restrictions.scoped(db, user):
-        visible_ids = set(db.scalars(select(Artist.id).where(in_values(Artist.id, list(artist_ids))))) \
-            if artist_ids else set()  # fmt: skip
-        visible_mbids = set(db.scalars(select(Artist.musicbrainz_id).where(
-            in_values(Artist.musicbrainz_id, list(mbids))))) if mbids else set()  # fmt: skip
-    hidden: set[uuid.UUID] = set()
-    for g in groups:
-        seen = (
-            g.artist_id in visible_ids
-            if g.artist_id is not None
-            else g.musicbrainz_artist_id in visible_mbids
-        )
-        if not seen or (rules.hide_explicit and _explicit(editions.get(g.id, []))):
-            hidden.add(g.id)
-    return hidden
+    seen = releases.visible_ids(db, user, [g.id for g in groups])
+    return {g.id for g in groups if g.id not in seen}
 
 
 def _rows(db: Session, user: User, scope: _Scope, groups: list[ReleaseGroup], filters: CalendarFilters | None = None,
@@ -318,7 +298,7 @@ def _rows(db: Session, user: User, scope: _Scope, groups: list[ReleaseGroup], fi
     for edition in db.scalars(select(ReleaseEdition).where(in_values(ReleaseEdition.release_group_id, ids))
                               .order_by(ReleaseEdition.release_date.nulls_last(), ReleaseEdition.id)):  # fmt: skip
         editions[edition.release_group_id].append(edition)  # type: ignore[index]
-    hidden = _hidden(db, user, groups, editions)
+    hidden = _hidden(db, user, groups)
     album_ids = {e.album_id for es in editions.values() for e in es if e.album_id is not None}
     owned: dict[uuid.UUID, uuid.UUID] = {}
     with restrictions.scoped(db, user):  # owned albums the person may see
@@ -532,18 +512,11 @@ def release_summaries(db: Session, user: User, ids: list[uuid.UUID]) -> dict[uui
 
 
 def visible_group(db: Session, user: User, release_group_id: uuid.UUID) -> ReleaseGroup:
-    """A release group the person may see (NotFound otherwise, the same for one that doesn't exist)."""
-    group = db.get(ReleaseGroup, release_group_id)
-    if group is None or group.id in _hidden(db, user, [group], _editions(db, [group.id])):
-        raise NotFound("Release not found.")
-    return group
+    """A release group the person may see (NotFound otherwise, the same for one that doesn't exist):
+    ``releases.visible_group``."""
+    from sonara.services.watch import releases
 
-
-def _editions(db: Session, ids: list[uuid.UUID]) -> dict[uuid.UUID, list[ReleaseEdition]]:
-    found: dict[uuid.UUID, list[ReleaseEdition]] = defaultdict(list)
-    for edition in db.scalars(select(ReleaseEdition).where(in_values(ReleaseEdition.release_group_id, ids))):
-        found[edition.release_group_id].append(edition)  # type: ignore[index]
-    return found
+    return releases.visible_group(db, user, release_group_id)
 
 
 def week_of(day: date, week_starts: str) -> tuple[date, date]:

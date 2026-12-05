@@ -71,6 +71,13 @@ class Notification(UUIDPrimaryKey, CreatedAt, Base):
     __table_args__ = (
         Index("ix_notifications_user_created", "user_id", "created_at"),
         Index("ix_notifications_unread", "user_id", "group_key", postgresql_where=text("read_at IS NULL")),
+        # deliveries waiting for quiet hours to end (notifications.deliver_deferred; the watch.reminders guard)
+        Index(
+            "ix_notifications_outbound_deferred",
+            "created_at",
+            "id",
+            postgresql_where=text("(data ->> 'outbound') = 'deferred'"),
+        ),
     )
 
 

@@ -3,8 +3,7 @@ only (``LIFECYCLES``); "authorized acquisition available", "acquired" and "compl
 
 Transitions (each one a ``lifecycle`` change event through ``changes.record``, history through ``watch/history``,
 the matching system event — ``watch.release_date_changed``, ``watch.release_delayed``, ``watch.release_cancelled``,
-``watch.release_available`` — and, on date changes and cancellations, WN's ``reminders.reschedule``,
-NotSupported-safe):
+``watch.release_available`` — and, on date changes and cancellations, WN's ``reminders.reschedule``):
 
 * the date passes (day precision: the release's own day in ``release_timezone`` or UTC through the clock seam;
   month/year precision: only when the period ended, or an edition with a passed day date or a complete tracklist
@@ -32,7 +31,6 @@ visible to them (content restrictions). Notifications honour the follow's or the
 from __future__ import annotations
 
 import calendar as _calendar
-import contextlib
 import uuid
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
@@ -44,7 +42,6 @@ from sqlalchemy.orm import Session
 from sonara.models import Collection, FollowedArtist, ReleaseEdition, ReleaseEditionTrack, ReleaseGroup, User
 from sonara.models.watch import LIFECYCLES_UPCOMING
 from sonara.services.watch import changes, clock, events, history, notify, reminders
-from sonara.services.watch.base import NotSupported
 from sonara.services.watch.types import Lifecycle, Transition, date_precision, item_key
 
 OUT = (
@@ -305,18 +302,14 @@ def _tell(db: Session, group: ReleaseGroup, people: list[Interest], *, action: s
     for person in people:
         if not person.notify:
             continue
-        try:
-            note = notify.send(db, person.user, kind, subject_key=item_key("rg", group.id), title=title, body=body,
-                               variant=variant, link=f"/watch/releases/{group.id}", data=data)  # fmt: skip
-        except NotSupported:
-            break
+        note = notify.send(db, person.user, kind, subject_key=item_key("rg", group.id), title=title, body=body,
+                           variant=variant, link=f"/watch/releases/{group.id}", data=data)  # fmt: skip
         sent += note is not None
     return sent
 
 
 def _reschedule(db: Session, group_id: uuid.UUID, reason: str) -> None:
-    with contextlib.suppress(NotSupported):  # WN's reminders not built: nothing to reschedule
-        reminders.reschedule(db, group_id, reason=reason)
+    reminders.reschedule(db, group_id, reason=reason)
 
 
 def _payload(group: ReleaseGroup) -> dict[str, Any]:

@@ -485,8 +485,8 @@ def check_channel(db: Session, ref: ExternalCatalogReference, targets: list[Moni
         if target.state != "active" or target.kind != "channel":
             continue
         owner = db.get(User, target.user_id)
-        if owner is None or not owner.is_active:
-            continue
+        if owner is None or not owner.is_active or not owner.has_permission("collections.use"):
+            continue  # monitoring targets need Collections (5.8), as targets.deliver checks for the other kinds
         new = _check_target(db, ref, target, owner, entries, cap=cfg.max_discoveries_per_refresh)
         if new:
             found += new
@@ -793,6 +793,16 @@ def _retry_deferred(db: Session, owner: User, acquiring: Acquiring, *, target: M
 # --- videos of monitored artists ------------------------------------------------------------------------------------
 
 
+def _may_see_track(db: Session, user: User, track_id: uuid.UUID) -> bool:
+    """Whether the person's content restrictions let them see the library track a video was matched to."""
+    from sonara.services import restrictions
+
+    if not restrictions.of(user).active:
+        return True
+    with restrictions.scoped(db, user):
+        return db.scalar(select(Track.id).where(Track.id == track_id)) is not None
+
+
 def discover_for_artists(db: Session, budget: RequestBudget, *, limit: int = 20) -> int:
     """Videos for monitored artists through the existing matching, bounded per run. Returns new videos."""
     from sonara.core.redis import get_redis
@@ -862,8 +872,10 @@ def discover_for_artists(db: Session, budget: RequestBudget, *, limit: int = 20)
                 if follow.artist_id not in track_artists:
                     continue
                 owner = db.get(User, follow.user_id)
-                if owner is None or not owner.is_active or excluded is not None:
-                    continue
+                if (owner is None or not owner.is_active or excluded is not None
+                        or not owner.has_permission("collections.use")
+                        or not _may_see_track(db, owner, track.id)):  # fmt: skip
+                    continue  # monitoring needs Collections; nobody hears of a track their restrictions hide
                 policy, kinds = _policy(db, owner, follow=follow)
                 if policy in ("acquire", "replicate") and link.status != "confirmed":
                     policy = "notify"  # only verified videos are copied automatically

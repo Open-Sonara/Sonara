@@ -19,7 +19,6 @@ The existing routes keep working on top of this: ``/me/following`` (Discover), `
 
 from __future__ import annotations
 
-import contextlib
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
@@ -28,7 +27,7 @@ from typing import Any, Literal
 from sqlalchemy import and_, func, literal, or_, select, tuple_
 from sqlalchemy.orm import Session
 
-from sonara.core.errors import BadRequest, Conflict, Forbidden, NotFound
+from sonara.core.errors import BadRequest, Conflict, Forbidden
 from sonara.core.pagination import decode_cursor, encode_cursor
 from sonara.models import (
     Artist,
@@ -36,10 +35,9 @@ from sonara.models import (
     CollectionJob,
     ExternalCatalogReference,
     FollowedArtist,
-    ReleaseGroup,
     User,
 )
-from sonara.services.watch.base import NotSupported, Page
+from sonara.services.watch.base import Page
 
 MonitoringState = Literal["off", "active", "paused"]
 
@@ -164,12 +162,11 @@ def _changed(db: Session, user: User, row: FollowedArtist | None, follow_id: uui
 
 
 def _reminders(db: Session, user: User, row: FollowedArtist) -> None:
-    """Ask for reminders of the artist's upcoming releases (WN; nothing when that part isn't built)."""
+    """Ask for reminders of the artist's upcoming releases (WN's ``reminders.ensure_for_follow``)."""
     from sonara.services.watch import reminders
 
-    with contextlib.suppress(NotSupported):
-        reminders.ensure_for_follow(db, user, artist_id=row.artist_id,
-                                    musicbrainz_artist_id=row.musicbrainz_artist_id)  # fmt: skip
+    reminders.ensure_for_follow(db, user, artist_id=row.artist_id,
+                                musicbrainz_artist_id=row.musicbrainz_artist_id)  # fmt: skip
 
 
 def _own_collection(db: Session, user: User, row: FollowedArtist) -> Collection | None:
@@ -237,7 +234,7 @@ def follow(db: Session, user: User, identity: ArtistIdentity, *, monitor: bool =
     """Follow an artist (``followed`` true, ``followed_at`` now); with ``monitor`` also start monitoring with
     ``settings`` (the ``MonitorIn`` keys; needs ``collections.use``). Idempotent per identity. Emits
     ``artist.followed``; records ``followed``; asks WN for reminders of upcoming releases
-    (``reminders.ensure_for_follow``, NotSupported tolerated)."""
+    (``reminders.ensure_for_follow``)."""
     from sonara.services.collections import monitoring
     from sonara.services.external_discovery import following
 
@@ -482,11 +479,10 @@ def release_monitoring(db: Session, user: User, release_group_id: uuid.UUID) -> 
     collection's mode and state), whether an artist they monitor covers it, and its last and next check."""
     from sonara.services.collections import monitoring
     from sonara.services.collections.base import settings as collection_settings
+    from sonara.services.watch import releases
 
     _need(user, "collections.use")
-    group = db.get(ReleaseGroup, release_group_id)
-    if group is None:
-        raise NotFound("Release not found.")
+    group = releases.visible_group(db, user, release_group_id)
     cfg = collection_settings(db)
     collection = monitoring.group_collection(db, user, group.id)
     monitored = (

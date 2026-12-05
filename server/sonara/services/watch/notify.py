@@ -64,7 +64,7 @@ from sonara.models import (
 )
 from sonara.services import notifications
 from sonara.services.watch import clock, events, preferences
-from sonara.services.watch.base import NotSupported, settings
+from sonara.services.watch.base import settings
 
 # the notification kinds (= preferences.NOTIFY_EVENTS, which people turn off one by one)
 KINDS = ("release_announced", "release_date_changed", "release_delayed", "release_cancelled", "release_day",
@@ -160,6 +160,28 @@ def _person(db: Session, user: User | uuid.UUID) -> User | None:
     return person
 
 
+def may_see(db: Session, person: User, data: dict[str, Any]) -> bool:
+    """Whether the person's content restrictions let them see what a notification is about: its release
+    (``releases.may_see``: restricted artists, MusicBrainz-only hidden artists, all-explicit releases) or, without
+    one, its library artist. Checked per recipient, so one person's restrictions never depend on who else is told."""
+    from sonara.services import restrictions
+
+    if not restrictions.of(person).active:
+        return True
+    group_id = _uuid(data.get("release_group_id")) if data.get("release_group_id") else None
+    if group_id is not None:
+        from sonara.services.watch import releases
+
+        group = db.get(ReleaseGroup, group_id)
+        return group is not None and releases.may_see(db, person, group)
+    artist_id = _uuid(data.get("artist_id")) if data.get("artist_id") else None
+    if artist_id is not None:
+        from sonara.services.watch import targets
+
+        return artist_id in targets.visible_artists(db, person, [artist_id])
+    return True
+
+
 def _follow_for(db: Session, user_id: uuid.UUID, data: dict[str, Any]) -> FollowedArtist | None:
     """The person's follow of the artist a notification is about (by the release's artist, or the ids given)."""
     artist_id, mbid = data.get("artist_id"), data.get("musicbrainz_artist_id")
@@ -206,10 +228,7 @@ def subject_wants(db: Session, person: User, kind: str, data: dict[str, Any]) ->
         return True
     from sonara.services.watch import profiles
 
-    try:
-        resolved = profiles.resolve(db, person, follow=follow, target=target, keys=["notify", "events"])
-    except NotSupported:
-        return True
+    resolved = profiles.resolve(db, person, follow=follow, target=target, keys=["notify", "events"])
     notify_setting = resolved.get("notify")
     if notify_setting is not None and notify_setting.value is False:
         return False
@@ -233,7 +252,8 @@ def send(db: Session, user: User | uuid.UUID, kind: str, *, subject_key: str, ti
          variant: str = "", link: str | None = None, data: dict[str, Any] | None = None,
          severity: str = "info", alert: bool = False) -> Notification | None:  # fmt: skip
     """Notify one person once per (subject, kind, variant): None when the ledger has it or the person doesn't want
-    it. ``link`` is an in-app path (``/watch/releases/<id>``), never an external URL.
+    it. ``link`` is an in-app path (``/watch/releases/<id>``), never an external URL. Nobody is told about a release
+    (or library artist) their content restrictions hide (:func:`may_see`).
 
     Held for the person's Watch digest when they get one (returns None then; the digest counts it from the ledger);
     during their quiet hours webhooks and modules wait. ``alert`` (administrator alerts: budgets, providers failing)
@@ -245,7 +265,7 @@ def send(db: Session, user: User | uuid.UUID, kind: str, *, subject_key: str, ti
         raise ValueError(f"unknown severity {severity}")
     payload = _check(link, data)
     person = _person(db, user)
-    if person is None:
+    if person is None or not may_see(db, person, payload):
         return None
     if not alert and not subject_wants(db, person, kind, payload):
         return None

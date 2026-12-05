@@ -149,7 +149,7 @@ def catalog(monkeypatch: pytest.MonkeyPatch) -> tuple[FakeCatalog, Stand]:
     monkeypatch.setattr(acquire, "complete", complete)
     monkeypatch.setattr(acquire, "check_collection_mode", lambda *a, **k: None)
     monkeypatch.setattr(limits, "catalog_budget", budget)
-    monkeypatch.setattr(limits, "spend_catalog", lambda db, b, n=1: b.take(n))
+    monkeypatch.setattr(limits, "spend_catalog", lambda db, b, n=1, **kw: b.take(n))
     return fake, stand
 
 
@@ -216,10 +216,13 @@ def due(db: Session, artist: Artist) -> None:
     db.commit()
 
 
-def instant(db: Session, who: str) -> None:
+def instant(db: Session, who: str, *categories: str) -> None:
+    """The person gets these notification categories at once (default ``collections``; release announcements are
+    Sonara Watch's ``watch`` category since Phase 37, held for its digest unless the person chose instant)."""
     from sonara.services import notifications
 
-    notifications.set_frequency(db, person(db, who), "collections", "instant")
+    for category in categories or ("collections",):
+        notifications.set_frequency(db, person(db, who), category, "instant")
     db.commit()
 
 
@@ -232,7 +235,7 @@ def test_first_refresh_records_the_discography_and_a_new_release_runs_the_whole_
     later = (date.today() + timedelta(days=60)).isoformat()
     fake.discography = [release("g1", "One", "2010-01-01"), release("g2", "Two", "2014-05-02"),
                         release("g3", "Live", "2015-01-01", secondary=["live"]), release("g4", "Soon", later)]  # fmt: skip
-    instant(db, "sam")
+    instant(db, "sam", "collections", "watch")
     result = refresh.run_due(db)
     db.commit()
     assert (result["artists"], result["baseline"], result["upcoming"], result["new_releases"]) == (1, 1, 1, 0)
@@ -250,9 +253,14 @@ def test_first_refresh_records_the_discography_and_a_new_release_runs_the_whole_
     assert stand.rebuilt == []  # announced releases are placeholders: no requirements yet
     sam = person(db, "sam")
     notes = list(db.scalars(select(Notification).where(Notification.user_id == sam.id)))
-    assert [n.title for n in notes] == ["Band announced Soon"] and notes[0].data[
-        "event"
-    ] == "upcoming_release"
+    # Phase 37: announcements are Sonara Watch notifications (category watch, kind release_announced, sent once per
+    # person and release through its ledger); the Collections event name is kept as ``upcoming``
+    assert [n.title for n in notes] == ["Band announced Soon"]
+    assert (notes[0].category, notes[0].data["event"], notes[0].data["upcoming"]) == (
+        "watch",
+        "release_announced",
+        True,
+    )
 
     # a release published later goes through the whole flow
     emitted.clear()
@@ -277,9 +285,9 @@ def test_first_refresh_records_the_discography_and_a_new_release_runs_the_whole_
         )
     )
     assert (
-        # Phase 37: shared group keys use Watch's UTC day (services/watch/clock.py)
+        # Phase 37: Watch merges a day's announcements per artist, in the person's day (UTC when unset)
         note is not None
-        and note.group_key == f"collections-release:{artist.id}:{clock.today_utc().isoformat()}"
+        and note.group_key == f"watch:release_announced:{artist.id}:{clock.today_utc().isoformat()}"
     )
     history = db.scalar(select(CollectionHistory).where(CollectionHistory.action == "release_discovered",
                                                         CollectionHistory.details["title"].astext == "Fresh"))  # fmt: skip
@@ -292,8 +300,8 @@ def test_eligibility_and_exclusions_per_monitor(server: dict[str, Any], db: Sess
     artist = band(db)
     monitor(db, "sam", artist, mode="studio")
     monitor(db, "lea", artist, mode="full", release_types=["album", "live"])
-    instant(db, "sam")
-    instant(db, "lea")
+    instant(db, "sam", "collections", "watch")
+    instant(db, "lea", "collections", "watch")
     refresh.run_due(db)  # baseline
     db.commit()
     yesterday = (date.today() - timedelta(days=1)).isoformat()
@@ -306,6 +314,83 @@ def test_eligibility_and_exclusions_per_monitor(server: dict[str, Any], db: Sess
     assert titles == {
         (person(db, "lea").id, "New release from Band")
     }  # a studio monitor doesn't want live albums
+
+
+def test_a_profiles_actions_map_decides_per_release_type(server: dict[str, Any], db: Session,
+                                                         catalog: tuple[FakeCatalog, Stand]) -> None:  # fmt: skip
+    """Sonara Watch's per-type actions (§53.3) govern the Collections pass: ignore (not told), notify (told, nothing
+    requested), wishlist, ask, and auto lowered to what the acquisition mode (ask) allows."""
+    from sonara.models import CollectionProfile, MissingRecording
+    from sonara.services.collections import acquire
+
+    fake, stand = catalog
+    r = server["admin"].post("/api/v1/users", json={"username": "kim", "password": "kim-password-1",
+                                                    "display_name": "Kim", "roles": ["library_manager"]})  # fmt: skip
+    assert r.status_code == 201, r.text
+    kim = person(db, "kim")  # may request acquisitions, so ask isn't lowered to wishlist
+    profile = CollectionProfile(owner_id=kim.id, created_by_id=kim.id, scope="personal", name="Picky", origin="user",
+                                settings={"actions": {"single": "ignore", "ep": "notify", "album": "wishlist",
+                                                      "live": "ask", "compilation": "auto"}})  # fmt: skip
+    db.add(profile)
+    db.commit()
+    artist = band(db)
+    follow = monitor(db, "kim", artist, mode="full", acquisition_mode="ask", profile_id=str(profile.id),
+                     release_types=["album", "single", "ep", "live", "compilation"])  # fmt: skip
+    instant(db, "kim", "collections", "watch")
+    refresh.run_due(db)  # baseline
+    db.commit()
+    yesterday = (date.today() - timedelta(days=1)).isoformat()
+    fake.discography = [release("s", "Single", yesterday, "single"), release("e", "EP", yesterday, "ep"),
+                        release("a", "Album", yesterday), release("l", "On Stage", yesterday, secondary=["live"]),
+                        release("c", "Best Of", yesterday, secondary=["compilation"])]  # fmt: skip
+    due(db, artist)
+    result = refresh.run_due(db)
+    db.commit()
+    assert result["new_releases"] == 5 and result["ignored"] == 1 and result["notified"] == 4, result
+    acted = {h.details["title"]: h.details["action"] for h in db.scalars(select(CollectionHistory).where(
+        CollectionHistory.action == "release_discovered", CollectionHistory.user_id == kim.id))}  # fmt: skip
+    assert acted == {
+        "Single": "ignore",
+        "EP": "notify",
+        "Album": "wishlist",
+        "On Stage": "ask",
+        "Best Of": "ask",
+    }
+    assert stand.rebuilt == [follow.collection_id]
+    # requirements of those releases: requested through the collection's mode (ask), sent to the wishlist, or neither
+    collection = db.get(Collection, follow.collection_id)
+    assert collection is not None and collection.acquisition_mode == "ask"
+    found: dict[str, tuple[CollectionRequirement, MissingRecording]] = {}
+    for title in ("Single", "EP", "Album", "On Stage", "Best Of"):
+        edition = db.scalar(select(ReleaseEdition).join(ReleaseGroup, ReleaseGroup.id == ReleaseEdition.release_group_id)
+                            .where(ReleaseGroup.title == title))  # fmt: skip
+        assert edition is not None
+        missing = MissingRecording(
+            identity_key=f"missing:{title}", title=f"{title} song", edition_id=edition.id
+        )
+        db.add(missing)
+        db.flush()
+        requirement = CollectionRequirement(collection_id=collection.id, requirement_key=f"req:{title}",
+                                            identity_key=missing.identity_key, kind="recording", title=missing.title,
+                                            edition_id=edition.id, missing_recording_id=missing.id)  # fmt: skip
+        db.add(requirement)
+        db.flush()
+        found[title] = (requirement, missing)
+    through, wished = acquire.split_by_action(db, collection, [req.id for req, _ in found.values()])
+    assert set(through) == {found["On Stage"][0].id, found["Best Of"][0].id}
+    assert [m.title for m in wished] == ["Album song"]
+    modes = {title: acquire.effective_mode(db, collection, m) for title, (_, m) in found.items()}
+    assert modes == {"Single": ("disabled", "actions"), "EP": ("disabled", "actions"),
+                     "Album": ("wishlist", "actions"), "On Stage": ("ask", "collection"),
+                     "Best Of": ("ask", "collection")}  # fmt: skip
+    # without an actions map anywhere in the chain, Collections' behaviour stays: the mode alone decides
+    collection_profile = db.get(CollectionProfile, profile.id)
+    assert collection_profile is not None
+    collection_profile.settings = {}
+    db.flush()
+    assert acquire.profile_action(db, collection, missing=found["Single"][1]) is None
+    assert acquire.effective_mode(db, collection, found["Single"][1]) == ("ask", "collection")
+    assert acquire.split_by_action(db, collection, [found["Single"][0].id]) == ([found["Single"][0].id], [])
 
 
 def test_budget_caps_a_run_and_a_cut_short_refresh_retries_soon(server: dict[str, Any], db: Session,

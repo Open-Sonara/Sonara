@@ -76,6 +76,7 @@ from sonara.services.collections import events, history, jobs
 from sonara.services.collections.announce import _notify_people as _notify_people
 from sonara.services.collections.announce import _release_day as _release_day
 from sonara.services.collections.announce import announce_releases as announce_releases
+from sonara.services.collections.announce import classify as classify
 from sonara.services.collections.announce import eligible as eligible
 from sonara.services.collections.announce import stored_new_releases as stored_new_releases
 from sonara.services.collections.base import NotSupported, require_enabled, settings
@@ -125,11 +126,16 @@ def _counts() -> dict[str, Any]:
 
 
 def is_upcoming(value: str | None, today: str | None = None) -> bool:
-    """Whether a catalog date (YYYY, YYYY-MM or YYYY-MM-DD) lies wholly after today."""
-    if not value:
+    """Whether a catalog date (YYYY, YYYY-MM or YYYY-MM-DD) is still to come on ``today`` (default: today in UTC,
+    Watch's clock): a day date before its day, a month or a year until the whole period has ended (WC11:
+    ``watch.lifecycle.date_out``). Undated: no. The refresh pass itself classifies releases with
+    ``announce.classify`` (the release's own time zone, its editions and listed tracklists)."""
+    from sonara.services.watch import lifecycle
+
+    if not value or lifecycle.period(value) is None:
         return False
-    today = today or clock.today_utc().isoformat()
-    return value[: len(today)] > today[: len(value)]
+    day = date.fromisoformat(today) if today else clock.today_utc()
+    return not lifecycle.date_out(value, day)
 
 
 def _uuid(value: Any) -> uuid.UUID | None:
@@ -458,11 +464,11 @@ def _announce(db: Session, ref: ExternalCatalogReference, groups: list[ReleaseGr
               result: dict[str, Any], *, collections: int) -> None:  # fmt: skip
     """Announce new groups (``announce.announce_releases``) and keep what its rebuild cap left for later (WC7). An
     artist outside the library is announced with ``artist_id`` None (its monitors come from the reference)."""
-    released = [g for g in groups if not is_upcoming(g.first_release_date)]
+    released = [g for g in groups if classify(db, g) != "upcoming"]
     deferred = result.setdefault("rebuild_deferred", [])
     already = len(deferred)
     at = clock.now()
-    announce_releases(db, ref.artist_id, groups, provider=ref.provider, budget=budget, result=result)  # type: ignore[arg-type]
+    announce_releases(db, ref.artist_id, groups, provider=ref.provider, budget=budget, result=result)
     left = [str(c) for c in result.get("rebuild_deferred", [])[already:]]
     if released and (left or collections > REBUILDS_PER_RUN):
         _mark_rebuild(ref, at, left)
@@ -575,8 +581,8 @@ def _refresh_reference(db: Session, ref: ExternalCatalogReference, budget: Any, 
             schedule.report_quota(db, "max_discoveries_per_refresh", ref.provider, limit=cap, used=len(new),
                                   deferred=1)  # fmt: skip
     db.flush()
-    today = clock.today_utc().isoformat()
-    announce = [g for g in new if not first or is_upcoming(g.first_release_date, today)]
+    # the first refresh records the discography; only what's still to come (precision-aware) is announced
+    announce = [g for g in new if not first or classify(db, g) == "upcoming"]
     if first:
         result["baseline"] += 1
     if announce:
@@ -668,8 +674,18 @@ def rebuild(db: Session, collection: Collection, result: dict[str, Any], *, acqu
     ):
         return
     owner = db.get(User, collection.owner_id)
-    wanted = sorted(missing() - before)
-    if owner is None or not wanted:
+    added = sorted(missing() - before)
+    if owner is None or not added:
+        return
+    # Sonara Watch (§53.3): the owner's profile actions per release type decide what's asked for now
+    wanted, wished = acquire.split_by_action(db, collection, added)
+    for m in wished:
+        try:
+            with db.begin_nested():
+                acquire.to_wishlist(db, owner, m, collection=collection)
+        except SonaraError:
+            result["deferred"] += 1
+    if not wanted:
         return
     try:
         with db.begin_nested():

@@ -138,6 +138,11 @@ def check(
                                          cursor=details.get("cursor"))  # fmt: skip
     found: list[targets.Match] = []
     for item in items:
+        # no addresses in what reaches change events, Inbox items, hook payloads and notifications (5.12)
+        item = {**item, **{k: targets.without_links(item.get(k), 300) or None
+                           for k in ("title", "artist", "release_title")}}  # fmt: skip
+        if not item["title"]:
+            continue
         kind = item["kind"]
         group = _group(db, item.get("musicbrainz_release_group_id")) if kind == "release" else None
         recording_id = None

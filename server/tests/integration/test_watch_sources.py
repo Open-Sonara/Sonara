@@ -27,6 +27,7 @@ from sonara.core import outbound
 from sonara.models import (
     Artist,
     CatalogChangeEvent,
+    CollectionHistory,
     Composition,
     ExternalCatalogReference,
     ExternalRecording,
@@ -308,7 +309,13 @@ def test_target_crud_caps_and_privacy(people: dict[str, ApiClient], db: Session,
         k["kind"]: k for k in sam.get(f"{API}/watch/target-kinds").json()["items"] if not k["module_type"]
     }
     assert kinds["label"]["available"] is True and kinds["label"]["count"] == 1
-    assert kinds["channel"]["available"] is False and kinds["channel"]["reason"]
+    assert kinds["channel"]["available"] is True and kinds["channel"]["reason"] is None  # on by default
+    settings.put_group(db, "watch", {"channel_feeds_enabled": False})
+    db.commit()
+    off = {k["kind"]: k for k in sam.get(f"{API}/watch/target-kinds").json()["items"] if not k["module_type"]}
+    assert off["channel"]["available"] is False and "turned video channels off" in off["channel"]["reason"]
+    settings.put_group(db, "watch", {"channel_feeds_enabled": True})
+    db.commit()
     # caps: a second label over the limit is refused; a lowered cap pauses the newest (never deletes)
     second = _create(sam, {"kind": "label", "subject": {"musicbrainz_label_id": LABEL2}})
     settings.put_group(db, "watch", {"max_labels_per_user": 1})
@@ -335,9 +342,80 @@ def test_target_crud_caps_and_privacy(people: dict[str, ApiClient], db: Session,
     assert revived["id"] == tid and revived["state"] == "active"
     r = sam.post(f"{API}/watch/targets", json={"kind": "label", "subject": {"musicbrainz_label_id": LABEL2}})
     assert r.status_code == 409 and "max_labels_per_user" in r.text
+    # a workflow's target says so (origin flow), in the view and in its history
+    kim = _user(db, "kim")
+    made = targets.create(
+        db, kim, {"kind": "label", "subject": {"musicbrainz_label_id": LABEL2}}, origin="flow"
+    )
+    db.commit()
+    assert (
+        made.origin == "flow"
+        and people["kim"].get(f"{API}/watch/targets/{made.id}").json()["origin"] == "flow"
+    )
+    created = db.scalar(select(CollectionHistory).where(CollectionHistory.user_id == kim.id,
+                                                        CollectionHistory.action == "target_created"))  # fmt: skip
+    assert (
+        created is not None
+        and created.details["origin"] == "flow"
+        and created.details["target_kind"] == "label"
+    )
 
 
 # --- labels -------------------------------------------------------------------------------------------------------
+
+
+def test_target_matches_follow_the_one_visibility_rule(people: dict[str, ApiClient], db: Session) -> None:
+    """``targets.allowed_events`` and ``_allowed_matches`` use the release routes' rule: a hidden library artist by
+    id or by MusicBrainz id, all-explicit release groups under hide_explicit, explicit recordings only when explicit
+    music is hidden; an artist only the catalog knows stays visible."""
+    from sonara.services.watch import changes
+
+    rough = Artist(name="Rough", sort_name="Rough", name_normalized="rough", musicbrainz_id=uuid.uuid4())
+    db.add(rough)
+    db.flush()
+    track = Track(title="Loud", title_normalized="loud", available=True, search_text="loud", explicit=True)
+    db.add(track)
+    db.flush()
+    db.add(TrackArtist(track_id=track.id, artist_id=rough.id, role="primary", position=0))
+    explicit_group = ReleaseGroup(title="All explicit", title_key="all explicit", primary_type="album")
+    db.add(explicit_group)
+    db.flush()
+    db.add(
+        ReleaseEdition(release_group_id=explicit_group.id, title="All explicit", edition_kinds=["explicit"])
+    )
+    recording = ExternalRecording(title="Swear", artists=["Someone"], title_key="swear", artist_key="someone",
+                                  explicit=True)  # fmt: skip
+    db.add(recording)
+    db.flush()
+
+    def event(key: str, **kw: Any) -> CatalogChangeEvent:
+        event_id = changes.record(db, change_type="addition", subject_kind=kw.pop("subject", "release_group"),
+                                  key=key, title=key, **kw)  # fmt: skip
+        found = db.get(CatalogChangeEvent, event_id)
+        assert found is not None
+        return found
+
+    rows = [event("by mbid", musicbrainz_artist_id=rough.musicbrainz_id),
+            event("by id", artist_id=rough.id),
+            event("all explicit", release_group_id=explicit_group.id),
+            event("explicit recording", subject="recording", external_recording_id=recording.id),
+            event("stranger", musicbrainz_artist_id=uuid.uuid4())]  # fmt: skip
+    kim = _user(db, "kim")
+    assert [e.title for e in targets.allowed_events(db, kim, rows)] == [
+        e.title for e in rows
+    ]  # no restrictions
+    kim.restrictions = {"hide_explicit": True, "library_root_ids": []}
+    db.flush()
+    assert [e.title for e in targets.allowed_events(db, kim, rows)] == ["stranger"]
+    matches = [targets.Match(e.id, f"change:{e.id}", "announcement", e.title or "",
+                             release_group_id=e.release_group_id, external_recording_id=e.external_recording_id,
+                             artist_id=e.artist_id, explicit=e.title == "explicit recording") for e in rows]  # fmt: skip
+    assert [m.title for m in targets._allowed_matches(db, kim, matches)] == ["stranger"]
+    # restricted to some library folders only: explicit music isn't hidden, so explicit matches stay
+    kim.restrictions = {"hide_explicit": False, "library_root_ids": [str(uuid.uuid4())]}
+    db.flush()
+    assert [m.title for m in targets._allowed_matches(db, kim, matches)] == [
+        "all explicit", "explicit recording", "stranger"]  # fmt: skip
 
 
 def _label_catalog(mb: FakeMusicBrainz, db: Session) -> dict[str, str]:
@@ -427,11 +505,20 @@ def test_shared_label_reference_one_fetch_per_person_matches(
     assert all(i.target_id == uuid.UUID(theirs["id"]) for i in inbox_kim)
     for row in db.scalars(select(MonitoringTarget)):
         assert row.last_matched_at is not None
+    matched = list(db.scalars(select(CollectionHistory).where(CollectionHistory.action == "target_matched")))
+    assert {(h.user_id, h.details["target_kind"], h.details["target_id"]) for h in matched} == {
+        (sam_user.id, "label", mine["id"]), (kim_user.id, "label", theirs["id"])}  # fmt: skip
     # nothing is due again until the interval passed; a later check doesn't record the same releases twice
     assert targets.run_due(db, Budget())["checked"] == 0
+    # (besides the three label events, storing "Old Gold" moved its lifecycle to released: its date passed long ago)
+    lifecycle = db.scalars(
+        select(CatalogChangeEvent).where(CatalogChangeEvent.change_type == "lifecycle")
+    ).all()
+    assert [(e.title, e.new_value) for e in lifecycle] == [("Old Gold", "released")]
+    before = db.scalar(select(func.count()).select_from(CatalogChangeEvent))
     _due(db, ref)
     assert targets.check_reference(db, ref, Budget())["matched"] == 0
-    assert db.scalar(select(func.count()).select_from(CatalogChangeEvent)) == 3
+    assert db.scalar(select(func.count()).select_from(CatalogChangeEvent)) == before == 4
     # the person who stops watching doesn't stop the other: the reference stays as long as one target is active
     assert sam.delete(f"{API}/watch/targets/{mine['id']}").status_code == 204
     assert [t.user_id for t in targets.owners(db, _ref(db, "label"))] == [kim_user.id]
@@ -719,7 +806,7 @@ def _rss(recent: str) -> bytes:
 <item><guid>n1</guid><title>&lt;script&gt;alert(1)&lt;/script&gt;New single &lt;b&gt;out&lt;/b&gt;</title>
 <description><![CDATA[<p onclick="x()">Our <a href="https://evil.example/x">new single</a> is out.</p><img src="https://track.example/p.gif"><script>steal()</script>]]></description>
 <link>https://news.example.org/n1</link><pubDate>{recent}</pubDate></item>
-<item><guid>n2</guid><title>Tour dates</title><description>See you on tour</description><pubDate>{recent}</pubDate></item>
+<item><guid>n2</guid><title>Tour dates https://tour.example.org/2027</title><description>See you on tour. Tickets: www.tickets.example.org/t1</description><pubDate>{recent}</pubDate></item>
 <item><guid>old</guid><title>Back in 2001</title><pubDate>Mon, 01 Jan 2001 00:00:00 +0000</pubDate></item>
 <item><guid>ep1</guid><title>Podcast episode</title><enclosure url="https://news.example.org/ep1.mp3" type="audio/mpeg" length="1"/><pubDate>{recent}</pubDate></item>
 </channel></rss>""".encode()
@@ -822,9 +909,17 @@ def test_feeds_sanitized_ssrf_refused_and_conditional(
         theirs["reference"] == target["reference"] and len(net.requests) == fetched
     )  # known feed: no second fetch
     ref = _ref(db, "feed")
+    from sonara.services.watch import events as watch_events
+
+    system: list[tuple[str, dict[str, Any]]] = []
+    real_system = watch_events.emit_system
+    monkeypatch.setattr(watch_events, "emit_system",
+                        lambda d, name, payload, **kw: system.append((name, payload)) or real_system(d, name, payload, **kw))  # fmt: skip
     out = targets.check_reference(db, ref, Budget())
     db.commit()
     assert out["checked"] == 1 and out["matched"] == 3, out  # sam: two items, kim: the one about the tour
+    # a feed is its watchers' own: its items aren't server-wide catalog news (each owner gets discovery_matched)
+    assert not [p for name, p in system if name == "watch.catalog_changed"], system
     events = {
         e.title: e
         for e in db.scalars(select(CatalogChangeEvent).where(CatalogChangeEvent.source_kind == "feed"))
@@ -839,6 +934,10 @@ def test_feeds_sanitized_ssrf_refused_and_conditional(
     assert single.details["summary"] == "Our new single is out."
     for event in events.values():  # nothing in an item is kept as an address, run or followed
         assert "http" not in json.dumps(event.details) and "<" not in (event.title or "")
+        assert "example.org" not in json.dumps(event.details) and "example.org" not in (event.title or "")
+    assert (
+        events["Tour dates"].details["summary"] == "See you on tour. Tickets:"
+    )  # address-shaped text dropped
     assert events["Back in 2001"].details["offered"] is False  # the feed's back catalog: known, not news
     assert not any("evil.example" in h or "track.example" in h for h in net.hosts())
     assert _match_titles(sam, target["id"]) == ["New single out", "Tour dates"]
@@ -908,8 +1007,8 @@ def test_module_target_type_end_to_end(people: dict[str, ApiClient], db: Session
     net.module_items = [
         {"kind": "announcement", "id": "a1", "title": "<script>alert(1)</script>New EP <b>soon</b>",
          "url": "https://labels.example/a1", "published_at": "2026-12-01"},
-        {"kind": "recording", "id": "r1", "title": "Night Drive", "artist": "Ana Vale", "isrc": "usabc2600001",
-         "confidence": 0.9},
+        {"kind": "recording", "id": "r1", "title": "Night Drive www.labels.example/r1", "isrc": "usabc2600001",
+         "artist": "Ana Vale https://labels.example/ana", "confidence": 0.9},
         {"kind": "release", "id": "x1"},  # no title: dropped
         {"kind": "spam", "id": "s1", "title": "Not a kind"},  # not a kind: dropped
         "not even an object",
@@ -928,7 +1027,8 @@ def test_module_target_type_end_to_end(people: dict[str, ApiClient], db: Session
     }
     assert set(events) == {"New EP soon", "Night Drive"}
     assert {e.confidence for e in events.values()} == {"unconfirmed"}
-    assert all("http" not in json.dumps(e.details) for e in events.values())
+    assert all("http" not in json.dumps(e.details) and "labels.example" not in json.dumps(e.details)
+               for e in events.values())  # fmt: skip
     recording = db.get(ExternalRecording, events["Night Drive"].external_recording_id)
     assert recording is not None and recording.isrc == "USABC2600001"
     assert (

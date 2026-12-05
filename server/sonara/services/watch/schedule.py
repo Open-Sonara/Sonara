@@ -25,7 +25,7 @@ from sqlalchemy.orm import Session
 from sonara.core.text import plain_text
 from sonara.models import CollectionHistory, CollectionJob, ExternalCatalogReference, FollowedArtist, User
 from sonara.services.watch import clock, events, history, usage
-from sonara.services.watch.base import NotSupported, settings
+from sonara.services.watch.base import settings
 from sonara.services.watch.types import InboxItem, InboxReason, RequestBudget, item_key
 
 # ``external_catalog_references.priority``: higher first among due references
@@ -232,8 +232,10 @@ def next_refresh_at(db: Session, ref: ExternalCatalogReference, *, upcoming: dat
 
 
 def run_targets(db: Session) -> dict[str, Any]:
-    """``watch.targets``: build the budget and run WS's ``targets.run_due(db, budget)`` (NotSupported until WS),
-    deferring with one notice and ``watch.quota_reached`` when the budget runs out. Returns counts."""
+    """``watch.targets``: build the pass budget, check due monitoring targets (WS's ``targets.run_due``: labels,
+    compositions, credits, feeds, searches, modules and video channels) and then, while budget is left, music videos
+    of monitored artists (WM's ``videos.discover_for_artists``); a budget that ran out defers with one notice and
+    ``watch.quota_reached``. Returns counts (``paused``: targets paused because a cap was lowered)."""
     from sonara.services.collections.base import settings as collection_settings
     from sonara.services.watch import targets, videos
 
@@ -241,25 +243,19 @@ def run_targets(db: Session) -> dict[str, Any]:
     if not (cfg.enabled and cfg.monitoring_enabled):
         return {"skipped": "monitoring_disabled"}
     spent = pass_budget(db)
-    result: dict[str, Any] = {"checked": 0, "matched": 0, "failed": 0, "deferred": 0, "videos": 0}
-    unavailable: list[str] = []
-    try:
-        counts = targets.run_due(db, spent)
-        for key in ("checked", "matched", "failed", "deferred"):
-            result[key] += int(counts.get(key, 0) or 0)
-    except NotSupported:
-        unavailable.append("targets")
+    result: dict[str, Any] = {
+        "checked": 0,
+        "matched": 0,
+        "failed": 0,
+        "deferred": 0,
+        "paused": 0,
+        "videos": 0,
+    }
+    counts = targets.run_due(db, spent)
+    for key in ("checked", "matched", "failed", "deferred", "paused"):
+        result[key] += int(counts.get(key, 0) or 0)
     if not spent.empty:
-        try:
-            result["videos"] = int(videos.discover_for_artists(db, spent, limit=20) or 0)
-        except NotSupported:
-            unavailable.append("videos")
-    if len(unavailable) == 2:
-        raise NotSupported(
-            "Monitoring targets aren't built yet.", details={"feature": "The monitoring target pass"}
-        )
-    if unavailable:
-        result["unavailable"] = unavailable
+        result["videos"] = int(videos.discover_for_artists(db, spent, limit=20) or 0)
     quota_reached(db, spent, deferred=int(result["deferred"]))
     usage.rollup(db)
     return result
@@ -295,7 +291,7 @@ def quota_reached(db: Session, spent: PassBudget, *, deferred: int) -> list[str]
 def report_quota(db: Session, quota: str, provider: str, *, limit: int, used: int, deferred: int) -> bool:
     """Report a monitoring budget reached, at most once a UTC day per (``quota``, ``provider``): ``watch.quota_reached``
     (``resets_at`` the next UTC midnight), a server-wide history row ``quota_reached`` and one notice to the people
-    who manage acquisition (``notify.send``, kind ``monitoring_problem``; skipped until Watch notifications are built).
+    who manage acquisition (``notify.send``, kind ``monitoring_problem``).
     The work stays due; nothing fails. False when it was already reported today."""
     today = clock.today_utc()
     if _reported_today(db, quota, provider, today):
@@ -335,12 +331,11 @@ def _notify_managers(db: Session, quota: str, provider: str, limit: int, today: 
     for user in db.scalars(select(User).where(User.is_active.is_(True), User.kind == "person").limit(500)):
         if not user.has_permission("acquisition.manage"):
             continue
-        try:
-            notify.send(db, user, "monitoring_problem", subject_key=f"quota:{quota}:{provider}:{today.isoformat()}",
-                        title=title, body=body, link="/watch/providers",
-                        data={"quota": quota, "provider": provider, "limit": limit}, severity="warning")  # fmt: skip
-        except NotSupported:
-            return
+        # an administrator alert: never held for a digest or for quiet hours
+        notify.send(db, user, "monitoring_problem", subject_key=f"quota:{quota}:{provider}:{today.isoformat()}",
+                    title=title, body=body, link="/watch/providers",
+                    data={"quota": quota, "provider": provider, "limit": limit}, severity="warning",
+                    alert=True)  # fmt: skip
 
 
 # --- the Discovery Inbox ------------------------------------------------------------------------------------------

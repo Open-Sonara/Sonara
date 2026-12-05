@@ -346,8 +346,17 @@ def _watched_artists(db: Session, user_id: uuid.UUID) -> tuple[set[uuid.UUID], s
     return {a for a, _ in rows if a is not None}, {m for _, m in rows if m is not None}
 
 
+def _visible(user: User) -> list[Any]:
+    """The person's content restrictions on release groups (``releases.visible_clause``), as a WHERE list."""
+    from sonara.services.watch import releases
+
+    clause = releases.visible_clause(user)
+    return [] if clause is None else [clause]
+
+
 def report(db: Session, user: User, period: str) -> dict[str, Any]:
-    """A monitoring report of the person's last ``period`` (week, month or year)."""
+    """A monitoring report of the person's last ``period`` (week, month or year); releases the person's content
+    restrictions hide are neither listed nor counted."""
     days = PERIODS.get(period)
     if days is None:
         raise NotFound("Unknown report period.")
@@ -366,19 +375,16 @@ def report(db: Session, user: User, period: str) -> dict[str, Any]:
             who.append(in_values(ReleaseGroup.artist_id, artist_ids))
         if mbids:
             who.append(in_values(ReleaseGroup.musicbrainz_artist_id, mbids))
-        from sonara.services.watch import releases
-
-        stmt = select(ReleaseGroup).where(or_(*who), ReleaseGroup.lifecycle.in_(LIFECYCLES_UPCOMING))
-        visible = releases.visible_clause(user)  # content restrictions
-        if visible is not None:
-            stmt = stmt.where(visible)
-        for group in db.scalars(stmt.order_by(ReleaseGroup.first_release_date.nulls_last(), ReleaseGroup.title)
+        for group in db.scalars(select(ReleaseGroup).where(or_(*who), ReleaseGroup.lifecycle.in_(LIFECYCLES_UPCOMING),
+                                                           *_visible(user))
+                                .order_by(ReleaseGroup.first_release_date.nulls_last(), ReleaseGroup.title)
                                 .limit(20)):  # fmt: skip
             upcoming.append({**_release_card(group), "date_confidence": group.date_confidence,
                              "lifecycle": group.lifecycle})  # fmt: skip
     found = _discovered(db, user.id, low, high)
-    groups = {g.id: g for g in db.scalars(select(ReleaseGroup).where(in_values(ReleaseGroup.id, set(found))))} \
-        if found else {}  # fmt: skip
+    groups = {g.id: g for g in db.scalars(select(ReleaseGroup).where(in_values(ReleaseGroup.id, set(found)),
+                                                                     *_visible(user)))} if found else {}  # fmt: skip
+    found = {rg: at for rg, at in found.items() if rg in groups}  # restricted releases aren't counted either
     recent = sorted(found.items(), key=lambda item: item[1], reverse=True)
     discovered = [{**_release_card(groups[rg]), "discovered_at": at.isoformat()} for rg, at in recent[:20]
                   if rg in groups]  # fmt: skip

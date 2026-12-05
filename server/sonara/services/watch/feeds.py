@@ -30,7 +30,7 @@ from sonara.core.errors import ValidationFailed
 from sonara.core.text import plain_text
 from sonara.models import ExternalCatalogReference, MonitoringTarget, User
 from sonara.providers.catalog.base import ProviderError
-from sonara.services.watch import changes, clock, events, targets
+from sonara.services.watch import changes, clock, targets
 from sonara.services.watch.targets import TargetDraft
 from sonara.services.watch.types import ReferenceKey, RequestBudget, item_key
 
@@ -126,8 +126,9 @@ def _parse(content: bytes, *, max_items: int) -> tuple[str | None, list[FeedItem
     for entry in entries:
         if entry.audio:
             continue  # a podcast episode or a track: not an announcement
-        heading = plain_text(entry.title, TITLE_MAX)
-        summary = plain_text(entry.summary, SUMMARY_MAX) or None
+        # plain text without addresses: items become change events, Inbox items and notifications (no links)
+        heading = targets.without_links(entry.title, TITLE_MAX)
+        summary = targets.without_links(entry.summary, SUMMARY_MAX) or None
         if not heading and not summary:
             continue
         link = _link(entry.link)
@@ -225,9 +226,7 @@ def check(
         )  # fmt: skip
         if event_id is None or not offered:
             continue  # seen before, or the feed's back catalog: known, not news
-        events.emit_system(db, "watch.catalog_changed", {"change_event_id": event_id, "change_type": "announcement",
-                                                         "subject_kind": "feed_item", "provider": "feed",
-                                                         "confidence": "unconfirmed", "is_new_release": False})  # fmt: skip
+        # no system event: the feed is the watching people's own (deliver gives each watch.discovery_matched)
         found.append(targets.Match(event_id, item_key("change", event_id), "announcement", item.title,
                                    facets={"summary": item.summary}))  # fmt: skip
     db.flush()
