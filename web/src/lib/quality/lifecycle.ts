@@ -31,10 +31,10 @@ export interface AssetRoot {
   read_only: boolean;
 }
 
-/** Another stored copy of an asset (a replica, an archive or a backup), by location name. */
+/** Another stored copy of an asset (a replica, an archive or a backup). Its location only for people who manage Quality or Storage. */
 export interface AssetCopy {
   id: UUID;
-  location_id: UUID;
+  location_id: UUID | null;
   location_name: string | null;
   role: string;
   state: string;
@@ -406,6 +406,17 @@ export function backupDeletion(backup: Pick<QualityBackup, "state" | "protected"
   if (backup.state === "creating" || backup.state === "restoring") return { allowed: false, reason: "It’s in use right now." };
   if (backup.protected && !can(user, "system.manage")) return { allowed: false, reason: "It’s protected within its retention: only an administrator can delete it now." };
   return { allowed: true, reason: null };
+}
+
+/** Whether someone sees which storage location holds a copy or a backup (the server sends it to the same people). */
+export function seesLocations(user: WithPermissions): boolean {
+  return can(user, "quality.manage") || can(user, "storage.manage");
+}
+
+/** Where a backup is, in words: its location for people who see locations ("removed" when it's gone), else nothing. */
+export function backupPlace(backup: Pick<QualityBackup, "location_name">, user: WithPermissions): string | null {
+  if (!seesLocations(user)) return null;
+  return backup.location_name ? `On ${backup.location_name}` : "Its location was removed";
 }
 
 /** Whether a backup can restore its file now. */

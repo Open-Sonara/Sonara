@@ -6,7 +6,8 @@
  * desktop-synced; no `next/*` imports.
  */
 import { api } from "@/lib/api/client";
-import type { UUID } from "@/lib/api/types";
+import type { User, UUID } from "@/lib/api/types";
+import { hasPermission } from "@/lib/auth/permissions";
 import { qualityKeys, qualityQuery } from "./api";
 import type { QualityJob, QualityJobAccepted, TierKind } from "./types";
 
@@ -119,6 +120,8 @@ export interface UpgradeCandidate {
   state: CandidateState;
   reason: string | null;
   review_reason: ReviewReason | null;
+  /** Its upgrade waits for a person to approve the downloaded file: only people who manage Quality decide then. */
+  awaiting_approval: boolean;
   rejected_permanently: boolean;
   decided_by_id: UUID | null;
   decided_at: string | null;
@@ -403,4 +406,15 @@ export function compareHref(candidate: Pick<UpgradeCandidate, "audio_file_id" | 
   const current = candidate.track?.primary_audio_file_id;
   if (!current || !candidate.audio_file_id || current === candidate.audio_file_id) return null;
   return `/quality/compare${qualityQuery({ audio_file_id: [current, candidate.audio_file_id] })}`;
+}
+
+/**
+ * Whether a person may turn a recording's monitoring off (the server checks the same): people who manage Quality
+ * always; anyone else only their own request, and not once automatic upgrades are allowed for it.
+ */
+export function canDisableMonitoring(user: Pick<User, "id" | "permissions"> | null | undefined, state: Pick<TrackUpgrades, "monitoring" | "watch">): boolean {
+  if (state.monitoring === "off" && !state.watch) return false;
+  if (hasPermission(user, "quality.manage")) return true;
+  if (!user || state.monitoring === "auto") return false;
+  return !state.watch || state.watch.requested_by_id === user.id;
 }

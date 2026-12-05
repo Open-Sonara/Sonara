@@ -57,6 +57,7 @@ function candidate(over: Partial<UpgradeCandidate> = {}): UpgradeCandidate {
     state: "found",
     reason: null,
     review_reason: null,
+    awaiting_approval: false,
     rejected_permanently: false,
     decided_by_id: null,
     decided_at: null,
@@ -130,6 +131,13 @@ describe("what a person may do with a candidate", () => {
     expect(candidateActions(all, candidate({ match: { verdict: "different" } })).approve).toBe(false);
     expect(candidateActions(all, candidate({ state: "excluded" }))).toMatchObject({ approve: false, reject: false });
     expect(candidateActions(all, candidate({ state: "review" })).keepBoth).toBe(true);
+  });
+
+  it("leaves declining a downloaded file that waits for approval to managers", () => {
+    const waiting = candidate({ state: "review", awaiting_approval: true });
+    expect(candidateActions(who("quality.use"), waiting).reject).toBe(false);
+    expect(candidateActions(who("quality.use", "quality.manage"), waiting).reject).toBe(true);
+    expect(candidateActions(who("quality.use"), candidate({ state: "review" })).reject).toBe(true);
   });
 });
 
@@ -279,6 +287,29 @@ describe("the track's Upgrades part", () => {
     await userEvent.click(within(part).getByRole("button", { name: /Disable monitoring/ }));
     await waitFor(() => expect(fns.unmonitor).toHaveBeenCalledWith(TRACK));
     expect(within(part).getByRole("button", { name: /Allow automatic upgrades/ })).toBeInTheDocument();
+  });
+
+  it("offers turning monitoring off only to those the server lets do it", async () => {
+    fns.trackCandidates.mockResolvedValue({ items: [], next_cursor: null });
+    // automatic upgrades a manager allowed
+    fns.track.mockResolvedValue(state({ monitoring: "auto", watch: entry({ requested_by_id: "me", monitoring: "auto" }) }));
+    const { unmount } = wrap(<Upgrades.Component trackId={TRACK} title="Night Drive" />);
+    let part = await screen.findByTestId("track-upgrades");
+    expect(within(part).queryByRole("button", { name: /Disable monitoring/ })).not.toBeInTheDocument();
+    expect(within(part).getByText(/Automatic upgrades were allowed by someone who manages Quality/)).toBeInTheDocument();
+    unmount();
+    // someone else's request
+    fns.track.mockResolvedValue(state({ monitoring: "manual", watch: entry({ requested_by_id: "someone-else" }) }));
+    const other = wrap(<Upgrades.Component trackId={TRACK} title="Night Drive" />);
+    part = await screen.findByTestId("track-upgrades");
+    expect(within(part).queryByRole("button", { name: /Disable monitoring/ })).not.toBeInTheDocument();
+    expect(within(part).getByText(/Someone else asked Sonara to watch this recording/)).toBeInTheDocument();
+    other.unmount();
+    // their own request
+    fns.track.mockResolvedValue(state({ monitoring: "manual", watch: entry({ requested_by_id: "me" }) }));
+    wrap(<Upgrades.Component trackId={TRACK} title="Night Drive" />);
+    part = await screen.findByTestId("track-upgrades");
+    expect(within(part).getByRole("button", { name: /Disable monitoring/ })).toBeInTheDocument();
   });
 
   it("offers no searching once the current file was accepted permanently", async () => {

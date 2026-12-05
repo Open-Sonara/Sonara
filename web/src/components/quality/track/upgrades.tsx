@@ -16,7 +16,7 @@ import { ErrorState, ListSkeleton } from "@/components/ui/states";
 import { errorMessage } from "@/lib/api/errors";
 import { useCurrentUser } from "@/lib/auth/auth-provider";
 import { hasPermission } from "@/lib/auth/permissions";
-import { isOpen, MONITORING_LABELS, stoppedLabel, upgradeKeys, upgradesApi, WATCH_REASON_LABELS, type Monitoring, type TrackUpgrades } from "@/lib/quality/upgrades";
+import { canDisableMonitoring, isOpen, MONITORING_LABELS, stoppedLabel, upgradeKeys, upgradesApi, WATCH_REASON_LABELS, type Monitoring, type TrackUpgrades } from "@/lib/quality/upgrades";
 import { formatDateTime } from "@/lib/utils/format";
 import type { QualityPart, QualityPartProps } from "./types";
 
@@ -75,9 +75,11 @@ function Monitor({ trackId, state }: { trackId: string; state: TrackUpgrades }) 
             <Eye aria-hidden /> Enable monitoring
           </Button>
         ) : (
-          <Button size="sm" variant="ghost" disabled={busy} onClick={() => change.mutate("off")}>
-            <EyeOff aria-hidden /> Disable monitoring
-          </Button>
+          canDisableMonitoring(user, state) && (
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => change.mutate("off")}>
+              <EyeOff aria-hidden /> Disable monitoring
+            </Button>
+          )
         )}
         {manage && state.monitoring !== "auto" && (
           <Button size="sm" variant="ghost" disabled={busy} onClick={() => change.mutate("auto")}>
@@ -95,6 +97,11 @@ function Monitor({ trackId, state }: { trackId: string; state: TrackUpgrades }) 
             </Button>
           ))}
       </div>
+      {state.monitoring !== "off" && !canDisableMonitoring(user, state) && (
+        <p className="text-xs text-muted-foreground">
+          {state.monitoring === "auto" ? "Automatic upgrades were allowed by someone who manages Quality" : "Someone else asked Sonara to watch this recording"}, so only people who manage Quality can turn monitoring off.
+        </p>
+      )}
       {state.monitoring === "auto" && <p className="text-xs text-muted-foreground">Automatic upgrades happen only while an administrator allows them in Quality settings, within the automatic-download limits, and never for another mastering.</p>}
     </div>
   );

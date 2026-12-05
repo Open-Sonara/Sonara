@@ -28,7 +28,10 @@ const STATE_TONES: Record<CandidateState, Tone> = {
 };
 
 /** What a person may do with a candidate (the server checks the same). */
-export function candidateActions(user: Pick<User, "permissions"> | null | undefined, candidate: Pick<UpgradeCandidate, "source" | "state" | "rejected_permanently" | "match">) {
+export function candidateActions(
+  user: Pick<User, "permissions"> | null | undefined,
+  candidate: Pick<UpgradeCandidate, "source" | "state" | "rejected_permanently" | "match"> & Partial<Pick<UpgradeCandidate, "awaiting_approval">>,
+) {
   const open = candidate.state === "found" || candidate.state === "review";
   const manage = hasPermission(user, "quality.manage");
   const downloads = candidate.source === "provider" || candidate.source === "module";
@@ -37,7 +40,8 @@ export function candidateActions(user: Pick<User, "permissions"> | null | undefi
   return {
     approve: open && manage && mayDownload && sameRecording && candidate.source !== "duplicate",
     keepBoth: candidate.state === "review" && manage && mayDownload && sameRecording,
-    reject: open,
+    // a downloaded file waiting for approval is declined only by people who manage Quality (it cancels the upgrade)
+    reject: open && (manage || !candidate.awaiting_approval),
     rejectForGood: (open || candidate.state === "rejected") && manage && !candidate.rejected_permanently,
     /** Why approving isn't offered, when it would otherwise be. */
     approveNote: !open || !sameRecording ? null : candidate.source === "duplicate" ? "This better copy is another track: merge the two in Duplicates." : !manage ? "Approving changes a shared file: people who manage Quality decide." : !mayDownload ? "Approving downloads a file: it needs permission to request acquisitions." : null,

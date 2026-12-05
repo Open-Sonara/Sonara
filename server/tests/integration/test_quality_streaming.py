@@ -724,3 +724,7 @@ def test_a_recordings_storage_and_playback_view(
     theirs = listener.get(f"{API}/tracks/{track_id}/quality/storage").json()
     assert {a["audio_file_id"] for a in theirs["assets"]} == {str(preferred.id), str(alt.id)}
     assert all(c["location"] is None for a in theirs["assets"] for c in a["copies"])
+    # people who manage Quality (without storage.manage) see the locations too, as everywhere in Quality
+    keeper = make_user(app, admin, db, "keeper", roles=("library_manager",))
+    kept = keeper.get(f"{API}/tracks/{track_id}/quality/storage").json()
+    assert any(c["location"] for a in kept["assets"] for c in a["copies"])

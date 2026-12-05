@@ -456,6 +456,33 @@ def test_use_this_one_for_my_collection_repoints_without_merging(admin: ApiClien
         qc.request_upgrade(db, me, collection, alpha)  # no longer one the collection owns
 
 
+def test_use_for_collection_in_the_review_leaves_the_candidate_open(admin: ApiClient, client: TestClient,
+                                                                     db: Session, lib: dict[str, Any]) -> None:  # fmt: skip
+    """Decisions 4 through the review: it changes that one collection (edit access needed) and nothing about the
+    shared recording, so the candidate stays open for everyone else."""
+    cid = _collection(admin, "Masterings")
+    alpha, bravo = _tid(lib, "Alpha"), _tid(lib, "Bravo")
+    [row] = _own(db, cid, [alpha])
+    candidate = QualityUpgradeCandidate(track_id=alpha, source="duplicate", source_key=f"duplicate:{bravo}",
+                                        related_track_id=bravo, state="review", claimed={}, measured={},
+                                        improvement={}, match={"verdict": "same"})  # fmt: skip
+    db.add(candidate)
+    db.commit()
+    decide = f"{API}/quality/reviews/{candidate.id}"
+    sam, _ = make_user(admin, client, "sam")
+    assert (
+        sam.post(decide, json={"decision": "use_for_collection", "collection_id": str(cid)}).status_code
+        == 404
+    )
+    r = admin.post(decide, json={"decision": "use_for_collection", "collection_id": str(cid)})
+    assert r.status_code == 200, r.text
+    assert r.json()["candidate"]["state"] == "review" and r.json()["job"] is None
+    db.expire_all()
+    assert db.get(QualityUpgradeCandidate, candidate.id).state == "review"  # type: ignore[union-attr]
+    assert db.get(CollectionRequirement, row.id).track_id == bravo  # type: ignore[union-attr]
+    assert sam.get(f"{API}/quality/reviews").json()["items"][0]["id"] == str(candidate.id)
+
+
 def test_acquisitions_follow_the_collections_quality_profile(admin: ApiClient, db: Session, lib: dict[str, Any],
                                                              monkeypatch: pytest.MonkeyPatch) -> None:  # fmt: skip
     from sonara.models import MissingRecording
@@ -615,6 +642,44 @@ def test_severities_and_digests_never_swallow_a_notification(admin: ApiClient, c
         assert sam.get(f"{API}/quality/notifications").status_code == 403
     finally:
         _restore(db, role, "quality.use")
+
+
+def test_digests_and_reports_count_only_what_a_person_may_see(admin: ApiClient, client: TestClient, db: Session,
+                                                              lib: dict[str, Any]) -> None:  # fmt: skip
+    alpha, bravo = _tid(lib, "Alpha"), _tid(lib, "Bravo")
+    explicit = db.get(Track, alpha)
+    assert explicit is not None
+    explicit.explicit = True
+    me = _user(db)
+    for track_id in (alpha, bravo):
+        db.add(QualityHistory(action="asset_replaced", verified=True, track_id=track_id, track_title="Song",
+                              created_at=utcnow() - timedelta(hours=1)))  # fmt: skip
+    db.add(QualityUpgradeCandidate(track_id=alpha, source="library", source_key=f"library:{uuid.uuid4()}",
+                                   state="review", claimed={}, measured={}, improvement={}, match={}))  # fmt: skip
+    db.add(
+        QualityJob(
+            kind="upgrade", state="waiting", waiting_for="approval", track_id=alpha, created_by_id=me.id
+        )
+    )
+    db.commit()
+    kid_api, kid_id = make_user(admin, client, "kid")
+    kid = _user(db, "kid")
+    kid.restrictions = {"hide_explicit": True, "library_root_ids": []}
+    db.commit()
+    since = utcnow() - timedelta(days=1)
+    everything = digest.build(db, me.id, since=since)
+    assert everything is not None
+    assert everything["counts"]["upgrades_completed"] == 2 and everything["counts"]["reviews_waiting"] == 2
+    theirs = digest.build(db, uuid.UUID(kid_id), since=since)
+    assert theirs is not None and theirs["counts"] == {"upgrades_completed": 1}
+    # the session's own scope again afterwards
+    assert digest.counts(db, since=since)["upgrades_completed"] == 2
+    report = kid_api.get(f"{API}/quality/report", params={"period": "day"}).json()
+    assert report["counts"] == {"upgrades_completed": 1}
+    assert (
+        admin.get(f"{API}/quality/report", params={"period": "day"}).json()["counts"]["upgrades_completed"]
+        == 2
+    )
 
 
 def test_quality_reports_now_and_as_jobs(admin: ApiClient, db: Session, dispatched: list[Any]) -> None:

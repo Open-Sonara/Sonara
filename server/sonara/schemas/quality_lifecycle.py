@@ -19,10 +19,11 @@ class AssetRootOut(Schema):
 
 
 class AssetCopyOut(Schema):
-    """Another stored copy of an asset (a replica, an archive or a backup), by location name."""
+    """Another stored copy of an asset (a replica, an archive or a backup). Its location's id and name only for people
+    who manage Quality or Storage (else null)."""
 
     id: uuid.UUID
-    location_id: uuid.UUID
+    location_id: uuid.UUID | None
     location_name: str | None
     role: str
     state: str
@@ -36,7 +37,7 @@ class BackupOut(Schema):
     """A backup of a replaced (or manually backed-up) asset. ``protected``: protected right now (within its
     retention); "protected" is enforced by Sonara, not by a provider's object lock. ``same_device``: on the same disk
     as the library (rollback convenience, no protection against a disk failure). ``reachable``: its copy can be read
-    now."""
+    now. ``location_id`` and ``location_name`` only for people who manage Quality or Storage (else null)."""
 
     id: uuid.UUID
     audio_file_id: uuid.UUID | None

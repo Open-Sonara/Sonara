@@ -4,7 +4,7 @@ history, exports and comparison (QX). Other areas have their own routers: ``qual
 ``quality_automation`` (QC).
 
 Thin: ``services.quality`` decides who may do what. Everything needs ``quality.use``; changes to shared assets need
-``quality.manage``. Parts that aren't built yet answer ``501 not_supported``.
+``quality.manage``.
 """
 
 from __future__ import annotations

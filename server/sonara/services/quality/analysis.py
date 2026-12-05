@@ -881,23 +881,23 @@ def track_view(db: Session, user: User, track_id: uuid.UUID) -> dict[str, Any]:
 
 def health(db: Session, user: User) -> dict[str, Any]:
     """``GET /quality/health`` (Audio Health): counts of files by integrity status and analysis state, recent
-    failures, unavailable files kept apart from damaged ones."""
+    failures, unavailable files kept apart from damaged ones (files of recordings the person can see: content
+    restrictions apply)."""
     from sonara.models import AudioAnalysisResult, AudioFile, AudioIntegrityCheck, QualityJob
     from sonara.models.quality import JOB_ACTIVE
     from sonara.services.quality import base, integrity
 
     del user
     live = AudioFile.status != "retired"
-    by_status = dict(
-        db.execute(select(AudioFile.status, func.count()).where(live).group_by(AudioFile.status)).all()
-    )
-    by_integrity = dict(db.execute(select(AudioFile.integrity_status, func.count())
+    by_status = dict(db.execute(seen_files(db, select(AudioFile.status, func.count())).where(live)
+                                .group_by(AudioFile.status)).all())  # fmt: skip
+    by_integrity = dict(db.execute(seen_files(db, select(AudioFile.integrity_status, func.count()))
                                    .where(AudioFile.status == "present").group_by(AudioFile.integrity_status)).all())  # fmt: skip
     present = int(by_status.get("present", 0))
     content_matches = AudioAnalysisResult.content_version.is_not_distinct_from(AudioFile.media_version)
     rows = db.execute(
-        select(AudioAnalysisResult.status, AudioAnalysisResult.algorithm_version, content_matches, func.count())
-        .join(AudioFile, AudioFile.id == AudioAnalysisResult.audio_file_id)
+        seen_files(db, select(AudioAnalysisResult.status, AudioAnalysisResult.algorithm_version, content_matches,
+                              func.count()).join(AudioFile, AudioFile.id == AudioAnalysisResult.audio_file_id))
         .where(AudioFile.status == "present")
         .group_by(AudioAnalysisResult.status, AudioAnalysisResult.algorithm_version, content_matches)
     ).all()  # fmt: skip
@@ -914,18 +914,18 @@ def health(db: Session, user: User) -> dict[str, Any]:
             analysis["deferred"] += int(count)
     analysis["never"] = max(0, present - analysed)
     verdict = func.coalesce(AudioAnalysisResult.authenticity_override, AudioAnalysisResult.authenticity)
-    verdicts = dict(db.execute(select(verdict, func.count())
-                               .join(AudioFile, AudioFile.id == AudioAnalysisResult.audio_file_id)
+    verdicts = dict(db.execute(seen_files(db, select(verdict, func.count())
+                                          .join(AudioFile, AudioFile.id == AudioAnalysisResult.audio_file_id))
                                .where(live, AudioAnalysisResult.status == "ok").group_by(verdict)).all())  # fmt: skip
-    inflated = db.scalar(select(func.count()).select_from(AudioAnalysisResult)
-                         .join(AudioFile, AudioFile.id == AudioAnalysisResult.audio_file_id)
+    inflated = db.scalar(seen_files(db, select(func.count()).select_from(AudioAnalysisResult)
+                                    .join(AudioFile, AudioFile.id == AudioAnalysisResult.audio_file_id))
                          .where(live, _resolution_filter()))  # fmt: skip
-    with_errors = db.scalar(select(func.count()).select_from(AudioAnalysisResult)
-                            .join(AudioFile, AudioFile.id == AudioAnalysisResult.audio_file_id)
+    with_errors = db.scalar(seen_files(db, select(func.count()).select_from(AudioAnalysisResult)
+                                       .join(AudioFile, AudioFile.id == AudioAnalysisResult.audio_file_id))
                             .where(live, AudioAnalysisResult.diagnostics.contains([{"severity": "error"}])))  # fmt: skip
     recent = db.execute(
-        select(AudioIntegrityCheck, AudioFile)
-        .join(AudioFile, AudioFile.id == AudioIntegrityCheck.audio_file_id)
+        seen_files(db, select(AudioIntegrityCheck, AudioFile)
+                   .join(AudioFile, AudioFile.id == AudioIntegrityCheck.audio_file_id))
         .where(AudioIntegrityCheck.result.in_(("failed", "unavailable")), live)
         .order_by(AudioIntegrityCheck.checked_at.desc()).limit(20)
     ).all()  # fmt: skip
@@ -1011,6 +1011,19 @@ def skipped_formats(db: Session) -> list[dict[str, Any]]:
     return out
 
 
+def seen_files(db: Session, query: Any) -> Any:
+    """``query`` (it reads ``audio_files``) narrowed to files of recordings a person with content restrictions can see:
+    the join reads ``tracks``, which the restrictions narrow (files of no recording are left out then). Unchanged
+    without restrictions."""
+    from sonara.models import AudioFile, Track
+    from sonara.services import restrictions
+
+    current = restrictions.current(db)
+    if current is None or not current.active:
+        return query
+    return query.join(Track, Track.id == AudioFile.track_id)
+
+
 def _file_out(db: Session, audio: AudioFile) -> dict[str, Any]:
     from sonara.models import Track
 
@@ -1030,7 +1043,8 @@ def queue(db: Session, user: User, *, before: tuple[datetime, uuid.UUID] | None 
           limit: int = 50) -> dict[str, Any]:  # fmt: skip
     """``GET /quality/analysis/queue``: files awaiting analysis or verification and the active analysis jobs,
     ``{items, next_cursor, active_jobs}``. Items are present files with no current analysis, newest first (each with
-    why it's waiting and its integrity status); ``counts`` has how many await analysis and verification."""
+    why it's waiting and its integrity status); ``counts`` has how many await analysis and verification. Files of
+    recordings the person can see (content restrictions apply)."""
     from sonara.models import AudioAnalysisResult, AudioFile, QualityJob
     from sonara.models.quality import JOB_ACTIVE
     from sonara.schemas.quality import QualityJobOut
@@ -1038,8 +1052,8 @@ def queue(db: Session, user: User, *, before: tuple[datetime, uuid.UUID] | None 
     stale = or_(AudioAnalysisResult.audio_file_id.is_(None), AudioAnalysisResult.status != "ok",
                 AudioAnalysisResult.algorithm_version != ALGORITHM_VERSION,
                 AudioAnalysisResult.content_version.is_distinct_from(AudioFile.media_version))  # fmt: skip
-    base_query = (select(AudioFile, AudioAnalysisResult)
-                  .outerjoin(AudioAnalysisResult, AudioAnalysisResult.audio_file_id == AudioFile.id)
+    base_query = (seen_files(db, select(AudioFile, AudioAnalysisResult)
+                             .outerjoin(AudioAnalysisResult, AudioAnalysisResult.audio_file_id == AudioFile.id))
                   .where(AudioFile.status == "present", AudioFile.track_id.isnot(None), stale))  # fmt: skip
     query = base_query
     if before is not None:
@@ -1064,7 +1078,7 @@ def queue(db: Session, user: User, *, before: tuple[datetime, uuid.UUID] | None 
                                               "error": row.error if row is not None else None,
                                               "created_at": audio.created_at})  # fmt: skip
     awaiting = db.scalar(select(func.count()).select_from(base_query.subquery()))
-    unverified = db.scalar(select(func.count()).select_from(AudioFile)
+    unverified = db.scalar(seen_files(db, select(func.count()).select_from(AudioFile))
                            .where(AudioFile.status == "present", AudioFile.integrity_status == "unknown"))  # fmt: skip
     active = list(db.scalars(select(QualityJob).where(QualityJob.kind.in_(ANALYSIS_JOB_KINDS),
                                                       QualityJob.state.in_(JOB_ACTIVE))
@@ -1088,13 +1102,14 @@ def suspected(db: Session, user: User, *, before: tuple[datetime, uuid.UUID] | N
               kind: str = "lossy_origin") -> dict[str, Any]:  # fmt: skip
     """``GET /quality/suspected-transcodes``: files with a possible or likely lossy origin, ``{items,
     next_cursor}``. ``kind`` "resolution" lists files with inflated resolution instead (upsampled, padded bit
-    depth). A manager's override counts: a file overridden to "no suspicious indicators" isn't listed."""
+    depth). A manager's override counts: a file overridden to "no suspicious indicators" isn't listed. Files of
+    recordings the person can see (content restrictions apply)."""
     from sonara.models import AudioAnalysisResult, AudioFile
 
     del user
     verdict = func.coalesce(AudioAnalysisResult.authenticity_override, AudioAnalysisResult.authenticity)
-    query = (select(AudioAnalysisResult, AudioFile)
-             .join(AudioFile, AudioFile.id == AudioAnalysisResult.audio_file_id)
+    query = (seen_files(db, select(AudioAnalysisResult, AudioFile)
+                        .join(AudioFile, AudioFile.id == AudioAnalysisResult.audio_file_id))
              .where(AudioFile.status != "retired"))  # fmt: skip
     if kind == "resolution":
         query = query.where(_resolution_filter())

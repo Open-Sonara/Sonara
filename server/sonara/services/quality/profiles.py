@@ -479,7 +479,7 @@ def relies_on(db: Session, profile: QualityProfile) -> list[dict[str, Any]]:
             StorageRoutingRule.enabled.is_(True), StorageRoutingRule.content_type.in_(("audio", "lossless")),
             StorageRoutingRule.action.in_(("replicate", "migrate"))))  # fmt: skip
         out.append({"key": "storage.routing.audio", "label": "A routing rule that copies audio to another location "
-                    "(Settings → Storage → Routing)", "on": bool(rule)})  # fmt: skip
+                    "(Settings → Storage → Rules)", "on": bool(rule)})  # fmt: skip
     if key == "data_saver":
         saver = any(p.enabled and p.quality == "data_saver" for p in streaming.variant_profiles)
         out.append({"key": "storage_streaming.variant_profiles.data_saver", "label": "A data saver variant profile "
@@ -488,7 +488,7 @@ def relies_on(db: Session, profile: QualityProfile) -> list[dict[str, Any]]:
         rule = db.scalar(select(func.count()).select_from(StorageRoutingRule).where(
             StorageRoutingRule.enabled.is_(True), StorageRoutingRule.content_type == "audio_backups"))  # fmt: skip
         out.append({"key": "storage.routing.audio_backups", "label": "A routing rule for audio backups (Settings → "
-                    "Storage → Routing)", "on": bool(rule)})  # fmt: skip
+                    "Storage → Rules)", "on": bool(rule)})  # fmt: skip
     return out
 
 

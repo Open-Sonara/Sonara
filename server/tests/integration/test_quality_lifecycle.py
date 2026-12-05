@@ -998,7 +998,7 @@ def test_permissions(lab: Lab, db: Session, app: Any) -> None:
     assert job.state == "completed", job.error
     backup = db.scalar(select(AudioBackup))
     assert backup is not None
-    for name, role in (("sam", "user"), ("lib", "library_manager")):
+    for name, role in (("sam", "user"), ("lib", "library_manager"), ("kid", "user")):
         r = lab.admin.post(f"{API}/users", json={"username": name, "password": f"{name}-password-1",
                                                  "display_name": name.title(), "roles": [role]})  # fmt: skip
         assert r.status_code == 201, r.text
@@ -1010,7 +1010,14 @@ def test_permissions(lab: Lab, db: Session, app: Any) -> None:
         assert [b["id"] for b in listed["items"]] == [str(backup.id)]
         assert "original_relative_path" not in listed["items"][0] and "object_key" not in listed["items"][0]
         assert sam.get(f"{API}/quality/backups/summary").json()["configured"] is True
-        assert sam.get(f"{API}/tracks/{lab.track_id}/audio-files").status_code == 200
+        # which storage location holds a copy is for people who manage Quality or Storage
+        assert listed["items"][0]["location_id"] is None and listed["items"][0]["location_name"] is None
+        one = sam.get(f"{API}/quality/backups/{backup.id}").json()
+        assert one["location_id"] is None and one["location_name"] is None
+        files = sam.get(f"{API}/tracks/{lab.track_id}/audio-files")
+        assert files.status_code == 200
+        shown = [entry for item in files.json()["items"] for entry in (*item["copies"], *item["backups"])]
+        assert shown and all(e["location_id"] is None and e["location_name"] is None for e in shown)
         for method, path in (("post", f"/quality/backups/{backup.id}/verify"),
                              ("post", f"/quality/backups/{backup.id}/restore"),
                              ("delete", f"/quality/backups/{backup.id}?confirm=true"),
@@ -1024,11 +1031,33 @@ def test_permissions(lab: Lab, db: Session, app: Any) -> None:
     raw.__enter__()
     try:
         lib = login(raw, "lib", "lib-password-1")
+        assert lib.get(f"{API}/quality/backups").json()["items"][0]["location_name"] == "Backup disk"
+        files = lib.get(f"{API}/tracks/{lab.track_id}/audio-files").json()["items"]
+        assert "Backup disk" in {
+            e["location_name"] for item in files for e in (*item["copies"], *item["backups"])
+        }
         assert lib.delete(f"{API}/quality/backups/{backup.id}").status_code == 400  # confirm=true required
         protected = lib.delete(f"{API}/quality/backups/{backup.id}", params={"confirm": "true"})
         assert protected.status_code == 403 and protected.json()["error"]["details"]["missing"] == [
             "system.manage"
         ]
+    finally:
+        raw.__exit__(None, None, None)
+    # content restrictions: nothing about a recording kid can't see
+    kid_user = db.scalar(select(User).where(User.username == "kid"))
+    track = db.get(Track, lab.track_id)
+    assert kid_user is not None and track is not None
+    kid_user.restrictions, track.explicit = {"hide_explicit": True, "library_root_ids": []}, True
+    db.commit()
+    raw = TestClient(app, base_url="http://testserver")
+    raw.__enter__()
+    try:
+        kid = login(raw, "kid", "kid-password-1")
+        assert kid.get(f"{API}/quality/backups").json()["items"] == []
+        assert kid.get(f"{API}/quality/backups/summary").json()["states"] == {}
+        for path in (f"/quality/backups/{backup.id}", f"/tracks/{lab.track_id}/audio-files",
+                     f"/tracks/{lab.track_id}/quality/rollback-preview"):  # fmt: skip
+            assert kid.get(f"{API}{path}").status_code == 404, path
     finally:
         raw.__exit__(None, None, None)
     # an administrator may delete it (the retired file can't be restored afterwards)

@@ -1,8 +1,7 @@
 """Sonara Quality (Phase 36), QU: upgrade candidates ("upgrades": ``/quality/upgrades/{id}`` is the candidate id
 through its whole life), temporary fallbacks, the watchlist, the review queue and a recording's monitoring. Without
 ``acquisition.request`` a request stays a request (never a download); approving a change to a shared asset needs
-``quality.manage``. Parts other builders haven't built yet (starting an upgrade, re-pointing a collection) answer
-``501 not_supported``.
+``quality.manage``.
 """
 
 from __future__ import annotations
@@ -18,9 +17,15 @@ from sqlalchemy.orm import Session
 
 from sonara.api.deps import DB, require
 from sonara.api.v1.quality import accepted, job_out, keyset, next_cursor
-from sonara.core.errors import NotFound
 from sonara.core.pagination import MAX_LIMIT
-from sonara.models import QualityUpgradeCandidate, QualityWatch, RecordingQualityStatus, Track, User
+from sonara.models import (
+    QualityJob,
+    QualityUpgradeCandidate,
+    QualityWatch,
+    RecordingQualityStatus,
+    Track,
+    User,
+)
 from sonara.schemas.common import Schema
 from sonara.schemas.quality import QualityJobAccepted
 from sonara.schemas.quality_upgrades import (
@@ -35,6 +40,7 @@ from sonara.schemas.quality_upgrades import (
     WatchOut,
     WatchPage,
 )
+from sonara.services.library import browse
 from sonara.services.quality import candidates, monitor, review, watch
 from sonara.services.quality import status as status_rows
 
@@ -85,11 +91,15 @@ def _tracks(db: Session, ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, TrackRefOu
 
 def _candidates(db: Session, rows: Sequence[QualityUpgradeCandidate]) -> list[CandidateOut]:
     tracks = _tracks(db, [r.track_id for r in rows])
+    waiting = set(db.scalars(select(QualityJob.candidate_id).where(
+        QualityJob.kind == "upgrade", QualityJob.state == "waiting", QualityJob.waiting_for == "approval",
+        QualityJob.candidate_id.in_([r.id for r in rows])))) if rows else set()  # fmt: skip
     out = []
     for row in rows:
         item = CandidateOut.model_validate(row)
         item.track = tracks.get(row.track_id)
         item.review_reason = (row.improvement or {}).get("review_reason")
+        item.awaiting_approval = row.id in waiting
         evidence = dict((row.match or {}).get("evidence") or {})
         item.match = {**{k: v for k, v in (row.match or {}).items() if k != "evidence"}, "evidence": evidence}
         out.append(item)
@@ -219,8 +229,7 @@ def track_quality_candidates(track_id: uuid.UUID, db: DB, user: QualityUser, ope
 def track_quality_upgrades(track_id: uuid.UUID, db: DB, user: QualityUser) -> TrackUpgradesOut:
     """QU: the recording's monitoring, pinned mastering and watchlist entry (its Quality section)."""
     del user
-    if db.get(Track, track_id) is None:
-        raise NotFound("Track not found.")
+    browse.get_track(db, track_id)  # 404 for a recording the person can't see (content restrictions)
     row = status_rows.get(db, track_id)
     entry = watch.active_for(db, track_id)
     return TrackUpgradesOut(track_id=track_id, monitoring=row.monitoring if row else "off",

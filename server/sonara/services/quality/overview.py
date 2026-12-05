@@ -149,7 +149,7 @@ def _uuid(value: Any, name: str) -> uuid.UUID:
 
 def clean_filters(db: Session, user: User, filters: dict[str, Any] | None) -> dict[str, Any]:
     """Validated filters (unknown keys and empty values dropped). A collection must be one the person can see (404
-    otherwise); ``tier_kind`` must be a tier kind and needs quality profiles (501 until they're built)."""
+    otherwise); ``tier_kind`` must be a tier kind."""
     out: dict[str, Any] = {}
     for key, value in (filters or {}).items():
         if key not in FILTERS or value is None or value == "":
@@ -168,9 +168,6 @@ def clean_filters(db: Session, user: User, filters: dict[str, Any] | None) -> di
         from sonara.services.collections.access import get_collection
 
         get_collection(db, user, out["collection_id"])
-    if "tier_kind" in out and not parts()["profiles"]:
-        raise NotSupported("Filtering by quality tier needs quality profiles, which aren't built on this server yet.",
-                           details={"feature": "profiles", "filter": "tier_kind"})  # fmt: skip
     return out
 
 

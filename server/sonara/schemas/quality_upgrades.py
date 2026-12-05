@@ -49,6 +49,8 @@ class CandidateOut(Schema):
     state: CandidateState
     reason: str | None
     review_reason: str | None = None
+    # its upgrade waits for a person to approve the downloaded file (only ``quality.manage`` decides then)
+    awaiting_approval: bool = False
     rejected_permanently: bool
     decided_by_id: uuid.UUID | None
     decided_at: UTCDateTime | None

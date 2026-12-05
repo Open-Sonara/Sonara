@@ -8,8 +8,9 @@ Who decides what: rejecting once needs only ``quality.use``; rejecting for good,
 what happens to a shared recording and need ``quality.manage`` (plus ``acquisition.request`` when the candidate is
 downloaded). "Keep both" for a better copy that is another track (a duplicate group) changes nothing: both tracks
 stay, and merging remains a decision in Duplicates. "Use this one for my collection" works for candidates that are
-another track (``related_track_id``): the collection's requirement points at that track instead, nothing is merged
-or replaced.
+another track (``related_track_id``) and needs edit access to the collection: the collection's requirement points at
+that track instead, nothing is merged or replaced, and the candidate stays open for everyone else (it's a decision
+about one collection, not about the shared recording).
 """
 
 from __future__ import annotations
@@ -37,11 +38,12 @@ def queue(db: Session, user: User, *, reason: str | None = None, before: tuple[d
 
     ``reason`` filters by ``improvement.review_reason`` (``low_confidence``, ``version``, ``mastering_different``,
     ``mastering_unknown``, ``profile``, ``ask_before_fallback``, ``inbox``). The cursor continues after the last row
-    (keyset on ``(created_at, id)``, ascending)."""
-    from sonara.models import QualityUpgradeCandidate
+    (keyset on ``(created_at, id)``, ascending). Content restrictions apply (the join reads ``tracks``)."""
+    from sonara.models import QualityUpgradeCandidate, Track
 
     del user  # recordings are shared: everyone with quality.use sees the queue
-    query = select(QualityUpgradeCandidate).where(QualityUpgradeCandidate.state == "review")
+    query = (select(QualityUpgradeCandidate).join(Track, Track.id == QualityUpgradeCandidate.track_id)
+             .where(QualityUpgradeCandidate.state == "review"))  # fmt: skip
     if reason is not None:
         query = query.where(QualityUpgradeCandidate.improvement["review_reason"].astext == reason)
     if before is not None:
@@ -62,7 +64,7 @@ def _manager(user: User, what: str) -> None:
 
 def _close(db: Session, user: User, candidate: QualityUpgradeCandidate, reason: str, decision: str,
            note: str | None, **extra: object) -> None:  # fmt: skip
-    """End a candidate without an upgrade (kept both as tracks, used for a collection)."""
+    """End a candidate without an upgrade (a duplicate-group copy kept as its own track)."""
     from sonara.services.quality import candidates, history
 
     candidate.state, candidate.reason = "rejected", reason
@@ -116,18 +118,11 @@ def decide(db: Session, user: User, candidate: QualityUpgradeCandidate, decision
                                   "this one in a collection.", details={"reason": "not_a_track"})  # fmt: skip
         from sonara.services.quality import collections
 
-        changed = collections.repoint(db, user, collection_id, candidate.track_id, candidate.related_track_id)
-        _close(
-            db,
-            user,
-            candidate,
-            "Used for a collection instead.",
-            decision,
-            note,
-            collection_id=collection_id,
-            requirements_changed=changed,
-        )
-        job = None
+        # Only that collection changes (its history records the re-pointing): the candidate stays as it is for
+        # everyone else, so it isn't closed.
+        collections.repoint(db, user, collection_id, candidate.track_id, candidate.related_track_id)
+        db.flush()
+        return None
     db.flush()
     if was_review:
         candidates.review_changed(db)

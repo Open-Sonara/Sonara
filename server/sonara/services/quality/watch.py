@@ -177,7 +177,9 @@ def fallback_acquired(db: Session, track_id: uuid.UUID, *, collection_id: uuid.U
 
 def enable_monitoring(db: Session, user: User, track_id: uuid.UUID, *, mode: str = "manual") -> QualityWatch:
     """Monitoring on for a recording (``recording_quality_status.monitoring`` = ``mode``, an active entry); history
-    ``monitoring_changed``."""
+    ``monitoring_changed``. ``auto`` needs ``quality.manage``, and so does going back from ``auto`` to ``manual``:
+    without it, asking for ``manual`` monitoring of a recording set to ``auto`` changes nothing (it's monitored
+    already), so a request or a workflow never takes automatic upgrades away."""
     from sonara.services.quality import events, history, status
 
     if mode not in MODES:
@@ -190,6 +192,11 @@ def enable_monitoring(db: Session, user: User, track_id: uuid.UUID, *, mode: str
     if row.accepted_permanently:
         raise QualityConflict("Its current file was accepted permanently, so Sonara doesn't look for a better one.",
                               details={"reason": "accepted_permanently"})  # fmt: skip
+    if row.monitoring == "auto" and mode == "manual" and not user.has_permission("quality.manage"):
+        current = active_for(db, track_id)
+        if current is not None:
+            return current
+        mode = "auto"  # no entry to keep (an inconsistency): add one, still automatic
     only = _request_only(db, user, None, None)
     entry, created = _entry(db, user, track_id, reason="requested", collection_id=None, profile_id=None,
                             target_tier_rank=None, origin=None, request_only=only)  # fmt: skip
@@ -203,15 +210,21 @@ def enable_monitoring(db: Session, user: User, track_id: uuid.UUID, *, mode: str
 
 
 def disable_monitoring(db: Session, user: User, track_id: uuid.UUID) -> None:
-    """Monitoring off (status ``monitoring`` "off"; the entry stopped with reason ``disabled``)."""
+    """Monitoring off (status ``monitoring`` "off"; the entry stopped with reason ``disabled``). Without
+    ``quality.manage`` only for a person's own request, and not once automatic upgrades are allowed."""
     from sonara.services.quality import events, history, status
 
     track = _track(db, track_id)
     entry = active_for(db, track_id)
-    if entry is not None and entry.requested_by_id != user.id and not user.has_permission("quality.manage"):
+    manager = user.has_permission("quality.manage")
+    if entry is not None and entry.requested_by_id != user.id and not manager:
         raise Forbidden("Someone else asked Sonara to watch this recording: stopping it needs permission to manage "
                         "Quality.", details={"missing": ["quality.manage"]})  # fmt: skip
     row = status.ensure(db, track_id)
+    if row.monitoring == "auto" and not manager:
+        raise Forbidden("Automatic upgrades were allowed for this recording by someone who manages Quality: "
+                        "turning monitoring off needs permission to manage Quality.",
+                        details={"missing": ["quality.manage"]})  # fmt: skip
     previous = row.monitoring
     if entry is not None:
         stop(db, entry, "disabled")
@@ -241,11 +254,12 @@ def stop(db: Session, watch: QualityWatch, reason: str, *, status: str = "stoppe
 def list_entries(db: Session, user: User, *, status: str | None = None, reason: str | None = None,
                  collection_id: uuid.UUID | None = None, before: tuple[datetime, uuid.UUID] | None = None,
                  limit: int = 50) -> list[QualityWatch]:  # fmt: skip
-    """Watchlist entries, newest first (keyset on ``(created_at, id)``)."""
-    from sonara.models import QualityWatch
+    """Watchlist entries, newest first (keyset on ``(created_at, id)``). Content restrictions apply (the join reads
+    ``tracks``)."""
+    from sonara.models import QualityWatch, Track
 
     del user  # recordings are shared: everyone with quality.use sees the one queue
-    query = select(QualityWatch)
+    query = select(QualityWatch).join(Track, Track.id == QualityWatch.track_id)
     if status is not None:
         query = query.where(QualityWatch.status == status)
     if reason is not None:

@@ -980,11 +980,13 @@ def select_for_acquisition(found: Sequence[dict[str, Any]], profile: EffectivePr
 
 
 def get(db: Session, user: User, candidate_id: uuid.UUID) -> QualityUpgradeCandidate:
-    """A candidate the user may see (``quality.use``); 404 otherwise."""
-    from sonara.models import QualityUpgradeCandidate
+    """A candidate the user may see (``quality.use``; content restrictions apply: the join reads ``tracks``); 404
+    otherwise."""
+    from sonara.models import QualityUpgradeCandidate, Track
 
     del user  # recordings are shared: everyone with quality.use sees their candidates
-    row = db.get(QualityUpgradeCandidate, candidate_id)
+    row = db.scalar(select(QualityUpgradeCandidate).join(Track, Track.id == QualityUpgradeCandidate.track_id)
+                    .where(QualityUpgradeCandidate.id == candidate_id))  # fmt: skip
     if row is None:
         raise NotFound("Upgrade candidate not found.")
     return row
@@ -1082,12 +1084,13 @@ def reject(db: Session, user: User | None, candidate: QualityUpgradeCandidate, *
 def list_candidates(db: Session, user: User, *, state: str | None = None, track_id: uuid.UUID | None = None,
                     source: str | None = None, open_only: bool = True,
                     before: tuple[datetime, uuid.UUID] | None = None, limit: int = 50) -> list[QualityUpgradeCandidate]:  # fmt: skip
-    """Candidates the user may see, newest first (keyset on ``(updated_at, id)``)."""
-    from sonara.models import QualityUpgradeCandidate
+    """Candidates the user may see, newest first (keyset on ``(updated_at, id)``). Content restrictions apply (the
+    join reads ``tracks``)."""
+    from sonara.models import QualityUpgradeCandidate, Track
     from sonara.models.quality import CANDIDATE_OPEN
 
     del user
-    query = select(QualityUpgradeCandidate)
+    query = select(QualityUpgradeCandidate).join(Track, Track.id == QualityUpgradeCandidate.track_id)
     if state is not None:
         query = query.where(QualityUpgradeCandidate.state == state)
     elif open_only:
