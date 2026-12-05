@@ -556,13 +556,16 @@ def test_severities_and_digests_never_swallow_a_notification(admin: ApiClient, c
         )
     )
     db.commit()
-    result = digest.run(db)
-    db.commit()
+    from sonara.worker import tasks_quality
+
+    _qprofile(db, "In use")  # the scheduler's guard: Quality is in use (history alone doesn't count)
+    # the scheduled pass itself (inside the scheduler's savepoint: the digest never commits on that session)
+    result = tasks_quality.digest.run()
     assert result["sent"] >= 1
     sent = [n for n in _notes(db) if n.data.get("digest")]
     assert len(sent) == 1 and sent[0].data["counts"] == {"upgrades_completed": 1, "integrity_failed": 1}
     assert "1 verified quality upgrade completed" in sent[0].body
-    assert digest.run(db)["sent"] == 0  # not due again
+    assert tasks_quality.digest.run()["sent"] == 0  # not due again
     # people without quality.use get none of it
     sam, _ = make_user(admin, client, "sam")
     role = _without(db, "quality.use")
