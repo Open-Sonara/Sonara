@@ -431,10 +431,14 @@ def catalog_budget(db: Session) -> CatalogBudget:
                          day_left=max(0, cfg.catalog_requests_per_day - catalog_used(db)))  # fmt: skip
 
 
-def spend_catalog(db: Session, budget: CatalogBudget, n: int = 1) -> bool:
-    """Spend catalog requests from the shared daily counter as well as ``budget``."""
+def spend_catalog(db: Session, budget: Any, n: int = 1, *, provider: str | None = None) -> bool:
+    """Spend catalog requests from the shared daily counter as well as ``budget``. Phase 37: a monitoring pass's
+    budget (``services/watch/schedule.PassBudget``, which has ``spend``) spends through itself, so the request also
+    counts against ``provider``'s daily cap and respects its 429 block (without ``provider`` only the total)."""
     if n <= 0:
         return True
+    if not isinstance(budget, CatalogBudget) and callable(getattr(budget, "spend", None)):
+        return bool(budget.spend(provider, n) if provider else budget.take(n))
     if not budget.take(n):
         return False
     from sonara.core.redis import get_redis

@@ -735,7 +735,8 @@ def _collect(db: Session, user: User) -> list[Item]:
     # Artists saved to the library and artists followed for new releases (the artist page's Follow): one entry each,
     # marked as followed when they are.
     followed = {f.artist_id: f.created_at for f in db.scalars(
-        select(FollowedArtist).where(FollowedArtist.user_id == user.id, FollowedArtist.artist_id.is_not(None)))
+        select(FollowedArtist).where(FollowedArtist.user_id == user.id, FollowedArtist.artist_id.is_not(None),
+                                     FollowedArtist.followed.is_(True)))
         if f.artist_id is not None}  # fmt: skip
     saved_artists = {eid: when for (etype, eid), when in favorites.items() if etype == "artist"}
     artist_ids = list(dict.fromkeys([*saved_artists, *followed]))
@@ -1164,8 +1165,13 @@ def remove(db: Session, user: User, key: str) -> None:
         assert item.id is not None
         playback.set_favorite(db, user, kind, item.id, False)
         if kind == "artist":
-            db.execute(delete(FollowedArtist).where(FollowedArtist.user_id == user.id,
-                                                    FollowedArtist.artist_id == item.id))  # fmt: skip
+            from sonara.services.external_discovery import following
+
+            # unfollowed; monitoring continues (Phase 37: stop it on the artist's page or in Watch)
+            for row in list(db.scalars(select(FollowedArtist).where(
+                    FollowedArtist.user_id == user.id, FollowedArtist.artist_id == item.id,
+                    FollowedArtist.followed.is_(True)))):  # fmt: skip
+                following.stop_following(db, user, row)
         db.execute(
             delete(UserSidebarItem).where(UserSidebarItem.user_id == user.id, UserSidebarItem.item_key == key)
         )

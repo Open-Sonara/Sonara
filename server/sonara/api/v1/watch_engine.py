@@ -21,10 +21,13 @@ router = APIRouter(prefix="/watch", tags=["watch"])
 @router.get("/artists")
 def watch_artists(db: DB, user: Listener, followed: bool | None = None, monitored: bool | None = None,
                   paused: bool | None = None, q: Annotated[str | None, Query(max_length=200)] = None,
-                  limit: Limit = DEFAULT, cursor: Cursor = None) -> dict[str, Any]:  # fmt: skip
-    """Artists you follow or monitor (by name), with their monitoring state."""
+                  limit: Limit = DEFAULT, cursor: Cursor = None, artist_id: uuid.UUID | None = None,
+                  musicbrainz_artist_id: uuid.UUID | None = None) -> dict[str, Any]:  # fmt: skip
+    """Artists you follow or monitor (by name), with their monitoring state (``artist_id`` /
+    ``musicbrainz_artist_id``: one artist's row)."""
     page = monitors.list_follows(db, user, followed=followed, monitored=monitored, paused=paused, q=q, limit=limit,
-                                 cursor=cursor)  # fmt: skip
+                                 cursor=cursor, artist_id=artist_id,
+                                 musicbrainz_artist_id=musicbrainz_artist_id)  # fmt: skip
     return out(page)  # type: ignore[no-any-return]
 
 
@@ -90,6 +93,12 @@ def watch_release_monitor(release_group_id: uuid.UUID, body: WatchReleaseMonitor
 
     collection = monitors.monitor_release(db, user, release_group_id, body.model_dump(exclude_unset=True))
     return collection_out(db, collection, "owner").model_dump(mode="json")
+
+
+@router.get("/releases/{release_group_id}/monitoring")
+def watch_release_monitoring(release_group_id: uuid.UUID, db: DB, user: Member) -> dict[str, Any]:
+    """Whether you monitor this release group on its own, whether an artist you monitor covers it, and its checks."""
+    return out(monitors.release_monitoring(db, user, release_group_id))  # type: ignore[no-any-return]
 
 
 @router.delete("/releases/{release_group_id}/monitor", status_code=status.HTTP_204_NO_CONTENT)

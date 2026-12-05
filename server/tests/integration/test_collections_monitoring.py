@@ -246,9 +246,16 @@ def test_unmonitor_and_unfollow_keep_music(
         assert sam.post(f"/api/v1/artists/{band.id}/monitor", json={}).json()["collection_id"] == cid
         db.expire_all()
         assert collection.state == "active" and collection.monitoring == "existing"
-        # unfollowing a monitored artist stops monitoring first, then the follow goes
+        # Phase 37: unfollowing a monitored artist keeps monitoring it (decisions 1); stopping monitoring then
+        # removes the row, which is neither followed nor monitored
         follow_id = got["followed_artist_id"]
         assert sam.delete(f"/api/v1/me/following/{follow_id}").status_code == 204
+        assert len([e for e in emitted if e[0] == "artist.monitoring_disabled"]) == 1
+        got = sam.get(f"/api/v1/artists/{band.id}/monitoring").json()
+        assert got["followed"] is False and got["monitored"] is True
+        db.expire_all()
+        assert collection.state == "active"
+        assert sam.delete(f"/api/v1/artists/{band.id}/monitor").status_code == 204
         assert len([e for e in emitted if e[0] == "artist.monitoring_disabled"]) == 2
         db.expire_all()
         assert db.get(FollowedArtist, uuid.UUID(follow_id)) is None and collection.state == "archived"

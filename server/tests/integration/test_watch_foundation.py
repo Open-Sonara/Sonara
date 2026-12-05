@@ -149,7 +149,6 @@ def test_routes_enforce_permissions_and_answer_not_supported_until_built(app: An
         # the parallel branches don't conflict); the integrator removes this check when the list is empty.
         not_built: dict[str, list[tuple[str, str, dict[str, Any] | None]]] = {
             "WX": [("GET", "/watch/overview", None), ("GET", "/watch/activity", None)],
-            "WE": [("GET", "/watch/artists", None), ("POST", "/watch/artists", {"musicbrainz_artist_id": str(uuid.uuid4()), "name": "Someone"})],
             "WR": [("GET", "/watch/releases", None), ("GET", f"/watch/releases/{group.id}", None), ("GET", f"/watch/releases/{group.id}/history", None)],
             "WS": [("GET", "/watch/targets", None), ("POST", "/watch/targets", {"kind": "label", "subject": {"musicbrainz_label_id": str(uuid.uuid4())}})],
             "WM": [("GET", "/watch/videos", None), ("GET", "/watch/playlists/external", None)],
@@ -302,7 +301,8 @@ def test_merges_rekey_watch_rows(db: Session, client: TestClient) -> None:
 # --- scheduled passes ---------------------------------------------------------------------------------------------
 
 
-def test_scheduled_passes_cost_nothing_until_used(db: Session, client: TestClient) -> None:
+def test_scheduled_passes_cost_nothing_until_used(db: Session, client: TestClient, monkeypatch: Any) -> None:
+    from sonara.services.watch import detect
     from sonara.worker import tasks_watch as tasks
 
     complete_setup(client)
@@ -328,8 +328,11 @@ def test_scheduled_passes_cost_nothing_until_used(db: Session, client: TestClien
                     "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value"),
                {"v": '{"monitoring_enabled": true}'})  # fmt: skip
     db.commit()
-    assert tasks.detect.run() == {"skipped": "not_built"}  # WE changes this line once detection is built
-    assert tasks.targets.run() == {"skipped": "not_built"}  # WE changes this line once run_targets is built
+    # batched detection (WE): one fresh-releases request, answered here without a network
+    monkeypatch.setattr(detect, "fetch_fresh_releases", lambda budget, *, days: [])
+    assert tasks.detect.run() == {"fetched": 0, "matched": 0, "marked": 0}
+    result = tasks.targets.run()  # WE's pass around WS's targets and WM's videos (not_built until both exist)
+    assert result == {"skipped": "not_built"} or "checked" in result
     with get_engine().connect() as conn:
         errors = conn.execute(
             text("SELECT count(*) FROM scheduled_tasks WHERE last_error IS NOT NULL")

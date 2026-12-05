@@ -29,8 +29,9 @@ def _record(task_name: str, entity_id: str | None, error: str | None) -> None:
 
 
 def _scheduled(task_name: str, entity_id: str | None, guard: Callable[[Session], bool],
-               work: Callable[[Session], dict[str, Any]]) -> dict[str, Any]:  # fmt: skip
-    """Run a scheduled pass: ``guard`` (cheap) decides whether there's anything to do, ``work`` does it."""
+               work: Callable[[Session], dict[str, Any]], *, nested: bool = True) -> dict[str, Any]:  # fmt: skip
+    """Run a scheduled pass: ``guard`` (cheap) decides whether there's anything to do, ``work`` does it (in a
+    savepoint; ``nested`` False for a pass that commits as it goes, like the catalog refresh)."""
     from sonara.services.collections.base import NotSupported, settings
 
     try:
@@ -39,7 +40,10 @@ def _scheduled(task_name: str, entity_id: str | None, guard: Callable[[Session],
                 result: dict[str, Any] = {"skipped": "nothing_to_do"}
             else:
                 try:
-                    with db.begin_nested():
+                    if nested:
+                        with db.begin_nested():
+                            result = work(db)
+                    else:
                         result = work(db)
                 except NotSupported:
                     result = {"skipped": "not_built"}
@@ -71,7 +75,8 @@ def catalog_refresh(entity_id: str | None = None) -> dict[str, Any]:
     """Due catalog references of monitored artists and releases, within the catalog request budget (B2)."""
     from sonara.services.collections import refresh
 
-    return _scheduled("collections.catalog_refresh", entity_id, _monitored, refresh.run_due)
+    # the pass commits after claiming and after each reference (a failure or a restart loses one reference at most)
+    return _scheduled("collections.catalog_refresh", entity_id, _monitored, refresh.run_due, nested=False)
 
 
 @celery_app.task(name="collections.reconcile", queue="default")

@@ -442,7 +442,8 @@ def taste(db: Session, user: User) -> Taste:
                                                 and genre_names[g] not in chosen]  # fmt: skip
     liked = {g for g, _ in ranked_genres[:12]}
     out.rare_genres = [n for g, n, system in genre_rows if g not in liked and system][:40]
-    out.followed = list(db.scalars(select(FollowedArtist).where(FollowedArtist.user_id == user.id)))
+    out.followed = list(db.scalars(select(FollowedArtist).where(FollowedArtist.user_id == user.id,
+                                                               FollowedArtist.followed.is_(True))))  # fmt: skip
     out.library_artists = {fold(n) for n in db.scalars(select(Artist.name).limit(50_000))}
 
     # Songs they like (for similar tracks): hearted and most played tracks, and recordings liked in Discover.

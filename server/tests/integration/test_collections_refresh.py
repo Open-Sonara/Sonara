@@ -239,7 +239,8 @@ def test_first_refresh_records_the_discography_and_a_new_release_runs_the_whole_
     assert db.scalar(select(func.count()).select_from(ReleaseGroup)) == 4
     ref = ref_of(db, artist)
     assert ref.state == "ok" and ref.fetched_at is not None and ref.failures == 0
-    assert timedelta(hours=167) < ref.next_refresh_at - utcnow() < timedelta(hours=169)  # type: ignore[operator]
+    # Phase 37: an active artist (a release ahead) is checked weekly, with ±15% jitter so artists spread out
+    assert timedelta(hours=142) < ref.next_refresh_at - utcnow() < timedelta(hours=194)  # type: ignore[operator]
     updated = [p for e, p in emitted if e == "artist.discography_updated"]
     assert updated == [{"artist_id": str(artist.id), "name": "Band", "musicbrainz_artist_id": str(artist.musicbrainz_id),
                         "release_groups": 4, "new_release_groups": 4, "provider": "musicbrainz"}]  # fmt: skip
