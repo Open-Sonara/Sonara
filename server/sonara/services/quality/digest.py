@@ -23,6 +23,7 @@ How notifications work (``services/notifications.py`` calls :func:`wanted` and :
 
 from __future__ import annotations
 
+import contextlib
 import uuid
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
@@ -251,40 +252,62 @@ def update_settings(db: Session, user: User, values: dict[str, Any]) -> dict[str
 # --- counting -----------------------------------------------------------------------------------------------------
 
 
+def _restricted(db: Session) -> bool:
+    from sonara.services import restrictions
+
+    current = restrictions.current(db)
+    return current is not None and current.active
+
+
 def counts(db: Session, *, since: datetime, until: datetime | None = None) -> dict[str, int]:
     """What happened to quality between ``since`` and ``until`` (now) from the durable history and the analysis
     results, plus what waits now (reviews, backups expiring within ``backup_expiring_notice_days``). Zero counts are
-    left out."""
+    left out. Under content restrictions (the request's, or :func:`build`'s for the person) only what's about
+    recordings the person can see counts: every query then joins ``tracks``, which the restrictions narrow (entries
+    about no recording, such as a scan's summary, are left out)."""
     from sonara.models import (
         AudioAnalysisResult,
         AudioBackup,
+        AudioFile,
         QualityHistory,
         QualityJob,
         QualityUpgradeCandidate,
+        Track,
     )
     from sonara.services.quality.base import settings
+
+    restricted = _restricted(db)
+
+    def seen(query: Any, track_column: Any) -> Any:
+        return query.join(Track, Track.id == track_column) if restricted else query
 
     until = until or utcnow()
     window = (QualityHistory.created_at >= since, QualityHistory.created_at < until)
     by_action: dict[str, int] = {}
-    for action, verified, n in db.execute(select(QualityHistory.action, QualityHistory.verified,
-                                                 func.sum(QualityHistory.count)).where(*window)
+    for action, verified, n in db.execute(seen(select(QualityHistory.action, QualityHistory.verified,
+                                                      func.sum(QualityHistory.count)), QualityHistory.track_id)
+                                          .where(*window)
                                           .group_by(QualityHistory.action, QualityHistory.verified)):  # fmt: skip
         key = f"{action}:verified" if verified else action
         by_action[key] = by_action.get(key, 0) + int(n or 0)
-    below = db.scalar(select(func.coalesce(func.sum(QualityHistory.count), 0)).where(
+    below = db.scalar(seen(select(func.coalesce(func.sum(QualityHistory.count), 0)).select_from(QualityHistory),
+                           QualityHistory.track_id).where(
         *window, QualityHistory.action == "classified",
         QualityHistory.after["compliance"].astext == "below_minimum")) or 0  # fmt: skip
-    suspected = db.scalar(select(func.count()).select_from(AudioAnalysisResult).where(
+    analysed = select(func.count()).select_from(AudioAnalysisResult)
+    if restricted:
+        analysed = analysed.join(AudioFile, AudioFile.id == AudioAnalysisResult.audio_file_id)
+    suspected = db.scalar(seen(analysed, AudioFile.track_id).where(
         AudioAnalysisResult.analyzed_at >= since, AudioAnalysisResult.analyzed_at < until,
         func.coalesce(AudioAnalysisResult.authenticity_override, AudioAnalysisResult.authenticity)
         == "likely_lossy_origin")) or 0  # fmt: skip
-    reviews = (db.scalar(select(func.count()).select_from(QualityUpgradeCandidate)
+    reviews = (db.scalar(seen(select(func.count()).select_from(QualityUpgradeCandidate),
+                              QualityUpgradeCandidate.track_id)
                          .where(QualityUpgradeCandidate.state == "review")) or 0) + \
-        (db.scalar(select(func.count()).select_from(QualityJob).where(QualityJob.state == "waiting",
-                                                                      QualityJob.waiting_for == "approval")) or 0)  # fmt: skip
+        (db.scalar(seen(select(func.count()).select_from(QualityJob), QualityJob.track_id)
+                   .where(QualityJob.state == "waiting", QualityJob.waiting_for == "approval")) or 0)  # fmt: skip
     notice = settings(db).backup_expiring_notice_days
-    expiring = db.scalar(select(func.count()).select_from(AudioBackup).where(
+    expiring = db.scalar(seen(select(func.count()).select_from(AudioBackup), AudioBackup.track_id).where(
         AudioBackup.state == "verified", AudioBackup.retain_until.isnot(None),
         AudioBackup.retain_until < until + timedelta(days=notice))) or 0 if notice else 0  # fmt: skip
     out = {
@@ -319,13 +342,15 @@ def text(found: dict[str, int]) -> str:
 
 
 def build(db: Session, user_id: uuid.UUID, *, since: datetime) -> dict[str, Any] | None:
-    """One person's digest since ``since`` (None: nothing to say)."""
+    """One person's digest since ``since`` (None: nothing to say), counted with their content restrictions."""
     from sonara.models import User
+    from sonara.services import restrictions
 
     user = db.get(User, user_id)
     if user is None or not user.is_active or not user.has_permission("quality.use"):
         return None
-    found = counts(db, since=since)
+    with restrictions.scoped(db, user):
+        found = counts(db, since=since)
     if not found:
         return None
     return {"since": since.isoformat(), "counts": found, "text": text(found)}
@@ -383,11 +408,13 @@ def _when(value: object) -> datetime | None:
 
 def compliance_now(db: Session) -> dict[str, int]:
     """How many recordings are in each compliance state (QP's status rows; recordings never assessed are not
-    counted)."""
-    from sonara.models import RecordingQualityStatus
+    counted; under content restrictions, only the recordings the person can see)."""
+    from sonara.models import RecordingQualityStatus, Track
 
-    rows = db.execute(select(RecordingQualityStatus.compliance, func.count())
-                      .group_by(RecordingQualityStatus.compliance)).all()  # fmt: skip
+    query = select(RecordingQualityStatus.compliance, func.count())
+    if _restricted(db):
+        query = query.join(Track, Track.id == RecordingQualityStatus.track_id)
+    rows = db.execute(query.group_by(RecordingQualityStatus.compliance)).all()
     return {str(c): int(n) for c, n in rows}
 
 
@@ -441,13 +468,16 @@ def request_report(db: Session, user: User, *, period: str = "week", send: bool 
 @jobs.handler("report")
 def _report_job(db: Session, job: QualityJob) -> dict[str, Any]:
     from sonara.models import User
+    from sonara.services import restrictions
 
     period = str((job.params or {}).get("period") or "week")
-    data = report(db, period=period if period in PERIODS else "week")
+    raw = (job.params or {}).get("user_id")
+    person = db.get(User, uuid.UUID(str(raw))) if raw else None
+    # counted as the person who asked sees the library (their content restrictions)
+    with restrictions.scoped(db, person) if person is not None else contextlib.nullcontext():
+        data = report(db, period=period if period in PERIODS else "week")
     sent = 0
     if (job.params or {}).get("send"):
-        raw = (job.params or {}).get("user_id")
-        person = db.get(User, uuid.UUID(str(raw))) if raw else None
         sent = send_report(db, data, user=person) if person is not None else 0
     return {"report": data, "sent": sent}
 

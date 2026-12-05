@@ -122,14 +122,30 @@ def _notify_managers(db: Session, title: str, body: str, *, group_key: str, **da
         logger.debug("quality notification not sent", exc_info=True)
 
 
-def backup_out(db: Session, backup: AudioBackup) -> dict[str, Any]:
-    """A backup for the API (never paths or object keys; checksums as hex)."""
+def sees_locations(user: User) -> bool:
+    """Whether someone sees which storage location holds a copy or a backup (its id and name): people who manage
+    Quality or Storage, as in the comparison, the overview's filters and a recording's storage."""
+    return user.has_permission("quality.manage") or user.has_permission("storage.manage")
+
+
+def _restricted(db: Session) -> bool:
+    from sonara.services import restrictions
+
+    current = restrictions.current(db)
+    return current is not None and current.active
+
+
+def backup_out(db: Session, backup: AudioBackup, *, locations: bool) -> dict[str, Any]:
+    """A backup for the API (never paths or object keys; checksums as hex). ``locations`` (:func:`sees_locations`):
+    the backup's location id and name, else both null."""
     track = db.get(Track, backup.track_id) if backup.track_id else None
     return {
         "id": backup.id, "audio_file_id": backup.audio_file_id, "track_id": backup.track_id,
         "track_title": track.title if track is not None else None,
-        "replacement_audio_file_id": backup.replacement_audio_file_id, "location_id": backup.location_id,
-        "location_name": backup.location_name, "state": backup.state, "protection": backup.protection,
+        "replacement_audio_file_id": backup.replacement_audio_file_id,
+        "location_id": backup.location_id if locations else None,
+        "location_name": backup.location_name if locations else None, "state": backup.state,
+        "protection": backup.protection,
         "protected": protection_holds(backup), "retain_until": backup.retain_until, "reason": backup.reason,
         "policy": {k: v for k, v in (backup.policy or {}).items() if k in ("strategy", "retention", "days",
                                                                           "keep_versions", "original",
@@ -595,8 +611,11 @@ def check(db: Session, backup: AudioBackup, *, job: QualityJob | None = None) ->
 
 def list_backups(db: Session, user: User, *, state: str | None = None, track_id: uuid.UUID | None = None,
                  before: tuple[datetime, uuid.UUID] | None = None, limit: int = 50) -> list[AudioBackup]:  # fmt: skip
-    """Backups, newest first (keyset on ``(created_at, id)``). Deleted backups only when asked for by state."""
+    """Backups, newest first (keyset on ``(created_at, id)``). Deleted backups only when asked for by state. A person
+    with content restrictions sees backups of the recordings they can see only (the join reads ``tracks``)."""
     query = select(AudioBackup)
+    if _restricted(db):
+        query = query.join(Track, Track.id == AudioBackup.track_id)
     if state is not None:
         if state not in BACKUP_STATES:
             raise ValidationFailed({"state": [f"one of {', '.join(BACKUP_STATES)}"]})
@@ -613,9 +632,12 @@ def list_backups(db: Session, user: User, *, state: str | None = None, track_id:
 
 
 def summary_counts(db: Session) -> dict[str, Any]:
-    """Counts per state and the bytes held, for the Backup Manager's header."""
-    rows = db.execute(select(AudioBackup.state, func.count(), func.coalesce(func.sum(AudioBackup.size_bytes), 0))
-                      .group_by(AudioBackup.state)).all()  # fmt: skip
+    """Counts per state and the bytes held, for the Backup Manager's header (over the recordings a person with
+    content restrictions can see)."""
+    query = select(AudioBackup.state, func.count(), func.coalesce(func.sum(AudioBackup.size_bytes), 0))
+    if _restricted(db):
+        query = query.join(Track, Track.id == AudioBackup.track_id)
+    rows = db.execute(query.group_by(AudioBackup.state)).all()
     cfg = settings(db)
     return {"states": {str(state): int(count) for state, count, _ in rows},
             "used_bytes": sum(int(size or 0) for state, _, size in rows if state in HOLDING_STATES),
@@ -627,7 +649,8 @@ def summary_counts(db: Session) -> dict[str, Any]:
 def get(db: Session, user: User, backup_id: uuid.UUID) -> AudioBackup:
     """A backup (``quality.use`` sees backups of recordings they can see); 404 otherwise."""
     backup = db.get(AudioBackup, backup_id)
-    if backup is None:
+    if backup is None or (_restricted(db) and (
+            backup.track_id is None or db.scalar(select(Track.id).where(Track.id == backup.track_id)) is None)):  # fmt: skip
         raise NotFound("Backup not found.")
     return backup
 

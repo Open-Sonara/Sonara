@@ -30,6 +30,7 @@ from sonara.models import (
     QualityHistory,
     QualityJob,
     StorageLocation,
+    Track,
     User,
 )
 from sonara.services.library import scanner, tags
@@ -182,6 +183,59 @@ def test_routes_check_permissions_and_show_nothing_analysed_yet(app: Any, client
         raw.__exit__(None, None, None)
     r = admin.put(f"{API}/audio-files/{audio.id}/authenticity", json={"verdict": "confirmed_by_source"})
     assert r.status_code == 409 and r.json()["error"]["details"]["reason"] == "not_analysed"
+
+
+def test_lists_and_counts_leave_out_recordings_a_person_cant_see(app: Any, client: TestClient, db: Session,
+                                                                   music_dir: Path) -> None:  # fmt: skip
+    """Content restrictions: a person who can't see a recording gets nothing about its files (results are written
+    here directly; no decoding)."""
+    admin = complete_setup(client)
+    make_mp3(music_dir / "open.mp3", title="Open", seconds=5)
+    make_mp3(music_dir / "hidden.mp3", title="Hidden", seconds=5)
+    _library(admin, db, music_dir)
+    shown, hidden = _audio(db, "open.mp3"), _audio(db, "hidden.mp3")
+    _person(admin, "kid", "user")
+    kid_user, track = db.scalar(select(User).where(User.username == "kid")), db.get(Track, hidden.track_id)
+    assert kid_user is not None and track is not None
+    kid_user.restrictions, track.explicit = {"hide_explicit": True, "library_root_ids": []}, True
+    db.commit()
+    raw, kid = _as(app, "kid")
+    try:
+        queue = kid.get(f"{API}/quality/analysis/queue").json()
+        assert [i["audio_file_id"] for i in queue["items"]] == [str(shown.id)]
+        assert queue["counts"] == {"awaiting_analysis": 1, "awaiting_verification": 1}
+    finally:
+        raw.__exit__(None, None, None)
+    now = utcnow()
+    for audio in (shown, hidden):
+        db.add(AudioAnalysisResult(audio_file_id=audio.id, algorithm_version=analysis.ALGORITHM_VERSION,
+                                   status="ok", content_version=audio.media_version, measured={},
+                                   spectral={"cutoff_hz": 16000}, authenticity="likely_lossy_origin"))  # fmt: skip
+        db.add(AudioIntegrityCheck(audio_file_id=audio.id, track_id=audio.track_id, level="full_decode",
+                                   result="failed", failure="truncated", checked_at=now))  # fmt: skip
+        audio.integrity_status, audio.integrity_level, audio.integrity_checked_at = (
+            "failed",
+            "full_decode",
+            now,
+        )
+    db.commit()
+    assert len(admin.get(f"{API}/quality/suspected-transcodes").json()["items"]) == 2
+    assert len(admin.get(f"{API}/quality/integrity-failures").json()["items"]) == 2
+    raw, kid = _as(app, "kid")
+    try:
+        assert kid.get(f"{API}/audio-files/{hidden.id}/analysis").status_code == 404
+        assert kid.get(f"{API}/audio-files/{hidden.id}/integrity").status_code == 404
+        assert kid.get(f"{API}/audio-files/{shown.id}/analysis").json()["status"] == "ok"
+        for path in ("/quality/suspected-transcodes", "/quality/integrity-failures"):
+            assert [i["audio_file_id"] for i in kid.get(f"{API}{path}").json()["items"]] == [str(shown.id)], (
+                path
+            )
+        health = kid.get(f"{API}/quality/health").json()
+        assert health["present"] == 1 and health["integrity"]["failed"] == 1
+        assert health["authenticity"]["likely_lossy_origin"] == 1
+        assert {i["audio_file_id"] for i in health["recent_failures"]} == {str(shown.id)}
+    finally:
+        raw.__exit__(None, None, None)
 
 
 def test_without_ffmpeg_requests_say_so(client: TestClient, db: Session, music_dir: Path,

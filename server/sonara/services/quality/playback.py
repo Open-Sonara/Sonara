@@ -352,15 +352,17 @@ def stream_facts(db: Session, audio: AudioFile, *, lossless: bool) -> dict[str, 
 
 
 def track_storage(db: Session, user: User, track: Track) -> dict[str, Any]:
-    """``GET /tracks/{id}/quality/storage``: each asset's copies (location names only for ``storage.manage``) and
-    stored streaming variants, and what a stream would play from inside and outside the local network (this
-    selection, as the listener asking). Retired assets only for ``quality.manage``. Never a path or a link."""
+    """``GET /tracks/{id}/quality/storage``: each asset's copies (location names only for people who manage Quality
+    or Storage, as everywhere in Quality) and stored streaming variants, and what a stream would play from inside and
+    outside the local network (this selection, as the listener asking). Retired assets only for ``quality.manage``.
+    Never a path or a link."""
     from sonara.models import AudioVariant, LibraryRoot, MediaAssetLocation, StorageLocation
+    from sonara.services.quality.backups import sees_locations
     from sonara.services.storage import media
     from sonara.services.storage import variants as stored
 
     manager = user.has_permission("quality.manage")
-    names = user.has_permission("storage.manage")
+    names = sees_locations(user)
     statuses = (
         ("present", "missing", "unreadable", "retired") if manager else ("present", "missing", "unreadable")
     )

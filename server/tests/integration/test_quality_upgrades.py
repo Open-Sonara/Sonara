@@ -930,3 +930,75 @@ def test_routes_permissions_shapes_and_the_pipeline(app: Any, world: dict[str, A
         r = getattr(api, method)(f"{API}/tracks/{track.id}/quality/{path}", json={})
         assert r.status_code == 409 and r.json()["error"]["details"]["reason"] == "accepted_permanently", path
     assert api.get(f"{API}/tracks/{uuid.uuid4()}/quality/upgrades").status_code == 404
+
+
+def test_watching_rules_restrictions_and_decisions_waiting_for_approval(app: Any, world: dict[str, Any], db: Session,
+                                                                        monkeypatch: pytest.MonkeyPatch) -> None:  # fmt: skip
+    stubs.install(monkeypatch)
+    api, track, root = world["api"], world["track"], world["root"]
+    _person(api, "sam", "user")
+    _person(api, "kid", "user")
+    monitor_route = f"{API}/tracks/{track.id}/quality/monitor"
+    # automatic upgrades, allowed by someone who manages Quality, stay until such a person changes them
+    assert api.put(monitor_route, json={"mode": "auto"}).status_code == 200
+    raw, sam = _as(app, "sam")
+    try:
+        for r in (sam.put(monitor_route, json={"mode": "manual"}), sam.delete(monitor_route)):
+            assert r.status_code == 403 and r.json()["error"]["details"]["missing"] == ["quality.manage"]
+        assert sam.get(f"{API}/tracks/{track.id}/quality/upgrades").json()["monitoring"] == "auto"
+    finally:
+        raw.__exit__(None, None, None)
+    # someone else's request is stopped only by a manager; a person's own request by themselves
+    assert api.put(monitor_route, json={"mode": "manual"}).status_code == 200
+    raw, sam = _as(app, "sam")
+    try:
+        assert sam.delete(monitor_route).status_code == 403
+    finally:
+        raw.__exit__(None, None, None)
+    assert api.delete(monitor_route).status_code == 204
+    raw, sam = _as(app, "sam")
+    try:
+        assert sam.put(monitor_route, json={"mode": "manual"}).status_code == 200
+        assert sam.delete(monitor_route).status_code == 204
+        assert sam.put(monitor_route, json={"mode": "manual"}).status_code == 200  # on the watchlist again
+    finally:
+        raw.__exit__(None, None, None)
+    # a downloaded file waiting for approval: only a manager declines it (the list says so)
+    lossless = _file(db, root, track, "night-drive.flac", codec="flac", bitrate=1000, lossless=True)
+    candidate = QualityUpgradeCandidate(track_id=track.id, source="library", source_key=f"library:{lossless.id}",
+                                        audio_file_id=lossless.id, state="review", claimed={"codec": "flac"},
+                                        match={"verdict": "same"}, measured={}, improvement={})  # fmt: skip
+    db.add(candidate)
+    db.flush()
+    db.add(QualityJob(kind="upgrade", state="waiting", waiting_for="approval", track_id=track.id,
+                      candidate_id=candidate.id, job_key=f"quality:track:{track.id}",
+                      created_by_id=world["admin"].id))  # fmt: skip
+    db.commit()
+    raw, sam = _as(app, "sam")
+    try:
+        assert sam.get(f"{API}/quality/upgrades/{candidate.id}").json()["awaiting_approval"] is True
+        assert [c["awaiting_approval"] for c in sam.get(f"{API}/quality/reviews").json()["items"]] == [True]
+        r = sam.post(f"{API}/quality/upgrades/{candidate.id}/reject", json={})
+        assert r.status_code == 403 and r.json()["error"]["details"]["missing"] == ["quality.manage"]
+    finally:
+        raw.__exit__(None, None, None)
+    # content restrictions: nothing about a recording kid can't see
+    kid_user = db.scalar(select(User).where(User.username == "kid"))
+    assert kid_user is not None
+    kid_user.restrictions, track.explicit = {"hide_explicit": True, "library_root_ids": []}, True
+    db.commit()
+    raw, kid = _as(app, "kid")
+    try:
+        for path in ("/quality/upgrades", "/quality/watchlist", "/quality/reviews",
+                     f"/tracks/{track.id}/quality/candidates"):  # fmt: skip
+            assert kid.get(f"{API}{path}").json()["items"] == [], path
+        for path in (f"/quality/upgrades/{candidate.id}", f"/tracks/{track.id}/quality/upgrades"):
+            assert kid.get(f"{API}{path}").status_code == 404, path
+    finally:
+        raw.__exit__(None, None, None)
+    raw, sam = _as(app, "sam")
+    try:
+        assert len(sam.get(f"{API}/quality/watchlist", params={"status": "active"}).json()["items"]) == 1
+        assert len(sam.get(f"{API}/quality/upgrades").json()["items"]) == 1
+    finally:
+        raw.__exit__(None, None, None)

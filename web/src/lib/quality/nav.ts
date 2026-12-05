@@ -76,9 +76,12 @@ export const QUALITY_SECTIONS: readonly QualitySection[] = [
 /** The pages that work on this build (each area's `built/<area>.ts`). */
 export const BUILT_PAGES: ReadonlySet<QualityPageKey> = new Set([...ANALYSIS, ...PROFILES, ...UPGRADES, ...LIFECYCLE, ...STREAMING, ...EXPERIENCE]);
 
-/** Whether someone may open the Quality center at all. */
+/**
+ * Whether someone may open the Quality center at all: `quality.use`, which every Quality read on the server needs
+ * (`quality.manage` alone doesn't imply it; the built-in roles with it have both).
+ */
 export function canUseQuality(user: Pick<User, "permissions"> | null | undefined): boolean {
-  return hasPermission(user, "quality.use") || hasPermission(user, "quality.manage");
+  return hasPermission(user, "quality.use");
 }
 
 /** The sections to list for a person: built pages they may open, in the spec's order. */

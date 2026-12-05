@@ -97,9 +97,10 @@ describe("quality permissions", () => {
     expect(PERMISSIONS).toContain("quality.manage");
   });
 
-  it("opens the center with quality.use or quality.manage only", () => {
+  it("opens the center with quality.use, as the server requires (quality.manage alone doesn't)", () => {
     expect(canUseQuality(user("quality.use"))).toBe(true);
-    expect(canUseQuality(user("quality.manage"))).toBe(true);
+    expect(canUseQuality(user("quality.use", "quality.manage"))).toBe(true);
+    expect(canUseQuality(user("quality.manage"))).toBe(false);
     expect(canUseQuality(user("library.view", "library.stream"))).toBe(false);
     expect(canUseQuality(null)).toBe(false);
   });

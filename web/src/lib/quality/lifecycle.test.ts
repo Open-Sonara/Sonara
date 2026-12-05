@@ -4,6 +4,7 @@ import { qualityKeys } from "./api";
 import {
   assetRole,
   backupDeletion,
+  backupPlace,
   backupRestorable,
   backupTone,
   canCancelUpgrade,
@@ -20,6 +21,7 @@ import {
   lifecycleKeys,
   restorableBackup,
   retentionText,
+  seesLocations,
   summaryCounts,
   type QualityAsset,
   type QualityBackup,
@@ -272,6 +274,15 @@ describe("backups", () => {
     expect(backupRestorable(backup({ state: "failed", verify_ok: false }))).toBe(false);
     expect(backupRestorable(backup({ track_id: null }))).toBe(false);
     expect(backupRestorable(backup({ state: "restored" }))).toBe(false);
+  });
+
+  it("names where a backup is only to people who manage Quality or Storage", () => {
+    expect(seesLocations(user("quality.use"))).toBe(false);
+    expect(seesLocations(user("quality.use", "quality.manage"))).toBe(true);
+    expect(seesLocations(user("storage.manage"))).toBe(true);
+    expect(backupPlace(backup({ location_name: "Backup disk" }), user("quality.manage"))).toBe("On Backup disk");
+    expect(backupPlace(backup({ location_name: null }), user("storage.manage"))).toBe("Its location was removed");
+    expect(backupPlace(backup({ location_name: null }), user("quality.use"))).toBeNull();
   });
 
   it("counts the states that matter", () => {

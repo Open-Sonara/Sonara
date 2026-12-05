@@ -771,13 +771,15 @@ def view(db: Session, user: User, audio: AudioFile, *, limit: int = 20) -> dict[
 def failures(db: Session, user: User, *, before: tuple[datetime, uuid.UUID] | None = None,
              limit: int = 50) -> dict[str, Any]:  # fmt: skip
     """``GET /quality/integrity-failures`` (Corrupted Recordings): files whose last verification failed (never
-    ``unavailable`` ones), ``{items, next_cursor}``."""
+    ``unavailable`` ones), ``{items, next_cursor}``; files of recordings the person can see (content restrictions
+    apply)."""
     from sonara.models import AudioFile, AudioIntegrityCheck
-    from sonara.services.quality.analysis import _file_out
+    from sonara.services.quality.analysis import _file_out, seen_files
 
     del user
-    query = select(AudioFile).where(AudioFile.integrity_status == "failed", AudioFile.status != "retired",
-                                    AudioFile.integrity_checked_at.isnot(None))  # fmt: skip
+    query = seen_files(db, select(AudioFile)).where(AudioFile.integrity_status == "failed",
+                                                    AudioFile.status != "retired",
+                                                    AudioFile.integrity_checked_at.isnot(None))  # fmt: skip
     if before is not None:
         when, ident = before
         query = query.where(or_(AudioFile.integrity_checked_at < when,

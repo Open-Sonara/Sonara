@@ -10,7 +10,8 @@ are visible when at least one of their tracks is.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
 
@@ -76,6 +77,21 @@ def apply(db: Session, user: User) -> None:
 def current(db: Session) -> Restrictions | None:
     value = db.info.get(_KEY)
     return value if isinstance(value, Restrictions) else None
+
+
+@contextmanager
+def scoped(db: Session, user: User) -> Iterator[None]:
+    """``user``'s restrictions for the queries inside the block (work done for one person outside their request, such
+    as a digest built by the worker), then the session's own again."""
+    previous = db.info.get(_KEY)
+    apply(db, user)
+    try:
+        yield
+    finally:
+        if previous is None:
+            db.info.pop(_KEY, None)
+        else:
+            db.info[_KEY] = previous
 
 
 # The lambdas must have a fixed shape (SQLAlchemy caches them by code location); the values they close

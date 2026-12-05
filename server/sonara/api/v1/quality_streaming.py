@@ -59,7 +59,7 @@ def quality_optimization_preview(
 def track_quality_storage(track_id: uuid.UUID, db: DB, user: QualityUser) -> TrackQualityStorageOut:
     """QS: where each asset of the recording is stored, its stored streaming variants and what a stream would play
     from inside and outside the local network. Retired assets only for ``quality.manage``; location names only for
-    ``storage.manage``."""
+    people who manage Quality or Storage."""
     track = browse.get_track(db, track_id)
     return TrackQualityStorageOut.model_validate(playback.track_storage(db, user, track))
 

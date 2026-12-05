@@ -163,13 +163,14 @@ def list_assets(
     db: Session, user: User, track_id: uuid.UUID, *, include_retired: bool = True
 ) -> list[dict[str, Any]]:
     """The track's assets for ``GET /tracks/{id}/audio-files``: id, status, preferred/primary flags,
-    ``FileFacts.summary()``, integrity, authenticity, copies (location names, never paths) and backups."""
+    ``FileFacts.summary()``, integrity, authenticity, copies and backups (never paths; which location holds them only
+    for people who manage Quality or Storage). 404 for a recording the person can't see (content restrictions)."""
+    from sonara.services.library import browse
     from sonara.services.quality import backups as backup_service
     from sonara.services.quality import facts
 
-    track = db.get(Track, track_id)
-    if track is None:
-        raise NotFound("Track not found.")
+    track = browse.get_track(db, track_id)
+    names = backup_service.sees_locations(user)
     query = select(AudioFile).where(AudioFile.track_id == track_id)
     if not include_retired:
         query = query.where(AudioFile.status != "retired")
@@ -215,11 +216,12 @@ def list_assets(
             "summary": fact.summary() if fact is not None else {},
             "library_root": {"id": root.id, "name": root.name, "read_only": bool(root.read_only)} if root else None,
             "acquired_at": audio.acquired_at, "created_at": audio.created_at,
-            "copies": [{"id": c.id, "location_id": c.location_id,
-                        "location_name": locations[c.location_id].name if c.location_id in locations else None,
+            "copies": [{"id": c.id, "location_id": c.location_id if names else None,
+                        "location_name": locations[c.location_id].name
+                        if names and c.location_id in locations else None,
                         "role": c.role, "state": c.state, "verify_ok": c.verify_ok, "verified_at": c.verified_at,
                         "protected": c.protected, "retain_until": c.retain_until} for c in copies.get(audio.id, [])],
-            "backups": [backup_service.backup_out(db, b) for b in backups.get(audio.id, [])],
+            "backups": [backup_service.backup_out(db, b, locations=names) for b in backups.get(audio.id, [])],
         })  # fmt: skip
     return out
 

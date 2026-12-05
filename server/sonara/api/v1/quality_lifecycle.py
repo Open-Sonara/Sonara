@@ -29,6 +29,7 @@ from sonara.schemas.quality_lifecycle import (
     RollbackPreviewOut,
     TrackAssetsOut,
 )
+from sonara.services.library import browse
 from sonara.services.quality import assets, backups, jobs, rollback, upgrade
 
 router = APIRouter(tags=["quality"])
@@ -55,7 +56,8 @@ class CleanupIn(Schema):
 def track_audio_files(
     track_id: uuid.UUID, db: DB, user: QualityUser, include_retired: bool = True
 ) -> TrackAssetsOut:
-    """QL: the recording's assets (preferred, primary, retired ones and their backups; never paths)."""
+    """QL: the recording's assets (preferred, primary, retired ones and their backups; never paths; which location
+    holds a copy only for people who manage Quality or Storage)."""
     items = assets.list_assets(db, user, track_id, include_retired=include_retired)
     track = db.get(Track, track_id)
     assert track is not None  # list_assets answered 404 otherwise
@@ -85,6 +87,7 @@ def quality_upgrade_cancel(candidate_id: uuid.UUID, db: DB, user: QualityManager
 def track_rollback_preview(track_id: uuid.UUID, db: DB, user: QualityUser, backup_id: uuid.UUID | None = None,
                            audio_file_id: uuid.UUID | None = None) -> RollbackPreviewOut:  # fmt: skip
     """QL: what restoring a previous asset would do (and whether its backup is reachable)."""
+    browse.get_track(db, track_id)  # 404 for a recording the person can't see (content restrictions)
     return RollbackPreviewOut.model_validate(
         rollback.preview(db, user, track_id=track_id, backup_id=backup_id, audio_file_id=audio_file_id)
     )
@@ -100,9 +103,10 @@ def track_rollback(track_id: uuid.UUID, body: RollbackIn, db: DB, user: QualityM
 @router.get("/quality/backups")
 def quality_backups(db: DB, user: QualityUser, state: str | None = Query(default=None, max_length=16),
                     track_id: uuid.UUID | None = None, limit: Limit = 50, cursor: str | None = None) -> BackupPage:  # fmt: skip
-    """QL: the Backup Manager's list."""
+    """QL: the Backup Manager's list (locations only for people who manage Quality or Storage)."""
     rows = backups.list_backups(db, user, state=state, track_id=track_id, before=keyset(cursor), limit=limit)
-    return BackupPage(items=[BackupOut.model_validate(backups.backup_out(db, b)) for b in rows],
+    names = backups.sees_locations(user)
+    return BackupPage(items=[BackupOut.model_validate(backups.backup_out(db, b, locations=names)) for b in rows],
                       next_cursor=next_cursor(rows, limit))  # fmt: skip
 
 
@@ -132,7 +136,8 @@ def quality_backups_cleanup_confirm(
 
 @router.get("/quality/backups/{backup_id}")
 def quality_backup(backup_id: uuid.UUID, db: DB, user: QualityUser) -> BackupOut:
-    return BackupOut.model_validate(backups.backup_out(db, backups.get(db, user, backup_id)))
+    backup = backups.get(db, user, backup_id)
+    return BackupOut.model_validate(backups.backup_out(db, backup, locations=backups.sees_locations(user)))
 
 
 @router.post("/quality/backups/{backup_id}/verify", status_code=202)

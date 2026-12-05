@@ -23,6 +23,7 @@ import {
   BACKUP_STATE_LABELS,
   BACKUP_STATES,
   backupDeletion,
+  backupPlace,
   backupRestorable,
   backupTone,
   formatOf,
@@ -114,7 +115,7 @@ function BackupRow({ backup, onVerify, onRestore, onDelete, verifying }: { backu
           .join(" · ")}
       </p>
       <p className="text-sm text-muted-foreground">
-        {[backup.location_name ? `On ${backup.location_name}` : "Its location was removed", retentionText(backup, new Date(), formatDate), checked].join(" · ")}
+        {[backupPlace(backup, user), retentionText(backup, new Date(), formatDate), checked].filter(Boolean).join(" · ")}
       </p>
       {backup.same_device && backup.state !== "deleted" && <p className="text-sm text-muted-foreground">It’s on the same disk as the library: handy for a restore, no protection if that disk fails.</p>}
       {!backup.reachable && backup.state !== "deleted" && (

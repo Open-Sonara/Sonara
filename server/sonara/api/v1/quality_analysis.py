@@ -13,12 +13,13 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import Field
+from sqlalchemy import select
 
 from sonara.api.deps import DB, require
 from sonara.api.v1.quality import accepted, keyset
 from sonara.core.errors import NotFound
 from sonara.core.pagination import MAX_LIMIT
-from sonara.models import AudioFile, User
+from sonara.models import AudioFile, Track, User
 from sonara.schemas.common import Schema
 from sonara.schemas.quality import QualityJobAccepted
 from sonara.schemas.quality_analysis import (
@@ -60,7 +61,15 @@ class AuthenticityIn(Schema):
 
 
 def _audio(db: DB, audio_file_id: uuid.UUID) -> AudioFile:
-    audio = db.get(AudioFile, audio_file_id)
+    """A file in the library; for a person with content restrictions, only a file of a recording they can see (the
+    join reads ``tracks``, which the restrictions narrow)."""
+    from sonara.services import restrictions
+
+    query = select(AudioFile).where(AudioFile.id == audio_file_id)
+    restricted = restrictions.current(db)
+    if restricted is not None and restricted.active:
+        query = query.join(Track, Track.id == AudioFile.track_id)
+    audio = db.scalar(query)
     if audio is None:
         raise NotFound("Audio file not found.")
     return audio
