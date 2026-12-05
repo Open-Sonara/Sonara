@@ -240,7 +240,10 @@ def test_official_profiles_are_valid_and_honest() -> None:
     for _, _description, data in profiles.OFFICIAL.values():
         assert profiles.validate_settings(data)
         assert "password" not in str(data) and "location_id" not in str(data)
-    assert "future phase" in profiles.OFFICIAL["audiophile"][1]
+    # Phase 36: Audiophile's quality is Sonara Quality's Flexible Audiophile profile (no "future phase" left)
+    assert "future phase" not in profiles.OFFICIAL["audiophile"][1]
+    assert profiles.OFFICIAL["audiophile"][2]["quality"]["profile_key"] == "flexible_audiophile"
+    assert profiles.OFFICIAL["minimal_storage"][2]["quality"] == {"profile_key": "storage_efficient"}
     assert not profiles._beyond(CollectionSettings(), profiles.OFFICIAL["completionist"][2])
 
 

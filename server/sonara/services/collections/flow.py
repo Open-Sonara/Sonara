@@ -206,7 +206,11 @@ def requirement_values(db: Session, requirement: CollectionRequirement) -> dict[
         "id": str(requirement.id), "collection_id": str(requirement.collection_id), "kind": requirement.kind,
         "state": requirement.state, "satisfaction": requirement.satisfaction,
         "missing": requirement.state == "eligible" and requirement.satisfaction == "missing",
-        "owned": owned, "quality_ok": (requirement.satisfaction == "owned") if owned else None,
+        "owned": owned,
+        # Phase 36: preferred quality under the collection's profile (null: not owned, unknown or no profile)
+        "quality_ok": (requirement.quality_state == "preferred")
+        if owned and requirement.quality_state not in (None, "not_assessable", "not_applicable") else None,
+        "quality_state": requirement.quality_state if owned else None,
         "title": requirement.title, "artist": requirement.artist_name, "release": requirement.release_title,
         "disc_number": requirement.disc_number, "position": requirement.position,
         "duration": round(requirement.length_ms / 1000) if requirement.length_ms else None,

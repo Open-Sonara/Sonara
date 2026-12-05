@@ -5,12 +5,15 @@ their transaction. Unread notifications that share a ``group_key`` are merged, s
 shows up as one entry with a count. After the transaction commits, the user's connected devices get a
 ``notification`` event over Sonara Connect.
 
-Categories marked ``digest`` (Collections; Quality once its digests are built) can come instantly or as one daily or weekly digest (:func:`frequency`:
+Categories marked ``digest`` (Collections, Quality) can come instantly or as one daily or weekly digest (:func:`frequency`:
 the person's choice, else the server's default; a server that turned digests off sends everything instantly). While
 a person gets a category as a digest, :func:`notify` holds its notifications (returns None) and the category's
 digest pass sends one summary per period (``notify(..., digest=True)``). A category is marked ``digest`` only once
 its digest pass exists, so nothing is ever held without a summary (QD14); each digest category's server default is
-its settings group's ``digest_frequency`` (:data:`DIGEST_DEFAULTS`).
+its settings group's ``digest_frequency`` (:data:`DIGEST_DEFAULTS`). Quality also has severities: its notifications
+below the person's threshold aren't sent, and only those its digest counts are held for it
+(``services/quality/digest.py``: :func:`~sonara.services.quality.digest.wanted`,
+:func:`~sonara.services.quality.digest.summarizes`).
 """
 
 from __future__ import annotations
@@ -84,14 +87,15 @@ CATEGORIES: dict[str, Category] = {
             "collections.use",
             digest=True,
         ),
-        # Phase 36: instant until Sonara Quality's digest pass exists (services/quality/digest.py sets digest=True
-        # here when it's built; its default is quality.digest_frequency, "off")
+        # Phase 36: Sonara Quality (services/quality/digest.py): severities, and a digest that only holds what it
+        # counts (its server default is quality.digest_frequency, "off": instant)
         Category(
             "quality",
             "Quality",
             "Damaged or suspected transcoded audio, recordings below their quality profile, upgrades found, waiting "
             "for approval, completed or failed, and backups of replaced audio that fail or expire.",
             "quality.use",
+            digest=True,
         ),
         Category(
             "account",
@@ -209,6 +213,14 @@ def notify(
         return None
     if spec.mutable and category in muted(db, user_id):
         return None
+    if category == "quality" and not digest:
+        from sonara.services.quality import digest as quality_digest
+
+        if not quality_digest.wanted(db, user_id, data):
+            return None
+        instant = instant or not quality_digest.summarizes(
+            data
+        )  # never held unless the digest counts it (QD14)
     if spec.digest and not digest and not instant and frequency(db, user_id, category) != "instant":
         return None
     now = utcnow()

@@ -53,6 +53,7 @@ from sonara.models.acquisition import ACTIVE_JOB_STATES
 from sonara.services.collections import access, events, history, jobs, limits
 from sonara.services.collections import missing as missing_service
 from sonara.services.collections.base import require_enabled, settings
+from sonara.services.quality.types import EffectiveProfile
 
 logger = logging.getLogger("sonara.collections.acquire")
 
@@ -186,13 +187,38 @@ def candidate_fits(m: MissingRecording, title: str | None) -> bool:
     return not slugs
 
 
-def best_candidate(m: MissingRecording) -> dict[str, Any] | None:
-    """The best authorized source that fits and nobody rejected."""
+def _usable(m: MissingRecording) -> list[dict[str, Any]]:
     from sonara.services.external_discovery import finding
 
-    usable = [c for c in m.source_candidates or [] if isinstance(c, dict) and c.get("url") and c.get("authorized")
-              and not c.get("rejected") and c.get("fits", True) and int(c.get("score") or 0) >= finding.AVAILABLE_SCORE]  # fmt: skip
+    return [c for c in m.source_candidates or [] if isinstance(c, dict) and c.get("url") and c.get("authorized")
+            and not c.get("rejected") and c.get("fits", True) and int(c.get("score") or 0) >= finding.AVAILABLE_SCORE]  # fmt: skip
+
+
+def best_candidate(m: MissingRecording, profile: EffectiveProfile | None = None) -> dict[str, Any] | None:
+    """The best authorized source that fits and nobody rejected. With a collection's quality profile (Phase 36),
+    Sonara Quality's profile-aware selection orders them (``candidates.rank_found``: claimed quality under the
+    profile; a strict profile drops sources below its minimum); while it isn't built, the best match wins as before."""
+    usable = _usable(m)
+    if profile is not None and profile.profile_id is not None and usable:
+        from sonara.services.quality import candidates
+        from sonara.services.quality.base import NotSupported as QualityNotSupported
+
+        try:
+            ranked = candidates.rank_found(usable, profile)
+        except QualityNotSupported:
+            ranked = None
+        if ranked is not None:
+            return ranked[0][0] if ranked else None
     return max(usable, key=lambda c: int(c.get("score") or 0), default=None)
+
+
+def _quality_profile(db: Session, collection: Collection | None) -> EffectiveProfile | None:
+    """The collection's effective quality profile for its acquisitions (None without a collection)."""
+    if collection is None:
+        return None
+    from sonara.services.quality import collections as quality_collections
+
+    return quality_collections.effective(db, collection)
 
 
 def _unavailable(db: Session, m: MissingRecording) -> None:
@@ -481,12 +507,16 @@ def request(db: Session, user: User | None, missing: MissingRecording, *, automa
         if room.allowed <= 0:
             defer(db, m, room, collection)
             return _answer(m, room.message, outcome="deferred", deferred=room.reason)
-    best = best_candidate(m)
+    profile = _quality_profile(db, collection)
+    best = best_candidate(m, profile)
     stale = m.last_searched_at is None or m.last_searched_at < utcnow() - SEARCH_AGAIN
     searched = False
     if best is None and allow_search and (stale or not automatic):
         search(db, m, any_source=False if automatic else acquisition.admin_any_source(db, requester))
-        searched, best = True, best_candidate(m)
+        searched, best = True, best_candidate(m, profile)
+    if best is None and _usable(m):
+        return _answer(m, "No source meets the collection's quality profile.", outcome="no_source",
+                       searched=searched)  # fmt: skip
     if best is None:
         return _answer(m, _no_source(m), outcome="no_source" if searched or not allow_search else "not_searched",
                        searched=searched)  # fmt: skip

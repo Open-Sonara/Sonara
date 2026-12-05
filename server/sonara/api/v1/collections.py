@@ -291,13 +291,24 @@ def collections_requirements(
     satisfaction: Literal["owned", "owned_quality_fail", "unverified", "missing"] | None = None,
     q: str | None = Query(default=None, max_length=200),
     edition_id: uuid.UUID | None = None,
+    quality: Literal[
+        "preferred",
+        "acceptable",
+        "temporary",
+        "below_minimum",
+        "unknown",
+        "upgrade_available",
+        "unavailable",
+        "review",
+    ]
+    | None = None,
     limit: Limit = 50,
     cursor: str | None = None,
 ) -> dict[str, Any]:
-    """B1: the collection's requirements."""
+    """B1: the collection's requirements (Phase 36: ``quality`` filters by Sonara Quality's state, §52.29)."""
     collection, _ = access.get_collection(db, user, collection_id)
     items, nxt = requirements.page(db, user, collection, state=state, satisfaction=satisfaction, q=q,
-                                   edition_id=edition_id, limit=limit, cursor=cursor)  # fmt: skip
+                                   edition_id=edition_id, quality=quality, limit=limit, cursor=cursor)  # fmt: skip
     return {"items": items, "next_cursor": nxt}
 
 

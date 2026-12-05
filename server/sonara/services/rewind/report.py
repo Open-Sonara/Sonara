@@ -369,12 +369,13 @@ def show_personality(user: User) -> bool:
 
 
 def hidden_cards(user: User) -> set[str]:
-    """Insights the user turned off (``preferences.rewind.hidden_cards``): version cards and, Phase 35, collection
-    cards (``collection_insights``)."""
+    """Insights the user turned off (``preferences.rewind.hidden_cards``): version cards, Phase 35 collection cards
+    (``collection_insights``) and Phase 36 quality cards (``quality_insights.cards``)."""
     from sonara.services.collections.insights import CARDS as COLLECTION_CARDS
+    from sonara.services.quality.insights import QUALITY_CARDS
 
     raw = _rewind_prefs(user).get("hidden_cards")
-    allowed = {*VERSION_CARDS, *COLLECTION_CARDS}
+    allowed = {*VERSION_CARDS, *COLLECTION_CARDS, *QUALITY_CARDS}
     return {c for c in raw if isinstance(c, str) and c in allowed} if isinstance(raw, list) else set()
 
 
@@ -390,6 +391,17 @@ def _present(user: User, data: dict[str, Any]) -> dict[str, Any]:
     if hidden and isinstance(data.get("collection_insights"), list):
         data = {**data, "collection_insights": [c for c in data["collection_insights"]
                                                 if not (isinstance(c, dict) and c.get("type") in hidden)]}  # fmt: skip
+    quality = data.get("quality_insights")
+    if isinstance(quality, dict) and isinstance(quality.get("cards"), list):
+        from sonara.services.quality.insights import LIBRARY_CARDS, NO_PERMISSION
+
+        # library cards are about the shared library: a stored report shows them only while the person has quality.use
+        drop = hidden | (set() if user.has_permission("quality.use") else set(LIBRARY_CARDS))
+        if drop:
+            cards = [c for c in quality["cards"] if not (isinstance(c, dict) and c.get("type") in drop)]
+            library = quality.get("library") if user.has_permission("quality.use") else {
+                "available": False, "reason": NO_PERMISSION}  # fmt: skip
+            data = {**data, "quality_insights": {**quality, "cards": cards, "library": library}}
     data = {**data, "hidden_cards": sorted(hidden)}
     if show_personality(user):
         return {**data, "personality_hidden": False}
@@ -487,6 +499,10 @@ def build(db: Session, user: User, kind: str, p: stats.Period) -> dict[str, Any]
     from sonara.services.collections.insights import collection_cards
 
     base["collection_insights"] = collection_cards(db, user, p)
+    # Phase 36: library quality changes and (only for plays that recorded it, from 1.8.0 on) delivered quality
+    from sonara.services.quality.insights import for_period as quality_insights
+
+    base["quality_insights"] = quality_insights(db, user, p.start, p.end)
     metrics = _metrics(db, user, p, t, top, genre_stats, decades, repeat)
     base["metrics"] = metrics
     base["personality"] = personality(metrics)

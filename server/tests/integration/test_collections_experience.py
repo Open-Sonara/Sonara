@@ -856,13 +856,14 @@ def test_matrix_rows_cells_states_filters_and_pages(app: Any, people: dict[str, 
     assert [row["title"] for row in body["rows"]] == ["Single", "Album", "Some tape"]
     assert body["columns"] == 7 and body["total_rows"] == 3
     album = body["rows"][1]
+    # Phase 36: below the quality wanted is ``below_quality``; "Upgrade available" only with a real candidate
     assert [c["state"] for c in album["cells"]] == ["owned", "awaiting_acquisition", "review", "excluded",
-                                                     "temporarily_unavailable", "upgrade_available", "missing"]  # fmt: skip
+                                                     "temporarily_unavailable", "below_quality", "missing"]  # fmt: skip
     assert all(c["state_label"] for c in album["cells"]) and album["release_types"] == ["album", "live"]
     assert album["eligible"] == 6 and album["owned"] == 3 and album["complete"] is False
     assert body["rows"][0]["complete"] is True
     assert set(body["states"]) >= {"owned", "missing", "awaiting_acquisition", "review", "excluded",
-                                   "temporarily_unavailable", "upgrade_available"}  # fmt: skip
+                                   "temporarily_unavailable", "below_quality", "upgrade_available"}  # fmt: skip
     assert [
         row["title"]
         for row in admin.get(f"{BASE}/{cid}/matrix", params={"status": "complete"}).json()["rows"]

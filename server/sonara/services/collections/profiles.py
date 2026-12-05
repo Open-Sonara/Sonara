@@ -10,8 +10,9 @@ Flow's workflows) and can't exceed the server's limits; a profile that needs rev
 Who reads which setting: monitoring (``mode``, ``release_types``, the toggles, ``acquisition_mode``, ``notify``,
 ``refresh_interval_hours``) and exclusions (``exclusions``, ``preferred_language``, ``include_bonus_tracks``,
 ``preferred_edition`` when a release is monitored) are applied here and in ``monitoring``/``exclusions``/``refresh``;
-``quality``, ``max_acquisitions_per_week``, ``max_storage_gb``, ``min_confidence``, ``versions``,
+``max_acquisitions_per_week``, ``max_storage_gb``, ``min_confidence``, ``versions``,
 ``max_versions_per_composition`` and ``include_missing_originals`` are for the acquisition and identity parts;
+``quality`` for Sonara Quality (``services/quality/collections.py``: compliance and profile-aware acquisition);
 ``storage`` for Sonara Storage's replication of collections.
 """
 
@@ -49,10 +50,28 @@ class _Strict(BaseModel):
 
 
 class Quality(_Strict):
+    """Which quality the collection wants (Phase 36, §52.29). ``profile_id``: a Sonara Quality profile of this server
+    (checked against what the person may use; never exported); ``profile_key``: an official quality profile by key
+    (portable: the official collection profiles name theirs). Without either, the legacy keys are judged on their own:
+    ``lossless``, ``min_bitrate_kbps`` and ``prefer_verified`` (verified lossless is preferred, other lossless only
+    acceptable). ``preserve_masterings`` is accepted from older files and dropped: Sonara never replaces one mastering
+    with another automatically (decisions 4), whatever a profile says."""
+
+    profile_id: uuid.UUID | None = None
+    profile_key: str | None = None
     lossless: bool | None = None
     min_bitrate_kbps: int | None = Field(default=None, ge=32, le=9999)
-    prefer_verified: bool | None = None  # verified lossless: Sonara Quality, a future phase
-    preserve_masterings: bool | None = None
+    prefer_verified: bool | None = None
+    preserve_masterings: bool | None = Field(default=None, exclude=True)
+
+    @field_validator("profile_key")
+    @classmethod
+    def _official(cls, value: str | None) -> str | None:
+        from sonara.services.quality.profiles import OFFICIAL_KEYS
+
+        if value is not None and value not in OFFICIAL_KEYS:
+            raise ValueError(f"one of {', '.join(OFFICIAL_KEYS)}")
+        return value
 
 
 class StoragePrefs(_Strict):
@@ -184,6 +203,20 @@ def _beyond(cfg: CollectionSettings, data: dict[str, Any]) -> list[tuple[str, An
     return out
 
 
+def _quality_profile_usable(db: Session, user: User, data: dict[str, Any], *, scope: str) -> None:
+    """``quality.profile_id`` must name a Sonara Quality profile the profile's users may use: a system one, or (for
+    a personal profile) one of the person's own. 422 otherwise."""
+    from sonara.models import QualityProfile
+
+    quality = data.get("quality")
+    raw = quality.get("profile_id") if isinstance(quality, dict) else None
+    if not raw:
+        return
+    found = db.get(QualityProfile, uuid.UUID(str(raw)))
+    if found is None or (found.scope != "system" and (scope == "system" or found.owner_id != user.id)):
+        raise ValidationFailed({"settings.quality.profile_id": ["a quality profile you can use"]})
+
+
 def _within_limits(cfg: CollectionSettings, data: dict[str, Any]) -> None:
     problems = _beyond(cfg, data)
     if problems:
@@ -300,6 +333,7 @@ def create(db: Session, user: User, values: dict[str, Any]) -> CollectionProfile
         raise ValidationFailed({"name": ["enter a name"]})
     data = validate_settings(values.get("settings"))
     _within_limits(cfg, data)
+    _quality_profile_usable(db, user, data, scope=scope)
     if scope == "personal":
         _room(db, user)
     profile = CollectionProfile(owner_id=None if scope == "system" else user.id, created_by_id=user.id, scope=scope,
@@ -347,6 +381,7 @@ def update(db: Session, user: User, profile_id: uuid.UUID, values: dict[str, Any
     if values.get("settings") is not None:
         data = validate_settings(values["settings"])
         _within_limits(cfg, data)
+        _quality_profile_usable(db, user, data, scope=profile.scope)
         changed = data != (profile.settings or {})
         profile.settings = data
     if values.get("reviewed"):
@@ -468,6 +503,12 @@ def _portable_settings(data: dict[str, Any]) -> tuple[dict[str, Any], list[dict[
         stripped.append(
             {"field": "storage.location_id", "message": "The storage location belongs to one server."}
         )
+    quality = clean.get("quality")
+    if isinstance(quality, dict) and quality.pop("profile_id", None):
+        stripped.append({"field": "quality.profile_id", "message": "The quality profile belongs to one server; an "
+                         "official quality profile is kept by its key."})  # fmt: skip
+        if not quality:
+            clean.pop("quality")
     rules = clean.get("exclusions")
     if isinstance(rules, dict):
         for key in ("artist_ids", "release_group_ids", "edition_ids"):
@@ -588,11 +629,11 @@ OFFICIAL: dict[str, tuple[str, str, dict[str, Any]]] = {
                         {"mode": "studio", "release_types": ["album"], "acquisition_mode": "auto",
                          "preferred_edition": "standard", "include_deluxe_editions": False,
                          "storage": {"avoid_duplicates": True}}),
-    "audiophile": ("Audiophile", "Prefer lossless recordings and high-confidence matches, and keep materially "
-                   "different masterings. Checking that lossless files are genuine waits for Sonara Quality, a "
-                   "future phase.",
+    "audiophile": ("Audiophile", "Prefer verified lossless recordings and high-confidence matches. Quality follows "
+                   "Sonara Quality's Flexible Audiophile profile (lossless preferred, verified lossless counted as "
+                   "such only after analysis); different masterings are always kept apart.",
                    {"mode": "full", "acquisition_mode": "suggest", "min_confidence": 0.95,
-                    "quality": {"lossless": True, "prefer_verified": True, "preserve_masterings": True}}),
+                    "quality": {"profile_key": "flexible_audiophile", "lossless": True, "prefer_verified": True}}),
     "nightcore_enthusiast": ("Nightcore Enthusiast", "Monitor nightcore versions and their missing originals, with "
                              "strict limits on how many versions of a song are collected.",
                              {"mode": "custom", "existing": True, "future": True, "alternatives": True,
@@ -605,13 +646,15 @@ OFFICIAL: dict[str, tuple[str, str, dict[str, Any]]] = {
                        "max_acquisitions_per_week": 20, "max_storage_gb": 10}),
     "cloud_streaming": ("Cloud Streaming Collection", "Collect eligible recordings, keep the originals on local "
                         "storage and let Sonara Storage's replication policies make cloud copies and streaming "
-                        "variants.",
-                        {"mode": "full", "acquisition_mode": "wishlist",
+                        "variants. Quality follows Sonara Quality's Hybrid Cloud profile.",
+                        {"mode": "full", "acquisition_mode": "wishlist", "quality": {"profile_key": "hybrid_cloud"},
                          "storage": {"keep_local_original": True, "replicate": True, "cloud_variants": True}}),
     "minimal_storage": ("Minimal Storage", "Prefer efficient audio formats, leave out extra editions, remasters and "
-                        "regional duplicates, and never keep two copies of a recording.",
+                        "regional duplicates, and never keep two copies of a recording. Quality follows Sonara "
+                        "Quality's Storage Efficient profile.",
                         {"mode": "studio", "release_types": ["album"], "preferred_edition": "standard",
                          "include_deluxe_editions": False, "include_bonus_tracks": False, "acquisition_mode": "suggest",
+                         "quality": {"profile_key": "storage_efficient"},
                          "storage": {"prefer_efficient_formats": True, "avoid_duplicates": True},
                          "exclusions": {"presets": ["live_albums", "regional_duplicates", "remasters"]}}),
 }  # fmt: skip

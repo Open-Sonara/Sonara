@@ -273,14 +273,17 @@ describe("Collection profiles", () => {
     await waitFor(() => expect(createProfile).toHaveBeenCalledWith({ name: "Weekend picks", description: null, scope: "personal", settings: { max_acquisitions_per_week: 10, exclusions: { presets: ["karaoke"] } } }));
   });
 
-  it("labels verified lossless as waiting for Sonara Quality", async () => {
+  it("offers verified lossless and a Sonara Quality profile (Phase 36)", async () => {
     wrap(<CollectionProfiles />);
     await screen.findByTestId("profile-row");
     const user = userEvent.setup();
     await user.click(screen.getAllByRole("button", { name: /New profile/ })[0]);
     const form = await screen.findByTestId("profile-form");
-    expect(within(form).getByLabelText("Prefer verified lossless recordings")).toBeDisabled();
-    expect(within(form).getByText(/needs Sonara Quality, a future phase/)).toBeInTheDocument();
+    expect(within(form).getByLabelText(/Prefer verified lossless recordings/)).toBeEnabled();
+    expect(within(form).getByText(/only once Sonara Quality’s analysis verified it/)).toBeInTheDocument();
+    expect(within(form).queryByText(/future phase/)).not.toBeInTheDocument();
+    expect(within(form).queryByLabelText(/Keep different masterings/)).not.toBeInTheDocument();
+    expect(within(form).getByTestId("profile-quality-profile")).toBeInTheDocument();
   });
 });
 

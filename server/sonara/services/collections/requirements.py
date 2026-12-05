@@ -66,6 +66,9 @@ from sonara.services.collections.base import NotSupported, settings
 CATALOG_SOURCES = ("catalog", "rule")
 HAND_SOURCES = ("user", "import", "module", "flow")
 _JOB_KEY = "scan:{}"
+QUALITY_LABELS = {"preferred": "Preferred quality", "acceptable": "Acceptable quality",
+                  "temporary": "Temporary fallback", "below_quality": "Below the quality wanted",
+                  "not_assessable": "Quality unknown", "not_applicable": "Not applicable"}  # fmt: skip
 
 
 @dataclass(slots=True)
@@ -347,20 +350,16 @@ BUILDERS = {"artist": _build_artist, "release": _build_release, "release_group":
 # --- satisfaction ---------------------------------------------------------------------------------------------------
 
 
-def _profile_quality(db: Session, collection: Collection) -> dict[str, Any]:
-    from sonara.services.collections import completeness
-
-    return completeness._quality_policy(db, collection)[0]
-
-
 def _derivatives(db: Session, track_ids: list[uuid.UUID]) -> dict[uuid.UUID, set[str]]:
     return matching._versions_of(db, track_ids)
 
 
 def satisfy(db: Session, collection: Collection, reqs: list[CollectionRequirement] | None = None) -> int:
     """Re-check what satisfies a collection's requirements (stored matches, chosen tracks, compositions, videos) with
-    its playability, replication and quality; returns how many changed. Ownership never depends on availability."""
+    its playability, replication and quality; returns how many changed. Ownership never depends on availability or
+    on quality."""
     from sonara.services.collections import completeness
+    from sonara.services.quality import collections as quality_collections
 
     if reqs is None:
         reqs = list(
@@ -406,19 +405,22 @@ def satisfy(db: Session, collection: Collection, reqs: list[CollectionRequiremen
     owned_tracks = [t for (s, t, _) in decided.values() if s == "owned" and t]
     playable = completeness.playable_map(db, owned_tracks)
     replicated = completeness.replicated_map(db, owned_tracks)
-    policy = _profile_quality(db, collection)
-    needs_quality = [r for r in reqs if policy or r.quality_constraint]
-    files = completeness._best_files(db, owned_tracks) if needs_quality else {}
+    # Sonara Quality's compliance of each owned recording (decisions 10): stored in ``quality_state``; below the
+    # quality wanted stays owned (``owned_quality_fail`` is kept as its satisfaction for compatibility).
+    states = quality_collections.requirement_states(db, collection, [
+        (r.id, track_id, r.quality_constraint) for r in reqs
+        if decided[r.id][0] == "owned" and (track_id := decided[r.id][1]) is not None and r.kind != "video"])  # fmt: skip
     changed = 0
     now = utcnow()
     for r in reqs:
         satisfaction, track_id, match_id = decided[r.id]
-        if satisfaction == "owned" and track_id and r.kind != "video":
-            constraint = {**policy, **(r.quality_constraint or {})}
-            if constraint and not completeness.meets_quality(files.get(track_id), constraint):
-                satisfaction = "owned_quality_fail"
+        quality_state = states.get(r.id) if satisfaction == "owned" else None
+        if quality_state == "below_quality":
+            satisfaction = "owned_quality_fail"
         values = (satisfaction, track_id if satisfaction in ("owned", "owned_quality_fail") else None, match_id,
                   playable.get(track_id) if track_id else None, replicated.get(track_id) if track_id else None)  # fmt: skip
+        moved = r.quality_state != quality_state
+        r.quality_state = quality_state
         if (r.satisfaction, r.satisfied_track_id, r.match_id, r.playable, r.replicated) != values:
             if satisfaction in ("owned", "owned_quality_fail") and r.satisfaction not in (
                 "owned",
@@ -426,7 +428,8 @@ def satisfy(db: Session, collection: Collection, reqs: list[CollectionRequiremen
             ):
                 r.satisfied_at = now
             r.satisfaction, r.satisfied_track_id, r.match_id, r.playable, r.replicated = values
-            changed += 1
+            moved = True
+        changed += int(moved)
         r.checked_at = now
     db.flush()
     return changed
@@ -559,8 +562,14 @@ def on_definition_changed(db: Session, collection: Collection, *, created: bool)
                 params={"reason": "created" if created else "definition"})  # fmt: skip
 
 
-def _req_out(r: CollectionRequirement, track: Track | None, hidden: bool) -> dict[str, Any]:
+def _req_out(r: CollectionRequirement, track: Track | None, hidden: bool,
+             upgrades: set[uuid.UUID] | None = None) -> dict[str, Any]:  # fmt: skip
+    owned = r.satisfaction in ("owned", "owned_quality_fail") and r.state == "eligible"
     return {
+        "quality_state": r.quality_state if owned else None,
+        "quality_label": QUALITY_LABELS.get(r.quality_state or "") if owned else None,
+        "upgrade_available": bool(owned and r.satisfied_track_id and upgrades and r.satisfied_track_id in upgrades
+                                  and not hidden),
         "id": str(r.id), "requirement_key": r.requirement_key, "identity_key": r.identity_key, "kind": r.kind,
         "title": r.title, "artist_name": r.artist_name, "release_title": r.release_title,
         "disc_number": r.disc_number, "position": r.position, "length_ms": r.length_ms, "state": r.state,
@@ -583,12 +592,20 @@ def _req_out(r: CollectionRequirement, track: Track | None, hidden: bool) -> dic
 
 def page(db: Session, user: User, collection: Collection, *, state: str | None = None,
          satisfaction: str | None = None, q: str | None = None, edition_id: uuid.UUID | None = None,
-         limit: int = 50, cursor: str | None = None) -> tuple[list[dict[str, Any]], str | None]:  # fmt: skip
+         quality: str | None = None, limit: int = 50,
+         cursor: str | None = None) -> tuple[list[dict[str, Any]], str | None]:  # fmt: skip
     """``GET /collections/{id}/requirements``: requirements in ``sort_key`` order with their match, satisfaction,
-    availability (``playable``) and missing recording. Filters ``state`` (eligible, excluded, ignored),
-    ``satisfaction`` (owned, owned_quality_fail, unverified, missing), ``q``, ``edition_id``. Cursor pagination.
-    A recording a restricted person may not see is shown without its track (``track_hidden``)."""
+    availability (``playable``), quality state and missing recording. Filters ``state`` (eligible, excluded,
+    ignored), ``satisfaction`` (owned, owned_quality_fail, unverified, missing), ``quality`` (§52.29: preferred,
+    acceptable, temporary, below_minimum, unknown, upgrade_available, unavailable, review), ``q``, ``edition_id``.
+    Cursor pagination. A recording a restricted person may not see is shown without its track (``track_hidden``)."""
+    from sonara.services.quality import collections as quality_collections
+
     stmt = select(CollectionRequirement).where(CollectionRequirement.collection_id == collection.id)
+    if quality:
+        if quality not in quality_collections.FILTERS:
+            raise ValidationFailed({"quality": [f"one of {', '.join(quality_collections.FILTERS)}"]})
+        stmt = stmt.where(quality_collections.filter_clause(quality))
     if state:
         stmt = stmt.where(CollectionRequirement.state == state)
     if satisfaction:
@@ -613,8 +630,11 @@ def page(db: Session, user: User, collection: Collection, *, state: str | None =
     nxt = encode_cursor([rows[limit - 1].sort_key, str(rows[limit - 1].id)]) if len(rows) > limit else None
     rows = rows[:limit]
     tracks = matching._load_tracks(db, [r.satisfied_track_id for r in rows if r.satisfied_track_id])
+    upgrades = quality_collections.upgrade_flags(
+        db, [r.satisfied_track_id for r in rows if r.satisfied_track_id]
+    )
     return [_req_out(r, tracks.get(r.satisfied_track_id) if r.satisfied_track_id else None,
-                     bool(r.satisfied_track_id and r.satisfied_track_id not in tracks)) for r in rows], nxt  # fmt: skip
+                     bool(r.satisfied_track_id and r.satisfied_track_id not in tracks), upgrades) for r in rows], nxt  # fmt: skip
 
 
 def _count(db: Session, collection: Collection) -> int:

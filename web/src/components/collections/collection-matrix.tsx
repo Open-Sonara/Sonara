@@ -13,6 +13,7 @@ import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, Tabl
 import { EmptyState, ErrorState, ListSkeleton } from "@/components/ui/states";
 import type { UUID } from "@/lib/api/types";
 import { CELL_STATES, cellName, experienceApi, experienceKeys, stateCounts, type CellState, type MatrixCell, type MatrixParams, type MatrixRow } from "@/lib/collections/experience";
+import { REQUIREMENT_QUALITY_LABELS } from "@/lib/quality/automation";
 import { cn } from "@/lib/utils";
 
 export const ROW_HEIGHT = 44;
@@ -29,6 +30,7 @@ export const STATE_CLASSES: Record<CellState, string> = {
   review: "bg-warning/20 border-warning/60",
   excluded: "bg-muted border-border text-muted-foreground",
   temporarily_unavailable: "bg-warning/10 border-warning/60 border-dashed",
+  below_quality: "bg-success/10 border-warning/60 border-dotted",
   upgrade_available: "bg-success/10 border-success/50 border-dotted",
   not_available: "bg-muted border-border border-dotted text-muted-foreground",
 };
@@ -40,7 +42,8 @@ const STATE_HELP: Record<CellState, string> = {
   review: "A possible match or candidate waits for someone to confirm it.",
   excluded: "Left out of this collection: it doesn’t count towards completeness.",
   temporarily_unavailable: "Owned, but its file can’t be reached right now (it stays owned).",
-  upgrade_available: "Owned, but not in the quality this collection asks for.",
+  below_quality: "Owned, but below the quality this collection’s quality profile wants. It still counts as owned.",
+  upgrade_available: "Owned, and Sonara Quality found a better version of it.",
   not_available: "The library has it, but your account’s content restrictions hide it.",
 };
 
@@ -295,6 +298,12 @@ function CellDialog({ open, row, cell, onClose }: { open: boolean; row: MatrixRo
                 <span className="font-medium">{state.label}</span>
                 <span className="block text-muted-foreground">{STATE_HELP[cell.state]}</span>
               </dd>
+              {cell.quality_state && (
+                <>
+                  <dt className="text-muted-foreground">Quality</dt>
+                  <dd data-testid="matrix-cell-quality">{REQUIREMENT_QUALITY_LABELS[cell.quality_state] ?? cell.quality_state}</dd>
+                </>
+              )}
               {cell.exclusion_reason && (
                 <>
                   <dt className="text-muted-foreground">Why excluded</dt>

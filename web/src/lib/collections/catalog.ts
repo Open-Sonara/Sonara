@@ -67,7 +67,10 @@ export interface DiscographyRelease extends CompletenessCounts {
   /** Not in the library: known from the catalog only. */
   external: boolean;
   availability: "available" | "partly_unavailable" | null;
-  quality: "meets" | "upgrades_available" | null;
+  /** Sonara Quality's word for the album's recordings (Phase 36): a real better candidate exists, one is below its
+   * profile's minimum or an unaccepted temporary fallback, or every recording is assessed preferred or acceptable;
+   * null while anything is unknown. */
+  quality: "meets" | "below_quality" | "upgrade_available" | null;
   upcoming: boolean;
 }
 

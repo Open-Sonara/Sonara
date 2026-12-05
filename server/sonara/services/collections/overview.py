@@ -64,7 +64,8 @@ CELL_STATES = {
     "review": "Requires review",
     "excluded": "Excluded",
     "temporarily_unavailable": "Temporarily unavailable",
-    "upgrade_available": "Quality upgrade available",
+    "below_quality": "Below the quality wanted",
+    "upgrade_available": "Upgrade available",
     "not_available": "Not available to you",
 }
 AWAITING = ("searching", "wishlisted", "queued", "acquiring", "processing", "verifying", "awaiting_approval")
@@ -229,7 +230,10 @@ def overview(db: Session, user: User) -> dict[str, Any]:
 
 
 def _cell_state(state: str, satisfaction: str, playable: bool | None, missing_status: str | None,
-                hidden: bool) -> str:  # fmt: skip
+                hidden: bool, *, quality_state: str | None = None, upgrade: bool = False) -> str:  # fmt: skip
+    """A cell's state. Phase 36 (QD8): ``below_quality`` is an owned recording below the quality the collection
+    wants; ``upgrade_available`` only when Sonara Quality found a real candidate (an owned recording stays owned
+    either way)."""
     if state != "eligible":
         return "excluded"
     if satisfaction in OWNED:
@@ -237,7 +241,11 @@ def _cell_state(state: str, satisfaction: str, playable: bool | None, missing_st
             return "not_available"
         if playable is False:
             return "temporarily_unavailable"
-        return "upgrade_available" if satisfaction == "owned_quality_fail" else "owned"
+        if upgrade:
+            return "upgrade_available"
+        if satisfaction == "owned_quality_fail" or quality_state == "below_quality":
+            return "below_quality"
+        return "owned"
     if satisfaction == "unverified" or missing_status in REVIEWING:
         return "review"
     if missing_status in AWAITING:
@@ -306,7 +314,8 @@ def _rows(db: Session, collection: Collection) -> list[dict[str, Any]]:
 def matrix(db: Session, user: User, collection: Collection, *, release_type: str | None = None,
            status: str | None = None, limit: int = 20, cursor: str | None = None) -> dict[str, Any]:  # fmt: skip
     """``GET /collections/{id}/matrix``: rows (releases) with their cells (requirements) and states (owned,
-    missing, awaiting_acquisition, review, excluded, temporarily_unavailable, upgrade_available)."""
+    missing, awaiting_acquisition, review, excluded, temporarily_unavailable, below_quality, upgrade_available,
+    not_available)."""
     from sonara.services import restrictions
 
     if status is not None and status not in ROW_STATUSES:
@@ -365,6 +374,11 @@ def _cells(db: Session, user: User, collection: Collection, page: list[dict[str,
         visible = (
             set(db.scalars(select(Track.id).where(in_values(Track.id, owned_ids)))) if owned_ids else set()
         )
+    from sonara.services.quality import collections as quality_collections
+
+    upgrades = quality_collections.upgrade_flags(
+        db, [r.satisfied_track_id for r, _ in rows if r.satisfied_track_id]
+    )
     out: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for req, missing_status in rows:
         key = f"edition:{req.edition_id}" if req.edition_id else f"release:{req.release_title or ''}"
@@ -375,7 +389,9 @@ def _cells(db: Session, user: User, collection: Collection, page: list[dict[str,
             and req.satisfied_track_id is not None
             and req.satisfied_track_id not in visible
         )
-        state = _cell_state(req.state, req.satisfaction, req.playable, missing_status, hidden)
+        state = _cell_state(req.state, req.satisfaction, req.playable, missing_status, hidden,
+                            quality_state=req.quality_state,
+                            upgrade=bool(req.satisfied_track_id and req.satisfied_track_id in upgrades))  # fmt: skip
         label = (f"{req.disc_number}-{req.position}" if req.disc_number and req.disc_number > 1 and req.position
                  else str(req.position) if req.position else None)  # fmt: skip
         out[key].append({"requirement_id": str(req.id), "label": label, "disc": req.disc_number, "position": req.position,
@@ -384,5 +400,6 @@ def _cells(db: Session, user: User, collection: Collection, page: list[dict[str,
                          "exclusion_reason": req.exclusion_reason, "playable": req.playable,
                          "track_id": str(req.satisfied_track_id) if req.satisfied_track_id and not hidden else None,
                          "missing_recording_id": str(req.missing_recording_id) if req.missing_recording_id else None,
-                         "missing_status": missing_status, "length_ms": req.length_ms, "kind": req.kind})  # fmt: skip
+                         "missing_status": missing_status, "length_ms": req.length_ms, "kind": req.kind,
+                         "quality_state": req.quality_state if req.satisfaction in OWNED and not hidden else None})  # fmt: skip
     return out

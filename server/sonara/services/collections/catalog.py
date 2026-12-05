@@ -928,6 +928,7 @@ def discography(db: Session, user: User, artist_id: uuid.UUID, *, release_type: 
     collaboration = _collaboration_albums(db, artist.id, [a.id for a in own_albums])
     edition_ids = [e.id for es in editions_by_group.values() for e in es] + [e.id for e in linked.values()]
     by_edition, by_album = _stats_for(db, edition_ids=edition_ids, album_ids=list(albums))
+    album_quality = _album_quality(db, list(albums))
     restricted = _restricted(db)
     monitored_groups = _monitored_groups(db, user, group_ids)
     monitored_artist = bool(db.scalar(select(FollowedArtist.id).where(
@@ -971,7 +972,7 @@ def discography(db: Session, user: User, artist_id: uuid.UUID, *, release_type: 
             "editions": len(editions), "owned_editions": len(owned_editions),
             **stats, "monitored": group.id in monitored_groups or monitored_artist,
             "monitored_release": group.id in monitored_groups, "external": album is None,
-            "availability": _availability(stats), "quality": _quality(stats),
+            "availability": _availability(stats), "quality": album_quality.get(album.id) if album else None,
             "upcoming": _upcoming(group.first_release_date),
         }))  # fmt: skip
     for album in albums.values():
@@ -998,7 +999,8 @@ def discography(db: Session, user: User, artist_id: uuid.UUID, *, release_type: 
             "editions": 1, "owned_editions": 1, **stats,
             "monitored": monitored_artist or bool(album.release_group_id and album.release_group_id in monitored_groups),
             "monitored_release": bool(album.release_group_id and album.release_group_id in monitored_groups),
-            "external": False, "availability": _availability(stats), "quality": _quality(stats), "upcoming": False,
+            "external": False, "availability": _availability(stats), "quality": album_quality.get(album.id),
+            "upcoming": False,
         }))  # fmt: skip
     items = [r for r in releases if _keep(r.data, release_type, ownership, completion, year, monitored)]
     items.sort(key=lambda r: r.sort)
@@ -1034,11 +1036,36 @@ def _availability(stats: dict[str, Any]) -> str | None:
     return "available" if playable is not None and playable >= owned else "partly_unavailable"
 
 
-def _quality(stats: dict[str, Any]) -> str | None:
-    owned, failing = stats.get("owned"), stats.get("quality_fail")
-    if not owned or failing is None:
-        return None
-    return "meets" if failing == 0 else "upgrades_available"
+def _album_quality(db: Session, album_ids: list[uuid.UUID]) -> dict[uuid.UUID, str]:
+    """Sonara Quality's word for each owned album, from its recordings' quality status under their own (shared)
+    profiles (QD8): ``upgrade_available`` when a real upgrade candidate exists for one of them, ``below_quality`` when
+    one is below its minimum or a temporary fallback, ``meets`` only when every recording is assessed preferred or
+    acceptable; left out (null) while anything is unknown or no profile applies. Album statistics never judged quality
+    (no collection profile applies to an album), so nothing is claimed without Quality's assessment."""
+    from sonara.models import RecordingQualityStatus
+
+    if not album_ids:
+        return {}
+    rows = db.execute(select(Track.album_id, RecordingQualityStatus.compliance, RecordingQualityStatus.upgrade_available,
+                             RecordingQualityStatus.accepted_permanently)
+                      .outerjoin(RecordingQualityStatus, RecordingQualityStatus.track_id == Track.id)
+                      .where(in_values(Track.album_id, album_ids))).all()  # fmt: skip
+    by_album: dict[uuid.UUID, list[tuple[str | None, bool, bool]]] = defaultdict(list)
+    for album_id, compliance, upgrade, accepted in rows:
+        if album_id is None:
+            continue
+        by_album[album_id].append((compliance, bool(upgrade), bool(accepted)))
+    out: dict[uuid.UUID, str] = {}
+    for album_id, found in by_album.items():
+        if any(upgrade for _, upgrade, _ in found):
+            out[album_id] = "upgrade_available"
+        elif any(c == "below_minimum" or (c == "temporary" and not accepted) for c, _, accepted in found):
+            out[album_id] = "below_quality"
+        elif found and all(
+            c in ("preferred", "acceptable") or (c == "temporary" and accepted) for c, _, accepted in found
+        ):
+            out[album_id] = "meets"
+    return out
 
 
 def _upcoming(when: str | None) -> bool:

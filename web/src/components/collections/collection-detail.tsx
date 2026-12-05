@@ -22,6 +22,8 @@ import { JOB_LABELS } from "@/lib/collections/job-labels";
 import { ACCESS_LABELS, canEditCollection, canManageCollection, completionText, countsText, kindLabel, SCOPE_LABELS, STATE_LABELS } from "@/lib/collections/labels";
 import { COLLECTION_SECTIONS } from "@/lib/collections/nav";
 import type { Collection } from "@/lib/collections/types";
+import { CollectionQuality } from "@/components/quality/automation/collection-quality";
+import { coverageOf, coverageText, profileOf } from "@/lib/quality/automation";
 import { CollectionActivity } from "./collection-activity";
 import { CollectionCleanupDialog } from "./collection-cleanup-dialog";
 import { CollectionFormDialog } from "./collection-form-dialog";
@@ -75,7 +77,7 @@ function Facts({ collection, profileName, activeJobs }: { collection: Collection
     ["Owned", ratio(s.owned, s.eligible)],
     ["Playable now", ratio(s.playable, s.owned)],
     ["Missing", s.eligible > 0 ? s.missing.toLocaleString("en-US") : "Not applicable"],
-    ["Quality compliance", ratio(s.quality_ok, s.owned)],
+    ["Quality compliance", coverageText(coverageOf(s), profileOf(s))],
     ["Cloud replication", ratio(s.replicated, s.owned)],
   ];
   if (estimated !== null) rows.push(["Estimated storage", `${formatBytes(estimated)} (estimated)`]);
@@ -326,6 +328,7 @@ export function CollectionDetail({ id }: { id: UUID }) {
       )}
       <CollectionListen collection={collection} />
       <Facts collection={collection} profileName={profileName} activeJobs={activeJobs} />
+      <CollectionQuality collection={collection} />
       <div className="flex flex-wrap items-center gap-2" data-testid="collection-work">
         {edit && !archived && (
           <Button variant="outline" onClick={() => scan.mutate()} disabled={scan.isPending}>

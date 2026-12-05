@@ -13,6 +13,7 @@ import { canvasToBlob, composeShare, drawShare, SHARE_FORMATS, shareData, shareF
 import { useDeviceWords } from "@/lib/desktop/use-device-words";
 import { collectionInsights } from "@/components/collections/rewind-insights";
 import { collectionShareLine } from "@/lib/collections/insights";
+import { qualityInsightsOf, qualityShareLine } from "@/lib/quality/automation";
 
 /**
  * Draws a share card in the browser (nothing is uploaded) and offers it as a PNG to download, to the system share
@@ -27,13 +28,17 @@ export function SharePanel({ report, periodTitle }: { report: RewindReport; peri
   // Phase 35: what the person collected stays off the card unless they add it.
   const [withCollected, setWithCollected] = useState(false);
   const collectedLine = useMemo(() => collectionShareLine(collectionInsights(report)), [report]);
+  // Phase 36: lossless listening stays off the card unless they add it.
+  const [withQuality, setWithQuality] = useState(false);
+  const qualityLine = useMemo(() => qualityShareLine(qualityInsightsOf(report)), [report]);
   const words = useDeviceWords();
   // The finished image, ready before a button is pressed: share sheets and the clipboard need it within the click.
   const [png, setPng] = useState<{ blob: Blob; file: File } | null>(null);
   const content = useMemo(() => {
     const base = composeShare(report, { periodTitle, displayName: withName ? user.display_name : null });
-    return withCollected && collectedLine ? { ...base, footer: [base.footer, collectedLine].filter(Boolean).join(" · ") } : base;
-  }, [report, periodTitle, withName, user.display_name, withCollected, collectedLine]);
+    const extra = [withCollected ? collectedLine : null, withQuality ? qualityLine : null].filter((x): x is string => !!x);
+    return extra.length ? { ...base, footer: [base.footer, ...extra].filter(Boolean).join(" · ") } : base;
+  }, [report, periodTitle, withName, user.display_name, withCollected, collectedLine, withQuality, qualityLine]);
   const description = shareStrings(content).join(". ");
   const fileName = shareFileName(report.period.key, format);
 
@@ -146,6 +151,15 @@ export function SharePanel({ report, periodTitle }: { report: RewindReport; peri
               <Label htmlFor="share-collected" className="grid gap-0.5 font-normal">
                 <span className="text-sm font-medium">Add what I collected</span>
                 <span className="text-xs text-muted-foreground">“{collectedLine}”. Off by default.</span>
+              </Label>
+            </div>
+          )}
+          {qualityLine && (
+            <div className="flex items-start gap-2">
+              <Checkbox id="share-quality" checked={withQuality} onCheckedChange={(v) => setWithQuality(v === true)} className="mt-0.5" data-testid="rewind-share-quality" />
+              <Label htmlFor="share-quality" className="grid gap-0.5 font-normal">
+                <span className="text-sm font-medium">Add my listening quality</span>
+                <span className="text-xs text-muted-foreground">“{qualityLine}”. Off by default.</span>
               </Label>
             </div>
           )}

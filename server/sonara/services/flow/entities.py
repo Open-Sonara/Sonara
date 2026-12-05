@@ -21,7 +21,7 @@ kinds and their keys:
 * ``track`` (``track_id``): id, title, artist, artists, album, album_id, genres, genre, duration (s), year /
   release_year, track_number, disc_number, explicit, composer, isrc, musicbrainz_recording_id, added_at,
   version_tags, available / exists_locally, library {id, name}, library_root_id, codec, bitrate (kbps),
-  sample_rate (Hz), bit_depth, file_size (bytes), lossless, audio_quality (:func:`audio_quality`); lazily: bpm,
+  sample_rate (Hz), bit_depth, file_size (bytes), lossless; lazily: audio_quality (:func:`audio_quality`), bpm,
   key ("A minor"), camelot, energy, danceability, moods, activities, languages, tags, version_types, subgenres,
   genre_family, is_version, original_exists, original_track_id, composition_id (its song: the composition it has a
   confirmed link to), composition_versions (recordings with a confirmed link to that song, itself included),
@@ -36,7 +36,14 @@ kinds and their keys:
   storage_locations (ids of the locations holding a present copy of the track's file), cached (a ready copy in
   the local cache), has_verified_replica (a stored copy elsewhere whose last check passed), has_cloud_replica (a
   stored copy on a remote location; Phase 34), has_optimized_variant (a current streaming variant; None on servers
-  without variants).
+  without variants). Sonara Quality (Phase 36), lazily: audio_quality (now from Quality's facts: a measured
+  effective bit depth decides hi-res), quality_tier, quality_tier_kind, quality_compliance, temporary_fallback,
+  fallback_accepted, quality_upgrade_available, quality_monitoring, quality_watched, quality_profile_id,
+  integrity_status, authenticity, verified_lossless, effective_bit_depth, has_verified_backup
+  (``services/quality/flow.py``).
+* ``quality_candidate`` (``candidate_id``), ``quality_backup`` (``backup_id``), ``quality_job``
+  (``quality_job_id``): Sonara Quality's upgrade candidates, backups of replaced assets and jobs, for people with
+  ``quality.use`` who can see the track (``services/quality/flow.py``).
 * ``album`` (``album_id``): id, title, artist, artist_id, year, release_date, album_type, label, compilation,
   total_tracks, track_count (tracks in the library), complete, complete_source (``collections``: Sonara Collections
   counted it against the edition's tracklist; ``tags``: track numbers against the tagged track count), has_artwork;
@@ -281,8 +288,10 @@ AUDIO_QUALITIES = (("hires_lossless", "Hi-res lossless"), ("lossless", "Lossless
 EFFICIENT_CODECS = frozenset({"aac", "opus", "vorbis"})
 
 
-def audio_quality(audio: AudioFile | None) -> str | None:
-    """The quality class of a file, from its codec, bit depth, sample rate and bitrate:
+def audio_quality(audio: AudioFile | None, facts: Any = None) -> str | None:
+    """The quality class of a file, from its codec, bit depth, sample rate and bitrate (with Sonara Quality's facts,
+    ``facts``: whether it is lossless as Quality knows it, and its *measured* effective bit depth, so a 24-bit file
+    padded from 16 bits is CD-quality lossless, not hi-res):
 
     * ``hires_lossless`` — lossless with more than 16 bits or a sample rate above 48 kHz;
     * ``lossless`` — other lossless files (CD quality);
@@ -293,8 +302,15 @@ def audio_quality(audio: AudioFile | None) -> str | None:
     ``None`` when there's no file, or a lossy file's bitrate isn't known."""
     if audio is None:
         return None
-    if audio.lossless:
-        if (audio.bit_depth or 0) > 16 or (audio.sample_rate_hz or 0) > 48000:
+    lossless = audio.lossless
+    depth = audio.bit_depth or 0
+    if facts is not None:
+        if facts.lossless.known:
+            lossless = bool(facts.lossless.value)
+        if facts.effective_bit_depth.provenance == "measured" and facts.effective_bit_depth.value:
+            depth = int(facts.effective_bit_depth.value)
+    if lossless:
+        if depth > 16 or (audio.sample_rate_hz or 0) > 48000:
             return "hires_lossless"
         return "lossless"
     if not audio.bitrate_kbps:
@@ -389,7 +405,6 @@ def _track(db: Session, track_id: uuid.UUID, viewer: User | None) -> dict[str, A
         "bit_depth": audio.bit_depth if audio else None,
         "file_size": audio.size_bytes if audio else None,
         "lossless": audio.lossless if audio else None,
-        "audio_quality": audio_quality(audio),
         "library": library,
         "library_root_id": str(audio.library_root_id) if audio else None,
         "available": track.available,
@@ -401,6 +416,21 @@ def _track(db: Session, track_id: uuid.UUID, viewer: User | None) -> dict[str, A
 def _track_lazy(db: Session, track: Track, audio: AudioFile | None, genre_ids: list[uuid.UUID],
                 viewer: User | None) -> dict[str, Callable[[], Any]]:  # fmt: skip
     tid = track.id
+
+    def _quality() -> dict[str, Any]:
+        from sonara.services.quality import flow as quality_flow
+
+        if viewer is not None and not viewer.has_permission("quality.use"):
+            return dict.fromkeys(quality_flow.KEYS)  # quality information needs quality.use, as in the API
+        return quality_flow.entity(db, tid)
+
+    def _quality_facts() -> Any:
+        from sonara.services.quality import facts
+
+        return facts.for_files(db, [audio.id]).get(audio.id) if audio is not None else None
+
+    quality = _once(_quality)
+    quality_facts = _once(_quality_facts)
     features = _once(lambda: db.scalar(select(AudioFeatures).where(
         AudioFeatures.audio_file_id == audio.id, AudioFeatures.status == "ok")) if audio is not None else None)  # fmt: skip
 
@@ -491,6 +521,22 @@ def _track_lazy(db: Session, track: Track, audio: AudioFile | None, genre_ids: l
         "has_verified_replica": lambda: _verified_replica(db, audio),
         "has_cloud_replica": lambda: _cloud_replica(db, audio),
         "has_optimized_variant": lambda: _optimized_variant(db, tid),
+        # Sonara Quality (Phase 36): QP's assessment, QA's integrity and authenticity, QU's flags
+        "audio_quality": lambda: audio_quality(audio, quality_facts()),
+        "quality_tier": lambda: quality()["tier_key"],
+        "quality_tier_kind": lambda: quality()["tier_kind"],
+        "quality_compliance": lambda: quality()["compliance"],
+        "temporary_fallback": lambda: quality()["temporary"],
+        "fallback_accepted": lambda: quality()["accepted_permanently"],
+        "quality_upgrade_available": lambda: quality()["upgrade_available"],
+        "quality_monitoring": lambda: quality()["monitoring"],
+        "quality_watched": lambda: quality()["watched"],
+        "quality_profile_id": lambda: quality()["profile_id"],
+        "integrity_status": lambda: quality()["integrity_status"],
+        "authenticity": lambda: quality()["authenticity"],
+        "verified_lossless": lambda: quality()["verified_lossless"],
+        "effective_bit_depth": lambda: quality()["effective_bit_depth"],
+        "has_verified_backup": lambda: quality()["verified_backup"],
     }
 
 
@@ -970,6 +1016,42 @@ def _requirement(db: Session, requirement_id: uuid.UUID, viewer: User | None) ->
 
     found = collections_flow.visible_requirement(db, viewer, requirement_id)
     return None if found is None else collections_flow.requirement_values(db, found)
+
+
+# --- Sonara Quality (Phase 36) ---------------------------------------------------------------------------------
+
+
+@entity("quality_candidate", keys=("candidate_id",), label="Quality upgrade candidate")
+def _quality_candidate(db: Session, candidate_id: uuid.UUID, viewer: User | None) -> dict[str, Any] | None:
+    from sonara.models import QualityUpgradeCandidate
+    from sonara.services.quality import flow as quality_flow
+
+    found = db.get(QualityUpgradeCandidate, candidate_id)
+    if found is None or not quality_flow.visible_to(db, viewer, found.track_id):
+        return None
+    return quality_flow.candidate_values(found)
+
+
+@entity("quality_backup", keys=("backup_id",), label="Audio backup")
+def _quality_backup(db: Session, backup_id: uuid.UUID, viewer: User | None) -> dict[str, Any] | None:
+    from sonara.models import AudioBackup
+    from sonara.services.quality import flow as quality_flow
+
+    found = db.get(AudioBackup, backup_id)
+    if found is None or not quality_flow.visible_to(db, viewer, found.track_id):
+        return None
+    return quality_flow.backup_values(found)
+
+
+@entity("quality_job", keys=("quality_job_id",), label="Quality job")
+def _quality_job(db: Session, job_id: uuid.UUID, viewer: User | None) -> dict[str, Any] | None:
+    from sonara.models import QualityJob
+    from sonara.services.quality import flow as quality_flow
+
+    found = db.get(QualityJob, job_id)
+    if found is None or not quality_flow.visible_to(db, viewer, found.track_id):
+        return None
+    return quality_flow.job_values(found)
 
 
 @entity("missing_recording", keys=("missing_recording_id",), label="Missing recording")
