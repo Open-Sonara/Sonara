@@ -199,7 +199,7 @@ export const WISHLIST_STATUS: Record<string, { label: string; tone: Tone }> = {
   dismissed: { label: "Dismissed", tone: "neutral" },
 };
 
-export const WISHLIST_ORIGINS: Record<string, string> = { discovery: "From Discover", original: "Original of a version", manual: "Added by you", rule: "Automatic rule", reverse: "Another version of a song you play" };
+export const WISHLIST_ORIGINS: Record<string, string> = { discovery: "From Discover", original: "Original of a version", manual: "Added by you", rule: "Automatic rule", reverse: "Another version of a song you play", playlist: "From a playlist you watch" };
 
 export type WishlistAction = "find_source" | "acquire" | "acquire_url" | "dismiss" | "restore" | "note" | "delete";
 

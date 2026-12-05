@@ -21,7 +21,8 @@ Admin = Annotated[User, Depends(require("system.manage"))]
 
 Schedule = Literal["hourly", "every_6_hours", "every_12_hours", "daily", "weekly", "manual", "custom"]
 Mode = Literal["sync", "snapshot", "metadata_only"]
-AcquisitionMode = Literal["none", "manual_approval", "automatic"]
+# "wishlist" (Phase 37): eligible entries go to the owner's wishlist instead of being downloaded
+AcquisitionMode = Literal["none", "manual_approval", "automatic", "wishlist"]
 EntryStatus = Literal[
     "pending",
     "matched",
@@ -32,6 +33,7 @@ EntryStatus = Literal[
     "filtered",
     "failed",
     "removed",
+    "wishlisted",
 ]
 
 
@@ -116,6 +118,10 @@ class SyncRunOut(Schema):
     queued: int
     unavailable: int
     videos_linked: int = 0
+    # Phase 37 (Sonara Watch): entries edited at the source, replaced, available again
+    metadata_changed: int = 0
+    replaced: int = 0
+    newly_available: int = 0
     error: str | None
     created_at: UTCDateTime
     started_at: UTCDateTime | None
@@ -127,7 +133,8 @@ class SyncRunOut(Schema):
         return cls(
             id=r.id, trigger=r.trigger, state=r.state, added=r.added, removed=r.removed,
             reordered=r.reordered, matched=r.matched, queued=r.queued, unavailable=r.unavailable,
-            videos_linked=int(report.get("videos_linked") or 0), error=r.error,
+            videos_linked=int(report.get("videos_linked") or 0), metadata_changed=r.metadata_changed,
+            replaced=r.replaced, newly_available=r.newly_available, error=r.error,
             created_at=r.created_at, started_at=r.started_at, finished_at=r.finished_at,
         )  # fmt: skip
 

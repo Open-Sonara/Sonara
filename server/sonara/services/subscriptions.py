@@ -4,6 +4,17 @@ Each sync enumerates the source (metadata only), detects added / removed / reord
 items against the library, optionally acquires missing ones from authorized sources, and rewrites the
 source-managed playlist to mirror the source order. All state lives in PostgreSQL, so syncs survive
 restarts and an item is never acquired twice (the acquisition manager deduplicates by source key).
+
+Phase 37 (Sonara Watch, external playlist monitoring; :mod:`sonara.services.watch.playlists`): each sync also records
+entries whose metadata changed, replaced entries, entries that became available again and a renamed playlist (the
+run's counters and ``report["changes"]``), then hands the run to ``watch.playlists.after_sync`` (notifications,
+``watch.playlist_changed``, the separate discovery playlist). Acquisition ``wishlist`` adds eligible entries to the
+owner's wishlist instead of downloading them. Automatic acquisition chosen in Watch (``acquisition_origin`` ``watch``)
+counts against the shared acquisition limiter and waits when it's reached; automatic subscriptions set up before keep
+their behaviour. A subscription can sync into one of the owner's own playlists instead of its mirror: then entries
+are only added (matched ones) and an entry that leaves the source takes out only the slot the sync added, and only
+with ``removal_policy`` ``unlink``. Public Deezer playlists, and TIDAL's with the server's TIDAL app credentials, are
+followed like Spotify's (metadata only; missing songs are looked for on YouTube).
 """
 
 from __future__ import annotations
@@ -56,6 +67,13 @@ INTERVALS = {
 STALE_AFTER = timedelta(minutes=15)
 _UNAVAILABLE_TITLES = {"[private video]", "[deleted video]", "[unavailable video]"}
 _PARKED = "~sub"
+_SOURCE_UNAVAILABLE = "The source marks this item as unavailable."
+# Sources Sonara reads metadata from only: missing songs are looked for on YouTube (authorized sources apply).
+METADATA_SOURCES = ("spotify", "deezer", "tidal")
+# Catalog providers whose public playlists can be followed (Phase 37).
+CATALOG_PLAYLISTS = ("deezer", "tidal")
+_LABELS = {"spotify": "Spotify", "feeds": "the feed", "deezer": "Deezer", "tidal": "TIDAL"}
+MAX_CHANGE_ITEMS = 200
 
 
 # --- CRUD ------------------------------------------------------------------------------------------------------
@@ -74,7 +92,7 @@ def _validate_schedule(schedule: str, cron: str | None) -> str | None:
 
 
 def _check_acquisition_permission(user: User, acquisition_mode: str) -> None:
-    if acquisition_mode != "none" and not user.has_permission("acquisition.request"):
+    if acquisition_mode not in ("none", "wishlist") and not user.has_permission("acquisition.request"):
         raise Forbidden("You need permission to request acquisitions to enable automatic downloads.")
 
 
@@ -184,10 +202,10 @@ def create(
     folder_name: str | None = None,
 ) -> SourceSubscription:
     ref = _parse_source(db, user, url)
-    if authorize_source and ref.provider == "spotify":
+    if authorize_source and ref.provider in METADATA_SOURCES:
         raise ValidationFailed(
-            {"authorize_source": ["Spotify tracks are downloaded from matches found on YouTube; authorize YouTube "
-                                  "channels (or all of YouTube) under Settings → Acquisition instead"]}
+            {"authorize_source": [f"{_label(ref.provider)} tracks are downloaded from matches found on YouTube; "
+                                  "authorize YouTube channels (or all of YouTube) under Settings → Acquisition instead"]}
         )  # fmt: skip
     if mode == "metadata_only":
         acquisition_mode = "none"
@@ -209,7 +227,7 @@ def create(
         raise Conflict(
             "You are already subscribed to this source.", details={"subscription_id": str(existing)}
         )
-    label = {"spotify": "Spotify", "feeds": "the feed"}.get(ref.provider) or registry.get(ref.provider).name
+    label = _label(ref.provider)
     display = (name or "").strip()[:200] or (
         _feed_title(ref) if ref.provider == "feeds" else f"{label} {ref.kind} {ref.id}"
     )
@@ -237,6 +255,31 @@ def create(
     return sub
 
 
+def _label(provider: str) -> str:
+    return _LABELS.get(provider) or registry.get(provider).name
+
+
+def _catalog_playlist(db: Session, url: str) -> SourceRef | None:
+    """A public Deezer or TIDAL playlist link (Phase 37), or None when ``url`` is neither."""
+    from sonara.providers.catalog import registry as catalog_registry
+    from sonara.services import providers
+
+    for provider_id in CATALOG_PLAYLISTS:
+        provider = catalog_registry.get(provider_id)
+        ref = provider.parse_url(url) if provider is not None else None
+        if provider is None or ref is None or ref.kind != "playlist":
+            continue
+        if provider_id in providers.disabled(db):
+            raise ValidationFailed({"url": [f"{provider.name} is turned off on this server"]})
+        if not provider.available():
+            raise ValidationFailed({"url": [f"{provider.name} isn't set up on this server (it needs "
+                                            f"{provider.requires})"]})  # fmt: skip
+        canonical = (f"https://www.deezer.com/playlist/{ref.id}" if provider_id == "deezer"
+                     else f"https://tidal.com/browse/playlist/{ref.id}")  # fmt: skip
+        return SourceRef(provider_id, "playlist", ref.id, canonical)
+    return None
+
+
 def _feed_title(ref: SourceRef) -> str:
     from sonara.providers.catalog import feeds
 
@@ -253,7 +296,8 @@ def parse_link(db: Session, user: User, url: str) -> SourceRef:
 
 def _parse_source(db: Session, user: User, url: str) -> SourceRef:
     """A YouTube playlist/channel, a playlist or artist of another download source (Jamendo, the Internet Archive,
-    SoundCloud), a Spotify playlist (needs the user's Spotify connection), or an RSS/podcast feed."""
+    SoundCloud), a Spotify playlist (needs the user's Spotify connection), a public Deezer or TIDAL playlist, or an
+    RSS/podcast feed."""
     try:
         ref = parse_source(url, prefer="playlist")
     except InvalidSource as youtube_error:
@@ -262,6 +306,9 @@ def _parse_source(db: Session, user: User, url: str) -> SourceRef:
         except ValueError:
             from sonara.providers.acquisition.direct import FeedProvider
 
+            catalog = _catalog_playlist(db, url)
+            if catalog is not None:
+                return catalog
             try:
                 provider, other = registry.parse(url)
                 if provider.id not in ("youtube", "feeds") and other.kind in ("playlist", "channel"):
@@ -273,7 +320,12 @@ def _parse_source(db: Session, user: User, url: str) -> SourceRef:
             except InvalidSource:
                 pass
             raise ValidationFailed(
-                {"url": [str(youtube_error) + " (or a Spotify playlist or RSS/podcast feed link)"]}
+                {
+                    "url": [
+                        str(youtube_error)
+                        + " (or a Spotify, Deezer or TIDAL playlist or RSS/podcast feed link)"
+                    ]
+                }
             ) from youtube_error
         if spotify_service.account(db, user) is None:
             raise ValidationFailed(
@@ -314,6 +366,8 @@ def _enumerate(db: Session, sub: SourceSubscription) -> tuple[str, list[_Item]]:
             _Item(t.id, t.url, t.title, t.artists, t.album, t.duration_ms, t.isrc, t.explicit)
             for t in playlist.tracks
         ]
+    if sub.provider in CATALOG_PLAYLISTS:
+        return _enumerate_catalog(sub)
     provider = registry.get(sub.provider)
     ref = (
         parse_source(sub.source_url, prefer="playlist")
@@ -332,11 +386,34 @@ def _enumerate(db: Session, sub: SourceSubscription) -> tuple[str, list[_Item]]:
     return collection.title, items
 
 
+def _enumerate_catalog(sub: SourceSubscription) -> tuple[str, list[_Item]]:
+    """A public Deezer or TIDAL playlist (the server's credentials for TIDAL; nothing per person)."""
+    from sonara.providers.catalog import registry as catalog_registry
+    from sonara.providers.catalog.base import NotFoundError, ProviderError
+
+    provider = catalog_registry.get(sub.provider)
+    if provider is None:
+        raise AcquisitionError(f"{_label(sub.provider)} isn't available on this server.", "unavailable")
+    try:
+        playlist = provider.get_playlist(sub.source_id)
+    except NotFoundError as exc:
+        raise AcquisitionError(f"{provider.name} has no public playlist with this link any more (it may be private "
+                               "or deleted).", "unavailable") from exc  # fmt: skip
+    except ProviderError as exc:
+        raise AcquisitionError(f"{provider.name}: {exc}", "transient") from exc
+    items = []
+    for t in playlist.tracks[: sub.max_entries]:
+        url = t.url or (f"https://www.deezer.com/track/{t.id}" if sub.provider == "deezer"
+                        else f"https://tidal.com/browse/track/{t.id}")  # fmt: skip
+        items.append(_Item(t.id, url, t.title, list(t.artists), t.album, t.duration_ms, t.isrc, t.explicit))
+    return playlist.name, items
+
+
 def _acquisition_url(
     sub: SourceSubscription, entry: SubscriptionEntry, limits: matching.Thresholds
 ) -> str | None:
     """The URL to acquire for an entry, or None (with ``entry.message`` explaining why)."""
-    if sub.provider != "spotify":
+    if sub.provider not in METADATA_SOURCES:
         return entry.source_url
     if not entry.found_candidates:
         try:
@@ -368,6 +445,8 @@ def update_subscription(
 ) -> SourceSubscription:
     if "acquisition_mode" in fields:
         _check_acquisition_permission(user, str(fields["acquisition_mode"]))
+        # chosen here: the subscription's own behaviour (Watch sets ``watch`` after calling this)
+        sub.acquisition_origin = "subscription"
     for key in ("name", "mode", "acquisition_mode", "schedule", "cron", "enabled", "removal_policy",
                 "min_duration_s", "max_duration_s", "max_entries"):  # fmt: skip
         if key in fields:
@@ -377,7 +456,9 @@ def update_subscription(
     sub.cron = _validate_schedule(sub.schedule, sub.cron)
     if "name" in fields and sub.playlist_id:
         playlist = db.get(Playlist, sub.playlist_id)
-        if playlist is not None:
+        if (
+            playlist is not None and playlist.kind == "source_managed"
+        ):  # never rename the person's own playlist
             playlist.name = sub.name
     db.flush()
     schedule_task(db, sub)
@@ -391,8 +472,9 @@ def delete_subscription(db: Session, sub: SourceSubscription, *, keep_playlist: 
     playlist = db.get(Playlist, sub.playlist_id) if sub.playlist_id else None
     if playlist is not None:
         if keep_playlist:
-            playlist.kind = "custom"  # becomes an ordinary, editable playlist
-        else:
+            if playlist.kind == "source_managed":
+                playlist.kind = "custom"  # becomes an ordinary, editable playlist
+        elif playlist.kind == "source_managed":  # the person's own playlist it synced into always stays
             db.delete(playlist)
     db.delete(sub)
     db.flush()
@@ -522,6 +604,7 @@ def run_sync(run_id: uuid.UUID) -> str:
         run = db.get(SourceSyncRun, run_id)
         assert sub is not None
         assert run is not None
+        lost = False  # the source said the playlist isn't there (deleted, private, not yours on Spotify)
         try:
             _sync(db, sub, run)
             run.state, run.finished_at = "completed", utcnow()
@@ -535,7 +618,8 @@ def run_sync(run_id: uuid.UUID) -> str:
             if sub.mode == "snapshot":
                 sub.schedule = "manual"  # one-time import: no further automatic syncs
                 schedule_task(db, sub)
-            if run.added:
+            _after_sync(db, sub, run)
+            if run.added and not sub.notify_changes:  # watched changes are told by Sonara Watch instead
                 from sonara.services import notifications
 
                 noun = "item" if run.added == 1 else "items"
@@ -551,6 +635,7 @@ def run_sync(run_id: uuid.UUID) -> str:
         except AcquisitionError as exc:
             db.rollback()
             message = str(exc)
+            lost = exc.kind == "unavailable"
         except spotify.SpotifyAuthError as exc:
             db.rollback()
             message = str(exc)
@@ -558,6 +643,7 @@ def run_sync(run_id: uuid.UUID) -> str:
         except spotify.SpotifyError as exc:
             db.rollback()
             message = str(exc)
+            lost = exc.status in (403, 404)
         except Exception as exc:
             logger.exception("subscription sync failed", extra={"run_id": str(run_id)})
             db.rollback()
@@ -579,11 +665,29 @@ def run_sync(run_id: uuid.UUID) -> str:
             notifications.notify(db, failed.owner_id, "subscriptions", f"Syncing \u201c{failed.name}\u201d failed",
                                  message[:500], data={"subscription_id": str(failed.id)},
                                  group_key=f"sync-failed:{failed.id}")  # fmt: skip
+            failed_run = db.get(SourceSyncRun, run_id)
+            if failed_run is not None:
+                if lost:
+                    failed_run.report = {**(failed_run.report or {}), "availability": "unavailable"}
+                _after_sync(db, failed, failed_run)
         db.commit()
         return "failed"
 
 
+def _after_sync(db: Session, sub: SourceSubscription, run: SourceSyncRun) -> None:
+    """Sonara Watch's part of a finished run (changes told, behaviours applied); its failure never fails the sync."""
+    from sonara.services.watch import playlists as watch_playlists
+
+    try:
+        with db.begin_nested():
+            watch_playlists.after_sync(db, sub, run)
+    except Exception:
+        logger.exception("watching a playlist's changes failed", extra={"run_id": str(run.id)})
+
+
 def _sync(db: Session, sub: SourceSubscription, run: SourceSyncRun) -> None:
+    from sonara.services.watch import playlists as watch_playlists
+
     source_title, items = _enumerate(db, sub)
     owner = db.get(User, sub.owner_id)
     assert owner is not None
@@ -597,16 +701,21 @@ def _sync(db: Session, sub: SourceSubscription, run: SourceSyncRun) -> None:
     previous_order = [
         e.item_id for e in sorted(existing.values(), key=lambda e: e.position) if e.removed_at is None
     ]
+    noted: list[
+        tuple[str, SubscriptionEntry, dict[str, object]]
+    ] = []  # Phase 37: what changed, for the report
     seen: list[str] = []
     added: list[SubscriptionEntry] = []
     for index, item in enumerate(items):
         if item.item_id in seen:
             continue  # a playlist may list the same item twice; keep the first occurrence
         seen.append(item.item_id)
+        digest = watch_playlists.metadata_hash(item.title, item.artists, item.album)
         entry = existing.get(item.item_id)
         if entry is None:
             entry = SubscriptionEntry(subscription_id=sub.id, item_id=item.item_id, source_url=item.url,
-                                      position=index, title=item.title[:500], artists=item.artists, status="pending")  # fmt: skip
+                                      position=index, title=item.title[:500], artists=item.artists, status="pending",
+                                      metadata_hash=digest)  # fmt: skip
             db.add(entry)
             existing[item.item_id] = entry
             run.added += 1
@@ -614,8 +723,15 @@ def _sync(db: Session, sub: SourceSubscription, run: SourceSyncRun) -> None:
         elif entry.removed_at is not None:
             entry.removed_at = None
             entry.status = "matched" if entry.track_id else "pending"
+            entry.title, entry.artists, entry.metadata_hash = item.title[:500], item.artists, digest
             run.added += 1
             added.append(entry)
+        elif entry.metadata_hash != digest:
+            if entry.metadata_hash is not None:  # entries from before Phase 37 get their first hash quietly
+                noted.append(("metadata_changed", entry, {"old_title": entry.title}))
+                entry.title, entry.artists, entry.metadata_changed_at = item.title[:500], item.artists, now
+                run.metadata_changed += 1
+            entry.metadata_hash = digest
         entry.position = index
         entry.last_seen_at = now
         entry.album = item.album
@@ -624,7 +740,7 @@ def _sync(db: Session, sub: SourceSubscription, run: SourceSyncRun) -> None:
         entry.explicit = item.explicit if item.explicit is not None else entry.explicit
         seconds = item.duration_ms // 1000 if item.duration_ms else None
         if item.unavailable:
-            entry.status, entry.message = "unavailable", "The source marks this item as unavailable."
+            entry.status, entry.message = "unavailable", _SOURCE_UNAVAILABLE
             run.unavailable += 1
         elif seconds is not None and (
             (sub.min_duration_s and seconds < sub.min_duration_s)
@@ -632,27 +748,52 @@ def _sync(db: Session, sub: SourceSubscription, run: SourceSyncRun) -> None:
         ):
             entry.status, entry.message = "filtered", "Outside the subscription's duration limits."
         elif entry.status in ("unavailable", "filtered"):
+            if entry.status == "unavailable" and entry.message == _SOURCE_UNAVAILABLE:
+                entry.available_at = now  # the source offers it again
+                run.newly_available += 1
+                noted.append(("newly_available", entry, {}))
             entry.status, entry.message = "pending", None
     db.flush()
 
+    removed: list[SubscriptionEntry] = []
     for item_id, entry in existing.items():
         if item_id not in seen and entry.removed_at is None:
             entry.removed_at, entry.status = now, "removed"
             run.removed += 1
+            removed.append(entry)
     new_order = [i for i in seen if i in existing]
     common = [i for i in new_order if i in previous_order]
     run.reordered = sum(
         1 for a, b in zip(common, [i for i in previous_order if i in new_order], strict=False) if a != b
     )
+    # Replaced: an entry that left the source while another came in at its place, or the same song again
+    taken: set[str] = set()
+    for gone in removed:
+        twin = next((a for a in added if a.item_id not in taken and watch_playlists.same_song(a, gone)), None)
+        if twin is None:
+            twin = next((a for a in added if a.item_id not in taken and a.position == gone.position), None)
+        if twin is not None:
+            taken.add(twin.item_id)
+            gone.replaced_by_item_id = twin.item_id
+            run.replaced += 1
+            noted.append(("replaced", twin, {"old_title": gone.title, "old_entry_id": str(gone.id)}))
+    previous_title = watch_playlists.previous_title(db, sub, run)
+    if previous_title and source_title and previous_title != source_title:
+        run.metadata_changed += 1  # the playlist itself was renamed at the source
 
     refresh_acquisitions(db, sub)
     via = sub.source_id if sub.source_kind == "playlist" else None
     from sonara.services.versions import prefs as version_prefs
 
     listener = version_prefs.load(db, sub.owner_id)
+    watch_automatic = sub.acquisition_mode == "automatic" and sub.acquisition_origin == "watch"
+    room_left: int | None = None  # automatic acquisitions the shared limiter allows in this run
+    room_message: str | None = None
+    deferred = wished = 0
     for entry in existing.values():
-        if entry.removed_at is not None or entry.status not in ("pending", "unmatched"):
+        if entry.removed_at is not None or entry.status not in ("pending", "unmatched", "wishlisted"):
             continue
+        on_wishlist = entry.status == "wishlisted"
         result = matching.match(
             db,
             matching.TrackRef(
@@ -667,6 +808,8 @@ def _sync(db: Session, sub: SourceSubscription, run: SourceSyncRun) -> None:
             entry.track_id, entry.status, entry.message = result.best[0], "matched", None
             run.matched += 1
             continue
+        if on_wishlist:
+            continue  # still on the owner's wishlist
         entry.status = "unmatched"
         if result.decision == "review":
             # A probable local copy exists: never download a duplicate automatically.
@@ -674,6 +817,17 @@ def _sync(db: Session, sub: SourceSubscription, run: SourceSyncRun) -> None:
             continue
         if sub.acquisition_mode == "none" or sub.mode == "metadata_only":
             continue
+        if sub.acquisition_mode == "wishlist":
+            wished += watch_playlists.wishlist_entry(db, owner, sub, entry, done=wished)
+            continue
+        if watch_automatic:
+            if room_left is None:
+                room = watch_playlists.acquisition_room(db, owner)
+                room_left, room_message = room.allowed, room.message
+            if room_left <= 0:
+                entry.message = room_message or "Waiting for the automatic acquisition limit."
+                deferred += 1
+                continue
         url = _acquisition_url(sub, entry, limits)
         if url is None:
             continue
@@ -682,10 +836,20 @@ def _sync(db: Session, sub: SourceSubscription, run: SourceSyncRun) -> None:
                 db, owner, url, via_playlist_id=via,
                 title_hint=entry.title, artist_hint=entry.artists[0] if entry.artists else None,
                 force_approval=sub.acquisition_mode == "manual_approval", subscription_entry_id=entry.id,
+                automatic=watch_automatic,
+                origin=watch_playlists.acquisition_origin(sub, entry) if watch_automatic else None,
             )  # fmt: skip
+        except Conflict as exc:
+            if not watch_automatic:
+                raise
+            entry.message = getattr(exc, "message", str(exc))[:500]  # the shared limiter: try again next sync
+            deferred += 1
+            continue
         except (Forbidden, ValidationFailed) as exc:
             entry.message = getattr(exc, "message", str(exc))[:500]
             continue
+        if room_left is not None:
+            room_left -= 1
         if _link_job(entry, request.job) == "acquiring":
             run.queued += 1
     db.flush()
@@ -701,7 +865,18 @@ def _sync(db: Session, sub: SourceSubscription, run: SourceSyncRun) -> None:
             for e in existing.values() if e.track_id is not None and e.removed_at is None
         ])  # fmt: skip
     rebuild_playlist(db, sub)
-    run.report = {"source_title": source_title, "entries": len(seen), "videos_linked": videos}
+    changes = [watch_playlists.change_item("added", e) for e in added]
+    changes += [watch_playlists.change_item("removed", e) for e in removed]
+    changes += [watch_playlists.change_item(kind, e, **extra) for kind, e, extra in noted]
+    if run.reordered:
+        changes.append({"kind": "reordered", "count": run.reordered})
+    if previous_title and source_title and previous_title != source_title:
+        changes.append({"kind": "metadata_changed", "field": "playlist_title", "title": source_title[:500],
+                        "old_title": previous_title[:500]})  # fmt: skip
+    run.report = {"source_title": source_title, "entries": len(seen), "videos_linked": videos,
+                  "changes": changes[:MAX_CHANGE_ITEMS], "wishlisted": wished, "deferred": deferred}  # fmt: skip
+    if deferred:
+        watch_playlists.deferred_notice(db, owner, sub, deferred)
     run.heartbeat_at = utcnow()
     from sonara.services import hooks
 
@@ -753,9 +928,13 @@ def acquire_entry(
 
 
 def rebuild_playlist(db: Session, sub: SourceSubscription) -> None:
-    """Mirror the source order into the source-managed playlist (one slot per present item)."""
+    """Mirror the source order into the source-managed playlist (one slot per present item). Into one of the owner's
+    own playlists (Phase 37), entries are only added instead (:func:`_merge_into`)."""
     playlist = db.get(Playlist, sub.playlist_id) if sub.playlist_id else None
     if playlist is None:
+        return
+    if playlist.kind != "source_managed":
+        _merge_into(db, sub, playlist)
         return
     all_entries = list(
         db.scalars(select(SubscriptionEntry).where(SubscriptionEntry.subscription_id == sub.id))
@@ -800,6 +979,60 @@ def rebuild_playlist(db: Session, sub: SourceSubscription) -> None:
     playlist_service._touch(db, playlist)
 
 
+def _merge_into(db: Session, sub: SourceSubscription, playlist: Playlist) -> None:
+    """Sync into one of the owner's own playlists without ever touching what the person put there: an entry in the
+    library is appended once (``synced_at``; a song the person took out or moved stays that way), a slot the sync
+    added fills in when its entry is matched again, and an entry that left the source takes out the slot the sync
+    added only with ``removal_policy`` ``unlink`` (``keep`` leaves it). Audio is never deleted."""
+    all_entries = list(
+        db.scalars(select(SubscriptionEntry).where(SubscriptionEntry.subscription_id == sub.id))
+    )
+    slot_ids = [e.playlist_entry_id for e in all_entries if e.playlist_entry_id]
+    slots: dict[uuid.UUID, PlaylistEntry] = {}
+    if slot_ids:
+        slots = {pe.id: pe for pe in db.scalars(select(PlaylistEntry).where(
+            PlaylistEntry.id.in_(slot_ids), PlaylistEntry.playlist_id == playlist.id))}  # fmt: skip
+    changed = False
+    for entry in all_entries:
+        slot = slots.get(entry.playlist_entry_id) if entry.playlist_entry_id else None
+        if entry.removed_at is not None:
+            if slot is not None and sub.removal_policy == "unlink":
+                db.delete(slot)
+                entry.playlist_entry_id, entry.synced_at = None, None  # added again if it comes back
+                changed = True
+        elif (
+            slot is not None
+            and entry.status == "matched"
+            and entry.track_id
+            and slot.track_id != entry.track_id
+        ):
+            slot.track_id = entry.track_id
+            changed = True
+    wanted = sorted((e for e in all_entries if e.removed_at is None and e.status == "matched" and e.track_id
+                     and e.synced_at is None), key=lambda e: e.position)  # fmt: skip
+    if wanted:  # a song already in the playlist isn't added twice (and the person's slot stays theirs)
+        present = set(db.scalars(select(PlaylistEntry.track_id).where(PlaylistEntry.playlist_id == playlist.id,
+                                                                      PlaylistEntry.track_id.is_not(None))))  # fmt: skip
+        now = utcnow()
+        for entry in [e for e in wanted if e.track_id in present]:
+            entry.synced_at = now
+        wanted = [e for e in wanted if e.track_id not in present]
+    if wanted:
+        last = db.scalar(select(func.max(PlaylistEntry.position)).where(
+            PlaylistEntry.playlist_id == playlist.id, ~PlaylistEntry.position.startswith("~")))  # fmt: skip
+        for entry, key in zip(wanted, keys_after(last, len(wanted)), strict=True):
+            slot = PlaylistEntry(playlist_id=playlist.id, position=key, added_by_id=sub.owner_id,
+                                 track_id=entry.track_id, title_snapshot=entry.title,
+                                 artist_snapshot=", ".join(entry.artists or [])[:500] or None)  # fmt: skip
+            db.add(slot)
+            db.flush()
+            entry.playlist_entry_id, entry.synced_at = slot.id, now
+        changed = True
+    db.flush()
+    if changed:
+        playlist_service._touch(db, playlist)
+
+
 def link_acquired(db: Session, entry_id: uuid.UUID, track_id: uuid.UUID) -> None:
     """Called when a download for a subscription entry completes."""
     entry = db.get(SubscriptionEntry, entry_id)
@@ -809,6 +1042,10 @@ def link_acquired(db: Session, entry_id: uuid.UUID, track_id: uuid.UUID) -> None
     sub = db.get(SourceSubscription, entry.subscription_id)
     if sub is not None:
         rebuild_playlist(db, sub)
+        if sub.discovery_playlist_id:
+            from sonara.services.watch import playlists as watch_playlists
+
+            watch_playlists.fill_discovery(db, sub)
 
 
 def reconcile(db: Session) -> int:

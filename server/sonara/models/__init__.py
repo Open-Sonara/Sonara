@@ -202,6 +202,7 @@ from sonara.models.watch import (
     WatchInboxState,
     WatchNotificationLedger,
 )
+from sonara.models.watch_media import WatchVideoDiscovery
 from sonara.models.workspace import (
     UserPanelPreference,
     UserPinnedCollection,
@@ -399,6 +400,7 @@ __all__ = [
     "WatchCalendarFeed",
     "WatchInboxState",
     "WatchNotificationLedger",
+    "WatchVideoDiscovery",
     "WatchedFolder",
     "Webhook",
     "WebhookDelivery",

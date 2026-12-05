@@ -243,9 +243,10 @@ def _year(value: Any) -> int | None:
 class Tidal(Provider):
     id = "tidal"
     name = "TIDAL"
-    description = "Search the TIDAL catalog and import albums, artists' top tracks and public playlists (metadata only)."
+    description = "Search the TIDAL catalog, import albums and artists' top tracks, and import and follow public playlists (metadata only)."
     capabilities = frozenset({Capability.TRACK_SEARCH, Capability.ALBUM_SEARCH, Capability.ARTIST_SEARCH,
-                              Capability.PLAYLIST_IMPORT, Capability.CATALOG_METADATA, Capability.ARTWORK})  # fmt: skip
+                              Capability.PLAYLIST_IMPORT, Capability.PLAYLIST_SYNC, Capability.CATALOG_METADATA,
+                              Capability.ARTWORK})  # fmt: skip
     requires = "app credentials from developer.tidal.com, added in Settings → Integrations → API keys"
     terms = (
         "TIDAL Developer Platform terms. Metadata only: TIDAL's audio is protected and never streamed or downloaded "

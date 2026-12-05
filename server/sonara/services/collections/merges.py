@@ -39,6 +39,7 @@ _TRACK = (
     "UPDATE tracks SET collections_checked_at = NULL WHERE id = :t",
     # Phase 37 (Sonara Watch): change events about the source track
     "UPDATE catalog_change_events SET track_id = :t WHERE track_id = :s",
+    "UPDATE watch_video_discoveries SET track_id = :t WHERE track_id = :s",
 )
 _ALBUM = (
     # An owned album is at most one edition: the target keeps its own; otherwise the source's edition moves.
@@ -62,6 +63,7 @@ _ARTIST = (
     # Phase 37 (Sonara Watch): change events and monitoring targets (credit roles) about the source artist
     "UPDATE catalog_change_events SET artist_id = :t WHERE artist_id = :s",
     "UPDATE monitoring_targets SET artist_id = :t WHERE artist_id = :s",
+    "UPDATE watch_video_discoveries SET artist_id = :t WHERE artist_id = :s",
 )
 _COMPOSITION = (
     # Phase 37 (Sonara Watch): a person watching both compositions keeps the target's target; a target keyed by the

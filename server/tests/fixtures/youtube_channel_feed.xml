@@ -1,0 +1,134 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns:media="http://search.yahoo.com/mrss/" xmlns="http://www.w3.org/2005/Atom">
+ <link rel="self" href="http://www.youtube.com/feeds/videos.xml?channel_id=UCkestrelkestrelkestrel1"/>
+ <id>yt:channel:kestrelkestrelkestrel1</id>
+ <yt:channelId>UCkestrelkestrelkestrel1</yt:channelId>
+ <title>Kestrel</title>
+ <link rel="alternate" href="https://www.youtube.com/channel/UCkestrelkestrelkestrel1"/>
+ <author>
+  <name>Kestrel</name>
+  <uri>https://www.youtube.com/channel/UCkestrelkestrelkestrel1</uri>
+ </author>
+ <published>2019-03-02T10:00:00+00:00</published>
+ <entry>
+  <id>yt:video:offic1al001</id>
+  <yt:videoId>offic1al001</yt:videoId>
+  <yt:channelId>UCkestrelkestrelkestrel1</yt:channelId>
+  <title>Kestrel - Low Tide (Official Video)</title>
+  <link rel="alternate" href="https://www.youtube.com/watch?v=offic1al001"/>
+  <author>
+   <name>Kestrel</name>
+   <uri>https://www.youtube.com/channel/UCkestrelkestrelkestrel1</uri>
+  </author>
+  <published>2026-12-04T15:00:00+00:00</published>
+  <updated>2026-12-04T15:05:00+00:00</updated>
+  <media:group>
+   <media:title>Kestrel - Low Tide (Official Video)</media:title>
+   <media:content url="https://www.youtube.com/v/offic1al001?version=3" type="application/x-shockwave-flash" width="640" height="390"/>
+   <media:thumbnail url="https://i1.ytimg.com/vi/offic1al001/hqdefault.jpg" width="480" height="360"/>
+   <media:description>Low Tide, from the album &lt;b&gt;Shorelines&lt;/b&gt;. Directed by someone.</media:description>
+   <media:community>
+    <media:starRating count="120" average="5.00" min="1" max="5"/>
+    <media:statistics views="5120"/>
+   </media:community>
+  </media:group>
+ </entry>
+ <entry>
+  <id>yt:video:lyr1cvideo1</id>
+  <yt:videoId>lyr1cvideo1</yt:videoId>
+  <yt:channelId>UCkestrelkestrelkestrel1</yt:channelId>
+  <title>Kestrel - Low Tide (Lyric Video)</title>
+  <link rel="alternate" href="https://www.youtube.com/watch?v=lyr1cvideo1"/>
+  <author><name>Kestrel</name><uri>https://www.youtube.com/channel/UCkestrelkestrelkestrel1</uri></author>
+  <published>2026-12-03T15:00:00+00:00</published>
+  <updated>2026-12-03T15:00:00+00:00</updated>
+  <media:group>
+   <media:title>Kestrel - Low Tide (Lyric Video)</media:title>
+   <media:description>Lyrics on screen.</media:description>
+  </media:group>
+ </entry>
+ <entry>
+  <id>yt:video:short000001</id>
+  <yt:videoId>short000001</yt:videoId>
+  <yt:channelId>UCkestrelkestrelkestrel1</yt:channelId>
+  <title>Low Tide out now!</title>
+  <link rel="alternate" href="https://www.youtube.com/shorts/short000001"/>
+  <author><name>Kestrel</name><uri>https://www.youtube.com/channel/UCkestrelkestrelkestrel1</uri></author>
+  <published>2026-12-03T12:00:00+00:00</published>
+  <updated>2026-12-03T12:00:00+00:00</updated>
+  <media:group>
+   <media:title>Low Tide out now!</media:title>
+   <media:description>#shorts</media:description>
+  </media:group>
+ </entry>
+ <entry>
+  <id>yt:video:intervi3w01</id>
+  <yt:videoId>intervi3w01</yt:videoId>
+  <yt:channelId>UCkestrelkestrelkestrel1</yt:channelId>
+  <title>Kestrel talks about Shorelines | Interview</title>
+  <link rel="alternate" href="https://www.youtube.com/watch?v=intervi3w01"/>
+  <author><name>Kestrel</name><uri>https://www.youtube.com/channel/UCkestrelkestrelkestrel1</uri></author>
+  <published>2026-12-02T12:00:00+00:00</published>
+  <updated>2026-12-02T12:00:00+00:00</updated>
+  <media:group>
+   <media:title>Kestrel talks about Shorelines | Interview</media:title>
+   <media:description>A conversation.</media:description>
+  </media:group>
+ </entry>
+ <entry>
+  <id>yt:video:tea5er00001</id>
+  <yt:videoId>tea5er00001</yt:videoId>
+  <yt:channelId>UCkestrelkestrelkestrel1</yt:channelId>
+  <title>Shorelines (Official Teaser)</title>
+  <link rel="alternate" href="https://www.youtube.com/watch?v=tea5er00001"/>
+  <author><name>Kestrel</name><uri>https://www.youtube.com/channel/UCkestrelkestrelkestrel1</uri></author>
+  <published>2026-12-01T12:00:00+00:00</published>
+  <updated>2026-12-01T12:00:00+00:00</updated>
+  <media:group>
+   <media:title>Shorelines (Official Teaser)</media:title>
+   <media:description>Coming soon.</media:description>
+  </media:group>
+ </entry>
+ <entry>
+  <id>yt:video:be5hind0001</id>
+  <yt:videoId>be5hind0001</yt:videoId>
+  <yt:channelId>UCkestrelkestrelkestrel1</yt:channelId>
+  <title>Making of Shorelines - Behind the Scenes</title>
+  <link rel="alternate" href="https://www.youtube.com/watch?v=be5hind0001"/>
+  <author><name>Kestrel</name><uri>https://www.youtube.com/channel/UCkestrelkestrelkestrel1</uri></author>
+  <published>2026-11-30T12:00:00+00:00</published>
+  <updated>2026-11-30T12:00:00+00:00</updated>
+  <media:group>
+   <media:title>Making of Shorelines - Behind the Scenes</media:title>
+   <media:description>Studio footage.</media:description>
+  </media:group>
+ </entry>
+ <entry>
+  <id>yt:video:l1veat00001</id>
+  <yt:videoId>l1veat00001</yt:videoId>
+  <yt:channelId>UCkestrelkestrelkestrel1</yt:channelId>
+  <title>Kestrel - Harbour Lights (Live at Paradiso)</title>
+  <link rel="alternate" href="https://www.youtube.com/watch?v=l1veat00001"/>
+  <author><name>Kestrel</name><uri>https://www.youtube.com/channel/UCkestrelkestrelkestrel1</uri></author>
+  <published>2026-11-29T12:00:00+00:00</published>
+  <updated>2026-11-29T12:00:00+00:00</updated>
+  <media:group>
+   <media:title>Kestrel - Harbour Lights (Live at Paradiso)</media:title>
+   <media:description>Recorded in Amsterdam.</media:description>
+  </media:group>
+ </entry>
+ <entry>
+  <id>yt:video:old00000001</id>
+  <yt:videoId>old00000001</yt:videoId>
+  <yt:channelId>UCkestrelkestrelkestrel1</yt:channelId>
+  <title>Kestrel - First Light (Official Music Video)</title>
+  <link rel="alternate" href="https://www.youtube.com/watch?v=old00000001"/>
+  <author><name>Kestrel</name><uri>https://www.youtube.com/channel/UCkestrelkestrelkestrel1</uri></author>
+  <published>2025-06-01T12:00:00+00:00</published>
+  <updated>2025-06-01T12:00:00+00:00</updated>
+  <media:group>
+   <media:title>Kestrel - First Light (Official Music Video)</media:title>
+   <media:description>An older upload.</media:description>
+  </media:group>
+ </entry>
+</feed>

@@ -180,6 +180,14 @@ def _video_for(db: Session, *, source_kind: str, source_ref: str, title: str, ar
     return video
 
 
+def video_for(db: Session, *, source_kind: str, source_ref: str, title: str, artist: str | None, kind: str,
+              official: bool, channel: str | None = None, channel_id: str | None = None,
+              duration_ms: int | None = None) -> MusicVideo:  # fmt: skip
+    """The catalog row of a video (created once per source and reference), e.g. one Sonara Watch found on a channel."""
+    return _video_for(db, source_kind=source_kind, source_ref=source_ref, title=title, artist=artist, kind=kind,
+                      official=official, channel=channel, channel_id=channel_id, duration_ms=duration_ms)  # fmt: skip
+
+
 def link(db: Session, track_id: uuid.UUID, video: MusicVideo, *, status: str, confidence: float,
          same_recording: bool = False, actor: User | None = None) -> TrackVideoLink:  # fmt: skip
     row = db.get(TrackVideoLink, (track_id, video.id))
@@ -924,15 +932,18 @@ def update_preferences(db: Session, user: User, values: dict[str, Any]) -> Video
     return row
 
 
-def request_download(db: Session, user: User, video: MusicVideo) -> Any:
-    """Acquire a local copy of a YouTube video (only from sources an administrator authorized)."""
+def request_download(db: Session, user: User, video: MusicVideo, *, automatic: bool = False,
+                     origin: dict[str, object] | None = None) -> Any:  # fmt: skip
+    """Acquire a local copy of a YouTube video (only from sources an administrator authorized). ``automatic`` and
+    ``origin`` (Sonara Watch's video policies): an automation asks, see ``acquisition.request``."""
     from sonara.services import acquisition
 
     _require_enabled(db)
     if video.source_kind != "youtube":
         raise Conflict("Only YouTube videos can be downloaded.")
     return acquisition.request(db, user, f"https://www.youtube.com/watch?v={video.source_ref}", media="video",
-                               title_hint=video.title, artist_hint=video.artist)  # fmt: skip
+                               title_hint=video.title, artist_hint=video.artist, automatic=automatic,
+                               origin=origin)  # fmt: skip
 
 
 def auto_acquire(db: Session, *, limit: int = 20) -> int:

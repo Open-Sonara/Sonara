@@ -45,6 +45,10 @@ class SourceSubscription(UUIDPrimaryKey, Timestamps, Base):
     discovery_playlist_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("playlists.id", ondelete="SET NULL")
     )
+    # Phase 37 (Sonara Watch, migration 0073): where the acquisition behaviour was chosen. ``watch``: automatic
+    # acquisitions count against the shared acquisition limiter; ``subscription`` (every subscription before Watch)
+    # keeps the subscription's own behaviour.
+    acquisition_origin: Mapped[str] = mapped_column(String(16), nullable=False, server_default="subscription")
 
     __table_args__ = (
         Index(
@@ -66,6 +70,7 @@ class SourceSubscription(UUIDPrimaryKey, Timestamps, Base):
         ),
         CheckConstraint("removal_policy IN ('keep', 'unlink')", name="removal_policy"),
         CheckConstraint("max_entries BETWEEN 1 AND 5000", name="max_entries"),
+        CheckConstraint("acquisition_origin IN ('subscription', 'watch')", name="acquisition_origin"),
     )
 
 
@@ -113,6 +118,12 @@ class SubscriptionEntry(UUIDPrimaryKey, Base):
     metadata_changed_at: Mapped[datetime | None]
     replaced_by_item_id: Mapped[str | None] = mapped_column(String(200))
     available_at: Mapped[datetime | None]
+    # Phase 37 (migration 0073): the entry's slot in the subscription's separate discovery playlist, and when it was
+    # added to the owner's own playlist the subscription syncs into (never added there again after that)
+    discovery_entry_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("playlist_entries.id", ondelete="SET NULL")
+    )
+    synced_at: Mapped[datetime | None]
 
     __table_args__ = (
         Index("uq_subscription_entries_item", "subscription_id", "item_id", unique=True),
