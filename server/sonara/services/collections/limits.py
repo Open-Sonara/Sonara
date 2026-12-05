@@ -14,6 +14,11 @@ wishlist entry (Discover's rules, automatic originals and reverse discovery). Jo
 The limiter applies to other automations (Flow, Discover's policies) only while an administrator has Collections'
 automatic acquisition on (``collections.auto_acquire_enabled``): a server that doesn't use Collections keeps exactly
 its previous limits (Flow's ``daily_acquisitions``, Discover's own caps and storage quota).
+
+Phase 36 (QD12): automatic quality upgrades (download jobs whose ``origin`` kind is :data:`QUALITY_KIND` with
+``automatic`` true) always count and are always checked, whatever Collections' switch says; their own switch is
+``quality.auto_upgrade_enabled`` (off). Downloads in flight for Collections and for quality upgrades share the
+concurrency limit (:data:`SHARED_KINDS`).
 """
 
 from __future__ import annotations
@@ -46,6 +51,10 @@ WEEK = timedelta(days=7)
 SHORT_WAIT = timedelta(minutes=15)
 STORAGE_WAIT = timedelta(hours=6)
 ACTIVE_STATES = ("queued", "resolving", "downloading", "verifying", "importing", "paused")
+# Phase 36: download jobs of quality upgrades (``origin.kind``, the same as ``quality.upgrade.ORIGIN_KIND``)
+QUALITY_KIND = "quality_upgrade"
+# origin kinds whose downloads in flight share ``max_concurrent_acquisitions``
+SHARED_KINDS = ("collection", QUALITY_KIND)
 _CATALOG_KEY = "collections:catalog:{day}"
 
 
@@ -263,15 +272,16 @@ def storage_room(db: Session, *, collection_id: uuid.UUID | None = None) -> Room
     return None
 
 
-def concurrency_room(db: Session) -> Room | None:
-    """Collections' downloads in progress at most ``max_concurrent_acquisitions`` (None: room for one more)."""
+def concurrency_room(db: Session, *, kinds: tuple[str, ...] = SHARED_KINDS) -> Room | None:
+    """Downloads in progress for Collections and quality upgrades (``kinds``) at most ``max_concurrent_acquisitions``
+    (None: room for one more)."""
     cfg = settings(db)
     running = int(db.scalar(select(func.count()).select_from(DownloadJob).where(
-        DownloadJob.state.in_(ACTIVE_STATES), DownloadJob.origin["kind"].astext == "collection")) or 0)  # fmt: skip
+        DownloadJob.state.in_(ACTIVE_STATES), DownloadJob.origin["kind"].astext.in_(kinds))) or 0)  # fmt: skip
     if running >= cfg.max_concurrent_acquisitions:
         return Room(0, "concurrent_acquisitions", _iso(utcnow() + SHORT_WAIT), "server", running,
                     cfg.max_concurrent_acquisitions,
-                    f"{running} acquisitions for collections are already on their way.")  # fmt: skip
+                    f"{running} automatic acquisitions are already on their way.")  # fmt: skip
     return Room(cfg.max_concurrent_acquisitions - running)
 
 
@@ -336,15 +346,30 @@ def version_room(db: Session, user_id: uuid.UUID, missing: MissingRecording) -> 
     return None
 
 
-def automatic_problem(db: Session, user_id: uuid.UUID | None) -> str | None:
+def automatic_problem(db: Session, user_id: uuid.UUID | None, *, kind: str | None = None) -> str | None:
     """For other automations (Sonara Flow, Discover's automatic acquisitions): why the shared limiter refuses one
     more automatic acquisition for this person now, or None. Only while Collections' automatic acquisition is on
-    (otherwise the server keeps its earlier limits)."""
-    cfg = settings(db)
-    if not (cfg.enabled and cfg.auto_acquire_enabled):
-        return None
+    (otherwise the server keeps its earlier limits), except for automatic quality upgrades (``kind`` is
+    :data:`QUALITY_KIND`), which are always checked (QD12)."""
+    if kind != QUALITY_KIND:
+        cfg = settings(db)
+        if not (cfg.enabled and cfg.auto_acquire_enabled):
+            return None
     room = count_room(db, user_id=user_id)
     return room.message if room.allowed <= 0 else None
+
+
+def automatic_upgrade_room(db: Session) -> Room:
+    """Phase 36: whether Sonara may start one more automatic quality upgrade download now: the shared day and week
+    count limits (server-wide; an automatic upgrade has no person) and the shared concurrency limit. Checked whatever
+    Collections' switch says; ``quality.auto_upgrade_enabled`` is the upgrades' own switch."""
+    counted = count_room(db, user_id=None)
+    if counted.allowed <= 0:
+        return counted
+    running = concurrency_room(db)
+    if running is not None and running.allowed <= 0:
+        return running
+    return Room(min(counted.allowed, running.allowed) if running is not None else counted.allowed)
 
 
 def video_room(db: Session) -> Room | None:

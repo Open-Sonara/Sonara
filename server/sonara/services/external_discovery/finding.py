@@ -7,6 +7,11 @@ an administrator's grant covers it (the provider, its channel or creator, or the
 ``acquisition.authorization``) *and* the service's own rule allows downloading it (a Jamendo artist allowing
 downloads, an archive item with an open license, a SoundCloud track its artist made downloadable). Unauthorized hits
 are kept as alternatives an administrator could authorize; they are never acquired.
+
+Every hit carries ``claims`` (Phase 36): what the service says about the file it would deliver, normalized by
+:func:`sonara.services.quality.claims.normalize` (codec, bitrate, sample rate … as *claimed*; catalog availability is
+never a quality claim). YouTube's search results say nothing about formats, so their claims hold only the provider
+until Sonara Quality describes the top ones within its own search budget.
 """
 
 from __future__ import annotations
@@ -38,11 +43,19 @@ def _authorized(db: Session, ref: SourceRef, channel_id: str | None, any_source:
     return any_source or acquisition.authorization(db, ref, channel_id=channel_id) is not None
 
 
+def _claims(provider: str, raw: dict[str, Any] | None) -> dict[str, Any]:
+    from sonara.services.quality.claims import normalize
+
+    return normalize(raw or {}, provider=provider)
+
+
 def _entry(ref: SourceRef, provider: str, name: str, *, title: str, artist: str | None, channel: str | None,
-           duration_s: int | None, score: int, authorized: bool, note: str | None) -> dict[str, Any]:  # fmt: skip
+           duration_s: int | None, score: int, authorized: bool, note: str | None,
+           claims: dict[str, Any] | None = None) -> dict[str, Any]:  # fmt: skip
     return {"url": ref.canonical_url, "provider": provider, "provider_name": name, "title": title[:300],
             "artist": (artist or None) and artist[:300], "channel": (channel or None) and channel[:300],
-            "duration_s": duration_s, "score": score, "authorized": authorized, "note": note}  # fmt: skip
+            "duration_s": duration_s, "score": score, "authorized": authorized, "note": note,
+            "claims": claims if claims is not None else _claims(provider, None)}  # fmt: skip
 
 
 def _youtube(
@@ -90,7 +103,8 @@ def _jamendo(db: Session, wanted: matching.TrackRef, query: str) -> list[dict[st
                           channel=item.get("artist_name"), duration_s=track.duration_ms // 1000 if track.duration_ms else None,
                           score=score, authorized=allowed and granted,
                           note=None if allowed and granted else ("The artist doesn't allow downloads." if not allowed
-                                                                 else "Not authorized for acquisition.")))  # fmt: skip
+                                                                 else "Not authorized for acquisition."),
+                          claims=_claims("jamendo", item)))  # fmt: skip
     return out
 
 
@@ -116,7 +130,8 @@ def _soundcloud(db: Session, wanted: matching.TrackRef, query: str) -> list[dict
                           channel=user.get("username"), duration_s=track.duration_ms // 1000 if track.duration_ms else None,
                           score=score, authorized=allowed and granted,
                           note=None if allowed and granted else ("The artist hasn't made it downloadable." if not allowed
-                                                                 else "Not authorized for acquisition.")))  # fmt: skip
+                                                                 else "Not authorized for acquisition."),
+                          claims=_claims("soundcloud", item)))  # fmt: skip
     return out
 
 
@@ -149,7 +164,8 @@ def _archive(db: Session, wanted: matching.TrackRef, query: str) -> list[dict[st
                               duration_s=track.duration_ms // 1000 if track.duration_ms else None, score=score,
                               authorized=open_license and granted,
                               note=None if open_license and granted else ("No open license: listen-only." if not open_license
-                                                                          else "Not authorized for acquisition.")))  # fmt: skip
+                                                                          else "Not authorized for acquisition."),
+                              claims=_claims("internet_archive", f)))  # fmt: skip
     return out
 
 
@@ -172,11 +188,20 @@ def searchable(db: Session) -> list[str]:
     return out
 
 
+def rate_limited(exc: BaseException) -> bool:
+    """Whether a search failure is the service asking Sonara to slow down (HTTP 429), not an outage."""
+    text = str(exc).lower()
+    return "429" in text or "too many requests" in text or "rate limit" in text
+
+
 def find(db: Session, *, title: str, artists: list[str], album: str | None, duration_ms: int | None,
-         any_source: bool = False) -> tuple[list[dict[str, Any]], list[str]]:  # fmt: skip
+         any_source: bool = False, providers: list[str] | None = None,
+         report: dict[str, str] | None = None) -> tuple[list[dict[str, Any]], list[str]]:  # fmt: skip
     """Scored sources, authorized ones first, and the problems met on the way (a service down, …). With
     ``any_source`` (an administrator's own search) YouTube hits count as authorized; the other services keep their
-    own download rules."""
+    own download rules. ``providers`` limits the search to those of :func:`searchable` (Sonara Quality leaves out the
+    ones that asked it to slow down); ``report`` receives each searched provider's outcome: ``ok``, ``rate_limited``
+    (HTTP 429) or ``error``."""
     wanted = matching.TrackRef(title=title, artists=tuple(artists), album=album, duration_ms=duration_ms)
     query = f"{artists[0] if artists else ''} {title}".strip()
     found: list[dict[str, Any]] = []
@@ -188,6 +213,8 @@ def find(db: Session, *, title: str, artists: list[str], album: str | None, dura
         "internet_archive": _archive,
     }
     for provider in searchable(db):
+        if providers is not None and provider not in providers:
+            continue
         try:
             found += (
                 _youtube(db, wanted, query, any_source)
@@ -197,6 +224,11 @@ def find(db: Session, *, title: str, artists: list[str], album: str | None, dura
         except (AcquisitionError, ProviderError, InvalidSource, OSError) as exc:
             logger.info("source search failed", extra={"provider": provider, "reason": str(exc)})
             problems.append(f"{provider}: {exc}"[:200])
+            if report is not None:
+                report[provider] = "rate_limited" if rate_limited(exc) else "error"
+            continue
+        if report is not None:
+            report[provider] = "ok"
     found = [c for c in found if int(c["score"]) >= MIN_SCORE]
     found.sort(key=lambda c: (not c["authorized"], -int(c["score"])))
     unique: dict[str, dict[str, Any]] = {}

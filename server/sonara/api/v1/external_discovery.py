@@ -388,6 +388,11 @@ class SourceCandidateOut(Schema):
         description="Acquiring it would be allowed (a grant covers it and the service allows it)."
     )
     note: str | None
+    claims: dict[str, Any] = Field(
+        default_factory=dict,
+        description="What the source claims about the file it would deliver (Sonara Quality's normalized claims: "
+        "codec, bitrate, lossless …; labelled claimed until a download is measured). Older entries have none.",
+    )
 
 
 class WishlistOut(Schema):
