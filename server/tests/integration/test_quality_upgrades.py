@@ -645,6 +645,38 @@ def test_automatic_upgrades_are_off_by_default_and_share_the_limiter(world: dict
     assert approved.details["automatic"] is True and approved.actor_id is None
 
 
+def test_automatic_upgrades_the_monitor_retries_keep_the_workflow_origin(world: dict[str, Any], db: Session,
+                                                                         monkeypatch: pytest.MonkeyPatch) -> None:  # fmt: skip
+    """A workflow turned monitoring on (the entry keeps the step's origin); the upgrade the monitoring pass starts
+    later, once the shared limiter has room, carries that origin, so it stays inside the workflow's chain limits."""
+    stubs.install(monkeypatch)
+    calls = stubs.install_upgrade(monkeypatch)
+    track, admin = world["track"], world["admin"]
+    flow = {"execution_id": str(uuid.uuid4()), "workflow_id": str(uuid.uuid4()),
+            "correlation_id": str(uuid.uuid4()), "depth": 1, "ancestry": [], "test": False}  # fmt: skip
+    entry = watch.enable_monitoring(db, admin, track.id, mode="auto", origin=flow)
+    assert entry.origin == flow
+    candidate = QualityUpgradeCandidate(
+        track_id=track.id, source="provider", provider="internet_archive", source_key="internet_archive:track:nd/1",
+        url="https://archive.org/download/nd/night-drive.flac", title=TITLE, state="found",
+        claimed={"codec": "flac", "lossless": True},
+        improvement={"assessed": True, "eligible": True, "requires_approval": False, "shared": True},
+        match={"verdict": "same", "mastering": "same"},
+    )  # fmt: skip
+    db.add(candidate)
+    entry.deferred_reason = "budget"  # the limiter had no room when the search found it
+    db.commit()
+    _quality(db, auto_upgrade_enabled=True, monitoring_enabled=True)
+    summary = monitor.run(db)
+    db.commit()
+    assert summary["upgrades_started"] == 1 and len(calls) == 1, summary
+    assert calls[0]["user"] is None and calls[0]["origin"] == flow
+    job = db.get(QualityJob, calls[0]["job_id"])
+    assert job is not None and job.origin == flow
+    (approved,) = _history(db, "upgrade_approved")
+    assert approved.origin == flow
+
+
 def test_requests_without_acquisition_permission_never_download(app: Any, world: dict[str, Any], db: Session,
                                                                 monkeypatch: pytest.MonkeyPatch) -> None:  # fmt: skip
     stubs.install(monkeypatch)

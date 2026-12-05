@@ -262,6 +262,23 @@ def test_backoff_doubles_up_to_the_maximum() -> None:
     assert monitor.backoff(500, hours=24, max_days=30) == timedelta(days=30)
 
 
+def test_the_watchlist_reasons_are_what_sonara_produces() -> None:
+    """A damaged or suspected file is watched through its profile (below its desired tier), never under a reason of
+    its own: nothing produces "integrity" or "suspected_transcode", so nothing accepts or ranks them either."""
+    import uuid
+
+    from sonara.core.errors import ValidationFailed
+    from sonara.models.quality import WATCH_REASONS
+    from sonara.services.quality import watch
+
+    assert set(WATCH_REASONS) == set(watch.REASON_STRENGTH)
+    assert set(monitor.AUTOMATIC_REASONS) <= set(WATCH_REASONS)
+    for reason in ("integrity", "suspected_transcode"):
+        assert reason not in WATCH_REASONS
+        with pytest.raises(ValidationFailed):
+            watch.request(None, None, uuid.uuid4(), reason=reason)  # type: ignore[arg-type]
+
+
 def test_http_429_is_a_rate_limit_not_an_outage() -> None:
     assert finding.rate_limited(Unavailable("jamendo is busy (HTTP 429)"))
     assert finding.rate_limited(Exception("Temporary problem: HTTP Error 429: Too Many Requests"))

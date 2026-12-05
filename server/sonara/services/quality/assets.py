@@ -152,6 +152,8 @@ def _mark_dirty(db: Session, track_id: uuid.UUID) -> None:
 
 def _preferred_changed(db: Session, track_id: uuid.UUID, new: uuid.UUID | None, old: uuid.UUID | None,
                        reason: str) -> None:  # fmt: skip
+    if new == old:  # a pin on the file that already plays changes nothing that plays
+        return
     events.emit(db, "quality.preferred_changed", {"track_id": track_id, "audio_file_id": new,
                                                   "previous_audio_file_id": old, "reason": reason})  # fmt: skip
 

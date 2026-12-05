@@ -681,21 +681,23 @@ for _id, _label, _type, _key, _opts, _entity in (
 
 @_system_value("quality_searches_left")
 def _quality_searches_left(ctx: EvalContext) -> Any:
-    """Provider searches Sonara Quality's own budget still allows today (None while monitoring isn't built)."""
-    if ctx.db is None:
-        return None
+    """Provider searches Sonara Quality's own budget still allows today (None while monitoring isn't built, and for
+    owners without ``quality.use``, as for the track's quality fields)."""
     from sonara.services.quality import flow as quality_flow
 
+    if ctx.db is None or not quality_flow.visible_to(ctx.db, ctx.owner, None):
+        return None
     return quality_flow.searches_left(ctx.db)
 
 
 @_system_value("backup_room_bytes")
 def _backup_room(ctx: EvalContext) -> Any:
-    """Room left under the backup quota of replaced assets (None: no separate quota)."""
-    if ctx.db is None:
-        return None
+    """Room left under the backup quota of replaced assets (None: no separate quota, or an owner without
+    ``quality.use``)."""
     from sonara.services.quality import flow as quality_flow
 
+    if ctx.db is None or not quality_flow.visible_to(ctx.db, ctx.owner, None):
+        return None
     return quality_flow.backup_room_bytes(ctx.db)
 
 

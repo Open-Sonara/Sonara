@@ -11,7 +11,7 @@ import { useVersionTypes } from "@/components/versions/versions";
 import { collectionProfilesApi, collectionProfileKeys } from "@/lib/collections/flow";
 import { collectionKeys, collectionsApi } from "@/lib/collections/api";
 import { kindLabel } from "@/lib/collections/labels";
-import { qualityProfileHint, qualityProfileOptionKeys, qualityProfileOptionsApi } from "@/lib/quality/flow";
+import { flowQualityProfiles, qualityProfileHint, qualityProfileOptionKeys, qualityProfileOptionsApi } from "@/lib/quality/flow";
 import { storageApi, storageKeys } from "@/lib/storage/api";
 import { albumsApi, artistsApi, devicesApi, libraryApi, playlistsApi, rolesApi, searchApi, subscriptionsApi, tracksApi, webhooksApi } from "@/lib/api/endpoints";
 import { queryKeys } from "@/lib/api/query-keys";
@@ -81,7 +81,7 @@ export function useEntityLists(need: ReadonlySet<string>, catalog: FlowCatalog |
       storage_location: (locations.data?.items ?? []).map((l) => ({ value: l.id, label: l.name, hint: l.enabled ? `${l.tier} · ${l.provider.name}` : `${l.provider.name} · off` })),
       collection: (collectionsList.data?.items ?? []).map((c) => ({ value: c.id, label: c.name, hint: c.scope === "system" ? `${kindLabel(c.kind)} · for everyone` : kindLabel(c.kind) })),
       collection_profile: (profiles.data?.items ?? []).map((p) => ({ value: p.id, label: p.name, hint: p.scope === "system" ? "Server profile" : undefined })),
-      quality_profile: (qualityProfiles.data?.items ?? []).map((p) => ({ value: p.id, label: p.name, hint: qualityProfileHint(p) })),
+      quality_profile: flowQualityProfiles(qualityProfiles.data?.items ?? []).map((p) => ({ value: p.id, label: p.name, hint: qualityProfileHint(p) })),
       genre: flattenTree(buildGenreTree(genres.data?.items ?? [])).map((g) => ({ value: g.id, label: g.name, depth: g.depth - 1 })),
       mood: [
         ...(moods.data?.moods ?? []).map((m) => ({ value: m.id, label: m.name, group: "Moods" })),

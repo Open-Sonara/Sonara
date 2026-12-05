@@ -75,8 +75,11 @@ REQUIREMENT_QUALITY_STATES = ("preferred", "acceptable", "temporary", "below_qua
 # watchlist and candidates
 WATCH_STATUSES = ("active", "paused", "satisfied", "stopped", "exhausted")
 WATCH_ACTIVE = ("active", "paused")
-WATCH_REASONS = ("temporary_fallback", "below_target", "integrity", "suspected_transcode", "mastering", "requested",
-                 "collection", "flow")  # fmt: skip
+WATCH_REASONS = ("temporary_fallback", "below_target", "mastering", "requested", "collection", "flow")
+# the table's CHECK (migration 0067) also allows "integrity" and "suspected_transcode", which nothing produces: a
+# damaged or suspected file joins the watchlist through its profile (``integrity_min``, ``authenticity_min`` put it
+# below the desired tier), never on a heuristic of its own
+_WATCH_REASONS_ALLOWED = (*WATCH_REASONS, "integrity", "suspected_transcode")
 CANDIDATE_SOURCES = ("provider", "inbox", "library", "duplicate", "module")
 CANDIDATE_STATES = ("found", "excluded", "requested", "staged", "verified", "review", "approved", "promoting",
                     "promoted", "rejected", "failed", "expired")  # fmt: skip
@@ -291,7 +294,7 @@ class QualityWatch(UUIDPrimaryKey, Timestamps, Base):
 
     __table_args__ = (
         CheckConstraint(_in("status", WATCH_STATUSES), name="status"),
-        CheckConstraint(_in("reason", WATCH_REASONS), name="reason"),
+        CheckConstraint(_in("reason", _WATCH_REASONS_ALLOWED), name="reason"),
         Index("uq_quality_watchlist_track", "track_id", unique=True,
               postgresql_where=text("status IN ('active', 'paused')")),
         Index("ix_quality_watchlist_due", "status", "next_search_at"),

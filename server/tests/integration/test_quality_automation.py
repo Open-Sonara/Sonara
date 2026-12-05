@@ -23,6 +23,7 @@ from sonara.models import (
     CollectionHistory,
     CollectionRequirement,
     FlowExecution,
+    FlowStep,
     ListeningEvent,
     Notification,
     QualityHistory,
@@ -40,8 +41,15 @@ from sonara.services.quality import collections as qc
 from sonara.services.quality import digest, jobs, status
 from sonara.services.quality.base import QualityConflict
 from tests.helpers import ApiClient, complete_setup
-from tests.integration.flow_action_helpers import FLOW, build_library, dry_run, make_user, one_action
-from tests.integration.flow_helpers import create, drain, graph, node
+from tests.integration.flow_action_helpers import (
+    FLOW,
+    action_graph,
+    build_library,
+    dry_run,
+    make_user,
+    one_action,
+)
+from tests.integration.flow_helpers import create, drain, graph, node, run, steps
 
 pytestmark = pytest.mark.integration
 API = "/api/v1"
@@ -703,10 +711,12 @@ def test_asking_actions_delegate_and_keep_the_workflows_origin(admin: ApiClient,
         admin, dispatched, "action.quality.request_upgrade", profile_id=str(uuid.uuid4()), **_on(lib)
     )
     assert step["state"] == "failed" and step["error"]["code"] == "accepted_permanently"
-    monitored: list[str] = []
-    monkeypatch.setattr(watch, "enable_monitoring", lambda db, user, track_id, mode: monitored.append(mode))
+    monitored: list[tuple[str, Any]] = []
+    monkeypatch.setattr(watch, "enable_monitoring",
+                        lambda db, user, track_id, mode, origin: monitored.append((mode, origin)))  # fmt: skip
     step = one_action(admin, dispatched, "action.quality.monitor", **_on(lib))
-    assert step["output"]["monitoring"] == "manual" and monitored == ["manual"]
+    assert step["output"]["monitoring"] == "manual" and [mode for mode, _ in monitored] == ["manual"]
+    assert monitored[0][1]["workflow_id"] == step["workflow"]["id"]  # the entry keeps the step's origin
     # a report from the history, sent to the person it acts for
     db.add(QualityHistory(action="asset_replaced", verified=True, track_title="Song",
                           created_at=utcnow() - timedelta(hours=3)))  # fmt: skip
@@ -746,7 +756,7 @@ def test_shared_asset_actions_are_for_managers_in_system_workflows(admin: ApiCli
     step = one_action(admin, dispatched, "action.quality.assign_profile", scope="system", as_user=str(me.id),
                       profile_id=str(uuid.uuid4()), target="server")  # fmt: skip
     assert step["output"]["target"] == "server" and step["output"]["assignment_id"]
-    candidate = SimpleNamespace(id=uuid.uuid4(), track_id=_tid(lib, "Bravo"))
+    candidate = SimpleNamespace(id=uuid.uuid4(), track_id=_tid(lib, "Bravo"), source="provider")
     monkeypatch.setattr(candidates, "get", lambda db, user, candidate_id: candidate)
     monkeypatch.setattr(candidates, "approve", lambda db, user, c: SimpleNamespace(id=uuid.uuid4()))
     step = one_action(admin, dispatched, "action.quality.decide_candidate", scope="system", as_user=str(me.id),
@@ -770,6 +780,96 @@ def test_shared_asset_actions_are_for_managers_in_system_workflows(admin: ApiCli
     nodes = {n["type"]: n for n in sam.get(f"{FLOW}/nodes").json()["nodes"]}
     assert nodes["action.quality.backup"]["available"] is False
     assert nodes["action.quality.analyze"]["available"] is True
+
+
+def test_a_workflow_approving_a_download_counts_toward_its_downloads_per_day(
+    admin: ApiClient, db: Session, lib: dict[str, Any], dispatched: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Approving a candidate that downloads counts toward the workflow's downloads per day, like the acquisition
+    actions; approving a file already here and rejecting don't."""
+    from sonara.services.quality import candidates
+
+    me = _user(db)
+    bravo = _tid(lib, "Bravo")
+    found = {name: SimpleNamespace(id=uuid.uuid4(), track_id=bravo, source=source)
+             for name, source in (("first", "provider"), ("second", "module"), ("here", "library"))}  # fmt: skip
+    by_id = {str(c.id): c for c in found.values()}
+    approved: list[str] = []
+
+    def approve(db: Session, user: User, c: Any) -> Any:
+        approved.append(str(c.id))
+        return SimpleNamespace(id=uuid.uuid4())
+
+    monkeypatch.setattr(candidates, "get", lambda db, user, candidate_id: by_id[str(candidate_id)])
+    monkeypatch.setattr(candidates, "approve", approve)
+    monkeypatch.setattr(candidates, "reject", lambda db, user, c, *, permanently, reason: None)
+
+    def flow(decision: str) -> dict[str, Any]:
+        return create(admin, action_graph("action.quality.decide_candidate", decision=decision, as_user=str(me.id),
+                                          candidate_id="{{trigger.input.candidate}}"),
+                      scope="system", options={"daily_acquisitions": 1})  # fmt: skip
+
+    approving, rejecting = flow("approve"), flow("reject")
+    for name in ("here", "first"):  # a file already in the library doesn't count; the first download does
+        ex = run(admin, approving["id"], dispatched, input={"candidate": str(found[name].id)})
+        assert ex["state"] == "completed", ex
+    ex = run(admin, approving["id"], dispatched, input={"candidate": str(found["second"].id)})
+    act = steps(ex)["act"]
+    assert ex["state"] == "failed" and act["error"]["code"] == "limit_reached:daily_acquisitions"
+    assert approved == [str(found["here"].id), str(found["first"].id)]
+    for name in ("first", "second"):  # rejecting never counts
+        ex = run(admin, rejecting["id"], dispatched, input={"candidate": str(found[name].id)})
+        assert ex["state"] == "completed", ex
+    quotas = db.execute(select(FlowStep.quota, func.count()).where(FlowStep.node_type == "action.quality.decide_candidate",
+                                                                   FlowStep.state == "completed")
+                        .group_by(FlowStep.quota)).all()  # fmt: skip
+    assert dict(quotas) == {None: 3, "acquisition": 1}
+
+
+def test_backups_are_queued_and_a_failed_restore_fails_the_step(
+    admin: ApiClient, db: Session, lib: dict[str, Any], dispatched: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The action "Back up audio file" queues a backup job (a worker copies and verifies it, never the step's
+    transaction) and is refused at once without a backup location. "Restore previous audio file" with "Wait until it finishes" fails the
+    step when the restore fails, so the workflow doesn't go on as if the file had come back."""
+    from sqlalchemy import update
+
+    from sonara.models import AudioBackup
+    from sonara.services.flow import engine
+    from sonara.services.quality import backups, rollback
+    from tests.integration.flow_helpers import execution
+
+    step = one_action(admin, dispatched, "action.quality.backup", scope="system", **_on(lib))
+    assert step["state"] == "failed" and step["error"]["code"] == "no_backup_location", step
+    monkeypatch.setattr(backups, "_route", lambda db, audio: (SimpleNamespace(id=uuid.uuid4()), None))
+    step = one_action(admin, dispatched, "action.quality.backup", scope="system", **_on(lib))
+    assert step["state"] == "completed" and step["output"]["kind"] == "backup", step
+    job = db.get(QualityJob, uuid.UUID(step["output"]["quality_job_id"]))
+    assert job is not None and job.state == "queued" and job.track_id == _tid(lib, "Alpha")
+    assert job.origin["workflow_id"] == step["workflow"]["id"] and job.params["reason"] == "manual"
+    assert db.scalar(select(func.count()).select_from(AudioBackup)) == 0  # nothing copied inside the step
+
+    def start(db: Session, user: Any, *, track_id: uuid.UUID, backup_id: Any, retire_current: bool,
+              origin: Any) -> QualityJob:  # fmt: skip
+        return jobs.create(db, "rollback", user=user, track_id=track_id, origin=origin, enqueue=False)[0]
+
+    monkeypatch.setattr(rollback, "start", start)
+    wf = create(admin, action_graph("action.quality.restore", entity="track", wait=True, wait_timeout=3600),
+                scope="system")  # fmt: skip
+    ex = run(admin, wf["id"], dispatched, entity_type="track", entity_id=lib["tracks"]["Alpha"]["id"])
+    assert ex["state"] == "waiting", ex
+    restore = db.scalar(select(QualityJob).where(QualityJob.kind == "rollback"))
+    assert restore is not None
+    restore.state, restore.error = "failed", "The backup copy didn't match the file."
+    db.execute(update(FlowStep).where(FlowStep.execution_id == uuid.UUID(ex["id"]), FlowStep.state == "waiting")
+               .values(wake_at=utcnow() - timedelta(seconds=1)))  # fmt: skip
+    db.commit()
+    engine.wake_due()
+    drain(dispatched)
+    ex = execution(admin, ex["id"])
+    act = steps(ex)["act"]
+    assert ex["state"] == "failed" and act["error"]["code"] == "job_failed", act
+    assert "didn't match" in act["error"]["message"]
 
 
 def test_unbuilt_parts_fail_the_step_and_test_runs_simulate(admin: ApiClient, db: Session, lib: dict[str, Any],
@@ -833,7 +933,7 @@ def test_quality_entity_fields(
     alpha = _tid(lib, "Alpha")
     row = status.ensure(db, alpha)
     row.compliance, row.tier_key, row.tier_kind, row.temporary = "temporary", "lossy_high", "temporary", True
-    row.upgrade_available, row.monitoring = True, "manual"
+    row.upgrade_available, row.monitoring, row.dirty = True, "manual", False  # as QP's refresher left it
     candidate = QualityUpgradeCandidate(track_id=alpha, source="provider", source_key="x:2", state="found",
                                         claimed={"codec": "flac", "lossless": True},
                                         improvement={"eligible": True, "requires_approval": False})  # fmt: skip
@@ -866,6 +966,49 @@ def test_quality_entity_fields(
         assert Entities(db, sam).get("quality_candidate", candidate.id) is None
     finally:
         _restore(db, role, "quality.use")
+
+
+def test_quality_entity_assesses_a_new_or_changed_recording_first(admin: ApiClient, db: Session,
+                                                                   lib: dict[str, Any]) -> None:  # fmt: skip
+    """A workflow's conditions never judge a recording on a stale assessment: a track the housekeeping pass hasn't
+    assessed yet, or whose file changed since (dirty), is assessed first, as the track page does."""
+    from sonara.models import AudioFile, QualityProfileAssignment, RecordingQualityStatus
+    from sonara.services.quality import profiles
+
+    me = _user(db)
+    alpha = _tid(lib, "Alpha")
+    audio = db.scalar(select(AudioFile).where(AudioFile.track_id == alpha))
+    assert audio is not None
+    audio.codec, audio.bitrate_kbps, audio.lossless = "mp3", 128, False
+    db.commit()
+    # no profile applies: nothing to assess, nothing written
+    track = Entities(db, me).get("track", alpha)
+    assert track is not None and track["quality_compliance"] is None
+    assert db.get(RecordingQualityStatus, alpha) is None
+    ladder = [{"key": "lossless", "label": "Lossless", "kind": "preferred", "rules": [{"lossless": True}]},
+              {"key": "high", "label": "High lossy", "kind": "acceptable",
+               "rules": [{"codecs": ["mp3"], "min_bitrate_kbps": {"mp3": 256}}]},
+              {"key": "low", "label": "Low lossy", "kind": "temporary", "rules": [{"codecs": ["mp3"]}]}]  # fmt: skip
+    house = profiles.create(db, me, name="House", scope="system", settings={"tiers": ladder})
+    db.add(QualityProfileAssignment(profile_id=house.id, target_kind="server", target_id=None, priority=0))
+    db.commit()
+    # a new recording under a shared profile, before housekeeping ever saw it
+    track = Entities(db, me).get("track", alpha)
+    assert track is not None
+    assert (track["quality_compliance"], track["quality_tier"], track["temporary_fallback"],
+            track["quality_profile_id"]) == ("temporary", "low", True, str(house.id))  # fmt: skip
+    row = db.get(RecordingQualityStatus, alpha)
+    assert row is not None and row.dirty is False
+    # its file changed (QA marks it dirty): assessed again before the condition reads it
+    audio.bitrate_kbps = 320
+    status.mark_dirty(db, [alpha])
+    db.commit()
+    track = Entities(db, me).get("track", alpha)
+    assert track is not None
+    assert (track["quality_compliance"], track["quality_tier"], track["temporary_fallback"]) == (
+        "acceptable", "high", False)  # fmt: skip
+    db.expire_all()
+    assert db.get(RecordingQualityStatus, alpha).dirty is False  # type: ignore[union-attr]
 
 
 # --- Rewind --------------------------------------------------------------------------------------------------------

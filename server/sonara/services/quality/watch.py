@@ -34,8 +34,8 @@ if TYPE_CHECKING:
     from sonara.models import QualityWatch, RecordingQualityStatus, Track, User
 
 # which request wins when a recording is asked for twice (the stronger reason is kept)
-REASON_STRENGTH = {"requested": 7, "collection": 6, "flow": 5, "integrity": 4, "suspected_transcode": 3,
-                   "mastering": 3, "temporary_fallback": 2, "below_target": 1}  # fmt: skip
+REASON_STRENGTH = {"requested": 6, "collection": 5, "flow": 4, "mastering": 3, "temporary_fallback": 2,
+                   "below_target": 1}  # fmt: skip
 MODES = ("manual", "auto")
 # entries a person ended: a temporary fallback doesn't put them back on its own
 _PERSON_STOPPED = ("disabled", "accepted", "person")
@@ -175,9 +175,10 @@ def fallback_acquired(db: Session, track_id: uuid.UUID, *, collection_id: uuid.U
     return None
 
 
-def enable_monitoring(db: Session, user: User, track_id: uuid.UUID, *, mode: str = "manual") -> QualityWatch:
+def enable_monitoring(db: Session, user: User, track_id: uuid.UUID, *, mode: str = "manual",
+                      origin: dict[str, Any] | None = None) -> QualityWatch:  # fmt: skip
     """Monitoring on for a recording (``recording_quality_status.monitoring`` = ``mode``, an active entry); history
-    ``monitoring_changed``."""
+    ``monitoring_changed``. ``origin``: a Sonara Flow step's, kept on the entry like :func:`request` does."""
     from sonara.services.quality import events, history, status
 
     if mode not in MODES:
@@ -192,10 +193,10 @@ def enable_monitoring(db: Session, user: User, track_id: uuid.UUID, *, mode: str
                               details={"reason": "accepted_permanently"})  # fmt: skip
     only = _request_only(db, user, None, None)
     entry, created = _entry(db, user, track_id, reason="requested", collection_id=None, profile_id=None,
-                            target_tier_rank=None, origin=None, request_only=only)  # fmt: skip
+                            target_tier_rank=None, origin=origin, request_only=only)  # fmt: skip
     previous = row.monitoring
     row.monitoring = mode
-    history.record(db, "monitoring_changed", track=track, actor=user,
+    history.record(db, "monitoring_changed", track=track, actor=user, origin=origin,
                    details={"mode": mode, "previous": previous, "watch_id": entry.id, "created": created})  # fmt: skip
     db.flush()
     events.status_changed(db, [track_id])

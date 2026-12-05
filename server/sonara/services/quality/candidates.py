@@ -630,15 +630,15 @@ def auto_upgrade(db: Session, entry: QualityWatch) -> str | None:
     if room.allowed <= 0:
         entry.deferred_reason = "budget"
         return "deferred"
-    try:
-        job = upgrade.start(db, best, user=None)
+    try:  # the entry's origin: an upgrade a workflow's request led to stays inside that workflow's chain
+        job = upgrade.start(db, best, user=None, origin=entry.origin)
     except NotSupported:
         entry.deferred_reason = None
         return "not_supported"
     except QualityConflict:
         return "busy"
     entry.deferred_reason = None
-    history.record(db, "upgrade_approved", track=entry.track_id,
+    history.record(db, "upgrade_approved", track=entry.track_id, origin=entry.origin,
                    details={"candidate_id": best.id, "quality_job_id": job.id, "automatic": True})  # fmt: skip
     return "started"
 

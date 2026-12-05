@@ -158,6 +158,45 @@ def test_a_shared_profile_with_monitoring_watches_what_is_below_its_desired_tier
     assert _pass(db)["profile_watched"] == 1 and _entry(db, below) is not None
 
 
+def test_the_hourly_pass_starts_on_an_empty_watchlist(home: dict[str, Any], db: Session) -> None:
+    """The ``quality.monitor`` schedule's guard: an empty watchlist doesn't keep a profile that looks for upgrades, or
+    a temporary fallback, from being watched; officials assigned nowhere, a profile that doesn't look and a profile
+    waiting for review don't start it."""
+    from sonara.worker import tasks_quality as tasks
+
+    profiles.ensure_official(db)  # Strict and Flexible Audiophile look for upgrades, but govern nothing here
+    below = _song(home, db, "Night Drive")  # acceptable, below the desired lossless tier
+    house = _house(home, db)  # monitoring off
+    _assess(db, below)
+    assert db.scalar(select(QualityWatch.id)) is None
+    assert tasks.monitor.run() == {"skipped": "nothing_to_do"}
+    _change(home, db, house, monitoring={"enabled": True})
+    house.needs_review = True  # an imported profile nobody reviewed yet doesn't drive monitoring
+    db.commit()
+    assert tasks.monitor.run() == {"skipped": "nothing_to_do"}
+    house.needs_review = False
+    db.commit()
+    summary = tasks.monitor.run()
+    assert summary["profile_watched"] == 1 and summary["queued"] == 1, summary
+    assert _entry(db, below) is not None
+
+    # a temporary fallback under a profile that doesn't look for upgrades
+    watch.stop(db, _entry(db, below), "person")  # type: ignore[arg-type]
+    _change(home, db, house, monitoring={"enabled": False})
+    low = _song(home, db, "Morning Light", bitrate=128)
+    _assess(db, low)
+    assert status.get(db, low.id).compliance == "temporary"  # type: ignore[union-attr]
+    assert db.scalar(select(QualityWatch.id).where(QualityWatch.status == "active")) is None
+    summary = tasks.monitor.run()
+    assert summary["fallbacks_watched"] == 1, summary
+    assert _entry(db, low) is not None and _entry(db, low).reason == "temporary_fallback"  # type: ignore[union-attr]
+    # accepted permanently: nothing left to start the pass
+    watch.stop(db, _entry(db, low), "accepted")  # type: ignore[arg-type]
+    status.get(db, low.id).accepted_permanently = True  # type: ignore[union-attr]
+    db.commit()
+    assert tasks.monitor.run() == {"skipped": "nothing_to_do"}
+
+
 def test_a_personal_profile_never_creates_shared_entries(home: dict[str, Any], db: Session) -> None:
     song = _song(home, db, "Night Drive")
     mine = profiles.create(db, home["admin"], name="Mine", scope="personal",

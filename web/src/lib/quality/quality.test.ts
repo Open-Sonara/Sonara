@@ -7,7 +7,7 @@ import { PERMISSIONS } from "@/lib/api/types";
 import { notificationTarget } from "@/lib/notifications/notifications";
 import { appliedLink, TEMPLATE_KINDS, TEMPLATE_PERMISSIONS, templateKindLabel } from "@/lib/templates/templates";
 import { qualityJobsApi, qualityKeys, qualityQuery } from "./api";
-import { qualityProfileHint, qualityProfileOptionKeys, qualityProfileOptionsApi } from "./flow";
+import { flowQualityProfiles, qualityProfileHint, qualityProfileOptionKeys, qualityProfileOptionsApi } from "./flow";
 import { activeQualitySection, BUILT_PAGES, canUseQuality, QUALITY_SECTIONS, type QualityPageKey, visibleSections } from "./nav";
 import { qualityEventHandler, staleKeys } from "./realtime";
 import { QUALITY_JOB_ACTIVE, QUALITY_JOB_STATES, QUALITY_REALTIME_EVENTS } from "./types";
@@ -88,6 +88,15 @@ describe("quality client", () => {
     expect(qualityProfileHint({ scope: "system", official_key: "lossless_preferred" })).toBe("Official");
     expect(qualityProfileHint({ scope: "system", official_key: null })).toBe("Server profile");
     expect(qualityProfileHint({ scope: "personal", official_key: null })).toBeUndefined();
+  });
+
+  it("offers only shared profiles in the Flow picker (what Set quality profile accepts)", () => {
+    const items = [
+      { id: "a", scope: "system" as const },
+      { id: "b", scope: "personal" as const },
+      { id: "c", scope: "system" as const },
+    ];
+    expect(flowQualityProfiles(items).map((p) => p.id)).toEqual(["a", "c"]);
   });
 });
 

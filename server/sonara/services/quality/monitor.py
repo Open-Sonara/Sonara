@@ -18,10 +18,10 @@ shared profile with monitoring on governs and that are below their desired tier 
 ``below_target``; under ``preferred_mastering`` also recordings at the target whose current file is known to be
 another mastering than the pinned or preferred one, reason ``mastering``), read from QP's assessed status rows (one
 indexed query, no per-playback work). Entries a profile added stop again (``profile_monitoring_off``) once their
-profile no longer monitors them; under ``never`` the entries Sonara added on its own (profile, temporary fallback,
-integrity, suspected transcode) stop (``profile_never``) and temporary fallbacks don't join. Entries people asked
-for (a person, a collection, a workflow) stay. Recordings whose last entry a person ended or that were searched as
-often as allowed aren't put back on their own.
+profile no longer monitors them; under ``never`` the entries Sonara added on its own (profile, temporary fallback)
+stop (``profile_never``) and temporary fallbacks don't join. Entries people asked for (a person, a collection, a
+workflow) stay. Recordings whose last entry a person ended or that were searched as often as allowed aren't put
+back on their own.
 """
 
 from __future__ import annotations
@@ -53,7 +53,7 @@ MASTERING_SWEEP = 50
 # reasons of entries a shared profile adds on its own (stopped again when the profile stops monitoring)
 PROFILE_REASONS = ("below_target", "mastering")
 # reasons of entries Sonara adds on its own (stopped under a profile that never monitors)
-AUTOMATIC_REASONS = ("below_target", "mastering", "temporary_fallback", "integrity", "suspected_transcode")
+AUTOMATIC_REASONS = ("below_target", "mastering", "temporary_fallback")
 
 
 def _day_start(now: datetime) -> datetime:
