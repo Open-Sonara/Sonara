@@ -40,8 +40,10 @@ def watch_video_action(
 def watch_external_playlists(
     db: DB, user: Importer, limit: Limit = DEFAULT, cursor: Cursor = None
 ) -> dict[str, Any]:
-    """Your external playlist subscriptions with their last changes."""
-    return out(playlists.list_watched(db, user, limit=limit, cursor=cursor))  # type: ignore[no-any-return]
+    """Your external playlist subscriptions with their last changes, and ``watched: {count, maximum}`` (the ones Watch
+    acts on, against ``watch.max_monitored_playlists_per_user``)."""
+    page = out(playlists.list_watched(db, user, limit=limit, cursor=cursor))
+    return {**page, "watched": playlists.usage(db, user)}
 
 
 @router.patch("/playlists/external/{subscription_id}")

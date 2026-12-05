@@ -15,7 +15,8 @@ import { ErrorState, ListSkeleton } from "@/components/ui/states";
 import { errorMessage } from "@/lib/api/errors";
 import { hasPermission } from "@/lib/auth/permissions";
 import { useCurrentUser } from "@/lib/auth/auth-provider";
-import { sourcesApi, sourcesKeys } from "@/lib/watch/sources";
+import { watchServerSettingsApi, watchServerSettingsKey } from "@/lib/watch/server-settings";
+import { sourcesKeys } from "@/lib/watch/sources";
 import { TARGET_KIND_LABELS } from "@/lib/watch/types";
 import { useTargetKinds } from "../sources/shared";
 import type { WatchSettingsPart, WatchSettingsPartProps } from "./types";
@@ -46,18 +47,15 @@ export function sourceSettingsProblem(values: Record<string, string>): string | 
 
 function ServerLimits() {
   const queryClient = useQueryClient();
-  const current = useQuery({ queryKey: sourcesKeys.server, queryFn: sourcesApi.serverSettings });
+  const current = useQuery({ queryKey: watchServerSettingsKey, queryFn: watchServerSettingsApi.get });
   const [values, setValues] = useState<Record<string, string> | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const shown = values ?? Object.fromEntries(SOURCE_SETTINGS.map((s) => [s.key, String(current.data?.[s.key] ?? "")]));
   const save = useMutation({
-    mutationFn: async () => {
-      const latest = await sourcesApi.serverSettings(); // the whole group: other parts' keys stay as they are
-      const changes = Object.fromEntries(SOURCE_SETTINGS.map((s) => [s.key, Number(shown[s.key])]));
-      return sourcesApi.saveServerSettings({ ...latest, ...changes });
-    },
+    // Read fresh, merge these keys, write the whole group: other sections' keys stay as they are.
+    mutationFn: () => watchServerSettingsApi.save(Object.fromEntries(SOURCE_SETTINGS.map((s) => [s.key, Number(shown[s.key])]))),
     onSuccess: (saved) => {
-      queryClient.setQueryData(sourcesKeys.server, saved);
+      queryClient.setQueryData(watchServerSettingsKey, saved);
       void queryClient.invalidateQueries({ queryKey: sourcesKeys.kinds });
       setValues(null);
       toast.success("Saved. A lower limit pauses the newest targets over it at the next pass; nothing is deleted.");

@@ -33,7 +33,8 @@ vi.mock("@/lib/api/client", () => {
     (method: string) =>
     (path: string, bodyOrOptions?: unknown) => {
       calls.push({ method, path, body: method === "get" || method === "delete" ? undefined : bodyOrOptions });
-      return Promise.resolve({});
+      // The settings group as it is on the server when a save reads it again.
+      return Promise.resolve(method === "get" && path === "/settings/watch" ? { calendar_feeds_enabled: true, other_key: 3 } : {});
     };
   return { api: { get: record("get"), post: record("post"), put: record("put"), patch: record("patch"), delete: record("delete") } };
 });
@@ -87,7 +88,7 @@ describe("notify client", () => {
     await notifyApi.revokeFeed(ID);
     await notifyApi.digest();
     await notifyApi.setDigest(null);
-    await notifyApi.saveServerSettings({ calendar_feeds_enabled: true, other_key: 3 }, { max_calendar_feeds_per_user: 2 });
+    await notifyApi.saveServerSettings({ max_calendar_feeds_per_user: 2 });
     expect(calls).toEqual([
       { method: "get", path: `/watch/upcoming?days=365&artist_id=${ID}&primary_type=album&primary_type=ep&confirmed=false`, body: undefined },
       { method: "get", path: "/watch/calendar?start=2027-03-01&end=2027-03-31&followed=true&videos=true", body: undefined },
@@ -101,7 +102,8 @@ describe("notify client", () => {
       { method: "delete", path: `/watch/calendar-feeds/${ID}`, body: undefined },
       { method: "get", path: "/watch/digest", body: undefined },
       { method: "put", path: "/watch/digest", body: { frequency: null } },
-      // The settings group is replaced whole: the change is merged into what was read.
+      // The settings group is replaced whole: the save reads it again and merges the change into what's there now.
+      { method: "get", path: "/settings/watch", body: undefined },
       { method: "put", path: "/settings/watch", body: { calendar_feeds_enabled: true, other_key: 3, max_calendar_feeds_per_user: 2 } },
     ]);
   });
@@ -112,7 +114,9 @@ describe("notify client", () => {
     expect(notifyKeys.reminders()).toEqual(["watch", "reminders", {}]);
     expect(notifyKeys.feeds).toEqual(["watch", "calendar", "feeds"]);
     expect(notifyKeys.releaseForAlbum(ID)).toEqual(["watch", "releases", "album", ID]);
-    for (const key of [notifyKeys.digest, notifyKeys.server]) expect(key[0]).toBe("watch");
+    expect(notifyKeys.digest[0]).toBe("watch");
+    // The server's settings group shares one key with every other section of the Watch settings page.
+    expect(notifyKeys.server).toEqual(["settings", "watch"]);
   });
 });
 

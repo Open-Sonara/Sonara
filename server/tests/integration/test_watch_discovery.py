@@ -364,9 +364,10 @@ def test_refresh_periods_and_the_radar_pass(db: Session, client: TestClient, mon
     own.refreshed_at = datetime.now(UTC) - timedelta(hours=49)
     db.commit()
     assert own.playlist_id in set(db.scalars(select(SmartPlaylist.playlist_id).where(smart.due_clause())))
-    # turning Radar off in the preferences: the pass keeps the playlist as an ordinary smart playlist
+    # turning Radar off in the preferences keeps the playlist as an ordinary smart playlist at once (and the pass
+    # finds nothing left to release)
     admin.put(f"{API}/watch/preferences", json={"radar": {"enabled": False}})
-    assert radar.run_due(db)["released"] == 1
+    assert radar.run_due(db)["released"] == 0
     db.commit()
     db.expire_all()
     kept = db.get(SmartPlaylist, playlist_id)

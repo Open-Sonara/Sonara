@@ -235,6 +235,7 @@ export function ExternalPlaylistsPage() {
     return <EmptyState icon={ListMusic} title="External playlists need another permission" description="Following external playlists needs the “Import playlists” permission (imports.create). Ask an administrator to add it to your role." />;
   }
   const playlists = list.data?.pages.flatMap((p) => p.items) ?? [];
+  const watched = list.data?.pages[0]?.watched;
   return (
     <div className="grid gap-4" data-testid="watch-playlists">
       <p className="max-w-prose text-sm text-muted-foreground">
@@ -255,6 +256,12 @@ export function ExternalPlaylistsPage() {
         <EmptyState icon={ListMusic} title="You don’t follow any playlists yet" description="Subscribe to a YouTube, Spotify, Deezer or TIDAL playlist or a feed under Imports, Subscriptions; it appears here." />
       ) : (
         <>
+          {watched && (
+            <p className={watched.count >= watched.maximum ? "text-sm" : "text-sm text-muted-foreground"} data-testid="watch-playlists-usage">
+              Watch acts on {watched.count.toLocaleString("en-US")} of at most {watched.maximum.toLocaleString("en-US")} playlists (with notifications, a playlist of new finds, or the wishlist or downloads chosen in Watch).
+              {watched.count >= watched.maximum && " You’re at the limit: to turn these on for another playlist, turn them off on one of these first."}
+            </p>
+          )}
           <ul className="grid gap-3" aria-label="External playlists">
             {playlists.map((p) => (
               <PlaylistCard key={p.subscription_id} playlist={p} />

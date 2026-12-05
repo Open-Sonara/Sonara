@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { SyncRun } from "@/lib/api/types";
 import {
+  ACQUISITION_INFO,
   SUB_ENTRY_STATUS,
   countsSummary,
   describeCron,
@@ -76,6 +77,9 @@ describe("statuses and sync runs", () => {
   it("words entry statuses", () => {
     expect(SUB_ENTRY_STATUS.awaiting_approval.label).toBe("Waiting for approval");
     expect(SUB_ENTRY_STATUS.removed.label).toBe("Removed from the source");
+    // Sonara Watch's wishlist mode and status have plain words, not raw values.
+    expect(SUB_ENTRY_STATUS.wishlisted.label).toBe("On your wishlist");
+    expect(ACQUISITION_INFO.wishlist.label).toBe("Add to my wishlist");
   });
 
   it("summarises counts and runs", () => {
@@ -84,6 +88,8 @@ describe("statuses and sync runs", () => {
     expect(syncRunSummary(run({ added: 3, removed: 1, queued: 2 }))).toBe("3 added · 1 removed · 2 queued for download");
     expect(syncRunSummary(run())).toBe("No changes");
     expect(syncRunSummary(run({ matched: 2, videos_linked: 12 }))).toBe("2 matched · 12 videos linked");
+    expect(countsSummary({ matched: 4, wishlisted: 2 })).toBe("4 in library · 2 on your wishlist");
+    expect(syncRunSummary(run({ metadata_changed: 2, replaced: 1, newly_available: 3 }))).toBe("2 changed at the source · 1 replaced · 3 available again");
     expect(syncRunSummary(run({ state: "failed" }))).toBe("—");
     expect(syncRunSummary(run({ state: "running" }))).toBe("Checking the source…");
   });

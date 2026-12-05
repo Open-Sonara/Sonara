@@ -158,7 +158,7 @@ function DayItems({ day, reminders }: { day: CalendarDay; reminders: ReturnType<
           <Film className="size-4 text-muted-foreground" aria-hidden />
           <span className="min-w-0 truncate">
             Music video found: {v.title}
-            {v.artist_name ? ` · ${v.artist_name}` : ""}
+            {v.channel ? ` · ${v.channel}` : ""}
           </span>
         </li>
       ))}
@@ -280,7 +280,6 @@ function MonthGrid({
                   data-day={d}
                   tabIndex={d === visibleFocus ? 0 : -1}
                   aria-selected={d === selected}
-                  aria-label={label}
                   onClick={() => {
                     setFocusDay(d);
                     onSelect(d);
@@ -292,6 +291,10 @@ function MonthGrid({
                     d === selected && "border-primary",
                   )}
                 >
+                  {/* The cell's name comes from this text, not aria-label: the visible number and titles (hidden from
+                      assistive technology) aren't a contiguous part of the full sentence, which axe's
+                      label-content-name-mismatch requires of an aria-label. */}
+                  <span className="sr-only">{label}</span>
                   <span className={cn("inline-grid size-6 place-items-center rounded-full text-xs tabular-nums", d === today && "bg-primary font-semibold text-primary-foreground")} aria-hidden>
                     {Number(d.slice(8, 10))}
                   </span>

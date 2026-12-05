@@ -130,10 +130,11 @@ function SettingsEditor({ sub }: { sub: Subscription }) {
   const canAcquire = hasPermission(user, "acquisition.request");
   const [state, setState] = useState<SubscriptionFormState>(() => formStateFrom(sub));
   const [errors, setErrors] = useState<Record<string, string>>({});
-  const original = JSON.stringify(settingsBody(formStateFrom(sub), canAcquire));
-  const dirty = JSON.stringify(settingsBody(state, canAcquire)) !== original;
+  // The missing-tracks mode is sent only when it changed (see settingsBody).
+  const original = JSON.stringify(settingsBody(formStateFrom(sub), canAcquire, sub.acquisition_mode));
+  const dirty = JSON.stringify(settingsBody(state, canAcquire, sub.acquisition_mode)) !== original;
   const save = useMutation({
-    mutationFn: () => subscriptionsApi.update(sub.id, { ...settingsBody(state, canAcquire), name: state.name.trim() || sub.name }),
+    mutationFn: () => subscriptionsApi.update(sub.id, { ...settingsBody(state, canAcquire, sub.acquisition_mode), name: state.name.trim() || sub.name }),
     onSuccess: (updated) => {
       queryClient.setQueryData(queryKeys.subscription(sub.id), updated);
       void queryClient.invalidateQueries({ queryKey: queryKeys.subscriptions });

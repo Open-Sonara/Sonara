@@ -347,7 +347,9 @@ def test_default_schedule_apply_to_all_and_sync_all(
 ) -> None:
     admin: ApiClient = setup["admin"]
     set_source(catalog, V1, V2)
-    assert admin.get("/api/v1/subscriptions/defaults").json() == {"schedule": "daily", "cron": None}
+    # (no monitoring profile with playlist behaviours chosen: nothing more for new subscriptions)
+    assert admin.get("/api/v1/subscriptions/defaults").json() == {"schedule": "daily", "cron": None, "behaviours": [],
+                                                                  "acquisition_mode": None}  # fmt: skip
     first = subscribe(admin)
     assert first["schedule"] == "daily"
     # A default for new subscriptions (Settings → Subscriptions); custom needs a cron expression.

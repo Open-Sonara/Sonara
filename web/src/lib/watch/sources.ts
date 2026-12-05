@@ -174,9 +174,6 @@ export const sourcesApi = {
   matches: (id: UUID, q: { limit?: number; cursor?: string | null } = {}) => api.get<WatchPage<ChangeEventView>>(`/watch/targets/${enc(id)}/matches${watchQuery(q)}`),
   labels: (q: string, signal?: AbortSignal) => api.get<{ items: LabelHit[] }>(`/watch/labels/search${watchQuery({ q, limit: 10 })}`, { signal }),
   activity: (artistId: UUID) => api.get<ArtistActivity>(`/watch/artist-activity${watchQuery({ artist_id: artistId })}`),
-  /** The server's `watch` settings group (acquisition.manage): read whole, written whole. */
-  serverSettings: () => api.get<Record<string, unknown>>("/settings/watch"),
-  saveServerSettings: (body: Record<string, unknown>) => api.put<Record<string, unknown>>("/settings/watch", body),
 };
 
 export const sourcesKeys = {
@@ -187,7 +184,6 @@ export const sourcesKeys = {
   matches: (id: UUID) => [...watchKeys.targets, "matches", id] as const,
   labels: (q: string) => [...watchKeys.targets, "labels", q] as const,
   activity: (artistId: UUID) => [...watchKeys.targets, "activity", artistId] as const,
-  server: [...watchKeys.targets, "server-settings"] as const,
 };
 
 // --- building requests ----------------------------------------------------------------------------------------------

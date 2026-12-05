@@ -731,6 +731,17 @@ export function changedFields<T extends object>(initial: T, current: T): Partial
 }
 
 /** Problems with a profile before it's sent (the server checks the same limits). Keys are settings keys. */
+/**
+ * A profile's `events` after one group of notification checkboxes changed (Collections' kinds, or Sonara Watch's): the
+ * group's kinds that are off become `false`, the ones on are left out (the next level decides), and the other group's
+ * kinds stay as they were. Undefined when nothing is off.
+ */
+export function eventsWithOff(current: Record<string, boolean> | undefined, group: readonly string[], on: readonly string[]): Record<string, boolean> | undefined {
+  const next: Record<string, boolean> = Object.fromEntries(Object.entries(current ?? {}).filter(([k]) => !group.includes(k)));
+  for (const k of group) if (!on.includes(k)) next[k] = false;
+  return Object.keys(next).length ? next : undefined;
+}
+
 export function profileProblems(name: string, settings: ProfileSettings, limits: ProfileLimits | null | undefined): Record<string, string> {
   const problems: Record<string, string> = {};
   if (!name.trim()) problems.name = "Enter a name.";

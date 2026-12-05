@@ -174,6 +174,10 @@ export const ACQUISITION_INFO: Record<SubscriptionAcquisitionMode, { label: stri
     label: "Download automatically",
     description: "Missing tracks are downloaded as soon as they’re found.",
   },
+  wishlist: {
+    label: "Add to my wishlist",
+    description: "Tracks you don’t have go to your wishlist; nothing is downloaded.",
+  },
 };
 
 export const REMOVAL_INFO: Record<RemovalPolicy, { label: string; description: string }> = {
@@ -191,6 +195,7 @@ export const SUB_ENTRY_STATUS: Record<SubscriptionEntryStatus, { label: string; 
   filtered: { label: "Filtered out", tone: "neutral" },
   failed: { label: "Download failed", tone: "bad" },
   removed: { label: "Removed from the source", tone: "neutral" },
+  wishlisted: { label: "On your wishlist", tone: "neutral" },
 };
 
 /** Short counts summary for list rows: "12 in library · 3 downloading · 1 unavailable". */
@@ -200,6 +205,7 @@ export function countsSummary(counts: Partial<Record<SubscriptionEntryStatus, nu
     ["acquiring", "downloading"],
     ["awaiting_approval", "awaiting approval"],
     ["unmatched", "missing"],
+    ["wishlisted", "on your wishlist"],
     ["unavailable", "unavailable"],
     ["failed", "failed"],
     ["filtered", "filtered"],
@@ -237,6 +243,9 @@ export function syncRunSummary(run: SyncRun): string {
       ["queued for download", run.queued],
       ["unavailable", run.unavailable],
       [run.videos_linked === 1 ? "video linked" : "videos linked", run.videos_linked ?? 0],
+      ["changed at the source", run.metadata_changed ?? 0],
+      ["replaced", run.replaced ?? 0],
+      ["available again", run.newly_available ?? 0],
     ] as const
   )
     .filter(([, n]) => n > 0)

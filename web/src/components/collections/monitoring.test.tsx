@@ -287,6 +287,39 @@ describe("Collection profiles", () => {
   });
 });
 
+describe("Collection profiles: Sonara Watch's notification kinds and playlist behaviour", () => {
+  it("edits Watch's kinds beside Collections' without either group deleting the other's", async () => {
+    const watch = {
+      action_types: [],
+      actions: [],
+      video_policies: [],
+      video_kinds: [],
+      collaboration_roles: [],
+      playlist_behaviours: ["notify", "import", "wishlist", "acquire", "sync", "discovery_playlist"],
+      notify_events: ["release_announced", "music_video"],
+      defaults: { actions: {}, reminders: true, reminder_offsets: [], video_policy: "notify", video_kinds: [], collaboration_roles: [], regions: [], refresh_priority: 0, playlist_behaviour: ["notify"] },
+    } as unknown as NonNullable<ProfileOptions["watch"]>;
+    options.mockResolvedValue({ ...OPTIONS, watch });
+    createProfile.mockResolvedValue(profile({ id: "p2", name: "Mine", official: false, scope: "personal", editable: true }));
+    wrap(<CollectionProfiles />);
+    await screen.findByTestId("profile-row");
+    const user = userEvent.setup();
+    await user.click(screen.getAllByRole("button", { name: /New profile/ })[0]);
+    const form = await screen.findByTestId("profile-form");
+    await user.type(within(form).getByTestId("profile-name"), "Quiet videos");
+    const watchKinds = within(form).getByTestId("profile-watch-events");
+    await user.click(within(watchKinds).getByLabelText("Music videos"));
+    // Changing a Collections kind (off, then on again) keeps the Watch kind that's off.
+    await user.click(within(form).getByLabelText("New releases"));
+    await user.click(within(form).getByLabelText("New releases"));
+    await user.click(within(within(form).getByTestId("profile-playlist-behaviour")).getByLabelText("Tell me what changes"));
+    await user.click(within(form).getByTestId("profile-save"));
+    await waitFor(() =>
+      expect(createProfile).toHaveBeenCalledWith(expect.objectContaining({ name: "Quiet videos", settings: expect.objectContaining({ events: { music_video: false }, playlist_behaviour: ["notify"] }) })),
+    );
+  });
+});
+
 describe("Collections preferences", () => {
   it("saves event choices and explains enrollment that's off on the server", async () => {
     savePreferences.mockResolvedValue(prefs());
