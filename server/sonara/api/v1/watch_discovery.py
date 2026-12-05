@@ -48,9 +48,8 @@ def watch_generated_playlists(db: DB, user: Listener) -> dict[str, Any]:
 def watch_generated_playlist_set(key: GeneratedKey, body: WatchGeneratedPlaylistIn, db: DB,
                                  user: Listener) -> dict[str, Any]:  # fmt: skip
     """Turn a generated playlist on or off (off keeps it as an ordinary smart playlist unless ``keep`` is false)."""
-    view = generated.set_enabled(
-        db, user, key, body.enabled, keep=body.keep, refresh_hours=body.refresh_hours
-    )
+    view = generated.set_enabled(db, user, key, body.enabled, keep=body.keep, refresh_hours=body.refresh_hours,
+                                 distinct_recordings=body.distinct_recordings)  # fmt: skip
     return out(view)  # type: ignore[no-any-return]
 
 

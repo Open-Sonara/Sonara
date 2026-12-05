@@ -153,6 +153,7 @@ class WatchGeneratedPlaylistIn(Schema):
     enabled: bool
     keep: bool = True  # turning off: keep it as an ordinary smart playlist
     refresh_hours: int | None = Field(default=None, ge=1, le=720)
+    distinct_recordings: bool | None = None  # WD: false lists every copy of a recording (None: unchanged)
 
 
 class WatchProfileCopyIn(Schema):

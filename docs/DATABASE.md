@@ -1102,3 +1102,12 @@ Music videos and external playlists in Sonara Watch (§53.20, §53.21).
 **`subscription_entries.discovery_entry_id`** (FK playlist_entries, set null): the entry's slot in the subscription's separate discovery playlist (filled in once the song is in the library). **`subscription_entries.synced_at`**: when a sync into one of the owner's own playlists added the entry (or found its song already there); a song the person takes out of their playlist isn't added again, and an entry that leaves the source and comes back is.
 
 Existing data: every subscription gets `acquisition_origin` `subscription` and keeps behaving as before; the new columns are null; nothing is deleted or rewritten. Downgrading to 0069 drops the table and the three columns (the videos, links, downloads, playlists and subscriptions stay).
+
+### WD (migration 0075)
+
+Release Radar, generated playlists and the Discovery Inbox store their state in the tables above (`smart_playlists.generator` / `generated_for_id` / `refresh_hours`, `watch_inbox_state`, `playlists.kind` `snapshot`, the person's `preferences.watch`). Migration 0075 adds two columns:
+
+- **`smart_playlists.distinct_recordings`** (bool, default false): list a recording once even when it's on several releases (a single and its album: the same MusicBrainz recording id or ISRC; the first by the playlist's order stays). Watch's generated playlists set it; generated playlists that already exist get true, every other smart playlist keeps today's behaviour.
+- **`smart_playlists.snapshot_at`** (timestamptz, null): when Release Radar's last weekly snapshot was taken, so a snapshot the person deleted isn't taken again the same week.
+
+Snapshot playlists are ordinary playlists of their owner (kind `snapshot`, entries copied with their title and artist snapshots); the daily `watch.cleanup` pass deletes those older than the person's `radar.snapshot_weeks` (else `watch.snapshot_keep_weeks`). Downgrading to 0069 drops the two columns; nothing else changes.

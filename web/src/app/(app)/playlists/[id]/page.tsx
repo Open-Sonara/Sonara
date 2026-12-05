@@ -168,8 +168,8 @@ export default function PlaylistPage() {
   const a = playlistAffordances(playlist?.access);
   const canManage = a.canEdit;
   // Download a video link straight into this playlist (no subscription): the server adds the finished download only to
-  // the requester's own manual playlists.
-  const canDownload = Boolean(playlist?.is_owner) && !managed && !smart && hasPermission(user, "acquisition.request");
+  // the requester's own manual playlists (never a Release Radar snapshot).
+  const canDownload = Boolean(playlist?.is_owner) && !managed && !smart && playlist?.kind !== "snapshot" && hasPermission(user, "acquisition.request");
   const subscriptions = useQuery({
     queryKey: queryKeys.subscriptions,
     queryFn: subscriptionsApi.list,

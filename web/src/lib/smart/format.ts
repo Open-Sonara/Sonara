@@ -202,6 +202,7 @@ export const SORT_LABELS: Record<string, string> = {
   artist: "Artist",
   album: "Album",
   year: "Release year",
+  release_date: "Release date",
   last_played: "Last played",
   play_count: "Play count",
   rating: "Rating",

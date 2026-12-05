@@ -10,6 +10,15 @@ the playlist would hold several recordings of one composition (confirmed links) 
 (``prefer_types``, or the original with ``prefer_original``), only the preferred one is kept. A shuffled playlist
 (sort ``random``) keeps versions of one composition apart when the owner turned on ``separate_versions``, as the
 players' shuffle does.
+
+Phase 37 (Sonara Watch): a smart playlist may be one Watch generates for its owner (``generator``: Release Radar, New
+Releases …; one per person and generator, so Watch finds and re-creates it). ``distinct_recordings`` lists a recording
+that's on several releases (the same MusicBrainz recording or ISRC: a single and its album) once, and a generator may
+shape the list further (Release Radar: at most so many per artist, recommendations the owner rejected left out). A
+playlist with ``refresh_hours`` refreshes on that period instead of whenever the library changes (it stays steady in
+between; opening it doesn't refresh it early); Watch's ``watch.radar`` pass refreshes the generated ones, the
+scheduled refresh the others. Release Radar's rules come from its Watch settings, so they aren't edited here. A
+``snapshot`` playlist is a dated copy of one (the Radar archive).
 """
 
 from __future__ import annotations
@@ -21,11 +30,11 @@ from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any
 
-from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy import and_, delete, func, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
-from sonara.core.errors import Forbidden, NotFound, SonaraError, ValidationFailed
+from sonara.core.errors import Conflict, Forbidden, NotFound, SonaraError, ValidationFailed
 from sonara.core.ids import uuid7
 from sonara.core.ordering import keys_after
 from sonara.core.timeutil import utcnow
@@ -46,6 +55,8 @@ class Config:
     sort_direction: str
     limit_tracks: int | None
     limit_minutes: int | None
+    distinct: bool = False  # Phase 37: one entry per recording (MusicBrainz recording or ISRC)
+    generator: str | None = None  # Phase 37: the Watch generator that shapes the list (``generated.shape``)
 
 
 def validate_config(db: Session, *, rules: Any, sort: str, sort_direction: str, limit_tracks: int | None,
@@ -85,12 +96,20 @@ def evaluate(db: Session, owner_id: uuid.UUID, config: Config, seed: int) -> Eva
     cap = min(config.limit_tracks or MAX_TRACKS, MAX_TRACKS)
     prefer = not versions_ruled and prefs.mode in ("prefer_types", "prefer_original")
     ordered = base.order_by(*rule_engine.sort_columns(config.sort, config.sort_direction, owner_id, seed))
-    # With a preference, some recordings may give way to a preferred version: read further than the cap.
-    rows = db.execute(ordered.limit(MAX_TRACKS if prefer else cap)).all()
+    # With a preference (or one copy per recording, or a generator's shaping), some recordings may give way: read
+    # further than the cap.
+    further = prefer or config.distinct or config.generator is not None
+    rows = db.execute(ordered.limit(MAX_TRACKS if further else cap)).all()
     durations = {track_id: duration or 0 for track_id, duration in rows}
     order = [track_id for track_id, _ in rows]
     if prefer:
         order = prefer_versions(db, order, prefs)
+    if config.distinct:
+        order = distinct_recordings(db, order)
+    if config.generator is not None:
+        from sonara.services.watch import generated
+
+        order = generated.shape(db, owner_id, config.generator, order)
     ids: list[uuid.UUID] = []
     total = 0
     budget = config.limit_minutes * 60_000 if config.limit_minutes else None
@@ -142,6 +161,25 @@ def prefer_versions(db: Session, track_ids: list[uuid.UUID], prefs: Any) -> list
     return out
 
 
+def distinct_recordings(db: Session, track_ids: list[uuid.UUID]) -> list[uuid.UUID]:
+    """Phase 37: the first of the tracks that are one recording (the same MusicBrainz recording, or the same ISRC: a
+    single and its album) stays, in order; tracks without either identifier are all kept."""
+    if len(track_ids) < 2:
+        return track_ids
+    seen: set[str] = set()
+    out: list[uuid.UUID] = []
+    known = {track_id: (mbid, isrc) for track_id, mbid, isrc in db.execute(
+        select(Track.id, Track.musicbrainz_recording_id, Track.isrc).where(Track.id.in_(track_ids)))}  # fmt: skip
+    for track_id in track_ids:
+        mbid, isrc = known.get(track_id, (None, None))
+        keys = [k for k in (f"mb:{mbid}" if mbid else None, f"isrc:{isrc.upper()}" if isrc else None) if k]
+        if any(k in seen for k in keys):
+            continue
+        seen.update(keys)
+        out.append(track_id)
+    return out
+
+
 def spread_versions(db: Session, track_ids: list[uuid.UUID], gap: int = 8) -> list[uuid.UUID]:
     """The shuffle rule of the players (``spreadVersions`` in the web app): recordings of one composition at least
     ``gap`` places apart where possible, nothing dropped. Compositions as tracks carry them (``composition_id``)."""
@@ -173,7 +211,8 @@ def spread_versions(db: Session, track_ids: list[uuid.UUID], gap: int = 8) -> li
 
 
 def _config(sp: SmartPlaylist) -> Config:
-    return Config(sp.rules, sp.sort, sp.sort_direction, sp.limit_tracks, sp.limit_minutes)
+    return Config(sp.rules, sp.sort, sp.sort_direction, sp.limit_tracks, sp.limit_minutes, sp.distinct_recordings,
+                  sp.generator)  # fmt: skip
 
 
 def refresh(db: Session, playlist: Playlist, sp: SmartPlaylist) -> bool:
@@ -224,13 +263,19 @@ def get_own(db: Session, user: User, playlist_id: uuid.UUID) -> tuple[Playlist, 
 
 
 def create(db: Session, user: User, *, name: str, description: str, folder_id: uuid.UUID | None, visibility: str,
-           config: Config) -> tuple[Playlist, SmartPlaylist]:  # fmt: skip
+           config: Config, generator: str | None = None,
+           refresh_hours: int | None = None) -> tuple[Playlist, SmartPlaylist]:  # fmt: skip
+    """A new smart playlist. Phase 37: ``generator`` makes it the one Watch generates for ``user`` under that key
+    (the caller checks there's none yet); ``refresh_hours`` its own refresh period."""
     playlist = playlist_service.create_playlist(db, user, name=name, description=description, folder_id=folder_id,
                                                 visibility=visibility)  # fmt: skip
     playlist.kind = "smart"
     sp = SmartPlaylist(playlist_id=playlist.id, rules=config.rules, sort=config.sort,
                        sort_direction=config.sort_direction, limit_tracks=config.limit_tracks,
-                       limit_minutes=config.limit_minutes, random_seed=random.randint(1, 2**31 - 1))  # noqa: S311  # fmt: skip
+                       limit_minutes=config.limit_minutes, random_seed=random.randint(1, 2**31 - 1),  # noqa: S311
+                       distinct_recordings=config.distinct, generator=generator,
+                       generated_for_id=user.id if generator is not None else None,
+                       refresh_hours=refresh_hours)  # fmt: skip
     db.add(sp)
     db.flush()
     refresh(db, playlist, sp)
@@ -238,6 +283,9 @@ def create(db: Session, user: User, *, name: str, description: str, folder_id: u
 
 
 def update_config(db: Session, playlist: Playlist, sp: SmartPlaylist, config: Config) -> None:
+    if sp.generator == "release_radar":
+        raise Conflict("Release Radar is built from its settings: change them on Watch's Release Radar page.",
+                       details={"generator": sp.generator})  # fmt: skip
     sp.rules, sp.sort, sp.sort_direction = config.rules, config.sort, config.sort_direction
     sp.limit_tracks, sp.limit_minutes = config.limit_tracks, config.limit_minutes
     refresh(db, playlist, sp)
@@ -256,6 +304,11 @@ def ensure_fresh(db: Session, playlist: Playlist, viewer: User | None = None) ->
     sp = db.get(SmartPlaylist, playlist.id)
     if sp is None:
         return
+    if sp.refresh_hours is not None:
+        # Phase 37: its own period; library changes wait for it
+        if sp.refreshed_at is None or sp.refreshed_at < utcnow() - timedelta(hours=sp.refresh_hours):
+            refresh(db, playlist, sp)
+        return
     stale = sp.refreshed_at is None or sp.refreshed_at < utcnow() - SCHEDULED_REFRESH
     if sp.dirty or stale:
         refresh(db, playlist, sp)
@@ -271,19 +324,27 @@ def mark_dirty(db: Session, *, owner_id: uuid.UUID | None = None) -> None:
     db.execute(stmt.execution_options(synchronize_session=False))
 
 
+def due_clause() -> Any:
+    """Smart playlists the scheduled refresh picks up: dirty or stale ones without a period of their own, and those
+    with one (Phase 37, ``refresh_hours``) once it passed, except Watch's generated playlists with a period, which
+    ``watch.radar`` refreshes (Release Radar rebuilds its rules first)."""
+    period = SmartPlaylist.refresh_hours * text("interval '1 hour'")
+    return or_(
+        and_(SmartPlaylist.refresh_hours.is_(None), or_(
+            SmartPlaylist.dirty.is_(True), SmartPlaylist.refreshed_at.is_(None),
+            SmartPlaylist.refreshed_at < utcnow() - SCHEDULED_REFRESH)),
+        and_(SmartPlaylist.refresh_hours.isnot(None), SmartPlaylist.generator.is_(None), or_(
+            SmartPlaylist.refreshed_at.is_(None), SmartPlaylist.refreshed_at < func.now() - period)),
+    )  # fmt: skip
+
+
 def refresh_due(*, limit: int = 200) -> int:
     session_factory = get_sessionmaker()
     with session_factory() as db:
         ids = list(
             db.scalars(
                 select(SmartPlaylist.playlist_id)
-                .where(
-                    or_(
-                        SmartPlaylist.dirty.is_(True),
-                        SmartPlaylist.refreshed_at.is_(None),
-                        SmartPlaylist.refreshed_at < utcnow() - SCHEDULED_REFRESH,
-                    )
-                )
+                .where(due_clause())
                 .order_by(SmartPlaylist.refreshed_at.nulls_first())
                 .limit(limit)
             )
@@ -313,6 +374,41 @@ def refresh_due(*, limit: int = 200) -> int:
                 logger.exception("smart playlist refresh failed", extra={"playlist_id": str(playlist_id)})
                 db.rollback()
     return done
+
+
+# --- snapshots (Phase 37) ----------------------------------------------------------------------------------------
+
+
+def snapshot(db: Session, playlist: Playlist, *, name: str, description: str = "") -> Playlist:
+    """A dated copy of ``playlist``'s entries as a ``snapshot`` playlist of its owner (the Release Radar archive):
+    private, fixed (nothing adds to it or reorders it), renamed or deleted like any playlist."""
+    owner = playlist.owner
+    copy = playlist_service.create_playlist(db, owner, name=name, description=description)
+    copy.kind = "snapshot"
+    from sonara.models import Artist, TrackArtist
+
+    rows = db.execute(select(PlaylistEntry.track_id, PlaylistEntry.position, PlaylistEntry.title_snapshot,
+                             PlaylistEntry.artist_snapshot)
+                      .where(PlaylistEntry.playlist_id == playlist.id).order_by(PlaylistEntry.position)).all()  # fmt: skip
+    ids = [t for t, *_ in rows if t is not None]
+    # titles and artists are kept with the copy, so a track removed later still shows what it was
+    titles = dict(db.execute(select(Track.id, Track.title).where(Track.id.in_(ids))).all()) if ids else {}
+    artists: dict[uuid.UUID, str] = {}
+    if ids:
+        for track_id, name in db.execute(select(TrackArtist.track_id, Artist.name)
+                                         .join(Artist, Artist.id == TrackArtist.artist_id)
+                                         .where(TrackArtist.track_id.in_(ids), TrackArtist.role == "primary")
+                                         .order_by(TrackArtist.track_id, TrackArtist.position)):  # fmt: skip
+            artists.setdefault(track_id, name)
+    values = [{"id": uuid7(), "playlist_id": copy.id, "track_id": t, "position": p, "added_by_id": owner.id,
+               "title_snapshot": (title or (titles.get(t) if t else None) or "")[:500] or None,
+               "artist_snapshot": (artist or (artists.get(t) if t else None) or "")[:500] or None}
+              for t, p, title, artist in rows]  # fmt: skip
+    for start in range(0, len(values), 1000):
+        db.execute(insert(PlaylistEntry).values(values[start : start + 1000]))
+    db.flush()
+    playlist_service._touch(db, copy)
+    return copy
 
 
 # --- templates ---------------------------------------------------------------------------------------------------

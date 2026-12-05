@@ -24,7 +24,7 @@ Creator = Annotated[User, Depends(require("playlists.create"))]
 Viewer = Annotated[User, Depends(require("library.view"))]
 Editor = Annotated[User, Depends(require("metadata.edit"))]
 Sort = Literal["added", "title", "artist", "album", "year", "last_played", "play_count", "rating", "bpm", "energy",
-               "duration", "random"]  # fmt: skip
+               "duration", "random", "release_date"]  # fmt: skip
 
 
 class SmartConfigIn(Schema):
