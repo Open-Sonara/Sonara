@@ -198,8 +198,10 @@ def _check_profile(db: Session, user: User, profile_id: uuid.UUID) -> None:
 
 def update(db: Session, user: User, changes: dict[str, Any]) -> WatchPreferences:
     """Change some preferences (a field given replaces the stored one; nested objects as a whole) and store them.
-    Raises ValidationFailed with per-field messages."""
-    current = get(db, user).model_dump(mode="json")
+    Raises ValidationFailed with per-field messages. A new default monitoring profile re-resolves the person's
+    monitored artists (``collections.monitoring.reresolve``), so what they monitor follows it at once."""
+    before = get(db, user)
+    current = before.model_dump(mode="json")
     try:
         merged = WatchPreferences.model_validate({**current, **changes})
     except ValidationError as exc:
@@ -208,10 +210,8 @@ def update(db: Session, user: User, changes: dict[str, Any]) -> WatchPreferences
             name = ".".join(str(p) for p in err["loc"]) or "preferences"
             fields.setdefault(name, []).append(str(err["msg"]))
         raise ValidationFailed(fields) from exc
-    if (
-        merged.default_profile_id is not None
-        and merged.default_profile_id != WatchPreferences.model_validate(current).default_profile_id
-    ):
+    profile_changed = merged.default_profile_id != before.default_profile_id
+    if merged.default_profile_id is not None and profile_changed:
         _check_profile(db, user, merged.default_profile_id)
     row = db.get(UserPreferences, user.id)
     if row is None:
@@ -220,7 +220,30 @@ def update(db: Session, user: User, changes: dict[str, Any]) -> WatchPreferences
         db.flush()
     row.preferences = {**(row.preferences or {}), KEY: merged.model_dump(mode="json")}
     db.flush()
+    if profile_changed:
+        from sonara.services.collections import monitoring
+
+        monitoring.reresolve(db, user)
     return merged
+
+
+def save(db: Session, user: User, changes: dict[str, Any]) -> WatchPreferences:
+    """``PUT /watch/preferences``: :func:`update`, then bring what the changed preferences govern in line at once:
+    Release Radar (``radar.ensure``: built or rebuilt while on; turned off, its playlist stays as an ordinary smart
+    playlist) and the other generated playlists (``generated.reconcile``: the ones turned on are created, the ones
+    turned off stay as ordinary smart playlists). Nothing is deleted here; the playlists' own switches
+    (``PUT /watch/playlists/generated/{key}``) can delete one."""
+    before = get(db, user)
+    prefs = update(db, user, changes)
+    if prefs.generated_playlists != before.generated_playlists:
+        from sonara.services.watch import generated
+
+        generated.reconcile(db, user)
+    if prefs.radar != before.radar or prefs.personalization != before.personalization:
+        from sonara.services.watch import radar
+
+        radar.ensure(db, user, prefs)
+    return prefs
 
 
 def reminder_offsets(db: Session, user: User | uuid.UUID) -> list[int]:
@@ -274,6 +297,7 @@ __all__ = [
     "get",
     "in_quiet_hours",
     "reminder_offsets",
+    "save",
     "update",
     "wants",
 ]

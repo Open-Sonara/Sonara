@@ -319,6 +319,10 @@ def test_provider_status_and_usage(app: Any, people: dict[str, Any], db: Session
     try:
         r = sam.get(f"{API}/watch/providers")
         assert r.status_code == 200, r.text
+        listed = [p["provider"] for p in r.json()["items"]]
+        assert len(listed) == len(
+            set(listed)
+        )  # one row each (ListenBrainz is also the history import's provider)
         items = {p["provider"]: p for p in r.json()["items"]}
         mb = items["musicbrainz"]
         assert (mb["requests_today"], mb["errors_today"], mb["cap_today"]) == (3, 1, 2000)

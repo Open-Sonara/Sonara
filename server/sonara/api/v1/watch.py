@@ -69,4 +69,4 @@ def watch_preferences(db: DB, user: Listener) -> dict[str, Any]:
 @router.put("/preferences")
 def watch_preferences_update(body: WatchPreferencesIn, db: DB, user: Listener) -> dict[str, Any]:
     """Change some of your Watch preferences (fields left out keep their value)."""
-    return preferences.update(db, user, body.model_dump(exclude_unset=True)).model_dump(mode="json")
+    return preferences.save(db, user, body.model_dump(exclude_unset=True)).model_dump(mode="json")

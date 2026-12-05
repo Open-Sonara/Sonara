@@ -46,7 +46,7 @@ from sqlalchemy import and_, func, or_, select
 from sqlalchemy import update as sql_update
 from sqlalchemy.orm import Session
 
-from sonara.core.errors import NotFound, ValidationFailed
+from sonara.core.errors import Conflict, NotFound, ValidationFailed
 from sonara.core.ordering import keys_after
 from sonara.core.pagination import decode_cursor, encode_cursor
 from sonara.models import (
@@ -61,11 +61,16 @@ from sonara.models import (
 from sonara.services.library.text import fold
 from sonara.services.watch import clock, events, history, notify
 from sonara.services.watch.base import NotSupported, Page
+from sonara.services.watch.base import settings as watch_settings
 from sonara.services.watch.types import InboxItem, InboxReason, item_key
 
 logger = logging.getLogger(__name__)
 
 BEHAVIOURS = ("notify", "import", "wishlist", "acquire", "sync", "discovery_playlist")
+# What a monitoring profile's ``playlist_behaviour`` turns on when the person subscribes to a playlist (``import``
+# is what every subscription does; ``sync`` needs a playlist chosen for it)
+PROFILE_BEHAVIOURS = ("notify", "discovery_playlist", "wishlist", "acquire")
+CAP_SETTING = "max_monitored_playlists_per_user"
 CHANGE_KINDS = ("added", "removed", "reordered", "newly_available", "metadata_changed", "replaced")
 WISHLIST_PER_RUN = 50
 DISCOVERY_SEED = 200
@@ -453,6 +458,89 @@ def list_watched(
     return Page([_view(db, sub) for sub in rows], next_cursor)
 
 
+# --- the cap and the profile's behaviours -------------------------------------------------------------------------
+
+
+def monitored(sub: SourceSubscription) -> bool:
+    """Whether Watch acts on a subscription (it counts against ``watch.max_monitored_playlists_per_user``): it tells
+    about the playlist's changes, keeps a discovery playlist for it, or acquires (or wishlists) what Watch chose."""
+    return bool(sub.notify_changes or sub.discovery_playlist_id is not None
+                or (sub.acquisition_origin == "watch" and sub.acquisition_mode != "none"))  # fmt: skip
+
+
+def _monitored_count(db: Session, user_id: uuid.UUID, *, besides: uuid.UUID | None = None) -> int:
+    stmt = select(func.count()).select_from(SourceSubscription).where(
+        SourceSubscription.owner_id == user_id,
+        or_(SourceSubscription.notify_changes.is_(True), SourceSubscription.discovery_playlist_id.is_not(None),
+            and_(SourceSubscription.acquisition_origin == "watch", SourceSubscription.acquisition_mode != "none")),
+    )  # fmt: skip
+    if besides is not None:
+        stmt = stmt.where(SourceSubscription.id != besides)
+    return int(db.scalar(stmt) or 0)
+
+
+def usage(db: Session, user: User) -> dict[str, int]:
+    """``{count, maximum}``: the person's playlists Watch acts on, and the server's cap."""
+    return {
+        "count": _monitored_count(db, user.id),
+        "maximum": int(watch_settings(db).max_monitored_playlists_per_user),
+    }
+
+
+def check_cap(db: Session, user: User, sub: SourceSubscription) -> None:
+    """Refuse (Conflict, ``details={"limit": "max_monitored_playlists_per_user", "maximum": n}``, like the other Watch
+    caps) when turning Watch on for ``sub`` would pass the person's cap. Playlists already watched don't need room."""
+    maximum = int(watch_settings(db).max_monitored_playlists_per_user)
+    if _monitored_count(db, user.id, besides=sub.id) + 1 > maximum:
+        raise Conflict(f"You can watch at most {maximum} external playlists.",
+                       details={"limit": CAP_SETTING, "maximum": maximum})  # fmt: skip
+
+
+def profile_behaviours(db: Session, user: User) -> list[str]:
+    """The playlist behaviours the person's monitoring profile names (``playlist_behaviour`` through
+    ``watch.profiles.resolve``: their default monitoring profile, or the library defaults), limited to
+    :data:`PROFILE_BEHAVIOURS`. Empty when they chose none: the server's default changes nothing about subscribing."""
+    from sonara.services.watch import profiles
+
+    if not user.has_permission("collections.use"):
+        return []
+    setting = profiles.resolve(db, user, keys=["playlist_behaviour"]).get("playlist_behaviour")
+    if setting is None or setting.source == "server" or not isinstance(setting.value, list):
+        return []
+    return [b for b in PROFILE_BEHAVIOURS if b in setting.value]
+
+
+def profile_acquisition(user: User, behaviours: list[str]) -> str | None:
+    """The acquisition mode a subscription gets from the profile's behaviours when the person didn't choose one:
+    ``automatic`` (with ``acquisition.request``; through the shared limiter), else ``wishlist``; None when the profile
+    names neither."""
+    if "acquire" in behaviours and user.has_permission("acquisition.request"):
+        return "automatic"
+    if "acquire" in behaviours or "wishlist" in behaviours:
+        return "wishlist"
+    return None
+
+
+def apply_profile(db: Session, user: User, sub: SourceSubscription, behaviours: list[str]) -> list[str]:
+    """After subscribing: turn on what the profile's behaviours name (notifications about changes, the separate
+    discovery playlist), within the person's cap; at the cap they stay off (the subscription itself is kept).
+    Returns what was turned on."""
+    wanted: list[str] = [b for b in ("notify", "discovery_playlist") if b in behaviours]
+    if not wanted:
+        return []
+    if not monitored(sub):
+        try:
+            check_cap(db, user, sub)
+        except Conflict:
+            return []
+    if "notify" in wanted:
+        sub.notify_changes = True
+    if "discovery_playlist" in wanted:
+        _discovery(db, user, sub, True)
+    db.flush()
+    return wanted
+
+
 def _subscription(db: Session, user: User, subscription_id: uuid.UUID) -> SourceSubscription:
     sub = db.get(SourceSubscription, subscription_id)
     if sub is None or sub.owner_id != user.id:
@@ -466,9 +554,13 @@ def update(db: Session, user: User, subscription_id: uuid.UUID, changes: dict[st
     from sonara.services import subscriptions
 
     sub = _subscription(db, user, subscription_id)
+    mode = changes.get("acquisition_mode")
+    if not monitored(sub):
+        acquires = mode is not None and mode != "none"
+        if changes.get("notify_changes") or changes.get("discovery_playlist") or acquires:
+            check_cap(db, user, sub)  # turning Watch on for this playlist needs room under the cap
     if changes.get("notify_changes") is not None:
         sub.notify_changes = bool(changes["notify_changes"])
-    mode = changes.get("acquisition_mode")
     if mode is not None:
         if sub.mode == "metadata_only" and mode != "none":
             raise ValidationFailed({"acquisition_mode": ["this subscription only reads metadata; change its mode on "
@@ -603,5 +695,6 @@ def inbox_items(db: Session, user: User, *, since: datetime | None, limit: int) 
     return out
 
 
-__all__ = ["BEHAVIOURS", "CHANGE_KINDS", "PlaylistChange", "WatchedPlaylist", "after_sync", "changes", "inbox_items",
-           "list_watched", "update"]  # fmt: skip
+__all__ = ["BEHAVIOURS", "CHANGE_KINDS", "PROFILE_BEHAVIOURS", "PlaylistChange", "WatchedPlaylist", "after_sync",
+           "apply_profile", "changes", "check_cap", "inbox_items", "list_watched", "monitored", "profile_acquisition",
+           "profile_behaviours", "update", "usage"]  # fmt: skip

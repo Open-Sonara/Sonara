@@ -1256,7 +1256,8 @@ class WatchSettings(_Group):
       ``backoff_min_minutes`` to ``backoff_max_hours`` keeping the last verified state.
     * ``release_retry_hours``: the release-week retry curve for freshly released requirements (then the normal
       weekly retry), within Collections' searches per run.
-    * Per-person caps (``max_*_per_user``; ``max_targets_per_user`` counts every monitoring target), discoveries per
+    * Per-person caps (``max_*_per_user``; ``max_targets_per_user`` counts every monitoring target;
+      ``max_monitored_playlists_per_user`` the external playlists Watch acts on), discoveries per
       refresh, discovery search results per run and their minimum interval, feed and channel check intervals.
     * Enrollment: above ``enrollment_confirm_over`` candidates, automatic enrollment proposes (Discovery Inbox)
       instead of enrolling.
@@ -1288,6 +1289,8 @@ class WatchSettings(_Group):
     max_searches_per_user: int = Field(default=10, ge=0, le=1000)
     max_feeds_per_user: int = Field(default=25, ge=0, le=1000)
     max_channels_per_user: int = Field(default=25, ge=0, le=1000)
+    # external playlists with Watch behaviour on (notifications, a discovery playlist, Watch-chosen acquisition)
+    max_monitored_playlists_per_user: int = Field(default=25, ge=0, le=1000)
     max_module_targets_per_user: int = Field(default=25, ge=0, le=1000)
     max_discoveries_per_refresh: int = Field(default=50, ge=1, le=1000)
     search_results_per_run: int = Field(default=25, ge=1, le=100)

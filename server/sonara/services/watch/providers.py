@@ -123,7 +123,10 @@ def status(db: Session) -> list[ProviderStatus]:
         ExternalCatalogReference.failures >= FAILURES_BEFORE_NOTICE).group_by(ExternalCatalogReference.provider)).all())  # fmt: skip
     out: list[ProviderStatus] = []
     for provider in registry.all_providers():
-        if provider.id == "local":
+        if provider.id in (
+            "local",
+            "listenbrainz",
+        ):  # ListenBrainz gets one row below (its history import adds none)
             continue
         try:
             available = bool(provider.available())
@@ -146,7 +149,8 @@ def status(db: Session) -> list[ProviderStatus]:
             requests_today=int(mine.get("requests", 0)), cap_today=caps.get(provider.id),
             errors_today=int(mine.get("errors", 0)), throttled_today=int(mine.get("throttled", 0)),
             blocked_until=until, last_success_at=last_success))  # fmt: skip
-    # ListenBrainz isn't a catalog provider of the registry: Watch's batched detection asks it once a day
+    # ListenBrainz: the registry has it for listening history imports only; Watch's batched detection asks its fresh
+    # releases (dates before and after today, so announced releases too) once a day
     lb = counts.get("listenbrainz", {})
     lb_on = settings(db).batch_detection and "listenbrainz" not in off
     lb_health = http.health("listenbrainz").get("last_success_at")

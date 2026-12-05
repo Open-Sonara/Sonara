@@ -189,7 +189,7 @@ def create(
     url: str,
     name: str | None,
     mode: str,
-    acquisition_mode: str,
+    acquisition_mode: str | None,
     schedule: str,
     cron: str | None,
     removal_policy: str,
@@ -207,8 +207,17 @@ def create(
             {"authorize_source": [f"{_label(ref.provider)} tracks are downloaded from matches found on YouTube; "
                                   "authorize YouTube channels (or all of YouTube) under Settings → Acquisition instead"]}
         )  # fmt: skip
+    # Sonara Watch: a monitoring profile's playlist behaviours (none chosen: nothing changes). Left out, the
+    # acquisition mode is the profile's (Watch's choice: automatic goes through the shared acquisition limiter).
+    from sonara.services.watch import playlists as watch_playlists
+
+    behaviours = watch_playlists.profile_behaviours(db, user)
+    origin = "subscription"
+    if acquisition_mode is None:
+        acquisition_mode = watch_playlists.profile_acquisition(user, behaviours) or "none"
+        origin = "watch" if acquisition_mode != "none" else "subscription"
     if mode == "metadata_only":
-        acquisition_mode = "none"
+        acquisition_mode, origin = "none", "subscription"
     _check_acquisition_permission(user, acquisition_mode)
     if authorize_source and not user.has_permission("acquisition.manage"):
         raise Forbidden("Only administrators can authorize sources for downloads.")
@@ -244,6 +253,15 @@ def create(
     )  # fmt: skip
     db.add(sub)
     db.flush()
+    if origin == "watch":
+        try:
+            watch_playlists.check_cap(db, user, sub)
+            sub.acquisition_origin = "watch"
+        except Conflict:
+            sub.acquisition_mode = (
+                "none"  # at the cap of watched playlists: the profile's choice isn't applied
+            )
+    watch_playlists.apply_profile(db, user, sub, behaviours)
     if authorize_source:
         # One step for the common case: subscribe and allow downloads from this playlist/channel.
         acquisition.grant_source(
@@ -443,9 +461,10 @@ def _acquisition_url(
 def update_subscription(
     db: Session, user: User, sub: SourceSubscription, fields: dict[str, object]
 ) -> SourceSubscription:
-    if "acquisition_mode" in fields:
+    if "acquisition_mode" in fields and fields["acquisition_mode"] != sub.acquisition_mode:
         _check_acquisition_permission(user, str(fields["acquisition_mode"]))
-        # chosen here: the subscription's own behaviour (Watch sets ``watch`` after calling this)
+        # changed here: the subscription's own behaviour (Watch sets ``watch`` after calling this). Sending the mode
+        # it already has keeps a mode chosen in Watch, and with it the shared acquisition limiter.
         sub.acquisition_origin = "subscription"
     for key in ("name", "mode", "acquisition_mode", "schedule", "cron", "enabled", "removal_policy",
                 "min_duration_s", "max_duration_s", "max_entries"):  # fmt: skip

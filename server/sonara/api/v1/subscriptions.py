@@ -80,7 +80,8 @@ class SubscriptionIn(Schema):
     url: str = Field(min_length=1, max_length=2048)
     name: str | None = Field(default=None, max_length=200)
     mode: Mode = "sync"
-    acquisition_mode: AcquisitionMode = "none"
+    # Left out: your monitoring profile's playlist behaviour (Sonara Watch: "acquire" or "wishlist"), else "none".
+    acquisition_mode: AcquisitionMode | None = None
     # Left out: the server's default schedule (Settings → Subscriptions).
     schedule: Schedule | None = None
     cron: str | None = Field(default=None, max_length=128)
@@ -185,6 +186,10 @@ class SubscriptionEntryOut(Schema):
 class DefaultsOut(Schema):
     schedule: Schedule
     cron: str | None
+    # Sonara Watch: what your monitoring profile's playlist behaviours turn on when you subscribe (empty: none
+    # chosen), and the acquisition mode a subscription gets when the request leaves ``acquisition_mode`` out
+    behaviours: list[Literal["notify", "discovery_playlist", "wishlist", "acquire"]] = []
+    acquisition_mode: AcquisitionMode | None = None
 
 
 class ApplyScheduleIn(Schema):
@@ -207,10 +212,15 @@ def list_subscriptions(db: DB, user: Subscriber) -> Items[SubscriptionOut]:
 
 
 @router.get("/defaults", response_model=DefaultsOut)
-def subscription_defaults(db: DB, _: Subscriber) -> DefaultsOut:
-    """The schedule new subscriptions start with (Settings → Subscriptions)."""
+def subscription_defaults(db: DB, user: Subscriber) -> DefaultsOut:
+    """The schedule new subscriptions start with (Settings → Subscriptions), and what your monitoring profile turns
+    on for them (Sonara Watch)."""
+    from sonara.services.watch import playlists as watch_playlists
+
     schedule, cron = svc.defaults(db)
-    return DefaultsOut(schedule=schedule, cron=cron)
+    behaviours = watch_playlists.profile_behaviours(db, user)
+    return DefaultsOut.model_validate({"schedule": schedule, "cron": cron, "behaviours": behaviours,
+                                       "acquisition_mode": watch_playlists.profile_acquisition(user, behaviours)})  # fmt: skip
 
 
 @router.post("/sync-all", response_model=SyncAllOut, status_code=status.HTTP_202_ACCEPTED,

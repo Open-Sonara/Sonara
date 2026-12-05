@@ -47,6 +47,9 @@ V4, V5 = "ddddddddddd", "eeeeeeeeeee"
 URL = f"https://www.youtube.com/playlist?list={PLAYLIST}"
 DEEZER = "https://www.deezer.com/en/playlist/908622995"
 SPOTIFY = "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M"
+SECOND_URL = (
+    "https://www.youtube.com/playlist?list=PLsecondplaylist45"  # the fake provider answers any playlist
+)
 
 
 def set_source(fake: FakeProvider, *ids: str, title: str = "Fresh Finds") -> None:
@@ -347,6 +350,12 @@ def test_the_wishlist_behaviour_needs_no_acquisition_permission(
             f"{API}/watch/playlists/external/{sub['id']}", json={"acquisition_mode": "wishlist"}
         )
         assert r.status_code == 200, r.text
+        # the Subscriptions page saved again by someone without the acquisition permission keeps the wishlist
+        for body in ({"name": "Fresh Finds, renamed"}, {"acquisition_mode": "wishlist", "max_entries": 300}):
+            r = sams_api.patch(f"{API}/subscriptions/{sub['id']}", json=body)
+            assert r.status_code == 200, r.text
+            assert r.json()["acquisition_mode"] == "wishlist"
+        assert watched(sams_api, sub["id"])["acquisition_origin"] == "watch"
         assert sync(sams_api, db, sub["id"]) == "completed"
         sam = _user(db, "sam")
         assert (
@@ -393,7 +402,23 @@ def test_automatic_acquisition_chosen_in_watch_goes_through_the_shared_limiter(
     assert db.scalar(select(func.count()).select_from(DownloadJob)) == 1
     assert "limit for today" in (_entry(db, V3).message or "")
 
-    # chosen on the Subscriptions page: today's behaviour (the subscription's own downloads)
+    # saving the Subscriptions page with the mode it already has (or without it) keeps Watch's choice and the limiter
+    r = api.patch(
+        f"{API}/subscriptions/{sid}", json={"acquisition_mode": "automatic", "name": "Fresh Finds 2"}
+    )
+    assert r.status_code == 200, r.text
+    assert api.patch(f"{API}/subscriptions/{sid}", json={"max_entries": 400}).status_code == 200
+    db.expire_all()
+    stored = db.get(SourceSubscription, uuid.UUID(sid))
+    assert stored is not None and (stored.acquisition_mode, stored.acquisition_origin) == (
+        "automatic",
+        "watch",
+    )
+    # changed on the Subscriptions page: today's behaviour (the subscription's own downloads)
+    assert (
+        api.patch(f"{API}/subscriptions/{sid}", json={"acquisition_mode": "manual_approval"}).status_code
+        == 200
+    )
     r = api.patch(f"{API}/subscriptions/{sid}", json={"acquisition_mode": "automatic"})
     assert r.status_code == 200, r.text
     db.expire_all()
@@ -402,6 +427,96 @@ def test_automatic_acquisition_chosen_in_watch_goes_through_the_shared_limiter(
     assert sync(api, db, sid) == "completed"
     jobs = list(db.scalars(select(DownloadJob)))
     assert len(jobs) == 3 and sum(1 for j in jobs if j.automatic) == 1
+
+
+def test_watched_playlists_have_a_cap_per_person(
+    setup: dict[str, Any], catalog: FakeProvider, db: Session
+) -> None:
+    api: ApiClient = setup["admin"]
+    group = api.get(f"{API}/settings/watch").json()
+    assert group["max_monitored_playlists_per_user"] == 25
+    assert (
+        api.put(f"{API}/settings/watch", json={**group, "max_monitored_playlists_per_user": 1}).status_code
+        == 200
+    )
+    set_source(catalog, V1, V2)
+    first = subscribe(api)["id"]
+    second = subscribe(api, SECOND_URL, name="Second")["id"]
+    run_syncs(db)
+    listed = api.get(f"{API}/watch/playlists/external").json()
+    assert listed["watched"] == {"count": 0, "maximum": 1}  # subscribing alone doesn't count
+    assert (
+        api.patch(f"{API}/watch/playlists/external/{first}", json={"notify_changes": True}).status_code == 200
+    )
+    # Watch behaviour on a second playlist: refused with the shape of the other Watch caps; nothing changed
+    for body in ({"notify_changes": True}, {"discovery_playlist": True}, {"acquisition_mode": "wishlist"}):
+        r = api.patch(f"{API}/watch/playlists/external/{second}", json=body)
+        assert r.status_code == 409, r.text
+        assert r.json()["error"]["details"] == {"limit": "max_monitored_playlists_per_user", "maximum": 1}
+    other = watched(api, second)
+    assert (other["notify_changes"], other["discovery_playlist_id"], other["acquisition_mode"]) == (
+        False,
+        None,
+        "none",
+    )
+    # what is already watched needs no room; turning everything off frees it
+    assert (
+        api.patch(f"{API}/watch/playlists/external/{first}", json={"discovery_playlist": True}).status_code
+        == 200
+    )
+    assert api.get(f"{API}/watch/playlists/external").json()["watched"] == {"count": 1, "maximum": 1}
+    assert api.patch(f"{API}/watch/playlists/external/{first}",
+                     json={"notify_changes": False, "discovery_playlist": False}).status_code == 200  # fmt: skip
+    assert (
+        api.patch(f"{API}/watch/playlists/external/{second}", json={"notify_changes": True}).status_code
+        == 200
+    )
+    assert api.get(f"{API}/watch/playlists/external").json()["watched"] == {"count": 1, "maximum": 1}
+
+
+def test_a_monitoring_profiles_playlist_behaviour_applies_when_subscribing(
+    setup: dict[str, Any], catalog: FakeProvider, db: Session
+) -> None:
+    from sonara.models import CollectionProfile
+
+    api: ApiClient = setup["admin"]
+    set_source(catalog, V1, V2, V3)
+    # no profile chosen: subscribing works as it always did (the server's default changes nothing)
+    assert api.get(f"{API}/subscriptions/defaults").json()["behaviours"] == []
+    plain = subscribe(api)
+    assert plain["acquisition_mode"] == "none"
+    assert watched(api, plain["id"])["behaviours"] == ["import"]
+    assert api.delete(f"{API}/subscriptions/{plain['id']}").status_code == 204
+
+    admin = _user(db, "admin")
+    profile = CollectionProfile(owner_id=admin.id, created_by_id=admin.id, scope="personal", name="Playlist watcher",
+                                settings={"playlist_behaviour": ["notify", "wishlist", "discovery_playlist"]},
+                                origin="user")  # fmt: skip
+    db.add(profile)
+    db.commit()
+    assert (
+        api.put(f"{API}/watch/preferences", json={"default_profile_id": str(profile.id)}).status_code == 200
+    )
+    defaults = api.get(f"{API}/subscriptions/defaults").json()
+    assert (defaults["behaviours"], defaults["acquisition_mode"]) == (["notify", "discovery_playlist", "wishlist"],
+                                                                      "wishlist")  # fmt: skip
+    # left out, the acquisition mode is the profile's (Watch's choice); notifications and the discovery playlist on
+    sub = subscribe(api)
+    view = watched(api, sub["id"])
+    assert (view["acquisition_mode"], view["acquisition_origin"], view["notify_changes"]) == (
+        "wishlist",
+        "watch",
+        True,
+    )
+    assert view["discovery_playlist_id"] is not None
+    assert sync(api, db, sub["id"]) == "completed"
+    assert db.scalar(select(func.count()).select_from(WishlistItem)) == 2
+    # a mode chosen on the Subscriptions page wins over the profile's
+    other = subscribe(api, SECOND_URL, name="Chosen", acquisition_mode="none")
+    assert (watched(api, other["id"])["acquisition_mode"], watched(api, other["id"])["notify_changes"]) == (
+        "none",
+        True,
+    )
 
 
 def test_syncing_into_your_own_playlist_adds_once_and_never_deletes_media(

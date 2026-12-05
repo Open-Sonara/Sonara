@@ -264,6 +264,54 @@ def test_effective_settings_follow_the_chain_and_admin_limits_win(admin: ApiClie
     assert out["settings"]["release_types"]["source"] != "follow_profile"
 
 
+def test_a_new_default_profile_reresolves_what_the_person_monitors(admin: ApiClient, client: TestClient,
+                                                                    db: Session) -> None:  # fmt: skip
+    from sonara.models import SmartPlaylist
+
+    sam, _ = make_user(admin, client, "sam")
+    sam_user = _user(db, "sam")
+    follow = _follow(db, sam_user, _artist(db), monitoring="future", overrides={"mode": "future"})
+    quiet = _profile(db, sam_user, "Quiet", {"notify": False, "release_types": ["album"]})
+    db.commit()
+    assert follow.notify is True
+    r = sam.put(f"{API}/watch/preferences", json={"default_profile_id": str(quiet.id)})
+    assert r.status_code == 200, r.text
+    db.expire_all()
+    stored = db.get(FollowedArtist, follow.id)
+    assert stored is not None and stored.notify is False and stored.release_types == ["album"]
+    assert stored.monitoring == "future"  # the person's own choice stays
+    # back to no default profile: the library defaults again
+    assert sam.put(f"{API}/watch/preferences", json={"default_profile_id": None}).status_code == 200
+    db.expire_all()
+    stored = db.get(FollowedArtist, follow.id)
+    assert stored is not None and stored.notify is True
+
+    # generated playlists turned on or off in the preferences follow at once (off: kept as ordinary smart playlists)
+    r = sam.put(f"{API}/watch/preferences", json={"generated_playlists": {"new_releases": True}})
+    assert r.status_code == 200, r.text
+    made = db.scalar(select(SmartPlaylist).where(SmartPlaylist.generated_for_id == sam_user.id,
+                                                 SmartPlaylist.generator == "new_releases"))  # fmt: skip
+    assert made is not None
+    playlist_id = made.playlist_id
+    assert (
+        sam.put(f"{API}/watch/preferences", json={"generated_playlists": {"new_releases": False}}).status_code
+        == 200
+    )
+    db.expire_all()
+    kept = db.scalar(select(SmartPlaylist).where(SmartPlaylist.playlist_id == playlist_id))
+    assert kept is not None and kept.generator is None and db.get(Playlist, playlist_id) is not None
+    # Release Radar the same way
+    assert sam.put(f"{API}/watch/preferences", json={"radar": {"enabled": True}}).status_code == 200
+    radar_row = db.scalar(select(SmartPlaylist).where(SmartPlaylist.generated_for_id == sam_user.id,
+                                                      SmartPlaylist.generator == "release_radar"))  # fmt: skip
+    assert radar_row is not None
+    radar_playlist = radar_row.playlist_id
+    assert sam.put(f"{API}/watch/preferences", json={"radar": {"enabled": False}}).status_code == 200
+    db.expire_all()
+    kept = db.scalar(select(SmartPlaylist).where(SmartPlaylist.playlist_id == radar_playlist))
+    assert kept is not None and kept.generator is None
+
+
 # --- the release and monitoring target entities --------------------------------------------------------------------
 
 
