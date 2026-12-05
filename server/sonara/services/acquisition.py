@@ -56,7 +56,7 @@ from sonara.providers.acquisition.base import (
 from sonara.providers.acquisition.youtube import guess_artist_title
 from sonara.services import audit
 from sonara.services.library import organize
-from sonara.services.library.tags import UnreadableAudio, read_metadata
+from sonara.services.library.tags import AudioUnavailable, UnreadableAudio, read_metadata
 from sonara.services.settings import AcquisitionSettings, BackgroundSettings, LibrarySettings, get_group
 from sonara.services.storage import media as storage_media
 from sonara.services.storage import routing as storage_routing
@@ -844,6 +844,22 @@ def notify_awaiting_approval(db: Session) -> None:
                                     data={"waiting": int(waiting)}, group_key="downloads-approval")  # fmt: skip
 
 
+def _integrity_gate(downloaded: Path) -> None:
+    """Phase 36 (§52.5): Sonara Quality's integrity gate before a download is catalogued, at the
+    ``quality.verification.acquisition`` level (``container`` by default). A damaged file fails the download
+    ("invalid"); a file that couldn't be read right now retries like any local error."""
+    from sonara.services.quality import integrity
+
+    with get_sessionmaker()() as db:
+        gate = integrity.gate_acquisition(downloaded, db=db)
+    if gate.result == "failed":
+        raise _Stop("failed", "invalid", f"The downloaded file failed its integrity check: {gate.detail}")
+    if gate.result == "unavailable":
+        raise AcquisitionError(
+            f"The downloaded file couldn't be verified right now: {gate.detail}", "transient"
+        )
+
+
 def _handle_provider_error(job_id: uuid.UUID, exc: AcquisitionError) -> str:
     if exc.kind == "cancelled":
         return "cancelled"
@@ -1029,8 +1045,13 @@ def _execute(job_id: uuid.UUID, workdir: Path) -> str:
         meta = read_metadata(downloaded)
     except UnreadableAudio as exc:
         raise _Stop("failed", "invalid", f"The downloaded file is not readable audio: {exc}") from exc
+    except AudioUnavailable as exc:  # the disk didn't answer: not the download's fault (Phase 36, QM6)
+        raise AcquisitionError(
+            f"The downloaded file couldn't be read: {exc.strerror or exc}.", "transient"
+        ) from exc
     if not meta.duration_ms:
         raise _Stop("failed", "invalid", "The downloaded file has no audio duration.")
+    _integrity_gate(downloaded)
     _write_tags(downloaded, title=title, artist=artist, album=album, url=ref.canonical_url)
     if _update(job_id, state="importing") == "cancelled":
         return "cancelled"

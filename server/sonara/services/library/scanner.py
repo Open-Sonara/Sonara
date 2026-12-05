@@ -23,6 +23,7 @@ import socket
 import stat
 import uuid
 import zlib
+from collections import Counter
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -55,7 +56,9 @@ from sonara.services.library import lyrics as lyrics_service
 from sonara.services.library.catalog import CatalogCache, apply_metadata, prune_orphans, refresh_availability
 from sonara.services.library.tags import (
     SUPPORTED_EXTENSIONS,
+    UNSUPPORTED_AUDIO_EXTENSIONS,
     AudioMetadata,
+    AudioUnavailable,
     UnreadableAudio,
     ffprobe_into,
     read_metadata,
@@ -122,8 +125,11 @@ class FoundFile:
     sidecar: bool = False  # a "<name>.lrc" lyrics file sits next to it
 
 
-def walk_root(root: Path, exclusions: Exclusions, start: Path | None = None) -> Iterator[FoundFile]:
-    """Audio files under ``root`` (or only under ``start``, a folder inside it), paths relative to ``root``."""
+def walk_root(root: Path, exclusions: Exclusions, start: Path | None = None, *,
+              skipped: Counter[str] | None = None) -> Iterator[FoundFile]:  # fmt: skip
+    """Audio files under ``root`` (or only under ``start``, a folder inside it), paths relative to ``root``.
+    ``skipped`` counts, per extension, audio files in formats Sonara doesn't catalogue (Phase 36: reported by Sonara
+    Quality's Audio Health, never touched)."""
     real_root = Path(os.path.realpath(root))
     real_start = Path(os.path.realpath(start)) if start is not None else real_root
     if not is_within(real_start, real_root):
@@ -137,7 +143,11 @@ def walk_root(root: Path, exclusions: Exclusions, start: Path | None = None) -> 
         )
         lyric_stems = {os.path.splitext(n)[0] for n in filenames if os.path.splitext(n)[1].lower() == ".lrc"}
         for name in sorted(filenames):
-            if os.path.splitext(name)[1].lower() not in SUPPORTED_EXTENSIONS:
+            extension = os.path.splitext(name)[1].lower()
+            if extension not in SUPPORTED_EXTENSIONS:
+                if (skipped is not None and extension in UNSUPPORTED_AUDIO_EXTENSIONS
+                        and not exclusions.excludes(f"{rel_dir}/{name}".lstrip("/"))):  # fmt: skip
+                    skipped[extension] += 1
                 continue
             rel = f"{rel_dir}/{name}".lstrip("/")
             if exclusions.excludes(rel):
@@ -281,6 +291,8 @@ class ScanRunner:
         self.scan_id = scan_id
         self.worker_id = worker_id or socket.gethostname()
         self.counters = _Counters()
+        # audio files in formats Sonara doesn't catalogue, per library and extension (whole-library scans only)
+        self.skipped: dict[str, Counter[str]] = {}
         self.error_samples: list[dict[str, str]] = []
         self.cache = CatalogCache()
         self._folder_art: dict[Path | str, uuid.UUID | None] = {}
@@ -297,6 +309,7 @@ class ScanRunner:
             "files_missing": self.counters.missing,
             "errors": self.counters.errors,
             "error_samples": self.error_samples,
+            "skipped_formats": {root: dict(counts) for root, counts in self.skipped.items()},
             "heartbeat_at": utcnow(),
         }
         if message is not None:
@@ -566,7 +579,8 @@ class ScanRunner:
         seen: set[str] = set()
         since_commit = 0
         folder = safe_join(root_path, sub_path) if sub_path else None
-        for found in walk_root(root_path, exclusions, folder):
+        skipped = self.skipped.setdefault(str(root_id), Counter()) if folder is None else None
+        for found in walk_root(root_path, exclusions, folder, skipped=skipped):
             if found.relative in known_copies and found.relative not in existing:
                 continue
             seen.add(found.relative)
@@ -634,7 +648,8 @@ class ScanRunner:
 
         with background.transfer("scanning"):
             listing = list_remote(adapter, exclusions, prefix=f"{sub_path}/" if sub_path else "",
-                                  known=_known_copy_keys(db, location.id), on_page=heartbeat)  # fmt: skip
+                                  known=_known_copy_keys(db, location.id), on_page=heartbeat,
+                                  skipped=None if sub_path else self.skipped.setdefault(str(root.id), Counter()))  # fmt: skip
         self._remote = _Remote(location=location, adapter=adapter, images=listing.images, listed=True)
         try:
             seen: set[str] = set()
@@ -789,6 +804,10 @@ class ScanRunner:
         remote = isinstance(found, RemoteObject)
         try:
             meta = self._read_remote(found) if isinstance(found, RemoteObject) else read_metadata(found.path)
+        except AudioUnavailable as exc:
+            # the storage didn't answer (QM6): not the file's fault, so the row stays as it was
+            self._record_error(found.relative, f"the file couldn't be read right now ({exc.strerror or exc})")
+            return
         except UnreadableAudio as exc:
             self._record_error(found.relative, str(exc))
             self._upsert_unreadable(db, root_id, found, audio_file_id, str(exc))
@@ -994,10 +1013,12 @@ def list_remote(
     prefix: str = "",
     known: frozenset[str] = frozenset(),
     on_page: Callable[[int], None] | None = None,
+    skipped: Counter[str] | None = None,
 ) -> RemoteListing:
     """List a remote library completely (every page) and sort what's there: audio objects (supported extensions, not
     excluded), keys of known copies, ``.lrc`` sidecars and folder images. Raises :class:`RemoteScanFailed` when any
-    page can't be listed: a partial listing is never used to mark files missing."""
+    page can't be listed: a partial listing is never used to mark files missing. ``skipped`` counts audio objects in
+    formats Sonara doesn't catalogue, per extension (Phase 36)."""
     audio: list[ObjectInfo] = []
     copies: list[str] = []
     sidecars: dict[tuple[str, str], tuple[str, int]] = {}
@@ -1037,6 +1058,12 @@ def list_remote(
                     images[directory] = (rank, key, obj.size)
                 continue
             if ext not in SUPPORTED_EXTENSIONS or exclusions.excludes(key):
+                if (
+                    skipped is not None
+                    and ext in UNSUPPORTED_AUDIO_EXTENSIONS
+                    and not exclusions.excludes(key)
+                ):
+                    skipped[ext] += 1
                 continue
             audio.append(obj)
         if on_page is not None:

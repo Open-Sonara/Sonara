@@ -2,23 +2,34 @@
 Quality center's Audio Health, Suspected Transcodes, Corrupted Recordings and Analysis Queue lists.
 
 Long work never runs in a request: analysis, verification and spectrogram rendering start jobs (202 with the job).
-Parts that aren't built yet answer ``501 not_supported``.
+Without FFmpeg on the server, starting one answers ``503 ffmpeg_missing``.
 """
 
 from __future__ import annotations
 
 import uuid
-from typing import Annotated, Any, Literal
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import Field
 
 from sonara.api.deps import DB, require
-from sonara.api.v1.quality import keyset
+from sonara.api.v1.quality import accepted, keyset
 from sonara.core.errors import NotFound
 from sonara.core.pagination import MAX_LIMIT
 from sonara.models import AudioFile, User
 from sonara.schemas.common import Schema
+from sonara.schemas.quality import QualityJobAccepted
+from sonara.schemas.quality_analysis import (
+    AnalysisOut,
+    FailurePage,
+    HealthOut,
+    IntegrityOut,
+    QueuePage,
+    SuspectedPage,
+    TechnicalOut,
+)
 from sonara.services.quality import analysis, authenticity, integrity, spectrogram
 
 router = APIRouter(tags=["quality"])
@@ -56,76 +67,110 @@ def _audio(db: DB, audio_file_id: uuid.UUID) -> AudioFile:
 
 
 @router.get("/audio-files/{audio_file_id}/analysis")
-def audio_file_analysis(audio_file_id: uuid.UUID, db: DB, user: QualityUser) -> Any:
+def audio_file_analysis(audio_file_id: uuid.UUID, db: DB, user: QualityUser) -> AnalysisOut:
     """QA: the file's technical analysis (measures, spectral summary, diagnostics, authenticity) with its algorithm
     version and whether it is current."""
-    return analysis.view(db, user, _audio(db, audio_file_id))
+    return AnalysisOut.model_validate(analysis.view(db, user, _audio(db, audio_file_id)))
 
 
 @router.get("/audio-files/{audio_file_id}/integrity")
-def audio_file_integrity(audio_file_id: uuid.UUID, db: DB, user: QualityUser, limit: Limit = 20) -> Any:
+def audio_file_integrity(
+    audio_file_id: uuid.UUID, db: DB, user: QualityUser, limit: Limit = 20
+) -> IntegrityOut:
     """QA: the file's integrity status and its latest checks (``audio_integrity_checks``)."""
-    return integrity.view(db, user, _audio(db, audio_file_id), limit=limit)
+    return IntegrityOut.model_validate(integrity.view(db, user, _audio(db, audio_file_id), limit=limit))
 
 
-@router.get("/audio-files/{audio_file_id}/spectrogram")
-def audio_file_spectrogram(audio_file_id: uuid.UUID, db: DB, user: QualityUser, start_ms: int | None = None,
-                           end_ms: int | None = None, width: int = Query(default=1200, ge=200, le=4000),
-                           height: int = Query(default=400, ge=100, le=2000)) -> Any:  # fmt: skip
-    """QA: the PNG when it is cached, else 202 with the rendering job (then fetch again)."""
-    return spectrogram.request(db, user, _audio(db, audio_file_id), start_ms=start_ms, end_ms=end_ms, width=width,
-                               height=height)  # fmt: skip
+@router.get(
+    "/audio-files/{audio_file_id}/spectrogram",
+    response_model=None,
+    responses={200: {"content": {"image/png": {}}, "description": "The rendering (PNG)."},
+               202: {"model": QualityJobAccepted, "description": "Not rendered yet: the job rendering it."}},
+)  # fmt: skip
+def audio_file_spectrogram(audio_file_id: uuid.UUID, db: DB, user: QualityUser,
+                           start_ms: int | None = Query(default=None, ge=0),
+                           end_ms: int | None = Query(default=None, ge=1),
+                           width: int = Query(default=1200, ge=spectrogram.MIN_WIDTH, le=spectrogram.MAX_WIDTH),
+                           height: int = Query(default=400, ge=spectrogram.MIN_HEIGHT, le=spectrogram.MAX_HEIGHT),
+                           ) -> FileResponse | JSONResponse:  # fmt: skip
+    """QA: the PNG when it is cached, else 202 with the rendering job (then fetch again). Never renders in the
+    request. ``start_ms``/``end_ms`` zoom into a segment."""
+    path, job = spectrogram.request(db, user, _audio(db, audio_file_id), start_ms=start_ms, end_ms=end_ms,
+                                    width=width, height=height)  # fmt: skip
+    if path is not None:
+        return FileResponse(path, media_type="image/png", headers={"Cache-Control": "private, max-age=86400"})
+    assert job is not None
+    return JSONResponse(accepted(job).model_dump(mode="json"), status_code=202)
 
 
 @router.put("/audio-files/{audio_file_id}/authenticity")
 def audio_file_authenticity(
     audio_file_id: uuid.UUID, body: AuthenticityIn, db: DB, user: QualityManager
-) -> Any:
-    """QA: a manager's authenticity verdict, recorded as evidence (null clears it)."""
-    return authenticity.override(db, user, _audio(db, audio_file_id), body.verdict, note=body.note)
+) -> AnalysisOut:
+    """QA: a manager's authenticity verdict, recorded as evidence (null clears it); returns the analysis."""
+    audio = _audio(db, audio_file_id)
+    authenticity.override(db, user, audio, body.verdict, note=body.note)
+    return AnalysisOut.model_validate(analysis.view(db, user, audio))
+
+
+@router.get("/tracks/{track_id}/quality/technical")
+def track_quality_technical(track_id: uuid.UUID, db: DB, user: QualityUser) -> TechnicalOut:
+    """QA: the track page's technical part: every file of the recording that isn't retired (the primary first) with
+    its facts, analysis and integrity, and whether FFmpeg is available."""
+    return TechnicalOut.model_validate(analysis.track_view(db, user, track_id))
 
 
 @router.post("/tracks/{track_id}/quality/analyze", status_code=202)
-def track_quality_analyze(track_id: uuid.UUID, body: AnalyzeIn, db: DB, user: QualityUser) -> Any:
-    """QA: analyse a recording's files (202 with the job)."""
-    return analysis.request(db, user, body.audio_file_ids, track_id=track_id)
+def track_quality_analyze(
+    track_id: uuid.UUID, body: AnalyzeIn, db: DB, user: QualityUser
+) -> QualityJobAccepted:
+    """QA: analyse a recording's files (202 with the job: ``analyze`` for one file, ``analyze_scan`` for several)."""
+    return accepted(analysis.request(db, user, body.audio_file_ids, track_id=track_id))
 
 
 @router.post("/tracks/{track_id}/quality/verify", status_code=202)
-def track_quality_verify(track_id: uuid.UUID, body: VerifyIn, db: DB, user: QualityUser) -> Any:
-    """QA: verify a recording's files at a level (202 with the job)."""
-    return integrity.request(db, user, body.audio_file_ids, level=body.level, track_id=track_id)
+def track_quality_verify(
+    track_id: uuid.UUID, body: VerifyIn, db: DB, user: QualityUser
+) -> QualityJobAccepted:
+    """QA: verify a recording's files at a level (202 with the job: ``verify`` or ``verify_scan``)."""
+    return accepted(integrity.request(db, user, body.audio_file_ids, level=body.level, track_id=track_id))
 
 
 @router.post("/quality/verify", status_code=202)
-def quality_verify(body: BulkVerifyIn, db: DB, user: QualityManager) -> Any:
+def quality_verify(body: BulkVerifyIn, db: DB, user: QualityManager) -> QualityJobAccepted:
     """QA: verify many recordings (or the library) at a level, as one budgeted job."""
-    return integrity.request(db, user, [], level=body.level, track_ids=body.track_ids)
+    return accepted(integrity.request(db, user, [], level=body.level, track_ids=body.track_ids))
 
 
 @router.get("/quality/health")
-def quality_health(db: DB, user: QualityUser) -> Any:
+def quality_health(db: DB, user: QualityUser) -> HealthOut:
     """QA: Audio Health (integrity and analysis summary of the library)."""
-    return analysis.health(db, user)
+    return HealthOut.model_validate(analysis.health(db, user))
 
 
 @router.get("/quality/analysis/queue")
-def quality_analysis_queue(db: DB, user: QualityUser, limit: Limit = 50, cursor: str | None = None) -> Any:
+def quality_analysis_queue(
+    db: DB, user: QualityUser, limit: Limit = 50, cursor: str | None = None
+) -> QueuePage:
     """QA: files awaiting analysis or verification, and the active analysis jobs."""
-    return analysis.queue(db, user, before=keyset(cursor), limit=limit)
+    return QueuePage.model_validate(analysis.queue(db, user, before=keyset(cursor), limit=limit))
 
 
 @router.get("/quality/suspected-transcodes")
 def quality_suspected_transcodes(
-    db: DB, user: QualityUser, limit: Limit = 50, cursor: str | None = None
-) -> Any:
-    """QA: files whose authenticity verdict is possible or likely lossy origin, with the confidence and signals."""
-    return analysis.suspected(db, user, before=keyset(cursor), limit=limit)
+    db: DB, user: QualityUser, limit: Limit = 50, cursor: str | None = None,
+    kind: Literal["lossy_origin", "resolution"] = "lossy_origin",
+) -> SuspectedPage:  # fmt: skip
+    """QA: files whose authenticity verdict is possible or likely lossy origin, with the confidence and signals
+    (``kind=resolution``: files with inflated resolution, upsampled or padded, instead)."""
+    return SuspectedPage.model_validate(
+        analysis.suspected(db, user, before=keyset(cursor), limit=limit, kind=kind)
+    )
 
 
 @router.get("/quality/integrity-failures")
 def quality_integrity_failures(
     db: DB, user: QualityUser, limit: Limit = 50, cursor: str | None = None
-) -> Any:
+) -> FailurePage:
     """QA: files whose last verification failed (never ones that were only unavailable)."""
-    return integrity.failures(db, user, before=keyset(cursor), limit=limit)
+    return FailurePage.model_validate(integrity.failures(db, user, before=keyset(cursor), limit=limit))

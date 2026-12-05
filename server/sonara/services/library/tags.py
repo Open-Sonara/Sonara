@@ -33,6 +33,12 @@ SUPPORTED_EXTENSIONS = frozenset(
 LOSSLESS_CODECS = frozenset(
     {"flac", "alac", "pcm", "ape", "wavpack", "dsd", "wma_lossless", "tta", "tak", "truehd", "mlp"}
 )
+# Phase 36: audio formats Sonara recognizes but doesn't catalogue (not in SUPPORTED_EXTENSIONS): scans count them so
+# Sonara Quality's Audio Health can report them. Reported only; never touched.
+UNSUPPORTED_AUDIO_EXTENSIONS = frozenset(
+    {".dff", ".tak", ".tta", ".mka", ".caf", ".w64", ".ac3", ".eac3", ".dts", ".amr", ".au", ".ra", ".rm", ".shn",
+     ".ofr", ".spx", ".mp2", ".m4p", ".aa", ".aax", ".mid", ".midi", ".weba"}
+)  # fmt: skip
 _MAX_RAW_KEYS = 200
 _MAX_RAW_VALUE = 1000
 _MAX_PICTURE_BYTES = 20 * 1024 * 1024
@@ -42,6 +48,36 @@ _DATE = re.compile(r"^(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?")
 
 class UnreadableAudio(Exception):
     """The file is not a supported or readable audio file."""
+
+
+class AudioUnavailable(OSError):
+    """The file couldn't be read right now: the operating system refused or failed the read (a NAS that stopped
+    answering, a permission change, a mount that went away). Not a sign that the file is bad, so callers never mark
+    it unreadable or corrupt for this (Phase 36, QM6). Mutagen's own "not enough data" (a truncated file) stays
+    :class:`UnreadableAudio`."""
+
+
+def _environment_error(exc: BaseException) -> OSError | None:
+    """The OSError with an errno behind ``exc`` (Mutagen wraps them in ``MutagenError``), or None. A bare ``IOError``
+    without one is how Mutagen reports a short read, which is the file's problem."""
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if isinstance(current, OSError) and (current.errno is not None or getattr(current, "winerror", None)):
+            return current
+        nested = current.args[0] if current.args and isinstance(current.args[0], BaseException) else None
+        current = current.__cause__ or current.__context__ or nested
+    return None
+
+
+def _unreadable(exc: BaseException) -> Exception:
+    """What a failed Mutagen open means: :class:`AudioUnavailable` for a storage problem, else
+    :class:`UnreadableAudio`."""
+    environment = _environment_error(exc)
+    if environment is not None:
+        return AudioUnavailable(environment.errno, environment.strerror or str(environment))
+    return UnreadableAudio(f"{type(exc).__name__}: {exc}")
 
 
 @dataclass(slots=True)
@@ -540,11 +576,12 @@ def ffprobe_into(source: Path | str, meta: AudioMetadata) -> bool:
 
 
 def read_metadata(path: Path) -> AudioMetadata:
-    """Read tags and technical properties. Raises :class:`UnreadableAudio` on failure."""
+    """Read tags and technical properties. Raises :class:`UnreadableAudio` when the file isn't readable audio and
+    :class:`AudioUnavailable` when the storage didn't answer (never a reason to mark the file unreadable)."""
     try:
         audio = mutagen.File(path)
     except (mutagen.MutagenError, OSError, ValueError, EOFError) as exc:
-        raise UnreadableAudio(f"{type(exc).__name__}: {exc}") from exc
+        raise _unreadable(exc) from exc
     return _metadata(audio, lambda meta: _ffprobe(path, meta), label=str(path))
 
 
@@ -557,7 +594,7 @@ def read_metadata_from(
     try:
         audio = mutagen.File(fileobj)
     except (mutagen.MutagenError, OSError, ValueError, EOFError) as exc:
-        raise UnreadableAudio(f"{type(exc).__name__}: {exc}") from exc
+        raise _unreadable(exc) from exc
     return _metadata(audio, probe or (lambda meta: False), label=name)
 
 
@@ -569,6 +606,7 @@ def _metadata(audio: Any, probe: Callable[[AudioMetadata], bool], *, label: str)
         return meta
 
     meta.codec, meta.container = _codec(audio)
+    _mutagen_extras(audio, meta)
     info = audio.info
     length = getattr(info, "length", None)
     meta.duration_ms = int(length * 1000) if length else None
@@ -594,6 +632,17 @@ def _metadata(audio: Any, probe: Callable[[AudioMetadata], bool], *, label: str)
     if not meta.duration_ms:
         probe(meta)
     return meta
+
+
+def _mutagen_extras(audio: Any, meta: AudioMetadata) -> None:
+    """Phase 36 (§52.3): the extras Mutagen already parsed (bitrate mode, encoder, AAC profile) for scans, with no
+    extra file access; FFprobe's profile and layout, when it runs, come on top."""
+    from sonara.services.quality.probe import mutagen_extras
+
+    extras = mutagen_extras(audio)
+    for name in ("bitrate_mode", "encoder", "codec_profile"):
+        if extras.get(name) and getattr(meta, name) is None:
+            setattr(meta, name, str(extras[name]))
 
 
 _ID3_TEXT = {"title": TIT2, "artist": TPE1, "album": TALB, "albumartist": TPE2, "tracknumber": TRCK}
