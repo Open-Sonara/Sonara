@@ -299,10 +299,6 @@ def test_overview_says_what_is_not_available_instead_of_zero(
     assert body["compliance"] is None and body["options"]["tier_kinds"] == []
     assert body["recordings"] == 4  # what is known without any part of Quality
     assert {f["codec"]: f["count"] for f in body["formats"]} == {"flac": 2, "mp3": 2}
-    # filtering by tier needs profiles
-    r = lib.sam.get(OVERVIEW, params={"tier_kind": "preferred"})
-    assert r.status_code == 501 and r.json()["error"]["code"] == "not_supported"
-    assert r.json()["error"]["details"]["feature"] == "profiles"
 
 
 def test_overview_reads_each_metric_from_its_owner(lib: Any, monkeypatch: pytest.MonkeyPatch) -> None:

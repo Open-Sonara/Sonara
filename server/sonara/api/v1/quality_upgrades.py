@@ -1,8 +1,7 @@
 """Sonara Quality (Phase 36), QU: upgrade candidates ("upgrades": ``/quality/upgrades/{id}`` is the candidate id
 through its whole life), temporary fallbacks, the watchlist, the review queue and a recording's monitoring. Without
 ``acquisition.request`` a request stays a request (never a download); approving a change to a shared asset needs
-``quality.manage``. Parts other builders haven't built yet (starting an upgrade, re-pointing a collection) answer
-``501 not_supported``.
+``quality.manage``.
 """
 
 from __future__ import annotations

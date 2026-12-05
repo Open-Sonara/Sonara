@@ -11,8 +11,8 @@ else ``quality.profile_key`` (an official quality profile, portable between serv
 profiles name theirs), else the collection profile's own legacy keys (``lossless``, ``min_bitrate_kbps``,
 ``prefer_verified``, and on a requirement ``min_sample_rate_hz``, ``min_bit_depth``, ``formats``) judged by
 :func:`legacy_evaluate`, else none ("Not applicable"). A quality profile that needs review, or that belongs to someone
-other than the collection's owner, is skipped. While QP's evaluator isn't built, a collection with a quality profile
-falls back to its legacy keys, or "not assessable" without them; it is never judged by a parallel ranking.
+other than the collection's owner, is skipped. A collection with a quality profile is judged by QP's evaluator, never
+by a parallel ranking (its legacy keys, or "not assessable" without them, only if the evaluator refused to run).
 
 States: the assessed asset is the track's primary file (the preferred present one: ``refresh_availability`` keeps a
 pinned preferred asset primary while it's present) and only while it is present; a recording whose files are all
@@ -107,7 +107,7 @@ def legacy_rules(quality: Mapping[str, Any] | None) -> dict[str, Any]:
 
 
 def _resolve(db: Session, collection: Collection) -> tuple[EffectiveProfile, dict[str, Any]]:
-    """The effective profile and the legacy rules (kept as a fallback while QP's evaluator isn't built)."""
+    """The effective profile and the legacy rules (the collection profile's own keys)."""
     profile, legacy, _ = _resolve_source(db, collection)
     return profile, legacy
 
@@ -246,8 +246,8 @@ def legacy_evaluate(facts: FileFacts, rules: Mapping[str, Any]) -> Evaluation:
 def evaluate(
     facts: FileFacts, profile: EffectiveProfile, legacy: Mapping[str, Any] | None = None
 ) -> Evaluation:
-    """One asset under a collection's profile: QP's ``tiers.evaluate`` for a quality profile (its legacy rules while
-    the evaluator isn't built, else not assessable), :func:`legacy_evaluate` for legacy rules, ``no_profile``
+    """One asset under a collection's profile: QP's ``tiers.evaluate`` for a quality profile (its legacy rules, else
+    not assessable, only if the evaluator refused to run), :func:`legacy_evaluate` for legacy rules, ``no_profile``
     otherwise."""
     from sonara.services.quality import tiers
 
@@ -530,8 +530,8 @@ def refresh_stale(db: Session, *, limit: int = STALE_BATCH) -> int:
 
 
 def upgrades_seam(module: str, name: str) -> Any:
-    """A function QU added after the foundation (``watch.fallback_acquired``, ``candidates.select_for_acquisition``,
-    p36/upgrades), or NotSupported until that's merged (the integrator can call them directly then)."""
+    """A function of Sonara Quality's upgrades (``watch.fallback_acquired``, ``candidates.select_for_acquisition``),
+    looked up by name; NotSupported only if it's missing."""
     import importlib
 
     found = getattr(importlib.import_module(f"sonara.services.quality.{module}"), name, None)
@@ -547,7 +547,7 @@ def after_acquired(db: Session, collection: Collection, track_ids: list[uuid.UUI
     (``fallbacks``: track id → the download's origin, from ``candidates.select_for_acquisition`` saying
     ``temporary``), and, under a profile that settles for temporary fallbacks or the best available, the ones whose
     measured quality turned out to be a temporary fallback. A fallback accepted permanently stays off it. Returns how
-    many went on it; nothing happens while QU's watchlist isn't built."""
+    many went on it."""
     profile, legacy = _resolve(db, collection)
     chosen = dict(fallbacks or {})
     if profile.profile_id is None or not (track_ids or chosen):

@@ -13,7 +13,6 @@ recordings without a row when a profile applies to them.
 
 from __future__ import annotations
 
-import contextlib
 import uuid
 from collections import defaultdict
 from collections.abc import Iterable
@@ -27,7 +26,6 @@ from sonara.core.errors import Conflict, Forbidden, NotFound
 from sonara.core.timeutil import utcnow
 from sonara.models import QualityJob, RecordingQualityStatus
 from sonara.services.quality import events, history, jobs
-from sonara.services.quality.base import NotSupported
 from sonara.services.quality.base import settings as quality_settings
 from sonara.services.quality.types import EffectiveProfile, Evaluation, FileFacts
 
@@ -275,9 +273,7 @@ def _achieved(db: Session, row: RecordingQualityStatus) -> None:
                                                 "audio_file_id": row.assessed_audio_file_id})  # fmt: skip
     entry = watch.active_for(db, row.track_id)
     if entry is not None:
-        # the watchlist may not be built on this server: QU's monitor checks the status row itself then
-        with contextlib.suppress(NotSupported):
-            watch.stop(db, entry, "target_achieved", status="satisfied")
+        watch.stop(db, entry, "target_achieved", status="satisfied")
 
 
 def _governed_without_row(db: Session, limit: int) -> list[uuid.UUID]:
@@ -507,8 +503,7 @@ def accept_permanently(
     db.flush()
     entry = watch.active_for(db, track_id)
     if entry is not None:
-        with contextlib.suppress(NotSupported):  # the watchlist may not be built on this server
-            watch.stop(db, entry, "accepted_permanently")
+        watch.stop(db, entry, "accepted_permanently")
     history.record(db, "fallback_accepted", track=track_id, audio_file_id=row.assessed_audio_file_id, actor=user,
                    before={"accepted_permanently": False}, after={"accepted_permanently": True},
                    details={"tier_key": row.tier_key, "compliance": row.compliance, "permanent": True})  # fmt: skip
