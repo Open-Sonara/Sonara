@@ -186,6 +186,21 @@ def free_key(adapter: StorageAdapter, wanted: str) -> str:
     raise Conflict("No free name was found for this file on the destination.")
 
 
+def protection_holds(row: MediaAssetLocation | None) -> bool:
+    """Phase 36: whether a copy is protected right now (``protected`` and before its ``retain_until``; null keeps it
+    indefinitely). Sonara Quality sets it on backup copies; copy deletion, migration and replication pruning leave such
+    copies alone. Enforced by Sonara, not by a provider object lock."""
+    if row is None or not row.protected or row.state == "deleted":
+        return False
+    return row.retain_until is None or row.retain_until > utcnow()
+
+
+def is_backup_copy(row: MediaAssetLocation | None) -> bool:
+    """Phase 36: a copy holding a Sonara Quality backup (role ``backup``) that isn't deleted: replication and
+    migration never reuse, replace or promote it."""
+    return row is not None and row.role == "backup" and row.state != "deleted"
+
+
 def copy_row(
     db: Session, asset_type: str, asset_id: uuid.UUID, location_id: uuid.UUID
 ) -> MediaAssetLocation | None:

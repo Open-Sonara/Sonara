@@ -1031,6 +1031,16 @@ def _execute(job_id: uuid.UUID, workdir: Path) -> str:
         raise _Stop("failed", "invalid", f"The downloaded file is not readable audio: {exc}") from exc
     if not meta.duration_ms:
         raise _Stop("failed", "invalid", "The downloaded file has no audio duration.")
+    # Phase 36 (QL): a quality upgrade's download goes to the upgrade's staging folder, untouched (no tags written,
+    # never ingested, no track.imported): the upgrade job verifies it and decides what happens to it.
+    with session_factory() as db:
+        staged_for = db.get(DownloadJob, job_id)
+        if staged_for is not None and (staged_for.origin or {}).get("kind") == "quality_upgrade":
+            from sonara.services.quality import upgrade as quality_upgrade
+
+            quality_upgrade.on_download_finished(db, staged_for, path=downloaded)
+            db.commit()
+            return str(staged_for.state)
     _write_tags(downloaded, title=title, artist=artist, album=album, url=ref.canonical_url)
     if _update(job_id, state="importing") == "cancelled":
         return "cancelled"

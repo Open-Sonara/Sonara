@@ -126,6 +126,9 @@ def _existing(db: Session, asset_type: str, asset_id: uuid.UUID, destination: St
     """Raises :class:`ItemSkipped` when the asset has a copy on the destination that hasn't failed a check. Returns
     the key of a present copy that failed its integrity check (``verify_ok`` false), which the new copy replaces."""
     existing = common.copy_row(db, asset_type, asset_id, destination.id)
+    if common.is_backup_copy(existing) or common.protection_holds(existing):
+        # Phase 36: a backup (or another protected copy) is never replaced or reused by replication
+        raise ItemSkipped(f"It has a protected backup copy on “{destination.name}”.")
     if existing is None or existing.state not in ("present", "archived", "restoring"):
         return None
     if existing.verify_ok is not False:
@@ -382,6 +385,10 @@ def delete_copy(db: Session, row: MediaAssetLocation, *, actor: User | None, ip:
     location = db.get(StorageLocation, row.location_id)
     if location is None:
         raise NotFound("Copy not found.")
+    if common.protection_holds(row):
+        until = f" until {row.retain_until.date().isoformat()}" if row.retain_until else ""
+        raise Conflict(f"This copy is protected{until} (a Sonara Quality backup): delete it from the Backup Manager.",
+                       details={"reason": "protected"})  # fmt: skip
     if location.mode != "read_write":
         raise ReadOnlyLocation(f"“{location.name}” is read-only, so Sonara can't delete the copy there.",
                                location_id=location.id)  # fmt: skip
@@ -395,6 +402,13 @@ def delete_copy(db: Session, row: MediaAssetLocation, *, actor: User | None, ip:
     audit.record(db, "storage.copy.delete", actor=actor, target_type="storage_copy", target_id=row.id, ip_address=ip,
                  details={"asset_id": str(row.asset_id), "location": location.name, "key": row.object_key,
                           "role": row.role})  # fmt: skip
+    # Phase 36: an unprotected backup copy deleted here: its backup can't restore any more
+    if row.role == "backup":
+        from sonara.models import AudioBackup
+
+        for backup in db.scalars(select(AudioBackup).where(AudioBackup.copy_id == row.id,
+                                                           AudioBackup.state != "deleted")):  # fmt: skip
+            backup.state, backup.deleted_at = "deleted", utcnow()
     db.delete(row)
     db.flush()
 

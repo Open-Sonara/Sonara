@@ -162,7 +162,7 @@ def test_routes_enforce_permissions_and_answer_not_supported_until_built(app: An
     try:
         assert sam.get(f"{API}/quality/jobs").json() == {"items": [], "next_cursor": None}
         for path in ("/quality/profiles", f"/tracks/{track.id}/quality", f"/audio-files/{audio.id}/analysis",
-                     "/quality/overview", "/quality/upgrades", "/quality/backups", "/quality/health"):  # fmt: skip
+                     "/quality/overview", "/quality/upgrades", "/quality/health"):  # fmt: skip
             r = sam.get(f"{API}{path}")
             assert r.status_code == 501, (path, r.status_code, r.text)
             assert r.json()["error"]["code"] == "not_supported", path
@@ -175,6 +175,8 @@ def test_routes_enforce_permissions_and_answer_not_supported_until_built(app: An
         )
         assert sam.put(f"{API}/tracks/{track.id}/preferred-audio-file",
                        json={"audio_file_id": str(audio.id)}).status_code == 403  # fmt: skip
+        # QL is built: the Backup Manager answers (quality.use)
+        assert sam.get(f"{API}/quality/backups").json() == {"items": [], "next_cursor": None}
     finally:
         raw.__exit__(None, None, None)
 
