@@ -443,18 +443,22 @@ def _changed(db: Session, change_type: str, subject_kind: str, key: tuple[Any, .
              edition: ReleaseEdition | None = None, field: str | None = None, old: Any = None, new: Any = None,
              provider: str | None = None, source: tuple[str, str] | None = None, title: str | None = None,
              details: dict[str, Any] | None = None) -> uuid.UUID | None:  # fmt: skip
-    """One catalog change event (deduplicated by ``key``) and, when it's new, ``watch.catalog_changed``."""
+    """One catalog change event (deduplicated by ``key``) and, when it's new, ``watch.catalog_changed``. Provider
+    strings in ``details`` (track titles, credit names, edition labels) are stored as plain text (5.14): they reach
+    the Discovery Inbox and the activity log."""
     from sonara.services.watch import changes, events
 
     group_id = group.id if group is not None else (edition.release_group_id if edition is not None else None)
     event_id = changes.record(
         db, change_type=change_type, subject_kind=subject_kind, key=changes.dedupe_key(*key),
         title=title or (edition.title if edition is not None else group.title if group is not None else None),
-        field=field, old_value=old, new_value=new, provider=provider, source_kind=source[0] if source else None,
+        field=field, old_value=_plain(old), new_value=_plain(new), provider=provider,
+        source_kind=source[0] if source else None,
         source_id=source[1] if source else None, confidence=group.date_confidence if group is not None else None,
         artist_id=group.artist_id if group is not None else None,
         musicbrainz_artist_id=group.musicbrainz_artist_id if group is not None else None,
-        release_group_id=group_id, edition_id=edition.id if edition is not None else None, details=details,
+        release_group_id=group_id, edition_id=edition.id if edition is not None else None,
+        details=_plain(details) if details is not None else None,
     )  # fmt: skip
     if event_id is not None:
         events.emit_system(db, "watch.catalog_changed", {
@@ -465,6 +469,19 @@ def _changed(db: Session, change_type: str, subject_kind: str, key: tuple[Any, .
             "provider": provider, "confidence": group.date_confidence if group is not None else None,
             "is_new_release": False})  # fmt: skip
     return event_id
+
+
+def _plain(value: Any) -> Any:
+    """Every string inside ``value`` (dicts and lists walked) as plain text of at most 300 characters."""
+    from sonara.core.text import plain_text
+
+    if isinstance(value, str):
+        return plain_text(value, 300)
+    if isinstance(value, dict):
+        return {k: _plain(v) for k, v in value.items()}
+    if isinstance(value, list | tuple):
+        return [_plain(v) for v in value]
+    return value
 
 
 def _fingerprint(value: str) -> str:
@@ -879,11 +896,13 @@ def budget(db: Session) -> Any:
         return _Budget(cfg.catalog_requests_per_run, cfg.catalog_requests_per_day)
 
 
-def _spend(db: Session, budget: Any, n: int) -> bool:
+def _spend(db: Session, budget: Any, n: int, provider: str | None = None) -> bool:
+    """Spend ``n`` catalog requests; inside a monitoring pass they also count against ``provider``'s daily cap and
+    respect its 429 block (``limits.spend_catalog``)."""
     from sonara.services.collections import base, limits
 
     try:
-        return bool(limits.spend_catalog(db, budget, n))
+        return bool(limits.spend_catalog(db, budget, n, provider=provider))
     except base.NotSupported:
         return bool(budget.take(n))
 
@@ -912,7 +931,7 @@ def fetch_release(db: Session, edition: ReleaseEdition, *, budget: Any) -> bool:
         provider = _provider(provider_id)
         if provider is None or not provider.supports(Capability.RELEASE_TRACKLISTS):
             continue
-        if not _spend(db, budget, _SPLIT_COST.get(provider_id, 1)):
+        if not _spend(db, budget, _SPLIT_COST.get(provider_id, 1), provider_id):
             return False
         ref = _reference(db, provider_id, "release", external_id) or _record_reference(
             db, provider_id, "release", external_id, edition_id=edition.id
@@ -1038,7 +1057,7 @@ def fetch_discography(db: Session, *, artist: Artist | None, musicbrainz_artist_
             db.flush()
         offset, complete = 0, False
         for _ in range(max_pages):
-            if not _spend(db, budget, 1):
+            if not _spend(db, budget, 1, provider_id):
                 break
             requests += 1
             page = _attempt(
@@ -1079,7 +1098,7 @@ def fetch_group(db: Session, group: ReleaseGroup, *, budget: Any) -> bool:
         provider = _provider(provider_id)
         if provider is None or not provider.supports(Capability.RELEASE_GROUPS):
             continue
-        if not _spend(db, budget, 1):
+        if not _spend(db, budget, 1, provider_id):
             return False
         ref = _reference(db, provider_id, "release_group", external_id) or _record_reference(
             db, provider_id, "release_group", external_id, release_group_id=group.id
@@ -1089,7 +1108,7 @@ def fetch_group(db: Session, group: ReleaseGroup, *, budget: Any) -> bool:
             db.flush()
             continue
         if len(found.editions) > 100:
-            _spend(db, budget, len(found.editions) // 100)
+            _spend(db, budget, len(found.editions) // 100, provider_id)
         store_release_group(db, provider_id, found, artist_id=group.artist_id)
         return True
     return False

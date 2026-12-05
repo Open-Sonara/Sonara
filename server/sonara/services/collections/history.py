@@ -69,8 +69,8 @@ LABELS = {
 def record(db: Session, collection: Collection | None, action: str, *, actor_id: uuid.UUID | None = None,
            details: dict[str, Any] | None = None, verified: bool = False, merge: bool = False,
            user_id: uuid.UUID | None = None) -> CollectionHistory:  # fmt: skip
-    """Add a history row (inside the caller's transaction). ``merge``: a row with the same collection, action and
-    actor from the last ten minutes counts one more instead (bursts such as many requirements matched in a run;
+    """Add a history row (inside the caller's transaction). ``merge``: a row with the same collection, owner, action
+    and actor from the last ten minutes counts one more instead (bursts such as many requirements matched in a run;
     ``details`` of the newest call replace the old ones). ``user_id`` defaults to the collection's owner; the
     collection's name is kept in ``details["name"]`` so the row still reads after the collection is deleted."""
     data = dict(details or {})
@@ -78,8 +78,12 @@ def record(db: Session, collection: Collection | None, action: str, *, actor_id:
     if collection is not None:
         data.setdefault("name", collection.name)
     if merge:
+        # One person's burst only: rows without a collection or an actor (Sonara acting for someone) must never
+        # count into another person's row, so the owner is part of the match (NULL matches NULL only).
         row = db.scalar(select(CollectionHistory).where(
-            CollectionHistory.collection_id == (collection.id if collection is not None else None),
+            CollectionHistory.collection_id.is_(None) if collection is None
+            else CollectionHistory.collection_id == collection.id,
+            CollectionHistory.user_id.is_(None) if owner is None else CollectionHistory.user_id == owner,
             CollectionHistory.action == action,
             CollectionHistory.actor_id.is_(None) if actor_id is None else CollectionHistory.actor_id == actor_id,
             CollectionHistory.updated_at >= utcnow() - MERGE_WINDOW,

@@ -314,8 +314,8 @@ def test_scheduled_passes_cost_nothing_until_used(db: Session, client: TestClien
     # batched detection (WE): one fresh-releases request, answered here without a network
     monkeypatch.setattr(detect, "fetch_fresh_releases", lambda budget, *, days: [])
     assert tasks.detect.run() == {"fetched": 0, "matched": 0, "marked": 0}
-    result = tasks.targets.run()  # WE's pass around WS's targets and WM's videos (not_built until both exist)
-    assert result == {"skipped": "not_built"} or "checked" in result
+    result = tasks.targets.run()  # WE's pass around WS's targets and WM's videos
+    assert set(result) == {"checked", "matched", "failed", "deferred", "paused", "videos"}, result
     with get_engine().connect() as conn:
         errors = conn.execute(
             text("SELECT count(*) FROM scheduled_tasks WHERE last_error IS NOT NULL")
@@ -424,8 +424,7 @@ def test_migration_backfills_existing_data(at_0068: None) -> None:
                 FollowedArtist(user_id=user, name="A", name_key="a", musicbrainz_artist_id=uuid.uuid4()),
             ]
         )
-        db.add(WatchCalendarFeed(user_id=user, name="Feed", token_hash=b"\x01" * 32, token_encrypted=b"x",
-                                 prefix="abc"))  # fmt: skip
+        db.add(WatchCalendarFeed(user_id=user, name="Feed", token_hash=b"\x01" * 32, prefix="abc"))
         db.execute(text("INSERT INTO notifications (id, user_id, category, title) VALUES (:id, :u, 'watch', "
                         "'Out now')"), {"id": uuid.uuid4(), "u": user})  # fmt: skip
         db.commit()

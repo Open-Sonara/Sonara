@@ -1108,3 +1108,25 @@ def test_release_queries_filter_page_and_respect_restrictions(
         single.id,
     }
     assert not releases.may_see(db, kid, rude_album) and releases.may_see(db, kid, outside)
+
+
+def test_change_event_details_are_plain_text(server: dict[str, Any], db: Session) -> None:
+    """Provider strings in catalog change events (track titles, credit names, edition labels) reach the Discovery
+    Inbox and the activity log: they're stored as plain text of at most 300 characters (5.14)."""
+    group = ReleaseGroup(title="Night", title_key="night", primary_type="album")
+    db.add(group)
+    db.flush()
+    edition = ReleaseEdition(release_group_id=group.id, title="Night")
+    db.add(edition)
+    db.flush()
+    event_id = catalog._changed(
+        db, "correction", "edition", ("correction", "edition", edition.id, "label", "x"), group=group, edition=edition,
+        field="label", old="<b>Old</b> Label", new="<script>alert(1)</script>Night Label",
+        details={"positions": [{"title": "<i>Song</i> one", "n": 1}], "credits": ["<a href='x'>Ana</a>"],
+                 "label": "L" * 400},
+    )  # fmt: skip
+    row = db.get(CatalogChangeEvent, event_id)
+    assert row is not None
+    assert (row.old_value, row.new_value) == ("Old Label", "Night Label")
+    assert row.details["positions"] == [{"title": "Song one", "n": 1}] and row.details["credits"] == ["Ana"]
+    assert len(row.details["label"]) <= 300

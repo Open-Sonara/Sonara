@@ -311,6 +311,73 @@ def test_monitoring_a_release_group_owned_or_not(app: Any, people: dict[str, Any
 # --- provider status and usage -----------------------------------------------------------------------------------
 
 
+def test_a_release_the_persons_restrictions_hide_isnt_found_for_monitoring(app: Any, people: dict[str, Any],
+                                                                            db: Session) -> None:  # fmt: skip
+    turn_on(people["admin"])
+    group = ReleaseGroup(
+        title="Rough", title_key="rough", primary_type="album", first_release_date="2027-03-01"
+    )
+    db.add(group)
+    db.flush()
+    db.add(ReleaseEdition(release_group_id=group.id, title="Rough", edition_kinds=["explicit"]))
+    lea_user = person(db, "lea")
+    lea_user.restrictions = {"hide_explicit": True, "library_root_ids": []}
+    db.commit()
+    sam_c, sam = _as(app, "sam")
+    lea_c, lea = _as(app, "lea")
+    try:
+        # every edition is explicit and lea hides explicit music: as if it didn't exist (the release routes' rule)
+        assert lea.get(f"{API}/watch/releases/{group.id}/monitoring").status_code == 404
+        assert lea.post(f"{API}/watch/releases/{group.id}/monitor", json={}).status_code == 404
+        assert db.scalar(select(Collection).where(Collection.owner_id == lea_user.id)) is None
+        assert sam.get(f"{API}/watch/releases/{group.id}/monitoring").json()["monitored"] is False
+        assert sam.post(f"{API}/watch/releases/{group.id}/monitor", json={}).status_code == 201
+    finally:
+        sam_c.__exit__(None, None, None)
+        lea_c.__exit__(None, None, None)
+
+
+def test_follow_and_monitoring_changes_refresh_the_persons_smart_playlists(
+    app: Any, people: dict[str, Any], db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Smart playlists may filter on "Artist you follow", "Artist you monitor" and "Composition you monitor"."""
+    from sonara.models import MonitoringTarget
+    from sonara.services.discovery import smart
+    from sonara.services.watch import targets
+
+    turn_on(people["admin"])
+    band = artist(db)
+    sam_user = person(db, "sam")
+    dirty: list[uuid.UUID | None] = []
+    real = smart.mark_dirty
+    monkeypatch.setattr(smart, "mark_dirty",
+                        lambda d, *, owner_id=None: dirty.append(owner_id) or real(d, owner_id=owner_id))  # fmt: skip
+    sam_c, sam = _as(app, "sam")
+    try:
+        r = sam.post(f"{API}/watch/artists", json={"artist_id": str(band.id)})
+        assert r.status_code == 201 and dirty == [sam_user.id], (r.text, dirty)  # followed
+        fid = r.json()["id"]
+        dirty.clear()
+        r = sam.patch(f"{API}/watch/artists/{fid}", json={"monitoring": {"mode": "future"}})
+        assert r.json()["monitoring_state"] == "active" and sam_user.id in dirty  # monitoring started
+        dirty.clear()
+        r = sam.patch(f"{API}/watch/artists/{fid}", json={"monitoring": {"mode": "disabled"}})
+        assert r.json()["monitoring_state"] == "off" and sam_user.id in dirty  # monitoring stopped
+        dirty.clear()
+        assert sam.patch(f"{API}/watch/artists/{fid}", json={"followed": False}).status_code == 200
+        assert sam_user.id in dirty  # unfollowed
+    finally:
+        sam_c.__exit__(None, None, None)
+    # a composition target paused or resumed
+    target = MonitoringTarget(user_id=sam_user.id, kind="composition", ref_provider="musicbrainz", ref_kind="work",
+                              ref_external_id=str(uuid.uuid4()), name="A song")  # fmt: skip
+    db.add(target)
+    db.commit()
+    dirty.clear()
+    targets.pause(db, sam_user, target.id)
+    assert dirty == [sam_user.id]
+
+
 def test_provider_status_and_usage(app: Any, people: dict[str, Any], db: Session) -> None:
     usage.record("musicbrainz", requests=3, errors=1)
     usage.rollup(db)
@@ -599,6 +666,31 @@ def test_an_artist_outside_the_library_is_refreshed_by_identity_and_a_dead_pass_
     refresh.run_due(db)
     db.commit()
     assert catalog.asked == [str(mbid), str(mbid)]
+
+
+def test_a_release_of_an_artist_outside_the_library_is_announced_through_watch(
+    server: dict[str, Any], db: Session, catalog: FakeCatalog
+) -> None:
+    """``announce_releases`` with ``artist_id`` None (no stand-in): the monitor is told through Watch's notify.send,
+    and the history names no library artist."""
+    from sonara.models import Notification
+    from sonara.services import notifications
+
+    mbid = uuid.uuid4()
+    monitor_outside(db, "sam", mbid, "Elsewhere")
+    sam_user = person(db, "sam")
+    notifications.set_frequency(db, sam_user, "watch", "instant")
+    db.commit()
+    catalog.discography = [release("g1", "Far Away", "2003-01-01"), release("g2", "Soon", "2099-01-01")]
+    result = refresh.run_due(db)
+    db.commit()
+    assert result["upcoming"] == 1, result
+    rows = actions(db, sam_user.id, "release_discovered")
+    assert [r.details["title"] for r in rows] == ["Soon"] and rows[0].details["artist_id"] is None
+    notes = list(db.scalars(select(Notification).where(Notification.user_id == sam_user.id)))
+    assert [(n.category, n.title) for n in notes] == [("watch", "Elsewhere announced Soon")]
+    assert notes[0].data["release_group_id"] == rows[0].details["release_group_id"]
+    assert notes[0].data["artist_id"] is None
 
 
 def test_adaptive_schedule(server: dict[str, Any], db: Session, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -134,10 +134,8 @@ def create(
         raise ValidationFailed({"name": ["give the feed a name"]})
     usage.check_cap(db, user, "calendar_feed")
     token = PREFIX + secrets.token_urlsafe(24)
-    from sonara.core.crypto import encrypt_secret
-
-    feed = WatchCalendarFeed(user_id=user.id, name=label, token_hash=_hash(token),
-                             token_encrypted=encrypt_secret(token), prefix=token[:10],
+    # only the hash is kept: the address is in this answer only, never recoverable from the server
+    feed = WatchCalendarFeed(user_id=user.id, name=label, token_hash=_hash(token), prefix=token[:10],
                              filters=chosen.model_dump(mode="json"))  # fmt: skip
     db.add(feed)
     db.flush()
@@ -154,7 +152,6 @@ def revoke(db: Session, user: User, feed_id: uuid.UUID) -> None:
         db.delete(feed)
     else:
         feed.revoked_at = clock.now()
-        feed.token_encrypted = None
     db.flush()
 
 

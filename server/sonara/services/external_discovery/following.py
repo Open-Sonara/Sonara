@@ -213,6 +213,14 @@ def _followed(db: Session, user: User, row: FollowedArtist, on: bool) -> None:
         hooks.emit(db, "artist.followed", {"artist_id": details["artist_id"], "name": row.name,
                                            "provider": row.provider}, user_id=user.id)  # fmt: skip
     _library_changed(db, user)
+    _smart_changed(db, user)
+
+
+def _smart_changed(db: Session, user: User) -> None:
+    """The person's smart playlists may filter on "Artist you follow" (Phase 37): refresh them."""
+    from sonara.services.discovery import smart
+
+    smart.mark_dirty(db, owner_id=user.id)
 
 
 def _library_changed(db: Session, user: User) -> None:

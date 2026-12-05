@@ -321,6 +321,12 @@ def test_channel_check_filters_classifies_and_applies_each_persons_policy(
     # the next check asks conditionally: unchanged, nothing new
     assert videos.check_channel(db, ref, [mine, sams, lees], Budget(youtube=5)) == 0
     assert feed.requests[-1].headers["if-none-match"] == '"v1"'
+    # monitoring targets need Collections: a person without collections.use (a restricted account) gets nothing
+    _person(api, "rita", "restricted")
+    ritas = _target(db, _user(db, "rita"))
+    db.commit()
+    assert videos.check_channel(db, ref, [ritas], Budget(youtube=1)) == 0
+    assert not [key for key in _discoveries(db) if key[0] == ritas.user_id]
     # someone who starts watching the same channel gets its recent uploads from the shared copy
     kims = _target(db, kim)
     db.commit()
@@ -442,6 +448,15 @@ def test_artist_videos_come_one_recording_at_a_time_never_from_bulk_searches(
     # lee follows the artist without videos: nothing for lee
     db.add(FollowedArtist(user_id=lee.id, name="Nova Lines", name_key="nova lines", artist_id=nova.id,
                           monitoring="future", monitor_videos=False))  # fmt: skip
+    # rita may not use Collections (a restricted account), max may only see another library folder: nothing for
+    # either (monitoring needs collections.use; nobody hears of a recording their restrictions hide)
+    _person(setup["admin"], "rita", "restricted")
+    _person(setup["admin"], "max")
+    rita, max_ = _user(db, "rita"), _user(db, "max")
+    max_.restrictions = {"hide_explicit": False, "library_root_ids": [str(uuid.uuid4())]}
+    for other in (rita, max_):
+        db.add(FollowedArtist(user_id=other.id, name="Nova Lines", name_key="nova lines", artist_id=nova.id,
+                              monitoring="future", monitor_videos=True))  # fmt: skip
     db.commit()
     fake.add(V2, "Nova Lines - Afterglow (Official Video)", uploader="Nova Lines", duration_s=212)
     fake.search_results["nova lines afterglow official video"] = [V2]

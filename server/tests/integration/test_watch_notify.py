@@ -299,11 +299,18 @@ def test_quiet_hours_defer_webhooks_and_modules_only(client: TestClient, db: Ses
     other = notifications.notify(db, sam.id, "rewind", "Your Rewind is ready")
     assert other is not None and sent == [alert.id, other.id]  # other categories aren't Watch's to hold
     assert notifications.deliver_deferred(db) == 0  # still quiet
+    # the reminder pass (every ten minutes, digests on or off) runs while a delivery waits, though no reminder is due
+    from sonara.worker import tasks_watch
+
+    db.flush()
+    assert tasks_watch._reminders_due(db) is True
     now.set(datetime(2027, 6, 2, 5, 30, tzinfo=UTC))  # 07:30 in Berlin
     assert notifications.deliver_deferred(db) == 1 and sent[-1] == row.id
     db.refresh(row)
     assert notifications.OUTBOUND not in row.data
     assert notifications.deliver_deferred(db) == 0  # once
+    db.flush()
+    assert tasks_watch._reminders_due(db) is False  # nothing waits and no reminder is due
 
 
 # --- reminders ------------------------------------------------------------------------------------------------------
@@ -470,6 +477,40 @@ def test_automatic_reminders_after_a_follow_or_an_announcement(client: TestClien
     assert _announce(db, alex, fresh) is not None
     assert {r.offset_days for r in db.scalars(select(ReleaseReminder).where(
         ReleaseReminder.user_id == alex.id, ReleaseReminder.release_group_id == fresh.id))} == {7, 1, 0}  # fmt: skip
+
+
+def test_automatic_reminders_are_each_persons_own_history(client: TestClient, db: Session,
+                                                          monkeypatch: pytest.MonkeyPatch) -> None:  # fmt: skip
+    """Merged history rows (a burst of automatic reminders: no collection, no actor) never count into another
+    person's row."""
+    from sonara.services.watch import history as watch_history
+
+    Clock(monkeypatch, datetime(2027, 3, 1, 12, tzinfo=UTC))
+    _, (sam, alex) = _people(client, db, "sam", "alex")
+    band = _artist(db, "Band", uuid.uuid4())
+    _rg(db, "Soon", "2027-03-20", band)
+    for person in (sam, alex):
+        _follow(db, person, band)
+    assert reminders.ensure_for_follow(db, sam, artist_id=band.id) > 0
+    assert reminders.ensure_for_follow(db, alex, artist_id=band.id) > 0
+
+    def counts() -> dict[uuid.UUID | None, int]:
+        db.flush()
+        return {r.user_id: r.count for r in db.scalars(select(CollectionHistory).where(
+            CollectionHistory.action == "reminder_created"))}  # fmt: skip
+
+    assert counts() == {sam.id: 1, alex.id: 1}
+    _rg(db, "Later", "2027-03-25", band)  # a second burst within ten minutes: the person's own row counts it
+    assert reminders.ensure_for_follow(db, sam, artist_id=band.id) > 0
+    assert counts() == {sam.id: 2, alex.id: 1}
+    # server-wide rows (no person) merge among themselves only
+    watch_history.record(db, "quota_reached", user_id=None, merge=True, details={"provider": "musicbrainz"})
+    watch_history.record(db, "quota_reached", user_id=None, merge=True, details={"provider": "musicbrainz"})
+    watch_history.record(db, "quota_reached", user_id=sam.id, merge=True, details={"provider": "musicbrainz"})
+    db.flush()
+    quota = {r.user_id: r.count for r in db.scalars(select(CollectionHistory).where(
+        CollectionHistory.action == "quota_reached"))}  # fmt: skip
+    assert quota == {None: 2, sam.id: 1}
 
 
 def test_reminder_routes(app: Any, client: TestClient, db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -642,12 +683,28 @@ def test_restrictions_hide_releases_everywhere(app: Any, client: TestClient, db:
         return [r.title for d in view.days for r in d.releases]
 
     assert titles(sam) == ["Seen", "Hidden", "Unknown", "Explicit edition"]
-    assert titles(kid) == ["Seen"]
-    assert [r.title for r in calendar.upcoming(db, kid, days=60)] == ["Seen"]
+    # one definition of a visible release (releases.visible_clause): an artist only the catalog knows isn't library
+    # content, so its release shows; a hidden library artist's and an all-explicit one don't
+    assert titles(kid) == ["Seen", "Unknown"]
+    assert [r.title for r in calendar.upcoming(db, kid, days=60)] == ["Seen", "Unknown"]
     with pytest.raises(NotFound):
         reminders.create(db, kid, hidden.id)
     with pytest.raises(NotFound):
-        reminders.create(db, kid, unknown.id)
+        reminders.create(db, kid, explicit_only.id)
+    assert reminders.create(db, kid, unknown.id, offsets=[0])
+    # notifications are checked per recipient (announcements, date changes, videos): kid isn't told about what kid
+    # can't see, sam is, whoever else is told
+    for group in (hidden, explicit_only):
+        assert _announce(db, kid, group) is None
+        for person, told in ((kid, False), (sam, True)):
+            note = notify.send(db, person, "release_date_changed", subject_key=f"rg:{group.id}", title="Moved",
+                               variant="2027-04-01", data={"release_group_id": group.id})  # fmt: skip
+            assert (note is not None) is told
+    assert notify.send(db, kid, "music_video", subject_key=f"artist:{rough.id}", title="A video",
+                       data={"artist_id": rough.id}) is None  # fmt: skip
+    assert notify.send(db, kid, "music_video", subject_key=f"artist:{clean.id}", title="A video",
+                       data={"artist_id": clean.id}) is not None  # fmt: skip
+    assert _announce(db, kid, unknown) is not None
     # a reminder made before a restriction isn't listed or sent afterwards
     reminders.create(db, sam, explicit_only.id, offsets=[0])
     assert [r.release_group_id for r in reminders.list_reminders(db, sam)] == [explicit_only.id]
@@ -688,11 +745,11 @@ def test_calendar_feeds_are_private_revocable_and_valid(app: Any, client: TestCl
         assert created["prefix"] == token[:10]
         listed = client_sam.get(f"{API}/watch/calendar-feeds").json()["items"]
         assert len(listed) == 1 and "token" not in listed[0] and token not in str(listed)
-        # only a hash is looked up; the token itself isn't stored in the clear
+        # only a hash is stored and looked up: the token itself isn't kept, in the clear or recoverably
         db.expire_all()
         row = db.scalar(select(WatchCalendarFeed))
         assert row is not None and row.token_hash == hashlib.sha256(token.encode()).digest()
-        assert token.encode() not in (row.token_encrypted or b"")
+        assert "token_encrypted" not in WatchCalendarFeed.__table__.columns
         body = client.get(f"{API}/public/calendar/{token}.ics")
         assert body.status_code == 200 and body.headers["content-type"].startswith("text/calendar")
         assert body.headers["cache-control"].startswith("private")

@@ -15,7 +15,7 @@ from collections.abc import Callable
 from datetime import timedelta
 from typing import Any
 
-from sqlalchemy import exists, select
+from sqlalchemy import exists, or_, select, text
 from sqlalchemy.orm import Session
 
 from sonara.db.session import session_scope
@@ -82,13 +82,19 @@ def _active_targets(db: Session) -> bool:
 
 
 def _reminders_due(db: Session) -> bool:
-    """A pending reminder is due today somewhere (time zones run up to a day ahead of UTC)."""
-    from sonara.models import ReleaseReminder
+    """A pending reminder is due today somewhere (time zones run up to a day ahead of UTC), or a notification's
+    webhooks and module delivery wait for someone's quiet hours to end (the reminder pass sends them; it runs every
+    ten minutes whether or not digests are on)."""
+    from sonara.models import Notification, ReleaseReminder
+    from sonara.services import notifications
     from sonara.services.watch import clock
 
     horizon = clock.today_utc() + timedelta(days=1)
-    return bool(db.scalar(select(exists().where(
-        ReleaseReminder.state == "pending", ReleaseReminder.due_on <= horizon))))  # fmt: skip
+    due = exists().where(ReleaseReminder.state == "pending", ReleaseReminder.due_on <= horizon)
+    # the partial index's own predicate (ix_notifications_outbound_deferred), written literally so it's always used
+    waiting = exists(select(Notification.id).where(
+        text(f"(notifications.data ->> '{notifications.OUTBOUND}') = 'deferred'")))  # fmt: skip
+    return bool(db.scalar(select(or_(due, waiting))))
 
 
 def _anything_watched(db: Session) -> bool:

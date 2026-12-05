@@ -58,11 +58,17 @@ def _shown(field: Field, what: str) -> Field:
                  show_if={"field": "what", "equals": what})  # fmt: skip
 
 
-def _release(ctx: RunContext, config: dict[str, Any]) -> uuid.UUID:
+def _release(ctx: RunContext, config: dict[str, Any], user: User) -> uuid.UUID:
+    """The release the step names, as the person it acts for may see it (their content restrictions; the action's
+    own permission was checked by ``acting_person``: a reminder needs only ``library.stream``)."""
+    from sonara.models import ReleaseGroup
+    from sonara.services.watch import releases
+
     release_id = ac._uuid(config.get("release_group_id"), "release")
-    if ctx.entity("release", release_id) is None:
+    group = ctx.db.get(ReleaseGroup, release_id)
+    if group is None or not releases.may_see(ctx.db, user, group):
         raise StepError(
-            "not_found", "That release doesn't exist, or the workflow's owner can't see it.", retry=False
+            "not_found", "That release doesn't exist, or the person this acts for can't see it.", retry=False
         )
     return release_id
 
@@ -210,7 +216,7 @@ class MonitorRelease(_WatchAction):
         from sonara.services.watch import monitors
 
         user = ac.acting_person(ctx, config, "collections.use")
-        release_id = _release(ctx, config)
+        release_id = _release(ctx, config, user)
         settings = ac._monitor_settings(config, ReleaseMonitorIn, defaults={})
         with service_errors():
             collection = monitors.monitor_release(ctx.db, user, release_id, settings)
@@ -278,7 +284,7 @@ class MonitorComposition(_WatchAction):
         if profile is not None:
             data["profile_id"] = profile
         with service_errors():
-            view = targets.create(ctx.db, user, data)
+            view = targets.create(ctx.db, user, data, origin="flow")
         return NodeResult(output={"target_id": str(view.id), "name": view.name})
 
 
@@ -343,7 +349,7 @@ class CreateSearch(_WatchAction):
         if profile is not None:
             data["profile_id"] = profile
         with service_errors():
-            view = targets.create(ctx.db, user, data)
+            view = targets.create(ctx.db, user, data, origin="flow")
         return NodeResult(output={"target_id": str(view.id), "name": view.name})
 
 
@@ -380,7 +386,7 @@ class RefreshMonitoring(ac._JobAction):
         what = str(config.get("what") or "target")
         with service_errors():
             if what == "release":
-                found = monitors.refresh_release(ctx.db, user, _release(ctx, config))
+                found = monitors.refresh_release(ctx.db, user, _release(ctx, config, user))
             elif what == "artist":
                 found = monitors.refresh(ctx.db, user, _follow_id(ctx, config, user))
             else:
@@ -459,7 +465,9 @@ class _Pause(_WatchAction):
                 view: Any = getattr(targets, self.verb)(ctx.db, user, _target(ctx, config, user))
                 return NodeResult(output={"what": what, "id": str(view.id), "state": view.state})
             if what == "release":
-                collection = getattr(monitors, f"{self.verb}_release")(ctx.db, user, _release(ctx, config))
+                collection = getattr(monitors, f"{self.verb}_release")(
+                    ctx.db, user, _release(ctx, config, user)
+                )
                 return NodeResult(output={"what": what, "id": str(collection.id), "state": collection.state})
             follow = getattr(monitors, self.verb)(ctx.db, user, _follow_id(ctx, config, user))
         return NodeResult(output={"what": what, "id": str(follow.id), "state": follow.monitoring_state})
@@ -535,7 +543,7 @@ class CreateReminder(_WatchAction):
         from sonara.services.watch import reminders
 
         user = ac.acting_person(ctx, config, "library.stream")
-        release_id = _release(ctx, config)
+        release_id = _release(ctx, config, user)
         offsets = self._offsets(config)
         with service_errors():
             views = reminders.create(ctx.db, user, release_id, offsets=offsets, origin="flow")

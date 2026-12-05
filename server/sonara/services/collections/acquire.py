@@ -20,10 +20,12 @@ acquisition engine's own verified import, tagging and storage routing (acquisiti
 statistics recomputed and events published.
 
 Modes per scope (§51.17): the collection's own mode, capped by its profile's ``acquisition_mode``, by the owner's
-Discover policy for alternative versions (Phase 33: per version type), by the server switch (``auto`` becomes
-``ask`` while automatic acquisition is off) and by the owner's permissions (no ``acquisition.request``: wishlist).
-:func:`effective_mode` says which layer decided. Monitoring ``disabled`` or ``manual`` collections never acquire on
-their own.
+Discover policy for alternative versions (Phase 33: per version type), by Sonara Watch's per-type ``actions`` map
+of the owner's monitoring profile chain (Phase 37, §53.3: the action for the recording's release type or version type;
+``notify`` and ``ignore`` acquire nothing; only when some level of the chain has an actions map), by the server switch
+(``auto`` becomes ``ask`` while automatic acquisition is off) and by the owner's permissions (no
+``acquisition.request``: wishlist). :func:`effective_mode` says which layer decided. Monitoring ``disabled`` or
+``manual`` collections never acquire on their own.
 """
 
 from __future__ import annotations
@@ -31,6 +33,7 @@ from __future__ import annotations
 import logging
 import uuid
 from collections import Counter
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
@@ -81,6 +84,16 @@ FROM_SEARCH = (
     "review",
 )
 _LOCK_KEY = 0x53_4F_4E_43_4F_4C  # "SONCOL"
+# what a profile's per-type action lets the acquisition mode be at most (Sonara Watch, §53.3)
+ACTION_MODES = {
+    "ignore": "disabled",
+    "notify": "disabled",
+    "wishlist": "wishlist",
+    "ask": "ask",
+    "auto": "auto",
+}
+# the resolved profile settings per collection during one scheduled pass (resolution reads several rows)
+_RESOLVED: ContextVar[dict[uuid.UUID, Any] | None] = ContextVar("collections_acquire_resolved", default=None)
 
 
 def _answer(m: MissingRecording, message: str | None = None, *, outcome: str | None = None,
@@ -130,10 +143,97 @@ def _cap(mode: str, source: str, other: str | None, other_source: str) -> tuple[
     return mode, source
 
 
+def _resolved(db: Session, collection: Collection) -> Any:
+    """The collection's effective monitoring profile settings for its owner (``watch.profiles.resolve``), or None
+    for a collection without an owner."""
+    if collection.owner_id is None:
+        return None
+    cache = _RESOLVED.get()
+    if cache is not None and collection.id in cache:
+        return cache[collection.id]
+    from sonara.services.watch import profiles
+
+    owner = db.get(User, collection.owner_id)
+    found = (
+        profiles.resolve(db, owner, collection=collection) if owner is not None and owner.is_active else None
+    )
+    if cache is not None:
+        cache[collection.id] = found
+    return found
+
+
+def _release_types(db: Session, collection: Collection, requirement: CollectionRequirement | None,
+                   missing: MissingRecording | None) -> tuple[str | None, list[str]] | None:  # fmt: skip
+    """(primary type, secondary types) of the release a requirement (or missing recording) of the collection is on."""
+    from sonara.models import ReleaseEdition, ReleaseGroup
+
+    edition_id = requirement.edition_id if requirement is not None else None
+    if edition_id is None and missing is not None:
+        edition_id = db.scalar(select(CollectionRequirement.edition_id).where(
+            CollectionRequirement.collection_id == collection.id,
+            CollectionRequirement.missing_recording_id == missing.id,
+            CollectionRequirement.edition_id.isnot(None)).limit(1)) or missing.edition_id  # fmt: skip
+    if edition_id is None:
+        return None
+    row = db.execute(select(ReleaseGroup.primary_type, ReleaseGroup.secondary_types).join(
+        ReleaseEdition, ReleaseEdition.release_group_id == ReleaseGroup.id).where(ReleaseEdition.id == edition_id)).first()  # fmt: skip
+    return (row[0], list(row[1] or [])) if row is not None else None
+
+
+def profile_action(db: Session, collection: Collection, *, requirement: CollectionRequirement | None = None,
+                   missing: MissingRecording | None = None) -> str | None:  # fmt: skip
+    """What the owner's monitoring profile chain says to do with this requirement's release (Sonara Watch's per-type
+    ``actions`` map, §53.3: ``auto``, ``ask``, ``wishlist``, ``notify`` or ``ignore``, already lowered to what the
+    effective acquisition mode allows); a version requirement uses its version type's action when one is set. None
+    when no level of the chain has an actions map (Collections' behaviour: the acquisition mode alone)."""
+    from sonara.services.watch import profiles
+
+    resolved = _resolved(db, collection)
+    actions = resolved.get("actions") if resolved is not None else None
+    if actions is None or not actions.value:
+        return None
+    version = missing.required_version if missing is not None else None
+    if version and version in actions.value:
+        return str(profiles.action_for(resolved, str(version)))
+    types = _release_types(db, collection, requirement, missing)
+    word = profiles.release_word(types[0], types[1]) if types is not None else "default"
+    return str(profiles.action_for(resolved, word))
+
+
+def split_by_action(db: Session, collection: Collection,
+                    requirement_ids: list[uuid.UUID]) -> tuple[list[uuid.UUID], list[MissingRecording]]:  # fmt: skip
+    """New missing requirements of a monitored collection whose mode is ``wishlist`` or ``ask``, split by the owner's
+    profile actions (:func:`profile_action`): (requested through the collection's mode, missing recordings that go
+    to the wishlist instead because their action is ``wishlist`` under an ``ask`` collection). Requirements whose
+    action is ``notify`` or ``ignore`` are in neither (nothing is requested for them)."""
+    token = _RESOLVED.set({})
+    try:
+        if not requirement_ids or profile_action(db, collection) is None:
+            return list(requirement_ids), []
+        mode_rank = MODE_RANK.get(collection.acquisition_mode, 0)
+        through, wished = [], []
+        for requirement in db.scalars(select(CollectionRequirement).where(
+                CollectionRequirement.id.in_(requirement_ids))):  # fmt: skip
+            m = (
+                db.get(MissingRecording, requirement.missing_recording_id)
+                if requirement.missing_recording_id
+                else None
+            )
+            action = profile_action(db, collection, requirement=requirement, missing=m)
+            allowed = MODE_RANK[ACTION_MODES.get(action, "disabled")] if action is not None else mode_rank
+            if allowed >= mode_rank:
+                through.append(requirement.id)
+            elif allowed == MODE_RANK["wishlist"] and m is not None:
+                wished.append(m)
+        return through, wished
+    finally:
+        _RESOLVED.reset(token)
+
+
 def effective_mode(
     db: Session, collection: Collection, missing: MissingRecording | None = None
 ) -> tuple[str, str]:
-    """(the acquisition mode that applies, the layer that decided: collection, profile, versions, server,
+    """(the acquisition mode that applies, the layer that decided: collection, profile, versions, actions, server,
     permissions or state)."""
     if collection.state != "active":
         return "disabled", "state"
@@ -145,6 +245,10 @@ def effective_mode(
 
         version_mode = discovery_policy.policy(db, requester).automatic_mode([missing.required_version])
         mode, source = _cap(mode, source, version_mode, "versions")
+    if missing is not None and mode != "disabled":
+        action = profile_action(db, collection, missing=missing)
+        if action is not None:
+            mode, source = _cap(mode, source, ACTION_MODES.get(action, "disabled"), "actions")
     if mode == "auto" and not settings(db).auto_acquire_enabled:
         mode, source = "ask", "server"
     if mode in ("ask", "auto") and (requester is None or not requester.has_permission("acquisition.request")):
@@ -907,8 +1011,6 @@ def run_due(db: Session) -> dict[str, Any]:
     """The scheduled pass (``collections.acquire``): eligible missing recordings in priority order (with aging)
     within the limits; deferred ones get ``next_retry_at`` and ``deferred_reason``. Off unless
     ``collections.auto_acquire_enabled``."""
-    from sonara.services.collections import priority
-
     cfg = settings(db)
     if not (cfg.enabled and cfg.auto_acquire_enabled):
         return {"skipped": "auto_acquire_off"}
@@ -918,6 +1020,16 @@ def run_due(db: Session) -> dict[str, Any]:
     for room in (limits.count_room(db, user_id=None), limits.concurrency_room(db), limits.storage_room(db)):
         if room is not None and room.allowed <= 0:
             return {"deferred": room.reason, "retry_at": room.retry_at}
+    token = _RESOLVED.set({})
+    try:
+        return _run_due(db)
+    finally:
+        _RESOLVED.reset(token)
+
+
+def _run_due(db: Session) -> dict[str, Any]:
+    from sonara.services.collections import priority
+
     pairs = _due_pairs(db, oldest=False, limit=CANDIDATES_PER_RUN)
     reserve = _due_pairs(db, oldest=True, limit=FAIRNESS_RESERVE * 4)
     ids = list(dict.fromkeys([p[0] for p in pairs] + [p[0] for p in reserve]))

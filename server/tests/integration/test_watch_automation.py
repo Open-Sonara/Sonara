@@ -298,6 +298,17 @@ def test_release_and_target_entities(admin: ApiClient, client: TestClient, db: S
     # lea doesn't follow the artist; a person without collections.use doesn't see releases at all
     assert Entities(db, lea_user).get("release", group.id)["followed"] is False  # type: ignore[index]
     assert Entities(db, kid_user).get("release", group.id) is None
+    # the release routes' visibility rule: a release whose every edition is explicit is hidden from someone who
+    # hides explicit music (collections.use alone isn't enough)
+    rough, clean = _group(db, "Rough", day=soon), _group(db, "Clean", day=soon)
+    db.add(ReleaseEdition(release_group_id=rough.id, title="Rough", edition_kinds=["explicit"]))
+    db.add(ReleaseEdition(release_group_id=clean.id, title="Clean", edition_kinds=["explicit"]))
+    db.add(ReleaseEdition(release_group_id=clean.id, title="Clean (clean)", edition_kinds=["clean"]))
+    lea_user.restrictions = {"hide_explicit": True, "library_root_ids": []}
+    db.commit()
+    assert Entities(db, lea_user).get("release", rough.id) is None
+    assert Entities(db, lea_user).get("release", clean.id) is not None  # one edition isn't explicit
+    assert Entities(db, sam_user).get("release", rough.id) is not None
     # a monitoring target is its owner's only (and system workflows')
     assert Entities(db, sam_user).get("monitoring_target", target.id)["paused"] is True  # type: ignore[index]
     assert Entities(db, lea_user).get("monitoring_target", target.id) is None
@@ -343,7 +354,7 @@ def test_actions_delegate_to_the_services_their_routes_call(admin: ApiClient, cl
     assert step["state"] == "completed", step
     assert watched.calls[0][0][2] == group.id and watched.calls[0][0][3]["acquisition_mode"] == "ask"
 
-    made = Recorder(lambda db_, user, data: _view(name=data.get("name") or "Song"))
+    made = Recorder(lambda db_, user, data, **kw: _view(name=data.get("name") or "Song"))
     monkeypatch.setattr(targets, "create", made)
     composition = uuid.uuid4()
     step = one_action(sam, dispatched, "action.watch.monitor_composition", composition_id=str(composition),
@@ -351,6 +362,7 @@ def test_actions_delegate_to_the_services_their_routes_call(admin: ApiClient, cl
     assert step["state"] == "completed", step
     assert made.calls[0][0][2] == {"kind": "composition", "subject": {"composition_id": str(composition)},
                                    "filters": {"types": ["cover"], "min_confidence": 0.8}}  # fmt: skip
+    assert made.calls[0][1] == {"origin": "flow"}  # targets a workflow makes say so
     step = one_action(sam, dispatched, "action.watch.create_search", name="Synthwave EPs",
                       filters='{"genre": "synthwave", "types": ["ep"]}')  # fmt: skip
     assert step["state"] == "completed", step
@@ -414,6 +426,14 @@ def test_unbuilt_parts_and_missing_permissions_fail_honestly(admin: ApiClient, c
     # a release nobody can see: not found before any service is asked
     step = one_action(sam, dispatched, "action.watch.create_reminder", release_group_id=str(uuid.uuid4()))
     assert step["error"]["code"] == "not_found", step
+    # nor one the person's content restrictions hide (every edition explicit, explicit music hidden)
+    rough = _group(db, "Rough", day="2031-05-01")
+    db.add(ReleaseEdition(release_group_id=rough.id, title="Rough", edition_kinds=["explicit"]))
+    _user(db, "sam").restrictions = {"hide_explicit": True, "library_root_ids": []}
+    db.commit()
+    for kind in ("action.watch.create_reminder", "action.watch.monitor_release"):
+        step = one_action(sam, dispatched, kind, release_group_id=str(rough.id))
+        assert step["error"]["code"] == "not_found", step
     # without collections.use, monitoring actions fail with permission_missing
     user_role = db.scalar(select(Role).where(Role.code == "user"))
     assert user_role is not None
@@ -425,6 +445,10 @@ def test_unbuilt_parts_and_missing_permissions_fail_honestly(admin: ApiClient, c
         assert step["error"]["code"] == "permission_missing", step
         step = one_action(sam, dispatched, "action.watch.report", period="week")
         assert step["error"]["code"] == "permission_missing", step
+        # a reminder needs only library.stream, as its route does (the release isn't looked up as a Collections one)
+        step = one_action(sam, dispatched, "action.watch.create_reminder", release_group_id=str(group.id),
+                          offsets="0")  # fmt: skip
+        assert step["state"] == "completed" and step["output"]["count"] == 1, step
     finally:  # roles are seed data the database cleanup keeps: put the grant back
         db.rollback()
         db.add(RolePermission(role_id=user_role.id, permission_code="collections.use"))
@@ -473,6 +497,23 @@ def test_monitoring_report_job_keeps_its_origin(admin: ApiClient, client: TestCl
     assert [u["title"] for u in result["upcoming"]] == ["Neon Rain"] and upcoming.id
     assert [d["title"] for d in result["discovered"]] == ["Low Tide"]
     assert "1 upcoming release" in result["text"]
+    # the person's content restrictions apply (releases.visible_clause): a release whose every edition is explicit
+    # is neither listed nor counted for someone who hides explicit music
+    from sonara.models import Track, TrackArtist
+
+    track = Track(title="Song", title_normalized="song", available=True, search_text="song")
+    db.add(track)
+    db.flush()
+    db.add(
+        TrackArtist(track_id=track.id, artist_id=artist.id, role="primary", position=0)
+    )  # the artist is visible
+    db.add(ReleaseEdition(release_group_id=found.id, title="Low Tide", edition_kinds=["explicit"]))
+    sam_user.restrictions = {"hide_explicit": True, "library_root_ids": []}
+    db.commit()
+    hidden = insights.report(db, sam_user, "week")
+    assert [u["title"] for u in hidden["upcoming"]] == ["Neon Rain"]
+    assert hidden["discovered"] == [] and hidden["discovered_count"] == 0
+    assert "discovered" not in hidden["text"]
 
 
 # --- recursion and privacy of events --------------------------------------------------------------------------------
@@ -622,8 +663,11 @@ def test_privacy_export_and_delete(admin: ApiClient, client: TestClient, db: Ses
             )
         )
         db.add(WatchInboxState(user_id=person.id, item_key=f"rg:{group.id}", state="dismissed"))
-        db.add(WatchCalendarFeed(user_id=person.id, name="Phone", token_hash=uuid.uuid4().bytes * 2,
-                                 token_encrypted=b"secret", prefix="abc"))  # fmt: skip
+        db.add(
+            WatchCalendarFeed(
+                user_id=person.id, name="Phone", token_hash=uuid.uuid4().bytes * 2, prefix="abc"
+            )
+        )
         db.add(CollectionHistory(user_id=person.id, action="followed", details={"name": "Nova Lines"}))
         db.add(CollectionHistory(user_id=person.id, action="completed", verified=True))  # not Watch's
         db.add(Playlist(owner_id=person.id, name="Radar snapshot", kind="snapshot", position="a0"))

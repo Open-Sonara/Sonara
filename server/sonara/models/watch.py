@@ -334,15 +334,14 @@ class WatchInboxState(UUIDPrimaryKey, Timestamps, Base):
 
 
 class WatchCalendarFeed(UUIDPrimaryKey, CreatedAt, Base):
-    """A person's private release calendar feed (ICS, §53.10), shaped like ``widget_tokens``: only a hash of the token
-    is looked up; the encrypted copy lets the owner copy the address again. Revocation is immediate."""
+    """A person's private release calendar feed (ICS, §53.10): only a hash of the token is stored and looked up (the
+    address is shown once, when the feed is created). Revocation is immediate."""
 
     __tablename__ = "watch_calendar_feeds"
 
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
     name: Mapped[str] = mapped_column(String(100), nullable=False)
     token_hash: Mapped[bytes] = mapped_column(LargeBinary(32), nullable=False)
-    token_encrypted: Mapped[bytes | None] = mapped_column(LargeBinary)
     prefix: Mapped[str] = mapped_column(String(16), nullable=False)
     filters: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
     last_used_at: Mapped[datetime | None]

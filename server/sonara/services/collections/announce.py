@@ -20,8 +20,8 @@ Phase 37 (WR): a release new to Sonara is announced by what its date says (preci
   ``older_release_discovered``, so it shows in catalog changes, the activity log and the Discovery Inbox;
 * undated → recorded (history ``release_discovered``, a change event), never called new.
 
-Notifications go through Sonara Watch's ``notify.send`` (kind ``release_announced``); while that isn't available the
-Collections notification is sent as before. Requirements are rebuilt for at most ``refresh.REBUILDS_PER_RUN``
+Notifications go through Sonara Watch's ``notify.send`` (kind ``release_announced``, category ``watch``); new editions
+of a monitored release keep Collections' notification (``refresh.refresh_group_reference``). Requirements are rebuilt for at most ``refresh.REBUILDS_PER_RUN``
 collections per call; the others are listed in ``result["rebuild_deferred"]`` for the next pass (WC7).
 """
 
@@ -149,13 +149,34 @@ def _record_addition(db: Session, group: ReleaseGroup, kind: str, provider: str 
             "confidence": group.date_confidence, "is_new_release": fresh})  # fmt: skip
 
 
+def profile_action(db: Session, m: Monitor, group: ReleaseGroup, kind: str) -> str | None:
+    """What the monitor's monitoring profile says to do with this newly found release (Sonara Watch's per-type
+    ``actions`` map, §53.3: ``auto``, ``ask``, ``wishlist``, ``notify`` or ``ignore``, already lowered to what the
+    effective acquisition mode and the administrator's limits allow), or None when no level of the monitor's profile
+    chain has an actions map: then Collections' own behaviour applies (notify, and the collection's acquisition
+    mode). ``kind`` is :func:`classify`'s; an older release uses the ``older_release`` action when one is set."""
+    from sonara.services.watch import profiles
+
+    if m.user is None or (m.follow is None and m.collection is None):
+        return None
+    resolved = profiles.resolve(db, m.user, follow=m.follow, collection=m.collection)
+    actions = resolved.get("actions")
+    if actions is None or not actions.value:
+        return None
+    word = profiles.release_word(group.primary_type, list(group.secondary_types or []))
+    if kind == "older" and "older_release" in actions.value:
+        word = "older_release"
+    return str(profiles.action_for(resolved, word))
+
+
 def _announce(db: Session, monitors: list[Monitor], group: ReleaseGroup, event: str, title: str, body: str, *,
-              data: dict[str, Any], group_key: str) -> int:  # fmt: skip
+              data: dict[str, Any]) -> int:  # fmt: skip
     """One notification per person monitoring (their follow's or collection's ``notify`` honoured) through Sonara
-    Watch (kind ``release_announced``); the Collections notification while Watch's isn't available (S12)."""
+    Watch (kind ``release_announced``, variant the Collections event): its ledger sends it once per person and release
+    however many providers or passes announce it, it's held for the person's Watch digest, and someone whose content
+    restrictions hide the release isn't told. Returns how many were sent now."""
     from sonara.services.collections import monitoring
     from sonara.services.watch import notify
-    from sonara.services.watch.base import NotSupported
     from sonara.services.watch.types import item_key
 
     people = []
@@ -171,18 +192,14 @@ def _announce(db: Session, monitors: list[Monitor], group: ReleaseGroup, event: 
             continue
         people.append(m.user)
     sent = 0
-    try:
-        for user in people:
-            note = notify.send(db, user, "release_announced", subject_key=item_key("rg", group.id), title=title,
-                               body=body, variant=event, link=f"/watch/releases/{group.id}",
-                               data={**data, "event": event})  # fmt: skip
-            sent += note is not None
-    except NotSupported:
-        return _notify_people(db, monitors, event, title, body, data=data, group_key=group_key)
+    for user in people:
+        note = notify.send(db, user, "release_announced", subject_key=item_key("rg", group.id), title=title,
+                           body=body, variant=event, link=f"/watch/releases/{group.id}", data=data)  # fmt: skip
+        sent += note is not None
     return sent
 
 
-def announce_releases(db: Session, artist_id: uuid.UUID, groups: list[ReleaseGroup], *, provider: str | None,
+def announce_releases(db: Session, artist_id: uuid.UUID | None, groups: list[ReleaseGroup], *, provider: str | None,
                       budget: Any, result: dict[str, Any]) -> None:  # fmt: skip
     """The 51.24 flow for an artist's new release groups: verify the identity, check each monitor's eligibility and
     exclusions, create requirements (the tracklist first, within the budget), notify and apply acquisition. Releases
@@ -197,9 +214,11 @@ def announce_releases(db: Session, artist_id: uuid.UUID, groups: list[ReleaseGro
     from sonara.services.watch import history as watch_history
 
     cfg = settings(db)
-    artist = db.get(Artist, artist_id)
+    # an artist outside the library comes with artist_id None (its monitors are found through the reference)
+    artist = db.get(Artist, artist_id) if artist_id is not None else None
     monitors = artist_monitors(db, artist_id)
-    today = clock.today_utc().isoformat()
+    shown_id = str(artist_id) if artist_id is not None else None
+    followed_name = next((m.follow.name for m in monitors if m.follow is not None and m.follow.name), "")
     touched: dict[uuid.UUID, Collection] = {}
     for group in groups:
         # 1. identity: the release came from this artist's catalog identity and names itself
@@ -218,14 +237,15 @@ def announce_releases(db: Session, artist_id: uuid.UUID, groups: list[ReleaseGro
             result[counter] = result.get(counter, 0) + 1
         else:
             result["upcoming" if upcoming else "new_releases"] += 1
-        name = artist.name if artist else (group.artist_name or "")
+        name = artist.name if artist else (group.artist_name or followed_name)
         _record_addition(db, group, kind, provider)
         if kind != "older":
             events.emit(db, "release.discovered", None, {
-                "release_group_id": str(group.id), "title": group.title, "artist_id": str(artist_id), "artist": name,
+                "release_group_id": str(group.id), "title": group.title, "artist_id": shown_id, "artist": name,
                 "release_type": group.primary_type, "release_date": group.first_release_date, "upcoming": upcoming,
                 "provider": provider})  # fmt: skip
         wanted = []
+        told = []  # the monitors who are told (a profile's actions map may say ignore)
         for m in monitors:
             # 2-3. eligibility and exclusions, per monitor
             why = eligible(db, group, m, cfg)
@@ -233,10 +253,16 @@ def announce_releases(db: Session, artist_id: uuid.UUID, groups: list[ReleaseGro
                 result["ineligible"] += 1
                 continue
             wanted.append(m)
+            action = profile_action(db, m, group, kind)
+            if action == "ignore":
+                result["ignored"] = result.get("ignored", 0) + 1
+            else:
+                told.append(m)
             if m.user is not None:
                 details = {"release_group_id": str(group.id), "title": group.title, "artist": name,
-                           "artist_id": str(artist_id), "release_date": group.first_release_date,
-                           "upcoming": upcoming}  # fmt: skip
+                           "artist_id": shown_id, "release_date": group.first_release_date,
+                           "upcoming": upcoming,
+                           **({"action": action} if action is not None else {})}  # fmt: skip
                 if kind == "older":
                     watch_history.record(db, "older_release_discovered", user_id=m.user.id, collection=m.collection,
                                          release_group_id=group.id, details=details,
@@ -251,18 +277,18 @@ def announce_releases(db: Session, artist_id: uuid.UUID, groups: list[ReleaseGro
         # 4. the tracklist, so requirements are exact (announced releases stay placeholders)
         if not upcoming:
             _fetch_tracklist(db, _main_edition(db, group), budget, result)
-        if kind not in ("upcoming", "new"):
+        if kind not in ("upcoming", "new") or not told:
             continue  # older and undated releases aren't news: they show in catalog changes and the activity
-        # 5. notify
+        # 5. notify (requirements and acquisition follow the profile's action through acquire.effective_mode)
         words = (group.primary_type or "release").replace("_", " ")
         when = f", {group.first_release_date}" if group.first_release_date else ""
         result["notified"] += _announce(
-            db, wanted, group, "upcoming_release" if upcoming else "new_release",
+            db, told, group, "upcoming_release" if upcoming else "new_release",
             f"{name} announced {group.title}" if upcoming else f"New release from {name}",
             f"{group.title} ({words}{when})" + (". It isn't available yet." if upcoming else "."),
-            data={"artist_id": str(artist_id), "release_group_id": str(group.id), "upcoming": upcoming,
-                  **({"collection_id": str(wanted[0].collection.id)} if wanted[0].collection is not None else {})},
-            group_key=f"collections-release:{artist_id}:{today}")  # fmt: skip
+            data={"artist_id": shown_id, "musicbrainz_artist_id": group.musicbrainz_artist_id,
+                  "release_group_id": str(group.id), "upcoming": upcoming,
+                  **({"collection_id": str(told[0].collection.id)} if told[0].collection is not None else {})})  # fmt: skip
     # 4 and 6. requirements, then the acquisition mode, once per collection; the rest wait for the next pass (WC7)
     pending = list(touched.values())
     for collection in pending[:REBUILDS_PER_RUN]:
@@ -359,5 +385,6 @@ __all__ = [
     "announce_releases",
     "classify",
     "eligible",
+    "profile_action",
     "stored_new_releases",
 ]
