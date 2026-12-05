@@ -57,12 +57,20 @@ def test_prefer_verified_makes_unverified_lossless_acceptable() -> None:
     assert result.compliance == "acceptable" and "verified" in result.reasons[0]
 
 
+def _unbuilt(*_: Any, **__: Any) -> Any:
+    """A part another builder delivers, as the foundation's stub answers before the merge."""
+    from sonara.services.quality.base import NotSupported
+
+    raise NotSupported("Not built here.")
+
+
 def test_evaluate_uses_quality_profiles_then_legacy_rules(monkeypatch: pytest.MonkeyPatch) -> None:
     from sonara.services.quality import tiers
 
     mp3 = _facts(codec="mp3", bitrate_kbps=320)
     profile = EffectiveProfile(profile_id=uuid.uuid4(), name="P", version=1, settings={}, source="collection")
-    # QP's evaluator isn't built here: the legacy rules decide, else not assessable (never a guess)
+    # while QP's evaluator isn't available: the legacy rules decide, else not assessable (never a guess)
+    monkeypatch.setattr(tiers, "evaluate", _unbuilt)
     assert qc.evaluate(mp3, profile, {"lossless": True}).compliance == "below_minimum"
     assert qc.evaluate(mp3, profile, {}).compliance == "not_assessable"
     assert qc.evaluate(mp3, EffectiveProfile.none()).compliance == "no_profile"
@@ -258,7 +266,8 @@ def test_collection_acquisitions_select_through_quality(monkeypatch: pytest.Monk
     # without a quality profile (or with legacy keys only): the best match, as before
     assert acquire.select_source(m, None) == acquire.Selection("acquire", good)
     assert acquire.select_source(m, legacy).entry == good
-    # Quality's selection isn't on this branch: the best match too (never a guess about quality)
+    # without Quality's selection (before QU's part is merged): the best match too (never a guess about quality)
+    monkeypatch.delattr(candidates, "select_for_acquisition", raising=False)
     assert acquire.select_source(m, profile) == acquire.Selection("acquire", good)
     answers: dict[str, Any] = {}
     monkeypatch.setattr(candidates, "select_for_acquisition", lambda found, p: answers, raising=False)

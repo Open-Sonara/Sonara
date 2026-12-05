@@ -131,6 +131,13 @@ def _restore(db: Session, role: Role, permission: str) -> None:
     db.commit()
 
 
+def _unbuilt(*_: Any, **__: Any) -> Any:
+    """A part another builder delivers, as the foundation's stub answers before the merge."""
+    from sonara.services.quality.base import NotSupported
+
+    raise NotSupported("Not built here.")
+
+
 # --- Collections ---------------------------------------------------------------------------------------------------
 
 
@@ -220,7 +227,8 @@ def test_acceptable_and_temporary_fallbacks_are_reported_apart(admin: ApiClient,
     cid = _collection(admin, "Judged")
     _use_profile(admin, cid, _cprofile(admin, {"profile_id": str(profile.id)}))
     alpha, bravo, charlie = _tid(lib, "Alpha"), _tid(lib, "Bravo"), _tid(lib, "Charlie")
-    # QP's evaluator isn't built here: not assessable (never a guess) …
+    # while QP's evaluator isn't available: not assessable (never a guess) …
+    monkeypatch.setattr(tiers, "evaluate", _unbuilt)
     _own(db, cid, [alpha, bravo, charlie])
     coverage = admin.get(f"{BASE}/{cid}/statistics").json()["quality_coverage"]
     assert coverage["not_assessable"] == 3 and coverage["applicable"] == 3
@@ -364,7 +372,8 @@ def test_collection_upgrade_requests_go_to_the_one_watchlist(admin: ApiClient, c
     assert r.status_code == 409 and r.json()["error"]["details"]["reason"] == "no_profile"
     _use_profile(admin, cid, _cprofile(admin, {"lossless": True}))
     _refresh(db, cid)
-    # the watchlist is QU's: until it's built the route says so
+    # the watchlist is QU's: while it isn't available the route says so
+    monkeypatch.setattr(watch, "request", _unbuilt)
     assert admin.post(route, json={}).status_code == 501
     asked: list[dict[str, Any]] = []
 
@@ -474,7 +483,8 @@ def test_temporary_fallbacks_that_arrive_go_on_the_watchlist(admin: ApiClient, d
     collection = db.get(Collection, cid)
     assert collection is not None
     origin = {"kind": "collection", "collection_id": str(cid), "quality_fallback": True}
-    # QU's watch.fallback_acquired isn't on this branch: nothing happens, nothing fails
+    # without QU's watch.fallback_acquired (before its part is merged): nothing happens, nothing fails
+    monkeypatch.delattr(watch, "fallback_acquired", raising=False)
     assert qc.after_acquired(db, collection, [alpha], fallbacks={alpha: origin}) == 0
     calls: list[tuple[uuid.UUID, Any, Any]] = []
 
@@ -731,7 +741,11 @@ def test_shared_asset_actions_are_for_managers_in_system_workflows(admin: ApiCli
 
 
 def test_unbuilt_parts_fail_the_step_and_test_runs_simulate(admin: ApiClient, db: Session, lib: dict[str, Any],
-                                                            dispatched: list[Any]) -> None:  # fmt: skip
+                                                            dispatched: list[Any],
+                                                            monkeypatch: pytest.MonkeyPatch) -> None:  # fmt: skip
+    from sonara.services.quality import analysis
+
+    monkeypatch.setattr(analysis, "request", _unbuilt)  # QA's part, as before the merge
     step = one_action(admin, dispatched, "action.quality.analyze", **_on(lib))
     assert step["state"] == "failed" and step["error"]["code"] == "not_supported"
     for type_name, config in (("action.quality.analyze", {}), ("action.quality.verify", {"level": "container"}),
