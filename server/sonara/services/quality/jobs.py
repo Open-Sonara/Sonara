@@ -30,7 +30,7 @@ from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -113,6 +113,14 @@ def _load_handlers() -> None:
         importlib.import_module(f"sonara.services.quality.{name}")
 
 
+# The partial unique index on ``job_key`` as a literal predicate: with bound parameters, Postgres can't match the ON
+# CONFLICT clause to the index once a pooled connection's statement runs as a prepared generic plan (psycopg prepares a
+# query after five executions; the error then is "no unique or exclusion constraint matching").
+_ACTIVE_KEY = text(
+    "job_key IS NOT NULL AND state IN (" + ", ".join(f"'{state}'" for state in JOB_ACTIVE) + ")"
+)
+
+
 def queue_for(kind: str) -> str:
     return "analysis" if kind in ANALYSIS_KINDS else "default"
 
@@ -138,7 +146,7 @@ def create(db: Session, kind: str, *, user: User | None, track_id: uuid.UUID | N
     if job_key is not None:
         stmt = stmt.on_conflict_do_nothing(
             index_elements=[QualityJob.job_key],
-            index_where=QualityJob.job_key.isnot(None) & QualityJob.state.in_(JOB_ACTIVE),
+            index_where=_ACTIVE_KEY,
         )
     inserted = db.execute(stmt.returning(QualityJob.id)).scalar()
     if inserted is None:

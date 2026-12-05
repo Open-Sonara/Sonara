@@ -946,8 +946,24 @@ def analyze(db: Session, ctx: Context, item: InboxItem, found: Found, *, overrid
             item.status, item.reason = "skipped", "duplicate"
             return None
         quarantine("duplicate", "This recording is already in the library.")
+        _offer_quality_candidate(db, ctx, item, meta)
         return None
     return Analysis(item.id, found, "audio", facts, raw, duration, recognized)
+
+
+def _offer_quality_candidate(db: Session, ctx: Context, item: InboxItem, meta: AudioMetadata) -> None:
+    """Phase 36 (decisions 6): a file quarantined as the same recording (fingerprint, tier 2) may be a better copy of
+    it, so Sonara Quality offers it as an upgrade candidate (promoted only through its verified pipeline). What the
+    Inbox did stays exactly as it was; a problem here is logged, never the Inbox's."""
+    if ctx.dry_run or item.status != "quarantined" or (item.details or {}).get("duplicate_tier") != 2:
+        return
+    try:
+        with db.begin_nested():
+            from sonara.services.quality import candidates
+
+            candidates.offer_inbox(db, item, meta=meta)
+    except Exception:
+        logger.warning("could not offer a quarantined file to Sonara Quality", exc_info=True)
 
 
 def _changes(meta: AudioMetadata, facts: Facts) -> dict[str, list[Any]]:

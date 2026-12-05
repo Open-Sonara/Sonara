@@ -161,10 +161,11 @@ def test_routes_enforce_permissions_and_answer_not_supported_until_built(app: An
     raw, sam = _as(app, "sam")
     try:
         assert sam.get(f"{API}/quality/jobs").json() == {"items": [], "next_cursor": None}
+        assert sam.get(f"{API}/quality/upgrades").json() == {"items": [], "next_cursor": None}  # QU built it
         for path in ("/quality/profiles", f"/tracks/{track.id}/quality", f"/audio-files/{audio.id}/analysis",
-                     "/quality/health"):  # built by QP and QA
+                     "/quality/health", "/quality/upgrades"):  # built by QP, QA and QU
             assert sam.get(f"{API}{path}").status_code == 200, path
-        for path in ("/quality/overview", "/quality/upgrades", "/quality/backups"):  # fmt: skip
+        for path in ("/quality/overview", "/quality/backups"):  # fmt: skip
             r = sam.get(f"{API}{path}")
             assert r.status_code == 501, (path, r.status_code, r.text)
             assert r.json()["error"]["code"] == "not_supported", path
@@ -594,7 +595,8 @@ def test_history_keeps_names_and_hook_events_reach_hooks(db: Session, client: Te
     assert _admin(db).id in events.quality_users(db)
 
 
-def test_scheduled_passes_cost_nothing_until_used(db: Session, client: TestClient) -> None:
+def test_scheduled_passes_cost_nothing_until_used(db: Session, client: TestClient,
+                                                  dispatched: list[tuple[str, dict[str, Any]]]) -> None:  # fmt: skip
     from sonara.worker import tasks_quality as tasks
 
     complete_setup(client)
@@ -616,7 +618,10 @@ def test_scheduled_passes_cost_nothing_until_used(db: Session, client: TestClien
                     "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value"),
                {"v": '{"monitoring_enabled": true, "analysis_scan_enabled": true}'})  # fmt: skip
     db.commit()
-    assert tasks.monitor.run() == {"skipped": "not_built"}  # QU builds the monitor
+    # QU's monitor: the watched recording is due, so one budgeted search is queued
+    assert tasks.monitor.run() == {"expired": 0, "fallbacks_watched": 0, "closed": 0, "upgrades_started": 0,
+                                   "queued": 1, "due": 1, "searches_left": 200, "budget_exhausted": False}  # fmt: skip
+    assert [name for name, _ in dispatched] == ["quality.job"]
     ran = tasks.run.run()  # QA's runner: nothing to analyse here (or outside its window, or no FFmpeg)
     assert ran == {"idle": True} or ran.get("skipped") in ("outside_window", "ffmpeg_missing"), ran
     with get_engine().connect() as conn:
