@@ -2838,7 +2838,7 @@ Lists use cursor pagination (`{ items, next_cursor }`, newest first; cursors are
 - `quality.manage` (admin, library_manager): shared and system profiles and assignments, approving upgrades and anything that changes a shared file (the preferred asset, rollbacks, cancelling upgrades), bulk verification, authenticity overrides, pinned masterings, backups (verify, restore, delete, cleanup), storage optimization previews (with `storage.manage`), retired assets in the storage view and streams of them, the monitoring budget; sees every quality job.
 - The settings group `quality` needs `system.manage`.
 - Which storage location holds a copy or a backup (`location_id`, `location_name`, the storage view's `location`) is shown only to people with `quality.manage` or `storage.manage`, everywhere in Quality; for everyone else those fields are `null`.
-- Content restrictions apply to every Quality read: a restricted person sees and counts only recordings they can see (lists, counts, the digest and reports leave the others out; one recording, file, candidate or backup they can't see is 404).
+- Content restrictions apply to every Quality read and to the actions on one recording: a restricted person sees and counts only recordings they can see (lists, counts, the digest and reports leave the others out; one recording, file, candidate or backup they can't see is 404, and so are `/tracks/{id}/…` actions on it: analyze, verify, search, request, monitor, accept or approve a fallback, its profile, preferred file, pinned mastering and rollback).
 
 ### Quality jobs (implemented)
 

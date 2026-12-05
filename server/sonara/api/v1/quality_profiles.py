@@ -36,6 +36,7 @@ from sonara.schemas.quality_profiles import (
     TrackProfileIn,
     TrackQualityOut,
 )
+from sonara.services.library import browse
 from sonara.services.quality import assign, profiles, status
 
 router = APIRouter(tags=["quality"])
@@ -189,6 +190,7 @@ def track_quality_profile(
     track_id: uuid.UUID, body: TrackProfileIn, db: DB, user: QualityManager
 ) -> TrackQualityOut:
     """Assign a shared profile to this recording (null removes its own assignment); answers its new status."""
+    browse.get_track(db, track_id)  # 404 for a recording the person can't see (content restrictions)
     assign.assign(db, user, body.profile_id, "track", track_id)
     status.refresh(db, [track_id])
     return TrackQualityOut.model_validate(status.view(db, user, track_id))
@@ -199,6 +201,7 @@ def track_quality_accept_fallback(
     track_id: uuid.UUID, body: AcceptIn, db: DB, user: QualityUser
 ) -> TrackQualityOut:
     """Accept the current asset permanently (no more upgrade searches), or undo that. Needs ``quality.manage``."""
+    browse.get_track(db, track_id)  # 404 for a recording the person can't see (content restrictions)
     status.accept_permanently(db, user, track_id, accepted=body.permanent)
     return TrackQualityOut.model_validate(status.view(db, user, track_id))
 
@@ -206,5 +209,6 @@ def track_quality_accept_fallback(
 @router.post("/tracks/{track_id}/quality/approve-fallback", response_model=TrackQualityOut)
 def track_quality_approve_fallback(track_id: uuid.UUID, db: DB, user: QualityUser) -> TrackQualityOut:
     """Approve a temporary fallback (ask-before-fallback profiles; it stays monitored). Needs ``quality.manage``."""
+    browse.get_track(db, track_id)  # 404 for a recording the person can't see (content restrictions)
     status.approve_temporary(db, user, track_id)
     return TrackQualityOut.model_validate(status.view(db, user, track_id))

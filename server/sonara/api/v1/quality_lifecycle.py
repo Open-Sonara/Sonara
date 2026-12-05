@@ -72,6 +72,7 @@ def track_preferred_audio_file(
     track_id: uuid.UUID, body: PreferredIn, db: DB, user: QualityManager
 ) -> PreferredOut:
     """QL: choose the preferred asset (it changes which file everyone hears: ``quality.manage``)."""
+    browse.get_track(db, track_id)  # 404 for a recording the person can't see (content restrictions)
     track = assets.set_preferred(db, user, track_id, body.audio_file_id)
     return PreferredOut(track_id=track.id, preferred_audio_file_id=track.preferred_audio_file_id,
                         primary_audio_file_id=track.primary_audio_file_id)  # fmt: skip
@@ -96,6 +97,7 @@ def track_rollback_preview(track_id: uuid.UUID, db: DB, user: QualityUser, backu
 @router.post("/tracks/{track_id}/quality/rollback", status_code=202)
 def track_rollback(track_id: uuid.UUID, body: RollbackIn, db: DB, user: QualityManager) -> QualityJobAccepted:
     """QL: restore a previous asset (202 with the rollback job)."""
+    browse.get_track(db, track_id)  # 404 for a recording the person can't see (content restrictions)
     return accepted(rollback.start(db, user, track_id=track_id, backup_id=body.backup_id,
                                    audio_file_id=body.audio_file_id, retire_current=body.retire_current))  # fmt: skip
 

@@ -31,6 +31,7 @@ from sonara.schemas.quality_analysis import (
     SuspectedPage,
     TechnicalOut,
 )
+from sonara.services.library import browse
 from sonara.services.quality import analysis, authenticity, integrity, spectrogram
 
 router = APIRouter(tags=["quality"])
@@ -134,6 +135,7 @@ def track_quality_analyze(
     track_id: uuid.UUID, body: AnalyzeIn, db: DB, user: QualityUser
 ) -> QualityJobAccepted:
     """QA: analyse a recording's files (202 with the job: ``analyze`` for one file, ``analyze_scan`` for several)."""
+    browse.get_track(db, track_id)  # 404 for a recording the person can't see (content restrictions)
     return accepted(analysis.request(db, user, body.audio_file_ids, track_id=track_id))
 
 
@@ -142,6 +144,7 @@ def track_quality_verify(
     track_id: uuid.UUID, body: VerifyIn, db: DB, user: QualityUser
 ) -> QualityJobAccepted:
     """QA: verify a recording's files at a level (202 with the job: ``verify`` or ``verify_scan``)."""
+    browse.get_track(db, track_id)  # 404 for a recording the person can't see (content restrictions)
     return accepted(integrity.request(db, user, body.audio_file_ids, level=body.level, track_id=track_id))
 
 

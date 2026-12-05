@@ -242,12 +242,14 @@ def track_quality_upgrades(track_id: uuid.UUID, db: DB, user: QualityUser) -> Tr
 @router.post("/tracks/{track_id}/quality/search-upgrades", status_code=202)
 def track_quality_search(track_id: uuid.UUID, db: DB, user: QualityUser) -> QualityJobAccepted:
     """QU: search for a better asset now (202 with the search job; within Quality's search budget)."""
+    browse.get_track(db, track_id)  # 404 for a recording the person can't see (content restrictions)
     return accepted(candidates.request_search(db, user, track_id))
 
 
 @router.post("/tracks/{track_id}/quality/request-upgrade")
 def track_quality_request(track_id: uuid.UUID, body: RequestIn, db: DB, user: QualityUser) -> WatchOut:
     """QU: put the recording on the watchlist (a request only, without ``acquisition.request``)."""
+    browse.get_track(db, track_id)  # 404 for a recording the person can't see (content restrictions)
     entry = watch.request(
         db, user, track_id, profile_id=body.profile_id, target_tier_rank=body.target_tier_rank
     )
@@ -257,6 +259,7 @@ def track_quality_request(track_id: uuid.UUID, body: RequestIn, db: DB, user: Qu
 @router.put("/tracks/{track_id}/quality/monitor")
 def track_quality_monitor(track_id: uuid.UUID, body: MonitorIn, db: DB, user: QualityUser) -> WatchOut:
     """QU: enable upgrade monitoring for the recording (``auto`` needs ``quality.manage``)."""
+    browse.get_track(db, track_id)  # 404 for a recording the person can't see (content restrictions)
     entry = watch.enable_monitoring(db, user, track_id, mode=body.mode)
     return _watches(db, [entry])[0]
 
@@ -264,6 +267,7 @@ def track_quality_monitor(track_id: uuid.UUID, body: MonitorIn, db: DB, user: Qu
 @router.delete("/tracks/{track_id}/quality/monitor", status_code=204)
 def track_quality_unmonitor(track_id: uuid.UUID, db: DB, user: QualityUser) -> Response:
     """QU: disable upgrade monitoring for the recording."""
+    browse.get_track(db, track_id)  # 404 for a recording the person can't see (content restrictions)
     watch.disable_monitoring(db, user, track_id)
     return Response(status_code=204)
 
@@ -271,6 +275,7 @@ def track_quality_unmonitor(track_id: uuid.UUID, db: DB, user: QualityUser) -> R
 @router.put("/tracks/{track_id}/quality/pinned-mastering")
 def track_quality_pin(track_id: uuid.UUID, body: PinIn, db: DB, user: QualityManager) -> TrackUpgradesOut:
     """QU: pin the mastering upgrades must match (null unpins)."""
+    browse.get_track(db, track_id)  # 404 for a recording the person can't see (content restrictions)
     row = watch.pin_mastering(db, user, track_id, body.mastering)
     entry = watch.active_for(db, track_id)
     return TrackUpgradesOut(track_id=track_id, monitoring=row.monitoring,

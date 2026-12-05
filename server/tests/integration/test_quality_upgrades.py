@@ -1029,6 +1029,17 @@ def test_watching_rules_restrictions_and_decisions_waiting_for_approval(app: Any
             assert kid.get(f"{API}{path}").json()["items"] == [], path
         for path in (f"/quality/upgrades/{candidate.id}", f"/tracks/{track.id}/quality/upgrades"):
             assert kid.get(f"{API}{path}").status_code == 404, path
+        # nor can kid act on it: every write route on a recording answers 404 like the reads
+        base = f"{API}/tracks/{track.id}/quality"
+        for method, path in (("post", "search-upgrades"), ("post", "request-upgrade"), ("put", "monitor"),
+                             ("delete", "monitor"), ("post", "analyze"), ("post", "verify"),
+                             ("post", "accept-fallback"), ("post", "approve-fallback")):  # fmt: skip
+            r = (
+                kid.delete(f"{base}/{path}")
+                if method == "delete"
+                else getattr(kid, method)(f"{base}/{path}", json={})
+            )
+            assert r.status_code == 404, (method, path, r.status_code)
     finally:
         raw.__exit__(None, None, None)
     raw, sam = _as(app, "sam")
