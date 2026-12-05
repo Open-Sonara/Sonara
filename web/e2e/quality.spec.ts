@@ -3,9 +3,9 @@ import { expect, test, type Page } from "@playwright/test";
 import { login, waitForLibrary } from "./helpers";
 
 /**
- * Phase 36 (Sonara Quality) foundation: the Quality center's frame, its entry in the account menu, the durable job
- * list, and the track page's Quality section listing only working parts. Nothing is written. Each area's builder
- * extends this as its pages are listed.
+ * Phase 36 (Sonara Quality): the Quality center's frame, its entry in the account menu, the durable job list, and a
+ * track page's Quality section (the history and Compare assets always work). Nothing is written. Each area's builder
+ * extends this as its pages are listed; `quality-experience.spec.ts` covers the Overview, a comparison and an export.
  */
 
 const TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
@@ -31,10 +31,13 @@ test.describe("Sonara Quality", () => {
     await expect(page.getByRole("heading", { level: 1, name: "Quality" })).toBeVisible();
     // Only built sections are listed (each appears once its builder marks it built).
     const nav = page.getByRole("navigation", { name: "Quality" });
-    for (const name of ["Quality profiles", "Settings", "Audio health", "Available upgrades", "Quality watchlist", "Storage optimization"]) {
+    await expect(nav.getByRole("link", { name: "Overview" })).toHaveAttribute("aria-current", "page");
+    for (const name of ["Upgrade history", "Quality profiles", "Settings", "Audio health", "Available upgrades", "Quality watchlist", "Storage optimization"]) {
       await expect(nav.getByRole("link", { name })).toBeVisible();
     }
     await expect(page.getByText("No Quality pages are available yet")).toHaveCount(0);
+    await expect(page.getByTestId("quality-overview")).toBeVisible();
+    await expect(page.getByTestId("quality-metrics")).toBeVisible();
     await noSeriousViolations(page, '[data-testid="quality-shell"]');
   });
 
@@ -56,9 +59,10 @@ test.describe("Sonara Quality", () => {
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
     const section = page.getByTestId("track-quality");
     await expect(section).toBeVisible();
-    for (const heading of ["Quality profile", "Technical quality", "Upgrades", "Storage and playback"]) {
+    for (const heading of ["Quality profile", "Technical quality", "Upgrades", "Storage and playback", "History"]) {
       await expect(section.getByRole("heading", { level: 3, name: heading })).toBeVisible();
     }
     await expect(section.getByTestId("track-quality-profile")).toBeVisible();
+    await expect(section.getByRole("link", { name: /^Compare the assets of / })).toHaveAttribute("href", `/quality/compare?track=${tracks.items[0].id}`);
   });
 });

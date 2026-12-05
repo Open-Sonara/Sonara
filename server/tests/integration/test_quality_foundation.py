@@ -163,9 +163,9 @@ def test_routes_enforce_permissions_and_answer_not_supported_until_built(app: An
         assert sam.get(f"{API}/quality/jobs").json() == {"items": [], "next_cursor": None}
         assert sam.get(f"{API}/quality/upgrades").json() == {"items": [], "next_cursor": None}  # QU built it
         for path in ("/quality/profiles", f"/tracks/{track.id}/quality", f"/audio-files/{audio.id}/analysis",
-                     "/quality/health", "/quality/upgrades"):  # built by QP, QA and QU
+                     "/quality/health", "/quality/upgrades", "/quality/overview"):  # built by QP, QA, QU and QX
             assert sam.get(f"{API}{path}").status_code == 200, path
-        for path in ("/quality/overview", "/quality/backups"):  # fmt: skip
+        for path in ("/quality/backups",):  # fmt: skip
             r = sam.get(f"{API}{path}")
             assert r.status_code == 501, (path, r.status_code, r.text)
             assert r.json()["error"]["code"] == "not_supported", path
