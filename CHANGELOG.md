@@ -4,6 +4,8 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-04
+
 ### Added
 #### Phase 35 — Sonara Collections (§51)
 - **Sonara Collections:** collections of what you want complete (an artist's discography, an album or release, a set of recordings, versions, music videos or whatever rules match) that never move, copy or delete music. Collections → My collections lists yours, the ones shared with you and the ones for everyone on the server; create, rename, describe, pause and resume, archive and restore them, and delete one (the definition only: recordings, playlists, favorites and listening history stay). A collection with nothing to check shows "Not applicable", never 100 %. Monitoring, automatic acquisition and automatic monitoring are off until an administrator turns them on. New permissions `collections.use` (standard users, library managers, administrators) and `collections.manage` (library managers, administrators), and the settings group `collections` (`acquisition.manage`): catalog request budgets per run and per day, limits per server and per person, priority weights, preview confirmation thresholds, digest frequency, history retention, monitoring defaults.
