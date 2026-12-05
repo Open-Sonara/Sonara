@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useInfiniteQuery, useQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
-import { ArrowDownWideNarrow, ArrowUpNarrowWide, Copy, Download, Globe, ImageUp, ListMusic, Lock, LogOut, Merge, Pencil, Rss, Search, Share2, Trash2, Users } from "lucide-react";
+import { ArrowDownWideNarrow, ArrowUpNarrowWide, Copy, Download, Globe, ImageUp, Link2, ListMusic, Lock, LogOut, Merge, Pencil, Rss, Search, Share2, Trash2, Users } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { CollectionActions } from "@/components/library/collection-actions";
@@ -16,6 +16,7 @@ import { EditPlaylistDialog } from "@/components/playlists/playlist-dialogs";
 import { PlaylistActivityPanel, PlaylistMembersPanel } from "@/components/playlists/playlist-social";
 import { ShareDialog } from "@/components/playlists/share-dialog";
 import { CoverDialog, MergeDialog } from "@/components/playlists/cover-merge-dialogs";
+import { AddDownloadDialog } from "@/components/downloads/add-download-dialog";
 import { OfflineBadge, OfflineToggle, syncCollection } from "@/components/offline/offline";
 import { useOfflineStore } from "@/stores/offline-store";
 import { Badge } from "@/components/ui/badge";
@@ -118,6 +119,7 @@ export default function PlaylistPage() {
   const loadAllTracksRef = useRef<(() => Promise<ApiTrack[]>) | null>(null);
   const [covering, setCovering] = useState(false);
   const [merging, setMerging] = useState(false);
+  const [downloading, setDownloading] = useState(false);
   const [genre, setGenre] = useState("all");
   const genreId = genre === "all" ? "" : genre;
   const genres = useQuery({ queryKey: queryKeys.genres, queryFn: genresApi.list, staleTime: 5 * 60_000 });
@@ -165,6 +167,9 @@ export default function PlaylistPage() {
   // Everything follows the server's `access` for the signed-in user (owner, collaborator, viewer, public).
   const a = playlistAffordances(playlist?.access);
   const canManage = a.canEdit;
+  // Download a video link straight into this playlist (no subscription): the server adds the finished download only to
+  // the requester's own manual playlists.
+  const canDownload = Boolean(playlist?.is_owner) && !managed && !smart && hasPermission(user, "acquisition.request");
   const subscriptions = useQuery({
     queryKey: queryKeys.subscriptions,
     queryFn: subscriptionsApi.list,
@@ -351,15 +356,22 @@ export default function PlaylistPage() {
             void loadAllTracks().then((all) => playTracks(all, 0, { context: { type: "playlist", id }, shuffle }));
           }}
           extraButtons={
-            a.canShare ? (
-              <Button variant="outline" size="lg" className="h-11 rounded-full" onClick={() => setSharing(true)} data-testid="playlist-share">
-                <Share2 aria-hidden /> Share
-              </Button>
-            ) : !playlist.is_owner ? (
-              <Button variant="outline" size="lg" className="h-11 rounded-full" onClick={() => void duplicate()}>
-                <Copy aria-hidden /> Duplicate
-              </Button>
-            ) : undefined
+            <>
+              {canDownload && (
+                <Button variant="outline" size="lg" className="h-11 rounded-full" onClick={() => setDownloading(true)} data-testid="playlist-add-from-link">
+                  <Link2 aria-hidden /> Add from link
+                </Button>
+              )}
+              {a.canShare ? (
+                <Button variant="outline" size="lg" className="h-11 rounded-full" onClick={() => setSharing(true)} data-testid="playlist-share">
+                  <Share2 aria-hidden /> Share
+                </Button>
+              ) : !playlist.is_owner ? (
+                <Button variant="outline" size="lg" className="h-11 rounded-full" onClick={() => void duplicate()}>
+                  <Copy aria-hidden /> Duplicate
+                </Button>
+              ) : null}
+            </>
           }
           extraMenu={(kit: MenuKit) => (
             <>
@@ -522,14 +534,23 @@ export default function PlaylistPage() {
                 : smart
                   ? "No tracks match the rules right now. Edit the rules, or wait for music that matches."
                   : a.canAdd
-                  ? "Use “Add to playlist” on any track, album or artist."
+                  ? canDownload
+                    ? "Use “Add to playlist” on any track, album or artist, or download a video link straight into it."
+                    : "Use “Add to playlist” on any track, album or artist."
                   : "Nothing has been added yet."
             }
             action={
               a.canAdd ? (
-                <Button asChild variant="outline">
-                  <Link href="/search">Find music</Link>
-                </Button>
+                <div className="flex flex-wrap justify-center gap-2">
+                  <Button asChild variant="outline">
+                    <Link href="/search">Find music</Link>
+                  </Button>
+                  {canDownload && (
+                    <Button variant="outline" onClick={() => setDownloading(true)}>
+                      <Link2 aria-hidden /> Add from link
+                    </Button>
+                  )}
+                </div>
               ) : undefined
             }
           />
@@ -558,6 +579,7 @@ export default function PlaylistPage() {
       {a.canShare && <ShareDialog playlist={playlist} open={sharing} onOpenChange={setSharing} />}
       {canManage && <CoverDialog playlist={playlist} open={covering} onOpenChange={setCovering} />}
       {a.canAdd && <MergeDialog playlist={playlist} open={merging} onOpenChange={setMerging} />}
+      {canDownload && <AddDownloadDialog open={downloading} onOpenChange={setDownloading} playlistId={playlist.id} />}
     </div>
   );
 }

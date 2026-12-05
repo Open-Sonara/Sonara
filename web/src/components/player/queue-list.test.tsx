@@ -31,4 +31,19 @@ describe("QueueList", () => {
     await userEvent.setup().click(await screen.findByRole("menuitem", { name: "Remove from queue" }));
     expect(usePlayerStore.getState().queue.map((e) => e.track.id)).toEqual(["1", "3"]);
   });
+
+  it("Clear queue clears only what's up next: the song playing goes on", async () => {
+    usePlayerStore.getState().setQueue([track("1"), track("2"), track("3")], 0);
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <QueueList />
+      </QueryClientProvider>,
+    );
+    await userEvent.setup().click(screen.getByRole("button", { name: "Clear queue" }));
+    expect(usePlayerStore.getState().queue.map((e) => e.track.id)).toEqual(["1"]);
+    expect(usePlayerStore.getState().isPlaying).toBe(true);
+    expect(screen.getByText("Nothing queued after this track.")).toBeInTheDocument();
+    // With nothing coming up, there's nothing to clear.
+    expect(screen.queryByRole("button", { name: "Clear queue" })).toBeNull();
+  });
 });

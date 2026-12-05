@@ -4,6 +4,15 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Fixed
+- **Clear queue keeps the music playing:** it clears only the songs coming up; the song playing (and what played before it) stays, and the button only shows when something is coming up. It used to empty the whole queue and stop the song. The shared player store has `clearUpcoming()` for this (Sonara Desktop uses it too).
+- **Collections jobs keep starting:** after about ten scans, refreshes, previews or reports on one database connection, starting another failed with a database error ("no unique or exclusion constraint matching the ON CONFLICT specification"). The check for a job already on its way now works however often a connection has run it.
+
+## [1.7.1] - 2026-12-04
+
+### Added
+- **Add from link on a playlist:** your own playlists have an Add from link button (also on an empty playlist) that downloads a video link straight into that playlist, without a subscription, with the option to split a whole album or mix into tracks that take its place. It's the Downloads page's Add download dialog with the playlist already chosen.
+
 ## [1.7.0] - 2026-12-04
 
 ### Added

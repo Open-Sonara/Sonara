@@ -22,15 +22,18 @@ import { usePlaylistsIndex } from "@/lib/library/use-playlists";
 
 const NO_PLAYLIST = "none";
 
-export function AddDownloadDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+/** `playlistId`: opened from a playlist, which is chosen already (one of your own manual playlists). */
+export function AddDownloadDialog({ open, onOpenChange, playlistId }: { open: boolean; onOpenChange: (open: boolean) => void; playlistId?: string }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[92dvh] overflow-y-auto sm:max-w-md">{open && <AddDownloadForm onDone={() => onOpenChange(false)} />}</DialogContent>
+      <DialogContent className="max-h-[92dvh] overflow-y-auto sm:max-w-md">
+        {open && <AddDownloadForm onDone={() => onOpenChange(false)} initialPlaylistId={playlistId} />}
+      </DialogContent>
     </Dialog>
   );
 }
 
-function AddDownloadForm({ onDone }: { onDone: () => void }) {
+function AddDownloadForm({ onDone, initialPlaylistId }: { onDone: () => void; initialPlaylistId?: string }) {
   const queryClient = useQueryClient();
   const { user } = useAuth();
   const playlists = usePlaylistsIndex();
@@ -40,7 +43,7 @@ function AddDownloadForm({ onDone }: { onDone: () => void }) {
   const importer = useCompilationOptions().data;
   const importerOff = importer?.enabled === false;
   const [url, setUrl] = useState("");
-  const [playlistId, setPlaylistId] = useState(NO_PLAYLIST);
+  const [playlistId, setPlaylistId] = useState(initialPlaylistId ?? NO_PLAYLIST);
   const [split, setSplit] = useState(false);
   const [replace, setReplace] = useState(true);
   const [sameArtist, setSameArtist] = useState(false);

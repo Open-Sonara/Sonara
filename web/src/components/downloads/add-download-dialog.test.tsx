@@ -46,10 +46,10 @@ beforeEach(() => {
   download.mockReset().mockResolvedValue({ id: "job", state: "queued", message: null, split: { state: "waiting" } });
 });
 
-function renderDialog(onOpenChange = vi.fn()) {
+function renderDialog(onOpenChange = vi.fn(), playlistId?: string) {
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <AddDownloadDialog open onOpenChange={onOpenChange} />
+      <AddDownloadDialog open onOpenChange={onOpenChange} playlistId={playlistId} />
     </QueryClientProvider>,
   );
   return { onOpenChange };
@@ -79,6 +79,17 @@ describe("AddDownloadDialog: split a whole album or mix (Phase 35)", () => {
     await user.click(screen.getByRole("button", { name: "Add download" }));
     await waitFor(() => expect(download).toHaveBeenCalledWith({ url: URL, playlist_id: "road", split: { replace_in_playlist: true, same_artist: true } }));
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+  });
+
+  it("opened from a playlist, downloads into that playlist without choosing it again", async () => {
+    const user = userEvent.setup();
+    renderDialog(vi.fn(), "road");
+    expect(screen.getByRole("combobox", { name: /Add to playlist/ })).toHaveTextContent("Road trip");
+    await user.type(screen.getByRole("textbox", { name: "Video link" }), URL);
+    await user.click(screen.getByRole("switch", { name: "It’s a whole album or mix: split it into tracks" }));
+    expect(screen.getByRole("switch", { name: "The tracks take its place in the playlist" })).toBeChecked();
+    await user.click(screen.getByRole("button", { name: "Add download" }));
+    await waitFor(() => expect(download).toHaveBeenCalledWith({ url: URL, playlist_id: "road", split: { replace_in_playlist: true, same_artist: false } }));
   });
 
   it("without a playlist there is nothing to replace", async () => {

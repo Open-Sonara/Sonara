@@ -245,6 +245,23 @@ def test_jobs_run_dedupe_and_reconcile(db: Session, client: TestClient, dispatch
     assert ("collections.job", {"job_id": str(stale.id)}) in dispatched
 
 
+def test_many_keyed_jobs_on_one_connection(db: Session, client: TestClient) -> None:
+    """psycopg prepares a statement after five runs and Postgres then tries a generic plan, which can't match ON
+    CONFLICT to the partial unique index when its predicate is bound parameters; the predicate is literal SQL."""
+    from sonara.services.collections import jobs
+
+    complete_setup(client)
+    owner = _admin(db)
+    collection = _collection(db, owner)
+    made = [jobs.create(db, "report", collection=collection, user=owner, job_key=f"report:{n}", enqueue=False)
+            for n in range(20)]  # fmt: skip
+    again = [jobs.create(db, "report", collection=collection, user=owner, job_key=f"report:{n}", enqueue=False)
+             for n in range(20)]  # fmt: skip
+    db.commit()
+    assert all(created for _, created in made) and not any(created for _, created in again)
+    assert [job.id for job, _ in again] == [job.id for job, _ in made]
+
+
 def _ready(db: Session, job: CollectionJob) -> dict[str, Any]:
     job.state = "ready"
     return {"estimated": True}

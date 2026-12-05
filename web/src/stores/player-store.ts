@@ -69,7 +69,10 @@ export interface PlayerActions {
   /** New details of tracks in the queue (after an edit): titles, artists, covers change; playback doesn't. */
   updateTracks: (tracks: Track[]) => void;
   moveInQueue: (from: number, to: number) => void;
+  /** Empties the queue and stops: nothing is playing afterwards. */
   clearQueue: () => void;
+  /** "Clear queue": removes the songs coming up after the current one; the song playing (and what played before it) stays. */
+  clearUpcoming: () => void;
   jumpTo: (index: number) => void;
   next: () => void;
   previous: () => void;
@@ -262,6 +265,16 @@ export const createPlayerStore = (random: () => number = Math.random) =>
         },
 
         clearQueue: () => set({ ...resetPlayback(), queue: [], baseOrder: [], context: null }),
+
+        clearUpcoming: () => {
+          const { queue, baseOrder, index } = get();
+          // Nothing is current (an empty queue): nothing can keep playing either.
+          if (index < 0 || index >= queue.length) return get().clearQueue();
+          if (index === queue.length - 1) return;
+          const kept = queue.slice(0, index + 1);
+          const uids = new Set(kept.map((e) => e.uid));
+          set({ queue: kept, baseOrder: baseOrder.filter((uid) => uids.has(uid)) });
+        },
 
         jumpTo: (target) => {
           const { queue } = get();

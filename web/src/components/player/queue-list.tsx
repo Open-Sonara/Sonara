@@ -126,7 +126,7 @@ function QueueRow({
 export function QueueList({ className }: { className?: string }) {
   const queue = usePlayerStore((s) => s.queue);
   const index = usePlayerStore((s) => s.index);
-  const clearQueue = usePlayerStore((s) => s.clearQueue);
+  const clearUpcoming = usePlayerStore((s) => s.clearUpcoming);
 
   if (queue.length === 0) {
     return (
@@ -158,9 +158,12 @@ export function QueueList({ className }: { className?: string }) {
           <h3 id="queue-next" className="text-xs font-semibold uppercase tracking-[0.08em] text-muted-foreground">
             Up next
           </h3>
-          <Button variant="ghost" size="xs" onClick={clearQueue}>
-            Clear queue
-          </Button>
+          {/* Clears what's coming up; the song playing goes on. */}
+          {upNext.length > 0 && (
+            <Button variant="ghost" size="xs" onClick={clearUpcoming}>
+              Clear queue
+            </Button>
+          )}
         </div>
         {upNext.length === 0 ? (
           <p className="px-2 py-3 text-sm text-muted-foreground">Nothing queued after this track.</p>
