@@ -2,7 +2,7 @@
 
 /**
  * Sonara Watch (Phase 37), WP: a profile's Watch keys in the profile editor — what happens per discovery type,
- * reminders, music videos, collaborations, regions and refresh priority. Every key is optional ("not set" lets the
+ * reminders, music videos, collaborations, regions, refresh priority and what subscribing to a playlist turns on. Every key is optional ("not set" lets the
  * next level decide); the server's limits and the person's permissions still apply (an action never does more than
  * the acquisition mode allows).
  */
@@ -18,6 +18,15 @@ import { ACTION_LABELS, actionTypeLabel, type DiscoveryAction, MAIN_ACTION_TYPES
 const INHERIT = "inherit";
 const ACTIONS = Object.keys(ACTION_LABELS) as DiscoveryAction[];
 const ROLE_LABELS: Record<string, string> = { featured: "Featured", remixer: "Remixer", producer: "Producer", composer: "Composer", lyricist: "Lyricist", writer: "Writer", performer: "Performer", vocalist: "Vocalist" };
+/** The playlist behaviours the server applies from a profile when someone subscribes (`playlists.PROFILE_BEHAVIOURS`). */
+const PROFILE_PLAYLIST_BEHAVIOURS = ["notify", "discovery_playlist", "wishlist", "acquire"] as const;
+type ProfilePlaylistBehaviour = (typeof PROFILE_PLAYLIST_BEHAVIOURS)[number];
+const PLAYLIST_BEHAVIOUR_LABELS: Record<ProfilePlaylistBehaviour, string> = {
+  notify: "Tell me what changes",
+  discovery_playlist: "Keep a playlist of new finds",
+  wishlist: "Add songs I don’t have to my wishlist",
+  acquire: "Download songs I don’t have",
+};
 const KIND_LABELS: Record<string, string> = { official: "Official videos", lyric: "Lyric videos", acoustic: "Acoustic", live: "Live", visualizer: "Visualizers", alternate: "Alternate versions" };
 
 function ActionSelect({ type, value, onChange }: { type: string; value: DiscoveryAction | undefined; onChange: (v: DiscoveryAction | undefined) => void }) {
@@ -68,6 +77,7 @@ export function WatchProfileFields({ settings, set, options, errors }: { setting
     set({ actions: Object.keys(next).length ? next : undefined });
   };
   const policies = (options?.video_policies ?? Object.keys(VIDEO_POLICY_LABELS)) as VideoPolicy[];
+  const playlistChoices = PROFILE_PLAYLIST_BEHAVIOURS.filter((b) => (options?.playlist_behaviours ?? []).includes(b));
   return (
     <Group title="Sonara Watch" description="What happens to what Sonara Watch finds. Your permissions and the server’s limits always apply: an action never does more than the acquisition mode allows, and automatic acquisition needs the server to allow it.">
       <div className="grid gap-4 sm:grid-cols-2" data-testid="profile-watch-actions">
@@ -147,6 +157,22 @@ export function WatchProfileFields({ settings, set, options, errors }: { setting
           options={(options?.collaboration_roles ?? []).map((r) => ({ value: r, label: ROLE_LABELS[r] ?? actionTypeLabel(r) }))}
           value={settings.collaboration_roles ?? []}
           onChange={(v) => set({ collaboration_roles: v.length ? v : undefined })}
+        />
+      )}
+      {playlistChoices.length > 0 && (
+        <CheckboxGroup
+          legend="When you subscribe to a playlist"
+          hint="Applied when you subscribe (Imports, Subscriptions), within your limit of watched playlists; change it on each playlist in Watch afterwards. Downloads need the acquisition permission and go through the shared limit; without it, songs go to your wishlist."
+          options={playlistChoices.map((b) => ({ value: b, label: PLAYLIST_BEHAVIOUR_LABELS[b] }))}
+          value={(settings.playlist_behaviour ?? []).filter((b) => playlistChoices.includes(b as ProfilePlaylistBehaviour))}
+          onChange={(v) => {
+            // Behaviours this editor doesn't show (import, sync) are kept as they are.
+            const kept = (settings.playlist_behaviour ?? []).filter((b) => !playlistChoices.includes(b as ProfilePlaylistBehaviour));
+            const next = [...kept, ...v];
+            set({ playlist_behaviour: next.length ? next : undefined });
+          }}
+          columns="sm:grid-cols-2"
+          testId="profile-playlist-behaviour"
         />
       )}
     </Group>

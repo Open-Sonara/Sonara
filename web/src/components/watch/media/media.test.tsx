@@ -248,6 +248,15 @@ describe("External playlists", () => {
     expect(listPlaylists).not.toHaveBeenCalled();
   });
 
+  it("says how many playlists Watch acts on against the limit", async () => {
+    permissions = ["library.stream", "imports.create"];
+    listPlaylists.mockResolvedValue({ items: [playlist({ notify_changes: true })], next_cursor: null, watched: { count: 1, maximum: 1 } });
+    renderWith(<ExternalPlaylistsPage />);
+    const usage = await screen.findByTestId("watch-playlists-usage");
+    expect(usage).toHaveTextContent("Watch acts on 1 of at most 1 playlists");
+    expect(usage).toHaveTextContent("You’re at the limit");
+  });
+
   it("shows each playlist with what its provider allows, and changes its behaviour", async () => {
     permissions = ["library.stream", "imports.create"];
     listPlaylists.mockResolvedValue({ items: [playlist({ available: false, last_error: "Deezer has no public playlist with this link any more." })], next_cursor: null });
@@ -306,17 +315,24 @@ describe("External playlists", () => {
 });
 
 describe("Watch settings: music videos and external playlists", () => {
-  it("is available; managers turn channel feeds off and set the cap (keeping the rest of the group)", async () => {
+  it("is available; managers turn channel feeds off and set the caps (keeping the rest of the group)", async () => {
     expect(Media.available).toBe(true);
     const Part = Media.Component;
     renderWith(<Part canManageServer />);
-    const form = await screen.findByRole("form", { name: "Video channels on this server" });
+    const form = await screen.findByRole("form", { name: "Video channels and external playlists on this server" });
     await userEvent.click(within(form).getByRole("switch", { name: "Read video channels’ feeds" }));
     const cap = within(form).getByRole("textbox", { name: "Channels each person may watch" });
     await userEvent.clear(cap);
     await userEvent.type(cap, "10");
+    const playlists = within(form).getByRole("textbox", { name: "External playlists each person may watch" });
+    await userEvent.clear(playlists);
+    await userEvent.type(playlists, "1001");
+    expect(within(form).getByText("A whole number from 0 to 1000.")).toBeInTheDocument();
+    expect(within(form).getByRole("button", { name: "Save" })).toBeDisabled();
+    await userEvent.clear(playlists);
+    await userEvent.type(playlists, "3");
     await userEvent.click(within(form).getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(saveMedia).toHaveBeenCalledWith({ channel_feeds_enabled: false, max_channels_per_user: 10 }));
+    await waitFor(() => expect(saveMedia).toHaveBeenCalledWith({ channel_feeds_enabled: false, max_channels_per_user: 10, max_monitored_playlists_per_user: 3 }));
   });
 
   it("only points to the pages for everyone else", () => {

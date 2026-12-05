@@ -291,7 +291,7 @@ export function providerLabel(provider: string): string {
 }
 
 export const externalPlaylistsApi = {
-  list: (cursor?: string | null) => api.get<WatchPage<WatchedPlaylist>>(`/watch/playlists/external${watchQuery({ limit: 100, cursor })}`),
+  list: (cursor?: string | null) => api.get<WatchPage<WatchedPlaylist> & { watched?: WatchedPlaylistUsage }>(`/watch/playlists/external${watchQuery({ limit: 100, cursor })}`),
   update: (id: UUID, changes: WatchedPlaylistPatch) => api.patch<WatchedPlaylist>(`/watch/playlists/external/${encodeURIComponent(id)}`, changes),
   changes: (id: UUID, cursor?: string | null) =>
     api.get<WatchPage<PlaylistChange>>(`/watch/playlists/external/${encodeURIComponent(id)}/changes${watchQuery({ limit: 20, cursor })}`),
@@ -301,6 +301,14 @@ export const externalPlaylistsApi = {
 export interface MediaServerSettings {
   channel_feeds_enabled: boolean;
   max_channels_per_user: number;
+  /** External playlists each person may have Watch act on (notifications, a playlist of new finds, the wishlist or downloads chosen in Watch). */
+  max_monitored_playlists_per_user: number;
+}
+
+/** The person's external playlists Watch acts on, and the server's cap (`watched` on the list's answer). */
+export interface WatchedPlaylistUsage {
+  count: number;
+  maximum: number;
 }
 
 export const watchSettingsApi = {

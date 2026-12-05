@@ -56,6 +56,8 @@ test.describe("Sonara Watch engine", () => {
     expect(answer.status()).toBe(200);
     const providers = ((await answer.json()) as { items: { provider: string; capabilities: string[] }[] }).items;
     expect(providers.map((p) => p.provider)).toEqual(expect.arrayContaining(["musicbrainz", "listenbrainz"]));
+    // One row per provider (ListenBrainz's fresh releases, with future dates, are its upcoming releases).
+    expect(new Set(providers.map((p) => p.provider)).size).toBe(providers.length);
     expect(providers.find((p) => p.provider === "listenbrainz")?.capabilities).toContain("upcoming_releases");
     expect((await page.request.get("/api/v1/watch/provider-usage?days=7")).status()).toBe(200);
 
@@ -133,5 +135,30 @@ test.describe("Sonara Watch engine", () => {
     await expect(form.getByText("Artists I follow")).toBeVisible();
     await expect(form.getByRole("link", { name: "Collections settings" })).toHaveAttribute("href", "/collections/settings");
     await noSeriousViolations(page, '[data-testid="watch-engine-settings"]');
+  });
+
+  test("managers change the engine's server settings, and other sections' keys stay", async ({ page }) => {
+    const headers = { "X-CSRF-Token": await csrf(page) };
+    const before = (await (await page.request.get("/api/v1/settings/watch")).json()) as Record<string, unknown>;
+    const jitter = before.jitter_pct === 20 ? 21 : 20;
+    try {
+      await page.goto("/watch/settings");
+      const form = page.getByTestId("watch-engine-server");
+      await expect(form).toBeVisible();
+      await expect(form.getByTestId("watch-engine-provider-caps")).toContainText("MusicBrainz");
+      await noSeriousViolations(page, '[data-testid="watch-engine-server"]');
+      await form.getByRole("textbox", { name: "Spread checks by up to" }).fill(String(jitter));
+      const saved = page.waitForResponse((r) => r.url().endsWith("/api/v1/settings/watch") && r.request().method() === "PUT");
+      await form.getByRole("button", { name: "Save engine settings" }).click();
+      expect((await saved).status()).toBe(200);
+      await expect(page.getByText("Monitoring engine settings saved.")).toBeVisible();
+      const after = (await (await page.request.get("/api/v1/settings/watch")).json()) as Record<string, unknown>;
+      expect(after.jitter_pct).toBe(jitter);
+      expect(after.radar_size).toBe(before.radar_size);
+      expect(after.max_calendar_feeds_per_user).toBe(before.max_calendar_feeds_per_user);
+    } finally {
+      const current = (await (await page.request.get("/api/v1/settings/watch")).json()) as Record<string, unknown>;
+      await page.request.put("/api/v1/settings/watch", { data: { ...current, jitter_pct: before.jitter_pct }, headers });
+    }
   });
 });

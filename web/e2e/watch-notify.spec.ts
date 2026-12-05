@@ -149,6 +149,26 @@ test.describe("Sonara Watch: calendar, reminders and notifications", () => {
     await noSeriousViolations(page, '[data-testid="watch-notifications-page"]');
   });
 
+  test("the release calendar opens as saved in the notification settings", async ({ page }) => {
+    const headers = { "X-CSRF-Token": await csrf(page) };
+    const before = ((await (await page.request.get("/api/v1/watch/preferences")).json()) as { calendar: Record<string, unknown> }).calendar;
+    try {
+      await page.request.put("/api/v1/watch/preferences", { data: { calendar: { ...before, followed_only: false, view: "month" } }, headers });
+      await page.goto("/watch/notifications");
+      const defaults = page.getByTestId("watch-calendar-defaults");
+      await expect(defaults).toBeVisible();
+      const saved = page.waitForResponse((r) => r.url().endsWith("/api/v1/watch/preferences") && r.request().method() === "PUT");
+      await defaults.getByRole("switch", { name: "Only artists I follow" }).click();
+      expect((await saved).status()).toBe(200);
+      const prefs = (await (await page.request.get("/api/v1/watch/preferences")).json()) as { calendar: { followed_only: boolean; view: string } };
+      expect(prefs.calendar).toMatchObject({ followed_only: true, view: "month" });
+      await page.goto("/watch/calendar");
+      await expect(page.getByRole("combobox", { name: "Whose releases" })).toContainText("Artists you follow");
+    } finally {
+      await page.request.put("/api/v1/watch/preferences", { data: { calendar: before }, headers });
+    }
+  });
+
   test("a calendar feed is shown once, readable without signing in, and revoked at once", async ({ page, playwright }) => {
     const name = `E2E feed ${Date.now()}`;
     await page.goto("/watch/notifications");

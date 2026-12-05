@@ -66,12 +66,27 @@ export function formStateFrom(sub: Subscription): SubscriptionFormState {
   };
 }
 
-/** The settings part of the request body (shared by create and update). */
-export function settingsBody(state: SubscriptionFormState, canAcquire: boolean): SubscriptionSettingsBody {
+/** Modes that download, and so need `acquisition.request` (none and the wishlist don't). */
+const DOWNLOADING: readonly SubscriptionAcquisitionMode[] = ["manual_approval", "automatic"];
+
+/** The choices for missing tracks: all of them with `acquisition.request`, else none and the wishlist (plus the current mode, so it shows). */
+export function acquisitionChoices(canAcquire: boolean, current: SubscriptionAcquisitionMode): SubscriptionAcquisitionMode[] {
+  return (Object.keys(ACQUISITION_INFO) as SubscriptionAcquisitionMode[]).filter((m) => canAcquire || !DOWNLOADING.includes(m) || m === current);
+}
+
+/**
+ * The settings part of the request body (shared by create and update). `acquisition_mode` is left out when it's
+ * `original` (editing: what the subscription has now), so saving other settings never changes it: a mode Watch chose
+ * keeps its origin (and the shared acquisition limit), and the wishlist isn't reset for people who can't download.
+ * A downloading mode is sent only with `acquisition.request` (the server refuses it otherwise).
+ */
+export function settingsBody(state: SubscriptionFormState, canAcquire: boolean, original?: SubscriptionAcquisitionMode): SubscriptionSettingsBody {
+  let acquisition: SubscriptionAcquisitionMode = state.mode === "metadata_only" ? "none" : state.acquisition_mode;
+  if (!canAcquire && DOWNLOADING.includes(acquisition) && acquisition !== original) acquisition = "none";
   return {
     name: state.name.trim() || undefined,
     mode: state.mode,
-    acquisition_mode: !canAcquire || state.mode === "metadata_only" ? "none" : state.acquisition_mode,
+    ...(original !== undefined && acquisition === original ? {} : { acquisition_mode: acquisition }),
     schedule: state.schedule,
     cron: state.schedule === "custom" ? state.cron.trim() : null,
     removal_policy: state.removal_policy,
@@ -140,7 +155,8 @@ export function SubscriptionFields({
   sources?: ReactNode;
 }) {
   const cronError = state.schedule === "custom" ? validateCron(state.cron) : null;
-  const downloadsApply = canAcquire && state.mode !== "metadata_only";
+  const missingApplies = state.mode !== "metadata_only";
+  const downloads = DOWNLOADING.includes(state.acquisition_mode);
   const spotify = isSpotifyPlaylistLink(state.url);
   const section = (title: string, children: ReactNode) => (
     <section className="grid gap-3" aria-label={title}>
@@ -234,16 +250,16 @@ export function SubscriptionFields({
         )}
       </div>
 
-      {downloadsApply ? (
+      {missingApplies ? (
         <div className="grid gap-3">
           <ChoiceGroup
             legend="Missing tracks"
             name="acquisition"
             value={state.acquisition_mode}
             onChange={(v) => onChange({ acquisition_mode: v })}
-            options={(Object.keys(ACQUISITION_INFO) as SubscriptionAcquisitionMode[]).map((k) => ({ value: k, ...ACQUISITION_INFO[k] }))}
+            options={acquisitionChoices(canAcquire, state.acquisition_mode).map((k) => ({ value: k, ...ACQUISITION_INFO[k] }))}
           />
-          {state.acquisition_mode !== "none" && (
+          {downloads && (
             <div className="grid gap-2 rounded-xl border bg-background/40 p-3 text-sm">
               <p className="flex items-start gap-2 text-muted-foreground">
                 <ShieldCheck className="mt-0.5 size-4 shrink-0" aria-hidden />
@@ -280,8 +296,7 @@ export function SubscriptionFields({
           )}
         </div>
       ) : (
-        state.mode === "metadata_only" &&
-        canAcquire && <p className="text-xs text-muted-foreground">Metadata-only subscriptions never download anything.</p>
+        <p className="text-xs text-muted-foreground">Metadata-only subscriptions never download anything or add to your wishlist.</p>
       )}
 
       <ChoiceGroup

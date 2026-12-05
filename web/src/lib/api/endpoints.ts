@@ -159,6 +159,7 @@ import type {
   Waveform,
   CreateSubscriptionRequest,
   Subscription,
+  SubscriptionAcquisitionMode,
   SubscriptionEntry,
   SubscriptionEntryStatus,
   SubscriptionSchedule,
@@ -1054,7 +1055,14 @@ export const subscriptionsApi = {
   /** Check every one of your subscriptions now. */
   syncAll: () => api.post<{ queued: number; running: number }>("/subscriptions/sync-all"),
   /** The schedule new subscriptions start with. */
-  defaults: () => api.get<{ schedule: SubscriptionSchedule; cron: string | null }>("/subscriptions/defaults"),
+  /** `behaviours` / `acquisition_mode`: what the person's monitoring profile does with a new playlist (Phase 37). */
+  defaults: () =>
+    api.get<{
+      schedule: SubscriptionSchedule;
+      cron: string | null;
+      behaviours?: ("notify" | "discovery_playlist" | "wishlist" | "acquire")[];
+      acquisition_mode?: SubscriptionAcquisitionMode | null;
+    }>("/subscriptions/defaults"),
   /** Administrators: give every subscription on the server this schedule. */
   applySchedule: (body: { schedule: SubscriptionSchedule; cron?: string | null }) => api.post<{ updated: number }>("/subscriptions/apply-schedule", body),
   history: (id: string) => api.get<ItemList<SyncRun>>(`/subscriptions/${enc(id)}/history`),

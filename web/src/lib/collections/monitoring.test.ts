@@ -23,6 +23,7 @@ import {
   sourceText,
   usageText,
   usedByText,
+  eventsWithOff,
 } from "./monitoring";
 
 const calls: { method: string; path: string; body?: unknown }[] = [];
@@ -224,5 +225,19 @@ describe("preference and server checks", () => {
     const problems = serverSettingsProblems(bad);
     expect(Object.keys(problems).sort()).toEqual(["max_auto_acquisitions_per_user_day", "refresh_interval_hours"]);
     expect(serverSettingsProblems({ ...ok, max_auto_acquisitions_per_day: 200 }).max_auto_acquisitions_per_day).toBe("Can’t be more than the weekly limit.");
+  });
+});
+
+describe("a profile's notification kinds", () => {
+  it("changes one group of kinds and keeps the other's (Collections' and Sonara Watch's share `events`)", () => {
+    const collections = ["new_release", "album_completed"];
+    const watch = ["release_announced", "music_video"];
+    const stored = { music_video: false, album_completed: false };
+    // Turning a Collections kind back on keeps Watch's choice.
+    expect(eventsWithOff(stored, collections, ["new_release", "album_completed"])).toEqual({ music_video: false });
+    // Turning a Watch kind off keeps Collections' choice.
+    expect(eventsWithOff(stored, watch, [])).toEqual({ album_completed: false, release_announced: false, music_video: false });
+    expect(eventsWithOff({ music_video: false }, watch, watch)).toBeUndefined();
+    expect(eventsWithOff(undefined, collections, ["album_completed"])).toEqual({ new_release: false });
   });
 });

@@ -18,7 +18,8 @@ import { hasPermission } from "@/lib/auth/permissions";
 import { isSpotifyPlaylistLink } from "@/lib/integrations/spotify";
 import { usePlaylistsIndex } from "@/lib/library/use-playlists";
 import { NO_FOLDER, folderFields, folderLabel, targetFor, type FolderChoice, type FolderTarget } from "@/lib/playlists/folders";
-import { validateSubscriptionForm } from "@/lib/subscriptions/format";
+import type { SubscriptionAcquisitionMode } from "@/lib/api/types";
+import { ACQUISITION_INFO, validateSubscriptionForm } from "@/lib/subscriptions/format";
 import { SubscriptionFields, initialFormState, settingsBody, type SubscriptionFormState } from "./subscription-fields";
 
 /** One source to follow when several are monitored at once (e.g. ticked Spotify playlists). */
@@ -62,6 +63,15 @@ export function NewSubscriptionDialog({
   );
 }
 
+/** What the person's monitoring profile does with a new playlist, said plainly. */
+export function profileNote(acquisition: SubscriptionAcquisitionMode | null, turnsOn: readonly string[]): string {
+  const parts = [
+    ...(acquisition ? [`missing tracks: ${ACQUISITION_INFO[acquisition].label.toLowerCase()}`] : []),
+    ...turnsOn.map((b) => (b === "notify" ? "notifications when the playlist changes" : "a playlist of its new finds")),
+  ];
+  return `From your monitoring profile (Watch): ${parts.join("; ")}. Within your limit of watched playlists; you can change it on the playlist in Watch afterwards.`;
+}
+
 function NewSubscriptionForm({
   onDone,
   initialUrl,
@@ -88,16 +98,24 @@ function NewSubscriptionForm({
   // New subscriptions start with the server's default schedule (Settings → Subscriptions) unless changed here.
   const defaults = useQuery({ queryKey: ["subscriptions", "defaults"], queryFn: subscriptionsApi.defaults, staleTime: 60_000 });
   const [scheduleTouched, setScheduleTouched] = useState(false);
-  const state: SubscriptionFormState =
+  // Sonara Watch: what the person's monitoring profile does with new playlists. Its mode for missing tracks is shown
+  // until changed here, and then left out of the request, so the server applies it as the profile's (within the
+  // shared acquisition limit and the cap on watched playlists).
+  const [acquisitionTouched, setAcquisitionTouched] = useState(false);
+  const profileAcquisition = acquisitionTouched ? null : (defaults.data?.acquisition_mode ?? null);
+  const withSchedule: SubscriptionFormState =
     scheduleTouched || !defaults.data ? draft : { ...draft, schedule: defaults.data.schedule, cron: defaults.data.cron ?? draft.cron };
+  const state: SubscriptionFormState = profileAcquisition ? { ...withSchedule, acquisition_mode: profileAcquisition } : withSchedule;
+  const profileTurnsOn = (defaults.data?.behaviours ?? []).filter((b) => b === "notify" || b === "discovery_playlist");
   const [folder, setFolder] = useState<FolderChoice>(initialFolder ?? NO_FOLDER);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [existingId, setExistingId] = useState<string | null>(null);
 
   const requestFor = (url: string) => {
-    const body = settingsBody(state, canAcquire);
-    // Spotify links have nothing to authorize; the backend rejects authorize_source for them.
-    const authorize = canAuthorize && body.acquisition_mode !== "none" && state.authorize_source && !isSpotifyPlaylistLink(url);
+    const body = settingsBody(state, canAcquire, profileAcquisition ?? undefined);
+    // Spotify links have nothing to authorize; the backend rejects authorize_source for them. Only downloading modes need it.
+    const downloads = state.mode !== "metadata_only" && (state.acquisition_mode === "manual_approval" || state.acquisition_mode === "automatic");
+    const authorize = canAuthorize && downloads && state.authorize_source && !isSpotifyPlaylistLink(url);
     return { url: url.trim(), ...body, ...(authorize ? { authorize_source: true } : {}) };
   };
 
@@ -202,6 +220,7 @@ function NewSubscriptionForm({
         state={state}
         onChange={(patch) => {
           if ("schedule" in patch || "cron" in patch) setScheduleTouched(true);
+          if ("acquisition_mode" in patch) setAcquisitionTouched(true);
           // The schedule shown (the default until changed) becomes the draft's once anything is changed.
           setState({ ...state, ...patch });
         }}
@@ -241,6 +260,11 @@ function NewSubscriptionForm({
           )
         }
       />
+      {(profileAcquisition || profileTurnsOn.length > 0) && (
+        <p className="text-xs text-muted-foreground" data-testid="subscription-profile-note">
+          {profileNote(profileAcquisition, profileTurnsOn)}
+        </p>
+      )}
       <DialogFooter>
         <Button type="button" variant="outline" onClick={onDone}>
           Cancel

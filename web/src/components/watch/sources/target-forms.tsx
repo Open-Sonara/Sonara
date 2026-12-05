@@ -443,7 +443,7 @@ export function NewTargetDialog({ kind, open, onOpenChange, moduleTypes = [] }: 
   const props = { onDone: close, onCancel: close };
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-xl">
+      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl">
         {open &&
           (kind === "composition" ? (
             <CompositionForm {...props} />

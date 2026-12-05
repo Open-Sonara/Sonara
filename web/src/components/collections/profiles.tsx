@@ -25,6 +25,7 @@ import {
   CHOOSABLE_MODES,
   cleanSettings,
   downloadProfileFile,
+  eventsWithOff,
   monitoringApi,
   monitoringKeys,
   parseProfileJson,
@@ -45,6 +46,8 @@ import {
 } from "@/lib/collections/monitoring";
 import { QualityProfileSelect } from "@/components/quality/automation/quality-profile-select";
 import { WatchProfileFields } from "@/components/watch/automation/watch-profile-fields";
+import { NOTIFY_EVENT_LABELS } from "@/lib/watch/notify";
+import type { WatchNotifyEvent } from "@/lib/watch/types";
 import { AcquisitionSelect, CheckboxGroup, LabelledSelect, ModeSelect, RELEASE_TYPE_OPTIONS, TriSelect } from "./monitoring-fields";
 import { SectionIntro } from "./monitored-artists";
 
@@ -111,6 +114,8 @@ export function ProfileForm({ initial, mode, options, onDone, profileId }: { ini
   const eventsOff = Object.entries(s.events ?? {})
     .filter(([, on]) => on === false)
     .map(([k]) => k);
+  // Sonara Watch's kinds live in the same `events` map (the server accepts both); each group keeps the other's.
+  const watchEvents = options?.watch?.notify_events ?? [];
   const tri = (label: string, value: Tri, onChange: (v: boolean | null) => void, hint?: ReactNode) => <TriSelect label={label} value={value} onChange={onChange} hint={hint} />;
   const releaseTypesChosen = Array.isArray(s.release_types);
 
@@ -227,8 +232,27 @@ export function ProfileForm({ initial, mode, options, onDone, profileId }: { ini
             legend="Notify about"
             options={options.events.map((e) => ({ value: e.key, label: e.label }))}
             value={options.events.map((e) => e.key).filter((k) => !eventsOff.includes(k))}
-            onChange={(on) => set({ events: Object.fromEntries(options.events.filter((e) => !on.includes(e.key)).map((e) => [e.key, false])) })}
+            onChange={(on) =>
+              set({
+                events: eventsWithOff(
+                  s.events,
+                  options.events.map((e) => e.key),
+                  on,
+                ),
+              })
+            }
             columns="sm:grid-cols-2"
+          />
+        )}
+        {watchEvents.length > 0 && (
+          <CheckboxGroup
+            legend="Sonara Watch notifies about"
+            hint="Unchecked: never for what this profile applies to. Each person’s own Watch notification choices still apply."
+            options={watchEvents.map((k) => ({ value: k, label: NOTIFY_EVENT_LABELS[k as WatchNotifyEvent]?.label ?? k }))}
+            value={watchEvents.filter((k) => !eventsOff.includes(k))}
+            onChange={(on) => set({ events: eventsWithOff(s.events, watchEvents, on) })}
+            columns="sm:grid-cols-2"
+            testId="profile-watch-events"
           />
         )}
       </Group>

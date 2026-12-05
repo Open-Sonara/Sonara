@@ -1208,7 +1208,8 @@ export type AnySettingsGroup = keyof SettingsGroups;
 // Phase 5: subscriptions (synchronized sources)
 
 export type SubscriptionMode = "sync" | "snapshot" | "metadata_only";
-export type SubscriptionAcquisitionMode = "none" | "manual_approval" | "automatic";
+/** `wishlist` (Phase 37, Sonara Watch): matched-nothing entries go to the owner's wishlist; needs no acquisition permission. */
+export type SubscriptionAcquisitionMode = "none" | "manual_approval" | "automatic" | "wishlist";
 export type SubscriptionSchedule = "hourly" | "every_6_hours" | "every_12_hours" | "daily" | "weekly" | "manual" | "custom";
 export type RemovalPolicy = "unlink" | "keep";
 export type SubscriptionEntryStatus =
@@ -1220,7 +1221,9 @@ export type SubscriptionEntryStatus =
   | "unavailable"
   | "filtered"
   | "failed"
-  | "removed";
+  | "removed"
+  /** Phase 37: on the owner's wishlist (the subscription's mode is `wishlist`). */
+  | "wishlisted";
 
 export interface Subscription {
   id: UUID;
@@ -1250,7 +1253,8 @@ export interface Subscription {
 export interface SubscriptionSettingsBody {
   name?: string;
   mode: SubscriptionMode;
-  acquisition_mode: SubscriptionAcquisitionMode;
+  /** Left out: unchanged on update; on create, the person's monitoring profile's playlist behaviour, else `none`. */
+  acquisition_mode?: SubscriptionAcquisitionMode;
   schedule: SubscriptionSchedule;
   cron?: string | null;
   removal_policy: RemovalPolicy;
@@ -1281,6 +1285,10 @@ export interface SyncRun {
   unavailable: number;
   /** YouTube subscriptions: videos linked to their tracks by this sync. */
   videos_linked?: number;
+  /** Phase 37: entries edited at the source, replaced by another track, and available again. */
+  metadata_changed?: number;
+  replaced?: number;
+  newly_available?: number;
   error: string | null;
   created_at: ISODateTime;
   started_at: ISODateTime | null;

@@ -3,8 +3,8 @@
 /**
  * Sonara Watch (Phase 37), WM: music videos and external playlists on `/watch/settings`. Policies are set per channel
  * and per playlist on their pages (and as defaults in monitoring profiles); people who may change the server's Watch
- * settings also get reading channel feeds on or off and the channels per person (the `watch` group,
- * read-modify-write: `PUT /settings/watch` replaces the whole group). Owned by WM.
+ * settings also get reading channel feeds on or off, the channels per person and the external playlists per person Watch
+ * acts on (the `watch` group, read-modify-write: `PUT /settings/watch` replaces the whole group). Owned by WM.
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
@@ -20,13 +20,17 @@ import { mediaKeys, watchSettingsApi, type MediaServerSettings } from "@/lib/wat
 import type { WatchSettingsPart, WatchSettingsPartProps } from "./types";
 
 export const MAX_CHANNELS_LIMIT = 1000;
+export const MAX_PLAYLISTS_LIMIT = 1000;
 
 function readMedia(group: Record<string, unknown>): MediaServerSettings {
   return {
     channel_feeds_enabled: group.channel_feeds_enabled !== false,
     max_channels_per_user: typeof group.max_channels_per_user === "number" ? group.max_channels_per_user : 25,
+    max_monitored_playlists_per_user: typeof group.max_monitored_playlists_per_user === "number" ? group.max_monitored_playlists_per_user : 25,
   };
 }
+
+const wholeError = (n: number, max: number) => (Number.isInteger(n) && n >= 0 && n <= max ? null : `A whole number from 0 to ${max}.`);
 
 function ServerMediaSettings() {
   const queryClient = useQueryClient();
@@ -35,7 +39,7 @@ function ServerMediaSettings() {
   const save = useMutation({
     mutationFn: (values: MediaServerSettings) => watchSettingsApi.saveMedia(values),
     onSuccess: () => {
-      toast.success("Saved the video channel settings");
+      toast.success("Saved the video and playlist settings");
       setDraft(null);
     },
     onError: (e) => toast.error(errorMessage(e, "Couldn’t save the settings.")),
@@ -51,14 +55,17 @@ function ServerMediaSettings() {
   if (group.isError) return <ErrorState error={group.error} title="Couldn’t load the server’s Watch settings" onRetry={() => void group.refetch()} />;
   const values = draft ?? readMedia(group.data);
   const cap = values.max_channels_per_user;
-  const capError = Number.isInteger(cap) && cap >= 0 && cap <= MAX_CHANNELS_LIMIT ? null : `A whole number from 0 to ${MAX_CHANNELS_LIMIT}.`;
+  const capError = wholeError(cap, MAX_CHANNELS_LIMIT);
+  const playlistCap = values.max_monitored_playlists_per_user;
+  const playlistCapError = wholeError(playlistCap, MAX_PLAYLISTS_LIMIT);
+  const invalid = capError !== null || playlistCapError !== null;
   return (
     <form
       className="grid gap-3 rounded-xl border p-4"
-      aria-label="Video channels on this server"
+      aria-label="Video channels and external playlists on this server"
       onSubmit={(event) => {
         event.preventDefault();
-        if (!capError) save.mutate(values);
+        if (!invalid) save.mutate(values);
       }}
     >
       <p className="text-sm font-medium">This server</p>
@@ -71,8 +78,16 @@ function ServerMediaSettings() {
       <FormField label="Channels each person may watch" error={capError} className="max-w-xs">
         {(control) => <NumberInput {...control} value={cap} onValueChange={(v) => setDraft({ ...values, max_channels_per_user: v })} />}
       </FormField>
+      <FormField
+        label="External playlists each person may watch"
+        error={playlistCapError}
+        hint="Playlists with notifications, a playlist of new finds, or the wishlist or downloads chosen in Watch. A lower limit keeps what’s on; nothing new turns on until there’s room."
+        className="max-w-md"
+      >
+        {(control) => <NumberInput {...control} value={playlistCap} onValueChange={(v) => setDraft({ ...values, max_monitored_playlists_per_user: v })} data-testid="watch-playlist-cap" />}
+      </FormField>
       <div>
-        <Button type="submit" disabled={save.isPending || draft === null || capError !== null}>
+        <Button type="submit" disabled={save.isPending || draft === null || invalid}>
           Save
         </Button>
       </div>
