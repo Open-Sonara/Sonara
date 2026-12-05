@@ -14,7 +14,7 @@
 Nothing existing changes meaning and nothing is deleted. The downgrade drops the new table and columns only.
 
 Revision ID: 0073
-Revises: 0069
+Revises: 0072
 Create Date: 2026-12-21 00:00:00.000000+00:00
 """
 
@@ -26,7 +26,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "0073"
-down_revision: str | None = "0069"
+down_revision: str | None = "0072"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

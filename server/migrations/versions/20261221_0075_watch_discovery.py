@@ -10,7 +10,7 @@ Radar remembers its last weekly snapshot
 Nothing existing is deleted; the downgrade drops the two columns.
 
 Revision ID: 0075
-Revises: 0069
+Revises: 0073
 Create Date: 2026-12-21 00:00:00.000000+00:00
 """
 
@@ -22,7 +22,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "0075"
-down_revision: str | None = "0069"
+down_revision: str | None = "0073"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
