@@ -6,6 +6,13 @@ most 50 conditions. Listening fields (plays, skips, last played, liked, rating) 
 playlist's owner.
 
 "Does not equal" and "does not contain" also match tracks where the value is unknown.
+
+Phase 37 (Sonara Watch): ``release_date`` compares the album's release date where it's known to the day, and only
+the year otherwise (a year counts for a window or a date only when the whole year lies on that side: a 2026 album
+isn't "released in the last 7 days" because its day is unknown); a reissue (its original year is earlier than its
+date) counts by its original year. Unknown dates match neither ``in_last`` nor ``not_in_last`` (use ``empty``). "Today"
+is the playlist owner's, in their time zone. ``artist_followed``, ``artist_monitored`` and ``composition_monitored``
+read the owner's own follows, monitored artists and monitored compositions (Watch).
 """
 
 from __future__ import annotations
@@ -16,7 +23,21 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import ColumnElement, String, and_, cast, false, func, not_, or_, select, true
+from sqlalchemy import (
+    ColumnElement,
+    String,
+    and_,
+    case,
+    cast,
+    extract,
+    false,
+    func,
+    not_,
+    null,
+    or_,
+    select,
+    true,
+)
 from sqlalchemy.orm import Session
 
 from sonara.core.errors import ValidationFailed
@@ -107,12 +128,17 @@ FIELDS: dict[str, FieldSpec] = {f.name: f for f in (
     FieldSpec("quality_tier", "Quality tier (kind)", "quality_tier", SET_OPS),
     FieldSpec("quality_compliance", "Quality profile compliance", "quality_compliance", REF_OPS),
     FieldSpec("temporary_fallback", "Temporary quality fallback", "bool", ("eq",)),
+    # Phase 37 (Sonara Watch): when the release came out (precision-aware), and what the owner follows or monitors
+    FieldSpec("release_date", "Release date (the day, or the whole year when only the year is known)", "date", DATE_OPS),
+    FieldSpec("artist_followed", "Artist you follow", "bool", ("eq",)),
+    FieldSpec("artist_monitored", "Artist you monitor", "bool", ("eq",)),
+    FieldSpec("composition_monitored", "Song you monitor (new versions)", "bool", ("eq",)),
 )}  # fmt: skip
 ALBUM_TYPES = ("album", "single", "ep", "compilation", "live", "soundtrack", "remix", "other")
 CODECS = ("flac", "alac", "wav", "aiff", "mp3", "aac", "opus", "vorbis", "wma", "ape", "wavpack")
 CAMELOT = tuple(f"{n}{m}" for n in range(1, 13) for m in ("A", "B"))
 SORTS = ("added", "title", "artist", "album", "year", "last_played", "play_count", "rating", "bpm", "energy",
-         "duration", "random")  # fmt: skip
+         "duration", "random", "release_date")  # fmt: skip
 
 
 def _fail(path: str, message: str) -> ValidationFailed:
@@ -512,6 +538,10 @@ def _condition_sql(db: Session, c: dict[str, Any], user_id: uuid.UUID) -> Column
                     .join(Favorite, and_(Favorite.entity_type == "artist", Favorite.entity_id == TrackArtist.artist_id))
                     .where(TrackArtist.track_id == Track.id, Favorite.user_id == user_id).exists())  # fmt: skip
         return by_liked if value else ~by_liked
+    if name in ("artist_followed", "artist_monitored", "composition_monitored"):
+        return _watch_condition(name, bool(value), user_id)
+    if name == "release_date":
+        return _release_date(db, op, value, user_id)
     if name == "added":
         return _date(Track.added_at, op, value)
     if name == "last_played":
@@ -616,6 +646,80 @@ def _quality_condition(name: str, op: str, value: Any) -> ColumnElement[bool]:
     return kind == str(value) if op == "eq" else or_(kind != str(value), kind.is_(None))
 
 
+def release_day_expr() -> Any:
+    """The album's release day when it's known to the day and isn't a reissue (an original year earlier than the
+    date's year: the release then counts by its original year); None otherwise."""
+    reissue = and_(Album.original_year.isnot(None), Album.original_year < extract("year", Album.release_date))
+    day = case((reissue, null()), else_=Album.release_date)
+    return select(day).where(Album.id == Track.album_id).scalar_subquery()
+
+
+def _first_whole_year(day: date) -> int:
+    """The first year that lies entirely on or after ``day``."""
+    return day.year if (day.month, day.day) == (1, 1) else day.year + 1
+
+
+def _last_whole_year(day: date) -> int:
+    """The last year that lies entirely on or before ``day``."""
+    return day.year if (day.month, day.day) == (12, 31) else day.year - 1
+
+
+def _release_date(db: Session, op: str, value: Any, user_id: uuid.UUID) -> ColumnElement[bool]:
+    """Phase 37: ``release_date`` with its precision. A known day is compared as a day; with only a year, the whole
+    year must lie inside the window (or before/after the date); unknown matches only ``empty``."""
+    from sonara.services.watch import clock
+
+    day, year = release_day_expr(), year_expr()
+    if op == "empty":
+        return and_(day.is_(None), year.is_(None))
+    if op == "not_empty":
+        return or_(day.isnot(None), year.isnot(None))
+    only_year = and_(day.is_(None), year.isnot(None))
+    if op in ("in_last", "not_in_last"):
+        today = clock.today_for(db, user_id)
+        since = today - timedelta(days=int(value))
+        if op == "in_last":
+            return or_(
+                and_(day.isnot(None), day >= since, day <= today),
+                and_(only_year, year >= _first_whole_year(since), year <= _last_whole_year(today)),
+            )
+        return or_(and_(day.isnot(None), day < since), and_(only_year, year < since.year))
+    when = date.fromisoformat(str(value))
+    if op == "before":
+        return or_(and_(day.isnot(None), day < when), and_(only_year, year < when.year))
+    return or_(and_(day.isnot(None), day > when), and_(only_year, year > when.year))  # after
+
+
+def _watch_condition(name: str, value: bool, user_id: uuid.UUID) -> ColumnElement[bool]:
+    """Phase 37: a performer of the track is an artist the owner follows (``followed``) or monitors (monitoring not
+    ``disabled``), matched by library artist or MusicBrainz artist; or the track is a recording of a composition the
+    owner monitors (an active composition target). Only the owner's own rows count."""
+    from sonara.models import FollowedArtist, MonitoringTarget, RecordingRelationship
+
+    if name == "composition_monitored":
+        found = (select(RecordingRelationship.track_id)
+                 .join(MonitoringTarget, MonitoringTarget.composition_id == RecordingRelationship.composition_id)
+                 .where(RecordingRelationship.track_id == Track.id, RecordingRelationship.kind == "recording_of",
+                        RecordingRelationship.status != "rejected", MonitoringTarget.user_id == user_id,
+                        MonitoringTarget.kind == "composition", MonitoringTarget.state == "active")
+                 .exists())  # fmt: skip
+        return found if value else ~found
+    mine = (
+        FollowedArtist.followed.is_(True)
+        if name == "artist_followed"
+        else FollowedArtist.monitoring != "disabled"
+    )
+    by_id = (select(TrackArtist.track_id)
+             .join(FollowedArtist, FollowedArtist.artist_id == TrackArtist.artist_id)
+             .where(TrackArtist.track_id == Track.id, FollowedArtist.user_id == user_id, mine).exists())  # fmt: skip
+    by_mbid = (select(TrackArtist.track_id)
+               .join(Artist, Artist.id == TrackArtist.artist_id)
+               .join(FollowedArtist, FollowedArtist.musicbrainz_artist_id == Artist.musicbrainz_id)
+               .where(TrackArtist.track_id == Track.id, FollowedArtist.user_id == user_id, mine).exists())  # fmt: skip
+    either = or_(by_id, by_mbid)
+    return either if value else not_(either)
+
+
 def mentions(rules: dict[str, Any], field: str) -> bool:
     """Does any condition of the tree use ``field``?"""
     return any(
@@ -662,4 +766,8 @@ def sort_columns(sort: str, direction: str, user_id: uuid.UUID, seed: int) -> li
     }
     if sort == "random":
         return [func.md5(cast(Track.id, String) + str(seed)), Track.id]
+    if sort == "release_date":
+        # Phase 37: by year, then the day where it's known (never an invented day), an album's tracks in order
+        return [ordered(year_expr()), ordered(release_day_expr()), Track.album_id,
+                Track.disc_number.asc().nulls_last(), Track.track_number.asc().nulls_last(), Track.id]  # fmt: skip
     return [ordered(exprs[sort]()), Track.title_normalized, Track.id]

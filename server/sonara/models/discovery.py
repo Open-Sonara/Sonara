@@ -47,6 +47,10 @@ class SmartPlaylist(Base):
     generator: Mapped[str | None] = mapped_column(String(32))
     generated_for_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
     refresh_hours: Mapped[int | None] = mapped_column(SmallInteger)
+    # Phase 37 (WD, migration 0075): list a recording on several releases (the same MusicBrainz recording or ISRC)
+    # once (Watch's generated playlists), and when Release Radar's last weekly snapshot was taken
+    distinct_recordings: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    snapshot_at: Mapped[datetime | None]
 
     __table_args__ = (
         Index("ix_smart_playlists_dirty", "dirty"),

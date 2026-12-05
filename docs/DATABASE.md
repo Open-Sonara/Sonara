@@ -1078,3 +1078,12 @@ Sonara Watch (spec §53) is a center and a set of extensions over Sonara Collect
 Data: each person's `collections` notification frequency is copied to the new `watch` category, a muted `collections` category mutes `watch` too, notification webhooks that filter on `collections` also get `watch`, the server's Collections digest frequency becomes Watch's, and a stored `collections.history_days` of 365 (the old default) becomes 400 (Rewind in January, WX25). Nothing existing is deleted.
 
 Downgrading to 0068 drops the new tables and columns; monitor-only follows become follows, and follows with the same name for one person get a ` #<id>` suffix rather than being deleted; references of the new kinds go (their targets are gone); snapshot playlists become custom playlists and generated smart playlists stay as the person's smart playlists; wishlisted subscription entries become pending and `wishlist` subscriptions ask for approval; Watch's collection jobs, `watch` notifications, the `watch` settings group and the category copies are removed; `history_days` 400 goes back to 365.
+
+### WD (migration 0075)
+
+Release Radar, generated playlists and the Discovery Inbox store their state in the tables above (`smart_playlists.generator` / `generated_for_id` / `refresh_hours`, `watch_inbox_state`, `playlists.kind` `snapshot`, the person's `preferences.watch`). Migration 0075 adds two columns:
+
+- **`smart_playlists.distinct_recordings`** (bool, default false): list a recording once even when it's on several releases (a single and its album: the same MusicBrainz recording id or ISRC; the first by the playlist's order stays). Watch's generated playlists set it; generated playlists that already exist get true, every other smart playlist keeps today's behaviour.
+- **`smart_playlists.snapshot_at`** (timestamptz, null): when Release Radar's last weekly snapshot was taken, so a snapshot the person deleted isn't taken again the same week.
+
+Snapshot playlists are ordinary playlists of their owner (kind `snapshot`, entries copied with their title and artist snapshots); the daily `watch.cleanup` pass deletes those older than the person's `radar.snapshot_weeks` (else `watch.snapshot_keep_weeks`). Downgrading to 0069 drops the two columns; nothing else changes.

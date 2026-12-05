@@ -88,9 +88,9 @@ export const GENERAL_ACCESS: { value: GeneralAccess; label: string; description:
   { value: "authenticated", label: "Everyone on this server", description: "Every signed-in user can open and duplicate it. People you add keep their roles." },
 ];
 
-/** Smart and source-managed playlists fill themselves, so they can only be shared to view. */
+/** Smart, source-managed and snapshot (Phase 37: a dated copy of Release Radar) playlists are filled by Sonara, so they can only be shared to view. */
 export function viewOnlySharing(kind: string): boolean {
-  return kind === "smart" || kind === "source_managed";
+  return kind === "smart" || kind === "source_managed" || kind === "snapshot";
 }
 
 export function roleOptions(kind: string): { value: MemberRole; label: string }[] {

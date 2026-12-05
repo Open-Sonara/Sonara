@@ -4,4 +4,4 @@
  */
 import type { WatchPageKey } from "../nav";
 
-export const BUILT: readonly WatchPageKey[] = [];
+export const BUILT: readonly WatchPageKey[] = ["radar", "inbox"];

@@ -154,7 +154,6 @@ def test_routes_enforce_permissions_and_answer_not_supported_until_built(app: An
             "WS": [("GET", "/watch/targets", None), ("POST", "/watch/targets", {"kind": "label", "subject": {"musicbrainz_label_id": str(uuid.uuid4())}})],
             "WM": [("GET", "/watch/videos", None), ("GET", "/watch/playlists/external", None)],
             "WN": [("GET", "/watch/upcoming", None), ("GET", "/watch/calendar?start=2026-01-01&end=2026-01-31", None), ("GET", "/watch/reminders", None), ("GET", "/watch/calendar-feeds", None)],
-            "WD": [("GET", "/watch/radar", None), ("GET", "/watch/playlists/generated", None), ("GET", "/watch/discoveries", None), ("POST", "/watch/discoveries/rg:x/dismiss", None)],
             "WP": [("GET", "/collection-profiles/effective", None)],
         }  # fmt: skip
         for method, path, body in [route for routes in not_built.values() for route in routes]:
@@ -258,7 +257,7 @@ def test_cleanup_applies_retention(db: Session, client: TestClient, monkeypatch:
     ])  # fmt: skip
     db.flush()
     result = cleanup.run(db)
-    assert result == {"change_events": 1, "ledger": 1, "inbox_state": 1, "usage": 1, "snapshots": None}
+    assert result == {"change_events": 1, "ledger": 1, "inbox_state": 1, "usage": 1, "snapshots": 0}
     assert {s.item_key for s in db.scalars(select(WatchInboxState))} == {"rg:b", "rg:c"}
 
 
@@ -313,7 +312,7 @@ def test_scheduled_passes_cost_nothing_until_used(db: Session, client: TestClien
         "ledger": 0,
         "inbox_state": 0,
         "usage": 0,
-        "snapshots": None,  # WD: a count once Radar's archive (radar.cleanup_snapshots) is built
+        "snapshots": 0,
     }
     owner = _user(db)
     db.add(FollowedArtist(user_id=owner.id, name="A", name_key="a", musicbrainz_artist_id=uuid.uuid4(),
