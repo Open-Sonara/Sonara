@@ -3,9 +3,9 @@ import { expect, test, type Page } from "@playwright/test";
 import { login, waitForLibrary } from "./helpers";
 
 /**
- * Phase 36 (Sonara Quality) foundation: the Quality center's frame, its entry in the account menu, the durable job
- * list, and the track page staying free of an empty Quality section. Nothing is written. Each area's builder extends
- * this as its pages are listed (the empty state below goes once any section is built).
+ * Phase 36 (Sonara Quality): the Quality center's frame, its entry in the account menu, the durable job list, and a
+ * track page's Quality section (the history and Compare assets always work). Nothing is written. Each area's builder
+ * extends this as its pages are listed; `quality-experience.spec.ts` covers the Overview, a comparison and an export.
  */
 
 const TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
@@ -29,9 +29,12 @@ test.describe("Sonara Quality", () => {
     await expect(page).toHaveURL(/\/quality$/);
     await expect(page.getByTestId("quality-shell")).toBeVisible();
     await expect(page.getByRole("heading", { level: 1, name: "Quality" })).toBeVisible();
-    // The foundation lists no section: each appears once its builder marks it built.
-    await expect(page.getByText("No Quality pages are available yet")).toBeVisible();
-    await expect(page.getByRole("navigation", { name: "Quality" })).toHaveCount(0);
+    // Sections are listed once their builder marks them built: the Overview and Upgrade History are.
+    const nav = page.getByRole("navigation", { name: "Quality" });
+    await expect(nav.getByRole("link", { name: "Overview" })).toHaveAttribute("aria-current", "page");
+    await expect(nav.getByRole("link", { name: "Upgrade history" })).toBeVisible();
+    await expect(page.getByTestId("quality-overview")).toBeVisible();
+    await expect(page.getByTestId("quality-metrics")).toBeVisible();
     await noSeriousViolations(page, '[data-testid="quality-shell"]');
   });
 
@@ -45,12 +48,14 @@ test.describe("Sonara Quality", () => {
     await anonymous.dispose();
   });
 
-  test("a track page shows no Quality section until a part of it works", async ({ page }) => {
+  test("a track page's Quality section shows its history and Compare assets", async ({ page }) => {
     await waitForLibrary(page.request, 1);
     const tracks = (await (await page.request.get("/api/v1/tracks?limit=1")).json()) as { items: { id: string }[] };
     test.skip(tracks.items.length === 0, "Needs a track on the stack.");
     await page.goto(`/tracks/${tracks.items[0].id}`);
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
-    await expect(page.getByTestId("track-quality")).toHaveCount(0);
+    const section = page.getByTestId("track-quality");
+    await expect(section.getByRole("heading", { name: "History" })).toBeVisible();
+    await expect(section.getByRole("link", { name: /^Compare the assets of / })).toHaveAttribute("href", `/quality/compare?track=${tracks.items[0].id}`);
   });
 });

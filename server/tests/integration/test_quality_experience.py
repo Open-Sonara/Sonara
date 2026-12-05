@@ -524,7 +524,7 @@ def test_compare_permissions_and_limits(lib: Any) -> None:
     assert _compare(lib.kid, f1.id, f1b.id).status_code == 200
 
 
-def test_compare_a_recordings_own_assets(lib: Any) -> None:
+def test_compare_a_recordings_own_assets(lib: Any, db: Session) -> None:
     one = lib.tracks["one"]
     sam = lib.sam.get(f"{API}/quality/compare", params={"track_id": str(one.id)}).json()
     assert [a["audio_file_id"] for a in sam["assets"]] == [str(lib.files["f1"].id), str(lib.files["f1b"].id)]
@@ -542,6 +542,11 @@ def test_compare_a_recordings_own_assets(lib: Any) -> None:
     )
     assert lib.sam.get(f"{API}/quality/compare", params={"track_id": str(uuid.uuid4())}).status_code == 404
     assert lib.sam.get(f"{API}/quality/compare").status_code == 422
+    # a recording without a file of its own (a part of a compilation) has nothing to compare
+    bare = _track(db, "Part", lib.artists["ada"])
+    db.commit()
+    r = lib.sam.get(f"{API}/quality/compare", params={"track_id": str(bare.id)})
+    assert r.status_code == 422 and "no audio file of its own" in r.json()["error"]["message"]
 
 
 # --- history and exports ------------------------------------------------------------------------------------------

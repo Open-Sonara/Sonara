@@ -115,9 +115,12 @@ describe("quality navigation", () => {
     for (const s of QUALITY_SECTIONS) expect(s.href === "/quality" || s.href.startsWith("/quality/")).toBe(true);
   });
 
-  it("lists nothing until a section is built, and nothing at all is built in the foundation", () => {
-    expect(BUILT_PAGES.size).toBe(0);
-    expect(visibleSections(user("quality.use", "system.manage"))).toEqual([]);
+  it("lists nothing until a section is built; the Overview and Upgrade History are", () => {
+    expect(visibleSections(user("quality.use", "system.manage"), new Set())).toEqual([]);
+    expect(BUILT_PAGES.has("overview")).toBe(true);
+    expect(BUILT_PAGES.has("history")).toBe(true);
+    expect(visibleSections(user("quality.use")).map((s) => s.key)).toEqual(expect.arrayContaining(["overview", "history"]));
+    expect(visibleSections(user("library.view"))).toEqual([]);
   });
 
   it("lists built sections in order, hiding administrator ones without system.manage", () => {
@@ -179,9 +182,10 @@ describe("quality live updates", () => {
 });
 
 describe("the track page's Quality section", () => {
-  it("has no available part in the foundation, so it renders nothing", () => {
-    expect(QUALITY_PARTS.map((p) => p.heading)).toHaveLength(5);
-    expect(availableParts()).toEqual([]);
+  it("lists the parts in order, the history (which always works) last", () => {
+    expect(QUALITY_PARTS.map((p) => p.heading)).toHaveLength(6);
+    expect(QUALITY_PARTS.at(-1)?.heading).toBe("History");
+    expect(availableParts().map((p) => p.heading)).toContain("History");
   });
 
   it("keeps only available parts, in order", () => {

@@ -246,6 +246,9 @@ def compare(db: Session, user: User, audio_file_ids: list[uuid.UUID], *, minimum
     here: QL's endpoint and ``quality.manage``) and ``parts``. ``minimum`` is 1 for a recording's own assets
     (:func:`track_assets`), so a recording with one asset still shows it."""
     ids = list(dict.fromkeys(audio_file_ids))
+    if not ids and minimum <= 1:  # a recording's own assets: a part of a compilation owns no file
+        raise ValidationFailed({"track_id": ["no audio file of its own"]},
+                               "This recording has no audio file of its own to compare.")  # fmt: skip
     if len(ids) < minimum or len(ids) > MAX_ASSETS:
         raise ValidationFailed({"audio_file_id": [f"between {minimum} and {MAX_ASSETS} different assets"]})
     rows = _rows(db, user, ids)
