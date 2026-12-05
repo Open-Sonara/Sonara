@@ -400,16 +400,19 @@ def _playable(db: Session, audio: AudioFile) -> bool:
         return False
 
 
-def _notify_starter(db: Session, job: QualityJob, title: str, body: str) -> None:
+def _notify_starter(db: Session, job: QualityJob, event: str | None, title: str, body: str, *,
+                    severity: str | None = None) -> None:  # fmt: skip
+    """A notification for the person who started the upgrade, about ``event`` (their severity threshold and digest
+    apply; ``event`` None: no hook event names it, so it's never held for a digest and ``severity`` says how much
+    it matters)."""
     if job.created_by_id is None:
         return
-    from sonara.services import notifications
+    from sonara.services.quality import digest
 
     with contextlib.suppress(Exception):
-        notifications.notify(db, job.created_by_id, "quality", title[:200], body,
-                             data={"kind": "quality", "track_id": str(job.track_id) if job.track_id else None,
-                                   "quality_job_id": str(job.id)},
-                             group_key=f"quality-upgrade:{job.id}")  # fmt: skip
+        digest.notify(db, job.created_by_id, event, title[:200], body, track_id=job.track_id,
+                      data={"quality_job_id": str(job.id)}, group_key=f"quality-upgrade:{job.id}",
+                      severity=severity)  # fmt: skip
 
 
 def _tier_key(db: Session, track_id: uuid.UUID, audio_id: uuid.UUID | None) -> str | None:
@@ -723,6 +726,7 @@ def _comparing(db: Session, job: QualityJob, candidate: QualityUpgradeCandidate,
         _notify_starter(
             db,
             job,
+            "quality.approval_required",
             "An upgrade needs your approval",
             f"“{track.title}”: the new file needs a person to approve it before it's used.",
         )
@@ -769,8 +773,10 @@ def _backing_up(db: Session, job: QualityJob, candidate: QualityUpgradeCandidate
             _notify_starter(
                 db,
                 job,
+                None,
                 "An upgrade is waiting for a backup location",
                 f"“{track.title}”: choose a backup location in Storage, or keep both files.",
+                severity="warning",
             )
             raise _Wait("backup_location", RETRY_BACKUP, exc.message) from None
         if reason == "no_capacity":
@@ -926,10 +932,10 @@ def _finishing(
     events.emit(db, "quality.upgrade_completed", {
         "track_id": track.id, "candidate_id": candidate.id, "quality_job_id": job.id, "audio_file_id": new_id,
         "previous_audio_file_id": previous_id, "strategy": strategy, "tier_key": _tier_key(db, track.id, new_id),
-        "previous_tier_key": intent.get("previous_tier_key"), "verified": True,
+        "previous_tier_key": intent.get("previous_tier_key"), "verified": True, "promoted": promoted,
     })  # fmt: skip
     events.publish(db, "quality.candidates_changed", {"track_ids": [track.id]})
-    _notify_starter(db, job, "Upgrade finished", f"“{track.title}” " + (
+    _notify_starter(db, job, "quality.upgrade_completed", "Upgrade finished", f"“{track.title}” " + (
         "plays the better file now." if promoted else "has the better file as another version."))  # fmt: skip
     job.intent = {**intent, "done": True}
     db.flush()
@@ -970,7 +976,7 @@ def _failed(db: Session, job_id: uuid.UUID, reason: str, message: str) -> None:
     events.emit(db, "quality.upgrade_failed", {"track_id": job.track_id, "candidate_id": job.candidate_id,
                                                "quality_job_id": job.id, "step": step, "reason": reason})  # fmt: skip
     title = db.scalar(select(Track.title).where(Track.id == job.track_id)) if job.track_id else None
-    _notify_starter(db, job, "An upgrade didn't finish",
+    _notify_starter(db, job, "quality.upgrade_failed", "An upgrade didn't finish",
                     f"“{title or 'A recording'}” keeps its current file. {message}")  # fmt: skip
     db.commit()
 

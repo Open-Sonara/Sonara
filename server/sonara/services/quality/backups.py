@@ -110,16 +110,30 @@ def publish_updated(db: Session, backup: AudioBackup) -> None:
                                                   "track_id": backup.track_id})  # fmt: skip
 
 
-def _notify_managers(db: Session, title: str, body: str, *, group_key: str, **data: Any) -> None:
-    from sonara.services import notifications
+def _notify_managers(db: Session, event: str | None, title: str, body: str, *, group_key: str,
+                     severity: str | None = None, track_id: uuid.UUID | None = None, **data: Any) -> None:  # fmt: skip
+    """A notification for the people who manage Quality about ``event`` (their severity threshold and digest apply;
+    ``event`` None: never held for a digest, ``severity`` says how much it matters)."""
+    from sonara.services.quality import digest
 
     try:
-        notifications.notify_permission(db, "quality.manage", "quality", title[:200], body,
-                                        data={"kind": "quality", **{k: str(v) if isinstance(v, uuid.UUID) else v
-                                                                    for k, v in data.items()}},
-                                        group_key=group_key)  # fmt: skip
+        digest.notify_managers(db, event, title[:200], body, track_id=track_id,
+                               data={k: str(v) if isinstance(v, uuid.UUID) else v for k, v in data.items()},
+                               group_key=group_key, severity=severity)  # fmt: skip
     except Exception:  # a notification never stops backup work
         logger.debug("quality notification not sent", exc_info=True)
+
+
+def _once_a_day(key: str) -> bool:
+    """Whether something said at most once a day (per ``key``) may be said now (Redis down: yes)."""
+    from sonara.core.redis import get_redis
+
+    try:
+        return bool(get_redis().set(f"quality:{key}:{utcnow().date().isoformat()}", "1", nx=True,
+                                    ex=int(timedelta(days=1).total_seconds())))  # fmt: skip
+    except Exception:
+        logger.debug("quality notice not deduplicated", exc_info=True)
+        return True
 
 
 def backup_out(db: Session, backup: AudioBackup) -> dict[str, Any]:
@@ -301,6 +315,10 @@ def _source_sha(db: Session, audio: AudioFile) -> bytes:
 
 
 def _quota_reached(db: Session, location: StorageLocation | None) -> None:
+    """``quality.backup_quota_reached`` and a notification for the people who manage Quality, once a day per backup
+    location (or the server's backup quota): upgrades waiting for room retry and the maintenance pass checks daily."""
+    if not _once_a_day(f"backup_quota:{location.id if location is not None else 'server'}"):
+        return
     quota = settings(db).backup_quota_gb * 1024**3
     used = used_bytes(db)
     if location is not None and location.quota_bytes:
@@ -310,9 +328,20 @@ def _quota_reached(db: Session, location: StorageLocation | None) -> None:
         payload = {"location_id": location.id if location is not None else None, "used_bytes": used,
                    "quota_bytes": quota or None}  # fmt: skip
     events.emit(db, "quality.backup_quota_reached", payload)
-    _notify_managers(db, "Backup storage is full",
+    _notify_managers(db, "quality.backup_quota_reached", "Backup storage is full",
                      "Upgrades that need a backup wait until there's room. Free space, raise the backup quota or "
                      "choose another backup location.", group_key="quality-backup-quota")  # fmt: skip
+
+
+def _not_made(db: Session, audio: AudioFile, reason: str, message: str) -> None:
+    """``quality.backup_failed`` for a backup that couldn't be made at all (``no_backup_location``, ``no_capacity``:
+    no backup row; once a day per file, since what needs it waits and tries again). Committed, so it stands even when
+    the caller rolls back."""
+    if not _once_a_day(f"backup_failed:{reason}:{audio.id}"):
+        return
+    events.emit(db, "quality.backup_failed", {"backup_id": None, "track_id": audio.track_id,
+                                              "audio_file_id": audio.id, "reason": reason, "message": message})  # fmt: skip
+    db.commit()
 
 
 # --- creating and verifying ---------------------------------------------------------------------------------------
@@ -348,7 +377,7 @@ def create(db: Session, audio: AudioFile, *, reason: str = "upgrade", user: User
     if live is not None:  # interrupted (creating) or mid-restore: never reuse a half-made backup
         if live.state == "restoring":
             raise QualityConflict("This file's backup is being restored.", details={"reason": "track_busy"})
-        mark_failed(db, live, "The backup was interrupted before it was verified.")
+        mark_failed(db, live, "The backup was interrupted before it was verified.", reason="interrupted")
         _remove_copy(db, live, actor=None, reason="An interrupted backup was removed")
         db.commit()
     if audio.status not in ("present", "retired") or audio.relative_path.startswith(".sonara-retired/"):
@@ -357,17 +386,20 @@ def create(db: Session, audio: AudioFile, *, reason: str = "upgrade", user: User
         )
     location, problem = _route(db, audio)
     if location is None:
+        message = {"no_backup_location": "No backup location is configured: choose one for backups of replaced "
+                                         "audio under Storage → Routing (content type “audio backups”), or keep "
+                                         "both files.",
+                   "no_capacity": "The backup location is full.",
+                   "location_unavailable": "The backup location can't be reached right now."}[str(problem)]  # fmt: skip
         if problem == "no_capacity":
             _quota_reached(db, None)
-        raise QualityConflict(
-            {"no_backup_location": "No backup location is configured: choose one for backups of replaced audio "
-                                   "under Storage → Routing (content type “audio backups”), or keep both files.",
-             "no_capacity": "The backup location is full.",
-             "location_unavailable": "The backup location can't be reached right now."}[str(problem)],
-            details={"reason": problem})  # fmt: skip
+        if problem in ("no_backup_location", "no_capacity"):  # an outage isn't a failure: it's tried again
+            _not_made(db, audio, str(problem), message)
+        raise QualityConflict(message, details={"reason": problem})
     size = int(audio.size_bytes or 0)
     if not capacity_ok(db, location, size):
         _quota_reached(db, location)
+        _not_made(db, audio, "no_capacity", "There isn't enough room for the backup.")
         raise QualityConflict(
             "There isn't enough room for the backup.",
             details={"reason": "no_capacity", "location_id": str(location.id)},
@@ -426,7 +458,7 @@ def create(db: Session, audio: AudioFile, *, reason: str = "upgrade", user: User
         backup = db.get(AudioBackup, backup.id)  # type: ignore[assignment]
         assert backup is not None
         _record_check(db, backup, audio.id, "mismatch", "sha256", detail=exc.message)
-        mark_failed(db, backup, "The backup copy didn't match the file.")
+        mark_failed(db, backup, "The backup copy didn't match the file.", reason="checksum_mismatch")
         db.commit()
         raise QualityConflict(
             "The backup copy didn't match the file, so nothing was replaced.",
@@ -436,7 +468,7 @@ def create(db: Session, audio: AudioFile, *, reason: str = "upgrade", user: User
         db.rollback()
         backup = db.get(AudioBackup, backup.id)  # type: ignore[assignment]
         assert backup is not None
-        mark_failed(db, backup, "The backup location is full.", notify=False)
+        mark_failed(db, backup, "The backup location is full.", reason="no_capacity", notify=False)
         _quota_reached(db, location)
         db.commit()
         raise QualityConflict(
@@ -446,7 +478,8 @@ def create(db: Session, audio: AudioFile, *, reason: str = "upgrade", user: User
         db.rollback()
         backup = db.get(AudioBackup, backup.id)  # type: ignore[assignment]
         assert backup is not None
-        mark_failed(db, backup, "The backup location couldn't be written: try again later.", notify=False)
+        mark_failed(db, backup, "The backup location couldn't be written: try again later.",
+                    reason="location_unavailable", notify=False)  # fmt: skip
         with contextlib.suppress(Exception):
             _remove_copy(db, backup, actor=None, reason="An interrupted backup was removed")
         db.commit()
@@ -498,9 +531,17 @@ def _record_check(db: Session, backup: AudioBackup, asset_id: uuid.UUID | None, 
     return check
 
 
-def mark_failed(db: Session, backup: AudioBackup, detail: str, *, notify: bool = True) -> None:
+# ``quality.backup_failed`` reasons (the event's ``reason``; ``message`` says it in words)
+FAILURE_REASONS = ("checksum_mismatch", "size_mismatch", "missing", "interrupted", "location_unavailable",
+                   "no_capacity", "no_backup_location")  # fmt: skip
+
+
+def mark_failed(db: Session, backup: AudioBackup, detail: str, *, reason: str, notify: bool = True) -> None:
     """A backup whose copy is damaged, missing or never finished: ``failed`` (it can't restore anything);
-    ``quality.backup_failed``; history ``backup_failed``; the copy row's ``verify_ok`` false."""
+    ``quality.backup_failed`` (``reason``, one of :data:`FAILURE_REASONS`, and ``detail`` as ``message``); history
+    ``backup_failed``; the copy row's ``verify_ok`` false."""
+    if reason not in FAILURE_REASONS:
+        raise ValueError(f"unknown backup failure {reason!r}")
     backup.state, backup.verify_ok, backup.verified_at = "failed", False, utcnow()
     if backup.copy_id is not None:
         row = db.get(MediaAssetLocation, backup.copy_id)
@@ -508,13 +549,14 @@ def mark_failed(db: Session, backup: AudioBackup, detail: str, *, notify: bool =
             row.verify_ok, row.verified_at = False, utcnow()
     db.flush()
     history.record(db, "backup_failed", track=backup.track_id, audio_file_id=backup.audio_file_id, outcome="failed",
-                   details={"backup_id": backup.id, "reason": detail[:300]})  # fmt: skip
+                   details={"backup_id": backup.id, "reason": detail[:300], "code": reason})  # fmt: skip
     events.emit(db, "quality.backup_failed", {"backup_id": backup.id, "track_id": backup.track_id,
-                                              "audio_file_id": backup.audio_file_id, "reason": detail[:300]})  # fmt: skip
+                                              "audio_file_id": backup.audio_file_id, "reason": reason,
+                                              "message": detail[:300]})  # fmt: skip
     publish_updated(db, backup)
     if notify:
-        _notify_managers(db, "A backup failed its check", detail, group_key="quality-backup-failed",
-                         backup_id=backup.id, track_id=backup.track_id)  # fmt: skip
+        _notify_managers(db, "quality.backup_failed", "A backup failed its check", detail,
+                         group_key="quality-backup-failed", track_id=backup.track_id, backup_id=backup.id)  # fmt: skip
 
 
 def verify(db: Session, backup: AudioBackup, *, job: QualityJob | None = None) -> AudioBackup:
@@ -537,7 +579,7 @@ def check(db: Session, backup: AudioBackup, *, job: QualityJob | None = None) ->
     location = db.get(StorageLocation, backup.location_id) if backup.location_id else None
     row = db.get(MediaAssetLocation, backup.copy_id) if backup.copy_id else None
     if location is None or row is None or not backup.object_key:
-        mark_failed(db, backup, "The backup's storage location or copy no longer exists.")
+        mark_failed(db, backup, "The backup's storage location or copy no longer exists.", reason="missing")
         return "missing"
     expected = backup.source_sha256
     try:
@@ -557,7 +599,8 @@ def check(db: Session, backup: AudioBackup, *, job: QualityJob | None = None) ->
                 "size",
                 detail=f"{info.size} bytes instead of {backup.size_bytes}.",
             )
-            mark_failed(db, backup, "The backup's size is different from the original file's.")
+            mark_failed(db, backup, "The backup's size is different from the original file's.",
+                        reason="size_mismatch")  # fmt: skip
             return "mismatch"
         if info.checksum_sha256 is not None:
             digest, method = info.checksum_sha256, "provider_checksum"
@@ -567,7 +610,7 @@ def check(db: Session, backup: AudioBackup, *, job: QualityJob | None = None) ->
     except ObjectNotFound:
         _record_check(db, backup, None, "missing", "size", detail="The backup object isn't there.")
         row.state = "missing"
-        mark_failed(db, backup, "The backup is missing from its storage location.")
+        mark_failed(db, backup, "The backup is missing from its storage location.", reason="missing")
         return "missing"
     except StorageError as exc:
         _record_check(db, backup, None, "error", "size", detail=exc.message)
@@ -577,7 +620,8 @@ def check(db: Session, backup: AudioBackup, *, job: QualityJob | None = None) ->
     if digest != expected:
         _record_check(db, backup, None, "mismatch", method, expected=expected, actual=digest,
                       detail="The backup's SHA-256 is different from the original file's.")  # fmt: skip
-        mark_failed(db, backup, "The backup is damaged: its checksum doesn't match the original file.")
+        mark_failed(db, backup, "The backup is damaged: its checksum doesn't match the original file.",
+                    reason="checksum_mismatch")  # fmt: skip
         return "mismatch"
     _record_check(db, backup, None, "ok", method, expected=expected, actual=digest)
     backup.verify_ok, backup.verified_at, backup.backup_sha256 = True, now, digest
@@ -682,7 +726,8 @@ def _remove_copy(db: Session, backup: AudioBackup, *, actor: User | None, reason
 
 def delete(db: Session, user: User, backup: AudioBackup) -> None:
     """Delete one backup's copy and mark it ``deleted`` (``quality.manage``; a protected backup within retention needs
-    the administrator's ``automatic_cleanup``-level confirmation per the route); history ``backup_deleted``.
+    the administrator's ``automatic_cleanup``-level confirmation per the route); history ``backup_deleted``,
+    ``quality.backup_expired`` with ``reason`` "deleted".
 
     A backup protected within its retention can only be deleted by an administrator (``system.manage``); backups being
     made or restored, and backups of a recording with an active upgrade or rollback, can't be deleted."""
@@ -702,6 +747,8 @@ def delete(db: Session, user: User, backup: AudioBackup) -> None:
     db.flush()
     history.record(db, "backup_deleted", track=backup.track_id, audio_file_id=backup.audio_file_id, actor=user,
                    details={"backup_id": backup.id, "bytes": freed, "protected": protection_holds(backup)})  # fmt: skip
+    events.emit(db, "quality.backup_expired", {"count": 1, "backup_ids": [backup.id], "deleted": True,
+                                               "reason": "deleted"})  # fmt: skip
     publish_updated(db, backup)
 
 
@@ -869,8 +916,11 @@ def cleanup_confirm(db: Session, user: User, job: QualityJob, *, confirm_large: 
 jobs.confirmer("backup_cleanup")(lambda db, user, job: cleanup_confirm(db, user, job))
 
 
-def _delete_planned(db: Session, ids: list[str], *, actor: User | None, job: QualityJob | None = None
-                    ) -> dict[str, Any]:  # fmt: skip
+def _delete_planned(db: Session, ids: list[str], *, actor: User | None, reason: str,
+                    job: QualityJob | None = None) -> dict[str, Any]:  # fmt: skip
+    """Delete planned backups (each checked again first). ``reason`` for ``quality.backup_expired``:
+    ``automatic_cleanup`` (expired backups only) or ``cleanup`` (a person confirmed a preview, which may hold backups
+    that hadn't expired and failed ones)."""
     deleted: list[str] = []
     kept: list[dict[str, Any]] = []
     freed = 0
@@ -899,9 +949,8 @@ def _delete_planned(db: Session, ids: list[str], *, actor: User | None, job: Qua
     if deleted:
         history.record(db, "backup_deleted", actor=actor, count=len(deleted),
                        details={"backup_ids": deleted[:100], "bytes": freed, "cleanup": True})  # fmt: skip
-        events.emit(
-            db, "quality.backup_expired", {"count": len(deleted), "backup_ids": deleted, "deleted": True}
-        )
+        events.emit(db, "quality.backup_expired", {"count": len(deleted), "backup_ids": deleted, "deleted": True,
+                                                   "reason": reason})  # fmt: skip
     return {"deleted": len(deleted), "deleted_ids": deleted[:MAX_BATCH], "kept": kept[:MAX_BATCH],
             "bytes_freed": freed}  # fmt: skip
 
@@ -954,11 +1003,14 @@ def _maintenance(db: Session) -> dict[str, Any]:
     out: dict[str, Any] = {"swept": upgrade.sweep(db), "failed": 0, "verify_queued": 0, "expiring": 0, "expired": 0,
                            "deleted": 0, "quota": False}  # fmt: skip
     # Storage's own checks found a backup copy damaged or missing
-    for backup in db.scalars(select(AudioBackup).join(MediaAssetLocation, MediaAssetLocation.id == AudioBackup.copy_id)
-                             .where(AudioBackup.state.in_(("verified", "expired", "restored")),
-                                    (MediaAssetLocation.verify_ok.is_(False))
-                                    | MediaAssetLocation.state.in_(("missing", "deleted", "failed"))).limit(1000)):  # fmt: skip
-        mark_failed(db, backup, "Storage's integrity check found the backup copy damaged or missing.")
+    for backup, copy_state in db.execute(
+            select(AudioBackup, MediaAssetLocation.state)
+            .join(MediaAssetLocation, MediaAssetLocation.id == AudioBackup.copy_id)
+            .where(AudioBackup.state.in_(("verified", "expired", "restored")),
+                   (MediaAssetLocation.verify_ok.is_(False))
+                   | MediaAssetLocation.state.in_(("missing", "deleted", "failed"))).limit(1000)).all():  # fmt: skip
+        mark_failed(db, backup, "Storage's integrity check found the backup copy damaged or missing.",
+                    reason="checksum_mismatch" if copy_state == "present" else "missing")  # fmt: skip
         out["failed"] += 1
     due = list(db.scalars(select(AudioBackup.id).where(
         AudioBackup.state.in_(("verified", "restored", "expired")),
@@ -980,6 +1032,7 @@ def _maintenance(db: Session) -> dict[str, Any]:
                                                     "expires_before": soon.isoformat()})  # fmt: skip
         _notify_managers(
             db,
+            "quality.backup_expiring",
             f"{len(expiring)} backup{'s' if len(expiring) != 1 else ''} expire soon",
             "They can be deleted by a cleanup after they expire.",
             group_key="quality-backups-expiring",
@@ -988,9 +1041,8 @@ def _maintenance(db: Session) -> dict[str, Any]:
     expired = _expire(db, now)
     if expired:
         history.record(db, "backup_expired", count=len(expired), details={"backup_ids": expired[:100]})
-        events.emit(
-            db, "quality.backup_expired", {"count": len(expired), "backup_ids": expired, "deleted": False}
-        )
+        events.emit(db, "quality.backup_expired", {"count": len(expired), "backup_ids": expired, "deleted": False,
+                                                   "reason": "expired"})  # fmt: skip
         out["expired"] = len(expired)
     quota = cfg.backup_quota_gb * 1024**3
     if quota and used_bytes(db) >= quota * 0.95:
@@ -1001,11 +1053,12 @@ def _maintenance(db: Session) -> dict[str, Any]:
         plan = _plan(db, {"expired_only": True, "include_failed": False})
         ids = plan["backup_ids"][: cfg.cleanup_confirm_over]
         if ids:
-            out["deleted"] = _delete_planned(db, ids, actor=None)["deleted"]
+            out["deleted"] = _delete_planned(db, ids, actor=None, reason="automatic_cleanup")["deleted"]
         if plan["count"] > len(ids):
-            _notify_managers(db, "A backup cleanup needs your approval",
+            _notify_managers(db, None, "A backup cleanup needs your approval",
                              f"{plan['count'] - len(ids)} more expired backups can be deleted: review a cleanup "
-                             "preview in the Backup Manager.", group_key="quality-backups-cleanup")  # fmt: skip
+                             "preview in the Backup Manager.", group_key="quality-backups-cleanup",
+                             severity="warning")  # fmt: skip
     db.commit()
     return out
 
@@ -1070,7 +1123,8 @@ def _run_backup_cleanup(db: Session, job: QualityJob) -> dict[str, Any]:
     params = job.params or {}
     if params.get("confirmed"):
         actor = db.get(User, job.created_by_id) if job.created_by_id else None
-        return _delete_planned(db, [str(i) for i in params.get("backup_ids") or []], actor=actor, job=job)
+        return _delete_planned(db, [str(i) for i in params.get("backup_ids") or []], actor=actor, reason="cleanup",
+                               job=job)  # fmt: skip
     plan = _plan(db, _filters(params.get("filters")))
     job.state = "ready"
     return plan

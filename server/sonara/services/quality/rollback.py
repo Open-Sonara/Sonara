@@ -256,7 +256,8 @@ def _advance(db: Session, job: QualityJob) -> dict[str, Any]:
     events.emit(db, "quality.rollback_completed", {"track_id": track.id, "quality_job_id": job.id,
                                                    "audio_file_id": audio.id, "previous_audio_file_id": previous_id,
                                                    "backup_id": backup_id})  # fmt: skip
-    _notify(db, job, "Previous file restored", f"“{track.title}” plays its previous file again.")
+    _notify(db, job, "quality.rollback_completed", "Previous file restored",
+            f"“{track.title}” plays its previous file again.")  # fmt: skip
     return {"audio_file_id": str(audio.id), "previous_audio_file_id": str(previous_id) if previous_id else None,
             "backup_id": str(backup_id) if backup_id else None, "restored": bool(intent.get("restored")),
             "retired_current": bool(intent.get("retired_current")), "warnings": warnings}  # fmt: skip
@@ -318,15 +319,18 @@ def _refresh_after(db: Session, job: QualityJob, audio: AudioFile, previous_id: 
     status.mark_dirty(db, [audio.track_id] if audio.track_id else [])
 
 
-def _notify(db: Session, job: QualityJob, title: str, body: str) -> None:
+def _notify(db: Session, job: QualityJob, event: str | None, title: str, body: str, *,
+            severity: str | None = None) -> None:  # fmt: skip
+    """A notification for the person who started the rollback, about ``event`` (their severity threshold and digest
+    apply; ``event`` None: never held for a digest, ``severity`` says how much it matters)."""
     if job.created_by_id is None:
         return
-    from sonara.services import notifications
+    from sonara.services.quality import digest
 
     try:
-        notifications.notify(db, job.created_by_id, "quality", title, body,
-                             data={"kind": "quality", "track_id": str(job.track_id), "quality_job_id": str(job.id)},
-                             group_key=f"quality-rollback:{job.id}")  # fmt: skip
+        digest.notify(db, job.created_by_id, event, title, body, track_id=job.track_id,
+                      data={"quality_job_id": str(job.id)}, group_key=f"quality-rollback:{job.id}",
+                      severity=severity)  # fmt: skip
     except Exception:
         logger.debug("rollback notification not sent", exc_info=True)
 
@@ -345,9 +349,8 @@ def _failed(db: Session, job_id: uuid.UUID, reason: str, message: str) -> None:
     history.record(db, "rollback_failed", track=job.track_id, audio_file_id=job.audio_file_id, outcome="failed",
                    origin=job.origin, details={"quality_job_id": job.id, "step": job.step, "reason": reason})  # fmt: skip
     title = db.scalar(select(Track.title).where(Track.id == job.track_id)) if job.track_id else None
-    _notify(
-        db, job, "A restore didn't finish", f"“{title or 'A recording'}” keeps its current file. {message}"
-    )
+    _notify(db, job, None, "A restore didn't finish",
+            f"“{title or 'A recording'}” keeps its current file. {message}", severity="error")  # fmt: skip
     db.commit()
 
 

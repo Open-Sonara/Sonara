@@ -106,15 +106,15 @@ def receives(
         return True
     if owner is None or not owner.is_active or not owner.has_permission("flow.use"):
         return False
-    from sonara.services.hooks import USER_PERMISSIONS
+    from sonara.services.hooks import person_may_receive
     from sonara.services.modules.manifest import HOOK_EVENTS
 
-    scope, permission = HOOK_EVENTS.get(event_type, ("system", "library:read"))
+    scope, _ = HOOK_EVENTS.get(event_type, ("system", "library:read"))
     if event_type.startswith("module."):  # a module's trigger: about one person when it names one
         scope = "user" if event_user_id is not None else "system"
     if scope == "user":
         return event_user_id is not None and event_user_id == owner.id
-    return owner.has_permission(USER_PERMISSIONS.get(permission, "library.view"))
+    return person_may_receive(owner, event_type)
 
 
 def trigger_data(event: FlowEvent) -> dict[str, Any]:

@@ -49,7 +49,7 @@ from sonara.services.quality.types import IntegrityLevel, IntegrityOutcome
 
 if TYPE_CHECKING:
     from sonara.models import AudioFile, AudioIntegrityCheck, QualityJob, User
-    from sonara.services.quality.analysis import PassResult
+    from sonara.services.quality.analysis import PassResult, ScanBatch
     from sonara.services.quality.probe import Headers
 
 logger = logging.getLogger("sonara.quality.integrity")
@@ -473,11 +473,14 @@ def record(db: Session, audio: AudioFile, outcome: IntegrityOutcome, *, trigger:
     """Store a check (``audio_integrity_checks``), update the file's ``integrity_*`` columns (``unavailable`` keeps
     the last status; a file never checked before shows "unavailable"), mark the track's status dirty, write history
     ``integrity_verified``/``integrity_failed`` and emit ``quality.integrity_failed`` for a failure. ``bulk`` (a
-    scan) leaves history to the scan's summary; failures are announced either way. ``skipped`` changes nothing on
-    the file."""
+    scan) leaves history to the scan's summary; inside ``analysis.scan_batch`` (implied bulk) failures are collected
+    for the scan's one event and notification too, otherwise they are announced per file. ``skipped`` changes
+    nothing on the file."""
     from sonara.models import AudioIntegrityCheck
-    from sonara.services.quality import events, history, status
+    from sonara.services.quality import analysis, events, history, status
 
+    batch = analysis.current_batch(db)
+    bulk = bulk or batch is not None
     now = utcnow()
     check = AudioIntegrityCheck(
         audio_file_id=audio.id, track_id=audio.track_id, level=outcome.level, result=outcome.result,
@@ -507,28 +510,66 @@ def record(db: Session, audio: AudioFile, outcome: IntegrityOutcome, *, trigger:
                        details={"level": outcome.level, "result": outcome.result, "failure": outcome.failure,
                                 "trigger": trigger, "detail": outcome.detail,
                                 "quality_job_id": str(job.id) if job is not None else None})  # fmt: skip
-    if outcome.result == "failed":
+    elif batch is not None and outcome.result in ("ok", "warnings", "failed"):
+        if outcome.result == "failed":
+            batch.damaged.append((audio.track_id, audio.id, outcome.failure))
+        else:
+            batch.verified.append(audio.track_id)
+    if outcome.result == "failed" and batch is None:
         events.emit(db, "quality.integrity_failed", {
             "track_id": audio.track_id, "audio_file_id": audio.id, "level": outcome.level,
             "failure": outcome.failure, "trigger": trigger, "quality_job_id": job.id if job is not None else None,
         })  # fmt: skip
-        _notify_failed(db, audio, outcome)
+        _notify_failed(db, [(audio.track_id, audio.id, outcome.failure)])
     return check
 
 
-def _notify_failed(db: Session, audio: AudioFile, outcome: IntegrityOutcome) -> None:
+def _notify_failed(db: Session, damaged: list[tuple[uuid.UUID | None, uuid.UUID, str | None]]) -> None:
+    """The notification for the people who manage Quality (their severity threshold and digest apply): one file by
+    its title, several (a scan) by their number."""
     from sonara.models import Track
-    from sonara.services import notifications
+    from sonara.services.quality import digest
 
-    track = db.get(Track, audio.track_id) if audio.track_id is not None else None
-    title = track.title if track is not None else "A file"
-    notifications.notify_permission(
-        db, "quality.manage", "quality", "Damaged audio file found",
-        f"“{title}” failed its integrity check ({(outcome.failure or 'failed').replace('_', ' ')}). Nothing was "
-        "changed or deleted; the track page has the details.",
-        data={"kind": "quality", "track_id": str(audio.track_id) if audio.track_id else None,
-              "audio_file_id": str(audio.id)}, group_key="quality:integrity_failed",
+    if len(damaged) == 1:
+        track_id, audio_id, failure = damaged[0]
+        track = db.get(Track, track_id) if track_id is not None else None
+        title = track.title if track is not None else "A file"
+        digest.notify_managers(
+            db, "quality.integrity_failed", "Damaged audio file found",
+            f"“{title}” failed its integrity check ({(failure or 'failed').replace('_', ' ')}). Nothing was changed "
+            "or deleted; the track page has the details.",
+            track_id=track_id, data={"audio_file_id": str(audio_id)}, group_key="quality:integrity_failed",
+        )  # fmt: skip
+        return
+    digest.notify_managers(
+        db, "quality.integrity_failed", f"{len(damaged)} damaged audio files found",
+        f"A scan found {len(damaged)} files that failed their integrity check. Nothing was changed or deleted; Audio "
+        "Health lists them.",
+        data={"count": len(damaged)}, group_key="quality:integrity_failed",
     )  # fmt: skip
+
+
+def scan_summary(db: Session, job: QualityJob, batch: ScanBatch, *, level: str | None,
+                 trigger: str) -> None:  # fmt: skip
+    """A scan's verification, said once: history ``integrity_verified``/``integrity_failed`` (one entry each, with
+    ``count``), one ``quality.integrity_failed`` (``count``, ``track_ids``; ``failure`` only when every file failed
+    the same way) and one notification."""
+    from sonara.services.quality import events, history
+
+    details = {"level": level, "trigger": trigger, "quality_job_id": str(job.id)}
+    if batch.verified:
+        history.record(db, "integrity_verified", actor=job.created_by_id, count=len(batch.verified), verified=True,
+                       details={**details, "track_ids": [str(t) for t in batch.verified[:100] if t]})  # fmt: skip
+    if not batch.damaged:
+        return
+    history.record(db, "integrity_failed", actor=job.created_by_id, count=len(batch.damaged), outcome="failed",
+                   details={**details, "track_ids": [str(t) for t, _, _ in batch.damaged[:100] if t]})  # fmt: skip
+    failures = {failure for _, _, failure in batch.damaged}
+    events.emit(db, "quality.integrity_failed", {
+        "level": level, "failure": failures.pop() if len(failures) == 1 else None, "trigger": trigger,
+        "quality_job_id": job.id, "count": len(batch.damaged), "track_ids": [t for t, _, _ in batch.damaged if t],
+    })  # fmt: skip
+    _notify_failed(db, batch.damaged)
 
 
 def gate_acquisition(
@@ -659,7 +700,7 @@ def _verify_job(db: Session, job: QualityJob) -> dict[str, Any]:
 @jobs.handler("verify_scan")
 def _verify_scan_job(db: Session, job: QualityJob) -> dict[str, Any]:
     from sonara.models import AudioFile
-    from sonara.services.quality import analysis, base, history
+    from sonara.services.quality import analysis, base
 
     settings = base.settings(db)
     params = dict(job.params or {})
@@ -667,70 +708,59 @@ def _verify_scan_job(db: Session, job: QualityJob) -> dict[str, Any]:
     trigger = "manual" if params.get("manual") else "scan"
     if level in DECODE_LEVELS and not decoding.available():
         raise FFmpegMissing()
-    tallies: dict[str, list[uuid.UUID | None]] = {"ok": [], "failed": []}
+    with analysis.scan_batch(db) as batch:
+        if level in ("checksum", "comprehensive"):
+            # these need the database while they run (Storage's checks, the analysis): one file at a time
+            ids = analysis._ids(params)
+            state = dict(job.result or {})
+            index, counts = int(state.get("next", 0)), dict(state.get("counts") or {})
+            deadline = analysis._deadline(params)
+            stopped = None
+            while index < len(ids):
+                if deadline is not None and utcnow() >= deadline:
+                    stopped = "time"
+                    break
+                audio = db.get(AudioFile, ids[index])
+                index += 1
+                if audio is None or audio.status != "present":
+                    counts["skipped"] = counts.get("skipped", 0) + 1
+                    continue
+                outcome = verify(db, audio, level=level, trigger=trigger, job=job)  # type: ignore[arg-type]
+                counts[outcome.result] = counts.get(outcome.result, 0) + 1
+                jobs.set_progress(db, job, index / len(ids), next=index, total=len(ids), counts=counts)
+                if not jobs.heartbeat(db, job):
+                    stopped = "paused"
+                    break
+            summary: dict[str, Any] = {"next": index, "total": len(ids), "counts": counts, "stopped": stopped,
+                                       "remaining": max(0, len(ids) - index)}  # fmt: skip
+        else:
 
-    if level in ("checksum", "comprehensive"):
-        # these need the database while they run (Storage's checks, the analysis): one file at a time
-        ids = analysis._ids(params)
-        state = dict(job.result or {})
-        index, counts = int(state.get("next", 0)), dict(state.get("counts") or {})
-        deadline = analysis._deadline(params)
-        stopped = None
-        while index < len(ids):
-            if deadline is not None and utcnow() >= deadline:
-                stopped = "time"
-                break
-            audio = db.get(AudioFile, ids[index])
-            index += 1
-            if audio is None or audio.status != "present":
-                counts["skipped"] = counts.get("skipped", 0) + 1
-                continue
-            outcome = verify(db, audio, level=level, trigger=trigger, job=job)  # type: ignore[arg-type]
-            counts[outcome.result] = counts.get(outcome.result, 0) + 1
-            if outcome.result in ("ok", "warnings", "failed"):
-                tallies["failed" if outcome.result == "failed" else "ok"].append(audio.track_id)
-            jobs.set_progress(db, job, index / len(ids), next=index, total=len(ids), counts=counts)
-            if not jobs.heartbeat(db, job):
-                stopped = "paused"
-                break
-        summary: dict[str, Any] = {"next": index, "total": len(ids), "counts": counts, "stopped": stopped,
-                                   "remaining": max(0, len(ids) - index)}  # fmt: skip
-    else:
+            def compute(path: Path, ctx: dict[str, Any]) -> IntegrityOutcome:
+                return verify_path(path, level=level, extension=ctx["extension"],  # type: ignore[arg-type]
+                                   low_priority=settings.low_priority)  # fmt: skip
 
-        def compute(path: Path, ctx: dict[str, Any]) -> IntegrityOutcome:
-            return verify_path(path, level=level, extension=ctx["extension"],  # type: ignore[arg-type]
-                               low_priority=settings.low_priority)  # fmt: skip
+            def finish(audio: AudioFile, value: Any) -> str:
+                if isinstance(value, BaseException):
+                    logger.warning(
+                        "verification failed to run", extra={"audio_file_id": str(audio.id)}, exc_info=value
+                    )
+                    return "error"
+                record(db, audio, value, trigger=trigger, job=job, bulk=True)
+                return str(value.result)
 
-        def finish(audio: AudioFile, value: Any) -> str:
-            if isinstance(value, BaseException):
-                logger.warning(
-                    "verification failed to run", extra={"audio_file_id": str(audio.id)}, exc_info=value
-                )
-                return "error"
-            record(db, audio, value, trigger=trigger, job=job, bulk=True)
-            if value.result in ("ok", "warnings", "failed"):
-                tallies["failed" if value.result == "failed" else "ok"].append(audio.track_id)
-            return str(value.result)
+            def unavailable(audio: AudioFile, exc: BaseException) -> str:
+                record(db, audio, _unavailable(level, exc), trigger=trigger, job=job, bulk=True)
+                return "unavailable"
 
-        def unavailable(audio: AudioFile, exc: BaseException) -> str:
-            record(db, audio, _unavailable(level, exc), trigger=trigger, job=job, bulk=True)
-            return "unavailable"
-
-        summary = analysis.run_batch(
-            db, job, analysis._ids(params), compute=compute, finish=finish, unavailable=unavailable,
-            purposes=("integrity",), deadline=analysis._deadline(params),
-            concurrency=int(params.get("concurrency") or settings.max_concurrency),
-            temp_bytes=int(params.get("max_temp_gb") or settings.max_temp_gb) * 1024**3,
-        )  # fmt: skip
-    if tallies["ok"]:
-        history.record(db, "integrity_verified", actor=job.created_by_id, count=len(tallies["ok"]), verified=True,
-                       details={"level": level, "trigger": trigger, "quality_job_id": str(job.id),
-                                "track_ids": [str(t) for t in tallies["ok"][:100] if t]})  # fmt: skip
-    if tallies["failed"]:
-        history.record(db, "integrity_failed", actor=job.created_by_id, count=len(tallies["failed"]),
-                       outcome="failed",
-                       details={"level": level, "trigger": trigger, "quality_job_id": str(job.id),
-                                "track_ids": [str(t) for t in tallies["failed"][:100] if t]})  # fmt: skip
+            summary = analysis.run_batch(
+                db, job, analysis._ids(params), compute=compute, finish=finish, unavailable=unavailable,
+                purposes=("integrity",), deadline=analysis._deadline(params),
+                concurrency=int(params.get("concurrency") or settings.max_concurrency),
+                temp_bytes=int(params.get("max_temp_gb") or settings.max_temp_gb) * 1024**3,
+            )  # fmt: skip
+    # one history entry per outcome, one event and one notification for the damaged files (and, for comprehensive
+    # scans, the analysis's summary and suspected transcodes)
+    analysis.finish_scan(db, job, batch, level=level, trigger=trigger)
     return summary
 
 

@@ -791,7 +791,8 @@ def _restore_copy(db: Session, audio: AudioFile, backup: AudioBackup, *, job: Qu
         db.rollback()
         damaged = db.get(AudioBackup, backup_id)
         assert damaged is not None
-        backup_service.mark_failed(db, damaged, "The backup doesn't match the original file's checksum.")
+        backup_service.mark_failed(db, damaged, "The backup doesn't match the original file's checksum.",
+                                   reason="checksum_mismatch")  # fmt: skip
         db.commit()
         raise QualityConflict(
             "The backup is damaged: it doesn't match the original file.",
