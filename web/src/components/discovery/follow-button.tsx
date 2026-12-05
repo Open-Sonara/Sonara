@@ -8,10 +8,12 @@ import { discoveryApi } from "@/lib/api/endpoints";
 import { errorMessage } from "@/lib/api/errors";
 import { useCurrentUser } from "@/lib/auth/auth-provider";
 import { hasPermission } from "@/lib/auth/permissions";
+import { type ArtistMonitoring, monitoringKeys } from "@/lib/collections/monitoring";
 
 export const FOLLOWING_KEY = ["me", "following"] as const;
 
-/** Follow a library artist: their new releases appear in Discover. */
+/** Follow a library artist: their new releases appear in Discover. Following and monitoring are independent:
+ * unfollowing keeps monitoring (Sonara Watch, Phase 37). */
 export function FollowButton({ artistId, name }: { artistId: string; name: string }) {
   const queryClient = useQueryClient();
   const canStream = hasPermission(useCurrentUser(), "library.stream");
@@ -20,9 +22,13 @@ export function FollowButton({ artistId, name }: { artistId: string; name: strin
   const toggle = useMutation({
     mutationFn: async (): Promise<unknown> => (entry ? discoveryApi.unfollow(entry.id) : discoveryApi.follow({ artist_id: artistId })),
     onSuccess: () => {
+      // The artist page's monitoring, when loaded: unfollowing an artist you monitor keeps monitoring them.
+      const monitored = queryClient.getQueryData<ArtistMonitoring>(monitoringKeys.artist(artistId))?.monitored ?? false;
       void queryClient.invalidateQueries({ queryKey: FOLLOWING_KEY });
       void queryClient.invalidateQueries({ queryKey: ["me", "library"] }); // followed artists are listed in Your Library
-      toast.success(entry ? `You no longer follow ${name}.` : `Following ${name}. New releases appear in Discover.`);
+      void queryClient.invalidateQueries({ queryKey: monitoringKeys.artist(artistId) });
+      void queryClient.invalidateQueries({ queryKey: ["watch", "artists"] });
+      toast.success(entry ? (monitored ? `You no longer follow ${name}. Sonara keeps monitoring their releases.` : `You no longer follow ${name}.`) : `Following ${name}. New releases appear in Discover.`);
     },
     onError: (e) => toast.error(errorMessage(e, "Couldn’t change that.")),
   });

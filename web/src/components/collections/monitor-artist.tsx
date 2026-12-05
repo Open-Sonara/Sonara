@@ -34,7 +34,7 @@ import { formatRelativeTime } from "@/lib/utils/format";
 import { AcquisitionSelect, CheckboxGroup, ModeSelect, ProfileSelect, RELEASE_TYPE_OPTIONS } from "./monitoring-fields";
 
 export const MONITORING_OFF = "Monitoring is turned off on this server. An administrator can turn it on in Collections → Settings.";
-export const STOP_PROMISE = "Sonara stops checking for new releases and archives the artist’s collection. Your music, playlists and favorites stay, and you keep following the artist.";
+export const STOP_PROMISE = "Sonara stops checking for new releases and archives the artist’s collection. Your music, playlists and favorites stay, and following doesn’t change.";
 const NO_IDENTITY = "Sonara doesn’t know this artist on a catalog service yet (no MusicBrainz id or service id), so it can’t check for releases.";
 
 type Field = keyof Draft;

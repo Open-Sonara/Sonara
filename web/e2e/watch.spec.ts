@@ -4,9 +4,8 @@ import { login, waitForLibrary } from "./helpers";
 
 /**
  * Phase 37 (Sonara Watch) foundation: the Watch center's frame, its entry in the account menu, the person's Watch
- * preferences, and artist and album pages staying free of an empty Watch panel. Only the person's own preferences are
- * written, and put back. Each area's builder extends this as its pages are listed (the empty state below goes once any
- * section is built).
+ * preferences, and the Watch panel on artist and album pages once its parts work. Only the person's own preferences
+ * are written, and put back. Each area's builder extends this as its pages are listed.
  */
 
 const TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
@@ -30,9 +29,11 @@ test.describe("Sonara Watch", () => {
     await expect(page).toHaveURL(/\/watch$/);
     await expect(page.getByTestId("watch-shell")).toBeVisible();
     await expect(page.getByRole("heading", { level: 1, name: "Watch" })).toBeVisible();
-    // The foundation lists no section: each appears once its builder marks it built.
-    await expect(page.getByText("No Watch pages are available yet")).toBeVisible();
-    await expect(page.getByRole("navigation", { name: "Watch" })).toHaveCount(0);
+    // Each section appears once its builder marks it built; the engine's Provider status is one of them.
+    const nav = page.getByRole("navigation", { name: "Watch" });
+    await expect(nav).toBeVisible();
+    await expect(nav.getByRole("link", { name: "Provider status" })).toBeVisible();
+    await expect(page.getByText("No Watch pages are available yet")).toHaveCount(0);
     await noSeriousViolations(page, '[data-testid="watch-shell"]');
   });
 
@@ -49,17 +50,17 @@ test.describe("Sonara Watch", () => {
     await anonymous.dispose();
   });
 
-  test("artist and album pages show no Watch panel until a part of it works", async ({ page }) => {
+  test("artist and album pages show the Watch panel once a part of it works", async ({ page }) => {
     await waitForLibrary(page.request, 1);
     const albums = (await (await page.request.get("/api/v1/albums?limit=1")).json()) as { items: { id: string; artist?: { id: string } | null }[] };
     test.skip(albums.items.length === 0, "Needs an album on the stack.");
     await page.goto(`/albums/${albums.items[0].id}`);
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
-    await expect(page.getByTestId("release-watch")).toHaveCount(0);
+    await expect(page.getByTestId("release-watch")).toBeVisible();
     const artist = albums.items[0].artist?.id;
     test.skip(!artist, "Needs an album with an artist.");
     await page.goto(`/artists/${artist}`);
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
-    await expect(page.getByTestId("artist-watch")).toHaveCount(0);
+    await expect(page.getByTestId("artist-watch")).toBeVisible();
   });
 });

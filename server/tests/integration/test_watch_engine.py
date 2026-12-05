@@ -1,6 +1,7 @@
 """Sonara Watch (Phase 37), the engine (WE): following and monitoring are independent and work by catalog identity
 (outside the library too), pausing, caps, monitored releases owned or not, the pass (one reference at a time, a
-failing reference isolated, a shared reference fetched once, leases after a restart), adaptive scheduling, batched
+failing reference isolated, a shared reference fetched once, leases after a restart, rebuilds over the per-run cap
+kept for later), adaptive scheduling, batched
 detection through ListenBrainz (a mock transport, never the network), per-provider caps and 429 blocks that defer
 instead of failing, provider status and usage, and automatic enrollment with previews and a confirmation threshold.
 Nothing here deletes music."""
@@ -750,3 +751,36 @@ def test_provider_caps_and_429_blocks_defer_without_failing(
     db.commit()
     assert len(catalog.asked) == 2 and result["deferred"] == 1 and result["failed"] == 0
     assert ref_for(db, uuid.UUID(failing)).next_refresh_at == until
+
+
+def test_rebuilds_over_the_per_run_cap_wait_for_the_next_passes_never_dropped(
+        people: dict[str, Any], db: Session, monkeypatch: pytest.MonkeyPatch) -> None:  # fmt: skip
+    """WC7: a refresh that changes more monitored collections than ``REBUILDS_PER_RUN`` rebuilds the rest later."""
+    sam = person(db, "sam")
+    collections = [Collection(kind="artist", owner_id=sam.id, name=f"C{i}", monitoring="future", state="active")
+                   for i in range(3)]  # fmt: skip
+    db.add_all(collections)
+    ref = ExternalCatalogReference(
+        provider="musicbrainz", kind="artist", external_id=str(uuid.uuid4()), name="Band"
+    )
+    db.add(ref)
+    db.flush()
+    rebuilt: list[uuid.UUID] = []
+
+    def fake_rebuild(db: Session, collection: Collection, result: dict[str, Any], **_: Any) -> None:
+        rebuilt.append(collection.id)
+        collection.refreshed_at = clock.now()
+
+    monkeypatch.setattr(refresh, "rebuild", fake_rebuild)
+    monkeypatch.setattr(refresh, "REBUILDS_PER_RUN", 1)
+    refresh._mark_rebuild(ref, clock.now(), [str(c.id) for c in collections])
+    db.commit()
+    for _ in range(3):
+        refresh._rebuild_deferred(db, {})
+        db.commit()
+    assert sorted(rebuilt) == sorted(c.id for c in collections)  # each once, none dropped
+    db.expire_all()
+    stored = db.get(ExternalCatalogReference, (ref.provider, ref.kind, ref.external_id))
+    assert stored is not None and "rebuild_after" not in (stored.details or {})
+    refresh._rebuild_deferred(db, {})
+    assert len(rebuilt) == 3  # the marker is gone: nothing rebuilt twice
