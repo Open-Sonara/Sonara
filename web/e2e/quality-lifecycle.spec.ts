@@ -65,7 +65,7 @@ for (const width of [1280, 360]) {
       await login(page);
     });
 
-    test("the Backup Manager lists backups, checks one, and keeps a protected one from being deleted", async ({ page }) => {
+    test("the Backup Manager lists backups, checks one, and leaves a protected one to administrators", async ({ page }) => {
       const verified: string[] = [];
       const deleted: string[] = [];
       await page.route(/\/api\/v1\/quality\/backups(\/[^?]*)?(\?.*)?$/, async (route) => {
@@ -106,7 +106,10 @@ for (const width of [1280, 360]) {
       await expect(rows).toHaveCount(2);
       const kept = rows.filter({ hasText: "Night Drive" });
       await expect(kept).toContainText("Protected until");
-      await expect(kept.getByRole("button", { name: "Delete" })).toBeDisabled();
+      // Within its retention only an administrator may delete a protected backup (the server checks system.manage);
+      // these tests sign in as the administrator, so the button stays available and no reason is shown.
+      await expect(kept.getByRole("button", { name: "Delete" })).toBeEnabled();
+      await expect(kept).not.toContainText("only an administrator can delete it now");
       await noSeriousViolations(page, '[data-testid="quality-shell"]');
 
       await kept.getByRole("button", { name: "Check now" }).click();

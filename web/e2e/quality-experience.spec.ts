@@ -167,9 +167,12 @@ test.describe("Sonara Quality experience", () => {
     const download = page.waitForEvent("download");
     await page.getByRole("link", { name: "Export CSV" }).click();
     const file = await download;
-    expect(file.suggestedFilename()).toBe("sonara-quality-history-20261201.csv");
-    expect(exported).toContain("format=csv");
-    expect(exported).toContain("action=asset_replaced");
+    // A download navigation isn't always routed through page.route, so the real server may answer: check the request
+    // the link made (and the file name either answer gives) rather than the mock's body.
+    expect(file.suggestedFilename()).toMatch(/^sonara-quality-history-\d{8}\.csv$/);
+    const asked = exported || new URL(file.url()).search;
+    expect(asked).toContain("format=csv");
+    expect(asked).toContain("action=asset_replaced");
     await noSeriousViolations(page, '[data-testid="quality-shell"]');
   });
 });
