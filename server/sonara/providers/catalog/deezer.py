@@ -77,9 +77,10 @@ def _track(item: dict[str, Any], album: dict[str, Any] | None = None) -> Externa
 class Deezer(Provider):
     id = "deezer"
     name = "Deezer"
-    description = "Search the Deezer catalog, import public playlists, albums and artists' top tracks, and hear 30-second previews."
+    description = "Search the Deezer catalog, import and follow public playlists, albums and artists' top tracks, and hear 30-second previews."
     capabilities = frozenset({Capability.TRACK_SEARCH, Capability.ALBUM_SEARCH, Capability.ARTIST_SEARCH,
-                              Capability.PLAYLIST_IMPORT, Capability.CATALOG_METADATA, Capability.ARTWORK,
+                              Capability.PLAYLIST_IMPORT, Capability.PLAYLIST_SYNC, Capability.CATALOG_METADATA,
+                              Capability.ARTWORK,
                               Capability.AUDIO_PREVIEWS, Capability.ARTIST_DISCOGRAPHY,
                               Capability.RELEASE_TRACKLISTS})  # fmt: skip
     terms = "Deezer API terms; metadata and previews only, no full-track streaming or downloads."
