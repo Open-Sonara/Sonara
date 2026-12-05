@@ -15,7 +15,7 @@ import uuid
 from datetime import timedelta
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from sonara.core.errors import Conflict, Forbidden, NotFound, ValidationFailed
@@ -31,7 +31,6 @@ from sonara.models import (
 from sonara.services.library.text import fold
 
 logger = logging.getLogger(__name__)
-MAX_FOLLOWED = 500
 RULE_KINDS = ("recommendations", "followed_releases", "genres", "originals", "creator_catalogs")
 RULE_SECTIONS = {"recommendations": ("new_for_you", "discovery_mix", "hidden_gems", "similar_songs"),
                  "followed_releases": ("new_releases", "this_week"), "genres": ("trending_genres",)}  # fmt: skip
@@ -42,60 +41,178 @@ CATALOG_ENTRIES = 50
 
 
 def following(db: Session, user: User) -> list[FollowedArtist]:
-    return list(
-        db.scalars(
-            select(FollowedArtist).where(FollowedArtist.user_id == user.id).order_by(FollowedArtist.name)
-        )
-    )
+    """The artists the person follows (rows that are only monitored aren't follows; decisions 1)."""
+    return list(db.scalars(select(FollowedArtist).where(
+        FollowedArtist.user_id == user.id, FollowedArtist.followed.is_(True)).order_by(FollowedArtist.name)))  # fmt: skip
 
 
-def follow(db: Session, user: User, *, name: str | None = None, artist_id: uuid.UUID | None = None,
-           provider: str | None = None, external_id: str | None = None, artwork_url: str | None = None) -> FollowedArtist:  # fmt: skip
-    """Follow an artist (``MAX_FOLLOWED`` per person). Following is monitoring with the mode ``disabled`` until the
-    person monitors it (``services/collections/monitoring.py``). A library artist's MusicBrainz id is remembered, so
-    two artists with the same name don't collide."""
-    mbid = None
+def _identity(db: Session, *, name: str | None, artist_id: uuid.UUID | None,
+              musicbrainz_artist_id: uuid.UUID | None) -> tuple[Artist | None, str, uuid.UUID | None]:  # fmt: skip
+    """The library artist (by id, or by its MusicBrainz id), the name and the MusicBrainz id of an identity."""
+    artist: Artist | None = None
+    mbid = musicbrainz_artist_id
     if artist_id is not None:
         artist = db.get(Artist, artist_id)
         if artist is None:
             raise NotFound("Artist not found.")
-        name, mbid = artist.name, artist.musicbrainz_id
+        name, mbid = artist.name, artist.musicbrainz_id or mbid
+    elif mbid is not None:
+        artist = db.scalar(
+            select(Artist).where(Artist.musicbrainz_id == mbid).order_by(Artist.created_at).limit(1)
+        )
+        if artist is not None and not (name and name.strip()):
+            name = artist.name
     if not name or not name.strip():
         raise ValidationFailed({"name": ["enter an artist"]})
-    key = fold(name)[:300]
-    if mbid is not None:
-        same = db.scalar(select(FollowedArtist).where(FollowedArtist.user_id == user.id,
-                                                      FollowedArtist.musicbrainz_artist_id == mbid))  # fmt: skip
-        if same is not None:
-            return same
-    existing = db.scalar(
-        select(FollowedArtist).where(FollowedArtist.user_id == user.id, FollowedArtist.name_key == key)
-    )
-    if existing is not None:
-        if (
-            mbid is not None
-            and existing.musicbrainz_artist_id is None
-            and existing.artist_id in (None, artist_id)
+    return artist, name.strip()[:300], mbid
+
+
+def find(db: Session, user_id: uuid.UUID, *, artist: Artist | None, musicbrainz_artist_id: uuid.UUID | None,
+         provider: str | None, external_id: str | None, name: str) -> FollowedArtist | None:  # fmt: skip
+    """The person's row for an identity: by library artist, MusicBrainz id or a service's id; by name only for rows
+    without a MusicBrainz id (two artists with one name stay apart when MusicBrainz tells them apart; WC29)."""
+    clauses: list[Any] = []
+    if artist is not None:
+        clauses.append(FollowedArtist.artist_id == artist.id)
+    if musicbrainz_artist_id is not None:
+        clauses.append(FollowedArtist.musicbrainz_artist_id == musicbrainz_artist_id)
+    if provider and external_id:
+        clauses.append(
+            (FollowedArtist.provider == provider) & (FollowedArtist.external_id == external_id[:200])
+        )
+    if clauses:
+        row = db.scalar(select(FollowedArtist).where(FollowedArtist.user_id == user_id, or_(*clauses))
+                        .order_by(FollowedArtist.artist_id.is_(None), FollowedArtist.created_at).limit(1))  # fmt: skip
+        if row is not None and (
+            musicbrainz_artist_id is None or row.musicbrainz_artist_id in (None, musicbrainz_artist_id)
         ):
-            existing.artist_id, existing.musicbrainz_artist_id = artist_id, mbid
-            db.flush()
-        return existing
-    if (db.scalar(select(func.count()).where(FollowedArtist.user_id == user.id)) or 0) >= MAX_FOLLOWED:
-        raise Conflict(f"You can follow at most {MAX_FOLLOWED} artists.")
-    if artist_id is None:
-        artist_id = db.scalar(select(Artist.id).where(Artist.name_normalized == key).limit(1))
-    row = FollowedArtist(user_id=user.id, name=name.strip()[:300], name_key=key, artist_id=artist_id,
-                         provider=provider, external_id=(external_id or None) and external_id[:200],
+            return row
+    key = fold(name)[:300]
+    same_name = db.scalar(select(FollowedArtist).where(
+        FollowedArtist.user_id == user_id, FollowedArtist.name_key == key,
+        FollowedArtist.musicbrainz_artist_id.is_(None)))  # fmt: skip
+    if same_name is None:
+        if artist is None and musicbrainz_artist_id is None and not (provider and external_id):
+            # only a name: the one artist of that name the person has (several: MusicBrainz tells them apart)
+            named = list(db.scalars(select(FollowedArtist).where(FollowedArtist.user_id == user_id,
+                                                                 FollowedArtist.name_key == key).limit(2)))  # fmt: skip
+            return named[0] if len(named) == 1 else None
+        return None
+    if musicbrainz_artist_id is None:
+        return same_name  # one row per name while no MusicBrainz id tells them apart
+    # a row known only by name is this artist when nothing says otherwise (it learns the MusicBrainz id)
+    return same_name if artist is None or same_name.artist_id in (None, artist.id) else None
+
+
+def _new_row(db: Session, user: User, *, artist: Artist | None, name: str, mbid: uuid.UUID | None,
+             provider: str | None, external_id: str | None, artwork_url: str | None, followed: bool) -> FollowedArtist:  # fmt: skip
+    artist_id = artist.id if artist is not None else None
+    key = fold(name)[:300]
+    if artist_id is None and mbid is None:
+        artist_id = db.scalar(select(Artist.id).where(Artist.name_normalized == key,
+                                                      Artist.musicbrainz_id.is_(None)).limit(1))  # fmt: skip
+    row = FollowedArtist(user_id=user.id, name=name, name_key=key, artist_id=artist_id, provider=provider,
+                         external_id=(external_id or None) and external_id[:200],
                          artwork_url=artwork_url if artwork_url and artwork_url.startswith("https://") else None,
-                         musicbrainz_artist_id=mbid)  # fmt: skip
+                         musicbrainz_artist_id=mbid, followed=followed,
+                         followed_at=utcnow() if followed else None)  # fmt: skip
     db.add(row)
     db.flush()
-    _library_changed(db, user)
-    from sonara.services import hooks
-
-    hooks.emit(db, "artist.followed", {"artist_id": str(artist_id) if artist_id else None, "name": row.name,
-                                       "provider": provider}, user_id=user.id)  # fmt: skip
     return row
+
+
+def _learn(db: Session, row: FollowedArtist, *, artist: Artist | None, mbid: uuid.UUID | None, provider: str | None,
+           external_id: str | None, artwork_url: str | None) -> None:  # fmt: skip
+    """Fill in what an existing row didn't know yet (library artist, MusicBrainz id, a service id, artwork)."""
+    if artist is not None and row.artist_id is None:
+        row.artist_id = artist.id
+    if mbid is not None and row.musicbrainz_artist_id is None:
+        clash = db.scalar(select(FollowedArtist.id).where(FollowedArtist.user_id == row.user_id,
+                                                          FollowedArtist.musicbrainz_artist_id == mbid))  # fmt: skip
+        if clash is None:
+            row.musicbrainz_artist_id = mbid
+    if provider and external_id and not row.external_id:
+        row.provider, row.external_id = provider, external_id[:200]
+    if artwork_url and artwork_url.startswith("https://") and not row.artwork_url:
+        row.artwork_url = artwork_url
+    db.flush()
+
+
+def follow(db: Session, user: User, *, name: str | None = None, artist_id: uuid.UUID | None = None,
+           provider: str | None = None, external_id: str | None = None, artwork_url: str | None = None,
+           musicbrainz_artist_id: uuid.UUID | None = None) -> FollowedArtist:  # fmt: skip
+    """Follow an artist (``watch.max_followed_artists_per_user`` per person), in the library or not (a MusicBrainz
+    id or a service's id). Following doesn't monitor: an artist the person only monitored stays monitored and is now
+    followed too (decisions 1). Idempotent per identity. Records ``followed``, emits ``artist.followed``."""
+    artist, title, mbid = _identity(
+        db, name=name, artist_id=artist_id, musicbrainz_artist_id=musicbrainz_artist_id
+    )
+    row = find(db, user.id, artist=artist, musicbrainz_artist_id=mbid, provider=provider, external_id=external_id,
+               name=title)  # fmt: skip
+    if row is not None and row.followed:
+        _learn(
+            db,
+            row,
+            artist=artist,
+            mbid=mbid,
+            provider=provider,
+            external_id=external_id,
+            artwork_url=artwork_url,
+        )
+        return row
+    from sonara.services.watch import usage
+
+    usage.check_cap(db, user, "follow")
+    if row is None:
+        row = _new_row(db, user, artist=artist, name=title, mbid=mbid, provider=provider, external_id=external_id,
+                       artwork_url=artwork_url, followed=True)  # fmt: skip
+    else:
+        _learn(
+            db,
+            row,
+            artist=artist,
+            mbid=mbid,
+            provider=provider,
+            external_id=external_id,
+            artwork_url=artwork_url,
+        )
+        row.followed, row.followed_at = True, utcnow()
+        db.flush()
+    _followed(db, user, row, True)
+    return row
+
+
+def monitor_row(db: Session, user: User, *, artist_id: uuid.UUID | None = None,
+                musicbrainz_artist_id: uuid.UUID | None = None, provider: str | None = None,
+                external_id: str | None = None, name: str | None = None) -> FollowedArtist:  # fmt: skip
+    """The person's row for an identity, created (``followed`` false) when they have none, for monitoring without
+    following. Monitoring and its cap are ``collections/monitoring``'s."""
+    artist, title, mbid = _identity(
+        db, name=name, artist_id=artist_id, musicbrainz_artist_id=musicbrainz_artist_id
+    )
+    row = find(db, user.id, artist=artist, musicbrainz_artist_id=mbid, provider=provider, external_id=external_id,
+               name=title)  # fmt: skip
+    if row is not None:
+        _learn(
+            db, row, artist=artist, mbid=mbid, provider=provider, external_id=external_id, artwork_url=None
+        )
+        return row
+    return _new_row(db, user, artist=artist, name=title, mbid=mbid, provider=provider, external_id=external_id,
+                    artwork_url=None, followed=False)  # fmt: skip
+
+
+def _followed(db: Session, user: User, row: FollowedArtist, on: bool) -> None:
+    from sonara.services import hooks
+    from sonara.services.watch import history
+
+    details = {"followed_artist_id": str(row.id), "artist_id": str(row.artist_id) if row.artist_id else None,
+               "artist": row.name,
+               "musicbrainz_artist_id": str(row.musicbrainz_artist_id) if row.musicbrainz_artist_id else None}  # fmt: skip
+    history.record(db, "followed" if on else "unfollowed", user_id=user.id, actor_id=user.id, details=details)
+    if on:
+        hooks.emit(db, "artist.followed", {"artist_id": details["artist_id"], "name": row.name,
+                                           "provider": row.provider}, user_id=user.id)  # fmt: skip
+    _library_changed(db, user)
 
 
 def _library_changed(db: Session, user: User) -> None:
@@ -105,22 +222,49 @@ def _library_changed(db: Session, user: User) -> None:
     events.after_commit(db, [user.id], "workspace.updated", {"what": "library"})
 
 
-def unfollow(db: Session, user: User, followed_id: uuid.UUID) -> None:
-    """Stop following. A monitored artist stops being monitored first (``artist.monitoring_disabled``; its
-    collection is archived). Nothing acquired is ever removed."""
+def get_row(db: Session, user: User, followed_id: uuid.UUID) -> FollowedArtist:
     row = db.get(FollowedArtist, followed_id)
     if row is None or row.user_id != user.id:
-        raise NotFound("You don't follow this artist.")
+        raise NotFound("You don't follow or monitor this artist.")
+    return row
+
+
+def start_following(db: Session, user: User, row: FollowedArtist) -> FollowedArtist:
+    """Follow the artist of a row the person only monitors (within the follow cap)."""
+    if row.followed:
+        return row
+    from sonara.services.watch import usage
+
+    usage.check_cap(db, user, "follow")
+    row.followed, row.followed_at = True, utcnow()
+    db.flush()
+    _followed(db, user, row, True)
+    return row
+
+
+def stop_following(db: Session, user: User, row: FollowedArtist, *, release: bool = True) -> bool:
+    """Stop following (``followed`` false); monitoring continues (decisions 1). The row goes when it isn't monitored
+    either (``release``), and automatic monitoring won't pick that artist again. True when the row went."""
+    if not row.followed:
+        return False
     from sonara.services.collections import monitoring
     from sonara.services.collections.base import settings as collection_settings
 
-    if row.monitoring != "disabled":
-        monitoring.stop(db, user, row, actor_id=user.id, reason="unfollowed")
-    elif collection_settings(db).enrollment_enabled:  # automatic monitoring never picks it again
-        monitoring.decline(db, user.id, row.artist_id)
-    db.delete(row)
+    row.followed, row.followed_at = False, None
     db.flush()
-    _library_changed(db, user)
+    _followed(db, user, row, False)
+    if row.monitoring == "disabled" and collection_settings(db).enrollment_enabled:
+        monitoring.decline(db, user.id, row.artist_id)
+    return monitoring.release_row(db, row) if release else False
+
+
+def unfollow(db: Session, user: User, followed_id: uuid.UUID) -> None:
+    """``DELETE /me/following/{id}``: stop following. Monitoring continues (Phase 37, decisions 1: stop it on the
+    artist or in Watch); the row goes when it wasn't monitored. Nothing acquired is ever removed."""
+    row = db.get(FollowedArtist, followed_id)
+    if row is None or row.user_id != user.id or not row.followed:
+        raise NotFound("You don't follow this artist.")
+    stop_following(db, user, row)
 
 
 # --- automatic acquisition rules ------------------------------------------------------------------------------

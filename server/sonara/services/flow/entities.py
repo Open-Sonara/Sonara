@@ -844,7 +844,7 @@ def _artist(db: Session, artist_id: uuid.UUID, viewer: User | None) -> dict[str,
         return int(db.scalar(query) or 0)
 
     def followed() -> bool:
-        query = select(exists().where(FollowedArtist.artist_id == artist.id,
+        query = select(exists().where(FollowedArtist.artist_id == artist.id, FollowedArtist.followed.is_(True),
                                       *((FollowedArtist.user_id == viewer.id,) if viewer is not None else ())))  # fmt: skip
         return bool(db.scalar(query))
 

@@ -11,6 +11,13 @@ A mode presets the toggles (``PRESETS``); a toggle set against the preset at the
 ``wishlist``; auto becomes ``wishlist`` while the server's automatic acquisition is off; ``manual`` stays at
 ``suggest``). Monitoring is off unless ``collections.monitoring_enabled``; ``max_monitored_artists_per_user`` /
 ``max_monitored_releases_per_user`` apply. Unmonitoring never deletes music: the artist's collection is archived.
+
+Phase 37 (Sonara Watch): following and monitoring are independent on the same row (``followed``; decisions 1).
+:func:`monitor_artist` keeps the route's behaviour (it follows too, unless ``follow=False``); Watch's
+``services/watch/monitors.py`` monitors without following. A monitored artist is known by catalog identity
+(:func:`ensure_follow_refs`): an artist outside the library (MusicBrainz or a provider id) is refreshed like a
+library one, and :func:`link_library_artist` attaches it when it enters the library. A row goes away only when it's
+neither followed nor monitored (:func:`release_row`).
 """
 
 from __future__ import annotations
@@ -21,7 +28,7 @@ from datetime import date, timedelta
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
-from sqlalchemy import func, literal, or_, select, tuple_, union_all
+from sqlalchemy import and_, func, literal, or_, select, tuple_, union_all
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -85,6 +92,7 @@ OTHER_MODES = ("manual", "full", "completionist", "custom")
 RELEASE_KINDS = ("release_group", "release")
 SOURCES = ("artist", "release", "profile", "library", "server", "mode")
 MAX_DECLINED = 500
+EXPLICIT_PRIORITY = 10  # services/watch/schedule.EXPLICIT: what someone monitors explicitly
 
 Mode = Literal["manual", "selected", "studio", "existing", "future", "full", "completionist", "custom"]
 ReleaseWord = Literal["album", "single", "ep", "broadcast", "other", "live", "compilation", "soundtrack", "remix",
@@ -301,11 +309,24 @@ def monitored_release_count(db: Session, user_id: uuid.UUID, *, exclude: uuid.UU
     return int(db.scalar(stmt) or 0)
 
 
-def _check_artist_room(
-    db: Session, user_id: uuid.UUID, cfg: CollectionSettings, artist_id: uuid.UUID | None
-) -> None:
-    others = monitored_artist_ids(db, user_id) - ({artist_id} if artist_id else set())
-    if len(others) >= cfg.max_monitored_artists_per_user:
+def monitored_count(db: Session, user_id: uuid.UUID, *, artist_id: uuid.UUID | None = None,
+                    follow_id: uuid.UUID | None = None) -> int:  # fmt: skip
+    """Artists the person monitors (library artists once each, plus monitored follows outside the library), leaving
+    out ``artist_id`` / ``follow_id`` (the one being monitored now)."""
+    ids = monitored_artist_ids(db, user_id) - ({artist_id} if artist_id else set())
+    stmt = select(func.count()).select_from(FollowedArtist).where(
+        FollowedArtist.user_id == user_id, FollowedArtist.monitoring != "disabled", FollowedArtist.artist_id.is_(None))  # fmt: skip
+    if follow_id is not None:
+        stmt = stmt.where(FollowedArtist.id != follow_id)
+    return len(ids) + int(db.scalar(stmt) or 0)
+
+
+def _check_artist_room(db: Session, user_id: uuid.UUID, cfg: CollectionSettings, artist_id: uuid.UUID | None, *,
+                       follow_id: uuid.UUID | None = None) -> None:  # fmt: skip
+    if (
+        monitored_count(db, user_id, artist_id=artist_id, follow_id=follow_id)
+        >= cfg.max_monitored_artists_per_user
+    ):
         raise Conflict(f"You can monitor at most {cfg.max_monitored_artists_per_user} artists.",
                        details={"limit": "max_monitored_artists_per_user",
                                 "maximum": cfg.max_monitored_artists_per_user})  # fmt: skip
@@ -407,7 +428,7 @@ def ensure_artist_refs(db: Session, artist: Artist, follow: FollowedArtist | Non
     for provider, external_id in wanted:
         db.execute(insert(ExternalCatalogReference).values(
             provider=provider, kind="artist", external_id=external_id, artist_id=artist.id, name=artist.name[:500],
-            state="pending", next_refresh_at=now if due else None).on_conflict_do_nothing())  # fmt: skip
+            state="pending", next_refresh_at=now if due else None, priority=EXPLICIT_PRIORITY).on_conflict_do_nothing())  # fmt: skip
         ref = db.get(ExternalCatalogReference, (provider, "artist", external_id))
         if ref is None:
             continue
@@ -427,6 +448,104 @@ def artist_refs(db: Session, artist: Artist) -> list[ExternalCatalogReference]:
                      & (ExternalCatalogReference.external_id == str(artist.musicbrainz_id)))  # fmt: skip
     return list(db.scalars(select(ExternalCatalogReference).where(ExternalCatalogReference.kind == "artist", clause)
                            .order_by(ExternalCatalogReference.provider)))  # fmt: skip
+
+
+def _follow_wanted(follow: FollowedArtist) -> list[tuple[str, str]]:
+    wanted: list[tuple[str, str]] = []
+    if follow.musicbrainz_artist_id is not None:
+        wanted.append(("musicbrainz", str(follow.musicbrainz_artist_id)))
+    if follow.provider and follow.external_id and _discography_provider(follow.provider):
+        wanted.append((str(follow.provider), follow.external_id[:200]))
+    return wanted
+
+
+def ensure_follow_refs(
+    db: Session, follow: FollowedArtist, *, due: bool = True
+) -> list[ExternalCatalogReference]:
+    """A follow's catalog identities as references (its MusicBrainz artist; a service id when that service lists
+    discographies), created when missing, with its library artist when it has one. ``due``: never fetched → now."""
+    artist = db.get(Artist, follow.artist_id) if follow.artist_id else None
+    if artist is not None:
+        refs = ensure_artist_refs(db, artist, follow, due=due)
+        known = {(r.provider, r.external_id) for r in refs}
+    else:
+        refs, known = [], set()
+    now = utcnow()
+    for provider, external_id in _follow_wanted(follow):
+        if (provider, external_id) in known:
+            continue
+        db.execute(insert(ExternalCatalogReference).values(
+            provider=provider, kind="artist", external_id=external_id, artist_id=follow.artist_id,
+            name=follow.name[:500], state="pending", next_refresh_at=now if due else None,
+            priority=EXPLICIT_PRIORITY).on_conflict_do_nothing())  # fmt: skip
+        ref = db.get(ExternalCatalogReference, (provider, "artist", external_id))
+        if ref is None:
+            continue
+        if ref.artist_id is None and follow.artist_id is not None:
+            ref.artist_id = follow.artist_id
+        if due and ref.next_refresh_at is None:
+            ref.next_refresh_at = now
+        refs.append(ref)
+    db.flush()
+    return refs
+
+
+def follow_refs(
+    db: Session, follow: FollowedArtist, *, create: bool = False
+) -> list[ExternalCatalogReference]:
+    """The artist references a follow is refreshed through (its library artist's, its MusicBrainz artist's, its
+    service id's); ``create`` makes missing ones (not due)."""
+    if create:
+        ensure_follow_refs(db, follow, due=False)
+    clauses: list[Any] = [and_(ExternalCatalogReference.provider == p, ExternalCatalogReference.external_id == e)
+                          for p, e in _follow_wanted(follow)]  # fmt: skip
+    if follow.artist_id is not None:
+        clauses.append(ExternalCatalogReference.artist_id == follow.artist_id)
+    if not clauses:
+        return []
+    return list(db.scalars(select(ExternalCatalogReference).where(ExternalCatalogReference.kind == "artist",
+                                                                  or_(*clauses))
+                           .order_by(ExternalCatalogReference.provider)))  # fmt: skip
+
+
+def link_library_artist(db: Session, artist: Artist) -> int:
+    """An artist entered the library (or got its MusicBrainz id): follows that knew it only by MusicBrainz id get
+    the library artist, and monitored ones get their artist collection as if they had monitored it there (WC6).
+    Returns the follows linked."""
+    if artist.musicbrainz_id is None:
+        return 0
+    linked = 0
+    cfg = settings(db)
+    for follow in db.scalars(select(FollowedArtist).where(FollowedArtist.musicbrainz_artist_id == artist.musicbrainz_id,
+                                                          FollowedArtist.artist_id.is_(None))):  # fmt: skip
+        follow.artist_id = artist.id
+        linked += 1
+        if follow.monitoring == "disabled" or not (cfg.enabled and cfg.monitoring_enabled):
+            continue
+        user = db.get(User, follow.user_id)
+        if user is None or not user.is_active:
+            continue
+        try:
+            with db.begin_nested():
+                _sync_collection(db, user, follow, artist, effective_for_follow(db, user, follow, cfg=cfg),
+                                 origin="user")  # fmt: skip
+        except (
+            Conflict,
+            ValidationFailed,
+            NotFound,
+        ):  # a limit or a profile that needs review: the follow stays
+            continue
+    db.flush()
+    return linked
+
+
+def release_row(db: Session, follow: FollowedArtist) -> bool:
+    """Delete the row when it's neither followed nor monitored (decisions 1); True when it went."""
+    if follow.followed or follow.monitoring != "disabled":
+        return False
+    db.delete(follow)
+    db.flush()
+    return True
 
 
 def ensure_group_refs(db: Session, group_id: uuid.UUID) -> list[ExternalCatalogReference]:
@@ -481,11 +600,14 @@ def _artist(db: Session, artist_id: uuid.UUID) -> Artist:
 def find_follow(db: Session, user_id: uuid.UUID, artist: Artist) -> FollowedArtist | None:
     from sonara.services.library.text import fold
 
-    return db.scalar(select(FollowedArtist).where(
-        FollowedArtist.user_id == user_id,
-        or_(FollowedArtist.artist_id == artist.id,
-            FollowedArtist.artist_id.is_(None) & (FollowedArtist.name_key == fold(artist.name)[:300])),
-    ).order_by(FollowedArtist.artist_id.is_(None)).limit(1))  # fmt: skip
+    same = [FollowedArtist.artist_id == artist.id]
+    if artist.musicbrainz_id is not None:
+        same.append(FollowedArtist.musicbrainz_artist_id == artist.musicbrainz_id)
+    else:  # names identify only artists without a MusicBrainz id (WC29)
+        same.append(FollowedArtist.artist_id.is_(None) & FollowedArtist.musicbrainz_artist_id.is_(None)
+                    & (FollowedArtist.name_key == fold(artist.name)[:300]))  # fmt: skip
+    return db.scalar(select(FollowedArtist).where(FollowedArtist.user_id == user_id, or_(*same))
+                     .order_by(FollowedArtist.artist_id.is_(None)).limit(1))  # fmt: skip
 
 
 def _store(follow: FollowedArtist, eff: dict[str, Setting]) -> None:
@@ -520,8 +642,10 @@ def artist_monitoring(db: Session, user: User, artist_id: uuid.UUID) -> dict[str
     )
     return {
         "artist_id": str(artist.id), "name": artist.name,
-        "followed": follow is not None, "followed_artist_id": str(follow.id) if follow is not None else None,
+        "followed": follow is not None and follow.followed,
+        "followed_artist_id": str(follow.id) if follow is not None else None,
         "monitored": monitored, "paused": bool(monitored and follow is not None and follow.monitoring_paused_at),
+        "paused_reason": follow.monitoring_paused_reason if monitored and follow is not None else None,
         "monitoring_started_at": follow.monitoring_started_at.isoformat()
         if follow is not None and follow.monitoring_started_at and monitored else None,
         "collection_id": str(collection.id) if collection is not None else None,
@@ -595,11 +719,13 @@ def declined(db: Session, user_id: uuid.UUID) -> set[str]:
 
 
 def monitor_artist(db: Session, user: User, artist_id: uuid.UUID, settings: dict[str, Any], *,
-                   origin: str = "user", actor_id: uuid.UUID | bool | None = False) -> dict[str, Any]:  # fmt: skip
+                   origin: str = "user", actor_id: uuid.UUID | bool | None = False,
+                   follow: bool = True) -> dict[str, Any]:  # fmt: skip
     """``POST /artists/{id}/monitor``: follow (if needed) and monitor with ``settings`` (``mode``, ``profile_id``,
     ``release_types``, ``existing``, ``future``, ``alternatives``, ``videos``, ``acquisition_mode``). Emits
     ``artist.monitoring_enabled``. ``origin`` ``enrollment`` / ``flow`` marks automatic monitoring (``actor_id``
-    None: Sonara did it)."""
+    None: Sonara did it). ``follow`` False (Watch, enrollment) monitors without following: a new row has
+    ``followed`` false, an existing follow stays as it is."""
     from sonara.services.external_discovery import following
 
     cfg = require_enabled(db)
@@ -610,9 +736,31 @@ def monitor_artist(db: Session, user: User, artist_id: uuid.UUID, settings: dict
     raw_profile = values.pop("profile_id", None)
     given = {k: v for k, v in clean_overrides(values).items() if v is not None}
     profile = usable_profile(db, user, raw_profile) if raw_profile else None
-    follow = find_follow(db, user.id, artist) or following.follow(db, user, artist_id=artist.id)
-    if follow.artist_id is None:
+    row = find_follow(db, user.id, artist)
+    if row is None:
+        row = (
+            following.follow(db, user, artist_id=artist.id)
+            if follow
+            else following.monitor_row(db, user, artist_id=artist.id)
+        )
+    elif follow and not row.followed:
+        row = following.follow(db, user, artist_id=artist.id)
+    return _monitor_row(db, user, row, artist, given, profile, profile_given=profile_given, origin=origin,
+                        actor_id=actor_id, cfg=cfg)  # fmt: skip
+
+
+def _monitor_row(db: Session, user: User, follow: FollowedArtist, artist: Artist | None, given: dict[str, Any],
+                 profile: CollectionProfile | None, *, profile_given: bool, origin: str,
+                 actor_id: uuid.UUID | bool | None, cfg: CollectionSettings) -> dict[str, Any]:  # fmt: skip
+    if artist is not None and follow.artist_id is None:
         follow.artist_id = artist.id
+    if artist is not None and follow.musicbrainz_artist_id is None and artist.musicbrainz_id is not None:
+        clash = db.scalar(select(FollowedArtist.id).where(FollowedArtist.user_id == user.id,
+                                                          FollowedArtist.musicbrainz_artist_id == artist.musicbrainz_id))  # fmt: skip
+        if clash is None:
+            follow.musicbrainz_artist_id = (
+                artist.musicbrainz_id
+            )  # the identity outlives the library row (WC6)
     was = follow.monitoring != "disabled"
     previous_profile = follow.profile_id
     merged = {**{k: v for k, v in (follow.overrides or {}).items() if k in KEYS}, **given}
@@ -620,46 +768,85 @@ def monitor_artist(db: Session, user: User, artist_id: uuid.UUID, settings: dict
         follow.profile_id = profile.id if profile is not None else None
     eff = effective_for_follow(db, user, follow, overrides=merged, profile_id=follow.profile_id, cfg=cfg)
     if not was:
-        _check_artist_room(db, user.id, cfg, artist.id)
+        _check_artist_room(db, user.id, cfg, follow.artist_id, follow_id=follow.id)
     follow.overrides = merged
     _store(follow, eff)
     if not was:
         follow.monitoring_started_at = utcnow()
-    follow.monitoring_paused_at = None
+    follow.monitoring_paused_at, follow.monitoring_paused_reason = None, None
     db.flush()
-    collection = _sync_collection(db, user, follow, artist, eff, origin=origin)
-    ensure_artist_refs(db, artist, follow)
-    _decline(db, user.id, artist.id, add=False)
+    collection = (
+        _sync_collection(db, user, follow, artist, eff, origin=origin) if artist is not None else None
+    )
+    ensure_follow_refs(db, follow)
+    _decline(db, user.id, follow.artist_id, add=False)
     actor: uuid.UUID | None = user.id if actor_id is False or actor_id is True else actor_id
+    name = artist.name if artist is not None else follow.name
+    ident = str(follow.artist_id) if follow.artist_id else None
     if not was:
         history.record(db, collection, "artist_monitored", actor_id=actor, user_id=user.id,
-                       details={"artist_id": str(artist.id), "artist": artist.name, "mode": follow.monitoring,
-                                "origin": origin})  # fmt: skip
+                       details={"artist_id": ident, "artist": name, "mode": follow.monitoring, "origin": origin,
+                                **({"musicbrainz_artist_id": str(follow.musicbrainz_artist_id)}
+                                   if follow.musicbrainz_artist_id else {})})  # fmt: skip
         events.emit(db, "artist.monitoring_enabled", collection, {
-            "artist_id": str(artist.id), "name": artist.name, "mode": follow.monitoring,
-            "followed_artist_id": str(follow.id),
+            "artist_id": ident, "name": name, "mode": follow.monitoring, "followed_artist_id": str(follow.id),
             "profile_id": str(follow.profile_id) if follow.profile_id else None}, user_id=user.id)  # fmt: skip
     elif previous_profile != follow.profile_id:
         history.record(db, collection, "profile_changed", actor_id=actor, user_id=user.id,
-                       details={"artist_id": str(artist.id), "profile_id": str(follow.profile_id) if follow.profile_id
+                       details={"artist_id": ident, "profile_id": str(follow.profile_id) if follow.profile_id
                                 else None})  # fmt: skip
     events.publish_to(db, [user.id], "collection.monitoring_changed",
-                      {"artist_id": str(artist.id), "monitored": True, "mode": follow.monitoring})  # fmt: skip
+                      {"artist_id": ident, "monitored": True, "mode": follow.monitoring})  # fmt: skip
     db.flush()
+    if artist is None:
+        return {"followed_artist_id": str(follow.id), "monitored": True, "mode": follow.monitoring}
     return artist_monitoring(db, user, artist.id)
+
+
+def monitor_follow(db: Session, user: User, follow: FollowedArtist, settings: dict[str, Any], *,
+                   origin: str = "user", actor_id: uuid.UUID | bool | None = False) -> dict[str, Any]:  # fmt: skip
+    """Monitor (or change the monitoring of) one of the person's rows, library artist or not (Watch's routes and
+    enrollment by catalog identity). Same checks and events as :func:`monitor_artist`."""
+    cfg = require_enabled(db)
+    _require_monitoring(cfg)
+    if follow.user_id != user.id:
+        raise NotFound("You don't follow or monitor this artist.")
+    values = dict(settings)
+    profile_given = "profile_id" in values
+    raw_profile = values.pop("profile_id", None)
+    given = {k: v for k, v in clean_overrides(values).items() if v is not None}
+    profile = usable_profile(db, user, raw_profile) if raw_profile else None
+    artist = db.get(Artist, follow.artist_id) if follow.artist_id else None
+    return _monitor_row(db, user, follow, artist, given, profile, profile_given=profile_given, origin=origin,
+                        actor_id=actor_id, cfg=cfg)  # fmt: skip
 
 
 def update_artist(db: Session, user: User, artist_id: uuid.UUID, settings: dict[str, Any]) -> dict[str, Any]:
     """``PATCH /artists/{id}/monitoring``: change some monitoring settings (``null`` = inherit again)."""
-    cfg = require_enabled(db)
+    require_enabled(db)
     artist = _artist(db, artist_id)
     follow = find_follow(db, user.id, artist)
     if follow is None or follow.monitoring == "disabled":
         raise Conflict("Monitor this artist first.", details={"reason": "not_monitored"})
-    values = dict(settings)
-    if values.get("mode") == "disabled":
+    if settings.get("mode") == "disabled":
         unmonitor_artist(db, user, artist_id)
         return artist_monitoring(db, user, artist_id)
+    update_follow(db, user, follow, settings)
+    return artist_monitoring(db, user, artist.id)
+
+
+def update_follow(db: Session, user: User, follow: FollowedArtist, settings: dict[str, Any]) -> None:
+    """Change some monitoring settings of a monitored row, library artist or not (``null`` = inherit again; ``mode``
+    ``disabled`` stops monitoring, the follow stays). A pause stays as it is."""
+    cfg = require_enabled(db)
+    if follow.user_id != user.id:
+        raise NotFound("You don't follow or monitor this artist.")
+    if follow.monitoring == "disabled":
+        raise Conflict("Monitor this artist first.", details={"reason": "not_monitored"})
+    values = dict(settings)
+    if values.get("mode") == "disabled":
+        stop(db, user, follow, actor_id=user.id)
+        return
     _require_monitoring(cfg)
     profile_given = "profile_id" in values
     raw_profile = values.pop("profile_id", None)
@@ -677,15 +864,18 @@ def update_artist(db: Session, user: User, artist_id: uuid.UUID, settings: dict[
     follow.overrides = merged
     _store(follow, eff)
     db.flush()
-    collection = _sync_collection(db, user, follow, artist, eff, origin="user")
+    artist = db.get(Artist, follow.artist_id) if follow.artist_id else None
+    collection = (
+        _sync_collection(db, user, follow, artist, eff, origin="user") if artist is not None else None
+    )
+    ident = str(follow.artist_id) if follow.artist_id else None
     if previous_profile != follow.profile_id:
         history.record(db, collection, "profile_changed", actor_id=user.id, user_id=user.id,
-                       details={"artist_id": str(artist.id), "profile_id": str(follow.profile_id) if follow.profile_id
+                       details={"artist_id": ident, "profile_id": str(follow.profile_id) if follow.profile_id
                                 else None})  # fmt: skip
     events.publish_to(db, [user.id], "collection.monitoring_changed",
-                      {"artist_id": str(artist.id), "monitored": True, "mode": follow.monitoring})  # fmt: skip
+                      {"artist_id": ident, "monitored": True, "mode": follow.monitoring})  # fmt: skip
     db.flush()
-    return artist_monitoring(db, user, artist.id)
 
 
 def stop(db: Session, user: User, follow: FollowedArtist, *, actor_id: uuid.UUID | None,
@@ -698,6 +888,7 @@ def stop(db: Session, user: User, follow: FollowedArtist, *, actor_id: uuid.UUID
         return
     previous = follow.monitoring
     follow.monitoring, follow.monitoring_started_at, follow.monitoring_paused_at = "disabled", None, None
+    follow.monitoring_paused_reason = None
     collection = db.get(Collection, follow.collection_id) if follow.collection_id else None
     if collection is not None and collection.owner_id == user.id and collection.state != "archived":
         collection.monitoring = "disabled"
@@ -717,13 +908,14 @@ def stop(db: Session, user: User, follow: FollowedArtist, *, actor_id: uuid.UUID
 
 
 def unmonitor_artist(db: Session, user: User, artist_id: uuid.UUID) -> None:
-    """``DELETE /artists/{id}/monitor``: monitoring back to ``disabled`` (the follow stays). Emits
-    ``artist.monitoring_disabled``; nothing acquired is removed."""
+    """``DELETE /artists/{id}/monitor``: monitoring back to ``disabled`` (the follow stays; a row that was only
+    monitored goes). Emits ``artist.monitoring_disabled``; nothing acquired is removed."""
     artist = _artist(db, artist_id)
     follow = find_follow(db, user.id, artist)
     if follow is None or follow.monitoring == "disabled":
         return
     stop(db, user, follow, actor_id=user.id)
+    release_row(db, follow)
 
 
 def _refs_by_artist(
@@ -924,6 +1116,91 @@ def unmonitor_release(db: Session, user: User, album_id: uuid.UUID) -> None:
     db.flush()
 
 
+def group_collection(db: Session, user: User, group_id: uuid.UUID) -> Collection | None:
+    """The person's ``release_group`` collection for a release group (current before archived)."""
+    return db.scalar(select(Collection).where(
+        Collection.owner_id == user.id, Collection.kind == "release_group", Collection.release_group_id == group_id,
+    ).order_by(Collection.state == "archived", Collection.created_at).limit(1))  # fmt: skip
+
+
+def monitor_release_group(
+    db: Session, user: User, group_id: uuid.UUID, settings: dict[str, Any]
+) -> Collection:
+    """Sonara Watch's ``POST /watch/releases/{id}/monitor``: monitor any release group, owned or not, as a
+    ``release_group`` collection (``settings``: ``preferred_edition_id`` (one of its editions), ``mode``,
+    ``acquisition_mode``, ``profile_id``). Within ``max_monitored_releases_per_user``."""
+    from sonara.services.collections import service
+
+    cfg = require_enabled(db)
+    _require_monitoring(cfg)
+    group = db.get(ReleaseGroup, group_id)
+    if group is None:
+        raise NotFound("Release not found.")
+    existing = group_collection(db, user, group.id)
+    mode = settings.get("mode") or (
+        existing.monitoring if existing is not None and existing.monitoring != "disabled" else "selected"
+    )
+    if mode not in RELEASE_MODES:
+        raise ValidationFailed({"mode": [f"one of {', '.join(RELEASE_MODES)}"]})
+    preferred = settings.get("preferred_edition_id")
+    if preferred is not None:
+        edition = db.get(ReleaseEdition, preferred)
+        if edition is None or edition.release_group_id != group.id:
+            raise ValidationFailed({"preferred_edition_id": ["an edition of this release"]})
+    profile = usable_profile(db, user, settings["profile_id"]) if settings.get("profile_id") else None
+    definition: dict[str, Any] = {"release_group_id": str(group.id)}
+    if preferred:
+        definition["preferred_edition_id"] = str(preferred)
+    fields: dict[str, Any] = {"monitoring": mode}
+    if settings.get("acquisition_mode") is not None:
+        fields["acquisition_mode"] = settings["acquisition_mode"]
+    if "profile_id" in settings:
+        fields["profile_id"] = profile.id if profile is not None else None
+    if existing is None:
+        draft = Collection(
+            kind="release_group", owner_id=user.id, monitoring="disabled", acquisition_mode="disabled"
+        )
+        acquisition = fields.get("acquisition_mode") or str(
+            effective_for_collection(db, draft, cfg=cfg)["acquisition_mode"].value)  # fmt: skip
+        collection = service.create(db, user, kind="release_group", name=group.title, definition=definition,
+                                    profile_id=fields.get("profile_id"), monitoring=mode,
+                                    acquisition_mode=acquisition)  # fmt: skip
+    else:
+        collection = existing
+        if collection.state == "archived":
+            service.restore(db, user, collection)
+        if collection.definition != {**collection.definition, **definition}:
+            fields["definition"] = {**collection.definition, **definition}
+        service.update(db, user, collection, "owner", fields)
+    ensure_group_refs(db, group.id)
+    events.publish_to(db, [user.id], "collection.monitoring_changed",
+                      {"release_group_id": str(group.id), "collection_id": str(collection.id), "monitored": True,
+                       "mode": collection.monitoring})  # fmt: skip
+    db.flush()
+    return collection
+
+
+def monitored_group_collection(db: Session, user: User, group_id: uuid.UUID) -> Collection:
+    """The person's current monitoring of a release group (NotFound when they don't monitor it)."""
+    collection = group_collection(db, user, group_id)
+    if collection is None or collection.monitoring == "disabled" or collection.state == "archived":
+        raise NotFound("You don't monitor this release.")
+    return collection
+
+
+def unmonitor_release_group(db: Session, user: User, group_id: uuid.UUID) -> None:
+    """Stop monitoring a release group (its collection is archived; nothing acquired is removed)."""
+    from sonara.services.collections import service
+
+    collection = monitored_group_collection(db, user, group_id)
+    collection.monitoring = "disabled"
+    service.archive(db, user, collection)
+    events.publish_to(db, [user.id], "collection.monitoring_changed",
+                      {"release_group_id": str(group_id), "collection_id": str(collection.id), "monitored": False,
+                       "mode": "disabled"})  # fmt: skip
+    db.flush()
+
+
 def release_monitoring(db: Session, user: User, album_id: uuid.UUID) -> dict[str, Any]:
     """``GET /albums/{id}/monitoring``: whether the person monitors the album's release, and its settings."""
     cfg = settings(db)
@@ -1084,6 +1361,12 @@ class _Defaults(_Overrides):
 
 
 class _Enrollment(BaseModel):
+    """Automatic enrollment rules (§51.23, extended by Sonara Watch §53.5): ``min_minutes`` (listening duration),
+    ``top_artists`` (the person's statistics favourites: their N most played artists), ``followed`` (artists they
+    follow), ``recommendations`` (artists they liked or asked more of in Discover). Flow enrolls through its
+    "Monitor artist" action. Above ``watch.enrollment_confirm_over`` candidates a run proposes instead (Discovery
+    Inbox)."""
+
     model_config = ConfigDict(extra="forbid")
 
     enabled: bool = False
@@ -1092,6 +1375,10 @@ class _Enrollment(BaseModel):
     playlist_ids: list[uuid.UUID] = Field(default_factory=list, max_length=20)
     min_albums: int | None = Field(default=None, ge=2, le=100)
     genres: list[str] = Field(default_factory=list, max_length=20)
+    min_minutes: int | None = Field(default=None, ge=1, le=1_000_000)
+    top_artists: int | None = Field(default=None, ge=1, le=500)
+    followed: bool = False
+    recommendations: bool = False
     mode: Mode | None = None
     profile_id: uuid.UUID | None = None
 
